@@ -315,6 +315,7 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<Chunk, String> {
         let fluid = VoxelFluid::of(fluid.kind, fluid.amount.min(room));
         chunk.start_fluid_at(pos, fluid, room);
     }
+    chunk.redraw_fluid_lying_on_itself(|block| names.fluid_room(block));
 
     let entities = reader.length(CHUNK_VOLUME)?;
     for _ in 0..entities {

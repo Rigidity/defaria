@@ -217,10 +217,16 @@ impl Voxels<'_, '_> {
         );
         let room = self.content.state(chunk.at(local)).fluid_room;
         let chunk = chunk.bypass_change_detection();
-        if chunk.set_fluid_at(local, fluid, room) {
+        let drawn = chunk.set_fluid_at(local, fluid, room);
+        // It may lie on its own fluid, and the fluid above it on it.
+        let redrawn = self.redraw(pos);
+        if drawn || redrawn {
             // A fluid voxel decides the flow on faces further away than
             // its own neighbours' (see `meshing::scroll`).
             self.touched_within(pos, MARGIN);
+        }
+        if self.redraw(pos + IVec3::Y) {
+            self.touched_within(pos + IVec3::Y, MARGIN);
         }
         self.fluid_changes.write(FluidChanged {
             pos,
@@ -229,6 +235,43 @@ impl Voxels<'_, '_> {
             after: fluid,
         });
         true
+    }
+
+    /// Draws the fluid at `pos` again, as it lies (see
+    /// [`Chunk::redraw_fluid_at`]): on a full voxel of itself, or not.
+    /// Returns whether it's drawn differently.
+    fn redraw(&mut self, pos: IVec3) -> bool {
+        let on_its_own = self.lies_on_its_own(pos);
+        let (coord, local) = ChunkCoord::split(pos);
+        let Some(mut chunk) = self
+            .map
+            .get(coord)
+            .and_then(|entity| self.chunks.get_mut(entity).ok())
+        else {
+            return false;
+        };
+        let room = self.content.state(chunk.at(local)).fluid_room;
+        chunk
+            .bypass_change_detection()
+            .redraw_fluid_at(local, room, on_its_own)
+    }
+
+    /// Whether the fluid at `pos` lies on a full voxel of itself, each in a
+    /// voxel with a whole block's room.
+    fn lies_on_its_own(&self, pos: IVec3) -> bool {
+        let whole = |block: BlockState| self.content.state(block).fluid_room == FULL_FLUID;
+        match (
+            self.get_with_fluid(pos),
+            self.get_with_fluid(pos - IVec3::Y),
+        ) {
+            (Some((block, Some(here))), Some((below_block, Some(below)))) => {
+                here.kind == below.kind
+                    && below.amount == FULL_FLUID
+                    && whole(block)
+                    && whole(below_block)
+            }
+            _ => false,
+        }
     }
 
     /// Marks the chunks that show the voxel at `pos` changed, so they're
@@ -276,6 +319,44 @@ mod tests {
     /// Setting a voxel's fluid remeshes the chunks that show it only when
     /// its drawn height changes, and across a chunk edge, its neighbour's
     /// too.
+    /// Setting fluid draws it as it lies: a sliver on a full voxel of its
+    /// own fluid at no height, across a chunk's bottom too, and back a
+    /// step up once what it lay on is no longer full.
+    #[test]
+    fn fluid_is_drawn_as_it_lies_on_what_is_below() {
+        let (mut app, _) = voxels_app(Chunk::default());
+        insert_chunk(&mut app, IVec3::NEG_Y, Chunk::default());
+        let water = block("water");
+        let step_at = |app: &mut App, pos: IVec3| {
+            app.world_mut()
+                .run_system_once(move |chunks: Query<(&ChunkCoord, &Chunk)>| {
+                    let (coord, local) = ChunkCoord::split(pos);
+                    let (_, chunk) = chunks.iter().find(|(c, _)| **c == coord).unwrap();
+                    chunk.fluid_step_at(local)
+                })
+                .unwrap()
+        };
+        let set = |app: &mut App, pos: IVec3, amount: u16| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.set_fluid(pos, VoxelFluid::of(water, amount))
+                })
+                .unwrap();
+        };
+        // Within the chunk, and over its bottom face.
+        for below in [IVec3::new(4, 4, 4), IVec3::new(4, -1, 4)] {
+            let sliver = below + IVec3::Y;
+            set(&mut app, below, FULL_FLUID);
+            set(&mut app, sliver, 4);
+            assert_eq!(step_at(&mut app, sliver), 0, "on water at {below}");
+            // What it lies on drains a little: the sliver shows again.
+            set(&mut app, below, 900);
+            assert_eq!(step_at(&mut app, sliver), 1, "on 900 at {below}");
+            set(&mut app, below, FULL_FLUID);
+            assert_eq!(step_at(&mut app, sliver), 0, "full again at {below}");
+        }
+    }
+
     #[test]
     fn fluid_changes_remesh_only_when_the_height_changes() {
         let edge = IVec3::new(15, 5, 5);

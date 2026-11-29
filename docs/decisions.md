@@ -2639,6 +2639,31 @@ units, and a pond drains through a hole into a cave below it.
   link at a time, and keeps its voxels active meanwhile; pools will end
   it at once.
 
+## Fluid on a full voxel of itself is drawn at its nearest height (2026-11-29)
+
+**Context.** Any fluid is drawn at least a sixteenth high, so a few units
+show. With flow by stacks (#258), a bucket poured onto a pond spreads over
+it a few units a column, and those columns were drawn a sixteenth above
+the rest: a raised patch, looking like a separate layer and like more
+water than was poured.
+
+**Decision.** Fluid lying on a full voxel of its own fluid, both with a
+whole block's room, is drawn at its nearest height, 0 for a sliver
+(`sticky_nearest`, holding a height while within six tenths of a step,
+so it doesn't blink). The server works it out when a voxel's fluid is
+set (`Voxels::change_fluid` redraws the voxel and the one above it, which
+now lies on something else), across chunk borders, and a chunk loaded
+from a save redraws what lies on its own fluid within it. Chunks go to
+clients whole, drawn heights included, so the client draws the same.
+Meshing and swimming read the drawn height, so a sliver drawn at 0 is
+the surface of the voxel under it for both.
+
+**What's wrong with it.** A loaded chunk's voxels on its bottom face are
+drawn a step up until their fluid next changes, since the chunk below
+may not be loaded. Pools (#260) will raise a whole lake's level a unit
+or two at a time, which this draws as nothing until it adds up to half a
+sixteenth.
+
 ## Placing a block pushes fluid aside, sideways first within a bounded reach (2026-11-26)
 
 **Context.** A block placed into fluid used to delete the fluid in its

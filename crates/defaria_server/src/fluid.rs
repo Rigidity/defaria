@@ -702,6 +702,61 @@ mod tests {
         total
     }
 
+    /// A bucket poured onto a full pond shows no patch: it spreads over
+    /// the pond a few units a column, and what lies on the pond's water is
+    /// drawn as its surface, so you swim at the pond's top there too. The
+    /// same poured on dry ground still shows.
+    #[test]
+    fn water_poured_on_a_pond_shows_no_patch() {
+        let mut app = app();
+        let mut chunk = pond(8, 2, 3);
+        // A dry floor beside the pond, walled off from it.
+        for x in 1..=8 {
+            chunk.set_at(IVec3::new(x, 3, 11), BlockState::AIR);
+        }
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        run(&mut app, 0.5);
+        let water = block("water");
+        let pour = |app: &mut App, pos: IVec3| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| voxels.pour(pos, water, FULL_FLUID))
+                .unwrap();
+        };
+        pour(&mut app, IVec3::new(4, 3, 4));
+        pour(&mut app, IVec3::new(4, 3, 11));
+        run(&mut app, 8.0);
+        let step_at = |app: &App, pos: IVec3| {
+            let entity = app
+                .world()
+                .resource::<ChunkMap>()
+                .get(ChunkCoord(IVec3::ZERO))
+                .unwrap();
+            app.world().get::<Chunk>(entity).unwrap().fluid_step_at(pos)
+        };
+        let over_pond: Vec<IVec3> = (1..=8)
+            .flat_map(|x| (1..=8).map(move |z| IVec3::new(x, 3, z)))
+            .collect();
+        assert!(
+            over_pond.iter().any(|&pos| amount(&app, pos) > 0),
+            "it spread over the pond"
+        );
+        let drawn: Vec<(IVec3, u16)> = over_pond
+            .iter()
+            .map(|&pos| (pos, step_at(&app, pos)))
+            .filter(|&(_, step)| step > 0)
+            .collect();
+        assert!(drawn.is_empty(), "drawn over the pond: {drawn:?}");
+        let surface = app
+            .world_mut()
+            .run_system_once(|fluids: FluidView| fluids.fluid_at(Vec3::new(4.5, 3.05, 4.5)))
+            .unwrap();
+        assert_eq!(surface, None, "above the pond's top is out of the water");
+        let puddle = (1..=8)
+            .filter(|&x| step_at(&app, IVec3::new(x, 3, 11)) > 0)
+            .count();
+        assert!(puddle > 0, "the puddle on the floor shows");
+    }
+
     /// A block placed into a pond's surface pushes the water it takes the
     /// place of up onto the surface, and it spreads over the pond, raising
     /// it: none is lost. A slab placed there pushes only the half it takes.

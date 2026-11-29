@@ -2,7 +2,9 @@
 //! spreads) under open sky slowly disappears, at its fluid's
 //! `evaporation` rate (see `docs/modding.md`). Water evaporates; lava
 //! doesn't. What evaporates is a counted loss ([`FluidStats::evaporated`]),
-//! not a water cycle: it doesn't come back as rain.
+//! not a water cycle: it doesn't come back as rain. Fluid lying on more of
+//! itself isn't a film but the top of a body (a bucket poured on a pond
+//! spreads over it in slivers), and stays.
 //!
 //! Films are found as fluid changes and as chunks load, and kept in a
 //! queue ([`Films`], counted in [`FluidStats::films`]). Each tick visits
@@ -103,7 +105,9 @@ impl Films {
     }
 }
 
-/// The fluid at `pos`, if it's a film of one that evaporates.
+/// The fluid at `pos`, if it's a film of one that evaporates. Fluid lying
+/// on more of itself isn't a film but the top of a body (a bucket poured
+/// on a pond spreads over it in slivers), and doesn't dry up.
 fn film<'a>(
     cells: &impl CellView,
     content: &'a Content,
@@ -112,6 +116,9 @@ fn film<'a>(
     let Some(Cell::Fluid(kind, amount, _)) = cells.cell(pos) else {
         return None;
     };
+    if matches!(cells.cell(pos - IVec3::Y), Some(Cell::Fluid(below, ..)) if below == kind) {
+        return None;
+    }
     let fluid = evaporating(content, kind)?;
     (amount < fluid.film).then_some((kind, amount, fluid))
 }
@@ -274,6 +281,31 @@ mod tests {
             .unwrap();
         let chunk = app.world().get::<Chunk>(entity).unwrap();
         chunk.fluid_amount_at(pos)
+    }
+
+    /// A sliver lying on a body of its own fluid isn't a film: under open
+    /// sky it stays, while a film on the ground beside it dries up.
+    #[test]
+    fn a_sliver_on_a_pond_doesnt_dry_up() {
+        let mut app = app();
+        let water = block("water");
+        let (film, sliver) = (IVec3::new(3, 1, 3), IVec3::new(9, 2, 9));
+        let (mut chunk, light) = floor(&[(film, water, 40)], &[]);
+        // A one-voxel pond, walled, with the sliver on it.
+        for x in 8..=10 {
+            for z in 8..=10 {
+                chunk.set(x, 1, z, block("stone"));
+            }
+        }
+        chunk.set(9, 1, 9, BlockState::AIR);
+        chunk.fill_fluid_at(sliver - IVec3::Y, water);
+        chunk.start_fluid_at(sliver, VoxelFluid::of(water, 40), FULL_FLUID);
+        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
+        let fluid = fixture().state(water).fluid.clone().unwrap();
+        let seconds = 40.0 / per_visit(&fluid) * VISIT_SECONDS + 2.0 * VISIT_SECONDS;
+        run(&mut app, seconds);
+        assert_eq!(amount(&app, film), 0, "the film dried up");
+        assert_eq!(amount(&app, sliver), 40, "the sliver stays");
     }
 
     /// Under open sky, a film of water evaporates a little each visit

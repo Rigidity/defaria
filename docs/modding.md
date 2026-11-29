@@ -477,7 +477,9 @@ and the terrain.
 
 A voxel of a fluid holds an amount of it, from a sliver to a full block,
 and is drawn that high, at one of 16 heights (a full block with the same
-fluid above it). Fluid flows: it only ever moves between voxels, so none
+fluid above it). Any fluid at all is drawn at least a sixteenth high,
+except fluid lying on a full voxel of itself, which is drawn at its
+nearest height: a sliver poured on a pond shows as the pond's surface. Fluid flows: it only ever moves between voxels, so none
 is made or lost. Each step, a voxel's fluid first falls into the voxel
 below, as much as fits. Then fluid at rest flows sideways by columns: a
 run of it up a column, full but for its top, has one surface, and two
@@ -549,7 +551,9 @@ blocks (1 is a full block):
   longer spreads) dries up under open sky, in blocks a second, from 0 to
   1. Left out, it's 0 and it never does: lava. Water's 0.001 dries a
   sixteenth of a block in about a minute. Open sky means full sky light
-  just above it, so a roof, or water above, stops it. A film in a
+  just above it, so a roof, or water above, stops it. Fluid lying on more
+  of itself (a bucket poured on a pond, spread thin over it) isn't a film,
+  and stays. A film in a
   block's room (a slab's half) dries too, leaving the block. It's gone
   for good: nothing brings it back as rain.
 
