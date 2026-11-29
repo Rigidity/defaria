@@ -1005,6 +1005,65 @@ mod tests {
         assert_eq!(at(&mut app, q + Vec3::new(0.98, 0.9, 0.5)), water);
     }
 
+    /// A column of water reaching down from a chunk that's already loaded
+    /// into one that loads later, with a dry tunnel off it there: the
+    /// column's cells beside the tunnel wake, and water runs into it.
+    #[test]
+    fn a_column_from_the_chunk_above_flows_out_of_a_breach_below() {
+        let mut app = app();
+        let mut upper = Chunk::filled(block("stone"));
+        for y in 0..4 {
+            upper.set(8, y, 8, BlockState::AIR);
+            upper.set_to_fluid(IVec3::new(8, y as i32, 8), block("water"));
+        }
+        insert_chunk(&mut app, IVec3::Y, upper);
+        run(&mut app, 1.0);
+        assert_eq!(app.world().resource::<FluidStats>().active, 0, "settled");
+        let mut lower = Chunk::filled(block("stone"));
+        for y in 10..16 {
+            lower.set(8, y, 8, BlockState::AIR);
+            lower.set_to_fluid(IVec3::new(8, y as i32, 8), block("water"));
+        }
+        for x in 9..15 {
+            lower.set(x, 10, 8, BlockState::AIR);
+        }
+        insert_chunk(&mut app, IVec3::ZERO, lower);
+        run(&mut app, 3.0);
+        let tunnel: u32 = (9..15)
+            .map(|x| amount(&app, IVec3::new(x, 10, 8)) as u32)
+            .sum();
+        assert!(tunnel > 0, "nothing flowed into the tunnel");
+    }
+
+    /// Loading a chunk wakes only the stacks in it that would flow: a
+    /// settled sea beside two small pockets that do stays asleep, though
+    /// the pockets are looked at first and their links flow.
+    #[test]
+    fn only_the_flowing_stacks_of_a_loaded_chunk_wake() {
+        let mut app = app();
+        let mut chunk = Chunk::filled(block("stone"));
+        for x in 1..15 {
+            for z in 1..15 {
+                for y in 4..12 {
+                    chunk.set(x, y, z, BlockState::AIR);
+                    chunk.set_to_fluid(IVec3::new(x as i32, y as i32, z as i32), block("water"));
+                }
+            }
+        }
+        for (a, b) in [((1, 1, 1), (2, 1, 1)), ((13, 1, 13), (12, 1, 13))] {
+            chunk.set(a.0, a.1, a.2, BlockState::AIR);
+            chunk.set(b.0, b.1, b.2, BlockState::AIR);
+            chunk.set_to_fluid(
+                IVec3::new(a.0 as i32, a.1 as i32, a.2 as i32),
+                block("water"),
+            );
+        }
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        app.update();
+        let active = app.world().resource::<FluidSim>().sim.active();
+        assert!(active < 10, "{active} woken");
+    }
+
     /// The fewest frames a drawn height holds before going back the way it
     /// came, at 60 frames a second, if it doesn't flicker.
     const FLICKER: i32 = 6;
@@ -1015,8 +1074,11 @@ mod tests {
     /// A pond draining through a gap in its side doesn't flicker as it's
     /// drawn, once the first rush out of it is over: no voxel's drawn
     /// height, nor any corner of its sloped top, goes back the way it came
-    /// within [`FLICKER`] frames of moving. (In the rush, the whole side
-    /// opening at once, it sloshes as a dam breaking would.)
+    /// within [`FLICKER`] frames of moving. In the rush, the whole side
+    /// opening at once, it sloshes as a dam breaking would, so this only
+    /// guards the last of the drain (about the last twentieth): what damps
+    /// the sloshing is guarded by `a_draining_pond_goes_down_steadily` in
+    /// `flow`.
     #[test]
     fn a_pond_draining_through_its_side_never_blinks() {
         let mut app = app();

@@ -29,10 +29,14 @@
 //!   waves a column long die out rather than chopping back and forth.
 //! - A film thinner than the fluid's `film` doesn't spread onto dry
 //!   ground, but runs over an edge however thin: at least a quarter of
-//!   what's above a lip goes over it a step.
+//!   what's above a lip goes over it a step. A dry cell with the fluid on
+//!   two sides or more is a hole in a puddle, not dry ground, and fills.
 //! - A stack standing above its own fluid beside it doesn't spill onto
 //!   dry ground at its top: water rushing into a hole by a pond
 //!   overshoots, and drains back into the pond rather than onto the shore.
+//!   Fluid lying on its own fluid isn't on dry ground, and joins it.
+//! - A full stack under a cell a block takes part of (a slab) has no room
+//!   above it, so nothing flows or creeps into it.
 //! - Momentum stops between two stacks within the fluid's `ripple`, and
 //!   they level off by half their difference instead (a creep, one link
 //!   a stack a step, so it can't overshoot), down to under two units, so
@@ -150,14 +154,30 @@ pub const AROUND: [IVec3; 6] = [
     IVec3::NEG_Z,
 ];
 
+/// The cells in a cell's layer two steps from it: when a cell gets fluid,
+/// the dry cells beside it may now have fluid on two sides (see
+/// `stack::surrounded`), and these hold the fluid on their other sides.
+const NEAR_SIDES: [IVec3; 8] = [
+    IVec3::new(2, 0, 0),
+    IVec3::new(-2, 0, 0),
+    IVec3::new(0, 0, 2),
+    IVec3::new(0, 0, -2),
+    IVec3::new(1, 0, 1),
+    IVec3::new(1, 0, -1),
+    IVec3::new(-1, 0, 1),
+    IVec3::new(-1, 0, -1),
+];
+
 /// The cells whose fluid might move when a cell changes: the cell, the six
-/// around it, and the four diagonally above it, whose fluid can run off an
-/// edge into it. Waking any cell of a stack steps the whole stack and
-/// every link it has.
+/// around it, the four diagonally above it, whose fluid can run off an
+/// edge into it, and the cells two steps away in its layer, which with it
+/// may now stand around a dry cell between them (see [`NEAR_SIDES`]).
+/// Waking any cell of a stack steps the whole stack and every link it has.
 pub fn affected_by(pos: IVec3) -> impl Iterator<Item = IVec3> {
     std::iter::once(pos)
         .chain(AROUND.map(|offset| pos + offset))
         .chain(SIDES.map(|side| pos + IVec3::Y + side))
+        .chain(NEAR_SIDES.map(|offset| pos + offset))
 }
 
 /// How much more of `kind` a cell has room for, if any: all its room if
@@ -167,6 +187,15 @@ fn room(kind: BlockState, cell: Option<Cell>) -> Option<u16> {
         Some(Cell::Open(room)) => Some(room),
         Some(Cell::Fluid(k, amount, room)) if k == kind && amount < room => Some(room - amount),
         _ => None,
+    }
+}
+
+/// `cell`, which has room for them, with `amount` more of `kind` in it.
+fn added(kind: BlockState, cell: Option<Cell>, amount: u16) -> Cell {
+    match cell {
+        Some(Cell::Fluid(_, there, room)) => Cell::Fluid(kind, there + amount, room),
+        Some(Cell::Open(room)) => Cell::Fluid(kind, amount, room),
+        _ => unreachable!("only cells with room"),
     }
 }
 
@@ -328,12 +357,7 @@ impl Push {
         if given == 0 {
             return;
         }
-        let cell = match cell {
-            Some(Cell::Fluid(_, there, room)) => Cell::Fluid(self.kind, there + given, room),
-            Some(Cell::Open(room)) => Cell::Fluid(self.kind, given, room),
-            _ => unreachable!("only cells with room"),
-        };
-        cells.set(at, cell);
+        cells.set(at, added(self.kind, cell, given));
         self.left -= given;
         self.into.push(at);
     }
@@ -412,7 +436,23 @@ pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3, plan: &mut P
     let room_beside = SIDES
         .iter()
         .any(|&side| room(kind, cells.cell(pos + side)).is_some());
-    (top || room_beside) && plan.would_flow(cells, kind, fluid, pos)
+    if !top && !room_beside {
+        return false;
+    }
+    // A full top between others like it, or walls, is in the still surface
+    // of a body: its stack's openings lower down are found from the cells
+    // beside them, which have room.
+    let still_surface = top
+        && !room_beside
+        && amount == FULL_FLUID
+        && SIDES.iter().all(|&side| match cells.cell(pos + side) {
+            Some(Cell::Fluid(k, FULL_FLUID, FULL_FLUID)) if k == kind => {
+                !matches!(cells.cell(pos + side + IVec3::Y), Some(Cell::Fluid(k, ..)) if k == kind)
+            }
+            Some(Cell::Closed) => true,
+            _ => false,
+        });
+    !still_surface && plan.would_flow(cells, kind, fluid, pos)
 }
 
 /// How many cells looked up count as one cell visited, toward the budget
@@ -818,10 +858,8 @@ fn flow_through(
             break;
         }
         pos += IVec3::Y;
-        if layer
-            .cell(pos)
-            .is_some_and(|c| matches!(c, Cell::Open(r) | Cell::Fluid(_, _, r) if r < FULL_FLUID))
-        {
+        // A cell a block takes part of starts a stack of its own.
+        if stack::partial(layer.cell(pos)) {
             break;
         }
     }
@@ -846,11 +884,7 @@ fn flow_through(
             break;
         }
         let give = left.min(room as i64) as u16;
-        let cell = match (Layer { world, changes }).cell(at) {
-            Some(Cell::Fluid(_, there, cell_room)) => Cell::Fluid(kind, there + give, cell_room),
-            Some(Cell::Open(cell_room)) => Cell::Fluid(kind, give, cell_room),
-            _ => unreachable!("only cells with room"),
-        };
+        let cell = added(kind, (Layer { world, changes }).cell(at), give);
         change(world, changes, at, cell);
         left -= give as i64;
     }
@@ -1494,6 +1528,80 @@ pub mod tests {
             "{slab} in the slab, {beside} beside it"
         );
         assert_eq!(slab + beside, 800);
+    }
+
+    /// Water in a full column doesn't rise through a slab capping a pit
+    /// it fills: the slab is a stack of its own, over the full one, and
+    /// its solid half is between them.
+    #[test]
+    fn water_doesnt_rise_through_a_slab_capping_a_pit() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(0, 3, 0));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(0, 3, 0));
+        grid.open(IVec3::new(1, 0, 0), IVec3::new(2, 0, 0));
+        let slab = IVec3::new(2, 1, 0);
+        grid.cells.insert(slab, Cell::Open(500));
+        grid.cells.insert(IVec3::new(2, 2, 0), Cell::OPEN);
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::new(0, 3, 0));
+        sim.wake(&grid, IVec3::ZERO);
+        for _ in 0..400 {
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+            assert_eq!(grid.amount(slab), 0, "rose through the slab");
+        }
+        assert_eq!(grid.amount(IVec3::new(2, 0, 0)), FULL_FLUID);
+    }
+
+    /// Half a bucket poured on the shore beside a pond full to the brim,
+    /// level with the ground, runs into the pond: the rule that keeps an
+    /// overshooting hole off the shore doesn't stop water joining its own.
+    #[test]
+    fn water_poured_beside_a_brimful_pond_runs_into_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(7, 2, 7));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(7, 0, 7));
+        grid.open(IVec3::new(8, 1, 0), IVec3::new(12, 2, 7));
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(8, 1, 4), WATER, 500);
+        settle(&mut grid, &mut sim, 4000);
+        let shore = blocks_in(&grid, IVec3::new(8, 1, 0), IVec3::new(12, 2, 7));
+        assert!(shore < 0.1, "{shore} blocks stand on the shore");
+    }
+
+    /// A puddle on a ledge beside a full column, its top level with the
+    /// ledge, runs onto the column.
+    #[test]
+    fn a_puddle_on_a_ledge_runs_onto_the_water_beside_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(-1, 0, 0), IVec3::new(-1, 1, 0));
+        grid.cells.insert(IVec3::Y, Cell::OPEN);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(-1, 0, 0), WATER, FULL_FLUID);
+        pour(&mut grid, &mut sim, IVec3::Y, WATER, 500);
+        settle(&mut grid, &mut sim, 4000);
+        assert!(grid.amount(IVec3::Y) < 400, "{}", grid.amount(IVec3::Y));
+    }
+
+    /// A bucket poured on a flat floor spreads into a puddle with no dry
+    /// hole where it was poured: what rushes out of the middle at first
+    /// comes back into it, though it's thinner than a film.
+    #[test]
+    fn a_bucket_on_a_flat_floor_leaves_no_dry_hole() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(16, 1, 16));
+        let mut sim = Simulation::default();
+        let middle = IVec3::new(8, 0, 8);
+        pour(&mut grid, &mut sim, middle, WATER, FULL_FLUID);
+        settle(&mut grid, &mut sim, 4000);
+        let beside: Vec<u16> = SIDES
+            .iter()
+            .map(|&side| grid.amount(middle + side))
+            .collect();
+        assert!(beside.iter().all(|&amount| amount > 0), "{beside:?}");
+        assert!(
+            grid.amount(middle) > 0,
+            "dry in the middle, {beside:?} beside"
+        );
     }
 
     /// Breaking a block on a pond's shore, at the water: the pond rushes
