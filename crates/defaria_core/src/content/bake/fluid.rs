@@ -151,7 +151,7 @@ mod tests {
     }
 
     /// `fluid_room` is baked to thousandths of a block, from 0 to 1, and
-    /// a fluid can't have one. Air has a whole block's; the base game's
+    /// a fluid can't have one. Air has a whole block's; the fixture's
     /// slabs half and its plants all of it.
     #[test]
     fn fluid_room_is_baked_and_checked() {

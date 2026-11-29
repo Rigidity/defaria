@@ -264,7 +264,7 @@ whole on its own), but its `data` is left as it was before the hook, and
 the machine's script is disabled, as a block's is. Other machines carry
 on.
 
-A scripted generator, the base game's solar panel:
+A scripted generator, the test mods' solar panel:
 
 ```lua
 -- scripts/solar_panel.luau: up to max_generate (60 W) in open sky.

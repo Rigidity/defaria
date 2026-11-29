@@ -394,3 +394,21 @@ fn frames_keep_pace_with_a_server_over_the_network() {
     assert!(four_frames(true) >= super::FRAME_TIME * 3);
     assert!(four_frames(false) < super::FRAME_TIME);
 }
+
+/// The whole game plays the test mods unless a script's `mods` line names
+/// another folder: here the fixture's, whose kit the player starts with.
+#[test]
+fn a_scripts_mods_line_picks_the_content() {
+    let content = |app: &App| {
+        app.world()
+            .resource::<defaria_core::content::Content>()
+            .clone()
+    };
+    let tests = test_game(Script::parse("wait 1").unwrap());
+    assert_eq!(content(&tests).mods[0].id, "fixture");
+    let game = test_game(Script::parse("mods mods\nwait 1").unwrap());
+    let base = content(&game);
+    assert_eq!(base.mods[0].id, "defaria");
+    assert!(base.errors.is_empty(), "{:#?}", base.errors);
+    assert!(base.block("fixture:stone").is_none());
+}

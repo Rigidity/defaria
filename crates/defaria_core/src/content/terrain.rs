@@ -2,11 +2,10 @@
 //! engine's terrain generator builds the world of (see "Terrain" in
 //! `docs/modding.md`). The generator is the server's `worldgen`.
 
-use std::collections::BTreeMap;
-
 use super::{
-    BlockState, Content, NONE, Property, qualify,
+    BlockState, Content, property_values, qualify,
     schema::{StateDef, TerrainDef, TreeDef},
+    str_pairs,
 };
 
 /// The blocks the terrain is made of, baked.
@@ -67,39 +66,9 @@ fn block_state(def: &StateDef, namespace: &str, content: &Content) -> Result<Blo
         .ok_or_else(|| format!("no block `{id}`"))?;
     let pairs = property_values(&block.properties, &def.properties, namespace)
         .map_err(|error| format!("block `{id}` {error}"))?;
-    let pairs: Vec<(&str, &str)> = pairs
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    Ok(block.state(&pairs).expect("every value checked"))
-}
-
-/// `values`, each checked against `properties`, with material ids
-/// qualified by `namespace`. An error says what's wrong after the block or
-/// item's name (`has no property ...`).
-pub(super) fn property_values(
-    properties: &[Property],
-    values: &BTreeMap<String, String>,
-    namespace: &str,
-) -> Result<Vec<(String, String)>, String> {
-    values
-        .iter()
-        .map(|(name, value)| {
-            let property = properties
-                .iter()
-                .find(|p| &p.name == name)
-                .ok_or_else(|| format!("has no property `{name}`"))?;
-            let value = if property.materials && value != NONE {
-                qualify(value, namespace)?
-            } else {
-                value.clone()
-            };
-            if !property.values.contains(&value) {
-                return Err(format!("has no `{name}` of `{value}`"));
-            }
-            Ok((name.clone(), value))
-        })
-        .collect()
+    Ok(block
+        .state(&str_pairs(&pairs))
+        .expect("every value checked"))
 }
 
 #[cfg(test)]

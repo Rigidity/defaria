@@ -1,7 +1,7 @@
 use super::*;
 use crate::content::{BlockState, bake::test_util::*};
 
-/// Every block and item state in the base game has a hardness and a
+/// Every block and item state in the fixture has a hardness and a
 /// weight, worked out from its materials where it has them. Fluids,
 /// which can't be mined, needn't have a hardness.
 #[test]

@@ -919,7 +919,7 @@ mod tests {
         assert!(!material_events.modified(&app), "material was rebuilt");
     }
 
-    /// The full-size pixels of base game texture `defaria:<name>` in the
+    /// The full-size pixels of fixture texture `fixture:<name>` in the
     /// built block texture.
     fn tile(app: &App, texture: &Handle<Image>, name: &str) -> Vec<u8> {
         let image = app

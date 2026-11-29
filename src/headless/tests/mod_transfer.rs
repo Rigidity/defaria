@@ -33,7 +33,7 @@ const TINTED: (&str, &str) = (
          model: "fixture:cube", textures: { all: "fixture:red_lamp" } }"#,
 );
 
-/// The server's mods: the base game, mod `test` (a block, and a script
+/// The server's mods: the fixture, mod `test` (a block, and a script
 /// for both sides), and `admin`, a `server` mod.
 fn server_content() -> Content {
     let mut mods = test_mods(&[TINTED, ("scripts/greet.luau", "-- on both sides")]);
@@ -168,7 +168,7 @@ fn a_client_with_no_mods_plays_with_the_servers() {
     assert_eq!(again.content.fingerprint(), content.fingerprint());
 }
 
-/// A client with the base game of its own fetches only what it lacks.
+/// A client with the fixture of its own fetches only what it lacks.
 #[test]
 fn a_client_fetches_only_what_it_lacks() {
     let content = server_content();
@@ -187,7 +187,7 @@ fn a_client_fetches_only_what_it_lacks() {
     let test = offer.entries.iter().find(|e| e.id == "test").unwrap();
     assert_eq!(connected.fetched, [test.hash]);
     assert_eq!(connected.content.fingerprint(), content.fingerprint());
-    // The base game is its own copy, on disk.
+    // The fixture is its own copy, on disk.
     assert_eq!(connected.content.mods[0].dir, "test-mods/fixture");
 }
 
@@ -258,7 +258,7 @@ fn the_game_swaps_in_a_servers_content_and_back() {
     assert_eq!(back.fingerprint(), own);
     assert!(back.block("test:tinted").is_none());
     assert!(!scripts(&app).contains(&"test:greet".to_string()));
-    // (Mod `test`'s block reuses a cube and texture of the base game's, so
+    // (Mod `test`'s block reuses a cube and texture of the fixture's, so
     // here the two tables hold the same faces; a table that differs with
     // its content is `voxel_material`'s test.)
     let (own_table, expected) = faces(&mut app);

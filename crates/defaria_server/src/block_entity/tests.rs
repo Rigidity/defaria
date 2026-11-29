@@ -35,7 +35,7 @@ impl BlockEntityPart for Ticks {
     }
 }
 
-/// The base game, and mod `test` with blocks that have block entities:
+/// The fixture, and mod `test` with blocks that have block entities:
 /// `counter` (with a `lit` property, and data to start with) and `crate`.
 fn content() -> &'static Content {
     static CONTENT: OnceLock<Content> = OnceLock::new();

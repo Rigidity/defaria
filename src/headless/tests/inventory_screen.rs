@@ -173,7 +173,7 @@ fn soil(app: &App, material: &str) -> ItemState {
 #[test]
 fn e_opens_and_closes_the_inventory() {
     let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
-    // Plenty of items, so the catalog scrolls: the base game's, then
+    // Plenty of items, so the catalog scrolls: the fixture's, then
     // copies of planks.
     {
         let mut content = app.world_mut().resource_mut::<Content>();
@@ -470,7 +470,7 @@ fn survival_has_no_catalog() {
 }
 
 /// Both lists group their items under headings: the catalog all four
-/// of the base game's, the inventory those of what's carried.
+/// of the fixture's, the inventory those of what's carried.
 /// A list's children in the order they're drawn: `#Name` for a
 /// heading, the item's name for an entry; and their entities.
 fn shown(app: &mut App, source: ListSource) -> (Vec<String>, Vec<Entity>) {

@@ -11,8 +11,8 @@ A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 | Tests | `cargo test` |
 | Lint (must be clean) | `cargo clippy --all-targets -- -D warnings` |
 | Format | `cargo fmt` |
-| Play a scripted scenario, no window | `cargo headless <script>` |
-| Run a dedicated server, no window | `cargo server [--port N] [--world DIR] [--radius N] [--data DIR]` |
+| Play a scripted scenario, no window | `cargo headless <script> [--mods FOLDER]` |
+| Run a dedicated server, no window | `cargo server [--port N] [--world DIR] [--radius N] [--data DIR] [--mods FOLDER]` |
 | Shipping build | `cargo dist` |
 
 `cargo run`, `cargo play` and `cargo shot` open the game window. They're for
@@ -117,6 +117,11 @@ changes.
    screenshot target/scenarios/fly-around/after.png
    inspect FlyCamera     # a component or resource, short or full name
    ```
+   A scenario that checks an engine feature starts with `mods test-mods`,
+   so it plays the test mods (`fixture:` blocks and items), not the base
+   game, whose content changes; one that looks at the base game itself
+   (its terrain, menus, art) leaves the line out. `--mods <folder>` does
+   the same for any run.
    Commands: `wait`, `press`, `release`, `hold`, `mouse`, `screenshot`,
    `grain` (a texture-noise number for the frame; lower is smoother, and only
    comparable between runs with the same view and art), `inspect`, `fill`

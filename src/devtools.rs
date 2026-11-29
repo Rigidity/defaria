@@ -332,6 +332,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_mods_folder() {
+        let cli = Cli::from_args(args(&["--headless", "a.txt", "--mods", "test-mods"]));
+        assert_eq!(cli.mods.as_deref(), Some("test-mods"));
+        let server = Cli::from_args(args(&["server", "--mods", "test-mods"]));
+        assert_eq!(server.mods.as_deref(), Some("test-mods"));
+        assert_eq!(Cli::from_args(args(&[])).mods, None);
+    }
+
+    #[test]
+    #[should_panic(expected = "--mods needs a folder of assets/")]
+    fn mods_needs_a_folder() {
+        Cli::from_args(args(&["--mods"]));
+    }
+
+    #[test]
     fn parses_world_folder() {
         let cli = Cli::from_args(args(&["--headless", "a.txt", "--world", "saves/test"]));
         assert_eq!(cli.world, Some(PathBuf::from("saves/test")));

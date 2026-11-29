@@ -550,7 +550,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Every layer image the base game uses, decoded, by asset path.
+    /// Every layer image the fixture uses, decoded, by asset path.
     fn layers_on_disk() -> HashMap<String, Image> {
         fixture()
             .image_paths()
@@ -757,6 +757,44 @@ mod tests {
             assert!(!is_cutout(tile(id)), "{id}");
             assert!(alphas.iter().any(|&a| a > 0 && a < 255), "{id}");
         }
+    }
+
+    /// The fixture's textures build from its images on disk, and every
+    /// block's tiles have the alpha its rendering needs: opaque blocks'
+    /// are solid, cut-out blocks' are marked and have holes, translucent
+    /// blocks' are partly clear and not marked. It names no block, so
+    /// curating the game fails it only when the art doesn't fit.
+    #[test]
+    fn the_base_games_tiles_fit_their_blocks() {
+        let content = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let layers: HashMap<String, Image> = content
+            .image_paths()
+            .into_iter()
+            .map(|path| {
+                let bytes = std::fs::read(defaria_core::content::assets_dir().join(&path))
+                    .unwrap_or_else(|error| panic!("assets/{path}: {error}"));
+                (path, decode(&bytes))
+            })
+            .collect();
+        let built = build(&content.textures, |path| layers.get(path));
+        assert!(built.errors.is_empty(), "{:?}", built.errors);
+        let mut checked = 0;
+        for state in &content.states {
+            for face in &state.faces {
+                let tile = &built.tiles[face.layer as usize];
+                let texture = &content.textures[face.layer as usize];
+                let mut alphas = tile.iter().skip(3).step_by(4);
+                let fits = match state.render {
+                    Render::Opaque => alphas.all(|&a| a == 255),
+                    Render::Cutout => is_cutout(tile) && texture.cutout,
+                    Render::Translucent => !texture.cutout && alphas.any(|&a| a > 0 && a < 255),
+                };
+                assert!(fits, "{} on {}", texture.id, state.name);
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
     }
 
     fn layers_on_disk_cached() -> &'static HashMap<String, Image> {
@@ -1205,7 +1243,7 @@ mod tests {
         assert!(errors[0].starts_with("b:"), "{errors:?}");
     }
 
-    /// The base game's water and lava are animated, lava blending, and
+    /// The fixture's water and lava are animated, lava blending, and
     /// their tiles (what item icons show) are their first frames.
     #[test]
     fn water_and_lava_are_animated() {

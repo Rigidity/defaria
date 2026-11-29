@@ -17,7 +17,7 @@ use defaria_core::{
     testing::{temp_folder, test_content},
 };
 
-/// The base game, and mod `test` with an `oven`: a machine facing a way,
+/// The fixture, and mod `test` with an `oven`: a machine facing a way,
 /// lit while it works, with power at its back, a tank and slots.
 fn content() -> &'static Content {
     static CONTENT: OnceLock<Content> = OnceLock::new();
@@ -241,7 +241,7 @@ fn ports_turn_with_the_machine() {
     assert_eq!(part::<EnergyBuffer>(&app, POS).unwrap().stored, 9);
 }
 
-/// The base game's machines that face a way face whoever places them:
+/// The fixture's machines that face a way face whoever places them:
 /// the opposite of the way they look.
 #[test]
 fn machines_face_you_as_you_place_them() {

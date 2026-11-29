@@ -2,14 +2,13 @@
 //! `give` and `tp`. Each is a system run with its arguments, failing
 //! with what was wrong.
 
-use std::borrow::Cow;
-
 use bevy::prelude::*;
 
 use super::super::block_entity::BlockEntities;
 use defaria_core::{
     content::{
-        BlockState, Content, FULL_FLUID, ItemState, NONE, PART_SEPARATOR, Property, StateName,
+        BlockState, Content, FULL_FLUID, ItemState, PART_SEPARATOR, Property, StateName,
+        property_values, str_pairs,
     },
     fluid_container,
     hotbar::{ActiveSlot, Hotbar},
@@ -44,32 +43,22 @@ pub fn item_state(content: &Content, name: &str) -> Result<ItemState, String> {
     let parsed = split_name(content, name, |id| content.item(id).is_some())?;
     let id = &parsed.id;
     let item = content.item(id).ok_or_else(|| format!("no item `{id}`"))?;
-    let pairs = pairs(&parsed, &item.properties);
-    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_ref())).collect();
-    item.state(&pairs)
+    let values = values(&parsed, &item.properties)?;
+    item.state(&str_pairs(&values))
         .ok_or_else(|| format!("item `{id}` has no state `{name}`"))
 }
 
-/// `parsed`'s property values, a material with no mod taken to be the one
-/// of the block's or item's own mod (`soil[soil=dirt]`).
-fn pairs<'a>(parsed: &'a StateName, properties: &[Property]) -> Vec<(&'a str, Cow<'a, str>)> {
+/// `parsed`'s property values, checked against `properties`, a material
+/// with no mod taken to be the block's or item's own mod's
+/// (`soil[soil=dirt]`). An error names what's wrong after its id.
+fn values(parsed: &StateName, properties: &[Property]) -> Result<Vec<(String, String)>, String> {
     let namespace = parsed
         .id
         .split_once(':')
         .map_or("", |(namespace, _)| namespace);
-    parsed
-        .values
-        .iter()
-        .map(|(name, value)| {
-            let material = properties.iter().any(|p| &p.name == name && p.materials);
-            let value = if material && value != NONE && !value.contains(':') {
-                Cow::Owned(format!("{namespace}:{value}"))
-            } else {
-                Cow::Borrowed(value.as_str())
-            };
-            (name.as_str(), value)
-        })
-        .collect()
+    let values = parsed.values.iter().map(|(k, v)| (k, v));
+    property_values(properties, values, namespace)
+        .map_err(|error| format!("`{}` {error}", parsed.id))
 }
 
 /// The state `name` means: a block id (with no mod, the first mod's that
@@ -89,10 +78,9 @@ pub fn fill_state(content: &Content, name: &str) -> Result<BlockState, String> {
     let block = content
         .block(id)
         .ok_or_else(|| format!("no block `{id}`"))?;
-    let pairs = pairs(&parsed, &block.properties);
-    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_ref())).collect();
+    let values = values(&parsed, &block.properties)?;
     block
-        .state(&pairs)
+        .state(&str_pairs(&values))
         .ok_or_else(|| format!("block `{id}` has no state `{name}`"))
 }
 

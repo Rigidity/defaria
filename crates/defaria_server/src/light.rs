@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(relit(&app, far), far_before, "far chunk's light changed");
     }
 
-    /// The base game and a lamp lit in one state only.
+    /// The fixture and a lamp lit in one state only.
     fn with_switched_lamp() -> Content {
         test_content(&[(
             "blocks/switched.json5",

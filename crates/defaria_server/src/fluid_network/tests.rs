@@ -641,7 +641,7 @@ fn a_network_ending_with_fluid_in_it_counts_it_as_lost() {
     assert_eq!(app.world().resource::<FluidNetworkStats>().lost, 400);
 }
 
-/// The base game and a hose: a fluid conduit of its own group, so it
+/// The fixture and a hose: a fluid conduit of its own group, so it
 /// doesn't join pipes.
 fn with_hose() -> Content {
     test_content(&[(
@@ -1112,7 +1112,7 @@ fn fluid_limits_follow_the_networks() {
     assert_eq!(known(&app), None);
 }
 
-/// The base game and two test pipes alike but for how hot a fluid they
+/// The fixture and two test pipes alike but for how hot a fluid they
 /// carry.
 fn with_warm_and_cool_pipes() -> Content {
     let pipe = |max: u32| {

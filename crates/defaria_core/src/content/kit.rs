@@ -1,7 +1,7 @@
 //! What a new player starts with, as content: `kits/<name>.json5` (see
 //! "Kits" in `docs/modding.md`). `inventory::player` gives it.
 
-use super::{Content, ItemState, qualify, schema::KitDef, terrain::property_values};
+use super::{Content, ItemState, property_values, qualify, schema::KitDef, str_pairs};
 use crate::hotbar::HOTBAR_SLOTS;
 
 /// What a new player starts with, baked.
@@ -31,17 +31,11 @@ pub fn bake_kit(def: &KitDef, namespace: &str, content: &Content) -> Result<Kit,
                 .ok_or_else(|| at(format!("no item `{id}`")))?;
             let pairs = property_values(&item.properties, &entry.properties, namespace)
                 .map_err(|error| at(format!("item `{id}` {error}")))?;
-            let pairs: Vec<(&str, &str)> = pairs
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str()))
-                .collect();
             if entry.count == 0 {
                 return Err(at("a `count` of 0".into()));
             }
-            Ok((
-                item.state(&pairs).expect("every value checked"),
-                entry.count,
-            ))
+            let item = item.state(&str_pairs(&pairs)).expect("every value checked");
+            Ok((item, entry.count))
         })
         .collect::<Result<_, String>>()?;
     Ok(Kit { hotbar })
@@ -72,7 +66,7 @@ mod tests {
 
     #[test]
     fn a_bad_kit_fails_and_leaves_the_last_one() {
-        let ten = vec![r#"{ item: "fixture:lamp" }"#; 10].join(", ");
+        let ten = [r#"{ item: "fixture:lamp" }"#; 10].join(", ");
         for (text, error) in [
             (
                 format!("{{ hotbar: [{ten}] }}"),

@@ -140,7 +140,7 @@ impl Neighborhood {
         })
     }
 
-    /// Fills every position from `voxel`: its block (of the base game),
+    /// Fills every position from `voxel`: its block (of the fixture),
     /// light and fluid, drawn at the amount's own height up the block's
     /// room.
     #[cfg(test)]

@@ -142,7 +142,7 @@ fn machine_file(script: &str, machine: &str, data: &str) -> String {
 const PORTS: &str =
     r#"ports: [{ faces: ["east", "west"], network: "fixture:electric", role: "consume" }]"#;
 
-/// The base game and mod `test`, with a machine for each script.
+/// The fixture and mod `test`, with a machine for each script.
 fn mods() -> Vec<ModFiles> {
     let counter = machine_file(
         "counter",

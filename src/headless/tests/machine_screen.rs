@@ -567,7 +567,7 @@ fn wide_machines_wrap_to_fit_the_window() {
     assert!(defaria_client::ui::scroll::max_scroll(node) > 0.0);
 }
 
-/// The base game and a test mod with `big_crate`: 54 slots, six rows.
+/// The fixture and a test mod with `big_crate`: 54 slots, six rows.
 fn big_crate_content() -> Content {
     test_content(&[(
         "blocks/big_crate.json5",
@@ -637,7 +637,7 @@ fn a_big_slot_group_scrolls() {
     assert_eq!(at.translation.y - node.size.y / 2.0, machine_top);
 }
 
-/// The base game and a test mod with a machine that has slots (so a
+/// The fixture and a test mod with a machine that has slots (so a
 /// screen) and a script counting its uses.
 fn scripted_machine_mods() -> Vec<defaria_core::content::load::ModFiles> {
     test_mods(&[
@@ -707,7 +707,7 @@ fn a_scripted_machine_is_used_rather_than_opened() {
     assert_eq!(used(&mut app), Some(Value::Int(1)));
 }
 
-/// The base game and a test mod with a block whose item's script has
+/// The fixture and a test mod with a block whose item's script has
 /// `on_use` (turning the block aimed at into a marker), a machine with a
 /// screen and no script, and the scripted machine of
 /// [`scripted_machine_mods`].

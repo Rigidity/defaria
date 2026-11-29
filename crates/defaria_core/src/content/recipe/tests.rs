@@ -1,7 +1,7 @@
 use super::*;
 use crate::{content::fixture, testing::test_mods};
 
-/// The base game and mod `test`, with `files`.
+/// The fixture and mod `test`, with `files`.
 fn with(files: &[(&str, &str)]) -> Content {
     Content::from_mods(test_mods(files))
 }
@@ -298,7 +298,7 @@ fn bad_recipe_machines_are_errors() {
 
 /// Recipe machines that can never run are errors once everything has
 /// loaded, naming the block and the recipes; one that can run some of its
-/// type's recipes only gets a warning, and the base game has none.
+/// type's recipes only gets a warning, and the fixture has none.
 #[test]
 fn recipe_machines_that_cant_run_are_errors() {
     assert_eq!(check_recipe_machines(fixture()), (vec![], vec![]));
@@ -318,7 +318,7 @@ fn recipe_machines_that_cant_run_are_errors() {
         "{errors}"
     );
     // No input slots, no output slots, no energy buffer: it can run none
-    // of the smelting recipes, the base game's or the test's.
+    // of the smelting recipes, the fixture's or the test's.
     let (errors, _) = block(
         r#"{ tanks: { input: { capacity: 1 } }, recipes: "smelting" }"#,
         ore,
@@ -364,7 +364,7 @@ fn recipe_machines_that_cant_run_are_errors() {
         errors.contains("takes `fixture:lava`, and no input tank of the machine holds it"),
         "{errors}"
     );
-    // Able to run the base game's smelting but not the test's: a warning.
+    // Able to run the fixture's smelting but not the test's: a warning.
     let (errors, warnings) = block(
         r#"{ ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }], energy: { capacity: 100, max_in: 100 }, slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
         r#"{ type: "smelting", inputs: [{ item: "fixture:planks" }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#,

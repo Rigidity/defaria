@@ -405,7 +405,7 @@ mod tests {
     }
 
     /// Water running along a tunnel over a pocket of lava in its floor
-    /// turns the lava to stone, as the base game's reaction says: the water
+    /// turns the lava to stone, as the fixture's reaction says: the water
     /// left and what the reaction used up add up to what there was.
     #[test]
     fn water_running_into_lava_makes_stone() {

@@ -167,7 +167,7 @@ fn block_file(script: &str, extra: &str) -> String {
     )
 }
 
-/// The base game and mod `test`, with a block or item for each script.
+/// The fixture and mod `test`, with a block or item for each script.
 fn mods() -> Vec<ModFiles> {
     let switch = block_file(
         "switch",
@@ -796,7 +796,7 @@ fn hooks_read_a_voxels_fluid() {
     );
 }
 
-/// The base game's switched lamp turns on and off, and counts it.
+/// The fixture's switched lamp turns on and off, and counts it.
 #[test]
 fn the_switched_lamp_turns_on_and_off() {
     let mut app = app();
@@ -813,7 +813,7 @@ fn the_switched_lamp_turns_on_and_off() {
     assert_eq!(data(&app, AT)["switched"], Value::Int(2));
 }
 
-/// The base game's mossy stone spreads onto bare stone open to the air,
+/// The fixture's mossy stone spreads onto bare stone open to the air,
 /// and nothing else: not stone under water, whose voxels are air with
 /// water in them.
 #[test]
@@ -847,7 +847,7 @@ fn moss_creeps_onto_bare_stone_open_to_the_air() {
     assert_eq!(get(&mut app, with_ore), ore);
 }
 
-/// The base game's moss item makes bare stone mossy, and is used up.
+/// The fixture's moss item makes bare stone mossy, and is used up.
 #[test]
 fn moss_used_on_stone_makes_it_mossy() {
     let mut app = app();
@@ -871,15 +871,16 @@ fn moss_used_on_stone_makes_it_mossy() {
     assert_eq!(inventory.count(moss), 0);
 }
 
-/// Every script the base game's blocks and items name is there and loads.
+/// Every script the fixture's blocks and items name is there and loads.
 #[test]
-fn the_base_games_scripts_load() {
+fn the_fixtures_scripts_load() {
     let content = defaria_core::content::fixture();
     let ids: Vec<String> = content.mods.iter().map(|m| m.id.clone()).collect();
     let runtime = ScriptRuntime::new(
         Side::Server,
         ScriptSources::read(
             &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
+            defaria_core::content::TEST_MODS_DIR,
             &ids,
         ),
         ScriptSettings::untimed(),

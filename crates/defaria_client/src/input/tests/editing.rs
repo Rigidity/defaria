@@ -1068,7 +1068,7 @@ fn right_click_with_an_item_that_places_nothing_does_nothing() {
     assert_eq!(voxel(&app, left, 14, 1, 5), block("soil"));
 }
 
-/// [`app`] with the base game's script index.
+/// [`app`] with the fixture's script index.
 fn scripted_app() -> (App, Entity, Entity) {
     let (mut app, left, right) = app();
     let ids: Vec<String> = fixture().mods.iter().map(|m| m.id.clone()).collect();
@@ -1077,6 +1077,7 @@ fn scripted_app() -> (App, Entity, Entity) {
         Side::Server,
         ScriptSources::read(
             &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
+            defaria_core::content::TEST_MODS_DIR,
             &ids,
         ),
         ScriptSettings::untimed(),

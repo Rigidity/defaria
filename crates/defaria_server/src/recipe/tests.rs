@@ -1,4 +1,4 @@
-//! Recipe machines: [`step`] on the base game's furnace and generator
+//! Recipe machines: [`step`] on the fixture's furnace and generator
 //! held by hand, and a furnace smelting on an energy network.
 
 use std::time::Duration;
@@ -220,7 +220,7 @@ fn a_full_output_stops_the_furnace() {
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
 }
 
-/// The base game and two more `smelting` recipes, after its own: planks
+/// The fixture and two more `smelting` recipes, after its own: planks
 /// into glass for 5 kJ a tick, and iron ore into nothing but energy.
 fn dear_recipes() -> &'static Content {
     static CONTENT: std::sync::OnceLock<Content> = std::sync::OnceLock::new();

@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use crate::content::{block, fixture};
 
-    /// The base game's lava turns to stone where it meets water, either
+    /// The fixture's lava turns to stone where it meets water, either
     /// way round, using up a quarter of a block of the water.
     #[test]
     fn lava_and_water_react_into_stone() {

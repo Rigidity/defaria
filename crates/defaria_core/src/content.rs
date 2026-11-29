@@ -1190,6 +1190,43 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
+/// `values` (property, value), each checked against `properties`, a
+/// material's id with no mod given `namespace`. An error says what's wrong
+/// after the block's or item's name (`has no property ...`).
+pub fn property_values<'a>(
+    properties: &[Property],
+    values: impl IntoIterator<Item = (&'a String, &'a String)>,
+    namespace: &str,
+) -> Result<Vec<(String, String)>, String> {
+    values
+        .into_iter()
+        .map(|(name, value)| {
+            let property = properties
+                .iter()
+                .find(|p| &p.name == name)
+                .ok_or_else(|| format!("has no property `{name}`"))?;
+            let value = if property.materials && value != NONE {
+                qualify(value, namespace)?
+            } else {
+                value.clone()
+            };
+            if !property.values.contains(&value) {
+                return Err(format!("has no `{name}` of `{value}`"));
+            }
+            Ok((name.clone(), value))
+        })
+        .collect()
+}
+
+/// Owned (property, value) pairs as the borrowed ones
+/// [`Block::state`] and [`Item::state`] take.
+pub fn str_pairs(values: &[(String, String)]) -> Vec<(&str, &str)> {
+    values
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect()
+}
+
 /// The full id a reference in mod `namespace` means: `name` is
 /// `namespace:name`, and `other:name` stays as it is.
 pub fn qualify(reference: &str, namespace: &str) -> Result<String, String> {

@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(content.state(stone.default_state()).hardness, 2.0);
     }
 
-    /// The base game's metals and woods have the stats wires and pipes
+    /// The fixture's metals and woods have the stats wires and pipes
     /// read, and they compare as they should.
     #[test]
     fn base_materials_have_conduit_stats() {

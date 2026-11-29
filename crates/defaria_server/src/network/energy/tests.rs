@@ -1,5 +1,5 @@
 //! The energy solver: [`balance`] on its own, and whole networks of the
-//! base game's generator, wires, lamps and batteries over chunks spawned by
+//! fixture's generator, wires, lamps and batteries over chunks spawned by
 //! hand.
 
 use std::time::Duration;

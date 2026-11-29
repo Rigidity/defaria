@@ -285,7 +285,7 @@ mod tests {
         let water = base.default_state("fixture:water").unwrap();
         assert_eq!(base.state(water).target, []);
         assert_eq!(base.state(crate::content::BlockState::AIR).target, []);
-        // The base game's plants are picked by a box smaller than their
+        // The fixture's plants are picked by a box smaller than their
         // block.
         let tuft = base.state(base.default_state("fixture:tuft").unwrap());
         assert!(tuft.collision.is_empty());
@@ -301,7 +301,7 @@ mod tests {
         assert_eq!(mushroom.target[0].max.y, 0.6875);
     }
 
-    /// Air and blocks marked `replaceable` (the base game's plants) are
+    /// Air and blocks marked `replaceable` (the fixture's plants) are
     /// replaced by placing; other blocks aren't. (Fluids sit beside a
     /// voxel's block, which is air where there's only fluid.)
     #[test]

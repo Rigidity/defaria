@@ -80,7 +80,7 @@ fn app_with(content: Content) -> App {
     app
 }
 
-/// The base game, with one loaded chunk of air at the origin.
+/// The fixture, with one loaded chunk of air at the origin.
 fn app() -> App {
     let mut app = app_with(fixture().clone());
     insert_chunk(&mut app, IVec3::ZERO, Chunk::default());

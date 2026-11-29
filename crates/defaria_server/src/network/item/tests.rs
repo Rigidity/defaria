@@ -16,7 +16,7 @@ use defaria_core::{
     world::Voxels,
 };
 
-/// The base game, and mod `test` with filtered bins: `wood_bin` takes
+/// The fixture, and mod `test` with filtered bins: `wood_bin` takes
 /// only items made of wood, `planks_bin` only planks, `metal_out` offers
 /// only metal items, and `bad_*` are definitions that must fail.
 fn content() -> &'static Content {
@@ -358,7 +358,7 @@ fn filter_mistakes_are_reported() {
     }
 }
 
-/// The base game's creative item source emits planks into its only group.
+/// The fixture's creative item source emits planks into its only group.
 #[test]
 fn the_item_source_emits_planks() {
     let content = defaria_core::content::fixture();

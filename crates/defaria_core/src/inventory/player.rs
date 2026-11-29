@@ -39,7 +39,7 @@ mod tests {
             .iter()
             .map(|item| {
                 let item = item.unwrap();
-                assert_eq!(inventory.count(item), 64);
+                assert_eq!(inventory.count(item), crate::testing::KIT_COUNT);
                 content.item_of(item).unwrap().id.as_str()
             })
             .collect();

@@ -159,7 +159,7 @@ mod tests {
     use super::*;
     use crate::content::{block, fixture, test_mod};
 
-    /// The base game's logs run along the axis of the face they're placed
+    /// The fixture's logs run along the axis of the face they're placed
     /// against, keeping their wood.
     #[test]
     fn logs_take_their_axis_from_the_face() {
@@ -345,7 +345,7 @@ mod tests {
                 }
             }
         }
-        // The base game's battery, placed on the floor ahead looking north,
+        // The fixture's battery, placed on the floor ahead looking north,
         // faces back south at you.
         let content = fixture();
         let battery = content.block("fixture:battery").unwrap();

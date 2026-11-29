@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(check_png(&stone.unwrap()), Ok((16, 16)));
     }
 
-    /// The disk reader finds the base game's manifest, definition files
+    /// The disk reader finds the fixture's manifest, definition files
     /// and images.
     #[test]
     fn reads_mod_folders_from_disk() {
