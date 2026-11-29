@@ -10,15 +10,20 @@
 use bevy::prelude::*;
 
 use super::{
-    BlockState, Content,
+    BlockState, Content, block_state,
     feature::{Feature, Tree},
-    property_values, qualify,
+    qualify,
     schema::{KnotDef, PlanetDef, RingDef, StateDef, TreesDef},
-    str_pairs,
 };
 
 /// The most layers a noise may have.
 pub const MAX_OCTAVES: u32 = 8;
+/// The furthest from 0 a planet's heights, levels, curves' numbers and
+/// sizes may be, in blocks: far beyond any land worth generating, and
+/// small enough that adding a few of them never overflows.
+pub const MAX_HEIGHT: f32 = 1_048_576.0;
+/// The most blocks of soil under the top.
+pub const MAX_DEPTH: u32 = 1024;
 /// The largest a cell trees grow in may be, in blocks.
 pub const MAX_CELL: i32 = 64;
 
@@ -170,14 +175,21 @@ pub fn bake_planet(
     content: &Content,
 ) -> Result<Planet, String> {
     let state = |field: &str, def: &StateDef| {
-        block_state(def, namespace, content).map_err(|error| format!("`{field}`: {error}"))
+        block_state(&def.block, &def.properties, namespace, content)
+            .map_err(|error| format!("`{field}`: {error}"))
     };
     let sky = Srgba::hex(&def.sky.color)
         .map_err(|_| format!("`sky.color`: `{}` isn't a hex color", def.sky.color))?;
+    if def.ground.depth > MAX_DEPTH {
+        return Err(format!(
+            "`ground.depth` of {}: it's 0 to {MAX_DEPTH}",
+            def.ground.depth
+        ));
+    }
     let ground = Ground {
         top: state("ground.top", &def.ground.top)?,
         soil: state("ground.soil", &def.ground.soil)?,
-        depth: def.ground.depth.min(1 << 10) as i32,
+        depth: def.ground.depth as i32,
         rock: state("ground.rock", &def.ground.rock)?,
         shore: state("ground.shore", &def.ground.shore)?,
     };
@@ -196,22 +208,17 @@ pub fn bake_planet(
                 return Err(format!("`cover.chance` of {}: it's 0 to 1", cover.chance));
             }
             Ok(Cover {
-                block: state(
-                    "cover.block",
-                    &StateDef {
-                        block: cover.block.clone(),
-                        properties: cover.properties.clone(),
-                    },
-                )?,
+                block: block_state(&cover.block, &cover.properties, namespace, content)
+                    .map_err(|error| format!("`cover.block`: {error}"))?,
                 per_thousand: (cover.chance * 1000.0).round() as u64,
             })
         })
         .transpose()?;
     let s = &def.shape;
     let shape = Shape {
-        height: s.height,
+        height: height("shape.height", s.height)?,
         hills: noise("shape.hills", s.hills.scale, s.hills.octaves)?,
-        hill_height: s.hills.height,
+        hill_height: height("shape.hills.height", s.hills.height)?,
         continents: noise("shape.continents", s.continents.scale, s.continents.octaves)?,
         continental_height: curve("shape.continents.height", &s.continents.height)?,
         mountains: curve("shape.continents.mountains", &s.continents.mountains)?,
@@ -219,8 +226,8 @@ pub fn bake_planet(
         ruggedness: curve("shape.erosion.ruggedness", &s.erosion.ruggedness)?,
         peaks: noise("shape.peaks", s.peaks.scale, s.peaks.octaves)?,
         peak_height: curve("shape.peaks.height", &s.peaks.height)?,
-        rock_line: s.rock_line,
-        cliff: s.cliff,
+        rock_line: level("shape.rock_line", s.rock_line)?,
+        cliff: height("shape.cliff", s.cliff)?,
         calm: s.calm.map(|calm| ring("shape.calm", calm)).transpose()?,
     };
     let trees = def
@@ -234,7 +241,7 @@ pub fn bake_planet(
         ground,
         sea: Sea {
             fluid,
-            level: def.sea.level,
+            level: level("sea.level", def.sea.level)?,
         },
         cover,
         shape,
@@ -253,7 +260,7 @@ fn bake_trees(def: &TreesDef, namespace: &str, content: &Content) -> Result<Tree
     if def.grow.is_empty() {
         return Err("`trees.grow` is empty: name a tree to grow".into());
     }
-    if def.kinds.altitude.is_nan() || def.kinds.altitude <= 0.0 {
+    if !def.kinds.altitude.is_finite() || def.kinds.altitude <= 0.0 {
         return Err(format!(
             "`trees.kinds.altitude` of {}: it's more than 0",
             def.kinds.altitude
@@ -267,6 +274,11 @@ fn bake_trees(def: &TreesDef, namespace: &str, content: &Content) -> Result<Tree
                 Some(Feature::Tree(tree)) => tree.clone(),
                 None => return Err(at(format!("no feature `{id}`"))),
             };
+            for (name, bound) in [("from", grow.from), ("to", grow.to)] {
+                if bound.is_some_and(|bound| !bound.is_finite()) {
+                    return Err(at(format!("`{name}` isn't a number")));
+                }
+            }
             let (from, to) = (
                 grow.from.unwrap_or(f32::NEG_INFINITY),
                 grow.to.unwrap_or(f32::INFINITY),
@@ -292,10 +304,31 @@ fn bake_trees(def: &TreesDef, namespace: &str, content: &Content) -> Result<Tree
     })
 }
 
+/// `value`, if it's a number no further from 0 than [`MAX_HEIGHT`].
+fn height(field: &str, value: f32) -> Result<f32, String> {
+    if !value.is_finite() || value.abs() > MAX_HEIGHT {
+        return Err(format!(
+            "`{field}` of {value}: it's a number from -{MAX_HEIGHT} to {MAX_HEIGHT}"
+        ));
+    }
+    Ok(value)
+}
+
+/// `value`, if it's no further from 0 than [`MAX_HEIGHT`].
+fn level(field: &str, value: i32) -> Result<i32, String> {
+    let max = MAX_HEIGHT as i32;
+    if !(-max..=max).contains(&value) {
+        return Err(format!("`{field}` of {value}: it's -{max} to {max}"));
+    }
+    Ok(value)
+}
+
 /// A noise, if its numbers make one.
 fn noise(field: &str, scale: f32, octaves: u32) -> Result<Noise, String> {
-    if scale.is_nan() || scale <= 0.0 {
-        return Err(format!("`{field}.scale` of {scale}: it's more than 0"));
+    if !scale.is_finite() || scale <= 0.0 || scale > MAX_HEIGHT {
+        return Err(format!(
+            "`{field}.scale` of {scale}: it's more than 0, up to {MAX_HEIGHT}"
+        ));
     }
     if !(1..=MAX_OCTAVES).contains(&octaves) {
         return Err(format!(
@@ -305,10 +338,20 @@ fn noise(field: &str, scale: f32, octaves: u32) -> Result<Noise, String> {
     Ok(Noise { scale, octaves })
 }
 
-/// A spline's knots, if there's one and they're in order.
+/// A spline's knots, if there's one, their numbers are in range and
+/// they're in order.
 fn curve(field: &str, knots: &[KnotDef]) -> Result<Vec<Knot>, String> {
     if knots.is_empty() {
         return Err(format!("`{field}` has no knots"));
+    }
+    for knot in knots {
+        for (name, value) in ["x", "y", "slope"].into_iter().zip(knot) {
+            if !value.is_finite() || value.abs() > MAX_HEIGHT {
+                return Err(format!(
+                    "`{field}`: a knot's `{name}` of {value}: it's a number from -{MAX_HEIGHT} to {MAX_HEIGHT}"
+                ));
+            }
+        }
     }
     if !knots.windows(2).all(|pair| pair[0][0] < pair[1][0]) {
         return Err(format!("`{field}`: the knots go in order of x, each once"));
@@ -320,7 +363,8 @@ fn curve(field: &str, knots: &[KnotDef]) -> Result<Vec<Knot>, String> {
 }
 
 fn ring(field: &str, def: RingDef) -> Result<Ring, String> {
-    if def.radius.is_nan() || def.radius < 0.0 || def.edge.is_nan() || def.edge <= 0.0 {
+    let fine = |value: f32| value.is_finite() && value <= MAX_HEIGHT;
+    if !fine(def.radius) || !fine(def.edge) || def.radius < 0.0 || def.edge <= 0.0 {
         return Err(format!(
             "`{field}`: `radius` is 0 or more, and `edge` more than 0"
         ));
@@ -329,23 +373,6 @@ fn ring(field: &str, def: RingDef) -> Result<Ring, String> {
         radius: def.radius,
         edge: def.edge,
     })
-}
-
-/// The block state `def` names, from mod `namespace`.
-pub(super) fn block_state(
-    def: &StateDef,
-    namespace: &str,
-    content: &Content,
-) -> Result<BlockState, String> {
-    let id = qualify(&def.block, namespace)?;
-    let block = content
-        .block(&id)
-        .ok_or_else(|| format!("no block `{id}`"))?;
-    let pairs = property_values(&block.properties, &def.properties, namespace)
-        .map_err(|error| format!("block `{id}` {error}"))?;
-    Ok(block
-        .state(&str_pairs(&pairs))
-        .expect("every value checked"))
 }
 
 #[cfg(test)]
@@ -416,6 +443,29 @@ mod tests {
         assert_eq!(content.planets.len(), 2);
     }
 
+    /// A planet growing no tree fails, and one leaving trees out loads.
+    #[test]
+    fn trees_name_a_tree_or_are_left_out() {
+        let text = planet_with("    cell", "6");
+        let start = text.find("    grow: [").unwrap();
+        let end = start + text[start..].find("    ],").unwrap() + "    ],".len();
+        let empty = format!("{}    grow: [],{}", &text[..start], &text[end..]);
+        let content = load(&empty);
+        assert!(
+            content
+                .errors
+                .iter()
+                .any(|e| e.ends_with("`trees.grow` is empty: name a tree to grow")),
+            "{:#?}",
+            content.errors
+        );
+        let start = text.find("  trees: {").unwrap();
+        let none = format!("{}}}\n", &text[..start]);
+        let content = load(&none);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert!(content.planet().unwrap().trees.is_none());
+    }
+
     #[test]
     fn a_planet_naming_what_isnt_there_fails_naming_the_field() {
         for (field, value, error) in [
@@ -446,9 +496,69 @@ mod tests {
                 "`trees.grow` 1: no feature `fixture:nothing`",
             ),
             (
+                "      chance",
+                "[[NaN, 0, 0]]",
+                "`trees.forests.chance`: a knot's `x` of NaN: it's a number from -1048576 to 1048576",
+            ),
+            (
+                "      chance",
+                "[[0, Infinity, 0]]",
+                "`trees.forests.chance`: a knot's `y` of inf: it's a number from -1048576 to 1048576",
+            ),
+            (
+                "    rock_line",
+                "2147483647",
+                "`shape.rock_line` of 2147483647: it's -1048576 to 1048576",
+            ),
+            (
+                "    level",
+                "-5000000",
+                "`sea.level` of -5000000: it's -1048576 to 1048576",
+            ),
+            (
+                "    depth",
+                "5000",
+                "`ground.depth` of 5000: it's 0 to 1024",
+            ),
+            (
+                "  cover",
+                r#"{ block: "fixture:tuft", chance: 1.5 }"#,
+                "`cover.chance` of 1.5: it's 0 to 1",
+            ),
+            (
+                "    calm",
+                "{ radius: 200, edge: 0 }",
+                "`shape.calm`: `radius` is 0 or more, and `edge` more than 0",
+            ),
+            (
+                "    clearing",
+                "{ radius: NaN, edge: 24 }",
+                "`trees.clearing`: `radius` is 0 or more, and `edge` more than 0",
+            ),
+            (
+                "    kinds",
+                "{ scale: 300, octaves: 2, altitude: 0 }",
+                "`trees.kinds.altitude` of 0: it's more than 0",
+            ),
+            (
+                "    kinds",
+                "{ scale: 300, octaves: 0, altitude: 80 }",
+                "`trees.kinds.octaves` of 0: it's 1 to 8",
+            ),
+            (
+                "      { feature",
+                r#""fixture:oak", from: 0.5, to: 0.2 }"#,
+                "`trees.grow` 1: `from` 0.5 isn't below `to` 0.2",
+            ),
+            (
+                "      { feature",
+                r#""fixture:oak", from: NaN }"#,
+                "`trees.grow` 1: `from` isn't a number",
+            ),
+            (
                 "    hills",
                 "{ scale: 0, octaves: 3, height: 36 }",
-                "`shape.hills.scale` of 0: it's more than 0",
+                "`shape.hills.scale` of 0: it's more than 0, up to 1048576",
             ),
             (
                 "      ruggedness",

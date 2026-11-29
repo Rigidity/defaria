@@ -22,6 +22,7 @@ use bevy::{
     prelude::*,
 };
 
+use crate::voxel_material::image_from_memory;
 use defaria_core::{
     block_edit::around,
     content::{Around, BlockState, Content, Direction},
@@ -88,8 +89,8 @@ fn spawn_cracks(mut commands: Commands) {
 
 /// A material for each of the content's crack images: through the asset
 /// server (so they hot reload), or, for a mod a server sent, from the
-/// bytes in memory, once their header says they're no bigger than a
-/// layer may be. One whose bytes aren't such an image shows no cracks.
+/// bytes in memory ([`image_from_memory`]). One whose bytes aren't an
+/// image shows no cracks at its stage.
 fn load_cracks(
     content: Res<Content>,
     server: Res<AssetServer>,
@@ -102,7 +103,11 @@ fn load_cracks(
         .iter()
         .map(|path| {
             let image = match content.image_bytes(path) {
-                Some(bytes) => images.add(crack_image(path, bytes).unwrap_or_default()),
+                Some(bytes) => {
+                    let (sampler, usage) = (ImageSampler::nearest(), RenderAssetUsages::default());
+                    let image = image_from_memory(path, bytes, false, sampler, usage);
+                    images.add(image.unwrap_or_default())
+                }
                 None => server
                     .load_builder()
                     .with_settings(|settings: &mut ImageLoaderSettings| {
@@ -125,27 +130,6 @@ fn load_cracks(
     overlay.stages = stages;
     // Drawn again with the new images.
     overlay.stage = None;
-}
-
-/// The crack image at `path` from its bytes, as the asset server would
-/// load it, or `None` (reported) if they aren't a layer image.
-fn crack_image(path: &str, bytes: &[u8]) -> Option<Image> {
-    // The header first: a mod a server sent is untrusted, and a small
-    // file can claim a huge image, which decoding would allocate.
-    if let Err(error) = defaria_core::content::load::check_png(bytes) {
-        error!("{path}: {error}; no cracks");
-        return None;
-    }
-    Image::from_buffer(
-        bytes,
-        bevy::image::ImageType::Extension("png"),
-        bevy::image::CompressedImageFormats::NONE,
-        false,
-        ImageSampler::nearest(),
-        RenderAssetUsages::default(),
-    )
-    .inspect_err(|error| error!("{path}: {error}; no cracks"))
-    .ok()
 }
 
 /// Puts the overlay on the block being mined, at its stage, or hides it.

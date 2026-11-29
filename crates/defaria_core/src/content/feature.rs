@@ -4,9 +4,8 @@
 //! `worldgen::trees` grows them.
 
 use super::{
-    BlockState, Content,
-    planet::block_state,
-    schema::{CrownDef, FeatureDef, TopDef, TreeDef},
+    BlockState, Content, block_state,
+    schema::{CrownDef, FeatureDef, StateDef, TopDef, TreeDef},
 };
 
 /// The most blocks a tree's leaves may reach sideways from its trunk:
@@ -47,6 +46,10 @@ pub struct TreeForm {
     pub trunk: (i32, i32),
     pub crown: Crown,
     pub top: Top,
+    /// Whether it can put leaves in one place twice (two layers at one
+    /// height, or a layer level with its top), which growing it must then
+    /// leave out.
+    pub overlaps: bool,
 }
 
 impl TreeForm {
@@ -103,8 +106,9 @@ pub fn bake_feature(
 }
 
 fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Result<Tree, String> {
-    let state = |field: &str, def| {
-        block_state(def, namespace, content).map_err(|error| format!("`{field}`: {error}"))
+    let state = |field: &str, def: &StateDef| {
+        block_state(&def.block, &def.properties, namespace, content)
+            .map_err(|error| format!("`{field}`: {error}"))
     };
     if def.forms.is_empty() {
         return Err("`forms` is empty: a tree needs a form".into());
@@ -118,10 +122,15 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
             let trunk = range(form.trunk, 1, MAX_TRUNK).map_err(|e| at(format!("`trunk` {e}")))?;
             let crown = match &form.crown {
                 CrownDef::Layers(layers) => {
-                    for &[_, radius] in layers {
+                    for &[y, radius] in layers {
                         if !(0..=MAX_TREE_REACH).contains(&radius) {
                             return Err(at(format!(
                                 "a layer's radius of {radius}: it's 0 to {MAX_TREE_REACH}"
+                            )));
+                        }
+                        if !(-MAX_TRUNK..=MAX_TRUNK).contains(&y) {
+                            return Err(at(format!(
+                                "a layer's `y` of {y}: it's -{MAX_TRUNK} to {MAX_TRUNK}"
                             )));
                         }
                     }
@@ -149,11 +158,23 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
                 TopDef::Cross => Top::Cross,
                 TopDef::Spire => Top::Spire,
             };
+            let overlaps = match &crown {
+                // Tiers stop under the top, a row each.
+                Crown::Tiers { .. } => false,
+                Crown::Layers(layers) => {
+                    let mut heights: Vec<i32> = layers.iter().map(|&(y, _)| y).collect();
+                    heights.sort_unstable();
+                    let twice = heights.windows(2).any(|pair| pair[0] == pair[1]);
+                    let at = |y| heights.contains(&y);
+                    twice || (top != Top::None && at(0)) || (top == Top::Spire && at(1))
+                }
+            };
             Ok(TreeForm {
                 weight: form.weight.into(),
                 trunk,
                 crown,
                 top,
+                overlaps,
             })
         })
         .collect::<Result<_, String>>()?;
@@ -229,6 +250,51 @@ mod tests {
         assert_eq!(mine.forms[0].weight, 1);
     }
 
+    /// A form reaches as far as its widest layer or tier, and a top's
+    /// cross reaches one out even over a crown that doesn't.
+    #[test]
+    fn a_form_reaches_as_far_as_its_leaves() {
+        let content = with_forms(
+            r#"[
+                { trunk: [3, 5], crown: { layers: [[-1, 0]] }, top: "cross" },
+                { trunk: [3, 5], crown: { layers: [[-1, 0]] } },
+                { trunk: [3, 5], crown: { tiers: { lowest: [1, 2], widest: 2, wider_from: 4 } } },
+            ]"#,
+        );
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let reaches: Vec<i32> = tree(&content, "test:mine")
+            .forms
+            .iter()
+            .map(TreeForm::reach)
+            .collect();
+        assert_eq!(reaches, [1, 0, 3]);
+    }
+
+    /// Forms that could put leaves in one place twice are marked, and the
+    /// fixture's aren't.
+    #[test]
+    fn forms_that_overlap_themselves_are_marked() {
+        let content = with_forms(
+            r#"[
+                { trunk: [3, 5], crown: { layers: [[-1, 1], [-2, 2]] }, top: "cross" },
+                { trunk: [3, 5], crown: { layers: [[-1, 1], [-1, 2]] } },
+                { trunk: [3, 5], crown: { layers: [[0, 1]] }, top: "cross" },
+                { trunk: [3, 5], crown: { layers: [[1, 1]] }, top: "spire" },
+                { trunk: [3, 5], crown: { layers: [[1, 1]] }, top: "cross" },
+            ]"#,
+        );
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let overlaps: Vec<bool> = tree(&content, "test:mine")
+            .forms
+            .iter()
+            .map(|form| form.overlaps)
+            .collect();
+        assert_eq!(overlaps, [false, true, true, true, false]);
+        for id in ["fixture:oak", "fixture:birch", "fixture:spruce"] {
+            assert!(tree(fixture(), id).forms.iter().all(|form| !form.overlaps));
+        }
+    }
+
     #[test]
     fn a_bad_tree_fails_naming_what_is_wrong() {
         for (forms, error) in [
@@ -248,6 +314,26 @@ mod tests {
             (
                 r#"[{ trunk: [3, 5], crown: { tiers: { lowest: [1, 2], widest: 0 } } }]"#,
                 "`forms` 1: `widest` of 0: it's 1 to 8",
+            ),
+            (
+                r#"[{ trunk: [3, 5], crown: { tiers: { lowest: [1, 2], widest: 8, wider_from: 4 } } }]"#,
+                "`forms` 1: `widest` of 8: it's 1 to 7",
+            ),
+            (
+                r#"[{ trunk: [3, 5], crown: { tiers: { lowest: [2, 1], widest: 2 } } }]"#,
+                "`forms` 1: `lowest` of 2 to 1: the first is the lowest",
+            ),
+            (
+                r#"[{ trunk: [0, 5], crown: { layers: [] } }]"#,
+                "`forms` 1: `trunk` of 0 to 5: it's within 1 to 64",
+            ),
+            (
+                r#"[{ trunk: [3, 65], crown: { layers: [] } }]"#,
+                "`forms` 1: `trunk` of 3 to 65: it's within 1 to 64",
+            ),
+            (
+                r#"[{ trunk: [3, 5], crown: { layers: [[2147483647, 1]] } }]"#,
+                "`forms` 1: a layer's `y` of 2147483647: it's -64 to 64",
             ),
         ] {
             let content = with_forms(forms);

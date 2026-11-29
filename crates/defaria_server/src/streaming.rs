@@ -294,14 +294,9 @@ fn open_world(
     // so a world isn't saved unless one loaded.
     let planet = content.planet();
     if planet.is_none() {
-        error!("no mod has a planet that loaded; the world is air");
+        error!("no mod has a planet that loaded: the world is air, and won't be saved");
     }
-    let folder = folder.filter(|_| {
-        if planet.is_none() {
-            error!("no planet loaded; playing a world that won't be saved");
-        }
-        planet.is_some()
-    });
+    let folder = folder.filter(|_| planet.is_some());
     let folder =
         folder.and_then(
             |folder| match defaria_core::save::open_world(&folder.0, settings.seed) {

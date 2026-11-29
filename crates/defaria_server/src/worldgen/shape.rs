@@ -27,7 +27,7 @@ use std::f32::consts::SQRT_2;
 
 use crate::worldgen::spline::{Spline, knot};
 use defaria_core::{
-    content::{Knot, Noise, Shape},
+    content::{Knot, MAX_HEIGHT, Noise, Shape},
     perlin::Perlin,
 };
 
@@ -122,7 +122,11 @@ impl TerrainShape {
         let calm = s.calm.map_or(1.0, |calm| {
             smoothstep(calm.radius, calm.radius + calm.edge, x.hypot(z))
         });
-        s.height + calm * shaped + hills * s.hill_height
+        // A planet's numbers are bounded, but a curve carries on past its
+        // knots, so keep the ground where adding a tree or a chunk to its
+        // height can't overflow.
+        let limit = 4.0 * MAX_HEIGHT;
+        (s.height + calm * shaped + hills * s.hill_height).clamp(-limit, limit)
     }
 
     /// Whether a column `height` tall is bare rock: high up, or a cliff.

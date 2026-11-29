@@ -222,29 +222,45 @@ fn load_layers(world: &mut World) -> HashMap<String, Handle<Image>> {
         .collect();
     let mut images = world.resource_mut::<Assets<Image>>();
     for (path, bytes) in in_memory {
-        // The header first: a mod a server sent is untrusted, and a small
-        // file can claim a huge image, which decoding would allocate.
-        if let Err(error) = defaria_core::content::load::check_png(&bytes) {
-            error!("{path}: {error}; showing a placeholder");
-            continue;
-        }
-        // As the asset server's loader would (its default settings).
-        let image = Image::from_buffer(
-            &bytes,
-            ImageType::Extension("png"),
-            CompressedImageFormats::NONE,
-            true,
-            ImageSampler::Default,
-            RenderAssetUsages::MAIN_WORLD,
-        );
-        match image {
-            Ok(image) => {
-                layers.insert(path, images.add(image));
-            }
-            Err(error) => error!("{path} isn't an image ({error}); showing a placeholder"),
+        // As the asset server's loader would (its default settings), kept
+        // on the CPU: the GPU only needs the built texture.
+        let usage = RenderAssetUsages::MAIN_WORLD;
+        let image = image_from_memory(&path, &bytes, true, ImageSampler::Default, usage);
+        if let Some(image) = image {
+            layers.insert(path, images.add(image));
         }
     }
     layers
+}
+
+/// The image at `path` of a mod held in memory (one a server sent),
+/// decoded from its `bytes` with these settings, once its header says
+/// it's no bigger than a mod's image may be; or `None`, reported, if it
+/// isn't such an image. For images on disk, load them through the asset
+/// server instead, so they hot reload.
+pub fn image_from_memory(
+    path: &str,
+    bytes: &[u8],
+    is_srgb: bool,
+    sampler: ImageSampler,
+    usage: RenderAssetUsages,
+) -> Option<Image> {
+    // The header first: a mod a server sent is untrusted, and a small file
+    // can claim a huge image, which decoding would allocate.
+    if let Err(error) = defaria_core::content::load::check_png(bytes) {
+        error!("{path}: {error}; leaving it out");
+        return None;
+    }
+    Image::from_buffer(
+        bytes,
+        ImageType::Extension("png"),
+        CompressedImageFormats::NONE,
+        is_srgb,
+        sampler,
+        usage,
+    )
+    .inspect_err(|error| error!("{path} isn't an image ({error}); leaving it out"))
+    .ok()
 }
 
 /// Loads the layer images of the [`Content`] now in `world` (which

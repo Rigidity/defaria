@@ -64,7 +64,7 @@ pub use next::vines;
 pub use next::{Around, NextPart, NextRule, Target};
 use palette::Palette;
 pub use place::Placement;
-pub use planet::{Cover, Ground, Grow, Knot, Noise, Planet, Ring, Sea, Shape, Trees};
+pub use planet::{Cover, Ground, Grow, Knot, MAX_HEIGHT, Noise, Planet, Ring, Sea, Shape, Trees};
 pub use reaction::Reaction;
 pub use recipe::{Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
@@ -1247,6 +1247,27 @@ pub fn str_pairs(values: &[(String, String)]) -> Vec<(&str, &str)> {
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect()
+}
+
+/// The block state a definition names by its `block` and the values of
+/// the `properties` it doesn't leave at their defaults, from mod
+/// `namespace` (a material property's value is a material id, which can
+/// leave out the mod when it's `namespace`).
+pub(crate) fn block_state(
+    block: &str,
+    properties: &BTreeMap<String, String>,
+    namespace: &str,
+    content: &Content,
+) -> Result<BlockState, String> {
+    let id = qualify(block, namespace)?;
+    let block = content
+        .block(&id)
+        .ok_or_else(|| format!("no block `{id}`"))?;
+    let pairs = property_values(&block.properties, properties, namespace)
+        .map_err(|error| format!("block `{id}` {error}"))?;
+    Ok(block
+        .state(&str_pairs(&pairs))
+        .expect("every value checked"))
 }
 
 /// The full id a reference in mod `namespace` means: `name` is

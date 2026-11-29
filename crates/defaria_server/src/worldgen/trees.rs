@@ -79,8 +79,10 @@ impl Tree {
         // The trunk takes the place of any leaves in its way, and leaves
         // a form puts in one place twice are there once.
         parts.retain(|(pos, _)| pos.x != 0 || pos.z != 0 || pos.y >= trunk);
-        let mut seen = bevy::platform::collections::HashSet::new();
-        parts.retain(|&(pos, _)| seen.insert(pos));
+        if form.overlaps {
+            let mut seen = bevy::platform::collections::HashSet::new();
+            parts.retain(|&(pos, _)| seen.insert(pos));
+        }
         parts.extend((0..trunk).map(|y| (IVec3::new(0, y, 0), Part::Log)));
         for (pos, _) in &mut parts {
             *pos += root;
@@ -231,15 +233,15 @@ impl Forests {
     }
 
     /// The tree rooted at `at`, sprouted with `rng`, if the ground there is
-    /// the top. `grass` is the height of the ground in a column, if it's
+    /// the top. `top` is the height of the ground in a column, if it's
     /// the top, which is all trees grow on.
     fn grow(
         &self,
         at: IVec2,
         mut rng: u64,
-        grass: &impl Fn(i32, i32) -> Option<i32>,
+        top: &impl Fn(i32, i32) -> Option<i32>,
     ) -> Option<Tree> {
-        let height = grass(at.x, at.y)?;
+        let height = top(at.x, at.y)?;
         let kind = self.kind(at.x, at.y, height, &mut rng)?;
         let forms = &self.trees.grow[kind].tree.forms;
         Some(Tree::grow(
@@ -252,13 +254,13 @@ impl Forests {
 
     /// Every tree that reaches into the columns from `min` to `max` (both
     /// included), in the same order whatever the area: by cell, `x` then
-    /// `z`. `grass` is the height of the ground in a column, if it's the
+    /// `z`. `top` is the height of the ground in a column, if it's the
     /// top.
     pub fn reaching(
         &self,
         min: IVec2,
         max: IVec2,
-        grass: impl Fn(i32, i32) -> Option<i32>,
+        top: impl Fn(i32, i32) -> Option<i32>,
     ) -> Vec<Tree> {
         let reach = self.reach;
         let cell = IVec2::splat(self.trees.cell);
@@ -271,7 +273,7 @@ impl Forests {
                     continue;
                 };
                 let reaches = (at + reach).cmpge(min).all() && (at - reach).cmple(max).all();
-                if let Some(tree) = reaches.then(|| self.grow(at, rng, &grass)).flatten() {
+                if let Some(tree) = reaches.then(|| self.grow(at, rng, &top)).flatten() {
                     trees.push(tree);
                 }
             }

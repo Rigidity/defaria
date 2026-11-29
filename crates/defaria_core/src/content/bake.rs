@@ -355,3 +355,49 @@ fn cracks(
     }
     Vec::new()
 }
+
+#[cfg(test)]
+mod crack_tests {
+    use super::super::{Content, TEST_MODS_DIR, assets_dir, load::ModFiles, load::read_mods};
+
+    /// The test mods, with a mod `aaa` (which loads before `fixture`, its
+    /// id sorting first) holding `files` and naming `cracks`.
+    fn with_aaa(cracks: &str, files: &[(&str, &str)]) -> Content {
+        let (mut mods, errors) = read_mods(&assets_dir().join(TEST_MODS_DIR), TEST_MODS_DIR);
+        assert!(errors.is_empty(), "{errors:?}");
+        let manifest = format!(r#"{{ id: "aaa", name: "A", cracks: {cracks} }}"#);
+        mods.push(ModFiles::new("test-mods/aaa", &manifest, files));
+        Content::from_mods(mods)
+    }
+
+    /// The first mod loaded that names cracks supplies them, all of them,
+    /// in order; the fixture's, loaded after, aren't used.
+    #[test]
+    fn the_first_mods_cracks_are_used() {
+        let content = with_aaa(
+            r#"["one", "two"]"#,
+            &[("images/one.png", ""), ("images/two.png", "")],
+        );
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert_eq!(
+            content.cracks,
+            [
+                "test-mods/aaa/images/one.png",
+                "test-mods/aaa/images/two.png"
+            ]
+        );
+    }
+
+    /// A mod naming a crack image it doesn't have is reported, and the
+    /// next mod with cracks supplies them.
+    #[test]
+    fn a_missing_crack_image_is_reported_and_passed_over() {
+        let content = with_aaa(r#"["one", "nope"]"#, &[("images/one.png", "")]);
+        assert_eq!(
+            content.errors,
+            ["test-mods/aaa/mod.json5: `cracks`: no image `nope`"]
+        );
+        assert_eq!(content.cracks.len(), 10);
+        assert!(content.cracks[0].starts_with("test-mods/fixture/"));
+    }
+}

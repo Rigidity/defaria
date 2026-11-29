@@ -3331,7 +3331,7 @@ meshing, physics or crosshair times show the rules.
 **Decision.** What a new player starts with (`kits/`) is mod data, so
 the engine names no item. New players get the last kit loaded, so a
 mod's replaces the base game's. (What the world is made of was a
-`terrains/` file chosen the same way; planets replaced it, below.)
+`terrains/` file chosen the same way; planets replaced it, above.)
 
 **What's wrong with it.** A world can only have one kit, chosen by load
 order rather than by the world; two mods with a kit can't both be

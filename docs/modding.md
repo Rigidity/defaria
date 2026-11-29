@@ -1724,7 +1724,7 @@ game's. With none, the world is air and isn't saved.
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
-    depth: 3,                       // blocks of soil under the top
+    depth: 3,                       // blocks of soil under the top, 0 to 1024
     rock: { block: "stone" },       // everything deeper, and peaks and cliffs
     shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
   },
@@ -1772,7 +1772,10 @@ shape: {
 
 Every noise has a `scale` (the size of its largest features, in blocks
 sideways) and `octaves` (1 to 8 layers, each with detail half the size
-of the last). A curve is a list of knots, `[x, y, slope]`, in order of
+of the last). Heights, levels, scales and every number in a curve are
+within ±1048576 (2²⁰), and not `NaN` or `Infinity`; the ground's height
+is kept within four times that, so a curve carrying on past its knots
+can't break generation. A curve is a list of knots, `[x, y, slope]`, in order of
 `x`: a smooth curve through each `y` with that slope there, carrying on
 in a straight line past the first and last. The noises go from -1 to 1:
 
@@ -1844,8 +1847,9 @@ given). A form's trunk is `trunk[0]` to `trunk[1]` blocks tall (1 to
 64), picked for each tree, and its crown is one of:
 
 - `layers`: rounded layers of leaves, each `[y, radius]`, `y` blocks
-  from the top of the trunk (up or down) and `radius` (0 to 8) blocks
-  out from it. Layers of radius 1 and 2 keep each corner or not at
+  from the top of the trunk (up or down, at most 64) and `radius` (0 to
+  8) blocks out from it. Leaves two layers (or a layer and the top) put
+  in one place are there once. Layers of radius 1 and 2 keep each corner or not at
   random.
 - `tiers: { lowest, widest, wider_from }`: a cone of tiers from
   `lowest` (a range, as `trunk`: the lowest tier's height above the
