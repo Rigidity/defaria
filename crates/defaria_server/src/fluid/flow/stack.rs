@@ -42,12 +42,22 @@ pub const QUIET: i64 = FULL_FLUID as i64 / 64;
 /// reach.
 pub const BRIM: i64 = FULL_FLUID as i64 / 8;
 
-/// A link flowing faster than this, in units a step, is moving water: a
-/// wave, or a rush into a hole. Water over a body's brim spills onto dry
-/// ground only from a column with none, at rest above it: overfilled, not
-/// sloshing. A pond a stream feeds still spreads what it gets slower than
-/// this, away from where the stream comes in.
+/// A link whose momentum carries more than this, in units a step, uphill
+/// (into the side that stands higher) is overshooting: a wave's crest, or a
+/// rush into a hole rising past the water feeding it. Water over a body's
+/// brim spills onto dry ground only from a column with none: overfilled,
+/// not sloshing. A basin a stream fills is fed downhill, and overflows.
 pub const MOVING: f32 = (FULL_FLUID / 64) as f32;
+
+/// How far momentum may carry fluid above the side it flows from, in units
+/// (an eighth of a block): waves slosh, but don't climb far.
+pub const OVERSHOOT: i64 = FULL_FLUID as i64 / 4;
+
+/// The most a body stands above its brim, in units, while it's kept from
+/// spilling because it's moving (half a block): an overshoot reaches less,
+/// and water fed so hard it keeps sloshing as it fills doesn't build up as
+/// a tower.
+pub const HELD: i64 = FULL_FLUID as i64 / 2;
 
 /// The most cells a stack is followed up or down, so a step's cost is
 /// bounded however deep the fluid.
@@ -105,20 +115,20 @@ pub struct LinkState {
     pub flow: f32,
     /// The part of a unit it has moved but not yet carried.
     pub carry: f32,
-    /// Steps left before it counts as at rest, after it last flowed faster
-    /// than [`MOVING`]: a wave's crest stands still for a moment at its
-    /// height, and is still moving water.
+    /// Steps left before it counts as at rest, after its momentum last
+    /// carried more than [`MOVING`] uphill: a wave's crest stands still for
+    /// a moment at its height, and is still moving water.
     pub stirred: u8,
 }
 
-/// How many steps a link counts as moving water after it last flowed
-/// faster than [`MOVING`].
+/// How many steps a link counts as moving water after its momentum last
+/// carried more than [`MOVING`] uphill.
 pub const STIRRED: u8 = 10;
 
 impl LinkState {
     /// Whether it's moving water (see [`MOVING`]).
     pub fn moving(&self) -> bool {
-        self.flow.abs() > MOVING || self.stirred > 0
+        self.stirred > 0
     }
 }
 
@@ -158,6 +168,8 @@ pub struct Planned {
     pub momentum: f32,
     /// Steps left of being stirred, as last step left them.
     pub stirred: u8,
+    /// Its momentum carries it uphill, into the side that stands higher.
+    pub uphill: bool,
     pub carry: f32,
     /// The opening's bottom, in units: the source gives only what's above.
     pub low: i64,
@@ -467,6 +479,14 @@ impl Plan {
         // rather than chopping back and forth.
         let share = difference as f32 / SPREAD;
         let mut momentum = (state.flow * kept + push).clamp(-most, most);
+        // Momentum carries fluid uphill, past the level of the side it
+        // comes from, only so far: [`OVERSHOOT`], a step at most half of
+        // what's left of it. A wave still sloshes, but water rushing into a
+        // dead end doesn't climb far past the body feeding it.
+        if momentum * (difference as f32) < 0.0 && difference.abs() > OVERSHOOT / 2 {
+            let room = (OVERSHOOT - difference.abs()).max(0) as f32;
+            momentum = momentum.clamp(-room, room);
+        }
         let mut flow = (momentum + share).clamp(-most, most);
         if sides[lower].edge {
             // At least a quarter of what's above the lip goes over it.
@@ -490,6 +510,7 @@ impl Plan {
             flow,
             momentum,
             stirred: state.stirred,
+            uphill: momentum * (difference as f32) < 0.0,
             carry: if flow * state.flow > 0.0 {
                 state.carry
             } else {
@@ -537,6 +558,7 @@ impl Plan {
             flow: (difference / 2) as f32,
             momentum: 0.0,
             stirred,
+            uphill: false,
             carry: 0.0,
             low,
             from: self.stacks[from].floor,
@@ -673,7 +695,7 @@ impl Plan {
                     // pond rather than onto the shore.
                     let floor = self.stacks[source].floor;
                     let moving = brim
-                        && above >= BRIM
+                        && (BRIM..HELD).contains(&above)
                         && self.moving(cells, kind, old).contains(&floor.xz());
                     if moving {
                         self.held_back.push(floor);

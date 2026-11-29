@@ -2586,7 +2586,19 @@ wave's crest stands still for a moment at its height (an L-shaped notch
 dug around a pond's corner spilled at the crest otherwise), and a stack
 kept from spilling while it moves plans again every step until it spills
 or settles. Water at rest above a brim is overfill, and spills: a pond a
-stream pours into overflows. A full stack under a cell a block takes part of has no room
+stream pours into overflows. A column counts as moving only while a
+link's momentum carries more than `MOVING` uphill, into the side standing
+higher, and only while it stands less than half a block over the brim
+(`HELD`): a basin fed hard by a stream otherwise kept every column moving
+and built a tower of water dozens of blocks high. And momentum carries
+fluid uphill at most a quarter of a block above the side it comes from
+(`OVERSHOOT`, applied once the target already stands an eighth above): a
+dead-end slot two deep cut from a pond piled up 0.4 to 0.8 of a block
+over the ground and spilled. Capped tighter (an eighth, or from the first
+unit uphill), the channel filled half as fast, since a front advances on
+the bore it piles up; at a quarter it fills about a fifth slower than
+uncapped (196 blocks of 369 at 10 s, against 250) and every shore probe
+stays dry. A full stack under a cell a block takes part of has no room
 above it (`takes_more`), so nothing flows or creeps up into it. Within a `ripple`, two stacks level
 off by half their difference (a creep, one link per stack a step), so a
 long channel settles flat rather than in a staircase of ripples. A link
@@ -2600,7 +2612,7 @@ this; water at speed 20, friction 0.3):
 
 | | `main` | stacks |
 |---|---|---|
-| `pond-channel.txt`: blocks in the channel at 1 / 2 / 40 s (level is about 205) | 5 / 10 / 66 | 27 / 60 / 189 |
+| `pond-channel.txt`: blocks in the channel at 1 / 2 / 40 s (level is about 205), before the overshoot cap | 5 / 10 / 66 | 27 / 60 / 189 |
 | `sea-breach.txt`: poured into the cut in 20 s | 814 blocks | 1,110 blocks |
 | `sea-breach.txt`: flow time in all, worst tick | 1.9 s, 6 ms | 1.9 s, 15 ms |
 
