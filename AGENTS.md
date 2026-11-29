@@ -8,7 +8,8 @@ A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 | Task | Command |
 |---|---|
 | Build | `cargo build` |
-| Tests | `cargo test` |
+| Tests, but the end-to-end ones | `cargo quick-test` |
+| Every test | `cargo nextest run --workspace` |
 | Lint (must be clean) | `cargo clippy --all-targets -- -D warnings` |
 | Format | `cargo fmt` |
 | Play a scripted scenario, no window | `cargo headless <script> [--mods FOLDER]` |
@@ -19,8 +20,18 @@ A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 the user; see "Don't open the game window" below.
 
 Before you finish, run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`
-and `cargo test`. CI runs the same checks, plus clippy with
-`--no-default-features`.
+and `cargo quick-test`, this one before pushing to `main` too. CI runs the
+same checks, every test included, plus clippy with `--no-default-features`.
+
+`cargo quick-test` (an alias in `.cargo/config.toml`, run by
+`cargo-nextest`) runs every test but the end-to-end ones that play the
+whole game: those in `src/headless/tests/` and the headless commands' own
+(`headless::world_commands::tests`). They take most of a full run, and
+rarely fail, so CI catches what slips by. It keeps the check that every
+scenario parses. When a change touches what an end-to-end test covers,
+run those too, by name: `cargo nextest run -p defaria headless::tests::light`.
+Run them all with `cargo nextest run --workspace`, which is quicker than
+`cargo test` (each test is its own process, so the cores stay busy).
 
 ## Build rules (these keep rebuilds at ~2s instead of ~10 min)
 
@@ -46,7 +57,7 @@ and `cargo test`. CI runs the same checks, plus clippy with
   30 seconds.
 - After adding, removing or updating a dependency (anything that changes
   `Cargo.lock`, or Bevy's features), run
-  `scripts/seed-worktree-target.sh --save` yourself once `cargo test` and
+  `scripts/seed-worktree-target.sh --save` yourself once `cargo quick-test` and
   `cargo clippy --all-targets -- -D warnings` have built it, without being
   asked. That adds the new dependencies to the seed, so other worktrees
   don't each compile them (about 10 minutes for a new Bevy). Saving only
@@ -184,13 +195,14 @@ changes.
    **Don't run every scenario locally to check they pass.** CI runs them
    all on every push, unrendered and in parallel shards, in about a
    minute and a half; rendering all of them locally takes 15 minutes or
-   more. `cargo test` also parses every scenario and checks the blocks
+   more. `cargo quick-test` also parses every scenario and checks the blocks
    its `fill`s name, which catches the usual breakage (a renamed block).
    Locally, render only the scenarios whose output your change affects,
    to look at their screenshots or put them in a PR, and leave
    pass/fail for the rest to CI.
-3. **End-to-end tests:** the same scripts run inside `cargo test` with no GPU
-   (screenshots are skipped there). Build the app with
+3. **End-to-end tests:** the same scripts run inside the tests with no GPU
+   (screenshots are skipped there). `cargo quick-test` leaves these out;
+   run the ones for what you changed by name, and leave the rest to CI. Build the app with
    `headless::default_plugins(false)`, `GamePlugin` and `HeadlessPlugin`, step it
    until it exits, then assert on the world. See
    `script_drives_the_fly_camera` in `src/headless/tests.rs` (a feature's

@@ -76,7 +76,7 @@ Every change needs both kinds of check:
 
 **The headless runner is yours to extend.** When a check needs something it can't do (frame-time measurement, UI interaction, a new input type, a new kind of output), add it to the runner in `src/headless/` in the same change or a commit before it: document the command in the module docs and `AGENTS.md`, and test the parser and behaviour. Don't work around a missing capability with the window.
 
-Before the first round, build everything reviewers will use, so they don't all start by rebuilding: `cargo build && cargo test --no-run`. Run your scenarios, fill in the Playtest section, and commit, so each round's fixes are a separate diff.
+Before the first round, build everything reviewers will use, so they don't all start by rebuilding: `cargo build && cargo nextest run --workspace --no-run`. Run your scenarios, fill in the Playtest section, and commit, so each round's fixes are a separate diff.
 
 ## 3. Review rounds
 
@@ -110,7 +110,7 @@ Reviewers are sometimes confidently wrong. Before acting on a finding, check it:
 
 Mark each finding in the review log as **confirmed**, **rejected** (with the evidence), or **deferred** (real but out of scope, with where it's recorded). Add rejected ones to the Brief's Previously rejected list and deferred ones to Out of scope, so later rounds don't raise them again. Fix every confirmed blocker and major finding, and minor ones when they're cheap. Each confirmed correctness finding gets a regression test, or a scenario in `scenarios/` when it can only be seen. Nits are optional.
 
-Then run the quick checks (`cargo test`, or `cargo test <module>::` while iterating; `cargo clippy --all-targets -- -D warnings`), rerun the scenarios and look at the screenshots, update the Brief and Playtest sections, and commit (section 8).
+Then run the quick checks (`cargo quick-test`, or `cargo nextest run <module>::` while iterating, plus the end-to-end tests of what the change touches, by name; `cargo clippy --all-targets -- -D warnings`), rerun the scenarios and look at the screenshots, update the Brief and Playtest sections, and commit (section 8).
 
 ## 5. When to stop
 
@@ -133,16 +133,16 @@ These don't end the loop or interrupt the user. When a confirmed finding raises 
 
 ## 7. Final checks
 
-These are the checks in `.github/workflows/ci.yml`, plus a final playtest. Fix anything they report:
+These are the checks in `.github/workflows/ci.yml`, plus a final playtest, but for the end-to-end tests, which `cargo quick-test` leaves to CI (run those of what the change touches by name). Fix anything they report:
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo clippy --all-targets --locked --no-default-features -- -D warnings   # CI runs it; it's a check, not a second full build
-cargo test --locked
+cargo quick-test --locked
 ```
 
-- **Scenarios:** don't run all of `scenarios/` locally. CI runs every one on each push, unrendered, in about a minute and a half, and `cargo test` already checks that each one parses and fills with real blocks. Render only the scenarios whose output the change affects (the new and changed ones, and those that show what the change touches), open their screenshots and confirm they still show what they should. After pushing, check the CI run (`gh pr checks <n>`) and fix any scenario it fails.
+- **Scenarios:** don't run all of `scenarios/` locally. CI runs every one on each push, unrendered, in about a minute and a half, and `cargo quick-test` already checks that each one parses and fills with real blocks. Render only the scenarios whose output the change affects (the new and changed ones, and those that show what the change touches), open their screenshots and confirm they still show what they should. After pushing, check the CI run (`gh pr checks <n>`) and fix any scenario or end-to-end test it fails.
 - CI installs Bevy's Linux dependencies and runs on Ubuntu with no GPU. Tests that pass locally but need a GPU, a window, an audio device or macOS-only behaviour will fail there; the end-to-end tests must use `rendering: false`.
 - If you changed `Cargo.toml` or `Cargo.lock`, make sure `--locked` passes, since CI uses it.
 - If these checks led to changes beyond formatting, say so in the report, since no reviewer saw them.

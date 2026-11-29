@@ -9,6 +9,14 @@ shot = "run -- --screenshot target/screenshot.png"
 headless = "run -- --headless"
 # A dedicated server, no window. Usage: cargo server [--port N] [--world DIR]
 server = "run -- server"
+# Every test but the end-to-end ones that play the whole game (those in
+# src/headless/tests/ and the headless commands' own), which CI runs.
+# The check that every scenario parses stays in. Needs cargo-nextest.
+# Usage: cargo quick-test [nextest args]
+quick-test = [
+    "nextest", "run", "--workspace", "-E",
+    "not test(/^headless::(tests|world_commands::tests)::/) or test(=headless::world_commands::tests::every_scenario_parses_and_fills_with_real_blocks)",
+]
 
 # macOS: the default Apple linker (ld-prime) is already as fast as lld/sold,
 # so no linker override is needed here.
