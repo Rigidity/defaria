@@ -127,3 +127,38 @@ fn stale_light(app: &mut App) -> Vec<(IVec3, Light, Light)> {
     stale.sort_by_key(|(pos, _, _)| pos.to_array());
     stale
 }
+
+/// `player-light` puts a light in the player's hand, a new one in place
+/// of the last, and `off` takes it away; the player holds none to start
+/// with.
+#[test]
+fn player_light_puts_a_light_in_the_players_hand() {
+    use crate::headless::{Script, run_more, settle, test_game};
+    use defaria_client::dynamic_light::{DynamicLight, HeldLight};
+    use defaria_core::player::LocalPlayer;
+
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    let held = |app: &mut App| {
+        let player = app
+            .world_mut()
+            .query_filtered::<Entity, With<LocalPlayer>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .query_filtered::<(&DynamicLight, &ChildOf), With<HeldLight>>()
+            .iter(app.world())
+            .map(|(light, parent)| {
+                assert_eq!(parent.parent(), player);
+                light.levels
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(held(&mut app), []);
+    run_more(&mut app, "player-light 15 14 12\nwait 1");
+    assert_eq!(held(&mut app), [Vec3::new(15.0, 14.0, 12.0)]);
+    run_more(&mut app, "player-light 3 0 9\nwait 1");
+    assert_eq!(held(&mut app), [Vec3::new(3.0, 0.0, 9.0)]);
+    run_more(&mut app, "player-light off\nwait 1");
+    assert_eq!(held(&mut app), []);
+}

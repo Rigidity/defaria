@@ -11,8 +11,9 @@
 //!
 //! Only the [`MAX_DYNAMIC_LIGHTS`] nearest the camera are drawn.
 //!
-//! The player carries one: [`PlayerLight`], a child of the local player at
-//! eye height. L switches it on and off.
+//! Nothing carries one yet: a light the player holds is meant to be an
+//! item. [`held_light`] is what one would put on the player, as the
+//! headless runner's `player-light` does.
 
 use bevy::prelude::*;
 
@@ -22,29 +23,18 @@ use crate::{
         BlockMaterial, GpuDynamicLight, LightingUniform, MAX_DYNAMIC_LIGHTS, VoxelMaterial,
     },
 };
-use defaria_core::{
-    light::SkyLight,
-    player::{EYE_HEIGHT, LocalPlayer},
-};
-
-/// Switches the player's light on and off.
-pub const TOGGLE_PLAYER_LIGHT: KeyCode = KeyCode::KeyL;
-/// The player's light: red, green and blue levels. A warm torch light.
-pub const PLAYER_LIGHT: Vec3 = Vec3::new(15.0, 14.0, 12.0);
+use defaria_core::{light::SkyLight, player::EYE_HEIGHT};
 
 pub struct DynamicLightPlugin;
 
 impl Plugin for DynamicLightPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SkyLight>()
-            .add_observer(give_the_player_a_light)
-            .add_systems(Update, toggle_player_light.run_if(crate::ui::playing))
-            .add_systems(
-                PostUpdate,
-                // After transforms propagate, so lights are drawn where they
-                // are this frame.
-                update_lighting.after(TransformSystems::Propagate),
-            );
+        app.init_resource::<SkyLight>().add_systems(
+            PostUpdate,
+            // After transforms propagate, so lights are drawn where they
+            // are this frame.
+            update_lighting.after(TransformSystems::Propagate),
+        );
     }
 }
 
@@ -58,34 +48,20 @@ pub struct DynamicLight {
     pub on: bool,
 }
 
-/// Marks the light the player carries.
+/// Marks a light a player holds.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
-pub struct PlayerLight;
+pub struct HeldLight;
 
-/// The local player carries a light, held at eye height.
-fn give_the_player_a_light(add: On<Add<LocalPlayer>>, mut commands: Commands) {
-    commands.spawn((
-        Name::new("Player Light"),
-        PlayerLight,
-        DynamicLight {
-            levels: PLAYER_LIGHT,
-            on: true,
-        },
+/// A light of `levels` held at eye height: spawn it as a child of a
+/// player.
+pub fn held_light(levels: Vec3) -> impl Bundle {
+    (
+        Name::new("Held Light"),
+        HeldLight,
+        DynamicLight { levels, on: true },
         Transform::from_xyz(0.0, EYE_HEIGHT as f32, 0.0),
-        ChildOf(add.entity),
-    ));
-}
-
-fn toggle_player_light(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut lights: Query<&mut DynamicLight, With<PlayerLight>>,
-) {
-    if keys.just_pressed(TOGGLE_PLAYER_LIGHT) {
-        for mut light in &mut lights {
-            light.on = !light.on;
-        }
-    }
+    )
 }
 
 /// Puts the sky colour and the dynamic lights nearest the camera into the
@@ -206,7 +182,6 @@ mod tests {
             TransformPlugin,
             DynamicLightPlugin,
         ))
-        .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<SkyLight>()
         .init_asset::<VoxelMaterial>();
         let mut materials = app.world_mut().resource_mut::<Assets<VoxelMaterial>>();
@@ -241,52 +216,34 @@ mod tests {
         opaque
     }
 
-    /// The player's light reaches the chunk material where the player is,
-    /// and L takes it away and brings it back.
+    /// A held light reaches the chunk material where the player is, at
+    /// the eyes, and goes when it's taken away.
     #[test]
-    fn the_player_carries_a_light_that_l_toggles() {
+    fn a_held_light_lights_the_chunks_from_the_eyes() {
         let mut app = app();
+        // The player's eyes.
         let at = Vec3::new(3.0, 40.0, -7.0);
-        app.world_mut()
-            .spawn(defaria_core::player::tests::local_player_at(
-                Transform::from_translation(at),
-            ));
-        app.update();
         let player = app
             .world_mut()
-            .query_filtered::<Entity, With<PlayerLight>>()
-            .single(app.world())
-            .unwrap();
-        let drawn = |app: &App| lighting(app).dynamic_count;
-        assert_eq!(drawn(&app), 1);
-        // Held at the eyes.
-        let position = lighting(&app).dynamic[0].position;
+            .spawn(defaria_core::player::tests::local_player_at(
+                Transform::from_translation(at),
+            ))
+            .id();
+        app.update();
+        assert_eq!(lighting(&app).dynamic_count, 0, "no light of its own");
+        let levels = Vec3::new(15.0, 14.0, 12.0);
+        let light = app
+            .world_mut()
+            .spawn((held_light(levels), ChildOf(player)))
+            .id();
+        app.update();
+        let lit = lighting(&app);
+        assert_eq!(lit.dynamic_count, 1);
+        let position = lit.dynamic[0].position;
         assert!(position.distance(at.extend(0.0)) < 1e-4, "{position}");
-        assert_eq!(lighting(&app).dynamic[0].levels, PLAYER_LIGHT.extend(0.0));
-        let on = |app: &App| app.world().get::<DynamicLight>(player).unwrap().on;
-        assert!(on(&app), "the player's light starts on");
-        assert_eq!(
-            app.world().get::<DynamicLight>(player).unwrap().levels,
-            PLAYER_LIGHT
-        );
-        let press = |app: &mut App| {
-            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.press(TOGGLE_PLAYER_LIGHT);
-            app.update();
-            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.release(TOGGLE_PLAYER_LIGHT);
-            keys.clear();
-            app.update();
-        };
-        press(&mut app);
-        assert!(!on(&app));
-        assert_eq!(drawn(&app), 0);
-        press(&mut app);
-        assert!(on(&app));
-        assert_eq!(drawn(&app), 1);
-        // While a screen (the inventory) is open, L is the screen's.
-        app.world_mut().spawn(crate::ui::UiScreen);
-        press(&mut app);
-        assert!(on(&app));
+        assert_eq!(lit.dynamic[0].levels, levels.extend(0.0));
+        app.world_mut().despawn(light);
+        app.update();
+        assert_eq!(lighting(&app).dynamic_count, 0);
     }
 }

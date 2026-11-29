@@ -31,8 +31,5 @@ camera 8.5 -1000 14.5 0 5          # deep underground: there's no world bottom
 settle
 fill 0 -1004 0 16 -996 16 air      # a room carved out of the rock,
 fill 8 -999 3 8 -999 3 lamp        # lit only by a lamp: the rock above is
-press KeyL                         # loaded, so no sky gets in (and the
-wait 1                             # player's light is off)
-release KeyL
-wait 2
+wait 2                             # loaded, so no sky gets in
 screenshot target/scenarios/streaming/3-underground.png

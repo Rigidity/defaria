@@ -3,7 +3,7 @@
 # deep to fourteen, so each step is darker than the last, and a tree with a
 # wide canopy, whose shade falls on the grass under it. Seen from above
 # the lake, under water looking down the steps and back up them from the
-# deep end, and beside the tree, with the player's light off.
+# deep end, and beside the tree.
 # Run: cargo headless scenarios/light-filter.txt
 mods test-mods                                            # the engine's test content
 wait 5
@@ -27,9 +27,6 @@ fill 53 32 23 56 45 41 water
 # A tree with a wide canopy, three leaves thick.
 fill 26 46 30 26 51 30 log
 fill 22 52 26 30 54 34 leaves
-press KeyL                     # the player's light starts on: off
-wait 1
-release KeyL
 camera 48.5 64 52 0 -50        # above the lake, from the south
 wait 2
 screenshot target/scenarios/light-filter/0-lake.png
