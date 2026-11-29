@@ -1,4 +1,8 @@
-// The cut end: growth rings inside a ring of bark.
+// The cut end: growth rings in the heartwood, with the bark around them
+// colored as the sides' bark is.
 {
-  layers: [{ image: "log_top", material: "$wood", role: "heartwood" }],
+  layers: [
+    { image: "log_top", material: "$wood", role: "heartwood" },
+    { image: "log_top_bark", material: "$wood", role: "bark" },
+  ],
 }

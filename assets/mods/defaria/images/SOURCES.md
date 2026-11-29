@@ -12,8 +12,9 @@ colors them.
 | `stone.png` | `rock.png` from [new-defaria](https://github.com/Rigidity/new-defaria/tree/main/assets/mods/defaria/images), its six palette shades mapped to levels 1–6 in order | 2026-11-28 |
 | `soil.png` | `soil.png` from new-defaria, mapped the same way. Every soil and the top of every turf | 2026-11-28 |
 | `grass.png` | `grass.png` from new-defaria (the turf hanging over a soil's side), mapped the same way, transparent below | 2026-11-28 |
-| `log_side.png` | `log_side.png` from new-defaria, mapped the same way | 2026-11-28 |
-| `log_top.png` | `log_top.png` from new-defaria, mapped the same way | 2026-11-28 |
+| `log_side.png` | `log_side.png` from new-defaria, mapped the same way, then edited by hand in Aseprite | 2026-11-29 |
+| `log_top.png` | `log_top.png` from new-defaria, mapped the same way, then edited by hand in Aseprite: the rings, under the bark layer | 2026-11-29 |
+| `log_top_bark.png` | Drawn by hand in Aseprite: the bark ringing a log's end, over `log_top.png` in the wood's bark palette, transparent inside | 2026-11-29 |
 | `leaves.png` | `leaves.png` from new-defaria, mapped the same way, with its holes | 2026-11-28 |
 | `cracks/stage_0.png` to `stage_9.png` | `destroy_stages/destroy_stage_<n>.png` from new-defaria: its two shades (61 and 155) mapped to levels 2 and 4, its nearly clear pixels made fully transparent. Multiplied into the block being mined | 2026-11-28 |
 | `water.png` | Drawn procedurally (a script since removed): a strip of 16 frames of two sets of slanted ripples crossing and drifting opposite ways, fully solid; the water material's palette carries its alpha | 2026-11-26 |
