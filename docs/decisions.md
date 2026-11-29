@@ -2569,7 +2569,15 @@ its own fluid isn't on dry ground, so a bucket poured beside a brimful
 pond still joins it, and a dry cell with the fluid on two sides is a hole
 in a puddle, which fills though the water around it is thinner than a
 film (a bucket poured on flat ground otherwise drained its own middle dry
-for good). A full stack under a cell a block takes part of has no room
+for good); the sides counted are fluid lying on the ground there, since
+the shore beside a hole by a pond otherwise counted as surrounded, by the
+hole and the pond, and filled. A film spreads onto a cell beside a drop
+into open space, so water poured down a staircase runs off each step
+rather than stopping a cell short of its edge. Over a body's brim (the
+opening on top of more of it) water spills onto dry ground only once it
+stands an eighth of a block over it (`BRIM`): the wave from a block broken
+under a pond's surface otherwise spilled a little over the brim, which the
+user saw in play. A full stack under a cell a block takes part of has no room
 above it (`takes_more`), so nothing flows or creeps up into it. Within a `ripple`, two stacks level
 off by half their difference (a creep, one link per stack a step), so a
 long channel settles flat rather than in a staircase of ripples. A link

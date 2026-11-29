@@ -37,6 +37,11 @@ pub const SPREAD: f32 = 12.0;
 /// instead of sloshing on unseen.
 pub const QUIET: i64 = FULL_FLUID as i64 / 64;
 
+/// How far a body stands above its brim, in units, before it spills over
+/// onto dry ground (an eighth of a block): more than the waves crossing it
+/// reach.
+pub const BRIM: i64 = FULL_FLUID as i64 / 8;
+
 /// The most cells a stack is followed up or down, so a step's cost is
 /// bounded however deep the fluid.
 const MAX_SCAN: i32 = 256;
@@ -188,6 +193,18 @@ fn opening(cells: &impl CellView, kind: BlockState, key: LinkKey) -> (i64, i64) 
         high += 1;
     }
     (low, high as i64 * UNIT)
+}
+
+/// Whether the cell at `pos` is beside a drop: a side it could run off,
+/// open to `kind` over open space. A film on a step reaches the step's
+/// edge this way, and runs off it, rather than stopping a cell short. A
+/// hole holding the fluid already isn't one: the shore beside a hole by a
+/// pond stays dry.
+fn by_a_drop(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
+    SIDES.iter().any(|&side| {
+        passable(kind, cells.cell(pos + side))
+            && matches!(cells.cell(pos + side - IVec3::Y), Some(Cell::Open(_)))
+    })
 }
 
 /// Whether the cell at `pos` has `kind` on two of its sides or more, lying
@@ -580,14 +597,26 @@ impl Plan {
                 let dry_ground = open
                     && !sides[to].edge
                     && !matches!(below, Some(Cell::Fluid(k, ..)) if k == kind);
-                if dry_ground && !surrounded(cells, kind, at) {
-                    // A film doesn't spread onto dry ground, nor does a
-                    // stack at its top that stands above its own fluid
-                    // beside it: water rushing into a hole by a pond
-                    // overshoots, and drains back into the pond rather than
-                    // spilling onto the shore.
-                    let thin = sides[from].head - low < fluid.film as i64;
-                    if thin
+                if dry_ground {
+                    // A film doesn't spread onto dry ground, unless it's a
+                    // hole in its puddle or the way to a drop it runs off.
+                    let above = sides[from].head - low;
+                    let film = above >= fluid.film as i64
+                        || surrounded(cells, kind, at)
+                        || by_a_drop(cells, kind, at);
+                    // Over a body's brim (the opening on top of more of it)
+                    // it takes more than a film, so a wave crossing the
+                    // pond doesn't spill.
+                    let brim = matches!(
+                        cells.cell(sides[from].bottom - IVec3::Y),
+                        Some(Cell::Fluid(k, ..)) if k == kind
+                    );
+                    // A stack at its top that stands above its own fluid
+                    // beside it doesn't spill either: water rushing into a
+                    // hole by a pond overshoots, and drains back into the
+                    // pond rather than onto the shore.
+                    if !film
+                        || brim && above < BRIM
                         || at.y == self.stacks[source].top
                             && self.above_its_own(cells, kind, fluid, source)
                     {
