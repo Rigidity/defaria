@@ -205,23 +205,32 @@ fn reloading_restarts_the_world_with_the_new_content() {
     );
 }
 
-/// Content that no longer defines a block the world may hold isn't put
-/// in place: restarting would drop it from the world for good.
+/// Content that no longer defines a block the world had is put in
+/// place all the same, with a warning in the chat naming what went.
 #[test]
-fn a_reload_that_removes_blocks_is_refused() {
+fn a_reload_that_removes_blocks_warns() {
     let mut app = game_on_disk("mod-reload-removes");
-    let stone = build_the_scene(&mut app);
-    let before = app.world().resource::<Content>().fingerprint();
+    let old = build_the_scene(&mut app);
     let without = changed_fixture(|files| {
         files.remove("blocks/bluebell.json5");
         files.remove("items/bluebell.json5");
     });
-    let error = reload_content(app.world_mut(), without).unwrap_err();
-    assert!(error.contains("fixture:bluebell"), "{error}");
-    assert!(chat_says(&app, "Mods not reloaded"));
-    play_frames(&mut app, 10);
-    assert_eq!(app.world().resource::<Content>().fingerprint(), before);
-    assert_eq!(voxel(server(&mut app), POS), stone);
+    // The bluebell came before stone: stone is numbered one lower now.
+    let new = without.default_state(STONE).unwrap();
+    assert_ne!(new, old);
+    reload_content(app.world_mut(), without).unwrap();
+    until_reloaded(&mut app, new);
+    assert!(chat_says(
+        &app,
+        "No mod defines fixture:bluebell any more: they're gone from this world"
+    ));
+    assert_eq!(voxel(server(&mut app), POS), new);
+    assert!(
+        app.world()
+            .resource::<Content>()
+            .block("fixture:bluebell")
+            .is_none()
+    );
 }
 
 /// A world kept in memory has nowhere to come back from: it plays on

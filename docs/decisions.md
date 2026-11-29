@@ -25,13 +25,15 @@ players are saved by name, so the saved world is the remapping: no
 system needs to know the numbering changed. The player's look was added
 to the player file for this, so the player comes back facing the same
 way. Content with new errors isn't used, so a typo can't drop blocks
-from a world (errors the content in use already had don't count); nor is content that no longer defines a block or item the old
-content did (a mod moved away for a moment, a branch switched): that
-would delete them from the world for good, so it waits for the player
-to restart the game, which is deliberate. A property value that goes (a
-material deleted) isn't refused: its blocks and items come back in
-their default state, as after a restart. A world kept in memory isn't
-reloaded (it has no save to come back from).
+from a world (errors the content in use already had don't count).
+Content that no longer defines a block or item the old content did (a
+mod moved away for a moment, a branch switched) is used, with a warning
+in the chat naming what went: the world comes back without them, for
+good. Watching is only in dev builds, for modders, who'd rather the
+game do what their files say than ask (the user's call). A property
+value that goes (a material deleted) brings its blocks and items back
+in their default state, as after a restart. A world kept in memory
+isn't reloaded (it has no save to come back from).
 
 **What's wrong with it.** A reload empties the view and loads the world
 again from scratch, as slowly as joining it: about 2 seconds at a

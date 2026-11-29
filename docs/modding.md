@@ -1825,10 +1825,10 @@ runs, and editing a mod takes effect without restarting:
 - Files written again as they were (a branch switched and back) change
   nothing, and the world doesn't restart.
 - Mods that no longer define a block or item they did (a mod or a file
-  moved away, a branch switched) aren't used either: reloading would
-  delete every one of them from the world for good. The chat names
-  them; restart the game to play without them. A material deleted isn't
-  refused: the blocks and items made of it become the property's
+  moved away, a branch switched) reload all the same, and the chat
+  warns which ones went: the world comes back without them, for good
+  (their blocks are air, their items gone from inventories). A material
+  deleted turns the blocks and items made of it into the property's
   default (plain stone, rather than marble).
 
 A world kept in memory (a headless run's) has nowhere to come back

@@ -18,14 +18,16 @@
 //! - Playing on someone else's server, the server's mods are in use; the
 //!   client's own new content is kept for when it leaves.
 //!
+//! Content that no longer defines a block or item the old content did (a
+//! mod moved away, a file renamed, a branch switched) is put in place,
+//! but the chat warns which ones went: the world comes back without them,
+//! for good. (Watching is for modders' dev builds, where that's what they
+//! asked for.)
+//!
 //! What isn't put in place, and why, is said in the chat:
 //!
 //! - Content with new errors (a typo mid-edit): the content in use stays
 //!   until the files are fixed. Errors it already had don't count.
-//! - Content that no longer defines a block or item the old content did
-//!   (a mod moved away, a file renamed, a branch switched): restarting
-//!   would drop every one of them from the world, for good, so it waits
-//!   for a restart of the game, which is deliberate.
 //! - A world kept in memory: it isn't saved anywhere it could come back
 //!   from.
 //!
@@ -48,7 +50,7 @@ use crate::integrated::{IntegratedServer, SinglePlayerContent, start_server};
 
 /// How often the mods folder is looked at.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
-/// How many of the blocks and items a reload would remove the chat names.
+/// How many of the blocks and items a reload removed the chat names.
 const NAMED: usize = 3;
 
 pub struct ModReloadPlugin;
@@ -89,6 +91,9 @@ struct Watching(ModWatcher);
 pub struct ReloadWith {
     pub content: Content,
     pub folder: Option<WorldFolder>,
+    /// The ids of the blocks and items the world had that the content
+    /// doesn't define: it comes back without them.
+    pub removed: Vec<String>,
 }
 
 fn start_watching(mut commands: Commands, folder: Option<Res<ModsFolder>>) {
@@ -159,7 +164,7 @@ fn same_mods(a: &Content, b: &Content) -> bool {
 
 /// The errors `new` has that `old` hadn't: those of what changed. (One
 /// the content in use already had, from a file left broken, doesn't stop
-/// every other change reloading; a block it left out is still refused,
+/// every other change reloading; a block it left out is still warned of,
 /// as removed, if it was there before.)
 fn new_errors<'a>(old: &Content, new: &'a Content) -> Vec<&'a String> {
     (new.errors.iter())
@@ -198,6 +203,7 @@ pub fn reload_content(world: &mut World, content: Content) -> Result<(), String>
         world.insert_resource(ReloadWith {
             content,
             folder: None,
+            removed: Vec::new(),
         });
         return Ok(());
     }
@@ -214,23 +220,11 @@ pub fn reload_content(world: &mut World, content: Content) -> Result<(), String>
         );
     };
     let removed = removed_ids(world.resource::<Content>(), &content);
-    if !removed.is_empty() {
-        let mut names = removed[..removed.len().min(NAMED)].join(", ");
-        if removed.len() > NAMED {
-            names += &format!(" and {} more", removed.len() - NAMED);
-        }
-        return refuse(
-            world,
-            format!(
-                "Mods not reloaded: it would remove {names} from this world for good. \
-                 Restart the game to play without them"
-            ),
-        );
-    }
     info!("restarting the world with the new mods");
     world.insert_resource(ReloadWith {
         content,
         folder: Some(folder),
+        removed,
     });
     world
         .resource_mut::<NextState<GameState>>()
@@ -258,7 +252,12 @@ fn removed_ids(old: &Content, new: &Content) -> Vec<String> {
 /// Play starting again after a reload: the world it was in, and the new
 /// content, in place before the server starts.
 fn restart_with_new_content(world: &mut World) {
-    let Some(ReloadWith { content, folder }) = world.remove_resource::<ReloadWith>() else {
+    let Some(ReloadWith {
+        content,
+        folder,
+        removed,
+    }) = world.remove_resource::<ReloadWith>()
+    else {
         return;
     };
     if let Some(folder) = folder {
@@ -266,6 +265,19 @@ fn restart_with_new_content(world: &mut World) {
     }
     swap_content(world, content);
     notice(world, ChatKind::Notice, "Mods reloaded".into());
+    if !removed.is_empty() {
+        warn!("the reloaded mods don't define {}", removed.join(", "));
+        notice(world, ChatKind::Refused, removed_warning(&removed));
+    }
+}
+
+/// The chat's warning that `removed` (some ids) went from the world.
+fn removed_warning(removed: &[String]) -> String {
+    let mut names = removed[..removed.len().min(NAMED)].join(", ");
+    if removed.len() > NAMED {
+        names += &format!(" and {} more", removed.len() - NAMED);
+    }
+    format!("No mod defines {names} any more: they're gone from this world")
 }
 
 /// At the menu after all (the player left as the mods reloaded): the
@@ -318,6 +330,19 @@ mod tests {
         assert_eq!(removed_ids(&old, &new), vec!["test:gone".to_string()]);
         assert!(removed_ids(&new, &old).is_empty(), "adding removes nothing");
         assert!(removed_ids(&new, &new).is_empty());
+    }
+
+    #[test]
+    fn the_warning_names_a_few() {
+        let ids = |n: usize| (1..=n).map(|i| format!("m:b{i}")).collect::<Vec<_>>();
+        assert_eq!(
+            removed_warning(&ids(1)),
+            "No mod defines m:b1 any more: they're gone from this world"
+        );
+        assert_eq!(
+            removed_warning(&ids(5)),
+            "No mod defines m:b1, m:b2, m:b3 and 2 more any more: they're gone from this world"
+        );
     }
 
     /// Only errors the content in use didn't have stop a reload.
