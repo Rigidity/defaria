@@ -114,9 +114,16 @@ fn eye_chunk(player: &GlobalTransform) -> IVec3 {
 }
 
 /// A world left: the next one's server starts afresh.
-fn forget_the_server(mut joined: ResMut<Joined>, mut settled: ResMut<ServerSettled>) {
+fn forget_the_server(
+    mut joined: ResMut<Joined>,
+    mut settled: ResMut<ServerSettled>,
+    mut messages: ResMut<Messages<FromServer>>,
+) {
     *joined = Joined::default();
     *settled = ServerSettled::default();
+    // What it sent and hasn't been read yet is its world's, not the next's
+    // (playing again at once, as a mods reload does).
+    messages.clear();
 }
 
 /// A server that went (it stopped, or the network failed) leaves the

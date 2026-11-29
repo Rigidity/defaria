@@ -1813,13 +1813,20 @@ runs, and editing a mod takes effect without restarting:
 - Anything else (a definition changed, a file or a whole mod added or
   removed) loads every mod again. In single player the world restarts
   with the new content, where you were: it's saved, played again with
-  the new mods and loaded again around you, which takes a moment. Blocks
+  the new mods and loaded again around you, which takes as long as
+  joining the world (a few seconds at the default render distance). Blocks
   and items are saved by name, so everything comes back under the new
   content; a block or item no mod defines any more is gone (see
   `docs/world-format.md`). "Mods reloaded" shows in the chat.
 - Mods with errors (a typo mid-edit) aren't used: the errors are logged,
   the first shows in the chat, and the game plays on with the content it
   had until the files are fixed.
+- Mods that no longer define a block or item they did (a mod or a file
+  moved away, a branch switched) aren't used either: reloading would
+  delete every one of them from the world for good. The chat names
+  them; restart the game to play without them. A material deleted isn't
+  refused: the blocks and items made of it become the property's
+  default (plain stone, rather than marble).
 
 A world kept in memory (a headless run's) has nowhere to come back
 from, so it isn't reloaded. Playing on someone else's server, its mods

@@ -9,7 +9,7 @@
 //! already reloads those on its own (`voxel_material`, `script::reload`).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -29,11 +29,20 @@ impl FileStamps {
     /// The files under `dir` now. A folder that can't be read has none.
     pub fn scan(dir: &Path) -> Self {
         let mut stamps = Self::default();
-        stamps.add(dir);
+        stamps.add(dir, &mut BTreeSet::new());
         stamps
     }
 
-    fn add(&mut self, dir: &Path) {
+    /// Adds the files under `dir`, following links as loading does (a mod
+    /// linked in from elsewhere), each folder once (`seen`), so a link
+    /// back up doesn't go round for ever.
+    fn add(&mut self, dir: &Path, seen: &mut BTreeSet<PathBuf>) {
+        let Ok(real) = fs::canonicalize(dir) else {
+            return;
+        };
+        if !seen.insert(real) {
+            return;
+        }
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -43,11 +52,12 @@ impl FileStamps {
             if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
-            let Ok(metadata) = entry.metadata() else {
+            // The link's target's, not the link's own.
+            let Ok(metadata) = fs::metadata(&path) else {
                 continue;
             };
             if metadata.is_dir() {
-                self.add(&path);
+                self.add(&path, seen);
             } else if kind(&path).is_some() {
                 self.0
                     .insert(path, (metadata.modified().ok(), metadata.len()));
@@ -194,6 +204,21 @@ mod tests {
         fs::remove_file(dir.join("a/scripts/door.luau")).unwrap();
         assert!(settle(&mut watcher));
         write(&dir, "b/mod.json5", "{ id: 'b' }");
+        assert!(settle(&mut watcher));
+    }
+
+    /// A mod linked in from elsewhere loads, so it's watched too; a link
+    /// back up the folders doesn't go round for ever.
+    #[cfg(unix)]
+    #[test]
+    fn linked_folders_are_followed() {
+        let (dir, _) = mods();
+        let elsewhere = temp_folder(&format!("mod-watcher-linked-{}", rand_name()));
+        write(&elsewhere, "mod.json5", "{ id: 'b' }");
+        std::os::unix::fs::symlink(&elsewhere, dir.join("b")).unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("a/loop")).unwrap();
+        let mut watcher = ModWatcher::new(dir.clone());
+        write(&elsewhere, "mod.json5", "{ id: 'b', name: 'B' }");
         assert!(settle(&mut watcher));
     }
 

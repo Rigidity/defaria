@@ -9,19 +9,25 @@
 //!
 //! - At the menu, it simply replaces the client's.
 //! - Playing in single player, the world restarts with it, where it is:
-//!   the server saves the world and goes, the client swaps the content
-//!   in (`content_swap`) and a new server starts on the same world, which
-//!   the player rejoins where they were, looking where they looked. Block states are saved by name,
-//!   so every block, inventory and machine comes back under the new
-//!   numbering (see "Hot reloading mods" in `docs/decisions.md`). A
-//!   world kept in memory isn't saved anywhere it could come back from,
-//!   so it isn't reloaded.
+//!   the server saves the world and goes as leaving does, and play starts
+//!   again on the same world ([`ReloadWith`], put in place as play
+//!   starts, before the server does), which the player rejoins where they
+//!   were, looking where they looked. Block states are saved by name, so
+//!   every block, inventory and machine comes back under the new
+//!   numbering (see "Hot reloading mods" in `docs/decisions.md`).
 //! - Playing on someone else's server, the server's mods are in use; the
 //!   client's own new content is kept for when it leaves.
 //!
-//! Content with errors (a typo mid-edit) isn't used: the errors are
-//! logged and shown in the chat, and the content in use stays until the
-//! files are fixed, so a broken file never drops blocks from a world.
+//! What isn't put in place, and why, is said in the chat:
+//!
+//! - Content with errors (a typo mid-edit): the content in use stays until
+//!   the files are fixed.
+//! - Content that no longer defines a block or item the old content did
+//!   (a mod moved away, a file renamed, a branch switched): restarting
+//!   would drop every one of them from the world, for good, so it waits
+//!   for a restart of the game, which is deliberate.
+//! - A world kept in memory: it isn't saved anywhere it could come back
+//!   from.
 //!
 //! Only the windowed game watches ([`WatchMods`]), in dev builds, as only
 //! those reload images and scripts as they change; headless runs and tests
@@ -30,7 +36,7 @@
 
 use std::time::Duration;
 
-use bevy::prelude::*;
+use bevy::{prelude::*, time::common_conditions::on_real_timer};
 use defaria_client::{chat::ChatLog, content_swap::swap_content, session::GameState};
 use defaria_core::{
     chat::{ChatKind, ChatLine},
@@ -38,16 +44,32 @@ use defaria_core::{
     save::WorldFolder,
 };
 
-use crate::integrated::{IntegratedServer, ReloadWith, SinglePlayerContent};
+use crate::integrated::{IntegratedServer, SinglePlayerContent, start_server};
 
 /// How often the mods folder is looked at.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// How many of the blocks and items a reload would remove the chat names.
+const NAMED: usize = 3;
 
 pub struct ModReloadPlugin;
 
 impl Plugin for ModReloadPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, poll_mods.run_if(resource_exists::<WatchMods>));
+        app.add_systems(
+            Update,
+            (
+                start_watching.run_if(resource_added::<WatchMods>),
+                poll_mods
+                    .run_if(resource_exists::<Watching>)
+                    .run_if(on_real_timer(POLL_INTERVAL)),
+            )
+                .chain(),
+        )
+        .add_systems(
+            OnEnter(GameState::Playing),
+            restart_with_new_content.before(start_server),
+        )
+        .add_systems(OnEnter(GameState::Menu), swap_at_the_menu);
     }
 }
 
@@ -56,31 +78,28 @@ impl Plugin for ModReloadPlugin {
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct WatchMods;
 
-/// The client's mods folder being watched, and when it's next looked at.
+/// The client's mods folder, being watched.
 #[derive(Resource)]
-struct Watching {
-    watcher: ModWatcher,
-    timer: Timer,
+struct Watching(ModWatcher);
+
+/// Play is about to start again with this content (the mods were hot
+/// reloaded), in this world; or, if the client goes to the menu instead,
+/// the menu takes the content.
+#[derive(Resource)]
+pub struct ReloadWith {
+    pub content: Content,
+    pub folder: Option<WorldFolder>,
+}
+
+fn start_watching(mut commands: Commands, folder: Option<Res<ModsFolder>>) {
+    let folder = folder.map(|folder| folder.clone()).unwrap_or_default();
+    commands.insert_resource(Watching(ModWatcher::new(assets_dir().join(folder.0))));
 }
 
 fn poll_mods(world: &mut World) {
-    if !world.contains_resource::<Watching>() {
-        let folder = world
-            .get_resource::<ModsFolder>()
-            .cloned()
-            .unwrap_or_default();
-        world.insert_resource(Watching {
-            watcher: ModWatcher::new(assets_dir().join(&folder.0)),
-            timer: Timer::new(POLL_INTERVAL, TimerMode::Repeating),
-        });
-        return;
+    if world.resource_mut::<Watching>().0.poll() {
+        let _ = reload_mods(world);
     }
-    let delta = world.resource::<Time<Real>>().delta();
-    let mut watching = world.resource_mut::<Watching>();
-    if !watching.timer.tick(delta).just_finished() || !watching.watcher.poll() {
-        return;
-    }
-    let _ = reload_mods(world);
 }
 
 /// Loads the client's mods folder again and plays on with it
@@ -94,18 +113,14 @@ pub fn reload_mods(world: &mut World) -> Result<(), String> {
         .unwrap_or_default();
     info!("the mods in {} changed: loading them again", folder.0);
     let content = Content::load(&folder.0);
+    content.log();
     if let Some(first) = content.errors.first() {
-        for error in &content.errors {
-            error!("{error}");
-        }
         let more = match content.errors.len() - 1 {
             0 => String::new(),
             1 => " (and 1 more error)".into(),
             n => format!(" (and {n} more errors)"),
         };
-        let text = format!("Mods not reloaded: {first}{more}");
-        notice(world, ChatKind::Refused, text.clone());
-        return Err(text);
+        return refuse(world, format!("Mods not reloaded: {first}{more}"));
     }
     reload_content(world, content)
 }
@@ -113,12 +128,15 @@ pub fn reload_mods(world: &mut World) -> Result<(), String> {
 /// Puts `content` in place of what the client plays with, as the module
 /// docs say: at once at the menu, by restarting the world in single
 /// player (in the next frame's state transition), or once the client
-/// leaves another's server. A world kept in memory can't be reloaded:
-/// that's an error, and nothing changes.
+/// leaves another's server. What it won't put in place (see the module
+/// docs) is an error, and nothing changes.
 pub fn reload_content(world: &mut World, content: Content) -> Result<(), String> {
     let playing = world
         .get_resource::<State<GameState>>()
         .is_some_and(|state| *state.get() == GameState::Playing);
+    let leaving = world
+        .get_resource::<NextState<GameState>>()
+        .is_some_and(|next| matches!(next, NextState::Pending(GameState::Menu)));
     if let Some(mut own) = world.get_resource_mut::<SinglePlayerContent>() {
         own.0 = content;
         notice(
@@ -126,26 +144,104 @@ pub fn reload_content(world: &mut World, content: Content) -> Result<(), String>
             ChatKind::Notice,
             "Mods reloaded; this server's own are in use until you leave".into(),
         );
-    } else if !playing {
+        return Ok(());
+    }
+    if !playing {
         swap_content(world, content);
         info!("mods reloaded");
-    } else if world.contains_non_send::<IntegratedServer>() {
-        if !world.contains_resource::<WorldFolder>() {
-            let text = "Mods changed, but this world isn't saved anywhere, so it can't reload them";
-            notice(world, ChatKind::Refused, text.into());
-            return Err(text.into());
-        }
-        info!("restarting the world with the new mods");
-        world.insert_resource(ReloadWith(content));
-        world
-            .resource_mut::<NextState<GameState>>()
-            .set(GameState::Playing);
+        return Ok(());
     }
+    // On its way to the menu: the menu takes it.
+    if leaving {
+        world.insert_resource(ReloadWith {
+            content,
+            folder: None,
+        });
+        return Ok(());
+    }
+    if !world.contains_non_send::<IntegratedServer>() {
+        return refuse(
+            world,
+            "Mods changed, but there's no world here to reload".into(),
+        );
+    }
+    let Some(folder) = world.get_resource::<WorldFolder>().cloned() else {
+        return refuse(
+            world,
+            "Mods changed, but this world isn't saved anywhere, so it can't reload them".into(),
+        );
+    };
+    let removed = removed_ids(world.resource::<Content>(), &content);
+    if !removed.is_empty() {
+        let mut names = removed[..removed.len().min(NAMED)].join(", ");
+        if removed.len() > NAMED {
+            names += &format!(" and {} more", removed.len() - NAMED);
+        }
+        return refuse(
+            world,
+            format!(
+                "Mods not reloaded: it would remove {names} from this world for good. \
+                 Restart the game to play without them"
+            ),
+        );
+    }
+    info!("restarting the world with the new mods");
+    world.insert_resource(ReloadWith {
+        content,
+        folder: Some(folder),
+    });
+    world
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Playing);
     Ok(())
 }
 
+/// The ids of the blocks and items `old` defines and `new` doesn't, in
+/// order, each once.
+fn removed_ids(old: &Content, new: &Content) -> Vec<String> {
+    let blocks = (old.blocks.iter().map(|block| &block.id))
+        .filter(|id| !new.blocks.iter().any(|block| &block.id == *id));
+    let items = (old.items.iter().map(|item| &item.id))
+        .filter(|id| !new.items.iter().any(|item| &item.id == *id));
+    let mut removed: Vec<String> = Vec::new();
+    for id in blocks.chain(items) {
+        if !removed.contains(id) {
+            removed.push(id.clone());
+        }
+    }
+    removed
+}
+
+/// Play starting again after a reload: the world it was in, and the new
+/// content, in place before the server starts.
+fn restart_with_new_content(world: &mut World) {
+    let Some(ReloadWith { content, folder }) = world.remove_resource::<ReloadWith>() else {
+        return;
+    };
+    if let Some(folder) = folder {
+        world.insert_resource(folder);
+    }
+    swap_content(world, content);
+    notice(world, ChatKind::Notice, "Mods reloaded".into());
+}
+
+/// At the menu after all (the player left as the mods reloaded): the
+/// menu takes the new content.
+fn swap_at_the_menu(world: &mut World) {
+    if let Some(reload) = world.remove_resource::<ReloadWith>() {
+        swap_content(world, reload.content);
+        info!("mods reloaded");
+    }
+}
+
+/// Shows `text` in the chat as refused, and returns it as the error.
+fn refuse(world: &mut World, text: String) -> Result<(), String> {
+    notice(world, ChatKind::Refused, text.clone());
+    Err(text)
+}
+
 /// Shows `text` in the chat, as the server's.
-pub(crate) fn notice(world: &mut World, kind: ChatKind, text: String) {
+fn notice(world: &mut World, kind: ChatKind, text: String) {
     info!("{text}");
     let now = world.resource::<Time<Real>>().elapsed_secs();
     if let Some(mut log) = world.get_resource_mut::<ChatLog>() {
@@ -157,5 +253,27 @@ pub(crate) fn notice(world: &mut World, kind: ChatKind, text: String) {
             },
             now,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use defaria_core::testing::test_content;
+
+    use super::*;
+
+    #[test]
+    fn removed_blocks_and_items_are_named_once() {
+        let old = test_content(&[
+            (
+                "blocks/gone.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:glass" } }"#,
+            ),
+            ("items/gone.json5", r#"{ texture: "fixture:glass" }"#),
+        ]);
+        let new = test_content(&[]);
+        assert_eq!(removed_ids(&old, &new), vec!["test:gone".to_string()]);
+        assert!(removed_ids(&new, &old).is_empty(), "adding removes nothing");
+        assert!(removed_ids(&new, &new).is_empty());
     }
 }

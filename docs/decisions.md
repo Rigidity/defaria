@@ -25,15 +25,24 @@ players are saved by name, so the saved world is the remapping: no
 system needs to know the numbering changed. The player's look was added
 to the player file for this, so the player comes back facing the same
 way. Content with errors isn't used, so a typo can't drop blocks from a
-world. A world kept in memory isn't reloaded (it has no save to come
-back from).
+world; nor is content that no longer defines a block or item the old
+content did (a mod moved away for a moment, a branch switched): that
+would delete them from the world for good, so it waits for the player
+to restart the game, which is deliberate. A property value that goes (a
+material deleted) isn't refused: its blocks and items come back in
+their default state, as after a restart. A world kept in memory isn't
+reloaded (it has no save to come back from).
 
-**What's wrong with it.** A reload takes a second or two (the world
-loads again around the player, behind the fog), and anything not saved
-goes: replicated entities' in-between states, open screens, the chat.
-A dedicated server, and its clients, don't reload. The folder is
-scanned on the main thread (a few hundred files: well under a
-millisecond).
+**What's wrong with it.** A reload empties the view and loads the world
+again from scratch, as slowly as joining it: about 2 seconds at a
+render distance of 8 chunks, 8 at the default 16. What isn't saved
+starts afresh (replicated entities, fluid in flight, scripts' state);
+open screens and the chat stay. A dedicated server, and its clients,
+don't reload. The folder is scanned on the main thread (a few hundred
+files: well under a millisecond). Every reload drops the old server
+app, and Bevy's file watcher thread panics (harmlessly; play goes on)
+if a file under `assets/` changes in the moment its app goes, as it
+can when leaving a world on `main` too.
 
 **Revisit** when reloads need to be seamless (a modder iterating on
 something big), or for servers: remap the loaded chunks and every cached

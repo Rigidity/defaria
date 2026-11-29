@@ -40,7 +40,9 @@ pub fn swap_content(world: &mut World, content: Content) -> Option<Content> {
         }
         world.insert_resource(icons);
     }
-    if world.contains_resource::<ScriptRuntime>() {
+    // Removed first, so the new one counts as added (`script::reload`
+    // watches its scripts then).
+    if world.remove_resource::<ScriptRuntime>().is_some() {
         let runtime = ScriptRuntime::from_world(world);
         world.insert_resource(runtime);
     }

@@ -1,9 +1,15 @@
 //! Hot reloading mods while a world is played (`mod_reload`).
+//!
+//! The game's script is kept going throughout ([`play_until`]): a
+//! headless run's script that ends exits the game, which stops and saves
+//! the world, and the reload must be what saves it here.
+
+use std::{path::Path, time::Duration};
 
 use bevy::prelude::*;
 use defaria_client::{chat::ChatLog, session::GameState};
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, ModsFolder, TEST_MODS_DIR, assets_dir},
     player::{LocalPlayer, Look},
     save::{DataFolder, WorldFolder},
     testing::{temp_folder, test_mods},
@@ -11,13 +17,23 @@ use defaria_core::{
 };
 
 use crate::{
-    headless::{Script, run_more, runner::ScriptRunner, server, test_game},
-    mod_reload::reload_content,
+    headless::{Script, runner::ScriptRunner, server, server_world, test_app::run_game, test_game},
+    mod_reload::{WatchMods, reload_content},
 };
 
 const STONE: &str = "fixture:stone";
-/// Where the test puts its stone: in the air, near the camera.
+/// Where the tests put their stone: in the air, near the camera.
 const POS: IVec3 = IVec3::new(8, 95, 12);
+/// A block for the fixture mod that sorts before stone, so stone and
+/// everything after it are numbered one state higher with it.
+const FIRST: (&str, &str) = (
+    "blocks/aaa.json5",
+    r#"{ model: "cube", textures: { all: "glass" } }"#,
+);
+/// How long a test waits for something that takes real time (the watcher
+/// looks at the files by the clock): long, for a busy CI machine; a
+/// passing test is done as soon as it happens.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// The block at `pos` in `world`'s chunks (the client's or the server's).
 fn voxel(world: &mut World, pos: IVec3) -> BlockState {
@@ -29,24 +45,30 @@ fn voxel(world: &mut World, pos: IVec3) -> BlockState {
         .map_or(BlockState::AIR, |(_, chunk)| chunk.at(local))
 }
 
-/// The test mods without the bluebell, which comes before stone, so
-/// stone and everything after it are numbered one state lower.
-fn without_the_bluebell() -> Content {
+/// The test mods, with `change` made to the fixture's files.
+fn changed_fixture(
+    change: impl FnOnce(&mut std::collections::BTreeMap<String, String>),
+) -> Content {
     let mut mods = test_mods(&[]);
     let fixture = mods
         .iter_mut()
         .find(|m| m.dir.ends_with("fixture"))
         .unwrap();
-    for file in ["blocks/bluebell.json5", "items/bluebell.json5"] {
-        assert!(fixture.files.remove(file).is_some(), "no {file}");
-    }
+    change(&mut fixture.files);
     let content = Content::from_mods(mods);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     content
 }
 
+/// The test mods with [`FIRST`] added.
+fn with_a_first_block() -> Content {
+    changed_fixture(|files| {
+        files.insert(FIRST.0.into(), FIRST.1.into());
+    })
+}
+
 /// Where the local player's feet are, and which way it looks.
-fn local_feet(app: &mut App) -> (Vec3, Look) {
+fn local_player(app: &mut App) -> (Vec3, Look) {
     let mut players = app
         .world_mut()
         .query_filtered::<(&Transform, &Look), With<LocalPlayer>>();
@@ -54,73 +76,132 @@ fn local_feet(app: &mut App) -> (Vec3, Look) {
     (transform.translation, *look)
 }
 
-/// In a world on disk: new content restarts the world with it, where the
-/// player was. The block placed before comes back as the same block,
-/// numbered as the new content numbers it, on both sides.
-#[test]
-fn reloading_restarts_the_world_with_the_new_content() {
+fn chat_says(app: &App, start: &str) -> bool {
+    app.world()
+        .resource::<ChatLog>()
+        .lines
+        .iter()
+        .any(|(line, _)| line.text.starts_with(start))
+}
+
+/// The test game, playing a world in a folder of its own named `name`,
+/// its script not yet started.
+fn game_on_disk(name: &str) -> App {
     let mut app = test_game(Script::parse("wait 1").unwrap());
-    app.insert_resource(WorldFolder(temp_folder("mod-reload")))
-        .insert_resource(DataFolder(temp_folder("mod-reload-data")));
-    run_more(
-        &mut app,
-        &format!(
-            "camera 8.5 100.5 8.5 70 -40\nsettle\nfill {x} {y} {z} {x} {y} {z} stone\nwait 2",
-            x = POS.x,
-            y = POS.y,
-            z = POS.z,
-        ),
-    );
-    let old = app
+    app.insert_resource(WorldFolder(temp_folder(name)))
+        .insert_resource(DataFolder(temp_folder(&format!("{name}-data"))));
+    app
+}
+
+/// Runs `script` on `app`, then steps it until `done`, for at most
+/// [`PATIENCE`] of real time, its script waiting meanwhile, so it never
+/// ends.
+fn play_until(app: &mut App, script: &str, mut done: impl FnMut(&mut App) -> bool) {
+    let script = Script::parse(&format!("{script}\nwait 1000000")).unwrap();
+    let mut runner = app.world_mut().resource_mut::<ScriptRunner>();
+    runner.commands.clear();
+    runner.commands.extend(script.commands);
+    let start = std::time::Instant::now();
+    while !done(app) {
+        assert!(start.elapsed() < PATIENCE, "it never happened");
+        assert!(app.should_exit().is_none(), "the game exited");
+        app.update();
+    }
+}
+
+/// Steps `app` `frames` frames, its script waiting.
+fn play_frames(app: &mut App, frames: u32) {
+    let mut stepped = 0;
+    play_until(app, "", |_| {
+        stepped += 1;
+        stepped > frames
+    });
+}
+
+/// Settles around the camera, fills [`POS`] with stone and steps until
+/// the client has it: the scene the tests reload.
+fn build_the_scene(app: &mut App) -> BlockState {
+    let stone = app
         .world()
         .resource::<Content>()
         .default_state(STONE)
         .unwrap();
-    assert_eq!(voxel(server(&mut app), POS), old);
-    assert_eq!(voxel(app.world_mut(), POS), old);
-    let feet = local_feet(&mut app);
+    let script = format!(
+        "camera 8.5 100.5 8.5 70 -40\nsettle\nfill {x} {y} {z} {x} {y} {z} stone",
+        x = POS.x,
+        y = POS.y,
+        z = POS.z,
+    );
+    play_until(app, &script, |app| voxel(app.world_mut(), POS) == stone);
+    stone
+}
 
-    let content = without_the_bluebell();
+/// Steps until the reload has restarted the world and the client has the
+/// stone back, numbered as `new`.
+fn until_reloaded(app: &mut App, new: BlockState) {
+    play_until(app, "", |app| {
+        chat_says(app, "Mods reloaded") && voxel(app.world_mut(), POS) == new
+    });
+}
+
+/// In a world on disk: new content restarts the world with it, where the
+/// player was and looking where it looked. The block placed before comes
+/// back as the same block, numbered as the new content numbers it, on
+/// both sides.
+#[test]
+fn reloading_restarts_the_world_with_the_new_content() {
+    let mut app = game_on_disk("mod-reload");
+    let old = build_the_scene(&mut app);
+    let before = local_player(&mut app);
+
+    let content = with_a_first_block();
     let new = content.default_state(STONE).unwrap();
     assert_ne!(new, old, "the test needs stone to be numbered differently");
     reload_content(app.world_mut(), content).unwrap();
-    run_more(&mut app, "wait 1\nsettle\nwait 2");
+    until_reloaded(&mut app, new);
 
-    assert_eq!(
-        *app.world().resource::<State<GameState>>().get(),
-        GameState::Playing
-    );
     for content in [
         app.world().resource::<Content>(),
-        crate::headless::server_world(&app).resource::<Content>(),
+        server_world(&app).resource::<Content>(),
     ] {
         assert_eq!(content.default_state(STONE), Some(new));
-        assert_eq!(content.block_state("fixture:bluebell", &[]), None);
+        assert!(content.block("fixture:aaa").is_some());
     }
     assert_eq!(voxel(server(&mut app), POS), new);
-    assert_eq!(voxel(app.world_mut(), POS), new);
-    // Back where it was (it was flying, so it hasn't fallen), looking
-    // the same way.
-    let (after, look) = local_feet(&mut app);
-    assert!(after.distance(feet.0) < 0.5);
+    // Back where it was (it was flying, so it hasn't fallen), looking the
+    // same way.
+    play_frames(&mut app, 30);
+    let (feet, look) = local_player(&mut app);
+    assert!(feet.distance(before.0) < 0.5, "{feet} {}", before.0);
     assert!(
-        (look.yaw - feet.1.yaw).abs() < 1e-5,
+        (look.yaw - before.1.yaw).abs() < 1e-5,
         "{look:?} {:?}",
-        feet.1
+        before.1
     );
     assert!(
-        (look.pitch - feet.1.pitch).abs() < 1e-5,
+        (look.pitch - before.1.pitch).abs() < 1e-5,
         "{look:?} {:?}",
-        feet.1
+        before.1
     );
-    let log = app.world().resource::<ChatLog>();
-    assert!(
-        log.lines
-            .iter()
-            .any(|(line, _)| line.text == "Mods reloaded"),
-        "{:?}",
-        log.lines
-    );
+}
+
+/// Content that no longer defines a block the world may hold isn't put
+/// in place: restarting would drop it from the world for good.
+#[test]
+fn a_reload_that_removes_blocks_is_refused() {
+    let mut app = game_on_disk("mod-reload-removes");
+    let stone = build_the_scene(&mut app);
+    let before = app.world().resource::<Content>().fingerprint();
+    let without = changed_fixture(|files| {
+        files.remove("blocks/bluebell.json5");
+        files.remove("items/bluebell.json5");
+    });
+    let error = reload_content(app.world_mut(), without).unwrap_err();
+    assert!(error.contains("fixture:bluebell"), "{error}");
+    assert!(chat_says(&app, "Mods not reloaded"));
+    play_frames(&mut app, 10);
+    assert_eq!(app.world().resource::<Content>().fingerprint(), before);
+    assert_eq!(voxel(server(&mut app), POS), stone);
 }
 
 /// A world kept in memory has nowhere to come back from: it plays on
@@ -128,10 +209,10 @@ fn reloading_restarts_the_world_with_the_new_content() {
 #[test]
 fn a_world_in_memory_keeps_its_content() {
     let mut app = test_game(Script::parse("wait 1").unwrap());
-    run_more(&mut app, "wait 1");
+    play_frames(&mut app, 20);
     let before = app.world().resource::<Content>().fingerprint();
-    assert!(reload_content(app.world_mut(), without_the_bluebell()).is_err());
-    run_more(&mut app, "wait 2");
+    assert!(reload_content(app.world_mut(), with_a_first_block()).is_err());
+    play_frames(&mut app, 10);
     assert_eq!(app.world().resource::<Content>().fingerprint(), before);
     assert_eq!(server(&mut app).resource::<Content>().fingerprint(), before);
 }
@@ -140,19 +221,53 @@ fn a_world_in_memory_keeps_its_content() {
 #[test]
 fn at_the_menu_the_content_is_replaced() {
     let mut app = test_game(Script::parse("wait 1").unwrap());
-    run_more(&mut app, "wait 1");
+    play_frames(&mut app, 5);
     app.world_mut()
         .resource_mut::<NextState<GameState>>()
         .set(GameState::Menu);
     app.update();
-    let content = without_the_bluebell();
+    let content = with_a_first_block();
     let fingerprint = content.fingerprint();
     reload_content(app.world_mut(), content).unwrap();
     assert_eq!(app.world().resource::<Content>().fingerprint(), fingerprint);
 }
 
+/// Leaving for the menu in the same frame as a reload goes to the menu,
+/// which takes the new content and forgets the world.
+#[test]
+fn leaving_as_the_mods_reload_goes_to_the_menu() {
+    let mut app = game_on_disk("mod-reload-leaving");
+    build_the_scene(&mut app);
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Menu);
+    let content = with_a_first_block();
+    let fingerprint = content.fingerprint();
+    reload_content(app.world_mut(), content).unwrap();
+    app.update();
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Menu
+    );
+    assert_eq!(app.world().resource::<Content>().fingerprint(), fingerprint);
+    assert!(!app.world().contains_resource::<WorldFolder>());
+    assert!(!app.world().contains_non_send::<crate::IntegratedServer>());
+}
+
+/// The `reload-mods` command reloads a world on disk; in a world kept in
+/// memory it fails the run.
+#[test]
+fn the_reload_mods_command_reloads() {
+    let mut app = game_on_disk("mod-reload-command");
+    play_until(&mut app, "settle\nreload-mods", |app| {
+        chat_says(app, "Mods reloaded")
+    });
+    let (_, exit) = run_game("settle\nreload-mods\nwait 5");
+    assert!(exit.is_error(), "a world in memory can't reload");
+}
+
 /// Copies the folder `from` into `to`, as it is.
-fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+fn copy_folder(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -165,85 +280,34 @@ fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
     }
 }
 
-/// Runs `script` on `app`, then steps it until `done`, for at most ten
-/// seconds of real time (the watcher looks at the files by the clock, not
-/// by frames), its script waiting meanwhile: one that ends exits the
-/// game, stopping its server.
-fn play_until(app: &mut App, script: &str, mut done: impl FnMut(&mut App) -> bool) {
-    let script = Script::parse(&format!("{script}\nwait 1000000")).unwrap();
-    app.world_mut()
-        .resource_mut::<ScriptRunner>()
-        .commands
-        .extend(script.commands);
-    let start = std::time::Instant::now();
-    while !done(app) {
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(10),
-            "it never happened"
-        );
-        app.update();
-    }
-}
-
-fn chat_says(app: &App, start: &str) -> bool {
-    app.world()
-        .resource::<ChatLog>()
-        .lines
-        .iter()
-        .any(|(line, _)| line.text.starts_with(start))
-}
-
 /// Through the watcher, on a copy of the test mods: a broken file is
-/// reported and changes nothing; fixing it and removing a block reloads
-/// the world with the block gone.
+/// reported and changes nothing; fixing it reloads the world with it, the
+/// stone renumbered on both sides.
 #[test]
 fn editing_the_mods_on_disk_reloads_them() {
     let mods = temp_folder("mod-reload-watched").join("mods");
-    copy_folder(
-        &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
-        &mods,
-    );
-    let mut app = test_game(Script::parse("wait 1").unwrap());
+    copy_folder(&assets_dir().join(TEST_MODS_DIR), &mods);
+    let mut app = game_on_disk("mod-reload-watched-world");
     // An absolute folder reads as it is, wherever `assets/` is.
-    app.insert_resource(defaria_core::content::ModsFolder(
-        mods.to_string_lossy().into_owned(),
-    ))
-    .insert_resource(crate::mod_reload::WatchMods)
-    .insert_resource(WorldFolder(temp_folder("mod-reload-watched-world")))
-    .insert_resource(DataFolder(temp_folder("mod-reload-watched-data")));
-    let fill = format!(
-        "camera 8.5 100.5 8.5 0 -60\nsettle\nfill {x} {y} {z} {x} {y} {z} stone",
-        x = POS.x,
-        y = POS.y,
-        z = POS.z,
-    );
-    let old = app
-        .world()
-        .resource::<Content>()
-        .default_state(STONE)
-        .unwrap();
-    play_until(&mut app, &fill, |app| voxel(app.world_mut(), POS) == old);
+    app.insert_resource(ModsFolder(mods.to_string_lossy().into_owned()))
+        .insert_resource(WatchMods);
+    let old = build_the_scene(&mut app);
     let before = app.world().resource::<Content>().fingerprint();
 
-    let block = mods.join("fixture/blocks/bluebell.json5");
+    let block = mods.join("fixture").join(FIRST.0);
     std::fs::write(&block, "{ this isn't json5").unwrap();
     play_until(&mut app, "", |app| chat_says(app, "Mods not reloaded"));
     assert_eq!(app.world().resource::<Content>().fingerprint(), before);
 
-    std::fs::remove_file(&block).unwrap();
-    std::fs::remove_file(mods.join("fixture/items/bluebell.json5")).unwrap();
-    let new = without_the_bluebell().default_state(STONE).unwrap();
+    std::fs::write(&block, FIRST.1).unwrap();
+    let new = with_a_first_block().default_state(STONE).unwrap();
     assert_ne!(new, old);
-    // The stone comes back, as the new content numbers it.
-    play_until(&mut app, "", |app| {
-        chat_says(app, "Mods reloaded") && voxel(app.world_mut(), POS) == new
-    });
+    until_reloaded(&mut app, new);
     assert_eq!(voxel(server(&mut app), POS), new);
     for content in [
         app.world().resource::<Content>(),
-        crate::headless::server_world(&app).resource::<Content>(),
+        server_world(&app).resource::<Content>(),
     ] {
-        assert_eq!(content.block_state("fixture:bluebell", &[]), None);
-        assert_eq!(content.default_state(STONE), Some(new));
+        assert!(content.block("fixture:aaa").is_some());
     }
 }

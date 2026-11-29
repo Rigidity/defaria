@@ -148,7 +148,9 @@ changes.
    the CPU time of each system in it, render world's too) and
    `settle` (wait for the world around the camera to load and clear of fog,
    after a `camera` jump somewhere new, and print how many frames and
-   seconds that took) and `memory` (what the loaded chunks hold: how many,
+   seconds that took) and `reload-mods` (load the mods folder again and
+   restart the world with it, as editing a mod does in the windowed
+   game; needs `--world`) and `memory` (what the loaded chunks hold: how many,
    how many are one block or light throughout, the bytes of their blocks,
    light, fluid and meshes, what the meshes sent the GPU (bytes a face
    and a chunk), and how many chunks of one value are still kept

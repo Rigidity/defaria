@@ -249,13 +249,28 @@ fn the_game_swaps_in_a_servers_content_and_back() {
     let (server_table, expected) = faces(&mut app);
     assert_eq!(server_table, expected);
 
-    // Leaving, it has its own again.
+    // Its own mods hot reloading meanwhile change nothing here: the
+    // server's are in use.
+    let reloaded = defaria_core::testing::test_content(&[(
+        "blocks/extra.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:glass" } }"#,
+    )]);
+    let reloaded_fingerprint = reloaded.fingerprint();
+    assert_ne!(reloaded_fingerprint, own);
+    crate::mod_reload::reload_content(app.world_mut(), reloaded).unwrap();
+    app.update();
+    assert_eq!(
+        app.world().resource::<Content>().fingerprint(),
+        content.fingerprint()
+    );
+
+    // Leaving, it has its own again, as they reloaded.
     app.world_mut()
         .resource_mut::<NextState<GameState>>()
         .set(GameState::Menu);
     app.update();
     let back = app.world().resource::<Content>();
-    assert_eq!(back.fingerprint(), own);
+    assert_eq!(back.fingerprint(), reloaded_fingerprint);
     assert!(back.block("test:tinted").is_none());
     assert!(!scripts(&app).contains(&"test:greet".to_string()));
     // (Mod `test`'s block reuses a cube and texture of the fixture's, so
