@@ -1,0 +1,7 @@
+// The handle under the head.
+{
+  layers: [
+    { image: "items/pickaxe_handle", material: "$handle" },
+    { image: "items/pickaxe_head", material: "$head" },
+  ],
+}
