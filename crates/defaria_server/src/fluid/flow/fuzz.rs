@@ -1,0 +1,310 @@
+//! Random scenes, flowing with random edits, budgets and step lengths:
+//! fluid is never made or lost (but by reactions and blocks placed into
+//! it), every scene settles, and [`might_move`] wakes exactly the cells
+//! that would move.
+//!
+//! `FUZZ_N` sets how many scenes (200 by default), `FUZZ_START` the first,
+//! and `FUZZ_SEED` runs one scene by its seed, as a failure prints it:
+//! `FUZZ_N=6000 cargo nextest run -p defaria_server flow::fuzz`.
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+
+use defaria_core::{content::BlockState, perlin::splitmix64};
+
+use super::tests::{Grid, WATER, fluids};
+use super::{Cell, CellView, Cells, Plan, Reaction, Simulation, fall, might_move, push_aside};
+
+const LAVA: BlockState = BlockState(2);
+const STONE: BlockState = BlockState(9);
+
+/// Lava meeting water turns to stone.
+const COOLS: Reaction = Reaction {
+    fluid: LAVA,
+    makes: STONE,
+    at_least: 500,
+    uses: 250,
+};
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: u32) -> u32 {
+        (splitmix64(&mut self.0) % n as u64) as u32
+    }
+
+    fn pick(&mut self, cells: &[IVec3]) -> IVec3 {
+        cells[self.below(cells.len() as u32) as usize]
+    }
+
+    fn fluid(&mut self) -> BlockState {
+        if self.below(3) == 0 { LAVA } else { WATER }
+    }
+}
+
+fn total(grid: &Grid) -> u64 {
+    grid.total(WATER) + grid.total(LAVA)
+}
+
+fn fluid_cells(grid: &Grid) -> Vec<IVec3> {
+    let mut cells: Vec<IVec3> = grid
+        .cells
+        .iter()
+        .filter(|(_, cell)| matches!(cell, Cell::Fluid(..)))
+        .map(|(pos, _)| *pos)
+        .collect();
+    cells.sort_by_key(|pos| (pos.y, pos.x, pos.z));
+    cells
+}
+
+/// The fluid cells [`might_move`] says might move, as a chunk load asks,
+/// a plan for each fluid shared by its cells.
+fn movers(grid: &Grid) -> Vec<IVec3> {
+    let mut plans: HashMap<BlockState, Plan> = HashMap::new();
+    fluid_cells(grid)
+        .into_iter()
+        .filter(|&pos| {
+            let Some(Cell::Fluid(kind, ..)) = grid.cell(pos) else {
+                unreachable!("a fluid cell");
+            };
+            might_move(
+                grid,
+                fluids(kind).unwrap(),
+                pos,
+                plans.entry(kind).or_default(),
+            )
+        })
+        .collect()
+}
+
+/// A box of air, slabs' rooms and blocks, some of it unloaded, with full
+/// bodies of water and lava and some partial cells of them; and its cells
+/// that aren't blocks, for edits.
+fn scene(rng: &mut Rng) -> (Grid, Vec<IVec3>) {
+    let mut grid = Grid::default();
+    if rng.below(2) == 0 {
+        grid.reactions = vec![(LAVA, WATER, COOLS)];
+    }
+    let size = IVec3::new(
+        3 + rng.below(7) as i32,
+        2 + rng.below(6) as i32,
+        1 + rng.below(7) as i32,
+    );
+    for x in 0..size.x {
+        for y in 0..size.y {
+            for z in 0..size.z {
+                let cell = match rng.below(14) {
+                    0..3 => continue,
+                    3 => Cell::Open(500),
+                    4 => Cell::Open(900),
+                    5 => Cell::Open(200),
+                    _ => Cell::OPEN,
+                };
+                grid.cells.insert(IVec3::new(x, y, z), cell);
+            }
+        }
+    }
+    let mut open: Vec<IVec3> = grid.cells.keys().copied().collect();
+    open.sort_by_key(|pos| (pos.x, pos.y, pos.z));
+    if open.is_empty() {
+        return (grid, open);
+    }
+    for _ in 0..rng.below(4) {
+        let pos = rng.pick(&open);
+        grid.unloaded.insert(pos);
+    }
+    for _ in 0..rng.below(3) {
+        let corner = rng.pick(&open);
+        let kind = rng.fluid();
+        let far = corner
+            + IVec3::new(
+                rng.below(4) as i32,
+                rng.below(3) as i32,
+                rng.below(4) as i32,
+            );
+        for x in corner.x..=far.x {
+            for y in corner.y..=far.y {
+                for z in corner.z..=far.z {
+                    let pos = IVec3::new(x, y, z);
+                    if let (false, Some(&Cell::Open(room))) =
+                        (grid.unloaded.contains(&pos), grid.cells.get(&pos))
+                    {
+                        grid.cells.insert(pos, Cell::Fluid(kind, room, room));
+                    }
+                }
+            }
+        }
+    }
+    for _ in 0..rng.below(10) + 1 {
+        let pos = rng.pick(&open);
+        let kind = rng.fluid();
+        if let (false, Some(&Cell::Open(room))) =
+            (grid.unloaded.contains(&pos), grid.cells.get(&pos))
+        {
+            let amount = rng.below(room as u32) as u16 + 1;
+            grid.cells.insert(pos, Cell::Fluid(kind, amount, room));
+        }
+    }
+    (grid, open)
+}
+
+/// One edit, as the server makes it: a block placed (pushing its fluid
+/// aside) or broken, a cell loaded or unloaded, or water poured. Returns
+/// what it lost and what it added.
+fn edit(grid: &mut Grid, sim: &mut Simulation, rng: &mut Rng, open: &[IVec3]) -> (u64, u64) {
+    let pos = rng.pick(open);
+    match rng.below(4) {
+        0 if !grid.unloaded.contains(&pos) => {
+            let cell = grid.cell(pos);
+            grid.cells.insert(pos, Cell::Closed);
+            let mut lost = 0;
+            if let Some(Cell::Fluid(kind, amount, _)) = cell {
+                let (deleted, into) = push_aside(grid, pos, kind, amount);
+                for at in into {
+                    sim.wake_around(grid, at);
+                }
+                lost = deleted as u64;
+            }
+            sim.wake_around(grid, pos);
+            (lost, 0)
+        }
+        1 if !grid.unloaded.contains(&pos) && grid.cell(pos) == Some(Cell::Closed) => {
+            grid.cells.insert(pos, Cell::OPEN);
+            sim.wake_around(grid, pos);
+            (0, 0)
+        }
+        2 => {
+            if grid.unloaded.remove(&pos) {
+                sim.wake_around(grid, pos);
+            } else if !matches!(grid.cell(pos), Some(Cell::Fluid(..))) {
+                grid.unloaded.insert(pos);
+            }
+            (0, 0)
+        }
+        3 => {
+            let Some(Cell::Open(room)) = grid.cell(pos) else {
+                return (0, 0);
+            };
+            let amount = rng.below(room as u32) as u16 + 1;
+            grid.set(pos, Cell::Fluid(WATER, amount, room));
+            sim.wake_around(grid, pos);
+            (0, amount as u64)
+        }
+        _ => (0, 0),
+    }
+}
+
+/// Waking every fluid cell of `grid` and waking only those [`might_move`]
+/// says might move step the same, a tick each from fresh simulations,
+/// once nothing is falling (a chunk loads with its fluid at rest).
+fn wakes_agree(grid: &Grid, seed: u64, tick: usize) {
+    let mut meetings = Vec::new();
+    let falling = fluid_cells(grid).into_iter().any(|pos| {
+        let Some(Cell::Fluid(kind, ..)) = grid.cell(pos) else {
+            unreachable!("a fluid cell");
+        };
+        fall(grid, fluids(kind).unwrap(), pos, &mut meetings).is_some()
+    });
+    if falling || !meetings.is_empty() {
+        return;
+    }
+    let (mut all, mut some) = (grid.clone(), grid.clone());
+    let (mut all_sim, mut some_sim) = (Simulation::default(), Simulation::default());
+    for pos in fluid_cells(grid) {
+        all_sim.wake(&all, pos);
+    }
+    for pos in movers(grid) {
+        some_sim.wake(&some, pos);
+    }
+    all_sim.tick(&mut all, fluids, 0.05, usize::MAX);
+    some_sim.tick(&mut some, fluids, 0.05, usize::MAX);
+    let differ: Vec<_> = all
+        .cells
+        .iter()
+        .filter(|(pos, cell)| some.cells.get(*pos) != Some(*cell))
+        .map(|(pos, cell)| (*pos, grid.cell(*pos), *cell, some.cell(*pos)))
+        .collect();
+    assert!(
+        differ.is_empty(),
+        "seed {seed:#x}, tick {tick}: waking all and waking movers differ \
+         (where, before, all woken, movers woken): {differ:?}"
+    );
+}
+
+/// Runs the scene `seed` makes until it settles, checking as it goes.
+fn run(seed: u64) {
+    let mut rng = Rng(seed);
+    let (mut grid, open) = scene(&mut rng);
+    if open.is_empty() {
+        return;
+    }
+    let mut sim = Simulation::default();
+    for pos in fluid_cells(&grid) {
+        sim.wake(&grid, pos);
+    }
+    let mut expected = total(&grid);
+    let mut reacted = 0;
+    let seconds = [0.004, 1.0 / 60.0, 0.05, 0.25][rng.below(4) as usize];
+    let budget = [1, 3, 7, 50, 400, usize::MAX][rng.below(6) as usize];
+    let mut edits: Vec<usize> = (0..rng.below(3)).map(|_| rng.below(300) as usize).collect();
+    edits.sort();
+    let check_until = rng.below(200) as usize;
+    let mut tick = 0;
+    loop {
+        if tick % 7 == 0 && tick <= check_until * 3 {
+            wakes_agree(&grid, seed, tick);
+        }
+        while edits.first() == Some(&tick) {
+            edits.remove(0);
+            let (lost, added) = edit(&mut grid, &mut sim, &mut rng, &open);
+            expected = expected + added - lost;
+        }
+        if sim.active() == 0 && edits.is_empty() && tick > check_until {
+            break;
+        }
+        reacted += sim.tick(&mut grid, fluids, seconds, budget).reacted;
+        assert_eq!(
+            total(&grid) + reacted,
+            expected,
+            "seed {seed:#x}, tick {tick}: fluid made or lost"
+        );
+        tick += 1;
+        assert!(
+            tick <= 400_000,
+            "seed {seed:#x}: never settled, {:?} active",
+            sim.active_cells()
+        );
+    }
+    let movers = movers(&grid);
+    assert!(
+        movers.is_empty(),
+        "seed {seed:#x}: settled, but might_move says {movers:?} might move"
+    );
+    // And woken, nothing moves.
+    let before = grid.cells.clone();
+    for pos in fluid_cells(&grid) {
+        sim.wake(&grid, pos);
+    }
+    for _ in 0..40 {
+        sim.tick(&mut grid, fluids, 0.25, usize::MAX);
+    }
+    assert!(
+        grid.cells == before,
+        "seed {seed:#x}: settled, but moved when woken"
+    );
+}
+
+#[test]
+fn random_scenes_conserve_settle_and_wake_what_moves() {
+    let var = |name: &str| std::env::var(name).ok();
+    if let Some(seed) = var("FUZZ_SEED") {
+        run(u64::from_str_radix(seed.trim_start_matches("0x"), 16).expect("a hex seed"));
+        return;
+    }
+    let n: u64 = var("FUZZ_N").and_then(|n| n.parse().ok()).unwrap_or(200);
+    let start: u64 = var("FUZZ_START").and_then(|n| n.parse().ok()).unwrap_or(0);
+    for i in start..start + n {
+        run(0xC0FFEE ^ (i * 0x9E37_79B9));
+    }
+}

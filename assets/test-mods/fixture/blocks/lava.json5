@@ -7,7 +7,6 @@
   fluid: {
     rate: 4,
     speed: 1.2,
-    friction: 1,
     fall: 0.5,
     film: 0.25,
     ripple: 0.05,

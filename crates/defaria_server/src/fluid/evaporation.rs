@@ -291,13 +291,15 @@ mod tests {
         let water = block("water");
         let (film, sliver) = (IVec3::new(3, 1, 3), IVec3::new(9, 2, 9));
         let (mut chunk, light) = floor(&[(film, water, 40)], &[]);
-        // A one-voxel pond, walled, with the sliver on it.
+        // A one-voxel pond, walled two high, with the sliver on it.
         for x in 8..=10 {
             for z in 8..=10 {
                 chunk.set(x, 1, z, block("stone"));
+                chunk.set(x, 2, z, block("stone"));
             }
         }
         chunk.set(9, 1, 9, BlockState::AIR);
+        chunk.set(9, 2, 9, BlockState::AIR);
         chunk.fill_fluid_at(sliver - IVec3::Y, water);
         chunk.start_fluid_at(sliver, VoxelFluid::of(water, 40), FULL_FLUID);
         insert_chunk(&mut app, IVec3::ZERO, (chunk, light));

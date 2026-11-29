@@ -64,12 +64,6 @@ pub(super) fn bake_fluid(def: &FluidDef) -> Result<Fluid, String> {
             def.speed
         ));
     }
-    if !(def.friction >= 0.0 && def.friction.is_finite()) {
-        return Err(format!(
-            "fluid `friction` is {}; it must be 0 or more",
-            def.friction
-        ));
-    }
     if !(0.0..=1.0).contains(&def.move_speed) {
         return Err(format!(
             "fluid `move_speed` is {}; it must be from 0 to 1",
@@ -101,7 +95,6 @@ pub(super) fn bake_fluid(def: &FluidDef) -> Result<Fluid, String> {
     Ok(Fluid {
         rate: def.rate,
         speed: def.speed,
-        friction: def.friction,
         fall: units("fall", def.fall)?.max(1),
         film: units("film", def.film)?,
         ripple,
@@ -124,7 +117,7 @@ mod tests {
         let content = content(&[(
             "blocks/pool.json5",
             r##"{ textures: { all: "a" }, fluid: {
-                rate: 4, speed: 10, friction: 0.3, fall: 0.0001, film: 0.25, ripple: 0.05, move_speed: 0.3,
+                rate: 4, speed: 10, fall: 0.0001, film: 0.25, ripple: 0.05, move_speed: 0.3,
                 view: { color: "#102030", distance: 3 },
             } }"##,
         )]);
@@ -132,7 +125,7 @@ mod tests {
         let state = content.state(content.default_state("test:pool").unwrap());
         let fluid = state.fluid.as_ref().unwrap();
         assert_eq!((fluid.fall, fluid.film, fluid.ripple), (1, 250, 50));
-        assert_eq!((fluid.speed, fluid.friction), (10.0, 0.3));
+        assert_eq!(fluid.speed, 10.0);
         assert_eq!(
             (fluid.rate, fluid.move_speed, fluid.view_distance),
             (4.0, 0.3, 3.0)
@@ -149,7 +142,7 @@ mod tests {
                 "blocks/pool.json5",
                 &format!(
                     r##"{{ textures: {{ all: "a" }}, fluid: {{
-                        rate: 4, speed: 10, friction: 0.3, fall: 1, film: 0.25, ripple: 0.05, move_speed: 0.3,
+                        rate: 4, speed: 10, fall: 1, film: 0.25, ripple: 0.05, move_speed: 0.3,
                         view: {{ color: "#102030", distance: 3 }}, evaporation: {evaporation},
                     }} }}"##
                 ),

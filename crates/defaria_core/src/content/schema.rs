@@ -822,12 +822,10 @@ pub enum Solver {
 pub struct FluidDef {
     /// Flow steps a second.
     pub rate: f32,
-    /// How hard a difference in height pushes it through an opening, in
-    /// blocks a second squared.
+    /// How fast it flows: the most that passes through an opening, in
+    /// blocks a second for each block of it that's wet; and how quickly a
+    /// body of it levels.
     pub speed: f32,
-    /// The share of its flow through an opening friction takes away each
-    /// second: low, and it sloshes; high, and it oozes.
-    pub friction: f32,
     /// The most that falls from a cell into the one below in a step.
     pub fall: f32,
     /// The thinnest layer that still spreads onto dry ground. Thinner, it

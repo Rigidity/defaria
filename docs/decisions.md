@@ -2533,7 +2533,7 @@ unique item.
 **When to revisit.** With #87, with chests or machines, with dropped
 items, or with items that hold items or wear out.
 
-## Fluid flows sideways by stacks, with momentum through openings (2026-11-29)
+## Fluid flows downhill by stacks, and bodies level as one (2026-11-29)
 
 **Context.** Flow used to give each lower neighbour an eighth of the
 difference a step. Sideways that's diffusion: the time to fill grows
@@ -2541,103 +2541,76 @@ with the square of the distance, so a pond never filled a 40-long
 channel, and a sea breached into a cut filled a few percent of it in 20
 seconds. Keeping a body level as one reservoir (#202, closed) made it
 instant through any opening, and missed small and stacked bodies. A
-test-only prototype (numbers in #257) compared a stack model with the
-old flow.
+first version of this (#262, closed) gave links momentum, so a front ran
+down a channel; but water then overshot, and keeping it off the shore
+took rule after rule (a brim, columns counted as moving, stirred links,
+a cap on climbing), and the user still saw it spill in play. This game
+isn't a fluid simulator: water needs to fill what it should, stay where
+it's put and serve machines, so momentum went.
 
 **Decision.** Falling stays a voxel at a time. Sideways, flow works on
 stacks (a column's run of one fluid resting on its floor, full but its
 top) joined by links (openings: runs of cells open in both columns,
 keyed by their bottom cell, so the same from either side), in
-`crates/defaria_server/src/fluid/flow/stack.rs`. Each link keeps a flow
-between steps: the difference in surface height speeds it up by the
-fluid's `speed` times the wetted part of the opening (at most
-`MAX_DEPTH`, 4 cells), its `friction` slows it, and it's capped at
-`TOP_SPEED` (8 blocks a second) and at what its source has above the
-opening. On top of momentum, a twelfth of the difference spreads each
-step (`SPREAD`), carrying no momentum: without it thin water, where
-little of an opening is wet, barely moved, and waves one column long
-chopped back and forth. Lips get at least a quarter of what's above
-them, so films still run off edges. A stack standing more than a ripple
-above its own fluid beside it doesn't spill onto dry ground at its top:
-breaking a shore block made water rush into the hole, overshoot, spill
-onto the shore and run back, which the user saw in play. Tried first, and
-rejected: no momentum onto dry ground (the spill went from 156 units to
-132), capping every link at half the difference (no overshoot anywhere,
-but a channel filled at a third of the speed), and the rule at any height
-(the cave under a draining pond sloshed 1.7 blocks deep). Fluid lying on
-its own fluid isn't on dry ground, so a bucket poured beside a brimful
-pond still joins it, and a dry cell with the fluid on two sides is a hole
-in a puddle, which fills though the water around it is thinner than a
-film (a bucket poured on flat ground otherwise drained its own middle dry
-for good); the sides counted are fluid lying on the ground there, since
-the shore beside a hole by a pond otherwise counted as surrounded, by the
-hole and the pond, and filled. A film spreads onto a cell beside a drop
-into open space, so water poured down a staircase runs off each step
-rather than stopping a cell short of its edge. Over a body's brim (the
-opening on top of more of it) water spills onto dry ground only once it
-stands an eighth of a block over it (`BRIM`), and only from a column at
-rest, with no link flowing faster than `MOVING` (about 15 units a step):
-the wave from a block broken under a pond's surface spilled a little over
-the brim, which the user saw in play, and a slot three tall broken in a
-pond's side, or a shaft dug in its shore and then opened, raised the water
-there 0.4 of a block, the pond's edge bulging with it. A link stays
-stirred for ten steps after it last flowed that fast (`STIRRED`), since a
-wave's crest stands still for a moment at its height (an L-shaped notch
-dug around a pond's corner spilled at the crest otherwise), and a stack
-kept from spilling while it moves plans again every step until it spills
-or settles. Water at rest above a brim is overfill, and spills: a pond a
-stream pours into overflows. A column counts as moving only while a
-link's momentum carries more than `MOVING` uphill, into the side standing
-higher, and only while it stands less than half a block over the brim
-(`HELD`): a basin fed hard by a stream otherwise kept every column moving
-and built a tower of water dozens of blocks high. And momentum carries
-fluid uphill at most a quarter of a block above the side it comes from
-(`OVERSHOOT`, applied once the target already stands an eighth above): a
-dead-end slot two deep cut from a pond piled up 0.4 to 0.8 of a block
-over the ground and spilled. Capped tighter (an eighth, or from the first
-unit uphill), the channel filled half as fast, since a front advances on
-the bore it piles up; at a quarter it fills about a fifth slower than
-uncapped (196 blocks of 369 at 10 s, against 250) and every shore probe
-stays dry. A full stack under a cell a block takes part of has no room
-above it (`takes_more`), so nothing flows or creeps up into it. Within a `ripple`, two stacks level
-off by half their difference (a creep, one link per stack a step), so a
-long channel settles flat rather than in a staircase of ripples. A link
-sloshing back across a difference under `QUIET` (a quarter of a drawn
-sixteenth) keeps half its momentum, so unseen ripples die out. A
-fluid's `speed` is capped at `0.075 × rate²`, which keeps steps stable.
-The tick budget counts the cells planning looks at, eight to a visit.
+`crates/defaria_server/src/fluid/flow/stack.rs`. A link carries fluid
+only downhill: a quarter of the difference a step (`SHARE`), at most the
+fluid's `speed` times the wetted part of the opening (to `MAX_DEPTH`, 4
+cells), and never more than its source has above the opening; a source
+short of what its links take shares it by largest remainder. Nothing
+overshoots, so nothing climbs a shore. Lips get at least a quarter of
+what's above them, so films run off edges; a film doesn't spread onto
+dry ground but onto a cell beside a drop; within a `ripple` two stacks
+creep level, half the difference, one link a stack a step.
 
-**What it does and costs** (headless, the same machine, `main` against
-this; water at speed 20, friction 0.3):
+Then each body a step touched levels as one
+(`crates/defaria_server/src/fluid/flow/pool.rs`): the stacks joined
+through openings with the fluid above where they meet on both sides
+(above the higher of the two cells' blocks, so not through a slab whose
+top is above both). The flat level they'd hold their fluid at is found
+by bisection, and every column moves a share of the way to it a step (a
+quarter of `speed` / `rate`, so 0.25 for water), in whole units, donors
+giving at least a unit and receivers sharing by largest remainder, down
+to the unit, so a body ends flat. A column with the fluid beside it
+along one axis only is a corridor: corridors level among themselves, and
+between a corridor and the room it opens onto fluid goes only through
+the links, so a one-wide gap pours, while a breach makes one body. A
+body over 8192 columns (a sea) isn't levelled. Ties break by position,
+not by the order cells were woken in, and `might_move` asks whether a
+stack's body would level (once per body a chunk load), so a loaded chunk
+wakes exactly what would move.
 
-| | `main` | stacks |
-|---|---|---|
-| `pond-channel.txt`: blocks in the channel at 1 / 2 / 40 s (level is about 205), before the overshoot cap | 5 / 10 / 66 | 27 / 60 / 189 |
-| `sea-breach.txt`: poured into the cut in 20 s | 814 blocks | 1,110 blocks |
-| `sea-breach.txt`: flow time in all, worst tick | 1.9 s, 6 ms | 1.9 s, 15 ms |
+**What it does** (grid tests, water at speed 20, rate 20):
 
-Tests on grids: a pond fills a 40-long channel to two thirds in ten
-seconds, a gap five wide passes over three times what a gap one wide
-does, a bucket poured on a full pond spreads over all of it within a few
-units, and a pond drains through a hole into a cave below it.
+- A 40-long channel off a pond holds 234 of its 369 blocks at 2 s and is
+  full by 4 s (`main`: 10 at 2 s, 66 at 40 s; #262: 60 at 2 s).
+- A basin fed through a gap five wide holds 1,133 blocks at 2 s and is
+  level by 4 s; through a gap a block wide, 13 / 34 / 66 / 127 blocks at
+  2 / 5 / 10 / 20 s.
+- A pond draining through a hole into a cave below never rises in the
+  cave, and settles in 2 s.
+
+Speed 5 to 40 changes the channel and the wide gap (162 to 261 blocks at
+2 s) but hardly the gap a block wide (about 6 blocks a second), which
+the quarter of the difference a step caps. Every shore, notch, pit,
+shaft and slot probe that #262 spilled stays dry, and a fuzz of 6,000
+random scenes (edits, budgets and step lengths) conserves fluid,
+settles, and agrees with `might_move`.
 
 **What's wrong with it.**
-- **Big bodies.** A breach in the sea wakes the sea around it as the
-  drawdown spreads (tens of thousands of voxels), and a stack costs more
-  to step than a voxel did: working out its links looks at a few dozen
-  cells, each through the chunk map. The budget keeps ticks bounded, but
-  then the sea fills slowly and the worst tick is over twice `main`'s.
-  Pools (#260) are the fix: a still body is one node.
-- **Slosh.** With momentum, water overshoots. A pond with a whole side
-  opened at once sloshes for a couple of seconds as it rushes out, which
-  shows on drawn heights; nothing flickers once the rush is over. More
-  friction calms it but fills slower (friction 2: a quarter of the
-  bobbing, half the speed). Provisional, for the user to judge in play.
-- **Slivers show.** A bucket on a pond spreads into a few units a
-  column, which are drawn a sixteenth high (#261).
-- **Tails.** The last few percent of a body levelling off creeps, a
-  link at a time, and keeps its voxels active meanwhile; pools will end
-  it at once.
+- **Big bodies.** A breach in the sea moves only through links, a
+  quarter of the difference a step, so a sea fills a cut slower than a
+  pond fills a channel, and wakes the sea around it as the drawdown
+  spreads. The budget keeps ticks bounded.
+- **One-wide gaps.** Their rate is set by `SHARE`, not `speed`: about 6
+  blocks a second for water. Provisional, for the user to judge in play.
+- **Corridors by shape.** Whether a column is a corridor is decided by
+  its neighbours alone, so a room two wide levels as one body, and the
+  end of a one-wide channel off a pond pours rather than joining it.
+- **Thin sheets ooze.** A sheet of lava thinner than its `film` on a
+  ledge runs over the edge at a quarter of what's above the lip a step,
+  and stays active for a minute or so as it thins.
+- **Jumps.** A column's drawn height moves a sixteenth at a time as it
+  levels; nothing smooths it between steps.
 
 ## Fluid on a full voxel of itself is drawn at its nearest height (2026-11-29)
 
@@ -2652,8 +2625,13 @@ whole block's room, is drawn at its nearest height, 0 for a sliver
 (`sticky_nearest`, holding a height while within six tenths of a step,
 so it doesn't blink). The server works it out when a voxel's fluid is
 set (`Voxels::change_fluid` redraws the voxel and the one above it, which
-now lies on something else), across chunk borders, and a chunk loaded
-from a save redraws what lies on its own fluid within it. Chunks go to
+now lies on something else), across chunk borders, and so does setting
+a block (`Voxels::set`). A chunk loaded from a save redraws what lies on
+its own fluid within it, and on loading, the server redraws its bottom
+layer and the bottom layer of the chunk above (`redraw_loaded_faces`).
+Fluid that has just arrived, or just loaded, or whose voxel below has
+just become (or stopped being) a full voxel of it, is drawn at its
+nearest height outright, with nothing earlier to stick to. Chunks go to
 clients whole, drawn heights included, so the client draws the same.
 Meshing and swimming read the drawn height, so a sliver drawn at 0 is
 the surface of the voxel under it for both.

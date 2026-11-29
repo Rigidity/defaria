@@ -484,11 +484,12 @@ is made or lost. Each step, a voxel's fluid first falls into the voxel
 below, as much as fits. Then fluid at rest flows sideways by columns: a
 run of it up a column, full but for its top, has one surface, and two
 neighbouring columns meet through openings, the cells open to it in both.
-Flow through an opening has momentum: the difference between the
-surfaces either side speeds it up, by the fluid's `speed` and how much of
-the opening is wet, and its `friction` slows it down. So a front runs down
-a channel rather than creeping along it, a narrow gap passes less than a
-wide breach, and water sloshes a little before it settles. What spills
+Fluid flows downhill through an opening, as much as its `speed` and how
+much of the opening is wet let through, so a narrow gap passes less than
+a wide breach. A body of it (columns joined through openings under its
+surface) levels as one, so a pond fills a long channel in a few seconds
+however far it reaches; a passage one block wide is a body of its own, so
+water pours through a gap into a basin only as fast as the gap lets it. What spills
 over a ledge falls from it as a stream. Fluid only flows into the room
 blocks leave (all of air's voxel, half a slab's) and into the same fluid:
 two different fluids that touch stop there, unless they react (see
@@ -509,8 +510,7 @@ blocks (1 is a full block):
   double_sided: true,
   fluid: {
     rate: 20,          // flow steps a second
-    speed: 20,         // how hard a difference in height pushes it
-    friction: 0.3,     // how much of its flow friction takes away a second
+    speed: 20,         // blocks a second through each block of an opening
     fall: 1,           // the most that falls into the voxel below in a step
     film: 0.0625,      // the thinnest layer that spreads onto dry ground
     ripple: 0.002,     // the smallest difference that flows sideways
@@ -525,24 +525,22 @@ blocks (1 is a full block):
 - **`rate`**: how many times a second it flows. Each step, flow moves
   a column at most, so this is also how fast a front can travel, in
   blocks a second. A higher rate costs more.
-- **`speed`**: how hard a difference in height pushes it through an
-  opening, in blocks a second squared. Water's 20 fills a 40-long channel
-  from a pond in about ten seconds. It's capped at what `rate` keeps
-  stable (0.075 × `rate`², 30 for a rate of 20), and nothing flows faster
-  than 8 blocks a second.
-- **`friction`**: how much of its flow through an opening friction takes
-  away each second, 0 or more. Low, and it runs on and sloshes (water's
-  0.3); high, and it oozes and stops where it is (1 or more, for lava).
+- **`speed`**: how fast it flows, above 0: the most that passes through
+  an opening, in blocks a second for each block of the opening that's
+  wet, and how quickly a body of it levels (a quarter of `speed` / `rate`
+  of the way a step). Water's 20 fills a 40-long channel from a pond in
+  about four seconds. A gap a block wide passes about 6 blocks a second
+  of water whatever its speed, since a step moves at most a quarter of the
+  difference across an opening; lava's 1.2 makes it ooze.
 - **`fall`**: how much falls into the voxel below in a step, from a
   sliver to 1. Under 1, a stream poured off a ledge falls as a thin
   column.
 - **`film`**: fluid thinner than this stays where it is on dry ground
   (it still runs off an edge). Water's sixteenth lets a block of it spread
   thin over a wide puddle; lava's quarter keeps it in a thick blob.
-- **`ripple`**: two columns of it closer than this count as level, so
-  momentum stops between them; they still even out, half the difference
-  at a time, to within two thousandths. At least 0.002. Bigger, and flow
-  settles sooner.
+- **`ripple`**: two columns of it closer than this count as level: they
+  even out half the difference at a time, a pair of columns a step, to
+  within two thousandths. At least 0.002.
 - **`move_speed`**: how fast the player walks and swims in it, from 0 to
   1 of walking speed. It also scales swimming up and sinking.
 - **`view`**: the fog's `color` (`#rrggbb`) and how far you can see
