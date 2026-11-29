@@ -1604,27 +1604,36 @@ pub mod tests {
         );
     }
 
-    /// Breaking a block on a pond's shore, at the water: the pond rushes
-    /// into the hole and overshoots, but the hole drains back into the
-    /// pond rather than spilling onto the shore beside it.
+    /// Breaking a block on a pond's shore, at the water, in the middle of a
+    /// side or at a corner: the pond rushes into the hole and overshoots,
+    /// but the hole drains back into the pond rather than spilling onto
+    /// the shore around it, the cells right beside the hole included.
     #[test]
     fn water_rushing_into_a_hole_on_the_shore_stays_off_the_shore() {
-        // A pond 8×8, two deep and full, in ground whose top is level with
-        // it; the block at (8, 1, 4), on the shore, is broken.
-        let mut grid = Grid::default();
-        grid.open(IVec3::ZERO, IVec3::new(7, 3, 7));
-        flood(&mut grid, IVec3::ZERO, IVec3::new(7, 1, 7));
-        grid.open(IVec3::new(8, 2, 0), IVec3::new(12, 3, 7));
-        let mut sim = Simulation::default();
-        let hole = IVec3::new(8, 1, 4);
-        grid.cells.insert(hole, Cell::OPEN);
-        sim.wake_around(&grid, hole);
-        let shore = |grid: &Grid| blocks_in(grid, IVec3::new(9, 2, 0), IVec3::new(12, 2, 7));
-        for _ in 0..640 {
-            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
-            assert_eq!(shore(&grid), 0.0);
+        for hole in [IVec3::new(8, 1, 4), IVec3::new(8, 1, 7)] {
+            // A pond 8×8, two deep and full, in ground whose top is level
+            // with it, open above all around.
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(7, 3, 7));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(7, 1, 7));
+            grid.open(IVec3::new(-4, 2, -4), IVec3::new(12, 3, 12));
+            let mut sim = Simulation::default();
+            grid.cells.insert(hole, Cell::OPEN);
+            sim.wake_around(&grid, hole);
+            let pond = |p: IVec3| (0..8).contains(&p.x) && (0..8).contains(&p.z);
+            for tick in 0..640 {
+                sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+                let shore: Vec<(IVec3, u16)> = grid
+                    .cells
+                    .keys()
+                    .filter(|&&p| p.y == 2 && !pond(p) && p.xz() != hole.xz())
+                    .map(|&p| (p, grid.amount(p)))
+                    .filter(|&(_, amount)| amount > 0)
+                    .collect();
+                assert!(shore.is_empty(), "{hole}, tick {tick}: {shore:?}");
+            }
+            assert!(grid.amount(hole) > 900, "the hole at {hole} filled");
         }
-        assert!(grid.amount(hole) > 900, "the hole filled");
     }
 
     /// Lava in three columns, the middle one capped by water: the lava

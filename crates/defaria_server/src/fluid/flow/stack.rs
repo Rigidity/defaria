@@ -190,14 +190,17 @@ fn opening(cells: &impl CellView, kind: BlockState, key: LinkKey) -> (i64, i64) 
     (low, high as i64 * UNIT)
 }
 
-/// Whether the cell at `pos` has `kind` on two of its sides or more: a dry
-/// cell in the middle of a puddle, which a film still fills.
+/// Whether the cell at `pos` has `kind` on two of its sides or more, lying
+/// on the ground at its height as a puddle does: a dry cell in the middle
+/// of a puddle, which a film still fills. Fluid on top of more of itself
+/// doesn't count: beside a hole by a pond, it's the pond and the water
+/// overshooting into the hole, and the shore between them stays dry.
 fn surrounded(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
-    SIDES
-        .iter()
-        .filter(|&&side| matches!(cells.cell(pos + side), Some(Cell::Fluid(k, ..)) if k == kind))
-        .count()
-        >= 2
+    let lying = |at: IVec3| {
+        matches!(cells.cell(at), Some(Cell::Fluid(k, ..)) if k == kind)
+            && !matches!(cells.cell(at - IVec3::Y), Some(Cell::Fluid(k, ..)) if k == kind)
+    };
+    SIDES.iter().filter(|&&side| lying(pos + side)).count() >= 2
 }
 
 /// A grid that counts the cells looked up in it, for flow's budget.
