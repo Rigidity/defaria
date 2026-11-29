@@ -9,7 +9,7 @@ use std::{path::Path, time::Duration};
 use bevy::prelude::*;
 use defaria_client::{chat::ChatLog, session::GameState};
 use defaria_core::{
-    content::{BlockState, Content, ModsFolder, TEST_MODS_DIR, assets_dir},
+    content::{BlockState, Content, TEST_MODS_DIR, assets_dir},
     player::{LocalPlayer, Look},
     save::{DataFolder, WorldFolder},
     testing::{temp_folder, test_mods},
@@ -17,7 +17,7 @@ use defaria_core::{
 };
 
 use crate::{
-    headless::{Script, runner::ScriptRunner, server, server_world, test_app::run_game, test_game},
+    headless::{Script, runner::ScriptRunner, server, server_world, test_game},
     mod_reload::{WatchMods, reload_content},
 };
 
@@ -87,7 +87,25 @@ fn chat_says(app: &App, start: &str) -> bool {
 /// The test game, playing a world in a folder of its own named `name`,
 /// its script not yet started.
 fn game_on_disk(name: &str) -> App {
-    let mut app = test_game(Script::parse("wait 1").unwrap());
+    on_disk(name, test_game(Script::parse("wait 1").unwrap()))
+}
+
+/// [`game_on_disk`], playing a copy of the test mods (an absolute folder
+/// reads as it is, wherever `assets/` is), which it returns.
+fn game_on_copied_mods(name: &str) -> (App, std::path::PathBuf) {
+    let (mods, script) = copied_mods(name);
+    (on_disk(name, test_game(script)), mods)
+}
+
+/// A copy of the test mods for test `name`, and a script that plays it.
+fn copied_mods(name: &str) -> (std::path::PathBuf, Script) {
+    let mods = temp_folder(&format!("{name}-mods")).join("mods");
+    copy_folder(&assets_dir().join(TEST_MODS_DIR), &mods);
+    let script = Script::parse(&format!("mods {}\nwait 1", mods.display())).unwrap();
+    (mods, script)
+}
+
+fn on_disk(name: &str, mut app: App) -> App {
     app.insert_resource(WorldFolder(temp_folder(name)))
         .insert_resource(DataFolder(temp_folder(&format!("{name}-data"))));
     app
@@ -99,7 +117,9 @@ fn game_on_disk(name: &str) -> App {
 fn play_until(app: &mut App, script: &str, mut done: impl FnMut(&mut App) -> bool) {
     let script = Script::parse(&format!("{script}\nwait 1000000")).unwrap();
     let mut runner = app.world_mut().resource_mut::<ScriptRunner>();
+    // In place of what's left of the last: its endless wait too.
     runner.commands.clear();
+    runner.waiting = 0;
     runner.commands.extend(script.commands);
     let start = std::time::Instant::now();
     while !done(app) {
@@ -254,16 +274,52 @@ fn leaving_as_the_mods_reload_goes_to_the_menu() {
     assert!(!app.world().contains_non_send::<crate::IntegratedServer>());
 }
 
-/// The `reload-mods` command reloads a world on disk; in a world kept in
-/// memory it fails the run.
+/// The `reload-mods` command reloads a world on disk when its mods
+/// changed, and does nothing when they didn't; in a world kept in memory
+/// it fails the run.
 #[test]
 fn the_reload_mods_command_reloads() {
-    let mut app = game_on_disk("mod-reload-command");
+    let (mut app, mods) = game_on_copied_mods("mod-reload-command");
+    // Done once all but the endless wait has run.
     play_until(&mut app, "settle\nreload-mods", |app| {
+        app.world().resource::<ScriptRunner>().commands.is_empty()
+    });
+    play_frames(&mut app, 10);
+    assert!(
+        !chat_says(&app, "Mods"),
+        "nothing changed, so nothing reloads"
+    );
+    std::fs::write(mods.join("fixture").join(FIRST.0), FIRST.1).unwrap();
+    play_until(&mut app, "reload-mods", |app| {
         chat_says(app, "Mods reloaded")
     });
-    let (_, exit) = run_game("settle\nreload-mods\nwait 5");
-    assert!(exit.is_error(), "a world in memory can't reload");
+    assert!(
+        app.world()
+            .resource::<Content>()
+            .block("fixture:aaa")
+            .is_some()
+    );
+}
+
+/// The `reload-mods` command fails the run when the reload is refused:
+/// here, changed mods in a world kept in memory.
+#[test]
+fn a_refused_reload_mods_fails_the_run() {
+    let (mods, script) = copied_mods("mod-reload-command-refused");
+    let mut app = test_game(script);
+    play_frames(&mut app, 10);
+    std::fs::write(mods.join("fixture").join(FIRST.0), FIRST.1).unwrap();
+    let script = Script::parse("reload-mods\nwait 5").unwrap();
+    let mut runner = app.world_mut().resource_mut::<ScriptRunner>();
+    runner.commands.clear();
+    runner.waiting = 0;
+    runner.commands.extend(script.commands);
+    let exit = (0..600).find_map(|_| {
+        app.update();
+        app.should_exit()
+    });
+    assert!(exit.as_ref().is_some_and(AppExit::is_error), "{exit:?}");
+    assert!(chat_says(&app, "Mods changed, but this world isn't saved"));
 }
 
 /// Copies the folder `from` into `to`, as it is.
@@ -285,12 +341,8 @@ fn copy_folder(from: &Path, to: &Path) {
 /// stone renumbered on both sides.
 #[test]
 fn editing_the_mods_on_disk_reloads_them() {
-    let mods = temp_folder("mod-reload-watched").join("mods");
-    copy_folder(&assets_dir().join(TEST_MODS_DIR), &mods);
-    let mut app = game_on_disk("mod-reload-watched-world");
-    // An absolute folder reads as it is, wherever `assets/` is.
-    app.insert_resource(ModsFolder(mods.to_string_lossy().into_owned()))
-        .insert_resource(WatchMods);
+    let (mut app, mods) = game_on_copied_mods("mod-reload-watched");
+    app.insert_resource(WatchMods);
     let old = build_the_scene(&mut app);
     let before = app.world().resource::<Content>().fingerprint();
 

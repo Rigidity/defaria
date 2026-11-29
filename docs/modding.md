@@ -1818,9 +1818,12 @@ runs, and editing a mod takes effect without restarting:
   and items are saved by name, so everything comes back under the new
   content; a block or item no mod defines any more is gone (see
   `docs/world-format.md`). "Mods reloaded" shows in the chat.
-- Mods with errors (a typo mid-edit) aren't used: the errors are logged,
-  the first shows in the chat, and the game plays on with the content it
-  had until the files are fixed.
+- Mods with new errors (a typo mid-edit) aren't used: the errors are
+  logged, the first shows in the chat, and the game plays on with the
+  content it had until the files are fixed. An error the mods already
+  had when the game started doesn't stop other changes reloading.
+- Files written again as they were (a branch switched and back) change
+  nothing, and the world doesn't restart.
 - Mods that no longer define a block or item they did (a mod or a file
   moved away, a branch switched) aren't used either: reloading would
   delete every one of them from the world for good. The chat names

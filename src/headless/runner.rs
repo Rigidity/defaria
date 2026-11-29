@@ -138,7 +138,8 @@ pub(super) struct ScriptRunner {
     pub(super) captures: Vec<Capture>,
     /// `inspect` commands to handle at the end of this frame.
     pub(super) inspections: Vec<String>,
-    /// `camera` and `lookups` commands to apply this frame, after input.
+    /// `camera`, `lookups` and `reload-mods` commands to apply this frame,
+    /// after input.
     pub(super) world_commands: Vec<Command>,
     /// Server commands to send this frame, by their lines.
     pub(super) to_send: Vec<(String, ServerCommand)>,

@@ -20,8 +20,8 @@
 //!
 //! What isn't put in place, and why, is said in the chat:
 //!
-//! - Content with errors (a typo mid-edit): the content in use stays until
-//!   the files are fixed.
+//! - Content with new errors (a typo mid-edit): the content in use stays
+//!   until the files are fixed. Errors it already had don't count.
 //! - Content that no longer defines a block or item the old content did
 //!   (a mod moved away, a file renamed, a branch switched): restarting
 //!   would drop every one of them from the world, for good, so it waits
@@ -114,15 +114,57 @@ pub fn reload_mods(world: &mut World) -> Result<(), String> {
     info!("the mods in {} changed: loading them again", folder.0);
     let content = Content::load(&folder.0);
     content.log();
-    if let Some(first) = content.errors.first() {
-        let more = match content.errors.len() - 1 {
+    let own = world
+        .get_resource::<SinglePlayerContent>()
+        .map(|own| &own.0)
+        .unwrap_or_else(|| world.resource::<Content>());
+    // Files written again as they were (a branch switched and back):
+    // nothing to restart for.
+    if same_mods(own, &content) {
+        info!("the mods are as they were");
+        return Ok(());
+    }
+    let errors = new_errors(own, &content);
+    if let Some(first) = errors.first() {
+        let more = match errors.len() - 1 {
             0 => String::new(),
             1 => " (and 1 more error)".into(),
             n => format!(" (and {n} more errors)"),
         };
-        return refuse(world, format!("Mods not reloaded: {first}{more}"));
+        let text = format!("Mods not reloaded: {first}{more}");
+        return refuse(world, text);
     }
     reload_content(world, content)
+}
+
+/// Whether `a` and `b` were loaded from the same mods, file for file,
+/// with the same errors: the same content.
+fn same_mods(a: &Content, b: &Content) -> bool {
+    let files = |content: &Content| {
+        (content.sources.iter())
+            .map(|loaded| {
+                let files = &loaded.files;
+                (
+                    files.dir.clone(),
+                    files.manifest.clone(),
+                    files.files.clone(),
+                    files.images.clone(),
+                    files.scripts.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    a.errors == b.errors && files(a) == files(b)
+}
+
+/// The errors `new` has that `old` hadn't: those of what changed. (One
+/// the content in use already had, from a file left broken, doesn't stop
+/// every other change reloading; a block it left out is still refused,
+/// as removed, if it was there before.)
+fn new_errors<'a>(old: &Content, new: &'a Content) -> Vec<&'a String> {
+    (new.errors.iter())
+        .filter(|error| !old.errors.contains(error))
+        .collect()
 }
 
 /// Puts `content` in place of what the client plays with, as the module
@@ -199,10 +241,11 @@ pub fn reload_content(world: &mut World, content: Content) -> Result<(), String>
 /// The ids of the blocks and items `old` defines and `new` doesn't, in
 /// order, each once.
 fn removed_ids(old: &Content, new: &Content) -> Vec<String> {
-    let blocks = (old.blocks.iter().map(|block| &block.id))
-        .filter(|id| !new.blocks.iter().any(|block| &block.id == *id));
-    let items = (old.items.iter().map(|item| &item.id))
-        .filter(|id| !new.items.iter().any(|item| &item.id == *id));
+    let kept: std::collections::HashSet<&String> = (new.blocks.iter().map(|block| &block.id))
+        .chain(new.items.iter().map(|item| &item.id))
+        .collect();
+    let blocks = (old.blocks.iter().map(|block| &block.id)).filter(|id| !kept.contains(id));
+    let items = (old.items.iter().map(|item| &item.id)).filter(|id| !kept.contains(id));
     let mut removed: Vec<String> = Vec::new();
     for id in blocks.chain(items) {
         if !removed.contains(id) {
@@ -275,5 +318,32 @@ mod tests {
         assert_eq!(removed_ids(&old, &new), vec!["test:gone".to_string()]);
         assert!(removed_ids(&new, &old).is_empty(), "adding removes nothing");
         assert!(removed_ids(&new, &new).is_empty());
+    }
+
+    /// Only errors the content in use didn't have stop a reload.
+    #[test]
+    fn errors_already_there_dont_stop_a_reload() {
+        let mut old = test_content(&[]);
+        let mut new = old.clone();
+        old.errors = vec!["a.json5: broken".into()];
+        new.errors = vec!["a.json5: broken".into(), "b.json5: broken".into()];
+        assert_eq!(new_errors(&old, &new), vec!["b.json5: broken"]);
+        assert!(new_errors(&new, &old).is_empty());
+    }
+
+    /// The same files make the same content; any file changed, or an
+    /// error, doesn't.
+    #[test]
+    fn the_same_files_are_the_same_mods() {
+        let a = test_content(&[]);
+        assert!(same_mods(&a, &test_content(&[])));
+        let b = test_content(&[(
+            "blocks/extra.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:glass" } }"#,
+        )]);
+        assert!(!same_mods(&a, &b));
+        let mut errored = a.clone();
+        errored.errors.push("broken".into());
+        assert!(!same_mods(&a, &errored));
     }
 }

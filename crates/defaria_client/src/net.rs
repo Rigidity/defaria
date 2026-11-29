@@ -558,6 +558,28 @@ mod tests {
         assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(2));
     }
 
+    /// What the server sent that nothing read before play stopped is
+    /// dropped: playing again at once (a mods reload), the next world's
+    /// readers don't get the last world's messages.
+    #[test]
+    fn unread_messages_go_with_the_world() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_resource(fixture().clone())
+            .add_plugins((WorldPlugin, ClientNetPlugin))
+            .insert_state(GameState::Playing);
+        app.update();
+        let mut reader = app.world().resource::<Messages<FromServer>>().get_cursor();
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::CloseScreen));
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Playing);
+        app.update();
+        let messages = app.world().resource::<Messages<FromServer>>();
+        assert_eq!(reader.read(messages).count(), 0);
+    }
+
     /// A server that goes takes the client back to the menu.
     #[test]
     fn the_menu_when_the_server_goes() {

@@ -24,8 +24,8 @@ the content (`content_swap`, as joining a server does) and re-enters
 players are saved by name, so the saved world is the remapping: no
 system needs to know the numbering changed. The player's look was added
 to the player file for this, so the player comes back facing the same
-way. Content with errors isn't used, so a typo can't drop blocks from a
-world; nor is content that no longer defines a block or item the old
+way. Content with new errors isn't used, so a typo can't drop blocks
+from a world (errors the content in use already had don't count); nor is content that no longer defines a block or item the old
 content did (a mod moved away for a moment, a branch switched): that
 would delete them from the world for good, so it waits for the player
 to restart the game, which is deliberate. A property value that goes (a
@@ -42,7 +42,9 @@ don't reload. The folder is scanned on the main thread (a few hundred
 files: well under a millisecond). Every reload drops the old server
 app, and Bevy's file watcher thread panics (harmlessly; play goes on)
 if a file under `assets/` changes in the moment its app goes, as it
-can when leaving a world on `main` too.
+can when leaving a world on `main` too. A save in the few frames between
+a player joining and their client taking the look it's sent saves the
+client's default look (two reloads a frame apart can do it).
 
 **Revisit** when reloads need to be seamless (a modder iterating on
 something big), or for servers: remap the loaded chunks and every cached
