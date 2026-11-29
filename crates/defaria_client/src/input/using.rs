@@ -69,7 +69,7 @@ mod tests {
     use super::*;
     use defaria_core::use_action::UseActionPlugin;
     use defaria_core::{
-        content::{base, block},
+        content::{block, fixture},
         player::tests::local_player_at,
         testing::{chunk_app, insert_chunk},
         world::Chunk,
@@ -103,7 +103,7 @@ mod tests {
     /// A locked cursor, a stone block in front of the local player and a
     /// recording step in each [`UseStep`], `claimer` claiming.
     fn app(claimer: Option<UseStep>) -> App {
-        let mut app = chunk_app(base().clone(), Duration::from_millis(16));
+        let mut app = chunk_app(fixture().clone(), Duration::from_millis(16));
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Seen>()

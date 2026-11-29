@@ -1,9 +1,9 @@
 use super::*;
-use crate::content::{SideTexture, base, block_with, slab, test_mod};
+use crate::content::{SideTexture, block_with, fixture, slab, test_mod};
 
 #[test]
 fn every_slab_is_a_half_on_the_side_it_names() {
-    let content = base();
+    let content = fixture();
     let ids = [
         "stone",
         "planks",
@@ -40,7 +40,7 @@ fn every_slab_is_a_half_on_the_side_it_names() {
 
 #[test]
 fn opposite_halves_combine_in_either_order_and_others_do_not() {
-    let content = base();
+    let content = fixture();
     let (bottom, top) = (slab("stone_slab", "bottom"), slab("planks_slab", "top"));
     let both = content.combine(bottom, top).unwrap();
     assert_eq!(content.combine(top, bottom), Some(both));
@@ -77,7 +77,7 @@ fn opposite_halves_combine_in_either_order_and_others_do_not() {
 /// not the two faces between the halves.
 #[test]
 fn a_combined_state_is_a_full_block_made_of_both_halves() {
-    let content = base();
+    let content = fixture();
     let (bottom, top) = (slab("stone_slab", "bottom"), slab("planks_slab", "top"));
     let both = content.state(content.combine(bottom, top).unwrap());
     let stone = content.state(block_with("stone", &[]));
@@ -119,7 +119,7 @@ fn a_combined_state_is_a_full_block_made_of_both_halves() {
 /// a cube's face would at the same place.
 #[test]
 fn halves_show_the_part_of_the_tile_a_cube_would() {
-    let content = base();
+    let content = fixture();
     let cube = content.state(block_with("planks", &[]));
     let uv_on_cube = |pos: Vec3, normal: Vec3| -> Vec2 {
         // The cube's face with this normal maps positions to UVs linearly;
@@ -158,7 +158,7 @@ fn halves_show_the_part_of_the_tile_a_cube_would() {
 
 #[test]
 fn breaking_one_part_leaves_the_other() {
-    let content = base();
+    let content = fixture();
     let (bottom, top) = (slab("stone_slab", "bottom"), slab("planks_slab", "top"));
     let both = content.combine(bottom, top).unwrap();
     assert_eq!(content.without(both, bottom), top);
@@ -175,16 +175,16 @@ fn breaking_one_part_leaves_the_other() {
 /// placed slab's own material whatever half its item would pick.
 #[test]
 fn filling_a_half_keeps_the_placed_blocks_material() {
-    let content = base();
+    let content = fixture();
     let bottom = slab("stone_slab", "bottom");
     let granite = block_with(
         "stone_slab",
-        &[("rock", "defaria:granite"), ("half", "bottom")],
+        &[("rock", "fixture:granite"), ("half", "bottom")],
     );
     let (both, half) = content.fill_half(bottom, granite).unwrap();
     let granite_top = block_with(
         "stone_slab",
-        &[("rock", "defaria:granite"), ("half", "top")],
+        &[("rock", "fixture:granite"), ("half", "top")],
     );
     assert_eq!(half, granite_top);
     assert_eq!(content.halves(both), Some([bottom, granite_top]));
@@ -193,14 +193,14 @@ fn filling_a_half_keeps_the_placed_blocks_material() {
     let east = slab("planks_vertical_slab", "east");
     let granite_vertical = block_with(
         "stone_vertical_slab",
-        &[("rock", "defaria:granite"), ("half", "north")],
+        &[("rock", "fixture:granite"), ("half", "north")],
     );
     let (_, west) = content.fill_half(east, granite_vertical).unwrap();
     assert_eq!(
         west,
         block_with(
             "stone_vertical_slab",
-            &[("rock", "defaria:granite"), ("half", "west")]
+            &[("rock", "fixture:granite"), ("half", "west")]
         )
     );
     assert_eq!(content.fill_half(east, granite), None);
@@ -216,8 +216,8 @@ fn filling_a_half_keeps_the_placed_blocks_material() {
 #[test]
 fn any_plain_half_combines() {
     // The bottom half, picked by a smaller box.
-    let small_target = include_str!("../../../../../assets/mods/defaria/models/slab_bottom.json5")
-        .replacen(
+    let small_target =
+        include_str!("../../../../../assets/test-mods/fixture/models/slab_bottom.json5").replacen(
             "  faces: [",
             "  target: [{ from: [0.25, 0, 0.25], to: [0.75, 0.5, 0.75] }],\n  faces: [",
             1,
@@ -225,11 +225,11 @@ fn any_plain_half_combines() {
     let content = test_mod(&[
         (
             "models/bottom.json5",
-            include_str!("../../../../../assets/mods/defaria/models/slab_bottom.json5"),
+            include_str!("../../../../../assets/test-mods/fixture/models/slab_bottom.json5"),
         ),
         (
             "models/top.json5",
-            include_str!("../../../../../assets/mods/defaria/models/slab_top.json5"),
+            include_str!("../../../../../assets/test-mods/fixture/models/slab_top.json5"),
         ),
         (
             "blocks/half.json5",
@@ -281,11 +281,11 @@ fn filling_a_half_keeps_what_placing_picked() {
     let content = test_mod(&[
         (
             "models/bottom.json5",
-            include_str!("../../../../../assets/mods/defaria/models/slab_bottom.json5"),
+            include_str!("../../../../../assets/test-mods/fixture/models/slab_bottom.json5"),
         ),
         (
             "models/top.json5",
-            include_str!("../../../../../assets/mods/defaria/models/slab_top.json5"),
+            include_str!("../../../../../assets/test-mods/fixture/models/slab_top.json5"),
         ),
         (
             "blocks/half.json5",

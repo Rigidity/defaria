@@ -14,7 +14,7 @@ use crate::{
     network::{NetworkClock, NetworkCorePlugin},
 };
 use defaria_core::{
-    content::{base, block},
+    content::{block, fixture},
     testing::{chunk_app, insert_chunk, unload_chunk},
     world::{Chunk, Voxels},
 };
@@ -199,7 +199,7 @@ fn balancing_never_makes_or_loses_energy() {
 // Whole networks.
 
 fn app() -> App {
-    let mut app = chunk_app(base().clone(), Duration::from_millis(10));
+    let mut app = chunk_app(fixture().clone(), Duration::from_millis(10));
     app.add_plugins((
         ConnectionsPlugin,
         NetworkCorePlugin,
@@ -343,8 +343,8 @@ fn a_generator_lights_lamps_and_charges_a_battery() {
 }
 
 fn block_lit() -> BlockState {
-    base()
-        .block_state("defaria:powered_lamp", &[("lit", "true")])
+    fixture()
+        .block_state("fixture:powered_lamp", &[("lit", "true")])
         .unwrap()
 }
 
@@ -353,8 +353,8 @@ fn block_lit() -> BlockState {
 #[test]
 fn a_thin_wire_limits_the_whole_network() {
     let mut app = app();
-    let iron = base()
-        .block_state("defaria:wire", &[("metal", "defaria:iron")])
+    let iron = fixture()
+        .block_state("fixture:wire", &[("metal", "fixture:iron")])
         .unwrap();
     let mut voxels = vec![(GENERATOR, block("creative_generator"))];
     voxels.extend(line(v(3, 4, 4), v(12, 4, 4), wire()));

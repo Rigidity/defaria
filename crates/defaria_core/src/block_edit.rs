@@ -460,7 +460,7 @@ fn placing(
 mod tests {
     use super::*;
 
-    use crate::content::{base, block, test_mod};
+    use crate::content::{block, fixture, test_mod};
 
     fn solid_at(blocks: &[IVec3]) -> impl Fn(IVec3) -> &'static [BlockBox] + '_ {
         move |pos| {
@@ -556,7 +556,7 @@ mod tests {
     /// hits its top face from above, at y = 0.5.
     #[test]
     fn rays_hit_the_shape_of_the_block() {
-        let content = base();
+        let content = fixture();
         let slab = block("stone_slab");
         let stone = block("stone");
         let at = |pos: IVec3| match pos.to_array() {
@@ -629,7 +629,7 @@ mod tests {
     /// top of its voxel, or past its corner, goes on to the block behind.
     #[test]
     fn plants_are_picked_by_a_smaller_box() {
-        let content = base();
+        let content = fixture();
         let tuft = block("tuft");
         let at = |pos: IVec3| match pos.to_array() {
             [2, 0, 0] => tuft,

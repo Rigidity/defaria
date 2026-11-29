@@ -34,12 +34,12 @@ end
 const MARKER: &str = r#"
 -- Placed, it puts glass on top of itself; broken, planks where it was.
 function on_placed(block)
-    block:neighbour("up"):set("defaria:glass")
+    block:neighbour("up"):set("fixture:glass")
 end
 
 function on_broken(block, old)
     assert(old.id == "test:marker", old.id)
-    block:set("defaria:planks")
+    block:set("fixture:planks")
 end
 
 -- It points at whichever side last changed.
@@ -63,7 +63,7 @@ const WAND: &str = r#"
 function on_use(item, player)
     assert(item.id == "test:wand", item.id)
     if player.target then
-        return player.target:set("defaria:glass")
+        return player.target:set("fixture:glass")
     end
     return false
 end
@@ -78,7 +78,7 @@ end
 const GREEDY: &str = r#"
 -- Reaches further than a hook may.
 function on_used(block)
-    world.block(block.pos + vector.create(3, 0, 0)):set("defaria:glass")
+    world.block(block.pos + vector.create(3, 0, 0)):set("fixture:glass")
 end
 "#;
 
@@ -97,7 +97,7 @@ const READER: &str = r#"
 -- Reads the world and the content, and logs it.
 function on_used(block)
     local below = world.block(block.pos - vector.create(0, 1, 0))
-    local glass = world.block_def("defaria:glass")
+    local glass = world.block_def("fixture:glass")
     local fluid = below.fluid and (below.fluid.id .. " " .. below.fluid.amount)
     log.info(below.id, fluid, glass.name, world.block_def("nowhere") == nil, block:stat("power"))
 end
@@ -121,9 +121,9 @@ const SETTER: &str = r#"
 function on_used(block)
     local up, down, east = block:neighbour("up"), block:neighbour("down"), block:neighbour("east")
     local west = block:neighbour("west")
-    local made, said = pcall(up.set, up, "defaria:water")
-    local drained = pcall(down.set, down, "defaria:stone")
-    local halved = pcall(down.set, down, "defaria:stone_slab")
+    local made, said = pcall(up.set, up, "fixture:water")
+    local drained = pcall(down.set, down, "fixture:stone")
+    local halved = pcall(down.set, down, "fixture:stone_slab")
     -- Air keeps all the water: nothing's lost, so it's allowed.
     local cleared = down:set("air")
     local broke, why = pcall(east.set, east, "air")
@@ -163,7 +163,7 @@ end
 
 fn block_file(script: &str, extra: &str) -> String {
     format!(
-        r#"{{ model: "defaria:cube", textures: {{ all: "defaria:lamp" }}, script: "{script}", {extra} }}"#
+        r#"{{ model: "fixture:cube", textures: {{ all: "fixture:lamp" }}, script: "{script}", {extra} }}"#
     )
 }
 
@@ -334,7 +334,7 @@ fn the_index_knows_each_blocks_hooks() {
     assert!(index.ticks_randomly(content(), state("test:grower", &[])));
     assert!(
         index
-            .block(content(), state("defaria:glass", &[]))
+            .block(content(), state("fixture:glass", &[]))
             .is_none()
     );
     let wand = content().default_item("test:wand").unwrap();
@@ -367,9 +367,9 @@ fn using_a_block_runs_on_used_which_changes_its_state_and_data() {
 fn placing_and_breaking_run_on_placed_and_on_broken() {
     let mut app = app();
     place(&mut app, AT, state("test:marker", &[]));
-    assert_eq!(get(&mut app, AT + IVec3::Y), state("defaria:glass", &[]));
+    assert_eq!(get(&mut app, AT + IVec3::Y), state("fixture:glass", &[]));
     place(&mut app, AT, BlockState::AIR);
-    assert_eq!(get(&mut app, AT), state("defaria:planks", &[]));
+    assert_eq!(get(&mut app, AT), state("fixture:planks", &[]));
 }
 
 #[test]
@@ -377,7 +377,7 @@ fn a_change_next_to_a_block_runs_on_neighbour_changed_with_the_face() {
     let mut app = app();
     place(&mut app, AT, state("test:marker", &[]));
     for (offset, face) in [(IVec3::X, "east"), (IVec3::NEG_Z, "north")] {
-        place(&mut app, AT + offset, state("defaria:planks", &[]));
+        place(&mut app, AT + offset, state("fixture:planks", &[]));
         assert_eq!(get(&mut app, AT), state("test:marker", &[("face", face)]));
     }
 }
@@ -444,7 +444,7 @@ fn using_an_item_runs_on_use_and_uses_one_up_in_survival() {
     let mut inventory = Inventory::new();
     assert!(inventory.add(content(), ItemStack::new(wand, 2)).is_none());
     let player_entity = app.world_mut().spawn((inventory, GameMode::Survival)).id();
-    place(&mut app, AT, state("defaria:planks", &[]));
+    place(&mut app, AT, state("fixture:planks", &[]));
     let view = PlayerView {
         mode: GameMode::Survival,
         target: Some((AT, Some(Direction::Up))),
@@ -456,7 +456,7 @@ fn using_an_item_runs_on_use_and_uses_one_up_in_survival() {
         view,
     });
     frames(&mut app, 2);
-    assert_eq!(get(&mut app, AT), state("defaria:glass", &[]));
+    assert_eq!(get(&mut app, AT), state("fixture:glass", &[]));
     let inventory = app.world().get::<Inventory>(player_entity).unwrap();
     assert_eq!(inventory.count(wand), 1);
     // With nothing targeted it does nothing, and isn't used up.
@@ -486,7 +486,7 @@ fn an_error_disables_only_that_voxel_until_another_block_is_placed() {
         get(&mut app, other),
         state("test:switch", &[("lit", "true")])
     );
-    place(&mut app, AT, state("defaria:planks", &[]));
+    place(&mut app, AT, state("fixture:planks", &[]));
     assert!(!disabled(&app, AT));
 }
 
@@ -516,7 +516,7 @@ fn positions_no_world_reaches_are_errors() {
 #[test]
 fn set_doesnt_make_or_lose_fluid_or_block_entities() {
     let mut app = app();
-    let water = state("defaria:water", &[]);
+    let water = state("fixture:water", &[]);
     let switch = state("test:switch", &[]);
     place(&mut app, AT - IVec3::Y, water);
     place(&mut app, AT + IVec3::X, switch);
@@ -737,7 +737,7 @@ fn blocks_setting_each_other_off_keep_the_queue_bounded() {
         set(&mut app, pos, state("test:toggler", &[]));
     }
     // Sets them off.
-    place(&mut app, IVec3::new(4, 5, 4), state("defaria:planks", &[]));
+    place(&mut app, IVec3::new(4, 5, 4), state("fixture:planks", &[]));
     let mut most = 0;
     for _ in 0..100 {
         frames(&mut app, 1);
@@ -764,14 +764,14 @@ fn handles_kept_from_an_earlier_call_are_refused() {
 #[test]
 fn hooks_read_the_world_and_the_content() {
     let mut app = app();
-    place(&mut app, AT - IVec3::Y, state("defaria:planks", &[]));
+    place(&mut app, AT - IVec3::Y, state("fixture:planks", &[]));
     place(&mut app, AT, state("test:reader", &[]));
     use_block(&mut app, AT);
     assert!(!disabled(&app, AT));
     let lines = app.world().resource::<ScriptRuntime>().log_lines();
     assert_eq!(
         lines.last().unwrap().message,
-        "defaria:planks nil Glass true 7"
+        "fixture:planks nil Glass true 7"
     );
 }
 
@@ -780,19 +780,19 @@ fn hooks_read_the_world_and_the_content() {
 #[test]
 fn hooks_read_a_voxels_fluid() {
     let mut app = app();
-    place(&mut app, AT - IVec3::Y, state("defaria:water", &[]));
+    place(&mut app, AT - IVec3::Y, state("fixture:water", &[]));
     place(&mut app, AT, state("test:reader", &[]));
     use_block(&mut app, AT);
     let message = |app: &App| {
         let lines = app.world().resource::<ScriptRuntime>().log_lines();
         lines.last().unwrap().message.clone()
     };
-    assert_eq!(message(&app), "air defaria:water 1000 Glass true 7");
-    place(&mut app, AT - IVec3::Y, state("defaria:stone_slab", &[]));
+    assert_eq!(message(&app), "air fixture:water 1000 Glass true 7");
+    place(&mut app, AT - IVec3::Y, state("fixture:stone_slab", &[]));
     use_block(&mut app, AT);
     assert_eq!(
         message(&app),
-        "defaria:stone_slab defaria:water 500 Glass true 7"
+        "fixture:stone_slab fixture:water 500 Glass true 7"
     );
 }
 
@@ -800,12 +800,12 @@ fn hooks_read_a_voxels_fluid() {
 #[test]
 fn the_switched_lamp_turns_on_and_off() {
     let mut app = app();
-    let off = state("defaria:switch_lamp", &[]);
+    let off = state("fixture:switch_lamp", &[]);
     place(&mut app, AT, off);
     assert_eq!(data(&app, AT)["switched"], Value::Int(0));
     use_block(&mut app, AT);
     let on = get(&mut app, AT);
-    assert_eq!(on, state("defaria:switch_lamp", &[("lit", "true")]));
+    assert_eq!(on, state("fixture:switch_lamp", &[("lit", "true")]));
     assert!(content().state(on).emits_light());
     assert!(!content().state(off).emits_light());
     use_block(&mut app, AT);
@@ -823,10 +823,10 @@ fn moss_creeps_onto_bare_stone_open_to_the_air() {
         per_chunk: 4096,
         ..default()
     });
-    let stone = state("defaria:stone", &[]);
-    let ore = state("defaria:stone", &[("ore", "defaria:iron")]);
-    let planks = state("defaria:planks", &[]);
-    let mossy = state("defaria:mossy_stone", &[]);
+    let stone = state("fixture:stone", &[]);
+    let ore = state("fixture:stone", &[("ore", "fixture:iron")]);
+    let planks = state("fixture:planks", &[]);
+    let mossy = state("fixture:mossy_stone", &[]);
     let (open, buried, with_ore) = (AT + IVec3::X, AT + IVec3::Z, AT - IVec3::X);
     set(&mut app, open, stone);
     set(&mut app, with_ore, ore);
@@ -837,7 +837,7 @@ fn moss_creeps_onto_bare_stone_open_to_the_air() {
     let drowned = AT - IVec3::Z;
     set(&mut app, drowned, stone);
     for side in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::NEG_Z] {
-        set(&mut app, drowned + side, state("defaria:water", &[]));
+        set(&mut app, drowned + side, state("fixture:water", &[]));
     }
     place(&mut app, AT, mossy);
     frames(&mut app, 60);
@@ -851,11 +851,11 @@ fn moss_creeps_onto_bare_stone_open_to_the_air() {
 #[test]
 fn moss_used_on_stone_makes_it_mossy() {
     let mut app = app();
-    let moss = content().default_item("defaria:moss").unwrap();
+    let moss = content().default_item("fixture:moss").unwrap();
     let mut inventory = Inventory::new();
     assert!(inventory.add(content(), ItemStack::new(moss, 1)).is_none());
     let player_entity = app.world_mut().spawn((inventory, GameMode::Survival)).id();
-    place(&mut app, AT, state("defaria:stone", &[]));
+    place(&mut app, AT, state("fixture:stone", &[]));
     app.world_mut().write_message(ItemUsed {
         player: player_entity,
         item: moss,
@@ -866,7 +866,7 @@ fn moss_used_on_stone_makes_it_mossy() {
         },
     });
     frames(&mut app, 2);
-    assert_eq!(get(&mut app, AT), state("defaria:mossy_stone", &[]));
+    assert_eq!(get(&mut app, AT), state("fixture:mossy_stone", &[]));
     let inventory = app.world().get::<Inventory>(player_entity).unwrap();
     assert_eq!(inventory.count(moss), 0);
 }
@@ -874,11 +874,14 @@ fn moss_used_on_stone_makes_it_mossy() {
 /// Every script the base game's blocks and items name is there and loads.
 #[test]
 fn the_base_games_scripts_load() {
-    let content = defaria_core::content::base();
+    let content = defaria_core::content::fixture();
     let ids: Vec<String> = content.mods.iter().map(|m| m.id.clone()).collect();
     let runtime = ScriptRuntime::new(
         Side::Server,
-        ScriptSources::read(&defaria_core::content::mods_dir(), &ids),
+        ScriptSources::read(
+            &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
+            &ids,
+        ),
         ScriptSettings::untimed(),
     );
     assert!(

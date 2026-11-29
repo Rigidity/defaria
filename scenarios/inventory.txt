@@ -2,6 +2,7 @@
 # inventory, take items from the catalog, put one on the hotbar, and
 # place it.
 # Run: cargo headless scenarios/inventory.txt
+mods test-mods                                            # the engine's test content
 camera 64 56 92 0 -37.9          # the start's view, flying
 fill 61 48 86 67 58 86 planks    # a wall in reach, to place against
 wait 5

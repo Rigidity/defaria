@@ -238,14 +238,14 @@ mod tests {
     use crate::testing::patch_app;
     use bevy::ecs::system::RunSystemOnce;
     use defaria_core::{
-        content::{BlockState, base, block},
+        content::{BlockState, block, fixture},
         testing::{ChunkMapPlugin, test_content},
         world::{CHUNK_SIZE, Voxels},
     };
 
     /// The terrain and its light, with no rendering.
     fn app() -> App {
-        patch_app(base().clone())
+        patch_app(fixture().clone())
     }
 
     fn set(app: &mut App, pos: IVec3, state: BlockState) {
@@ -289,7 +289,7 @@ mod tests {
                 .at(local)
                 .block()[0]
         };
-        let lava = base().state(block("lava")).light[0];
+        let lava = fixture().state(block("lava")).light[0];
         assert_eq!(
             set_fluid(&mut app, VoxelFluid::of(block("lava"), 300)),
             lava - 1
@@ -306,7 +306,7 @@ mod tests {
     fn fluid_changes_queue_light_only_for_another_fluid() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(LightTable::new(base()))
+            .insert_resource(LightTable::new(fixture()))
             .init_resource::<ChunkMap>()
             .init_resource::<Sky>()
             .init_resource::<LightQueue>()
@@ -396,7 +396,7 @@ mod tests {
         test_content(&[(
             "blocks/switched.json5",
             r#"{ properties: { lit: ["false", "true"], tint: ["a", "b"] },
-                 model: "defaria:cube", textures: { all: "defaria:red_lamp" },
+                 model: "fixture:cube", textures: { all: "fixture:red_lamp" },
                  variants: [{ when: { lit: "true" }, light: [15, 15, 15] }] }"#,
         )])
     }

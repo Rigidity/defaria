@@ -62,6 +62,7 @@ fn joining() -> Multiplayer {
         })
         .insert_resource(StartAtMenu)
         .insert_resource(DataFolder(temp_folder("joining")))
+        .insert_resource(defaria_core::content::ModsFolder::test())
         .add_plugins((
             default_plugins(false).disable::<bevy::log::LogPlugin>(),
             crate::GamePlugin,
@@ -217,6 +218,7 @@ fn a_camera_jump_on_a_server_settles_where_it_went() {
         })
         .insert_resource(StartAtMenu)
         .insert_resource(DataFolder(temp_folder("camera-jump")))
+        .insert_resource(defaria_core::content::ModsFolder::test())
         .add_plugins((
             default_plugins(false).disable::<bevy::log::LogPlugin>(),
             crate::GamePlugin,

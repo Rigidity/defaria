@@ -157,15 +157,15 @@ impl Content {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::{base, block, test_mod};
+    use crate::content::{block, fixture, test_mod};
 
     /// The base game's logs run along the axis of the face they're placed
     /// against, keeping their wood.
     #[test]
     fn logs_take_their_axis_from_the_face() {
-        let content = base();
-        let log = content.block("defaria:log").unwrap();
-        let birch = log.state(&[("wood", "defaria:birch")]).unwrap();
+        let content = fixture();
+        let log = content.block("fixture:log").unwrap();
+        let birch = log.state(&[("wood", "fixture:birch")]).unwrap();
         for (face, axis) in [
             (Direction::Up, "y"),
             (Direction::Down, "y"),
@@ -178,7 +178,7 @@ mod tests {
             let placed = content.placed(birch, face, Vec3::NEG_Y);
             assert_eq!(
                 placed,
-                log.state(&[("wood", "defaria:birch"), ("axis", axis)])
+                log.state(&[("wood", "fixture:birch"), ("axis", axis)])
                     .unwrap(),
                 "{face:?}"
             );
@@ -193,15 +193,15 @@ mod tests {
     /// that wall. It keeps its metal.
     #[test]
     fn wires_rest_on_the_face_they_are_placed_against() {
-        let content = base();
-        let wire = content.block("defaria:wire").unwrap();
-        let iron = wire.state(&[("metal", "defaria:iron")]).unwrap();
+        let content = fixture();
+        let wire = content.block("fixture:wire").unwrap();
+        let iron = wire.state(&[("metal", "fixture:iron")]).unwrap();
         for face in Direction::ALL {
             let placed = content.placed(iron, face, Vec3::NEG_Y);
             let on = face.opposite().name();
             assert_eq!(
                 placed,
-                wire.state(&[("metal", "defaria:iron"), ("on", on)])
+                wire.state(&[("metal", "fixture:iron"), ("on", on)])
                     .unwrap(),
                 "{face:?}"
             );
@@ -269,8 +269,8 @@ mod tests {
     /// very middle of a floor, the way you look picks.
     #[test]
     fn nearest_takes_the_side_nearest_the_click() {
-        let content = base();
-        let vertical = content.block("defaria:stone_vertical_slab").unwrap();
+        let content = fixture();
+        let vertical = content.block("fixture:stone_vertical_slab").unwrap();
         let v = |h| vertical.state(&[("half", h)]).unwrap();
         let s = vertical.default_state();
         // Looking mostly east along a wall.
@@ -289,7 +289,7 @@ mod tests {
             assert_eq!(placed, v(expected), "{face:?} at {at}");
         }
 
-        let slab = content.block("defaria:stone_slab").unwrap();
+        let slab = content.block("fixture:stone_slab").unwrap();
         let h = |h| slab.state(&[("half", h)]).unwrap();
         let s = slab.default_state();
         for (face, at, expected) in [
@@ -347,8 +347,8 @@ mod tests {
         }
         // The base game's battery, placed on the floor ahead looking north,
         // faces back south at you.
-        let content = base();
-        let battery = content.block("defaria:battery").unwrap();
+        let content = fixture();
+        let battery = content.block("fixture:battery").unwrap();
         let look = Vec3::new(0.0, -1.7, -1.0).normalize();
         assert_eq!(
             content.placed(battery.default_state(), Direction::Up, look),

@@ -44,7 +44,7 @@ Usage:
                                             # blocks/wire.json5
     python3 scripts/wire-models.py --check  # fails if any of them is out of date
 
-Writes into assets/mods/defaria/. Standard library only; the helpers it
+Writes into assets/test-mods/fixture/ (the test mods). Standard library only; the helpers it
 shares with pipe-models.py are in conduit_models.py.
 """
 

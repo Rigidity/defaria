@@ -94,7 +94,7 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{base, block},
+        content::{block, fixture},
         player::tests::local_player_at,
         testing::{chunk_app, insert_chunk},
         world::{Chunk, Voxels},
@@ -104,7 +104,7 @@ mod tests {
     /// Stone at (5, 1, 5), a locked cursor, and the local player looking
     /// at the stone from three blocks away.
     fn app() -> App {
-        let mut app = chunk_app(base().clone(), Duration::from_millis(50));
+        let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
         app.add_plugins((MiningPlugin, MiningInputPlugin))
             .init_resource::<ButtonInput<MouseButton>>();
         app.world_mut().spawn((

@@ -16,7 +16,7 @@ use crate::{
     testing::{HOME, settle, world_app},
 };
 use defaria_core::{
-    content::{BlockState, Content, Direction, FULL_FLUID, PortRole, base},
+    content::{BlockState, Content, Direction, FULL_FLUID, PortRole, fixture},
     fluid::FluidAmount,
     machine::{Tank, Tanks},
     network::TICKS_PER_SECOND,
@@ -25,8 +25,8 @@ use defaria_core::{
     world::Voxels,
 };
 
-const WATER: &str = "defaria:water";
-const LAVA: &str = "defaria:lava";
+const WATER: &str = "fixture:water";
+const LAVA: &str = "fixture:lava";
 
 fn water(amount: u64) -> FluidAmount {
     FluidAmount {
@@ -149,17 +149,17 @@ fn a_network_refuses_a_second_fluid_and_heat() {
     step(&mut net, 5000, 1000, &ports, &mut tanks, &any);
     assert_eq!((tanks[0].amount, net.total()), (1000, 100));
     // Copper melts below lava's heat; iron doesn't.
-    let content = base();
+    let content = fixture();
     let lava = solver::temperature(content, LAVA).unwrap();
     let melts = |metal: &str| {
         let pipe = content
-            .block_state("defaria:pipe", &[("metal", &format!("defaria:{metal}"))])
+            .block_state("fixture:pipe", &[("metal", &format!("fixture:{metal}"))])
             .unwrap();
         content.state(pipe).stat("max_temperature").unwrap()
     };
     assert!(melts("copper") < lava && melts("iron") > lava);
     assert!(solver::temperature(content, WATER).unwrap() < melts("copper"));
-    let copper = |fluid: &str| solver::temperature(base(), fluid).unwrap() <= melts("copper");
+    let copper = |fluid: &str| solver::temperature(fixture(), fluid).unwrap() <= melts("copper");
     let mut empty = FluidNet::default();
     step(&mut empty, 5000, 1000, &ports, &mut tanks, &copper);
     assert_eq!((tanks[0].amount, empty.total()), (1000, 0));
@@ -185,8 +185,8 @@ fn rates_add_up_over_ticks() {
 /// A tank's state shows how full it is and what it holds.
 #[test]
 fn tanks_show_their_level() {
-    let content = base();
-    let empty = content.default_state("defaria:tank").unwrap();
+    let content = fixture();
+    let empty = content.default_state("fixture:tank").unwrap();
     let mut held = tank(16000);
     assert_eq!(gauge::showing(content, empty, &held), empty);
     held.fill(LAVA, 1);
@@ -194,7 +194,7 @@ fn tanks_show_their_level() {
     assert_eq!(
         shown,
         content
-            .block_state("defaria:tank", &[("level", "1"), ("fluid", "lava")])
+            .block_state("fixture:tank", &[("level", "1"), ("fluid", "lava")])
             .unwrap()
     );
     held.fill(LAVA, 16000);
@@ -215,7 +215,7 @@ fn tanks_show_their_level() {
 // and fluid networks, on a world of a few chunks.
 
 fn app(folder: Option<&Path>) -> App {
-    app_with(base().clone(), folder)
+    app_with(fixture().clone(), folder)
 }
 
 /// `content` with nothing evaporating: these tests count every drop the
@@ -256,11 +256,11 @@ fn app_with(content: Content, folder: Option<&Path>) -> App {
 }
 
 fn state(id: &str, values: &[(&str, &str)]) -> BlockState {
-    base().block_state(id, values).unwrap()
+    fixture().block_state(id, values).unwrap()
 }
 
 fn block(id: &str) -> BlockState {
-    base().default_state(id).unwrap()
+    fixture().default_state(id).unwrap()
 }
 
 /// Sets voxels, in order, and lets a frame or two pass.
@@ -346,7 +346,7 @@ const Y: i32 = 52;
 /// in its west wall facing in, a pipe up from the pump's back and a tank
 /// on top. Returns the pump's and tank's positions.
 fn pond_and_pump(app: &mut App) -> (IVec3, IVec3) {
-    let stone = block("defaria:stone");
+    let stone = block("fixture:stone");
     // The air above the basin is clear, whatever the terrain made.
     fill(
         app,
@@ -359,19 +359,19 @@ fn pond_and_pump(app: &mut App) -> (IVec3, IVec3) {
         app,
         IVec3::new(1, Y, 1),
         IVec3::new(3, Y, 3),
-        block("defaria:water"),
+        block("fixture:water"),
     );
     let pump = IVec3::new(0, Y, 2);
-    let east = state("defaria:pump", &[("facing", "east")]);
-    assert_eq!(world::front(base(), east), Some(Direction::East));
+    let east = state("fixture:pump", &[("facing", "east")]);
+    assert_eq!(world::front(fixture(), east), Some(Direction::East));
     let tank = IVec3::new(-1, Y + 2, 2);
     set(
         app,
         &[
             (pump, east),
-            (IVec3::new(-1, Y, 2), block("defaria:pipe")),
-            (IVec3::new(-1, Y + 1, 2), block("defaria:pipe")),
-            (tank, block("defaria:tank")),
+            (IVec3::new(-1, Y, 2), block("fixture:pipe")),
+            (IVec3::new(-1, Y + 1, 2), block("fixture:pipe")),
+            (tank, block("fixture:tank")),
         ],
     );
     (pump, tank)
@@ -407,7 +407,7 @@ fn a_pump_draws_a_pond_into_a_tank() {
         .unwrap();
     assert_eq!(
         shown,
-        state("defaria:tank", &[("level", "3"), ("fluid", "water")])
+        state("fixture:tank", &[("level", "3"), ("fluid", "water")])
     );
 }
 
@@ -416,7 +416,7 @@ fn a_pump_draws_a_pond_into_a_tank() {
 #[test]
 fn an_outlet_pours_a_tank_into_a_pit() {
     let mut app = app(None);
-    let stone = block("defaria:stone");
+    let stone = block("fixture:stone");
     fill(
         &mut app,
         IVec3::new(-3, Y - 1, -3),
@@ -441,10 +441,10 @@ fn an_outlet_pours_a_tank_into_a_pit() {
     set(
         &mut app,
         &[
-            (outlet, state("defaria:outlet", &[("facing", "east")])),
-            (IVec3::new(-1, Y, 2), block("defaria:pipe")),
-            (IVec3::new(-1, Y + 1, 2), block("defaria:pipe")),
-            (tank, block("defaria:tank")),
+            (outlet, state("fixture:outlet", &[("facing", "east")])),
+            (IVec3::new(-1, Y, 2), block("fixture:pipe")),
+            (IVec3::new(-1, Y + 1, 2), block("fixture:pipe")),
+            (tank, block("fixture:tank")),
         ],
     );
     edit_tank(&mut app, tank, |tank| {
@@ -494,13 +494,13 @@ fn breaking_a_pipe_spills_its_share_and_splits_the_rest() {
         &mut app,
         IVec3::new(-1, Y - 1, -1),
         IVec3::new(7, Y - 1, 1),
-        block("defaria:stone"),
+        block("fixture:stone"),
     );
     fill(
         &mut app,
         IVec3::new(0, Y, 0),
         IVec3::new(5, Y, 0),
-        block("defaria:pipe"),
+        block("fixture:pipe"),
     );
     let id = app
         .world()
@@ -541,10 +541,10 @@ fn a_pipe_broken_before_it_gives_back_its_fluid_spills_it() {
     );
     set(
         &mut app,
-        &[(IVec3::new(0, Y - 1, 0), block("defaria:stone"))],
+        &[(IVec3::new(0, Y - 1, 0), block("fixture:stone"))],
     );
     let pos = IVec3::new(0, Y, 0);
-    set(&mut app, &[(pos, block("defaria:pipe"))]);
+    set(&mut app, &[(pos, block("fixture:pipe"))]);
     // As a chunk loading would leave it, and no fixed step to reclaim it.
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
     let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
@@ -578,13 +578,13 @@ fn pipes_broken_together_each_spill_their_share() {
         &mut app,
         IVec3::new(-1, Y - 1, -1),
         IVec3::new(3, Y - 1, 1),
-        block("defaria:stone"),
+        block("fixture:stone"),
     );
     fill(
         &mut app,
         IVec3::new(0, Y, 0),
         IVec3::new(1, Y, 0),
-        block("defaria:pipe"),
+        block("fixture:pipe"),
     );
     let id = app
         .world()
@@ -647,9 +647,9 @@ fn with_hose() -> Content {
     test_content(&[(
         "blocks/hose.json5",
         r#"{
-            model: "defaria:cube", textures: { all: "defaria:machine_side" },
+            model: "fixture:cube", textures: { all: "fixture:machine_side" },
             properties: { connect: { connections: true } },
-            conduit: { network: "defaria:fluid", group: "hose", capacity: 1, throughput: 1 },
+            conduit: { network: "fixture:fluid", group: "hose", capacity: 1, throughput: 1 },
         }"#,
     )])
 }
@@ -663,7 +663,7 @@ fn a_pipe_replaced_by_a_hose_counts_its_water_as_lost() {
     let hose = content.default_state("test:hose").unwrap();
     let mut app = app_with(content, None);
     let pos = IVec3::new(0, Y, 0);
-    set(&mut app, &[(pos, block("defaria:pipe"))]);
+    set(&mut app, &[(pos, block("fixture:pipe"))]);
     let id = app.world().resource::<Networks>().at(pos).unwrap();
     app.world_mut()
         .resource_mut::<NetworkMap<FluidNet>>()
@@ -685,7 +685,7 @@ fn a_waiting_pipe_replaced_by_a_hose_counts_its_water() {
     let hose = content.default_state("test:hose").unwrap();
     let mut app = app_with(content, None);
     let pos = IVec3::new(0, Y, 0);
-    set(&mut app, &[(pos, block("defaria:pipe"))]);
+    set(&mut app, &[(pos, block("fixture:pipe"))]);
     // As a chunk loading would leave it, and no fixed step to reclaim it.
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
     let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
@@ -712,7 +712,7 @@ fn pipes_keep_their_fluid_through_unloading_and_restarts() {
     let line = |x: i32| IVec3::new(x, Y, 24);
     {
         let mut app = app(Some(&folder));
-        fill(&mut app, line(10), line(21), block("defaria:pipe"));
+        fill(&mut app, line(10), line(21), block("fixture:pipe"));
         let id = app.world().resource::<Networks>().at(line(10)).unwrap();
         app.world_mut()
             .resource_mut::<NetworkMap<FluidNet>>()
@@ -775,9 +775,9 @@ fn pipes_fill_the_combustion_generators_fuel_tank() {
     set(
         &mut app,
         &[
-            (generator, block("defaria:combustion_generator")),
-            (IVec3::new(-1, Y, 0), block("defaria:pipe")),
-            (tank, block("defaria:tank")),
+            (generator, block("fixture:combustion_generator")),
+            (IVec3::new(-1, Y, 0), block("fixture:pipe")),
+            (tank, block("fixture:tank")),
         ],
     );
     let fuel = |app: &App| {
@@ -802,7 +802,7 @@ fn pipes_fill_the_combustion_generators_fuel_tank() {
 /// machines run.
 #[test]
 fn a_piped_generator_starts_on_the_tick_the_lava_arrives() {
-    let mut app = app_with(base().clone(), None);
+    let mut app = app_with(fixture().clone(), None);
     app.add_plugins(crate::recipe::RecipePlugin);
     fill(
         &mut app,
@@ -815,9 +815,9 @@ fn a_piped_generator_starts_on_the_tick_the_lava_arrives() {
     set(
         &mut app,
         &[
-            (generator, block("defaria:combustion_generator")),
-            (IVec3::new(-1, Y, 0), block("defaria:pipe")),
-            (tank, block("defaria:tank")),
+            (generator, block("fixture:combustion_generator")),
+            (IVec3::new(-1, Y, 0), block("fixture:pipe")),
+            (tank, block("fixture:tank")),
         ],
     );
     let entity = app
@@ -888,7 +888,7 @@ fn pipes_keep_their_fluid_when_an_autosave_falls_on_an_unload() {
         let folder = temp_folder("fluid-autosave-unload");
         let line = |x: i32| IVec3::new(x, Y, 24);
         let mut app = app(Some(&folder));
-        fill(&mut app, line(10), line(21), block("defaria:pipe"));
+        fill(&mut app, line(10), line(21), block("fixture:pipe"));
         let id = app.world().resource::<Networks>().at(line(10)).unwrap();
         app.world_mut()
             .resource_mut::<NetworkMap<FluidNet>>()
@@ -923,7 +923,7 @@ fn pipes_keep_their_fluid_when_the_game_exits_as_chunks_unload() {
     let line = |x: i32| IVec3::new(x, Y, 24);
     {
         let mut app = app(Some(&folder));
-        fill(&mut app, line(10), line(21), block("defaria:pipe"));
+        fill(&mut app, line(10), line(21), block("fixture:pipe"));
         let id = app.world().resource::<Networks>().at(line(10)).unwrap();
         app.world_mut()
             .resource_mut::<NetworkMap<FluidNet>>()
@@ -967,10 +967,10 @@ fn a_network_waits_while_its_chunk_unloads() {
     set(
         &mut app,
         &[
-            (pump, state("defaria:pump", &[("facing", "east")])),
-            (IVec3::new(0, Y, 2), block("defaria:pipe")),
-            (IVec3::new(-1, Y, 2), block("defaria:pipe")),
-            (IVec3::new(-2, Y, 2), block("defaria:pipe")),
+            (pump, state("fixture:pump", &[("facing", "east")])),
+            (IVec3::new(0, Y, 2), block("fixture:pipe")),
+            (IVec3::new(-1, Y, 2), block("fixture:pipe")),
+            (IVec3::new(-2, Y, 2), block("fixture:pipe")),
         ],
     );
     edit_tank(&mut app, pump, |tank| {
@@ -1018,7 +1018,7 @@ fn a_pipe_broken_as_its_networks_chunk_unloads_spills_its_share() {
         &mut app,
         IVec3::new(-2, Y, 2),
         IVec3::new(1, Y, 2),
-        block("defaria:pipe"),
+        block("fixture:pipe"),
     );
     let pipe = IVec3::new(1, Y, 2);
     let id = app.world().resource::<Networks>().at(pipe).unwrap();
@@ -1059,9 +1059,9 @@ fn fluid_limits_follow_the_networks() {
     set(
         &mut app,
         &[
-            (pump, state("defaria:pump", &[("facing", "east")])),
-            (pipes[0], block("defaria:pipe")),
-            (pipes[1], block("defaria:pipe")),
+            (pump, state("fixture:pump", &[("facing", "east")])),
+            (pipes[0], block("fixture:pipe")),
+            (pipes[1], block("fixture:pipe")),
         ],
     );
     edit_tank(&mut app, pump, |tank| {
@@ -1070,8 +1070,8 @@ fn fluid_limits_follow_the_networks() {
     run(&mut app, 0.2);
     let id = app.world().resource::<Networks>().at(pipes[0]).unwrap();
     let throughput = |metal: &str| {
-        let pipe = state("defaria:pipe", &[("metal", metal)]);
-        base().conduit(pipe).unwrap().throughput as f64
+        let pipe = state("fixture:pipe", &[("metal", metal)]);
+        fixture().conduit(pipe).unwrap().throughput as f64
     };
     let known = |app: &App| {
         app.world()
@@ -1079,30 +1079,30 @@ fn fluid_limits_follow_the_networks() {
             .known(id)
             .map(|limits| limits.throughput)
     };
-    assert_eq!(known(&app), Some(throughput("defaria:iron")));
+    assert_eq!(known(&app), Some(throughput("fixture:iron")));
     // Copper, keeping the sides they join.
     app.world_mut()
         .run_system_once(move |mut voxels: Voxels| {
             for pos in pipes {
                 let now = voxels.get(pos).unwrap();
-                let mut values = base().state(now).values.clone();
+                let mut values = fixture().state(now).values.clone();
                 for (name, value) in &mut values {
                     if name == "metal" {
-                        *value = "defaria:copper".into();
+                        *value = "fixture:copper".into();
                     }
                 }
                 let values: Vec<(&str, &str)> = values
                     .iter()
                     .map(|(name, value)| (name.as_str(), value.as_str()))
                     .collect();
-                let copper = base().block_state("defaria:pipe", &values).unwrap();
+                let copper = fixture().block_state("fixture:pipe", &values).unwrap();
                 assert!(voxels.update(pos, copper));
             }
         })
         .unwrap();
     run(&mut app, 0.2);
     assert_eq!(app.world().resource::<Networks>().at(pipes[0]), Some(id));
-    assert_eq!(known(&app), Some(throughput("defaria:copper")));
+    assert_eq!(known(&app), Some(throughput("fixture:copper")));
     // Broken: the network and its limits go.
     set(
         &mut app,
@@ -1118,10 +1118,10 @@ fn with_warm_and_cool_pipes() -> Content {
     let pipe = |max: u32| {
         format!(
             r#"{{
-                model: "defaria:cube", textures: {{ all: "defaria:machine_side" }},
+                model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
                 properties: {{ connect: {{ connections: true }} }},
                 stats: {{ max_temperature: {max} }},
-                conduit: {{ network: "defaria:fluid", capacity: 0.5, throughput: 1 }},
+                conduit: {{ network: "fixture:fluid", capacity: 0.5, throughput: 1 }},
             }}"#
         )
     };
@@ -1148,7 +1148,7 @@ fn fluid_limits_follow_a_change_of_max_temperature() {
     set(
         &mut app,
         &[
-            (pump, state("defaria:pump", &[("facing", "east")])),
+            (pump, state("fixture:pump", &[("facing", "east")])),
             (pipes[0], warm),
             (pipes[1], warm),
         ],
@@ -1183,7 +1183,7 @@ fn a_pipe_changed_to_another_metal_keeps_its_fluid() {
         BlockState::AIR,
     );
     let pipe = IVec3::new(0, Y, 0);
-    set(&mut app, &[(pipe, block("defaria:pipe"))]);
+    set(&mut app, &[(pipe, block("fixture:pipe"))]);
     let id = app.world().resource::<Networks>().at(pipe).unwrap();
     app.world_mut()
         .resource_mut::<NetworkMap<FluidNet>>()
@@ -1191,7 +1191,7 @@ fn a_pipe_changed_to_another_metal_keeps_its_fluid() {
         .add(WATER, 300);
     set(
         &mut app,
-        &[(pipe, state("defaria:pipe", &[("metal", "defaria:copper")]))],
+        &[(pipe, state("fixture:pipe", &[("metal", "fixture:copper")]))],
     );
     assert_eq!(app.world().resource::<Networks>().at(pipe), Some(id));
     assert_eq!(water_on(&app, pipe), 300);
@@ -1233,7 +1233,7 @@ fn random_edits_unloads_saves_and_restarts_keep_every_drop() {
     let (low, high) = (IVec3::new(7, Y - 1, 21), IVec3::new(24, Y + 3, 27));
     let line = |x: i32| IVec3::new(x, Y, 24);
     let mut app = app(Some(&folder));
-    let stone = block("defaria:stone");
+    let stone = block("fixture:stone");
     fill(&mut app, low, high, BlockState::AIR);
     fill(&mut app, low, IVec3::new(high.x, Y - 1, high.z), stone);
     fill(&mut app, low, IVec3::new(low.x, Y + 1, high.z), stone);
@@ -1250,7 +1250,7 @@ fn random_edits_unloads_saves_and_restarts_keep_every_drop() {
         IVec3::new(high.x, Y + 1, high.z),
         stone,
     );
-    fill(&mut app, line(10), line(21), block("defaria:pipe"));
+    fill(&mut app, line(10), line(21), block("fixture:pipe"));
     let id = app.world().resource::<Networks>().at(line(10)).unwrap();
     app.world_mut()
         .resource_mut::<NetworkMap<FluidNet>>()
@@ -1315,7 +1315,7 @@ fn random_edits_unloads_saves_and_restarts_keep_every_drop() {
                     .run_system_once(move |voxels: Voxels| voxels.get_with_fluid(pos).unwrap())
                     .unwrap();
                 if here == (BlockState::AIR, None) {
-                    set(&mut app, &[(pos, block("defaria:pipe"))]);
+                    set(&mut app, &[(pos, block("fixture:pipe"))]);
                 }
                 "place"
             }

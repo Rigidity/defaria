@@ -5,6 +5,7 @@
 # on to the crate: `inspect Slots` at the end shows four glass and four
 # iron ingots in it, and nothing left in either furnace.
 # Run: cargo headless scenarios/furnace-chain.txt
+mods test-mods                                            # the engine's test content
 camera 34.5 44 36.5 30 -10                                # south-east of it
 settle                                                    # so it's loaded, whatever the radius
 wait 5
@@ -20,8 +21,8 @@ fill 31 44 29 31 44 29 creative_generator[facing=north]
 fill 30 41 28 30 44 28 stone                              # a pillar behind them
 fill 30 41 29 30 44 29 wire[on=north]                     # on it, the furnaces' backs, to the generator
 wait 2
-put 30 46 30 items 4 soil[soil=defaria:sand]
-put 30 46 30 items 4 stone[ore=defaria:iron]
+put 30 46 30 items 4 soil[soil=fixture:sand]
+put 30 46 30 items 4 stone[ore=fixture:iron]
 network 30 45 30                                          # the crate's output and the first furnace's input
 network 31 43 30                                          # its output, the second's input and the crate's
 wait 600                                                  # ten seconds: sand done, ore under way

@@ -1,5 +1,5 @@
 use super::*;
-use crate::content::{Joins, base, test_mod};
+use crate::content::{Joins, fixture, test_mod};
 
 fn network(content: &Content, id: &str) -> usize {
     content.network(id).unwrap()
@@ -20,11 +20,11 @@ fn port_faces(content: &Content, state: BlockState, kind: &str) -> Vec<Direction
 
 #[test]
 fn base_machines_have_their_ports_and_stores() {
-    let content = base();
-    let battery = content.default_state("defaria:battery").unwrap();
+    let content = fixture();
+    let battery = content.default_state("fixture:battery").unwrap();
     let machine = content.machine(battery).unwrap();
     assert_eq!(
-        port_faces(content, battery, "defaria:electric"),
+        port_faces(content, battery, "fixture:electric"),
         [Direction::North, Direction::South]
     );
     assert!(machine.ports.iter().all(|p| p.role == PortRole::Store));
@@ -41,10 +41,10 @@ fn base_machines_have_their_ports_and_stores() {
     );
     assert!(content.block_of(battery).has_block_entity());
 
-    let tank = content.default_state("defaria:tank").unwrap();
+    let tank = content.default_state("fixture:tank").unwrap();
     let machine = content.machine(tank).unwrap();
     assert_eq!(
-        port_faces(content, tank, "defaria:fluid"),
+        port_faces(content, tank, "fixture:fluid"),
         [Direction::Up, Direction::Down]
     );
     assert_eq!(
@@ -52,12 +52,12 @@ fn base_machines_have_their_ports_and_stores() {
         [TankSpec {
             name: "fluid".into(),
             capacity: 16 * FULL_FLUID as u64,
-            accepts: vec!["defaria:water".into(), "defaria:lava".into()],
+            accepts: vec!["fixture:water".into(), "fixture:lava".into()],
         }]
     );
     assert!(machine.ports.iter().all(|p| p.tank == Some(0)));
 
-    let crate_ = content.default_state("defaria:crate").unwrap();
+    let crate_ = content.default_state("fixture:crate").unwrap();
     let machine = content.machine(crate_).unwrap();
     assert_eq!(
         machine.slots,
@@ -75,17 +75,17 @@ fn base_machines_have_their_ports_and_stores() {
         ]
     );
     // A casing is just a block.
-    let casing = content.default_state("defaria:machine_casing").unwrap();
+    let casing = content.default_state("fixture:machine_casing").unwrap();
     assert!(content.machine(casing).is_none());
     assert!(!content.block_of(casing).has_block_entity());
 }
 
 #[test]
 fn relative_faces_follow_facing() {
-    let content = base();
+    let content = fixture();
     let battery = |facing| {
         content
-            .block_state("defaria:battery", &[("facing", facing)])
+            .block_state("fixture:battery", &[("facing", facing)])
             .unwrap()
     };
     for (facing, faces) in [
@@ -95,7 +95,7 @@ fn relative_faces_follow_facing() {
         ("west", [Direction::West, Direction::East]),
     ] {
         assert_eq!(
-            port_faces(content, battery(facing), "defaria:electric"),
+            port_faces(content, battery(facing), "fixture:electric"),
             faces,
             "{facing}"
         );
@@ -168,10 +168,10 @@ fn ports_turn_with_rotate() {
 
 #[test]
 fn conduits_join_only_port_faces_of_their_kind() {
-    let content = base();
-    let battery = content.default_state("defaria:battery").unwrap();
-    let wire = content.default_state("defaria:wire").unwrap();
-    let pipe = content.default_state("defaria:pipe").unwrap();
+    let content = fixture();
+    let battery = content.default_state("fixture:battery").unwrap();
+    let wire = content.default_state("fixture:wire").unwrap();
+    let pipe = content.default_state("fixture:pipe").unwrap();
     let joins = |state| content.joins(state).unwrap();
     assert!(content.accepts(battery, joins(wire), Direction::North));
     assert!(content.accepts(battery, joins(wire), Direction::South));
@@ -197,7 +197,7 @@ fn conduits_join_only_port_faces_of_their_kind() {
     assert!(!content.joined(state, Direction::West));
     // The machine itself doesn't connect: it has no connection properties.
     assert!(!content.connects(battery));
-    assert!(!content.accepts(battery, Joins::Rule("defaria:anything"), Direction::North));
+    assert!(!content.accepts(battery, Joins::Rule("fixture:anything"), Direction::North));
 }
 
 #[test]

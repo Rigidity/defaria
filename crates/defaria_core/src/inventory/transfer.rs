@@ -45,15 +45,15 @@ pub fn half(count: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{content::base, inventory::model::item_weight};
+    use crate::{content::fixture, inventory::model::item_weight};
 
     fn stone() -> ItemStack {
-        ItemStack::one(base().default_item("defaria:stone").unwrap())
+        ItemStack::one(fixture().default_item("fixture:stone").unwrap())
     }
 
     #[test]
     fn moving_between_inventories() {
-        let content = base();
+        let content = fixture();
         let mut a = Inventory::new();
         let mut b = Inventory::new();
         a.add(
@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn the_catalog_gives_and_takes_anything() {
-        let content = base();
+        let content = fixture();
         let mut a = Inventory::new();
         assert_eq!(transfer(content, None, Some(&mut a), &stone(), 100), 100);
         assert_eq!(transfer(content, Some(&mut a), None, &stone(), 30), 30);
@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn the_weight_limit_holds() {
-        let content = base();
+        let content = fixture();
         let each = item_weight(content, stone().item);
         let mut a = Inventory::new().with_max_weight(each * 5.0);
         assert_eq!(transfer(content, None, Some(&mut a), &stone(), 100), 5);
@@ -113,7 +113,7 @@ mod tests {
     /// What the destination can't count any higher stays where it was.
     #[test]
     fn nothing_is_lost_at_the_largest_count() {
-        let content = base();
+        let content = fixture();
         let mut a = Inventory::new();
         let mut b = Inventory::new();
         a.add(

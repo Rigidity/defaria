@@ -4,7 +4,7 @@
 //! cell grows at most one tree, somewhere inside it, with a chance that
 //! comes from the forest noise: dense in forests, a tree here and there
 //! elsewhere, none in clearings. Everything about a tree (whether it grows,
-//! where, its wood, its size and its leaves) comes from the seed and its
+//! where, its shape, its size and its leaves) comes from the seed and its
 //! cell alone, so any chunk can work out every tree that reaches into it,
 //! from the cells around it, without the chunks around it: a tree split
 //! across a chunk border is the same tree on both sides, whichever chunk is
@@ -12,10 +12,11 @@
 //!
 //! A tree is [`REACH`] blocks at most sideways from its trunk.
 //!
-//! Three shapes: rounded oaks (some of them big), slim birches with small
-//! crowns, and tall, narrow, tiered spruces. Which wood grows where follows
-//! a noise of its own, with spruce more common higher up, until there are
-//! biomes.
+//! Three shapes: broad, rounded crowns (some of them big), slender trunks
+//! with small crowns, and tall, narrow, tiered conifers. Which shape grows
+//! where follows a noise of its own, with conifers more common higher up,
+//! until there are biomes. What each shape is made of is the terrain's
+//! (`Content::terrain`).
 
 use bevy::prelude::*;
 
@@ -37,41 +38,33 @@ pub const START_CLEARING: f32 = 40.0;
 const CLEARING_EDGE: f32 = 24.0;
 /// Horizontal size of the forest noise, in blocks.
 const FOREST_SCALE: f32 = 160.0;
-/// Horizontal size of the noise that picks the woods, in blocks.
-const WOOD_SCALE: f32 = 300.0;
+/// Horizontal size of the noise that picks the shapes, in blocks.
+const SHAPE_SCALE: f32 = 300.0;
 /// The chance a cell grows a tree in the thick of a forest.
 const DENSE: f32 = 0.85;
 /// The chance a cell grows a tree away from forests (but not in clearings).
 const SPARSE: f32 = 0.05;
-/// One tree in this many is a random wood, so forests aren't all one kind.
+/// One tree in this many is a random shape, so forests aren't all one kind.
 const STRAYS: u64 = 8;
 
-/// The woods trees grow of, which are the base game's.
+/// The shapes trees grow in. The terrain says each one's blocks, in this
+/// order (`Terrain::trees`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Wood {
-    Oak,
-    Birch,
-    Spruce,
+pub enum TreeShape {
+    Broad,
+    Slender,
+    Conifer,
 }
 
-impl Wood {
-    pub const ALL: [Wood; 3] = [Wood::Oak, Wood::Birch, Wood::Spruce];
+impl TreeShape {
+    pub const ALL: [TreeShape; 3] = [TreeShape::Broad, TreeShape::Slender, TreeShape::Conifer];
 
     /// Where it is in [`Self::ALL`].
     pub fn index(self) -> usize {
         match self {
-            Wood::Oak => 0,
-            Wood::Birch => 1,
-            Wood::Spruce => 2,
-        }
-    }
-
-    /// The wood's material id.
-    pub fn material(self) -> &'static str {
-        match self {
-            Wood::Oak => "defaria:oak",
-            Wood::Birch => "defaria:birch",
-            Wood::Spruce => "defaria:spruce",
+            TreeShape::Broad => 0,
+            TreeShape::Slender => 1,
+            TreeShape::Conifer => 2,
         }
     }
 }
@@ -89,19 +82,19 @@ pub enum Part {
 pub struct Tree {
     /// The bottom of the trunk: the voxel just above the ground.
     pub root: IVec3,
-    pub wood: Wood,
+    pub shape: TreeShape,
     /// Its blocks, by world position, each position once.
     pub parts: Vec<(IVec3, Part)>,
 }
 
 impl Tree {
-    /// The tree of `wood` standing at `root`, its size and leaves from `rng`.
-    fn grow(root: IVec3, wood: Wood, rng: &mut u64) -> Self {
+    /// The tree of `shape` standing at `root`, its size and leaves from `rng`.
+    fn grow(root: IVec3, shape: TreeShape, rng: &mut u64) -> Self {
         let mut parts = Vec::new();
-        let trunk = match wood {
-            Wood::Oak => oak(rng, &mut parts),
-            Wood::Birch => birch(rng, &mut parts),
-            Wood::Spruce => spruce(rng, &mut parts),
+        let trunk = match shape {
+            TreeShape::Broad => broad(rng, &mut parts),
+            TreeShape::Slender => slender(rng, &mut parts),
+            TreeShape::Conifer => conifer(rng, &mut parts),
         };
         // The trunk takes the place of any leaves in its way.
         parts.retain(|(pos, _)| pos.x != 0 || pos.z != 0 || pos.y >= trunk);
@@ -109,7 +102,7 @@ impl Tree {
         for (pos, _) in &mut parts {
             *pos += root;
         }
-        Self { root, wood, parts }
+        Self { root, shape, parts }
     }
 
     /// The height of its highest block.
@@ -160,7 +153,7 @@ fn cross(parts: &mut Vec<(IVec3, Part)>, y: i32) {
 
 /// A round crown on a short trunk; one in four is a big one. Returns the
 /// trunk's height.
-fn oak(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
+fn broad(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
     if below(rng, 4) == 0 {
         let trunk = between(rng, 6, 7);
         for (y, radius) in [(-3, 2), (-2, 3), (-1, 3), (0, 2), (1, 1)] {
@@ -178,7 +171,7 @@ fn oak(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
 }
 
 /// A small, narrow crown on a tall trunk. Returns the trunk's height.
-fn birch(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
+fn slender(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
     let trunk = between(rng, 5, 7);
     for (y, radius) in [(-3, 1), (-2, 2), (-1, 1)] {
         layer(parts, rng, trunk + y, radius);
@@ -190,7 +183,7 @@ fn birch(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
 /// A tall cone of tiers, wider and narrower in turn going down, with a
 /// leaf on top. The lowest tier is high enough to walk under on level
 /// ground. Returns the trunk's height.
-fn spruce(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
+fn conifer(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
     let trunk = between(rng, 7, 10);
     // Only the tallest get the widest tiers.
     let widest = if trunk >= 9 { 3 } else { 2 };
@@ -211,8 +204,8 @@ fn spruce(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
 pub struct Forests {
     seed: u64,
     density: Perlin,
-    woods: Perlin,
-    /// The height of the ground where the noise is 0, for leaning to spruce
+    shapes: Perlin,
+    /// The height of the ground where the noise is 0, for leaning to conifers
     /// higher up.
     base_height: f32,
 }
@@ -222,7 +215,7 @@ impl Forests {
         Self {
             seed: seed ^ 0x7EE5_F0E5,
             density: Perlin::new(seed ^ 0xF0E5_7000),
-            woods: Perlin::new(seed ^ 0x3D0D_5000),
+            shapes: Perlin::new(seed ^ 0x3D0D_5000),
             base_height,
         }
     }
@@ -238,18 +231,18 @@ impl Forests {
         chance * smoothstep(START_CLEARING, START_CLEARING + CLEARING_EDGE, start)
     }
 
-    /// The wood a tree standing on ground `height` high at `(x, z)` is.
-    fn wood(&self, x: i32, z: i32, height: i32, rng: &mut u64) -> Wood {
+    /// The shape a tree standing on ground `height` high at `(x, z)` is.
+    fn shape(&self, x: i32, z: i32, height: i32, rng: &mut u64) -> TreeShape {
         if below(rng, STRAYS) == 0 {
-            return Wood::ALL[below(rng, Wood::ALL.len() as u64) as usize];
+            return TreeShape::ALL[below(rng, TreeShape::ALL.len() as u64) as usize];
         }
-        let (fx, fz) = (x as f32 / WOOD_SCALE, z as f32 / WOOD_SCALE);
+        let (fx, fz) = (x as f32 / SHAPE_SCALE, z as f32 / SHAPE_SCALE);
         let altitude = (height as f32 - self.base_height) / 80.0;
-        let pick = (self.woods.fbm(fx, fz, 2) * STRETCH).clamp(-1.0, 1.0) + altitude;
+        let pick = (self.shapes.fbm(fx, fz, 2) * STRETCH).clamp(-1.0, 1.0) + altitude;
         match pick {
-            p if p < -0.25 => Wood::Birch,
-            p if p > 0.3 => Wood::Spruce,
-            _ => Wood::Oak,
+            p if p < -0.25 => TreeShape::Slender,
+            p if p > 0.3 => TreeShape::Conifer,
+            _ => TreeShape::Broad,
         }
     }
 
@@ -275,8 +268,8 @@ impl Forests {
         grass: &impl Fn(i32, i32) -> Option<i32>,
     ) -> Option<Tree> {
         let height = grass(at.x, at.y)?;
-        let wood = self.wood(at.x, at.y, height, &mut rng);
-        Some(Tree::grow(IVec3::new(at.x, height, at.y), wood, &mut rng))
+        let shape = self.shape(at.x, at.y, height, &mut rng);
+        Some(Tree::grow(IVec3::new(at.x, height, at.y), shape, &mut rng))
     }
 
     /// Every tree that reaches into the columns from `min` to `max` (both
@@ -312,10 +305,10 @@ mod tests {
 
     use super::*;
 
-    /// Many trees of `wood`, each from its own random numbers.
-    fn grown(wood: Wood) -> Vec<Tree> {
+    /// Many trees of `shape`, each from its own random numbers.
+    fn grown(shape: TreeShape) -> Vec<Tree> {
         (0..500)
-            .map(|i| Tree::grow(IVec3::new(0, 30, 0), wood, &mut (i * 7919)))
+            .map(|i| Tree::grow(IVec3::new(0, 30, 0), shape, &mut (i * 7919)))
             .collect()
     }
 
@@ -324,8 +317,8 @@ mod tests {
     /// in, each block once.
     #[test]
     fn trees_are_trunks_with_crowns_inside_their_bounds() {
-        for wood in Wood::ALL {
-            for tree in grown(wood) {
+        for shape in TreeShape::ALL {
+            for tree in grown(shape) {
                 let mut seen = HashSet::new();
                 for &(pos, part) in &tree.parts {
                     assert!(seen.insert(pos), "{pos} twice in {tree:?}");
@@ -337,8 +330,10 @@ mod tests {
                     assert!((0..12).contains(&offset.y), "{offset}");
                     match part {
                         Part::Log => assert_eq!(offset.xz(), IVec2::ZERO, "a branch at {offset}"),
-                        // Spruces' lowest tier is high enough to walk under.
-                        Part::Leaves if wood == Wood::Spruce => assert!(offset.y >= 3, "{offset}"),
+                        // Conifers' lowest tier is high enough to walk under.
+                        Part::Leaves if shape == TreeShape::Conifer => {
+                            assert!(offset.y >= 3, "{offset}")
+                        }
                         Part::Leaves => {}
                     }
                 }
@@ -347,19 +342,19 @@ mod tests {
                     assert!(seen.contains(&(tree.root + IVec3::Y * y)));
                 }
                 let leaves = tree.parts.len() as i32 - trunk;
-                assert!(leaves >= 15, "{wood:?} with {leaves} leaves");
+                assert!(leaves >= 15, "{shape:?} with {leaves} leaves");
                 // Leaves above the trunk, so it doesn't poke out.
-                assert!(tree.top() >= tree.root.y + trunk, "{wood:?} pokes out");
+                assert!(tree.top() >= tree.root.y + trunk, "{shape:?} pokes out");
             }
         }
     }
 
-    /// Spruces are the tallest, birches slimmer than oaks, and each wood
+    /// Conifers are the tallest, slender trees slimmer than broad ones, and each shape
     /// comes in several sizes.
     #[test]
-    fn each_wood_has_its_own_shape() {
-        let stats = |wood| {
-            let trees = grown(wood);
+    fn each_shape_is_its_own() {
+        let stats = |shape| {
+            let trees = grown(shape);
             let heights: HashSet<i32> = trees.iter().map(|t| t.top() - t.root.y + 1).collect();
             let height = heights.iter().sum::<i32>() as f32 / heights.len() as f32;
             let width = trees
@@ -377,16 +372,17 @@ mod tests {
                 trees.iter().map(|t| t.parts.len()).sum::<usize>() as f32 / trees.len() as f32;
             (heights.len(), height, width, leaves)
         };
-        let (oak_sizes, oak_height, oak_width, oak_leaves) = stats(Wood::Oak);
-        let (birch_sizes, birch_height, birch_width, birch_leaves) = stats(Wood::Birch);
-        let (spruce_sizes, spruce_height, _, _) = stats(Wood::Spruce);
-        assert!(oak_sizes >= 3 && birch_sizes >= 3 && spruce_sizes >= 4);
-        assert!(spruce_height > oak_height && spruce_height > birch_height);
+        let (broad_sizes, broad_height, broad_width, broad_leaves) = stats(TreeShape::Broad);
+        let (slender_sizes, slender_height, slender_width, slender_leaves) =
+            stats(TreeShape::Slender);
+        let (conifer_sizes, conifer_height, _, _) = stats(TreeShape::Conifer);
+        assert!(broad_sizes >= 3 && slender_sizes >= 3 && conifer_sizes >= 4);
+        assert!(conifer_height > broad_height && conifer_height > slender_height);
         assert!(
-            birch_width < oak_width,
-            "birch {birch_width}, oak {oak_width}"
+            slender_width < broad_width,
+            "slender {slender_width}, broad {broad_width}"
         );
-        assert!(birch_leaves < oak_leaves);
+        assert!(slender_leaves < broad_leaves);
     }
 
     /// The same seed grows the same trees, a different one others.

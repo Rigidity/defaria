@@ -259,7 +259,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        content::{FULL_FLUID, base, block},
+        content::{FULL_FLUID, block, fixture},
         testing::{ChunkMapPlugin, insert_chunk},
     };
 
@@ -268,7 +268,7 @@ mod tests {
     fn voxels_app(chunk: Chunk) -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, ChunkMapPlugin))
-            .insert_resource(base().clone());
+            .insert_resource(fixture().clone());
         let entity = insert_chunk(&mut app, IVec3::ZERO, chunk);
         (app, entity)
     }

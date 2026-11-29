@@ -5,6 +5,7 @@
 # `put` fills the machines as tubes would; `inspect RecipeProgress` shows
 # each one's recipe, progress and status.
 # Run: cargo headless scenarios/recipes.txt
+mods test-mods                                            # the engine's test content
 camera 30 43 35 0 -12                                     # inside the room, looking north
 settle                                                    # so it's loaded, whatever the radius
 wait 5
@@ -17,8 +18,8 @@ fill 33 41 30 33 41 30 electric_furnace[facing=south]
 fill 27 41 29 33 41 29 wire                               # along their backs
 wait 2
 put 30 41 30 fuel 4 log                                   # four oak logs: a minute of 1 kW
-put 27 41 30 input 4 stone[ore=defaria:iron]              # 4 s and 2 kJ each
-put 33 41 30 input 4 soil[soil=defaria:sand]              # 3 s and 1.5 kJ each
+put 27 41 30 input 4 stone[ore=fixture:iron]              # 4 s and 2 kJ each
+put 33 41 30 input 4 soil[soil=fixture:sand]              # 3 s and 1.5 kJ each
 wait 60
 inspect RecipeProgress                                    # all three running
 network 30 41 29                                          # about 1 kW produced (the furnaces started under a second ago), all of it used

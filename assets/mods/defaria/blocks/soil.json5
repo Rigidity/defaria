@@ -1,4 +1,4 @@
-// Loose ground: a soil (dirt, sand, gravel, or any `#soil` material), with
+// Loose ground: a soil (dirt, sand, or any `#soil` material), with
 // or without a turf (grass, or any `#turf` material) growing on it. Turf
 // covers the top and hangs over the edge of the sides; the bottom is bare
 // soil. A mod adds a soil with just a material tagged `soil` and an image

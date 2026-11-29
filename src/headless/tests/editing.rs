@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use defaria_core::{
-    content::{BlockState, base, block, grass},
+    content::{BlockState, block, fixture, grass},
     mining::Mining,
     world::{Chunk, ChunkCoord},
 };
@@ -13,7 +13,7 @@ use crate::headless::{Script, settle, test_game};
 /// Frames, at the headless runner's 60 per second, that holding left
 /// click on grass takes to break it.
 fn grass_frames() -> u32 {
-    let seconds = defaria_core::mining::break_time(base().state(grass()).hardness);
+    let seconds = defaria_core::mining::break_time(fixture().state(grass()).hardness);
     (seconds * 60.0).ceil() as u32
 }
 
@@ -23,7 +23,7 @@ fn grass_frames() -> u32 {
 /// under it before.
 fn run_over_grass(script: &str) -> (App, IVec3, BlockState) {
     let (x, z) = (40, 40);
-    let height = Terrain::new(default(), TerrainBlocks::from_content(base())).height(x, z);
+    let height = Terrain::new(default(), TerrainBlocks::from_content(fixture())).height(x, z);
     let script = Script::parse(&format!(
         "camera {} {} {} 0 -90\n{script}",
         x as f32 + 0.5,

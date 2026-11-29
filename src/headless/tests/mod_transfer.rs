@@ -30,7 +30,7 @@ use crate::{
 const TINTED: (&str, &str) = (
     "blocks/tinted.json5",
     r#"{ properties: { tint: ["a", "b", "c"] },
-         model: "defaria:cube", textures: { all: "defaria:red_lamp" } }"#,
+         model: "fixture:cube", textures: { all: "fixture:red_lamp" } }"#,
 );
 
 /// The server's mods: the base game, mod `test` (a block, and a script
@@ -39,7 +39,7 @@ fn server_content() -> Content {
     let mut mods = test_mods(&[TINTED, ("scripts/greet.luau", "-- on both sides")]);
     mods.push(ModFiles::new(
         "mods/admin",
-        r#"{ id: "admin", name: "Admin", side: "server", dependencies: ["defaria"] }"#,
+        r#"{ id: "admin", name: "Admin", side: "server", dependencies: ["fixture"] }"#,
         &[("scripts/admin.luau", "-- the server's alone")],
     ));
     let content = Content::from_mods(mods);
@@ -90,7 +90,7 @@ fn a_client_with_no_mods_plays_with_the_servers() {
     let offered: Vec<&str> = offer.entries.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(
         offered,
-        ["defaria", "test"],
+        ["fixture", "test"],
         "a `server` mod is never offered"
     );
 
@@ -118,7 +118,7 @@ fn a_client_with_no_mods_plays_with_the_servers() {
         .iter()
         .map(|m| m.id.as_str())
         .collect();
-    assert_eq!(mods, ["defaria", "test"]);
+    assert_eq!(mods, ["fixture", "test"]);
     for entry in &offer.entries {
         let cached = data.join(CACHE_DIR).join(entry.hash.to_string());
         assert!(cached.join("mod.json5").is_file(), "{} is cached", entry.id);
@@ -175,7 +175,7 @@ fn a_client_fetches_only_what_it_lacks() {
     let offer = Offer::new(&content).unwrap();
     let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let listener = quic::listen(local, offer.clone(), &Identity::generate()).unwrap();
-    let own = defaria_core::content::base();
+    let own = defaria_core::content::fixture();
     let connected = quic::connect(
         &listener.address.to_string(),
         Library::new(own, None),
@@ -188,7 +188,7 @@ fn a_client_fetches_only_what_it_lacks() {
     assert_eq!(connected.fetched, [test.hash]);
     assert_eq!(connected.content.fingerprint(), content.fingerprint());
     // The base game is its own copy, on disk.
-    assert_eq!(connected.content.mods[0].dir, "mods/defaria");
+    assert_eq!(connected.content.mods[0].dir, "test-mods/fixture");
 }
 
 /// The game, told to play on a server (`--connect`), connects in the
@@ -208,6 +208,7 @@ fn the_game_swaps_in_a_servers_content_and_back() {
     })
     .insert_resource(defaria_client::session::StartAtMenu)
     .insert_resource(defaria_core::save::DataFolder(data.clone()))
+    .insert_resource(defaria_core::content::ModsFolder::test())
     .add_plugins((
         crate::headless::default_plugins(false).disable::<bevy::log::LogPlugin>(),
         crate::GamePlugin,

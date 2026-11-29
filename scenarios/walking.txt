@@ -3,6 +3,7 @@
 # block higher that needs a jump, a ledge to sneak up to without falling
 # off, then a fall, and flying again with a double tap of Space.
 # Run: cargo headless scenarios/walking.txt
+mods test-mods                                            # the engine's test content
 wait 5
 fill 20 45 20 44 45 44 stone       # the platform, top at y = 46
 fill 30 46 37 34 46 37 stone_slab  # steps north: half a block,

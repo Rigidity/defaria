@@ -6,6 +6,7 @@
 # network's machine ports and their roles, and `inspect` the machines'
 # block entity parts.
 # Run: cargo headless scenarios/machines.txt
+mods test-mods                                            # the engine's test content
 camera 30 52 41 0 -35                                     # south of it, looking down
 settle                                                    # so it's loaded, whatever the radius
 wait 5
@@ -19,10 +20,10 @@ fill 21 46 30 23 46 30 wire                               # to its west side
 fill 25 46 30 27 46 30 wire                               # to its east side
 # The same battery facing east: its sockets turn with it.
 fill 24 46 24 24 46 24 battery[facing=east]
-fill 24 46 23 24 46 23 wire[metal=defaria:iron]           # north side
-fill 24 46 25 24 46 25 wire[metal=defaria:iron]           # south side
-fill 25 46 24 26 46 24 wire[metal=defaria:iron]           # front (east)
-fill 22 46 24 23 46 24 wire[metal=defaria:iron]           # back (west)
+fill 24 46 23 24 46 23 wire[metal=fixture:iron]           # north side
+fill 24 46 25 24 46 25 wire[metal=fixture:iron]           # south side
+fill 25 46 24 26 46 24 wire[metal=fixture:iron]           # front (east)
+fill 22 46 24 23 46 24 wire[metal=fixture:iron]           # back (west)
 # A tank on a pipe, with pipes to each side and one above.
 fill 31 46 30 31 46 30 pipe                               # below
 fill 31 47 30 31 47 30 tank

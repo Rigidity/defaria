@@ -27,8 +27,8 @@ use defaria_client::{
 use defaria_core::{
     content::ItemState,
     hotbar::{ActiveSlot, Hotbar},
-    inventory::player::STARTING_COUNT,
     player::Player,
+    testing::KIT_COUNT as STARTING_COUNT,
 };
 
 fn inventory(app: &mut App) -> Inventory {
@@ -161,10 +161,10 @@ fn item(app: &App, id: &str) -> ItemState {
     app.world().resource::<Content>().default_item(id).unwrap()
 }
 
-/// The item for plain soil of `material` (`defaria:sand`, say).
+/// The item for plain soil of `material` (`fixture:sand`, say).
 fn soil(app: &App, material: &str) -> ItemState {
     let content = app.world().resource::<Content>();
-    let soil = content.item("defaria:soil").unwrap();
+    let soil = content.item("fixture:soil").unwrap();
     soil.state(&[("soil", material)]).unwrap()
 }
 
@@ -177,7 +177,7 @@ fn e_opens_and_closes_the_inventory() {
     // copies of planks.
     {
         let mut content = app.world_mut().resource_mut::<Content>();
-        let planks = content.default_item("defaria:planks").unwrap();
+        let planks = content.default_item("fixture:planks").unwrap();
         let copy = content.item_state(planks).unwrap().clone();
         content.item_states.extend(std::iter::repeat_n(copy, 100));
     }
@@ -202,7 +202,7 @@ fn e_opens_and_closes_the_inventory() {
 
     // The wheel over the catalog scrolls it, and leaves the hotbar's
     // active slot alone.
-    let stone = item(&app, "defaria:stone");
+    let stone = item(&app, "fixture:stone");
     let at = catalog_at(&mut app, stone);
     run_more(
         &mut app,
@@ -224,8 +224,8 @@ fn e_opens_and_closes_the_inventory() {
 #[test]
 fn clicks_move_items_in_and_out() {
     let mut app = open_inventory();
-    let sand = soil(&app, "defaria:sand");
-    let glass = soil(&app, "defaria:gravel");
+    let sand = soil(&app, "fixture:sand");
+    let glass = soil(&app, "fixture:gravel");
     let start = inventory(&mut app).count(sand);
     let at = catalog_at(&mut app, sand);
     run_more(&mut app, &click("MouseLeft", at));
@@ -267,9 +267,9 @@ fn clicks_move_items_in_and_out() {
 fn dragging_moves_items_and_fills_the_hotbar() {
     let mut app = open_inventory();
     let (glass, stone, dirt) = (
-        soil(&app, "defaria:gravel"),
-        item(&app, "defaria:stone"),
-        soil(&app, "defaria:dirt"),
+        soil(&app, "fixture:gravel"),
+        item(&app, "fixture:stone"),
+        soil(&app, "fixture:dirt"),
     );
     let (from, to) = (catalog_at(&mut app, glass), my_list_at(&mut app));
     run_more(&mut app, &drag("MouseLeft", from, to));
@@ -307,7 +307,7 @@ fn dragging_moves_items_and_fills_the_hotbar() {
 #[test]
 fn a_drag_back_to_the_start_moves_nothing() {
     let mut app = open_inventory();
-    let sand = soil(&app, "defaria:sand");
+    let sand = soil(&app, "fixture:sand");
     let start = inventory(&mut app).count(sand);
     let at = catalog_at(&mut app, sand);
     let away = at + Vec2::new(0.0, 200.0);
@@ -463,7 +463,7 @@ fn survival_has_no_catalog() {
     let sources: Vec<ListSource> = lists.iter(app.world()).map(|list| list.source).collect();
     assert_eq!(sources, [ListSource::Inventory(Owner::LocalPlayer)]);
     let before = inventory(&mut app);
-    let stone = item(&app, "defaria:stone");
+    let stone = item(&app, "fixture:stone");
     let at = mine_at(&mut app, stone);
     run_more(&mut app, &click("MouseLeft", at));
     assert_eq!(inventory(&mut app), before);
@@ -526,7 +526,7 @@ fn lists_stay_in_order_as_the_inventory_changes() {
     assert_eq!(names, expected(&mut app));
 
     // One more stone: same entities, same order.
-    let stone = item(&app, "defaria:stone");
+    let stone = item(&app, "fixture:stone");
     let at = catalog_at(&mut app, stone);
     run_more(&mut app, &click("MouseLeft", at));
     let (names, again) = shown(&mut app, mine);
@@ -535,8 +535,8 @@ fn lists_stay_in_order_as_the_inventory_changes() {
 
     // Empty Building (planks and the stone slab), then add planks back.
     let (planks, slab) = (
-        item(&app, "defaria:planks"),
-        item(&app, "defaria:stone_slab"),
+        item(&app, "fixture:planks"),
+        item(&app, "fixture:stone_slab"),
     );
     let change = |app: &mut App, change: &dyn Fn(&mut Inventory)| {
         let server = crate::headless::server(app);

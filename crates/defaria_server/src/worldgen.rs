@@ -14,7 +14,7 @@
 use bevy::prelude::*;
 
 use defaria_core::{
-    content::{BlockState, Content, StateName},
+    content::{BlockState, Content},
     perlin::splitmix64,
     world::{CHUNK_SIZE, Chunk, ChunkCoord},
 };
@@ -24,7 +24,7 @@ mod spline;
 pub mod trees;
 
 use shape::{NEIGHBOURS, TerrainShape};
-use trees::{Forests, Part, Tree, Wood};
+use trees::{Forests, Part, Tree, TreeShape};
 
 /// Layers of dirt under the grass.
 const DIRT_DEPTH: i32 = 3;
@@ -83,105 +83,53 @@ pub struct TerrainBlocks {
     pub sand: BlockState,
     pub water: BlockState,
     pub tuft: BlockState,
-    /// Upright logs of each wood, in [`Wood::ALL`] order.
+    /// Upright logs of each shape, in [`TreeShape::ALL`] order.
     pub logs: [BlockState; 3],
-    /// Leaves of each wood, in [`Wood::ALL`] order.
+    /// Leaves of each shape, in [`TreeShape::ALL`] order.
     pub leaves: [BlockState; 3],
 }
 
 impl TerrainBlocks {
-    /// Each block state the ground is made of: its block and its property
-    /// values, in field order. Soil names every value, so a mod whose soil
-    /// sorts before dirt can't change the ground.
-    const GROUND: [(&str, &[(&str, &str)]); 6] = [
-        (
-            "defaria:soil",
-            &[("soil", "defaria:dirt"), ("turf", "defaria:grass")],
-        ),
-        (
-            "defaria:soil",
-            &[("soil", "defaria:dirt"), ("turf", "none")],
-        ),
-        ("defaria:stone", &[]),
-        (
-            "defaria:soil",
-            &[("soil", "defaria:sand"), ("turf", "none")],
-        ),
-        ("defaria:water", &[]),
-        ("defaria:tuft", &[]),
-    ];
-
-    /// The upright log of a wood: its block and property values.
-    fn log(wood: Wood) -> (&'static str, Vec<(&'static str, &'static str)>) {
-        (
-            "defaria:log",
-            vec![("wood", wood.material()), ("axis", "y")],
-        )
-    }
-
-    /// The leaves of a wood: their block and property values.
-    fn leaves(wood: Wood) -> (&'static str, Vec<(&'static str, &'static str)>) {
-        ("defaria:leaves", vec![("wood", wood.material())])
-    }
-
-    /// Every block state the terrain is made of: the ground's, then each
-    /// wood's log and leaves.
-    fn wanted() -> impl Iterator<Item = (&'static str, Vec<(&'static str, &'static str)>)> {
-        let ground = Self::GROUND
-            .iter()
-            .map(|(id, values)| (*id, values.to_vec()));
-        ground.chain(
-            Wood::ALL
-                .into_iter()
-                .flat_map(|wood| [Self::log(wood), Self::leaves(wood)]),
-        )
-    }
-
-    /// The states the terrain needs that didn't load: each block's id with
-    /// the values it sets, in brackets
-    /// (`defaria:soil[soil=defaria:sand,turf=none]`).
-    pub fn missing(content: &Content) -> Vec<String> {
-        Self::wanted()
-            .filter(|(id, values)| content.block_state(id, values).is_none())
-            .map(|(id, values)| StateName::new(id, values).to_string())
-            .collect()
-    }
-
-    /// The base game's blocks the terrain is made of. One that didn't load
-    /// is reported and left as air.
+    /// The blocks the content's terrain (`terrains/` in a mod) names. With
+    /// none, which the content's errors explain, it's reported and the
+    /// world is left as air.
     pub fn from_content(content: &Content) -> Self {
-        let missing = Self::missing(content);
-        if !missing.is_empty() {
-            error!("the terrain needs {missing:?}, which didn't load; they're left as air");
-        }
-        let state = |id: &str, values: &[(&str, &str)]| {
-            content.block_state(id, values).unwrap_or(BlockState::AIR)
+        let Some(terrain) = content.terrain else {
+            error!("no mod has a terrain that loaded; the world is left as air");
+            return Self::air();
         };
-        let [grass, dirt, stone, sand, water, tuft] =
-            Self::GROUND.map(|(id, values)| state(id, values));
         Self {
-            grass,
-            dirt,
-            stone,
-            sand,
-            water,
-            tuft,
-            logs: Wood::ALL.map(|wood| {
-                let (id, values) = Self::log(wood);
-                state(id, &values)
-            }),
-            leaves: Wood::ALL.map(|wood| {
-                let (id, values) = Self::leaves(wood);
-                state(id, &values)
-            }),
+            grass: terrain.grass,
+            dirt: terrain.dirt,
+            stone: terrain.stone,
+            sand: terrain.sand,
+            water: terrain.water,
+            tuft: terrain.tuft,
+            logs: terrain.trees.map(|tree| tree.log),
+            leaves: terrain.trees.map(|tree| tree.leaves),
+        }
+    }
+
+    /// Air everywhere.
+    fn air() -> Self {
+        let air = BlockState::AIR;
+        Self {
+            grass: air,
+            dirt: air,
+            stone: air,
+            sand: air,
+            water: air,
+            tuft: air,
+            logs: [air; 3],
+            leaves: [air; 3],
         }
     }
 
     /// The block of a tree's part.
-    fn tree_part(&self, wood: Wood, part: Part) -> BlockState {
+    fn tree_part(&self, shape: TreeShape, part: Part) -> BlockState {
         match part {
-            Part::Log => self.logs[wood.index()],
-            Part::Leaves => self.leaves[wood.index()],
+            Part::Log => self.logs[shape.index()],
+            Part::Leaves => self.leaves[shape.index()],
         }
     }
 
@@ -202,10 +150,10 @@ impl TerrainBlocks {
         }
     }
 
-    /// The block of `wood`'s `part`, if it goes where `there` is (see
+    /// The block of `shape`'s `part`, if it goes where `there` is (see
     /// [`Self::rank`]).
-    fn planted(&self, wood: Wood, part: Part, there: BlockState) -> Option<BlockState> {
-        let state = self.tree_part(wood, part);
+    fn planted(&self, shape: TreeShape, part: Part, there: BlockState) -> Option<BlockState> {
+        let state = self.tree_part(shape, part);
         (self.rank(state) > self.rank(there)).then_some(state)
     }
 }
@@ -276,7 +224,7 @@ impl Terrain {
         for tree in self.trees(pos.xz(), pos.xz()) {
             for &(at, part) in &tree.parts {
                 if at == pos
-                    && let Some(state) = self.blocks.planted(tree.wood, part, voxel)
+                    && let Some(state) = self.blocks.planted(tree.shape, part, voxel)
                 {
                     voxel = state;
                 }
@@ -357,7 +305,7 @@ impl Terrain {
                 if inside(pos.x, pos.z)
                     && (0..size).contains(&local.y)
                     && chunk.fluid_at(local).is_none()
-                    && let Some(state) = self.blocks.planted(tree.wood, part, chunk.at(local))
+                    && let Some(state) = self.blocks.planted(tree.shape, part, chunk.at(local))
                 {
                     chunk.set_at(local, state);
                 }
@@ -456,7 +404,7 @@ mod tests {
 
     use bevy::ecs::system::RunSystemOnce;
     use defaria_core::{
-        content::{self, base, block, grass, sand},
+        content::{self, block, fixture, grass, sand},
         world::{Voxels, WorldPlugin, split_fluid},
     };
     use testing::spawn_patch;
@@ -466,7 +414,7 @@ mod tests {
     }
 
     fn terrain_with(settings: TerrainSettings) -> Terrain {
-        Terrain::new(settings, TerrainBlocks::from_content(base()))
+        Terrain::new(settings, TerrainBlocks::from_content(fixture()))
     }
 
     /// The voxel columns of the test patch.
@@ -479,7 +427,7 @@ mod tests {
     #[test]
     fn terrain_goes_on_in_every_direction() {
         let terrain = terrain();
-        let blocks = TerrainBlocks::from_content(base());
+        let blocks = TerrainBlocks::from_content(fixture());
         for (x0, z0) in [(-200, -200), (100_000, -3_000), (-64, 50)] {
             let mut heights = Vec::new();
             for x in x0..x0 + 64 {
@@ -498,7 +446,7 @@ mod tests {
                 }
                 // Open above the ground, but for trees.
                 let above = terrain.voxel(IVec3::new(x, h, z0));
-                assert!(!content::base().state(above).is_opaque() || is_tree(&blocks, above));
+                assert!(!content::fixture().state(above).is_opaque() || is_tree(&blocks, above));
                 let sky = terrain.voxel(IVec3::new(x, h.max(SEA_LEVEL) + 1, z0));
                 assert!(
                     sky.is_air() || is_tree(&blocks, sky),
@@ -520,7 +468,7 @@ mod tests {
     #[test]
     fn columns_are_layered_grass_dirt_stone() {
         let terrain = terrain();
-        let blocks = TerrainBlocks::from_content(base());
+        let blocks = TerrainBlocks::from_content(fixture());
         let mut generated = generated(&terrain);
         let (mut tufts, mut grassy, mut ponds, mut trees) = (0, 0, 0, 0);
         for (x, z) in columns() {
@@ -608,7 +556,7 @@ mod tests {
             for (x, y, z) in Chunk::positions() {
                 let local = IVec3::new(x as i32, y as i32, z as i32);
                 // Water is the voxel's fluid, in air.
-                let voxel = split_fluid(base(), terrain.voxel(coord.origin() + local));
+                let voxel = split_fluid(fixture(), terrain.voxel(coord.origin() + local));
                 let found = (chunk.at(local), chunk.fluid_at(local));
                 assert_eq!(found, voxel, "{local} in {coord:?}");
             }
@@ -675,26 +623,28 @@ mod tests {
         }
     }
 
+    /// Without a terrain, the world is air.
     #[test]
-    fn missing_terrain_blocks_are_named() {
-        assert!(TerrainBlocks::missing(base()).is_empty());
-        let mut content = base().clone();
-        assert!(content.forget_block("defaria:stone"));
-        assert_eq!(TerrainBlocks::missing(&content), ["defaria:stone"]);
+    fn no_terrain_is_air() {
+        let mut content = fixture().clone();
+        content.terrain = None;
+        let blocks = TerrainBlocks::from_content(&content);
+        assert_eq!(blocks.stone, BlockState::AIR);
+        assert_eq!(blocks.logs, [BlockState::AIR; 3]);
     }
 
-    /// A mod's soil whose id sorts before `defaria:dirt` changes neither
-    /// soil's default nor the ground: the terrain names dirt.
+    /// A mod's soil whose id sorts before the fixture's dirt changes
+    /// neither soil's default nor the ground: the terrain names dirt.
     #[test]
     fn a_modded_soil_doesnt_change_the_ground() {
         let (mut mods, errors) = defaria_core::content::load::read_mods(
-            &defaria_core::content::mods_dir(),
-            defaria_core::content::MODS_DIR,
+            &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
+            defaria_core::content::TEST_MODS_DIR,
         );
         assert!(errors.is_empty(), "{errors:?}");
         mods.push(defaria_core::content::load::ModFiles::new(
-            "mods/clay",
-            r#"{ id: "clay", name: "Clay", dependencies: ["defaria"] }"#,
+            "test-mods/clay",
+            r#"{ id: "clay", name: "Clay", dependencies: ["fixture"] }"#,
             &[
                 ("images/clay.png", ""),
                 (
@@ -704,40 +654,17 @@ mod tests {
             ],
         ));
         let content = Content::from_mods(mods);
-        let soil = content.block("defaria:soil").unwrap();
+        let soil = content.block("fixture:soil").unwrap();
         assert!(soil.state(&[("soil", "clay:clay")]).is_some());
         let dirt = |state: BlockState| {
             content
                 .state(state)
                 .values
-                .contains(&("soil".into(), "defaria:dirt".into()))
+                .contains(&("soil".into(), "fixture:dirt".into()))
         };
         assert!(dirt(soil.default_state()));
         let blocks = TerrainBlocks::from_content(&content);
         assert!(dirt(blocks.dirt) && dirt(blocks.grass));
-    }
-
-    /// Without the sand material, the soil block still loads but has no
-    /// sand state, which the terrain needs for its shores.
-    #[test]
-    fn missing_terrain_states_are_named() {
-        let (mut mods, errors) = defaria_core::content::load::read_mods(
-            &defaria_core::content::mods_dir(),
-            defaria_core::content::MODS_DIR,
-        );
-        assert!(errors.is_empty(), "{errors:?}");
-        let base = mods
-            .iter_mut()
-            .find(|m| m.dir.ends_with("defaria"))
-            .unwrap();
-        assert!(base.files.remove("materials/sand.json5").is_some());
-        let content = Content::from_mods(mods);
-        assert!(content.block("defaria:soil").is_some());
-        assert_eq!(
-            TerrainBlocks::missing(&content),
-            ["defaria:soil[soil=defaria:sand,turf=none]"]
-        );
-        assert_eq!(TerrainBlocks::from_content(&content).sand, BlockState::AIR);
     }
 
     #[test]
@@ -803,7 +730,7 @@ mod tests {
         }
     }
 
-    /// Whether a block is any wood's log or leaves.
+    /// Whether a block is any shape's log or leaves.
     fn is_tree(blocks: &TerrainBlocks, state: BlockState) -> bool {
         blocks.logs.contains(&state) || blocks.leaves.contains(&state)
     }
@@ -833,7 +760,7 @@ mod tests {
     #[test]
     fn trees_are_whole_across_chunk_borders() {
         let terrain = terrain();
-        let blocks = TerrainBlocks::from_content(base());
+        let blocks = TerrainBlocks::from_content(fixture());
         let mut at = generated(&terrain);
         let trees = terrain.trees(FOREST.0, FOREST.1);
         let (mut split, mut own_leaves, mut leaves_by_ground, mut on_tufts) = (0, 0, 0, 0);
@@ -850,7 +777,7 @@ mod tests {
                 let there = at(pos);
                 assert_eq!(there, terrain.voxel(pos), "{pos} of {tree:?}");
                 if part == Part::Log {
-                    assert_eq!(there, blocks.tree_part(tree.wood, part), "{pos}");
+                    assert_eq!(there, blocks.tree_part(tree.shape, part), "{pos}");
                 }
                 let column = terrain.column_alone(pos.x, pos.z);
                 let ground = column.voxel(pos.y, &blocks);
@@ -862,7 +789,7 @@ mod tests {
                     assert!(is_tree(&blocks, there), "{there:?} at {pos} of {tree:?}");
                 }
                 own_leaves +=
-                    (part == Part::Leaves && there == blocks.tree_part(tree.wood, part)) as u32;
+                    (part == Part::Leaves && there == blocks.tree_part(tree.shape, part)) as u32;
             }
         }
         assert!(
@@ -884,7 +811,7 @@ mod tests {
     #[test]
     fn trees_grow_only_on_grass() {
         let terrain = terrain();
-        let blocks = TerrainBlocks::from_content(base());
+        let blocks = TerrainBlocks::from_content(fixture());
         let (mut sand, mut rock, mut grassy) = (0, 0, 0);
         for (min, max) in [FOREST, (IVec2::new(1500, -400), IVec2::new(1900, 100))] {
             // Every tree that would sprout if the ground didn't matter.
@@ -975,47 +902,49 @@ mod tests {
         );
     }
 
-    /// Spruces lean to higher ground than birches.
+    /// Conifers lean to higher ground than slender trees.
     #[test]
-    fn spruces_grow_higher_up() {
+    fn conifers_grow_higher_up() {
         let terrain = terrain();
         let trees = terrain.trees(IVec2::splat(-1500), IVec2::splat(1500));
-        let mean = |wood| {
+        let mean = |shape| {
             let heights: Vec<_> = trees
                 .iter()
-                .filter(|t| t.wood == wood)
+                .filter(|t| t.shape == shape)
                 .map(|t| t.root.y)
                 .collect();
             heights.iter().sum::<i32>() as f32 / heights.len() as f32
         };
-        let (spruce, birch) = (mean(Wood::Spruce), mean(Wood::Birch));
+        let (conifer, slender) = (mean(TreeShape::Conifer), mean(TreeShape::Slender));
         assert!(
-            spruce > birch + 5.0,
-            "spruces at {spruce}, birches at {birch}"
+            conifer > slender + 5.0,
+            "conifers at {conifer}, slender trees at {slender}"
         );
     }
 
-    /// Every wood grows somewhere, of its own logs and leaves.
+    /// Every shape grows somewhere, of the logs and leaves the terrain
+    /// gives it.
     #[test]
-    fn every_wood_grows() {
+    fn every_shape_grows() {
         let terrain = terrain();
-        let blocks = TerrainBlocks::from_content(base());
-        let content = base();
+        let content = fixture();
+        let blocks = TerrainBlocks::from_content(content);
         let trees = terrain.trees(IVec2::splat(-1500), IVec2::splat(1500));
-        for wood in Wood::ALL {
-            assert_eq!(Wood::ALL[wood.index()], wood);
-            let n = trees.iter().filter(|t| t.wood == wood).count();
-            assert!(n * 10 >= trees.len(), "{n} {wood:?} of {}", trees.len());
-            for (part, id) in [(Part::Log, "defaria:log"), (Part::Leaves, "defaria:leaves")] {
-                let state = content.state(blocks.tree_part(wood, part));
+        let woods = ["fixture:oak", "fixture:birch", "fixture:spruce"];
+        for (shape, wood) in TreeShape::ALL.into_iter().zip(woods) {
+            assert_eq!(TreeShape::ALL[shape.index()], shape);
+            let n = trees.iter().filter(|t| t.shape == shape).count();
+            assert!(n * 10 >= trees.len(), "{n} {shape:?} of {}", trees.len());
+            for (part, id) in [(Part::Log, "fixture:log"), (Part::Leaves, "fixture:leaves")] {
+                let state = content.state(blocks.tree_part(shape, part));
                 assert_eq!(content.blocks[state.block].id, id);
-                let material = ("wood".to_string(), wood.material().to_string());
+                let material = ("wood".to_string(), wood.to_string());
                 assert!(
                     state.values.contains(&material),
-                    "{wood:?} {part:?}: {state:?}"
+                    "{shape:?} {part:?}: {state:?}"
                 );
             }
-            let log = content.state(blocks.tree_part(wood, Part::Log));
+            let log = content.state(blocks.tree_part(shape, Part::Log));
             assert!(log.values.contains(&("axis".into(), "y".into())), "{log:?}");
         }
     }
@@ -1024,12 +953,12 @@ mod tests {
     fn voxels_are_read_and_written_by_world_position() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .add_plugins(WorldPlugin);
         spawn_patch(app.world_mut());
         let terrain = Terrain::new(
             TerrainSettings::default(),
-            TerrainBlocks::from_content(base()),
+            TerrainBlocks::from_content(fixture()),
         );
         app.world_mut()
             .run_system_once(move |mut voxels: Voxels| {

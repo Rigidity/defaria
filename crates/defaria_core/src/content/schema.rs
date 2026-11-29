@@ -854,6 +854,87 @@ pub struct ReactionDef {
     pub uses: f32,
 }
 
+/// A block state, by its block and the values of the properties it
+/// doesn't leave at their defaults.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StateDef {
+    pub block: String,
+    /// A material property's value is a material id, which a reference in
+    /// the same mod can leave the mod out of.
+    #[serde(default)]
+    pub properties: BTreeMap<String, String>,
+}
+
+/// `terrains/<name>.json5`: the blocks the engine's terrain generator
+/// builds the world of. The last one loaded is the world's.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainDef {
+    /// The top of the ground where it's above water.
+    pub grass: StateDef,
+    /// Under the top, a few blocks deep.
+    pub dirt: StateDef,
+    /// Everything deeper.
+    pub stone: StateDef,
+    /// Beaches, and the ground under water.
+    pub sand: StateDef,
+    /// Seas and lakes, up to sea level.
+    pub water: StateDef,
+    /// What grows here and there on the grass.
+    pub tuft: StateDef,
+    /// The trees, by the shape the generator grows them in.
+    pub trees: TreesDef,
+}
+
+/// What the generator's tree shapes are made of.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TreesDef {
+    /// A short trunk and a round crown.
+    pub broad: TreeDef,
+    /// A tall, thin trunk and a small crown high up.
+    pub slender: TreeDef,
+    /// A tall, narrow cone of tiers.
+    pub conifer: TreeDef,
+}
+
+/// One tree shape's blocks.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TreeDef {
+    /// The trunk, upright.
+    pub log: StateDef,
+    pub leaves: StateDef,
+}
+
+/// `kits/<name>.json5`: what a new player starts with. The last one
+/// loaded is the one they get.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct KitDef {
+    /// The hotbar's items, slot 1 first, at most nine, and how many of
+    /// each the player has.
+    pub hotbar: Vec<KitItemDef>,
+}
+
+/// Some of an item a kit gives.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct KitItemDef {
+    pub item: String,
+    /// Its property values; the rest are its defaults.
+    #[serde(default)]
+    pub properties: BTreeMap<String, String>,
+    /// How many. Default 1.
+    #[serde(default = "one")]
+    pub count: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
 /// The view from inside a fluid.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]

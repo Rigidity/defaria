@@ -79,7 +79,7 @@ fn settle_waits_for_the_world_after_a_jump() {
     assert_eq!(exit, AppExit::Success);
     let runner = app.world().resource::<ScriptRunner>();
     assert_eq!(runner.settle_started, None, "the settle's timing ended");
-    let red = defaria_core::content::base()
+    let red = defaria_core::content::fixture()
         .state(defaria_core::content::block("red_lamp"))
         .light;
     let lamp = light_at(&mut app, IVec3::new(5000, -1000, 5000));

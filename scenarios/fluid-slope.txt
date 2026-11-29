@@ -4,6 +4,7 @@
 # rather than standing in flat terraces, and the pool it leaves at the
 # bottom settles flat.
 # Run: cargo headless scenarios/fluid-slope.txt
+mods test-mods                                            # the engine's test content
 camera 37 70 33 0 -72
 settle
 fill 18 30 18 56 50 32 stone

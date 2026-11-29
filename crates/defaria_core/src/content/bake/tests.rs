@@ -151,7 +151,7 @@ fn mistakes_name_the_file_and_skip_only_that_definition() {
             r#"{ properties: { p: ["a", "b"] }, model: "quad", textures: { all: "a" }, variants: [{ when: { p: "b" }, textures: { al: "a" } }] }"#,
             "has a slot `al`",
         ),
-        ("blocks/defaria:x.json5", "{}", "must be"),
+        ("blocks/fixture:x.json5", "{}", "must be"),
         (
             "blocks/x.json5",
             r##"{ model: "quad", textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,

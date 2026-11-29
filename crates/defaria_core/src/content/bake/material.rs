@@ -223,9 +223,9 @@ mod tests {
     /// read, and they compare as they should.
     #[test]
     fn base_materials_have_conduit_stats() {
-        let content = crate::content::base();
+        let content = crate::content::fixture();
         let stat = |material: &str, name: &str| {
-            content.materials[&format!("defaria:{material}")]
+            content.materials[&format!("fixture:{material}")]
                 .stat(name)
                 .unwrap_or_else(|| panic!("{material} has no {name}"))
         };

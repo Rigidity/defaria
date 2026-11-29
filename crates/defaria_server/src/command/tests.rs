@@ -1,7 +1,7 @@
 use super::*;
 use crate::{block_entity::BlockEntityPlugin, chat::ChatPlugin, server::ServerNetPlugin};
 use defaria_core::{
-    content::{base, block},
+    content::{block, fixture},
     net::{ClientLink, link},
     world::Voxels,
 };
@@ -10,7 +10,7 @@ use defaria_core::{
 /// player of id `[n; 32]` for each `n` in `ids`, with the links to their
 /// clients.
 fn server(ids: &[u8]) -> (App, Vec<(Entity, ClientLink)>) {
-    let mut app = crate::testing::world_app(base().clone())
+    let mut app = crate::testing::world_app(fixture().clone())
         .plugins((
             ServerNetPlugin,
             BlockEntityPlugin,

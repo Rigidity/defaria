@@ -1,4 +1,5 @@
-// The top of turfed soil: any `#turf` material seen from above.
+// The top of turfed soil: any `#turf` material seen from above, drawn with
+// the soil image.
 {
-  layers: [{ image: "grass", material: "#turf" }],
+  layers: [{ image: "soil", material: "#turf" }],
 }

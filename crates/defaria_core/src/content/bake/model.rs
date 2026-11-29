@@ -215,8 +215,8 @@ mod tests {
                 max: Vec3::new(1.0, 0.75, 0.75),
             }]
         );
-        let base = crate::content::base();
-        let slab = base.default_state("defaria:stone_slab").unwrap();
+        let base = crate::content::fixture();
+        let slab = base.default_state("fixture:stone_slab").unwrap();
         assert_eq!(
             base.state(slab).collision,
             [BlockBox {
@@ -224,7 +224,7 @@ mod tests {
                 max: Vec3::new(1.0, 0.5, 1.0),
             }]
         );
-        let stone = base.default_state("defaria:stone").unwrap();
+        let stone = base.default_state("fixture:stone").unwrap();
         assert_eq!(base.state(stone).collision, [BlockBox::FULL]);
     }
 
@@ -281,13 +281,13 @@ mod tests {
             "{}",
             errors(&content)
         );
-        let base = crate::content::base();
-        let water = base.default_state("defaria:water").unwrap();
+        let base = crate::content::fixture();
+        let water = base.default_state("fixture:water").unwrap();
         assert_eq!(base.state(water).target, []);
         assert_eq!(base.state(crate::content::BlockState::AIR).target, []);
         // The base game's plants are picked by a box smaller than their
         // block.
-        let tuft = base.state(base.default_state("defaria:tuft").unwrap());
+        let tuft = base.state(base.default_state("fixture:tuft").unwrap());
         assert!(tuft.collision.is_empty());
         assert_eq!(
             tuft.target,
@@ -297,7 +297,7 @@ mod tests {
             }]
         );
         // The mushroom's is as low as it is.
-        let mushroom = base.state(base.default_state("defaria:mushroom").unwrap());
+        let mushroom = base.state(base.default_state("fixture:mushroom").unwrap());
         assert_eq!(mushroom.target[0].max.y, 0.6875);
     }
 
@@ -306,7 +306,7 @@ mod tests {
     /// voxel's block, which is air where there's only fluid.)
     #[test]
     fn replaceable_blocks_are_air_fluids_and_those_marked() {
-        let base = crate::content::base();
+        let base = crate::content::fixture();
         let replaceable = |id: &str| base.state(base.default_state(id).unwrap()).replaceable;
         assert!(base.state(crate::content::BlockState::AIR).replaceable);
         for id in [
@@ -318,10 +318,10 @@ mod tests {
             "dead_bush",
             "mushroom",
         ] {
-            assert!(replaceable(&format!("defaria:{id}")), "{id}");
+            assert!(replaceable(&format!("fixture:{id}")), "{id}");
         }
         for id in ["stone", "stone_slab", "soil", "glass", "pipe", "water"] {
-            assert!(!replaceable(&format!("defaria:{id}")), "{id}");
+            assert!(!replaceable(&format!("fixture:{id}")), "{id}");
         }
     }
 

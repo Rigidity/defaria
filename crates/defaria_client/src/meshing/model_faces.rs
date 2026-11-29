@@ -190,7 +190,7 @@ pub fn update_model_faces(content: Res<Content>, mut faces: ResMut<ModelFaces>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::content::{base, block};
+    use defaria_core::content::{block, fixture};
 
     /// The faces of parts drawn by their neighbours are numbered after
     /// the state's own, and each has its entry.
@@ -214,7 +214,7 @@ mod tests {
     /// game's fit with plenty of room.
     #[test]
     fn every_face_has_its_entry() {
-        let content = base();
+        let content = fixture();
         let faces = ModelFaces::new(content);
         let mut total = 0;
         for (i, state) in content.states.iter().enumerate() {
@@ -257,7 +257,7 @@ mod tests {
     fn faces_past_the_limit_get_no_entry_and_arent_drawn() {
         use crate::meshing::build::Neighborhood;
         use defaria_core::light::Light;
-        let content = base();
+        let content = fixture();
         let full = ModelFaces::new(content);
         let limit = 6;
         let small = ModelFaces::with_limit(content, limit);

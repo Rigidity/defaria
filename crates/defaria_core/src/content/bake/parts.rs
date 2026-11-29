@@ -357,8 +357,8 @@ mod tests {
     /// one or two in a line (the band), two at a bend, three or four.
     #[test]
     fn every_pipe_shape_closes_its_middle() {
-        let content = crate::content::base();
-        for id in ["defaria:pipe", "defaria:tube"] {
+        let content = crate::content::fixture();
+        for id in ["fixture:pipe", "fixture:tube"] {
             let block = content.block(id).unwrap();
             for mask in 0..64u32 {
                 let values: Vec<(&str, &str)> = Direction::ALL
@@ -372,7 +372,7 @@ mod tests {
                 for part in state
                     .parts
                     .iter()
-                    .filter(|p| p.model.starts_with("defaria:pipe_cap"))
+                    .filter(|p| p.model.starts_with("fixture:pipe_cap"))
                 {
                     let [face] = &state.faces[part.faces.clone()] else {
                         panic!("{id} {mask:06b}: {} has one face", part.model);
@@ -392,7 +392,7 @@ mod tests {
                     };
                     assert_eq!(
                         part.model,
-                        format!("defaria:{kind}"),
+                        format!("fixture:{kind}"),
                         "{id} {mask:06b} {side:?}"
                     );
                     faced.push(side);
@@ -409,8 +409,8 @@ mod tests {
     /// none does), and an arm to each side it is.
     #[test]
     fn the_base_pipe_has_an_arm_for_each_side_it_says() {
-        let content = crate::content::base();
-        let pipe = content.block("defaria:pipe").unwrap();
+        let content = crate::content::fixture();
+        let pipe = content.block("fixture:pipe").unwrap();
         fn models(state: &State) -> Vec<&str> {
             let mut models: Vec<&str> = state.parts.iter().map(|p| p.model.as_str()).collect();
             models.sort();
@@ -419,9 +419,9 @@ mod tests {
         let alone = content.state(pipe.default_state());
         assert_eq!(
             models(alone),
-            ["defaria:pipe_cap_end"; 6]
+            ["fixture:pipe_cap_end"; 6]
                 .into_iter()
-                .chain(["defaria:pipe_core"])
+                .chain(["fixture:pipe_core"])
                 .collect::<Vec<_>>()
         );
         assert!(Direction::ALL.iter().all(|&d| !alone.occludes(d)));
@@ -432,17 +432,17 @@ mod tests {
             // The four faces the arm passes show the band, the one
             // opposite it the pipe's end.
             let mut want = vec![
-                "defaria:pipe_arm",
-                "defaria:pipe_cap_end",
-                "defaria:pipe_core",
+                "fixture:pipe_arm",
+                "fixture:pipe_cap_end",
+                "fixture:pipe_core",
             ];
-            want.extend(["defaria:pipe_cap"; 4]);
+            want.extend(["fixture:pipe_cap"; 4]);
             want.sort();
             assert_eq!(models(state), want, "{side:?}");
             let arm = state
                 .parts
                 .iter()
-                .find(|p| p.model == "defaria:pipe_arm")
+                .find(|p| p.model == "fixture:pipe_arm")
                 .unwrap();
             // The arm's end is on that side, and hidden by what covers it.
             let ends: Vec<_> = state.faces[arm.faces.clone()]

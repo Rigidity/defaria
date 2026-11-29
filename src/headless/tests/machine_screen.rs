@@ -83,15 +83,15 @@ fn voxel(app: &mut App, pos: IVec3) -> BlockState {
 fn stone(app: &App) -> ItemState {
     app.world()
         .resource::<Content>()
-        .default_item("defaria:stone")
+        .default_item("fixture:stone")
         .unwrap()
 }
 
 /// Iron ore in stone, which the furnace smelts.
 fn ore(app: &App) -> ItemState {
     let content = app.world().resource::<Content>();
-    let stone = content.item("defaria:stone").unwrap();
-    stone.state(&[("ore", "defaria:iron")]).unwrap()
+    let stone = content.item("fixture:stone").unwrap();
+    stone.state(&[("ore", "fixture:iron")]).unwrap()
 }
 
 fn carried(app: &mut App, item: ItemState) -> u32 {
@@ -282,11 +282,11 @@ fn dropping_on_a_group_puts_items_there() {
     let content = test_content(&[
         (
             "blocks/bench.json5",
-            r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, machine: { slots: { work: 1, catalyst: 1, done: 1 }, recipes: { type: "polish", inputs: ["work"], outputs: ["done"] } } }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { work: 1, catalyst: 1, done: 1 }, recipes: { type: "polish", inputs: ["work"], outputs: ["done"] } } }"#,
         ),
         (
             "recipes/polish.json5",
-            r#"{ type: "polish", inputs: [{ item: "defaria:planks" }], outputs: [{ item: "defaria:glass" }], time: 1 }"#,
+            r#"{ type: "polish", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
         ),
     ]);
     let catalyst = content
@@ -380,7 +380,7 @@ fn the_screen_shows_progress_and_status() {
         "fill 64 69 88 64 69 88 stone\n\
          fill 64 70 88 64 70 88 wire\n\
          fill 64 70 87 64 70 87 creative_generator\n\
-         put 64 70 89 input 2 stone[ore=defaria:iron]\n\
+         put 64 70 89 input 2 stone[ore=fixture:iron]\n\
          wait 30",
     );
     open(&mut app);
@@ -421,7 +421,7 @@ fn numbers_for_people() {
 /// with only energy, has none, so right click places against it.
 #[test]
 fn only_machines_with_something_to_handle_have_screens() {
-    let content = defaria_core::content::base();
+    let content = defaria_core::content::fixture();
     let screen =
         |name: &str| has_screen(content.machine(defaria_core::content::block(name)).unwrap());
     for name in ["electric_furnace", "combustion_generator", "crate", "tank"] {
@@ -449,11 +449,11 @@ fn a_group_both_in_and_out_is_drawn_once() {
     let content = test_content(&[
         (
             "blocks/bench.json5",
-            r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, machine: { slots: { work: 2, spare: 1 }, recipes: { type: "polish", inputs: ["work"], outputs: ["work"] } } }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { work: 2, spare: 1 }, recipes: { type: "polish", inputs: ["work"], outputs: ["work"] } } }"#,
         ),
         (
             "recipes/polish.json5",
-            r#"{ type: "polish", inputs: [{ item: "defaria:planks" }], outputs: [{ item: "defaria:glass" }], time: 1 }"#,
+            r#"{ type: "polish", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
         ),
     ]);
     let state = content.default_state("test:bench").unwrap();
@@ -518,7 +518,7 @@ fn the_panel_stays_put_between_machines() {
 fn wide_machines_wrap_to_fit_the_window() {
     let content = test_content(&[(
         "blocks/wide.json5",
-        r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, machine: { slots: { a: 40, b: 40, c: 40 } } }"#,
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { a: 40, b: 40, c: 40 } } }"#,
     )]);
     let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
     app.insert_resource(content);
@@ -571,7 +571,7 @@ fn wide_machines_wrap_to_fit_the_window() {
 fn big_crate_content() -> Content {
     test_content(&[(
         "blocks/big_crate.json5",
-        r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, machine: { slots: { items: 54 } } }"#,
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { items: 54 } } }"#,
     )])
 }
 
@@ -643,7 +643,7 @@ fn scripted_machine_mods() -> Vec<defaria_core::content::load::ModFiles> {
     test_mods(&[
         (
             "blocks/box.json5",
-            r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, script: "box", machine: { slots: { items: 1 } } }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, script: "box", machine: { slots: { items: 1 } } }"#,
         ),
         (
             "scripts/box.luau",
@@ -715,7 +715,7 @@ fn scripted_item_mods() -> Vec<defaria_core::content::load::ModFiles> {
     test_mods(&[
         (
             "blocks/box.json5",
-            r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, script: "box", machine: { slots: { items: 1 } } }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, script: "box", machine: { slots: { items: 1 } } }"#,
         ),
         (
             "scripts/box.luau",
@@ -723,15 +723,15 @@ fn scripted_item_mods() -> Vec<defaria_core::content::load::ModFiles> {
         ),
         (
             "blocks/crate.json5",
-            r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, machine: { slots: { items: 1 } } }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { items: 1 } } }"#,
         ),
         (
             "blocks/marker.json5",
-            r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" } }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" } }"#,
         ),
         (
             "blocks/wand.json5",
-            r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" } }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" } }"#,
         ),
         ("items/wand.json5", r#"{ script: "wand" }"#),
         (
@@ -754,7 +754,7 @@ fn a_scripted_item_comes_after_the_block_it_is_used_on() {
     assert!(content.errors.is_empty(), "{:?}", content.errors);
     let state = |id: &str| content.default_state(id).unwrap();
     let [stone, crate_, scripted, marker] =
-        ["defaria:stone", "test:crate", "test:box", "test:marker"].map(state);
+        ["fixture:stone", "test:crate", "test:box", "test:marker"].map(state);
     let runtime = || {
         let sources = ScriptSources::from_mods(&order(scripted_item_mods(), &mut Vec::new()));
         ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed())
@@ -858,7 +858,7 @@ fn a_double_click_opens_one_screen_that_stays_live() {
     assert_eq!(screens.iter(app.world()).count(), 1);
     run_more(
         &mut app,
-        "put 64 70 89 input 3 stone[ore=defaria:iron]\nwait 3",
+        "put 64 70 89 input 3 stone[ore=fixture:iron]\nwait 3",
     );
     let mut views = app
         .world_mut()

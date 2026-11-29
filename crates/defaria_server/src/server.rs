@@ -760,19 +760,19 @@ mod tests {
         mining::MiningPlugin, testing::world_app,
     };
     use defaria_core::{
-        content::{base, block},
+        content::{block, fixture},
         hotbar::HotbarPlugin,
-        inventory::player::STARTING_COUNT,
         net::{ClientLink, Input, link},
         physics::Body,
         player::{Controls, EYE_HEIGHT, Motion, Player},
+        testing::KIT_COUNT as STARTING_COUNT,
         use_action::UseActionPlugin,
     };
 
     /// A server with a client joined, and everything it was sent until it
     /// was told it's settled.
     fn server() -> (App, ClientLink, Vec<ServerMessage>) {
-        let mut app = world_app(base().clone())
+        let mut app = world_app(fixture().clone())
             .plugins((
                 ServerNetPlugin,
                 BlockEntityPlugin,
@@ -845,7 +845,7 @@ mod tests {
         let mut expected = chunks_in(&unlimited);
         expected.sort_by_key(|c| (c.x, c.y, c.z));
 
-        let mut app = world_app(base().clone())
+        let mut app = world_app(fixture().clone())
             .plugins((
                 ServerNetPlugin,
                 BlockEntityPlugin,
@@ -920,7 +920,7 @@ mod tests {
             _ => None,
         });
         let state = state.expect("its state was sent");
-        let stone = base().default_item("defaria:stone").unwrap();
+        let stone = fixture().default_item("fixture:stone").unwrap();
         assert_eq!(state.inventory.count(stone), STARTING_COUNT);
         assert_eq!(state.game_mode, GameMode::Creative);
         assert!(app.world().get::<Player>(player).is_some());

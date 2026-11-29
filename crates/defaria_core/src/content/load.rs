@@ -537,7 +537,8 @@ mod tests {
         assert!(check_png(&png(16, 1 << 30)).is_err());
         assert!(check_png(&png(32, 16)).is_err());
         assert!(check_png(b"not a png at all, nope").is_err());
-        let stone = std::fs::read(crate::content::mods_dir().join("defaria/images/stone.png"));
+        let stone =
+            std::fs::read(crate::content::assets_dir().join("test-mods/fixture/images/stone.png"));
         assert_eq!(check_png(&stone.unwrap()), Ok((16, 16)));
     }
 
@@ -545,10 +546,13 @@ mod tests {
     /// and images.
     #[test]
     fn reads_mod_folders_from_disk() {
-        let (mods, errors) = read_mods(&crate::content::mods_dir(), "mods");
+        let (mods, errors) = read_mods(
+            &crate::content::assets_dir().join(crate::content::TEST_MODS_DIR),
+            crate::content::TEST_MODS_DIR,
+        );
         assert!(errors.is_empty(), "{errors:?}");
-        let base = mods.iter().find(|m| m.dir == "mods/defaria").unwrap();
-        assert!(base.manifest.contains("defaria"));
+        let base = mods.iter().find(|m| m.dir == "test-mods/fixture").unwrap();
+        assert!(base.manifest.contains("fixture"));
         assert!(base.files.contains_key("blocks/stone.json5"));
         assert!(base.files.contains_key("models/cube.json5"));
         assert!(base.images.contains("images/stone.png"));

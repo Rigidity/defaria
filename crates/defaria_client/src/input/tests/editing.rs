@@ -32,7 +32,7 @@ use defaria_core::{
     world::{RemeshChunks, Voxels},
 };
 use defaria_core::{
-    content::{FULL_FLUID, base, block, test_mod},
+    content::{FULL_FLUID, block, fixture, test_mod},
     inventory::player::new_player,
     mining::Mining,
     player::SIZE,
@@ -53,7 +53,7 @@ use std::time::Duration;
 /// Two chunks side by side along X, a camera locked in front of them,
 /// and the edit, mining and remesh systems; no rendering.
 fn app() -> (App, Entity, Entity) {
-    let content = base().clone();
+    let content = fixture().clone();
     let (_, hotbar) = new_player(&content);
     let (mut app, left, right) = app_with(content, hotbar);
     let mut chunk = app.world_mut().get_mut::<Chunk>(left).unwrap();
@@ -236,7 +236,7 @@ fn right_click_places_the_active_block_against_the_face() {
     press_key(&mut app, KeyCode::Digit6);
     assert_eq!(player(&mut app).1, ActiveSlot(5));
     // Against the west face, so the log runs along X.
-    let log = base().block("defaria:log").unwrap();
+    let log = fixture().block("fixture:log").unwrap();
     let log = log.state(&[("axis", "x")]).unwrap();
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), log);
@@ -259,8 +259,22 @@ fn fluids_are_passed_through_and_replaced() {
     }
     chunk.fill_fluid_at(IVec3::new(13, 2, 5), block("lava"));
     app.update();
-    assert!(target_shape(base(), block("water"), &defaria_core::content::Around::AIR).is_empty());
-    assert!(target_shape(base(), block("lava"), &defaria_core::content::Around::AIR).is_empty());
+    assert!(
+        target_shape(
+            fixture(),
+            block("water"),
+            &defaria_core::content::Around::AIR
+        )
+        .is_empty()
+    );
+    assert!(
+        target_shape(
+            fixture(),
+            block("lava"),
+            &defaria_core::content::Around::AIR
+        )
+        .is_empty()
+    );
     // The dirt behind the water is the target: placing goes into the
     // water against it.
     press_key(&mut app, KeyCode::Digit1);
@@ -283,7 +297,7 @@ fn a_slab_placed_in_water_keeps_its_share() {
     chunk.fill_fluid_at(IVec3::new(13, 1, 5), block("water"));
     app.update();
     let mut hotbar = player(&mut app).0;
-    hotbar.assign(0, base().default_item("defaria:stone_slab"));
+    hotbar.assign(0, fixture().default_item("fixture:stone_slab"));
     set_hotbar(&mut app, hotbar);
     press_key(&mut app, KeyCode::Digit1);
     click(&mut app, MouseButton::Right);
@@ -305,7 +319,7 @@ fn logs_placed_against_each_face_run_along_it() {
         .unwrap()
         .set(7, 7, 10, block("stone"));
     press_key(&mut app, KeyCode::Digit6);
-    let log = base().block("defaria:log").unwrap();
+    let log = fixture().block("fixture:log").unwrap();
     for face in Direction::ALL {
         let normal = face.normal();
         let axis = face.axis_name();
@@ -506,7 +520,7 @@ use defaria_core::content::slab;
 /// Puts the item `id` in the first hotbar slot and in hand.
 fn hold(app: &mut App, id: &str) {
     let mut hotbar = player(app).0;
-    hotbar.assign(0, base().default_item(id));
+    hotbar.assign(0, fixture().default_item(id));
     set_hotbar(app, hotbar);
     press_key(app, KeyCode::Digit1);
 }
@@ -590,9 +604,9 @@ fn slabs_take_the_half_nearest_the_click() {
         (Direction::East, Vec3::new(1.0, 0.7, 0.1), "top", "west"),
         (Direction::West, Vec3::new(0.0, 0.1, 0.5), "bottom", "east"),
     ] {
-        let placed = place(&mut app, "defaria:stone_slab", face, aim);
+        let placed = place(&mut app, "fixture:stone_slab", face, aim);
         assert_eq!(placed, slab("stone_slab", half), "{face:?} at {aim}");
-        let placed = place(&mut app, "defaria:stone_vertical_slab", face, aim);
+        let placed = place(&mut app, "fixture:stone_vertical_slab", face, aim);
         assert_eq!(
             placed,
             slab("stone_vertical_slab", vertical),
@@ -608,17 +622,17 @@ fn slabs_take_the_half_nearest_the_click() {
 #[test]
 fn a_slab_placed_on_a_slabs_open_side_fills_its_other_half() {
     let (mut app, left, _) = app();
-    let content = base();
+    let content = fixture();
     let pos = IVec3::new(13, 1, 5);
     // From the west, against the dirt's west face: a vertical slab
     // standing against it.
-    hold(&mut app, "defaria:stone_vertical_slab");
+    hold(&mut app, "fixture:stone_vertical_slab");
     click(&mut app, MouseButton::Right);
     let stone = slab("stone_vertical_slab", "east");
     assert_eq!(voxel(&app, left, 13, 1, 5), stone);
     // A slab doesn't fit its open side: it goes in front, as against
     // any block.
-    hold(&mut app, "defaria:planks_slab");
+    hold(&mut app, "fixture:planks_slab");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), stone);
     assert_eq!(voxel(&app, left, 12, 1, 5), block("planks_slab"));
@@ -627,7 +641,7 @@ fn a_slab_placed_on_a_slabs_open_side_fills_its_other_half() {
         .unwrap()
         .set(12, 1, 5, BlockState::AIR);
     // A vertical planks slab does.
-    hold(&mut app, "defaria:planks_vertical_slab");
+    hold(&mut app, "fixture:planks_vertical_slab");
     click(&mut app, MouseButton::Right);
     let both = content
         .combine(slab("planks_vertical_slab", "west"), stone)
@@ -647,10 +661,10 @@ fn a_slab_placed_on_a_slabs_open_side_fills_its_other_half() {
         .set(13, 0, 5, block("stone"));
     let from = Vec3::new(13.5, 3.5, 5.5);
     look_at(&mut app, from, Vec3::new(0.01, -1.0, 0.02).normalize());
-    hold(&mut app, "defaria:stone_slab");
+    hold(&mut app, "fixture:stone_slab");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), slab("stone_slab", "bottom"));
-    hold(&mut app, "defaria:thatch_slab");
+    hold(&mut app, "fixture:thatch_slab");
     click(&mut app, MouseButton::Right);
     let both = content
         .combine(slab("stone_slab", "bottom"), slab("thatch_slab", "top"))
@@ -674,7 +688,7 @@ fn clicking_a_halfs_covered_side_places_beside_it() {
         .unwrap()
         .set(13, 1, 5, bottom);
     look_at(&mut app, Vec3::new(11.5, 1.25, 5.5), Vec3::X);
-    hold(&mut app, "defaria:stone_slab");
+    hold(&mut app, "fixture:stone_slab");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), bottom);
     assert_eq!(voxel(&app, left, 12, 1, 5), bottom);
@@ -689,7 +703,7 @@ fn clicking_a_halfs_covered_side_places_beside_it() {
         Vec3::new(13.75, 3.5, 5.5),
         Vec3::new(0.01, -1.0, 0.02).normalize(),
     );
-    hold(&mut app, "defaria:stone_vertical_slab");
+    hold(&mut app, "fixture:stone_vertical_slab");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), east);
     // On its top, a floor: in the half clicked, the east.
@@ -708,7 +722,7 @@ fn a_vertical_slab_on_a_plant_faces_the_view() {
         .get_mut::<Chunk>(left)
         .unwrap()
         .set(13, 2, 5, block("tuft"));
-    hold(&mut app, "defaria:stone_vertical_slab");
+    hold(&mut app, "fixture:stone_vertical_slab");
     for (from, half) in [
         (Vec3::new(13.5, 4.5, 6.6), "north"),
         (Vec3::new(13.5, 4.5, 4.4), "south"),
@@ -739,7 +753,7 @@ fn a_plant_past_a_half_is_built_over() {
     chunk.set(13, 2, 5, bottom);
     chunk.set(14, 2, 5, block("tuft"));
     look_at(&mut app, Vec3::new(11.5, 2.75, 5.5), Vec3::X);
-    hold(&mut app, "defaria:stone_slab");
+    hold(&mut app, "fixture:stone_slab");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 2, 5), bottom);
     assert_eq!(voxel(&app, left, 14, 2, 5), bottom);
@@ -757,9 +771,9 @@ fn placing_into_a_voxel_with_a_half_fills_the_rest() {
         .set(13, 1, 5, slab("stone_slab", "top"));
     let from = Vec3::new(11.5, 1.25, 5.5);
     look_at(&mut app, from, Vec3::X);
-    hold(&mut app, "defaria:planks_slab");
+    hold(&mut app, "fixture:planks_slab");
     click(&mut app, MouseButton::Right);
-    let both = base()
+    let both = fixture()
         .combine(slab("planks_slab", "bottom"), slab("stone_slab", "top"))
         .unwrap();
     assert_eq!(voxel(&app, left, 13, 1, 5), both);
@@ -778,9 +792,9 @@ fn placing_into_a_voxel_with_a_half_fills_the_rest() {
 #[test]
 fn plants_are_placed_only_where_they_stand() {
     let (mut app, left, _) = app();
-    let content = base();
+    let content = fixture();
     let [bush, daisy] =
-        ["defaria:dead_bush", "defaria:daisy"].map(|id| content.default_item(id).unwrap());
+        ["fixture:dead_bush", "fixture:daisy"].map(|id| content.default_item(id).unwrap());
     let mut players = app
         .world_mut()
         .query_filtered::<(Entity, &mut Inventory), With<LocalPlayer>>();
@@ -811,39 +825,39 @@ fn plants_are_placed_only_where_they_stand() {
 #[test]
 fn wires_are_placed_only_against_solid_faces() {
     let (mut app, left, _) = app();
-    let owner = survival_with(&mut app, &["defaria:wire"]);
-    let item = base().default_item("defaria:wire").unwrap();
+    let owner = survival_with(&mut app, &["fixture:wire"]);
+    let item = fixture().default_item("fixture:wire").unwrap();
     app.world_mut()
         .get_mut::<Inventory>(owner)
         .unwrap()
-        .add(base(), defaria_core::inventory::ItemStack::new(item, 1));
-    let wire = base()
-        .block_state("defaria:wire", &[("on", "down")])
+        .add(fixture(), defaria_core::inventory::ItemStack::new(item, 1));
+    let wire = fixture()
+        .block_state("fixture:wire", &[("on", "down")])
         .unwrap();
     // Down onto the dirt at (14, 1, 5), from high enough that the player
     // doesn't stand in the wire's voxel: on it.
     look_at(&mut app, Vec3::new(14.5, 5.5, 5.5), Vec3::NEG_Y);
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 14, 2, 5), wire);
-    assert_eq!(count(&app, owner, "defaria:wire"), 1);
+    assert_eq!(count(&app, owner, "fixture:wire"), 1);
     // Down onto that wire: nothing.
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 14, 3, 5), BlockState::AIR);
-    assert_eq!(count(&app, owner, "defaria:wire"), 1);
+    assert_eq!(count(&app, owner, "fixture:wire"), 1);
     // At the stone wall's west side, above it: on the wall.
     look_at(&mut app, Vec3::new(13.5, 3.5, 5.5), Vec3::X);
     click(&mut app, MouseButton::Right);
-    let on_wall = base()
-        .block_state("defaria:wire", &[("on", "east")])
+    let on_wall = fixture()
+        .block_state("fixture:wire", &[("on", "east")])
         .unwrap();
     assert_eq!(voxel(&app, left, 14, 3, 5), on_wall);
-    assert_eq!(count(&app, owner, "defaria:wire"), 0);
+    assert_eq!(count(&app, owner, "fixture:wire"), 0);
 }
 
 /// The player in survival, with `items` in the inventory and on the
 /// hotbar from its first slot, the first in hand. The player's entity.
 fn survival_with(app: &mut App, items: &[&str]) -> Entity {
-    let content = base();
+    let content = fixture();
     let mut hotbar = player(app).0;
     let mut players = app
         .world_mut()
@@ -861,7 +875,7 @@ fn survival_with(app: &mut App, items: &[&str]) -> Entity {
 }
 
 fn count(app: &App, owner: Entity, id: &str) -> u32 {
-    let item = base().default_item(id).unwrap();
+    let item = fixture().default_item(id).unwrap();
     app.world().get::<Inventory>(owner).unwrap().count(item)
 }
 
@@ -878,17 +892,19 @@ fn filling_a_half_in_survival_uses_up_the_slab_and_gives_nothing() {
             .set(13, 1, 5, state);
     };
     set(&mut app, bottom);
-    let owner = survival_with(&mut app, &["defaria:thatch_slab"]);
+    let owner = survival_with(&mut app, &["fixture:thatch_slab"]);
     look_at(
         &mut app,
         Vec3::new(13.5, 3.5, 5.5),
         Vec3::new(0.01, -1.0, 0.02).normalize(),
     );
     click(&mut app, MouseButton::Right);
-    let both = base().combine(bottom, slab("thatch_slab", "top")).unwrap();
+    let both = fixture()
+        .combine(bottom, slab("thatch_slab", "top"))
+        .unwrap();
     assert_eq!(voxel(&app, left, 13, 1, 5), both);
-    assert_eq!(count(&app, owner, "defaria:thatch_slab"), 0);
-    assert_eq!(count(&app, owner, "defaria:stone_slab"), 0);
+    assert_eq!(count(&app, owner, "fixture:thatch_slab"), 0);
+    assert_eq!(count(&app, owner, "fixture:stone_slab"), 0);
     // None left: nothing happens.
     set(&mut app, bottom);
     click(&mut app, MouseButton::Right);
@@ -914,9 +930,11 @@ fn filling_a_slab_in_water_pushes_the_water_out() {
         Vec3::new(13.5, 3.5, 5.5),
         Vec3::new(0.01, -1.0, 0.02).normalize(),
     );
-    hold(&mut app, "defaria:planks_slab");
+    hold(&mut app, "fixture:planks_slab");
     click(&mut app, MouseButton::Right);
-    let both = base().combine(bottom, slab("planks_slab", "top")).unwrap();
+    let both = fixture()
+        .combine(bottom, slab("planks_slab", "top"))
+        .unwrap();
     assert_eq!(voxel(&app, left, 13, 1, 5), both);
     assert_eq!(fluid(&app, left, 13, 1, 5), 0);
 }
@@ -937,13 +955,13 @@ fn meadow(app: &mut App, left: Entity) {
 fn a_block_placed_against_a_plant_replaces_it() {
     let (mut app, left, _) = app();
     meadow(&mut app, left);
-    let owner = survival_with(&mut app, &["defaria:stone"]);
+    let owner = survival_with(&mut app, &["fixture:stone"]);
     // Straight at the tuft's middle.
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), block("stone"));
     assert_eq!(voxel(&app, left, 12, 1, 5), BlockState::AIR);
-    assert_eq!(count(&app, owner, "defaria:stone"), 0);
-    assert_eq!(count(&app, owner, "defaria:tuft"), 1);
+    assert_eq!(count(&app, owner, "fixture:stone"), 0);
+    assert_eq!(count(&app, owner, "fixture:tuft"), 1);
 }
 
 /// Aimed over a plant's small target, the crosshair picks the block
@@ -977,12 +995,12 @@ fn blocks_that_arent_replaceable_arent_placed_over() {
     meadow(&mut app, left);
     let mut chunk = app.world_mut().get_mut::<Chunk>(left).unwrap();
     chunk.set(13, 1, 5, block("stone_slab"));
-    let owner = survival_with(&mut app, &["defaria:stone"]);
+    let owner = survival_with(&mut app, &["fixture:stone"]);
     // Over the slab, at the soil's face behind it.
     look_at(&mut app, Vec3::new(11.5, 1.95, 5.5), Vec3::X);
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), block("stone_slab"));
-    assert_eq!(count(&app, owner, "defaria:stone"), 1, "nothing used up");
+    assert_eq!(count(&app, owner, "fixture:stone"), 1, "nothing used up");
 }
 
 /// A plant placed against the same plant goes beside it, as against
@@ -992,19 +1010,19 @@ fn blocks_that_arent_replaceable_arent_placed_over() {
 fn the_same_plant_goes_beside_a_plant_and_another_replaces_it() {
     let (mut app, left, _) = app();
     meadow(&mut app, left);
-    let owner = survival_with(&mut app, &["defaria:tuft", "defaria:daisy"]);
+    let owner = survival_with(&mut app, &["fixture:tuft", "fixture:daisy"]);
     // At the tuft's west side, from (11.5, 1.5, 5.5).
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), block("tuft"));
     assert_eq!(voxel(&app, left, 12, 1, 5), block("tuft"));
-    assert_eq!(count(&app, owner, "defaria:tuft"), 0, "none harvested");
+    assert_eq!(count(&app, owner, "fixture:tuft"), 0, "none harvested");
     // The daisy goes into the nearer tuft's voxel.
     press_key(&mut app, KeyCode::Digit2);
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 12, 1, 5), block("daisy"));
     assert_eq!(voxel(&app, left, 11, 1, 5), BlockState::AIR);
-    assert_eq!(count(&app, owner, "defaria:daisy"), 0);
-    assert_eq!(count(&app, owner, "defaria:tuft"), 1);
+    assert_eq!(count(&app, owner, "fixture:daisy"), 0);
+    assert_eq!(count(&app, owner, "fixture:tuft"), 1);
 }
 
 /// A block placed into a plant takes its placed properties from the
@@ -1014,7 +1032,7 @@ fn the_same_plant_goes_beside_a_plant_and_another_replaces_it() {
 fn a_block_placed_into_a_plant_faces_the_side_hit() {
     let (mut app, left, _) = app();
     meadow(&mut app, left);
-    let log = base().block("defaria:log").unwrap();
+    let log = fixture().block("fixture:log").unwrap();
     press_key(&mut app, KeyCode::Digit6);
     click(&mut app, MouseButton::Right);
     assert_eq!(
@@ -1038,7 +1056,7 @@ fn a_block_placed_into_a_plant_faces_the_side_hit() {
 #[test]
 fn right_click_with_an_item_that_places_nothing_does_nothing() {
     let (mut app, left, _) = app();
-    let pickaxe = base().default_item("defaria:pickaxe");
+    let pickaxe = fixture().default_item("fixture:pickaxe");
     let mut hotbar = player(&mut app).0;
     hotbar.assign(0, pickaxe);
     hotbar.assign(1, None);
@@ -1053,14 +1071,17 @@ fn right_click_with_an_item_that_places_nothing_does_nothing() {
 /// [`app`] with the base game's script index.
 fn scripted_app() -> (App, Entity, Entity) {
     let (mut app, left, right) = app();
-    let ids: Vec<String> = base().mods.iter().map(|m| m.id.clone()).collect();
+    let ids: Vec<String> = fixture().mods.iter().map(|m| m.id.clone()).collect();
     use defaria_core::script::{ScriptRuntime, ScriptSettings, ScriptSources, Side};
     let runtime = ScriptRuntime::new(
         Side::Server,
-        ScriptSources::read(&defaria_core::content::mods_dir(), &ids),
+        ScriptSources::read(
+            &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
+            &ids,
+        ),
         ScriptSettings::untimed(),
     );
-    app.insert_resource(ScriptIndex::new(base(), &runtime))
+    app.insert_resource(ScriptIndex::new(fixture(), &runtime))
         .add_systems(
             Update,
             (
@@ -1122,7 +1143,7 @@ fn right_click_uses_a_scripted_block_instead_of_placing() {
 #[test]
 fn right_click_uses_a_scripted_item() {
     let (mut app, left, _) = scripted_app();
-    let moss = base().default_item("defaria:moss");
+    let moss = fixture().default_item("fixture:moss");
     let mut hotbar = player(&mut app).0;
     hotbar.assign(0, moss);
     set_hotbar(&mut app, hotbar);

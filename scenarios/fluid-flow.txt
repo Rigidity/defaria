@@ -4,6 +4,7 @@
 # still thick. The `fluids` reports, of the block of stone, show that
 # none is made or lost: the totals before and after match.
 # Run: cargo headless scenarios/fluid-flow.txt
+mods test-mods                                            # the engine's test content
 camera 31 70 44 0 -55
 settle
 fill 20 30 20 44 50 32 stone

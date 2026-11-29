@@ -9,6 +9,7 @@
 # (which climbs the pillar's face). scenarios/wire-connections.txt has
 # every way two wires meet side by side.
 # Run: cargo headless scenarios/wire-shapes.txt
+mods test-mods                                            # the engine's test content
 wait 5
 fill 20 45 20 44 45 44 stone                              # the platform
 fill 22 46 30 24 46 30 wire                               # a straight run

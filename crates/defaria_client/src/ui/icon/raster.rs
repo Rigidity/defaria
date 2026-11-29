@@ -234,11 +234,11 @@ fn to_srgb(value: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::content::{BlockState, base, block, grass};
+    use defaria_core::content::{BlockState, block, fixture, grass};
 
     /// One solid tile per texture: tile `i` is the color `colors(i)`.
     fn solid_tiles(colors: impl Fn(usize) -> [u8; 4]) -> Vec<Vec<u8>> {
-        (0..base().textures.len())
+        (0..fixture().textures.len())
             .map(|i| colors(i).repeat((TILE_SIZE * TILE_SIZE) as usize))
             .collect()
     }
@@ -249,7 +249,7 @@ mod tests {
     }
 
     fn icon_of(state: BlockState, tiles: &[Vec<u8>]) -> Vec<u8> {
-        block_icon(&base().state(state).faces, tiles, BLOCK_ICON_SIZE)
+        block_icon(&fixture().state(state).faces, tiles, BLOCK_ICON_SIZE)
     }
 
     /// Rows of the icon with any opaque pixel in them.
@@ -285,8 +285,8 @@ mod tests {
     /// The faces show their own textures: grass has a different top.
     #[test]
     fn each_face_shows_its_texture() {
-        let content = base();
-        let top = content.texture("defaria:turf(turf=defaria:grass)").unwrap() as usize;
+        let content = fixture();
+        let top = content.texture("fixture:turf(turf=fixture:grass)").unwrap() as usize;
         let tiles = solid_tiles(|i| {
             if i == top {
                 [0, 255, 0, 255]
@@ -353,8 +353,8 @@ mod tests {
 
     #[test]
     fn items_with_a_texture_show_their_tile_flat() {
-        let content = base();
-        let pickaxe = content.default_item_info("defaria:pickaxe").unwrap();
+        let content = fixture();
+        let pickaxe = content.default_item_info("fixture:pickaxe").unwrap();
         let layer = pickaxe.texture.unwrap() as usize;
         let tiles = solid_tiles(|i| [i as u8, 1, 2, 255]);
         let icon = item_icon(content, pickaxe, &tiles);
@@ -362,7 +362,7 @@ mod tests {
         assert_eq!(icon.size, TILE_SIZE);
         assert_eq!(icon.data, tiles[layer]);
 
-        let stone = content.default_item_info("defaria:stone").unwrap();
+        let stone = content.default_item_info("fixture:stone").unwrap();
         let icon = item_icon(content, stone, &tiles);
         assert!(!icon.flat);
         assert_eq!(icon.size, BLOCK_ICON_SIZE);
@@ -372,7 +372,7 @@ mod tests {
     /// panics.
     #[test]
     fn missing_tiles_draw_nothing() {
-        let content = base();
+        let content = fixture();
         for item in &content.item_states {
             let icon = item_icon(content, item, &[]);
             assert!(icon.data.chunks(4).all(|p| p[3] == 0), "{}", item.name);

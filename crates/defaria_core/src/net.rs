@@ -686,7 +686,7 @@ mod tests {
     #[test]
     fn messages_round_trip_through_bytes() {
         use crate::{
-            content::{base, block},
+            content::{block, fixture},
             inventory::ItemStack,
             world::{Chunk, ChunkCoord},
         };
@@ -697,7 +697,7 @@ mod tests {
             crate::world::VoxelFluid::of(block("water"), 500),
             crate::content::FULL_FLUID,
         );
-        let stone = base().default_item("defaria:stone").unwrap();
+        let stone = fixture().default_item("fixture:stone").unwrap();
         let motion = Motion {
             feet: bevy::math::DVec3::new(1.5, -2.0, 1e6),
             velocity: bevy::math::DVec3::new(0.0, -3.0, 0.25),
@@ -716,7 +716,7 @@ mod tests {
             crouched: true,
         };
         let mut inventory = Inventory::new();
-        inventory.add(base(), ItemStack::new(stone, 12));
+        inventory.add(fixture(), ItemStack::new(stone, 12));
         let server = [
             ServerMessage::Chunk {
                 coord: ChunkCoord(IVec3::new(-3, 2, 7)),

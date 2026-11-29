@@ -295,16 +295,16 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::base;
+    use crate::content::fixture;
 
     fn item(id: &str) -> ItemState {
-        base().default_item(id).unwrap()
+        fixture().default_item(id).unwrap()
     }
 
     #[test]
     fn counts_of_one_kind_share_an_entry_without_limit() {
-        let content = base();
-        let (stone, dirt) = (item("defaria:stone"), crate::content::dirt_item());
+        let content = fixture();
+        let (stone, dirt) = (item("fixture:stone"), crate::content::dirt_item());
         let mut inventory = Inventory::new();
         assert_eq!(inventory.add(content, ItemStack::new(stone, 10)), None);
         assert_eq!(inventory.add(content, ItemStack::new(dirt, 3)), None);
@@ -316,8 +316,8 @@ mod tests {
 
     #[test]
     fn unique_items_are_an_entry_each() {
-        let content = base();
-        let pickaxe = item("defaria:pickaxe");
+        let content = fixture();
+        let pickaxe = item("fixture:pickaxe");
         assert!(is_unique(content, pickaxe));
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::new(pickaxe, 3));
@@ -330,8 +330,8 @@ mod tests {
 
     #[test]
     fn nothing_goes_over_the_weight_limit() {
-        let content = base();
-        let stone = item("defaria:stone");
+        let content = fixture();
+        let stone = item("fixture:stone");
         let each = item_weight(content, stone);
         assert!(each > 0.0);
         let mut inventory = Inventory::new().with_max_weight(each * 5.0);
@@ -351,8 +351,8 @@ mod tests {
 
     #[test]
     fn removing_needs_enough() {
-        let content = base();
-        let stone = item("defaria:stone");
+        let content = fixture();
+        let stone = item("fixture:stone");
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::new(stone, 5));
         assert!(!inventory.remove(stone, 8));
@@ -363,8 +363,8 @@ mod tests {
 
     #[test]
     fn removing_a_kind() {
-        let content = base();
-        let stone = item("defaria:stone");
+        let content = fixture();
+        let stone = item("fixture:stone");
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::new(stone, 3));
         let kind = ItemStack::one(stone);
@@ -379,8 +379,8 @@ mod tests {
     /// A count stops at what a u32 holds rather than overflowing.
     #[test]
     fn counts_stop_at_the_largest_number() {
-        let content = base();
-        let stone = item("defaria:stone");
+        let content = fixture();
+        let stone = item("fixture:stone");
         let mut inventory = Inventory::new();
         assert_eq!(
             inventory.add(content, ItemStack::new(stone, u32::MAX - 5)),

@@ -319,17 +319,17 @@ fn shown_count(source: ListSource, stack: &ItemStack) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::content::base;
+    use defaria_core::content::fixture;
 
     #[test]
     fn an_inventory_lists_sorted_by_item() {
-        let content = base();
+        let content = fixture();
         let item = |id| content.default_item(id).unwrap();
         let mut inventory = Inventory::new();
         for (id, count) in [
-            ("defaria:lamp", 3),
-            ("defaria:glass", 5),
-            ("defaria:pickaxe", 2),
+            ("fixture:lamp", 3),
+            ("fixture:glass", 5),
+            ("fixture:pickaxe", 2),
         ] {
             inventory.add(content, ItemStack::new(item(id), count));
         }
@@ -338,10 +338,10 @@ mod tests {
             .map(|stack| (stack.item, stack.count))
             .collect();
         let mut expected = vec![
-            (item("defaria:lamp"), 3),
-            (item("defaria:glass"), 5),
-            (item("defaria:pickaxe"), 1),
-            (item("defaria:pickaxe"), 1),
+            (item("fixture:lamp"), 3),
+            (item("fixture:glass"), 5),
+            (item("fixture:pickaxe"), 1),
+            (item("fixture:pickaxe"), 1),
         ];
         expected.sort();
         assert_eq!(sorted, expected);
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn lists_are_grouped_by_category_in_order() {
-        let content = base();
+        let content = fixture();
         let grouped = sections(content, catalog_entries(content));
         let names: Vec<&str> = grouped
             .iter()
@@ -380,15 +380,15 @@ mod tests {
                 .windows(2)
                 .all(|pair| pair[0].item < pair[1].item)
         }));
-        let pickaxe = content.default_item("defaria:pickaxe").unwrap();
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
         assert!(grouped[5].entries.iter().any(|stack| stack.item == pickaxe));
         // An inventory's few: only their sections.
-        let stone = content.default_item("defaria:stone").unwrap();
+        let stone = content.default_item("fixture:stone").unwrap();
         let grouped = sections(content, vec![ItemStack::new(stone, 4)]);
         assert_eq!(grouped.len(), 1);
         assert_eq!(
             grouped[0].category,
-            content.item("defaria:stone").unwrap().category
+            content.item("fixture:stone").unwrap().category
         );
     }
 }

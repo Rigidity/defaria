@@ -11,7 +11,7 @@ use bevy::ecs::system::RunSystemOnce;
 use super::*;
 use crate::connections::ConnectionsPlugin;
 use defaria_core::{
-    content::{base, block, test_mod},
+    content::{block, fixture, test_mod},
     testing::{chunk_app, insert_chunk, unload_chunk},
 };
 
@@ -82,7 +82,7 @@ fn app_with(content: Content) -> App {
 
 /// The base game, with one loaded chunk of air at the origin.
 fn app() -> App {
-    let mut app = app_with(base().clone());
+    let mut app = app_with(fixture().clone());
     insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
     app.update();
     app
@@ -176,8 +176,8 @@ fn a_line_of_pipes_is_one_network() {
     assert!(!network.is_frozen());
     assert!(network.ports().is_empty());
     assert_eq!(
-        base().networks[network.kind()].id,
-        "defaria:fluid",
+        fixture().networks[network.kind()].id,
+        "fixture:fluid",
         "pipes are on the fluid network"
     );
     // Air and stone aren't on any network.
@@ -299,16 +299,16 @@ fn different_kinds_dont_join() {
         ],
     );
     assert_eq!(count(&app), 3);
-    let kind = |pos| base().networks[network(&app, pos).kind()].id.clone();
-    assert_eq!(kind(v(1, 4, 4)), "defaria:fluid");
-    assert_eq!(kind(v(3, 4, 4)), "defaria:electric");
-    assert_eq!(kind(v(5, 4, 4)), "defaria:item");
+    let kind = |pos| fixture().networks[network(&app, pos).kind()].id.clone();
+    assert_eq!(kind(v(1, 4, 4)), "fixture:fluid");
+    assert_eq!(kind(v(3, 4, 4)), "fixture:electric");
+    assert_eq!(kind(v(5, 4, 4)), "fixture:item");
     for pos in [v(1, 4, 4), v(3, 4, 4), v(5, 4, 4)] {
         assert_eq!(network(&app, pos).conduits().len(), 2);
     }
     // Pipes of different metals are one network.
-    let copper = base()
-        .block_state("defaria:pipe", &[("metal", "defaria:copper")])
+    let copper = fixture()
+        .block_state("fixture:pipe", &[("metal", "fixture:copper")])
         .unwrap();
     set(&mut app, &[(v(1, 5, 4), copper)]);
     assert_eq!(network(&app, v(1, 5, 4)).conduits().len(), 3);
@@ -442,7 +442,7 @@ fn a_pipe_at_the_edge_joins_the_chunk_that_loads_next_to_it() {
 /// A chunk that loads with pipes already in it has them as networks.
 #[test]
 fn networks_are_rebuilt_from_chunks_as_they_load() {
-    let mut app = app_with(base().clone());
+    let mut app = app_with(fixture().clone());
     let mut chunk = Chunk::default();
     for x in 0..5 {
         chunk.set_at(v(x, 2, 2), pipe());
@@ -461,7 +461,7 @@ fn networks_are_rebuilt_from_chunks_as_they_load() {
 /// nothing is made or lost.
 #[test]
 fn a_long_line_splits_in_the_middle() {
-    let mut app = app_with(base().clone());
+    let mut app = app_with(fixture().clone());
     for x in 0..8 {
         insert_chunk(&mut app, IVec3::new(x, 0, 0), Chunk::default());
     }
@@ -482,7 +482,7 @@ fn describe_says_what_the_network_is() {
     insert_chunk(&mut app, IVec3::X, Chunk::default());
     app.update();
     set(&mut app, &line(v(14, 4, 4), v(17, 4, 4), pipe()));
-    let content = base();
+    let content = fixture();
     let line = |app: &App, pos| {
         describe(app.world().resource::<Networks>(), content, pos, |_, _| {
             None
@@ -492,7 +492,7 @@ fn describe_says_what_the_network_is() {
     assert!(text.starts_with("network at 14 4 4: #"), "{text}");
     assert!(
         text.ends_with(
-            "defaria:fluid (Fluid), 4 conduits, 2 chunks, capacity 2, running, no ports"
+            "fixture:fluid (Fluid), 4 conduits, 2 chunks, capacity 2, running, no ports"
         ),
         "{text}"
     );
@@ -540,8 +540,8 @@ fn a_port_across_a_chunk_border_opens_when_its_chunk_unloads() {
     let mut app = app();
     insert_chunk(&mut app, IVec3::X, Chunk::default());
     app.update();
-    let battery = base()
-        .block_state("defaria:battery", &[("facing", "east")])
+    let battery = fixture()
+        .block_state("fixture:battery", &[("facing", "east")])
         .unwrap();
     set(
         &mut app,
@@ -586,13 +586,13 @@ type Fuzzed = Stored<FuzzSink>;
 
 #[test]
 fn incremental_networks_match_a_rebuild() {
-    let content = base();
+    let content = fixture();
     let mut app = app();
     app.add_network_state::<Fuzzed>();
     insert_chunk(&mut app, IVec3::X, Chunk::default());
     app.update();
     let copper = content
-        .block_state("defaria:pipe", &[("metal", "defaria:copper")])
+        .block_state("fixture:pipe", &[("metal", "fixture:copper")])
         .unwrap();
     let choices = [
         pipe(),
@@ -705,8 +705,8 @@ fn incremental_networks_match_a_rebuild() {
 #[test]
 fn a_conduit_changed_in_place_keeps_its_network() {
     let mut app = app();
-    let copper = base()
-        .block_state("defaria:pipe", &[("metal", "defaria:copper")])
+    let copper = fixture()
+        .block_state("fixture:pipe", &[("metal", "fixture:copper")])
         .unwrap();
     // A lone pipe, and a line of two.
     set(&mut app, &[(v(2, 4, 4), pipe())]);

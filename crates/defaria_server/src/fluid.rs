@@ -375,14 +375,14 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{FULL_FLUID, base, block},
+        content::{FULL_FLUID, block, fixture},
         testing::{chunk_app, insert_chunk},
         world::{ChunkMap, FLUID_STEPS},
     };
 
     /// The flow systems alone, on chunks spawned by the test.
     fn app() -> App {
-        let mut app = chunk_app(base().clone(), Duration::from_millis(50));
+        let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
         app.init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
@@ -454,7 +454,7 @@ mod tests {
         chunk.set_to_fluid(IVec3::new(1, 1, 8), block("water"));
         chunk.set_to_fluid(IVec3::new(2, 1, 8), block("water"));
         let slab = IVec3::new(10, 0, 8);
-        let room = base().state(block("stone_slab")).fluid_room;
+        let room = fixture().state(block("stone_slab")).fluid_room;
         assert_eq!(room, FULL_FLUID / 2);
         chunk.set_at(slab, block("stone_slab"));
         let lava = VoxelFluid {

@@ -309,13 +309,13 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{BlockState, base, block},
+        content::{BlockState, block, fixture},
         testing::{chunk_app, insert_chunk, unload_chunk},
     };
 
     /// Connections on their own, over chunks spawned by hand.
     fn app() -> App {
-        let mut app = chunk_app(base().clone(), Duration::from_millis(16));
+        let mut app = chunk_app(fixture().clone(), Duration::from_millis(16));
         app.init_resource::<Unconnected>()
             .init_resource::<LoadedChunks>()
             .add_observer(note_loaded_chunk)
@@ -340,7 +340,7 @@ mod tests {
     }
 
     fn pipe() -> BlockState {
-        base().default_state("defaria:pipe").unwrap()
+        fixture().default_state("fixture:pipe").unwrap()
     }
 
     /// The sides of the block at `pos` that are joined.
@@ -348,7 +348,7 @@ mod tests {
         let state = get(app, pos);
         Direction::ALL
             .into_iter()
-            .filter(|&side| base().joined(state, side))
+            .filter(|&side| fixture().joined(state, side))
             .collect()
     }
 
@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn different_rules_dont_join() {
         let mut app = one_chunk();
-        let wire = base().default_state("defaria:wire").unwrap();
+        let wire = fixture().default_state("fixture:wire").unwrap();
         set(&mut app, IVec3::new(4, 4, 4), pipe());
         set(&mut app, IVec3::new(5, 4, 4), wire);
         set(&mut app, IVec3::new(6, 4, 4), wire);
@@ -426,8 +426,8 @@ mod tests {
     fn updates_are_sent_as_properties_not_edits() {
         let mut app = one_chunk();
         set(&mut app, IVec3::new(4, 4, 4), pipe());
-        let stale = base()
-            .block_state("defaria:pipe", &[("north", "true"), ("up", "true")])
+        let stale = fixture()
+            .block_state("fixture:pipe", &[("north", "true"), ("up", "true")])
             .unwrap();
         set(&mut app, IVec3::new(5, 4, 4), stale);
         assert_eq!(joined(&mut app, IVec3::new(5, 4, 4)), [W]);
@@ -533,8 +533,8 @@ mod tests {
     #[test]
     fn a_loaded_chunks_own_pipes_are_brought_up_to_date() {
         let mut app = one_chunk();
-        let stale = base()
-            .block_state("defaria:pipe", &[("up", "true")])
+        let stale = fixture()
+            .block_state("fixture:pipe", &[("up", "true")])
             .unwrap();
         let mut next = Chunk::default();
         next.set_at(IVec3::new(1, 4, 4), stale);

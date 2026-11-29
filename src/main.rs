@@ -9,6 +9,7 @@ use defaria::{
 };
 use defaria_client::session::{StartAtMenu, WorldsFolder};
 use defaria_core::{
+    content::ModsFolder,
     save::{self, DataFolder, WorldFolder},
     streaming::StreamingSettings,
 };
@@ -21,6 +22,7 @@ fn main() -> AppExit {
             world: cli.world,
             radius: cli.radius,
             data: cli.data.or_else(save::data_dir),
+            mods: cli.mods,
         });
     }
     let mut app = App::new();
@@ -70,6 +72,11 @@ fn main() -> AppExit {
                 return AppExit::error();
             }
         };
+        // Before the game's plugins, which load the content: `--mods`, or
+        // the scenario's own `mods` line.
+        if let Some(mods) = cli.mods.clone().or_else(|| script.mods.clone()) {
+            app.insert_resource(ModsFolder(mods));
+        }
         let rendering = !cli.no_render;
         app.add_plugins((
             headless::sized_plugins(rendering, cli.size.unwrap_or(headless::RESOLUTION)),
@@ -79,6 +86,9 @@ fn main() -> AppExit {
             HeadlessPlugin { script, rendering },
         ));
     } else {
+        if let Some(mods) = cli.mods.clone() {
+            app.insert_resource(ModsFolder(mods));
+        }
         app.add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Defaria".into(),

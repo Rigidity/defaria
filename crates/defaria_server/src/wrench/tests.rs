@@ -10,7 +10,7 @@ use crate::{
     testing::world_app,
 };
 use defaria_core::{
-    content::{Around, BlockBox, BlockState, base, block},
+    content::{Around, BlockBox, BlockState, block, fixture},
     testing::temp_folder,
 };
 
@@ -18,13 +18,13 @@ const E: Direction = Direction::East;
 const W: Direction = Direction::West;
 
 fn pipe() -> BlockState {
-    base().default_state("defaria:pipe").unwrap()
+    fixture().default_state("fixture:pipe").unwrap()
 }
 
 /// A pipe joined on `sides`.
 fn joined_pipe(sides: &[Direction]) -> BlockState {
     let values: Vec<(&str, &str)> = sides.iter().map(|side| (side.name(), "true")).collect();
-    base().block_state("defaria:pipe", &values).unwrap()
+    fixture().block_state("fixture:pipe", &values).unwrap()
 }
 
 fn ray(from: Vec3, to: Vec3) -> Ray3d {
@@ -34,7 +34,7 @@ fn ray(from: Vec3, to: Vec3) -> Ray3d {
 /// The side a wrench aimed from `from` at `to` works on, in the conduit
 /// of `state` at the origin, with the blocks `around` it.
 fn side_beside(state: BlockState, around: Around, from: Vec3, to: Vec3) -> Option<Direction> {
-    let content = base();
+    let content = fixture();
     let ray = ray(from, to);
     let target = content.target(state, &around);
     let hit = defaria_core::block_edit::raycast(ray, 8.0, |pos| {
@@ -109,7 +109,7 @@ fn a_box_works_on_the_side_its_part_reaches() {
 #[test]
 fn a_wire_on_the_floor_is_aimed_at_by_its_arms() {
     let values = [("on", "down"), ("east", "true"), ("up", "true")];
-    let state = base().block_state("defaria:wire", &values).unwrap();
+    let state = fixture().block_state("fixture:wire", &values).unwrap();
     // Down onto the east arm.
     let arm = Vec3::new(0.85, 0.0625, 0.5);
     assert_eq!(side_of(state, arm + Vec3::Y, arm), Some(E));
@@ -127,9 +127,9 @@ fn a_wire_on_the_floor_is_aimed_at_by_its_arms() {
 #[test]
 fn a_wire_is_aimed_at_by_its_bends() {
     let values = [("on", "north"), ("east", "true")];
-    let state = base().block_state("defaria:wire", &values).unwrap();
-    let floor = base()
-        .block_state("defaria:wire", &[("on", "down"), ("west", "true")])
+    let state = fixture().block_state("fixture:wire", &values).unwrap();
+    let floor = fixture()
+        .block_state("fixture:wire", &[("on", "down"), ("west", "true")])
         .unwrap();
     let beside = Around::only(E, floor);
     // Down onto the bend's run along the floor, in the middle.
@@ -149,7 +149,7 @@ fn blocked_faces_save_as_their_mask() {
     faces.toggle(E);
     faces.toggle(Direction::Up);
     assert!(faces.has(E) && faces.has(Direction::Up) && !faces.has(W));
-    let content = base();
+    let content = fixture();
     let load = |value: &defaria_core::block_entity::Value, version: u32, state: BlockState| {
         BlockedFaces::load(value, version, state, content)
     };
@@ -172,7 +172,7 @@ fn blocked_faces_save_as_their_mask() {
 #[test]
 fn conduits_start_with_every_face_open() {
     use defaria_core::block_entity::BlockEntityPart;
-    let content = base();
+    let content = fixture();
     assert!(content.block_of(pipe()).has_block_entity());
     assert_eq!(BlockedFaces::new(pipe(), content), None);
     // Turning a face adds them; turning it back takes them off.
@@ -186,7 +186,7 @@ fn conduits_start_with_every_face_open() {
 /// The world with block entities, connections and networks and no
 /// rendering, loading around `HOME`, saved to `folder` if there is one.
 fn app(folder: Option<&Path>) -> App {
-    world_app(base().clone())
+    world_app(fixture().clone())
         .plugins((BlockEntityPlugin, ConnectionsPlugin, NetworkCorePlugin))
         .with(|app| {
             app.register_block_entity_part::<BlockedFaces>();
@@ -364,7 +364,7 @@ fn a_joint_with_a_machine_turns_from_the_machine() {
 #[test]
 fn open_wires_save_no_block_entity() {
     let mut app = app(None);
-    let wire = base().default_state("defaria:wire").unwrap();
+    let wire = fixture().default_state("fixture:wire").unwrap();
     let (open, blocked) = (LINE, LINE + IVec3::X * 3);
     app.world_mut()
         .run_system_once(move |mut voxels: Voxels| {

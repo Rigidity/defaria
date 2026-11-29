@@ -134,33 +134,33 @@ mod tests {
     use super::*;
     use crate::{
         block_entity::BlockEntityPart,
-        content::{base, block},
+        content::{block, fixture},
         inventory::model::item_weight,
         machine::SLOT_SIZE,
         testing::test_content,
     };
 
     fn item(id: &str) -> ItemStack {
-        ItemStack::one(base().default_item(id).unwrap())
+        ItemStack::one(fixture().default_item(id).unwrap())
     }
 
     fn ore() -> ItemStack {
-        let stone = base().item("defaria:stone").unwrap();
-        ItemStack::one(stone.state(&[("ore", "defaria:iron")]).unwrap())
+        let stone = fixture().item("fixture:stone").unwrap();
+        ItemStack::one(stone.state(&[("ore", "fixture:iron")]).unwrap())
     }
 
     /// An electric furnace's slots: `input` and `output`, one slot each.
     fn furnace() -> (&'static Machine, Slots) {
         let state = block("electric_furnace");
-        let machine = base().machine(state).unwrap();
-        let slots = Slots::new(state, base()).unwrap();
+        let machine = fixture().machine(state).unwrap();
+        let slots = Slots::new(state, fixture()).unwrap();
         (machine, slots)
     }
 
     fn with(stack: &ItemStack, count: u32) -> Inventory {
         let mut inventory = Inventory::new();
         inventory.add(
-            base(),
+            fixture(),
             ItemStack {
                 count,
                 ..stack.clone()
@@ -186,7 +186,7 @@ mod tests {
         let (machine, mut slots) = furnace();
         let groups = input_groups(machine);
         assert_eq!(groups, [machine.slot_group("input").unwrap()]);
-        let generator = base().machine(block("combustion_generator")).unwrap();
+        let generator = fixture().machine(block("combustion_generator")).unwrap();
         assert_eq!(
             input_groups(generator),
             [generator.slot_group("fuel").unwrap()]
@@ -195,12 +195,12 @@ mod tests {
         let ore = ore();
         let mut inventory = with(&ore, 100);
         assert_eq!(
-            into_machine(base(), &mut inventory, &mut slots, machine, &ore, 1),
+            into_machine(fixture(), &mut inventory, &mut slots, machine, &ore, 1),
             1
         );
         // No more than the slot holds; the rest stays with the player.
         assert_eq!(
-            into_machine(base(), &mut inventory, &mut slots, machine, &ore, 500),
+            into_machine(fixture(), &mut inventory, &mut slots, machine, &ore, 500),
             SLOT_SIZE - 1
         );
         assert_eq!(inventory.count_kind(&ore), 100 - SLOT_SIZE);
@@ -210,42 +210,63 @@ mod tests {
 
         // A full slot, or another kind in it, takes nothing.
         let sand = ItemStack::one(
-            base()
-                .item("defaria:soil")
+            fixture()
+                .item("fixture:soil")
                 .unwrap()
-                .state(&[("soil", "defaria:sand")])
+                .state(&[("soil", "fixture:sand")])
                 .unwrap(),
         );
         let mut sand_inventory = with(&sand, 5);
         assert_eq!(
-            into_machine(base(), &mut sand_inventory, &mut slots, machine, &sand, 5),
+            into_machine(
+                fixture(),
+                &mut sand_inventory,
+                &mut slots,
+                machine,
+                &sand,
+                5
+            ),
             0
         );
         assert_eq!(sand_inventory.count_kind(&sand), 5);
         // Not more than the player has.
         let (_, mut empty) = furnace();
         assert_eq!(
-            into_machine(base(), &mut sand_inventory, &mut empty, machine, &sand, 9),
+            into_machine(
+                fixture(),
+                &mut sand_inventory,
+                &mut empty,
+                machine,
+                &sand,
+                9
+            ),
             5
         );
         assert!(sand_inventory.is_empty());
 
         // Nor does it take what no smelting recipe takes; another machine
         // takes anything.
-        let glass = item("defaria:glass");
+        let glass = item("fixture:glass");
         let mut glass_inventory = with(&glass, 5);
         let (_, mut empty) = furnace();
         assert_eq!(
-            into_machine(base(), &mut glass_inventory, &mut empty, machine, &glass, 5),
+            into_machine(
+                fixture(),
+                &mut glass_inventory,
+                &mut empty,
+                machine,
+                &glass,
+                5
+            ),
             0
         );
         assert_eq!(glass_inventory.count_kind(&glass), 5);
         let state = block("crate");
-        let crate_machine = base().machine(state).unwrap();
-        let mut crate_slots = Slots::new(state, base()).unwrap();
+        let crate_machine = fixture().machine(state).unwrap();
+        let mut crate_slots = Slots::new(state, fixture()).unwrap();
         assert_eq!(
             into_machine(
-                base(),
+                fixture(),
                 &mut glass_inventory,
                 &mut crate_slots,
                 crate_machine,
@@ -262,7 +283,7 @@ mod tests {
         let output = machine.slot_group("output").unwrap();
         let ore = ore();
         slots.0[output].insert(
-            base(),
+            fixture(),
             ItemStack {
                 count: 10,
                 ..ore.clone()
@@ -270,26 +291,26 @@ mod tests {
         );
         let mut inventory = Inventory::new();
         assert_eq!(
-            out_of_machine(base(), &mut inventory, &mut slots, output, 0, 3),
+            out_of_machine(fixture(), &mut inventory, &mut slots, output, 0, 3),
             3
         );
         assert_eq!(
-            out_of_machine(base(), &mut inventory, &mut slots, output, 0, 99),
+            out_of_machine(fixture(), &mut inventory, &mut slots, output, 0, 99),
             7
         );
         assert_eq!(inventory.count_kind(&ore), 10);
         assert!(slots.0[output].slots[0].is_none());
         // An empty slot, or one that isn't there, gives nothing.
         assert_eq!(
-            out_of_machine(base(), &mut inventory, &mut slots, output, 0, 1),
+            out_of_machine(fixture(), &mut inventory, &mut slots, output, 0, 1),
             0
         );
         assert_eq!(
-            out_of_machine(base(), &mut inventory, &mut slots, output, 5, 1),
+            out_of_machine(fixture(), &mut inventory, &mut slots, output, 5, 1),
             0
         );
         assert_eq!(
-            out_of_machine(base(), &mut inventory, &mut slots, 9, 0, 1),
+            out_of_machine(fixture(), &mut inventory, &mut slots, 9, 0, 1),
             0
         );
     }
@@ -303,11 +324,11 @@ mod tests {
         let content = test_content(&[
             (
                 "blocks/bench.json5",
-                r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, machine: { slots: { work: 1, catalyst: 1, done: 1 }, recipes: { type: "polish", inputs: ["work"], outputs: ["done"] } } }"#,
+                r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { work: 1, catalyst: 1, done: 1 }, recipes: { type: "polish", inputs: ["work"], outputs: ["done"] } } }"#,
             ),
             (
                 "recipes/polish.json5",
-                r#"{ type: "polish", inputs: [{ item: "defaria:planks" }], outputs: [{ item: "defaria:glass" }], time: 1 }"#,
+                r#"{ type: "polish", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
             ),
         ]);
         let state = content.default_state("test:bench").unwrap();
@@ -320,7 +341,7 @@ mod tests {
         assert_eq!(input_groups_from(machine, Some(99)), [work]);
 
         let one = |id| ItemStack::one(content.default_item(id).unwrap());
-        let (glass, planks) = (one("defaria:glass"), one("defaria:planks"));
+        let (glass, planks) = (one("fixture:glass"), one("fixture:planks"));
         let mut slots = Slots::new(state, &content).unwrap();
         let mut inventory = Inventory::new();
         inventory.add(&content, ItemStack::new(glass.item, 5));
@@ -357,10 +378,10 @@ mod tests {
     fn the_players_weight_limit_holds() {
         let (machine, mut slots) = furnace();
         let output = machine.slot_group("output").unwrap();
-        let stone = item("defaria:stone");
-        let each = item_weight(base(), stone.item);
+        let stone = item("fixture:stone");
+        let each = item_weight(fixture(), stone.item);
         slots.0[output].insert(
-            base(),
+            fixture(),
             ItemStack {
                 count: 20,
                 ..stone.clone()
@@ -368,21 +389,21 @@ mod tests {
         );
         let mut inventory = Inventory::new().with_max_weight(each * 5.0);
         inventory.add(
-            base(),
+            fixture(),
             ItemStack {
                 count: 2,
                 ..stone.clone()
             },
         );
         assert_eq!(
-            out_of_machine(base(), &mut inventory, &mut slots, output, 0, 20),
+            out_of_machine(fixture(), &mut inventory, &mut slots, output, 0, 20),
             3
         );
         assert_eq!(inventory.count_kind(&stone), 5);
         assert_eq!(slots.0[output].slots[0].as_ref().unwrap().count, 17);
         assert_eq!(total(&inventory, &slots, &stone), 22);
         assert_eq!(
-            out_of_machine(base(), &mut inventory, &mut slots, output, 0, 1),
+            out_of_machine(fixture(), &mut inventory, &mut slots, output, 0, 1),
             0
         );
         assert_eq!(slots.0[output].slots[0].as_ref().unwrap().count, 17);
@@ -393,9 +414,9 @@ mod tests {
     fn nothing_is_lost_at_the_largest_count() {
         let (machine, mut slots) = furnace();
         let output = machine.slot_group("output").unwrap();
-        let stone = item("defaria:stone");
+        let stone = item("fixture:stone");
         slots.0[output].insert(
-            base(),
+            fixture(),
             ItemStack {
                 count: 10,
                 ..stone.clone()
@@ -403,7 +424,7 @@ mod tests {
         );
         let mut inventory = with(&stone, u32::MAX - 4);
         assert_eq!(
-            out_of_machine(base(), &mut inventory, &mut slots, output, 0, 10),
+            out_of_machine(fixture(), &mut inventory, &mut slots, output, 0, 10),
             4
         );
         assert_eq!(inventory.count_kind(&stone), u32::MAX);

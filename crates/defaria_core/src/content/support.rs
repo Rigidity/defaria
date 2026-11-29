@@ -156,19 +156,19 @@ impl Content {
 
 #[cfg(test)]
 mod tests {
-    use crate::content::{base, block, block_with, test_mod};
+    use crate::content::{block, block_with, fixture, test_mod};
 
     #[test]
     fn plants_stand_on_what_their_support_lists() {
-        let content = base();
+        let content = fixture();
         let tuft = block("tuft");
         let grass = crate::content::grass();
-        let dirt = block_with("soil", &[("soil", "defaria:dirt"), ("turf", "none")]);
+        let dirt = block_with("soil", &[("soil", "fixture:dirt"), ("turf", "none")]);
         assert!(content.support_side(tuft).is_some());
         assert!(content.supports(tuft, grass));
         assert!(content.supports(tuft, dirt));
         // Bare loam is soil plants grow in, like bare dirt; bare sand isn't.
-        let loam = block_with("soil", &[("soil", "defaria:loam"), ("turf", "none")]);
+        let loam = block_with("soil", &[("soil", "fixture:loam"), ("turf", "none")]);
         for plant in ["tuft", "tulip", "daisy", "bluebell", "fern", "mushroom"] {
             assert!(content.supports(block(plant), loam), "{plant} on loam");
         }
@@ -181,7 +181,7 @@ mod tests {
         // wants bare sand.
         let grassy_sand = block_with(
             "soil",
-            &[("soil", "defaria:sand"), ("turf", "defaria:grass")],
+            &[("soil", "fixture:sand"), ("turf", "fixture:grass")],
         );
         let bush = block("dead_bush");
         assert!(content.supports(tuft, grassy_sand));
@@ -270,8 +270,8 @@ mod tests {
     /// there.
     #[test]
     fn wires_rest_on_solid_faces_on_their_side() {
-        let content = base();
-        let wire = |on: &str| content.block_state("defaria:wire", &[("on", on)]).unwrap();
+        let content = fixture();
+        let wire = |on: &str| content.block_state("fixture:wire", &[("on", on)]).unwrap();
         let stone = block("stone");
         let air = crate::content::BlockState::AIR;
         assert_eq!(
@@ -288,7 +288,7 @@ mod tests {
         assert!(content.supports(wire("up"), block("planks")));
         assert!(!content.supports(wire("north"), air));
         assert!(!content.supports(wire("down"), wire("up")));
-        assert!(!content.supports(wire("down"), content.default_state("defaria:pipe").unwrap()));
+        assert!(!content.supports(wire("down"), content.default_state("fixture:pipe").unwrap()));
         // A slab holds a wire on its full bottom face, not on its top.
         let slab = block("stone_slab");
         assert!(content.supports(wire("up"), slab));

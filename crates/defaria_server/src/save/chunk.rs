@@ -456,10 +456,10 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::content::{base, block, grass};
+    use defaria_core::content::{block, fixture, grass};
 
     fn names() -> StateNames {
-        StateNames::new(base())
+        StateNames::new(fixture())
     }
 
     #[test]
@@ -467,7 +467,7 @@ mod tests {
         let names = names();
         let mut busy = Chunk::default();
         // Every state there is, so the palette needs several bits.
-        let states = base().states.len();
+        let states = fixture().states.len();
         for (i, pos) in (0..CHUNK_VOLUME).map(Chunk::position_of).enumerate() {
             // A fluid in the voxel's fluid, in air.
             busy.put(pos, BlockState((i * 7 % states) as u16));
@@ -513,21 +513,21 @@ mod tests {
     #[test]
     fn double_slabs_are_saved_as_their_halves() {
         let names = names();
-        let content = base();
+        let content = fixture();
         let slab = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
         let bottom = slab(
-            "defaria:stone_slab",
-            &[("half", "bottom"), ("rock", "defaria:granite")],
+            "fixture:stone_slab",
+            &[("half", "bottom"), ("rock", "fixture:granite")],
         );
         let top = slab(
-            "defaria:planks_slab",
-            &[("half", "top"), ("wood", "defaria:birch")],
+            "fixture:planks_slab",
+            &[("half", "top"), ("wood", "fixture:birch")],
         );
         let both = content.combine(bottom, top).unwrap();
         assert_eq!(
             names.name(both),
-            "defaria:stone_slab[half=bottom,rock=defaria:granite]\
-             +defaria:planks_slab[half=top,wood=defaria:birch]"
+            "fixture:stone_slab[half=bottom,rock=fixture:granite]\
+             +fixture:planks_slab[half=top,wood=fixture:birch]"
         );
         let mut chunk = Chunk::default();
         chunk.set(1, 2, 3, both);
@@ -537,19 +537,19 @@ mod tests {
 
         assert_eq!(
             names.state(
-                "defaria:gone[half=bottom]+defaria:planks_slab[half=top,wood=defaria:birch]"
+                "fixture:gone[half=bottom]+fixture:planks_slab[half=top,wood=fixture:birch]"
             ),
             top
         );
         assert_eq!(
-            names.state("defaria:stone_slab[half=bottom,rock=defaria:granite]+defaria:gone"),
+            names.state("fixture:stone_slab[half=bottom,rock=fixture:granite]+fixture:gone"),
             bottom
         );
         // Both bottoms: they don't fit, so the first stays.
         assert_eq!(
             names.state(
-                "defaria:stone_slab[half=bottom,rock=defaria:granite]\
-                 +defaria:planks_slab[half=bottom,wood=defaria:birch]"
+                "fixture:stone_slab[half=bottom,rock=fixture:granite]\
+                 +fixture:planks_slab[half=bottom,wood=fixture:birch]"
             ),
             bottom
         );
@@ -596,23 +596,23 @@ mod tests {
         assert_eq!(names.name(BlockState::AIR), "air");
         assert_eq!(
             names.name(block("soil")),
-            "defaria:soil[soil=defaria:dirt,turf=none]"
+            "fixture:soil[soil=fixture:dirt,turf=none]"
         );
         assert_eq!(
             names.name(block("stone")),
-            "defaria:stone[ore=none,rock=defaria:stone]"
+            "fixture:stone[ore=none,rock=fixture:stone]"
         );
-        for i in 0..base().states.len() {
+        for i in 0..fixture().states.len() {
             let state = BlockState(i as u16);
             assert_eq!(names.state(names.name(state)), state);
         }
-        let log = base().block("defaria:log").unwrap();
+        let log = fixture().block("fixture:log").unwrap();
         let x = log.state(&[("axis", "x")]).unwrap();
-        assert_eq!(names.name(x), "defaria:log[axis=x,wood=defaria:oak]");
+        assert_eq!(names.name(x), "fixture:log[axis=x,wood=fixture:oak]");
         // Gone, and changed.
         assert_eq!(names.state("othermod:thing"), BlockState::AIR);
         assert_eq!(
-            names.state("defaria:log[axis=sideways]"),
+            names.state("fixture:log[axis=sideways]"),
             log.default_state()
         );
     }
@@ -666,7 +666,7 @@ mod tests {
         let chunk = |fluid: &str, at: usize, amounts: &[(u64, u64)]| {
             in_block(names.name(BlockState::AIR), fluid, at, amounts)
         };
-        let water = |amounts: &[(u64, u64)]| chunk("defaria:water", 5, amounts);
+        let water = |amounts: &[(u64, u64)]| chunk("fixture:water", 5, amounts);
         let ok = water(&[(5, 300)]).unwrap();
         let at = Chunk::position_of(5);
         assert_eq!(ok.fluid_at(at), VoxelFluid::of(block("water"), 300));
@@ -677,15 +677,15 @@ mod tests {
         assert!(water(&[(CHUNK_VOLUME as u64, 1)]).is_err(), "off the end");
         let gone = chunk("gone:goo", 5, &[(5, 300)]).unwrap();
         assert_eq!(gone.fluids().count(), 0, "a fluid that's gone");
-        let stone = chunk("defaria:stone", 5, &[]).unwrap();
+        let stone = chunk("fixture:stone", 5, &[]).unwrap();
         assert_eq!(stone.fluids().count(), 0, "not a fluid");
         let slab = names.name(block("stone_slab"));
-        let capped = in_block(slab, "defaria:water", 5, &[]).unwrap();
+        let capped = in_block(slab, "fixture:water", 5, &[]).unwrap();
         assert_eq!(capped.fluid_amount_at(at), FULL_FLUID / 2, "a slab's half");
-        let solid = in_block("defaria:stone", "defaria:water", 5, &[]).unwrap();
+        let solid = in_block("fixture:stone", "fixture:water", 5, &[]).unwrap();
         assert_eq!(solid.fluids().count(), 0, "no room in stone");
         // A block that's a fluid now is air with it in.
-        let lava = in_block("defaria:lava", "defaria:water", 5, &[]).unwrap();
+        let lava = in_block("fixture:lava", "fixture:water", 5, &[]).unwrap();
         let other = Chunk::position_of(6);
         assert_eq!(lava.at(other), BlockState::AIR);
         assert_eq!(lava.fluid_at(other), Some(VoxelFluid::full(block("lava"))));

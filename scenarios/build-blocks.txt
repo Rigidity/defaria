@@ -1,6 +1,7 @@
 # Dig into the ground and build a little tower of the new blocks, to check
 # breaking, placing, the hotbar and the target outline.
 # Run: cargo headless scenarios/build-blocks.txt
+mods test-mods                                            # the engine's test content
 camera 64.5 56 92.5 0 -37.9        # by the start, over the middle of a block, flying
 wait 5
 hold MouseLeft 1   # lock the cursor; this click doesn't break anything

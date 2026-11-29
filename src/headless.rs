@@ -16,6 +16,15 @@
 //! a smaller world than the default, so the script starts sooner. CI runs
 //! every scenario with both (`--no-render --radius 4`).
 //!
+//! The game loads the base game's mods (`assets/mods`) unless the script's
+//! first line is `mods <folder>`, naming another folder of `assets/` to load
+//! them from (or the run is given `--mods <folder>`). The engine's
+//! scenarios start with `mods test-mods`, the test mods (see "Tests and the
+//! test mods" in `docs/modding.md`). A block or item with no mod, in any
+//! command, is the first mod's that has one so named, and a material
+//! property's value with no mod is the block's own mod's
+//! (`soil[soil=dirt]`).
+//!
 //! The game is a client and a server (see `crate::integrated`); the script
 //! drives the client. The commands that set up the world (`fill`, `pour`,
 //! `put`, `hotbar`, `give`, `random-ticks`, `evaporation`) and the

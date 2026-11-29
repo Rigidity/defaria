@@ -3,7 +3,7 @@ use super::*;
 use bevy::mesh::{MeshVertexAttribute, VertexAttributeValues};
 use defaria_core::{
     content::{
-        Direction, FULL_FLUID, Render, base, block, block_with, grass, sand, slab, test_mod,
+        Direction, FULL_FLUID, Render, block, block_with, fixture, grass, sand, slab, test_mod,
     },
     world::split_fluid,
 };
@@ -42,7 +42,7 @@ fn chunk_mesh(chunk: &Chunk, content: &Content, outside: impl Fn(IVec3) -> Block
 }
 
 fn mesh(chunk: &Chunk, outside: impl Fn(IVec3) -> BlockState) -> Mesh {
-    chunk_mesh(chunk, base(), outside)
+    chunk_mesh(chunk, fixture(), outside)
 }
 
 fn faces(mesh: &Mesh) -> usize {
@@ -88,7 +88,7 @@ fn slabs_hide_only_what_they_cover() {
 
 /// A stone bottom under a planks top, as one voxel.
 fn double_slab() -> BlockState {
-    base()
+    fixture()
         .combine(slab("stone_slab", "bottom"), slab("planks_slab", "top"))
         .unwrap()
 }
@@ -117,7 +117,7 @@ fn two_halves_in_a_voxel_draw_as_one_block() {
     chunk.set(6, 5, 5, double_slab());
     assert_eq!(faces(&mesh(&chunk, air)), 2 * (4 * 2 + 2 - 2));
     // Two vertical halves the same, against stone to the south.
-    let pair = base()
+    let pair = fixture()
         .combine(
             slab("stone_vertical_slab", "north"),
             slab("thatch_vertical_slab", "south"),
@@ -140,7 +140,7 @@ fn two_halves_in_a_voxel_shade_corners_like_a_block() {
     let beside = |other: BlockState| {
         let blocks = [(pos, block("stone")), (pos + IVec3::new(1, 1, 0), other)];
         shading(
-            &neighborhood(&blocks, |_| OPEN_SKY).mesh(base()),
+            &neighborhood(&blocks, |_| OPEN_SKY).mesh(fixture()),
             pos,
             IVec3::Y,
         )
@@ -236,7 +236,7 @@ fn single_voxel_spans_its_unit_cube() {
 /// mirrored nor rotated and side faces have their top edge at +Y.
 #[test]
 fn cube_faces_start_bottom_left_and_go_round() {
-    let stone = base().state(block("stone"));
+    let stone = fixture().state(block("stone"));
     let mut sides: Vec<Direction> = stone.faces.iter().filter_map(|f| f.cull).collect();
     sides.sort_by_key(|d| *d as u8);
     assert_eq!(sides, Direction::ALL);
@@ -263,7 +263,7 @@ fn cube_faces_start_bottom_left_and_go_round() {
 fn faces_wind_counter_clockwise_around_their_normal() {
     for name in ["stone", "log"] {
         for state in [block(name), BlockState(block(name).0 + 1)] {
-            for face in &base().state(state).faces {
+            for face in &fixture().state(state).faces {
                 let [a, b, c, d] = [0, 1, 2, 3].map(|i| face.vertices[i].pos);
                 for (p, q, r) in [(a, b, c), (a, c, d)] {
                     let winding = (q - p).cross(r - p).normalize();
@@ -276,7 +276,7 @@ fn faces_wind_counter_clockwise_around_their_normal() {
 
 /// The tile on each side, by the side's normal.
 fn tiles(state: BlockState) -> Vec<(IVec3, String)> {
-    let content = base();
+    let content = fixture();
     let mut tiles: Vec<_> = content
         .state(state)
         .faces
@@ -285,7 +285,7 @@ fn tiles(state: BlockState) -> Vec<(IVec3, String)> {
             let id = &content.textures[face.layer as usize].template;
             (
                 face.normal.as_ivec3(),
-                id.trim_start_matches("defaria:").to_owned(),
+                id.trim_start_matches("fixture:").to_owned(),
             )
         })
         .collect();
@@ -315,7 +315,7 @@ fn grass_has_a_top_sides_and_a_dirt_bottom() {
 /// A log has rings on the ends of its axis and bark around it.
 #[test]
 fn logs_show_their_rings_along_their_axis() {
-    let log = base().block("defaria:log").unwrap();
+    let log = fixture().block("fixture:log").unwrap();
     for (axis, normal) in [("y", IVec3::Y), ("x", IVec3::X), ("z", IVec3::Z)] {
         let state = log.state(&[("axis", axis)]).unwrap();
         for (side, tile) in tiles(state) {
@@ -335,11 +335,11 @@ fn each_face_samples_its_own_tile_layer() {
     chunk.set(1, 1, 1, grass());
     let mesh = mesh(&chunk, air);
     let normals = vec3s(&mesh, Mesh::ATTRIBUTE_NORMAL);
-    let content = base();
+    let content = fixture();
     for (normal, face) in normals.iter().zip(faces_of(&mesh)) {
         let tile = tile_on(grass(), normal.as_ivec3());
         let template = &content.textures[face[0] as usize].template;
-        assert_eq!(*template, format!("defaria:{tile}"));
+        assert_eq!(*template, format!("fixture:{tile}"));
     }
 }
 
@@ -491,7 +491,7 @@ fn neighborhood(blocks: &[(IVec3, BlockState)], light: impl Fn(IVec3) -> Light) 
             .iter()
             .find(|(p, _)| *p == pos)
             .map_or(BlockState::AIR, |(_, b)| *b);
-        let (block, fluid) = split_fluid(base(), block);
+        let (block, fluid) = split_fluid(fixture(), block);
         (block, light(pos), fluid)
     })
 }
@@ -501,7 +501,7 @@ const FULL: [u8; 4] = [255, 0, 0, 0];
 #[test]
 fn open_faces_have_no_occlusion() {
     let pos = IVec3::new(5, 5, 5);
-    let mesh = neighborhood(&[(pos, block("stone"))], |_| OPEN_SKY).mesh(base());
+    let mesh = neighborhood(&[(pos, block("stone"))], |_| OPEN_SKY).mesh(fixture());
     for normal in Direction::ALL.map(Direction::normal) {
         let shading = shading(&mesh, pos, normal);
         assert_eq!(shading.occlusion, [OPEN; 4], "{normal}");
@@ -521,7 +521,12 @@ fn neighbours_occlude_the_corners_they_touch() {
     let top = |others: &[IVec3]| {
         let mut blocks = vec![(pos, stone)];
         blocks.extend(others.iter().map(|&o| (pos + up + o, stone)));
-        shading(&neighborhood(&blocks, |_| OPEN_SKY).mesh(base()), pos, up).occlusion
+        shading(
+            &neighborhood(&blocks, |_| OPEN_SKY).mesh(fixture()),
+            pos,
+            up,
+        )
+        .occlusion
     };
     assert_eq!(top(&[IVec3::X]), [3, 2, 2, 3], "east edge");
     assert_eq!(
@@ -550,7 +555,7 @@ fn corner_light_averages_the_open_voxels_around_it() {
         Light::new(sky, [0, 0, 0])
     };
     let blocks = [(pos, stone), (pos + IVec3::new(-1, 1, -1), stone)];
-    let shading = shading(&neighborhood(&blocks, light).mesh(base()), pos, IVec3::Y);
+    let shading = shading(&neighborhood(&blocks, light).mesh(fixture()), pos, IVec3::Y);
     let level = |avg: f32| (avg * LEVEL_STEP).round() as u8;
     // Corners (0,1,1) and (0,1,0) see only west voxels; (1,1,*) see two
     // of each. (0,1,0) has its diagonal blocked, leaving three.
@@ -575,7 +580,7 @@ fn closed_corners_ignore_the_diagonal() {
         (pos + IVec3::new(1, 1, 0), stone),
         (pos + IVec3::new(0, 1, 1), stone),
     ];
-    let shading = shading(&neighborhood(&blocks, light).mesh(base()), pos, IVec3::Y);
+    let shading = shading(&neighborhood(&blocks, light).mesh(fixture()), pos, IVec3::Y);
     let level = |avg: f32| (avg * LEVEL_STEP).round() as u8;
     assert_eq!(shading.occlusion[1], 0, "corner (1, 1, 1) is closed");
     assert_eq!(
@@ -591,7 +596,7 @@ fn coloured_light_averages_per_channel() {
     let pos = IVec3::new(5, 5, 5);
     let light = |_| Light::new(0, [15, 3, 0]);
     let shading = shading(
-        &neighborhood(&[(pos, block("stone"))], light).mesh(base()),
+        &neighborhood(&[(pos, block("stone"))], light).mesh(fixture()),
         pos,
         IVec3::X,
     );
@@ -607,7 +612,7 @@ fn light_sources_glow() {
         (pos + IVec3::new(1, 1, 0), block("stone")),
     ];
     let shading = shading(
-        &neighborhood(&blocks, |_| Light::DARK).mesh(base()),
+        &neighborhood(&blocks, |_| Light::DARK).mesh(fixture()),
         pos,
         IVec3::Y,
     );
@@ -645,7 +650,7 @@ fn triangles_blend_flat_between_their_corners() {
 /// name, at chunk-local positions) in open air.
 fn split(blocks: &[(IVec3, &str)]) -> [usize; 3] {
     let blocks: Vec<_> = blocks.iter().map(|&(p, b)| (p, block(b))).collect();
-    let meshes = neighborhood(&blocks, |_| OPEN_SKY).meshes(base());
+    let meshes = neighborhood(&blocks, |_| OPEN_SKY).meshes(fixture());
     [Render::Opaque, Render::Cutout, Render::Translucent].map(|r| faces(meshes.get(r)))
 }
 
@@ -695,7 +700,7 @@ fn fluid_mesh(blocks: &[(IVec3, &str, Option<u16>)]) -> Mesh {
             },
         )
     })
-    .meshes(base())
+    .meshes(fixture())
     .translucent
 }
 
@@ -824,7 +829,7 @@ fn fluid_heights_come_from_the_chunks_across_borders() {
         IVec3::X => Some((&east, &light)),
         _ => None,
     })
-    .meshes(base());
+    .meshes(fixture());
     let positions = positions(&meshes.translucent);
     let top = positions.iter().map(|p| p.y).fold(0.0, f32::max);
     assert_eq!(top, 5.5);
@@ -862,7 +867,7 @@ fn waterlogged(block_id: &str, amount: u16) -> ChunkMeshes {
             _ => (BlockState::AIR, OPEN_SKY, None),
         }
     })
-    .meshes(base())
+    .meshes(fixture())
 }
 
 /// The heights of the top corners of a mesh's faces, above `A`'s bottom,
@@ -926,7 +931,7 @@ fn fluid_in_a_block_hides_faces_as_alone() {
         B => (block("stone_slab"), OPEN_SKY, lava),
         _ => (BlockState::AIR, OPEN_SKY, None),
     })
-    .meshes(base());
+    .meshes(fixture());
     assert_eq!(
         faces(&meshes.translucent),
         2 * 5,
@@ -1000,11 +1005,11 @@ fn a_seam_shows_between_two_colors_of_stained_glass() {
             color => block_with("stained_glass", &[("color", color)]),
         };
         let blocks = [(A, stained(a)), (B, stained(b))];
-        let meshes = neighborhood(&blocks, |_| OPEN_SKY).meshes(base());
+        let meshes = neighborhood(&blocks, |_| OPEN_SKY).meshes(fixture());
         [Render::Opaque, Render::Cutout, Render::Translucent].map(|r| faces(meshes.get(r)))
     };
-    let red = "defaria:red_glass";
-    let blue = "defaria:blue_glass";
+    let red = "fixture:red_glass";
+    let blue = "fixture:blue_glass";
     assert_eq!(split(red, red), [0, 0, 10], "one color: one pane");
     assert_eq!(split(red, blue), [0, 0, 12], "two colors: a seam");
     assert_eq!(split("plain", red), [0, 0, 12], "plain and stained");
@@ -1022,7 +1027,7 @@ fn see_through_blocks_cast_no_shadow_on_corners() {
     let light = |p: IVec3| Light::new((p.x + 2 * p.z + p.y) as u8 % 16, [0; 3]);
     let top = |extra: &[(IVec3, BlockState)]| {
         let blocks: Vec<_> = floor.iter().chain(extra).copied().collect();
-        let mesh = neighborhood(&blocks, light).meshes(base()).opaque;
+        let mesh = neighborhood(&blocks, light).meshes(fixture()).opaque;
         shading(&mesh, A - IVec3::Y, IVec3::Y)
     };
     let bare = top(&[]);
@@ -1030,7 +1035,7 @@ fn see_through_blocks_cast_no_shadow_on_corners() {
         let around = [A, A + IVec3::X, A + IVec3::Z, A + IVec3::ONE.with_y(0)];
         let around = around.map(|p| (p, block(name)));
         assert_eq!(top(&around), bare, "{name} over and beside");
-        assert!(!base().state(block(name)).is_opaque(), "{name}");
+        assert!(!fixture().state(block(name)).is_opaque(), "{name}");
     }
     let stone = [(A + IVec3::X, block("stone"))];
     assert_ne!(top(&stone).occlusion, bare.occlusion);
@@ -1047,7 +1052,7 @@ fn plants_are_crossed_quads_that_hide_nothing() {
     assert_eq!(split(&[(A, "tuft"), (below, "soil")]), [6, 4, 0]);
     let blocks = [(A, block("tuft"))];
     let light = |p: IVec3| Light::new(if p == A { 9 } else { 15 }, [0; 3]);
-    let meshes = neighborhood(&blocks, light).meshes(base());
+    let meshes = neighborhood(&blocks, light).meshes(fixture());
     let Some(VertexAttributeValues::Uint32x4(lights)) = meshes.cutout.attribute(ATTRIBUTE_LIGHT)
     else {
         panic!("no light attribute");
@@ -1067,7 +1072,7 @@ fn plants_are_crossed_quads_that_hide_nothing() {
 fn back_faces_mirror_the_front() {
     let blocks = [(A, block("water")), (A - IVec3::X, block("stone"))];
     let light = |p: IVec3| Light::new((p.x + 2 * p.z + 3 * p.y) as u8 % 16, [0; 3]);
-    let meshes = neighborhood(&blocks, light).meshes(base());
+    let meshes = neighborhood(&blocks, light).meshes(fixture());
     let mesh = &meshes.translucent;
     let positions = vec3s(mesh, Mesh::ATTRIBUTE_POSITION);
     let normals = vec3s(mesh, Mesh::ATTRIBUTE_NORMAL);
@@ -1116,11 +1121,11 @@ fn only_faces_in_several_planes_need_sorting() {
             } else {
                 BlockState::AIR
             });
-            let (state, fluid) = split_fluid(base(), state);
+            let (state, fluid) = split_fluid(fixture(), state);
             (state, OPEN_SKY, fluid)
         };
         Neighborhood::with_fluid(ground)
-            .meshes(base())
+            .meshes(fixture())
             .translucent_faces
             .needs_sorting()
     };
@@ -1160,21 +1165,21 @@ fn parallel_planes_need_sorting() {
 /// not double-sided, has no backs.
 #[test]
 fn back_faces_are_flagged() {
-    let glass = neighborhood(&[(A, block("glass"))], |_| OPEN_SKY).meshes(base());
+    let glass = neighborhood(&[(A, block("glass"))], |_| OPEN_SKY).meshes(fixture());
     assert!(
         faces_of(&glass.translucent)
             .iter()
             .all(|f| f[0] & BACK_FACE == 0)
     );
     for name in ["water", "lava"] {
-        let meshes = neighborhood(&[(A, block(name))], |_| OPEN_SKY).meshes(base());
+        let meshes = neighborhood(&[(A, block(name))], |_| OPEN_SKY).meshes(fixture());
         let mesh = if name == "lava" {
             meshes.opaque
         } else {
             meshes.translucent
         };
         let faces = faces_of(&mesh);
-        let layer = base().state(block(name)).faces[0].layer;
+        let layer = fixture().state(block(name)).faces[0].layer;
         for (n, quad) in faces.chunks(4).enumerate() {
             let back = n % 2 == 1;
             assert_eq!(quad[0][0] & BACK_FACE != 0, back, "{name} face {n}");
@@ -1190,7 +1195,7 @@ fn back_faces_are_flagged() {
 #[test]
 fn backs_sort_nearer_than_faces_in_their_plane() {
     let blocks = [(A, block("glass")), (B, block("water"))];
-    let meshes = neighborhood(&blocks, |_| OPEN_SKY).meshes(base());
+    let meshes = neighborhood(&blocks, |_| OPEN_SKY).meshes(fixture());
     let normals = vec3s(&meshes.translucent, Mesh::ATTRIBUTE_NORMAL);
     let positions = vec3s(&meshes.translucent, Mesh::ATTRIBUTE_POSITION);
     let faces = faces_of(&meshes.translucent);
@@ -1211,7 +1216,7 @@ fn translucent_faces_sort_back_to_front() {
         (A, block("glass")),
         (A + IVec3::new(0, 0, 3), block("glass")),
     ];
-    let meshes = neighborhood(&blocks, |_| OPEN_SKY).meshes(base());
+    let meshes = neighborhood(&blocks, |_| OPEN_SKY).meshes(fixture());
     let positions = vec3s(&meshes.translucent, Mesh::ATTRIBUTE_POSITION);
     let center = |quad: &[u32]| {
         quad.iter().map(|&i| positions[i as usize]).sum::<Vec3>() / quad.len() as f32
@@ -1268,7 +1273,7 @@ fn a_lowered_top_is_shaded_from_above() {
                 .flatten();
             (block, light(pos, amount), fluid)
         })
-        .meshes(base())
+        .meshes(fixture())
         .translucent;
         let normals = vec3s(&mesh, Mesh::ATTRIBUTE_NORMAL);
         let Some(VertexAttributeValues::Uint32x4(lights)) = mesh.attribute(ATTRIBUTE_LIGHT) else {
@@ -1334,7 +1339,7 @@ fn a_floor_under_part_full_water_is_shaded_by_its_depth() {
                 .flatten();
             (block, light, fluid)
         })
-        .meshes(base())
+        .meshes(fixture())
         .opaque;
         face_light(&mesh, Vec3::Y)
     };
@@ -1361,7 +1366,7 @@ fn a_plant_in_a_film_is_shaded_as_on_dry_ground() {
                 .flatten();
             (block, Light::new(15, [0, 0, 0]), fluid)
         })
-        .meshes(base())
+        .meshes(fixture())
         .cutout;
         let Some(VertexAttributeValues::Uint32x4(lights)) = mesh.attribute(ATTRIBUTE_LIGHT) else {
             panic!("no light attribute");
@@ -1383,7 +1388,7 @@ fn quads_split_along_the_diagonal_untwisting_expects() {
         (A - IVec3::Y, block("stone")),
     ];
     let light = |p: IVec3| Light::new((p.x * 5 + 2 * p.z + 3 * p.y) as u8 % 16, [0; 3]);
-    let meshes = neighborhood(&blocks, light).meshes(base());
+    let meshes = neighborhood(&blocks, light).meshes(fixture());
     let mut checked = 0;
     for mesh in [&meshes.opaque, &meshes.translucent] {
         let corners = vec2s(mesh, ATTRIBUTE_CORNER);
@@ -1437,7 +1442,7 @@ fn meshes_carry_their_bounds() {
         (Vec3::from(aabb.min), Vec3::from(aabb.max))
     };
     let at = IVec3::new(2, 3, 4);
-    let slab = neighborhood(&[(at, block("stone_slab"))], |_| OPEN_SKY).mesh(base());
+    let slab = neighborhood(&[(at, block("stone_slab"))], |_| OPEN_SKY).mesh(fixture());
     assert_eq!(
         bounds(&slab),
         (Vec3::new(2.0, 3.0, 4.0), Vec3::new(3.0, 3.5, 5.0))
@@ -1455,7 +1460,7 @@ fn meshes_carry_their_bounds() {
     assert!(max.y < at.y as f32 + 0.75, "the fluid's height: {max}");
     assert!(
         Neighborhood::from_fn(|_| (BlockState::AIR, OPEN_SKY))
-            .mesh(base())
+            .mesh(fixture())
             .final_aabb
             .is_none()
     );
@@ -1530,11 +1535,11 @@ fn parts_are_meshed_where_their_neighbours_match() {
 /// wall an arm down to meet the climb.
 #[test]
 fn parts_are_drawn_by_their_neighbours() {
-    let wire = |values: &[(&str, &str)]| base().block_state("defaria:wire", values).unwrap();
+    let wire = |values: &[(&str, &str)]| fixture().block_state("fixture:wire", values).unwrap();
     let below = wire(&[("on", "down"), ("up", "true")]);
     let cutout = |above: BlockState| {
         let meshes =
-            neighborhood(&[(A, below), (A + IVec3::Y, above)], |_| OPEN_SKY).meshes(base());
+            neighborhood(&[(A, below), (A + IVec3::Y, above)], |_| OPEN_SKY).meshes(fixture());
         faces(meshes.get(Render::Cutout))
     };
     assert_eq!(cutout(wire(&[("on", "down"), ("down", "true")])), 6 + 5 + 6);
@@ -1549,11 +1554,12 @@ fn parts_are_drawn_by_their_neighbours() {
 /// down the wall, along the floor to its middle and on to the side.
 #[test]
 fn wires_go_over_to_the_surface_that_wins() {
-    let wire = |values: &[(&str, &str)]| base().block_state("defaria:wire", values).unwrap();
+    let wire = |values: &[(&str, &str)]| fixture().block_state("fixture:wire", values).unwrap();
     let wall = wire(&[("on", "north"), ("east", "true")]);
     let floor = wire(&[("on", "down"), ("west", "true")]);
     let cutout = |east: BlockState| {
-        let meshes = neighborhood(&[(A, wall), (A + IVec3::X, east)], |_| OPEN_SKY).meshes(base());
+        let meshes =
+            neighborhood(&[(A, wall), (A + IVec3::X, east)], |_| OPEN_SKY).meshes(fixture());
         faces(meshes.get(Render::Cutout))
     };
     // Beside another wall wire: its core and an arm, and the other's.

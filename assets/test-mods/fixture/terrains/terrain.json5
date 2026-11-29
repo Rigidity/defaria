@@ -1,0 +1,24 @@
+// The ground the terrain generator builds: the base game's when tests
+// stopped using it.
+{
+  grass: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
+  dirt: { block: "soil", properties: { soil: "dirt", turf: "none" } },
+  stone: { block: "stone" },
+  sand: { block: "soil", properties: { soil: "sand", turf: "none" } },
+  water: { block: "water" },
+  tuft: { block: "tuft" },
+  trees: {
+    broad: {
+      log: { block: "log", properties: { wood: "oak", axis: "y" } },
+      leaves: { block: "leaves", properties: { wood: "oak" } },
+    },
+    slender: {
+      log: { block: "log", properties: { wood: "birch", axis: "y" } },
+      leaves: { block: "leaves", properties: { wood: "birch" } },
+    },
+    conifer: {
+      log: { block: "log", properties: { wood: "spruce", axis: "y" } },
+      leaves: { block: "leaves", properties: { wood: "spruce" } },
+    },
+  },
+}

@@ -1,6 +1,6 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
-//! models, blocks, items, recipes, reactions.
+//! models, blocks, items, recipes, reactions, terrains and kits.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -38,6 +38,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{
     AIR, Block, Content, FULL_FLUID, ModInfo, State, combine,
+    kit::bake_kit,
     load::LoadedMod,
     machine::{check_machine_items, check_tank_fluids},
     next,
@@ -45,6 +46,7 @@ use super::{
     recipe::bake_recipe,
     schema::*,
     support,
+    terrain::bake_terrain,
 };
 use block::add_block;
 use categories::add_categories;
@@ -83,6 +85,8 @@ struct Defs {
     items: Vec<Def<ItemDef>>,
     recipes: Vec<Def<RecipeDef>>,
     reactions: Vec<Def<ReactionDef>>,
+    terrains: Vec<Def<TerrainDef>>,
+    kits: Vec<Def<KitDef>>,
 }
 
 pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
@@ -157,6 +161,8 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         networks: Vec::new(),
         recipes: Vec::new(),
         reactions: Vec::new(),
+        terrain: None,
+        kit: None,
         errors: Vec::new(),
         category_index: HashMap::new(),
         network_index: HashMap::new(),
@@ -284,6 +290,20 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         let result = bake_reaction(&def.id, &def.namespace, &def.def, &content)
             .and_then(|reaction| content.add_reaction(reaction));
         report(&def.file, result);
+    }
+    // The last terrain and kit loaded are the ones used, so a mod's
+    // replace those of the mods it loads after.
+    for def in &defs.terrains {
+        match bake_terrain(&def.def, &def.namespace, &content) {
+            Ok(terrain) => content.terrain = Some(terrain),
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    for def in &defs.kits {
+        match bake_kit(&def.def, &def.namespace, &content) {
+            Ok(kit) => content.kit = Some(kit),
+            Err(error) => report(&def.file, Err(error)),
+        }
     }
     content
 }

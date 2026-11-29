@@ -1,6 +1,7 @@
 # Block light, sky light and the player's light, in a sealed stone room
 # built in the air above the hills, so nothing but its own lamps lights it.
 # Run: cargo headless scenarios/lighting.txt
+mods test-mods                                            # the engine's test content
 wait 5
 fill 40 40 40 56 48 56 stone       # the shell
 fill 41 41 41 55 47 55 air         # hollowed out

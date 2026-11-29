@@ -478,7 +478,7 @@ mod tests {
         image::{CompressedImageFormats, ImageFilterMode, ImageType},
     };
     use defaria_core::content::palette::Palette;
-    use defaria_core::content::{Render, base};
+    use defaria_core::content::{Render, fixture};
     use layer::test_images::flat_gray;
     use std::collections::HashMap;
 
@@ -518,23 +518,23 @@ mod tests {
         image.data.as_ref().unwrap()[at..at + 4].try_into().unwrap()
     }
 
-    /// The array layer of base game texture `defaria:<name>`.
+    /// The array layer of fixture texture `fixture:<name>`.
     fn tile(name: &str) -> u32 {
-        defaria_core::content::base_texture(name)
+        defaria_core::content::fixture_texture(name)
     }
 
-    /// The asset path of base game image `<name>`.
+    /// The asset path of fixture image `<name>`.
     fn image_path(name: &str) -> String {
-        format!("mods/defaria/images/{name}.png")
+        format!("test-mods/fixture/images/{name}.png")
     }
 
     fn material(name: &str) -> Palette {
-        base().materials[&format!("defaria:{name}")].palette
+        fixture().materials[&format!("fixture:{name}")].palette
     }
 
     /// Oak's palette for `role`, which the default log and planks use.
     fn wood_palette(role: &str) -> Palette {
-        base().materials["defaria:oak"].palette_for(Some(role))
+        fixture().materials["fixture:oak"].palette_for(Some(role))
     }
 
     /// A layer image as the game loads it: decoded by Bevy's PNG loader.
@@ -552,7 +552,7 @@ mod tests {
 
     /// Every layer image the base game uses, decoded, by asset path.
     fn layers_on_disk() -> HashMap<String, Image> {
-        base()
+        fixture()
             .image_paths()
             .into_iter()
             .map(|path| {
@@ -565,7 +565,7 @@ mod tests {
     }
 
     fn build_base(layers: &HashMap<String, Image>) -> Image {
-        let built = build(&base().textures, |path| layers.get(path));
+        let built = build(&fixture().textures, |path| layers.get(path));
         assert!(built.errors.is_empty(), "{:?}", built.errors);
         built.image
     }
@@ -585,8 +585,15 @@ mod tests {
             }
         }
         let mut files = Vec::new();
+        // The base game's and the test mods'.
         pngs(&defaria_core::content::mods_dir(), &mut files);
-        assert!(files.len() >= base().image_paths().len());
+        let base = files.len();
+        pngs(
+            &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
+            &mut files,
+        );
+        assert!(base > 0);
+        assert!(files.len() >= fixture().image_paths().len());
         let palette = material("stone");
         for file in files {
             let image = decode(&std::fs::read(&file).unwrap());
@@ -607,14 +614,16 @@ mod tests {
     /// build, one array layer per texture and one per extra frame.
     #[test]
     fn layers_on_disk_build() {
-        let built = build(&base().textures, |path| layers_on_disk_cached().get(path));
+        let built = build(&fixture().textures, |path| {
+            layers_on_disk_cached().get(path)
+        });
         assert!(built.errors.is_empty(), "{:?}", built.errors);
-        let extra: u32 = (0..base().textures.len())
+        let extra: u32 = (0..fixture().textures.len())
             .map(|i| built.animations.frames(i) - 1)
             .sum();
         assert_eq!(
             built.image.texture_descriptor.size.depth_or_array_layers,
-            base().textures.len() as u32 + extra
+            fixture().textures.len() as u32 + extra
         );
     }
 
@@ -682,7 +691,7 @@ mod tests {
     #[test]
     fn opaque_block_tiles_are_opaque() {
         let image = build_base(&layers_on_disk());
-        let content = base();
+        let content = fixture();
         let mut layers: Vec<u32> = content
             .states
             .iter()
@@ -719,17 +728,21 @@ mod tests {
             tiles,
             errors,
             ..
-        } = build(&base().textures, |path| layers_on_disk_cached().get(path));
+        } = build(&fixture().textures, |path| {
+            layers_on_disk_cached().get(path)
+        });
         assert!(errors.is_empty(), "{errors:?}");
-        let tile = |id: &str| &tiles[base().texture(id).unwrap() as usize];
-        let marked = |id: &str| base().textures[base().texture(id).unwrap() as usize].cutout;
-        for id in ["defaria:leaves(wood=defaria:oak)", "defaria:tuft"] {
+        let tile = |id: &str| &tiles[fixture().texture(id).unwrap() as usize];
+        let marked = |id: &str| fixture().textures[fixture().texture(id).unwrap() as usize].cutout;
+        for id in ["fixture:leaves(wood=fixture:oak)", "fixture:tuft"] {
             assert!(is_cutout(tile(id)) && marked(id), "{id}");
         }
-        assert!(!marked("defaria:stone(rock=defaria:stone)"));
+        assert!(!marked("fixture:stone(rock=fixture:stone)"));
         // The texture `build` makes keeps the leaves' coverage in the mips.
-        let leaves = base().texture("defaria:leaves(wood=defaria:oak)").unwrap();
-        let full = coverage(tile("defaria:leaves(wood=defaria:oak)"), 1.0);
+        let leaves = fixture()
+            .texture("fixture:leaves(wood=fixture:oak)")
+            .unwrap();
+        let full = coverage(tile("fixture:leaves(wood=fixture:oak)"), 1.0);
         for mip in 1..mip_levels(TILE_SIZE) {
             let size = TILE_SIZE >> mip;
             let level: Vec<u8> = (0..size)
@@ -738,7 +751,7 @@ mod tests {
                 .collect();
             assert!(coverage(&level, 1.0) >= full, "leaves' mip {mip}");
         }
-        for id in ["defaria:glass", "defaria:water"] {
+        for id in ["fixture:glass", "fixture:water"] {
             assert!(!marked(id), "{id}");
             let alphas: Vec<u8> = tile(id).iter().skip(3).step_by(4).copied().collect();
             assert!(!is_cutout(tile(id)), "{id}");
@@ -814,7 +827,7 @@ mod tests {
     /// gray, a one-layer tile is exactly that level's palette color.
     #[test]
     fn tiles_are_colored_by_their_palettes() {
-        let images: HashMap<String, Image> = base()
+        let images: HashMap<String, Image> = fixture()
             .image_paths()
             .into_iter()
             .map(|path| (path, flat_gray(3)))
@@ -850,10 +863,10 @@ mod tests {
             layers
         };
         for (layers, message) in [(&bad, "not gray"), (&missing, "isn't loaded")] {
-            let Built { image, errors, .. } = build(&base().textures, |path| layers.get(path));
+            let Built { image, errors, .. } = build(&fixture().textures, |path| layers.get(path));
             // One error per tile that uses the stone image: every rock,
             // with and without ore.
-            let using: Vec<&str> = base()
+            let using: Vec<&str> = fixture()
                 .textures
                 .iter()
                 .filter(|t| t.layers.iter().any(|l| l.image == stone))
@@ -867,7 +880,7 @@ mod tests {
                     "{errors:?}"
                 );
             }
-            for (layer, texture) in base().textures.iter().enumerate() {
+            for (layer, texture) in fixture().textures.iter().enumerate() {
                 let layer = layer as u32;
                 let wanted = if using.contains(&texture.id.as_str()) {
                     placeholder()
@@ -1197,9 +1210,9 @@ mod tests {
     #[test]
     fn water_and_lava_are_animated() {
         let layers = layers_on_disk_cached();
-        let built = build(&base().textures, |path| layers.get(path));
+        let built = build(&fixture().textures, |path| layers.get(path));
         assert!(built.errors.is_empty(), "{:?}", built.errors);
-        let (frames, _) = frames(&base().textures, |path| layers.get(path));
+        let (frames, _) = frames(&fixture().textures, |path| layers.get(path));
         for (name, blend) in [("water", false), ("lava", true)] {
             let index = tile(name) as usize;
             let animated = built.animations.get(index).unwrap();

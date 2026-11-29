@@ -312,7 +312,7 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{FULL_FLUID, base, block},
+        content::{FULL_FLUID, block, fixture},
         testing::insert_chunk,
         world::{Chunk, VoxelFluid},
     };
@@ -473,7 +473,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, TransformPlugin))
             .insert_resource(settings)
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .init_resource::<ChunkMap>()
             .insert_resource(ClearColor(Color::srgb(0.1, 0.2, 0.3)))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
@@ -633,7 +633,8 @@ mod tests {
     /// it, or in a voxel's empty top, it's left alone.
     #[test]
     fn the_fog_inside_fluid_is_the_fluids() {
-        let mut app = defaria_core::testing::chunk_app(base().clone(), Duration::from_millis(50));
+        let mut app =
+            defaria_core::testing::chunk_app(fixture().clone(), Duration::from_millis(50));
         app.add_systems(Update, fog_inside_fluid);
         let mut chunk = Chunk::default();
         let half = VoxelFluid::of(block("water"), FULL_FLUID / 2);
@@ -653,7 +654,7 @@ mod tests {
             app.world_mut().despawn(eye);
             (fog.color, fog.falloff)
         };
-        let water = base().state(block("water")).fluid.clone().unwrap();
+        let water = fixture().state(block("water")).fluid.clone().unwrap();
         assert_eq!(fog_at(&mut app, 4.25).0, water.view_color);
         assert_eq!(
             format!("{:?}", fog_at(&mut app, 4.25).1),

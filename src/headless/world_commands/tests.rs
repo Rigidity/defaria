@@ -35,7 +35,7 @@ fn fill_and_camera_set_up_a_scene() {
          timing\n",
     );
     assert_eq!(exit, AppExit::Success);
-    let red = defaria_core::content::base()
+    let red = defaria_core::content::fixture()
         .state(defaria_core::content::block("red_lamp"))
         .light;
     for d in 1..4 {
@@ -73,7 +73,7 @@ fn scripted_blocks_run_in_the_game() {
          wait 60\n",
     );
     assert_eq!(exit, AppExit::Success);
-    let base = defaria_core::content::base();
+    let base = defaria_core::content::fixture();
     let mut at = |pos: IVec3| -> BlockState {
         use bevy::ecs::system::RunSystemOnce;
         app.world_mut()
@@ -85,7 +85,7 @@ fn scripted_blocks_run_in_the_game() {
     let wall = (50..=54).flat_map(|x| (20..=22).map(move |y| IVec3::new(x, y, 50)));
     let mossy_count = wall.filter(|&pos| at(pos) == mossy).count();
     assert!(mossy_count > 3, "{mossy_count}");
-    let lit = base.block_state("defaria:switch_lamp", &[("lit", "true")]);
+    let lit = base.block_state("fixture:switch_lamp", &[("lit", "true")]);
     assert_eq!(Some(at(IVec3::new(52, 24, 52))), lit);
     assert!(at(IVec3::new(52, 25, 52)).is_air());
 }
@@ -102,7 +102,7 @@ fn filled_pipes_join_each_other() {
          wait 1\n",
     );
     assert_eq!(exit, AppExit::Success);
-    let content = defaria_core::content::base();
+    let content = defaria_core::content::fixture();
     use defaria_core::content::Direction::{self, *};
     let world = app.world_mut();
     let joined = |world: &mut World, pos: IVec3| {
@@ -146,13 +146,13 @@ fn timing_counts_filled_voxels() {
 
 #[test]
 fn fill_names_a_block_and_some_of_its_properties() {
-    let content = defaria_core::content::base();
-    let log = content.block("defaria:log").unwrap();
+    let content = defaria_core::content::fixture();
+    let log = content.block("fixture:log").unwrap();
     assert_eq!(fill_state(content, "log"), Ok(log.default_state()));
     assert_eq!(
-        fill_state(content, "defaria:log[wood=defaria:birch,axis=x]"),
+        fill_state(content, "fixture:log[wood=fixture:birch,axis=x]"),
         Ok(log
-            .state(&[("axis", "x"), ("wood", "defaria:birch")])
+            .state(&[("axis", "x"), ("wood", "fixture:birch")])
             .unwrap())
     );
     for bad in ["log[axis=w]", "log[axis]", "log[axis=x", "nonsense"] {
@@ -164,22 +164,60 @@ fn fill_names_a_block_and_some_of_its_properties() {
         content.halves(both),
         Some([
             content
-                .block_state("defaria:stone_slab", &[("half", "bottom")])
+                .block_state("fixture:stone_slab", &[("half", "bottom")])
                 .unwrap(),
             content
-                .block_state("defaria:planks_slab", &[("half", "top")])
+                .block_state("fixture:planks_slab", &[("half", "top")])
                 .unwrap(),
         ])
     );
     assert!(fill_state(content, "stone_slab[half=bottom]+planks_slab[half=bottom]").is_err());
 }
 
+/// A block or item with no mod is the first mod's, in load order, that has
+/// one so named, and a material with no mod is the block's own mod's.
+#[test]
+fn names_with_no_mod_are_the_first_mod_with_one() {
+    let content = defaria_core::testing::test_content(&[(
+        "blocks/stone.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:glass" } }"#,
+    )]);
+    // `fixture` loads first, so its stone wins over `test`'s.
+    let stone = fill_state(&content, "stone").unwrap();
+    assert_eq!(
+        content.blocks[content.state(stone).block].id,
+        "fixture:stone"
+    );
+    let theirs = fill_state(&content, "test:stone").unwrap();
+    assert_eq!(content.blocks[content.state(theirs).block].id, "test:stone");
+    // `lamp` is only the fixture's.
+    assert_eq!(
+        item_state(&content, "lamp"),
+        Ok(content.default_item("fixture:lamp").unwrap())
+    );
+    let birch = [("wood", "fixture:birch")];
+    assert_eq!(
+        fill_state(&content, "log[wood=birch]"),
+        Ok(content.block_state("fixture:log", &birch).unwrap())
+    );
+    assert_eq!(
+        item_state(&content, "log[wood=birch]"),
+        content
+            .item("fixture:log")
+            .unwrap()
+            .state(&birch)
+            .ok_or(String::new())
+    );
+    assert!(fill_state(&content, "nothing").is_err());
+}
+
 /// Every scenario in `scenarios/` parses, and every block it fills
-/// with (and item it holds) exists, so a renamed block fails `cargo test` and not just the
-/// scenario run in CI.
+/// with (and item it holds) exists in the content it plays (the base
+/// game's, or the folder its `mods` line names), so a renamed block fails
+/// `cargo test` and not just the scenario run in CI.
 #[test]
 fn every_scenario_parses_and_fills_with_real_blocks() {
-    let content = defaria_core::content::base();
+    let mut loaded = std::collections::HashMap::new();
     let mut scenarios = 0;
     for entry in std::fs::read_dir("scenarios").unwrap() {
         let path = entry.unwrap().path();
@@ -189,6 +227,14 @@ fn every_scenario_parses_and_fills_with_real_blocks() {
         scenarios += 1;
         let text = std::fs::read_to_string(&path).unwrap();
         let script = Script::parse(&text).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+        let folder = script.mods.clone();
+        let folder = folder.unwrap_or_else(|| defaria_core::content::MODS_DIR.into());
+        let content = loaded.entry(folder.clone()).or_insert_with(|| {
+            let content = defaria_core::content::Content::load(&folder);
+            assert!(content.errors.is_empty(), "{folder}: {:#?}", content.errors);
+            content
+        });
+        let content = &*content;
         for command in script.commands {
             let Command::Server { command, .. } = command else {
                 continue;
@@ -220,24 +266,24 @@ fn every_scenario_parses_and_fills_with_real_blocks() {
 #[test]
 fn hotbar_puts_an_item_in_hand() {
     assert_eq!(
-        Script::parse("hotbar 3 wrench[head=defaria:copper]")
+        Script::parse("hotbar 3 wrench[head=fixture:copper]")
             .unwrap()
             .commands,
         [Command::Server {
-            line: "hotbar 3 wrench[head=defaria:copper]".into(),
+            line: "hotbar 3 wrench[head=fixture:copper]".into(),
             command: ServerCommand::Hotbar {
                 slot: 2,
-                item: "wrench[head=defaria:copper]".into()
+                item: "wrench[head=fixture:copper]".into()
             }
         }]
     );
-    let (mut app, exit) = run_game("wait 2\nhotbar 3 wrench[head=defaria:copper]\nwait 1\n");
+    let (mut app, exit) = run_game("wait 2\nhotbar 3 wrench[head=fixture:copper]\nwait 1\n");
     assert!(!exit.is_error());
     let content = app.world().resource::<Content>();
     let copper = content
-        .item("defaria:wrench")
+        .item("fixture:wrench")
         .unwrap()
-        .state(&[("head", "defaria:copper")])
+        .state(&[("head", "fixture:copper")])
         .unwrap();
     let (hotbar, active) = app
         .world_mut()
@@ -303,12 +349,12 @@ fn the_network_report_describes_the_conduits_network() {
     let pipes = network_report(world, IVec3::new(50, 20, 50));
     assert!(pipes.starts_with("network at 50 20 50: #"), "{pipes}");
     assert!(
-        pipes.contains(" defaria:fluid (Fluid), 7 conduits, 1 chunk, capacity 3.5, running"),
+        pipes.contains(" fixture:fluid (Fluid), 7 conduits, 1 chunk, capacity 3.5, running"),
         "{pipes}"
     );
     let wires = network_report(world, IVec3::new(53, 20, 51));
     assert!(
-        wires.contains(" defaria:electric (Energy), 4 conduits"),
+        wires.contains(" fixture:electric (Energy), 4 conduits"),
         "{wires}"
     );
     assert_eq!(
@@ -362,16 +408,16 @@ fn put_fills_machines_and_a_powered_furnace_smelts() {
          fill 50 20 52 50 20 52 electric_furnace[facing=south]\n\
          fill 52 20 52 52 20 52 combustion_generator\n\
          wait 1\n\
-         put 50 20 52 input 1 stone[rock=defaria:granite,ore=defaria:gold]\n\
+         put 50 20 52 input 1 stone[rock=fixture:granite,ore=fixture:gold]\n\
          put 52 20 52 fuel 0.5 lava\n\
          wait 360\n",
     );
     assert_eq!(exit, AppExit::Success);
     let content = app.world().resource::<Content>();
     let gold = content
-        .item("defaria:ingot")
+        .item("fixture:ingot")
         .unwrap()
-        .state(&[("metal", "defaria:gold")])
+        .state(&[("metal", "fixture:gold")])
         .unwrap();
     let output = machine_slots(&app, IVec3::new(50, 20, 52));
     assert_eq!(
@@ -474,7 +520,7 @@ fn the_fluids_report_counts_what_was_poured() {
         report.starts_with("fluids in the camera's window (1225 chunks, 0 not loaded): "),
         "{report}"
     );
-    assert!(report.ends_with(" active, defaria:water 750"), "{report}");
+    assert!(report.ends_with(" active, fixture:water 750"), "{report}");
 }
 
 /// A box counts only the voxels in it, and says how many of its chunks
@@ -503,17 +549,17 @@ fn the_fluids_report_counts_a_box() {
         ),
         "{both}"
     );
-    assert!(both.ends_with(" active, defaria:water 1250"), "{both}");
+    assert!(both.ends_with(" active, fixture:water 1250"), "{both}");
     // One of them; the other is a voxel outside, in the same chunk.
     let one = count(IVec3::new(4995, -1001, 4995), IVec3::new(5004, -1000, 5005));
-    assert!(one.ends_with(" active, defaria:water 750"), "{one}");
+    assert!(one.ends_with(" active, fixture:water 750"), "{one}");
     // Reaching from there into chunks too far off to be loaded.
     let far = count(
         IVec3::new(4992, -1000, 5000),
         IVec3::new(4992 + 16 * 10 - 1, -1000, 5000),
     );
     assert!(far.contains("(10 chunks, 5 not loaded)"), "{far}");
-    assert!(far.ends_with(" active, defaria:water 1250"), "{far}");
+    assert!(far.ends_with(" active, fixture:water 1250"), "{far}");
 }
 
 /// Counting the camera's window gives the same answer before and after
@@ -538,7 +584,7 @@ fn the_fluids_window_compares_across_a_trip() {
         max: IVec3::new(47, 15, 127),
     };
     let margin = fluid_report(crate::headless::server(&mut app), sea);
-    assert!(margin.contains("defaria:water"), "{margin}");
+    assert!(margin.contains("fixture:water"), "{margin}");
     let before = fluid_report(crate::headless::server(&mut app), FluidRegion::Window(None));
     let loaded_before = app.world().resource::<StreamingStatus>().loaded_chunks;
     run_more(
@@ -558,7 +604,7 @@ fn the_fluids_window_compares_across_a_trip() {
     );
     for report in [&before, &after] {
         assert!(report.contains("(1225 chunks, 0 not loaded)"), "{report}");
-        assert!(report.ends_with(" active, defaria:water 1000"), "{report}");
+        assert!(report.ends_with(" active, fixture:water 1000"), "{report}");
     }
 }
 
@@ -582,10 +628,10 @@ fn the_fluids_report_counts_what_reacted() {
     let (fluids, lost) = report.split_once("; lost: reacted ").expect(&report);
     let reacted: u64 = lost.parse().expect(&report);
     let water: u64 = fluids
-        .rsplit_once("defaria:water ")
+        .rsplit_once("fixture:water ")
         .and_then(|(_, n)| n.parse().ok())
         .expect(&report);
-    assert!(!fluids.contains("defaria:lava"), "{report}");
+    assert!(!fluids.contains("fixture:lava"), "{report}");
     assert_eq!(water + reacted, 2000, "{report}");
 }
 
@@ -606,7 +652,7 @@ fn the_fluids_report_counts_what_evaporated() {
     assert_eq!(exit, AppExit::Success);
     let report = fluid_report(crate::headless::server(&mut app), FluidRegion::Window(None));
     assert!(report.ends_with("; lost: evaporated 2"), "{report}");
-    assert!(!report.contains("defaria:water"), "all gone: {report}");
+    assert!(!report.contains("fixture:water"), "all gone: {report}");
 }
 
 /// The `fluids` report counts what's in machines' tanks too, and says
@@ -628,7 +674,7 @@ fn the_fluids_report_counts_tanks_and_pipes() {
     assert_eq!(exit, AppExit::Success);
     let report = fluid_report(crate::headless::server(&mut app), FluidRegion::Window(None));
     assert!(
-        report.ends_with(" active, defaria:water 1000 (world 0, pipes 0, machines 1000)"),
+        report.ends_with(" active, fixture:water 1000 (world 0, pipes 0, machines 1000)"),
         "{report}"
     );
     // A box beside them leaves the tank and the pipes' network out.

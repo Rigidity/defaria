@@ -5,6 +5,7 @@
 # reports show what's gone was all used up by reactions: the totals plus
 # `reacted` stay the same. Once it's all stone, nothing stays active.
 # Run: cargo headless scenarios/lava-meets-water.txt
+mods test-mods                                            # the engine's test content
 camera 31 66 44 0 -50
 settle
 fill 20 30 20 44 50 34 stone

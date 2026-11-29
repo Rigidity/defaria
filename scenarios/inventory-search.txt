@@ -1,6 +1,7 @@
 # Searching the inventory screen: click the search box, type a filter and
 # a word (both lists narrow), then something that matches nothing.
 # Run: cargo headless scenarios/inventory-search.txt
+mods test-mods                                            # the engine's test content
 camera 64 56 92 0 -37.9          # the start's view, flying
 wait 2
 hold MouseLeft 1                 # lock the cursor

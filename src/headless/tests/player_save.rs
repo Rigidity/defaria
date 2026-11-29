@@ -28,6 +28,7 @@ fn the_player_is_saved_with_the_world() {
         let mut app = App::new();
         app.insert_resource(WorldFolder(folder.clone()))
             .insert_resource(DataFolder(data.clone()))
+            .insert_resource(defaria_core::content::ModsFolder::test())
             .add_plugins((
                 default_plugins(false).disable::<bevy::log::LogPlugin>(),
                 crate::GamePlugin,
@@ -80,6 +81,7 @@ fn an_unreadable_player_file_is_kept() {
     let mut app = App::new();
     app.insert_resource(WorldFolder(folder.clone()))
         .insert_resource(DataFolder(data))
+        .insert_resource(defaria_core::content::ModsFolder::test())
         .add_plugins((
             default_plugins(false).disable::<bevy::log::LogPlugin>(),
             crate::GamePlugin,

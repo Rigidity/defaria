@@ -2,6 +2,7 @@
 # level, sneaking (lower eyes), then walking frames a few apart, where the
 # view sways side to side, rolls a little and bobs once a step.
 # Run: cargo headless scenarios/view-bob.txt
+mods test-mods                                            # the engine's test content
 wait 5
 fill 20 45 20 44 45 44 stone       # the platform, top at y = 46
 fill 30 46 30 30 48 30 planks      # two pillars to judge the sway by

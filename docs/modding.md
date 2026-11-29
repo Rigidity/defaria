@@ -3,7 +3,9 @@
 Everything you can see in the world (blocks, items, the models and textures
 they're drawn with, and the colors those textures use) is defined in
 [JSON5](https://json5.org) files, grouped into mods. The base game is a mod
-too: `assets/mods/defaria/` is the best example of every file kind below.
+too, `assets/mods/defaria/`, though it only has the terrain's blocks for
+now; the test mods' `assets/test-mods/fixture/` (see [Tests and the test
+mods](#tests-and-the-test-mods)) has an example of every file kind below.
 
 Mods load once, at startup. A broken file is logged as an error naming the
 file (and the line, for syntax errors) and left out, along with anything
@@ -25,6 +27,8 @@ assets/mods/<folder>/
   networks/          kinds of network conduits form
   recipes/           what recipe machines take, make and need
   reactions/         what fluids do where they meet
+  terrains/          the blocks the world is generated of
+  kits/              what a new player starts with
   scripts/           Luau scripts, see scripting.md
 ```
 
@@ -92,7 +96,6 @@ is 16×16 and grayscale: it may use only the 8 gray levels
 `0, 36, 73, 109, 146, 182, 219, 255`, plus transparency. Each level is an
 index into a palette, so an image is shape and shading only, and one image
 can be stone in one texture and copper in another.
-`scripts/gray-layer.py` turns any 16×16 image into one.
 
 An image can also be a strip of animation frames: 16 wide, with frames of
 16×16 stacked down it, the first on top. A texture using one needs an
@@ -1693,6 +1696,69 @@ same pair, either way round, is an error.
 What a reaction uses up is the only fluid flow ever loses, besides what
 blocks placed into fluid delete, having nowhere to push it; the headless
 `fluids` report counts both (`displaced` and `reacted`).
+
+## Terrain
+
+`terrains/<name>.json5`: the blocks the engine's terrain generator builds
+the world of. The generator decides the shape of the land, where water
+and trees go and the shapes trees grow in; the terrain says what each part
+is made of. The last terrain loaded is the world's, so a mod's replaces
+the base game's. With none, the world is air and isn't saved.
+
+```json5
+// terrains/terrain.json5
+{
+  grass: { block: "soil", properties: { soil: "dirt", turf: "grass" } }, // the top
+  dirt: { block: "soil", properties: { soil: "dirt", turf: "none" } },   // a few blocks under it
+  stone: { block: "stone" },                                             // everything deeper
+  sand: { block: "soil", properties: { soil: "sand", turf: "none" } },   // shores and sea beds
+  water: { block: "water" },                                             // up to sea level
+  tuft: { block: "tuft" },                                               // here and there on the grass
+  trees: {
+    // A short trunk and a round crown.
+    broad: {
+      log: { block: "log", properties: { wood: "oak", axis: "y" } },
+      leaves: { block: "leaves", properties: { wood: "oak" } },
+    },
+    slender: { log: { ... }, leaves: { ... } },  // a tall, thin trunk, a small crown
+    conifer: { log: { ... }, leaves: { ... } },  // a tall, narrow cone of tiers
+  },
+}
+```
+
+Each is a block state: a `block` and the values of the `properties` it
+doesn't leave at their defaults. A material property's value is a
+material id, which can leave out the mod when it's the terrain's own.
+
+## Kits
+
+`kits/<name>.json5`: what a new player starts with. The last kit loaded
+is the one they get; with none, they start with nothing.
+
+```json5
+// kits/kit.json5
+{
+  hotbar: [
+    { item: "stone", count: 64 },
+    { item: "soil", properties: { soil: "dirt", turf: "grass" }, count: 64 },
+  ],
+}
+```
+
+`hotbar` fills the hotbar from slot 1, at most nine items, and the player
+has `count` (default 1) of each. `properties` are the item's, as in a
+recipe's outputs.
+
+## Tests and the test mods
+
+The engine's tests and most scenarios don't play the base game: they play
+the test mods in `assets/test-mods/`, whose `fixture` mod is a frozen copy
+of what the base game had when they stopped using it (machines, conduits,
+lamps, slabs, plants, tools and their art). So the base game can change
+freely without breaking them. The `fixture` mod isn't loaded in play;
+`--mods test-mods` plays it, and a scenario whose first line is
+`mods test-mods` runs on it. Change it when a test needs something new,
+not to follow the base game.
 
 ## Multiplayer
 

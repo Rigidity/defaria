@@ -30,7 +30,11 @@ use std::{
 };
 
 use bevy::{app::TerminalCtrlCHandlerPlugin, log::LogPlugin, prelude::*};
-use defaria_core::{content::Content, save::WorldFolder, streaming::StreamingSettings};
+use defaria_core::{
+    content::{Content, ModsFolder},
+    save::WorldFolder,
+    streaming::StreamingSettings,
+};
 use defaria_server::{
     command,
     server::{Incoming, ReceiveSystems},
@@ -49,11 +53,16 @@ pub struct DedicatedSettings {
     pub radius: Option<i32>,
     /// The game's data folder, where the default world is.
     pub data: Option<PathBuf>,
+    /// The folder of `assets/` to load mods from, if not `mods`.
+    pub mods: Option<String>,
 }
 
 /// Runs a dedicated server until it's stopped.
 pub fn run(settings: DedicatedSettings) -> AppExit {
     let mut app = App::new();
+    if let Some(mods) = settings.mods {
+        app.insert_resource(ModsFolder(mods));
+    }
     app.add_plugins((LogPlugin::default(), TerminalCtrlCHandlerPlugin));
     let folder = settings
         .world

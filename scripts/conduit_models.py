@@ -34,7 +34,7 @@ BLOCK_UV = {
 }
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-MOD = os.path.join(ROOT, "assets", "mods", "defaria")
+MOD = os.path.join(ROOT, "assets", "test-mods", "fixture")
 
 
 def px(v):

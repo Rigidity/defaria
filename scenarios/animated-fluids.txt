@@ -5,6 +5,7 @@
 # spreads: its flowing faces scroll along the flow, shot twice a few
 # frames apart, while the still pools beside it only shimmer.
 # Run: cargo headless scenarios/animated-fluids.txt
+mods test-mods                                            # the engine's test content
 camera 30 60 40 0 -50
 settle
 fill 20 40 30 40 54 50 air

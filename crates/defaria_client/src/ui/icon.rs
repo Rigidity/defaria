@@ -116,13 +116,13 @@ pub fn show_icons(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::content::base;
+    use defaria_core::content::fixture;
 
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .add_plugins(IconPlugin);
         app
     }
@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn icons_are_drawn_once_the_tiles_exist_and_shown_by_item_icon() {
         let mut app = app();
-        let stone = base().default_item("defaria:stone").unwrap();
+        let stone = fixture().default_item("fixture:stone").unwrap();
         let shown = app.world_mut().spawn(ItemIcon(Some(stone))).id();
         let empty = app.world_mut().spawn(ItemIcon(None)).id();
         app.update();
@@ -156,15 +156,15 @@ mod tests {
 
         // The tiles arrive: every icon is drawn, one per item state.
         let tile = [200u8, 100, 50, 255].repeat(256);
-        app.insert_resource(BlockTiles(vec![tile; base().textures.len()]));
+        app.insert_resource(BlockTiles(vec![tile; fixture().textures.len()]));
         app.update();
         let images = app.world().resource::<Assets<Image>>();
         let icons = app.world().resource::<ItemIcons>();
-        assert_eq!(icons.0.len(), base().item_states.len());
+        assert_eq!(icons.0.len(), fixture().item_states.len());
         for handle in &icons.0 {
             assert!(images.get(handle).is_some());
         }
-        let last = ItemState(base().item_states.len() as u32 - 1);
+        let last = ItemState(fixture().item_states.len() as u32 - 1);
         assert!(images.get(icons.get(last).unwrap()).is_some());
         let size = images.get(&handle).unwrap().size();
         assert_eq!(size, UVec2::splat(raster::BLOCK_ICON_SIZE));

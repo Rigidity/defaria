@@ -2,6 +2,7 @@
 # underneath they stand upright (axis y), against the east and west faces
 # they lie along X, and against the north and south faces along Z.
 # Run: cargo headless scenarios/log-placement.txt
+mods test-mods                                            # the engine's test content
 wait 5
 fill 26 46 26 34 54 34 air          # clear the air round the block
 fill 30 50 30 30 50 30 stone        # the block to place against

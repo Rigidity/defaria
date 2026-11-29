@@ -6,19 +6,19 @@ use super::*;
 use crate::inventory::player::{load, save};
 use defaria_core::{
     block_entity::BlockEntityPart,
-    content::{FULL_FLUID, base, block, test_mod},
+    content::{FULL_FLUID, block, fixture, test_mod},
     machine::Slots,
     streaming::StreamingSettings,
     world::VoxelFluid,
 };
 use defaria_core::{fluid_container::saved_data, inventory::player::new_player};
 
-const WATER: &str = "defaria:water";
-const LAVA: &str = "defaria:lava";
+const WATER: &str = "fixture:water";
+const LAVA: &str = "fixture:lava";
 const FULL: u64 = FULL_FLUID as u64;
 
 fn bucket() -> ItemState {
-    base().default_item("defaria:bucket").unwrap()
+    fixture().default_item("fixture:bucket").unwrap()
 }
 
 /// `count` buckets holding `amount` of `fluid` each.
@@ -37,7 +37,7 @@ fn empty(count: u32) -> ItemStack {
 fn inventory(stacks: &[ItemStack]) -> Inventory {
     let mut inventory = Inventory::new();
     for stack in stacks {
-        assert_eq!(inventory.add(base(), stack.clone()), None);
+        assert_eq!(inventory.add(fixture(), stack.clone()), None);
     }
     inventory
 }
@@ -49,9 +49,9 @@ fn holding(inventory: &Inventory, fluid: &str, amount: u64) -> u32 {
 
 #[test]
 fn a_bucket_holds_one_block_of_fluid() {
-    assert_eq!(capacity(base(), bucket()), Some(FULL));
+    assert_eq!(capacity(fixture(), bucket()), Some(FULL));
     assert_eq!(
-        capacity(base(), base().default_item("defaria:stone").unwrap()),
+        capacity(fixture(), fixture().default_item("fixture:stone").unwrap()),
         None
     );
     // A container has to hold something.
@@ -101,22 +101,25 @@ fn buckets_stack_only_with_the_same_fluid_and_amount() {
 /// The fluid adds its weight: a block of water a tonne, of lava 3.1.
 #[test]
 fn the_fluid_counts_toward_the_weight() {
-    let each = defaria_core::inventory::model::item_weight(base(), bucket());
+    let each = defaria_core::inventory::model::item_weight(fixture(), bucket());
     assert!(each > 0.0);
-    assert_eq!(empty(2).weight(base()), 2.0 * each);
-    assert_eq!(buckets(1, WATER, FULL).weight(base()), each + 1000.0);
-    assert_eq!(buckets(2, WATER, 500).weight(base()), 2.0 * (each + 500.0));
-    assert_eq!(buckets(1, LAVA, FULL).weight(base()), each + 3100.0);
+    assert_eq!(empty(2).weight(fixture()), 2.0 * each);
+    assert_eq!(buckets(1, WATER, FULL).weight(fixture()), each + 1000.0);
+    assert_eq!(
+        buckets(2, WATER, 500).weight(fixture()),
+        2.0 * (each + 500.0)
+    );
+    assert_eq!(buckets(1, LAVA, FULL).weight(fixture()), each + 3100.0);
     // A limit lets in only what it can carry.
     let mut inventory = inventory(&[empty(1)]).with_max_weight(each + 1500.0);
-    assert_eq!(inventory.room_for(base(), &buckets(1, WATER, FULL)), 1);
-    assert_eq!(inventory.room_for(base(), &empty(1)), 1000);
-    assert_eq!(weight_room(base(), &inventory, WATER), 1500);
-    assert_eq!(weight_room(base(), &Inventory::new(), WATER), u64::MAX);
+    assert_eq!(inventory.room_for(fixture(), &buckets(1, WATER, FULL)), 1);
+    assert_eq!(inventory.room_for(fixture(), &empty(1)), 1000);
+    assert_eq!(weight_room(fixture(), &inventory, WATER), 1500);
+    assert_eq!(weight_room(fixture(), &Inventory::new(), WATER), u64::MAX);
     // Swapping the empty one for a full one goes over nothing.
-    assert!(inventory.replace_data(base(), &empty(1), ItemData::holding(WATER, 1500)));
+    assert!(inventory.replace_data(fixture(), &empty(1), ItemData::holding(WATER, 1500)));
     assert_eq!(holding(&inventory, WATER, 1500), 1);
-    assert_eq!(weight_room(base(), &inventory, WATER), 0);
+    assert_eq!(weight_room(fixture(), &inventory, WATER), 0);
 }
 
 /// Taking tops up a part-filled bucket of the same fluid before using an
@@ -152,7 +155,7 @@ fn which_bucket_takes_and_which_pours() {
 /// slots; fluid that can't be held any more is dropped with a warning.
 #[test]
 fn the_fluid_is_saved() {
-    let content = base();
+    let content = fixture();
     let (mut inventory, hotbar) = new_player(content);
     inventory.add(content, buckets(2, WATER, 640));
     inventory.add(content, empty(1));
@@ -160,14 +163,14 @@ fn the_fluid_is_saved() {
     let mode = defaria_core::game_mode::GameMode::Survival;
     let saved = save(&inventory, &hotbar, active, mode, content);
     let text = json5::to_string(&saved).unwrap();
-    assert!(text.contains("defaria:water"), "{text}");
+    assert!(text.contains("fixture:water"), "{text}");
     let read: crate::save::player::PlayerFile = json5::from_str(&text).unwrap();
     assert_eq!(load(&read, content).0, inventory);
 
     // More than it holds, or not a fluid: an empty bucket.
     assert!(saved_data(content, bucket(), WATER, FULL + 1).is_err());
-    assert!(saved_data(content, bucket(), "defaria:stone", 10).is_err());
-    let stone = content.default_item("defaria:stone").unwrap();
+    assert!(saved_data(content, bucket(), "fixture:stone", 10).is_err());
+    let stone = content.default_item("fixture:stone").unwrap();
     assert!(saved_data(content, stone, WATER, 10).is_err());
     let mut bad = saved.clone();
     for stack in &mut bad.inventory {
@@ -212,7 +215,7 @@ fn the_crosshair_picks_fluid_by_its_height() {
     let water = |amount| VoxelFluid::of(block("water"), amount);
     let height = |state, fluid| {
         defaria_core::block_edit::fluid_shape(
-            base(),
+            fixture(),
             state,
             fluid,
             &defaria_core::content::Around::AIR,
@@ -228,10 +231,12 @@ fn the_crosshair_picks_fluid_by_its_height() {
     assert_eq!(height(block("stone_slab"), water(500)), 1.0);
     assert_eq!(height(block("stone_slab"), water(250)), 0.75);
     let air = &defaria_core::content::Around::AIR;
-    assert!(defaria_core::block_edit::fluid_shape(base(), BlockState::AIR, None, air).is_empty());
+    assert!(
+        defaria_core::block_edit::fluid_shape(fixture(), BlockState::AIR, None, air).is_empty()
+    );
     assert_eq!(
-        defaria_core::block_edit::fluid_shape(base(), block("stone"), None, air),
-        defaria_core::block_edit::target_shape(base(), block("stone"), air)
+        defaria_core::block_edit::fluid_shape(fixture(), block("stone"), None, air),
+        defaria_core::block_edit::target_shape(fixture(), block("stone"), air)
     );
 }
 
@@ -241,7 +246,7 @@ const HOME: Vec3 = Vec3::new(8.0, 60.0, 8.0);
 const Y: i32 = 60;
 
 fn world_app() -> App {
-    crate::testing::world_app(base().clone())
+    crate::testing::world_app(fixture().clone())
         .resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             50,
         )))
@@ -499,7 +504,7 @@ fn taking_stops_at_the_weight_limit() {
     let mut app = world_app();
     let water = block("water");
     put(&mut app, A, water, None);
-    let each = defaria_core::inventory::model::item_weight(base(), bucket());
+    let each = defaria_core::inventory::model::item_weight(fixture(), bucket());
     let mut inventory = inventory(&[empty(1), buckets(1, WATER, FULL)])
         .with_max_weight(2.0 * each + 1000.0 + 400.0);
     assert!(click(&mut app, &mut inventory, A, false));
@@ -521,7 +526,7 @@ fn taking_stops_at_the_weight_limit() {
     }]);
     let mut held = self::inventory(&[empty(1)]).with_max_weight(each + 250.0);
     assert!(use_on_tanks(
-        base(),
+        fixture(),
         &mut held,
         bucket(),
         FULL,
@@ -531,7 +536,7 @@ fn taking_stops_at_the_weight_limit() {
     assert_eq!(tanks.0[0].amount, 2750);
     assert_eq!(holding(&held, WATER, 250), 1);
     assert!(use_on_tanks(
-        base(),
+        fixture(),
         &mut held,
         bucket(),
         FULL,
@@ -560,7 +565,7 @@ fn a_tank_that_takes_nothing_moves_nothing() {
         let mut held = inventory(&[buckets(2, WATER, FULL)]);
         let start = held.clone();
         assert!(!use_on_tanks(
-            base(),
+            fixture(),
             &mut held,
             bucket(),
             FULL,

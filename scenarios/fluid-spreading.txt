@@ -3,6 +3,7 @@
 # the blocks, with no seams where neighbouring tiles flow different ways.
 # Seen from above while it spreads, then up close at a slant.
 # Run: cargo headless scenarios/fluid-spreading.txt
+mods test-mods                                            # the engine's test content
 camera 30 70 30 0 -89
 settle
 fill 10 50 10 50 60 50 air

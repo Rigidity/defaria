@@ -140,7 +140,7 @@ fn local_name(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::content::base;
+    use defaria_core::content::fixture;
 
     #[test]
     fn queries_split_into_words_and_filters() {
@@ -161,7 +161,7 @@ mod tests {
     }
 
     fn names(query: &str) -> Vec<String> {
-        let content = base();
+        let content = fixture();
         let query = ItemQuery::parse(query);
         (0..content.item_states.len() as u32)
             .map(ItemState)
@@ -182,12 +182,12 @@ mod tests {
         assert!(names("STONE slab").contains(&"Stone Slab".to_owned()));
         assert!(names("no such thing").is_empty());
         // Nothing typed: everything.
-        assert_eq!(names("").len(), base().item_states.len());
+        assert_eq!(names("").len(), fixture().item_states.len());
     }
 
     #[test]
     fn filters_match_categories_and_materials() {
-        let content = base();
+        let content = fixture();
         let tools = names("category:tool");
         assert!(tools.iter().any(|name| name.ends_with("Pickaxe")));
         let in_tools = |name: &String| {

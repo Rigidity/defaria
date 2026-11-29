@@ -4,17 +4,18 @@
 # the middle of the pipe line is broken, splitting it in two, and both
 # halves are printed again; a pipe put back joins them into one.
 # Run: cargo headless scenarios/networks.txt
+mods test-mods                                            # the engine's test content
 camera 28 50.5 37.5 0 -40                                 # south of it, looking down
 settle                                                    # so it's loaded, whatever the radius
 wait 5
 fill 20 45 20 40 45 36 stone                              # the platform
 fill 22 46 30 34 46 30 pipe                               # the pipe line
 fill 28 46 31 28 46 33 pipe                               # a branch south
-fill 28 47 30 28 48 30 pipe[metal=defaria:copper]         # and up, in copper
+fill 28 47 30 28 48 30 pipe[metal=fixture:copper]         # and up, in copper
 fill 22 46 28 34 46 28 tube                               # a tube line
 fill 22 46 29 22 46 29 tube                               # touching the pipe's end
 fill 22 46 26 34 46 26 wire                               # a wire
-fill 34 46 27 34 46 27 wire[metal=defaria:iron]           # an iron spur
+fill 34 46 27 34 46 27 wire[metal=fixture:iron]           # an iron spur
 wait 1
 network 22 46 30
 network 28 48 30

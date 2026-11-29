@@ -56,7 +56,7 @@ fn blocks_give_off_the_light_they_say() {
     assert_eq!(plain.light, [0; 3]);
     assert!(!plain.is_opaque(), "a quad lets light through");
     assert!(
-        crate::content::base()
+        crate::content::fixture()
             .state(crate::content::block("stone"))
             .is_opaque()
     );

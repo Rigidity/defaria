@@ -3,11 +3,12 @@
 # tooltip on a granite axe. A stone pickaxe, a granite axe, a granite
 # shovel and a slate knife are on the hotbar.
 # Run: cargo headless scenarios/tools.txt
+mods test-mods                                            # the engine's test content
 camera 64 56 92 0 -37.9          # the start's view, flying
-hotbar 2 axe[head=defaria:granite,handle=defaria:birch]
-hotbar 3 shovel[head=defaria:granite,handle=defaria:spruce]
-hotbar 4 knife[head=defaria:slate]
-hotbar 1 pickaxe[head=defaria:stone]
+hotbar 2 axe[head=fixture:granite,handle=fixture:birch]
+hotbar 3 shovel[head=fixture:granite,handle=fixture:spruce]
+hotbar 4 knife[head=fixture:slate]
+hotbar 1 pickaxe[head=fixture:stone]
 wait 2
 hold MouseLeft 1                 # lock the cursor
 wait 1
