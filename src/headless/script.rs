@@ -57,6 +57,9 @@ pub enum Command {
     },
     /// Type this text, a key press and release per character.
     Type(String),
+    /// Load the mods again and play on with them, as editing them does in
+    /// the windowed game.
+    ReloadMods,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -223,6 +226,10 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
             expect(0)?;
             commands.push(Command::Memory);
         }
+        "reload-mods" => {
+            expect(0)?;
+            commands.push(Command::ReloadMods);
+        }
         "lookups" => {
             expect(6)?;
             let (min, max) = parse_box(args)?;
@@ -327,6 +334,7 @@ mod tests {
              random-ticks 64\n\
              evaporation 20\n\
              memory\n\
+             reload-mods\n\
              lookups 5 0 -1 1 2 3\n\
              give bucket 2\n\
              give bucket 1 water 0.5\n",
@@ -368,6 +376,7 @@ mod tests {
                 server("random-ticks 64"),
                 server("evaporation 20"),
                 Command::Memory,
+                Command::ReloadMods,
                 Command::Lookups {
                     min: IVec3::new(1, 0, -1),
                     max: IVec3::new(5, 2, 3),
@@ -384,6 +393,7 @@ mod tests {
         assert!(error.starts_with("line 2:"), "{error}");
         assert!(Script::parse("jump").is_err());
         assert!(Script::parse("type").is_err());
+        assert!(Script::parse("reload-mods now").is_err());
         assert!(Script::parse("wait").is_err());
         assert!(Script::parse("wait soon").is_err());
         assert!(Script::parse("grain 3").is_err());

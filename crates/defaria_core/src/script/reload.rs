@@ -2,9 +2,10 @@
 //! through the asset server, which watches it, and when one changes the
 //! scripts reload with its new text, as images do.
 //!
-//! Only files that existed at startup, in mod folders on disk, are
-//! watched; a new script needs a restart, and a mod a server sent never
-//! changes.
+//! Only files in mod folders on disk are watched, as the runtime has
+//! them: those it loaded at startup, and those of the content it loaded
+//! since (a new script, once the mods are hot reloaded:
+//! `defaria::mod_reload`). A mod a server sent never changes.
 
 use bevy::{
     asset::{AssetLoader, LoadContext, io::Reader},
@@ -63,6 +64,12 @@ pub(super) fn plugin(app: &mut App) {
         .register_asset_loader(ScriptAssetLoader)
         .init_resource::<WatchedScripts>()
         .add_systems(Startup, watch_scripts)
+        .add_systems(
+            Update,
+            watch_scripts
+                .run_if(resource_exists_and_changed::<ScriptRuntime>)
+                .before(reload_changed_scripts),
+        )
         .add_systems(Update, reload_changed_scripts);
 }
 
@@ -72,7 +79,9 @@ fn watch_scripts(
     mut watched: ResMut<WatchedScripts>,
 ) {
     for source in runtime.sources().sources.values().filter(|s| s.on_disk) {
-        watched.watch(server.load(source.file.clone()), source.file.clone());
+        if !watched.files.values().any(|file| *file == source.file) {
+            watched.watch(server.load(source.file.clone()), source.file.clone());
+        }
     }
 }
 

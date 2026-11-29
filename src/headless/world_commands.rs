@@ -1,7 +1,8 @@
 //! The commands that act on this process's game directly rather than
 //! through the server: `camera`, which puts the client's player
-//! somewhere (as the mouse and keys move it), and `lookups`, which times
-//! reading the server's voxels here. The scene-building ones (`fill`,
+//! somewhere (as the mouse and keys move it), `lookups`, which times
+//! reading the server's voxels here, and `reload-mods`, which loads the
+//! mods again as editing them does in the windowed game. The scene-building ones (`fill`,
 //! `give`, ...) and the `fluids` and `network` reports are server
 //! commands (`defaria_server::command`), which the runner sends.
 
@@ -14,7 +15,7 @@ use defaria_core::{
     player::{EYE_HEIGHT, LocalPlayer, Look, MAX_PITCH, Player, Teleported, put_eyes},
 };
 
-/// Applies this frame's `camera` and `lookups` commands. A mistake in one
+/// Applies this frame's `camera`, `lookups` and `reload-mods` commands. A mistake in one
 /// (no camera, a box too big) fails the run.
 pub(super) fn apply_world_commands(world: &mut World) {
     let commands = std::mem::take(&mut world.resource_mut::<ScriptRunner>().world_commands);
@@ -44,6 +45,8 @@ pub(super) fn apply_world_commands(world: &mut World) {
                     None => Err("lookups: there's no server in this process".into()),
                 }
             }
+            Command::ReloadMods => crate::mod_reload::reload_mods(world)
+                .map_err(|error| format!("reload-mods: {error}")),
             _ => Ok(()),
         };
         if let Err(error) = result {

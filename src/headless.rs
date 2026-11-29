@@ -37,7 +37,8 @@
 //! fails the run; a report is printed when it arrives. The player hosting
 //! the server in the game's own process may run any command. `camera`
 //! moves the client's player, as the mouse and keys do; `lookups` times
-//! the server's voxels in this process; `inspect` looks in the client's
+//! the server's voxels in this process; `reload-mods` loads the mods
+//! again; `inspect` looks in the client's
 //! world, then the server's. A run starts playing a world in
 //! memory; its pause menu's **Main menu** leads to a world list in a
 //! temporary folder of the run's own (never the player's saved worlds).
@@ -77,6 +78,7 @@
 //! | `tp <x> <y> <z>` | Put the player's eyes at a position (at most ten million blocks from the middle on each axis), on the server, flying; the client follows. (`camera` is quicker for setting up a view: it's at once, and turns the player too.) |
 //! | `save`, `stop`, `list`, `help`, `say <text>`, `op <player>`, `deop <player>` | The rest of the server commands (see `defaria_server::command`): save the world, stop the server (back to the menu, for the server in the game's own process), print who's playing or the commands, say something to everyone, let a player run commands or stop letting them. |
 //! | `lookups <x0> <y0> <z0> <x1> <y1> <z1>` | Read every voxel in the box between the two corners twice, timing each: once by world position as most systems do ([`Voxels::get`](defaria_core::world::Voxels::get), a hash and a query per voxel), then a chunk at a time, and print both. A box of more than 16,777,216 voxels (256 a side) fails the run. |
+//! | `reload-mods` | Load the mods folder again and play on with it, as editing a mod does in the windowed game (`mod_reload`): the world saves, restarts with the new content and loads again around the player, so follow it with `settle`. The world must be on disk (`--world`); a world in memory, or mods with errors, fail the run. |
 //!
 //! The mouse commands (`cursor`, mouse buttons, `scroll`) also drive
 //! `bevy_picking`'s mouse pointer, aimed at the image the frame renders

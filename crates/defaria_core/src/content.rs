@@ -22,7 +22,10 @@
 //! A broken file is reported (logged, and kept in [`Content::errors`]) and
 //! left out, along with anything that refers to it; everything else still
 //! loads. The layer images themselves load through the asset server (see
-//! `voxel_material`), so they hot reload; the JSON5 files don't yet.
+//! `voxel_material`), so they hot reload, as scripts do. The rest hot
+//! reloads too, in the windowed game's dev builds: [`watch`] notices a mod's files
+//! change, and `defaria::mod_reload` loads the content again and plays on
+//! with it.
 
 mod bake;
 pub use bake::title_case;
@@ -40,6 +43,7 @@ pub mod schema;
 mod state_name;
 mod support;
 mod terrain;
+pub mod watch;
 
 use std::{collections::BTreeMap, ops::Range, path::PathBuf, sync::Arc};
 

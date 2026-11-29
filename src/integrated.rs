@@ -39,6 +39,7 @@ use defaria_client::{
     content_swap::swap_content, net::ServerConnection, pause::Paused, session::GameState,
 };
 use defaria_core::{
+    chat::ChatKind,
     content::Content,
     net::link,
     save::WorldFolder,
@@ -92,12 +93,23 @@ pub struct IntegratedServer {
 #[derive(Resource)]
 pub struct SinglePlayerContent(pub Content);
 
+/// The world is restarting with this content (its mods were hot reloaded:
+/// `mod_reload`). Leaving play keeps the world's folder, and play starts
+/// again in it with this content in place.
+#[derive(Resource)]
+pub struct ReloadWith(pub Content);
+
 /// Builds the server, connects to it, and lets its first frame run;
 /// unless the client is playing on a [`RemoteServer`], already connected.
 fn start_server(world: &mut World) {
     if world.contains_resource::<RemoteServer>() {
         return;
     }
+    let reloaded = world
+        .remove_resource::<ReloadWith>()
+        .map(|ReloadWith(content)| {
+            swap_content(world, content);
+        });
     let local = local_identity(world);
     let mut app = App::new();
     forward::<Content>(world, &mut app);
@@ -123,6 +135,9 @@ fn start_server(world: &mut World) {
     });
     world.insert_resource(ServerConnection(client));
     world.insert_non_send(IntegratedServer { app });
+    if reloaded.is_some() {
+        crate::mod_reload::notice(world, ChatKind::Notice, "Mods reloaded".into());
+    }
 }
 
 /// Connects to the server at `address` (normalized, as the server list
@@ -266,7 +281,10 @@ fn stop_server(world: &mut World) {
     }
     leave_the_server(world);
     world.remove_resource::<ServerConnection>();
-    world.remove_resource::<WorldFolder>();
+    // Restarting with new mods plays the same world again.
+    if !world.contains_resource::<ReloadWith>() {
+        world.remove_resource::<WorldFolder>();
+    }
     // Off a server: single player's content again.
     if let Some(SinglePlayerContent(own)) = world.remove_resource::<SinglePlayerContent>() {
         swap_content(world, own);

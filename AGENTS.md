@@ -314,6 +314,13 @@ mod's that has one so named. Content the base game doesn't have yet
 belongs in the test mods, not in the base game, unless the user asks for
 it there.
 
+Mods hot reload in the windowed game's dev builds (`src/mod_reload.rs`):
+images and scripts reload through the asset server, and any other change
+to a mod loads the content again and restarts the world in single
+player, which comes back from its save under the new numbering. So
+nothing needs to handle `Content` changing under a running world;
+headless runs can reload with `reload-mods`.
+
 A mod's `side` (`both`, `server` or `client`, in `mod.json5`) says where
 it loads in multiplayer; only `both` mods may define anything
 (`content::load::check_side`). A server sends its `both` mods to the
@@ -477,6 +484,8 @@ relative path.
   the client's cache of them (`Offer`, `Library`, `Package`).
   `crates/defaria_client/src/content_swap.rs` puts other content in
   place on the client (the block texture, icons and scripts with it).
+  `src/mod_reload.rs` hot reloads the mods (watched by
+  `defaria_core::content::watch`), restarting the world with them.
 - `crates/defaria_core/src/net.rs`: the messages between server and
   client, and the link in memory that carries them.
   `crates/defaria_server/src/server.rs`: the server's side: each client a

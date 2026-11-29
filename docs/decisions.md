@@ -3,6 +3,43 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Hot reloading mods restarts the world (2026-11-29)
+
+**Context.** Images and scripts already reloaded as they changed, through
+the asset server; a mod's definitions needed a restart. Block and item
+states are numbered by the content (`BlockState` indexes
+`Content::states`), and almost everything on both sides keeps those
+numbers: chunks, light, meshes, networks, block entities, machines'
+recipes, inventories, the hotbar, scripts' indices, terrain generation.
+
+**Decision.** In dev builds the windowed game looks at its mods folder
+twice a second (`content::watch::ModWatcher`: each file's modified time
+and size; no new dependency on a file-watching crate). A changed
+definition, or any file added or removed, loads the whole `Content`
+again (`src/mod_reload.rs`); changed images and scripts are left to the
+asset server. In single player the new content is put in place by
+restarting the world: the server saves it and goes, the client swaps
+the content (`content_swap`, as joining a server does) and re-enters
+`Playing`, and a new server starts on the same world folder. Chunks and
+players are saved by name, so the saved world is the remapping: no
+system needs to know the numbering changed. The player's look was added
+to the player file for this, so the player comes back facing the same
+way. Content with errors isn't used, so a typo can't drop blocks from a
+world. A world kept in memory isn't reloaded (it has no save to come
+back from).
+
+**What's wrong with it.** A reload takes a second or two (the world
+loads again around the player, behind the fog), and anything not saved
+goes: replicated entities' in-between states, open screens, the chat.
+A dedicated server, and its clients, don't reload. The folder is
+scanned on the main thread (a few hundred files: well under a
+millisecond).
+
+**Revisit** when reloads need to be seamless (a modder iterating on
+something big), or for servers: remap the loaded chunks and every cached
+state number in place, keyed by state name, and send clients the new
+mods (`mod_transfer`) and a remap rather than a rejoin.
+
 ## Multiplayer: a server app and client apps, even in single player (2026-11-27)
 
 **Context.** The game is one app: the world, streaming, saving, the

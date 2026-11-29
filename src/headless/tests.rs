@@ -12,6 +12,7 @@ mod joining;
 mod light;
 mod machine_screen;
 mod menus;
+mod mod_reload;
 mod mod_transfer;
 mod multiplayer;
 mod player_save;
