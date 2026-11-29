@@ -73,6 +73,7 @@ impl Plugin for FluidPlugin {
                     note_displaced_fluid,
                     wake_around_edits,
                     wake_loaded_chunks,
+                    redraw_loaded_faces,
                     evaporation::note_films,
                 )
                     .chain(),
@@ -312,6 +313,31 @@ fn fluid_displaced(
     deleted
 }
 
+/// Draws again the fluid where each chunk that's just loaded meets the
+/// chunks below and above it: its bottom layer, which may lie on a full
+/// voxel of its fluid in the chunk below, and the bottom layer of the
+/// chunk above, which may lie on its top (see [`Voxels::redraw_loaded`];
+/// within the chunk, loading it drew them).
+fn redraw_loaded_faces(mut chunks: ParamSet<(Query<&ChunkCoord, Added<Chunk>>, Voxels)>) {
+    let added: Vec<ChunkCoord> = chunks.p0().iter().copied().collect();
+    let mut voxels = chunks.p1();
+    for coord in added {
+        for bottom in [
+            coord.origin(),
+            coord.origin() + IVec3::Y * CHUNK_SIZE as i32,
+        ] {
+            for x in 0..CHUNK_SIZE as i32 {
+                for z in 0..CHUNK_SIZE as i32 {
+                    let pos = bottom + IVec3::new(x, 0, z);
+                    if voxels.fluid_amount(pos) > 0 {
+                        voxels.redraw_loaded(pos);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Wakes the fluid that might move in each chunk that's just loaded, and
 /// along the faces of the loaded chunks next to it, which couldn't flow
 /// into it while it wasn't loaded.
@@ -487,6 +513,43 @@ mod tests {
         );
         assert_eq!(water + stats.reacted, (2 * FULL_FLUID + room) as u64);
         assert_eq!((stats.pushed_aside, stats.deleted), (0, 0));
+    }
+
+    /// A sliver on a chunk's bottom layer, lying on a pond's surface at the
+    /// top of the chunk below, is drawn at no height once both have
+    /// loaded, whichever loads first, as it is within a chunk.
+    #[test]
+    fn a_sliver_across_a_chunk_face_is_drawn_as_it_lies() {
+        let water = block("water");
+        let sliver = IVec3::new(8, CHUNK_SIZE as i32, 8);
+        for lower_first in [true, false] {
+            let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
+            app.add_systems(Update, redraw_loaded_faces);
+            let mut lower = Chunk::filled(block("stone"));
+            lower.set_to_fluid(sliver - IVec3::Y, water);
+            let mut upper = Chunk::filled(block("stone"));
+            upper.set(8, 0, 8, BlockState::AIR);
+            upper.start_fluid_at(IVec3::new(8, 0, 8), VoxelFluid::of(water, 4), FULL_FLUID);
+            let chunks = [(IVec3::ZERO, lower), (IVec3::Y, upper)];
+            let order = if lower_first { [0, 1] } else { [1, 0] };
+            let mut chunks = chunks.map(Some);
+            for i in order {
+                let (coord, chunk) = chunks[i].take().unwrap();
+                insert_chunk(&mut app, coord, chunk);
+                app.update();
+            }
+            let entity = app
+                .world()
+                .resource::<ChunkMap>()
+                .get(ChunkCoord(IVec3::Y))
+                .unwrap();
+            let chunk = app.world().get::<Chunk>(entity).unwrap();
+            assert_eq!(
+                chunk.fluid_step_at(IVec3::new(8, 0, 8)),
+                0,
+                "lower chunk first: {lower_first}"
+            );
+        }
     }
 
     /// Lava stopped at the face of a chunk that wasn't loaded, which loads

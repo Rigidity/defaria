@@ -160,19 +160,28 @@ impl Chunk {
     /// in a voxel with a whole block's room) is drawn at its nearest height
     /// (see [`sticky_nearest`]), so a sliver poured on a pond shows as the
     /// pond's surface, not a sixteenth above it; anything else is drawn at
-    /// least a step high, as [`Chunk::set_fluid_at`] draws it.
-    pub fn redraw_fluid_at(&mut self, pos: IVec3, room: u16, on_its_own: bool) -> bool {
+    /// least a step high, as [`Chunk::set_fluid_at`] draws it. A `fresh`
+    /// voxel (its fluid just arrived, or just loaded) has no height drawn
+    /// before to stick to.
+    pub fn redraw_fluid_at(
+        &mut self,
+        pos: IVec3,
+        room: u16,
+        on_its_own: bool,
+        fresh: bool,
+    ) -> bool {
         let Some(fluid) = self.fluid_at(pos) else {
             return false;
         };
         let amount = filled(fluid.amount, room);
         let before = self.fluid_step_at(pos);
-        let step = if on_its_own && room == FULL_FLUID {
-            sticky_nearest(amount, before)
-        } else if before == 0 {
-            fluid_step(amount)
-        } else {
-            sticky_step(amount, before)
+        // (Drawn at no height before, it lay on its own fluid: elsewhere it
+        // shows, so it's drawn afresh.)
+        let step = match (on_its_own && room == FULL_FLUID, fresh || before == 0) {
+            (true, _) if fresh => nearest_step(amount),
+            (true, _) => sticky_nearest(amount, before),
+            (false, true) => fluid_step(amount),
+            (false, false) => sticky_step(amount, before),
         };
         self.store_fluid(pos, Some(fluid), step)
     }
@@ -201,7 +210,7 @@ impl Chunk {
             .collect();
         for pos in lying {
             let room = room(self.at(pos));
-            self.redraw_fluid_at(pos, room, true);
+            self.redraw_fluid_at(pos, room, true, true);
         }
     }
 
@@ -410,6 +419,13 @@ pub fn filled(amount: u16, room: u16) -> u16 {
     (amount as u32 * FULL_FLUID as u32 / room).min(FULL_FLUID as u32) as u16
 }
 
+/// The nearest of the [`FLUID_STEPS`] heights to `amount`: 0 for less
+/// than half a step.
+pub fn nearest_step(amount: u16) -> u16 {
+    let size = FULL_FLUID as f32 / FLUID_STEPS as f32;
+    ((amount as f32 / size).round() as u16).min(FLUID_STEPS)
+}
+
 /// The height fluid lying on a full voxel of itself is drawn at, as one
 /// of the [`FLUID_STEPS`], given the one it was drawn at before: the
 /// amount's nearest, 0 for a sliver, so it shows as the surface of what
@@ -417,7 +433,7 @@ pub fn filled(amount: u16, room: u16) -> u16 {
 /// of a step of it, so it doesn't blink as it levels off.
 pub fn sticky_nearest(amount: u16, before: u16) -> u16 {
     let size = FULL_FLUID as f32 / FLUID_STEPS as f32;
-    let nearest = ((amount as f32 / size).round() as u16).min(FLUID_STEPS);
+    let nearest = nearest_step(amount);
     if nearest != before && (amount as f32 - before as f32 * size).abs() < 0.6 * size {
         before
     } else {
@@ -536,12 +552,12 @@ mod tests {
         chunk.fill_fluid_at(below, block("water"));
         chunk.set_fluid_at(pos, VoxelFluid::of(block("water"), 4), FULL_FLUID);
         assert_eq!(chunk.fluid_step_at(pos), 1, "drawn as any fluid, at first");
-        assert!(chunk.redraw_fluid_at(pos, FULL_FLUID, true));
+        assert!(chunk.redraw_fluid_at(pos, FULL_FLUID, true, false));
         assert_eq!(chunk.fluid_step_at(pos), 0);
-        assert!(chunk.redraw_fluid_at(pos, FULL_FLUID, false));
+        assert!(chunk.redraw_fluid_at(pos, FULL_FLUID, false, false));
         assert_eq!(chunk.fluid_step_at(pos), 1);
         // In a slab's room it's never drawn at no height.
-        chunk.redraw_fluid_at(pos, FULL_FLUID / 2, true);
+        chunk.redraw_fluid_at(pos, FULL_FLUID / 2, true, false);
         assert_eq!(chunk.fluid_step_at(pos), 1);
     }
 

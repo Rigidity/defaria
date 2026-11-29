@@ -508,6 +508,23 @@ mod tests {
         }
     }
 
+    /// A chunk loaded from a save draws a sliver lying on a full voxel of
+    /// its fluid at no height, as it was drawn when saved, and one lying on
+    /// less of it at least a step high.
+    #[test]
+    fn slivers_load_drawn_as_they_lie() {
+        let names = names();
+        let water = block("water");
+        let mut chunk = Chunk::default();
+        chunk.fill_fluid_at(IVec3::new(3, 3, 3), water);
+        chunk.start_fluid_at(IVec3::new(3, 4, 3), VoxelFluid::of(water, 30), FULL_FLUID);
+        chunk.start_fluid_at(IVec3::new(6, 3, 6), VoxelFluid::of(water, 900), FULL_FLUID);
+        chunk.start_fluid_at(IVec3::new(6, 4, 6), VoxelFluid::of(water, 30), FULL_FLUID);
+        let decoded = decode(&encode(&chunk, &names), &names).unwrap();
+        assert_eq!(decoded.fluid_step_at(IVec3::new(3, 4, 3)), 0, "on water");
+        assert_eq!(decoded.fluid_step_at(IVec3::new(6, 4, 6)), 1, "on 900");
+    }
+
     /// A voxel of two halves is saved by their names and comes back as
     /// the same two; a half that's gone leaves the other, and two that
     /// don't fit together any more leave the first.
