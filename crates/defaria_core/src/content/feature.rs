@@ -8,8 +8,9 @@ use super::{
     schema::{CrownDef, FeatureDef, StateDef, TopDef, TreeDef},
 };
 
-/// The most blocks a tree's leaves may reach sideways from its trunk:
-/// every chunk works out the trees from this far around it.
+/// The most blocks a tree's leaves may reach sideways from its trunk.
+/// Each chunk looks for trees as far around it as the planet's widest
+/// tree reaches (`Trees::reach`).
 pub const MAX_TREE_REACH: i32 = 8;
 /// The tallest a tree's trunk may be.
 pub const MAX_TRUNK: i32 = 64;
@@ -46,10 +47,6 @@ pub struct TreeForm {
     pub trunk: (i32, i32),
     pub crown: Crown,
     pub top: Top,
-    /// Whether it can put leaves in one place twice (two layers at one
-    /// height, or a layer level with its top), which growing it must then
-    /// leave out.
-    pub overlaps: bool,
 }
 
 impl TreeForm {
@@ -158,23 +155,11 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
                 TopDef::Cross => Top::Cross,
                 TopDef::Spire => Top::Spire,
             };
-            let overlaps = match &crown {
-                // Tiers stop under the top, a row each.
-                Crown::Tiers { .. } => false,
-                Crown::Layers(layers) => {
-                    let mut heights: Vec<i32> = layers.iter().map(|&(y, _)| y).collect();
-                    heights.sort_unstable();
-                    let twice = heights.windows(2).any(|pair| pair[0] == pair[1]);
-                    let at = |y| heights.contains(&y);
-                    twice || (top != Top::None && at(0)) || (top == Top::Spire && at(1))
-                }
-            };
             Ok(TreeForm {
                 weight: form.weight.into(),
                 trunk,
                 crown,
                 top,
-                overlaps,
             })
         })
         .collect::<Result<_, String>>()?;
@@ -268,31 +253,6 @@ mod tests {
             .map(TreeForm::reach)
             .collect();
         assert_eq!(reaches, [1, 0, 3]);
-    }
-
-    /// Forms that could put leaves in one place twice are marked, and the
-    /// fixture's aren't.
-    #[test]
-    fn forms_that_overlap_themselves_are_marked() {
-        let content = with_forms(
-            r#"[
-                { trunk: [3, 5], crown: { layers: [[-1, 1], [-2, 2]] }, top: "cross" },
-                { trunk: [3, 5], crown: { layers: [[-1, 1], [-1, 2]] } },
-                { trunk: [3, 5], crown: { layers: [[0, 1]] }, top: "cross" },
-                { trunk: [3, 5], crown: { layers: [[1, 1]] }, top: "spire" },
-                { trunk: [3, 5], crown: { layers: [[1, 1]] }, top: "cross" },
-            ]"#,
-        );
-        assert!(content.errors.is_empty(), "{:#?}", content.errors);
-        let overlaps: Vec<bool> = tree(&content, "test:mine")
-            .forms
-            .iter()
-            .map(|form| form.overlaps)
-            .collect();
-        assert_eq!(overlaps, [false, true, true, true, false]);
-        for id in ["fixture:oak", "fixture:birch", "fixture:spruce"] {
-            assert!(tree(fixture(), id).forms.iter().all(|form| !form.overlaps));
-        }
     }
 
     #[test]

@@ -41,7 +41,8 @@ pub struct Tree {
     pub root: IVec3,
     /// Which of the planet's trees it is: where it is in `trees.grow`.
     pub kind: usize,
-    /// Its blocks, by world position, each position once.
+    /// Its blocks, by world position: the trunk's once, and leaves once
+    /// unless its form puts two layers in one place.
     pub parts: Vec<(IVec3, Part)>,
 }
 
@@ -76,13 +77,10 @@ impl Tree {
                 parts.push((IVec3::new(0, trunk + 1, 0), Part::Leaves));
             }
         }
-        // The trunk takes the place of any leaves in its way, and leaves
-        // a form puts in one place twice are there once.
+        // The trunk takes the place of any leaves in its way. Leaves a form
+        // puts in one place twice (two layers at one height) are harmless:
+        // the second never ranks above the first where it's planted.
         parts.retain(|(pos, _)| pos.x != 0 || pos.z != 0 || pos.y >= trunk);
-        if form.overlaps {
-            let mut seen = bevy::platform::collections::HashSet::new();
-            parts.retain(|&(pos, _)| seen.insert(pos));
-        }
         parts.extend((0..trunk).map(|y| (IVec3::new(0, y, 0), Part::Log)));
         for (pos, _) in &mut parts {
             *pos += root;

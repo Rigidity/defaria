@@ -1023,4 +1023,32 @@ mod tests {
             }
         }
     }
+
+    /// A planet's curves can carry the ground far past its knots; it's
+    /// kept within four times the furthest a planet's numbers go, so
+    /// trees and chunks on it never overflow.
+    #[test]
+    fn the_ground_stays_within_bounds_on_extreme_curves() {
+        use defaria_core::content::{Knot, MAX_HEIGHT};
+        let mut planet = planet().clone();
+        let knot = |x, slope| Knot { x, y: 0.0, slope };
+        planet.shape.calm = None;
+        planet.shape.continental_height =
+            vec![knot(-MAX_HEIGHT, MAX_HEIGHT), knot(MAX_HEIGHT, -MAX_HEIGHT)];
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        let limit = (4.0 * MAX_HEIGHT) as i32;
+        let heights: Vec<i32> = (0..64).map(|x| terrain.height(x * 37, 0)).collect();
+        assert!(heights.iter().all(|h| h.abs() <= limit), "{heights:?}");
+        assert!(
+            heights.contains(&limit) || heights.contains(&-limit),
+            "{heights:?}"
+        );
+        for x in 0..4 {
+            let top = terrain.height(x * 16, 0).div_euclid(16);
+            for y in [top - 1, top, top + 1] {
+                terrain.chunk(ChunkCoord(IVec3::new(x, y, 0)));
+            }
+        }
+        terrain.trees(IVec2::ZERO, IVec2::splat(64));
+    }
 }

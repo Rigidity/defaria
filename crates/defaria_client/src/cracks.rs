@@ -442,6 +442,49 @@ mod tests {
         assert_eq!(stages, 4);
     }
 
+    /// Crack images held in memory (a mod a server sent) load from their
+    /// bytes, as multipliers (not sRGB), sampled nearest.
+    #[test]
+    fn cracks_load_from_images_in_memory() {
+        use bevy::{image::ImageSamplerDescriptor, render::render_resource::TextureFormat};
+        use defaria_core::content::{TEST_MODS_DIR, assets_dir, load::read_mods};
+        let (mut mods, errors) = read_mods(&assets_dir().join(TEST_MODS_DIR), TEST_MODS_DIR);
+        assert!(errors.is_empty(), "{errors:?}");
+        for files in &mut mods {
+            let folder = files.folder.take().unwrap();
+            for path in &files.images {
+                let bytes = std::fs::read(folder.join(path)).unwrap();
+                files.image_bytes.insert(path.clone(), bytes.into());
+            }
+        }
+        let content = Content::from_mods(mods);
+        assert!(content.image_bytes(&content.cracks[0]).is_some());
+        let mut app = app_with(content);
+        app.update();
+        let cracks = app
+            .world_mut()
+            .query::<&Cracks>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(cracks.stages.len(), 10);
+        let material = cracks.stages[3].clone();
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let image = materials
+            .get(&material)
+            .unwrap()
+            .base_color_texture
+            .clone()
+            .unwrap();
+        assert!(image.path().is_none(), "not loaded from a file");
+        let image = app.world().resource::<Assets<Image>>().get(&image).unwrap();
+        assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(
+            image.sampler,
+            ImageSampler::Descriptor(ImageSamplerDescriptor::nearest())
+        );
+        assert_eq!(image.width(), 16);
+    }
+
     fn mine(app: &mut App, target: Option<(IVec3, BlockState)>, progress: f32) {
         let mut miners = app.world_mut().query::<&mut Mining>();
         let mut mining = miners.single_mut(app.world_mut()).unwrap();

@@ -53,7 +53,7 @@ use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, pre
 pub use bake::MAX_TILES;
 pub use combine::{COMBINED, PART_SEPARATOR};
 pub use connect::{Connections, Joins, Rule, SIDE_VALUES};
-pub use feature::{Crown, Feature, MAX_TREE_REACH, Top, Tree, TreeForm};
+pub use feature::{Crown, Feature, Top, Tree, TreeForm};
 pub use kit::Kit;
 pub use machine::{
     Emits, EnergySpec, FACING, ItemFilter, MAX_SLOTS, Machine, MachinePort, MachineRecipes,

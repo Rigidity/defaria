@@ -40,7 +40,9 @@ impl Spline {
     /// The curve's value at `x`.
     pub fn at(&self, x: f32) -> f32 {
         let (first, last) = (self.knots[0], self.knots[self.knots.len() - 1]);
-        if x <= first.x {
+        // NaN (from a broken noise) takes the first knot's value rather than
+        // missing every comparison below.
+        if x <= first.x || x.is_nan() {
             return first.y + first.slope * (x - first.x);
         }
         if x >= last.x {

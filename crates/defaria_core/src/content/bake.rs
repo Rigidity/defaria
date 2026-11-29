@@ -388,6 +388,15 @@ mod crack_tests {
         );
     }
 
+    /// A mod that names no cracks, loaded first, is passed over.
+    #[test]
+    fn a_mod_with_no_cracks_is_passed_over() {
+        let content = with_aaa("[]", &[]);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert_eq!(content.cracks.len(), 10);
+        assert!(content.cracks[0].starts_with("test-mods/fixture/"));
+    }
+
     /// A mod naming a crack image it doesn't have is reported, and the
     /// next mod with cracks supplies them.
     #[test]

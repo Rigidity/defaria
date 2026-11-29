@@ -81,8 +81,8 @@ share an id. The folder's name doesn't matter.
 - `client`: scripts only a client runs, kept on that client: a player's
   own, optional, and the server doesn't know about them.
 
-`cracks` are the images drawn over a block being mined, in the mod's
-`images/` (or another mod's, as `mod:name`), from a hairline crack to
+`cracks` are the images drawn over a block being mined, 16×16 images in
+the mod's `images/` (or another mod's, as `mod:name`), from a hairline crack to
 one about to break: the mining time is split evenly between them. They
 multiply the block under them: transparent where there's no crack, and
 a gray level is how much of the block's colour is left (they're read as
@@ -1715,12 +1715,14 @@ and how it looks. The planet decides what the ground and seas are made
 of, the numbers and curves that shape the land, and where trees grow and
 which; the generator decides how those are put together. There's one
 world for now, on the last planet loaded, so a mod's replaces the base
-game's. With none, the world is air and isn't saved.
+game's. With none, the world is air and isn't saved. A planet (or a
+feature) with a mistake in it is reported, naming the field, and left
+out, so the planet loaded before it stays the world's.
 
 ```json5
 // planets/home.json5
 {
-  sky: { color: "#87bff2" },        // the clear colour; the fog fades into it
+  sky: { color: "#87bff2" },        // `#rrggbb`: the clear colour; the fog fades into it
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
@@ -1788,7 +1790,9 @@ in a straight line past the first and last. The noises go from -1 to 1:
 - `hills.height`: how far the hills move the ground up or down.
 
 Inside `calm.radius` of the origin the land is `height` and the hills
-alone; the rest fades in over the next `edge` blocks.
+alone; the rest fades in over the next `edge` blocks. A ring like this
+(`calm`, and `clearing` below) has a `radius` of 0 or more and an
+`edge` of more than 0.
 
 ### Trees
 
@@ -1806,7 +1810,7 @@ trees: {
   },
   clearing: { radius: 40, edge: 24 },  // optional: none where players start
   kinds: { scale: 300, octaves: 2, altitude: 80 },
-  strays: 8,                        // optional: one in 8 is any of `grow`
+  strays: 8,                        // optional: one in 8 is any of `grow` (0, the default: none)
   grow: [
     { feature: "oak", from: -0.25, to: 0.3 },
     { feature: "birch", to: -0.25 },
@@ -1842,20 +1846,20 @@ world, which a planet names. Trees, for now:
 }
 ```
 
-Each tree grows in one of its `forms`, picked by `weight` (1 unless
-given). A form's trunk is `trunk[0]` to `trunk[1]` blocks tall (1 to
+Each tree grows in one of its `forms`, picked by `weight` (1 or more,
+1 unless given). A form's trunk is `trunk[0]` to `trunk[1]` blocks tall (1 to
 64), picked for each tree, and its crown is one of:
 
 - `layers`: rounded layers of leaves, each `[y, radius]`, `y` blocks
   from the top of the trunk (up or down, at most 64) and `radius` (0 to
-  8) blocks out from it. Leaves two layers (or a layer and the top) put
-  in one place are there once. Layers of radius 1 and 2 keep each corner or not at
+  8) blocks out from it. Layers of radius 1 and 2 keep each corner or not at
   random.
 - `tiers: { lowest, widest, wider_from }`: a cone of tiers from
-  `lowest` (a range, as `trunk`: the lowest tier's height above the
-  ground) up to the top of the trunk, wider and narrower in turn going
-  down, at most `widest` blocks out, or one more on trunks at least
-  `wider_from` tall (optional).
+  `lowest` (a range, as `trunk`, 0 to 64: the lowest tier's height
+  above the ground) up to the top of the trunk, wider and narrower in
+  turn going down, at most `widest` blocks out (1 to 8), or one more on
+  trunks at least `wider_from` tall (optional; `widest` is then at
+  most 7).
 
 `top` is what's on top of the trunk: `none` (the default), `cross`
 (five leaves level with the top) or `spire` (the cross and a leaf on

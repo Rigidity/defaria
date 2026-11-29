@@ -325,9 +325,9 @@ fn level(field: &str, value: i32) -> Result<i32, String> {
 
 /// A noise, if its numbers make one.
 fn noise(field: &str, scale: f32, octaves: u32) -> Result<Noise, String> {
-    if !scale.is_finite() || scale <= 0.0 || scale > MAX_HEIGHT {
+    if !(1.0..=MAX_HEIGHT).contains(&scale) {
         return Err(format!(
-            "`{field}.scale` of {scale}: it's more than 0, up to {MAX_HEIGHT}"
+            "`{field}.scale` of {scale}: it's 1 to {MAX_HEIGHT}"
         ));
     }
     if !(1..=MAX_OCTAVES).contains(&octaves) {
@@ -556,9 +556,14 @@ mod tests {
                 "`trees.grow` 1: `from` isn't a number",
             ),
             (
+                "    kinds",
+                "{ scale: 0.5, octaves: 2, altitude: 80 }",
+                "`trees.kinds.scale` of 0.5: it's 1 to 1048576",
+            ),
+            (
                 "    hills",
                 "{ scale: 0, octaves: 3, height: 36 }",
-                "`shape.hills.scale` of 0: it's more than 0, up to 1048576",
+                "`shape.hills.scale` of 0: it's 1 to 1048576",
             ),
             (
                 "      ruggedness",
