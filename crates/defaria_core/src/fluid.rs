@@ -15,10 +15,6 @@ use crate::{
     world::{Chunk, ChunkCoord, ChunkMap, FluidTop, VoxelFluid, fluid_surface},
 };
 
-/// The smallest difference between two neighbouring cells, in units, that
-/// meshing draws a fluid's surface as flowing across, with its `ripple`.
-pub const SHARE: u16 = 8;
-
 /// The smallest `ripple` a fluid can have: a unit flowing between two cells
 /// a unit apart would only swap them.
 pub const MIN_RIPPLE: u16 = 2;

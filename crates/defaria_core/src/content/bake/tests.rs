@@ -174,6 +174,16 @@ fn mistakes_name_the_file_and_skip_only_that_definition() {
         ),
         (
             "blocks/x.json5",
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 0, friction: 0.3, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+            "fluid `speed` is 0; it must be above 0",
+        ),
+        (
+            "blocks/x.json5",
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, friction: -1, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+            "fluid `friction` is -1; it must be 0 or more",
+        ),
+        (
+            "blocks/x.json5",
             r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, friction: 0.3, fall: 1, film: -0.1, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
             "fluid `film` is -0.1",
         ),

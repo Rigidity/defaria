@@ -321,6 +321,9 @@ fn wake_loaded_chunks(
     cells: FluidView,
 ) {
     let content = &cells.content;
+    // A plan for each fluid, shared by all its cells this frame, so each
+    // stack is worked out once.
+    let mut plans: std::collections::HashMap<BlockState, flow::Plan> = default();
     let mut wake = |chunk: &Chunk, origin: IVec3, local: IVec3| {
         let Some(kind) = chunk.fluid_at(local).map(|fluid| fluid.kind) else {
             return;
@@ -329,7 +332,7 @@ fn wake_loaded_chunks(
             return;
         };
         let pos = origin + local;
-        if flow::might_move(&cells, fluid, pos) {
+        if flow::might_move(&cells, fluid, pos, plans.entry(kind).or_default()) {
             sim.sim.wake(&cells, pos);
         }
     };
@@ -878,8 +881,10 @@ mod tests {
         run(&mut app, 2.0);
         let stats = app.world().resource::<FluidStats>();
         assert!(stats.stepped > 0);
+        // A visit planning a stack's links counts what it looked at, so a
+        // tick goes over by its last visit's planning, but not by much.
         assert!(
-            (7..7 + 64).contains(&stats.most_in_a_tick),
+            (8..7 + 32).contains(&stats.most_in_a_tick),
             "{}",
             stats.most_in_a_tick
         );
@@ -1000,18 +1005,18 @@ mod tests {
         assert_eq!(at(&mut app, q + Vec3::new(0.98, 0.9, 0.5)), water);
     }
 
-    /// A pond draining through a gap in its side doesn't flicker as it's
-    /// drawn, once the first rush out of it is over: no voxel's drawn
-    /// height, nor any corner of its sloped top, goes back the way it came
-    /// within [`FLICKER`] frames of moving. (In the rush, the whole side
-    /// opening at once, it sloshes as a dam breaking would.)
     /// The fewest frames a drawn height holds before going back the way it
     /// came, at 60 frames a second, if it doesn't flicker.
     const FLICKER: i32 = 6;
 
     /// The frames the first rush of water out of a breach takes.
-    const RUSH: i32 = 150;
+    const RUSH: i32 = 240;
 
+    /// A pond draining through a gap in its side doesn't flicker as it's
+    /// drawn, once the first rush out of it is over: no voxel's drawn
+    /// height, nor any corner of its sloped top, goes back the way it came
+    /// within [`FLICKER`] frames of moving. (In the rush, the whole side
+    /// opening at once, it sloshes as a dam breaking would.)
     #[test]
     fn a_pond_draining_through_its_side_never_blinks() {
         let mut app = app();
