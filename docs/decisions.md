@@ -381,7 +381,7 @@ bandwidth for light or chunks shows up in the `net` report.
 - A few constants both sides use moved to core with what uses them:
   `network::TICKS_PER_SECOND` (recipes' times are baked in ticks),
   `replication::SNAPSHOT_INTERVAL`, and the fluid constants meshing and
-  content read (`fluid::SHARE`, `MIN_RIPPLE`), with `FluidAmount`,
+  content read (`fluid::MIN_RIPPLE`), with `FluidAmount`,
   which items keep.
 - The client's crate never depends on the server's, but its tests do
   (a dev-dependency): a few run the server's systems beside the
@@ -1397,8 +1397,8 @@ Fluid in a block's room (a slab's half) reacts like any other. A boundary turns 
 stone doesn't react, and nothing stays active for it. For that to hold,
 the fluid a reaction uses up whole (lava) doesn't spread sideways onto a
 voxel resting on the fluid it reacts with: otherwise a lava pool whose
-surface is above a water channel's creeps out over the water an eighth
-of a block at a time, each eighth too thin for stone and cooling away,
+surface is above a water channel's creeps out over the water in
+slivers, each too thin for stone and cooling away,
 and drains the pool without ever making a wall. It still runs off edges
 onto it, and water still spreads over lava, crusting it to stone.
 

@@ -132,6 +132,7 @@ mod tests {
         let state = content.state(content.default_state("test:pool").unwrap());
         let fluid = state.fluid.as_ref().unwrap();
         assert_eq!((fluid.fall, fluid.film, fluid.ripple), (1, 250, 50));
+        assert_eq!((fluid.speed, fluid.friction), (10.0, 0.3));
         assert_eq!(
             (fluid.rate, fluid.move_speed, fluid.view_distance),
             (4.0, 0.3, 3.0)

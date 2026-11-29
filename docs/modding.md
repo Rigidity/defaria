@@ -539,7 +539,7 @@ blocks (1 is a full block):
   thin over a wide puddle; lava's quarter keeps it in a thick blob.
 - **`ripple`**: two columns of it closer than this count as level, so
   momentum stops between them; they still even out, half the difference
-  at a time, to within a thousandth. At least 0.002. Bigger, and flow
+  at a time, to within two thousandths. At least 0.002. Bigger, and flow
   settles sooner.
 - **`move_speed`**: how fast the player walks and swims in it, from 0 to
   1 of walking speed. It also scales swimming up and sinking.
@@ -1712,8 +1712,8 @@ away uses a quarter of the sliver. It's the same whichever fluid flows
 onto which. Fluids react where they flow into each other, and where they
 already touch when a chunk loads. `makes` is a solid block, so a
 boundary reacts once and then it's a wall. `fluid` doesn't spread
-sideways onto a voxel resting on `with` (it would only creep out an
-eighth at a time, each too thin to make anything), though it still runs
+sideways onto a voxel resting on `with` (it would only creep out in
+slivers, each too thin to make anything), though it still runs
 off edges onto it; `with` spreads onto `fluid` as usual, reacting as it
 goes. Two fluids can only react one way: a second reaction naming the
 same pair, either way round, is an error.
