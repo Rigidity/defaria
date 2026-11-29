@@ -150,6 +150,54 @@ pub struct Plan {
     links: HashMap<LinkKey, Option<Planned>>,
     /// The links of each stack planned.
     links_of: HashMap<usize, Vec<LinkKey>>,
+    /// Which stacks stand above their own fluid beside them, as found.
+    above_own: HashMap<usize, bool>,
+}
+
+/// One side of a link.
+#[derive(Debug, Clone, Copy)]
+struct Side {
+    /// The opening's bottom cell on this side.
+    bottom: IVec3,
+    /// The stack of the fluid there, if it holds some at rest.
+    stack: Option<usize>,
+    /// Its surface, in units, or the opening's bottom if it has none.
+    head: i64,
+    /// It has no stack, and room below the opening's bottom: what reaches
+    /// it falls away, so however thin, it runs over.
+    edge: bool,
+}
+
+/// The bottom and top of a link's opening, in units: from the bottom
+/// cell's floor (above the part a block takes) up through the cells open
+/// in both columns, at most [`MAX_DEPTH`] of them.
+fn opening(cells: &impl CellView, kind: BlockState, key: LinkKey) -> (i64, i64) {
+    let (a, b) = (key.a(), key.b());
+    let low = key.y as i64 * UNIT
+        + (FULL_FLUID - room_of(cells.cell(a)).min(room_of(cells.cell(b)))) as i64;
+    let mut high = key.y + 1;
+    while high < key.y + MAX_DEPTH {
+        let (above_a, above_b) = (cells.cell(a.with_y(high)), cells.cell(b.with_y(high)));
+        if !passable(kind, above_a)
+            || !passable(kind, above_b)
+            || partial(above_a)
+            || partial(above_b)
+        {
+            break;
+        }
+        high += 1;
+    }
+    (low, high as i64 * UNIT)
+}
+
+/// Whether the cell at `pos` has `kind` on two of its sides or more: a dry
+/// cell in the middle of a puddle, which a film still fills.
+fn surrounded(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
+    SIDES
+        .iter()
+        .filter(|&&side| matches!(cells.cell(pos + side), Some(Cell::Fluid(k, ..)) if k == kind))
+        .count()
+        >= 2
 }
 
 /// A grid that counts the cells looked up in it, for flow's budget.
@@ -197,7 +245,7 @@ fn room_of(cell: Option<Cell>) -> u16 {
 }
 
 /// Whether a cell's block takes part of it (a slab).
-fn partial(cell: Option<Cell>) -> bool {
+pub(super) fn partial(cell: Option<Cell>) -> bool {
     room_of(cell) < FULL_FLUID
 }
 
@@ -214,21 +262,21 @@ pub fn top_of(cells: &impl CellView, kind: BlockState, floor: IVec3) -> Option<(
         return None;
     }
     let mut pos = floor;
+    let Some(Cell::Fluid(_, mut amount, mut room)) = cells.cell(pos) else {
+        unreachable!("a resting cell holds its fluid");
+    };
     for _ in 0..MAX_SCAN {
-        let Some(Cell::Fluid(_, amount, room)) = cells.cell(pos) else {
-            unreachable!("a stack's cells hold its fluid");
-        };
         if amount < room {
-            return Some((pos.y, amount, room));
+            break;
         }
         match cells.cell(pos + IVec3::Y) {
-            Some(Cell::Fluid(k, _, FULL_FLUID)) if k == kind => pos += IVec3::Y,
-            _ => return Some((pos.y, amount, room)),
+            Some(Cell::Fluid(k, above, FULL_FLUID)) if k == kind => {
+                pos += IVec3::Y;
+                (amount, room) = (above, FULL_FLUID);
+            }
+            _ => break,
         }
     }
-    let Some(Cell::Fluid(_, amount, room)) = cells.cell(pos) else {
-        unreachable!("a stack's cells hold its fluid");
-    };
     Some((pos.y, amount, room))
 }
 
@@ -335,63 +383,22 @@ impl Plan {
         old: &Links,
         key: LinkKey,
     ) -> Option<Planned> {
-        let (a, b) = (key.a(), key.b());
-        let low = key.y as i64 * UNIT
-            + (FULL_FLUID - room_of(cells.cell(a)).min(room_of(cells.cell(b)))) as i64;
-        let mut high = key.y + 1;
-        while high < key.y + MAX_DEPTH {
-            let (above_a, above_b) = (cells.cell(a.with_y(high)), cells.cell(b.with_y(high)));
-            if !passable(kind, above_a)
-                || !passable(kind, above_b)
-                || partial(above_a)
-                || partial(above_b)
-            {
-                break;
-            }
-            high += 1;
-        }
-        let stack_a = self.stack(cells, kind, a);
-        let stack_b = self.stack(cells, kind, b);
-        let head = |stack: Option<usize>| stack.map_or(low, |s| self.stacks[s].surface);
-        let (head_a, head_b) = (head(stack_a), head(stack_b));
+        let (low, high) = opening(cells, kind, key);
+        let sides = [
+            self.side(cells, kind, key.a(), low),
+            self.side(cells, kind, key.b(), low),
+        ];
         // Fluid below the opening's bottom neither pushes nor pulls.
-        let difference = head_a.max(low) - head_b.max(low);
-        let wetted = (head_a.max(head_b).min(high as i64 * UNIT) - low).max(0);
+        let difference = sides[0].head.max(low) - sides[1].head.max(low);
+        let wetted = (sides[0].head.max(sides[1].head).min(high) - low).max(0);
         if wetted == 0 || difference == 0 {
             return None;
         }
-        let stacks = [stack_a, stack_b];
         let (higher, lower) = if difference > 0 { (0, 1) } else { (1, 0) };
-        let state = old.get(&key).copied().unwrap_or_default();
-        // A side with no stack whose opening has room below it is an edge:
-        // what reaches it falls away, so however thin, it runs over.
-        let bottoms = [a, b];
-        let over_edge =
-            stacks[lower].is_none() && room(kind, cells.cell(bottoms[lower] - IVec3::Y)).is_some();
-        if difference.abs() <= fluid.ripple as i64 && !over_edge {
-            // Within a ripple, two stacks level off, so a long channel
-            // settles flat rather than in a staircase of ripples.
-            let (Some(from), Some(to)) = (stacks[higher], stacks[lower]) else {
-                return None;
-            };
-            if difference.abs() < 2 {
-                return None;
-            }
-            if !self.takes_more(cells, kind, to) {
-                return None;
-            }
-            return Some(Planned {
-                key,
-                // Half the difference levels two single columns.
-                flow: (difference / 2) as f32,
-                momentum: 0.0,
-                carry: 0.0,
-                low,
-                from: self.stacks[from].floor,
-                to: Target::Stack(self.stacks[to].floor),
-                creep: true,
-            });
+        if difference.abs() <= fluid.ripple as i64 && !sides[lower].edge {
+            return self.creep(cells, kind, key, low, difference, &sides);
         }
+        let state = old.get(&key).copied().unwrap_or_default();
         let dt = 1.0 / fluid.rate;
         let speed = fluid.speed.min(stable_speed(fluid.rate));
         let mut kept = (1.0 - fluid.friction * dt).max(0.0);
@@ -406,34 +413,23 @@ impl Plan {
         // and the shortest waves, from one column to the next, die out
         // rather than chopping back and forth.
         let share = difference as f32 / SPREAD;
-        // Which sides stand above their own fluid beside them.
-        let above_own = [
-            stack_a.is_some_and(|s| self.above_its_own(cells, kind, fluid, s)),
-            stack_b.is_some_and(|s| self.above_its_own(cells, kind, fluid, s)),
-        ];
-        let heads = [head_a, head_b];
-        let direction = |plan: &Self, flow| {
-            plan.direction(
-                cells, kind, fluid, low, flow, stacks, heads, bottoms, above_own,
-            )
-        };
         let mut momentum = (state.flow * kept + push).clamp(-most, most);
         let mut flow = (momentum + share).clamp(-most, most);
-        if over_edge {
+        if sides[lower].edge {
             // At least a quarter of what's above the lip goes over it.
-            let least = ((heads[higher] - low) / 4).max(1) as f32 * difference.signum() as f32;
+            let least = ((sides[higher].head - low) / 4).max(1) as f32 * difference.signum() as f32;
             if flow * least <= 0.0 || flow.abs() < least.abs() {
                 flow = least;
             }
         }
         // Momentum that would carry it the wrong way (out of a side with
         // nothing to give, say) is lost, and it flows as from rest.
-        let (from, to) = match direction(self, flow) {
+        let (from, to) = match self.direction(cells, kind, fluid, low, flow, &sides) {
             Some(direction) => direction,
             None => {
                 momentum = push.clamp(-most, most);
                 flow = (momentum + share).clamp(-most, most);
-                direction(self, flow)?
+                self.direction(cells, kind, fluid, low, flow, &sides)?
             }
         };
         Some(Planned {
@@ -452,8 +448,49 @@ impl Plan {
         })
     }
 
+    /// The side of a link whose opening's bottom cell is `bottom`.
+    fn side(&mut self, cells: &impl CellView, kind: BlockState, bottom: IVec3, low: i64) -> Side {
+        let stack = self.stack(cells, kind, bottom);
+        Side {
+            bottom,
+            stack,
+            head: stack.map_or(low, |stack| self.stacks[stack].surface),
+            edge: stack.is_none() && room(kind, cells.cell(bottom - IVec3::Y)).is_some(),
+        }
+    }
+
+    /// Two stacks within a ripple of each other level off by half their
+    /// difference, so a long channel settles flat rather than in a
+    /// staircase of ripples; it carries no momentum.
+    fn creep(
+        &self,
+        cells: &impl CellView,
+        kind: BlockState,
+        key: LinkKey,
+        low: i64,
+        difference: i64,
+        sides: &[Side; 2],
+    ) -> Option<Planned> {
+        let (higher, lower) = if difference > 0 { (0, 1) } else { (1, 0) };
+        let (from, to) = (sides[higher].stack?, sides[lower].stack?);
+        if difference.abs() < 2 || !self.takes_more(cells, kind, to) {
+            return None;
+        }
+        Some(Planned {
+            key,
+            // Half the difference levels two single columns.
+            flow: (difference / 2) as f32,
+            momentum: 0.0,
+            carry: 0.0,
+            low,
+            from: self.stacks[from].floor,
+            to: Target::Stack(self.stacks[to].floor),
+            creep: true,
+        })
+    }
+
     /// Whether `stack` stands more than a ripple above a stack of its own
-    /// fluid beside it, at its top.
+    /// fluid beside it, at its top; worked out once a step.
     fn above_its_own(
         &mut self,
         cells: &impl CellView,
@@ -461,12 +498,15 @@ impl Plan {
         fluid: &Fluid,
         stack: usize,
     ) -> bool {
+        if let Some(&above) = self.above_own.get(&stack) {
+            return above;
+        }
         let Stack {
             floor,
             top,
             surface,
         } = self.stacks[stack];
-        SIDES.iter().any(|&side| {
+        let above = SIDES.iter().any(|&side| {
             let beside = floor.with_y(top) + side;
             let under = match cells.cell(beside) {
                 Some(Cell::Fluid(k, ..)) if k == kind => beside,
@@ -475,7 +515,9 @@ impl Plan {
             };
             self.stack(cells, kind, under)
                 .is_some_and(|other| self.stacks[other].surface + (fluid.ripple as i64) < surface)
-        })
+        });
+        self.above_own.insert(stack, above);
+        above
     }
 
     /// Whether `stack` has room for more of `kind`: in its top cell, or,
@@ -497,16 +539,13 @@ impl Plan {
     /// comes from (the floor of the stack) and goes, or `None` if nothing
     /// can go that way.
     fn direction(
-        &self,
+        &mut self,
         cells: &impl CellView,
         kind: BlockState,
         fluid: &Fluid,
         low: i64,
         flow: f32,
-        stacks: [Option<usize>; 2],
-        heads: [i64; 2],
-        bottoms: [IVec3; 2],
-        above_its_own: [bool; 2],
+        sides: &[Side; 2],
     ) -> Option<(IVec3, Target)> {
         let (from, to) = if flow > 0.0 {
             (0, 1)
@@ -515,20 +554,18 @@ impl Plan {
         } else {
             return None;
         };
-        let source = stacks[from]?;
-        if heads[from] <= low {
+        let source = sides[from].stack?;
+        if sides[from].head <= low {
             return None;
         }
-        let target = match stacks[to] {
+        let target = match sides[to].stack {
             Some(stack) if self.takes_more(cells, kind, stack) => {
                 Target::Stack(self.stacks[stack].floor)
             }
             Some(_) => return None,
             None => {
-                let at = bottoms[to];
+                let at = sides[to].bottom;
                 let below = cells.cell(at - IVec3::Y);
-                // Over an edge, however thin: it falls away.
-                let edge = room(kind, below).is_some();
                 let open = matches!(cells.cell(at), Some(Cell::Open(_)));
                 // A fluid a reaction would use up whole doesn't spread out
                 // over the fluid it reacts with, each sliver cooling away
@@ -537,16 +574,22 @@ impl Plan {
                 if open && spent_on(cells, kind, below) {
                     return None;
                 }
-                // A film doesn't spread onto dry ground, nor does a stack
-                // that stands above its own fluid beside it (water rushing
-                // into a hole by a pond overshoots, and drains back into
-                // the pond rather than spilling onto the shore).
-                let at_its_top = at.y == self.stacks[source].top;
-                if open
-                    && !edge
-                    && (heads[from] - low < fluid.film as i64 || at_its_top && above_its_own[from])
-                {
-                    return None;
+                let dry_ground = open
+                    && !sides[to].edge
+                    && !matches!(below, Some(Cell::Fluid(k, ..)) if k == kind);
+                if dry_ground && !surrounded(cells, kind, at) {
+                    // A film doesn't spread onto dry ground, nor does a
+                    // stack at its top that stands above its own fluid
+                    // beside it: water rushing into a hole by a pond
+                    // overshoots, and drains back into the pond rather than
+                    // spilling onto the shore.
+                    let thin = sides[from].head - low < fluid.film as i64;
+                    if thin
+                        || at.y == self.stacks[source].top
+                            && self.above_its_own(cells, kind, fluid, source)
+                    {
+                        return None;
+                    }
                 }
                 Target::Cell(at)
             }

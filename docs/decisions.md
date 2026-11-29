@@ -2557,7 +2557,20 @@ opening. On top of momentum, a twelfth of the difference spreads each
 step (`SPREAD`), carrying no momentum: without it thin water, where
 little of an opening is wet, barely moved, and waves one column long
 chopped back and forth. Lips get at least a quarter of what's above
-them, so films still run off edges. Within a `ripple`, two stacks level
+them, so films still run off edges. A stack standing more than a ripple
+above its own fluid beside it doesn't spill onto dry ground at its top:
+breaking a shore block made water rush into the hole, overshoot, spill
+onto the shore and run back, which the user saw in play. Tried first, and
+rejected: no momentum onto dry ground (the spill went from 156 units to
+132), capping every link at half the difference (no overshoot anywhere,
+but a channel filled at a third of the speed), and the rule at any height
+(the cave under a draining pond sloshed 1.7 blocks deep). Fluid lying on
+its own fluid isn't on dry ground, so a bucket poured beside a brimful
+pond still joins it, and a dry cell with the fluid on two sides is a hole
+in a puddle, which fills though the water around it is thinner than a
+film (a bucket poured on flat ground otherwise drained its own middle dry
+for good). A full stack under a cell a block takes part of has no room
+above it (`takes_more`), so nothing flows or creeps up into it. Within a `ripple`, two stacks level
 off by half their difference (a creep, one link per stack a step), so a
 long channel settles flat rather than in a staircase of ripples. A link
 sloshing back across a difference under `QUIET` (a quarter of a drawn
