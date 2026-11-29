@@ -40,9 +40,44 @@ pub fn swap_content(world: &mut World, content: Content) -> Option<Content> {
         }
         world.insert_resource(icons);
     }
-    if world.contains_resource::<ScriptRuntime>() {
+    // Removed first, so the new one counts as added (`script::reload`
+    // watches its scripts then).
+    if world.remove_resource::<ScriptRuntime>().is_some() {
         let runtime = ScriptRuntime::from_world(world);
         world.insert_resource(runtime);
     }
     old
+}
+
+#[cfg(test)]
+mod tests {
+    use defaria_core::{content::fixture, script::Side};
+
+    use super::*;
+
+    /// The swapped-in script runtime counts as added, so `script::reload`
+    /// watches the scripts the new content has.
+    #[test]
+    fn the_new_script_runtime_is_added() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .insert_resource(ScriptRuntime::new(
+                Side::Client,
+                defaria_core::script::ScriptSources::default(),
+                default(),
+            ));
+        app.update();
+        app.update();
+        let added = |app: &mut App| {
+            app.world_mut()
+                .run_system_cached(|runtime: Res<ScriptRuntime>| runtime.is_added())
+                .unwrap()
+        };
+        // A system's first run sees everything as added.
+        added(&mut app);
+        assert!(!added(&mut app));
+        swap_content(app.world_mut(), fixture().clone());
+        assert!(added(&mut app));
+    }
 }

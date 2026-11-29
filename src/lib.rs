@@ -16,6 +16,7 @@ mod devtools;
 pub mod headless;
 pub mod identity;
 pub mod integrated;
+pub mod mod_reload;
 pub mod mod_transfer;
 pub mod quic;
 pub mod server;
@@ -35,6 +36,7 @@ impl Plugin for GamePlugin {
             ClientPlugin,
             IntegratedServerPlugin,
             crate::connecting::BackgroundConnectPlugin,
+            crate::mod_reload::ModReloadPlugin,
         ));
     }
 }

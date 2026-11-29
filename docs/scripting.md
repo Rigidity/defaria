@@ -510,8 +510,9 @@ can't say where an allocation failed.
 
 In dev builds, editing a script while the game runs reloads every
 script, as editing a texture reloads it: top-level state starts afresh,
-and everything a script error disabled is enabled again. A newly added
-script file needs a restart. Shipping builds load scripts once.
+and everything a script error disabled is enabled again. Adding or
+removing a script file reloads the mods whole (see "Hot reloading" in
+`docs/modding.md`). Shipping builds load scripts once.
 
 ## For engine code
 

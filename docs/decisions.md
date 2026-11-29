@@ -3,6 +3,56 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Hot reloading mods restarts the world (2026-11-29)
+
+**Context.** Images and scripts already reloaded as they changed, through
+the asset server; a mod's definitions needed a restart. Block and item
+states are numbered by the content (`BlockState` indexes
+`Content::states`), and almost everything on both sides keeps those
+numbers: chunks, light, meshes, networks, block entities, machines'
+recipes, inventories, the hotbar, scripts' indices, terrain generation.
+
+**Decision.** In dev builds the windowed game looks at its mods folder
+twice a second (`content::watch::ModWatcher`: each file's modified time
+and size; no new dependency on a file-watching crate). A changed
+definition, or any file added or removed, loads the whole `Content`
+again (`src/mod_reload.rs`); changed images and scripts are left to the
+asset server. In single player the new content is put in place by
+restarting the world: the server saves it and goes, the client swaps
+the content (`content_swap`, as joining a server does) and re-enters
+`Playing`, and a new server starts on the same world folder. Chunks and
+players are saved by name, so the saved world is the remapping: no
+system needs to know the numbering changed. The player's look was added
+to the player file for this, so the player comes back facing the same
+way. Content with new errors isn't used, so a typo can't drop blocks
+from a world (errors the content in use already had don't count).
+Content that no longer defines a block or item the old content did (a
+mod moved away for a moment, a branch switched) is used, with a warning
+in the chat naming what went: the world comes back without them, for
+good. Watching is only in dev builds, for modders, who'd rather the
+game do what their files say than ask (the user's call). A property
+value that goes (a material deleted) brings its blocks and items back
+in their default state, as after a restart. A world kept in memory
+isn't reloaded (it has no save to come back from).
+
+**What's wrong with it.** A reload empties the view and loads the world
+again from scratch, as slowly as joining it: about 2 seconds at a
+render distance of 8 chunks, 8 at the default 16. What isn't saved
+starts afresh (replicated entities, fluid in flight, scripts' state);
+open screens and the chat stay. A dedicated server, and its clients,
+don't reload. The folder is scanned on the main thread (a few hundred
+files: well under a millisecond). Every reload drops the old server
+app, and Bevy's file watcher thread panics (harmlessly; play goes on)
+if a file under `assets/` changes in the moment its app goes, as it
+can when leaving a world on `main` too. A save in the few frames between
+a player joining and their client taking the look it's sent saves the
+client's default look (two reloads a frame apart can do it).
+
+**Revisit** when reloads need to be seamless (a modder iterating on
+something big), or for servers: remap the loaded chunks and every cached
+state number in place, keyed by state name, and send clients the new
+mods (`mod_transfer`) and a remap rather than a rejoin.
+
 ## Multiplayer: a server app and client apps, even in single player (2026-11-27)
 
 **Context.** The game is one app: the world, streaming, saving, the

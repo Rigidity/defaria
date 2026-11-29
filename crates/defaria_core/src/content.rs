@@ -22,7 +22,10 @@
 //! A broken file is reported (logged, and kept in [`Content::errors`]) and
 //! left out, along with anything that refers to it; everything else still
 //! loads. The layer images themselves load through the asset server (see
-//! `voxel_material`), so they hot reload; the JSON5 files don't yet.
+//! `voxel_material`), so they hot reload, as scripts do. The rest hot
+//! reloads too, in the windowed game's dev builds: [`watch`] notices a mod's files
+//! change, and `defaria::mod_reload` loads the content again and plays on
+//! with it.
 
 mod bake;
 pub use bake::title_case;
@@ -40,6 +43,7 @@ pub mod schema;
 mod state_name;
 mod support;
 mod terrain;
+pub mod watch;
 
 use std::{collections::BTreeMap, ops::Range, path::PathBuf, sync::Arc};
 
@@ -895,7 +899,8 @@ pub fn mods_dir() -> PathBuf {
 
 /// Which folder of `assets/` the game loads its mods from: [`MODS_DIR`]
 /// unless this says otherwise (`--mods`, a scenario's `mods`, tests'
-/// [`TEST_MODS_DIR`]). Read once, when [`Content`] loads.
+/// [`TEST_MODS_DIR`]). Read when [`Content`] loads, and again when the
+/// mods hot reload (`defaria::mod_reload`).
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct ModsFolder(pub String);
 
@@ -919,23 +924,28 @@ impl FromWorld for Content {
             .cloned()
             .unwrap_or_default();
         let content = Self::load(&folder.0);
-        for error in &content.errors {
-            error!("{error}");
-        }
-        info!(
-            "loaded {} mods: {} blocks ({} states), {} items ({} states), {} textures",
-            content.mods.len(),
-            content.blocks.len() - 1,
-            content.states.len() - 1,
-            content.items.len(),
-            content.item_states.len(),
-            content.textures.len(),
-        );
+        content.log();
         content
     }
 }
 
 impl Content {
+    /// Logs its errors, and what it loaded.
+    pub fn log(&self) {
+        for error in &self.errors {
+            error!("{error}");
+        }
+        info!(
+            "loaded {} mods: {} blocks ({} states), {} items ({} states), {} textures",
+            self.mods.len(),
+            self.blocks.len() - 1,
+            self.states.len() - 1,
+            self.items.len(),
+            self.item_states.len(),
+            self.textures.len(),
+        );
+    }
+
     /// A hash of every block state's and item state's name, in index
     /// order: two sides with the same fingerprint number states the same,
     /// so a state sent between them means the same thing. (FNV-1a, so the

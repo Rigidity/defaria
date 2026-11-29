@@ -1,0 +1,232 @@
+//! Noticing when a mods folder's files change, so the game can hot reload
+//! its mods (`defaria::mod_reload`).
+//!
+//! [`ModWatcher`] looks at the folder's files every so often: the
+//! definitions (`.json5`), images (`.png`) and scripts (`.luau`) that
+//! loading reads ([`super::load`]), with when each last changed and its
+//! size. A changed definition, or a file added or removed, takes loading
+//! the content again. A changed image or script doesn't: the asset server
+//! already reloads those on its own (`voxel_material`, `script::reload`).
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+/// What loading the content reads.
+const DEFINITION: &str = "json5";
+/// What the asset server reloads on its own when one changes.
+const RELOADED_BY_ASSETS: [&str; 2] = ["png", crate::script::source::EXTENSION];
+
+/// The files under a mods folder that loading reads, with when each last
+/// changed and its size.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileStamps(BTreeMap<PathBuf, (Option<SystemTime>, u64)>);
+
+impl FileStamps {
+    /// The files under `dir` now. A folder that can't be read has none.
+    pub fn scan(dir: &Path) -> Self {
+        let mut stamps = Self::default();
+        stamps.add(dir, &mut BTreeSet::new());
+        stamps
+    }
+
+    /// Adds the files under `dir`, following links as loading does (a mod
+    /// linked in from elsewhere), each folder once (`seen`), so a link
+    /// back up doesn't go round for ever.
+    fn add(&mut self, dir: &Path, seen: &mut BTreeSet<PathBuf>) {
+        let Ok(real) = fs::canonicalize(dir) else {
+            return;
+        };
+        if !seen.insert(real) {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            // Editors' and the system's own files (`.foo.swp`, `.DS_Store`).
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            // The link's target's, not the link's own.
+            let Ok(metadata) = fs::metadata(&path) else {
+                continue;
+            };
+            if metadata.is_dir() {
+                self.add(&path, seen);
+            } else if kind(&path).is_some() {
+                self.0
+                    .insert(path, (metadata.modified().ok(), metadata.len()));
+            }
+        }
+    }
+
+    /// Whether going from these files to `newer` takes loading the content
+    /// again, rather than only what the asset server reloads itself.
+    pub fn needs_reload(&self, newer: &Self) -> bool {
+        let changed = |path: &PathBuf, stamp| newer.0.get(path) != Some(stamp);
+        let added = newer.0.keys().any(|path| !self.0.contains_key(path));
+        let removed_or_changed = self.0.iter().any(|(path, stamp)| match newer.0.get(path) {
+            None => true,
+            Some(_) => kind(path) == Some(DEFINITION) && changed(path, stamp),
+        });
+        added || removed_or_changed
+    }
+}
+
+/// A file's kind, if it's one loading reads.
+fn kind(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?;
+    std::iter::once(DEFINITION)
+        .chain(RELOADED_BY_ASSETS)
+        .find(|kind| *kind == extension)
+}
+
+/// Watches a mods folder for changes that take loading its content again.
+#[derive(Debug, Clone)]
+pub struct ModWatcher {
+    dir: PathBuf,
+    /// The files as the content in use was loaded from (or as the last
+    /// change that didn't need loading left them).
+    applied: FileStamps,
+    /// The files as the last look found them.
+    seen: FileStamps,
+}
+
+impl ModWatcher {
+    /// Watches `dir`, whose content as it is now is the content in use.
+    pub fn new(dir: PathBuf) -> Self {
+        let stamps = FileStamps::scan(&dir);
+        Self {
+            dir,
+            applied: stamps.clone(),
+            seen: stamps,
+        }
+    }
+
+    /// Looks at the files again, and says whether the content should load
+    /// again: they changed in a way that takes it, and have stayed as they
+    /// are since the last look. (An editor saving a file, or a mod being
+    /// copied in, may take several writes; this waits for the last.) Once
+    /// it has said so, the files as they are count as loaded.
+    pub fn poll(&mut self) -> bool {
+        let now = FileStamps::scan(&self.dir);
+        let still = now == self.seen;
+        self.seen = now;
+        if !still || self.seen == self.applied {
+            return false;
+        }
+        let reload = self.applied.needs_reload(&self.seen);
+        self.applied = self.seen.clone();
+        reload
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::temp_folder;
+
+    /// Writes `text` to `path` under `dir`, making its folders, and moves
+    /// its time on so the change shows whatever the file system's clock.
+    fn write(dir: &Path, path: &str, text: &str) {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let before = fs::metadata(&path).and_then(|m| m.modified()).ok();
+        fs::write(&path, text).unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        let later = before.unwrap_or(SystemTime::UNIX_EPOCH) + std::time::Duration::from_secs(10);
+        file.set_modified(later.max(SystemTime::now())).unwrap();
+    }
+
+    /// Polls until the watcher has had a look with nothing changing
+    /// since, and returns whether it said to reload.
+    fn settle(watcher: &mut ModWatcher) -> bool {
+        watcher.poll() | watcher.poll()
+    }
+
+    fn mods() -> (PathBuf, ModWatcher) {
+        let dir = temp_folder(&format!("mod-watcher-{}", rand_name()));
+        write(&dir, "a/mod.json5", "{ id: 'a' }");
+        write(&dir, "a/blocks/stone.json5", "{}");
+        write(&dir, "a/images/stone.png", "");
+        write(&dir, "a/scripts/door.luau", "");
+        let watcher = ModWatcher::new(dir.clone());
+        (dir, watcher)
+    }
+
+    /// Tests run in parallel: each its own folder.
+    fn rand_name() -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    }
+
+    #[test]
+    fn nothing_changed_needs_nothing() {
+        let (_, mut watcher) = mods();
+        assert!(!settle(&mut watcher));
+    }
+
+    #[test]
+    fn a_changed_definition_reloads_once() {
+        let (dir, mut watcher) = mods();
+        write(&dir, "a/blocks/stone.json5", "{ hardness: 2 }");
+        assert!(settle(&mut watcher));
+        assert!(!settle(&mut watcher));
+    }
+
+    #[test]
+    fn it_waits_for_the_files_to_stay_put() {
+        let (dir, mut watcher) = mods();
+        write(&dir, "a/blocks/stone.json5", "{ hardness: 2 }");
+        assert!(!watcher.poll(), "it changed since the last look");
+        assert!(watcher.poll(), "and has stayed as it is since");
+    }
+
+    #[test]
+    fn changed_images_and_scripts_reload_themselves() {
+        let (dir, mut watcher) = mods();
+        write(&dir, "a/images/stone.png", "new");
+        write(&dir, "a/scripts/door.luau", "return {}");
+        assert!(!settle(&mut watcher));
+    }
+
+    #[test]
+    fn added_and_removed_files_reload() {
+        let (dir, mut watcher) = mods();
+        write(&dir, "a/images/dirt.png", "");
+        assert!(settle(&mut watcher));
+        fs::remove_file(dir.join("a/scripts/door.luau")).unwrap();
+        assert!(settle(&mut watcher));
+        write(&dir, "b/mod.json5", "{ id: 'b' }");
+        assert!(settle(&mut watcher));
+    }
+
+    /// A mod linked in from elsewhere loads, so it's watched too; a link
+    /// back up the folders doesn't go round for ever.
+    #[cfg(unix)]
+    #[test]
+    fn linked_folders_are_followed() {
+        let (dir, _) = mods();
+        let elsewhere = temp_folder(&format!("mod-watcher-linked-{}", rand_name()));
+        write(&elsewhere, "mod.json5", "{ id: 'b' }");
+        std::os::unix::fs::symlink(&elsewhere, dir.join("b")).unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("a/loop")).unwrap();
+        let mut watcher = ModWatcher::new(dir.clone());
+        write(&elsewhere, "mod.json5", "{ id: 'b', name: 'B' }");
+        assert!(settle(&mut watcher));
+    }
+
+    #[test]
+    fn other_files_are_ignored() {
+        let (dir, mut watcher) = mods();
+        write(&dir, "a/README.md", "notes");
+        write(&dir, "a/blocks/.stone.json5.swp", "");
+        assert!(!settle(&mut watcher));
+    }
+}

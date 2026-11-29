@@ -76,6 +76,7 @@ impl Plugin for ServerNetPlugin {
                     answer_edits,
                     movement::send_moves,
                     send_player_state,
+                    send_look,
                     send_mining,
                     replication::send_entities,
                     send_machine_contents,
@@ -666,6 +667,20 @@ fn send_player_state(
             connection.state = Some(state.clone());
             connection.send(ServerMessage::PlayerState(state));
         }
+    }
+}
+
+/// The server turned this player this way (where they looked when they
+/// were saved): their client is told, since a client keeps its player's
+/// look. (Not the player's [`Look`] as it is when it's sent: inputs the
+/// client sent before it knew may have turned it back already.)
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct TurnClient(pub Look);
+
+fn send_look(mut commands: Commands, mut players: Query<(Entity, &mut Connection, &TurnClient)>) {
+    for (entity, mut connection, turn) in &mut players {
+        connection.send(ServerMessage::Look(turn.0));
+        commands.entity(entity).remove::<TurnClient>();
     }
 }
 

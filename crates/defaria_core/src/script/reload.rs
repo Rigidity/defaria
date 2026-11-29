@@ -2,13 +2,14 @@
 //! through the asset server, which watches it, and when one changes the
 //! scripts reload with its new text, as images do.
 //!
-//! Only files that existed at startup, in mod folders on disk, are
-//! watched; a new script needs a restart, and a mod a server sent never
-//! changes.
+//! Only files in mod folders on disk are watched, as the runtime has
+//! them: those it loaded at startup, and those of the content it loaded
+//! since (a new script, once the mods are hot reloaded:
+//! `defaria::mod_reload`). A mod a server sent never changes.
 
 use bevy::{
     asset::{AssetLoader, LoadContext, io::Reader},
-    platform::collections::HashMap,
+    platform::collections::{HashMap, HashSet},
     prelude::*,
 };
 
@@ -49,10 +50,13 @@ impl AssetLoader for ScriptAssetLoader {
 struct WatchedScripts {
     files: HashMap<AssetId<ScriptAsset>, String>,
     handles: Vec<Handle<ScriptAsset>>,
+    /// The files watched, to watch each once.
+    watched: HashSet<String>,
 }
 
 impl WatchedScripts {
     fn watch(&mut self, handle: Handle<ScriptAsset>, file: String) {
+        self.watched.insert(file.clone());
         self.files.insert(handle.id(), file);
         self.handles.push(handle);
     }
@@ -63,6 +67,14 @@ pub(super) fn plugin(app: &mut App) {
         .register_asset_loader(ScriptAssetLoader)
         .init_resource::<WatchedScripts>()
         .add_systems(Startup, watch_scripts)
+        // A runtime put in place of another (other content: `content_swap`)
+        // may have scripts the last didn't.
+        .add_systems(
+            Update,
+            watch_scripts
+                .run_if(resource_added::<ScriptRuntime>)
+                .before(reload_changed_scripts),
+        )
         .add_systems(Update, reload_changed_scripts);
 }
 
@@ -72,7 +84,9 @@ fn watch_scripts(
     mut watched: ResMut<WatchedScripts>,
 ) {
     for source in runtime.sources().sources.values().filter(|s| s.on_disk) {
-        watched.watch(server.load(source.file.clone()), source.file.clone());
+        if !watched.watched.contains(&source.file) {
+            watched.watch(server.load(source.file.clone()), source.file.clone());
+        }
     }
 }
 
@@ -186,5 +200,53 @@ mod tests {
         );
         let reloaded = app.world().resource::<Messages<ScriptsReloaded>>();
         assert!(!reloaded.is_empty());
+    }
+
+    /// A runtime put in place of another (other content) has its scripts
+    /// watched too, the ones the last had once each.
+    #[test]
+    fn a_new_runtimes_scripts_are_watched() {
+        let read = |mods: &[&str]| {
+            crate::script::ScriptSources::read(
+                &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/script-mods"),
+                crate::content::MODS_DIR,
+                &mods.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+            )
+        };
+        let runtime =
+            |mods: &[&str]| ScriptRuntime::new(Side::Server, read(mods), ScriptSettings::untimed());
+        let files = |mods: &[&str]| {
+            let sources = read(mods);
+            let mut files: Vec<String> = sources.sources.values().map(|s| s.file.clone()).collect();
+            files.sort();
+            files
+        };
+        let watched = |app: &App| {
+            let watched = app.world().resource::<WatchedScripts>();
+            let mut files: Vec<String> = watched.files.values().cloned().collect();
+            files.sort();
+            assert_eq!(watched.handles.len(), files.len(), "each watched once");
+            files
+        };
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            ScriptRuntimePlugin { side: Side::Server },
+        ))
+        .insert_resource(ScriptSettings::untimed())
+        .insert_resource(runtime(&["scripted"]));
+        app.update();
+        assert!(!files(&["scripted"]).is_empty());
+        assert_eq!(watched(&app), files(&["scripted"]));
+
+        // Put in place as `content_swap` does: removed, then inserted.
+        app.world_mut().remove_resource::<ScriptRuntime>();
+        app.world_mut()
+            .insert_resource(runtime(&["scripted", "other"]));
+        app.update();
+        assert!(files(&["scripted", "other"]).len() > files(&["scripted"]).len());
+        assert_eq!(watched(&app), files(&["scripted", "other"]));
     }
 }

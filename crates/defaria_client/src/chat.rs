@@ -81,7 +81,8 @@ pub struct ChatLog {
 }
 
 impl ChatLog {
-    fn push(&mut self, line: ChatLine, at: f32) {
+    /// Adds a line that arrived at `at` (seconds of real time).
+    pub fn push(&mut self, line: ChatLine, at: f32) {
         self.lines.push_back((line, at));
         while self.lines.len() > MAX_HISTORY {
             self.lines.pop_front();

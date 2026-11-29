@@ -1803,9 +1803,41 @@ its hash each time it's used, and fetched again if it changed. It keeps
 at most 256 MiB: past that, the mods used longest ago go (never those
 the game is playing with).
 
+## Hot reloading
+
+In dev builds (`cargo run`), the game watches its mods folder while it
+runs, and editing a mod takes effect without restarting:
+
+- An image or script that changes reloads on its own: the block texture
+  is built again, icons redraw, and every script reloads.
+- Anything else (a definition changed, a file or a whole mod added or
+  removed) loads every mod again. In single player the world restarts
+  with the new content, where you were: it's saved, played again with
+  the new mods and loaded again around you, which takes as long as
+  joining the world (a few seconds at the default render distance). Blocks
+  and items are saved by name, so everything comes back under the new
+  content; a block or item no mod defines any more is gone (see
+  `docs/world-format.md`). "Mods reloaded" shows in the chat.
+- Mods with new errors (a typo mid-edit) aren't used: the errors are
+  logged, the first shows in the chat, and the game plays on with the
+  content it had until the files are fixed. An error the mods already
+  had when the game started doesn't stop other changes reloading.
+- Files written again as they were (a branch switched and back) change
+  nothing, and the world doesn't restart.
+- Mods that no longer define a block or item they did (a mod or a file
+  moved away, a branch switched) reload all the same, and the chat
+  warns which ones went: the world comes back without them, for good
+  (their blocks are air, their items gone from inventories). A material
+  deleted turns the blocks and items made of it into the property's
+  default (plain stone, rather than marble).
+
+A world kept in memory (a headless run's) has nowhere to come back
+from, so it isn't reloaded. Playing on someone else's server, its mods
+are in use; your own reloaded content waits until you leave.
+
 ## Not yet
 
-- JSON5 changes need a restart; images hot reload. A server's mods
+- A dedicated server doesn't hot reload its mods, and a server's mods
   don't hot reload on its clients.
 - A `client` mod can't restyle the server's blocks (a resource pack): it
   holds only scripts. A `server` mod can't add recipes or other content

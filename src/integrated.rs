@@ -94,7 +94,7 @@ pub struct SinglePlayerContent(pub Content);
 
 /// Builds the server, connects to it, and lets its first frame run;
 /// unless the client is playing on a [`RemoteServer`], already connected.
-fn start_server(world: &mut World) {
+pub fn start_server(world: &mut World) {
     if world.contains_resource::<RemoteServer>() {
         return;
     }

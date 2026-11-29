@@ -5,7 +5,8 @@
 //! copies of them to draw, collide with and aim at; it marks the ones whose
 //! neighbours haven't arrived [`AwaitingNeighbours`], so they aren't drawn
 //! yet. It also sends the player's own state (inventory, game mode,
-//! mining), which the client puts on the local player.
+//! mining), which the client puts on the local player, and, as it joins,
+//! where the player looked when they were saved.
 //!
 //! The client sends what the local player does (its movement is
 //! `prediction`'s): a use (right click), holding the break button, and its
@@ -20,7 +21,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar},
     mining::Mining,
     net::{ClientLink, ClientMessage, PlayerState, ServerMessage},
-    player::{EYE_HEIGHT, LocalPlayer},
+    player::{EYE_HEIGHT, LocalPlayer, Look},
     streaming::{StreamingSettings, StreamingStatus},
     use_action::UseAction,
     world::{AwaitingNeighbours, ChunkCoord, ChunkMap, spawn_chunk},
@@ -113,9 +114,16 @@ fn eye_chunk(player: &GlobalTransform) -> IVec3 {
 }
 
 /// A world left: the next one's server starts afresh.
-fn forget_the_server(mut joined: ResMut<Joined>, mut settled: ResMut<ServerSettled>) {
+fn forget_the_server(
+    mut joined: ResMut<Joined>,
+    mut settled: ResMut<ServerSettled>,
+    mut messages: ResMut<Messages<FromServer>>,
+) {
     *joined = Joined::default();
     *settled = ServerSettled::default();
+    // What it sent and hasn't been read yet is its world's, not the next's
+    // (playing again at once, as a mods reload does).
+    messages.clear();
 }
 
 /// A server that went (it stopped, or the network failed) leaves the
@@ -160,6 +168,7 @@ fn receive(
         ),
         With<LocalPlayer>,
     >,
+    mut looks: Query<&mut Look, With<LocalPlayer>>,
     mut forward: MessageWriter<FromServer>,
     mut received: MessageWriter<ChunkReceived>,
 ) {
@@ -212,6 +221,11 @@ fn receive(
                 let changed = joined.1.as_ref() != Some(&sent);
                 apply_state(&mut commands, entity, state, hotbar, active, changed);
                 *joined = Joined(true, Some(sent));
+            }
+            ServerMessage::Look(turned) => {
+                if let Ok(mut look) = looks.single_mut() {
+                    *look = turned;
+                }
             }
             ServerMessage::Mining { target, progress } => {
                 if let Ok((_, Some(mut mining), _, _, _)) = player.single_mut() {
@@ -542,6 +556,28 @@ mod tests {
         app.update();
         assert_eq!(local::<GameMode>(&mut app), GameMode::Survival);
         assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(2));
+    }
+
+    /// What the server sent that nothing read before play stopped is
+    /// dropped: playing again at once (a mods reload), the next world's
+    /// readers don't get the last world's messages.
+    #[test]
+    fn unread_messages_go_with_the_world() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_resource(fixture().clone())
+            .add_plugins((WorldPlugin, ClientNetPlugin))
+            .insert_state(GameState::Playing);
+        app.update();
+        let mut reader = app.world().resource::<Messages<FromServer>>().get_cursor();
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::CloseScreen));
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Playing);
+        app.update();
+        let messages = app.world().resource::<Messages<FromServer>>();
+        assert_eq!(reader.read(messages).count(), 0);
     }
 
     /// A server that goes takes the client back to the menu.
