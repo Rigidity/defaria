@@ -437,6 +437,27 @@ mod tests {
             }),
         );
         assert_eq!(step_at(&mut app, sliver), 0, "on water again");
+        // Shown on stone, then a plant set in its voxel, which leaves it a
+        // whole block's room: drawn again, at no height.
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set(below, block("stone"));
+            }),
+        );
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set(below, water);
+            }),
+        );
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set(sliver, block("daisy"));
+            }),
+        );
+        assert_eq!(step_at(&mut app, sliver), 0, "under a plant");
         run(
             &mut app,
             Box::new(move |v| {

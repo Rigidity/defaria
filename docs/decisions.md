@@ -2559,8 +2559,11 @@ cells), and never more than its source has above the opening; a source
 short of what its links take shares it by largest remainder. Nothing
 overshoots, so nothing climbs a shore. Lips get at least a quarter of
 what's above them, so films run off edges; a film doesn't spread onto
-dry ground but onto a cell beside a drop; within a `ripple` two stacks
-creep level, half the difference, one link a stack a step.
+dry ground, but a film on the ground does onto a cell beside a drop (so
+water runs down steps), while one lying on more of its fluid never does:
+a pond a little over its brim holds the extra as a layer drawn as
+nothing, and the user saw it run off into a hole dug a block from the
+shore. Within a `ripple`, two stacks don't flow through their link.
 
 Then each body a step touched levels as one
 (`crates/defaria_server/src/fluid/flow/pool.rs`): the stacks joined
@@ -2570,42 +2573,52 @@ top is above both). The flat level they'd hold their fluid at is found
 by bisection, and every column moves a share of the way to it a step (a
 quarter of `speed` / `rate`, so 0.25 for water), in whole units, donors
 giving at least a unit and receivers sharing by largest remainder, down
-to the unit, so a body ends flat. A column with the fluid beside it
-along one axis only is a corridor: corridors level among themselves, and
-between a corridor and the room it opens onto fluid goes only through
-the links, so a one-wide gap pours, while a breach makes one body. A
-body over 8192 columns (a sea) isn't levelled. Ties break by position,
-not by the order cells were woken in, and `might_move` asks whether a
-stack's body would level (once per body a chunk load), so a loaded chunk
-wakes exactly what would move.
+to the unit, so a body ends flat. A run of at most `SHORT` (3) columns
+with the fluid beside them along one axis only is a gap: gaps level
+among themselves, and between a gap and the bodies it joins fluid goes
+only through the links, so a one-wide gap in a wall pours, while a
+breach makes one body, and a longer run one wide (a trench) levels with
+its pond. A body over `REACH` (2048) columns levels that many at a time,
+the nearest to where the step touched it, so a sea drawn into a cut
+draws on the sea around it, and at most `MOST_A_STEP` (4096) are
+levelled a step. Levelling writes only the column's own fluid and open
+cells, and a column's room stops at fluid falling into it. Ties break by
+position, not by the order cells were woken in, and `might_move` asks
+whether a stack's body would level (once per body a chunk load), so a
+loaded chunk wakes exactly what would move.
 
 **What it does** (grid tests, water at speed 20, rate 20):
 
-- A 40-long channel off a pond holds 234 of its 369 blocks at 2 s and is
-  full by 4 s (`main`: 10 at 2 s, 66 at 40 s; #262: 60 at 2 s).
-- A basin fed through a gap five wide holds 1,133 blocks at 2 s and is
-  level by 4 s; through a gap a block wide, 13 / 34 / 66 / 127 blocks at
+- A 40-long channel off a pond holds 276 of its 369 blocks at 2 s and
+  settles by 3.5 s (`main`: 10 at 2 s, 66 at 40 s; #262: 60 at 2 s). A
+  trench one wide fills about as fast as one two wide.
+- A basin fed through a gap five wide holds 1,295 blocks at 2 s and is
+  level by 3 s; through a gap a block wide, 12 / 33 / 67 / 131 blocks at
   2 / 5 / 10 / 20 s.
+- `sea-breach.txt` (headless, the same machine): the cut takes 7,519
+  blocks in 20 s (`main`: 1,245); mean frame 6.7 ms (`main`: 6.5), worst
+  flow tick 45 ms (`main`: 8 ms).
 - A pond draining through a hole into a cave below never rises in the
   cave, and settles in 2 s.
 
-Speed 5 to 40 changes the channel and the wide gap (162 to 261 blocks at
-2 s) but hardly the gap a block wide (about 6 blocks a second), which
-the quarter of the difference a step caps. Every shore, notch, pit,
+Speed changes the channel and the wide gap but hardly the gap a block
+wide (about 6 blocks a second), which the quarter of the difference a
+step caps. Every shore, notch, pit,
 shaft and slot probe that #262 spilled stays dry, and a fuzz of 6,000
 random scenes (edits, budgets and step lengths) conserves fluid,
 settles, and agrees with `might_move`.
 
 **What's wrong with it.**
-- **Big bodies.** A breach in the sea moves only through links, a
-  quarter of the difference a step, so a sea fills a cut slower than a
-  pond fills a channel, and wakes the sea around it as the drawdown
-  spreads. The budget keeps ticks bounded.
+- **Big bodies.** A breach in the sea lowers the sea around it, and the
+  drawdown spreads across it a region at a time, keeping ten thousand
+  voxels or more active for a while. A step's moves are made in one tick
+  (#259), so its worst tick is several times `main`'s.
 - **One-wide gaps.** Their rate is set by `SHARE`, not `speed`: about 6
   blocks a second for water. Provisional, for the user to judge in play.
-- **Corridors by shape.** Whether a column is a corridor is decided by
-  its neighbours alone, so a room two wide levels as one body, and the
-  end of a one-wide channel off a pond pours rather than joining it.
+- **Gaps by shape.** Whether a column is part of a gap is decided by its
+  neighbours and how long its run is, so a gap two wide levels with what
+  it joins, and a gap four long in a thick wall levels too.
+  Provisional, for the user.
 - **Thin sheets ooze.** A sheet of lava thinner than its `film` on a
   ledge runs over the edge at a quarter of what's above the lip a step,
   and stays active for a minute or so as it thins.
@@ -2636,11 +2649,9 @@ clients whole, drawn heights included, so the client draws the same.
 Meshing and swimming read the drawn height, so a sliver drawn at 0 is
 the surface of the voxel under it for both.
 
-**What's wrong with it.** A loaded chunk's voxels on its bottom face are
-drawn a step up until their fluid next changes, since the chunk below
-may not be loaded. Pools (#260) will raise a whole lake's level a unit
-or two at a time, which this draws as nothing until it adds up to half a
-sixteenth.
+**What's wrong with it.** A layer of fluid on its own fluid, drawn as
+nothing, is still there: a pond a little over its brim holds it, and a
+bucket scooping where it lies may take a sliver.
 
 ## Placing a block pushes fluid aside, sideways first within a bounded reach (2026-11-26)
 

@@ -102,8 +102,6 @@ pub struct Planned {
     /// The floor of the stack it comes from.
     pub from: IVec3,
     pub to: Target,
-    /// Two stacks within a ripple of each other levelling off.
-    pub creep: bool,
 }
 
 /// The stacks and links a step has found so far.
@@ -119,8 +117,6 @@ pub struct Plan {
     /// Whether the body each stack (by its floor) is part of would level
     /// (see [`super::pool::would_level`]).
     pub(super) levels: HashMap<IVec3, bool>,
-    /// What's been found too big to level, while working those out.
-    pub(super) seas: super::pool::Seas,
 }
 
 /// One side of a link.
@@ -142,8 +138,7 @@ struct Side {
 /// in both columns, at most [`MAX_DEPTH`] of them.
 fn opening(cells: &impl CellView, kind: BlockState, key: LinkKey) -> (i64, i64) {
     let (a, b) = (key.a(), key.b());
-    let low = key.y as i64 * UNIT
-        + (FULL_FLUID - room_of(cells.cell(a)).min(room_of(cells.cell(b)))) as i64;
+    let low = bottom_of(key.y, room_of(cells.cell(a)).min(room_of(cells.cell(b))));
     let mut high = key.y + 1;
     while high < key.y + MAX_DEPTH {
         let (above_a, above_b) = (cells.cell(a.with_y(high)), cells.cell(b.with_y(high)));
@@ -208,8 +203,14 @@ fn passable(kind: BlockState, cell: Option<Cell>) -> bool {
     }
 }
 
+/// Where fluid's bottom stands in the cell at height `y` whose block leaves
+/// it `room`, in units from y = 0: above the part the block takes.
+pub(super) fn bottom_of(y: i32, room: u16) -> i64 {
+    y as i64 * UNIT + (UNIT - room as i64)
+}
+
 /// The room a cell has for fluid, whatever's in it.
-fn room_of(cell: Option<Cell>) -> u16 {
+pub(super) fn room_of(cell: Option<Cell>) -> u16 {
     match cell {
         Some(Cell::Open(room) | Cell::Fluid(_, _, room)) => room,
         _ => 0,
@@ -377,8 +378,10 @@ impl Plan {
             return None;
         }
         let (higher, lower) = if difference > 0 { (0, 1) } else { (1, 0) };
+        // Within a ripple, they're level (bodies level as one, see `pool`),
+        // but over an edge, however thin it runs off.
         if difference.abs() <= fluid.ripple as i64 && !sides[lower].edge {
-            return self.creep(cells, kind, key, low, difference, &sides);
+            return None;
         }
         // What the fluid's speed moves through the wet part of the opening
         // in a step: `speed` blocks a second for each block of opening.
@@ -397,7 +400,6 @@ impl Plan {
             low,
             from,
             to,
-            creep: false,
         })
     }
 
@@ -410,34 +412,6 @@ impl Plan {
             head: stack.map_or(low, |stack| self.stacks[stack].surface),
             edge: stack.is_none() && room(kind, cells.cell(bottom - IVec3::Y)).is_some(),
         }
-    }
-
-    /// Two stacks within a ripple of each other level off by half their
-    /// difference, so a long channel settles flat rather than in a
-    /// staircase of ripples.
-    fn creep(
-        &self,
-        cells: &impl CellView,
-        kind: BlockState,
-        key: LinkKey,
-        low: i64,
-        difference: i64,
-        sides: &[Side; 2],
-    ) -> Option<Planned> {
-        let (higher, lower) = if difference > 0 { (0, 1) } else { (1, 0) };
-        let (from, to) = (sides[higher].stack?, sides[lower].stack?);
-        if difference.abs() < 2 || !self.takes_more(cells, kind, to) {
-            return None;
-        }
-        Some(Planned {
-            key,
-            // Half the difference levels two single columns.
-            flow: difference / 2,
-            low,
-            from: self.stacks[from].floor,
-            to: Target::Stack(self.stacks[to].floor),
-            creep: true,
-        })
     }
 
     /// Whether `stack` has room for more of `kind`: in its top cell, or,
@@ -489,13 +463,19 @@ impl Plan {
                     return None;
                 }
                 // A film doesn't spread onto dry ground, unless it's the
-                // way to a drop it runs off.
+                // way to a drop it runs off. A film lying on more of its
+                // fluid is part of that body (a pond a little over its
+                // brim), and never does.
                 let dry_ground = open
                     && !sides[to].edge
                     && !matches!(below, Some(Cell::Fluid(k, ..)) if k == kind);
+                let on_its_own = matches!(
+                    cells.cell(sides[from].bottom - IVec3::Y),
+                    Some(Cell::Fluid(k, amount, room)) if k == kind && amount == room
+                );
                 if dry_ground
                     && sides[from].head - low < fluid.film as i64
-                    && !by_a_drop(cells, kind, at)
+                    && (on_its_own || !by_a_drop(cells, kind, at))
                 {
                     return None;
                 }
@@ -507,28 +487,10 @@ impl Plan {
 
     /// The links that flow this step, in a fixed order, each source's
     /// scaled so that together they never take more than it has above the
-    /// lowest of their openings. A stack creeps through at most one link a
-    /// step, so what it gives or takes a unit at a time never overshoots;
-    /// the links that wait for another step come back second.
-    pub fn flows(&self) -> (Vec<Planned>, Vec<LinkKey>) {
+    /// lowest of their openings.
+    pub fn flows(&self) -> Vec<Planned> {
         let mut planned: Vec<Planned> = self.links.values().flatten().copied().collect();
         planned.sort_unstable_by_key(|planned| planned.key);
-        let mut creeping = HashSet::new();
-        let mut waiting = Vec::new();
-        planned.retain(|p| {
-            let Target::Stack(to) = p.to else {
-                return true;
-            };
-            if !p.creep || (!creeping.contains(&p.from) && !creeping.contains(&to)) {
-                if p.creep {
-                    creeping.extend([p.from, to]);
-                }
-                true
-            } else {
-                waiting.push(p.key);
-                false
-            }
-        });
         let mut out: HashMap<IVec3, (i64, i64)> = HashMap::new();
         for p in &planned {
             let entry = out.entry(p.from).or_insert((0, i64::MAX));
@@ -563,7 +525,7 @@ impl Plan {
             }
         }
         planned.retain(|p| p.flow != 0);
-        (planned, waiting)
+        planned
     }
 
     /// Whether any link of the stack holding `pos` would flow. A plan used

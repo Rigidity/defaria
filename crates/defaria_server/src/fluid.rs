@@ -517,7 +517,8 @@ mod tests {
 
     /// A sliver on a chunk's bottom layer, lying on a pond's surface at the
     /// top of the chunk below, is drawn at no height once both have
-    /// loaded, whichever loads first, as it is within a chunk.
+    /// loaded, whichever loads first, as it is within a chunk; and the
+    /// chunk it's in is redrawn for it, though it loaded first.
     #[test]
     fn a_sliver_across_a_chunk_face_is_drawn_as_it_lies() {
         let water = block("water");
@@ -533,11 +534,23 @@ mod tests {
             let chunks = [(IVec3::ZERO, lower), (IVec3::Y, upper)];
             let order = if lower_first { [0, 1] } else { [1, 0] };
             let mut chunks = chunks.map(Some);
+            let upper_changed =
+                app.world_mut()
+                    .register_system(|chunks: Query<(&ChunkCoord, Ref<Chunk>)>| {
+                        chunks
+                            .iter()
+                            .any(|(coord, chunk)| coord.0 == IVec3::Y && chunk.is_changed())
+                    });
             for i in order {
                 let (coord, chunk) = chunks[i].take().unwrap();
                 insert_chunk(&mut app, coord, chunk);
+                app.world_mut().run_system(upper_changed).unwrap();
                 app.update();
             }
+            assert!(
+                app.world_mut().run_system(upper_changed).unwrap(),
+                "the upper chunk is redrawn, lower chunk first: {lower_first}"
+            );
             let entity = app
                 .world()
                 .resource::<ChunkMap>()
@@ -1182,21 +1195,9 @@ mod tests {
         assert!(active < 10, "{active} woken");
     }
 
-    /// The fewest frames a drawn height holds before going back the way it
-    /// came, at 60 frames a second, if it doesn't flicker.
-    const FLICKER: i32 = 6;
-
-    /// The frames the first rush of water out of a breach takes.
-    const RUSH: i32 = 240;
-
-    /// A pond draining through a gap in its side doesn't flicker as it's
-    /// drawn, once the first rush out of it is over: no voxel's drawn
-    /// height, nor any corner of its sloped top, goes back the way it came
-    /// within [`FLICKER`] frames of moving. In the rush, the whole side
-    /// opening at once, it sloshes as a dam breaking would, so this only
-    /// guards the last of the drain (about the last twentieth): what damps
-    /// the sloshing is guarded by `a_draining_pond_goes_down_steadily` in
-    /// `flow`.
+    /// A pond draining through a gap in its side goes down steadily as it's
+    /// drawn: no voxel's drawn height, nor any corner of its sloped top,
+    /// ever goes back up, so nothing blinks.
     #[test]
     fn a_pond_draining_through_its_side_never_blinks() {
         let mut app = app();
@@ -1275,46 +1276,40 @@ mod tests {
                 })
                 .unwrap()
         };
-        // When each voxel's height and each corner last moved, and which
-        // way.
-        let mut moved = vec![(0, 0.0f32); pond.len() * 5];
-        let mut flickers = Vec::new();
-        let mut note = |index: usize, frame: i32, change: f32, what: String| {
-            let (when, way) = moved[index];
-            if frame >= RUSH && change * way < 0.0 && frame - when < FLICKER {
-                flickers.push(format!("frame {frame}: {what}"));
-            }
-            moved[index] = (frame, change);
-        };
         let mut drawn = corners(&mut app);
         let mut last = steps(&app);
         for frame in 0..900 {
             app.update();
             let now = steps(&app);
             for (i, (&before, &after)) in last.iter().zip(&now).enumerate() {
-                if after != before {
-                    let what = format!("{} from {before} to {after}", pond[i]);
-                    note(i, frame, after as f32 - before as f32, what);
-                }
+                assert!(
+                    after <= before,
+                    "frame {frame}: {} rose from {before} to {after}",
+                    pond[i]
+                );
             }
             last = now;
             // Nor does any corner of the drawn surface, while the same
-            // voxels around it hold water. (One that empties stops
-            // counting, which can.)
+            // voxels around it hold water: averaging heights that don't rise
+            // never raises a corner. (One that empties stops counting,
+            // which can.) Corners beside the gap are left
+            // out: the water pouring out through it sloshes by more than a
+            // step, so its own height goes back and forth.
             let now = corners(&mut app);
             for (i, (before, after)) in drawn.iter().zip(&now).enumerate() {
                 let (pos, corner) = (pond[i / 4], i % 4);
                 if let (Some((before, around)), Some((after, around_now))) = (before, after)
                     && around == around_now
-                    && after != before
+                    && pos.z + (corner % 2) as i32 <= 8
                 {
-                    let what = format!("corner {corner} of {pos} from {before} to {after}");
-                    note(pond.len() + i, frame, after - before, what);
+                    assert!(
+                        after <= before,
+                        "frame {frame}: corner {corner} of {pos} rose from {before} to {after}",
+                    );
                 }
             }
             drawn = now;
         }
-        assert!(flickers.is_empty(), "{flickers:#?}");
         assert!(last.iter().sum::<u16>() < 72 * FLUID_STEPS, "it drained");
     }
 }

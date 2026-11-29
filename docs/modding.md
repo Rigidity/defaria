@@ -488,8 +488,9 @@ Fluid flows downhill through an opening, as much as its `speed` and how
 much of the opening is wet let through, so a narrow gap passes less than
 a wide breach. A body of it (columns joined through openings under its
 surface) levels as one, so a pond fills a long channel in a few seconds
-however far it reaches; a passage one block wide is a body of its own, so
-water pours through a gap into a basin only as fast as the gap lets it. What spills
+however far it reaches (a trench one wide too); a gap one wide in a wall,
+a few blocks long at most, isn't part of either side, so water pours
+through it into a basin only as fast as the gap lets it. What spills
 over a ledge falls from it as a stream. Fluid only flows into the room
 blocks leave (all of air's voxel, half a slab's) and into the same fluid:
 two different fluids that touch stop there, unless they react (see
@@ -538,9 +539,9 @@ blocks (1 is a full block):
 - **`film`**: fluid thinner than this stays where it is on dry ground
   (it still runs off an edge). Water's sixteenth lets a block of it spread
   thin over a wide puddle; lava's quarter keeps it in a thick blob.
-- **`ripple`**: two columns of it closer than this count as level: they
-  even out half the difference at a time, a pair of columns a step, to
-  within two thousandths. At least 0.002.
+- **`ripple`**: two columns of it closer than this don't flow into each
+  other through an opening (a body of it still levels, to the
+  thousandth). At least 0.002.
 - **`move_speed`**: how fast the player walks and swims in it, from 0 to
   1 of walking speed. It also scales swimming up and sinking.
 - **`view`**: the fog's `color` (`#rrggbb`) and how far you can see
