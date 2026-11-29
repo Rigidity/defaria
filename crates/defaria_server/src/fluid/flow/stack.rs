@@ -38,9 +38,16 @@ pub const SPREAD: f32 = 12.0;
 pub const QUIET: i64 = FULL_FLUID as i64 / 64;
 
 /// How far a body stands above its brim, in units, before it spills over
-/// onto dry ground (an eighth of a block): more than the waves crossing it
+/// onto dry ground (an eighth of a block): more than ripples crossing it
 /// reach.
 pub const BRIM: i64 = FULL_FLUID as i64 / 8;
+
+/// A link flowing faster than this, in units a step, is moving water: a
+/// wave, or a rush into a hole. Water over a body's brim spills onto dry
+/// ground only from a column with none, at rest above it: overfilled, not
+/// sloshing. A pond a stream feeds still spreads what it gets slower than
+/// this, away from where the stream comes in.
+pub const MOVING: f32 = (FULL_FLUID / 64) as f32;
 
 /// The most cells a stack is followed up or down, so a step's cost is
 /// bounded however deep the fluid.
@@ -98,6 +105,21 @@ pub struct LinkState {
     pub flow: f32,
     /// The part of a unit it has moved but not yet carried.
     pub carry: f32,
+    /// Steps left before it counts as at rest, after it last flowed faster
+    /// than [`MOVING`]: a wave's crest stands still for a moment at its
+    /// height, and is still moving water.
+    pub stirred: u8,
+}
+
+/// How many steps a link counts as moving water after it last flowed
+/// faster than [`MOVING`].
+pub const STIRRED: u8 = 10;
+
+impl LinkState {
+    /// Whether it's moving water (see [`MOVING`]).
+    pub fn moving(&self) -> bool {
+        self.flow.abs() > MOVING || self.stirred > 0
+    }
 }
 
 /// The links of one fluid that are flowing.
@@ -134,6 +156,8 @@ pub struct Planned {
     /// added to it (the spread, or what goes over an edge), which would
     /// otherwise push the fluid harder each time it swings.
     pub momentum: f32,
+    /// Steps left of being stirred, as last step left them.
+    pub stirred: u8,
     pub carry: f32,
     /// The opening's bottom, in units: the source gives only what's above.
     pub low: i64,
@@ -157,6 +181,12 @@ pub struct Plan {
     links_of: HashMap<usize, Vec<LinkKey>>,
     /// Which stacks stand above their own fluid beside them, as found.
     above_own: HashMap<usize, bool>,
+    /// The columns a link flowing last step faster than [`MOVING`] has a
+    /// side in, once asked about.
+    moving: Option<HashSet<IVec2>>,
+    /// The floors of stacks kept from spilling over a brim because they
+    /// were moving: they plan again next step.
+    held_back: Vec<IVec3>,
 }
 
 /// One side of a link.
@@ -198,11 +228,14 @@ fn opening(cells: &impl CellView, kind: BlockState, key: LinkKey) -> (i64, i64) 
 /// Whether the cell at `pos` is beside a drop: a side it could run off,
 /// open to `kind` over open space. A film on a step reaches the step's
 /// edge this way, and runs off it, rather than stopping a cell short. A
-/// hole holding the fluid already isn't one: the shore beside a hole by a
-/// pond stays dry.
+/// hole holding the fluid already isn't one, so the shore beside a hole by
+/// a pond stays dry, nor is a slab over air, whose floor a film can't
+/// climb onto.
 fn by_a_drop(cells: &impl CellView, kind: BlockState, pos: IVec3) -> bool {
     SIDES.iter().any(|&side| {
-        passable(kind, cells.cell(pos + side))
+        let beside = cells.cell(pos + side);
+        passable(kind, beside)
+            && !partial(beside)
             && matches!(cells.cell(pos + side - IVec3::Y), Some(Cell::Open(_)))
     })
 }
@@ -415,10 +448,10 @@ impl Plan {
             return None;
         }
         let (higher, lower) = if difference > 0 { (0, 1) } else { (1, 0) };
-        if difference.abs() <= fluid.ripple as i64 && !sides[lower].edge {
-            return self.creep(cells, kind, key, low, difference, &sides);
-        }
         let state = old.get(&key).copied().unwrap_or_default();
+        if difference.abs() <= fluid.ripple as i64 && !sides[lower].edge {
+            return self.creep(cells, kind, key, low, difference, &sides, state.stirred);
+        }
         let dt = 1.0 / fluid.rate;
         let speed = fluid.speed.min(stable_speed(fluid.rate));
         let mut kept = (1.0 - fluid.friction * dt).max(0.0);
@@ -444,18 +477,19 @@ impl Plan {
         }
         // Momentum that would carry it the wrong way (out of a side with
         // nothing to give, say) is lost, and it flows as from rest.
-        let (from, to) = match self.direction(cells, kind, fluid, low, flow, &sides) {
+        let (from, to) = match self.direction(cells, kind, fluid, old, low, flow, &sides) {
             Some(direction) => direction,
             None => {
                 momentum = push.clamp(-most, most);
                 flow = (momentum + share).clamp(-most, most);
-                self.direction(cells, kind, fluid, low, flow, &sides)?
+                self.direction(cells, kind, fluid, old, low, flow, &sides)?
             }
         };
         Some(Planned {
             key,
             flow,
             momentum,
+            stirred: state.stirred,
             carry: if flow * state.flow > 0.0 {
                 state.carry
             } else {
@@ -490,6 +524,7 @@ impl Plan {
         low: i64,
         difference: i64,
         sides: &[Side; 2],
+        stirred: u8,
     ) -> Option<Planned> {
         let (higher, lower) = if difference > 0 { (0, 1) } else { (1, 0) };
         let (from, to) = (sides[higher].stack?, sides[lower].stack?);
@@ -501,6 +536,7 @@ impl Plan {
             // Half the difference levels two single columns.
             flow: (difference / 2) as f32,
             momentum: 0.0,
+            stirred,
             carry: 0.0,
             low,
             from: self.stacks[from].floor,
@@ -540,6 +576,25 @@ impl Plan {
         above
     }
 
+    /// The columns moving water flows through (see [`MOVING`]), from the
+    /// links as last step left them.
+    /// Links whose opening holds none of the fluid any more don't count.
+    fn moving(&mut self, cells: &impl CellView, kind: BlockState, old: &Links) -> &HashSet<IVec2> {
+        let holds = |pos: IVec3| matches!(cells.cell(pos), Some(Cell::Fluid(k, ..)) if k == kind);
+        self.moving.get_or_insert_with(|| {
+            old.iter()
+                .filter(|(key, state)| state.moving() && (holds(key.a()) || holds(key.b())))
+                .flat_map(|(key, _)| [key.a().xz(), key.b().xz()])
+                .collect()
+        })
+    }
+
+    /// The floors of the stacks kept from spilling because they were
+    /// moving, to plan again next step.
+    pub fn held_back(&self) -> &[IVec3] {
+        &self.held_back
+    }
+
     /// Whether `stack` has room for more of `kind`: in its top cell, or,
     /// if that's full, in a whole cell above it (a cell a block takes part
     /// of starts a stack of its own, so a full stack under one is capped).
@@ -563,6 +618,7 @@ impl Plan {
         cells: &impl CellView,
         kind: BlockState,
         fluid: &Fluid,
+        old: &Links,
         low: i64,
         flow: f32,
         sides: &[Side; 2],
@@ -615,8 +671,15 @@ impl Plan {
                     // beside it doesn't spill either: water rushing into a
                     // hole by a pond overshoots, and drains back into the
                     // pond rather than onto the shore.
+                    let floor = self.stacks[source].floor;
+                    let moving = brim
+                        && above >= BRIM
+                        && self.moving(cells, kind, old).contains(&floor.xz());
+                    if moving {
+                        self.held_back.push(floor);
+                    }
                     if !film
-                        || brim && above < BRIM
+                        || brim && (above < BRIM || moving)
                         || at.y == self.stacks[source].top
                             && self.above_its_own(cells, kind, fluid, source)
                     {

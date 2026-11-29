@@ -33,8 +33,10 @@
 //!   its puddle (a dry cell with the fluid lying on the ground on two
 //!   sides), and spreads onto a cell beside a drop, so it reaches a step's
 //!   edge and runs off. Over a body's brim it takes an eighth of a block
-//!   ([`stack::BRIM`]), not a film, so a wave crossing a pond doesn't spill
-//!   onto the shore.
+//!   ([`stack::BRIM`]), not a film, and the water must be at rest there
+//!   (no link of its column flowing faster than [`stack::MOVING`]): a wave
+//!   crossing a pond, or the rush into a hole dug by it, doesn't spill
+//!   onto the shore, while a pond overfilled, by a stream say, overflows.
 //! - A stack standing above its own fluid beside it doesn't spill onto
 //!   dry ground at its top: water rushing into a hole by a pond
 //!   overshoots, and drains back into the pond rather than onto the shore.
@@ -713,6 +715,16 @@ impl Simulation {
                         finish_step(cells, kind, step, &mut queue.next, &mut changed);
                     reacted += step_reacted;
                     if let Some(links) = links {
+                        // Water that stops moving may now spill over a brim
+                        // it was kept behind while it moved (see
+                        // `stack::MOVING`): everything around it plans
+                        // again.
+                        let stopped = queue.links.iter().filter(|&(key, state)| {
+                            state.moving() && links.get(key).is_none_or(|now| !now.moving())
+                        });
+                        for (key, _) in stopped {
+                            changed.extend([key.a(), key.b()]);
+                        }
                         queue.links = links;
                     }
                 }
@@ -756,6 +768,7 @@ fn finish_step(
 ) -> (u64, Option<Links>) {
     let mut links = Links::new();
     let (flows, waiting) = step.plan.flows();
+    let held_back = step.plan.held_back().to_vec();
     for mut planned in flows {
         let wanted = planned.flow + planned.carry;
         let (whole, mut carry) = if wanted * planned.flow > 0.0 {
@@ -773,12 +786,27 @@ fn finish_step(
                 carry = 0.0;
             }
         }
-        if planned.momentum != 0.0 {
+        let stirred = if planned.momentum.abs() > stack::MOVING {
+            stack::STIRRED
+        } else {
+            planned.stirred.saturating_sub(1)
+        };
+        // A link only stirred, with nothing flowing, is kept while its
+        // opening still holds the fluid: otherwise it's gone, and nothing
+        // would step it to count its stirring down.
+        let holds = |pos: IVec3| matches!(Layer { world: &*cells, changes: &step.changes }.cell(pos), Some(Cell::Fluid(k, ..)) if k == kind);
+        let stirred = if holds(planned.key.a()) || holds(planned.key.b()) {
+            stirred
+        } else {
+            0
+        };
+        if planned.momentum != 0.0 || stirred > 0 {
             links.insert(
                 planned.key,
                 stack::LinkState {
                     flow: planned.momentum,
                     carry,
+                    stirred,
                 },
             );
         }
@@ -801,6 +829,11 @@ fn finish_step(
     }
     // A link still flowing steps again, though what it carried this step
     // was too little to move a unit.
+    for &floor in &held_back {
+        if matches!(cells.cell(floor), Some(Cell::Fluid(k, ..)) if k == kind) {
+            next.insert(floor);
+        }
+    }
     for key in links.keys().chain(&waiting) {
         for pos in [key.a(), key.b()] {
             if matches!(cells.cell(pos), Some(Cell::Fluid(k, ..)) if k == kind) {
@@ -1892,6 +1925,121 @@ pub mod tests {
                 assert!(grid.amount(hole) > 900, "the hole at {hole} filled");
             }
         }
+    }
+
+    /// A slot three tall broken in a pond's side, a dry shaft dug in its
+    /// shore and then opened to it, a notch around its corner, or a pit
+    /// beside it: the water rushing in overshoots far higher than through a
+    /// single block, and the pond's edge bulges with it, but none spills
+    /// onto the shore, since it's moving water.
+    #[test]
+    fn water_rushing_into_a_deep_hole_by_a_pond_stays_off_the_shore() {
+        let shaft = [
+            IVec3::new(9, 3, 7),
+            IVec3::new(9, 2, 7),
+            IVec3::new(9, 1, 7),
+        ];
+        let slot = [
+            IVec3::new(8, 3, 4),
+            IVec3::new(8, 2, 4),
+            IVec3::new(8, 1, 4),
+        ];
+        // An L-shaped notch two deep around the pond's corner, and a pit
+        // dug beside it, two wide and as deep as the pond.
+        let notch: Vec<IVec3> = [(7, 8), (8, 8), (8, 7)]
+            .into_iter()
+            .flat_map(|(x, z)| [IVec3::new(x, 3, z), IVec3::new(x, 2, z)])
+            .collect();
+        let pit: Vec<IVec3> = (8..10)
+            .flat_map(|x| (1..6).flat_map(move |z| (0..4).map(move |y| IVec3::new(x, y, z))))
+            .collect();
+        for (dug, opened) in [
+            (&[][..], &slot[..]),
+            (&shaft[..], &[IVec3::new(8, 3, 7)][..]),
+            (&[][..], &notch[..]),
+            (&[][..], &pit[..]),
+        ] {
+            // A pond 8×8, four deep and full, in ground level with it.
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(7, 5, 7));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(7, 3, 7));
+            grid.open(IVec3::new(-4, 4, -4), IVec3::new(12, 5, 12));
+            for &cell in dug {
+                grid.cells.insert(cell, Cell::OPEN);
+            }
+            let mut sim = Simulation::default();
+            for &cell in opened {
+                grid.cells.insert(cell, Cell::OPEN);
+                sim.wake_around(&grid, cell);
+            }
+            let holes: Vec<IVec2> = dug.iter().chain(opened).map(|p| p.xz()).collect();
+            let pond = |p: IVec3| (0..8).contains(&p.x) && (0..8).contains(&p.z);
+            for tick in 0..1280 {
+                sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+                let shore: Vec<(IVec3, u16)> = grid
+                    .cells
+                    .keys()
+                    .filter(|&&p| p.y >= 4 && !pond(p) && !holes.contains(&p.xz()))
+                    .map(|&p| (p, grid.amount(p)))
+                    .filter(|&(_, amount)| amount > 0)
+                    .collect();
+                assert!(shore.is_empty(), "{opened:?}, tick {tick}: {shore:?}");
+            }
+        }
+    }
+
+    /// A pond a stream keeps pouring into rises over its brim and
+    /// overflows: the water spreading from the stream doesn't count as
+    /// moving water that mustn't spill.
+    #[test]
+    fn a_pond_a_stream_pours_into_overflows() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(5, 2, 5));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(5, 0, 5));
+        grid.open(IVec3::new(-4, 1, -4), IVec3::new(9, 2, 9));
+        let mut sim = Simulation::default();
+        let inlet = IVec3::new(0, 2, 0);
+        let pond = |p: IVec3| (0..6).contains(&p.x) && (0..6).contains(&p.z);
+        for _ in 0..640 {
+            let has = grid.amount(inlet);
+            if has < FULL_FLUID {
+                pour(
+                    &mut grid,
+                    &mut sim,
+                    inlet,
+                    WATER,
+                    (has + 20).min(FULL_FLUID),
+                );
+            }
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+        }
+        let around: u32 = grid
+            .cells
+            .keys()
+            .filter(|&&p| p.y == 1 && !pond(p))
+            .map(|&p| grid.amount(p) as u32)
+            .sum();
+        assert!(around > 1000, "{around} overflowed");
+    }
+
+    /// A film beside a row of slabs over open air doesn't creep along the
+    /// row: a slab's floor is above the film's, so the air under it isn't
+    /// a drop the film runs off.
+    #[test]
+    fn a_film_beside_slabs_over_air_stays_a_puddle() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(0, 1, 0), IVec3::new(29, 2, 0));
+        for x in 0..30 {
+            grid.cells.insert(IVec3::new(x, 1, 1), Cell::Open(500));
+            grid.cells.insert(IVec3::new(x, 0, 1), Cell::OPEN);
+        }
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(0, 1, 0), WATER, 300);
+        settle(&mut grid, &mut sim, 4000);
+        let wet = (0..30)
+            .filter(|&x| grid.amount(IVec3::new(x, 1, 0)) > 0)
+            .count();
+        assert!(wet <= 8, "spread over {wet} cells");
     }
 
     /// A pond filled well over its brim overflows onto the ground around

@@ -2575,9 +2575,18 @@ hole and the pond, and filled. A film spreads onto a cell beside a drop
 into open space, so water poured down a staircase runs off each step
 rather than stopping a cell short of its edge. Over a body's brim (the
 opening on top of more of it) water spills onto dry ground only once it
-stands an eighth of a block over it (`BRIM`): the wave from a block broken
-under a pond's surface otherwise spilled a little over the brim, which the
-user saw in play. A full stack under a cell a block takes part of has no room
+stands an eighth of a block over it (`BRIM`), and only from a column at
+rest, with no link flowing faster than `MOVING` (about 15 units a step):
+the wave from a block broken under a pond's surface spilled a little over
+the brim, which the user saw in play, and a slot three tall broken in a
+pond's side, or a shaft dug in its shore and then opened, raised the water
+there 0.4 of a block, the pond's edge bulging with it. A link stays
+stirred for ten steps after it last flowed that fast (`STIRRED`), since a
+wave's crest stands still for a moment at its height (an L-shaped notch
+dug around a pond's corner spilled at the crest otherwise), and a stack
+kept from spilling while it moves plans again every step until it spills
+or settles. Water at rest above a brim is overfill, and spills: a pond a
+stream pours into overflows. A full stack under a cell a block takes part of has no room
 above it (`takes_more`), so nothing flows or creeps up into it. Within a `ripple`, two stacks level
 off by half their difference (a creep, one link per stack a step), so a
 long channel settles flat rather than in a staircase of ripples. A link
