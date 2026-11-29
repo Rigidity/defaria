@@ -7,7 +7,7 @@
 //! images, picked by the mining progress.
 //!
 //! The crack images are layer images (`images/cracks/stage_<n>.png` in the
-//! base mod, drawn by `scripts/crack-stages.py`): transparent where there's
+//! base mod; see its `SOURCES.md`): transparent where there's
 //! no crack, and multiplied into the block under them where there is, so a
 //! gray level is how much of the block's color is left. They load as linear
 //! values, so level 1 keeps 1/7 of the color and level 5 keeps 5/7.
@@ -223,7 +223,7 @@ pub fn crack_mesh(
 mod tests {
     use super::*;
     use defaria_core::{
-        content::{base, block},
+        content::{block, fixture},
         testing::{ChunkMapPlugin, insert_chunk},
         world::Chunk,
     };
@@ -288,7 +288,7 @@ mod tests {
     /// outside its faces.
     #[test]
     fn the_mesh_fits_the_shape_of_the_block() {
-        let content = base();
+        let content = fixture();
         let full = positions(&crack_mesh(content, block("stone"), &Around::AIR, |_| true).unwrap());
         let slab =
             positions(&crack_mesh(content, block("stone_slab"), &Around::AIR, |_| true).unwrap());
@@ -309,7 +309,7 @@ mod tests {
     /// covers, always does.
     #[test]
     fn covered_sides_are_left_out() {
-        let content = base();
+        let content = fixture();
         let only_up = |side| side == Direction::Up;
         assert_eq!(
             positions(&crack_mesh(content, block("stone"), &Around::AIR, only_up).unwrap()).len(),
@@ -352,7 +352,7 @@ mod tests {
             .init_asset::<Mesh>()
             .init_asset::<Image>()
             .init_asset::<StandardMaterial>()
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .add_plugins(ChunkMapPlugin)
             .add_systems(Startup, spawn_cracks)
             .add_systems(Update, show_cracks);

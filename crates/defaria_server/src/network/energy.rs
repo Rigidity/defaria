@@ -1,5 +1,5 @@
 //! The `energy` solver: moves energy between the machines on each network
-//! whose kind's solver is `energy` (the base game's electric network).
+//! whose kind's solver is `energy` (the test mods' electric network).
 //!
 //! Energy is counted in whole joules (J), rates in watts (J/s); see
 //! `docs/decisions.md`. It lives only in machines' [`EnergyBuffer`]s:

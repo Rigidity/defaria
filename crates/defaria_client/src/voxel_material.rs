@@ -433,7 +433,7 @@ mod tests {
         mip_levels,
     };
     use bevy::color::ColorToPacked;
-    use defaria_core::content::{base, base_texture};
+    use defaria_core::content::{fixture, fixture_texture};
 
     /// The shader declares the bindings the material provides, at the same
     /// indices, and the fragment entry point Bevy looks for.
@@ -560,7 +560,7 @@ mod tests {
             .init_asset::<Image>()
             .init_asset::<VoxelMaterial>()
             .init_asset::<ShaderBuffer>()
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .register_asset_loader(bevy::image::ImageLoader::new(
                 bevy::image::CompressedImageFormats::NONE,
             ))
@@ -602,7 +602,7 @@ mod tests {
 
     fn layer(app: &App, name: &str) -> Handle<Image> {
         let block = app.world().resource::<BlockMaterial>();
-        block.layers[&format!("mods/defaria/images/{name}.png")].clone()
+        block.layers[&format!("test-mods/fixture/images/{name}.png")].clone()
     }
 
     /// Fills a loaded layer with one RGBA color, through `get_mut` like a
@@ -661,7 +661,10 @@ mod tests {
         let from_disk = app.world().resource::<BlockTiles>().0.clone();
         let material = app.world().resource::<BlockMaterial>().material.clone();
 
-        let (mut mods, errors) = read_mods(&defaria_core::content::mods_dir(), "mods");
+        let (mut mods, errors) = read_mods(
+            &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
+            defaria_core::content::TEST_MODS_DIR,
+        );
         assert!(errors.is_empty(), "{errors:?}");
         for files in &mut mods {
             let folder = files.folder.take().unwrap();
@@ -669,7 +672,7 @@ mod tests {
                 let bytes = std::fs::read(folder.join(path)).unwrap();
                 files.image_bytes.insert(path.clone(), bytes.into());
             }
-            files.dir = files.dir.replace("mods/", "received/");
+            files.dir = files.dir.replace("test-mods/", "received/");
         }
         let received = Content::from_mods(mods);
         assert!(received.errors.is_empty(), "{:#?}", received.errors);
@@ -678,7 +681,7 @@ mod tests {
 
         let block = app.world().resource::<BlockMaterial>();
         assert_eq!(block.material, material, "the materials stay");
-        let stone = &block.layers["received/defaria/images/stone.png"];
+        let stone = &block.layers["received/fixture/images/stone.png"];
         assert!(stone.path().is_none(), "not loaded from a file");
         for _ in 0..10 {
             app.update();
@@ -695,7 +698,10 @@ mod tests {
         use defaria_core::content::load::read_mods;
         let mut app = app();
         let old = built_texture(&mut app);
-        let (mut mods, _) = read_mods(&defaria_core::content::mods_dir(), "mods");
+        let (mut mods, _) = read_mods(
+            &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
+            defaria_core::content::TEST_MODS_DIR,
+        );
         for files in &mut mods {
             let folder = files.folder.take().unwrap();
             for path in &files.images {
@@ -706,7 +712,7 @@ mod tests {
                 }
                 files.image_bytes.insert(path.clone(), bytes.into());
             }
-            files.dir = files.dir.replace("mods/", "received/");
+            files.dir = files.dir.replace("test-mods/", "received/");
         }
         app.world_mut().insert_resource(Content::from_mods(mods));
         reload_layers(app.world_mut());
@@ -714,12 +720,12 @@ mod tests {
         assert!(
             !block
                 .layers
-                .contains_key("received/defaria/images/stone.png")
+                .contains_key("received/fixture/images/stone.png")
         );
         assert!(
             block
                 .layers
-                .contains_key("received/defaria/images/dirt.png")
+                .contains_key("received/fixture/images/dirt.png")
         );
         for _ in 0..10 {
             app.update();
@@ -745,12 +751,12 @@ mod tests {
         assert!(extra > 0, "nothing is animated");
         assert_eq!(
             size.depth_or_array_layers,
-            base().textures.len() as u32 + extra
+            fixture().textures.len() as u32 + extra
         );
         assert_eq!(texture.texture_descriptor.mip_level_count, 5);
         // The same tiles are kept for the CPU.
         let tiles = &app.world().resource::<BlockTiles>().0;
-        assert_eq!(tiles.len(), base().textures.len());
+        assert_eq!(tiles.len(), fixture().textures.len());
         let size = (TILE_SIZE * TILE_SIZE * 4) as usize;
         assert!(tiles.iter().all(|tile| tile.len() == size));
     }
@@ -780,8 +786,10 @@ mod tests {
         }
         let texture = app.world().resource::<Assets<Image>>().get(&new).unwrap();
         // The stone tile's first pixel is the darkest stone color now.
-        let darkest = base().materials["defaria:stone"].palette.color(0);
-        let tile = base().texture("defaria:stone(rock=defaria:stone)").unwrap() as usize;
+        let darkest = fixture().materials["fixture:stone"].palette.color(0);
+        let tile = fixture()
+            .texture("fixture:stone(rock=fixture:stone)")
+            .unwrap() as usize;
         let per_layer: u32 = (0..mip_levels(TILE_SIZE))
             .map(|mip| (TILE_SIZE >> mip).pow(2) * 4)
             .sum();
@@ -802,7 +810,7 @@ mod tests {
     fn reloading_frames_rebuilds_the_animation_table() {
         let mut app = app();
         built_texture(&mut app);
-        let water = base_texture("water") as usize;
+        let water = fixture_texture("water") as usize;
         let frames = |app: &App| table(app)[water * block_texture::ANIMATION_WORDS];
         let before = frames(&app);
         assert!(before > 2, "water has {before} frames");
@@ -824,7 +832,7 @@ mod tests {
         }
         // Water's first frame is what item icons show: the strip's first.
         let tiles = &app.world().resource::<BlockTiles>().0;
-        let water_palette = base().materials["defaria:water"].palette;
+        let water_palette = fixture().materials["fixture:water"].palette;
         assert_eq!(tiles[water][..4], water_palette.color(2).to_u8_array());
     }
 
@@ -853,7 +861,7 @@ mod tests {
         assert!(first.iter().all(|h| *h == first[0]));
         assert_eq!(
             words(&app, &first[0]),
-            *ModelFaces::new(base()).words,
+            *ModelFaces::new(fixture()).words,
             "the base game's table"
         );
         app.update();
@@ -911,7 +919,7 @@ mod tests {
         assert!(!material_events.modified(&app), "material was rebuilt");
     }
 
-    /// The full-size pixels of base game texture `defaria:<name>` in the
+    /// The full-size pixels of fixture texture `fixture:<name>` in the
     /// built block texture.
     fn tile(app: &App, texture: &Handle<Image>, name: &str) -> Vec<u8> {
         let image = app
@@ -919,7 +927,7 @@ mod tests {
             .resource::<Assets<Image>>()
             .get(texture)
             .unwrap();
-        let layer = defaria_core::content::base_texture(name) as usize;
+        let layer = defaria_core::content::fixture_texture(name) as usize;
         let size = |mip: u32| ((TILE_SIZE >> mip).pow(2) * 4) as usize;
         let per_layer: usize = (0..mip_levels(TILE_SIZE)).map(size).sum();
         let at = layer * per_layer;
@@ -959,11 +967,11 @@ mod tests {
         let missing = app
             .world()
             .resource::<AssetServer>()
-            .load::<Image>("mods/defaria/images/there-is-no-such-image.png");
+            .load::<Image>("test-mods/fixture/images/there-is-no-such-image.png");
         app.world_mut()
             .resource_mut::<BlockMaterial>()
             .layers
-            .insert("mods/defaria/images/stone.png".into(), missing);
+            .insert("test-mods/fixture/images/stone.png".into(), missing);
         let texture = built_texture(&mut app);
         assert_eq!(tile(&app, &texture, "stone"), block_texture::placeholder());
         assert_ne!(tile(&app, &texture, "soil"), block_texture::placeholder());

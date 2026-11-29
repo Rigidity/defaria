@@ -3222,3 +3222,25 @@ by the neighbours' states.
 **When to revisit.** When a block needs a neighbour-dependent shape for
 light or culling, a rule needs more than the six blocks touching it, or
 meshing, physics or crosshair times show the rules.
+
+## One terrain and one kit, the last loaded (2026-11-28)
+
+**Decision.** What the terrain is made of (`terrains/`) and what a new
+player starts with (`kits/`) are mod data, so the engine names no block
+or item. The world uses the last terrain loaded and new players get the
+last kit loaded, so a mod's replaces the base game's. The terrain fills
+fixed roles (grass, dirt, stone, sand, water, tuft and three tree
+shapes) that the generator in Rust decides where to put.
+
+**What's wrong with it.** A world can only have one terrain and one kit,
+chosen by load order rather than by the world; two mods with a terrain
+can't both be played, and nothing says which won. The roles are the
+first planet's: a planet without trees or grass has to fill them anyway.
+
+**What should replace it.** Planets as content: each names its terrain
+(and the generator settings, biomes and features it uses), a world or
+ship's destination picks the planet, and the roles become whatever the
+generator's features ask for.
+
+**When to revisit.** When there's a second planet, or a mod wants its
+own terrain beside the base game's.

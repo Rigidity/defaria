@@ -328,7 +328,7 @@ mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
     use defaria_core::{
-        content::base,
+        content::fixture,
         inventory::{ItemStack, player::new_player},
     };
     use std::time::Duration;
@@ -337,7 +337,7 @@ mod tests {
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .init_resource::<UiTheme>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<AccumulatedMouseScroll>()
@@ -345,7 +345,7 @@ mod tests {
                 100,
             )))
             .add_plugins((defaria_core::hotbar::HotbarPlugin, HotbarUiPlugin));
-        let (inventory, hotbar) = new_player(base());
+        let (inventory, hotbar) = new_player(fixture());
         app.world_mut()
             // In survival, where a slot whose item ran out dims.
             .spawn((
@@ -385,7 +385,7 @@ mod tests {
         player(app).1.0
     }
 
-    const STARTING_COUNT_FOR_TESTS: u32 = defaria_core::inventory::player::STARTING_COUNT;
+    const STARTING_COUNT_FOR_TESTS: u32 = defaria_core::testing::KIT_COUNT;
 
     fn turn(app: &mut App, unit: MouseScrollUnit, y: f32) {
         app.insert_resource(AccumulatedMouseScroll {
@@ -430,10 +430,10 @@ mod tests {
     #[test]
     fn the_slots_show_the_hotbar_and_the_active_slot() {
         let mut app = app();
-        let content = base();
+        let content = fixture();
         let (dirt, lamp) = (
             defaria_core::content::dirt_item(),
-            content.default_item("defaria:lamp").unwrap(),
+            content.default_item("fixture:lamp").unwrap(),
         );
         {
             let (mut inventory, mut hotbar) = player_mut(&mut app);
@@ -461,7 +461,7 @@ mod tests {
                 fluid: None,
             }
         )));
-        let stone = content.default_item("defaria:stone").unwrap();
+        let stone = content.default_item("fixture:stone").unwrap();
         assert!(shown.contains(&(
             0,
             ItemSlot {
@@ -492,7 +492,7 @@ mod tests {
     #[test]
     fn the_hotbar_is_the_local_players() {
         let mut app = app();
-        let lamp = base().default_item("defaria:lamp").unwrap();
+        let lamp = fixture().default_item("fixture:lamp").unwrap();
         let mut other = Hotbar::default();
         other.assign(0, Some(lamp));
         let mob = app
@@ -511,7 +511,7 @@ mod tests {
             .unwrap()
             .1
             .item;
-        assert_eq!(first, base().default_item("defaria:stone"));
+        assert_eq!(first, fixture().default_item("fixture:stone"));
     }
 
     #[test]

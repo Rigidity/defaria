@@ -114,7 +114,7 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{base, block, grass, sand, test_mod},
+        content::{block, fixture, grass, sand, test_mod},
         world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated},
     };
 
@@ -123,7 +123,7 @@ mod tests {
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, SupportPlugin))
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .init_resource::<ChunkMap>()
             .add_message::<VoxelChanged>()
             .add_message::<PropertiesUpdated>()
@@ -169,7 +169,7 @@ mod tests {
         // Grass to bare dirt still holds it.
         let dirt = defaria_core::content::block_with(
             "soil",
-            &[("soil", "defaria:dirt"), ("turf", "none")],
+            &[("soil", "fixture:dirt"), ("turf", "none")],
         );
         edit(&mut app, &[(ground, dirt)]);
         assert_eq!(at(&mut app, tuft), block("tuft"));
@@ -247,7 +247,11 @@ mod tests {
     #[test]
     fn wires_break_when_their_face_goes() {
         let mut app = app();
-        let wire = |on: &str| base().block_state("defaria:wire", &[("on", on)]).unwrap();
+        let wire = |on: &str| {
+            fixture()
+                .block_state("fixture:wire", &[("on", on)])
+                .unwrap()
+        };
         let wall = IVec3::new(3, 4, 3);
         let on_wall = wall + IVec3::Z;
         edit(

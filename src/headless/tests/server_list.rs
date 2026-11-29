@@ -230,6 +230,7 @@ fn a_failed_connect_on_start_exits() {
         timeout: Duration::from_millis(200),
     })
     .insert_resource(defaria_client::session::StartAtMenu)
+    .insert_resource(defaria_core::content::ModsFolder::test())
     .add_plugins((
         crate::headless::default_plugins(false).disable::<bevy::log::LogPlugin>(),
         crate::GamePlugin,

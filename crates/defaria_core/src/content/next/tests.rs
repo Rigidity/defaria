@@ -135,8 +135,8 @@ fn bad_rules_are_errors() {
 /// wire.
 #[test]
 fn a_wire_collides_where_it_bends() {
-    let content = crate::content::base();
-    let wire = |values: &[(&str, &str)]| content.block_state("defaria:wire", values).unwrap();
+    let content = crate::content::fixture();
+    let wire = |values: &[(&str, &str)]| content.block_state("fixture:wire", values).unwrap();
     let below = wire(&[("on", "down"), ("up", "true")]);
     let boxes = |above: BlockState| {
         content
@@ -226,7 +226,7 @@ fn within(inner: &[(Vec2, Vec2)], outer: &[(Vec2, Vec2)]) -> bool {
 /// alone, so this is what keeps the two halves of every joint in step.
 #[test]
 fn joined_conduits_meet() {
-    let content = crate::content::base();
+    let content = crate::content::fixture();
     let mut checked = Vec::new();
     for block in content.blocks.iter().filter(|b| b.is_conduit()) {
         let Some(connections) = &block.connections else {
@@ -296,7 +296,7 @@ fn joined_conduits_meet() {
             }
         }
     }
-    for id in ["defaria:wire", "defaria:pipe", "defaria:tube"] {
+    for id in ["fixture:wire", "fixture:pipe", "fixture:tube"] {
         let joints = checked.iter().filter(|&&c| c == id).count();
         assert!(joints > 100, "only {joints} joints of {id} checked");
     }

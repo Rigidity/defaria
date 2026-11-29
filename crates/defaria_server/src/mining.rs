@@ -152,7 +152,7 @@ mod tests {
     use super::*;
     use defaria_core::player::tests::{local_eyes, put_local_eyes};
     use defaria_core::{
-        content::{base, block},
+        content::{block, fixture},
         testing::{chunk_app, insert_chunk},
         world::Chunk,
     };
@@ -163,7 +163,7 @@ mod tests {
     /// One chunk with a stone at (5, 1, 5) and a dirt at (5, 1, 7), and a
     /// locked camera looking at the stone from three blocks away.
     fn app() -> App {
-        app_with(base().clone(), Duration::from_secs_f32(STEP))
+        app_with(fixture().clone(), Duration::from_secs_f32(STEP))
     }
 
     /// [`app`], with these blocks and this long a frame.
@@ -226,7 +226,7 @@ mod tests {
     /// Frames, after the one the button goes down on, that a block of this
     /// state takes to break.
     fn frames_to_break(state: BlockState) -> usize {
-        let seconds = break_time(base().state(state).hardness);
+        let seconds = break_time(fixture().state(state).hardness);
         (seconds / STEP - 1e-3).ceil() as usize
     }
 
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn stone_takes_about_a_second_per_hardness_point() {
-        assert!(base().state(block("stone")).hardness > 0.0);
+        assert!(fixture().state(block("stone")).hardness > 0.0);
         assert_eq!(break_time(2.0), 1.5);
         assert_eq!(break_time(0.0), 0.0);
     }
@@ -270,10 +270,10 @@ mod tests {
     fn a_property_update_keeps_the_progress() {
         let mut app = app();
         let pos = IVec3::new(5, 1, 5);
-        let content = base();
-        let lone = content.default_state("defaria:pipe").unwrap();
+        let content = fixture();
+        let lone = content.default_state("fixture:pipe").unwrap();
         let joined = content
-            .block_state("defaria:pipe", &[("south", "true")])
+            .block_state("fixture:pipe", &[("south", "true")])
             .unwrap();
         set(&mut app, pos, lone);
         frame(&mut app, true);
@@ -395,7 +395,7 @@ mod tests {
     /// holding on still waits out the delay before the next one.
     #[test]
     fn a_block_with_no_hardness_breaks_at_once() {
-        let mut content = base().clone();
+        let mut content = fixture().clone();
         content.states[block("stone").0 as usize].hardness = 0.0;
         let mut app = app_with(content, Duration::from_secs_f32(STEP));
         let (first, second) = (IVec3::new(5, 1, 5), IVec3::new(6, 1, 5));
@@ -418,7 +418,7 @@ mod tests {
     /// a frame late from rounding.
     #[test]
     fn breaks_on_the_frame_its_time_is_up() {
-        let mut content = base().clone();
+        let mut content = fixture().clone();
         content.states[block("stone").0 as usize].hardness = 1.0;
         // The headless runner's frame: 1/60 s, truncated to whole nanoseconds.
         let mut app = app_with(content, Duration::from_nanos(1_000_000_000 / 60));
@@ -461,7 +461,7 @@ mod tests {
             }
             assert_eq!(at(&mut app, ground), BlockState::AIR, "{mode:?}");
             assert_eq!(at(&mut app, flower), BlockState::AIR, "{mode:?}");
-            let daisy = defaria_core::game_mode::item_for_block(base(), block("daisy")).unwrap();
+            let daisy = defaria_core::game_mode::item_for_block(fixture(), block("daisy")).unwrap();
             let inventory = app.world().get::<Inventory>(player).unwrap();
             let expected = if mode.is_creative() { 0 } else { 1 };
             assert_eq!(inventory.count(daisy), expected, "{mode:?}");
@@ -474,8 +474,8 @@ mod tests {
     fn mining_the_wall_under_a_wire_harvests_it_too() {
         let mut app = app();
         let stone = IVec3::new(5, 1, 5);
-        let wire = base()
-            .block_state("defaria:wire", &[("on", "north")])
+        let wire = fixture()
+            .block_state("fixture:wire", &[("on", "north")])
             .unwrap();
         let on_wall = stone + IVec3::Z;
         set(&mut app, on_wall, wire);
@@ -490,7 +490,7 @@ mod tests {
         }
         assert_eq!(at(&mut app, stone), BlockState::AIR);
         assert_eq!(at(&mut app, on_wall), BlockState::AIR);
-        let item = defaria_core::game_mode::item_for_block(base(), wire).unwrap();
+        let item = defaria_core::game_mode::item_for_block(fixture(), wire).unwrap();
         let inventory = app.world().get::<Inventory>(player).unwrap();
         assert_eq!(inventory.count(item), 1);
     }
@@ -504,11 +504,12 @@ mod tests {
         let flower = ground + IVec3::Y;
         set(&mut app, ground, defaria_core::content::grass());
         set(&mut app, flower, block("daisy"));
-        let grass = defaria_core::game_mode::item_for_block(base(), defaria_core::content::grass())
-            .unwrap();
-        let daisy = defaria_core::game_mode::item_for_block(base(), block("daisy")).unwrap();
+        let grass =
+            defaria_core::game_mode::item_for_block(fixture(), defaria_core::content::grass())
+                .unwrap();
+        let daisy = defaria_core::game_mode::item_for_block(fixture(), block("daisy")).unwrap();
         // Room for the grass and not a gram more.
-        let room = defaria_core::inventory::model::item_weight(base(), grass);
+        let room = defaria_core::inventory::model::item_weight(fixture(), grass);
         let player = defaria_core::player::tests::local(&mut app);
         app.world_mut()
             .entity_mut(player)
@@ -553,10 +554,10 @@ mod tests {
     /// leaves the other. Turning to the other half starts over.
     #[test]
     fn mining_a_double_slab_breaks_the_half_under_the_crosshair() {
-        let content = base();
+        let content = fixture();
         let half = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
-        let bottom = half("defaria:stone_slab", &[("half", "bottom")]);
-        let top = half("defaria:thatch_slab", &[("half", "top")]);
+        let bottom = half("fixture:stone_slab", &[("half", "bottom")]);
+        let top = half("fixture:thatch_slab", &[("half", "top")]);
         let both = content.combine(bottom, top).unwrap();
         let mut app = app();
         let pos = IVec3::new(5, 1, 7);
@@ -581,7 +582,7 @@ mod tests {
             frame(&mut app, false);
         }
         assert_eq!(at(&mut app, pos), bottom);
-        let item = |state| defaria_core::game_mode::item_for_block(base(), state).unwrap();
+        let item = |state| defaria_core::game_mode::item_for_block(fixture(), state).unwrap();
         let inventory = app.world().get::<Inventory>(player).unwrap();
         assert_eq!(inventory.count(item(top)), 1);
         assert_eq!(inventory.count(item(bottom)), 0);
@@ -591,10 +592,10 @@ mod tests {
     /// one to the other starts over, so the second can't break early.
     #[test]
     fn halves_of_one_block_are_mined_separately() {
-        let content = base();
+        let content = fixture();
         let half = |h: &str| {
             content
-                .block_state("defaria:stone_slab", &[("half", h)])
+                .block_state("fixture:stone_slab", &[("half", h)])
                 .unwrap()
         };
         let (bottom, top) = (half("bottom"), half("top"));

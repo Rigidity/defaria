@@ -14,7 +14,7 @@ fn fills_in_the_game_break_unsupported_plants() {
     let script = Script::parse(
         "wait 2\n\
          fill 48 15 48 58 25 58 air\n\
-         fill 50 20 50 52 20 52 soil[turf=defaria:grass]\n\
+         fill 50 20 50 52 20 52 soil[turf=fixture:grass]\n\
          fill 50 21 50 52 21 52 daisy\n\
          fill 55 21 55 55 21 55 daisy\n\
          wait 1\n\

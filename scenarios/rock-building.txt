@@ -5,28 +5,29 @@
 # seams), a view from above onto the slabs' tops, and the inventory
 # filtered to building.
 # Run: cargo headless scenarios/rock-building.txt
+mods test-mods                                            # the engine's test content
 camera 63.5 75 94 0 0
 settle
 wait 2
 fill 55 66 78 72 82 82 air
-fill 57 77 80 60 78 80 cobblestone[rock=defaria:stone]
-fill 57 79 80 60 79 80 cobblestone_slab[rock=defaria:stone]
-fill 62 77 80 65 78 80 stone_bricks[rock=defaria:stone]
-fill 62 79 80 65 79 80 stone_brick_slab[rock=defaria:stone]
-fill 67 77 80 70 78 80 smooth_stone[rock=defaria:stone]
-fill 67 79 80 70 79 80 smooth_stone_slab[rock=defaria:stone]
-fill 57 73 80 60 74 80 cobblestone[rock=defaria:granite]
-fill 57 75 80 60 75 80 cobblestone_slab[rock=defaria:granite]
-fill 62 73 80 65 74 80 stone_bricks[rock=defaria:granite]
-fill 62 75 80 65 75 80 stone_brick_slab[rock=defaria:granite]
-fill 67 73 80 70 74 80 smooth_stone[rock=defaria:granite]
-fill 67 75 80 70 75 80 smooth_stone_slab[rock=defaria:granite]
-fill 57 69 80 60 70 80 cobblestone[rock=defaria:slate]
-fill 57 71 80 60 71 80 cobblestone_slab[rock=defaria:slate]
-fill 62 69 80 65 70 80 stone_bricks[rock=defaria:slate]
-fill 62 71 80 65 71 80 stone_brick_slab[rock=defaria:slate]
-fill 67 69 80 70 70 80 smooth_stone[rock=defaria:slate]
-fill 67 71 80 70 71 80 smooth_stone_slab[rock=defaria:slate]
+fill 57 77 80 60 78 80 cobblestone[rock=fixture:stone]
+fill 57 79 80 60 79 80 cobblestone_slab[rock=fixture:stone]
+fill 62 77 80 65 78 80 stone_bricks[rock=fixture:stone]
+fill 62 79 80 65 79 80 stone_brick_slab[rock=fixture:stone]
+fill 67 77 80 70 78 80 smooth_stone[rock=fixture:stone]
+fill 67 79 80 70 79 80 smooth_stone_slab[rock=fixture:stone]
+fill 57 73 80 60 74 80 cobblestone[rock=fixture:granite]
+fill 57 75 80 60 75 80 cobblestone_slab[rock=fixture:granite]
+fill 62 73 80 65 74 80 stone_bricks[rock=fixture:granite]
+fill 62 75 80 65 75 80 stone_brick_slab[rock=fixture:granite]
+fill 67 73 80 70 74 80 smooth_stone[rock=fixture:granite]
+fill 67 75 80 70 75 80 smooth_stone_slab[rock=fixture:granite]
+fill 57 69 80 60 70 80 cobblestone[rock=fixture:slate]
+fill 57 71 80 60 71 80 cobblestone_slab[rock=fixture:slate]
+fill 62 69 80 65 70 80 stone_bricks[rock=fixture:slate]
+fill 62 71 80 65 71 80 stone_brick_slab[rock=fixture:slate]
+fill 67 69 80 70 70 80 smooth_stone[rock=fixture:slate]
+fill 67 71 80 70 71 80 smooth_stone_slab[rock=fixture:slate]
 wait 3
 screenshot target/scenarios/rock-building/walls.png
 wait 1

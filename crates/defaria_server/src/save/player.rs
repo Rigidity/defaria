@@ -180,21 +180,21 @@ impl ItemNames {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::{content::base, testing::temp_folder};
+    use defaria_core::{content::fixture, testing::temp_folder};
 
     #[test]
     fn items_are_named_with_their_properties() {
-        let content = base();
+        let content = fixture();
         let names = ItemNames::new(content);
-        let lamp = content.default_item("defaria:lamp").unwrap();
-        assert_eq!(names.name(lamp), Some("defaria:lamp"));
-        assert_eq!(names.item("defaria:lamp"), Some(lamp));
-        let pickaxe = content.default_item("defaria:pickaxe").unwrap();
+        let lamp = content.default_item("fixture:lamp").unwrap();
+        assert_eq!(names.name(lamp), Some("fixture:lamp"));
+        assert_eq!(names.item("fixture:lamp"), Some(lamp));
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
         let name = names.name(pickaxe).unwrap();
-        assert!(name.starts_with("defaria:pickaxe["), "{name}");
+        assert!(name.starts_with("fixture:pickaxe["), "{name}");
         assert_eq!(names.item(name), Some(pickaxe));
         // Properties that changed: the default state. Gone: nothing.
-        assert_eq!(names.item("defaria:pickaxe[head=nope]"), Some(pickaxe));
+        assert_eq!(names.item("fixture:pickaxe[head=nope]"), Some(pickaxe));
         assert_eq!(names.item("gone:thing"), None);
     }
 
@@ -212,9 +212,9 @@ mod tests {
             }),
             game_mode: GameMode::Survival,
             active_slot: 3,
-            hotbar: vec![Some("defaria:lamp".into()), None],
+            hotbar: vec![Some("fixture:lamp".into()), None],
             inventory: vec![SavedStack {
-                item: "defaria:stone".into(),
+                item: "fixture:stone".into(),
                 count: 12,
                 fluid: None,
             }],

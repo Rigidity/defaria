@@ -9,6 +9,7 @@
 # shows the pumped water in its bar. It's built in the sky, above where
 # the sea could load, so the pond is the only water in the world.
 # Run: cargo headless scenarios/fluid-network.txt
+mods test-mods                                            # the engine's test content
 camera 28 254 41 0 -40                                    # south of it, looking down
 settle                                                    # so it's loaded, whatever the radius
 wait 5

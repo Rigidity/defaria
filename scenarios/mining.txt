@@ -7,6 +7,7 @@
 # slab's shape. `inspect Cracks` shows the overlay's stage, None once
 # it's hidden.
 # Run: cargo headless scenarios/mining.txt
+mods test-mods                                            # the engine's test content
 wait 5
 fill 20 45 20 30 45 30 planks       # the platform
 fill 24 46 24 24 46 24 stone        # a block to mine

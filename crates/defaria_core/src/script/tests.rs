@@ -14,6 +14,7 @@ use super::*;
 pub(super) fn fixture() -> ScriptSources {
     let sources = ScriptSources::read(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/script-mods"),
+        crate::content::MODS_DIR,
         &["scripted".into(), "other".into(), "stranger".into()],
     );
     assert!(sources.errors.is_empty(), "{:?}", sources.errors);

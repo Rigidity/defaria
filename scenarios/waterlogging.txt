@@ -4,6 +4,7 @@
 # match before and after, since the blocks keep the fluid they leave room
 # for and nothing flows away.
 # Run: cargo headless scenarios/waterlogging.txt
+mods test-mods                                            # the engine's test content
 camera 32 58 44 0 -40
 settle
 fill 18 30 18 46 48 34 stone

@@ -166,17 +166,17 @@ impl Content {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::{Solver, base, block, test_mod};
+    use crate::content::{Solver, block, fixture, test_mod};
 
     fn pipe(content: &Content, joined: &[Direction]) -> BlockState {
         let values: Vec<(&str, &str)> = joined.iter().map(|side| (side.name(), "true")).collect();
-        content.block_state("defaria:pipe", &values).unwrap()
+        content.block_state("fixture:pipe", &values).unwrap()
     }
 
     #[test]
     fn a_connections_property_is_six_sides() {
-        let content = base();
-        let block = content.block("defaria:pipe").unwrap();
+        let content = fixture();
+        let block = content.block("fixture:pipe").unwrap();
         let connections = block.connections.as_ref().unwrap();
         assert_eq!(connections.rule, Rule::Conduit);
         for side in Direction::ALL {
@@ -198,9 +198,9 @@ mod tests {
 
     #[test]
     fn sides_join_neighbours_that_accept_the_rule() {
-        let content = base();
+        let content = fixture();
         let lone = pipe(content, &[]);
-        let wire = content.default_state("defaria:wire").unwrap();
+        let wire = content.default_state("fixture:wire").unwrap();
         let stone = block("stone");
         let around = |east, west, up| {
             move |side| match side {
@@ -215,16 +215,16 @@ mod tests {
         assert_eq!(state, pipe(content, &[Direction::East]));
         // Pipes of other metals join too.
         let copper = content
-            .block_state("defaria:pipe", &[("metal", "defaria:copper")])
+            .block_state("fixture:pipe", &[("metal", "fixture:copper")])
             .unwrap();
         let state = content.connected(copper, around(lone, lone, Some(lone)));
         assert_eq!(
             state,
             content
                 .block_state(
-                    "defaria:pipe",
+                    "fixture:pipe",
                     &[
-                        ("metal", "defaria:copper"),
+                        ("metal", "fixture:copper"),
                         ("east", "true"),
                         ("west", "true"),
                         ("up", "true"),
@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(
             state,
             content
-                .block_state("defaria:wire", &[("east", "true"), ("up", "true")])
+                .block_state("fixture:wire", &[("east", "true"), ("up", "true")])
                 .unwrap()
         );
     }
@@ -253,7 +253,7 @@ mod tests {
     /// and not when its neighbour isn't loaded, which otherwise keeps it.
     #[test]
     fn blocked_sides_never_join() {
-        let content = base();
+        let content = fixture();
         let lone = pipe(content, &[]);
         let joined = pipe(content, &[Direction::East, Direction::Up]);
         let neighbour = |side| (side != Direction::Up).then_some(lone);
@@ -367,12 +367,12 @@ mod tests {
 
     #[test]
     fn base_conduits_carry_their_metals_stats() {
-        let content = base();
+        let content = fixture();
         let kind = |id: &str| content.network(id).unwrap();
         let ids: Vec<&str> = content.networks.iter().map(|n| n.id.as_str()).collect();
-        assert_eq!(ids, ["defaria:electric", "defaria:fluid", "defaria:item"]);
+        assert_eq!(ids, ["fixture:electric", "fixture:fluid", "fixture:item"]);
         assert_eq!(
-            content.networks[kind("defaria:fluid")].solver,
+            content.networks[kind("fixture:fluid")].solver,
             Solver::Fluid
         );
         let conduit = |id: &str, values: &[(&str, &str)]| {
@@ -381,32 +381,32 @@ mod tests {
                 .unwrap()
                 .clone()
         };
-        let iron = conduit("defaria:pipe", &[]);
-        assert_eq!(iron.network, kind("defaria:fluid"));
+        let iron = conduit("fixture:pipe", &[]);
+        assert_eq!(iron.network, kind("fixture:fluid"));
         assert_eq!(iron.group, None);
         assert_eq!((iron.capacity, iron.throughput), (0.5, 1.0));
-        let gold = conduit("defaria:pipe", &[("metal", "defaria:gold"), ("up", "true")]);
+        let gold = conduit("fixture:pipe", &[("metal", "fixture:gold"), ("up", "true")]);
         assert_eq!((gold.capacity, gold.throughput), (0.5, 1.5));
-        let copper = conduit("defaria:wire", &[]);
-        assert_eq!(copper.network, kind("defaria:electric"));
+        let copper = conduit("fixture:wire", &[]);
+        assert_eq!(copper.network, kind("fixture:electric"));
         assert_eq!((copper.capacity, copper.throughput), (0.0, 1000.0));
-        let iron_wire = conduit("defaria:wire", &[("metal", "defaria:iron")]);
+        let iron_wire = conduit("fixture:wire", &[("metal", "fixture:iron")]);
         assert!((iron_wire.throughput - 170.0).abs() < 1e-3);
-        let tube = conduit("defaria:tube", &[]);
-        assert_eq!(tube.network, kind("defaria:item"));
+        let tube = conduit("fixture:tube", &[]);
+        assert_eq!(tube.network, kind("fixture:item"));
         assert_eq!((tube.capacity, tube.throughput), (1.0, 4.0));
         assert_eq!(content.conduit(block("stone")), None);
         // Each connects by its conduit.
-        let pipe = content.default_state("defaria:pipe").unwrap();
+        let pipe = content.default_state("fixture:pipe").unwrap();
         assert_eq!(
             content.joins(pipe),
             Some(Joins::Network {
-                kind: kind("defaria:fluid"),
+                kind: kind("fixture:fluid"),
                 group: None
             })
         );
         assert!(content.accepts(pipe, content.joins(pipe).unwrap(), Direction::Up));
-        let tube = content.default_state("defaria:tube").unwrap();
+        let tube = content.default_state("fixture:tube").unwrap();
         assert!(!content.accepts(tube, content.joins(pipe).unwrap(), Direction::Up));
     }
 

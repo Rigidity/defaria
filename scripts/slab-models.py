@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Writes the six slab models, assets/mods/defaria/models/slab_{half}.json5.
+"""Writes the six slab models, assets/test-mods/fixture/models/slab_{half}.json5.
 
 Each face gets the UVs a full cube's face has at the same place, so halves
 side by side or in one voxel line up. Run: scripts/slab-models.py
 """
 import sys
-out = sys.argv[1] if len(sys.argv) > 1 else "assets/mods/defaria/models"
+out = sys.argv[1] if len(sys.argv) > 1 else "assets/test-mods/fixture/models"
 H = 0.5
 halves = {
   "bottom": ((0,0,0),(1,H,1),"down","The bottom half of a block.",""),

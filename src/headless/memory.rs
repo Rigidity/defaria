@@ -303,7 +303,7 @@ mod tests {
     fn world_with(chunks: Vec<(IVec3, Chunk)>) -> World {
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
-        world.insert_resource(defaria_core::content::base().clone());
+        world.insert_resource(defaria_core::content::fixture().clone());
         world.init_resource::<ChunkMap>();
         world.init_resource::<Messages<defaria_core::world::VoxelChanged>>();
         world.init_resource::<Messages<defaria_core::world::FluidChanged>>();

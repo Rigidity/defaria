@@ -3,7 +3,9 @@
 Everything you can see in the world (blocks, items, the models and textures
 they're drawn with, and the colors those textures use) is defined in
 [JSON5](https://json5.org) files, grouped into mods. The base game is a mod
-too: `assets/mods/defaria/` is the best example of every file kind below.
+too, `assets/mods/defaria/`, though it only has the terrain's blocks for
+now; the test mods' `assets/test-mods/fixture/` (see [Tests and the test
+mods](#tests-and-the-test-mods)) has an example of every file kind below.
 
 Mods load once, at startup. A broken file is logged as an error naming the
 file (and the line, for syntax errors) and left out, along with anything
@@ -25,6 +27,8 @@ assets/mods/<folder>/
   networks/          kinds of network conduits form
   recipes/           what recipe machines take, make and need
   reactions/         what fluids do where they meet
+  terrains/          the blocks the world is generated of
+  kits/              what a new player starts with
   scripts/           Luau scripts, see scripting.md
 ```
 
@@ -92,7 +96,6 @@ is 16×16 and grayscale: it may use only the 8 gray levels
 `0, 36, 73, 109, 146, 182, 219, 255`, plus transparency. Each level is an
 index into a palette, so an image is shape and shading only, and one image
 can be stone in one texture and copper in another.
-`scripts/gray-layer.py` turns any 16×16 image into one.
 
 An image can also be a strip of animation frames: 16 wide, with frames of
 16×16 stacked down it, the first on top. A texture using one needs an
@@ -138,9 +141,8 @@ Every material needs both.
 (blocks and items average them over their materials). A name is lowercase
 letters, digits and `_`, and isn't `hardness` or `weight`; a value is at
 least 0. Names aren't qualified with the mod: a mod's materials give the
-same stats the base game's do, so its metals work in the base game's
-wires. A mod adding stats of its own should start their names with its id
-(`mymod_mana`) so they don't clash. The base game's:
+same stats another mod's do, so its metals work in that mod's wires. A mod adding stats of its own should start their names with its id
+(`mymod_mana`) so they don't clash. The test mods' (`assets/test-mods/fixture`):
 
 | Stat | Meaning | Materials |
 |---|---|---|
@@ -543,7 +545,7 @@ behind. Any fluid works, not just water.
 }
 ```
 
-The base game gives slabs half their voxel, and plants all of it. The
+The test mods give slabs half their voxel, and plants all of it. The
 fluid is drawn in the part of the voxel the block doesn't cover: a slab's
 half full of water reaches the top of its voxel, so the pond's surface
 runs on unbroken over it, and less stands that much higher than the
@@ -690,7 +692,7 @@ a model for each of the 64 ways its arms can go:
     { when: { down: "true" }, model: "pipe_arm", rotate: [270, 0, 0] },
     // ...and the middle cube's faces on the sides it isn't joined on,
     // `pipe_cap`, each part's `when` naming several properties; the
-    // base game's blocks/pipe.json5 has them all.
+    // test mods' blocks/pipe.json5 has them all.
   ],
 }
 ```
@@ -891,8 +893,8 @@ the item doesn't carry a value that placing picks.
 `replaceable: true` makes a block one that placing replaces, as it does
 air (with or without fluid in it): a block placed against it goes into
 its voxel instead of beside it, and a block placed beside another can go
-where it stands. The plants in the base game are, so you can build over
-a meadow.
+where it stands. The test mods' plants are, so you can build over a
+meadow.
 
 ```json5
 // blocks/tuft.json5 (in part)
@@ -938,7 +940,7 @@ The voxel is then one block made of both: it covers every side, so it
 hides its neighbours' faces, stops light and shades corners like a full
 block, and has no room for fluid. Each half's faces are drawn, but not
 the two between them, so their models should show the part of the
-texture a full block's face would there (the base game's `slab_{half}`
+texture a full block's face would there (the test mods' `slab_{half}`
 models do), to leave no seam where the halves meet. The crosshair picks
 the half it's on, and mining breaks that half alone, giving its item and
 leaving the other. It glows as brightly as the brighter half, and dims
@@ -1247,7 +1249,7 @@ Every field is optional; `machine: {}` is a machine with nothing.
   for recipes or scripts leave `use` out and are made active by those.
   **`max_generate`**, also 0 if left out, is the most the machine's
   [script](scripting.md#machines) may make each second, for a generator
-  whose output depends on its surroundings (the base game's solar panel
+  whose output depends on its surroundings (the test mods' solar panel
   makes up to 60 W as the sky above it allows). Without it a script
   can't make energy.
 - **`tanks`**: each by name, with a **`capacity`** in blocks of fluid and
@@ -1385,7 +1387,7 @@ creative too; the hotbar names the kind, and the click picks which one.
 
 `script` names a [Luau script](scripting.md) whose `on_use` hook runs
 when a player uses the item (right click with it in hand) instead of
-placing its block. The base game's Moss turns bare stone mossy.
+placing its block. The test mods' Moss turns bare stone mossy.
 
 Inventories count items, limited only by weight, so any number of an
 item fits in one entry. A `unique` item is the exception: every copy is
@@ -1504,7 +1506,7 @@ Machines meet the world's fluid through stats:
 A machine with a `level` property, whose values are numbers from `0`,
 has it set to how full its first tank is (rounded up, so any fluid
 shows), and one with a `fluid` property to the fluid it holds, where the
-fluid's name (without its mod) is one of its values. The base game's
+fluid's name (without its mod) is one of its values. The test mods'
 tank draws its sight glass from them:
 
 ```json5
@@ -1554,7 +1556,7 @@ weakest conduit's (a copper wire passes 1000 W, an iron one 170 W), so
 one iron wire anywhere limits the whole network. A frozen network moves
 nothing, so its batteries keep their charge. A mod can add a kind on any of
 them, a steam network on the `fluid` solver say, and conduits on it join
-only each other. The base game's kinds are `electric`, `fluid` and
+only each other. The test mods' kinds are `electric`, `fluid` and
 `item`, with wires, pipes and tubes.
 
 On an `item` network, items move straight from one machine's slots to
@@ -1590,7 +1592,7 @@ that it can't smelt.
 
 - **`type`** is a plain name (lowercase letters, digits and `_`), not an
   id: any mod's recipes of a type run in every machine of that type, so a
-  mod's `smelting` recipes work in the base game's furnace.
+  mod's `smelting` recipes work in another mod's furnace.
 - **`inputs`** (at least one) are each an item or a fluid:
   - `{ item, when, count }`: `count` (default 1, at most 64) of an item.
     **`when`** says what its properties must be, as a variant's `when`
@@ -1693,6 +1695,69 @@ same pair, either way round, is an error.
 What a reaction uses up is the only fluid flow ever loses, besides what
 blocks placed into fluid delete, having nowhere to push it; the headless
 `fluids` report counts both (`displaced` and `reacted`).
+
+## Terrain
+
+`terrains/<name>.json5`: the blocks the engine's terrain generator builds
+the world of. The generator decides the shape of the land, where water
+and trees go and the shapes trees grow in; the terrain says what each part
+is made of. The last terrain loaded is the world's, so a mod's replaces
+the base game's. With none, the world is air and isn't saved.
+
+```json5
+// terrains/terrain.json5
+{
+  grass: { block: "soil", properties: { soil: "dirt", turf: "grass" } }, // the top
+  dirt: { block: "soil", properties: { soil: "dirt", turf: "none" } },   // a few blocks under it
+  stone: { block: "stone" },                                             // everything deeper
+  sand: { block: "soil", properties: { soil: "sand", turf: "none" } },   // shores and sea beds
+  water: { block: "water" },                                             // up to sea level
+  tuft: { block: "tuft" },                                               // here and there on the grass
+  trees: {
+    // A short trunk and a round crown.
+    broad: {
+      log: { block: "log", properties: { wood: "oak", axis: "y" } },
+      leaves: { block: "leaves", properties: { wood: "oak" } },
+    },
+    slender: { log: { ... }, leaves: { ... } },  // a tall, thin trunk, a small crown
+    conifer: { log: { ... }, leaves: { ... } },  // a tall, narrow cone of tiers
+  },
+}
+```
+
+Each is a block state: a `block` and the values of the `properties` it
+doesn't leave at their defaults. A material property's value is a
+material id, which can leave out the mod when it's the terrain's own.
+
+## Kits
+
+`kits/<name>.json5`: what a new player starts with. The last kit loaded
+is the one they get; with none, they start with nothing.
+
+```json5
+// kits/kit.json5
+{
+  hotbar: [
+    { item: "stone", count: 64 },
+    { item: "soil", properties: { soil: "dirt", turf: "grass" }, count: 64 },
+  ],
+}
+```
+
+`hotbar` fills the hotbar from slot 1, at most nine items, and the player
+has `count` (default 1) of each. `properties` are the item's, as in a
+recipe's outputs.
+
+## Tests and the test mods
+
+The engine's tests and most scenarios don't play the base game: they play
+the test mods in `assets/test-mods/`, whose `fixture` mod is a frozen copy
+of what the base game had when they stopped using it (machines, conduits,
+lamps, slabs, plants, tools and their art). So the base game can change
+freely without breaking them. The `fixture` mod isn't loaded in play;
+`--mods test-mods` plays it, and a scenario whose first line is
+`mods test-mods` runs on it. Change it when a test needs something new,
+not to follow the base game.
 
 ## Multiplayer
 

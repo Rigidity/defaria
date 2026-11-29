@@ -766,7 +766,7 @@ mod tests {
             "both",
             &[("images/a.png", ""), ("scripts/s.luau", "return 1")],
         );
-        let stone = defaria_core::content::mods_dir().join("defaria/images/stone.png");
+        let stone = defaria_core::content::assets_dir().join("test-mods/fixture/images/stone.png");
         let png = std::fs::read(stone).unwrap();
         shared.image_bytes.insert("images/a.png".into(), png.into());
         let content = content(vec![
@@ -790,11 +790,11 @@ mod tests {
         assert_eq!(again.hash(), package.hash());
     }
 
-    /// The base game's mods, read from disk, can be sent.
+    /// The test mods, read from disk, can be sent.
     #[test]
-    fn the_base_game_can_be_sent() {
-        let offer = Offer::new(defaria_core::content::base()).unwrap();
-        assert_eq!(offer.entries[0].id, "defaria");
+    fn mods_read_from_disk_can_be_sent() {
+        let offer = Offer::new(defaria_core::content::fixture()).unwrap();
+        assert_eq!(offer.entries[0].id, "fixture");
         let package = offer.package(offer.entries[0].hash).unwrap();
         assert!(package.files.contains_key("images/stone.png"));
         assert!(!package.files.keys().any(|path| path.ends_with(".md")));
@@ -950,9 +950,10 @@ mod tests {
             .insert("blocks/x.json5".into(), deep.into_bytes());
         assert!(package.check().unwrap_err().contains("deep"));
         package.files.remove("blocks/x.json5");
-        let mut png =
-            std::fs::read(defaria_core::content::mods_dir().join("defaria/images/stone.png"))
-                .unwrap();
+        let mut png = std::fs::read(
+            defaria_core::content::assets_dir().join("test-mods/fixture/images/stone.png"),
+        )
+        .unwrap();
         png[20..24].copy_from_slice(&(1u32 << 30).to_be_bytes());
         package.files.insert("images/a.png".into(), png);
         assert!(package.check().unwrap_err().contains("images/a.png"));

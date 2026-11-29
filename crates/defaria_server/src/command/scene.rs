@@ -6,7 +6,10 @@ use bevy::prelude::*;
 
 use super::super::block_entity::BlockEntities;
 use defaria_core::{
-    content::{BlockState, Content, FULL_FLUID, ItemState, PART_SEPARATOR, StateName},
+    content::{
+        BlockState, Content, FULL_FLUID, ItemState, PART_SEPARATOR, Property, StateName,
+        property_values, str_pairs,
+    },
     fluid_container,
     hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, ItemStack},
@@ -16,27 +19,51 @@ use defaria_core::{
     world::{VoxelFluid, Voxels},
 };
 
-/// The state name `name` (see [`StateName`]), its id qualified with
-/// `defaria:` if it has no mod.
-fn split_name(name: &str) -> Result<StateName, String> {
+/// The state name `name` (see [`StateName`]). An id with no mod is the
+/// first mod's, in load order, for which `exists` says there's one of that
+/// name, so `stone` is the base game's (or the test mods') stone.
+fn split_name(
+    content: &Content,
+    name: &str,
+    exists: impl Fn(&str) -> bool,
+) -> Result<StateName, String> {
     let mut parsed = StateName::parse(name)?;
-    if !parsed.id.contains(':') {
-        parsed.id = format!("defaria:{}", parsed.id);
+    if !parsed.id.contains(':')
+        && let Some(id) = (content.mods.iter())
+            .map(|m| format!("{}:{}", m.id, parsed.id))
+            .find(|id| exists(id))
+    {
+        parsed.id = id;
     }
     Ok(parsed)
 }
 
 /// The item state `name` means, named as for [`fill_state`].
 pub fn item_state(content: &Content, name: &str) -> Result<ItemState, String> {
-    let parsed = split_name(name)?;
+    let parsed = split_name(content, name, |id| content.item(id).is_some())?;
     let id = &parsed.id;
     let item = content.item(id).ok_or_else(|| format!("no item `{id}`"))?;
-    item.state(&parsed.pairs())
+    let values = values(&parsed, &item.properties)?;
+    item.state(&str_pairs(&values))
         .ok_or_else(|| format!("item `{id}` has no state `{name}`"))
 }
 
-/// The state `name` means: a block id (the base game's without
-/// `defaria:`), with `[property=value,…]` setting some of its properties;
+/// `parsed`'s property values, checked against `properties`, a material
+/// with no mod taken to be the block's or item's own mod's
+/// (`soil[soil=dirt]`). An error names what's wrong after its id.
+fn values(parsed: &StateName, properties: &[Property]) -> Result<Vec<(String, String)>, String> {
+    let namespace = parsed
+        .id
+        .split_once(':')
+        .map_or("", |(namespace, _)| namespace);
+    let values = parsed.values.iter().map(|(k, v)| (k, v));
+    property_values(properties, values, namespace)
+        .map_err(|error| format!("`{}` {error}", parsed.id))
+}
+
+/// The state `name` means: a block id (with no mod, the first mod's that
+/// has one so named), with `[property=value,…]` setting some of its
+/// properties (a material with no mod being the block's mod's);
 /// or two halves joined by a `+`, for the voxel of both
 /// (`stone_slab[half=bottom]+planks_slab[half=top]`).
 pub fn fill_state(content: &Content, name: &str) -> Result<BlockState, String> {
@@ -46,13 +73,14 @@ pub fn fill_state(content: &Content, name: &str) -> Result<BlockState, String> {
             .combine(low, high)
             .ok_or_else(|| format!("`{name}`: those two halves don't fit in one voxel"));
     }
-    let parsed = split_name(name)?;
+    let parsed = split_name(content, name, |id| content.block(id).is_some())?;
     let id = &parsed.id;
     let block = content
         .block(id)
         .ok_or_else(|| format!("no block `{id}`"))?;
+    let values = values(&parsed, &block.properties)?;
     block
-        .state(&parsed.pairs())
+        .state(&str_pairs(&values))
         .ok_or_else(|| format!("block `{id}` has no state `{name}`"))
 }
 

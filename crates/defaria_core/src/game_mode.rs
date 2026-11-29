@@ -111,20 +111,20 @@ pub fn harvest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::{base, block};
+    use crate::content::{block, fixture};
 
     #[test]
     fn blocks_break_into_their_items() {
-        let content = base();
+        let content = fixture();
         let stone = block("stone");
         assert_eq!(
             item_for_block(content, stone),
-            content.default_item("defaria:stone")
+            content.default_item("fixture:stone")
         );
         // A log on its side gives the same log as one standing up.
-        let log = content.block("defaria:log").unwrap();
+        let log = content.block("fixture:log").unwrap();
         let birch = log
-            .state(&[("axis", "x"), ("wood", "defaria:birch")])
+            .state(&[("axis", "x"), ("wood", "fixture:birch")])
             .unwrap();
         let item = item_for_block(content, birch).unwrap();
         let places = content.item_state(item).unwrap().block.unwrap();
@@ -134,19 +134,19 @@ mod tests {
                 .values
                 .iter()
                 .find(|(k, _)| k == "wood"),
-            Some(&("wood".to_owned(), "defaria:birch".to_owned()))
+            Some(&("wood".to_owned(), "fixture:birch".to_owned()))
         );
         assert_eq!(item_for_block(content, BlockState::AIR), None);
         assert_eq!(
-            item_for_block(content, content.default_state("defaria:water").unwrap()),
+            item_for_block(content, content.default_state("fixture:water").unwrap()),
             None
         );
     }
 
     #[test]
     fn survival_uses_items_up_and_creative_doesnt() {
-        let content = base();
-        let stone = content.default_item("defaria:stone").unwrap();
+        let content = fixture();
+        let stone = content.default_item("fixture:stone").unwrap();
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::one(stone));
         assert!(use_up(GameMode::Creative, Some(&mut inventory), stone));
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn survival_harvests_what_fits() {
-        let content = base();
+        let content = fixture();
         let stone = block("stone");
         let item = item_for_block(content, stone).unwrap();
         let each = crate::inventory::model::item_weight(content, item);

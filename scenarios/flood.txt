@@ -5,6 +5,7 @@
 # frame by frame. It needs the default radius: at CI's the water lands in
 # chunks that aren't loaded.
 # Run: cargo headless scenarios/flood.txt
+mods test-mods                                            # the engine's test content
 camera 80 260 -40 180 -45
 settle
 fill 0 199 0 159 199 159 stone

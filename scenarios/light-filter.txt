@@ -5,23 +5,24 @@
 # the lake, under water looking down the steps and back up them from the
 # deep end, and beside the tree, with the player's light off.
 # Run: cargo headless scenarios/light-filter.txt
+mods test-mods                                            # the engine's test content
 wait 5
-fill 20 45 16 60 45 50 soil[turf=defaria:grass]
+fill 20 45 16 60 45 50 soil[turf=fixture:grass]
 # The lake's basin: stone, with a sand floor stepping down along x.
 fill 40 30 22 57 45 42 stone
-fill 41 44 23 42 44 41 soil[soil=defaria:sand]
+fill 41 44 23 42 44 41 soil[soil=fixture:sand]
 fill 41 45 23 42 45 41 water
-fill 43 42 23 44 42 41 soil[soil=defaria:sand]
+fill 43 42 23 44 42 41 soil[soil=fixture:sand]
 fill 43 43 23 44 45 41 water
-fill 45 40 23 46 40 41 soil[soil=defaria:sand]
+fill 45 40 23 46 40 41 soil[soil=fixture:sand]
 fill 45 41 23 46 45 41 water
-fill 47 38 23 48 38 41 soil[soil=defaria:sand]
+fill 47 38 23 48 38 41 soil[soil=fixture:sand]
 fill 47 39 23 48 45 41 water
-fill 49 36 23 50 36 41 soil[soil=defaria:sand]
+fill 49 36 23 50 36 41 soil[soil=fixture:sand]
 fill 49 37 23 50 45 41 water
-fill 51 34 23 52 34 41 soil[soil=defaria:sand]
+fill 51 34 23 52 34 41 soil[soil=fixture:sand]
 fill 51 35 23 52 45 41 water
-fill 53 31 23 56 31 41 soil[soil=defaria:sand]
+fill 53 31 23 56 31 41 soil[soil=fixture:sand]
 fill 53 32 23 56 45 41 water
 # A tree with a wide canopy, three leaves thick.
 fill 26 46 30 26 51 30 log

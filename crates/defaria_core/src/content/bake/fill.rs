@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn names_default_to_the_id_in_title_case() {
-        assert_eq!(title_case("defaria:grass_top"), "Grass top");
-        assert_eq!(title_case("defaria:ores/iron_ore"), "Iron ore");
+        assert_eq!(title_case("fixture:grass_top"), "Grass top");
+        assert_eq!(title_case("fixture:ores/iron_ore"), "Iron ore");
     }
 }

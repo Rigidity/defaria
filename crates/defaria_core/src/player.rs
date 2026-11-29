@@ -683,7 +683,7 @@ pub mod tests {
 
     use super::*;
     use crate::{
-        content::{BlockState, base, block},
+        content::{BlockState, block, fixture},
         physics::{PhysicsPlugin, STEP},
         testing::insert_chunk,
         world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap},
@@ -695,7 +695,7 @@ pub mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, PhysicsPlugin, PlayerPlugin))
             .insert_resource(TimeUpdateStrategy::ManualDuration(frame))
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .init_resource::<ChunkMap>()
             .init_resource::<HeldKeys>()
             .add_systems(

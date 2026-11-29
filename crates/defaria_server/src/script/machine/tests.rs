@@ -114,7 +114,7 @@ function on_tick(m)
     m.data.sky = light.sky
     m.data.red = light.red
     m:set_active(light.sky > 10)
-    local iron = world.material_def("defaria:iron")
+    local iron = world.material_def("fixture:iron")
     m.data.iron = iron.name
     m.data.metal = table.find(iron.tags, "metal") ~= nil
     m.data.nothing = world.material_def("nowhere") == nil
@@ -134,15 +134,15 @@ end
 
 fn machine_file(script: &str, machine: &str, data: &str) -> String {
     format!(
-        r#"{{ model: "defaria:cube", textures: {{ all: "defaria:lamp" }}, script: "{script}",
+        r#"{{ model: "fixture:cube", textures: {{ all: "fixture:lamp" }}, script: "{script}",
             block_entity: {{ data: {{ {data} }} }}, machine: {{ {machine} }} }}"#
     )
 }
 
 const PORTS: &str =
-    r#"ports: [{ faces: ["east", "west"], network: "defaria:electric", role: "consume" }]"#;
+    r#"ports: [{ faces: ["east", "west"], network: "fixture:electric", role: "consume" }]"#;
 
-/// The base game and mod `test`, with a machine for each script.
+/// The fixture and mod `test`, with a machine for each script.
 fn mods() -> Vec<ModFiles> {
     let counter = machine_file(
         "counter",
@@ -159,7 +159,7 @@ fn mods() -> Vec<ModFiles> {
     let mover = machine_file(
         "mover",
         &format!(
-            "{PORTS}, energy: {{ capacity: 10, max_in: 10 }}, tanks: {{ a: {{ capacity: 4 }}, b: {{ capacity: 4, accepts: [\"defaria:water\"] }} }}, slots: {{ input: 1, output: 2 }}"
+            "{PORTS}, energy: {{ capacity: 10, max_in: 10 }}, tanks: {{ a: {{ capacity: 4 }}, b: {{ capacity: 4, accepts: [\"fixture:water\"] }} }}, slots: {{ input: 1, output: 2 }}"
         ),
         "drawn: 0, moved: 0, poured: 0, items: 0",
     );
@@ -434,7 +434,7 @@ fn fluid_at(app: &mut App, pos: IVec3) -> u64 {
 }
 
 fn stone() -> ItemState {
-    content().default_item("defaria:stone").unwrap()
+    content().default_item("fixture:stone").unwrap()
 }
 
 /// Fluid drawn from the world, moved between tanks and poured back out,
@@ -447,7 +447,7 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
     let (below, above) = (at - IVec3::Y, at + IVec3::Y);
     set(
         &mut app,
-        &[(at, block("test:mover")), (below, block("defaria:water"))],
+        &[(at, block("test:mover")), (below, block("fixture:water"))],
     );
     let e = entity(&app, at);
     app.world_mut()
@@ -458,7 +458,7 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
         .insert(content(), ItemStack::new(stone(), 12));
     let total = |app: &mut App| {
         let tanks = app.world().get::<Tanks>(entity(app, at)).unwrap().clone();
-        fluid_at(app, below) + fluid_at(app, above) + tanks.total("defaria:water")
+        fluid_at(app, below) + fluid_at(app, above) + tanks.total("fixture:water")
     };
     assert_eq!(total(&mut app), FULL_FLUID as u64);
     for _ in 0..12 {
@@ -480,7 +480,7 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
         Some(ItemStack::new(stone(), 12))
     );
     assert_eq!(int(&app, at, "items"), 12);
-    assert_eq!(data(&app, at)["first"], Value::Text("defaria:stone".into()));
+    assert_eq!(data(&app, at)["first"], Value::Text("fixture:stone".into()));
     assert_eq!(int(&app, at, "slots"), 2);
     assert_eq!(int(&app, at, "ports"), 2);
 }
@@ -618,7 +618,7 @@ fn a_machine_on_a_frozen_network_doesnt_tick() {
     app.update();
     let at = v(12, 4, 4);
     let mut voxels = vec![(at, block("test:counter"))];
-    voxels.extend((13..20).map(|x| (v(x, 4, 4), block("defaria:wire"))));
+    voxels.extend((13..20).map(|x| (v(x, 4, 4), block("fixture:wire"))));
     set(&mut app, &voxels);
     ticks(&mut app, 2);
     let saved = unload_chunk(&mut app, IVec3::X);
@@ -640,9 +640,9 @@ fn finishing_a_recipe_runs_on_recipe_finished() {
     let at = v(4, 4, 4);
     set(&mut app, &[(at, block("test:oven"))]);
     let ore = content()
-        .item("defaria:stone")
+        .item("fixture:stone")
         .unwrap()
-        .state(&[("ore", "defaria:iron")])
+        .state(&[("ore", "fixture:iron")])
         .unwrap();
     let e = entity(&app, at);
     app.world_mut()
@@ -660,7 +660,7 @@ fn finishing_a_recipe_runs_on_recipe_finished() {
     let data = data(&app, at);
     assert_eq!(
         data["last"],
-        Value::Text("defaria:smelt_ore[ore=defaria:iron]".into())
+        Value::Text("fixture:smelt_ore[ore=fixture:iron]".into())
     );
     assert_eq!(data["kind"], Value::Text("smelting".into()));
     // Its script can't put the ingot in the input, as a tube or the
@@ -688,9 +688,9 @@ fn recipe_hooks_share_a_ticks_steps() {
             .collect::<Vec<_>>(),
     );
     let ore = content()
-        .item("defaria:stone")
+        .item("fixture:stone")
         .unwrap()
-        .state(&[("ore", "defaria:iron")])
+        .state(&[("ore", "fixture:iron")])
         .unwrap();
     for &pos in &ovens {
         let e = entity(&app, pos);
@@ -734,9 +734,9 @@ fn a_replaced_machine_doesnt_get_the_old_ones_recipe_hook() {
             .collect::<Vec<_>>(),
     );
     let ore = content()
-        .item("defaria:stone")
+        .item("fixture:stone")
         .unwrap()
-        .state(&[("ore", "defaria:iron")])
+        .state(&[("ore", "fixture:iron")])
         .unwrap();
     for &pos in &ovens {
         let e = entity(&app, pos);

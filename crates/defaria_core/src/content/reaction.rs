@@ -102,13 +102,13 @@ impl Content {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::{base, block};
+    use crate::content::{block, fixture};
 
-    /// The base game's lava turns to stone where it meets water, either
+    /// The fixture's lava turns to stone where it meets water, either
     /// way round, using up a quarter of a block of the water.
     #[test]
     fn lava_and_water_react_into_stone() {
-        let content = base();
+        let content = fixture();
         for (a, b) in [("lava", "water"), ("water", "lava")] {
             let reaction = content.reaction(block(a), block(b)).expect("they react");
             assert_eq!(reaction.fluid, content.state(block("lava")).block);
@@ -135,8 +135,8 @@ mod tests {
     /// wrong.
     #[test]
     fn bad_reactions_are_errors() {
-        let content = base();
-        let bake = |def: ReactionDef| bake_reaction("test:r", "defaria", &def, content);
+        let content = fixture();
+        let bake = |def: ReactionDef| bake_reaction("test:r", "fixture", &def, content);
         assert!(bake(def("lava", "water", "stone", 0.5, 0.25)).is_ok());
         for (bad, says) in [
             (def("stone", "water", "stone", 0.5, 0.25), "isn't a fluid"),
@@ -159,15 +159,15 @@ mod tests {
     /// is an error.
     #[test]
     fn two_fluids_react_one_way_only() {
-        let mut content = base().clone();
+        let mut content = fixture().clone();
         let again = bake_reaction(
             "test:again",
-            "defaria",
+            "fixture",
             &def("water", "lava", "stone", 0.5, 0.25),
             &content,
         )
         .unwrap();
         let error = content.add_reaction(again).unwrap_err();
-        assert!(error.contains("defaria:lava_water"), "{error}");
+        assert!(error.contains("fixture:lava_water"), "{error}");
     }
 }

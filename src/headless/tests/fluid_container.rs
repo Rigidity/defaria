@@ -6,7 +6,7 @@ use defaria_client::ui::{
     slot::{hotbar_fluid, slot_fluid},
 };
 use defaria_core::{
-    content::{Content, FULL_FLUID, ItemState, base, block},
+    content::{Content, FULL_FLUID, ItemState, block, fixture},
     inventory::{Inventory, ItemStack, model::ItemData},
     machine::Tanks,
     player::LocalPlayer,
@@ -16,11 +16,11 @@ use defaria_server::block_entity::BlockEntities;
 
 use crate::headless::{Script, run_more, settle, test_game};
 
-const WATER: &str = "defaria:water";
+const WATER: &str = "fixture:water";
 const FULL: u64 = FULL_FLUID as u64;
 
 fn bucket() -> ItemState {
-    base().default_item("defaria:bucket").unwrap()
+    fixture().default_item("fixture:bucket").unwrap()
 }
 
 /// `count` buckets holding `amount` of `fluid` each.
@@ -39,7 +39,7 @@ fn empty(count: u32) -> ItemStack {
 fn inventory(stacks: &[ItemStack]) -> Inventory {
     let mut inventory = Inventory::new();
     for stack in stacks {
-        assert_eq!(inventory.add(base(), stack.clone()), None);
+        assert_eq!(inventory.add(fixture(), stack.clone()), None);
     }
     inventory
 }
@@ -87,7 +87,7 @@ fn player_inventory(app: &mut App) -> Inventory {
 fn give(app: &mut App, stack: ItemStack) {
     let server = crate::headless::server(app);
     let mut players = server.query_filtered::<&mut Inventory, With<defaria_core::player::Player>>();
-    players.single_mut(server).unwrap().add(base(), stack);
+    players.single_mut(server).unwrap().add(fixture(), stack);
 }
 
 fn water_in(app: &mut App, from: IVec3, to: IVec3) -> u64 {
@@ -299,7 +299,7 @@ fn a_click_that_moves_nothing_opens_the_machine() {
 fn fluid_blocks_place_only_in_creative() {
     let mut app = game(&basin(false));
     let pit = (IVec3::new(1, FLOOR + 1, 1), IVec3::new(3, FLOOR + 4, 3));
-    let water_item = base().default_item(WATER).unwrap();
+    let water_item = fixture().default_item(WATER).unwrap();
     give(&mut app, ItemStack::new(water_item, 1));
     // Survival (C, with the cursor locked to play).
     run_more(
@@ -320,7 +320,7 @@ fn fluid_blocks_place_only_in_creative() {
 /// all its buckets together.
 #[test]
 fn slots_show_what_buckets_hold() {
-    let content = base();
+    let content = fixture();
     let water = block("water");
     assert_eq!(
         slot_fluid(content, &buckets(4, WATER, 300)),
@@ -338,7 +338,7 @@ fn slots_show_what_buckets_hold() {
             capacity: FULL,
         })
     );
-    let stone = content.default_item("defaria:stone").unwrap();
+    let stone = content.default_item("fixture:stone").unwrap();
     assert_eq!(slot_fluid(content, &ItemStack::one(stone)), None);
     let mixed = inventory(&[empty(1), buckets(2, WATER, 500), ItemStack::one(stone)]);
     assert_eq!(

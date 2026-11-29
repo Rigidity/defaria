@@ -11,6 +11,7 @@
 # of a cobblestone one fills it, and mining the top half of a double slab
 # leaves the bottom.
 # Run: cargo headless scenarios/double-slabs.txt
+mods test-mods                                            # the engine's test content
 wait 5
 fill 20 45 20 44 45 44 stone       # the platform
 # Front row, along z = 24.
@@ -19,7 +20,7 @@ fill 24 46 24 24 46 24 stone_slab[half=top]
 fill 26 46 24 26 46 24 stone_slab[half=bottom]+stone_slab[half=top]
 fill 28 46 24 28 46 24 stone_slab[half=bottom]+planks_slab[half=top]
 fill 30 46 24 30 46 24 planks_slab[half=bottom]+thatch_slab[half=top]
-fill 32 46 24 32 46 24 stone_brick_slab[half=bottom,rock=defaria:granite]+planks_slab[half=top,wood=defaria:birch]
+fill 32 46 24 32 46 24 stone_brick_slab[half=bottom,rock=fixture:granite]+planks_slab[half=top,wood=fixture:birch]
 fill 33 46 24 33 46 24 stone       # a full block against the last one
 # Back row, along z = 28: single vertical slabs, one of each facing.
 fill 22 46 28 22 46 28 stone_vertical_slab[half=north]

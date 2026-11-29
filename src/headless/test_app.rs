@@ -4,18 +4,22 @@ use bevy::prelude::*;
 
 use super::{HeadlessPlugin, SETTLE_TIMEOUT_FRAMES, Script, default_plugins, runner::ScriptRunner};
 use defaria_core::{
+    content::ModsFolder,
     light::{ChunkLight, Light},
     player::{LocalPlayer, Look, Player, eyes},
     world::{ChunkCoord, ChunkMap},
 };
 
 /// The whole game with no GPU, running `script`, loading a smaller world
-/// than the game does so tests are quick.
+/// than the game does so tests are quick. It plays the test mods, unless
+/// the script names another folder (`mods`).
 pub fn test_game(script: Script) -> App {
     let mut app = App::new();
     // Before the game's plugins, so its scripts load with them: what a
     // script may do then doesn't depend on how busy the machine is.
-    app.insert_resource(defaria_core::script::ScriptSettings::untimed())
+    let mods = script.mods.clone().map(ModsFolder);
+    app.insert_resource(mods.unwrap_or_else(ModsFolder::test))
+        .insert_resource(defaria_core::script::ScriptSettings::untimed())
         .insert_resource(defaria_server::script::hooks::HookSettings::untimed());
     app.add_plugins((
         default_plugins(false).disable::<bevy::log::LogPlugin>(),
@@ -208,6 +212,7 @@ impl Relay {
 pub fn test_client() -> App {
     let mut client = App::new();
     client
+        .insert_resource(ModsFolder::test())
         .add_plugins((
             default_plugins(false).disable::<bevy::log::LogPlugin>(),
             crate::ClientPlugin,
@@ -243,9 +248,10 @@ pub fn test_server_with(
     content: Option<defaria_core::content::Content>,
 ) -> App {
     let mut server = App::new();
-    if let Some(content) = content {
-        server.insert_resource(content);
-    }
+    match content {
+        Some(content) => server.insert_resource(content),
+        None => server.insert_resource(ModsFolder::test()),
+    };
     server
         .insert_resource(defaria_core::script::ScriptSettings::untimed())
         .insert_resource(defaria_server::script::hooks::HookSettings::untimed())

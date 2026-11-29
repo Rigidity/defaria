@@ -1,5 +1,4 @@
-// Bare soil: any `#soil` material, drawn with its own image (sand's is
-// `sand.png`).
+// Bare soil: any `#soil` material, all drawn with the one soil image.
 {
-  layers: [{ image: "{soil}", material: "#soil" }],
+  layers: [{ image: "soil", material: "#soil" }],
 }

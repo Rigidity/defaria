@@ -1,7 +1,7 @@
 use super::*;
-use crate::{content::base, testing::test_mods};
+use crate::{content::fixture, testing::test_mods};
 
-/// The base game and mod `test`, with `files`.
+/// The fixture and mod `test`, with `files`.
 fn with(files: &[(&str, &str)]) -> Content {
     Content::from_mods(test_mods(files))
 }
@@ -19,7 +19,7 @@ fn item(content: &Content, id: &str, values: &[(&str, &str)]) -> ItemState {
 /// in: coal, an ore with no ingot, makes no recipe.
 #[test]
 fn a_templated_recipe_smelts_each_ore_into_its_ingot() {
-    let content = base();
+    let content = fixture();
     let ids: Vec<&str> = content
         .recipes_of("smelting")
         .map(|recipe| recipe.id.as_str())
@@ -27,36 +27,36 @@ fn a_templated_recipe_smelts_each_ore_into_its_ingot() {
     assert_eq!(
         ids,
         [
-            "defaria:smelt_ore[ore=defaria:copper]",
-            "defaria:smelt_ore[ore=defaria:gold]",
-            "defaria:smelt_ore[ore=defaria:iron]",
-            "defaria:smelt_sand",
+            "fixture:smelt_ore[ore=fixture:copper]",
+            "fixture:smelt_ore[ore=fixture:gold]",
+            "fixture:smelt_ore[ore=fixture:iron]",
+            "fixture:smelt_sand",
         ]
     );
     let iron = content
-        .recipe("defaria:smelt_ore[ore=defaria:iron]")
+        .recipe("fixture:smelt_ore[ore=fixture:iron]")
         .unwrap();
     let ore =
-        |rock: &str, ore: &str| item(content, "defaria:stone", &[("rock", rock), ("ore", ore)]);
-    assert!(iron.inputs[0].takes(ore("defaria:granite", "defaria:iron")));
-    assert!(iron.inputs[0].takes(ore("defaria:stone", "defaria:iron")));
-    assert!(!iron.inputs[0].takes(ore("defaria:stone", "defaria:copper")));
-    assert!(!iron.inputs[0].takes(ore("defaria:stone", NONE)));
+        |rock: &str, ore: &str| item(content, "fixture:stone", &[("rock", rock), ("ore", ore)]);
+    assert!(iron.inputs[0].takes(ore("fixture:granite", "fixture:iron")));
+    assert!(iron.inputs[0].takes(ore("fixture:stone", "fixture:iron")));
+    assert!(!iron.inputs[0].takes(ore("fixture:stone", "fixture:copper")));
+    assert!(!iron.inputs[0].takes(ore("fixture:stone", NONE)));
     assert_eq!(
         iron.outputs,
         [RecipeOutput::Item {
-            item: item(content, "defaria:ingot", &[("metal", "defaria:iron")]),
+            item: item(content, "fixture:ingot", &[("metal", "fixture:iron")]),
             count: 1,
         }]
     );
     assert_eq!(
-        content.item_name(item(content, "defaria:ingot", &[("metal", "defaria:gold")])),
+        content.item_name(item(content, "fixture:ingot", &[("metal", "fixture:gold")])),
         Some("Gold Ingot")
     );
     assert_eq!((iron.energy, iron.ticks), (2000, 80));
     assert!(
         content
-            .recipe("defaria:smelt_ore[ore=defaria:coal]")
+            .recipe("fixture:smelt_ore[ore=fixture:coal]")
             .is_none()
     );
 }
@@ -65,19 +65,19 @@ fn a_templated_recipe_smelts_each_ore_into_its_ingot() {
 /// makes energy.
 #[test]
 fn recipes_take_fluids_and_make_energy() {
-    let content = base();
-    let lava = content.recipe("defaria:burn_lava").unwrap();
+    let content = fixture();
+    let lava = content.recipe("fixture:burn_lava").unwrap();
     assert_eq!(
         lava.inputs,
         [RecipeInput::Fluid {
-            fluid: "defaria:lava".into(),
+            fluid: "fixture:lava".into(),
             amount: 100,
         }]
     );
     assert_eq!((lava.energy, lava.generates(), lava.ticks), (0, 20000, 400));
     // A log of any wood, any way up.
-    let log = content.recipe("defaria:burn_log").unwrap();
-    let logs = content.item("defaria:log").unwrap();
+    let log = content.recipe("fixture:burn_log").unwrap();
+    let logs = content.item("fixture:log").unwrap();
     for offset in 0..logs.state_count {
         assert!(log.inputs[0].takes(ItemState(logs.first_state + offset)));
     }
@@ -101,12 +101,12 @@ fn materials_can_be_listed_and_missing_combinations_skipped() {
         "recipes/press.json5",
         r##"{
             type: "pressing",
-            materials: { metal: ["defaria:iron", "defaria:coal"], wood: "#wood" },
+            materials: { metal: ["fixture:iron", "fixture:coal"], wood: "#wood" },
             inputs: [
-                { item: "defaria:ingot", when: { metal: "{metal}" }, count: 2 },
-                { item: "defaria:planks", when: { wood: "{wood}" } },
+                { item: "fixture:ingot", when: { metal: "{metal}" }, count: 2 },
+                { item: "fixture:planks", when: { wood: "{wood}" } },
             ],
-            outputs: [{ item: "defaria:ingot", properties: { metal: "{metal}" }, count: 3 }],
+            outputs: [{ item: "fixture:ingot", properties: { metal: "{metal}" }, count: 3 }],
             time: 1,
         }"##,
     )]);
@@ -118,9 +118,9 @@ fn materials_can_be_listed_and_missing_combinations_skipped() {
     assert_eq!(
         ids,
         [
-            "test:press[metal=defaria:iron,wood=defaria:birch]",
-            "test:press[metal=defaria:iron,wood=defaria:oak]",
-            "test:press[metal=defaria:iron,wood=defaria:spruce]",
+            "test:press[metal=fixture:iron,wood=fixture:birch]",
+            "test:press[metal=fixture:iron,wood=fixture:oak]",
+            "test:press[metal=fixture:iron,wood=fixture:spruce]",
         ]
     );
     let recipe = &content.recipe(ids[1]).unwrap();
@@ -130,7 +130,7 @@ fn materials_can_be_listed_and_missing_combinations_skipped() {
     assert_eq!(
         (items.as_slice(), *count),
         (
-            &[item(&content, "defaria:planks", &[("wood", "defaria:oak")])][..],
+            &[item(&content, "fixture:planks", &[("wood", "fixture:oak")])][..],
             1
         )
     );
@@ -145,11 +145,11 @@ fn bad_recipes_are_errors() {
             "at least one input",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "defaria:glass" }], time: 0 }"#,
+            r#"{ type: "s", inputs: [{ item: "fixture:glass" }], time: 0 }"#,
             "must be over 0",
         ),
         (
-            r#"{ type: "S", inputs: [{ item: "defaria:glass" }], time: 1 }"#,
+            r#"{ type: "S", inputs: [{ item: "fixture:glass" }], time: 1 }"#,
             "recipe type",
         ),
         (
@@ -157,47 +157,47 @@ fn bad_recipes_are_errors() {
             "input 1: no item `test:nope`",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "defaria:glass", fluid: "defaria:water" }], time: 1 }"#,
+            r#"{ type: "s", inputs: [{ item: "fixture:glass", fluid: "fixture:water" }], time: 1 }"#,
             "an `item` or a `fluid`",
         ),
         (
-            r#"{ type: "s", inputs: [{ fluid: "defaria:stone", amount: 1 }], time: 1 }"#,
-            "`defaria:stone` isn't a fluid",
+            r#"{ type: "s", inputs: [{ fluid: "fixture:stone", amount: 1 }], time: 1 }"#,
+            "`fixture:stone` isn't a fluid",
         ),
         (
-            r#"{ type: "s", inputs: [{ fluid: "defaria:water" }], time: 1 }"#,
+            r#"{ type: "s", inputs: [{ fluid: "fixture:water" }], time: 1 }"#,
             "needs an `amount`",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "defaria:glass", count: 65 }], time: 1 }"#,
+            r#"{ type: "s", inputs: [{ item: "fixture:glass", count: 65 }], time: 1 }"#,
             "`count` is 65",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "defaria:log", when: { colour: "red" } }], time: 1 }"#,
+            r#"{ type: "s", inputs: [{ item: "fixture:log", when: { colour: "red" } }], time: 1 }"#,
             "no property `colour`",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "defaria:glass" }], outputs: [{ energy: 0 }], time: 1 }"#,
+            r#"{ type: "s", inputs: [{ item: "fixture:glass" }], outputs: [{ energy: 0 }], time: 1 }"#,
             "`energy` is 0",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "defaria:glass" }], outputs: [{ item: "defaria:ingot", properties: { metal: "defaria:oak" } }], time: 1 }"#,
-            "output 1: item `defaria:ingot` has no `metal` of `defaria:oak`",
+            r#"{ type: "s", inputs: [{ item: "fixture:glass" }], outputs: [{ item: "fixture:ingot", properties: { metal: "fixture:oak" } }], time: 1 }"#,
+            "output 1: item `fixture:ingot` has no `metal` of `fixture:oak`",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "defaria:{x}" }], time: 1 }"#,
+            r#"{ type: "s", inputs: [{ item: "fixture:{x}" }], time: 1 }"#,
             "isn't one of the recipe's `materials`",
         ),
         (
-            r##"{ type: "s", materials: { m: "#rock" }, inputs: [{ item: "defaria:ingot", when: { metal: "{m}" } }], time: 1 }"##,
+            r##"{ type: "s", materials: { m: "#rock" }, inputs: [{ item: "fixture:ingot", when: { metal: "{m}" } }], time: 1 }"##,
             "no combination of its materials makes a recipe",
         ),
         (
-            r##"{ type: "s", materials: { m: "#nothing" }, inputs: [{ item: "defaria:glass" }], time: 1 }"##,
+            r##"{ type: "s", materials: { m: "#nothing" }, inputs: [{ item: "fixture:glass" }], time: 1 }"##,
             "names no materials",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "defaria:glass" }], time: 1, speed: 2 }"#,
+            r#"{ type: "s", inputs: [{ item: "fixture:glass" }], time: 1, speed: 2 }"#,
             "unknown field",
         ),
     ];
@@ -211,9 +211,9 @@ fn bad_recipes_are_errors() {
 /// by name, or by being called `input` and `output`.
 #[test]
 fn machines_find_their_recipe_slots_and_tanks() {
-    let content = base();
+    let content = fixture();
     let furnace = content
-        .machine(content.default_state("defaria:electric_furnace").unwrap())
+        .machine(content.default_state("fixture:electric_furnace").unwrap())
         .unwrap();
     let recipes = furnace.recipes.as_ref().unwrap();
     assert_eq!(recipes.kind, "smelting");
@@ -226,7 +226,7 @@ fn machines_find_their_recipe_slots_and_tanks() {
     let generator = content
         .machine(
             content
-                .default_state("defaria:combustion_generator")
+                .default_state("fixture:combustion_generator")
                 .unwrap(),
         )
         .unwrap();
@@ -245,18 +245,18 @@ fn machines_find_their_recipe_slots_and_tanks() {
 /// recipes takes; its other groups, and other machines', take anything.
 #[test]
 fn input_groups_take_only_what_a_recipe_takes() {
-    let content = base();
+    let content = fixture();
     let furnace = content
-        .machine(content.default_state("defaria:electric_furnace").unwrap())
+        .machine(content.default_state("fixture:electric_furnace").unwrap())
         .unwrap();
     let (input, output) = (
         furnace.slot_group("input").unwrap(),
         furnace.slot_group("output").unwrap(),
     );
-    let iron_ore = item(content, "defaria:stone", &[("ore", "defaria:iron")]);
-    let sand = item(content, "defaria:soil", &[("soil", "defaria:sand")]);
-    let glass = content.default_item("defaria:glass").unwrap();
-    let coal_ore = item(content, "defaria:stone", &[("ore", "defaria:coal")]);
+    let iron_ore = item(content, "fixture:stone", &[("ore", "fixture:iron")]);
+    let sand = item(content, "fixture:soil", &[("soil", "fixture:sand")]);
+    let glass = content.default_item("fixture:glass").unwrap();
+    let coal_ore = item(content, "fixture:stone", &[("ore", "fixture:coal")]);
     assert!(content.slot_group_takes(furnace, input, iron_ore));
     assert!(content.slot_group_takes(furnace, input, sand));
     assert!(!content.slot_group_takes(furnace, input, glass));
@@ -265,7 +265,7 @@ fn input_groups_take_only_what_a_recipe_takes() {
     assert!(content.recipes_take("combustion", coal_ore));
     assert!(content.slot_group_takes(furnace, output, glass));
     let crate_box = content
-        .machine(content.default_state("defaria:crate").unwrap())
+        .machine(content.default_state("fixture:crate").unwrap())
         .unwrap();
     assert!(content.slot_group_takes(crate_box, 0, glass));
 }
@@ -274,7 +274,7 @@ fn input_groups_take_only_what_a_recipe_takes() {
 fn bad_recipe_machines_are_errors() {
     let block = |machine: &str| {
         let text = format!(
-            r#"{{ model: "defaria:cube", textures: {{ all: "defaria:machine_side" }}, machine: {machine} }}"#
+            r#"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }}, machine: {machine} }}"#
         );
         with(&[("blocks/m.json5", &text)]).errors.join("\n")
     };
@@ -298,19 +298,19 @@ fn bad_recipe_machines_are_errors() {
 
 /// Recipe machines that can never run are errors once everything has
 /// loaded, naming the block and the recipes; one that can run some of its
-/// type's recipes only gets a warning, and the base game has none.
+/// type's recipes only gets a warning, and the fixture has none.
 #[test]
 fn recipe_machines_that_cant_run_are_errors() {
-    assert_eq!(check_recipe_machines(base()), (vec![], vec![]));
+    assert_eq!(check_recipe_machines(fixture()), (vec![], vec![]));
     let block = |machine: &str, recipe: &str| {
         let text = format!(
-            r#"{{ model: "defaria:cube", textures: {{ all: "defaria:machine_side" }}, machine: {machine} }}"#
+            r#"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }}, machine: {machine} }}"#
         );
         let content = with(&[("blocks/m.json5", &text), ("recipes/r.json5", recipe)]);
         let (_, warnings) = check_recipe_machines(&content);
         (content.errors.join("\n"), warnings.join("\n"))
     };
-    let ore = r#"{ type: "smelting", inputs: [{ item: "defaria:planks" }], outputs: [{ item: "defaria:glass" }], energy: 100, time: 1 }"#;
+    let ore = r#"{ type: "smelting", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], energy: 100, time: 1 }"#;
     // No recipes of its type at all.
     let (errors, _) = block(r#"{ slots: { input: 1 }, recipes: "nothing" }"#, ore);
     assert!(
@@ -318,7 +318,7 @@ fn recipe_machines_that_cant_run_are_errors() {
         "{errors}"
     );
     // No input slots, no output slots, no energy buffer: it can run none
-    // of the smelting recipes, the base game's or the test's.
+    // of the smelting recipes, the fixture's or the test's.
     let (errors, _) = block(
         r#"{ tanks: { input: { capacity: 1 } }, recipes: "smelting" }"#,
         ore,
@@ -345,7 +345,7 @@ fn recipe_machines_that_cant_run_are_errors() {
         "{errors}"
     );
     // A generator making more in a tick than its buffer holds.
-    let burn = r#"{ type: "burning", inputs: [{ item: "defaria:planks" }], outputs: [{ energy: 1000 }], time: 1 }"#;
+    let burn = r#"{ type: "burning", inputs: [{ item: "fixture:planks" }], outputs: [{ energy: 1000 }], time: 1 }"#;
     let (errors, _) = block(
         r#"{ energy: { capacity: 10, max_out: 10 }, slots: { input: 1 }, recipes: "burning" }"#,
         burn,
@@ -355,47 +355,47 @@ fn recipe_machines_that_cant_run_are_errors() {
         "{errors}"
     );
     // Fluids its tanks don't take.
-    let melt = r#"{ type: "melting", inputs: [{ fluid: "defaria:lava", amount: 1 }], outputs: [{ fluid: "defaria:water", amount: 1 }], time: 1 }"#;
+    let melt = r#"{ type: "melting", inputs: [{ fluid: "fixture:lava", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#;
     let (errors, _) = block(
-        r#"{ tanks: { input: { capacity: 1, accepts: ["defaria:water"] }, output: { capacity: 1 } }, recipes: "melting" }"#,
+        r#"{ tanks: { input: { capacity: 1, accepts: ["fixture:water"] }, output: { capacity: 1 } }, recipes: "melting" }"#,
         melt,
     );
     assert!(
-        errors.contains("takes `defaria:lava`, and no input tank of the machine holds it"),
+        errors.contains("takes `fixture:lava`, and no input tank of the machine holds it"),
         "{errors}"
     );
-    // Able to run the base game's smelting but not the test's: a warning.
+    // Able to run the fixture's smelting but not the test's: a warning.
     let (errors, warnings) = block(
-        r#"{ ports: [{ faces: ["up"], network: "defaria:electric", role: "consume" }], energy: { capacity: 100, max_in: 100 }, slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
-        r#"{ type: "smelting", inputs: [{ item: "defaria:planks" }], outputs: [{ fluid: "defaria:water", amount: 1 }], time: 1 }"#,
+        r#"{ ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }], energy: { capacity: 100, max_in: 100 }, slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
+        r#"{ type: "smelting", inputs: [{ item: "fixture:planks" }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#,
     );
     assert_eq!(errors, "");
     assert!(
-        warnings.contains("block `test:m` can't run some of its `smelting` recipes: `test:r` gives `defaria:water`"),
+        warnings.contains("block `test:m` can't run some of its `smelting` recipes: `test:r` gives `fixture:water`"),
         "{warnings}"
     );
     // Fluid amounts larger than the tanks that take that fluid hold, in
     // or out.
-    let big = r#"{ type: "melting", inputs: [{ fluid: "defaria:lava", amount: 3 }], outputs: [{ fluid: "defaria:water", amount: 1 }], time: 1 }"#;
+    let big = r#"{ type: "melting", inputs: [{ fluid: "fixture:lava", amount: 3 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#;
     let (errors, _) = block(
-        r#"{ tanks: { a: { capacity: 2 }, b: { capacity: 4, accepts: ["defaria:water"] }, output: { capacity: 1 } }, recipes: { type: "melting", inputs: ["a", "b"], outputs: ["output"] } }"#,
+        r#"{ tanks: { a: { capacity: 2 }, b: { capacity: 4, accepts: ["fixture:water"] }, output: { capacity: 1 } }, recipes: { type: "melting", inputs: ["a", "b"], outputs: ["output"] } }"#,
         big,
     );
     assert!(
-        errors.contains("`test:r` takes 3 blocks of `defaria:lava`, more than the machine's input tanks hold (2)"),
+        errors.contains("`test:r` takes 3 blocks of `fixture:lava`, more than the machine's input tanks hold (2)"),
         "{errors}"
     );
     let (errors, _) = block(
         r#"{ tanks: { input: { capacity: 1 }, output: { capacity: 1 } }, recipes: "melting" }"#,
-        r#"{ type: "melting", inputs: [{ fluid: "defaria:lava", amount: 1 }], outputs: [{ fluid: "defaria:water", amount: 2 }], time: 1 }"#,
+        r#"{ type: "melting", inputs: [{ fluid: "fixture:lava", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 2 }], time: 1 }"#,
     );
     assert!(
-        errors.contains("`test:r` gives 2 blocks of `defaria:water`, more than the machine's output tanks hold (1)"),
+        errors.contains("`test:r` gives 2 blocks of `fixture:water`, more than the machine's output tanks hold (1)"),
         "{errors}"
     );
     // More unique items than slots: each takes a slot of its own.
     let unique = |recipe: &str| {
-        let machine = r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, machine: { slots: { input: 2, output: 2 }, recipes: "bench" } }"#;
+        let machine = r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { input: 2, output: 2 }, recipes: "bench" } }"#;
         let content = with(&[
             ("blocks/m.json5", machine),
             ("items/gem.json5", r#"{ unique: true }"#),
@@ -404,14 +404,14 @@ fn recipe_machines_that_cant_run_are_errors() {
         content.errors.join("\n")
     };
     let errors = unique(
-        r#"{ type: "bench", inputs: [{ item: "test:gem", count: 3 }], outputs: [{ item: "defaria:glass" }], time: 1 }"#,
+        r#"{ type: "bench", inputs: [{ item: "test:gem", count: 3 }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
     );
     assert!(
         errors.contains("`test:r` takes 3 unique items, more than the machine's input slots (2)"),
         "{errors}"
     );
     let errors = unique(
-        r#"{ type: "bench", inputs: [{ item: "defaria:glass" }], outputs: [{ item: "test:gem", count: 3 }], time: 1 }"#,
+        r#"{ type: "bench", inputs: [{ item: "fixture:glass" }], outputs: [{ item: "test:gem", count: 3 }], time: 1 }"#,
     );
     assert!(
         errors.contains("`test:r` gives 3 unique items, more than the machine's output slots (2)"),
@@ -421,7 +421,7 @@ fn recipe_machines_that_cant_run_are_errors() {
     // apart.
     let (errors, _) = block(
         r#"{ slots: { input: 1, output: 2 }, recipes: "mixing" }"#,
-        r#"{ type: "mixing", inputs: [{ item: "defaria:planks" }, { item: "defaria:glass" }], outputs: [{ item: "defaria:log" }], time: 1 }"#,
+        r#"{ type: "mixing", inputs: [{ item: "fixture:planks" }, { item: "fixture:glass" }], outputs: [{ item: "fixture:log" }], time: 1 }"#,
     );
     assert!(
         errors.contains(
@@ -431,7 +431,7 @@ fn recipe_machines_that_cant_run_are_errors() {
     );
     let (errors, _) = block(
         r#"{ slots: { input: 2, output: 1 }, recipes: "mixing" }"#,
-        r#"{ type: "mixing", inputs: [{ item: "defaria:planks" }, { item: "defaria:glass" }], outputs: [{ item: "defaria:log" }, { item: "defaria:planks", count: 2 }], time: 1 }"#,
+        r#"{ type: "mixing", inputs: [{ item: "fixture:planks" }, { item: "fixture:glass" }], outputs: [{ item: "fixture:log" }, { item: "fixture:planks", count: 2 }], time: 1 }"#,
     );
     assert!(
         errors.contains(
@@ -441,7 +441,7 @@ fn recipe_machines_that_cant_run_are_errors() {
     );
     let (errors, _) = block(
         r#"{ tanks: { input: { capacity: 1 }, output: { capacity: 1 } }, recipes: "mixing" }"#,
-        r#"{ type: "mixing", inputs: [{ fluid: "defaria:lava", amount: 1 }, { fluid: "defaria:water", amount: 1 }], outputs: [{ fluid: "defaria:water", amount: 1 }], time: 1 }"#,
+        r#"{ type: "mixing", inputs: [{ fluid: "fixture:lava", amount: 1 }, { fluid: "fixture:water", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#,
     );
     assert!(
         errors.contains(
@@ -452,15 +452,15 @@ fn recipe_machines_that_cant_run_are_errors() {
     // Two of the same item, or inputs that could share a slot, are fine.
     let (errors, _) = block(
         r#"{ slots: { input: 1, output: 1 }, recipes: "mixing" }"#,
-        r#"{ type: "mixing", inputs: [{ item: "defaria:log" }, { item: "defaria:log", when: { wood: "defaria:oak" } }], outputs: [{ item: "defaria:planks" }, { item: "defaria:planks", count: 3 }], time: 1 }"#,
+        r#"{ type: "mixing", inputs: [{ item: "fixture:log" }, { item: "fixture:log", when: { wood: "fixture:oak" } }], outputs: [{ item: "fixture:planks" }, { item: "fixture:planks", count: 3 }], time: 1 }"#,
     );
     assert_eq!(errors, "");
     // Uses energy, and nothing fills its buffer: no port that takes it, or
     // one with no `max_in`.
     for machine in [
         r#"{ energy: { capacity: 100, max_in: 100 }, slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
-        r#"{ ports: [{ faces: ["up"], network: "defaria:electric", role: "consume" }], energy: { capacity: 100 }, slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
-        r#"{ ports: [{ faces: ["up"], network: "defaria:electric", role: "produce" }], energy: { capacity: 100, max_in: 100, max_out: 100 }, slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
+        r#"{ ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }], energy: { capacity: 100 }, slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
+        r#"{ ports: [{ faces: ["up"], network: "fixture:electric", role: "produce" }], energy: { capacity: 100, max_in: 100, max_out: 100 }, slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
     ] {
         let (errors, _) = block(machine, ore);
         assert!(

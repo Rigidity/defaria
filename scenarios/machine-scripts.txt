@@ -6,6 +6,7 @@
 # less sky and makes a little less. `network` prints what each line
 # produced and `inspect BlockData` what each panel counted in its data.
 # Run: cargo headless scenarios/machine-scripts.txt
+mods test-mods                                            # the engine's test content
 camera 30 50.5 40.5 0 -25                                 # south of it, looking north
 settle                                                    # so it's loaded, whatever the radius
 wait 5

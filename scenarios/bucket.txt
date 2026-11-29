@@ -12,6 +12,7 @@
 # the inventory screen shows each kind with its own gauge, and what it
 # holds in its tooltip.
 # Run: cargo headless scenarios/bucket.txt
+mods test-mods                                            # the engine's test content
 camera 28 254 41 0 -40                                    # south of it, looking down
 settle                                                    # so it's loaded, whatever the radius
 wait 5

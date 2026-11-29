@@ -261,8 +261,8 @@ fn allowed_commands_act_on_whoever_ran_them() {
         ), With<defaria_core::player::LocalPlayer>>()
         .single(client.world())
         .unwrap();
-    let content = defaria_core::content::base();
-    let bucket = content.default_item("defaria:bucket").unwrap();
+    let content = defaria_core::content::fixture();
+    let bucket = content.default_item("fixture:bucket").unwrap();
     assert!(
         inventory
             .entries()
@@ -271,7 +271,7 @@ fn allowed_commands_act_on_whoever_ran_them() {
         "{inventory:?}"
     );
     assert_eq!(active.0, 3);
-    assert_eq!(hotbar.item(*active), content.default_item("defaria:wrench"));
+    assert_eq!(hotbar.item(*active), content.default_item("fixture:wrench"));
     let eyes = body.position + bevy::math::DVec3::Y * defaria_core::player::EYE_HEIGHT;
     assert!(
         eyes.distance(bevy::math::DVec3::new(70.5, 80.0, 90.5)) < 0.01,

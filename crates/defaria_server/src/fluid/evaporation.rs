@@ -211,14 +211,14 @@ mod tests {
     use super::*;
     use crate::fluid::{FluidSettings, FluidSim, run_flow, wake_around_edits, wake_loaded_chunks};
     use defaria_core::{
-        content::{base, block},
+        content::{block, fixture},
         light::Light,
         testing::{chunk_app, insert_chunk},
     };
 
     /// Flow and evaporation alone, on chunks spawned by the test.
     fn app() -> App {
-        let mut app = chunk_app(base().clone(), Duration::from_millis(50));
+        let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
         app.init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
@@ -295,7 +295,7 @@ mod tests {
             &[roofed],
         );
         insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
-        let fluid = base().state(water).fluid.clone().unwrap();
+        let fluid = fixture().state(water).fluid.clone().unwrap();
         assert!(40 < fluid.film, "a film");
         run(&mut app, 1.0);
         assert_eq!(
@@ -369,7 +369,7 @@ mod tests {
         let mut films = Films::default();
         let fluid = Fluid {
             evaporation: 0.2 / (FULL_FLUID as f32 * VISIT_SECONDS),
-            ..base().state(block("water")).fluid.clone().unwrap()
+            ..fixture().state(block("water")).fluid.clone().unwrap()
         };
         let lost: Vec<u16> = (0..10)
             .map(|_| films.lose(block("water"), &fluid, 1.0))
@@ -382,7 +382,7 @@ mod tests {
     fn speed_multiplies_what_a_visit_loses() {
         let fluid = Fluid {
             evaporation: 2.0 / (FULL_FLUID as f32 * VISIT_SECONDS),
-            ..base().state(block("water")).fluid.clone().unwrap()
+            ..fixture().state(block("water")).fluid.clone().unwrap()
         };
         let mut films = Films::default();
         assert_eq!(films.lose(block("water"), &fluid, 1.0), 2);
@@ -396,7 +396,7 @@ mod tests {
         let pos = IVec3::new(5, 1, 5);
         let (mut chunk, light) = floor(&[], &[]);
         let slab = block("stone_slab");
-        let room = base().state(slab).fluid_room;
+        let room = fixture().state(slab).fluid_room;
         chunk.set_at(pos, slab);
         let film = VoxelFluid {
             kind: block("water"),

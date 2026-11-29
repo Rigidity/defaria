@@ -330,12 +330,12 @@ mod tests {
                 },
             ),
             (
-                "put 1 2 3 input 4 stone[ore=defaria:iron]",
+                "put 1 2 3 input 4 stone[ore=fixture:iron]",
                 ServerCommand::Put {
                     pos: IVec3::new(1, 2, 3),
                     name: "input".into(),
                     amount: 4.0,
-                    what: "stone[ore=defaria:iron]".into(),
+                    what: "stone[ore=fixture:iron]".into(),
                 },
             ),
             (

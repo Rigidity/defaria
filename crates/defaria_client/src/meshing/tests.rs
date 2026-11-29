@@ -3,7 +3,7 @@ use bevy::{ecs::system::RunSystemOnce, platform::collections::HashMap};
 use super::{testing::finish_meshing, *};
 use defaria_core::player::tests::local_player_at;
 use defaria_core::{
-    content::{BlockState, Direction, base, block},
+    content::{BlockState, Direction, block, fixture},
     world::{Voxels, WorldPlugin, spawn_chunk},
 };
 use defaria_server::worldgen::{
@@ -14,7 +14,7 @@ use defaria_server::worldgen::{
 fn terrain() -> Terrain {
     Terrain::new(
         TerrainSettings::default(),
-        TerrainBlocks::from_content(base()),
+        TerrainBlocks::from_content(fixture()),
     )
 }
 
@@ -23,7 +23,7 @@ fn terrain() -> Terrain {
 fn app() -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .insert_resource(base().clone())
+        .insert_resource(fixture().clone())
         .add_plugins((AssetPlugin::default(), WorldPlugin, MeshingPlugin))
         .init_asset::<Mesh>()
         .insert_resource(BlockMaterial::unloaded(Handle::default()))
@@ -72,7 +72,7 @@ fn no_faces_hidden_between_chunks() {
     // trunks) directly from the generated voxels, with nothing outside the
     // patch.
     let terrain = terrain();
-    let content = base();
+    let content = fixture();
     let chunks: HashMap<_, _> = patch_chunks().map(|c| (c, terrain.chunk(c))).collect();
     let at = |pos: IVec3| {
         let (coord, local) = ChunkCoord::split(pos);
@@ -229,7 +229,7 @@ fn chunks_are_spawned_at_their_origin() {
 fn see_through_faces_draw_on_their_own_parts_sorted() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .insert_resource(base().clone())
+        .insert_resource(fixture().clone())
         .add_plugins((AssetPlugin::default(), WorldPlugin, MeshingPlugin))
         .init_asset::<Mesh>()
         .init_asset::<VoxelMaterial>();
@@ -462,7 +462,7 @@ fn set_voxel(app: &mut App, pos: IVec3, state: BlockState) {
 /// keep their meshes.
 #[test]
 fn light_changes_remesh_the_chunks_they_reach() {
-    let mut app = defaria_server::testing::patch_app(base().clone());
+    let mut app = defaria_server::testing::patch_app(fixture().clone());
     with_meshing(&mut app);
     finish_meshing(&mut app);
     // High in the air, where the terrain doesn't reach: a stone in the
@@ -492,7 +492,7 @@ fn light_changes_remesh_the_chunks_they_reach() {
 /// and only those: the edge of what's loaded waits for its neighbours.
 #[test]
 fn streamed_chunks_are_drawn_once_their_neighbours_load() {
-    let app = defaria_server::testing::world_app(base().clone())
+    let app = defaria_server::testing::world_app(fixture().clone())
         .with(with_meshing)
         .build();
     let mut chunks = app

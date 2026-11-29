@@ -92,11 +92,11 @@ mod tests {
     #[test]
     fn names_round_trip() {
         for state in [
-            name("defaria:lamp", &[]),
-            name("defaria:log", &[("axis", "x"), ("wood", "defaria:birch")]),
+            name("fixture:lamp", &[]),
+            name("fixture:log", &[("axis", "x"), ("wood", "fixture:birch")]),
             name(
-                "defaria:soil",
-                &[("soil", "defaria:sand"), ("turf", "none")],
+                "fixture:soil",
+                &[("soil", "fixture:sand"), ("turf", "none")],
             ),
         ] {
             let text = state.to_string();
@@ -106,10 +106,10 @@ mod tests {
 
     #[test]
     fn names_are_written_as_ids_with_bracketed_values() {
-        assert_eq!(name("defaria:lamp", &[]).to_string(), "defaria:lamp");
+        assert_eq!(name("fixture:lamp", &[]).to_string(), "fixture:lamp");
         assert_eq!(
-            name("defaria:log", &[("axis", "x"), ("wood", "defaria:birch")]).to_string(),
-            "defaria:log[axis=x,wood=defaria:birch]"
+            name("fixture:log", &[("axis", "x"), ("wood", "fixture:birch")]).to_string(),
+            "fixture:log[axis=x,wood=fixture:birch]"
         );
     }
 

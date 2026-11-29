@@ -6,7 +6,7 @@ use defaria_server::block_entity::{BlockData, BlockEntities};
 
 use crate::headless::{Script, run_more, settle, test_game};
 
-/// The base game's scripts load with none failing.
+/// The fixture's scripts load with none failing.
 #[test]
 fn the_game_starts_its_script_runtime() {
     let mut app = crate::headless::test_game(crate::headless::Script::default());

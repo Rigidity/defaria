@@ -45,7 +45,7 @@ function on_message(channel, value, player)
     elseif channel == "probe" then
         local stone = world.block(value.x, value.y, value.z)
         local wrote, error = pcall(function()
-            return stone:set("defaria:glass")
+            return stone:set("fixture:glass")
         end)
         net.send("report", {
             read = stone.id,
@@ -61,7 +61,7 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     test_mods(&[
         (
             "blocks/marker.json5",
-            r#"{ model: "defaria:cube", textures: { all: "defaria:machine_side" }, script: "both" }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, script: "both" }"#,
         ),
         ("scripts/both.luau", BOTH),
     ])
@@ -159,7 +159,7 @@ fn scripts_on_both_sides_talk_and_only_the_server_changes_the_world() {
         .find(|l| l.starts_with("report"))
         .unwrap_or_else(|| panic!("no report: {server:?}"));
     assert!(
-        report.starts_with("report defaria:stone true false"),
+        report.starts_with("report fixture:stone true false"),
         "{report}"
     );
     assert!(report.contains("read-only on a client"), "{report}");

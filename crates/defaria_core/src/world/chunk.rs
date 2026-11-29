@@ -173,7 +173,7 @@ impl Chunk {
     /// fluid (see [`split_fluid`]), anything else with no fluid.
     #[cfg(any(test, feature = "test-support"))]
     pub fn put(&mut self, pos: IVec3, state: BlockState) {
-        let (block, fluid) = split_fluid(crate::content::base(), state);
+        let (block, fluid) = split_fluid(crate::content::fixture(), state);
         self.set_at(pos, block);
         self.start_fluid_at(pos, fluid, FULL_FLUID);
     }

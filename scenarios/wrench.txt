@@ -5,6 +5,7 @@
 # so to open it again the wrench is aimed at the face of the core where
 # the arm was: that joins the pipe's halves again; the wire stays parted.
 # Run: cargo headless scenarios/wrench.txt
+mods test-mods                                            # the engine's test content
 camera 26 50.5 37.5 0 -40                                 # south of it, looking down
 settle                                                    # so it's loaded, whatever the radius
 wait 5

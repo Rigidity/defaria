@@ -1,12 +1,12 @@
 use super::*;
 use crate::content::{BlockState, bake::test_util::*};
 
-/// Every block and item state in the base game has a hardness and a
+/// Every block and item state in the fixture has a hardness and a
 /// weight, worked out from its materials where it has them. Fluids,
 /// which can't be mined, needn't have a hardness.
 #[test]
 fn base_states_have_hardness_and_weight() {
-    let content = crate::content::base();
+    let content = crate::content::fixture();
     let air = content.state(BlockState::AIR);
     assert_eq!((air.hardness, air.weight), (0.0, 0.0));
     for state in &content.states[1..] {
@@ -31,25 +31,25 @@ fn base_states_have_hardness_and_weight() {
             );
         }
     }
-    let stone = content.block("defaria:stone").unwrap();
+    let stone = content.block("fixture:stone").unwrap();
     let plain = content.state(stone.default_state());
     assert_eq!((plain.hardness, plain.weight), (1.5, 2600.0));
     // Rock counts three times as much as ore.
     let ore = content
-        .state(stone.state(&[("ore", "defaria:iron")]).unwrap())
+        .state(stone.state(&[("ore", "fixture:iron")]).unwrap())
         .hardness;
     assert_eq!(ore, (3.0 * 1.5 + 3.0) / 4.0);
-    let slab = content.state(content.default_state("defaria:stone_slab").unwrap());
+    let slab = content.state(content.default_state("fixture:stone_slab").unwrap());
     assert_eq!((slab.hardness, slab.weight), (1.5, 1300.0));
-    let soil = content.block("defaria:soil").unwrap();
+    let soil = content.block("fixture:soil").unwrap();
     let dirt = content.state(soil.default_state());
     assert_eq!(dirt.hardness, 0.5);
     // Soil counts three times as much as turf.
-    let grass = content.state(soil.state(&[("turf", "defaria:grass")]).unwrap());
+    let grass = content.state(soil.state(&[("turf", "fixture:grass")]).unwrap());
     assert_eq!(grass.hardness, (3.0 * 0.5 + 0.6) / 4.0);
     assert_eq!(grass.weight, (3.0 * 1500.0 + 1400.0) / 4.0);
     // An iron pickaxe on an oak handle weighs a kilogram or two.
-    let pickaxe = content.default_item_info("defaria:pickaxe").unwrap();
+    let pickaxe = content.default_item_info("fixture:pickaxe").unwrap();
     assert!((1.0..3.0).contains(&pickaxe.weight), "{}", pickaxe.weight);
 }
 
@@ -370,11 +370,11 @@ fn item_stats_replace_the_blocks() {
 /// they do of materials.
 #[test]
 fn hardness_and_weight_are_stats() {
-    let content = crate::content::base();
-    let stone = content.state(content.default_state("defaria:stone").unwrap());
+    let content = crate::content::fixture();
+    let stone = content.state(content.default_state("fixture:stone").unwrap());
     assert_eq!(stone.stat("hardness"), Some(stone.hardness));
     assert_eq!(stone.stat("weight"), Some(stone.weight));
-    let item = content.default_item_info("defaria:stone").unwrap();
+    let item = content.default_item_info("fixture:stone").unwrap();
     assert_eq!(item.stat("hardness"), Some(item.hardness));
     assert_eq!(item.stat("weight"), Some(item.weight));
 }

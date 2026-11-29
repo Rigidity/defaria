@@ -6,7 +6,7 @@ use bevy::{mesh::VertexAttributeValues, prelude::*};
 use super::decoded::{ATTRIBUTE_FACE, BACK_FACE, FLOWING, TEXTURE_BITS, WRAPPED};
 use super::{ATTRIBUTE_FLOW, Neighborhood, OPEN_SKY};
 use defaria_core::{
-    content::{BlockState, FULL_FLUID, base, block},
+    content::{BlockState, FULL_FLUID, block, fixture},
     world::{CHUNK_SIZE, FLUID_STEPS, VoxelFluid, filled, fluid_step},
 };
 
@@ -47,7 +47,7 @@ fn neighborhood(
         };
         let (own, fluid) = match name.split_once('+') {
             Some((own, fluid)) => (block(own), Some(block(fluid))),
-            None if base().state(block(name)).is_fluid() => (BlockState::AIR, Some(block(name))),
+            None if fixture().state(block(name)).is_fluid() => (BlockState::AIR, Some(block(name))),
             None => (block(name), None),
         };
         let fluid = fluid.map(|kind| VoxelFluid { kind, amount });
@@ -75,10 +75,10 @@ fn fluid_sides(
     voxel: &impl Fn(IVec3) -> Option<(&'static str, u16, u16)>,
     backs: bool,
 ) -> Vec<Face> {
-    let meshes = neighborhood(chunk, voxel).meshes(base());
+    let meshes = neighborhood(chunk, voxel).meshes(fixture());
     let fluid_textures: Vec<u32> = ["water", "lava"]
         .iter()
-        .flat_map(|name| base().state(block(name)).faces.iter().map(|f| f.layer))
+        .flat_map(|name| fixture().state(block(name)).faces.iter().map(|f| f.layer))
         .collect();
     let origin = (chunk * CHUNK_SIZE as i32).as_vec3();
     let mut out = Vec::new();

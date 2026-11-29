@@ -28,6 +28,7 @@ mod bake;
 pub use bake::title_case;
 mod combine;
 mod connect;
+mod kit;
 pub mod load;
 mod machine;
 mod next;
@@ -38,19 +39,16 @@ mod recipe;
 pub mod schema;
 mod state_name;
 mod support;
+mod terrain;
 
-use std::{
-    collections::BTreeMap,
-    ops::Range,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, ops::Range, path::PathBuf, sync::Arc};
 
 use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, prelude::*};
 
 pub use bake::MAX_TILES;
 pub use combine::{COMBINED, PART_SEPARATOR};
 pub use connect::{Connections, Joins, Rule, SIDE_VALUES};
+pub use kit::Kit;
 pub use machine::{
     Emits, EnergySpec, FACING, ItemFilter, MAX_SLOTS, Machine, MachinePort, MachineRecipes,
     SlotGroupSpec, TankSpec, resolve_face,
@@ -65,9 +63,14 @@ pub use recipe::{Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use state_name::StateName;
 pub use support::{Support, SupportBy, SupportSide};
+pub use terrain::{Terrain, TreeBlocks};
 
 /// The mods folder, relative to `assets/`.
 pub const MODS_DIR: &str = "mods";
+/// The test mods' folder, relative to `assets/`: what the engine's tests
+/// and scenarios play with instead of the base game (see "Tests and the
+/// test mods" in `docs/modding.md`).
+pub const TEST_MODS_DIR: &str = "test-mods";
 /// The id of the block that's nothing at all. Not defined by any mod.
 pub const AIR: &str = "air";
 /// The brightest light level, in each colour channel and the sky's.
@@ -854,6 +857,12 @@ pub struct Content {
     pub recipes: Vec<Recipe>,
     /// What fluids do where they meet, in load order.
     pub reactions: Vec<Reaction>,
+    /// The blocks the terrain is made of: the last terrain loaded. None if
+    /// no mod has one, and then the world is air.
+    pub terrain: Option<Terrain>,
+    /// What a new player starts with: the last kit loaded. None if no mod
+    /// has one, and then they start with nothing.
+    pub kit: Option<Kit>,
     /// What went wrong while loading, one message per problem.
     pub errors: Vec<String>,
     category_index: HashMap<String, usize>,
@@ -884,10 +893,32 @@ pub fn mods_dir() -> PathBuf {
     assets_dir().join(MODS_DIR)
 }
 
+/// Which folder of `assets/` the game loads its mods from: [`MODS_DIR`]
+/// unless this says otherwise (`--mods`, a scenario's `mods`, tests'
+/// [`TEST_MODS_DIR`]). Read once, when [`Content`] loads.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct ModsFolder(pub String);
+
+impl Default for ModsFolder {
+    fn default() -> Self {
+        Self(MODS_DIR.into())
+    }
+}
+
+impl ModsFolder {
+    /// The test mods' folder.
+    pub fn test() -> Self {
+        Self(TEST_MODS_DIR.into())
+    }
+}
+
 impl FromWorld for Content {
-    fn from_world(_: &mut World) -> Self {
-        let root = mods_dir();
-        let content = Self::load(&root);
+    fn from_world(world: &mut World) -> Self {
+        let folder = world
+            .get_resource::<ModsFolder>()
+            .cloned()
+            .unwrap_or_default();
+        let content = Self::load(&folder.0);
         for error in &content.errors {
             error!("{error}");
         }
@@ -931,9 +962,10 @@ impl Content {
         hash
     }
 
-    /// Loads every mod in `root`, the `assets/mods` folder.
-    pub fn load(root: &Path) -> Self {
-        let (mods, mut errors) = load::read_mods(root, MODS_DIR);
+    /// Loads every mod in `folder` of `assets/` ([`MODS_DIR`], or another
+    /// such as [`TEST_MODS_DIR`]).
+    pub fn load(folder: &str) -> Self {
+        let (mods, mut errors) = load::read_mods(&assets_dir().join(folder), folder);
         let mut content = Self::from_mods(mods);
         errors.append(&mut content.errors);
         content.errors = errors;
@@ -1158,6 +1190,43 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
+/// `values` (property, value), each checked against `properties`, a
+/// material's id with no mod given `namespace`. An error says what's wrong
+/// after the block's or item's name (`has no property ...`).
+pub fn property_values<'a>(
+    properties: &[Property],
+    values: impl IntoIterator<Item = (&'a String, &'a String)>,
+    namespace: &str,
+) -> Result<Vec<(String, String)>, String> {
+    values
+        .into_iter()
+        .map(|(name, value)| {
+            let property = properties
+                .iter()
+                .find(|p| &p.name == name)
+                .ok_or_else(|| format!("has no property `{name}`"))?;
+            let value = if property.materials && value != NONE {
+                qualify(value, namespace)?
+            } else {
+                value.clone()
+            };
+            if !property.values.contains(&value) {
+                return Err(format!("has no `{name}` of `{value}`"));
+            }
+            Ok((name.clone(), value))
+        })
+        .collect()
+}
+
+/// Owned (property, value) pairs as the borrowed ones
+/// [`Block::state`] and [`Item::state`] take.
+pub fn str_pairs(values: &[(String, String)]) -> Vec<(&str, &str)> {
+    values
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect()
+}
+
 /// The full id a reference in mod `namespace` means: `name` is
 /// `namespace:name`, and `other:name` stays as it is.
 pub fn qualify(reference: &str, namespace: &str) -> Result<String, String> {
@@ -1167,47 +1236,48 @@ pub fn qualify(reference: &str, namespace: &str) -> Result<String, String> {
     Ok(format!("{namespace}:{name}"))
 }
 
-/// The base game's content, loaded from disk once and shared by every
-/// test.
+/// The test mods' content ([`TEST_MODS_DIR`]: the `fixture` mod), loaded
+/// from disk once and shared by every test. Tests play with it rather
+/// than the base game, so curating the game's content never breaks them.
 #[cfg(any(test, feature = "test-support"))]
-pub fn base() -> &'static Content {
-    static BASE: std::sync::OnceLock<Content> = std::sync::OnceLock::new();
-    BASE.get_or_init(|| {
-        let content = Content::load(&mods_dir());
+pub fn fixture() -> &'static Content {
+    static FIXTURE: std::sync::OnceLock<Content> = std::sync::OnceLock::new();
+    FIXTURE.get_or_init(|| {
+        let content = Content::load(TEST_MODS_DIR);
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         content
     })
 }
 
-/// The array layer of base game texture `defaria:<name>`: the first tile
+/// The array layer of fixture texture `fixture:<name>`: the first tile
 /// baked from it, which for a texture with inputs is the one the first
 /// block using it has in its default state.
 #[cfg(any(test, feature = "test-support"))]
-pub fn base_texture(name: &str) -> u32 {
-    let id = format!("defaria:{name}");
-    base()
+pub fn fixture_texture(name: &str) -> u32 {
+    let id = format!("fixture:{name}");
+    fixture()
         .textures
         .iter()
         .position(|t| t.template == id)
         .unwrap_or_else(|| panic!("no texture {id}")) as u32
 }
 
-/// The default state of base game block `defaria:<name>`.
+/// The default state of fixture block `fixture:<name>`.
 #[cfg(any(test, feature = "test-support"))]
 pub fn block(name: &str) -> BlockState {
     block_with(name, &[])
 }
 
-/// The state of base game block `defaria:<name>` with these property
+/// The state of fixture block `fixture:<name>` with these property
 /// values, the rest at their defaults.
 #[cfg(any(test, feature = "test-support"))]
 pub fn block_with(name: &str, values: &[(&str, &str)]) -> BlockState {
-    base()
-        .block_state(&format!("defaria:{name}"), values)
-        .unwrap_or_else(|| panic!("no block defaria:{name} with {values:?}"))
+    fixture()
+        .block_state(&format!("fixture:{name}"), values)
+        .unwrap_or_else(|| panic!("no block fixture:{name} with {values:?}"))
 }
 
-/// Base game slab `defaria:<name>` (`stone_slab`, `planks_vertical_slab`,
+/// Fixture slab `fixture:<name>` (`stone_slab`, `planks_vertical_slab`,
 /// ...) filling `half` of its voxel, its other properties at their
 /// defaults.
 #[cfg(any(test, feature = "test-support"))]
@@ -1215,25 +1285,25 @@ pub fn slab(name: &str, half: &str) -> BlockState {
     block_with(name, &[("half", half)])
 }
 
-/// Base game dirt with grass on it, the terrain's top.
+/// The fixture's dirt with grass on it, its terrain's top.
 #[cfg(any(test, feature = "test-support"))]
 pub fn grass() -> BlockState {
-    block_with("soil", &[("turf", "defaria:grass")])
+    block_with("soil", &[("turf", "fixture:grass")])
 }
 
-/// The base game's item for plain dirt: soil, no turf.
+/// The fixture's item for plain dirt: soil, no turf.
 #[cfg(any(test, feature = "test-support"))]
 pub fn dirt_item() -> ItemState {
-    base()
-        .item("defaria:soil")
-        .and_then(|item| item.state(&[("soil", "defaria:dirt")]))
+    fixture()
+        .item("fixture:soil")
+        .and_then(|item| item.state(&[("soil", "fixture:dirt")]))
         .expect("no dirt item")
 }
 
-/// Base game sand.
+/// The fixture's sand.
 #[cfg(any(test, feature = "test-support"))]
 pub fn sand() -> BlockState {
-    block_with("soil", &[("soil", "defaria:sand")])
+    block_with("soil", &[("soil", "fixture:sand")])
 }
 
 /// A model with one face, on top of the block, in slot `side`, which
@@ -1319,17 +1389,17 @@ mod tests {
 
     #[test]
     fn saved_item_names_round_trip_and_bad_ones_fall_back() {
-        let content = base();
+        let content = fixture();
         for i in 0..content.item_states.len() {
             let item = ItemState(i as u32);
             let name = content.saved_item_name(item).unwrap();
             assert_eq!(content.saved_item(&name), Some(item), "{name}");
         }
-        let pickaxe = content.default_item("defaria:pickaxe").unwrap();
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
         for bad in [
-            "defaria:pickaxe[head=nope]",
-            "defaria:pickaxe[head=defaria:iron",
-            "defaria:pickaxe[head]",
+            "fixture:pickaxe[head=nope]",
+            "fixture:pickaxe[head=fixture:iron",
+            "fixture:pickaxe[head]",
         ] {
             assert_eq!(content.saved_item(bad), Some(pickaxe), "{bad}");
         }
@@ -1355,11 +1425,11 @@ mod tests {
 
     #[test]
     fn references_are_qualified_with_their_mod() {
-        assert_eq!(qualify("stone", "defaria").unwrap(), "defaria:stone");
+        assert_eq!(qualify("stone", "fixture").unwrap(), "fixture:stone");
         assert_eq!(qualify("ores/iron", "x").unwrap(), "x:ores/iron");
-        assert_eq!(qualify("other:stone", "defaria").unwrap(), "other:stone");
+        assert_eq!(qualify("other:stone", "fixture").unwrap(), "other:stone");
         for bad in ["Stone", "a b", "", "x:", ":y", "a//b", "../up", "a:b:c"] {
-            assert!(qualify(bad, "defaria").is_err(), "{bad}");
+            assert!(qualify(bad, "fixture").is_err(), "{bad}");
         }
     }
 
@@ -1375,17 +1445,27 @@ mod tests {
         assert_eq!(Direction::from_normal(IVec3::ONE), None);
     }
 
-    /// The base game loads with no errors and has what the terrain and the
-    /// hotbar expect.
+    /// The base game, from `assets/mods`, loads with no errors, with a
+    /// terrain and a kit.
     #[test]
-    fn base_game_loads_cleanly() {
-        let content = base();
+    fn the_base_game_loads_cleanly() {
+        let content = Content::load(MODS_DIR);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
         assert_eq!(content.mods[0].id, "defaria");
+        assert!(content.terrain.is_some());
+        assert!(content.kit.is_some());
+    }
+
+    /// The test mods load with no errors and have what the tests expect.
+    #[test]
+    fn the_fixture_loads_cleanly() {
+        let content = fixture();
+        assert_eq!(content.mods[0].id, "fixture");
         assert_eq!(content.blocks[0].id, AIR);
         assert!(BlockState::AIR.is_air());
         assert!(content.state(BlockState::AIR).faces.is_empty());
         for name in ["stone", "soil", "log", "planks"] {
-            let id = format!("defaria:{name}");
+            let id = format!("fixture:{name}");
             let state = content.default_state(&id).unwrap();
             assert_eq!(content.state(state).faces.len(), 6, "{id}");
             // Every block gets an item that places it.
@@ -1395,14 +1475,14 @@ mod tests {
                 "{id}"
             );
         }
-        let pickaxe = content.default_item_info("defaria:pickaxe").unwrap();
+        let pickaxe = content.default_item_info("fixture:pickaxe").unwrap();
         assert_eq!(pickaxe.block, None);
         assert_eq!(pickaxe.name, "Iron Pickaxe");
-        assert!(content.item("defaria:pickaxe").unwrap().unique);
-        assert!(!content.item("defaria:stone").unwrap().unique);
+        assert!(content.item("fixture:pickaxe").unwrap().unique);
+        assert!(!content.item("fixture:stone").unwrap().unique);
         assert_eq!(
             pickaxe.texture,
-            content.texture("defaria:pickaxe(handle=defaria:oak,head=defaria:iron)")
+            content.texture("fixture:pickaxe(handle=fixture:oak,head=fixture:iron)")
         );
     }
 
@@ -1412,30 +1492,30 @@ mod tests {
     /// materials.
     #[test]
     fn tools_take_rock_heads_and_sticks_any_wood() {
-        let content = base();
+        let content = fixture();
         let info = |item: &str, values: &[(&str, &str)]| {
             let item = content.item(item).unwrap();
             content.item_state(item.state(values).unwrap()).unwrap()
         };
         for tool in ["pickaxe", "axe", "shovel", "knife"] {
-            let id = format!("defaria:{tool}");
+            let id = format!("fixture:{tool}");
             let granite = info(
                 &id,
-                &[("head", "defaria:granite"), ("handle", "defaria:birch")],
+                &[("head", "fixture:granite"), ("handle", "fixture:birch")],
             );
             assert_eq!(
                 granite.texture,
                 content.texture(&format!(
-                    "defaria:{tool}_rock(handle=defaria:birch,head=defaria:granite)"
+                    "fixture:{tool}_rock(handle=fixture:birch,head=fixture:granite)"
                 )),
                 "{tool}"
             );
             assert!(granite.name.starts_with("Granite "), "{}", granite.name);
-            let iron = info(&id, &[("head", "defaria:iron")]);
+            let iron = info(&id, &[("head", "fixture:iron")]);
             assert_eq!(
                 iron.texture,
                 content.texture(&format!(
-                    "defaria:{tool}(handle=defaria:oak,head=defaria:iron)"
+                    "fixture:{tool}(handle=fixture:oak,head=fixture:iron)"
                 )),
                 "{tool}"
             );
@@ -1455,37 +1535,37 @@ mod tests {
             );
         }
         let pickaxe = info(
-            "defaria:pickaxe",
-            &[("head", "defaria:granite"), ("handle", "defaria:oak")],
+            "fixture:pickaxe",
+            &[("head", "fixture:granite"), ("handle", "fixture:oak")],
         );
         assert_eq!(pickaxe.name, "Granite Pickaxe");
         // Stone is softer and lighter than iron, so a stone pickaxe is
         // softer and lighter than an iron one.
-        let stone = info("defaria:pickaxe", &[("head", "defaria:stone")]);
-        let iron = info("defaria:pickaxe", &[("head", "defaria:iron")]);
+        let stone = info("fixture:pickaxe", &[("head", "fixture:stone")]);
+        let iron = info("fixture:pickaxe", &[("head", "fixture:iron")]);
         assert_eq!(stone.hardness, (3.0 * 1.5 + 1.0) / 4.0);
         assert!(stone.weight < iron.weight);
         assert!(
             content
-                .item("defaria:sword")
+                .item("fixture:sword")
                 .unwrap()
-                .state(&[("head", "defaria:stone")])
+                .state(&[("head", "fixture:stone")])
                 .is_none()
         );
 
-        let stick = info("defaria:stick", &[("wood", "defaria:spruce")]);
+        let stick = info("fixture:stick", &[("wood", "fixture:spruce")]);
         assert_eq!(stick.name, "Spruce Stick");
         assert_eq!(
             stick.texture,
-            content.texture("defaria:stick(wood=defaria:spruce)")
+            content.texture("fixture:stick(wood=fixture:spruce)")
         );
-        assert!(!content.item("defaria:stick").unwrap().unique);
+        assert!(!content.item("fixture:stick").unwrap().unique);
     }
 
     #[test]
     fn states_count_properties_last_fastest() {
-        let content = base();
-        let log = content.block("defaria:log").unwrap();
+        let content = fixture();
+        let log = content.block("fixture:log").unwrap();
         // Three axes by three woods; `wood` comes after `axis`, so it
         // counts fastest.
         assert_eq!(log.state_count, 9);
@@ -1493,15 +1573,15 @@ mod tests {
         let x = log.state(&[("axis", "x")]).unwrap();
         assert_eq!(x.0, log.first_state + 3);
         let birch = log
-            .state(&[("axis", "x"), ("wood", "defaria:birch")])
+            .state(&[("axis", "x"), ("wood", "fixture:birch")])
             .unwrap();
         assert_eq!(birch.0, x.0 + 1);
-        assert_eq!(content.block_of(x).id, "defaria:log");
+        assert_eq!(content.block_of(x).id, "fixture:log");
         assert_eq!(
             content.state(x).values,
             [
                 ("axis".into(), "x".into()),
-                ("wood".into(), "defaria:oak".into())
+                ("wood".into(), "fixture:oak".into())
             ]
         );
         assert_eq!(content.state(birch).name, "Birch Log");
@@ -1511,7 +1591,7 @@ mod tests {
 
     #[test]
     fn unknown_states_read_as_air() {
-        let content = base();
+        let content = fixture();
         let state = content.state(BlockState(u16::MAX));
         assert!(state.faces.is_empty());
         assert_eq!(content.block_of(BlockState(u16::MAX)).id, AIR);
@@ -1522,8 +1602,8 @@ mod tests {
     /// over the soil's sides, and the bottom is bare soil.
     #[test]
     fn soil_is_any_soil_with_or_without_turf() {
-        let content = base();
-        let soil = content.block("defaria:soil").unwrap();
+        let content = fixture();
+        let soil = content.block("fixture:soil").unwrap();
         // The texture on a face, and its images' names.
         let texture = |state: BlockState, normal: Vec3| {
             let face = content
@@ -1545,39 +1625,39 @@ mod tests {
             ("gravel", "Gravel"),
             ("loam", "Loam"),
         ] {
-            let id = format!("defaria:{material}");
+            let id = format!("fixture:{material}");
             let image = format!("{material}.png");
             let bare = soil.state(&[("soil", &id)]).unwrap();
             assert_eq!(content.state(bare).name, name);
-            let soil_texture = (format!("defaria:soil(soil={id})"), image.clone());
+            let soil_texture = (format!("fixture:soil(soil={id})"), image.clone());
             for normal in [Vec3::Y, Vec3::NEG_Y, Vec3::X] {
                 assert_eq!(texture(bare, normal), soil_texture);
             }
             let turfed = soil
-                .state(&[("soil", &id), ("turf", "defaria:grass")])
+                .state(&[("soil", &id), ("turf", "fixture:grass")])
                 .unwrap();
             assert_eq!(content.state(turfed).name, format!("{name} with Grass"));
             assert_eq!(
                 texture(turfed, Vec3::Y),
                 (
-                    "defaria:turf(turf=defaria:grass)".into(),
+                    "fixture:turf(turf=fixture:grass)".into(),
                     "grass.png".into()
                 )
             );
             assert_eq!(
                 texture(turfed, Vec3::X),
                 (
-                    format!("defaria:soil_turf(soil={id},turf=defaria:grass)"),
+                    format!("fixture:soil_turf(soil={id},turf=fixture:grass)"),
                     format!("{image} grass_side.png")
                 )
             );
             assert_eq!(texture(turfed, Vec3::NEG_Y), soil_texture);
             // Each one is its own item.
-            let item = content.item("defaria:soil").unwrap();
+            let item = content.item("fixture:soil").unwrap();
             for (values, block) in [
                 (vec![("soil", id.as_str())], bare),
                 (
-                    vec![("soil", id.as_str()), ("turf", "defaria:grass")],
+                    vec![("soil", id.as_str()), ("turf", "fixture:grass")],
                     turfed,
                 ),
             ] {
@@ -1594,27 +1674,27 @@ mod tests {
     /// colors and numbers.
     #[test]
     fn shale_is_a_rock() {
-        let content = base();
-        let shale = &content.materials["defaria:shale"];
+        let content = fixture();
+        let shale = &content.materials["fixture:shale"];
         assert_eq!(shale.name, "Shale");
         assert_eq!(shale.tags, ["rock"]);
-        let stone = &content.materials["defaria:stone"];
+        let stone = &content.materials["fixture:stone"];
         assert_ne!(shale.palette, stone.palette);
-        let bare = block_with("stone", &[("rock", "defaria:shale")]);
+        let bare = block_with("stone", &[("rock", "fixture:shale")]);
         assert_eq!(content.state(bare).name, "Shale");
         assert_eq!(content.state(bare).hardness, shale.hardness);
         assert_eq!(content.state(bare).weight, shale.weight);
         let ore = block_with(
             "stone",
-            &[("rock", "defaria:shale"), ("ore", "defaria:coal")],
+            &[("rock", "fixture:shale"), ("ore", "fixture:coal")],
         );
         assert_eq!(content.state(ore).name, "Shale Coal Ore");
-        let slab = block_with("stone_slab", &[("rock", "defaria:shale")]);
+        let slab = block_with("stone_slab", &[("rock", "fixture:shale")]);
         assert_eq!(content.state(slab).name, "Shale Slab");
         assert_eq!(content.state(slab).weight, shale.weight / 2.0);
         let face = &content.state(bare).faces[0];
         let texture = &content.textures[face.layer as usize];
-        assert_eq!(texture.id, "defaria:stone(rock=defaria:shale)");
+        assert_eq!(texture.id, "fixture:stone(rock=fixture:shale)");
         assert!(texture.layers[0].image.ends_with("/stone.png"));
         assert_eq!(texture.layers[0].palette, shale.palette);
     }
@@ -1623,8 +1703,8 @@ mod tests {
     /// thatch image in the thatch material's colors.
     #[test]
     fn thatch_is_a_building_block() {
-        let content = base();
-        let thatch = &content.materials["defaria:thatch"];
+        let content = fixture();
+        let thatch = &content.materials["fixture:thatch"];
         for (id, name, weight) in [
             ("thatch", "Thatch", thatch.weight),
             ("thatch_slab", "Thatch Slab", thatch.weight / 2.0),
@@ -1634,12 +1714,12 @@ mod tests {
             assert_eq!(state.hardness, thatch.hardness, "{id}");
             assert_eq!(state.weight, weight, "{id}");
             let texture = &content.textures[state.faces[0].layer as usize];
-            assert_eq!(texture.id, "defaria:thatch");
+            assert_eq!(texture.id, "fixture:thatch");
             assert!(texture.layers[0].image.ends_with("/thatch.png"));
             assert_eq!(texture.layers[0].palette, thatch.palette);
-            let item = content.item(&format!("defaria:{id}")).unwrap();
+            let item = content.item(&format!("fixture:{id}")).unwrap();
             let category = content.item_category(item.default_state()).unwrap();
-            assert_eq!(category.id, "defaria:building", "{id}");
+            assert_eq!(category.id, "fixture:building", "{id}");
         }
     }
 
@@ -1649,7 +1729,7 @@ mod tests {
     /// building's own layer colored by the rock all round.
     #[test]
     fn rock_building_blocks_come_in_every_rock() {
-        let content = base();
+        let content = fixture();
         let rocks: Vec<&Material> = content
             .materials
             .values()
@@ -1680,11 +1760,11 @@ mod tests {
         for (name, label, texture_name, share) in blocks {
             // A slab is the shape of a stone slab, the rest a whole block.
             let model = if name.ends_with("_slab") {
-                "defaria:stone_slab"
+                "fixture:stone_slab"
             } else {
-                "defaria:stone"
+                "fixture:stone"
             };
-            let id = format!("defaria:{name}");
+            let id = format!("fixture:{name}");
             let block = content.block(&id).unwrap();
             assert_eq!(
                 block.state_count as usize,
@@ -1699,7 +1779,7 @@ mod tests {
                 assert_eq!(info.weight, rock.weight * share, "{id} of {}", rock.id);
                 assert_eq!(&info.collision, shape(model), "{id}");
                 assert_eq!(info.faces.len(), 6, "{id}");
-                let tile = format!("defaria:{texture_name}(rock={})", rock.id);
+                let tile = format!("fixture:{texture_name}(rock={})", rock.id);
                 for face in &info.faces {
                     let texture = &content.textures[face.layer as usize];
                     assert_eq!(texture.id, tile);
@@ -1714,16 +1794,16 @@ mod tests {
                 let item = content.item(&id).unwrap().state(&[("rock", &rock.id)]);
                 let item = item.unwrap();
                 assert_eq!(content.item_state(item).unwrap().block, Some(state));
-                assert_eq!(content.item_category(item).unwrap().id, "defaria:building");
+                assert_eq!(content.item_category(item).unwrap().id, "fixture:building");
             }
         }
     }
 
-    /// Every image the base game's textures use is in the image set, once.
+    /// Every image the fixture's textures use is in the image set, once.
     #[test]
     fn image_paths_are_listed_once() {
-        let paths = base().image_paths();
-        assert!(paths.contains(&"mods/defaria/images/dirt.png".to_string()));
+        let paths = fixture().image_paths();
+        assert!(paths.contains(&"test-mods/fixture/images/dirt.png".to_string()));
         // Dirt is under both soil and soil_turf but loads once.
         assert_eq!(paths.iter().filter(|p| p.ends_with("/dirt.png")).count(), 1);
     }

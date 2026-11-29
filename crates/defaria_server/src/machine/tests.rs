@@ -17,7 +17,7 @@ use defaria_core::{
     testing::{temp_folder, test_content},
 };
 
-/// The base game, and mod `test` with an `oven`: a machine facing a way,
+/// The fixture, and mod `test` with an `oven`: a machine facing a way,
 /// lit while it works, with power at its back, a tank and slots.
 fn content() -> &'static Content {
     static CONTENT: OnceLock<Content> = OnceLock::new();
@@ -29,17 +29,17 @@ fn content() -> &'static Content {
                     lit: ["false", "true"],
                     facing: { values: ["north", "south", "east", "west"], place: "look" },
                 },
-                model: "defaria:cube",
-                textures: { all: "defaria:machine_side" },
+                model: "fixture:cube",
+                textures: { all: "fixture:machine_side" },
                 variants: [{ when: { lit: "true" }, light: [10, 6, 2] }],
                 machine: {
                     ports: [
-                        { faces: ["back"], network: "defaria:electric", role: "consume" },
-                        { faces: ["left"], network: "defaria:fluid", role: "input" },
-                        { faces: ["right"], network: "defaria:item", role: "input", slots: "input" },
+                        { faces: ["back"], network: "fixture:electric", role: "consume" },
+                        { faces: ["left"], network: "fixture:fluid", role: "input" },
+                        { faces: ["right"], network: "fixture:item", role: "input", slots: "input" },
                     ],
                     energy: { capacity: 500, max_in: 50 },
-                    tanks: { water: { capacity: 2, accepts: ["defaria:water"] } },
+                    tanks: { water: { capacity: 2, accepts: ["fixture:water"] } },
                     slots: { input: 2, output: 1 },
                     active_state: { lit: "true" },
                 },
@@ -140,15 +140,15 @@ fn placing_a_machine_gives_it_its_parts() {
     assert_eq!(
         faces,
         [
-            (Direction::South, "defaria:electric", PortRole::Consume),
-            (Direction::West, "defaria:fluid", PortRole::Input),
-            (Direction::East, "defaria:item", PortRole::Input),
+            (Direction::South, "fixture:electric", PortRole::Consume),
+            (Direction::West, "fixture:fluid", PortRole::Input),
+            (Direction::East, "fixture:item", PortRole::Input),
         ]
     );
     assert_eq!(part::<MachineActive>(&app, POS), Some(MachineActive(false)));
     // A battery has a buffer but no tanks or slots.
     let battery = IVec3::new(6, 50, -5);
-    set(&mut app, battery, state("defaria:battery", &[]));
+    set(&mut app, battery, state("fixture:battery", &[]));
     assert!(part::<EnergyBuffer>(&app, battery).is_some());
     assert!(part::<Tanks>(&app, battery).is_none());
     assert!(part::<Slots>(&app, battery).is_none());
@@ -159,8 +159,8 @@ fn placing_a_machine_gives_it_its_parts() {
 #[test]
 fn machines_keep_what_they_hold_through_a_restart() {
     let folder = temp_folder("machines");
-    let stone = item("defaria:stone");
-    let pickaxe = item("defaria:pickaxe");
+    let stone = item("fixture:stone");
+    let pickaxe = item("fixture:pickaxe");
     {
         let mut app = app(Some(&folder));
         set(&mut app, POS, oven("east"));
@@ -168,7 +168,7 @@ fn machines_keep_what_they_hold_through_a_restart() {
             assert_eq!(buffer.fill(320), 320);
         });
         edit::<Tanks>(&mut app, POS, |tanks| {
-            assert_eq!(tanks.0[0].fill("defaria:water", 1500), 1500);
+            assert_eq!(tanks.0[0].fill("fixture:water", 1500), 1500);
         });
         edit::<Slots>(&mut app, POS, |slots| {
             let input = slots.group_mut("input").unwrap();
@@ -182,7 +182,7 @@ fn machines_keep_what_they_hold_through_a_restart() {
     let app = app(Some(&folder));
     assert_eq!(part::<EnergyBuffer>(&app, POS).unwrap().stored, 320);
     let tanks = part::<Tanks>(&app, POS).unwrap();
-    assert_eq!(tanks.total("defaria:water"), 1500);
+    assert_eq!(tanks.total("fixture:water"), 1500);
     let slots = part::<Slots>(&app, POS).unwrap();
     assert_eq!(
         slots.group("input").unwrap().slots,
@@ -241,16 +241,16 @@ fn ports_turn_with_the_machine() {
     assert_eq!(part::<EnergyBuffer>(&app, POS).unwrap().stored, 9);
 }
 
-/// The base game's machines that face a way face whoever places them:
+/// The fixture's machines that face a way face whoever places them:
 /// the opposite of the way they look.
 #[test]
-fn base_machines_face_you_as_you_place_them() {
+fn machines_face_you_as_you_place_them() {
     let content = content();
     let mut checked = 0;
     for block in content
         .blocks
         .iter()
-        .filter(|block| block.id.starts_with("defaria:"))
+        .filter(|block| block.id.starts_with("fixture:"))
     {
         let Some(placed) = content.default_state(&block.id) else {
             continue;
@@ -293,8 +293,8 @@ fn base_machines_face_you_as_you_place_them() {
 #[test]
 fn networks_list_their_machine_ports() {
     let mut app = app(None);
-    let wire = state("defaria:wire", &[]);
-    let pipe = state("defaria:pipe", &[]);
+    let wire = state("fixture:wire", &[]);
+    let pipe = state("fixture:pipe", &[]);
     set(&mut app, POS, oven("north"));
     // A wire to its back, one to its front (no port), a pipe to its left.
     let back = POS + IVec3::Z;
@@ -357,21 +357,21 @@ fn the_port_index_is_rebuilt_only_when_what_it_reads_changes() {
     );
     let rebuilds = |app: &App| app.world().resource::<Rebuilds>().0;
     set(&mut app, POS, oven("north"));
-    set(&mut app, POS + IVec3::Z, state("defaria:wire", &[]));
+    set(&mut app, POS + IVec3::Z, state("fixture:wire", &[]));
     let before = rebuilds(&app);
     set(
         &mut app,
         POS + IVec3::new(4, 0, 0),
-        state("defaria:stone", &[]),
+        state("fixture:stone", &[]),
     );
     set(
         &mut app,
         POS + IVec3::new(0, 1, 0),
-        state("defaria:stone", &[]),
+        state("fixture:stone", &[]),
     );
     assert_eq!(rebuilds(&app), before);
     // A second wire joins the network: rebuilt.
-    set(&mut app, POS + IVec3::Z * 2, state("defaria:wire", &[]));
+    set(&mut app, POS + IVec3::Z * 2, state("fixture:wire", &[]));
     assert!(rebuilds(&app) > before);
 }
 
@@ -414,26 +414,26 @@ fn tanks_hold_one_fluid_they_accept() {
     let mut tank = Tank {
         name: "t".into(),
         capacity: 1000,
-        accepts: vec!["defaria:water".into(), "defaria:lava".into()],
+        accepts: vec!["fixture:water".into(), "fixture:lava".into()],
         ..default()
     };
-    assert_eq!(tank.fill("defaria:honey", 10), 0);
-    assert_eq!(tank.fill("defaria:water", 700), 700);
-    assert_eq!(tank.fill("defaria:lava", 10), 0, "it holds water");
-    assert_eq!(tank.fill("defaria:water", 700), 300);
+    assert_eq!(tank.fill("fixture:honey", 10), 0);
+    assert_eq!(tank.fill("fixture:water", 700), 700);
+    assert_eq!(tank.fill("fixture:lava", 10), 0, "it holds water");
+    assert_eq!(tank.fill("fixture:water", 700), 300);
     assert_eq!(tank.drain(400), 400);
-    assert_eq!(tank.fluid.as_deref(), Some("defaria:water"));
+    assert_eq!(tank.fluid.as_deref(), Some("fixture:water"));
     assert_eq!(tank.drain(1000), 600);
     assert_eq!(tank.fluid, None);
-    assert_eq!(tank.fill("defaria:lava", 10), 10, "empty, it takes lava");
+    assert_eq!(tank.fill("fixture:lava", 10), 10, "empty, it takes lava");
 }
 
 #[test]
 fn slots_hold_items_without_losing_any() {
     let content = content();
-    let stone = item("defaria:stone");
+    let stone = item("fixture:stone");
     let dirt = defaria_core::content::dirt_item();
-    let pickaxe = item("defaria:pickaxe");
+    let pickaxe = item("fixture:pickaxe");
     let mut group = SlotGroup {
         name: "g".into(),
         slots: vec![None; 3],
@@ -477,14 +477,14 @@ fn parts_round_trip_through_their_saved_form() {
     slots
         .group_mut("output")
         .unwrap()
-        .insert(content, ItemStack::new(item("defaria:planks"), 3));
+        .insert(content, ItemStack::new(item("fixture:planks"), 3));
     let saved = slots.save(content);
     assert_eq!(
         Slots::load(&saved, Slots::VERSION, state, content),
         Some(slots)
     );
     let mut tanks = Tanks::new(state, content).unwrap();
-    tanks.0[0].fill("defaria:water", 12);
+    tanks.0[0].fill("fixture:water", 12);
     let saved = tanks.save(content);
     assert_eq!(Tanks::load(&saved, 1, state, content), Some(tanks));
     // A slot with an item that's gone comes back empty.
@@ -493,7 +493,7 @@ fn parts_round_trip_through_their_saved_form() {
             "input".to_string(),
             Value::List(vec![Value::Table(
                 [
-                    ("item".to_string(), Value::Text("defaria:nothing".into())),
+                    ("item".to_string(), Value::Text("fixture:nothing".into())),
                     ("count".to_string(), Value::Int(4)),
                 ]
                 .into(),

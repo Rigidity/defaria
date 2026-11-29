@@ -1,11 +1,12 @@
 # Shallow water spreading over a meadow dotted with plants (#203): it runs
 # through every plant as through air, waterlogging it, rather than around
 # it. Run: cargo headless scenarios/plants-in-water.txt
+mods test-mods                                            # the engine's test content
 camera 30 54 34 0 -45
 settle
 fill 18 30 18 46 48 34 stone
 fill 18 49 18 46 70 40 air
-fill 18 48 18 46 48 34 soil[turf=defaria:grass]
+fill 18 48 18 46 48 34 soil[turf=fixture:grass]
 fill 24 49 20 24 49 20 bluebell
 fill 26 49 20 26 49 20 fern
 fill 28 49 20 28 49 20 mushroom
@@ -34,7 +35,7 @@ fill 30 49 26 30 49 26 tulip
 fill 32 49 26 32 49 26 bluebell
 fill 34 49 26 34 49 26 fern
 fill 36 49 26 36 49 26 mushroom
-fill 38 48 20 38 48 20 soil[soil=defaria:sand]
+fill 38 48 20 38 48 20 soil[soil=fixture:sand]
 fill 38 49 20 38 49 20 dead_bush
 pour 29 49 23 water 1
 pour 33 49 23 water 1

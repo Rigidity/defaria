@@ -303,7 +303,7 @@ mod tests {
     use super::*;
     use bevy::math::DVec3;
     use defaria_core::{
-        content::base,
+        content::fixture,
         player::{Look, player},
         testing::temp_folder,
     };
@@ -313,7 +313,7 @@ mod tests {
     fn app(folder: Option<std::path::PathBuf>) -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .add_plugins(PlayerInventoryPlugin);
         if let Some(folder) = folder {
             app.insert_resource(WorldFolder(folder));
@@ -341,8 +341,8 @@ mod tests {
         let folder = temp_folder("players-leave");
         for folder in [None, Some(folder.clone())] {
             let mut app = app(folder.clone());
-            let content = base();
-            let lamp = content.default_item("defaria:lamp").unwrap();
+            let content = fixture();
+            let lamp = content.default_item("fixture:lamp").unwrap();
             let id = PlayerId([9; 32]);
             let first = join(&mut app, Some(id));
             let world = app.world_mut();
@@ -409,9 +409,9 @@ mod tests {
 
     #[test]
     fn saving_and_loading_round_trips() {
-        let content = base();
+        let content = fixture();
         let (mut inventory, mut hotbar) = new_player(content);
-        let pickaxe = content.default_item("defaria:pickaxe").unwrap();
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
         inventory.add(content, ItemStack::new(pickaxe, 2));
         hotbar.assign(0, None);
         hotbar.assign(3, Some(pickaxe));
@@ -428,14 +428,14 @@ mod tests {
 
     #[test]
     fn loading_leaves_out_what_no_longer_exists() {
-        let content = base();
+        let content = fixture();
         let saved = PlayerFile {
             format: PLAYER_FORMAT,
             name: String::new(),
             position: None,
             game_mode: GameMode::Creative,
             active_slot: 40,
-            hotbar: vec![Some("gone:thing".into()), Some("defaria:lamp".into())],
+            hotbar: vec![Some("gone:thing".into()), Some("fixture:lamp".into())],
             inventory: vec![
                 SavedStack {
                     item: "gone:thing".into(),
@@ -443,7 +443,7 @@ mod tests {
                     fluid: None,
                 },
                 SavedStack {
-                    item: "defaria:lamp".into(),
+                    item: "fixture:lamp".into(),
                     count: 99_999,
                     fluid: None,
                 },
@@ -451,7 +451,7 @@ mod tests {
         };
         let (inventory, hotbar, active) = load(&saved, content);
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));
-        let lamp = content.default_item("defaria:lamp").unwrap();
+        let lamp = content.default_item("fixture:lamp").unwrap();
         assert_eq!(inventory.count(lamp), 99_999);
         assert_eq!(inventory.entries().len(), 1);
         assert_eq!(hotbar.0[..2], [None, Some(lamp)]);
@@ -461,11 +461,11 @@ mod tests {
     /// as one, rather than as an entry per count.
     #[test]
     fn a_unique_item_loads_one_per_entry() {
-        let content = base();
+        let content = fixture();
         let saved = PlayerFile {
             inventory: vec![SavedStack {
                 item: ItemNames::new(content)
-                    .name(content.default_item("defaria:pickaxe").unwrap())
+                    .name(content.default_item("fixture:pickaxe").unwrap())
                     .unwrap()
                     .to_owned(),
                 count: 5,

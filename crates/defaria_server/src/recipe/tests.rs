@@ -1,4 +1,4 @@
-//! Recipe machines: [`step`] on the base game's furnace and generator
+//! Recipe machines: [`step`] on the fixture's furnace and generator
 //! held by hand, and a furnace smelting on an energy network.
 
 use std::time::Duration;
@@ -14,7 +14,7 @@ use crate::{
 };
 use defaria_core::{
     block_entity::BlockEntityPart,
-    content::{BlockState, ItemState, base, block, block_with},
+    content::{BlockState, ItemState, block, block_with, fixture},
     testing::{chunk_app, insert_chunk, test_content},
     world::{Chunk, Voxels},
 };
@@ -27,7 +27,7 @@ struct Held {
 
 impl Held {
     fn new(name: &str) -> Self {
-        let content = base();
+        let content = fixture();
         let state = block(name);
         Self {
             progress: RecipeProgress::new(state, content).unwrap(),
@@ -43,7 +43,7 @@ impl Held {
     /// Runs `n` ticks, returning how many it was running for.
     fn run(&mut self, n: u32) -> u32 {
         (0..n)
-            .filter(|_| step(base(), &mut self.progress, &mut self.holdings))
+            .filter(|_| step(fixture(), &mut self.progress, &mut self.holdings))
             .count() as u32
     }
 
@@ -59,7 +59,7 @@ impl Held {
     fn put(&mut self, group: &str, item: ItemState, count: u32) {
         assert!(
             self.group(group)
-                .insert(base(), ItemStack::new(item, count))
+                .insert(fixture(), ItemStack::new(item, count))
                 .is_none()
         );
     }
@@ -74,27 +74,27 @@ impl Held {
 }
 
 fn ore(rock: &str, ore: &str) -> ItemState {
-    base()
-        .item("defaria:stone")
+    fixture()
+        .item("fixture:stone")
         .unwrap()
         .state(&[("rock", rock), ("ore", ore)])
         .unwrap()
 }
 
 fn ingot(metal: &str) -> ItemState {
-    base()
-        .item("defaria:ingot")
+    fixture()
+        .item("fixture:ingot")
         .unwrap()
         .state(&[("metal", metal)])
         .unwrap()
 }
 
 fn log() -> ItemState {
-    base().default_item("defaria:log").unwrap()
+    fixture().default_item("fixture:log").unwrap()
 }
 
-const IRON: &str = "defaria:iron";
-const STONE: &str = "defaria:stone";
+const IRON: &str = "fixture:iron";
+const STONE: &str = "fixture:stone";
 
 /// A powered furnace takes an ore, smelts it over the recipe's time using
 /// exactly its energy, and gives its ingot.
@@ -108,14 +108,18 @@ fn a_furnace_smelts_an_ore_to_completion() {
     assert_eq!(furnace.progress.status, RecipeStatus::Running);
     assert_eq!(
         furnace.progress.recipe.as_deref(),
-        Some("defaria:smelt_ore[ore=defaria:iron]")
+        Some("fixture:smelt_ore[ore=fixture:iron]")
     );
     assert_eq!((furnace.progress.ticks, furnace.progress.total), (79, 80));
     // The ore went in when it started; nothing's out yet.
     assert_eq!(furnace.slot("input"), None);
     assert_eq!(furnace.slot("output"), None);
     // The last tick finishes it, and with nothing more to smelt it stops.
-    assert!(!step(base(), &mut furnace.progress, &mut furnace.holdings));
+    assert!(!step(
+        fixture(),
+        &mut furnace.progress,
+        &mut furnace.holdings
+    ));
     assert_eq!(furnace.slot("output"), Some(ItemStack::new(ingot(IRON), 1)));
     assert_eq!(furnace.progress.status, RecipeStatus::Idle);
     assert_eq!(furnace.progress.recipe, None);
@@ -198,7 +202,11 @@ fn a_full_output_stops_the_furnace() {
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
     assert_eq!((furnace.progress.ticks, furnace.progress.total), (80, 80));
     furnace.group("output").take(0, 1);
-    assert!(!step(base(), &mut furnace.progress, &mut furnace.holdings));
+    assert!(!step(
+        fixture(),
+        &mut furnace.progress,
+        &mut furnace.holdings
+    ));
     assert_eq!(furnace.slot("output").unwrap().count, 64);
     assert_eq!(furnace.progress.status, RecipeStatus::Idle);
     assert_eq!(furnace.energy().stored, 10_000 - 2 * 2000);
@@ -207,12 +215,12 @@ fn a_full_output_stops_the_furnace() {
     let mut furnace = Held::new("electric_furnace");
     furnace.energy().stored = 10_000;
     furnace.put("input", ore(STONE, IRON), 1);
-    furnace.put("output", ingot("defaria:gold"), 1);
+    furnace.put("output", ingot("fixture:gold"), 1);
     assert_eq!(furnace.run(10), 0);
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
 }
 
-/// The base game and two more `smelting` recipes, after its own: planks
+/// The fixture and two more `smelting` recipes, after its own: planks
 /// into glass for 5 kJ a tick, and iron ore into nothing but energy.
 fn dear_recipes() -> &'static Content {
     static CONTENT: std::sync::OnceLock<Content> = std::sync::OnceLock::new();
@@ -220,11 +228,11 @@ fn dear_recipes() -> &'static Content {
         test_content(&[
             (
                 "recipes/dear.json5",
-                r#"{ type: "smelting", inputs: [{ item: "defaria:planks" }], outputs: [{ item: "defaria:glass" }], energy: 100000, time: 1 }"#,
+                r#"{ type: "smelting", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], energy: 100000, time: 1 }"#,
             ),
             (
                 "recipes/spark.json5",
-                r#"{ type: "smelting", inputs: [{ item: "defaria:stone", when: { ore: "defaria:iron" } }], outputs: [{ energy: 10 }], energy: 1000, time: 1 }"#,
+                r#"{ type: "smelting", inputs: [{ item: "fixture:stone", when: { ore: "fixture:iron" } }], outputs: [{ energy: 10 }], energy: 1000, time: 1 }"#,
             ),
         ])
     })
@@ -258,7 +266,7 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
 
     // An output slot full of glass: the ingot doesn't fit, but the spark
     // recipe's energy would, once it can pay 50 J.
-    let glass = content.default_item("defaria:glass").unwrap();
+    let glass = content.default_item("fixture:glass").unwrap();
     let slots = holdings.slots.as_mut().unwrap();
     slots.group_mut("output").unwrap().insert(
         content,
@@ -277,10 +285,10 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
 /// rock it's in, and leaves what has no recipe (coal ore) alone.
 #[test]
 fn each_ore_smelts_into_its_own_ingot() {
-    for metal in ["defaria:copper", "defaria:gold", IRON] {
+    for metal in ["fixture:copper", "fixture:gold", IRON] {
         let mut furnace = Held::new("electric_furnace");
         furnace.energy().stored = 10_000;
-        furnace.put("input", ore("defaria:granite", metal), 1);
+        furnace.put("input", ore("fixture:granite", metal), 1);
         furnace.run(80);
         assert_eq!(
             furnace.slot("output"),
@@ -290,7 +298,7 @@ fn each_ore_smelts_into_its_own_ingot() {
     }
     let mut furnace = Held::new("electric_furnace");
     furnace.energy().stored = 10_000;
-    furnace.put("input", ore(STONE, "defaria:coal"), 1);
+    furnace.put("input", ore(STONE, "fixture:coal"), 1);
     assert_eq!(furnace.run(10), 0);
     assert_eq!(furnace.progress.status, RecipeStatus::Idle);
 }
@@ -318,11 +326,11 @@ fn a_generator_burns_fuel_into_energy() {
 fn a_generator_burns_lava_from_its_tank() {
     let mut generator = Held::new("combustion_generator");
     let tank = &mut generator.holdings.tanks.as_mut().unwrap().0[0];
-    assert_eq!(tank.fill("defaria:lava", 150), 150);
+    assert_eq!(tank.fill("fixture:lava", 150), 150);
     generator.run(10);
     assert_eq!(
         generator.progress.recipe.as_deref(),
-        Some("defaria:burn_lava")
+        Some("fixture:burn_lava")
     );
     assert_eq!(generator.holdings.tanks.as_ref().unwrap().0[0].amount, 50);
     // Its buffer drawn from as fast as it fills; not enough lava is left
@@ -339,7 +347,7 @@ fn a_generator_burns_lava_from_its_tank() {
 /// What's running and how far it's got is saved; the status isn't.
 #[test]
 fn progress_round_trips_through_its_saved_form() {
-    let content = base();
+    let content = fixture();
     let state = block("electric_furnace");
     let mut furnace = Held::new("electric_furnace");
     furnace.put("input", ore(STONE, IRON), 1);
@@ -356,7 +364,7 @@ fn progress_round_trips_through_its_saved_form() {
     );
     // A recipe that's gone is dropped, inputs and all.
     let mut gone = furnace.progress.clone();
-    gone.recipe = Some("defaria:nothing".into());
+    gone.recipe = Some("fixture:nothing".into());
     let loaded = RecipeProgress::load(&gone.save(content), 1, state, content).unwrap();
     assert_eq!(loaded, idle);
     assert_eq!(RecipeProgress::load(&saved, 2, state, content), None);
@@ -367,7 +375,7 @@ fn progress_round_trips_through_its_saved_form() {
 fn progress_is_reflected() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .insert_resource(base().clone())
+        .insert_resource(fixture().clone())
         .add_plugins((BlockEntityPlugin, RecipePlugin));
     let registry = app.world().resource::<AppTypeRegistry>().read();
     assert!(
@@ -380,7 +388,7 @@ fn progress_is_reflected() {
 // On a network.
 
 fn app() -> App {
-    let mut app = chunk_app(base().clone(), Duration::from_millis(10));
+    let mut app = chunk_app(fixture().clone(), Duration::from_millis(10));
     app.add_plugins((
         ConnectionsPlugin,
         NetworkCorePlugin,
@@ -452,7 +460,7 @@ fn a_powered_furnace_smelts_and_lights_up() {
         .unwrap()
         .group_mut("input")
         .unwrap()
-        .insert(base(), ItemStack::new(ore(STONE, IRON), 2));
+        .insert(fixture(), ItemStack::new(ore(STONE, IRON), 2));
     ticks(&mut app, 20);
     assert_eq!(get(&mut app, furnace), lit("south"));
     assert!(app.world().get::<MachineActive>(e).unwrap().0);
@@ -503,7 +511,7 @@ fn two_furnaces_share_a_generator_that_covers_both() {
         .unwrap()
         .group_mut("fuel")
         .unwrap()
-        .insert(base(), ItemStack::new(log(), 8));
+        .insert(fixture(), ItemStack::new(log(), 8));
     for pos in furnaces {
         let e = entity(&app, pos);
         app.world_mut()
@@ -511,7 +519,7 @@ fn two_furnaces_share_a_generator_that_covers_both() {
             .unwrap()
             .group_mut("input")
             .unwrap()
-            .insert(base(), ItemStack::new(ore(STONE, IRON), 8));
+            .insert(fixture(), ItemStack::new(ore(STONE, IRON), 8));
     }
     // Once it's lit (which sets its buffer's rates from its state), the
     // first could take twenty times what the generator gives.
@@ -560,7 +568,7 @@ fn a_waiting_generator_stays_lit() {
         .unwrap()
         .group_mut("fuel")
         .unwrap()
-        .insert(base(), ItemStack::new(log(), 1));
+        .insert(fixture(), ItemStack::new(log(), 1));
     ticks(&mut app, 2);
     for _ in 0..200 {
         ticks(&mut app, 1);
@@ -589,7 +597,7 @@ fn an_emptied_furnace_goes_idle() {
         .unwrap()
         .group_mut("input")
         .unwrap()
-        .insert(base(), ItemStack::new(ore(STONE, IRON), 1));
+        .insert(fixture(), ItemStack::new(ore(STONE, IRON), 1));
     ticks(&mut app, 2);
     let progress = app.world().get::<RecipeProgress>(e).unwrap();
     assert_eq!(progress.status, RecipeStatus::NoEnergy);

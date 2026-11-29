@@ -6,13 +6,14 @@
 # moss creeps over the wall's bare stone (`on_random_tick`), but not onto
 # the iron ore in it.
 # Run: cargo headless scenarios/block-scripts.txt
+mods test-mods                                            # the engine's test content
 camera 28 50.5 38.5 0 -25                                 # south of it, looking north
 settle                                                    # so it's loaded, whatever the radius
 wait 5
 fill 20 45 20 40 45 36 stone                              # the platform
 fill 21 46 20 39 52 36 air                                # cleared above it
 fill 22 46 26 34 49 26 stone                              # the wall
-fill 26 47 26 27 48 26 stone[ore=defaria:iron]            # iron ore in it
+fill 26 47 26 27 48 26 stone[ore=fixture:iron]            # iron ore in it
 fill 22 46 26 22 46 26 mossy_stone                        # moss at its corner
 fill 25 46 30 25 46 30 switch_lamp                        # three lamps, off
 fill 28 46 30 28 46 30 switch_lamp

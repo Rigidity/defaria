@@ -290,14 +290,11 @@ fn open_world(
 ) {
     // Chunks generated without the terrain's blocks would be saved as air
     // for good, so a world isn't saved unless they loaded.
-    let missing = TerrainBlocks::missing(&content);
     let folder = folder.filter(|_| {
-        if !missing.is_empty() {
-            error!(
-                "the terrain's blocks {missing:?} didn't load; playing a world that won't be saved"
-            );
+        if content.terrain.is_none() {
+            error!("no terrain loaded; playing a world that won't be saved");
         }
-        missing.is_empty()
+        content.terrain.is_some()
     });
     let folder =
         folder.and_then(
@@ -697,7 +694,7 @@ mod tests {
         worldgen::testing::PATCH,
     };
     use defaria_core::{
-        content::{BlockState, base, block},
+        content::{BlockState, block, fixture},
         light::MAX_LIGHT,
         streaming::SETTLE_TIMEOUT_FRAMES,
         testing::temp_folder,
@@ -720,7 +717,7 @@ mod tests {
     }
 
     fn app_with_seed(folder: Option<&Path>, at: Vec3, seed: u64) -> App {
-        world_app(base().clone())
+        world_app(fixture().clone())
             .resource(settings())
             .resource(TerrainSettings { seed, ..default() })
             .folder(folder)
@@ -1062,7 +1059,7 @@ mod tests {
         set(&mut app, pos, block("blue_lamp"));
         let on_disk = || {
             let (coord, local) = ChunkCoord::split(pos);
-            let saved = WorldStore::new(Some(&folder), base()).load(coord.0)?;
+            let saved = WorldStore::new(Some(&folder), fixture()).load(coord.0)?;
             Some(saved.at(local))
         };
         // The write is on the IO pool, which other tests share: wait for
@@ -1084,7 +1081,7 @@ mod tests {
     #[test]
     fn streamed_light_matches_light_worked_out_in_place() {
         let streamed = app(None, Vec3::new(4.0 * 16.0, 40.0, 4.0 * 16.0));
-        let patch = patch_app(base().clone());
+        let patch = patch_app(fixture().clone());
         // Chunks in the middle of both, away from either's edge.
         for x in 3..=5 {
             for y in 0..PATCH.y {

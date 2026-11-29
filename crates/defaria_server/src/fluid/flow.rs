@@ -1510,7 +1510,7 @@ pub mod tests {
 
     const STONE: BlockState = BlockState(3);
 
-    /// Lava turning to stone where it meets water, as the base game's
+    /// Lava turning to stone where it meets water, as the fixture's
     /// `reactions/lava_water.json5` has it.
     const LAVA_WATER: Reaction = Reaction {
         fluid: LAVA,

@@ -42,7 +42,7 @@ pub fn fluid_name(content: &Content, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::content::{base, block};
+    use defaria_core::content::{block, fixture};
 
     #[test]
     fn fluids_are_named_and_colored() {
@@ -50,15 +50,15 @@ mod tests {
             [0, 400, 4000, 1_234_567].map(format_fluid),
             ["0 L", "400 L", "4,000 L", "1,234,567 L"]
         );
-        assert_eq!(fluid_name(base(), "defaria:water"), "Water");
-        assert_eq!(fluid_name(base(), "gone:hot_oil"), "Hot oil");
-        assert_eq!(fluid_color(base(), None), NO_FLUID);
-        let lava = base()
+        assert_eq!(fluid_name(fixture(), "fixture:water"), "Water");
+        assert_eq!(fluid_name(fixture(), "gone:hot_oil"), "Hot oil");
+        assert_eq!(fluid_color(fixture(), None), NO_FLUID);
+        let lava = fixture()
             .state(block("lava"))
             .fluid
             .as_ref()
             .unwrap()
             .view_color;
-        assert_eq!(fluid_color(base(), Some(block("lava"))), lava);
+        assert_eq!(fluid_color(fixture(), Some(block("lava"))), lava);
     }
 }

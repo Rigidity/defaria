@@ -5,6 +5,7 @@
 # the fill itself took) and in the second after it, while the edit is
 # relit and remeshed. Compare the lines between runs on the same machine.
 # Run: cargo headless scenarios/chunk-storage.txt
+mods test-mods                                            # the engine's test content
 camera 64 56 92 0 -37.9            # the start's view, flying
 settle
 memory                             # the loaded world, as generated

@@ -357,17 +357,17 @@ mod tests {
             ["", "", "2", "9999", "10k", "12k", "999k", "1M", "4.1M"]
         );
     }
-    use defaria_core::content::base;
+    use defaria_core::content::fixture;
 
     #[test]
     fn a_slot_shows_its_item_and_names_it() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .init_resource::<UiTheme>()
             .add_plugins(SlotPlugin);
         let theme = UiTheme::default();
-        let stone = base().default_item("defaria:stone");
+        let stone = fixture().default_item("fixture:stone");
         let slot = app
             .world_mut()
             .spawn(item_slot(&theme, ItemSlot::default()))
@@ -415,7 +415,7 @@ mod tests {
 #[cfg(test)]
 mod gauge_tests {
     use super::*;
-    use defaria_core::content::{base, block};
+    use defaria_core::content::{block, fixture};
 
     /// A fluid container's slot shows a gauge filled as far as it's full,
     /// and says what it holds in its tooltip; other items show none.
@@ -423,11 +423,11 @@ mod gauge_tests {
     fn a_containers_slot_shows_its_fluid() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .init_resource::<UiTheme>()
             .add_plugins(SlotPlugin);
         let theme = UiTheme::default();
-        let bucket = base().default_item("defaria:bucket").unwrap();
+        let bucket = fixture().default_item("fixture:bucket").unwrap();
         let slot = app
             .world_mut()
             .spawn(item_slot(&theme, ItemSlot::item(bucket)))

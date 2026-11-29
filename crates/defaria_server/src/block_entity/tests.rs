@@ -35,7 +35,7 @@ impl BlockEntityPart for Ticks {
     }
 }
 
-/// The base game, and mod `test` with blocks that have block entities:
+/// The fixture, and mod `test` with blocks that have block entities:
 /// `counter` (with a `lit` property, and data to start with) and `crate`.
 fn content() -> &'static Content {
     static CONTENT: OnceLock<Content> = OnceLock::new();
@@ -45,16 +45,16 @@ fn content() -> &'static Content {
                 "blocks/counter.json5",
                 r#"{
                     properties: { lit: { values: ["false", "true"] } },
-                    model: "defaria:cube",
-                    textures: { all: "defaria:lamp" },
+                    model: "fixture:cube",
+                    textures: { all: "fixture:lamp" },
                     block_entity: { data: { count: 0, name: "counter" } },
                 }"#,
             ),
             (
                 "blocks/crate.json5",
                 r#"{
-                    model: "defaria:cube",
-                    textures: { all: "defaria:glass" },
+                    model: "fixture:cube",
+                    textures: { all: "fixture:glass" },
                     block_entity: {},
                 }"#,
             ),
@@ -364,7 +364,7 @@ fn unknown_kinds_are_dropped() {
     let blob = encode(&chunk, &names);
 
     // Without mod `test`: the block is air, and its data's gone.
-    let without = StateNames::new(defaria_core::content::base());
+    let without = StateNames::new(defaria_core::content::fixture());
     let loaded = decode(&blob, &without).unwrap();
     assert_eq!(loaded.at(pos), BlockState::AIR);
     assert_eq!(loaded.block_entities().count(), 0);

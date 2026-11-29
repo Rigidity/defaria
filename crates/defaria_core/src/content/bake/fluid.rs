@@ -151,7 +151,7 @@ mod tests {
     }
 
     /// `fluid_room` is baked to thousandths of a block, from 0 to 1, and
-    /// a fluid can't have one. Air has a whole block's; the base game's
+    /// a fluid can't have one. Air has a whole block's; the fixture's
     /// slabs half and its plants all of it.
     #[test]
     fn fluid_room_is_baked_and_checked() {
@@ -179,10 +179,10 @@ mod tests {
             "{errors}"
         );
         assert_eq!(content.state(BlockState::AIR).fluid_room, FULL_FLUID);
-        let base = crate::content::base();
+        let base = crate::content::fixture();
         let room = |id: &str| base.state(base.default_state(id).unwrap()).fluid_room;
-        assert_eq!(room("defaria:stone_slab"), 500);
-        assert_eq!(room("defaria:planks_slab"), 500);
+        assert_eq!(room("fixture:stone_slab"), 500);
+        assert_eq!(room("fixture:planks_slab"), 500);
         for plant in [
             "tuft",
             "daisy",
@@ -192,8 +192,8 @@ mod tests {
             "mushroom",
             "dead_bush",
         ] {
-            assert_eq!(room(&format!("defaria:{plant}")), FULL_FLUID, "{plant}");
+            assert_eq!(room(&format!("fixture:{plant}")), FULL_FLUID, "{plant}");
         }
-        assert_eq!(room("defaria:stone"), 0);
+        assert_eq!(room("fixture:stone"), 0);
     }
 }

@@ -3,6 +3,7 @@
 # the surface shows from below. The player sinks slowly, swims up with
 # Space, floats at the surface, and swims out onto the side.
 # Run: cargo headless scenarios/swimming.txt
+mods test-mods                                            # the engine's test content
 camera 27 60 40 0 -30
 settle
 fill 19 40 19 35 46 35 stone

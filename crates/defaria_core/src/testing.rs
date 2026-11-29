@@ -1,7 +1,7 @@
 //! Test helpers shared by the features' tests (and other crates' tests,
 //! through `test-support`): apps that hold chunks the test spawns by hand
-//! ([`chunk_app`], [`ChunkMapPlugin`], [`insert_chunk`]), the base game
-//! with a `test` mod ([`test_content`]), and a fresh folder to save in
+//! ([`chunk_app`], [`ChunkMapPlugin`], [`insert_chunk`]), the test mods
+//! with a `test` mod of the test's own ([`test_content`]), and a fresh folder to save in
 //! ([`temp_folder`]). Apps that stream or generate the world are the
 //! server's (`defaria_server::testing`).
 //!
@@ -14,7 +14,7 @@ use bevy::{prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
     content::{
-        Content, MODS_DIR,
+        Content, TEST_MODS_DIR, assets_dir,
         load::{ModFiles, read_mods},
     },
     world::{Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, VoxelChanged},
@@ -70,14 +70,15 @@ pub fn unload_chunk(app: &mut App, coord: IVec3) -> Chunk {
     chunk
 }
 
-/// The base game's mods, and mod `test` (depending on it) with `files`:
-/// each a path in the mod and what's in it.
+/// The test mods (the `fixture` mod; see [`crate::content::fixture`]),
+/// and mod `test` (depending on it) with `files`: each a path in the mod
+/// and what's in it.
 pub fn test_mods(files: &[(&str, &str)]) -> Vec<ModFiles> {
-    let (mut mods, errors) = read_mods(&crate::content::mods_dir(), MODS_DIR);
+    let (mut mods, errors) = read_mods(&assets_dir().join(TEST_MODS_DIR), TEST_MODS_DIR);
     assert!(errors.is_empty(), "{errors:?}");
     mods.push(ModFiles::new(
-        "mods/test",
-        r#"{ id: "test", name: "Test", dependencies: ["defaria"] }"#,
+        "test-mods/test",
+        r#"{ id: "test", name: "Test", dependencies: ["fixture"] }"#,
         files,
     ));
     mods
@@ -97,3 +98,7 @@ pub fn temp_folder(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&path).unwrap();
     path
 }
+
+/// How many of each item the fixture's kit (`kits/kit.json5` in the test
+/// mods) gives a new player.
+pub const KIT_COUNT: u32 = 64;

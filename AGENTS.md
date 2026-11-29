@@ -11,8 +11,8 @@ A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 | Tests | `cargo test` |
 | Lint (must be clean) | `cargo clippy --all-targets -- -D warnings` |
 | Format | `cargo fmt` |
-| Play a scripted scenario, no window | `cargo headless <script>` |
-| Run a dedicated server, no window | `cargo server [--port N] [--world DIR] [--radius N] [--data DIR]` |
+| Play a scripted scenario, no window | `cargo headless <script> [--mods FOLDER]` |
+| Run a dedicated server, no window | `cargo server [--port N] [--world DIR] [--radius N] [--data DIR] [--mods FOLDER]` |
 | Shipping build | `cargo dist` |
 
 `cargo run`, `cargo play` and `cargo shot` open the game window. They're for
@@ -96,8 +96,12 @@ changes.
    with the feature's plugins added, then `build()`, which waits for it to
    `settle`), `patch_app` (the server's: the fixed test patch of terrain), `chunk_app`
    or `ChunkMapPlugin` with `insert_chunk` (chunks spawned by hand), and
-   `test_content`/`test_mods` (the base game plus a `test` mod). When a
+   `test_content`/`test_mods` (the test mods plus a `test` mod). When a
    plugin these add starts needing something, add it there once.
+   Tests play the test mods (`assets/test-mods/`: the `fixture` mod, a
+   frozen copy of the old base game), never the base game, so curating
+   the game's content never breaks them; see "Tests and the test mods" in
+   `docs/modding.md`. Test apps load them on their own (`ModsFolder`).
 2. **Gameplay and visuals:** write a scenario script and run
    `cargo headless <script>`. It runs the whole game with no window, rendering
    offscreen, feeds it the script's input at a fixed 60 fps, and exits when the
@@ -113,6 +117,11 @@ changes.
    screenshot target/scenarios/fly-around/after.png
    inspect FlyCamera     # a component or resource, short or full name
    ```
+   A scenario that checks an engine feature starts with `mods test-mods`,
+   so it plays the test mods (`fixture:` blocks and items), not the base
+   game, whose content changes; one that looks at the base game itself
+   (its terrain, menus, art) leaves the line out. `--mods <folder>` does
+   the same for any run.
    Commands: `wait`, `press`, `release`, `hold`, `mouse`, `screenshot`,
    `grain` (a texture-noise number for the frame; lower is smoother, and only
    comparable between runs with the same view and art), `inspect`, `fill`
@@ -276,23 +285,16 @@ runs rounds of code review and headless playtesting, fixes what they find, and
 ends in a PR. Agents other than Claude Code can read `SKILL.md` there and
 follow it directly.
 
-## Art and Retro Diffusion
+## Art
 
 Block textures are 16×16 grayscale layer images (or vertical strips of
 16×16 animation frames) in a mod's `images/` folder
 (the base game's are in `assets/mods/defaria/images/`), colored by material
 palettes and stacked at runtime as the mod's texture files say
 (`crates/defaria_client/src/block_texture.rs`). Layers use only the 8 gray levels that `cargo test`
-checks for.
-
-The Retro Diffusion MCP runs on a monthly subscription with a limited
-allowance of plan usage. Read
-`.claude/skills/retro-diffusion/SKILL.md` before any Retro Diffusion call.
-In short: generate only when the user asks for that specific art, check
-plan usage first, one call at a time and never in parallel, always the
-house style for the material (see the skill) at 16×16, converted with
-`scripts/gray-layer.py`, and record every result in
-`assets/mods/defaria/images/SOURCES.md`.
+checks for. Record where each of the base game's images came from in
+`assets/mods/defaria/images/SOURCES.md`. Don't make art yourself; the
+user supplies it.
 
 ## Content and mods
 
@@ -304,7 +306,13 @@ documented in `docs/modding.md`; keep that file, the serde types in
 `crates/defaria_core/src/content/schema.rs` and the base mod in step. Chunks store
 `BlockState`s, which index `Content::states`; look blocks up by id
 (`content.default_state("defaria:stone")`), and in tests use
-`content::base()` and `content::block("stone")`.
+`content::fixture()` and `content::block("stone")` (the test mods'
+`fixture:stone`). The engine names no block or item: what the terrain is
+made of and what a new player starts with are data too (`terrains/`,
+`kits/`), and server commands take a block with no mod to be the first
+mod's that has one so named. Content the base game doesn't have yet
+belongs in the test mods, not in the base game, unless the user asks for
+it there.
 
 A mod's `side` (`both`, `server` or `client`, in `mod.json5`) says where
 it loads in multiplayer; only `both` mods may define anything
@@ -730,9 +738,9 @@ relative path.
 - `docs/decisions.md`: deliberate shortcuts to revisit, and what should
   replace them. Add to it when you make one.
 - `scripts/`: helper scripts, such as `pr-screenshots.sh` for PR
-  descriptions, `gray-layer.py` for turning images into texture layers,
-  `draw-layers.py` for the procedurally drawn layers and
-  `roadmap.sh` for keeping the roadmap project in step with the issues.
+  descriptions, `roadmap.sh` for keeping the roadmap project in step with
+  the issues, and the ones that write the test mods' conduit and slab
+  models (`wire-models.py`, `pipe-models.py`, `slab-models.py`).
 
 ## Conventions
 

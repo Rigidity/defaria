@@ -97,6 +97,10 @@ pub struct Cli {
     /// instead of the system's. Headless runs use a new one in the
     /// temporary folder unless given this.
     pub data: Option<PathBuf>,
+    /// `--mods <folder>`: load the mods in this folder of `assets/`
+    /// instead of `mods`, such as `test-mods` (the engine's test content).
+    /// A scenario's `mods` line does the same for a headless run.
+    pub mods: Option<String>,
 }
 
 impl Cli {
@@ -113,6 +117,7 @@ impl Cli {
         let mut port = None;
         let mut connect = None;
         let mut data = None;
+        let mut mods = None;
         let mut args = args.into_iter().peekable();
         let server = args.next_if(|arg| arg == "server").is_some();
         while let Some(arg) = args.next() {
@@ -170,6 +175,9 @@ impl Cli {
                 "--data" => {
                     data = Some(PathBuf::from(args.next().expect("--data needs a folder")));
                 }
+                "--mods" => {
+                    mods = Some(args.next().expect("--mods needs a folder of assets/"));
+                }
                 other => panic!("unknown argument: {other}"),
             }
         }
@@ -210,6 +218,7 @@ impl Cli {
             port,
             connect,
             data,
+            mods,
         }
     }
 }
@@ -320,6 +329,21 @@ mod tests {
         let server = Cli::from_args(args(&["server", "--data", "there"]));
         assert_eq!(server.data, Some(PathBuf::from("there")));
         assert_eq!(Cli::from_args(args(&[])).data, None);
+    }
+
+    #[test]
+    fn parses_mods_folder() {
+        let cli = Cli::from_args(args(&["--headless", "a.txt", "--mods", "test-mods"]));
+        assert_eq!(cli.mods.as_deref(), Some("test-mods"));
+        let server = Cli::from_args(args(&["server", "--mods", "test-mods"]));
+        assert_eq!(server.mods.as_deref(), Some("test-mods"));
+        assert_eq!(Cli::from_args(args(&[])).mods, None);
+    }
+
+    #[test]
+    #[should_panic(expected = "--mods needs a folder of assets/")]
+    fn mods_needs_a_folder() {
+        Cli::from_args(args(&["--mods"]));
     }
 
     #[test]

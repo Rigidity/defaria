@@ -17,10 +17,12 @@ enum Kind {
     Items,
     Recipes,
     Reactions,
+    Terrains,
+    Kits,
 }
 
 impl Kind {
-    const ALL: [Kind; 9] = [
+    const ALL: [Kind; 11] = [
         Kind::Categories,
         Kind::Networks,
         Kind::Materials,
@@ -30,6 +32,8 @@ impl Kind {
         Kind::Items,
         Kind::Recipes,
         Kind::Reactions,
+        Kind::Terrains,
+        Kind::Kits,
     ];
 
     fn folder(self) -> &'static str {
@@ -43,6 +47,8 @@ impl Kind {
             Kind::Items => "items",
             Kind::Recipes => "recipes",
             Kind::Reactions => "reactions",
+            Kind::Terrains => "terrains",
+            Kind::Kits => "kits",
         }
     }
 }
@@ -93,6 +99,8 @@ pub(super) fn parse_file(
         Kind::Items => defs.items.push(def(id, namespace, file, text)?),
         Kind::Recipes => defs.recipes.push(def(id, namespace, file, text)?),
         Kind::Reactions => defs.reactions.push(def(id, namespace, file, text)?),
+        Kind::Terrains => defs.terrains.push(def(id, namespace, file, text)?),
+        Kind::Kits => defs.kits.push(def(id, namespace, file, text)?),
     }
     Ok(())
 }

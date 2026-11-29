@@ -1,0 +1,26 @@
+// Water. Translucent and double-sided, so its surface shows from
+// underneath, and a fluid: the crosshair passes through it, placing a
+// block replaces it, and it falls and spreads (see `docs/modding.md`). It
+// runs quickly and spreads thin.
+{
+  name: "Water",
+  render: "translucent",
+  double_sided: true,
+  // Light loses two more levels a block in it, so deep water is dark.
+  light_filter: 2,
+  fluid: {
+    rate: 20,
+    fall: 1,
+    film: 0.0625,
+    ripple: 0.002,
+    move_speed: 0.5,
+    view: { color: "#1d3f73", distance: 14 },
+    // A film under open sky dries up in about four minutes.
+    evaporation: 0.00025,
+  },
+  textures: { all: "water" },
+  weight: 1000,
+  category: "natural",
+  // Room temperature, in kelvin: any pipe carries it.
+  stats: { temperature: 293 },
+}

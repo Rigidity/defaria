@@ -16,7 +16,7 @@ use defaria_core::{
     world::Voxels,
 };
 
-/// The base game, and mod `test` with filtered bins: `wood_bin` takes
+/// The fixture, and mod `test` with filtered bins: `wood_bin` takes
 /// only items made of wood, `planks_bin` only planks, `metal_out` offers
 /// only metal items, and `bad_*` are definitions that must fail.
 fn content() -> &'static Content {
@@ -24,11 +24,11 @@ fn content() -> &'static Content {
     CONTENT.get_or_init(|| {
         let bin = |filter: &str, role: &str| {
             format!(
-                r#"{{ model: "defaria:cube", textures: {{ all: "defaria:crate_side" }},
+                r#"{{ model: "fixture:cube", textures: {{ all: "fixture:crate_side" }},
                      machine: {{
                        ports: [
-                         {{ faces: ["up"], network: "defaria:item", role: "{role}", filter: {filter} }},
-                         {{ faces: ["down"], network: "defaria:item", role: "output" }},
+                         {{ faces: ["up"], network: "fixture:item", role: "{role}", filter: {filter} }},
+                         {{ faces: ["down"], network: "fixture:item", role: "output" }},
                        ],
                        slots: {{ items: 2 }},
                      }} }}"#
@@ -41,7 +41,7 @@ fn content() -> &'static Content {
             ),
             (
                 "blocks/planks_bin.json5",
-                bin(r#"{ items: ["defaria:planks"] }"#, "input"),
+                bin(r#"{ items: ["fixture:planks"] }"#, "input"),
             ),
             (
                 "blocks/metal_out.json5",
@@ -58,7 +58,7 @@ fn item(id: &str, values: &[(&str, &str)]) -> ItemState {
 }
 
 fn planks() -> ItemState {
-    item("defaria:planks", &[])
+    item("fixture:planks", &[])
 }
 
 fn group(size: usize, items: &[(ItemState, u32)]) -> SlotGroup {
@@ -158,7 +158,7 @@ fn inputs_come_before_stores_and_stores_dont_trade() {
 /// stay where they are.
 #[test]
 fn full_destinations_take_nothing() {
-    let stone = item("defaria:stone", &[]);
+    let stone = item("fixture:stone", &[]);
     let mut groups = [
         group(9, &[(planks(), 100)]),
         group(1, &[(stone, 64)]),
@@ -183,10 +183,10 @@ fn full_destinations_take_nothing() {
 #[test]
 fn filters_pick_what_passes() {
     let content = content();
-    let birch = item("defaria:planks", &[("wood", "defaria:birch")]);
-    let log = item("defaria:log", &[]);
-    let stone = item("defaria:stone", &[]);
-    let pick = item("defaria:pickaxe", &[]);
+    let birch = item("fixture:planks", &[("wood", "fixture:birch")]);
+    let log = item("fixture:log", &[]);
+    let stone = item("fixture:stone", &[]);
+    let pick = item("fixture:pickaxe", &[]);
     let wood = filter("test:wood_bin");
     let planks_only = filter("test:planks_bin");
     let metal = filter("test:metal_out");
@@ -251,9 +251,9 @@ fn routing_never_makes_or_loses_items() {
     let content = content();
     let kinds = [
         planks(),
-        item("defaria:log", &[]),
-        item("defaria:stone", &[]),
-        item("defaria:pickaxe", &[]),
+        item("fixture:log", &[]),
+        item("fixture:stone", &[]),
+        item("fixture:pickaxe", &[]),
     ];
     let mut groups = [
         group(9, &[(kinds[0], 300), (kinds[1], 70), (kinds[3], 1)]),
@@ -318,36 +318,36 @@ fn routing_state_merges_and_splits() {
 fn filter_mistakes_are_reported() {
     for (machine, error) in [
         (
-            r#"{ ports: [{ faces: ["up"], network: "defaria:item", role: "input", filter: {} }], slots: { a: 1 } }"#,
+            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: {} }], slots: { a: 1 } }"#,
             "`filter` is empty",
         ),
         (
-            r##"{ ports: [{ faces: ["up"], network: "defaria:item", role: "input", filter: { materials: ["#nope"] } }], slots: { a: 1 } }"##,
+            r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { materials: ["#nope"] } }], slots: { a: 1 } }"##,
             "no material has tag `nope`",
         ),
         (
-            r#"{ ports: [{ faces: ["up"], network: "defaria:item", role: "input", filter: { materials: ["defaria:cheese"] } }], slots: { a: 1 } }"#,
-            "no material `defaria:cheese`",
+            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { materials: ["fixture:cheese"] } }], slots: { a: 1 } }"#,
+            "no material `fixture:cheese`",
         ),
         (
-            r#"{ ports: [{ faces: ["up"], network: "defaria:fluid", role: "input", filter: { items: ["defaria:planks"] } }], tanks: { a: { capacity: 1 } } }"#,
+            r#"{ ports: [{ faces: ["up"], network: "fixture:fluid", role: "input", filter: { items: ["fixture:planks"] } }], tanks: { a: { capacity: 1 } } }"#,
             "only a port on an item network has a `filter`",
         ),
         (
-            r#"{ ports: [{ faces: ["up"], network: "defaria:item", role: "input", filter: { items: ["defaria:cheese"] } }], slots: { a: 1 } }"#,
-            "`filter.items` names `defaria:cheese`, which isn't an item",
+            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { items: ["fixture:cheese"] } }], slots: { a: 1 } }"#,
+            "`filter.items` names `fixture:cheese`, which isn't an item",
         ),
         (
-            r#"{ slots: { a: 1 }, emits: { item: "defaria:cheese" } }"#,
-            "`emits.item` names `defaria:cheese`",
+            r#"{ slots: { a: 1 }, emits: { item: "fixture:cheese" } }"#,
+            "`emits.item` names `fixture:cheese`",
         ),
         (
-            r#"{ slots: { a: 1, b: 1 }, emits: { item: "defaria:planks" } }"#,
+            r#"{ slots: { a: 1, b: 1 }, emits: { item: "fixture:planks" } }"#,
             "say which with `slots`",
         ),
     ] {
         let block = format!(
-            r#"{{ model: "defaria:cube", textures: {{ all: "defaria:crate_side" }}, machine: {machine} }}"#
+            r#"{{ model: "fixture:cube", textures: {{ all: "fixture:crate_side" }}, machine: {machine} }}"#
         );
         let content = Content::from_mods(test_mods(&[("blocks/bad.json5", &block)]));
         assert!(
@@ -358,13 +358,13 @@ fn filter_mistakes_are_reported() {
     }
 }
 
-/// The base game's creative item source emits planks into its only group.
+/// The fixture's creative item source emits planks into its only group.
 #[test]
 fn the_item_source_emits_planks() {
-    let content = defaria_core::content::base();
-    let state = content.default_state("defaria:item_source").unwrap();
+    let content = defaria_core::content::fixture();
+    let state = content.default_state("fixture:item_source").unwrap();
     let source = ItemSource::new(state, content).unwrap();
-    assert_eq!(source.item, "defaria:planks");
+    assert_eq!(source.item, "fixture:planks");
     assert_eq!(source.slots, 0);
 }
 
@@ -438,7 +438,7 @@ fn held(app: &App, at: &[IVec3], item: ItemState) -> u64 {
 /// tube's rate, exactly: iron tubes 4 items a second, gold ones 6.
 #[test]
 fn a_source_fills_two_crates_through_tubes() {
-    for (frame, rate) in [("defaria:iron", 4), ("defaria:gold", 6)] {
+    for (frame, rate) in [("fixture:iron", 4), ("fixture:gold", 6)] {
         fills_two_crates(frame, rate);
     }
 }
@@ -446,11 +446,11 @@ fn a_source_fills_two_crates_through_tubes() {
 fn fills_two_crates(frame: &str, rate: u64) {
     let mut app = app();
     let tube = content()
-        .block_state("defaria:tube", &[("frame", frame)])
+        .block_state("fixture:tube", &[("frame", frame)])
         .unwrap();
     let source = IVec3::new(3, 54, -5);
     let (a, b) = (IVec3::new(2, 51, -5), IVec3::new(4, 51, -5));
-    set(&mut app, source, state("defaria:item_source"));
+    set(&mut app, source, state("fixture:item_source"));
     for pos in [
         IVec3::new(3, 53, -5),
         IVec3::new(3, 52, -5),
@@ -459,8 +459,8 @@ fn fills_two_crates(frame: &str, rate: u64) {
     ] {
         set(&mut app, pos, tube);
     }
-    set(&mut app, a, state("defaria:crate"));
-    set(&mut app, b, state("defaria:crate"));
+    set(&mut app, a, state("fixture:crate"));
+    set(&mut app, b, state("fixture:crate"));
     let id = app
         .world()
         .resource::<Networks>()
@@ -499,12 +499,12 @@ fn fills_two_crates(frame: &str, rate: u64) {
 #[test]
 fn items_are_kept_through_a_split() {
     let mut app = app();
-    let tube = state("defaria:tube");
+    let tube = state("fixture:tube");
     let from = IVec3::new(3, 52, -5);
     let (b, c) = (IVec3::new(3, 49, -4), IVec3::new(3, 49, -6));
-    set(&mut app, from, state("defaria:crate"));
-    set(&mut app, b, state("defaria:crate"));
-    set(&mut app, c, state("defaria:crate"));
+    set(&mut app, from, state("fixture:crate"));
+    set(&mut app, b, state("fixture:crate"));
+    set(&mut app, c, state("fixture:crate"));
     let crates = [from, b, c];
     for pos in [
         IVec3::new(3, 51, -5),
@@ -514,7 +514,7 @@ fn items_are_kept_through_a_split() {
     ] {
         set(&mut app, pos, tube);
     }
-    let log = item("defaria:log", &[]);
+    let log = item("fixture:log", &[]);
     fill(&mut app, from, ItemStack::new(planks(), 40));
     fill(&mut app, from, ItemStack::new(log, 30));
     for _ in 0..40 {
@@ -544,26 +544,26 @@ fn items_are_kept_through_a_split() {
 #[test]
 fn a_crate_feeds_a_furnace_whose_ingots_go_on_to_a_crate() {
     let mut app = app();
-    let tube = state("defaria:tube");
+    let tube = state("fixture:tube");
     let ore_crate = IVec3::new(3, 54, -5);
     let furnace = IVec3::new(3, 52, -5);
     let ingot_crate = IVec3::new(4, 50, -5);
     let facing_south = |id: &str| content().block_state(id, &[("facing", "south")]).unwrap();
-    set(&mut app, ore_crate, state("defaria:crate"));
+    set(&mut app, ore_crate, state("fixture:crate"));
     set(&mut app, IVec3::new(3, 53, -5), tube);
-    set(&mut app, furnace, facing_south("defaria:electric_furnace"));
+    set(&mut app, furnace, facing_south("fixture:electric_furnace"));
     // Its back, north, to the creative generator's side.
-    set(&mut app, IVec3::new(3, 52, -6), state("defaria:wire"));
+    set(&mut app, IVec3::new(3, 52, -6), state("fixture:wire"));
     set(
         &mut app,
         IVec3::new(4, 52, -6),
-        facing_south("defaria:creative_generator"),
+        facing_south("fixture:creative_generator"),
     );
     set(&mut app, IVec3::new(3, 51, -5), tube);
     set(&mut app, IVec3::new(4, 51, -5), tube);
-    set(&mut app, ingot_crate, state("defaria:crate"));
-    let ore = item("defaria:stone", &[("ore", "defaria:iron")]);
-    let ingot = item("defaria:ingot", &[("metal", "defaria:iron")]);
+    set(&mut app, ingot_crate, state("fixture:crate"));
+    let ore = item("fixture:stone", &[("ore", "fixture:iron")]);
+    let ingot = item("fixture:ingot", &[("metal", "fixture:iron")]);
     fill(&mut app, ore_crate, ItemStack::new(ore, 4));
     // 4 s each, and a tick or two between them.
     for _ in 0..400 {
@@ -582,17 +582,17 @@ fn a_furnace_takes_only_what_it_smelts() {
     let mut app = app();
     let ore_crate = IVec3::new(3, 54, -5);
     let furnace = IVec3::new(3, 52, -5);
-    set(&mut app, ore_crate, state("defaria:crate"));
-    set(&mut app, IVec3::new(3, 53, -5), state("defaria:tube"));
+    set(&mut app, ore_crate, state("fixture:crate"));
+    set(&mut app, IVec3::new(3, 53, -5), state("fixture:tube"));
     set(
         &mut app,
         furnace,
         content()
-            .block_state("defaria:electric_furnace", &[("facing", "south")])
+            .block_state("fixture:electric_furnace", &[("facing", "south")])
             .unwrap(),
     );
-    let glass = item("defaria:glass", &[]);
-    let ore = item("defaria:stone", &[("ore", "defaria:iron")]);
+    let glass = item("fixture:glass", &[]);
+    let ore = item("fixture:stone", &[("ore", "fixture:iron")]);
     fill(&mut app, ore_crate, ItemStack::new(glass, 3));
     fill(&mut app, ore_crate, ItemStack::new(ore, 2));
     run_ticks(&mut app, 40);
@@ -608,29 +608,29 @@ fn a_furnace_takes_only_what_it_smelts() {
 #[test]
 fn chained_furnaces_pass_on_what_the_second_cant_use() {
     let mut app = app();
-    let tube = state("defaria:tube");
+    let tube = state("fixture:tube");
     let top_crate = IVec3::new(3, 54, -5);
     let first = IVec3::new(3, 52, -5);
     let second = IVec3::new(3, 50, -5);
     let bottom_crate = IVec3::new(4, 50, -5);
     let facing_south = |id: &str| content().block_state(id, &[("facing", "south")]).unwrap();
-    set(&mut app, top_crate, state("defaria:crate"));
+    set(&mut app, top_crate, state("fixture:crate"));
     set(&mut app, IVec3::new(3, 53, -5), tube);
-    set(&mut app, first, facing_south("defaria:electric_furnace"));
-    set(&mut app, IVec3::new(3, 52, -6), state("defaria:wire"));
+    set(&mut app, first, facing_south("fixture:electric_furnace"));
+    set(&mut app, IVec3::new(3, 52, -6), state("fixture:wire"));
     set(
         &mut app,
         IVec3::new(4, 52, -6),
-        facing_south("defaria:creative_generator"),
+        facing_south("fixture:creative_generator"),
     );
     set(&mut app, IVec3::new(3, 51, -5), tube);
     set(&mut app, IVec3::new(4, 51, -5), tube);
-    set(&mut app, second, facing_south("defaria:electric_furnace"));
-    set(&mut app, bottom_crate, state("defaria:crate"));
-    let sand = item("defaria:soil", &[("soil", "defaria:sand")]);
-    let ore = item("defaria:stone", &[("ore", "defaria:iron")]);
-    let glass = item("defaria:glass", &[]);
-    let ingot = item("defaria:ingot", &[("metal", "defaria:iron")]);
+    set(&mut app, second, facing_south("fixture:electric_furnace"));
+    set(&mut app, bottom_crate, state("fixture:crate"));
+    let sand = item("fixture:soil", &[("soil", "fixture:sand")]);
+    let ore = item("fixture:stone", &[("ore", "fixture:iron")]);
+    let glass = item("fixture:glass", &[]);
+    let ingot = item("fixture:ingot", &[("metal", "fixture:iron")]);
     fill(&mut app, top_crate, ItemStack::new(sand, 2));
     fill(&mut app, top_crate, ItemStack::new(ore, 2));
     // 3 s for each sand, 4 s for each ore, and a tick or two between.
@@ -646,24 +646,24 @@ fn chained_furnaces_pass_on_what_the_second_cant_use() {
 #[test]
 fn a_tube_fed_furnace_starts_on_the_tick_the_ore_arrives() {
     let mut app = app();
-    let tube = state("defaria:tube");
+    let tube = state("fixture:tube");
     let ore_crate = IVec3::new(3, 54, -5);
     let furnace = IVec3::new(3, 52, -5);
     let facing_south = |id: &str| content().block_state(id, &[("facing", "south")]).unwrap();
-    set(&mut app, ore_crate, state("defaria:crate"));
+    set(&mut app, ore_crate, state("fixture:crate"));
     set(&mut app, IVec3::new(3, 53, -5), tube);
-    set(&mut app, furnace, facing_south("defaria:electric_furnace"));
-    set(&mut app, IVec3::new(3, 52, -6), state("defaria:wire"));
+    set(&mut app, furnace, facing_south("fixture:electric_furnace"));
+    set(&mut app, IVec3::new(3, 52, -6), state("fixture:wire"));
     set(
         &mut app,
         IVec3::new(4, 52, -6),
-        facing_south("defaria:creative_generator"),
+        facing_south("fixture:creative_generator"),
     );
     // A second to charge the furnace's buffer.
     for _ in 0..20 {
         app.update();
     }
-    let ore = item("defaria:stone", &[("ore", "defaria:iron")]);
+    let ore = item("fixture:stone", &[("ore", "fixture:iron")]);
     fill(&mut app, ore_crate, ItemStack::new(ore, 1));
     let entity = app
         .world()

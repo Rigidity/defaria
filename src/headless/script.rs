@@ -12,6 +12,9 @@ pub use defaria_server::command::ServerCommand;
 /// A parsed script. See the module docs for the format.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Script {
+    /// The folder of `assets/` to load mods from (`mods <folder>`, before
+    /// any command), if not `mods`.
+    pub mods: Option<String>,
     pub commands: Vec<Command>,
 }
 
@@ -70,16 +73,30 @@ impl Script {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
+        let mut mods = None;
         let mut commands = Vec::new();
+        let mut first = true;
         for (index, line) in text.lines().enumerate() {
             let line = line.split('#').next().unwrap_or_default().trim();
             if line.is_empty() {
                 continue;
             }
-            parse_line(line, &mut commands)
-                .map_err(|error| format!("line {}: {error}", index + 1))?;
+            let at = |error: String| format!("line {}: {error}", index + 1);
+            if let Some(folder) = line.strip_prefix("mods ").map(str::trim) {
+                // The content loads before the script starts.
+                if !first {
+                    return Err(at("`mods` comes before every command".into()));
+                }
+                if folder.is_empty() || folder.contains(char::is_whitespace) {
+                    return Err(at(format!("`mods` takes one folder of assets/: {line}")));
+                }
+                mods = Some(folder.to_owned());
+            } else {
+                parse_line(line, &mut commands).map_err(at)?;
+            }
+            first = false;
         }
-        Ok(Self { commands })
+        Ok(Self { mods, commands })
     }
 }
 
@@ -261,6 +278,23 @@ mod tests {
         }
     }
 
+    /// `mods` names the folder to load mods from, before any command.
+    #[test]
+    fn mods_comes_first() {
+        let script =
+            Script::parse("# a scenario\nmods test-mods  # the test mods\nwait 1").unwrap();
+        assert_eq!(script.mods.as_deref(), Some("test-mods"));
+        assert_eq!(script.commands, [Command::Wait(1)]);
+        assert_eq!(Script::parse("wait 1").unwrap().mods, None);
+        for bad in [
+            "wait 1\nmods test-mods",
+            "mods a b",
+            "mods test-mods\nmods mods",
+        ] {
+            assert!(Script::parse(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn parses_every_command() {
         let script = Script::parse(
@@ -288,7 +322,7 @@ mod tests {
              fluids\n\
              fluids 4 -5 6 1 2 3\n\
              network 1 -2 3\n\
-             put 1 2 3 input 4 stone[ore=defaria:iron]
+             put 1 2 3 input 4 stone[ore=fixture:iron]
              type  Iron ore 2 \n\
              random-ticks 64\n\
              evaporation 20\n\
@@ -329,7 +363,7 @@ mod tests {
                 server("fluids"),
                 server("fluids 4 -5 6 1 2 3"),
                 server("network 1 -2 3"),
-                server("put 1 2 3 input 4 stone[ore=defaria:iron]"),
+                server("put 1 2 3 input 4 stone[ore=fixture:iron]"),
                 Command::Type("Iron ore 2".into()),
                 server("random-ticks 64"),
                 server("evaporation 20"),

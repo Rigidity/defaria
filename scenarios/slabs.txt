@@ -6,6 +6,7 @@
 # The last view aims the crosshair just over a slab, so the outline should
 # be on the wall block behind it, not the slab.
 # Run: cargo headless scenarios/slabs.txt
+mods test-mods                                            # the engine's test content
 wait 5
 fill 20 45 20 44 45 44 stone       # the platform
 fill 23 46 23 23 46 23 stone_slab  # a staircase: slab, block, block + slab

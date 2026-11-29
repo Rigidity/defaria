@@ -1,0 +1,11 @@
+// The content the engine's tests and scenarios play with: a frozen copy
+// of what the base game had when tests stopped using it, so curating the
+// base game never breaks them. It isn't loaded in play; see "Tests and
+// the test mods" in docs/modding.md. Change it when a test needs
+// something new, not to follow the base game.
+{
+  id: "fixture",
+  name: "Fixture",
+  version: "0.1.0",
+  description: "Blocks, items and art for the engine's tests.",
+}

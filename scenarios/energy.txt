@@ -4,6 +4,7 @@
 # past the break; the battery, on the generator's side, keeps charging.
 # `network` prints each network's stored, produced and consumed energy.
 # Run: cargo headless scenarios/energy.txt
+mods test-mods                                            # the engine's test content
 camera 30 47 37 0 -20                                     # inside the room, looking north
 settle                                                    # so it's loaded, whatever the radius
 wait 5

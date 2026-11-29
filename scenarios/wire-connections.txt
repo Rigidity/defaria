@@ -8,6 +8,7 @@
 # a ledge (they drop through the middle of their voxels to the floor);
 # and a run under a roof dropping to a floor wire.
 # Run: cargo headless scenarios/wire-connections.txt
+mods test-mods                                            # the engine's test content
 wait 5
 fill 18 45 18 42 45 34 stone                              # the platform
 fill 18 46 23 42 49 23 stone                              # the back wall, facing south

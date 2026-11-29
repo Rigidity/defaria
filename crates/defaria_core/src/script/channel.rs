@@ -280,7 +280,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        content::{BlockState, Content, base, block, load},
+        content::{BlockState, Content, block, fixture, load},
         light::Light,
         script::{
             CallError, Caller, ErrorKind, ScriptRuntime, ScriptSettings, ScriptSources,
@@ -452,10 +452,10 @@ mod tests {
              \tlocal b = world.block(x, 0, 0)\n\
              \treturn b.id, b.light.sky, b.data == nil, b:neighbour('up').id\n\
              end\n\
-             function on_write() world.block(0, 0, 0):set('defaria:glass') end\n\
+             function on_write() world.block(0, 0, 0):set('fixture:glass') end\n\
              function on_set_state() world.block(0, 0, 0):set_state({ lit = true }) end",
         );
-        let view = Stone(base().clone());
+        let view = Stone(fixture().clone());
         let read = call_read_only::<_, (String, u8, bool, String)>(
             &mut runtime,
             CALLER,
@@ -467,10 +467,10 @@ mod tests {
         assert_eq!(
             read,
             Ok(Some((
-                "defaria:stone".into(),
+                "fixture:stone".into(),
                 15,
                 true,
-                "defaria:stone".into()
+                "fixture:stone".into()
             )))
         );
         for (i, hook) in ["on_write", "on_set_state"].into_iter().enumerate() {

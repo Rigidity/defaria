@@ -12,6 +12,7 @@
 # `fluids` shows the totals: the ponds' water is all there after the dirt.
 # (A `camera` jump loads and unloads chunks, which changes the totals.)
 # Run: cargo headless scenarios/fluid-displacement.txt
+mods test-mods                                            # the engine's test content
 camera 30 56 44 0 -38
 settle
 # A stone platform, clear sky above it, and a pond in it two deep, full

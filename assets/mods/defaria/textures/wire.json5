@@ -1,6 +1,0 @@
-// A wire, in its metal: dull metal (scripts/draw-layers.py).
-{
-  layers: [
-    { image: "wire", material: "$metal" },
-  ],
-}

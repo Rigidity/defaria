@@ -363,7 +363,7 @@ fn send_messages(
 mod tests {
     use bevy::math::DVec3;
     use defaria_core::{
-        content::{ItemState, base},
+        content::{ItemState, fixture},
         game_mode::GameMode,
         inventory::{Inventory, ItemStack},
         light::ChunkLight,
@@ -379,7 +379,7 @@ mod tests {
     fn client() -> (App, ServerLink) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .add_plugins((WorldPlugin, ClientNetPlugin));
         let (client, server) = link();
         app.insert_resource(ServerConnection(client));
@@ -427,8 +427,8 @@ mod tests {
 
     fn state(hotbar: Hotbar, active: usize, game_mode: GameMode) -> ServerMessage {
         let mut inventory = Inventory::new();
-        let stone = base().default_item("defaria:stone").unwrap();
-        inventory.add(base(), ItemStack::new(stone, 3));
+        let stone = fixture().default_item("fixture:stone").unwrap();
+        inventory.add(fixture(), ItemStack::new(stone, 3));
         ServerMessage::PlayerState(PlayerState {
             inventory,
             hotbar,
@@ -452,12 +452,12 @@ mod tests {
     #[test]
     fn the_players_state_is_applied() {
         let (mut app, mut server) = client();
-        let item = |id: &str| -> Option<ItemState> { base().default_item(id) };
+        let item = |id: &str| -> Option<ItemState> { fixture().default_item(id) };
         let mut hotbar = Hotbar::default();
-        hotbar.assign(0, item("defaria:stone"));
+        hotbar.assign(0, item("fixture:stone"));
         server.send(state(hotbar.clone(), 0, GameMode::Survival));
         app.update();
-        let stone = item("defaria:stone").unwrap();
+        let stone = item("fixture:stone").unwrap();
         assert_eq!(local::<Inventory>(&mut app).count(stone), 3);
         assert_eq!(local::<GameMode>(&mut app), GameMode::Survival);
         assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(0));
@@ -523,7 +523,7 @@ mod tests {
     fn what_comes_at_the_menu_waits_for_the_world() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
-            .insert_resource(base().clone())
+            .insert_resource(fixture().clone())
             .add_plugins((WorldPlugin, ClientNetPlugin))
             .insert_state(GameState::Menu);
         let (client, mut server) = link();

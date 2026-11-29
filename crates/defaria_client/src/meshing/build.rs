@@ -140,14 +140,14 @@ impl Neighborhood {
         })
     }
 
-    /// Fills every position from `voxel`: its block (of the base game),
+    /// Fills every position from `voxel`: its block (of the fixture),
     /// light and fluid, drawn at the amount's own height up the block's
     /// room.
     #[cfg(test)]
     pub fn with_fluid(voxel: impl Fn(IVec3) -> (BlockState, Light, Option<VoxelFluid>)) -> Self {
         Self::with_steps(|pos| {
             let (block, light, fluid) = voxel(pos);
-            let room = defaria_core::content::base().state(block).fluid_room;
+            let room = defaria_core::content::fixture().state(block).fluid_room;
             let step = fluid.map_or(0, |fluid| {
                 defaria_core::world::fluid_step(defaria_core::world::filled(fluid.amount, room))
             });

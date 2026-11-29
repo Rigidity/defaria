@@ -96,12 +96,12 @@ impl ScriptSources {
         sources
     }
 
-    /// Reads the scripts of the mods in `root` (the `assets/mods` folder),
-    /// keeping only the mods named in `loaded` (the ones the content
-    /// loaded). The folders' other problems are the content loader's to
-    /// report, so they're left out here.
-    pub fn read(root: &Path, loaded: &[String]) -> Self {
-        let (mods, _) = load::read_mods(root, content::MODS_DIR);
+    /// Reads the scripts of the mods in `root`, the asset folder
+    /// `asset_dir` (`mods`, `test-mods`), keeping only the mods named in
+    /// `loaded` (the ones the content loaded). The folders' other problems
+    /// are the content loader's to report, so they're left out here.
+    pub fn read(root: &Path, asset_dir: &str, loaded: &[String]) -> Self {
+        let (mods, _) = load::read_mods(root, asset_dir);
         let mut ordered = load::order(mods, &mut Vec::new());
         ordered.retain(|m| loaded.contains(&m.manifest.id));
         Self::from_mods(&ordered)

@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use defaria_client::{hotbar_ui::HotbarSlot, ui::ItemSlot};
 use defaria_core::{
-    content::{BlockState, base, block},
+    content::{BlockState, block, fixture},
     game_mode::*,
     inventory::Inventory,
     player::LocalPlayer,
@@ -22,7 +22,7 @@ fn breaking_and_placing_round_trip_in_survival() {
     let mut app = test_game(script);
     settle(&mut app);
     let at = IVec3::new(40, 120, 40);
-    let stone = base().default_item("defaria:stone").unwrap();
+    let stone = fixture().default_item("fixture:stone").unwrap();
     run_more(&mut app, "fill 40 120 40 40 120 40 stone\nwait 2");
     run_more(&mut app, "hold MouseLeft 1  # lock the cursor\nwait 1");
     assert_eq!(player(&mut app).1, GameMode::Creative);
@@ -71,12 +71,12 @@ fn a_full_inventory_leaves_the_block() {
         let mut players =
             server.query_filtered::<&mut Inventory, With<defaria_core::player::Player>>();
         let mut inventory = players.single_mut(server).unwrap();
-        inventory.max_weight = Some(inventory.weight(base()));
+        inventory.max_weight = Some(inventory.weight(fixture()));
     }
     run_more(&mut app, "hold MouseLeft 90\nwait 2");
     assert_eq!(
         voxel(&mut app, IVec3::new(40, 120, 40)),
-        base().default_state("defaria:glass").unwrap()
+        fixture().default_state("fixture:glass").unwrap()
     );
 }
 
@@ -88,7 +88,7 @@ fn survival_needs_the_item_to_place() {
     let mut app = test_game(script);
     settle(&mut app);
     let at = IVec3::new(40, 120, 40);
-    let stone = base().default_item("defaria:stone").unwrap();
+    let stone = fixture().default_item("fixture:stone").unwrap();
     run_more(&mut app, "fill 40 119 40 40 119 40 soil\nwait 2");
     run_more(&mut app, "hold MouseLeft 1\nwait 1");
     {

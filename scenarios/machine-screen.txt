@@ -8,6 +8,7 @@
 # with their numbers under the bars, and its inventory list scrolls. Last,
 # a crate's nine slots are three by three, and the panel's top stays put.
 # Run: cargo headless scenarios/machine-screen.txt
+mods test-mods                                            # the engine's test content
 camera 30.5 41.5 33.5 0 0                                 # in front of the furnace, looking north
 settle                                                    # so it's loaded, whatever the radius
 wait 5
@@ -20,7 +21,7 @@ fill 27 41 30 27 41 30 crate
 wait 2
 put 33 41 30 fuel 8 log
 put 33 41 30 fuel 2.5 lava
-put 30 41 30 input 8 stone[ore=defaria:iron]              # 4 s each
+put 30 41 30 input 8 stone[ore=fixture:iron]              # 4 s each
 put 27 41 30 items 64 log
 put 27 41 30 items 64 planks
 put 27 41 30 items 20 stone

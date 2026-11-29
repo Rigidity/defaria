@@ -6,6 +6,7 @@
 # reports show what's gone was counted as evaporated: what's left and
 # `evaporated` add up to the two blocks poured.
 # Run: cargo headless scenarios/evaporation.txt
+mods test-mods                                            # the engine's test content
 camera 32 92 48 0 -45
 settle
 fill 18 80 18 46 80 34 stone

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::light::sky::AssumeOpenSky;
-use defaria_core::content::{FULL_FLUID, base, block};
+use defaria_core::content::{FULL_FLUID, block, fixture};
 
 /// Chunks in memory, for driving the fill without an ECS world.
 #[derive(Clone)]
@@ -58,7 +58,7 @@ impl TestWorld {
     }
 
     fn table() -> LightTable {
-        LightTable::new(base())
+        LightTable::new(fixture())
     }
 
     /// Adds a dark chunk, filled by `fill` (world position to block), and
@@ -139,7 +139,7 @@ impl TestWorld {
     fn pour_some(&mut self, queue: &mut LightQueue, pos: IVec3, kind: BlockState, amount: u16) {
         let (coord, local) = split(pos);
         let chunk = &mut self.chunks.get_mut(&coord).unwrap().0;
-        let room = base().state(chunk.at(local)).fluid_room;
+        let room = fixture().state(chunk.at(local)).fluid_room;
         chunk.set_fluid_at(
             local,
             defaria_core::world::VoxelFluid::of(kind, amount),
@@ -403,12 +403,12 @@ fn slabs_stop_light_only_at_their_bottom() {
 /// stops a lamp's light from crossing it, which one slab alone doesn't.
 #[test]
 fn two_halves_in_a_voxel_stop_light_like_a_block() {
-    let content = base();
+    let content = fixture();
     let half = |id: &str, half: &str| content.block_state(id, &[("half", half)]).unwrap();
     let double = content
         .combine(
-            half("defaria:stone_slab", "bottom"),
-            half("defaria:planks_slab", "top"),
+            half("fixture:stone_slab", "bottom"),
+            half("fixture:planks_slab", "top"),
         )
         .unwrap();
     let roofed = |roof: BlockState| {
@@ -443,7 +443,7 @@ fn two_halves_in_a_voxel_stop_light_like_a_block() {
     let (mut world, mut queue) = (TestWorld::new(0), LightQueue::default());
     world.load(&mut queue, IVec3::ZERO, |pos| {
         if pos.x == 8 {
-            half("defaria:stone_vertical_slab", "east")
+            half("fixture:stone_vertical_slab", "east")
         } else if pos.y == 0 || pos.y == 15 || pos.z == 0 || pos.z == 15 {
             block("stone")
         } else {
@@ -461,8 +461,8 @@ fn two_halves_in_a_voxel_stop_light_like_a_block() {
         IVec3::new(8, 7, 7),
         content
             .combine(
-                half("defaria:stone_vertical_slab", "west"),
-                half("defaria:stone_vertical_slab", "east"),
+                half("fixture:stone_vertical_slab", "west"),
+                half("fixture:stone_vertical_slab", "east"),
             )
             .unwrap(),
     );
@@ -883,7 +883,7 @@ fn lamp_light_drops_a_level_per_block() {
         }
     });
     world.run(&mut queue);
-    let red = base().state(block("red_lamp")).light;
+    let red = fixture().state(block("red_lamp")).light;
     assert_eq!(world.light(lamp), Light::new(0, red));
     for d in 1..3 {
         let light = world.light(lamp + IVec3::new(-d, 0, 0));
@@ -1368,7 +1368,7 @@ fn a_voxel_is_lit_as_its_block_and_its_fluid() {
     world.set(&mut queue, tuft, block("tuft"));
     world.pour(&mut queue, tuft, block("lava"));
     world.run(&mut queue);
-    let lava = base().state(block("lava")).light;
+    let lava = fixture().state(block("lava")).light;
     assert_eq!(world.light(slab + IVec3::Y).block()[0], lava[0] - 1);
     assert!(
         world.light(tuft - IVec3::Y).sky() < MAX_LIGHT,
@@ -1464,7 +1464,7 @@ impl TestWorld {
             let local = Chunk::position_of(index);
             let (state, water) = fill(coord * CHUNK_SIZE as i32 + local);
             chunk.put(local, state);
-            let room = base().state(state).fluid_room;
+            let room = fixture().state(state).fluid_room;
             let fluid = defaria_core::world::VoxelFluid::of(block("water"), water.min(room));
             chunk.set_fluid_at(local, fluid, room);
         }
@@ -1490,7 +1490,7 @@ impl TestWorld {
         let chunk = &mut self.chunks.get_mut(&coord).unwrap().0;
         let fluid = chunk.fluid_at(local);
         chunk.put(local, state);
-        let room = base().state(state).fluid_room;
+        let room = fixture().state(state).fluid_room;
         let kept = fluid.and_then(|fluid| {
             defaria_core::world::VoxelFluid::of(fluid.kind, fluid.amount.min(room))
         });
@@ -1505,7 +1505,7 @@ impl TestWorld {
         let (coord, local) = split(pos);
         let chunk = &mut self.chunks.get_mut(&coord).unwrap().0;
         let block = chunk.at(local);
-        let room = base().state(block).fluid_room;
+        let room = fixture().state(block).fluid_room;
         let water = |chunk: &Chunk| chunk.fluid_at(local).map(|f| (f.kind, f.amount));
         let before = water(chunk);
         let fluid = defaria_core::world::VoxelFluid::of(self::block("water"), amount.min(room));
