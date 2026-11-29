@@ -48,6 +48,6 @@ pub(super) fn materials(files: &[(&'static str, &'static str)]) -> Content {
 
 /// A block's `fluid`, for tests that only need it to be a fluid.
 pub(super) const TEST_FLUID: &str = r##"fluid: {
-    rate: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5,
+    rate: 10, speed: 10, friction: 0.3, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5,
     view: { color: "#203060", distance: 12 },
 }"##;

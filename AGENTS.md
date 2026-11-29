@@ -670,7 +670,9 @@ relative path.
 - `crates/defaria_server/src/fluid.rs` (and `crates/defaria_server/src/fluid/`): fluid flow. A voxel holds a fluid
   and its amount beside its block (`Chunk::fluid_at`, as much as the
   block's `fluid_room` leaves), and `crates/defaria_server/src/fluid/flow.rs` moves amounts
-  between voxels, losing fluid only to blocks placed into it with
+  between voxels: falling a voxel at a time, and sideways by stacks (a
+  column's run of fluid) and the links between them, which carry it with
+  momentum (`flow/stack.rs`), losing fluid only to blocks placed into it with
   nowhere to push it and to reactions (`reactions/` in a mod), which it
   counts. `crates/defaria_server/src/fluid/evaporation.rs` dries up films under open sky, also
   counted. `crates/defaria_core/src/fluid.rs` is what both sides see of

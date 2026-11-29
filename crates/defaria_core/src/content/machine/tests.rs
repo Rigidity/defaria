@@ -314,7 +314,7 @@ fn machine_mistakes_are_reported() {
     );
     let water = (
         "blocks/water.json5",
-        r##"{ textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+        r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, friction: 0.3, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
     );
     for (machine, error) in [
         (

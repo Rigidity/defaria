@@ -626,6 +626,12 @@ pub const FULL_FLUID: u16 = 1000;
 pub struct Fluid {
     /// Flow steps a second.
     pub rate: f32,
+    /// How hard a difference in height pushes it through an opening, in
+    /// blocks a second squared (capped by what its `rate` keeps stable).
+    pub speed: f32,
+    /// The share of its flow through an opening that friction takes away
+    /// each second.
+    pub friction: f32,
     /// The most that falls into the cell below in a step, at least 1.
     pub fall: u16,
     /// The thinnest layer that spreads onto dry ground.

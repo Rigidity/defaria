@@ -21,7 +21,7 @@ mod voxels;
 pub use chunk::split_fluid;
 pub use chunk::{
     CHUNK_SIZE, CHUNK_VOLUME, Chunk, FLUID_STEPS, VoxelFluid, axis_of, filled, fluid_step,
-    fluid_surface, offsets_within, touching_offsets,
+    fluid_surface, offsets_within, sticky_step, touching_offsets,
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;

@@ -15,9 +15,8 @@ use crate::{
     world::{Chunk, ChunkCoord, ChunkMap, FluidTop, VoxelFluid, fluid_surface},
 };
 
-/// A cell gives each lower side this fraction of the difference between
-/// them, at most: one over this. Eight is the most that keeps fluid moving
-/// only downhill when a cell gives to four sides at once.
+/// The smallest difference between two neighbouring cells, in units, that
+/// meshing draws a fluid's surface as flowing across, with its `ripple`.
 pub const SHARE: u16 = 8;
 
 /// The smallest `ripple` a fluid can have: a unit flowing between two cells
