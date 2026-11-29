@@ -1079,7 +1079,7 @@ should share a voxel, or when scripts need to read a voxel's halves.
 
 **Context.** Moving fluid remeshes the chunks that show it on the frame
 it moves, with no cap of its own, while flow itself is budgeted per tick
-(#102, and "Fluid flows a voxel at a time" below). The worry was a flood
+(#102, and "Fluid flows sideways by stacks" below). The worry was a flood
 across many chunks costing frame time in proportion to them.
 
 Measured with `systems`, on a machine busy with other builds, by CPU
@@ -2533,48 +2533,69 @@ unique item.
 **When to revisit.** With #87, with chests or machines, with dropped
 items, or with items that hold items or wear out.
 
-## Fluid flows a voxel at a time (2026-11-25)
+## Fluid flows sideways by stacks, with momentum through openings (2026-11-29)
 
-**Context.** Fluid is volumetric: each voxel holds an amount, and flow
-moves amounts between neighbouring voxels (`crates/defaria_server/src/fluid/flow.rs`). Only
-active voxels step, so settled fluid is free. Each fixed tick visits at
-most `FluidSettings::cells_per_tick` (4096) of them, a fluid's step is
-spread evenly over the ticks until its next one, and the step's changes
-are made all at once when it's done.
+**Context.** Flow used to give each lower neighbour an eighth of the
+difference a step. Sideways that's diffusion: the time to fill grows
+with the square of the distance, so a pond never filled a 40-long
+channel, and a sea breached into a cut filled a few percent of it in 20
+seconds. Keeping a body level as one reservoir (#202, closed) made it
+instant through any opening, and missed small and stacked bodies. A
+test-only prototype (numbers in #257) compared a stack model with the
+old flow.
 
-**Decision.** Keep flow local: a voxel only ever looks at the voxels
-near it, and gives each lower side at most an eighth of the difference
-between them, so levels drift together rather than swinging back and
-forth. Where an eighth rounds down to nothing, a single unit trickles if it
-can't overshoot, so a wide pool settles within a drawn height of flat
-rather than in a slope. A surface counts as level once neighbours are
-within the fluid's `ripple`.
+**Decision.** Falling stays a voxel at a time. Sideways, flow works on
+stacks (a column's run of one fluid resting on its floor, full but its
+top) joined by links (openings: runs of cells open in both columns,
+keyed by their bottom cell, so the same from either side), in
+`crates/defaria_server/src/fluid/flow/stack.rs`. Each link keeps a flow
+between steps: the difference in surface height speeds it up by the
+fluid's `speed` times the wetted part of the opening (at most
+`MAX_DEPTH`, 4 cells), its `friction` slows it, and it's capped at
+`TOP_SPEED` (8 blocks a second) and at what its source has above the
+opening. On top of momentum, a twelfth of the difference spreads each
+step (`SPREAD`), carrying no momentum: without it thin water, where
+little of an opening is wet, barely moved, and waves one column long
+chopped back and forth. Lips get at least a quarter of what's above
+them, so films still run off edges. Within a `ripple`, two stacks level
+off by half their difference (a creep, one link per stack a step), so a
+long channel settles flat rather than in a staircase of ripples. A link
+sloshing back across a difference under `QUIET` (a quarter of a drawn
+sixteenth) keeps half its momentum, so unseen ripples die out. A
+fluid's `speed` is capped at `0.075 × rate²`, which keeps steps stable.
+The tick budget counts the cells planning looks at, eight to a visit.
 
-**What's wrong with it.** Sideways, local flow is diffusion. Measured in
-`scenarios/sea-breach.txt` (a cut 64 long, 31 wide and 12 deep opened onto
-the sea): the sea pours in slowly, its front creeping rather than
-rushing, and after 20 seconds the cut is still mostly dry. The sea around
-the breach drops in a shallow cone, and that disturbance keeps spreading
-out across the loaded sea: 1,000
-active voxels after one second, 3,900 after twenty, under a microsecond
-each. Frame times stay in budget (mean 3.2 to 3.8 ms, worst under 10 ms,
-against 2.5 to 3 ms with the same cut on `main`, where water doesn't
-flow), but a longer drain wakes more and more of the sea until the budget
-caps it, and then flow slows down. A settled sea costs nothing: flying
-over one is as fast as on `main`. Small scenes take a while to come to
-rest too: the last units trickle for up to half a minute after water
-poured down `scenarios/fluid-flow.txt`'s stairs has visibly stopped,
-though they cost little. Chunks whose fluid changed are remeshed
-on the frame it changes, with no cap of their own; measured floods didn't
-need one (see "Chunks that fluid changes are remeshed at once, uncapped").
+**What it does and costs** (headless, the same machine, `main` against
+this; water at speed 20, friction 0.3):
 
-**What should replace it.** Treat a settled, connected body of a fluid as
-one reservoir with a shared level: water leaving it lowers the whole
-surface evenly, without stepping each voxel. That also makes a dam break
-fast, and it's what pumps drawing from a lake or an oil pool will need
-(#96 looks at this and other ways to speed flow up). Films thinner than
-`film` stay on dry ground until they evaporate (#98, under open sky; see
-its entry).
+| | `main` | stacks |
+|---|---|---|
+| `pond-channel.txt`: blocks in the channel at 1 / 2 / 40 s (level is about 205) | 5 / 10 / 66 | 27 / 60 / 189 |
+| `sea-breach.txt`: poured into the cut in 20 s | 814 blocks | 1,110 blocks |
+| `sea-breach.txt`: flow time in all, worst tick | 1.9 s, 6 ms | 1.9 s, 15 ms |
+
+Tests on grids: a pond fills a 40-long channel to two thirds in ten
+seconds, a gap five wide passes over three times what a gap one wide
+does, a bucket poured on a full pond spreads over all of it within a few
+units, and a pond drains through a hole into a cave below it.
+
+**What's wrong with it.**
+- **Big bodies.** A breach in the sea wakes the sea around it as the
+  drawdown spreads (tens of thousands of voxels), and a stack costs more
+  to step than a voxel did: working out its links looks at a few dozen
+  cells, each through the chunk map. The budget keeps ticks bounded, but
+  then the sea fills slowly and the worst tick is over twice `main`'s.
+  Pools (#260) are the fix: a still body is one node.
+- **Slosh.** With momentum, water overshoots. A pond with a whole side
+  opened at once sloshes for a couple of seconds as it rushes out, which
+  shows on drawn heights; nothing flickers once the rush is over. More
+  friction calms it but fills slower (friction 2: a quarter of the
+  bobbing, half the speed). Provisional, for the user to judge in play.
+- **Slivers show.** A bucket on a pond spreads into a few units a
+  column, which are drawn a sixteenth high (#261).
+- **Tails.** The last few percent of a body levelling off creeps, a
+  link at a time, and keeps its voxels active meanwhile; pools will end
+  it at once.
 
 ## Placing a block pushes fluid aside, sideways first within a bounded reach (2026-11-26)
 

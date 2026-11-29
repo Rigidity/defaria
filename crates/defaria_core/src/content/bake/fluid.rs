@@ -58,6 +58,18 @@ pub(super) fn bake_fluid(def: &FluidDef) -> Result<Fluid, String> {
     if !(def.rate > 0.0 && def.rate.is_finite()) {
         return Err(format!("fluid `rate` is {}; it must be above 0", def.rate));
     }
+    if !(def.speed > 0.0 && def.speed.is_finite()) {
+        return Err(format!(
+            "fluid `speed` is {}; it must be above 0",
+            def.speed
+        ));
+    }
+    if !(def.friction >= 0.0 && def.friction.is_finite()) {
+        return Err(format!(
+            "fluid `friction` is {}; it must be 0 or more",
+            def.friction
+        ));
+    }
     if !(0.0..=1.0).contains(&def.move_speed) {
         return Err(format!(
             "fluid `move_speed` is {}; it must be from 0 to 1",
@@ -88,6 +100,8 @@ pub(super) fn bake_fluid(def: &FluidDef) -> Result<Fluid, String> {
         .map_err(|_| format!("`{}` isn't a hex color", def.view.color))?;
     Ok(Fluid {
         rate: def.rate,
+        speed: def.speed,
+        friction: def.friction,
         fall: units("fall", def.fall)?.max(1),
         film: units("film", def.film)?,
         ripple,
@@ -110,7 +124,7 @@ mod tests {
         let content = content(&[(
             "blocks/pool.json5",
             r##"{ textures: { all: "a" }, fluid: {
-                rate: 4, fall: 0.0001, film: 0.25, ripple: 0.05, move_speed: 0.3,
+                rate: 4, speed: 10, friction: 0.3, fall: 0.0001, film: 0.25, ripple: 0.05, move_speed: 0.3,
                 view: { color: "#102030", distance: 3 },
             } }"##,
         )]);
@@ -134,7 +148,7 @@ mod tests {
                 "blocks/pool.json5",
                 &format!(
                     r##"{{ textures: {{ all: "a" }}, fluid: {{
-                        rate: 4, fall: 1, film: 0.25, ripple: 0.05, move_speed: 0.3,
+                        rate: 4, speed: 10, friction: 0.3, fall: 1, film: 0.25, ripple: 0.05, move_speed: 0.3,
                         view: {{ color: "#102030", distance: 3 }}, evaporation: {evaporation},
                     }} }}"##
                 ),

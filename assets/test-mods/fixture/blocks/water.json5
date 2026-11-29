@@ -10,6 +10,8 @@
   light_filter: 2,
   fluid: {
     rate: 20,
+    speed: 20,       // how hard a difference in height pushes it
+    friction: 0.3,   // how much of its flow friction takes away a second
     fall: 1,
     film: 0.0625,
     ripple: 0.002,

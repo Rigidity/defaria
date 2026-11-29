@@ -479,14 +479,18 @@ A voxel of a fluid holds an amount of it, from a sliver to a full block,
 and is drawn that high, at one of 16 heights (a full block with the same
 fluid above it). Fluid flows: it only ever moves between voxels, so none
 is made or lost. Each step, a voxel's fluid first falls into the voxel
-below, as much as fits; then, if that's full, it spreads to its four
-sides, giving each lower side an eighth of the difference, and half of
-itself over any edge it can run off, straight into the voxel below the
-edge. Levels only ever move toward each
-other, so a draining pond goes down smoothly. Fluid only flows into the
-room blocks leave (all of air's voxel, half a slab's) and into the same
-fluid: two different fluids that touch stop there, unless they react
-(see [Reactions](#reactions)).
+below, as much as fits. Then fluid at rest flows sideways by columns: a
+run of it up a column, full but for its top, has one surface, and two
+neighbouring columns meet through openings, the cells open to it in both.
+Flow through an opening has momentum: the difference between the
+surfaces either side speeds it up, by the fluid's `speed` and how much of
+the opening is wet, and its `friction` slows it down. So a front runs down
+a channel rather than creeping along it, a narrow gap passes less than a
+wide breach, and water sloshes a little before it settles. What spills
+over a ledge falls from it as a stream. Fluid only flows into the room
+blocks leave (all of air's voxel, half a slab's) and into the same fluid:
+two different fluids that touch stop there, unless they react (see
+[Reactions](#reactions)).
 A fluid has no `model` (nor `rotate`): the engine draws it as a box as
 high as it's full, its sides cut to fit with their texture cut off rather
 than squashed. Give it textures as for a full block: `all`, or `side` and
@@ -503,6 +507,8 @@ blocks (1 is a full block):
   double_sided: true,
   fluid: {
     rate: 20,          // flow steps a second
+    speed: 20,         // how hard a difference in height pushes it
+    friction: 0.3,     // how much of its flow friction takes away a second
     fall: 1,           // the most that falls into the voxel below in a step
     film: 0.0625,      // the thinnest layer that spreads onto dry ground
     ripple: 0.002,     // the smallest difference that flows sideways
@@ -514,19 +520,27 @@ blocks (1 is a full block):
 }
 ```
 
-- **`rate`**: how many times a second it flows. Lava's 2 to water's 20
-  makes it creep.
+- **`rate`**: how many times a second it flows. Each step, flow moves
+  a column at most, so this is also how fast a front can travel, in
+  blocks a second. A higher rate costs more.
+- **`speed`**: how hard a difference in height pushes it through an
+  opening, in blocks a second squared. Water's 20 fills a 40-long channel
+  from a pond in about ten seconds. It's capped at what `rate` keeps
+  stable (0.075 × `rate`², 30 for a rate of 20), and nothing flows faster
+  than 8 blocks a second.
+- **`friction`**: how much of its flow through an opening friction takes
+  away each second, 0 or more. Low, and it runs on and sloshes (water's
+  0.3); high, and it oozes and stops where it is (1 or more, for lava).
 - **`fall`**: how much falls into the voxel below in a step, from a
   sliver to 1. Under 1, a stream poured off a ledge falls as a thin
   column.
 - **`film`**: fluid thinner than this stays where it is on dry ground
   (it still runs off an edge). Water's sixteenth lets a block of it spread
   thin over a wide puddle; lava's quarter keeps it in a thick blob.
-- **`ripple`**: two voxels of it closer than this count as level, so
-  nothing flows between them (nor between voxels a few thousandths apart,
-  where a trickle could overshoot). At least 0.002. Small, and surfaces settle
-  flat; bigger, and flow settles sooner, but surfaces can be left sloping
-  by up to this much a voxel, which adds up across a wide pool.
+- **`ripple`**: two columns of it closer than this count as level, so
+  momentum stops between them; they still even out, half the difference
+  at a time, to within a thousandth. At least 0.002. Bigger, and flow
+  settles sooner.
 - **`move_speed`**: how fast the player walks and swims in it, from 0 to
   1 of walking speed. It also scales swimming up and sinking.
 - **`view`**: the fog's `color` (`#rrggbb`) and how far you can see
