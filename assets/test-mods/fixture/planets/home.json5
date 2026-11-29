@@ -1,0 +1,66 @@
+// The planet the terrain generator builds: the base game's when tests
+// stopped using it. See "Planets" in docs/modding.md.
+{
+  sky: { color: "#87bff2" },
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
+    soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
+    depth: 3,
+    rock: { block: "stone" },
+    shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
+  },
+  sea: {
+    fluid: { block: "water" },
+    level: 12,
+  },
+  // Tufts of grass on one column of the top in about twelve.
+  cover: { block: "tuft", chance: 0.08 },
+  // Plains, rolling hills everywhere, and away from the start, lowlands,
+  // plateaus and mountains. Each curve's knots are [x, y, slope].
+  shape: {
+    height: 22,
+    hills: { scale: 80, octaves: 3, height: 36 },
+    continents: {
+      scale: 900,
+      octaves: 4,
+      // Lowland basins, plains flat across the middle, and plateaus.
+      height: [[-1, -45, 0], [-0.5, -25, 40], [-0.15, 0, 0], [0.1, 0, 0], [0.4, 40, 120], [0.7, 85, 100], [1, 110, 0]],
+      mountains: [[-0.6, 0.25, 0], [0, 0.6, 0.8], [0.6, 1, 0]],
+    },
+    erosion: {
+      scale: 500,
+      octaves: 3,
+      // Worn smooth from 0.3 up.
+      ruggedness: [[-0.7, 1, 0], [-0.35, 0.75, -1.5], [0, 0, -0.5], [0.3, 0, 0]],
+    },
+    peaks: {
+      scale: 300,
+      octaves: 4,
+      // The crest is steep on both sides, so it comes to a point.
+      height: [[0, -35, 0], [0.4, -10, 50], [0.7, 30, 150], [1, 150, 350]],
+    },
+    rock_line: 100,
+    cliff: 4.5,
+    // The plain hills the start was built on, out to 200 blocks.
+    calm: { radius: 200, edge: 300 },
+  },
+  trees: {
+    cell: 6,
+    // Thick forests, a tree here and there between them.
+    forests: {
+      scale: 160,
+      octaves: 3,
+      chance: [[-0.45, 0, 0], [-0.25, 0.05, 0], [0.05, 0.05, 0], [0.35, 0.85, 0]],
+    },
+    // A meadow where players start.
+    clearing: { radius: 40, edge: 24 },
+    // Birch low down, oak in the middle, spruce up high.
+    kinds: { scale: 300, octaves: 2, altitude: 80 },
+    strays: 8,
+    grow: [
+      { feature: "oak", from: -0.25, to: 0.3 },
+      { feature: "birch", to: -0.25 },
+      { feature: "spruce", from: 0.3 },
+    ],
+  },
+}

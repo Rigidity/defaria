@@ -57,7 +57,7 @@ use crate::{
     block_entity::{BlockEntityChanged, BlockEntitySystems, ChunkSaver},
     light::{LightQueue, LightTable, Prelit, light_alone, sky::Sky},
     save::{WorldStore, region},
-    worldgen::{Terrain, TerrainBlocks, TerrainSettings},
+    worldgen::{Terrain, TerrainSettings},
 };
 use defaria_core::{
     content::Content,
@@ -186,7 +186,9 @@ fn load_around_the_player(add: On<Add<Player>>, mut commands: Commands) {
 #[derive(Resource, Clone)]
 pub struct WorldSource {
     pub store: Arc<WorldStore>,
-    pub terrain: Arc<Terrain>,
+    /// The planet's terrain; none without a planet, and then the world is
+    /// air.
+    pub terrain: Option<Arc<Terrain>>,
     pub light: Arc<LightTable>,
     pub sky: Sky,
 }
@@ -288,14 +290,13 @@ fn open_world(
     light: Res<LightTable>,
     sky: Res<Sky>,
 ) {
-    // Chunks generated without the terrain's blocks would be saved as air
-    // for good, so a world isn't saved unless they loaded.
-    let folder = folder.filter(|_| {
-        if content.terrain.is_none() {
-            error!("no terrain loaded; playing a world that won't be saved");
-        }
-        content.terrain.is_some()
-    });
+    // Chunks generated without a planet would be saved as air for good,
+    // so a world isn't saved unless one loaded.
+    let planet = content.planet();
+    if planet.is_none() {
+        error!("no mod has a planet that loaded: the world is air, and won't be saved");
+    }
+    let folder = folder.filter(|_| planet.is_some());
     let folder =
         folder.and_then(
             |folder| match defaria_core::save::open_world(&folder.0, settings.seed) {
@@ -312,10 +313,7 @@ fn open_world(
         );
     commands.insert_resource(WorldSource {
         store: Arc::new(WorldStore::new(folder.as_deref(), &content)),
-        terrain: Arc::new(Terrain::new(
-            settings.clone(),
-            TerrainBlocks::from_content(&content),
-        )),
+        terrain: planet.map(|planet| Arc::new(Terrain::new(settings.seed, planet))),
         light: Arc::new(light.clone()),
         sky: sky.clone(),
     });
@@ -472,7 +470,11 @@ fn start_loads(
 fn load_chunk(source: &WorldSource, coord: IVec3) -> NewChunk {
     let (chunk, from_save) = match source.store.load(coord) {
         Some(chunk) => (chunk, true),
-        None => (source.terrain.chunk(ChunkCoord(coord)), false),
+        None => {
+            let chunk = (source.terrain.as_ref())
+                .map_or_else(Chunk::default, |terrain| terrain.chunk(ChunkCoord(coord)));
+            (chunk, false)
+        }
     };
     let light = light_alone(&[(coord, &chunk)], &source.light, &*source.sky)
         .pop()
@@ -719,7 +721,7 @@ mod tests {
     fn app_with_seed(folder: Option<&Path>, at: Vec3, seed: u64) -> App {
         world_app(fixture().clone())
             .resource(settings())
-            .resource(TerrainSettings { seed, ..default() })
+            .resource(TerrainSettings { seed })
             .folder(folder)
             .home(at)
             .build()

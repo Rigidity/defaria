@@ -31,18 +31,19 @@ mod bake;
 pub use bake::title_case;
 mod combine;
 mod connect;
+mod feature;
 mod kit;
 pub mod load;
 mod machine;
 mod next;
 pub mod palette;
 mod place;
+mod planet;
 mod reaction;
 mod recipe;
 pub mod schema;
 mod state_name;
 mod support;
-mod terrain;
 pub mod watch;
 
 use std::{collections::BTreeMap, ops::Range, path::PathBuf, sync::Arc};
@@ -52,6 +53,7 @@ use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, pre
 pub use bake::MAX_TILES;
 pub use combine::{COMBINED, PART_SEPARATOR};
 pub use connect::{Connections, Joins, Rule, SIDE_VALUES};
+pub use feature::{Crown, Feature, Top, Tree, TreeForm};
 pub use kit::Kit;
 pub use machine::{
     Emits, EnergySpec, FACING, ItemFilter, MAX_SLOTS, Machine, MachinePort, MachineRecipes,
@@ -62,12 +64,12 @@ pub use next::vines;
 pub use next::{Around, NextPart, NextRule, Target};
 use palette::Palette;
 pub use place::Placement;
+pub use planet::{Cover, Ground, Grow, Knot, MAX_HEIGHT, Noise, Planet, Ring, Sea, Shape, Trees};
 pub use reaction::Reaction;
 pub use recipe::{Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use state_name::StateName;
 pub use support::{Support, SupportBy, SupportSide};
-pub use terrain::{Terrain, TreeBlocks};
 
 /// The mods folder, relative to `assets/`.
 pub const MODS_DIR: &str = "mods";
@@ -861,9 +863,14 @@ pub struct Content {
     pub recipes: Vec<Recipe>,
     /// What fluids do where they meet, in load order.
     pub reactions: Vec<Reaction>,
-    /// The blocks the terrain is made of: the last terrain loaded. None if
-    /// no mod has one, and then the world is air.
-    pub terrain: Option<Terrain>,
+    /// Terrain features, by id, which planets name.
+    pub features: BTreeMap<String, Feature>,
+    /// The planets, in load order. The world is on the last
+    /// ([`Self::planet`]).
+    pub planets: Vec<Planet>,
+    /// The crack images drawn on a block being mined, as asset paths, from
+    /// the first mod loaded with any; none if no mod has them.
+    pub cracks: Vec<String>,
     /// What a new player starts with: the last kit loaded. None if no mod
     /// has one, and then they start with nothing.
     pub kit: Option<Kit>,
@@ -998,6 +1005,11 @@ impl Content {
 
     pub fn texture(&self, id: &str) -> Option<u32> {
         self.texture_index.get(id).copied()
+    }
+
+    /// The terrain feature `id` (`mod:name`).
+    pub fn feature(&self, id: &str) -> Option<&Feature> {
+        self.features.get(id)
     }
 
     pub fn block(&self, id: &str) -> Option<&Block> {
@@ -1237,6 +1249,27 @@ pub fn str_pairs(values: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// The block state a definition names by its `block` and the values of
+/// the `properties` it doesn't leave at their defaults, from mod
+/// `namespace` (a material property's value is a material id, which can
+/// leave out the mod when it's `namespace`).
+pub(crate) fn block_state(
+    block: &str,
+    properties: &BTreeMap<String, String>,
+    namespace: &str,
+    content: &Content,
+) -> Result<BlockState, String> {
+    let id = qualify(block, namespace)?;
+    let block = content
+        .block(&id)
+        .ok_or_else(|| format!("no block `{id}`"))?;
+    let pairs = property_values(&block.properties, properties, namespace)
+        .map_err(|error| format!("block `{id}` {error}"))?;
+    Ok(block
+        .state(&str_pairs(&pairs))
+        .expect("every value checked"))
+}
+
 /// The full id a reference in mod `namespace` means: `name` is
 /// `namespace:name`, and `other:name` stays as it is.
 pub fn qualify(reference: &str, namespace: &str) -> Result<String, String> {
@@ -1456,13 +1489,15 @@ mod tests {
     }
 
     /// The base game, from `assets/mods`, loads with no errors, with a
-    /// terrain and a kit.
+    /// planet, a kit and cracks.
     #[test]
     fn the_base_game_loads_cleanly() {
         let content = Content::load(MODS_DIR);
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         assert_eq!(content.mods[0].id, "defaria");
-        assert!(content.terrain.is_some());
+        assert_eq!(content.planet().unwrap().id, "defaria:home");
+        assert_eq!(content.cracks.len(), 10);
+        assert_eq!(content.cracks[0], "mods/defaria/images/cracks/stage_0.png");
         assert!(content.kit.is_some());
     }
 

@@ -3,11 +3,13 @@
 //! One overlay entity follows [`Mining`]'s target. Its mesh is the target
 //! state's own faces (so it fits a slab as well as a full block), pushed out
 //! a hair so it isn't hidden in them, minus faces a neighbour covers, as the
-//! chunk mesh leaves them out. Its material is one of [`STAGES`] crack
-//! images, picked by the mining progress.
+//! chunk mesh leaves them out. Its material is one of the crack images,
+//! picked by the mining progress.
 //!
-//! The crack images are layer images (`images/cracks/stage_<n>.png` in the
-//! base mod; see its `SOURCES.md`): transparent where there's
+//! The crack images are the first mod's that names any (`cracks` in its
+//! `mod.json5`, [`Content::cracks`]), loaded again when the content
+//! changes. They're layer images (the base mod's are
+//! `images/cracks/stage_<n>.png`; see its `SOURCES.md`): transparent where there's
 //! no crack, and multiplied into the block under them where there is, so a
 //! gray level is how much of the block's color is left. They load as linear
 //! values, so level 1 keeps 1/7 of the color and level 5 keeps 5/7.
@@ -20,6 +22,7 @@ use bevy::{
     prelude::*,
 };
 
+use crate::voxel_material::image_from_memory;
 use defaria_core::{
     block_edit::around,
     content::{Around, BlockState, Content, Direction},
@@ -27,21 +30,14 @@ use defaria_core::{
     world::Voxels,
 };
 
-/// Crack images, from a hairline crack to one about to break.
-pub const STAGES: usize = 10;
-
 /// How far the overlay sits out from the faces it covers, in blocks.
 const LIFT: f32 = 0.002;
 
-/// The crack image for `stage`, as an asset path.
-pub fn image_path(stage: usize) -> String {
-    format!("mods/defaria/images/cracks/stage_{stage}.png")
-}
-
-/// The crack stage for mining `progress` (0 to 1): an even share of the
-/// time each, the last until the block breaks.
-pub fn stage(progress: f32) -> usize {
-    ((progress.max(0.0) * STAGES as f32) as usize).min(STAGES - 1)
+/// The crack stage, of `stages` (at least one), for mining `progress` (0
+/// to 1): an even share of the time each, the last until the block
+/// breaks.
+pub fn stage(progress: f32, stages: usize) -> usize {
+    ((progress.max(0.0) * stages as f32) as usize).min(stages - 1)
 }
 
 pub struct CracksPlugin;
@@ -50,7 +46,15 @@ impl Plugin for CracksPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Cracks>()
             .add_systems(Startup, spawn_cracks)
-            .add_systems(Update, show_cracks.after(MiningSystems));
+            .add_systems(
+                Update,
+                (
+                    load_cracks.run_if(resource_exists_and_changed::<Content>),
+                    show_cracks,
+                )
+                    .chain()
+                    .after(MiningSystems),
+            );
     }
 }
 
@@ -71,21 +75,48 @@ pub struct Cracks {
     pub stages: Vec<Handle<StandardMaterial>>,
 }
 
-fn spawn_cracks(
-    mut commands: Commands,
+fn spawn_cracks(mut commands: Commands) {
+    commands.spawn((
+        Name::new("Cracks"),
+        MeshMaterial3d::<StandardMaterial>(Handle::default()),
+        Cracks::default(),
+        Transform::default(),
+        Visibility::Hidden,
+        NotShadowCaster,
+        NotShadowReceiver,
+    ));
+}
+
+/// A material for each of the content's crack images: through the asset
+/// server (so they hot reload), or, for a mod a server sent, from the
+/// bytes in memory ([`image_from_memory`]). One whose bytes aren't an
+/// image shows no cracks at its stage.
+fn load_cracks(
+    content: Res<Content>,
     server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut overlay: Single<&mut Cracks>,
 ) {
-    let stages: Vec<_> = (0..STAGES)
-        .map(|stage| {
-            let image = server
-                .load_builder()
-                .with_settings(|settings: &mut ImageLoaderSettings| {
-                    // The gray is a multiplier, not a color.
-                    settings.is_srgb = false;
-                    settings.sampler = ImageSampler::nearest();
-                })
-                .load(image_path(stage));
+    let stages = content
+        .cracks
+        .iter()
+        .map(|path| {
+            let image = match content.image_bytes(path) {
+                Some(bytes) => {
+                    let (sampler, usage) = (ImageSampler::nearest(), RenderAssetUsages::default());
+                    let image = image_from_memory(path, bytes, false, sampler, usage);
+                    images.add(image.unwrap_or_default())
+                }
+                None => server
+                    .load_builder()
+                    .with_settings(|settings: &mut ImageLoaderSettings| {
+                        // The gray is a multiplier, not a color.
+                        settings.is_srgb = false;
+                        settings.sampler = ImageSampler::nearest();
+                    })
+                    .load(path.clone()),
+            };
             materials.add(StandardMaterial {
                 base_color_texture: Some(image),
                 alpha_mode: AlphaMode::Multiply,
@@ -96,18 +127,9 @@ fn spawn_cracks(
             })
         })
         .collect();
-    commands.spawn((
-        Name::new("Cracks"),
-        MeshMaterial3d(stages[0].clone()),
-        Cracks {
-            stages,
-            ..default()
-        },
-        Transform::default(),
-        Visibility::Hidden,
-        NotShadowCaster,
-        NotShadowReceiver,
-    ));
+    overlay.stages = stages;
+    // Drawn again with the new images.
+    overlay.stage = None;
 }
 
 /// Puts the overlay on the block being mined, at its stage, or hides it.
@@ -131,6 +153,7 @@ fn show_cracks(
     let Some((mining, (pos, state))) = miners
         .iter()
         .find_map(|mining| Some((mining, mining.target?)))
+        .filter(|_| !cracks.stages.is_empty())
     else {
         hide(&mut cracks, &mut visibility);
         return;
@@ -160,7 +183,7 @@ fn show_cracks(
         hide(&mut cracks, &mut visibility);
         return;
     }
-    let now = stage(mining.progress);
+    let now = stage(mining.progress, cracks.stages.len());
     cracks.stage = Some(now);
     let wanted = cracks.stages[now].clone();
     if material.0 != wanted {
@@ -230,20 +253,31 @@ mod tests {
 
     #[test]
     fn stages_split_the_progress_evenly() {
-        assert_eq!(stage(0.0), 0);
-        assert_eq!(stage(0.09), 0);
-        assert_eq!(stage(0.1), 1);
-        assert_eq!(stage(0.55), 5);
-        assert_eq!(stage(0.99), 9);
-        assert_eq!(stage(1.0), 9);
+        assert_eq!(stage(0.0, 10), 0);
+        assert_eq!(stage(0.09, 10), 0);
+        assert_eq!(stage(0.1, 10), 1);
+        assert_eq!(stage(0.55, 10), 5);
+        assert_eq!(stage(0.99, 10), 9);
+        assert_eq!(stage(1.0, 10), 9);
+        assert_eq!(stage(0.3, 4), 1);
+        assert_eq!(stage(0.7, 1), 0);
     }
 
     /// Every stage has its image, and each has every crack the one before
     /// had (the cracks only spread).
     #[test]
     fn every_stage_has_an_image_and_the_cracks_only_spread() {
+        // The base game's, and the test mods' copy of them.
+        let base = Content::load(defaria_core::content::MODS_DIR).cracks;
+        assert_eq!(base.len(), 10);
+        let copies = fixture()
+            .cracks
+            .iter()
+            .map(|path| path.replace("test-mods/fixture", "mods/defaria"));
+        assert!(copies.eq(base.iter().cloned()));
+        let cracks = base;
         let opaque = |stage: usize| {
-            let path = defaria_core::content::assets_dir().join(image_path(stage));
+            let path = defaria_core::content::assets_dir().join(&cracks[stage]);
             let image = Image::from_buffer(
                 &std::fs::read(&path).unwrap(),
                 bevy::image::ImageType::Extension("png"),
@@ -263,7 +297,7 @@ mod tests {
         };
         let mut before = opaque(0);
         assert!(before.iter().any(|&p| p), "stage 0 has no crack");
-        for stage in 1..STAGES {
+        for stage in 1..cracks.len() {
             let now = opaque(stage);
             assert!(
                 before.iter().zip(&now).all(|(&b, &n)| !b || n),
@@ -326,7 +360,8 @@ mod tests {
     /// east of it has its own quad and that part's two faces.
     #[test]
     fn parts_drawn_by_neighbours_crack() {
-        let content = defaria_core::content::vines();
+        let mut content = defaria_core::content::vines();
+        content.cracks = fixture().cracks.clone();
         let vine = content.default_state("test:vine").unwrap();
         let post = content.default_state("test:post").unwrap();
         let tall = content
@@ -347,21 +382,107 @@ mod tests {
     /// A chunk with a slab on a stone, a camera with [`Mining`], and the
     /// overlay; no rendering.
     fn app() -> App {
+        app_with(fixture().clone())
+    }
+
+    fn app_with(content: Content) -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<Image>()
             .init_asset::<StandardMaterial>()
-            .insert_resource(fixture().clone())
+            .insert_resource(content)
             .add_plugins(ChunkMapPlugin)
             .add_systems(Startup, spawn_cracks)
-            .add_systems(Update, show_cracks);
+            .add_systems(
+                Update,
+                (
+                    load_cracks.run_if(resource_exists_and_changed::<Content>),
+                    show_cracks,
+                )
+                    .chain(),
+            );
         let mut chunk = Chunk::default();
         chunk.set(5, 1, 5, block("stone_slab"));
         chunk.set(5, 0, 5, block("stone"));
         insert_chunk(&mut app, IVec3::ZERO, chunk);
         app.world_mut().spawn(Mining::default());
         app
+    }
+
+    /// Content with no crack images shows no cracks; content with fewer
+    /// stages splits the time among them, and replacing the content
+    /// brings its own.
+    #[test]
+    fn the_stages_are_the_contents_crack_images() {
+        let mut content = fixture().clone();
+        content.cracks.clear();
+        let mut app = app_with(content.clone());
+        app.update();
+        let slab = Some((IVec3::new(5, 1, 5), block("stone_slab")));
+        mine(&mut app, slab, 0.5);
+        let (stage, _, visibility, _, _) = overlay(&mut app);
+        assert_eq!((stage, visibility), (None, Visibility::Hidden));
+
+        content.cracks = fixture().cracks[..4].to_vec();
+        app.insert_resource(content);
+        mine(&mut app, slab, 0.5);
+        let (stage, _, visibility, _, shows) = overlay(&mut app);
+        assert_eq!(
+            (stage, visibility, shows),
+            (Some(2), Visibility::Inherited, true)
+        );
+        let stages = app
+            .world_mut()
+            .query::<&Cracks>()
+            .single(app.world())
+            .unwrap()
+            .stages
+            .len();
+        assert_eq!(stages, 4);
+    }
+
+    /// Crack images held in memory (a mod a server sent) load from their
+    /// bytes, as multipliers (not sRGB), sampled nearest.
+    #[test]
+    fn cracks_load_from_images_in_memory() {
+        use bevy::{image::ImageSamplerDescriptor, render::render_resource::TextureFormat};
+        use defaria_core::content::{TEST_MODS_DIR, assets_dir, load::read_mods};
+        let (mut mods, errors) = read_mods(&assets_dir().join(TEST_MODS_DIR), TEST_MODS_DIR);
+        assert!(errors.is_empty(), "{errors:?}");
+        for files in &mut mods {
+            let folder = files.folder.take().unwrap();
+            for path in &files.images {
+                let bytes = std::fs::read(folder.join(path)).unwrap();
+                files.image_bytes.insert(path.clone(), bytes.into());
+            }
+        }
+        let content = Content::from_mods(mods);
+        assert!(content.image_bytes(&content.cracks[0]).is_some());
+        let mut app = app_with(content);
+        app.update();
+        let cracks = app
+            .world_mut()
+            .query::<&Cracks>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(cracks.stages.len(), 10);
+        let material = cracks.stages[3].clone();
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let image = materials
+            .get(&material)
+            .unwrap()
+            .base_color_texture
+            .clone()
+            .unwrap();
+        assert!(image.path().is_none(), "not loaded from a file");
+        let image = app.world().resource::<Assets<Image>>().get(&image).unwrap();
+        assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(
+            image.sampler,
+            ImageSampler::Descriptor(ImageSamplerDescriptor::nearest())
+        );
+        assert_eq!(image.width(), 16);
     }
 
     fn mine(app: &mut App, target: Option<(IVec3, BlockState)>, progress: f32) {
@@ -400,7 +521,8 @@ mod tests {
     /// faces, and taking it away takes them off.
     #[test]
     fn the_overlay_follows_the_neighbours() {
-        let content = defaria_core::content::vines();
+        let mut content = defaria_core::content::vines();
+        content.cracks = fixture().cracks.clone();
         let vine = content.default_state("test:vine").unwrap();
         let post = content.default_state("test:post").unwrap();
         let tall = content

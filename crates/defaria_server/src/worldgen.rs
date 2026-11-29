@@ -1,20 +1,24 @@
-//! Heightmap terrain from Perlin noise, in chunks.
+//! Heightmap terrain from Perlin noise, in chunks, for the planet the
+//! world is on (`planets/` in a mod, [`Planet`]).
 //!
 //! Each column's height comes from noise mapped through splines, with
 //! plains, mountains, ridges and valleys (see [`shape`]). Below the surface
-//! is stone, then a few layers of dirt, then one layer of dirt with grass on it, except
-//! high up and on cliffs, which are bare stone. Here and there a tuft of
-//! grass grows on the grass, and trees grow on it, in forests and alone
-//! (see [`trees`]). Hollows below [`SEA_LEVEL`] fill with water,
-//! and the ground at and under the water's edge is sand. It goes on
-//! forever in every direction, up and down too: stone all the way down,
-//! air all the way up. `streaming` runs it, generating each chunk the first
-//! time it loads ([`Terrain::chunk`]).
+//! is rock, then a few layers of soil, then the top, except high up and on
+//! cliffs, which are bare rock. Here and there the cover (a tuft of grass)
+//! grows on the top, and trees grow on it, in forests and alone (see
+//! [`trees`]). Hollows below the sea level fill with the sea's fluid, and
+//! the ground at and under the sea's edge is the shore. It goes on forever
+//! in every direction, up and down too: rock all the way down, air all the
+//! way up. `streaming` runs it, generating each chunk the first time it
+//! loads ([`Terrain::chunk`]).
+//!
+//! What the planet says is data; how it's put together (which noise feeds
+//! which curve, and the rules above) is this module's.
 
 use bevy::prelude::*;
 
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Cover, Ground, Planet, Sea},
     perlin::splitmix64,
     world::{CHUNK_SIZE, Chunk, ChunkCoord},
 };
@@ -24,136 +28,85 @@ mod spline;
 pub mod trees;
 
 use shape::{NEIGHBOURS, TerrainShape};
-use trees::{Forests, Part, Tree, TreeShape};
+use trees::{Forests, Part, Tree};
 
-/// Layers of dirt under the grass.
-const DIRT_DEPTH: i32 = 3;
-/// Air below this height is water: the water's surface is the top of the
-/// voxels at `SEA_LEVEL - 1`.
-const SEA_LEVEL: i32 = 12;
-/// How many grass columns in 1000 grow a tuft of grass.
-const TUFTS_PER_THOUSAND: u64 = 80;
-
-/// How the terrain is shaped. Read once at startup. A saved world keeps
-/// its own seed (see `save`).
+/// The world's seed, which the terrain is generated from. Read once at
+/// startup. A saved world keeps its own (see `save`).
 #[derive(Resource, Reflect, Debug, Clone)]
 #[reflect(Resource)]
 pub struct TerrainSettings {
     pub seed: u64,
-    /// Horizontal size of the largest rolling hills, in voxels.
-    pub scale: f32,
-    /// Noise layers in the hills; each adds detail at half the size of the
-    /// last.
-    pub octaves: u32,
-    /// Surface height where all the noise is 0.
-    pub base_height: f32,
-    /// How far the hills move the surface up or down at the noise's
-    /// extremes.
-    pub amplitude: f32,
-    /// Horizontal size of the continentalness noise: lowlands to plateaus.
-    pub continent_scale: f32,
-    /// Horizontal size of the erosion noise: smooth land to rugged.
-    pub erosion_scale: f32,
-    /// Horizontal size of the peaks-and-valleys noise.
-    pub peak_scale: f32,
 }
 
 impl Default for TerrainSettings {
     fn default() -> Self {
-        Self {
-            seed: 0x0DEF_A41A,
-            scale: 80.0,
-            octaves: 3,
-            base_height: 22.0,
-            amplitude: 36.0,
-            continent_scale: 900.0,
-            erosion_scale: 500.0,
-            peak_scale: 300.0,
-        }
+        Self { seed: 0x0DEF_A41A }
     }
 }
 
-/// The blocks the terrain is made of.
-#[derive(Debug, Clone, Copy)]
-pub struct TerrainBlocks {
-    /// Dirt with grass on it.
-    pub grass: BlockState,
-    pub dirt: BlockState,
-    pub stone: BlockState,
-    pub sand: BlockState,
-    pub water: BlockState,
-    pub tuft: BlockState,
-    /// Upright logs of each shape, in [`TreeShape::ALL`] order.
-    pub logs: [BlockState; 3],
-    /// Leaves of each shape, in [`TreeShape::ALL`] order.
-    pub leaves: [BlockState; 3],
+/// The blocks the terrain is made of: the planet's ground, sea and cover,
+/// and its trees'.
+#[derive(Debug, Clone)]
+struct TerrainBlocks {
+    ground: Ground,
+    sea: Sea,
+    cover: Option<Cover>,
+    /// The log and leaves of each of the planet's trees, in the order of
+    /// its `grow`.
+    trees: Vec<(BlockState, BlockState)>,
 }
 
 impl TerrainBlocks {
-    /// The blocks the content's terrain (`terrains/` in a mod) names. With
-    /// none, which the content's errors explain, it's reported and the
-    /// world is left as air.
-    pub fn from_content(content: &Content) -> Self {
-        let Some(terrain) = content.terrain else {
-            error!("no mod has a terrain that loaded; the world is left as air");
-            return Self::air();
-        };
+    fn new(planet: &Planet) -> Self {
+        let grow = planet.trees.iter().flat_map(|trees| &trees.grow);
         Self {
-            grass: terrain.grass,
-            dirt: terrain.dirt,
-            stone: terrain.stone,
-            sand: terrain.sand,
-            water: terrain.water,
-            tuft: terrain.tuft,
-            logs: terrain.trees.map(|tree| tree.log),
-            leaves: terrain.trees.map(|tree| tree.leaves),
-        }
-    }
-
-    /// Air everywhere.
-    fn air() -> Self {
-        let air = BlockState::AIR;
-        Self {
-            grass: air,
-            dirt: air,
-            stone: air,
-            sand: air,
-            water: air,
-            tuft: air,
-            logs: [air; 3],
-            leaves: [air; 3],
+            ground: planet.ground,
+            sea: planet.sea,
+            cover: planet.cover,
+            trees: grow.map(|grow| (grow.tree.log, grow.tree.leaves)).collect(),
         }
     }
 
     /// The block of a tree's part.
-    fn tree_part(&self, shape: TreeShape, part: Part) -> BlockState {
+    fn tree_part(&self, kind: usize, part: Part) -> BlockState {
+        let (log, leaves) = self.trees[kind];
         match part {
-            Part::Log => self.logs[shape.index()],
-            Part::Leaves => self.leaves[shape.index()],
+            Part::Log => log,
+            Part::Leaves => leaves,
         }
+    }
+
+    /// Whether `state` is any tree's log.
+    fn is_log(&self, state: BlockState) -> bool {
+        self.trees.iter().any(|&(log, _)| log == state)
+    }
+
+    /// Whether `state` is any tree's leaves.
+    fn is_leaves(&self, state: BlockState) -> bool {
+        self.trees.iter().any(|&(_, leaves)| leaves == state)
     }
 
     /// Which block wins where trees and the ground meet: a tree's part goes
     /// where it ranks higher than what's there. Leaves fill only air and
-    /// tufts, trunks go through leaves too, and nothing goes into the
-    /// ground or water. Between two trees' parts of the same rank, the
+    /// the cover, trunks go through leaves too, and nothing goes into the
+    /// ground or the sea. Between two trees' parts of the same rank, the
     /// first tree's stays.
     fn rank(&self, state: BlockState) -> u8 {
-        if state.is_air() || state == self.tuft {
+        if state.is_air() || self.cover.is_some_and(|cover| cover.block == state) {
             0
-        } else if self.leaves.contains(&state) {
+        } else if self.is_leaves(state) {
             1
-        } else if self.logs.contains(&state) {
+        } else if self.is_log(state) {
             2
         } else {
             3
         }
     }
 
-    /// The block of `shape`'s `part`, if it goes where `there` is (see
+    /// The block of tree `kind`'s `part`, if it goes where `there` is (see
     /// [`Self::rank`]).
-    fn planted(&self, shape: TreeShape, part: Part, there: BlockState) -> Option<BlockState> {
-        let state = self.tree_part(shape, part);
+    fn planted(&self, kind: usize, part: Part, there: BlockState) -> Option<BlockState> {
+        let state = self.tree_part(kind, part);
         (self.rank(state) > self.rank(there)).then_some(state)
     }
 }
@@ -163,16 +116,24 @@ impl TerrainBlocks {
 pub struct Terrain {
     blocks: TerrainBlocks,
     shape: TerrainShape,
-    forests: Forests,
+    forests: Option<Forests>,
 }
 
 impl Terrain {
-    pub fn new(settings: TerrainSettings, blocks: TerrainBlocks) -> Self {
+    pub fn new(seed: u64, planet: &Planet) -> Self {
         Self {
-            forests: Forests::new(settings.seed, settings.base_height),
-            shape: TerrainShape::new(settings),
-            blocks,
+            forests: (planet.trees.as_ref())
+                .map(|trees| Forests::new(seed, planet.shape.height, trees.clone())),
+            shape: TerrainShape::new(seed, &planet.shape),
+            blocks: TerrainBlocks::new(planet),
         }
+    }
+
+    /// The trees reaching into the columns from `min` to `max`.
+    fn reaching(&self, min: IVec2, max: IVec2, top: impl Fn(i32, i32) -> Option<i32>) -> Vec<Tree> {
+        self.forests
+            .as_ref()
+            .map_or_else(Vec::new, |forests| forests.reaching(min, max, top))
     }
 
     /// The column at `(x, z)`. `surface` gives the unrounded heights
@@ -182,8 +143,15 @@ impl Terrain {
         let rock = self
             .shape
             .is_rock(height, NEIGHBOURS.map(|(dx, dz)| surface(x + dx, z + dz)));
-        let tuft = hash(self.shape.seed(), x, z) % 1000 < TUFTS_PER_THOUSAND;
-        Column { height, rock, tuft }
+        let cover = self
+            .blocks
+            .cover
+            .is_some_and(|cover| hash(self.shape.seed(), x, z) % 1000 < cover.per_thousand);
+        Column {
+            height,
+            rock,
+            cover,
+        }
     }
 
     /// The column at `(x, z)`, worked out on its own.
@@ -195,8 +163,8 @@ impl Terrain {
     /// included, in the order they're placed.
     #[cfg(any(test, feature = "test-support"))]
     pub fn trees(&self, min: IVec2, max: IVec2) -> Vec<Tree> {
-        self.forests
-            .reaching(min, max, |x, z| self.column_alone(x, z).grass_height())
+        let sea = self.blocks.sea.level;
+        self.reaching(min, max, |x, z| self.column_alone(x, z).top_height(sea))
     }
 
     /// The height of the ground in the column at `(x, z)`: its top solid
@@ -217,14 +185,14 @@ impl Terrain {
     #[cfg(any(test, feature = "test-support"))]
     pub fn voxel(&self, pos: IVec3) -> BlockState {
         let mut voxel = self.column_alone(pos.x, pos.z).voxel(pos.y, &self.blocks);
-        // Trees never go into the ground or water.
+        // Trees never go into the ground or the sea.
         if self.blocks.rank(voxel) == 3 {
             return voxel;
         }
         for tree in self.trees(pos.xz(), pos.xz()) {
             for &(at, part) in &tree.parts {
                 if at == pos
-                    && let Some(state) = self.blocks.planted(tree.shape, part, voxel)
+                    && let Some(state) = self.blocks.planted(tree.kind, part, voxel)
                 {
                     voxel = state;
                 }
@@ -261,27 +229,28 @@ impl Terrain {
             })
             .collect();
         let lowest = columns.iter().map(|c| c.height).min().unwrap_or(0);
-        // Most chunks are all sky or all stone; skip the voxel loop. Trees
-        // only fill air, so an all-stone chunk has none.
-        if origin.y + size <= lowest - 1 - DIRT_DEPTH {
-            return Chunk::filled(self.blocks.stone);
+        // Most chunks are all sky or all rock; skip the voxel loop. Trees
+        // only fill air, so an all-rock chunk has none.
+        if origin.y + size <= lowest - 1 - self.blocks.ground.depth {
+            return Chunk::filled(self.blocks.ground.rock);
         }
         // The trees reaching in, with the columns inside from above.
-        let trees = self.forests.reaching(min, max, |x, z| {
+        let sea = self.blocks.sea.level;
+        let trees = self.reaching(min, max, |x, z| {
             if inside(x, z) {
-                columns[index(x, z)].grass_height()
+                columns[index(x, z)].top_height(sea)
             } else {
-                self.column_alone(x, z).grass_height()
+                self.column_alone(x, z).top_height(sea)
             }
         });
-        // A tuft can stand on the highest column, at its height.
+        // The cover can stand on the highest column, at its height.
         let top = columns
             .iter()
             .map(|c| c.height)
             .chain(trees.iter().map(Tree::top))
             .max()
             .unwrap_or(0);
-        if origin.y > top && origin.y >= SEA_LEVEL {
+        if origin.y > top && origin.y >= self.blocks.sea.level {
             return Chunk::default();
         }
         let mut chunk = Chunk::default();
@@ -289,8 +258,8 @@ impl Terrain {
             let (x, z) = (i % CHUNK_SIZE, i / CHUNK_SIZE);
             for y in 0..CHUNK_SIZE {
                 let voxel = column.voxel(origin.y + y as i32, &self.blocks);
-                // Water goes in the voxel's fluid, with air for its block.
-                if voxel == self.blocks.water && !voxel.is_air() {
+                // The sea goes in the voxel's fluid, with air for its block.
+                if voxel == self.blocks.sea.fluid && !voxel.is_air() {
                     let pos = IVec3::new(x as i32, y as i32, z as i32);
                     chunk.fill_fluid_at(pos, voxel);
                 } else {
@@ -301,11 +270,11 @@ impl Terrain {
         for tree in &trees {
             for &(pos, part) in &tree.parts {
                 let local = pos - origin;
-                // Not into water, which is a voxel's fluid, in air.
+                // Not into the sea, which is a voxel's fluid, in air.
                 if inside(pos.x, pos.z)
                     && (0..size).contains(&local.y)
                     && chunk.fluid_at(local).is_none()
-                    && let Some(state) = self.blocks.planted(tree.shape, part, chunk.at(local))
+                    && let Some(state) = self.blocks.planted(tree.kind, part, chunk.at(local))
                 {
                     chunk.set_at(local, state);
                 }
@@ -321,31 +290,35 @@ struct Column {
     height: i32,
     /// Bare rock, without soil.
     rock: bool,
-    /// A tuft of grass grows on it, if it's grass.
-    tuft: bool,
+    /// The cover grows on it, if it's the top.
+    cover: bool,
 }
 
 impl Column {
-    /// The ground's height if it's grass, which is what trees grow on: not
-    /// bare rock, and not at the water's edge or under the water (sand).
-    fn grass_height(&self) -> Option<i32> {
-        (!self.rock && self.height > SEA_LEVEL).then_some(self.height)
+    /// The ground's height if it's the top, which is what trees grow on:
+    /// not bare rock, and not at the edge of a sea at `sea_level` or under
+    /// it (the shore).
+    fn top_height(&self, sea_level: i32) -> Option<i32> {
+        (!self.rock && self.height > sea_level).then_some(self.height)
     }
 
     /// The voxel at height `y`.
     fn voxel(&self, y: i32, blocks: &TerrainBlocks) -> BlockState {
-        let height = self.height;
-        // The top at the water's edge or under the water.
-        let shore = height <= SEA_LEVEL;
+        let (height, sea, ground) = (self.height, blocks.sea.level, &blocks.ground);
+        // The top at the sea's edge or under the sea.
+        let shore = height <= sea;
+        let depth = ground.depth;
         match y {
-            y if y >= height && y < SEA_LEVEL => blocks.water,
-            y if y == height && self.tuft && self.grass_height().is_some() => blocks.tuft,
+            y if y >= height && y < sea => blocks.sea.fluid,
+            y if y == height && self.cover && self.top_height(sea).is_some() => {
+                blocks.cover.map_or(BlockState::AIR, |cover| cover.block)
+            }
             y if y >= height => BlockState::AIR,
-            _ if self.rock => blocks.stone,
-            y if y >= height - 1 - DIRT_DEPTH && shore => blocks.sand,
-            y if y == height - 1 => blocks.grass,
-            y if y >= height - 1 - DIRT_DEPTH => blocks.dirt,
-            _ => blocks.stone,
+            _ if self.rock => ground.rock,
+            y if y >= height - 1 - depth && shore => ground.shore,
+            y if y == height - 1 => ground.top,
+            y if y >= height - 1 - depth => ground.soil,
+            _ => ground.rock,
         }
     }
 }
@@ -359,7 +332,10 @@ fn hash(seed: u64, x: i32, z: i32) -> u64 {
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
     use super::*;
-    use defaria_core::world::{ChunkMap, spawn_chunk};
+    use defaria_core::{
+        content::Content,
+        world::{ChunkMap, spawn_chunk},
+    };
 
     /// The patch of world the tests use: 8×4×8 chunks from chunk
     /// `(0, 0, 0)`, 128×64×128 voxels, holding the default terrain's
@@ -383,8 +359,8 @@ pub mod testing {
                  mut map: ResMut<ChunkMap>,
                  settings: Res<TerrainSettings>,
                  content: Res<Content>| {
-                    let terrain =
-                        Terrain::new(settings.clone(), TerrainBlocks::from_content(&content));
+                    let planet = content.planet().expect("a planet to build the patch of");
+                    let terrain = Terrain::new(settings.seed, planet);
                     for coord in patch_chunks() {
                         spawn_chunk(&mut commands, &mut map, coord, terrain.chunk(coord), ());
                     }
@@ -414,7 +390,21 @@ mod tests {
     }
 
     fn terrain_with(settings: TerrainSettings) -> Terrain {
-        Terrain::new(settings, TerrainBlocks::from_content(fixture()))
+        Terrain::new(settings.seed, planet())
+    }
+
+    fn planet() -> &'static Planet {
+        fixture().planet().unwrap()
+    }
+
+    fn sea_level() -> i32 {
+        planet().sea.level
+    }
+
+    /// Where tree `id` is in the planet's trees.
+    fn kind(id: &str) -> usize {
+        let grow = &planet().trees.as_ref().unwrap().grow;
+        grow.iter().position(|grow| grow.tree.id == id).unwrap()
     }
 
     /// The voxel columns of the test patch.
@@ -427,14 +417,14 @@ mod tests {
     #[test]
     fn terrain_goes_on_in_every_direction() {
         let terrain = terrain();
-        let blocks = TerrainBlocks::from_content(fixture());
+        let blocks = terrain.blocks.clone();
         for (x0, z0) in [(-200, -200), (100_000, -3_000), (-64, 50)] {
             let mut heights = Vec::new();
             for x in x0..x0 + 64 {
                 let h = terrain.height(x, z0);
                 let top = if terrain.is_rock(x, z0) {
                     block("stone")
-                } else if h <= SEA_LEVEL {
+                } else if h <= sea_level() {
                     sand()
                 } else {
                     grass()
@@ -447,7 +437,7 @@ mod tests {
                 // Open above the ground, but for trees.
                 let above = terrain.voxel(IVec3::new(x, h, z0));
                 assert!(!content::fixture().state(above).is_opaque() || is_tree(&blocks, above));
-                let sky = terrain.voxel(IVec3::new(x, h.max(SEA_LEVEL) + 1, z0));
+                let sky = terrain.voxel(IVec3::new(x, h.max(sea_level()) + 1, z0));
                 assert!(
                     sky.is_air() || is_tree(&blocks, sky),
                     "{sky:?} at ({x}, {z0})"
@@ -468,7 +458,7 @@ mod tests {
     #[test]
     fn columns_are_layered_grass_dirt_stone() {
         let terrain = terrain();
-        let blocks = TerrainBlocks::from_content(fixture());
+        let blocks = terrain.blocks.clone();
         let mut generated = generated(&terrain);
         let (mut tufts, mut grassy, mut ponds, mut trees) = (0, 0, 0, 0);
         for (x, z) in columns() {
@@ -478,7 +468,7 @@ mod tests {
                 "patch holds the surface"
             );
             let mut at = |y| generated(IVec3::new(x, y, z));
-            let shore = height <= SEA_LEVEL;
+            let shore = height <= sea_level();
             let (top, soil) = if shore {
                 (sand(), sand())
             } else {
@@ -491,12 +481,12 @@ mod tests {
                 tufts += 1;
                 above += 1;
             }
-            for y in above..SEA_LEVEL {
+            for y in above..sea_level() {
                 assert_eq!(at(y), block("water"), "({x}, {y}, {z})");
             }
-            ponds += (height < SEA_LEVEL) as u32;
+            ponds += (height < sea_level()) as u32;
             grassy += !shore as u32;
-            for y in above.max(SEA_LEVEL)..height + 100 {
+            for y in above.max(sea_level())..height + 100 {
                 let there = at(y);
                 assert!(
                     there.is_air() || is_tree(&blocks, there),
@@ -505,7 +495,7 @@ mod tests {
                 trees += is_tree(&blocks, there) as u32;
             }
             for y in height - 100..height - 1 {
-                let expected = if y >= height - 1 - DIRT_DEPTH {
+                let expected = if y >= height - 1 - planet().ground.depth {
                     soil
                 } else {
                     block("stone")
@@ -623,16 +613,6 @@ mod tests {
         }
     }
 
-    /// Without a terrain, the world is air.
-    #[test]
-    fn no_terrain_is_air() {
-        let mut content = fixture().clone();
-        content.terrain = None;
-        let blocks = TerrainBlocks::from_content(&content);
-        assert_eq!(blocks.stone, BlockState::AIR);
-        assert_eq!(blocks.logs, [BlockState::AIR; 3]);
-    }
-
     /// A mod's soil whose id sorts before the fixture's dirt changes
     /// neither soil's default nor the ground: the terrain names dirt.
     #[test]
@@ -653,7 +633,7 @@ mod tests {
                 ),
             ],
         ));
-        let content = Content::from_mods(mods);
+        let content = defaria_core::content::Content::from_mods(mods);
         let soil = content.block("fixture:soil").unwrap();
         assert!(soil.state(&[("soil", "clay:clay")]).is_some());
         let dirt = |state: BlockState| {
@@ -663,17 +643,14 @@ mod tests {
                 .contains(&("soil".into(), "fixture:dirt".into()))
         };
         assert!(dirt(soil.default_state()));
-        let blocks = TerrainBlocks::from_content(&content);
-        assert!(dirt(blocks.dirt) && dirt(blocks.grass));
+        let blocks = TerrainBlocks::new(content.planet().unwrap());
+        assert!(dirt(blocks.ground.soil) && dirt(blocks.ground.top));
     }
 
     #[test]
     fn different_seeds_make_different_terrain() {
         let a = terrain();
-        let b = terrain_with(TerrainSettings {
-            seed: 1,
-            ..default()
-        });
+        let b = terrain_with(TerrainSettings { seed: 1 });
         assert!(columns().any(|(x, z)| a.height(x, z) != b.height(x, z)));
     }
 
@@ -732,7 +709,7 @@ mod tests {
 
     /// Whether a block is any shape's log or leaves.
     fn is_tree(blocks: &TerrainBlocks, state: BlockState) -> bool {
-        blocks.logs.contains(&state) || blocks.leaves.contains(&state)
+        blocks.is_log(state) || blocks.is_leaves(state)
     }
 
     /// The voxels of generated chunks, generating each the first time it's
@@ -760,13 +737,13 @@ mod tests {
     #[test]
     fn trees_are_whole_across_chunk_borders() {
         let terrain = terrain();
-        let blocks = TerrainBlocks::from_content(fixture());
+        let blocks = terrain.blocks.clone();
         let mut at = generated(&terrain);
         let trees = terrain.trees(FOREST.0, FOREST.1);
         let (mut split, mut own_leaves, mut leaves_by_ground, mut on_tufts) = (0, 0, 0, 0);
         for tree in &trees {
             let root = terrain.column_alone(tree.root.x, tree.root.z);
-            on_tufts += root.tuft as u32;
+            on_tufts += root.cover as u32;
             let chunks: HashSet<_> = tree
                 .parts
                 .iter()
@@ -777,7 +754,7 @@ mod tests {
                 let there = at(pos);
                 assert_eq!(there, terrain.voxel(pos), "{pos} of {tree:?}");
                 if part == Part::Log {
-                    assert_eq!(there, blocks.tree_part(tree.shape, part), "{pos}");
+                    assert_eq!(there, blocks.tree_part(tree.kind, part), "{pos}");
                 }
                 let column = terrain.column_alone(pos.x, pos.z);
                 let ground = column.voxel(pos.y, &blocks);
@@ -789,7 +766,7 @@ mod tests {
                     assert!(is_tree(&blocks, there), "{there:?} at {pos} of {tree:?}");
                 }
                 own_leaves +=
-                    (part == Part::Leaves && there == blocks.tree_part(tree.shape, part)) as u32;
+                    (part == Part::Leaves && there == blocks.tree_part(tree.kind, part)) as u32;
             }
         }
         assert!(
@@ -811,19 +788,18 @@ mod tests {
     #[test]
     fn trees_grow_only_on_grass() {
         let terrain = terrain();
-        let blocks = TerrainBlocks::from_content(fixture());
+        let blocks = terrain.blocks.clone();
         let (mut sand, mut rock, mut grassy) = (0, 0, 0);
         for (min, max) in [FOREST, (IVec2::new(1500, -400), IVec2::new(1900, 100))] {
             // Every tree that would sprout if the ground didn't matter.
-            let sprouts = terrain
-                .forests
-                .reaching(min, max, |x, z| Some(terrain.column_alone(x, z).height));
+            let sprouts =
+                terrain.reaching(min, max, |x, z| Some(terrain.column_alone(x, z).height));
             let mut expected = Vec::new();
             for sprout in &sprouts {
                 let column = terrain.column_alone(sprout.root.x, sprout.root.z);
-                sand += (column.height <= SEA_LEVEL) as u32;
+                sand += (column.height <= sea_level()) as u32;
                 rock += column.rock as u32;
-                if !column.rock && column.height > SEA_LEVEL {
+                if !column.rock && column.height > sea_level() {
                     grassy += 1;
                     expected.push(sprout.root);
                 }
@@ -841,7 +817,7 @@ mod tests {
         for x in FOREST.0.x..=FOREST.1.x {
             for z in FOREST.0.y..=FOREST.1.y {
                 let height = terrain.height(x, z);
-                if blocks.logs.contains(&at(IVec3::new(x, height, z))) {
+                if blocks.is_log(at(IVec3::new(x, height, z))) {
                     trunks += 1;
                     assert_eq!(at(IVec3::new(x, height - 1, z)), grass(), "({x}, {z})");
                 }
@@ -857,11 +833,12 @@ mod tests {
         use defaria_core::player::START_POSITION;
         let terrain = terrain();
         let start = START_POSITION.xz();
-        let clearing = trees::START_CLEARING;
-        let reach = clearing as i32 + trees::REACH;
+        let trees = planet().trees.as_ref().unwrap();
+        let (clearing, tree_reach) = (trees.clearing.unwrap().radius, trees.reach());
+        let reach = clearing as i32 + tree_reach;
         let near = terrain.trees(start.as_ivec2() - reach, start.as_ivec2() + reach);
         // Leaves reach out diagonally from a trunk at the clearing's edge.
-        let leaves = clearing - trees::REACH as f32 * std::f32::consts::SQRT_2;
+        let leaves = clearing - tree_reach as f32 * std::f32::consts::SQRT_2;
         for tree in near {
             let root = tree.root.xz().as_vec2() + 0.5;
             assert!(root.distance(start) >= clearing, "{tree:?} by the start");
@@ -887,9 +864,7 @@ mod tests {
         let counts: Vec<usize> = (0..12)
             .flat_map(|i| (0..12).map(move |j| IVec2::new(i * 64 - 2000, j * 64 + 700)))
             .map(|corner| {
-                let trees = terrain
-                    .forests
-                    .reaching(corner, corner + 47, |_, _| Some(30));
+                let trees = terrain.reaching(corner, corner + 47, |_, _| Some(30));
                 trees.len()
             })
             .collect();
@@ -907,44 +882,43 @@ mod tests {
     fn conifers_grow_higher_up() {
         let terrain = terrain();
         let trees = terrain.trees(IVec2::splat(-1500), IVec2::splat(1500));
-        let mean = |shape| {
+        let mean = |id| {
             let heights: Vec<_> = trees
                 .iter()
-                .filter(|t| t.shape == shape)
+                .filter(|t| t.kind == kind(id))
                 .map(|t| t.root.y)
                 .collect();
             heights.iter().sum::<i32>() as f32 / heights.len() as f32
         };
-        let (conifer, slender) = (mean(TreeShape::Conifer), mean(TreeShape::Slender));
+        let (conifer, slender) = (mean("fixture:spruce"), mean("fixture:birch"));
         assert!(
             conifer > slender + 5.0,
             "conifers at {conifer}, slender trees at {slender}"
         );
     }
 
-    /// Every shape grows somewhere, of the logs and leaves the terrain
+    /// Every tree grows somewhere, of the log and leaves its feature
     /// gives it.
     #[test]
-    fn every_shape_grows() {
+    fn every_tree_grows() {
         let terrain = terrain();
         let content = fixture();
-        let blocks = TerrainBlocks::from_content(content);
+        let blocks = terrain.blocks.clone();
         let trees = terrain.trees(IVec2::splat(-1500), IVec2::splat(1500));
-        let woods = ["fixture:oak", "fixture:birch", "fixture:spruce"];
-        for (shape, wood) in TreeShape::ALL.into_iter().zip(woods) {
-            assert_eq!(TreeShape::ALL[shape.index()], shape);
-            let n = trees.iter().filter(|t| t.shape == shape).count();
-            assert!(n * 10 >= trees.len(), "{n} {shape:?} of {}", trees.len());
+        for wood in ["fixture:oak", "fixture:birch", "fixture:spruce"] {
+            let kind = kind(wood);
+            let n = trees.iter().filter(|t| t.kind == kind).count();
+            assert!(n * 10 >= trees.len(), "{n} {wood} of {}", trees.len());
             for (part, id) in [(Part::Log, "fixture:log"), (Part::Leaves, "fixture:leaves")] {
-                let state = content.state(blocks.tree_part(shape, part));
+                let state = content.state(blocks.tree_part(kind, part));
                 assert_eq!(content.blocks[state.block].id, id);
                 let material = ("wood".to_string(), wood.to_string());
                 assert!(
                     state.values.contains(&material),
-                    "{shape:?} {part:?}: {state:?}"
+                    "{wood} {part:?}: {state:?}"
                 );
             }
-            let log = content.state(blocks.tree_part(shape, Part::Log));
+            let log = content.state(blocks.tree_part(kind, Part::Log));
             assert!(log.values.contains(&("axis".into(), "y".into())), "{log:?}");
         }
     }
@@ -956,10 +930,7 @@ mod tests {
             .insert_resource(fixture().clone())
             .add_plugins(WorldPlugin);
         spawn_patch(app.world_mut());
-        let terrain = Terrain::new(
-            TerrainSettings::default(),
-            TerrainBlocks::from_content(fixture()),
-        );
+        let terrain = Terrain::new(TerrainSettings::default().seed, planet());
         app.world_mut()
             .run_system_once(move |mut voxels: Voxels| {
                 for pos in [IVec3::new(5, 3, 70), IVec3::new(127, 0, 0)] {
@@ -975,5 +946,109 @@ mod tests {
                 assert_eq!(voxels.get(pos), Some(block("planks")));
             })
             .unwrap();
+    }
+
+    /// A hash of every voxel (block and fluid) of the chunks from `min`
+    /// to `max`, both included: FNV-1a, so it's the same on every
+    /// platform and toolchain.
+    fn chunks_hash(terrain: &Terrain, min: IVec3, max: IVec3) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut add = |value: u32| {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        for x in min.x..=max.x {
+            for y in min.y..=max.y {
+                for z in min.z..=max.z {
+                    let chunk = terrain.chunk(ChunkCoord(IVec3::new(x, y, z)));
+                    for (x, y, z) in Chunk::positions() {
+                        let local = IVec3::new(x as i32, y as i32, z as i32);
+                        add(chunk.at(local).0 as u32);
+                        let fluid = chunk.fluid_at(local);
+                        add(fluid.map_or(u32::MAX, |fluid| fluid.kind.0 as u32));
+                        add(fluid.map_or(0, |fluid| fluid.amount as u32));
+                    }
+                }
+            }
+        }
+        hash
+    }
+
+    /// The fixture planet generates exactly what it did when its numbers
+    /// were the generator's constants (checked then against that
+    /// generator): the start, the mountains east of it and a forest. A
+    /// change to how planets are generated changes these; update them only
+    /// when that's meant.
+    #[test]
+    fn the_fixture_planet_generates_as_it_always_has() {
+        let terrain = terrain();
+        let regions = [
+            (IVec3::new(-12, -1, -12), IVec3::new(11, 3, 11)),
+            (IVec3::new(95, 0, 0), IVec3::new(109, 13, 9)),
+            (IVec3::new(-140, -3, 40), IVec3::new(-126, 5, 51)),
+        ];
+        let hashes = regions.map(|(min, max)| chunks_hash(&terrain, min, max));
+        assert_eq!(
+            hashes.map(|hash| format!("{hash:016x}")),
+            ["05c052aee05bdc81", "868fb1ce612d0991", "33fd6767936c6315"]
+        );
+    }
+
+    /// A planet without trees, cover or a calm middle generates, with
+    /// none of them; and one whose trees no pick reaches grows none.
+    #[test]
+    fn a_planet_can_leave_out_trees_cover_and_calm() {
+        let mut planet = planet().clone();
+        planet.cover = None;
+        planet.shape.calm = None;
+        let mut picky = planet.clone();
+        planet.trees = None;
+        let trees = picky.trees.as_mut().unwrap();
+        trees.strays = 0;
+        trees.clearing = None;
+        for grow in &mut trees.grow {
+            (grow.from, grow.to) = (10.0, 11.0);
+        }
+        for planet in [planet, picky] {
+            let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+            let blocks = terrain.blocks.clone();
+            assert!(terrain.trees(FOREST.0, FOREST.1).is_empty());
+            for coord in patch_chunks() {
+                let chunk = terrain.chunk(coord);
+                for (x, y, z) in Chunk::positions() {
+                    let state = chunk.get(x, y, z);
+                    assert!(!is_tree(&blocks, state) && state != block("tuft"));
+                }
+            }
+        }
+    }
+
+    /// A planet's curves can carry the ground far past its knots; it's
+    /// kept within four times the furthest a planet's numbers go, so
+    /// trees and chunks on it never overflow.
+    #[test]
+    fn the_ground_stays_within_bounds_on_extreme_curves() {
+        use defaria_core::content::{Knot, MAX_HEIGHT};
+        let mut planet = planet().clone();
+        let knot = |x, slope| Knot { x, y: 0.0, slope };
+        planet.shape.calm = None;
+        planet.shape.continental_height =
+            vec![knot(-MAX_HEIGHT, MAX_HEIGHT), knot(MAX_HEIGHT, -MAX_HEIGHT)];
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        let limit = (4.0 * MAX_HEIGHT) as i32;
+        let heights: Vec<i32> = (0..64).map(|x| terrain.height(x * 37, 0)).collect();
+        assert!(heights.iter().all(|h| h.abs() <= limit), "{heights:?}");
+        assert!(
+            heights.contains(&limit) || heights.contains(&-limit),
+            "{heights:?}"
+        );
+        for x in 0..4 {
+            let top = terrain.height(x * 16, 0).div_euclid(16);
+            for y in [top - 1, top, top + 1] {
+                terrain.chunk(ChunkCoord(IVec3::new(x, y, 0)));
+            }
+        }
+        terrain.trees(IVec2::ZERO, IVec2::splat(64));
     }
 }

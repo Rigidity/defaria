@@ -1,21 +1,26 @@
 //! The commands that act on this process's game directly rather than
 //! through the server: `camera`, which puts the client's player
 //! somewhere (as the mouse and keys move it), `lookups`, which times
-//! reading the server's voxels here, and `reload-mods`, which loads the
-//! mods again as editing them does in the windowed game. The scene-building ones (`fill`,
+//! reading the server's voxels here, `reload-mods`, which loads the
+//! mods again as editing them does in the windowed game, and
+//! `player-light`, which puts a light in the player's hand. The scene-building ones (`fill`,
 //! `give`, ...) and the `fluids` and `network` reports are server
 //! commands (`defaria_server::command`), which the runner sends.
 
 use bevy::prelude::*;
 
 use super::{memory, runner::ScriptRunner, script::Command};
-use defaria_client::view_bob::ViewBob;
+use defaria_client::{
+    dynamic_light::{HeldLight, held_light},
+    view_bob::ViewBob,
+};
 use defaria_core::{
     physics::Body,
     player::{EYE_HEIGHT, LocalPlayer, Look, MAX_PITCH, Player, Teleported, put_eyes},
 };
 
-/// Applies this frame's `camera`, `lookups` and `reload-mods` commands. A mistake in one
+/// Applies this frame's `camera`, `lookups`, `reload-mods` and
+/// `player-light` commands. A mistake in one
 /// (no camera, a box too big) fails the run.
 pub(super) fn apply_world_commands(world: &mut World) {
     let commands = std::mem::take(&mut world.resource_mut::<ScriptRunner>().world_commands);
@@ -47,6 +52,10 @@ pub(super) fn apply_world_commands(world: &mut World) {
             }
             Command::ReloadMods => crate::mod_reload::reload_mods(world)
                 .map_err(|error| format!("reload-mods: {error}")),
+            Command::PlayerLight(levels) => world
+                .run_system_cached_with(hold_light, levels)
+                .map_err(|error| error.to_string())
+                .and_then(|result| result),
             _ => Ok(()),
         };
         if let Err(error) = result {
@@ -54,6 +63,26 @@ pub(super) fn apply_world_commands(world: &mut World) {
             world.write_message(AppExit::error());
         }
     }
+}
+
+/// Puts a light of `levels` in the local player's hand, at its eyes, in
+/// place of any it held, or takes it away.
+fn hold_light(
+    In(levels): In<Option<Vec3>>,
+    mut commands: Commands,
+    player: Query<Entity, With<LocalPlayer>>,
+    held: Query<Entity, With<HeldLight>>,
+) -> Result<(), String> {
+    let player = player
+        .single()
+        .map_err(|error| format!("player-light: {error}"))?;
+    for light in &held {
+        commands.entity(light).despawn();
+    }
+    if let Some(levels) = levels {
+        commands.spawn((held_light(levels), ChildOf(player)));
+    }
+    Ok(())
 }
 
 /// Puts the local player's eyes at `position`, looking along `yaw` and

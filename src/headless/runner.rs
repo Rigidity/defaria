@@ -382,9 +382,10 @@ fn run_script(
             Command::Screenshot(path) => runner.captures.push(Capture::Save(path)),
             Command::Grain => runner.captures.push(Capture::Grain),
             Command::Inspect(name) => runner.inspections.push(name),
-            Command::Camera { .. } | Command::Lookups { .. } | Command::ReloadMods => {
-                runner.world_commands.push(command)
-            }
+            Command::Camera { .. }
+            | Command::Lookups { .. }
+            | Command::ReloadMods
+            | Command::PlayerLight(_) => runner.world_commands.push(command),
             Command::Server { line, command } => runner.to_send.push((line, command)),
             Command::Memory => runner.memory_report = true,
             Command::Type(text) => {

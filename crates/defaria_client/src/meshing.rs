@@ -60,7 +60,6 @@ pub struct MeshingPlugin;
 impl Plugin for MeshingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ModelFaces>()
-            .add_systems(Startup, set_sky_color)
             .add_systems(
                 PostUpdate,
                 unsettle_while_meshing.after(StreamingStatusSystems),
@@ -429,10 +428,6 @@ fn unsettle_while_meshing(
     {
         status.settled = false;
     }
-}
-
-fn set_sky_color(mut commands: Commands) {
-    commands.insert_resource(ClearColor(Color::srgb(0.53, 0.75, 0.95)));
 }
 
 /// Test helpers: running an app until its meshes are built.

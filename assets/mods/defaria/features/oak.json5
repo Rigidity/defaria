@@ -1,0 +1,10 @@
+// A round crown on a short trunk; one in four is a big one.
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "oak", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "oak" } },
+  forms: [
+    { weight: 1, trunk: [6, 7], crown: { layers: [[-3, 2], [-2, 3], [-1, 3], [0, 2], [1, 1]] } },
+    { weight: 3, trunk: [4, 6], crown: { layers: [[-3, 2], [-2, 2], [-1, 1]] }, top: "cross" },
+  ],
+}

@@ -17,12 +17,13 @@ enum Kind {
     Items,
     Recipes,
     Reactions,
-    Terrains,
+    Features,
+    Planets,
     Kits,
 }
 
 impl Kind {
-    const ALL: [Kind; 11] = [
+    const ALL: [Kind; 12] = [
         Kind::Categories,
         Kind::Networks,
         Kind::Materials,
@@ -32,7 +33,8 @@ impl Kind {
         Kind::Items,
         Kind::Recipes,
         Kind::Reactions,
-        Kind::Terrains,
+        Kind::Features,
+        Kind::Planets,
         Kind::Kits,
     ];
 
@@ -47,7 +49,8 @@ impl Kind {
             Kind::Items => "items",
             Kind::Recipes => "recipes",
             Kind::Reactions => "reactions",
-            Kind::Terrains => "terrains",
+            Kind::Features => "features",
+            Kind::Planets => "planets",
             Kind::Kits => "kits",
         }
     }
@@ -99,7 +102,8 @@ pub(super) fn parse_file(
         Kind::Items => defs.items.push(def(id, namespace, file, text)?),
         Kind::Recipes => defs.recipes.push(def(id, namespace, file, text)?),
         Kind::Reactions => defs.reactions.push(def(id, namespace, file, text)?),
-        Kind::Terrains => defs.terrains.push(def(id, namespace, file, text)?),
+        Kind::Features => defs.features.push(def(id, namespace, file, text)?),
+        Kind::Planets => defs.planets.push(def(id, namespace, file, text)?),
         Kind::Kits => defs.kits.push(def(id, namespace, file, text)?),
     }
     Ok(())

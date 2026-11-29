@@ -60,6 +60,9 @@ pub enum Command {
     /// Load the mods again and play on with them, as editing them does in
     /// the windowed game.
     ReloadMods,
+    /// Give the player a light at its eyes of these red, green and blue
+    /// levels, or take it away.
+    PlayerLight(Option<Vec3>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -230,6 +233,25 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
             expect(0)?;
             commands.push(Command::ReloadMods);
         }
+        "player-light" => {
+            let light = match args {
+                ["off"] => None,
+                [r, g, b] => {
+                    let levels = Vec3::new(parse_number(r)?, parse_number(g)?, parse_number(b)?);
+                    let max = defaria_core::content::MAX_LIGHT as f32;
+                    if !levels.cmpge(Vec3::ZERO).all() || !levels.cmple(Vec3::splat(max)).all() {
+                        return Err(format!("light levels are 0 to {max}: {line}"));
+                    }
+                    Some(levels)
+                }
+                _ => {
+                    return Err(format!(
+                        "`player-light` takes three levels or `off`: {line}"
+                    ));
+                }
+            };
+            commands.push(Command::PlayerLight(light));
+        }
         "lookups" => {
             expect(6)?;
             let (min, max) = parse_box(args)?;
@@ -335,6 +357,8 @@ mod tests {
              evaporation 20\n\
              memory\n\
              reload-mods\n\
+             player-light 15 14 12\n\
+             player-light off\n\
              lookups 5 0 -1 1 2 3\n\
              give bucket 2\n\
              give bucket 1 water 0.5\n",
@@ -377,6 +401,8 @@ mod tests {
                 server("evaporation 20"),
                 Command::Memory,
                 Command::ReloadMods,
+                Command::PlayerLight(Some(Vec3::new(15.0, 14.0, 12.0))),
+                Command::PlayerLight(None),
                 Command::Lookups {
                     min: IVec3::new(1, 0, -1),
                     max: IVec3::new(5, 2, 3),
@@ -393,6 +419,8 @@ mod tests {
         assert!(error.starts_with("line 2:"), "{error}");
         assert!(Script::parse("jump").is_err());
         assert!(Script::parse("type").is_err());
+        assert!(Script::parse("player-light 16 0 0").is_err());
+        assert!(Script::parse("player-light 1 2").is_err());
         assert!(Script::parse("reload-mods now").is_err());
         assert!(Script::parse("wait").is_err());
         assert!(Script::parse("wait soon").is_err());

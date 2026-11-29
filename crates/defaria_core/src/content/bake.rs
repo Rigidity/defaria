@@ -1,6 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
-//! models, blocks, items, recipes, reactions, terrains and kits.
+//! models, blocks, items, recipes, reactions, features, planets and
+//! kits.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -38,15 +39,16 @@ use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{
     AIR, Block, Content, FULL_FLUID, ModInfo, State, combine,
+    feature::bake_feature,
     kit::bake_kit,
     load::LoadedMod,
     machine::{check_machine_items, check_tank_fluids},
     next,
+    planet::bake_planet,
     reaction::bake_reaction,
     recipe::bake_recipe,
     schema::*,
     support,
-    terrain::bake_terrain,
 };
 use block::add_block;
 use categories::add_categories;
@@ -56,7 +58,7 @@ use material::material;
 use model::model;
 use parse::parse_file;
 pub use texture::MAX_TILES;
-use texture::{Textures, template};
+use texture::{Textures, image_path, template};
 
 pub use fill::title_case;
 pub(super) use mix::Mix;
@@ -85,7 +87,8 @@ struct Defs {
     items: Vec<Def<ItemDef>>,
     recipes: Vec<Def<RecipeDef>>,
     reactions: Vec<Def<ReactionDef>>,
-    terrains: Vec<Def<TerrainDef>>,
+    features: Vec<Def<FeatureDef>>,
+    planets: Vec<Def<PlanetDef>>,
     kits: Vec<Def<KitDef>>,
 }
 
@@ -110,6 +113,8 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             }
         }
     }
+
+    let cracks = cracks(&mods, &images, &dirs, errors);
 
     let sources: std::sync::Arc<[LoadedMod]> = mods.clone().into();
     let image_bytes = mods
@@ -161,7 +166,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         networks: Vec::new(),
         recipes: Vec::new(),
         reactions: Vec::new(),
-        terrain: None,
+        features: BTreeMap::new(),
+        planets: Vec::new(),
+        cracks,
         kit: None,
         errors: Vec::new(),
         category_index: HashMap::new(),
@@ -291,14 +298,22 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             .and_then(|reaction| content.add_reaction(reaction));
         report(&def.file, result);
     }
-    // The last terrain and kit loaded are the ones used, so a mod's
-    // replace those of the mods it loads after.
-    for def in &defs.terrains {
-        match bake_terrain(&def.def, &def.namespace, &content) {
-            Ok(terrain) => content.terrain = Some(terrain),
+    for def in &defs.features {
+        match bake_feature(&def.id, &def.def, &def.namespace, &content) {
+            Ok(feature) => {
+                content.features.insert(def.id.clone(), feature);
+            }
             Err(error) => report(&def.file, Err(error)),
         }
     }
+    for def in &defs.planets {
+        match bake_planet(&def.id, &def.def, &def.namespace, &content) {
+            Ok(planet) => content.planets.push(planet),
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    // The last kit loaded is the one used, so a mod's replaces those of
+    // the mods it loads after.
     for def in &defs.kits {
         match bake_kit(&def.def, &def.namespace, &content) {
             Ok(kit) => content.kit = Some(kit),
@@ -306,4 +321,92 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     }
     content
+}
+
+/// The crack images' asset paths: the first mod's, in load order, that
+/// names any that are all there. A mod naming one that isn't is reported.
+fn cracks(
+    mods: &[LoadedMod],
+    images: &BTreeSet<String>,
+    dirs: &HashMap<String, String>,
+    errors: &mut Vec<String>,
+) -> Vec<String> {
+    for loaded in mods {
+        let namespace = &loaded.manifest.id;
+        let paths: Result<Vec<String>, String> = (loaded.manifest.cracks.iter())
+            .map(|name| {
+                let path = image_path(&super::qualify(name, namespace)?, dirs)?;
+                if images.contains(&path) {
+                    Ok(path)
+                } else {
+                    Err(format!("`cracks`: no image `{name}`"))
+                }
+            })
+            .collect();
+        match paths {
+            Ok(paths) if !paths.is_empty() => return paths,
+            Ok(_) => {}
+            Err(error) => errors.push(format!(
+                "{}/{}: {error}",
+                loaded.files.dir,
+                super::load::MANIFEST
+            )),
+        }
+    }
+    Vec::new()
+}
+
+#[cfg(test)]
+mod crack_tests {
+    use super::super::{Content, TEST_MODS_DIR, assets_dir, load::ModFiles, load::read_mods};
+
+    /// The test mods, with a mod `aaa` (which loads before `fixture`, its
+    /// id sorting first) holding `files` and naming `cracks`.
+    fn with_aaa(cracks: &str, files: &[(&str, &str)]) -> Content {
+        let (mut mods, errors) = read_mods(&assets_dir().join(TEST_MODS_DIR), TEST_MODS_DIR);
+        assert!(errors.is_empty(), "{errors:?}");
+        let manifest = format!(r#"{{ id: "aaa", name: "A", cracks: {cracks} }}"#);
+        mods.push(ModFiles::new("test-mods/aaa", &manifest, files));
+        Content::from_mods(mods)
+    }
+
+    /// The first mod loaded that names cracks supplies them, all of them,
+    /// in order; the fixture's, loaded after, aren't used.
+    #[test]
+    fn the_first_mods_cracks_are_used() {
+        let content = with_aaa(
+            r#"["one", "two"]"#,
+            &[("images/one.png", ""), ("images/two.png", "")],
+        );
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert_eq!(
+            content.cracks,
+            [
+                "test-mods/aaa/images/one.png",
+                "test-mods/aaa/images/two.png"
+            ]
+        );
+    }
+
+    /// A mod that names no cracks, loaded first, is passed over.
+    #[test]
+    fn a_mod_with_no_cracks_is_passed_over() {
+        let content = with_aaa("[]", &[]);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert_eq!(content.cracks.len(), 10);
+        assert!(content.cracks[0].starts_with("test-mods/fixture/"));
+    }
+
+    /// A mod naming a crack image it doesn't have is reported, and the
+    /// next mod with cracks supplies them.
+    #[test]
+    fn a_missing_crack_image_is_reported_and_passed_over() {
+        let content = with_aaa(r#"["one", "nope"]"#, &[("images/one.png", "")]);
+        assert_eq!(
+            content.errors,
+            ["test-mods/aaa/mod.json5: `cracks`: no image `nope`"]
+        );
+        assert_eq!(content.cracks.len(), 10);
+        assert!(content.cracks[0].starts_with("test-mods/fixture/"));
+    }
 }
