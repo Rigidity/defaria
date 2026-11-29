@@ -1,0 +1,262 @@
+//! Terrain features as content: `features/<name>.json5`, things the
+//! terrain generator puts in a planet's world, which its planet file names
+//! (see "Features" in `docs/modding.md`). Trees, for now; the server's
+//! `worldgen::trees` grows them.
+
+use super::{
+    BlockState, Content,
+    planet::block_state,
+    schema::{CrownDef, FeatureDef, TopDef, TreeDef},
+};
+
+/// The most blocks a tree's leaves may reach sideways from its trunk:
+/// every chunk works out the trees from this far around it.
+pub const MAX_TREE_REACH: i32 = 8;
+/// The tallest a tree's trunk may be.
+pub const MAX_TRUNK: i32 = 64;
+
+/// A feature, baked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Feature {
+    Tree(Tree),
+}
+
+/// A tree feature: what it's made of and the forms it grows in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tree {
+    pub id: String,
+    pub log: BlockState,
+    pub leaves: BlockState,
+    /// At least one.
+    pub forms: Vec<TreeForm>,
+}
+
+impl Tree {
+    /// The most blocks its leaves reach sideways from the trunk.
+    pub fn reach(&self) -> i32 {
+        self.forms.iter().map(TreeForm::reach).max().unwrap_or(0)
+    }
+}
+
+/// One form of a tree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TreeForm {
+    /// How likely it is, against the tree's other forms. At least 1.
+    pub weight: u64,
+    /// The trunk's height: from the first to the second, both included.
+    pub trunk: (i32, i32),
+    pub crown: Crown,
+    pub top: Top,
+}
+
+impl TreeForm {
+    /// The most blocks its leaves reach sideways from the trunk.
+    pub fn reach(&self) -> i32 {
+        let crown = match &self.crown {
+            Crown::Layers(layers) => layers.iter().map(|&(_, radius)| radius).max().unwrap_or(0),
+            Crown::Tiers {
+                widest, wider_from, ..
+            } => widest + wider_from.is_some() as i32,
+        };
+        let top = if self.top == Top::None { 0 } else { 1 };
+        crown.max(top)
+    }
+}
+
+/// A tree's crown.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Crown {
+    /// Rounded layers of leaves, each `(y, radius)`: `y` from the top of
+    /// the trunk, `radius` blocks out from it.
+    Layers(Vec<(i32, i32)>),
+    /// A cone of tiers from `lowest` (a height above the ground, from the
+    /// first to the second) up to the top of the trunk, wider and
+    /// narrower in turn going down, at most `widest` out, or one more on
+    /// trunks at least `wider_from` tall.
+    Tiers {
+        lowest: (i32, i32),
+        widest: i32,
+        wider_from: Option<i32>,
+    },
+}
+
+/// What's on top of a tree's trunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Top {
+    None,
+    /// A cross of five leaves level with the top of the trunk.
+    Cross,
+    /// The cross, and a leaf on it.
+    Spire,
+}
+
+/// Bakes feature `id`, from mod `namespace`.
+pub fn bake_feature(
+    id: &str,
+    def: &FeatureDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<Feature, String> {
+    match def {
+        FeatureDef::Tree(tree) => bake_tree(id, tree, namespace, content).map(Feature::Tree),
+    }
+}
+
+fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Result<Tree, String> {
+    let state = |field: &str, def| {
+        block_state(def, namespace, content).map_err(|error| format!("`{field}`: {error}"))
+    };
+    if def.forms.is_empty() {
+        return Err("`forms` is empty: a tree needs a form".into());
+    }
+    let forms = (def.forms.iter().enumerate())
+        .map(|(i, form)| {
+            let at = |error: String| format!("`forms` {}: {error}", i + 1);
+            if form.weight == 0 {
+                return Err(at("a `weight` of 0".into()));
+            }
+            let trunk = range(form.trunk, 1, MAX_TRUNK).map_err(|e| at(format!("`trunk` {e}")))?;
+            let crown = match &form.crown {
+                CrownDef::Layers(layers) => {
+                    for &[_, radius] in layers {
+                        if !(0..=MAX_TREE_REACH).contains(&radius) {
+                            return Err(at(format!(
+                                "a layer's radius of {radius}: it's 0 to {MAX_TREE_REACH}"
+                            )));
+                        }
+                    }
+                    Crown::Layers(layers.iter().map(|&[y, radius]| (y, radius)).collect())
+                }
+                CrownDef::Tiers(tiers) => {
+                    let lowest = range(tiers.lowest, 0, MAX_TRUNK)
+                        .map_err(|e| at(format!("`lowest` {e}")))?;
+                    let most = MAX_TREE_REACH - tiers.wider_from.is_some() as i32;
+                    if !(1..=most).contains(&tiers.widest) {
+                        return Err(at(format!(
+                            "`widest` of {}: it's 1 to {most}",
+                            tiers.widest
+                        )));
+                    }
+                    Crown::Tiers {
+                        lowest,
+                        widest: tiers.widest,
+                        wider_from: tiers.wider_from,
+                    }
+                }
+            };
+            let top = match form.top {
+                TopDef::None => Top::None,
+                TopDef::Cross => Top::Cross,
+                TopDef::Spire => Top::Spire,
+            };
+            Ok(TreeForm {
+                weight: form.weight.into(),
+                trunk,
+                crown,
+                top,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Tree {
+        id: id.into(),
+        log: state("log", &def.log)?,
+        leaves: state("leaves", &def.leaves)?,
+        forms,
+    })
+}
+
+/// `[low, high]` as a range, if it is one within `min` to `max`.
+fn range([low, high]: [i32; 2], min: i32, max: i32) -> Result<(i32, i32), String> {
+    if low > high {
+        return Err(format!("of {low} to {high}: the first is the lowest"));
+    }
+    if low < min || high > max {
+        return Err(format!("of {low} to {high}: it's within {min} to {max}"));
+    }
+    Ok((low, high))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        content::{block_with, fixture},
+        testing::test_mods,
+    };
+
+    use super::*;
+
+    fn tree(content: &Content, id: &str) -> Tree {
+        match content.feature(id) {
+            Some(Feature::Tree(tree)) => tree.clone(),
+            other => panic!("{id}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_fixture_trees_name_their_blocks_and_forms() {
+        let spruce = tree(fixture(), "fixture:spruce");
+        let log = [("wood", "fixture:spruce"), ("axis", "y")];
+        assert_eq!(spruce.log, block_with("log", &log));
+        assert_eq!(spruce.forms.len(), 1);
+        assert_eq!(spruce.forms[0].top, Top::Spire);
+        assert_eq!(spruce.reach(), 3);
+        let oak = tree(fixture(), "fixture:oak");
+        assert_eq!(oak.forms.len(), 2);
+        assert_eq!(oak.reach(), 3);
+    }
+
+    /// A tree from a `test` mod, with `forms` in place of the forms.
+    fn with_forms(forms: &str) -> Content {
+        let text = format!(
+            r#"{{
+                type: "tree",
+                log: {{ block: "fixture:log" }},
+                leaves: {{ block: "fixture:leaves" }},
+                forms: {forms},
+            }}"#
+        );
+        Content::from_mods(test_mods(&[("features/mine.json5", &text)]))
+    }
+
+    #[test]
+    fn a_tree_with_a_layered_crown_loads() {
+        let content = with_forms(
+            r#"[{ trunk: [3, 5], crown: { layers: [[-1, 2], [0, 1]] }, top: "cross" }]"#,
+        );
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let mine = tree(&content, "test:mine");
+        assert_eq!(mine.forms[0].crown, Crown::Layers(vec![(-1, 2), (0, 1)]));
+        assert_eq!(mine.forms[0].weight, 1);
+    }
+
+    #[test]
+    fn a_bad_tree_fails_naming_what_is_wrong() {
+        for (forms, error) in [
+            ("[]", "`forms` is empty: a tree needs a form"),
+            (
+                r#"[{ trunk: [5, 3], crown: { layers: [] } }]"#,
+                "`forms` 1: `trunk` of 5 to 3: the first is the lowest",
+            ),
+            (
+                r#"[{ trunk: [3, 5], crown: { layers: [[0, 9]] } }]"#,
+                "`forms` 1: a layer's radius of 9: it's 0 to 8",
+            ),
+            (
+                r#"[{ weight: 0, trunk: [3, 5], crown: { layers: [] } }]"#,
+                "`forms` 1: a `weight` of 0",
+            ),
+            (
+                r#"[{ trunk: [3, 5], crown: { tiers: { lowest: [1, 2], widest: 0 } } }]"#,
+                "`forms` 1: `widest` of 0: it's 1 to 8",
+            ),
+        ] {
+            let content = with_forms(forms);
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{forms}: {:#?}",
+                content.errors
+            );
+            assert!(content.feature("test:mine").is_none());
+        }
+    }
+}

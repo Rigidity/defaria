@@ -1,73 +1,30 @@
-//! Trees on the terrain's grass: where they grow, and their shapes.
+//! Trees on the terrain's top: where they grow, and their shapes.
 //!
-//! The world is split into square cells [`CELL`] blocks across, and each
-//! cell grows at most one tree, somewhere inside it, with a chance that
-//! comes from the forest noise: dense in forests, a tree here and there
-//! elsewhere, none in clearings. Everything about a tree (whether it grows,
-//! where, its shape, its size and its leaves) comes from the seed and its
-//! cell alone, so any chunk can work out every tree that reaches into it,
-//! from the cells around it, without the chunks around it: a tree split
-//! across a chunk border is the same tree on both sides, whichever chunk is
-//! generated first.
+//! The world is split into square cells (the planet's `trees.cell` blocks
+//! across), and each cell grows at most one tree, somewhere inside it,
+//! with a chance that comes from the forest noise: dense in forests, a tree
+//! here and there elsewhere, none in clearings. Everything about a tree
+//! (whether it grows, where, which tree, its form, its size and its
+//! leaves) comes from the seed and its cell alone, so any chunk can work
+//! out every tree that reaches into it, from the cells around it, without
+//! the chunks around it: a tree split across a chunk border is the same
+//! tree on both sides, whichever chunk is generated first.
 //!
-//! A tree is [`REACH`] blocks at most sideways from its trunk.
+//! A tree reaches at most [`Trees::reach`] blocks sideways from its trunk.
 //!
-//! Three shapes: broad, rounded crowns (some of them big), slender trunks
-//! with small crowns, and tall, narrow, tiered conifers. Which shape grows
-//! where follows a noise of its own, with conifers more common higher up,
-//! until there are biomes. What each shape is made of is the terrain's
-//! (`Content::terrain`).
+//! Which tree grows where follows the kinds noise, plus the ground's
+//! height, until there are biomes. Each tree is a feature
+//! (`features/` in a mod): its blocks and the forms it grows in.
 
 use bevy::prelude::*;
 
-use crate::worldgen::shape::{STRETCH, smoothstep};
+use crate::worldgen::shape::{smoothstep, spline, stretched};
+use crate::worldgen::spline::Spline;
 use defaria_core::{
+    content::{Crown, Top, TreeForm, Trees},
     perlin::{Perlin, splitmix64},
     player::START_POSITION,
 };
-
-/// The size of the cells trees grow in, in blocks.
-const CELL: i32 = 6;
-/// How far a tree's leaves reach sideways from its trunk, at most.
-pub const REACH: i32 = 3;
-/// Within this many blocks of the start, sideways, no tree grows, so the
-/// player starts in a meadow.
-pub const START_CLEARING: f32 = 40.0;
-/// Trees come back to their full density this many blocks past the
-/// clearing.
-const CLEARING_EDGE: f32 = 24.0;
-/// Horizontal size of the forest noise, in blocks.
-const FOREST_SCALE: f32 = 160.0;
-/// Horizontal size of the noise that picks the shapes, in blocks.
-const SHAPE_SCALE: f32 = 300.0;
-/// The chance a cell grows a tree in the thick of a forest.
-const DENSE: f32 = 0.85;
-/// The chance a cell grows a tree away from forests (but not in clearings).
-const SPARSE: f32 = 0.05;
-/// One tree in this many is a random shape, so forests aren't all one kind.
-const STRAYS: u64 = 8;
-
-/// The shapes trees grow in. The terrain says each one's blocks, in this
-/// order (`Terrain::trees`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TreeShape {
-    Broad,
-    Slender,
-    Conifer,
-}
-
-impl TreeShape {
-    pub const ALL: [TreeShape; 3] = [TreeShape::Broad, TreeShape::Slender, TreeShape::Conifer];
-
-    /// Where it is in [`Self::ALL`].
-    pub fn index(self) -> usize {
-        match self {
-            TreeShape::Broad => 0,
-            TreeShape::Slender => 1,
-            TreeShape::Conifer => 2,
-        }
-    }
-}
 
 /// A block of a tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -82,27 +39,53 @@ pub enum Part {
 pub struct Tree {
     /// The bottom of the trunk: the voxel just above the ground.
     pub root: IVec3,
-    pub shape: TreeShape,
+    /// Which of the planet's trees it is: where it is in `trees.grow`.
+    pub kind: usize,
     /// Its blocks, by world position, each position once.
     pub parts: Vec<(IVec3, Part)>,
 }
 
 impl Tree {
-    /// The tree of `shape` standing at `root`, its size and leaves from `rng`.
-    fn grow(root: IVec3, shape: TreeShape, rng: &mut u64) -> Self {
+    /// Tree `kind`, of `forms`, standing at `root`, its form, size and
+    /// leaves from `rng`.
+    fn grow(root: IVec3, kind: usize, forms: &[TreeForm], rng: &mut u64) -> Self {
+        let form = pick_form(forms, rng);
         let mut parts = Vec::new();
-        let trunk = match shape {
-            TreeShape::Broad => broad(rng, &mut parts),
-            TreeShape::Slender => slender(rng, &mut parts),
-            TreeShape::Conifer => conifer(rng, &mut parts),
-        };
-        // The trunk takes the place of any leaves in its way.
+        let trunk = between(rng, form.trunk.0, form.trunk.1);
+        match &form.crown {
+            Crown::Layers(layers) => {
+                for &(y, radius) in layers {
+                    layer(&mut parts, rng, trunk + y, radius);
+                }
+            }
+            Crown::Tiers {
+                lowest,
+                widest,
+                wider_from,
+            } => {
+                let widest = widest + wider_from.is_some_and(|tall| trunk >= tall) as i32;
+                let bottom = between(rng, lowest.0, lowest.1);
+                tiers(&mut parts, rng, bottom, trunk, widest);
+            }
+        }
+        match form.top {
+            Top::None => {}
+            Top::Cross => cross(&mut parts, trunk),
+            Top::Spire => {
+                cross(&mut parts, trunk);
+                parts.push((IVec3::new(0, trunk + 1, 0), Part::Leaves));
+            }
+        }
+        // The trunk takes the place of any leaves in its way, and leaves
+        // a form puts in one place twice are there once.
         parts.retain(|(pos, _)| pos.x != 0 || pos.z != 0 || pos.y >= trunk);
+        let mut seen = bevy::platform::collections::HashSet::new();
+        parts.retain(|&(pos, _)| seen.insert(pos));
         parts.extend((0..trunk).map(|y| (IVec3::new(0, y, 0), Part::Log)));
         for (pos, _) in &mut parts {
             *pos += root;
         }
-        Self { root, shape, parts }
+        Self { root, kind, parts }
     }
 
     /// The height of its highest block.
@@ -113,6 +96,23 @@ impl Tree {
             .max()
             .unwrap_or(self.root.y)
     }
+}
+
+/// One of `forms`, by their weights. With one form, no random number is
+/// drawn.
+fn pick_form<'a>(forms: &'a [TreeForm], rng: &mut u64) -> &'a TreeForm {
+    if forms.len() == 1 {
+        return &forms[0];
+    }
+    let total = forms.iter().map(|form| form.weight).sum();
+    let mut pick = below(rng, total);
+    for form in forms {
+        if pick < form.weight {
+            return form;
+        }
+        pick -= form.weight;
+    }
+    unreachable!("the pick is below the total")
 }
 
 /// A random number below `n`.
@@ -151,45 +151,9 @@ fn cross(parts: &mut Vec<(IVec3, Part)>, y: i32) {
     }
 }
 
-/// A round crown on a short trunk; one in four is a big one. Returns the
-/// trunk's height.
-fn broad(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
-    if below(rng, 4) == 0 {
-        let trunk = between(rng, 6, 7);
-        for (y, radius) in [(-3, 2), (-2, 3), (-1, 3), (0, 2), (1, 1)] {
-            layer(parts, rng, trunk + y, radius);
-        }
-        trunk
-    } else {
-        let trunk = between(rng, 4, 6);
-        for (y, radius) in [(-3, 2), (-2, 2), (-1, 1)] {
-            layer(parts, rng, trunk + y, radius);
-        }
-        cross(parts, trunk);
-        trunk
-    }
-}
-
-/// A small, narrow crown on a tall trunk. Returns the trunk's height.
-fn slender(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
-    let trunk = between(rng, 5, 7);
-    for (y, radius) in [(-3, 1), (-2, 2), (-1, 1)] {
-        layer(parts, rng, trunk + y, radius);
-    }
-    cross(parts, trunk);
-    trunk
-}
-
-/// A tall cone of tiers, wider and narrower in turn going down, with a
-/// leaf on top. The lowest tier is high enough to walk under on level
-/// ground. Returns the trunk's height.
-fn conifer(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
-    let trunk = between(rng, 7, 10);
-    // Only the tallest get the widest tiers.
-    let widest = if trunk >= 9 { 3 } else { 2 };
-    let bottom = between(rng, 3, 4);
-    parts.push((IVec3::new(0, trunk + 1, 0), Part::Leaves));
-    cross(parts, trunk);
+/// Adds a cone of tiers from `bottom` up to just under `trunk`, wider and
+/// narrower in turn going down, at most `widest` out.
+fn tiers(parts: &mut Vec<(IVec3, Part)>, rng: &mut u64, bottom: i32, trunk: i32, widest: i32) {
     for (i, y) in (bottom..trunk).rev().enumerate() {
         let i = i as i32;
         let radius = ((i + 2) / 2).min(widest) - i % 2;
@@ -197,70 +161,78 @@ fn conifer(rng: &mut u64, parts: &mut Vec<(IVec3, Part)>) -> i32 {
             layer(parts, rng, y, radius);
         }
     }
-    trunk
 }
 
-/// Where trees grow, from the seed.
+/// Where trees grow, from the seed and the planet's trees.
 pub struct Forests {
     seed: u64,
     density: Perlin,
     shapes: Perlin,
-    /// The height of the ground where the noise is 0, for leaning to conifers
-    /// higher up.
+    /// The forest noise to the chance a cell grows a tree.
+    chance: Spline,
+    /// The height of the ground where the noise is 0, for leaning to some
+    /// trees higher up.
     base_height: f32,
+    /// How far any tree reaches sideways from its trunk.
+    reach: i32,
+    trees: Trees,
 }
 
 impl Forests {
-    pub fn new(seed: u64, base_height: f32) -> Self {
+    pub fn new(seed: u64, base_height: f32, trees: Trees) -> Self {
         Self {
             seed: seed ^ 0x7EE5_F0E5,
             density: Perlin::new(seed ^ 0xF0E5_7000),
             shapes: Perlin::new(seed ^ 0x3D0D_5000),
+            chance: spline(&trees.chance),
             base_height,
+            reach: trees.reach(),
+            trees,
         }
     }
 
     /// The chance that a cell around column `(x, z)` grows a tree.
     fn density(&self, x: i32, z: i32) -> f32 {
         let (x, z) = (x as f32 + 0.5, z as f32 + 0.5);
-        let forest =
-            (self.density.fbm(x / FOREST_SCALE, z / FOREST_SCALE, 3) * STRETCH).clamp(-1.0, 1.0);
-        let chance = SPARSE * smoothstep(-0.45, -0.25, forest)
-            + (DENSE - SPARSE) * smoothstep(0.05, 0.35, forest);
-        let start = (x - START_POSITION.x).hypot(z - START_POSITION.z);
-        chance * smoothstep(START_CLEARING, START_CLEARING + CLEARING_EDGE, start)
+        let forest = stretched(&self.density, self.trees.forests, x, z);
+        let chance = self.chance.at(forest);
+        let clearing = self.trees.clearing.map_or(1.0, |clearing| {
+            let start = (x - START_POSITION.x).hypot(z - START_POSITION.z);
+            smoothstep(clearing.radius, clearing.radius + clearing.edge, start)
+        });
+        chance * clearing
     }
 
-    /// The shape a tree standing on ground `height` high at `(x, z)` is.
-    fn shape(&self, x: i32, z: i32, height: i32, rng: &mut u64) -> TreeShape {
-        if below(rng, STRAYS) == 0 {
-            return TreeShape::ALL[below(rng, TreeShape::ALL.len() as u64) as usize];
+    /// Which tree, standing on ground `height` high at `(x, z)`, it is,
+    /// if any is picked there.
+    fn kind(&self, x: i32, z: i32, height: i32, rng: &mut u64) -> Option<usize> {
+        let grow = &self.trees.grow;
+        if self.trees.strays > 0 && below(rng, self.trees.strays) == 0 {
+            return Some(below(rng, grow.len() as u64) as usize);
         }
-        let (fx, fz) = (x as f32 / SHAPE_SCALE, z as f32 / SHAPE_SCALE);
-        let altitude = (height as f32 - self.base_height) / 80.0;
-        let pick = (self.shapes.fbm(fx, fz, 2) * STRETCH).clamp(-1.0, 1.0) + altitude;
-        match pick {
-            p if p < -0.25 => TreeShape::Slender,
-            p if p > 0.3 => TreeShape::Conifer,
-            _ => TreeShape::Broad,
-        }
+        let (x, z) = (x as f32, z as f32);
+        let altitude = (height as f32 - self.base_height) / self.trees.altitude;
+        let pick = stretched(&self.shapes, self.trees.kinds, x, z) + altitude;
+        grow.iter()
+            .position(|grow| (grow.from..grow.to).contains(&pick))
     }
 
     /// Where in `cell` a tree grows, if one does, and the random numbers
     /// the rest of it comes from.
     fn sprout(&self, cell: IVec2) -> Option<(IVec2, u64)> {
+        let size = self.trees.cell;
         let mut rng = self.seed ^ (cell.x as u32 as u64) << 32 ^ cell.y as u32 as u64;
         let chance = below(&mut rng, 1 << 16) as f32 / (1 << 16) as f32;
         // Anywhere in the cell but its first row and column, so there's
         // always a column between two cells' trunks.
-        let x = cell.x * CELL + between(&mut rng, 1, CELL - 1);
-        let z = cell.y * CELL + between(&mut rng, 1, CELL - 1);
+        let x = cell.x * size + between(&mut rng, 1, size - 1);
+        let z = cell.y * size + between(&mut rng, 1, size - 1);
         (chance < self.density(x, z)).then_some((IVec2::new(x, z), rng))
     }
 
     /// The tree rooted at `at`, sprouted with `rng`, if the ground there is
-    /// grass. `grass` is the height of the ground in a column, if it's
-    /// grass, which is all trees grow on.
+    /// the top. `grass` is the height of the ground in a column, if it's
+    /// the top, which is all trees grow on.
     fn grow(
         &self,
         at: IVec2,
@@ -268,28 +240,37 @@ impl Forests {
         grass: &impl Fn(i32, i32) -> Option<i32>,
     ) -> Option<Tree> {
         let height = grass(at.x, at.y)?;
-        let shape = self.shape(at.x, at.y, height, &mut rng);
-        Some(Tree::grow(IVec3::new(at.x, height, at.y), shape, &mut rng))
+        let kind = self.kind(at.x, at.y, height, &mut rng)?;
+        let forms = &self.trees.grow[kind].tree.forms;
+        Some(Tree::grow(
+            IVec3::new(at.x, height, at.y),
+            kind,
+            forms,
+            &mut rng,
+        ))
     }
 
     /// Every tree that reaches into the columns from `min` to `max` (both
     /// included), in the same order whatever the area: by cell, `x` then
-    /// `z`. `grass` is the height of the ground in a column, if it's grass.
+    /// `z`. `grass` is the height of the ground in a column, if it's the
+    /// top.
     pub fn reaching(
         &self,
         min: IVec2,
         max: IVec2,
         grass: impl Fn(i32, i32) -> Option<i32>,
     ) -> Vec<Tree> {
-        let low = (min - REACH).div_euclid(IVec2::splat(CELL));
-        let high = (max + REACH).div_euclid(IVec2::splat(CELL));
+        let reach = self.reach;
+        let cell = IVec2::splat(self.trees.cell);
+        let low = (min - reach).div_euclid(cell);
+        let high = (max + reach).div_euclid(cell);
         let mut trees = Vec::new();
         for cx in low.x..=high.x {
             for cz in low.y..=high.y {
                 let Some((at, rng)) = self.sprout(IVec2::new(cx, cz)) else {
                     continue;
                 };
-                let reaches = (at + REACH).cmpge(min).all() && (at - REACH).cmple(max).all();
+                let reaches = (at + reach).cmpge(min).all() && (at - reach).cmple(max).all();
                 if let Some(tree) = reaches.then(|| self.grow(at, rng, &grass)).flatten() {
                     trees.push(tree);
                 }
@@ -304,11 +285,28 @@ mod tests {
     use bevy::platform::collections::HashSet;
 
     use super::*;
+    use defaria_core::content::fixture;
 
-    /// Many trees of `shape`, each from its own random numbers.
-    fn grown(shape: TreeShape) -> Vec<Tree> {
+    const BROAD: &str = "fixture:oak";
+    const SLENDER: &str = "fixture:birch";
+    const CONIFER: &str = "fixture:spruce";
+
+    /// The fixture planet's trees.
+    fn planet_trees() -> Trees {
+        fixture().planet().unwrap().trees.clone().unwrap()
+    }
+
+    fn forests(seed: u64) -> Forests {
+        Forests::new(seed, 22.0, planet_trees())
+    }
+
+    /// Many trees of tree feature `id`, each from its own random numbers.
+    fn grown(id: &str) -> Vec<Tree> {
+        let trees = planet_trees();
+        let kind = trees.grow.iter().position(|g| g.tree.id == id).unwrap();
+        let forms = &trees.grow[kind].tree.forms;
         (0..500)
-            .map(|i| Tree::grow(IVec3::new(0, 30, 0), shape, &mut (i * 7919)))
+            .map(|i| Tree::grow(IVec3::new(0, 30, 0), kind, forms, &mut (i * 7919)))
             .collect()
     }
 
@@ -317,21 +315,22 @@ mod tests {
     /// in, each block once.
     #[test]
     fn trees_are_trunks_with_crowns_inside_their_bounds() {
-        for shape in TreeShape::ALL {
+        let reach = planet_trees().reach();
+        for shape in [BROAD, SLENDER, CONIFER] {
             for tree in grown(shape) {
                 let mut seen = HashSet::new();
                 for &(pos, part) in &tree.parts {
                     assert!(seen.insert(pos), "{pos} twice in {tree:?}");
                     let offset = pos - tree.root;
                     assert!(
-                        offset.x.abs() <= REACH && offset.z.abs() <= REACH,
+                        offset.x.abs() <= reach && offset.z.abs() <= reach,
                         "{offset}"
                     );
                     assert!((0..12).contains(&offset.y), "{offset}");
                     match part {
                         Part::Log => assert_eq!(offset.xz(), IVec2::ZERO, "a branch at {offset}"),
                         // Conifers' lowest tier is high enough to walk under.
-                        Part::Leaves if shape == TreeShape::Conifer => {
+                        Part::Leaves if shape == CONIFER => {
                             assert!(offset.y >= 3, "{offset}")
                         }
                         Part::Leaves => {}
@@ -342,9 +341,9 @@ mod tests {
                     assert!(seen.contains(&(tree.root + IVec3::Y * y)));
                 }
                 let leaves = tree.parts.len() as i32 - trunk;
-                assert!(leaves >= 15, "{shape:?} with {leaves} leaves");
+                assert!(leaves >= 15, "{shape} with {leaves} leaves");
                 // Leaves above the trunk, so it doesn't poke out.
-                assert!(tree.top() >= tree.root.y + trunk, "{shape:?} pokes out");
+                assert!(tree.top() >= tree.root.y + trunk, "{shape} pokes out");
             }
         }
     }
@@ -372,10 +371,9 @@ mod tests {
                 trees.iter().map(|t| t.parts.len()).sum::<usize>() as f32 / trees.len() as f32;
             (heights.len(), height, width, leaves)
         };
-        let (broad_sizes, broad_height, broad_width, broad_leaves) = stats(TreeShape::Broad);
-        let (slender_sizes, slender_height, slender_width, slender_leaves) =
-            stats(TreeShape::Slender);
-        let (conifer_sizes, conifer_height, _, _) = stats(TreeShape::Conifer);
+        let (broad_sizes, broad_height, broad_width, broad_leaves) = stats(BROAD);
+        let (slender_sizes, slender_height, slender_width, slender_leaves) = stats(SLENDER);
+        let (conifer_sizes, conifer_height, _, _) = stats(CONIFER);
         assert!(broad_sizes >= 3 && slender_sizes >= 3 && conifer_sizes >= 4);
         assert!(conifer_height > broad_height && conifer_height > slender_height);
         assert!(
@@ -390,9 +388,9 @@ mod tests {
     fn trees_come_from_the_seed() {
         let flat = |_: i32, _: i32| Some(30);
         let area = (IVec2::splat(-200), IVec2::splat(200));
-        let a = Forests::new(1, 22.0).reaching(area.0, area.1, flat);
-        let b = Forests::new(1, 22.0).reaching(area.0, area.1, flat);
-        let c = Forests::new(2, 22.0).reaching(area.0, area.1, flat);
+        let a = forests(1).reaching(area.0, area.1, flat);
+        let b = forests(1).reaching(area.0, area.1, flat);
+        let c = forests(2).reaching(area.0, area.1, flat);
         assert!(a.len() > 50, "only {} trees", a.len());
         assert_eq!(a, b);
         assert_ne!(a, c);
@@ -402,7 +400,7 @@ mod tests {
     /// reaches an area is found, however big the area asked about.
     #[test]
     fn trees_grow_only_where_asked_and_reach_every_area() {
-        let forests = Forests::new(5, 22.0);
+        let forests = forests(5);
         // Grass only east of x = 300.
         let grass = |x: i32, _: i32| (x >= 300).then_some(30);
         let wide = forests.reaching(IVec2::new(250, -100), IVec2::new(400, 100), grass);
@@ -415,7 +413,7 @@ mod tests {
                 let here = forests.reaching(column, column, grass);
                 let expected: Vec<_> = wide
                     .iter()
-                    .filter(|t| (t.root.xz() - column).abs().max_element() <= REACH)
+                    .filter(|t| (t.root.xz() - column).abs().max_element() <= forests.reach)
                     .collect();
                 assert_eq!(here.iter().collect::<Vec<_>>(), expected, "at {column}");
             }

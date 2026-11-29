@@ -1,0 +1,469 @@
+//! Planets as content: `planets/<name>.json5`, a world the engine's
+//! terrain generator builds (the blocks of its ground and seas, the shape
+//! of its land, where its trees grow) and its sky (see "Planets" in
+//! `docs/modding.md`). The generator is the server's `worldgen`; the
+//! client draws the sky.
+//!
+//! There's one world, on one planet, for now: the last one loaded
+//! ([`Content::planet`]).
+
+use bevy::prelude::*;
+
+use super::{
+    BlockState, Content,
+    feature::{Feature, Tree},
+    property_values, qualify,
+    schema::{KnotDef, PlanetDef, RingDef, StateDef, TreesDef},
+    str_pairs,
+};
+
+/// The most layers a noise may have.
+pub const MAX_OCTAVES: u32 = 8;
+/// The largest a cell trees grow in may be, in blocks.
+pub const MAX_CELL: i32 = 64;
+
+/// A planet, baked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Planet {
+    pub id: String,
+    /// The sky's color, and the fog's.
+    pub sky: Color,
+    pub ground: Ground,
+    pub sea: Sea,
+    pub cover: Option<Cover>,
+    pub shape: Shape,
+    pub trees: Option<Trees>,
+}
+
+/// What a planet's ground is made of, from the top down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ground {
+    pub top: BlockState,
+    pub soil: BlockState,
+    /// Blocks of soil under the top.
+    pub depth: i32,
+    pub rock: BlockState,
+    pub shore: BlockState,
+}
+
+/// A planet's seas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sea {
+    /// A fluid's block.
+    pub fluid: BlockState,
+    /// Air below this height is the fluid.
+    pub level: i32,
+}
+
+/// What grows here and there on the top of the ground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cover {
+    pub block: BlockState,
+    /// How many columns in a thousand it grows on.
+    pub per_thousand: u64,
+}
+
+/// A noise's size and layers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Noise {
+    /// Of its largest features, in blocks sideways. More than 0.
+    pub scale: f32,
+    /// 1 to [`MAX_OCTAVES`].
+    pub octaves: u32,
+}
+
+/// A point a spline passes through.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Knot {
+    pub x: f32,
+    pub y: f32,
+    /// The curve's slope there.
+    pub slope: f32,
+}
+
+/// A circle and the edge it eases out over, in blocks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ring {
+    pub radius: f32,
+    pub edge: f32,
+}
+
+/// The shape of a planet's land. Each curve is at least one knot, in
+/// order of `x`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shape {
+    /// The ground's height where all the noise is 0.
+    pub height: f32,
+    pub hills: Noise,
+    /// How far the hills move the ground up or down.
+    pub hill_height: f32,
+    pub continents: Noise,
+    /// Continentalness to height, from `height`.
+    pub continental_height: Vec<Knot>,
+    /// Continentalness to how big mountains get, 0 to 1.
+    pub mountains: Vec<Knot>,
+    pub erosion: Noise,
+    /// Erosion to ruggedness, 0 to 1.
+    pub ruggedness: Vec<Knot>,
+    pub peaks: Noise,
+    /// Ridges (0 in valleys, 1 on crests) to height, at full ruggedness.
+    pub peak_height: Vec<Knot>,
+    /// Ground this far above `height` and higher is bare rock.
+    pub rock_line: i32,
+    /// Ground this steep, in blocks up a block across, is bare rock.
+    pub cliff: f32,
+    /// Around the origin, the hills alone.
+    pub calm: Option<Ring>,
+}
+
+/// Where a planet's trees grow, and which.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trees {
+    /// The cells' size, in blocks: 2 to [`MAX_CELL`].
+    pub cell: i32,
+    pub forests: Noise,
+    /// The forest noise to the chance a cell grows a tree.
+    pub chance: Vec<Knot>,
+    /// Around where players start, none.
+    pub clearing: Option<Ring>,
+    pub kinds: Noise,
+    /// Blocks of height that add 1 to the pick.
+    pub altitude: f32,
+    /// One tree in this many is any of `grow`; 0, none.
+    pub strays: u64,
+    /// At least one.
+    pub grow: Vec<Grow>,
+}
+
+impl Trees {
+    /// The most blocks any of its trees reach sideways from their trunks.
+    pub fn reach(&self) -> i32 {
+        self.grow
+            .iter()
+            .map(|grow| grow.tree.reach())
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// A tree that grows where the pick is from `from` (included) to `to`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grow {
+    pub tree: Tree,
+    pub from: f32,
+    pub to: f32,
+}
+
+impl Content {
+    /// The planet the world is on: the last loaded. None if no mod has
+    /// one, and then the world is air.
+    pub fn planet(&self) -> Option<&Planet> {
+        self.planets.last()
+    }
+}
+
+/// Bakes planet `id`, from mod `namespace`.
+pub fn bake_planet(
+    id: &str,
+    def: &PlanetDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<Planet, String> {
+    let state = |field: &str, def: &StateDef| {
+        block_state(def, namespace, content).map_err(|error| format!("`{field}`: {error}"))
+    };
+    let sky = Srgba::hex(&def.sky.color)
+        .map_err(|_| format!("`sky.color`: `{}` isn't a hex color", def.sky.color))?;
+    let ground = Ground {
+        top: state("ground.top", &def.ground.top)?,
+        soil: state("ground.soil", &def.ground.soil)?,
+        depth: def.ground.depth.min(1 << 10) as i32,
+        rock: state("ground.rock", &def.ground.rock)?,
+        shore: state("ground.shore", &def.ground.shore)?,
+    };
+    let fluid = state("sea.fluid", &def.sea.fluid)?;
+    if content.state(fluid).fluid.is_none() {
+        return Err(format!(
+            "`sea.fluid`: block `{}` isn't a fluid",
+            content.block_of(fluid).id
+        ));
+    }
+    let cover = def
+        .cover
+        .as_ref()
+        .map(|cover| {
+            if !(0.0..=1.0).contains(&cover.chance) {
+                return Err(format!("`cover.chance` of {}: it's 0 to 1", cover.chance));
+            }
+            Ok(Cover {
+                block: state(
+                    "cover.block",
+                    &StateDef {
+                        block: cover.block.clone(),
+                        properties: cover.properties.clone(),
+                    },
+                )?,
+                per_thousand: (cover.chance * 1000.0).round() as u64,
+            })
+        })
+        .transpose()?;
+    let s = &def.shape;
+    let shape = Shape {
+        height: s.height,
+        hills: noise("shape.hills", s.hills.scale, s.hills.octaves)?,
+        hill_height: s.hills.height,
+        continents: noise("shape.continents", s.continents.scale, s.continents.octaves)?,
+        continental_height: curve("shape.continents.height", &s.continents.height)?,
+        mountains: curve("shape.continents.mountains", &s.continents.mountains)?,
+        erosion: noise("shape.erosion", s.erosion.scale, s.erosion.octaves)?,
+        ruggedness: curve("shape.erosion.ruggedness", &s.erosion.ruggedness)?,
+        peaks: noise("shape.peaks", s.peaks.scale, s.peaks.octaves)?,
+        peak_height: curve("shape.peaks.height", &s.peaks.height)?,
+        rock_line: s.rock_line,
+        cliff: s.cliff,
+        calm: s.calm.map(|calm| ring("shape.calm", calm)).transpose()?,
+    };
+    let trees = def
+        .trees
+        .as_ref()
+        .map(|trees| bake_trees(trees, namespace, content))
+        .transpose()?;
+    Ok(Planet {
+        id: id.into(),
+        sky: sky.into(),
+        ground,
+        sea: Sea {
+            fluid,
+            level: def.sea.level,
+        },
+        cover,
+        shape,
+        trees,
+    })
+}
+
+fn bake_trees(def: &TreesDef, namespace: &str, content: &Content) -> Result<Trees, String> {
+    let cell = def.cell.min(MAX_CELL as u32 + 1) as i32;
+    if !(2..=MAX_CELL).contains(&cell) {
+        return Err(format!(
+            "`trees.cell` of {}: it's 2 to {MAX_CELL}",
+            def.cell
+        ));
+    }
+    if def.grow.is_empty() {
+        return Err("`trees.grow` is empty: name a tree to grow".into());
+    }
+    if def.kinds.altitude.is_nan() || def.kinds.altitude <= 0.0 {
+        return Err(format!(
+            "`trees.kinds.altitude` of {}: it's more than 0",
+            def.kinds.altitude
+        ));
+    }
+    let grow = (def.grow.iter().enumerate())
+        .map(|(i, grow)| {
+            let at = |error: String| format!("`trees.grow` {}: {error}", i + 1);
+            let id = qualify(&grow.feature, namespace).map_err(at)?;
+            let tree = match content.feature(&id) {
+                Some(Feature::Tree(tree)) => tree.clone(),
+                None => return Err(at(format!("no feature `{id}`"))),
+            };
+            let (from, to) = (
+                grow.from.unwrap_or(f32::NEG_INFINITY),
+                grow.to.unwrap_or(f32::INFINITY),
+            );
+            if from >= to {
+                return Err(at(format!("`from` {from} isn't below `to` {to}")));
+            }
+            Ok(Grow { tree, from, to })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Trees {
+        cell,
+        forests: noise("trees.forests", def.forests.scale, def.forests.octaves)?,
+        chance: curve("trees.forests.chance", &def.forests.chance)?,
+        clearing: def
+            .clearing
+            .map(|clearing| ring("trees.clearing", clearing))
+            .transpose()?,
+        kinds: noise("trees.kinds", def.kinds.scale, def.kinds.octaves)?,
+        altitude: def.kinds.altitude,
+        strays: def.strays.into(),
+        grow,
+    })
+}
+
+/// A noise, if its numbers make one.
+fn noise(field: &str, scale: f32, octaves: u32) -> Result<Noise, String> {
+    if scale.is_nan() || scale <= 0.0 {
+        return Err(format!("`{field}.scale` of {scale}: it's more than 0"));
+    }
+    if !(1..=MAX_OCTAVES).contains(&octaves) {
+        return Err(format!(
+            "`{field}.octaves` of {octaves}: it's 1 to {MAX_OCTAVES}"
+        ));
+    }
+    Ok(Noise { scale, octaves })
+}
+
+/// A spline's knots, if there's one and they're in order.
+fn curve(field: &str, knots: &[KnotDef]) -> Result<Vec<Knot>, String> {
+    if knots.is_empty() {
+        return Err(format!("`{field}` has no knots"));
+    }
+    if !knots.windows(2).all(|pair| pair[0][0] < pair[1][0]) {
+        return Err(format!("`{field}`: the knots go in order of x, each once"));
+    }
+    Ok(knots
+        .iter()
+        .map(|&[x, y, slope]| Knot { x, y, slope })
+        .collect())
+}
+
+fn ring(field: &str, def: RingDef) -> Result<Ring, String> {
+    if def.radius.is_nan() || def.radius < 0.0 || def.edge.is_nan() || def.edge <= 0.0 {
+        return Err(format!(
+            "`{field}`: `radius` is 0 or more, and `edge` more than 0"
+        ));
+    }
+    Ok(Ring {
+        radius: def.radius,
+        edge: def.edge,
+    })
+}
+
+/// The block state `def` names, from mod `namespace`.
+pub(super) fn block_state(
+    def: &StateDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<BlockState, String> {
+    let id = qualify(&def.block, namespace)?;
+    let block = content
+        .block(&id)
+        .ok_or_else(|| format!("no block `{id}`"))?;
+    let pairs = property_values(&block.properties, &def.properties, namespace)
+        .map_err(|error| format!("block `{id}` {error}"))?;
+    Ok(block
+        .state(&str_pairs(&pairs))
+        .expect("every value checked"))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        content::{block, block_with, fixture, grass},
+        testing::test_mods,
+    };
+
+    use super::*;
+
+    /// The test mods' planet, its references qualified to work from
+    /// another mod, with `field` (a line of it, by its indentation and
+    /// name) replaced by `value`.
+    fn planet_with(field: &str, value: &str) -> String {
+        let text = std::fs::read_to_string(
+            crate::content::assets_dir().join("test-mods/fixture/planets/home.json5"),
+        )
+        .unwrap();
+        let mut text = text.replace(r#"block: ""#, r#"block: "fixture:"#);
+        text = text.replace(r#"feature: ""#, r#"feature: "fixture:"#);
+        for property in ["soil", "wood"] {
+            text = text.replace(
+                &format!(r#"{property}: ""#),
+                &format!(r#"{property}: "fixture:"#),
+            );
+        }
+        let text = text.replace(r#"turf: "grass""#, r#"turf: "fixture:grass""#);
+        let start = text
+            .find(&format!("{field}: "))
+            .unwrap_or_else(|| panic!("no `{field}`"));
+        let end = start + text[start..].find('\n').unwrap();
+        format!("{}{field}: {value},{}", &text[..start], &text[end..])
+    }
+
+    fn load(text: &str) -> Content {
+        Content::from_mods(test_mods(&[("planets/mine.json5", text)]))
+    }
+
+    #[test]
+    fn the_fixture_planet_names_its_blocks_and_trees() {
+        let planet = fixture().planet().unwrap();
+        assert_eq!(planet.id, "fixture:home");
+        assert_eq!(planet.ground.top, grass());
+        assert_eq!(planet.ground.rock, block("stone"));
+        assert_eq!(planet.sea.fluid, block("water"));
+        assert_eq!(planet.cover.unwrap().per_thousand, 80);
+        let trees = planet.trees.as_ref().unwrap();
+        assert_eq!(trees.reach(), 3);
+        let spruce = [("wood", "fixture:spruce"), ("axis", "y")];
+        assert!(
+            trees
+                .grow
+                .iter()
+                .any(|grow| grow.tree.log == block_with("log", &spruce))
+        );
+    }
+
+    /// A planet loaded later, here a `test` mod's, is the world's, and a
+    /// value with no mod is that mod's.
+    #[test]
+    fn the_last_planet_loaded_is_the_worlds() {
+        let content = load(&planet_with("    rock", r#"{ block: "fixture:soil" }"#));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let planet = content.planet().unwrap();
+        assert_eq!(planet.id, "test:mine");
+        assert_eq!(planet.ground.rock, block("soil"));
+        assert_eq!(content.planets.len(), 2);
+    }
+
+    #[test]
+    fn a_planet_naming_what_isnt_there_fails_naming_the_field() {
+        for (field, value, error) in [
+            (
+                "    rock",
+                r#"{ block: "nothing" }"#,
+                "`ground.rock`: no block `test:nothing`",
+            ),
+            (
+                "    rock",
+                r#"{ block: "fixture:stone", properties: { colour: "red" } }"#,
+                "`ground.rock`: block `fixture:stone` has no property `colour`",
+            ),
+            (
+                "    fluid",
+                r#"{ block: "fixture:stone" }"#,
+                "`sea.fluid`: block `fixture:stone` isn't a fluid",
+            ),
+            (
+                "  sky",
+                r#"{ color: "blue" }"#,
+                "`sky.color`: `blue` isn't a hex color",
+            ),
+            ("    cell", "1", "`trees.cell` of 1: it's 2 to 64"),
+            (
+                "      { feature",
+                r#""fixture:nothing" }"#,
+                "`trees.grow` 1: no feature `fixture:nothing`",
+            ),
+            (
+                "    hills",
+                "{ scale: 0, octaves: 3, height: 36 }",
+                "`shape.hills.scale` of 0: it's more than 0",
+            ),
+            (
+                "      ruggedness",
+                "[[0, 0, 0], [0, 1, 0]]",
+                "`shape.erosion.ruggedness`: the knots go in order of x, each once",
+            ),
+        ] {
+            let content = load(&planet_with(field, value));
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{field}: {value}: {:#?}",
+                content.errors
+            );
+            // The fixture's still stands.
+            assert_eq!(content.planet().unwrap().id, "fixture:home");
+        }
+    }
+}

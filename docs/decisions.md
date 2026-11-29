@@ -3,6 +3,56 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## One planet, the last loaded, built by a fixed recipe (2026-11-29)
+
+**Context.** Planets are content (`planets/`): each says what its
+ground and seas are made of, the noises and curves that shape its land,
+where its trees grow and which (trees are `features/`), and its sky.
+The game is meant to have several, reached by ship.
+
+**Decision.** There's one world, on the last planet loaded, so a mod's
+replaces the base game's; nothing travels between planets yet. The
+planet fills fixed roles that the generator in Rust puts together: a
+heightmap from continentalness, erosion, peaks and hills through their
+curves, layered top, soil and rock, a shore and a sea below a level, one
+cover block on the top, and trees on the top in cells. The planet's
+numbers are the generator's old constants, so the terrain is unchanged.
+The noises' seeds (the world's, mixed with fixed constants) and how
+they're stretched stay in Rust, and the clearing is around the engine's
+start position.
+
+**What's wrong with it.** Which planet a world is on comes from load
+order, not from the world. A planet can only vary the recipe's numbers
+and blocks, not its steps: no caves, no 3D terrain (the far planet in
+the design is 3D), no planet without a sea, no second cover block, no
+features but trees, and trees only on the top. There are no biomes:
+which tree grows where is a noise and the height. Each planet's sky is
+one colour; sky light and the space above aren't per planet.
+
+**What should replace it.** A world (and later a ship's destination)
+names its planet. Biomes within a planet, each with its own blocks,
+cover and features. A generator that composes steps the planet lists
+(heightmap or density, carvers, feature placement), generalised from
+the second planet's needs rather than ahead of them.
+
+**When to revisit.** With the second planet, with biomes, or when a
+planet needs a step the recipe doesn't have.
+
+## Crack images are the first mod's that has any (2026-11-29)
+
+**Decision.** A mod names its crack images in `mod.json5` (`cracks`);
+the first mod loaded that names any is the one whose show, and the
+mining time is split evenly between its images.
+
+**What's wrong with it.** A player can't pick between mods' cracks,
+and a mod loaded later can't replace the base game's.
+
+**What should replace it.** Every mod's cracks offered as options, and
+the player's choice in their settings.
+
+**When to revisit.** When a second mod has cracks, or with a settings
+screen for looks.
+
 ## Hot reloading mods restarts the world (2026-11-29)
 
 **Context.** Images and scripts already reloaded as they changed, through
@@ -2998,26 +3048,30 @@ updates for the loaded chunks below them.
 **When to revisit.** When caves leaking sky light or tall builds not
 shading the ground start to matter, or when worlds get an atmosphere top.
 
-## Trees are planted from cells of the seed, in code (2026-11-26)
+## Trees are planted from cells of the seed (2026-11-26)
 
 **Context.** The terrain grows trees (`crates/defaria_server/src/worldgen/trees.rs`). A tree
 near a chunk's edge reaches into the chunks around it, but chunks are
 generated one at a time, in any order, on loading tasks.
 
-**Decision.** The world is split into 6×6-block cells, each growing at
+**Decision.** The world is split into square cells (6×6 blocks on the
+first planet), each growing at
 most one tree with a chance from a forest noise. Everything about a tree
 comes from the seed and its cell, so a chunk works out every tree that
-reaches it (from the cells within three blocks of it) by itself, and
+reaches it (from the cells within the furthest any tree reaches) by
+itself, and
 places only its own share. Where trees overlap each other, a trunk beats
 leaves and the first tree in cell order keeps a contested voxel; leaves
-fill only air and tufts. The shapes (oak, birch, spruce) are Rust
-functions, and only the base game's three woods grow, picked by a noise
-and leaning to spruce higher up. No tree grows within 40 blocks of the
-start.
+fill only air and the cover. Trees are features (`features/`): a log,
+leaves and forms, each a trunk height and a crown of rounded layers or
+a cone of tiers; the planet (`planets/`) says the cells, the forest
+noise and its chance curve, the clearing around the start, and which
+tree grows for which pick of a noise and the height. (Until 2026-11-29
+the shapes and placement were Rust; moving them changed no tree.)
 
-**What's wrong with it.** Mods can't add tree shapes or make their woods
-grow; content is otherwise data. Which wood grows where is a stand-in
-for biomes. A chunk recomputes the trees it shares with its neighbours,
+**What's wrong with it.** A crown is one of two kinds the engine knows,
+not any shape: no branches, leaning trunks or roots. Which tree grows
+where is a stand-in for biomes. A chunk recomputes the trees it shares with its neighbours,
 and the trees reaching a column are worked out again for every chunk in
 it (cheap next to the terrain noise, but repeated). A tree can't be
 bigger than the reach every chunk looks within, and nothing can grow
@@ -3029,13 +3083,12 @@ forest and high over it, headless): chunk meshes hold about 265 to
 meshes. Frame times showed no clear change, but the machine was heavily
 loaded, so that's unconfirmed.
 
-**What should replace it.** Tree shapes as data in mods (a trunk height
-range and canopy layers, or small structure templates), placed by
-biomes with per-biome densities and woods, through a general "feature"
-step that any structure (boulders, ruins) can use with a declared reach.
+**What should replace it.** Trees placed by biomes with per-biome
+densities and kinds, through a general feature step that any structure
+(boulders, ruins, small templates) can use with its reach.
 
-**When to revisit.** With biomes, when mods want trees of their own,
-when bigger structures than trees need placing across chunks, or when
+**When to revisit.** With biomes, when a tree needs a shape the crowns
+can't make, when bigger structures than trees need placing across chunks, or when
 forests' leaf faces show up in meshing or drawing times or in memory.
 Culling a leaf face against a leaf of the same wood, as translucent
 faces now cull by texture, would remove most of them.
@@ -3273,24 +3326,19 @@ by the neighbours' states.
 light or culling, a rule needs more than the six blocks touching it, or
 meshing, physics or crosshair times show the rules.
 
-## One terrain and one kit, the last loaded (2026-11-28)
+## One kit, the last loaded (2026-11-28)
 
-**Decision.** What the terrain is made of (`terrains/`) and what a new
-player starts with (`kits/`) are mod data, so the engine names no block
-or item. The world uses the last terrain loaded and new players get the
-last kit loaded, so a mod's replaces the base game's. The terrain fills
-fixed roles (grass, dirt, stone, sand, water, tuft and three tree
-shapes) that the generator in Rust decides where to put.
+**Decision.** What a new player starts with (`kits/`) is mod data, so
+the engine names no item. New players get the last kit loaded, so a
+mod's replaces the base game's. (What the world is made of was a
+`terrains/` file chosen the same way; planets replaced it, below.)
 
-**What's wrong with it.** A world can only have one terrain and one kit,
-chosen by load order rather than by the world; two mods with a terrain
-can't both be played, and nothing says which won. The roles are the
-first planet's: a planet without trees or grass has to fill them anyway.
+**What's wrong with it.** A world can only have one kit, chosen by load
+order rather than by the world; two mods with a kit can't both be
+played, and nothing says which won.
 
-**What should replace it.** Planets as content: each names its terrain
-(and the generator settings, biomes and features it uses), a world or
-ship's destination picks the planet, and the roles become whatever the
-generator's features ask for.
+**What should replace it.** A kit per planet or per world, picked when
+the world is made.
 
-**When to revisit.** When there's a second planet, or a mod wants its
-own terrain beside the base game's.
+**When to revisit.** When a mod wants its own start beside the base
+game's.

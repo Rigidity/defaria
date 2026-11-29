@@ -159,7 +159,8 @@ changes.
    voxels a chunk for random ticks, so scripted blocks grow or spread
    quickly enough to watch) and `joined` (wait until joining a server is
    done, and print how it went) and `connect-timeout` (how long a server
-   being joined has to answer). `fill`, `pour`, `put`, `hotbar`, `give`,
+   being joined has to answer) and `player-light` (a light in the
+   player's hand, until lights are items). `fill`, `pour`, `put`, `hotbar`, `give`,
    `random-ticks`, `evaporation`, `fluids` and `network` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as
@@ -310,8 +311,8 @@ documented in `docs/modding.md`; keep that file, the serde types in
 (`content.default_state("defaria:stone")`), and in tests use
 `content::fixture()` and `content::block("stone")` (the test mods'
 `fixture:stone`). The engine names no block or item: what the terrain is
-made of and what a new player starts with are data too (`terrains/`,
-`kits/`), and server commands take a block with no mod to be the first
+made of and what a new player starts with are data too (`planets/`,
+`features/`, `kits/`), and server commands take a block with no mod to be the first
 mod's that has one so named. Content the base game doesn't have yet
 belongs in the test mods, not in the base game, unless the user asks for
 it there.
@@ -558,7 +559,8 @@ relative path.
   table of every block model's faces that vertices name theirs in, built
   from `Content` and read by the shader (`voxel_material`).
 - `crates/defaria_server/src/worldgen.rs` (and `crates/defaria_server/src/worldgen/`): terrain generation (`Terrain`,
-  `TerrainSettings`), with the land's shape and the splines it's made of,
+  and `TerrainSettings`, the world's seed) for the world's planet
+  (`content::Planet`, from `planets/`), with the land's shape and the splines it's made of,
   and `worldgen/trees.rs` where trees grow and their shapes.
   Only `streaming`, which runs it, uses it outside tests.
 - `crates/defaria_client/src/ui.rs` (and `crates/defaria_client/src/ui/`): the UI toolkit that the HUD and screens are

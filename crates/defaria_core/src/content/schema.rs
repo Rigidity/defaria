@@ -38,6 +38,11 @@ pub struct Manifest {
     /// Which side of a game the mod is for.
     #[serde(default)]
     pub side: ModSide,
+    /// The images of the cracks on a block being mined, in the mod's
+    /// `images/`, from a hairline crack to one about to break. The first
+    /// mod loaded with any is the one whose show.
+    #[serde(default)]
+    pub cracks: Vec<String>,
 }
 
 /// Which side of a game a mod is for (`side` in `mod.json5`). A server
@@ -866,46 +871,285 @@ pub struct StateDef {
     pub properties: BTreeMap<String, String>,
 }
 
-/// `terrains/<name>.json5`: the blocks the engine's terrain generator
-/// builds the world of. The last one loaded is the world's.
+/// `planets/<name>.json5`: a world the terrain generator builds, and how
+/// it looks. Until there's a way between planets, the world is on the
+/// last one loaded.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct TerrainDef {
-    /// The top of the ground where it's above water.
-    pub grass: StateDef,
-    /// Under the top, a few blocks deep.
-    pub dirt: StateDef,
-    /// Everything deeper.
-    pub stone: StateDef,
-    /// Beaches, and the ground under water.
-    pub sand: StateDef,
-    /// Seas and lakes, up to sea level.
-    pub water: StateDef,
-    /// What grows here and there on the grass.
-    pub tuft: StateDef,
-    /// The trees, by the shape the generator grows them in.
-    pub trees: TreesDef,
+pub struct PlanetDef {
+    pub sky: SkyDef,
+    pub ground: GroundDef,
+    pub sea: SeaDef,
+    /// What grows here and there on the top of the ground.
+    #[serde(default)]
+    pub cover: Option<CoverDef>,
+    pub shape: ShapeDef,
+    /// Where trees grow, and which. None: no trees.
+    #[serde(default)]
+    pub trees: Option<TreesDef>,
 }
 
-/// What the generator's tree shapes are made of.
+/// A planet's sky.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SkyDef {
+    /// Its color, as `#rrggbb`. The fog in the distance is the same.
+    pub color: String,
+}
+
+/// What a planet's ground is made of, from the top down.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GroundDef {
+    /// The top, where it's above the sea and not bare rock.
+    pub top: StateDef,
+    /// Under the top.
+    pub soil: StateDef,
+    /// How many blocks of soil are under the top.
+    pub depth: u32,
+    /// Everything deeper, and bare rock: peaks and cliffs.
+    pub rock: StateDef,
+    /// The top and the soil at the sea's edge and under it.
+    pub shore: StateDef,
+}
+
+/// A planet's seas: the hollows below a level, filled.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SeaDef {
+    /// The fluid block that fills them.
+    pub fluid: StateDef,
+    /// The sea's surface is the top of the voxels just under this height.
+    pub level: i32,
+}
+
+/// What grows here and there on the top of the ground.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CoverDef {
+    /// A block state, as elsewhere: the block, and the properties it
+    /// doesn't leave at their defaults.
+    pub block: String,
+    #[serde(default)]
+    pub properties: BTreeMap<String, String>,
+    /// The share of the top's columns it grows on, 0 to 1, to a
+    /// thousandth.
+    pub chance: f32,
+}
+
+/// The shape of a planet's land: the height of the ground in each column,
+/// from noise mapped through splines.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ShapeDef {
+    /// The ground's height where all the noise is 0.
+    pub height: f32,
+    /// Small rolling hills, everywhere.
+    pub hills: HillsDef,
+    /// The largest noise: how high the land is overall, lowlands to
+    /// plateaus.
+    pub continents: ContinentsDef,
+    /// How rugged the land is: smooth to mountainous.
+    pub erosion: ErosionDef,
+    /// Ridged noise: sharp crests, and valleys between.
+    pub peaks: PeaksDef,
+    /// Ground this far above `height` and higher is bare rock.
+    pub rock_line: i32,
+    /// Ground this steep, in blocks up a block across, is a cliff: bare
+    /// rock.
+    pub cliff: f32,
+    /// Around the origin the land is the hills alone, fading into the
+    /// whole shape. None: shaped everywhere.
+    #[serde(default)]
+    pub calm: Option<RingDef>,
+}
+
+/// A point a spline passes through: `[x, y, slope]`.
+pub type KnotDef = [f32; 3];
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HillsDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// How far they move the ground up or down at the noise's extremes.
+    pub height: f32,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ContinentsDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// The noise (-1 to 1) to the land's height, from the shape's.
+    pub height: Vec<KnotDef>,
+    /// The noise to how big mountains get there, 0 to 1.
+    pub mountains: Vec<KnotDef>,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ErosionDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// The noise (-1 to 1) to how rugged the land is, 0 (worn smooth) to 1.
+    pub ruggedness: Vec<KnotDef>,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PeaksDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// The ridges (0 in valleys, 1 on crests) to height, where the land is
+    /// at its most rugged and mountainous.
+    pub height: Vec<KnotDef>,
+}
+
+/// A circle `radius` blocks across from its middle, and an edge `edge`
+/// blocks wide around it that eases out.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RingDef {
+    pub radius: f32,
+    pub edge: f32,
+}
+
+/// Where a planet's trees grow, and which.
+///
+/// The world is split into square cells, each growing at most one tree,
+/// with a chance from the forest noise. Which tree it is comes from the
+/// kinds noise plus how high the ground is.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TreesDef {
-    /// A short trunk and a round crown.
-    pub broad: TreeDef,
-    /// A tall, thin trunk and a small crown high up.
-    pub slender: TreeDef,
-    /// A tall, narrow cone of tiers.
-    pub conifer: TreeDef,
+    /// The cells' size, in blocks.
+    pub cell: u32,
+    pub forests: ForestsDef,
+    /// Around where players start, no tree grows. None: no clearing.
+    #[serde(default)]
+    pub clearing: Option<RingDef>,
+    pub kinds: KindsDef,
+    /// One tree in this many is any of `grow`, so forests aren't all one
+    /// kind. 0: none.
+    #[serde(default)]
+    pub strays: u32,
+    /// The trees, each growing where the kinds pick is within its range.
+    pub grow: Vec<GrowDef>,
 }
 
-/// One tree shape's blocks.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ForestsDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// The noise (-1 to 1) to the chance a cell grows a tree, 0 to 1.
+    pub chance: Vec<KnotDef>,
+}
+
+/// The pick that chooses a tree: the noise (-1 to 1), plus 1 for each
+/// `altitude` blocks the ground is above the shape's height.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct KindsDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    pub altitude: f32,
+}
+
+/// A tree that grows where the pick is from `from` (included) to `to`.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GrowDef {
+    /// A tree feature.
+    pub feature: String,
+    #[serde(default)]
+    pub from: Option<f32>,
+    #[serde(default)]
+    pub to: Option<f32>,
+}
+
+/// `features/<name>.json5`: something the terrain generator puts in the
+/// world, which planets name.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum FeatureDef {
+    Tree(TreeDef),
+}
+
+/// A tree: a trunk and a crown of leaves, in one of its forms.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TreeDef {
     /// The trunk, upright.
     pub log: StateDef,
     pub leaves: StateDef,
+    /// Its forms, one picked for each tree by their weights.
+    pub forms: Vec<TreeFormDef>,
+}
+
+/// One form of a tree.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TreeFormDef {
+    /// How likely this form is, against the others'.
+    #[serde(default = "one")]
+    pub weight: u32,
+    /// The trunk's height, from the first to the second, both included.
+    pub trunk: [i32; 2],
+    pub crown: CrownDef,
+    /// What's on top of the trunk.
+    #[serde(default)]
+    pub top: TopDef,
+}
+
+/// A tree's crown.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum CrownDef {
+    /// Rounded layers of leaves, each `[y, radius]`: `y` from the top of
+    /// the trunk, `radius` blocks out from it.
+    Layers(Vec<[i32; 2]>),
+    /// A cone of tiers, wider and narrower in turn going down.
+    Tiers(TiersDef),
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TiersDef {
+    /// The lowest tier's height above the ground, from the first to the
+    /// second, both included.
+    pub lowest: [i32; 2],
+    /// The widest tiers' radius.
+    pub widest: i32,
+    /// Trunks at least this tall have tiers one wider.
+    #[serde(default)]
+    pub wider_from: Option<i32>,
+}
+
+/// What's on top of a tree's trunk.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TopDef {
+    /// Nothing more.
+    #[default]
+    None,
+    /// A cross of five leaves level with the top of the trunk.
+    Cross,
+    /// The cross, and a leaf on it.
+    Spire,
 }
 
 /// `kits/<name>.json5`: what a new player starts with. The last one

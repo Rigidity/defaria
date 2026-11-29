@@ -183,7 +183,7 @@ fn layer_template(
 }
 
 /// The asset path of image `id` (`mod:name`).
-fn image_path(id: &str, dirs: &HashMap<String, String>) -> Result<String, String> {
+pub(super) fn image_path(id: &str, dirs: &HashMap<String, String>) -> Result<String, String> {
     let (image_mod, name) = id
         .split_once(':')
         .ok_or_else(|| format!("image `{id}` has no mod"))?;

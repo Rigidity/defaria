@@ -8,4 +8,18 @@
   name: "Fixture",
   version: "0.1.0",
   description: "Blocks, items and art for the engine's tests.",
+  // From a hairline crack to one about to break, over the time a block
+  // takes to mine.
+  cracks: [
+    "cracks/stage_0",
+    "cracks/stage_1",
+    "cracks/stage_2",
+    "cracks/stage_3",
+    "cracks/stage_4",
+    "cracks/stage_5",
+    "cracks/stage_6",
+    "cracks/stage_7",
+    "cracks/stage_8",
+    "cracks/stage_9",
+  ],
 }

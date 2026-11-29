@@ -27,7 +27,8 @@ assets/mods/<folder>/
   networks/          kinds of network conduits form
   recipes/           what recipe machines take, make and need
   reactions/         what fluids do where they meet
-  terrains/          the blocks the world is generated of
+  features/          things the terrain generator puts in the world: trees
+  planets/           worlds: their ground, seas, land, trees and sky
   kits/              what a new player starts with
   scripts/           Luau scripts, see scripting.md
 ```
@@ -62,6 +63,7 @@ dependency.
   authors: ["Someone"],
   dependencies: ["defaria"],      // these load first
   side: "both",                   // "both" (the default), "server" or "client"
+  cracks: ["cracks/stage_0", "cracks/stage_1"],  // see below
 }
 ```
 
@@ -78,6 +80,16 @@ share an id. The folder's name doesn't matter.
   tools. Never sent: clients don't see them.
 - `client`: scripts only a client runs, kept on that client: a player's
   own, optional, and the server doesn't know about them.
+
+`cracks` are the images drawn over a block being mined, in the mod's
+`images/` (or another mod's, as `mod:name`), from a hairline crack to
+one about to break: the mining time is split evenly between them. They
+multiply the block under them: transparent where there's no crack, and
+a gray level is how much of the block's colour is left (they're read as
+linear values, so level 1 keeps 1/7 and level 5 keeps 5/7). The first
+mod loaded that names any is the one whose show; with none, mining
+shows no cracks. A crack image that isn't there is an error, and that
+mod's cracks are left out.
 
 A `server` or `client` mod holds only `scripts/` (and its manifest): a
 definition or an image in one is an error, and the mod isn't loaded.
@@ -1696,38 +1708,154 @@ What a reaction uses up is the only fluid flow ever loses, besides what
 blocks placed into fluid delete, having nowhere to push it; the headless
 `fluids` report counts both (`displaced` and `reacted`).
 
-## Terrain
+## Planets
 
-`terrains/<name>.json5`: the blocks the engine's terrain generator builds
-the world of. The generator decides the shape of the land, where water
-and trees go and the shapes trees grow in; the terrain says what each part
-is made of. The last terrain loaded is the world's, so a mod's replaces
-the base game's. With none, the world is air and isn't saved.
+`planets/<name>.json5`: a world the engine's terrain generator builds,
+and how it looks. The planet decides what the ground and seas are made
+of, the numbers and curves that shape the land, and where trees grow and
+which; the generator decides how those are put together. There's one
+world for now, on the last planet loaded, so a mod's replaces the base
+game's. With none, the world is air and isn't saved.
 
 ```json5
-// terrains/terrain.json5
+// planets/home.json5
 {
-  grass: { block: "soil", properties: { soil: "dirt", turf: "grass" } }, // the top
-  dirt: { block: "soil", properties: { soil: "dirt", turf: "none" } },   // a few blocks under it
-  stone: { block: "stone" },                                             // everything deeper
-  sand: { block: "soil", properties: { soil: "sand", turf: "none" } },   // shores and sea beds
-  water: { block: "water" },                                             // up to sea level
-  tuft: { block: "tuft" },                                               // here and there on the grass
-  trees: {
-    // A short trunk and a round crown.
-    broad: {
-      log: { block: "log", properties: { wood: "oak", axis: "y" } },
-      leaves: { block: "leaves", properties: { wood: "oak" } },
-    },
-    slender: { log: { ... }, leaves: { ... } },  // a tall, thin trunk, a small crown
-    conifer: { log: { ... }, leaves: { ... } },  // a tall, narrow cone of tiers
+  sky: { color: "#87bff2" },        // the clear colour; the fog fades into it
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
+    soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
+    depth: 3,                       // blocks of soil under the top
+    rock: { block: "stone" },       // everything deeper, and peaks and cliffs
+    shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
   },
+  sea: { fluid: { block: "water" }, level: 12 },
+  cover: { block: "tuft", chance: 0.08 },  // optional
+  shape: { ... },                   // below
+  trees: { ... },                   // optional, below
 }
 ```
 
-Each is a block state: a `block` and the values of the `properties` it
-doesn't leave at their defaults. A material property's value is a
-material id, which can leave out the mod when it's the terrain's own.
+Each block is a block state: a `block` and the values of the
+`properties` it doesn't leave at their defaults. A material property's
+value is a material id, which can leave out the mod when it's the
+planet's own.
+
+From the top down, a column is: the `top` (or, at and under the sea's
+edge, the `shore`), `depth` blocks of `soil` (or `shore`), then `rock`
+all the way down. Columns high up (`shape.rock_line`) and on cliffs
+(`shape.cliff`) are `rock` to the top. Hollows below `sea.level` fill
+with `sea.fluid`, which must be a fluid (`fluid` in its block). The
+`cover` grows on a share of the `top`'s columns (`chance`, 0 to 1, to a
+thousandth), standing in the voxel above it.
+
+### The land's shape
+
+The ground's height in each column is the sum of a few noises, each
+mapped through a curve, as in Minecraft:
+
+```json5
+shape: {
+  height: 22,                       // where all the noise is 0
+  hills: { scale: 80, octaves: 3, height: 36 },  // rolling hills, everywhere
+  continents: {
+    scale: 900, octaves: 4,
+    height: [[-1, -45, 0], [-0.15, 0, 0], [0.1, 0, 0], [1, 110, 0]],
+    mountains: [[-0.6, 0.25, 0], [0, 0.6, 0.8], [0.6, 1, 0]],
+  },
+  erosion: { scale: 500, octaves: 3, ruggedness: [[-0.7, 1, 0], [0.3, 0, 0]] },
+  peaks: { scale: 300, octaves: 4, height: [[0, -35, 0], [1, 150, 350]] },
+  rock_line: 100,                   // from `height` up, bare rock
+  cliff: 4.5,                       // this steep (blocks up a block across), bare rock
+  calm: { radius: 200, edge: 300 }, // optional: around the origin, the hills alone
+}
+```
+
+Every noise has a `scale` (the size of its largest features, in blocks
+sideways) and `octaves` (1 to 8 layers, each with detail half the size
+of the last). A curve is a list of knots, `[x, y, slope]`, in order of
+`x`: a smooth curve through each `y` with that slope there, carrying on
+in a straight line past the first and last. The noises go from -1 to 1:
+
+- `continents.height`: the land's height overall, lowland basins to
+  plateaus, added to `height`.
+- `continents.mountains` and `erosion.ruggedness`, each 0 to 1,
+  multiply into how much of the peaks shows.
+- `peaks.height`: ridged noise (0 in valleys, 1 on crests) to height,
+  where the land is at its most rugged and mountainous.
+- `hills.height`: how far the hills move the ground up or down.
+
+Inside `calm.radius` of the origin the land is `height` and the hills
+alone; the rest fades in over the next `edge` blocks.
+
+### Trees
+
+The world is split into square cells, each growing at most one tree,
+somewhere inside it. Everything about a tree comes from the world's seed
+and its cell, so trees cross chunk borders whole.
+
+```json5
+trees: {
+  cell: 6,                          // 2 to 64 blocks
+  forests: {
+    scale: 160, octaves: 3,
+    // The noise to the chance a cell grows a tree.
+    chance: [[-0.45, 0, 0], [-0.25, 0.05, 0], [0.05, 0.05, 0], [0.35, 0.85, 0]],
+  },
+  clearing: { radius: 40, edge: 24 },  // optional: none where players start
+  kinds: { scale: 300, octaves: 2, altitude: 80 },
+  strays: 8,                        // optional: one in 8 is any of `grow`
+  grow: [
+    { feature: "oak", from: -0.25, to: 0.3 },
+    { feature: "birch", to: -0.25 },
+    { feature: "spruce", from: 0.3 },
+  ],
+}
+```
+
+Trees grow only on the `top`. Which one grows is picked by the `kinds`
+noise (-1 to 1) plus 1 for every `altitude` blocks (more than 0) the
+ground is above `shape.height`: the first in `grow` whose range holds
+the pick (`from` included, `to` not; either can be left out) grows,
+and where none does, no tree grows. Each is a tree feature (below).
+Where two trees meet, a trunk goes through leaves and the first tree
+keeps a voxel they both want; leaves fill only air and the `cover`, and
+nothing goes into the ground or the sea.
+
+## Features
+
+`features/<name>.json5`: something the terrain generator puts in the
+world, which a planet names. Trees, for now:
+
+```json5
+// features/oak.json5
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "oak", axis: "y" } },  // the trunk, upright
+  leaves: { block: "leaves", properties: { wood: "oak" } },
+  forms: [
+    { weight: 1, trunk: [6, 7], crown: { layers: [[-3, 2], [-2, 3], [-1, 3], [0, 2], [1, 1]] } },
+    { weight: 3, trunk: [4, 6], crown: { layers: [[-3, 2], [-2, 2], [-1, 1]] }, top: "cross" },
+  ],
+}
+```
+
+Each tree grows in one of its `forms`, picked by `weight` (1 unless
+given). A form's trunk is `trunk[0]` to `trunk[1]` blocks tall (1 to
+64), picked for each tree, and its crown is one of:
+
+- `layers`: rounded layers of leaves, each `[y, radius]`, `y` blocks
+  from the top of the trunk (up or down) and `radius` (0 to 8) blocks
+  out from it. Layers of radius 1 and 2 keep each corner or not at
+  random.
+- `tiers: { lowest, widest, wider_from }`: a cone of tiers from
+  `lowest` (a range, as `trunk`: the lowest tier's height above the
+  ground) up to the top of the trunk, wider and narrower in turn going
+  down, at most `widest` blocks out, or one more on trunks at least
+  `wider_from` tall (optional).
+
+`top` is what's on top of the trunk: `none` (the default), `cross`
+(five leaves level with the top) or `spire` (the cross and a leaf on
+it). The trunk takes the place of leaves in its way.
 
 ## Kits
 

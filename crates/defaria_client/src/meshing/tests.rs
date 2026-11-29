@@ -7,15 +7,12 @@ use defaria_core::{
     world::{Voxels, WorldPlugin, spawn_chunk},
 };
 use defaria_server::worldgen::{
-    Terrain, TerrainBlocks, TerrainSettings,
+    Terrain, TerrainSettings,
     testing::{PATCH_SIZE, patch_chunks, spawn_patch},
 };
 
 fn terrain() -> Terrain {
-    Terrain::new(
-        TerrainSettings::default(),
-        TerrainBlocks::from_content(fixture()),
-    )
+    Terrain::new(TerrainSettings::default().seed, fixture().planet().unwrap())
 }
 
 /// The world and meshing plugins with the systems they need and the test patch of

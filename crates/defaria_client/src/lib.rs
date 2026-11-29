@@ -26,6 +26,7 @@ pub mod prediction;
 pub mod replication;
 pub mod script;
 pub mod session;
+pub mod sky;
 pub mod ui;
 pub mod view_bob;
 pub mod voxel_material;

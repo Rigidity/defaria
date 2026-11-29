@@ -1,0 +1,9 @@
+// A small, narrow crown on a tall trunk.
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "birch", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "birch" } },
+  forms: [
+    { trunk: [5, 7], crown: { layers: [[-3, 1], [-2, 2], [-1, 1]] }, top: "cross" },
+  ],
+}

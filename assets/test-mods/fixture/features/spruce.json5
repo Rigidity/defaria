@@ -1,0 +1,14 @@
+// A tall cone of tiers, with a leaf on top. The lowest tier is high
+// enough to walk under on level ground.
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "spruce", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "spruce" } },
+  forms: [
+    {
+      trunk: [7, 10],
+      crown: { tiers: { lowest: [3, 4], widest: 2, wider_from: 9 } },
+      top: "spire",
+    },
+  ],
+}

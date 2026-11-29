@@ -86,7 +86,8 @@ impl Plugin for ClientPlugin {
             defaria_client::script::ClientScriptPlugin,
             defaria_client::connecting::ConnectStatusPlugin,
             defaria_client::chat::ChatPlugin,
-        ));
+        ))
+        .add_plugins(defaria_client::sky::SkyPlugin);
     }
 }
 

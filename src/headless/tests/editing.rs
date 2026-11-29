@@ -6,7 +6,7 @@ use defaria_core::{
     mining::Mining,
     world::{Chunk, ChunkCoord},
 };
-use defaria_server::worldgen::{Terrain, TerrainBlocks};
+use defaria_server::worldgen::{Terrain, TerrainSettings};
 
 use crate::headless::{Script, settle, test_game};
 
@@ -23,7 +23,8 @@ fn grass_frames() -> u32 {
 /// under it before.
 fn run_over_grass(script: &str) -> (App, IVec3, BlockState) {
     let (x, z) = (40, 40);
-    let height = Terrain::new(default(), TerrainBlocks::from_content(fixture())).height(x, z);
+    let height =
+        Terrain::new(TerrainSettings::default().seed, fixture().planet().unwrap()).height(x, z);
     let script = Script::parse(&format!(
         "camera {} {} {} 0 -90\n{script}",
         x as f32 + 0.5,
