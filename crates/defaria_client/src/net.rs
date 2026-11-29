@@ -5,7 +5,8 @@
 //! copies of them to draw, collide with and aim at; it marks the ones whose
 //! neighbours haven't arrived [`AwaitingNeighbours`], so they aren't drawn
 //! yet. It also sends the player's own state (inventory, game mode,
-//! mining), which the client puts on the local player.
+//! mining), which the client puts on the local player, and, as it joins,
+//! where the player looked when they were saved.
 //!
 //! The client sends what the local player does (its movement is
 //! `prediction`'s): a use (right click), holding the break button, and its
@@ -20,7 +21,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar},
     mining::Mining,
     net::{ClientLink, ClientMessage, PlayerState, ServerMessage},
-    player::{EYE_HEIGHT, LocalPlayer},
+    player::{EYE_HEIGHT, LocalPlayer, Look},
     streaming::{StreamingSettings, StreamingStatus},
     use_action::UseAction,
     world::{AwaitingNeighbours, ChunkCoord, ChunkMap, spawn_chunk},
@@ -160,6 +161,7 @@ fn receive(
         ),
         With<LocalPlayer>,
     >,
+    mut looks: Query<&mut Look, With<LocalPlayer>>,
     mut forward: MessageWriter<FromServer>,
     mut received: MessageWriter<ChunkReceived>,
 ) {
@@ -212,6 +214,11 @@ fn receive(
                 let changed = joined.1.as_ref() != Some(&sent);
                 apply_state(&mut commands, entity, state, hotbar, active, changed);
                 *joined = Joined(true, Some(sent));
+            }
+            ServerMessage::Look(turned) => {
+                if let Ok(mut look) = looks.single_mut() {
+                    *look = turned;
+                }
             }
             ServerMessage::Mining { target, progress } => {
                 if let Ok((_, Some(mut mining), _, _, _)) = player.single_mut() {

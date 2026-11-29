@@ -153,6 +153,9 @@ pub enum ServerMessage {
     /// The client's player, as the server keeps it: what it carries, its
     /// hotbar and game mode.
     PlayerState(PlayerState),
+    /// Look this way: where the player looked when they were saved, as
+    /// they join. (Otherwise the client keeps its player's look.)
+    Look(crate::player::Look),
     /// The block the client's player is mining and how far along it is,
     /// when that changes (every frame, while it mines).
     Mining {

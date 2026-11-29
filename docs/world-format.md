@@ -97,11 +97,16 @@ player and on any server.
 
 ```json5
 {
-  format: 3,          // this file's format
+  format: 4,          // this file's format
   name: "Player",     // what they were called, for people reading this
-  // Where their feet were, and whether they were flying. Left out for a
-  // player who's never been anywhere.
-  position: { feet: [64.5, 54.38, 92.5], flying: false },
+  // Where their feet were, whether they were flying and which way they
+  // looked (radians: yaw turning left from north, pitch up). Left out for
+  // a player who's never been anywhere.
+  position: {
+    feet: [64.5, 54.38, 92.5],
+    flying: false,
+    look: { yaw: 0.52, pitch: -0.3 },
+  },
   game_mode: "survival", // or "creative" (the default)
   active_slot: 2,     // the hotbar slot in hand, 0 to 8
   // Each hotbar slot's item, or null for an empty slot.
@@ -136,15 +141,18 @@ Each player's is written when they leave, every 30 seconds while they
 play and when the server stops, to `<id>.json5.tmp` and then renamed over
 the old file; a player who joins gets what it says. A player without one
 (new to the world) starts as a new player, where new players start, in
-creative, with a new player's inventory and hotbar. Which way a player
-looks isn't saved: the client keeps it. A player's file that can't be
+creative, with a new player's inventory and hotbar. A client keeps
+which way its player looks, so a player who joins is turned the way
+their file says by a message of its own. A player's file that can't be
 read (newer than the build, or damaged) is reported and left alone: that
 player starts as a new player, and nothing is saved over the file while
 they play. The name is only for reading: who a player is is the file's
 name.
 
 Format 3 moved the file from the world's `player.json5` to
-`players/<id>.json5` and added `name` and `position`.
+`players/<id>.json5` and added `name` and `position`. Format 4 added
+`look` to the position; a format 3 file still reads, its player looking
+where new players do.
 
 ## Identity: the data folder's own files
 

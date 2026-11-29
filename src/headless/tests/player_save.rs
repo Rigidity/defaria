@@ -5,7 +5,7 @@ use defaria_core::{
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, player::*},
-    player::LocalPlayer,
+    player::{LocalPlayer, Look, START_POSITION, START_TARGET},
     save::{DataFolder, WorldFolder},
     streaming::StreamingSettings,
     testing::temp_folder,
@@ -51,16 +51,37 @@ fn the_player_is_saved_with_the_world() {
         }
         let mut players = app
             .world_mut()
-            .query_filtered::<(&Inventory, &Hotbar, &ActiveSlot, &GameMode), With<LocalPlayer>>();
-        let (inventory, hotbar, active, mode) = players.single(app.world()).unwrap();
-        (inventory.clone(), hotbar.clone(), *active, *mode)
+            .query_filtered::<(&Inventory, &Hotbar, &ActiveSlot, &GameMode, &Look), With<LocalPlayer>>(
+            );
+        let (inventory, hotbar, active, mode, look) = players.single(app.world()).unwrap();
+        (inventory.clone(), hotbar.clone(), *active, *mode, *look)
     };
-    // Slot 3, and survival (C, with the cursor locked to play).
-    let first = run("hold Digit3 1\nwait 1\nhold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 2");
+    // Slot 3, survival (C, with the cursor locked to play), and turned.
+    let first =
+        run("hold Digit3 1\nwait 1\nhold MouseLeft 1\nwait 1\nhold KeyC 1\nmouse 300 -120\nwait 2");
     assert_eq!(first.2, ActiveSlot(2));
     assert_eq!(first.3, GameMode::Survival);
+    let start = Transform::from_translation(START_POSITION).looking_at(START_TARGET, Vec3::Y);
+    let start = Look::from_rotation(start.rotation);
+    assert!((first.4.yaw - start.yaw).abs() > 0.1, "the mouse turned it");
     let second = run("wait 1");
-    assert_eq!(second, first);
+    assert_eq!(
+        (&second.0, &second.1, second.2, second.3),
+        (&first.0, &first.1, first.2, first.3)
+    );
+    // Looking the same way.
+    assert!(
+        (second.4.yaw - first.4.yaw).abs() < 1e-5,
+        "{:?} {:?}",
+        second.4,
+        first.4
+    );
+    assert!(
+        (second.4.pitch - first.4.pitch).abs() < 1e-5,
+        "{:?} {:?}",
+        second.4,
+        first.4
+    );
     // Back in survival, with survival's weight limit.
     assert_eq!(second.0.max_weight, Some(PLAYER_MAX_WEIGHT));
     let id = LocalIdentity::load(Some(&data)).identity.id;

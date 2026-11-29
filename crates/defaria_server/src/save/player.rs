@@ -18,12 +18,13 @@ use defaria_core::{
     content::{Content, ItemState, StateName},
     game_mode::GameMode,
     identity::PlayerId,
+    player::{Look, MAX_PITCH},
 };
 
 /// The player file format this build writes. 2 added the fluid in a
 /// container (`fluid` on a stack); 3 moved the file to `players/<id>.json5`
-/// and added the name and position.
-pub const PLAYER_FORMAT: u32 = 3;
+/// and added the name and position; 4 added which way they looked.
+pub const PLAYER_FORMAT: u32 = 4;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -56,14 +57,46 @@ pub struct PlayerFile {
     pub inventory: Vec<SavedStack>,
 }
 
-/// Where a saved player was: their feet, and whether they were flying.
-/// (Not which way they looked: the client keeps that, and isn't told it.)
+/// Where a saved player was: their feet, whether they were flying and
+/// which way they looked.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedPosition {
     pub feet: [f64; 3],
     #[serde(default)]
     pub flying: bool,
+    /// Which way they looked; `None` in a format 3 file, which didn't
+    /// save it (they look where new players do).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<SavedLook>,
+}
+
+/// Which way a saved player looked, in radians, as [`Look`] has it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedLook {
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl From<Look> for SavedLook {
+    fn from(look: Look) -> Self {
+        Self {
+            yaw: look.yaw,
+            pitch: look.pitch,
+        }
+    }
+}
+
+impl SavedLook {
+    /// The look it saved, its pitch kept within what a player may look;
+    /// `None` if it isn't a look at all (not finite).
+    pub fn look(self) -> Option<Look> {
+        (self.yaw.is_finite() && self.pitch.is_finite()).then(|| Look {
+            yaw: self.yaw,
+            pitch: self.pitch.clamp(-MAX_PITCH, MAX_PITCH),
+        })
+    }
 }
 
 /// Some number of one item in a saved inventory.
@@ -209,6 +242,10 @@ mod tests {
             position: Some(SavedPosition {
                 feet: [1.5, -2.0, 1e9],
                 flying: true,
+                look: Some(SavedLook {
+                    yaw: -2.5,
+                    pitch: 0.75,
+                }),
             }),
             game_mode: GameMode::Survival,
             active_slot: 3,
@@ -229,6 +266,40 @@ mod tests {
         );
         // Another player's is their own.
         assert_eq!(read(&folder, PlayerId([4; 32])), Ok(None));
+    }
+
+    /// A format 3 file didn't save the look: it reads without one.
+    #[test]
+    fn a_format_3_file_has_no_look() {
+        let folder = temp_folder("player-format-3");
+        let id = PlayerId([3; 32]);
+        std::fs::create_dir_all(folder.join(PLAYERS_DIR)).unwrap();
+        std::fs::write(
+            path(&folder, id),
+            "{ format: 3, position: { feet: [1, 2, 3], flying: true }, \
+             active_slot: 0, hotbar: [], inventory: [] }",
+        )
+        .unwrap();
+        let position = read(&folder, id).unwrap().unwrap().position.unwrap();
+        assert_eq!(position.look, None);
+        assert!(position.flying);
+    }
+
+    /// A saved look comes back within what a player may look, and one
+    /// that isn't a look at all doesn't.
+    #[test]
+    fn saved_looks_are_kept_in_bounds() {
+        let look = |yaw, pitch| SavedLook { yaw, pitch }.look();
+        assert_eq!(
+            look(1.0, 0.5),
+            Some(Look {
+                yaw: 1.0,
+                pitch: 0.5
+            })
+        );
+        assert_eq!(look(1.0, 9.0).unwrap().pitch, MAX_PITCH);
+        assert_eq!(look(f32::NAN, 0.0), None);
+        assert_eq!(look(0.0, f32::INFINITY), None);
     }
 
     #[test]

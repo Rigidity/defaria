@@ -21,8 +21,10 @@ use defaria_core::inventory::{
 
 use crate::{
     save::player::{
-        self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedPosition, SavedStack,
+        self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
+        SavedStack,
     },
+    server::TurnClient,
     streaming::SaveOnExit,
 };
 use defaria_core::{
@@ -32,7 +34,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar},
     identity::PlayerId,
     physics::Body,
-    player::Player,
+    player::{Look, Player},
     save::WorldFolder,
     streaming::StreamingSettings,
 };
@@ -126,6 +128,12 @@ fn put_at(entity: &mut EntityWorldMut, position: SavedPosition) {
     if let Some(mut player) = entity.get_mut::<Player>() {
         player.flying = position.flying;
     }
+    if let Some(saved) = position.look.and_then(SavedLook::look)
+        && let Some(mut look) = entity.get_mut::<Look>()
+    {
+        *look = saved;
+        entity.insert(TurnClient(saved));
+    }
 }
 
 /// What `saved` holds. Items that no longer exist are left out with a
@@ -217,7 +225,7 @@ type Saved<'a> = (
     &'a Hotbar,
     &'a ActiveSlot,
     &'a GameMode,
-    Option<(&'a Body, &'a Player)>,
+    Option<(&'a Body, &'a Player, &'a Look)>,
 );
 
 /// A player's file, as they are now.
@@ -229,9 +237,10 @@ fn saved_player(
         name: name
             .map(|name| name.as_str().to_owned())
             .unwrap_or_default(),
-        position: body.map(|(body, player)| SavedPosition {
+        position: body.map(|(body, player, look)| SavedPosition {
             feet: body.position.to_array(),
             flying: player.flying,
+            look: Some((*look).into()),
         }),
         ..save(inventory, hotbar, *active, *mode, content)
     }
