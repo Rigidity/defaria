@@ -1,0 +1,23 @@
+# The base game's sticks and pickaxes: wooden and stone heads on wooden
+# handles, on the hotbar and in the inventory, with a tooltip.
+# Run: cargo headless scenarios/base-tools.txt
+camera 64 56 92 0 -37.9          # the start's view, flying
+hotbar 1 pickaxe
+hotbar 2 pickaxe[head=birch,handle=spruce]
+hotbar 3 stick[wood=spruce]
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+screenshot target/scenarios/base-tools/0-hotbar.png
+wait 1
+hold KeyE 1                      # open the inventory
+wait 3
+screenshot target/scenarios/base-tools/1-inventory.png
+wait 1
+cursor 640 73                    # the search box, at the top
+wait 1
+hold MouseLeft 1
+wait 1
+type pickaxe
+wait 2
+screenshot target/scenarios/base-tools/2-pickaxes.png

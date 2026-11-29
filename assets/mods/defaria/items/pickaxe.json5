@@ -1,0 +1,16 @@
+// A wooden or rock head on a wooden handle; each pair is its own item.
+// It does nothing yet: mining takes the same time with or without it.
+{
+  name: "{head} Pickaxe",
+  properties: {
+    head: { materials: ["#wood", "#rock"], default: "stone" },
+    handle: { materials: "#wood", default: "oak" },
+  },
+  texture: { texture: "pickaxe", materials: { head: "{head}", handle: "{handle}" } },
+  unique: true,
+  // Mostly as hard as its head.
+  hardness: { materials: { head: 3, handle: 1 } },
+  // 0.7 litres in all, head to handle 1 to 3 by volume.
+  weight: { base: 0.0007, materials: { head: 1, handle: 3 } },
+  category: "tools",
+}
