@@ -11,9 +11,11 @@
 //!
 //! Only the [`MAX_DYNAMIC_LIGHTS`] nearest the camera are drawn.
 //!
-//! Nothing carries one yet: a light the player holds is meant to be an
-//! item. [`held_light`] is what one would put on the player, as the
-//! headless runner's `player-light` does.
+//! The item in the local player's hand gives off the light its block
+//! does (a torch, a lamp: a block's `light`), while they have one or play
+//! in creative ([`light_the_held_item`], a [`HeldItemLight`] at the
+//! eyes). [`held_light`] is a light of any levels in the hand, as the
+//! headless runner's `player-light` puts there, apart from the item's.
 
 use bevy::prelude::*;
 
@@ -23,18 +25,27 @@ use crate::{
         BlockMaterial, GpuDynamicLight, LightingUniform, MAX_DYNAMIC_LIGHTS, VoxelMaterial,
     },
 };
-use defaria_core::{light::SkyLight, player::EYE_HEIGHT};
+use defaria_core::{
+    content::Content,
+    game_mode::GameMode,
+    hotbar::{ActiveSlot, Hotbar},
+    inventory::Inventory,
+    light::SkyLight,
+    player::{EYE_HEIGHT, LocalPlayer},
+};
 
 pub struct DynamicLightPlugin;
 
 impl Plugin for DynamicLightPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SkyLight>().add_systems(
-            PostUpdate,
-            // After transforms propagate, so lights are drawn where they
-            // are this frame.
-            update_lighting.after(TransformSystems::Propagate),
-        );
+        app.init_resource::<SkyLight>()
+            .add_systems(Update, light_the_held_item)
+            .add_systems(
+                PostUpdate,
+                // After transforms propagate, so lights are drawn where
+                // they are this frame.
+                update_lighting.after(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -52,6 +63,65 @@ pub struct DynamicLight {
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct HeldLight;
+
+/// Marks the light the item in the local player's hand gives off.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct HeldItemLight;
+
+/// The light the local player's hand gives off: its item's block's
+/// `light`, if it has any of the item (or plays in creative, where
+/// there's always more), as a [`HeldItemLight`] at the eyes. Changed, or
+/// taken away, as the item in hand does.
+fn light_the_held_item(
+    mut commands: Commands,
+    content: Res<Content>,
+    player: Option<
+        Single<
+            (
+                Entity,
+                &Hotbar,
+                &ActiveSlot,
+                Option<&Inventory>,
+                Option<&GameMode>,
+            ),
+            With<LocalPlayer>,
+        >,
+    >,
+    mut lights: Query<(Entity, &mut DynamicLight), With<HeldItemLight>>,
+) {
+    let levels = player.as_ref().and_then(|player| {
+        let (_, hotbar, active, inventory, mode) = **player;
+        let item = hotbar.item(*active)?;
+        let mode = mode.copied().unwrap_or_default();
+        if !defaria_core::game_mode::has_one(mode, inventory, item) {
+            return None;
+        }
+        let state = hotbar.block(*active, &content)?;
+        let light = content.state(state).light;
+        (light != [0; 3]).then(|| Vec3::from_array(light.map(f32::from)))
+    });
+    let mut current = lights.iter_mut();
+    match (levels, current.next()) {
+        (Some(levels), Some((_, mut light))) => {
+            if light.levels != levels {
+                light.levels = levels;
+            }
+        }
+        (Some(levels), None) => {
+            let (player, ..) = **player.as_ref().expect("a light needs a player");
+            commands.spawn((
+                Name::new("Held Item Light"),
+                HeldItemLight,
+                DynamicLight { levels, on: true },
+                Transform::from_xyz(0.0, EYE_HEIGHT as f32, 0.0),
+                ChildOf(player),
+            ));
+        }
+        (None, Some((entity, _))) => commands.entity(entity).despawn(),
+        (None, None) => {}
+    }
+}
 
 /// A light of `levels` held at eye height: spawn it as a child of a
 /// player.
@@ -183,6 +253,7 @@ mod tests {
             DynamicLightPlugin,
         ))
         .init_resource::<SkyLight>()
+        .insert_resource(defaria_core::content::fixture().clone())
         .init_asset::<VoxelMaterial>();
         let mut materials = app.world_mut().resource_mut::<Assets<VoxelMaterial>>();
         let mut add = |alpha_mode| {
@@ -245,5 +316,63 @@ mod tests {
         app.world_mut().despawn(light);
         app.update();
         assert_eq!(lighting(&app).dynamic_count, 0);
+    }
+
+    /// The levels of the local player's item light, if it has one.
+    fn item_light(app: &mut App) -> Option<Vec3> {
+        let mut lights = app
+            .world_mut()
+            .query_filtered::<&DynamicLight, With<HeldItemLight>>();
+        let found: Vec<Vec3> = lights.iter(app.world()).map(|l| l.levels).collect();
+        assert!(found.len() <= 1, "{found:?}");
+        found.first().copied()
+    }
+
+    /// Holding an item whose block gives off light (the test mods'
+    /// lamp) lights the hand with its levels, in creative or with one in
+    /// the inventory; holding something else, or none of it in survival,
+    /// puts it out.
+    #[test]
+    fn a_held_item_gives_off_its_blocks_light() {
+        use defaria_core::{content::fixture, inventory::ItemStack};
+        let mut app = app();
+        let lamp = fixture().default_item("fixture:lamp").unwrap();
+        let stone = fixture().default_item("fixture:stone").unwrap();
+        let mut hotbar = Hotbar::default();
+        hotbar.0[0] = Some(lamp);
+        hotbar.0[1] = Some(stone);
+        let player = app
+            .world_mut()
+            .spawn((
+                defaria_core::player::tests::local_player_at(Transform::default()),
+                hotbar,
+                ActiveSlot(0),
+                Inventory::new(),
+                GameMode::Creative,
+            ))
+            .id();
+        app.update();
+        app.update();
+        assert_eq!(item_light(&mut app), Some(Vec3::new(15.0, 14.0, 12.0)));
+
+        app.world_mut().entity_mut(player).insert(ActiveSlot(1));
+        app.update();
+        app.update();
+        assert_eq!(item_light(&mut app), None, "stone gives no light");
+
+        // In survival, only with one to hold.
+        app.world_mut()
+            .entity_mut(player)
+            .insert((ActiveSlot(0), GameMode::Survival));
+        app.update();
+        app.update();
+        assert_eq!(item_light(&mut app), None, "none in the inventory");
+        app.world_mut()
+            .get_mut::<Inventory>(player)
+            .unwrap()
+            .add(fixture(), ItemStack::new(lamp, 1));
+        app.update();
+        app.update();
+        assert!(item_light(&mut app).is_some());
     }
 }

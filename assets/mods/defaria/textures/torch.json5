@@ -1,0 +1,9 @@
+// The torch: a dark wooden stick with a flame on top, in the middle two
+// columns of the tile (models/torch.json5 shows that part). Placeholder
+// art, colored by palettes of its own rather than a wood's.
+{
+  layers: [
+    { image: "torch_stick", palette: ["#2e1e10", "#4e3420", "#6e4c2e", "#8a643c"] },
+    { image: "torch_flame", palette: ["#9a2e08", "#d8661c", "#f8aa3a", "#fff0a0"] },
+  ],
+}

@@ -1,5 +1,5 @@
 // What a new player starts with, in the hotbar: some of each of the
-// terrain's blocks. See "Kits" in docs/modding.md.
+// terrain's blocks, and torches. See "Kits" in docs/modding.md.
 {
   hotbar: [
     { item: "stone", count: 64 },
@@ -8,5 +8,6 @@
     { item: "soil", properties: { soil: "sand" }, count: 64 },
     { item: "log", count: 64 },
     { item: "leaves", count: 64 },
+    { item: "torch", count: 64 },
   ],
 }

@@ -108,9 +108,7 @@ fn predict_placing(
         return;
     }
     let mode = mode.copied().unwrap_or_default();
-    let has_one =
-        mode.is_creative() || inventory.is_some_and(|inventory| inventory.count(item) > 0);
-    if !has_one {
+    if !defaria_core::game_mode::has_one(mode, inventory, item) {
         return;
     }
     let boxes = std::iter::once(body.aabb());

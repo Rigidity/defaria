@@ -1,0 +1,33 @@
+// A torch: a stick with a flame on top that gives off warm light. It
+// stands on the floor, or leans out from the wall it was placed against,
+// and needs that floor or wall to stay up: it breaks when that goes. You
+// walk through it. Held in hand, it lights the way as it does placed
+// (anything whose block gives off light does).
+{
+  name: "Torch",
+  properties: {
+    // The side it rests on: the face clicked. Clicked under a ceiling,
+    // it stands on whatever floor is there.
+    on: {
+      values: ["down", "north", "south", "east", "west"],
+      place: {
+        from: "face",
+        values: { up: "down", north: "south", south: "north", east: "west", west: "east" },
+      },
+    },
+  },
+  support: { side: "{on}", solid: true },
+  model: "torch",
+  render: "cutout",
+  textures: { all: "torch" },
+  variants: [
+    { when: { on: "north" }, model: "torch_wall" },
+    { when: { on: "south" }, model: "torch_wall", rotate: [0, 180, 0] },
+    { when: { on: "east" }, model: "torch_wall", rotate: [0, 270, 0] },
+    { when: { on: "west" }, model: "torch_wall", rotate: [0, 90, 0] },
+  ],
+  light: [14, 12, 8],
+  hardness: 0.05,
+  weight: 0.1,
+  category: "lighting",
+}

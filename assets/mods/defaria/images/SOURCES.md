@@ -19,6 +19,8 @@ colors them.
 | `items/stick.png` | `stick.png` from new-defaria, mapped the same way, transparent around it | 2026-11-29 |
 | `items/pickaxe_handle.png` | `pickaxe_handle.png` from new-defaria, mapped the same way, transparent around it | 2026-11-29 |
 | `items/pickaxe_head.png` | `pickaxe_head.png` from new-defaria, mapped the same way, transparent around it. Drawn over the handle | 2026-11-29 |
+| `torch_stick.png` | Placeholder, drawn procedurally: the torch's stick, two columns from row 8 down, lit on the left. Under `torch_flame.png` | 2026-11-29 |
+| `torch_flame.png` | Placeholder, drawn procedurally: a flame two pixels wide on rows 6 and 7 (what the torch's model shows), with a tip above that only the icon shows | 2026-11-29 |
 | `cracks/stage_0.png` to `stage_9.png` | `destroy_stages/destroy_stage_<n>.png` from new-defaria: its two shades (61 and 155) mapped to levels 2 and 4, its nearly clear pixels made fully transparent. Multiplied into the block being mined | 2026-11-28 |
 | `water.png` | Drawn procedurally (a script since removed): a strip of 16 frames of two sets of slanted ripples crossing and drifting opposite ways, fully solid; the water material's palette carries its alpha | 2026-11-26 |
 | `tuft.png` | Drawn procedurally (a script since removed): nine blades of grass rising from the bottom edge and bending outward, transparent around them | 2026-11-25 |
