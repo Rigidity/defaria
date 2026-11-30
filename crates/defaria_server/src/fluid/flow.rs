@@ -31,9 +31,9 @@
 //! sides move part of the way toward the level they'd stand at if flat.
 //! That carries fluid across a body however far it reaches, in a few
 //! seconds, where links alone would take longer the farther it goes. A
-//! gap in a wall (a short run of columns with the fluid beside them along
-//! one axis only) isn't part of the bodies it joins, so through it fluid
-//! goes only as fast as its openings let it. A body too big to level at
+//! gap in a wall (a short run of narrow columns, ones that aren't a corner
+//! of any two by two square of the body) isn't part of the bodies it
+//! joins, so through it fluid goes only as fast as its openings let it. A body too big to level at
 //! once (a sea) levels a region at a time, around where the step touched
 //! it.
 //!
@@ -2018,6 +2018,55 @@ pub mod tests {
             one > 0.6 && one > 0.8 * two,
             "{one} full one wide, {two} two wide"
         );
+    }
+
+    /// A gap one wide through a wall as thick as [`pool::SHORT`] is a gap,
+    /// and pours slowly; through a wall a block thicker it's a trench, and
+    /// the basin beyond levels with the pond. A gap that turns a corner in
+    /// the wall is a gap too, and a trench that winds still levels.
+    #[test]
+    fn a_gap_is_short_and_narrow() {
+        let passed = |path: &[IVec3]| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(11, 2, 11));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(11, 1, 11));
+            let end = *path.last().unwrap() + IVec3::X;
+            for &pos in path {
+                grid.open(pos, pos + IVec3::Y);
+            }
+            grid.open(end.with_z(0), end.with_z(11) + IVec3::new(7, 2, 0));
+            flow_for(&mut grid, 2.0);
+            blocks_in(&grid, end.with_z(0), end.with_z(11) + IVec3::new(7, 2, 0))
+        };
+        let straight =
+            |long: i32| -> Vec<IVec3> { (12..12 + long).map(|x| IVec3::new(x, 0, 5)).collect() };
+        let short = passed(&straight(pool::SHORT as i32));
+        let long = passed(&straight(pool::SHORT as i32 + 1));
+        assert!(short < 10.0, "{short} through a gap");
+        assert!(
+            long > 5.0 * short,
+            "{long} through a trench, {short} through a gap"
+        );
+        let corner = passed(&[
+            IVec3::new(12, 0, 5),
+            IVec3::new(12, 0, 6),
+            IVec3::new(13, 0, 6),
+        ]);
+        assert!(corner < 10.0, "{corner} through a gap that turns");
+        // East two, then a turn north or south, over and over.
+        let winding: Vec<IVec3> = (0..5)
+            .flat_map(|i| {
+                let (x, z) = (12 + 2 * i, 5 + i % 2);
+                let turn = 5 + (i + 1) % 2;
+                [
+                    IVec3::new(x, 0, z),
+                    IVec3::new(x + 1, 0, z),
+                    IVec3::new(x + 1, 0, turn),
+                ]
+            })
+            .collect();
+        let winding = passed(&winding);
+        assert!(winding > 5.0 * short, "{winding} through a winding trench");
     }
 
     /// A pond filled well over its brim overflows onto the ground around

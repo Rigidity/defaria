@@ -1,0 +1,6 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.63s
+     Running `target/debug/defaria --headless gaps2.txt`
+error: can't read gaps2.txt: No such file or directory (os error 2)

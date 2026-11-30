@@ -2573,15 +2573,21 @@ top is above both). The flat level they'd hold their fluid at is found
 by bisection, and every column moves a share of the way to it a step (a
 quarter of `speed` / `rate`, so 0.25 for water), in whole units, donors
 giving at least a unit and receivers sharing by largest remainder, down
-to the unit, so a body ends flat. A run of at most `SHORT` (3) columns
-with the fluid beside them along one axis only is a gap: gaps level
-among themselves, and between a gap and the bodies it joins fluid goes
-only through the links, so a one-wide gap in a wall pours, while a
-breach makes one body, and a longer run one wide (a trench) levels with
-its pond. A body over `REACH` (2048) columns levels that many at a time,
-the nearest to where the step touched it, so a sea drawn into a cut
-draws on the sea around it, and at most `MOST_A_STEP` (4096) are
-levelled a step. Levelling writes only the column's own fluid and open
+to the unit, so a body ends flat. A column is narrow if it isn't a
+corner of any two by two square of the body's columns, and a run of at
+most `SHORT` (3) narrow columns is a gap: gaps level among themselves,
+and between a gap and the bodies it joins fluid goes only through the
+links, so a one-wide gap in a wall pours (straight or turning a corner),
+while a breach makes one body, and a longer narrow run (a trench,
+winding or with side pockets) levels with its pond. (Counting neighbours
+along each axis instead cut winding trenches into gaps and made a gap
+turning a corner wide.) A body of more than `REACH` (32,768) cells
+levels about that many at a time, the nearest to where the step touched
+it, the stacks at the region's edge starting the next, at most
+`MOST_A_STEP` (twice that) a step: cells, not columns, since a column
+costs as much as it's deep, so a lake 100 across and 3 deep levels
+whole while a sea 60 deep levels a few hundred columns at a time. A
+column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
 cells, and a column's room stops at fluid falling into it. Ties break by
 position, not by the order cells were woken in, and `might_move` asks
 whether a stack's body would level (once per body a chunk load), so a
@@ -2591,13 +2597,15 @@ loaded chunk wakes exactly what would move.
 
 - A 40-long channel off a pond holds 276 of its 369 blocks at 2 s and
   settles by 3.5 s (`main`: 10 at 2 s, 66 at 40 s; #262: 60 at 2 s). A
-  trench one wide fills about as fast as one two wide.
+  trench one wide fills about as fast as one two wide, winding or not.
+- A lake 100 by 100, 2 deep, fills a 40×3 channel off it (237 blocks) by
+  10 s: 48 at 2 s, 119 at 5 s.
 - A basin fed through a gap five wide holds 1,295 blocks at 2 s and is
   level by 3 s; through a gap a block wide, 12 / 33 / 67 / 131 blocks at
   2 / 5 / 10 / 20 s.
-- `sea-breach.txt` (headless, the same machine): the cut takes 7,519
-  blocks in 20 s (`main`: 1,245); mean frame 6.7 ms (`main`: 6.5), worst
-  flow tick 45 ms (`main`: 8 ms).
+- `sea-breach.txt` (headless, the same machine): the cut takes 6,817
+  blocks in 20 s (`main`: 1,251); mean frame 6.2 to 8.5 ms (`main`: 4.8
+  to 7.1), worst flow tick 44 ms (`main`: 6 to 8 ms).
 - A pond draining through a hole into a cave below never rises in the
   cave, and settles in 2 s.
 
@@ -2611,14 +2619,20 @@ settles, and agrees with `might_move`.
 **What's wrong with it.**
 - **Big bodies.** A breach in the sea lowers the sea around it, and the
   drawdown spreads across it a region at a time, keeping ten thousand
-  voxels or more active for a while. A step's moves are made in one tick
-  (#259), so its worst tick is several times `main`'s.
+  voxels or more active for a while; the region nearest the breach is
+  levelled every step, so for a while the sea slopes away from it in
+  terraces a sixteenth apart. A step's moves are made in one tick (#259),
+  so its worst tick is several times `main`'s.
 - **One-wide gaps.** Their rate is set by `SHARE`, not `speed`: about 6
   blocks a second for water. Provisional, for the user to judge in play.
 - **Gaps by shape.** Whether a column is part of a gap is decided by its
   neighbours and how long its run is, so a gap two wide levels with what
   it joins, and a gap four long in a thick wall levels too.
   Provisional, for the user.
+- **A layer on a body that isn't levelled.** Bodies over `MOST_A_STEP`
+  cells touched in many places level only as far as the step's limit,
+  and which depends on which stacks were woken; for water that's a
+  ripple's difference at most, for lava up to its `ripple`.
 - **Thin sheets ooze.** A sheet of lava thinner than its `film` on a
   ledge runs over the edge at a quarter of what's above the lip a step,
   and stays active for a minute or so as it thins.
