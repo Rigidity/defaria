@@ -601,12 +601,14 @@ pub fn would_level(
     levels
 }
 
-/// The most columns of a body more than half its fluid's `film` from its
-/// level in a step for it to count as nearly level (see [`CALM_STEPS`]).
+/// The most columns of a body more than an eighth of a block (or half its
+/// fluid's `film`) from its level in a step for it to count as nearly
+/// level (see [`CALM_STEPS`]).
 pub const CALM_BUSY: usize = 4;
 
 /// How many steps a body bigger than [`SMALL`] found level or nearly (no
-/// more than [`CALM_BUSY`] of its columns more than half a film from it) is
+/// more than [`CALM_BUSY`] of its columns more than an eighth of a block
+/// from it) is
 /// left before it's levelled again: a leak from a lake or the
 /// sea touches it every step, and levelling all of it each time for a unit
 /// or two cost as much as the body is big.
@@ -698,17 +700,21 @@ pub fn level_bodies_calmly(
         }
         let moved = level_found(&found, kind, share, fluid.ripple as i64, sea);
         // A body bigger than a small one, found level or nearly (no more
-        // than a few of its columns more than half a film off, as when
+        // than a few of its columns more than an eighth of a block off, as when
         // it only feeds a leak, or a leak was just stopped): left alone a
         // few steps, its moves now made, and the stacks just past it too.
         // (A channel filling from it keeps hundreds of columns moving. Small
         // bodies cost little, and settle sooner levelled every step.)
-        // (Busy: more than half a film from its level, so the mound a
-        // waterfall keeps stirring where it lands, a few units a column,
-        // isn't. A column moves `share` of the way to its level a step, so
-        // how far it is is how far it moves over the share: judged so,
-        // a slow fluid's tilted body is as busy as a quick one's.)
-        let stirred = (fluid.ripple as f32).max(fluid.film as f32 / 2.0) * share;
+        // (Busy: more than an eighth of a block, or half a film, from its
+        // level, so the mound a waterfall keeps stirring where it lands, a
+        // ring of columns tens of units over, isn't. A column moves `share`
+        // of the way to its level a step, so how far it is is how far it
+        // moves over the share: judged so, a slow fluid's tilted body is as
+        // busy as a quick one's.)
+        let stirred = (UNIT as f32 / 8.0)
+            .max(fluid.ripple as f32)
+            .max(fluid.film as f32 / 2.0)
+            * share;
         let busy = moved
             .iter()
             .filter(|&&(c, head, _)| (head - c.head).abs() as f32 > stirred)
@@ -1479,8 +1485,9 @@ mod tests {
         assert!(again.waiting.is_empty(), "{:?}", again.waiting);
     }
 
-    /// A big lake with a mound where a waterfall lands, a few columns a few
-    /// units over its level, is left alone: the mound isn't busy.
+    /// A big lake with a mound where a waterfall lands, as one does (the
+    /// landing column 150 units over its level, a ring around it
+    /// a few tens of units over), is left alone: the mound isn't busy.
     #[test]
     fn a_mound_on_a_big_lake_leaves_it_alone() {
         let mut grid = big_body(100);
@@ -1489,10 +1496,26 @@ mod tests {
                 grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 500, FULL_FLUID));
             }
         }
-        for x in 0..4 {
-            for z in 0..4 {
-                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 520, FULL_FLUID));
-            }
+        let landing = IVec3::new(5, 0, 5);
+        grid.set(landing, Cell::Fluid(WATER, 650, FULL_FLUID));
+        for (i, (dx, dz)) in [
+            (-1, -1),
+            (-1, 0),
+            (-1, 1),
+            (0, -1),
+            (0, 1),
+            (1, -1),
+            (1, 0),
+            (1, 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let amount = 560 + 10 * (i as u16 % 5);
+            grid.set(
+                landing + IVec3::new(dx, 0, dz),
+                Cell::Fluid(WATER, amount, FULL_FLUID),
+            );
         }
         let mut calm = Calm::default();
         let first = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);

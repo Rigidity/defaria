@@ -2626,11 +2626,13 @@ into the heap under it, which piled seven high over its basin's rim. A narrow ru
 top (a wall's top) is a gap however long: what runs along it falls off
 it. A big
 body (over `SMALL`) found level or nearly, no more than `CALM_BUSY` (4)
-of its columns more than half a `film` from its level (as when it only
+of its columns more than an eighth of a block (or half a `film`) from its level (as when it only
 feeds a leak, or a leak was just stopped, or a waterfall stirs the mound
-where it lands a few units a column; judged by how far each is, its
+where it lands, tens of units a column; judged by how far each is, its
 move over the share, since judged by the move a slow fluid's body half a
-block tilted counted as level and stayed so for half a minute), is left alone `CALM_STEPS` (8) steps
+block tilted counted as level and stayed so for half a minute; judged
+by half a film, a waterfall's landing kept a water lake busy, at 1.7
+times the cost), is left alone `CALM_STEPS` (8) steps
 with the stacks just past it, its stacks waiting (a share of its columns
 instead let a lake filling a channel count as nearly level, and filled
 it half as fast); each eighth step it's levelled again, a frame of
@@ -2695,6 +2697,13 @@ settles, and agrees with `might_move`.
 - **Big shallow bodies cost.** A flooded field 200 across, levelling a
   region of 16,000 columns a step, has a worst flow tick of about 60 ms
   (`main`: 10), though it drains into a pit 25 times as fast.
+- **Slow fluids' big bodies finish late.** A big body under an eighth
+  of a block from level is left alone `CALM_STEPS` steps at a time
+  whatever its fluid, and a slow one moves little of the way each time
+  it's levelled: a 60-across lake of the test mods' lava a quarter of a
+  block tilted takes about 40 s to flatten to a sixteenth (10 s levelled
+  every step; water, about 2 s). The pause could be measured in time,
+  or scaled by the fluid's share.
 - **One-wide gaps.** Their rate is set by `SHARE`, not `speed`: about 6
   blocks a second for water. Provisional, for the user to judge in play.
 - **Gaps by shape.** Whether a column is part of a gap is decided by its
