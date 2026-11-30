@@ -8,12 +8,13 @@ use defaria_client::{
     stats_hud::StatBar,
     ui::Bar,
 };
+use defaria_core::game_mode::GameMode;
 use defaria_core::{
     physics::Body,
     player::{LocalPlayer, Player, start_pose},
     stats::{MAX_HEALTH, Stats},
 };
-use defaria_server::stats::Dead;
+use defaria_server::{inventory::player::NewPlayerMode, stats::Dead};
 
 use crate::headless::{Script, run_more, server, settle, test_game};
 
@@ -126,4 +127,24 @@ fn falls_hurt_and_a_long_one_kills() {
         "{} is on the ground, well below where the start's eyes are",
         body.position
     );
+}
+
+/// A new player in survival starts on the ground where players start,
+/// whole, not in the air above it.
+#[test]
+fn a_new_survival_player_starts_on_the_ground() {
+    let mut app = test_game(Script::parse("wait 300").unwrap());
+    // The integrated server takes it from the game as it starts.
+    app.insert_resource(NewPlayerMode(GameMode::Survival));
+    settle(&mut app);
+    run_more(&mut app, "wait 300");
+    assert_eq!(server_health(&mut app), (MAX_HEALTH, false));
+    let (start, _) = start_pose();
+    let world = server(&mut app);
+    let mut players = world.query_filtered::<(&Body, &GameMode), With<Player>>();
+    let (body, mode) = players.single(world).unwrap();
+    assert_eq!(*mode, GameMode::Survival);
+    assert!(body.on_ground, "landed");
+    assert!(body.position.xz().distance(start.xz()) < 1.0);
+    assert!(body.position.y < start.y - 10.0, "{}", body.position);
 }

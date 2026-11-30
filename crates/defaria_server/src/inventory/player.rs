@@ -244,11 +244,12 @@ type Saved<'a> = (
     Option<(&'a Body, &'a Player, &'a Look)>,
     Option<&'a CraftingQueue>,
     Option<&'a Stats>,
+    Option<&'a PlaceOnGround>,
 );
 
 /// A player's file, as they are now.
 fn saved_player(
-    (_, name, inventory, hotbar, active, mode, body, crafting, stats): Saved,
+    (_, name, inventory, hotbar, active, mode, body, crafting, stats, placing): Saved,
     content: &Content,
 ) -> PlayerFile {
     // What's queued isn't saved: what it took is, as if it were cancelled.
@@ -260,11 +261,14 @@ fn saved_player(
         name: name
             .map(|name| name.as_str().to_owned())
             .unwrap_or_default(),
-        position: body.map(|(body, player, look)| SavedPosition {
-            feet: body.position.to_array(),
-            flying: player.flying,
-            look: Some((*look).into()),
-        }),
+        // Still waiting for the ground, they wait again when they're back.
+        position: body
+            .filter(|_| placing.is_none())
+            .map(|(body, player, look)| SavedPosition {
+                feet: body.position.to_array(),
+                flying: player.flying,
+                look: Some((*look).into()),
+            }),
         stats: stats.map(Stats::values).unwrap_or_default(),
         ..save(&inventory, hotbar, *active, *mode, content)
     }
@@ -389,6 +393,9 @@ mod tests {
                 .unwrap()
                 .teleport(DVec3::new(10.0, -20.0, 30.5));
             world.get_mut::<Player>(first).unwrap().flying = true;
+            // Put on the ground (or one still waiting for it would come
+            // back to wait again, with no position saved).
+            world.entity_mut(first).remove::<PlaceOnGround>();
             world.entity_mut(first).insert(Stats::with_values(
                 &[(defaria_core::stats::StatKind::Health, 37.0)].into(),
             ));
@@ -423,6 +430,13 @@ mod tests {
                 "where they were"
             );
             assert!(world.get::<Dead>(again).is_none());
+
+            // One who leaves still waiting for the ground waits again.
+            let waiting = PlayerId([5; 32]);
+            let leaving = join(&mut app, Some(waiting));
+            app.world_mut().despawn(leaving);
+            let back = join(&mut app, Some(waiting));
+            assert!(app.world().get::<PlaceOnGround>(back).is_some());
 
             let someone = join(&mut app, Some(PlayerId([8; 32])));
             let nobody = join(&mut app, None);

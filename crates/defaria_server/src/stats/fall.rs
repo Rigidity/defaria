@@ -76,6 +76,12 @@ impl Fall {
     pub fn take_landed(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.landed)
     }
+
+    /// Lands a fall of `distance`, for tests of what takes it.
+    #[cfg(test)]
+    pub(crate) fn land(&mut self, distance: f64) {
+        self.landed.push(distance);
+    }
 }
 
 /// The health a fall of `distance` blocks takes.
@@ -257,6 +263,12 @@ mod tests {
         app.world_mut().get_mut::<Player>(player).unwrap().can_fly = false;
         step(&mut app, ground + 6.0, false, false);
         assert_eq!(step(&mut app, ground, true, false), vec![10.0]);
+
+        // Starting afresh forgets a fall landed and not yet taken.
+        let mut fall = app.world_mut().get_mut::<Fall>(player).unwrap();
+        fall.land(20.0);
+        fall.reset();
+        assert!(fall.take_landed().is_empty());
 
         // Put somewhere lower mid-fall: it counts from there.
         step(&mut app, ground + 50.0, false, false);

@@ -1026,6 +1026,10 @@ mod tests {
     fn a_teleport_moves_the_player_and_its_range() {
         let (mut app, mut client, _) = server();
         let player = the_player(&mut app);
+        // Waiting to be put on the ground: put elsewhere, it stays there.
+        app.world_mut()
+            .entity_mut(player)
+            .insert(crate::spawn::PlaceOnGround);
         let feet = DVec3::new(4064.5, 56.0 - EYE_HEIGHT, 92.5);
         let motion = Motion {
             feet,
@@ -1046,6 +1050,11 @@ mod tests {
             *message == ServerMessage::Settled(Some(far.0))
         });
         assert_eq!(app.world().get::<Body>(player).unwrap().position, feet);
+        assert!(
+            (app.world())
+                .get::<crate::spawn::PlaceOnGround>(player)
+                .is_none()
+        );
         for message in &sent {
             if let ServerMessage::Settled(Some(around)) = message {
                 assert_eq!(*around, far.0, "settled around where it was");
