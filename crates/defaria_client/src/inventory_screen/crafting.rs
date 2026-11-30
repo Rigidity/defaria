@@ -78,8 +78,15 @@ impl Plugin for CraftingPlugin {
                     take_queue,
                     refresh_recipes.in_set(ListSystems),
                     describe_recipes.after(ListSystems),
-                    (show_queue, fill_queue).chain().after(take_queue),
-                    (show_time_left, show_hud).after(take_queue),
+                    // After the screen spawns (`ListSystems` comes after
+                    // it), so it opens showing the queue.
+                    (show_queue, fill_queue)
+                        .chain()
+                        .after(take_queue)
+                        .after(ListSystems),
+                    (show_time_left, show_hud)
+                        .after(take_queue)
+                        .after(ListSystems),
                 ),
             );
     }
@@ -92,7 +99,7 @@ pub struct CraftQueue(pub Vec<CraftView>);
 /// The grid of hand recipes; its children are [`RecipeEntry`]s.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
-#[require(ListFilter)]
+#[require(ListFilter, Hovered)]
 pub struct RecipeGrid {
     /// Whether the tiles it shows aren't those it would lay out now: held
     /// while the pointer is over it, laid out afresh once it leaves.
@@ -289,17 +296,22 @@ fn refresh_recipes(
     theme: Res<UiTheme>,
     content: Res<Content>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
-    mut grids: Query<(Entity, &mut RecipeGrid, Ref<ListFilter>, Option<&Children>)>,
-    mut entries: Query<(&mut RecipeEntry, &mut ItemSlot, &Hovered)>,
+    mut grids: Query<(
+        Entity,
+        &mut RecipeGrid,
+        Ref<ListFilter>,
+        &Hovered,
+        Option<&Children>,
+    )>,
+    mut entries: Query<(&RecipeEntry, &mut ItemSlot)>,
 ) {
     let Some(inventory) = player else {
         return;
     };
-    for (grid, mut state, filter, children) in &mut grids {
+    for (grid, mut state, filter, hovered, children) in &mut grids {
         let children: Vec<Entity> = children.map(|c| c.to_vec()).unwrap_or_default();
-        let hovered = children
-            .iter()
-            .any(|&child| entries.get(child).is_ok_and(|(.., hovered)| hovered.get()));
+        // Anywhere over it, its tiles or the gaps between them.
+        let hovered = hovered.get();
         let fresh = filter.is_changed() || content.is_changed();
         let settle = state.stale && !hovered;
         if !fresh && !settle && !inventory.is_changed() {
@@ -311,12 +323,23 @@ fn refresh_recipes(
             && children.iter().zip(&wanted).all(|(&child, (entry, _))| {
                 entries
                     .get(child)
-                    .is_ok_and(|(there, ..)| there.recipe == entry.recipe)
+                    .is_ok_and(|(there, _)| there.recipe == entry.recipe)
             });
-        if same || (hovered && !fresh) {
-            // In place: the same tiles, each faded or not as it is now.
+        if same {
+            for (&child, (_, slot)) in children.iter().zip(wanted) {
+                if let Ok((_, mut there)) = entries.get_mut(child) {
+                    there.set_if_neq(slot);
+                }
+            }
+            if state.stale {
+                state.stale = false;
+            }
+            continue;
+        }
+        if hovered && !fresh {
+            // Held: the same tiles, each faded or not as it is now.
             for &child in &children {
-                let Ok((entry, mut slot, _)) = entries.get_mut(child) else {
+                let Ok((entry, mut slot)) = entries.get_mut(child) else {
                     continue;
                 };
                 let faded = content.recipe(&entry.recipe).is_none_or(|recipe| {
@@ -326,8 +349,8 @@ fn refresh_recipes(
                     slot.faded = faded;
                 }
             }
-            if state.stale != !same {
-                state.stale = !same;
+            if !state.stale {
+                state.stale = true;
             }
             continue;
         }
@@ -535,7 +558,10 @@ fn describe_job(content: &Content, view: &CraftView, first: bool) -> String {
             lines.push(format!("Making {} first", name(view.making)));
         }
     }
-    lines.push(format!("{} left", seconds(view.ticks_left)));
+    // A blocked job's time doesn't pass.
+    if !(first && view.blocked) {
+        lines.push(format!("{} left", seconds(view.ticks_left)));
+    }
     lines.push("Click: cancel one, right click or Shift: cancel all".to_owned());
     lines.join("\n")
 }
@@ -867,6 +893,76 @@ mod tests {
                 .iter()
                 .all(|(entry, _)| entry.recipe.starts_with("fixture:sticks"))
         );
+    }
+
+    /// The grid's recipes, in order, and which are faded.
+    fn tiles(app: &mut App) -> Vec<(String, bool)> {
+        let mut grids = app
+            .world_mut()
+            .query_filtered::<&Children, With<RecipeGrid>>();
+        let children = grids.single(app.world()).unwrap().to_vec();
+        children
+            .iter()
+            .filter_map(|&c| {
+                let entry = app.world().get::<RecipeEntry>(c)?;
+                Some((entry.recipe.clone(), app.world().get::<ItemSlot>(c)?.faded))
+            })
+            .collect()
+    }
+
+    /// While the pointer is over the grid, a tile that can no longer be
+    /// made fades where it is rather than the tiles moving under it; once
+    /// the pointer leaves, they're laid out afresh.
+    #[test]
+    fn the_grid_holds_still_while_hovered() {
+        let content = fixture();
+        let oak = content
+            .item("fixture:log")
+            .unwrap()
+            .state(&[("wood", "fixture:oak")])
+            .unwrap();
+        let spruce = content
+            .item("fixture:log")
+            .unwrap()
+            .state(&[("wood", "fixture:spruce")])
+            .unwrap();
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::new(oak, 1));
+        inventory.add(content, ItemStack::new(spruce, 1));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(content.clone())
+            .init_resource::<UiTheme>()
+            .add_systems(Update, refresh_recipes);
+        let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
+        let grid = app.world_mut().spawn(RecipeGrid::default()).id();
+        app.update();
+        let planks = |wood: &str| format!("fixture:planks[wood=fixture:{wood}]");
+        let before = tiles(&mut app);
+        assert!(before.contains(&(planks("oak"), false)), "{before:?}");
+        assert!(before.contains(&(planks("spruce"), false)));
+
+        // Over the grid, the oak log goes: the oak planks fade in place.
+        app.world_mut().entity_mut(grid).insert(Hovered(true));
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.remove(oak, 1);
+        app.update();
+        let held = tiles(&mut app);
+        let names: Vec<&String> = held.iter().map(|(id, _)| id).collect();
+        let names_before: Vec<&String> = before.iter().map(|(id, _)| id).collect();
+        assert_eq!(names, names_before);
+        assert!(held.contains(&(planks("oak"), true)));
+        assert!(app.world().get::<RecipeGrid>(grid).unwrap().stale);
+
+        // Off it, laid out afresh: no oak planks.
+        app.world_mut().entity_mut(grid).insert(Hovered(false));
+        app.update();
+        let after = tiles(&mut app);
+        assert!(
+            !after.iter().any(|(id, _)| *id == planks("oak")),
+            "{after:?}"
+        );
+        assert!(!app.world().get::<RecipeGrid>(grid).unwrap().stale);
     }
 
     fn view(id: u32, item: ItemState, blocked: bool) -> CraftView {
