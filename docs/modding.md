@@ -1085,7 +1085,9 @@ model: "stairs_{shape}_{half}",
 - **`facing`** names the block's property for the side its tall back is
   on, whose values are `north`, `south`, `east` and `west`.
 - **`half`**, if it's given, names its property for which half of the
-  voxel it's in: only blocks in the same half turn together.
+  voxel it's in: only blocks whose half has the same value turn
+  together, so stairs of every shape on one rule should name their
+  halves alike (`bottom`, `top`).
 - With a block of the same rule behind its back facing across it, it
   turns an **outer** corner toward where that one faces: `outer_left`
   if that's a quarter turn counter-clockwise from its own facing (seen
@@ -1455,15 +1457,22 @@ tags: ["cuttable"],
   ore: { materials: "#ore", optional: true, shaped: false },
   ```
 
+  A block's variant that changes its model or turns it (a log's `axis`)
+  can't be kept, since the shape's model replaces it: that's an error
+  until the properties the variant reads are `shaped: false`.
+
 - Its look is the shape's **`model`**, **`rotate`** and **`variants`**,
-  which can change its model and turn it as a block's do. The shape's
+  which can change its model and turn it as a block's do. A shape
+  variant's `name` may use `{block}` too, the block's own `name` (not
+  its variants'). The shape's
   models and rules are the shape's mod's; the textures and materials
   are the block's.
 - Only a plain block can be shaped: not a fluid, a conduit or a machine,
   not `replaceable`, and with no `block_entity`, `script`, `support`,
   `parts` or property the engine sets. Each block a shape can't be made
-  from is an error, and the shape is still made from the others. A
-  shaped block has no tags, so shapes aren't made from shapes.
+  from is an error, and the shape is still made from the others. Shapes
+  aren't made from shapes: a shaped block has no tags, and naming one in
+  `blocks` is an error.
 - A shape's models are best [made of boxes](#models-made-of-boxes), so
   they line up with whole blocks and with each other however they turn.
 

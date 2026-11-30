@@ -157,9 +157,10 @@ impl Content {
         block.connections.is_some() || block.corners.is_some()
     }
 
-    /// The way `state` faces and the half it's in (its value's index, or
-    /// 0 without one), if it turns corners by `rule`.
-    fn corner_of(&self, state: BlockState, rule: &str) -> Option<(Direction, usize)> {
+    /// The way `state` faces and the half it's in (its value, if it has a
+    /// half property), if it turns corners by `rule`. Blocks of the same
+    /// rule are in the same half when the values are the same.
+    fn corner_of(&self, state: BlockState, rule: &str) -> Option<(Direction, Option<&str>)> {
         let block = self.block_of(state);
         let corners = block
             .corners
@@ -167,7 +168,7 @@ impl Content {
             .filter(|corners| corners.rule == rule)?;
         let index = index_of(&block.properties, (state.0 - block.first_state) as usize);
         let facing = &block.properties[corners.facing].values[index[corners.facing]];
-        let half = corners.half.map_or(0, |half| index[half]);
+        let half = (corners.half).map(|half| block.properties[half].values[index[half]].as_str());
         Some((Direction::from_name(facing)?, half))
     }
 
@@ -189,13 +190,13 @@ impl Content {
         let (facing, half) = self.corner_of(state, &corners.rule)?;
         let rule = corners.rule.as_str();
         // The stair on `side`, if there is one; `None` if it isn't loaded.
-        let mut stair_at = |side: Direction| -> Option<Option<(Direction, usize)>> {
+        let mut stair_at = |side: Direction| -> Option<Option<(Direction, Option<&str>)>> {
             Some(self.corner_of(neighbour(side)?, rule))
         };
         let across = |other: Direction| other != facing && other != facing.opposite();
         let left = counter_clockwise(facing);
         // Whether `stair` doesn't carry this one's straight run on.
-        let free = |stair: Option<(Direction, usize)>| {
+        let free = |stair: Option<(Direction, Option<&str>)>| {
             stair.is_none_or(|(other, h)| other != facing || h != half)
         };
         if let Some((other, h)) = stair_at(facing)?
@@ -741,6 +742,53 @@ mod tests {
             .block_state("fixture:stairs(fixture:stone)", &[("facing", "west")])
             .unwrap();
         assert_eq!(corner("north", &[(Direction::North, stone)]), "outer_left");
+    }
+
+    /// Blocks of one rule are in the same half by the half's value, not
+    /// where it's listed: a block listing `top` first turns with another's
+    /// `top`, not its `bottom`.
+    #[test]
+    fn stairs_match_halves_by_value() {
+        let stairs = |halves: &str| {
+            format!(
+                r#"{{ model: "m", properties: {{
+                    facing: ["north", "south", "east", "west"], half: {halves},
+                    shape: {{ corners: {{ rule: "stairs", facing: "facing", half: "half" }} }},
+                }} }}"#
+            )
+        };
+        let (a, b) = (
+            stairs(r#"["bottom", "top"]"#),
+            stairs(r#"["top", "bottom"]"#),
+        );
+        let content = test_mod(&[
+            ("models/m.json5", "{ faces: [] }"),
+            ("blocks/a.json5", &a),
+            ("blocks/b.json5", &b),
+        ]);
+        assert!(content.errors.is_empty(), "{:?}", content.errors);
+        let state = |id: &str, facing: &str, half: &str| {
+            content
+                .block_state(id, &[("facing", facing), ("half", half)])
+                .unwrap()
+        };
+        let shape = |state: BlockState| {
+            let values = &content.state(state).values;
+            values.iter().find(|(n, _)| n == "shape").unwrap().1.clone()
+        };
+        let turned = |behind: BlockState| {
+            shape(
+                content.connected(state("test:a", "north", "bottom"), |side| {
+                    Some(if side == Direction::North {
+                        behind
+                    } else {
+                        BlockState::AIR
+                    })
+                }),
+            )
+        };
+        assert_eq!(turned(state("test:b", "west", "bottom")), "outer_left");
+        assert_eq!(turned(state("test:b", "west", "top")), "straight");
     }
 
     /// A stair whose neighbour it needs isn't loaded keeps its corner.
