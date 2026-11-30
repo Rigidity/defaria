@@ -196,7 +196,7 @@ every [block hook](#block-and-item-hooks), and two of its own:
 | Hook | When |
 |---|---|
 | `on_tick(m, dt)` | Every network tick, 20 times a second, `dt` (0.05) the tick's length in seconds. Machines' ticks are spread over the frames between network ticks (by position), so some run on the network tick, after the networks moved things, and some a frame or two later. Not while any network on its ports is frozen (it reaches into a chunk that isn't loaded), as the solvers skip those too. |
-| `on_recipe_finished(m, recipe)` | A recipe machine finished a recipe: its outputs went in. `recipe` is `{ id, type, ticks, energy }`, `energy` the joules it used (negative for a generator's recipe, which makes them). |
+| `on_recipe_finished(m, recipe)` | A recipe machine finished a recipe: its outputs went in. `recipe` is `{ id, tags, ticks, energy }` (`tags` a list of the recipe's tags), `energy` the joules it used (negative for a generator's recipe, which makes them). |
 
 They run after the network solvers and the recipe machines on the same
 tick, so a script sees what the tick moved, and what it makes or moves

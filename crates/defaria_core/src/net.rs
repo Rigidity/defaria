@@ -25,6 +25,7 @@ use crate::{
     block_entity::Value,
     chat::{ChatLine, CommandReply},
     content::BlockState,
+    crafting::CraftView,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, ItemStack},
@@ -82,6 +83,14 @@ pub enum ClientMessage {
     /// `defaria_server::command`), and an id the client picks. The server
     /// answers each with a [`ServerMessage::CommandReply`] of that id.
     Command { id: u32, line: String },
+    /// Make a hand recipe (`crafting`) up to `count` times, by its id,
+    /// making its missing ingredients first: as many as the player's items
+    /// allow.
+    Craft { recipe: String, count: u32 },
+    /// Cancel the job of the player's crafting queue numbered `job`
+    /// ([`CraftView::id`]): its last recipe asked for, or with `all`
+    /// every one; what they took is given back.
+    CancelCraft { job: u32, all: bool },
 }
 
 impl ClientMessage {
@@ -218,6 +227,9 @@ pub enum ServerMessage {
     /// sent as the client joins, every second after, and at once when a
     /// command sets it. The client counts on from it in between.
     Time(u64),
+    /// The player's crafting queue, first job first, when it changes
+    /// (every network tick, while it's making something).
+    Crafting(Vec<CraftView>),
 }
 
 impl ServerMessage {

@@ -21,7 +21,7 @@ fn item(content: &Content, id: &str, values: &[(&str, &str)]) -> ItemState {
 fn a_templated_recipe_smelts_each_ore_into_its_ingot() {
     let content = fixture();
     let ids: Vec<&str> = content
-        .recipes_of("smelting")
+        .recipes_of(&["smelting".into()])
         .map(|recipe| recipe.id.as_str())
         .collect();
     assert_eq!(
@@ -100,7 +100,7 @@ fn materials_can_be_listed_and_missing_combinations_skipped() {
     let content = with(&[(
         "recipes/press.json5",
         r##"{
-            type: "pressing",
+            tags: "pressing",
             materials: { metal: ["fixture:iron", "fixture:coal"], wood: "#wood" },
             inputs: [
                 { item: "fixture:ingot", when: { metal: "{metal}" }, count: 2 },
@@ -112,7 +112,7 @@ fn materials_can_be_listed_and_missing_combinations_skipped() {
     )]);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     let ids: Vec<&str> = content
-        .recipes_of("pressing")
+        .recipes_of(&["pressing".into()])
         .map(|r| r.id.as_str())
         .collect();
     assert_eq!(
@@ -141,63 +141,87 @@ fn materials_can_be_listed_and_missing_combinations_skipped() {
 fn bad_recipes_are_errors() {
     let cases = [
         (
-            r#"{ type: "s", inputs: [], time: 1 }"#,
+            r#"{ tags: "s", inputs: [], time: 1 }"#,
             "at least one input",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "fixture:glass" }], time: 0 }"#,
+            r#"{ tags: "s", inputs: [{ item: "fixture:glass" }], time: 0 }"#,
             "must be over 0",
         ),
         (
-            r#"{ type: "S", inputs: [{ item: "fixture:glass" }], time: 1 }"#,
-            "recipe type",
+            r#"{ tags: "S", inputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            "recipe tag",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "nope" }], time: 1 }"#,
-            "input 1: no item `test:nope`",
+            r#"{ tags: [], inputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            "at least one tag",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "fixture:glass", fluid: "fixture:water" }], time: 1 }"#,
-            "an `item` or a `fluid`",
-        ),
-        (
-            r#"{ type: "s", inputs: [{ fluid: "fixture:stone", amount: 1 }], time: 1 }"#,
-            "`fixture:stone` isn't a fluid",
-        ),
-        (
-            r#"{ type: "s", inputs: [{ fluid: "fixture:water" }], time: 1 }"#,
-            "needs an `amount`",
-        ),
-        (
-            r#"{ type: "s", inputs: [{ item: "fixture:glass", count: 65 }], time: 1 }"#,
-            "`count` is 65",
-        ),
-        (
-            r#"{ type: "s", inputs: [{ item: "fixture:log", when: { colour: "red" } }], time: 1 }"#,
-            "no property `colour`",
-        ),
-        (
-            r#"{ type: "s", inputs: [{ item: "fixture:glass" }], outputs: [{ energy: 0 }], time: 1 }"#,
+            r#"{ tags: "s", inputs: [{ item: "fixture:glass" }, { energy: 0 }], time: 1 }"#,
             "`energy` is 0",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "fixture:glass" }], outputs: [{ item: "fixture:ingot", properties: { metal: "fixture:oak" } }], time: 1 }"#,
+            r#"{ tags: "s", inputs: [{ energy: 5, count: 2 }], time: 1 }"#,
+            "a number of joules on its own",
+        ),
+        (
+            r#"{ tags: "hand", inputs: [{ fluid: "fixture:water", amount: 1 }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            "takes and gives only items",
+        ),
+        (
+            r#"{ tags: ["s", "hand"], inputs: [{ item: "fixture:glass" }, { energy: 5 }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            "takes and gives only items",
+        ),
+        (
+            r#"{ tags: "hand", inputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            "gives at least one item",
+        ),
+        (
+            r#"{ tags: "s", inputs: [{ item: "nope" }], time: 1 }"#,
+            "input 1: no item `test:nope`",
+        ),
+        (
+            r#"{ tags: "s", inputs: [{ item: "fixture:glass", fluid: "fixture:water" }], time: 1 }"#,
+            "an `item`, a `fluid` or `energy`",
+        ),
+        (
+            r#"{ tags: "s", inputs: [{ fluid: "fixture:stone", amount: 1 }], time: 1 }"#,
+            "`fixture:stone` isn't a fluid",
+        ),
+        (
+            r#"{ tags: "s", inputs: [{ fluid: "fixture:water" }], time: 1 }"#,
+            "needs an `amount`",
+        ),
+        (
+            r#"{ tags: "s", inputs: [{ item: "fixture:glass", count: 65 }], time: 1 }"#,
+            "`count` is 65",
+        ),
+        (
+            r#"{ tags: "s", inputs: [{ item: "fixture:log", when: { colour: "red" } }], time: 1 }"#,
+            "no property `colour`",
+        ),
+        (
+            r#"{ tags: "s", inputs: [{ item: "fixture:glass" }], outputs: [{ energy: 0 }], time: 1 }"#,
+            "`energy` is 0",
+        ),
+        (
+            r#"{ tags: "s", inputs: [{ item: "fixture:glass" }], outputs: [{ item: "fixture:ingot", properties: { metal: "fixture:oak" } }], time: 1 }"#,
             "output 1: item `fixture:ingot` has no `metal` of `fixture:oak`",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "fixture:{x}" }], time: 1 }"#,
+            r#"{ tags: "s", inputs: [{ item: "fixture:{x}" }], time: 1 }"#,
             "isn't one of the recipe's `materials`",
         ),
         (
-            r##"{ type: "s", materials: { m: "#rock" }, inputs: [{ item: "fixture:ingot", when: { metal: "{m}" } }], time: 1 }"##,
+            r##"{ tags: "s", materials: { m: "#rock" }, inputs: [{ item: "fixture:ingot", when: { metal: "{m}" } }], time: 1 }"##,
             "no combination of its materials makes a recipe",
         ),
         (
-            r##"{ type: "s", materials: { m: "#nothing" }, inputs: [{ item: "fixture:glass" }], time: 1 }"##,
+            r##"{ tags: "s", materials: { m: "#nothing" }, inputs: [{ item: "fixture:glass" }], time: 1 }"##,
             "names no materials",
         ),
         (
-            r#"{ type: "s", inputs: [{ item: "fixture:glass" }], time: 1, speed: 2 }"#,
+            r#"{ tags: "s", inputs: [{ item: "fixture:glass" }], time: 1, speed: 2 }"#,
             "unknown field",
         ),
     ];
@@ -216,7 +240,7 @@ fn machines_find_their_recipe_slots_and_tanks() {
         .machine(content.default_state("fixture:electric_furnace").unwrap())
         .unwrap();
     let recipes = furnace.recipes.as_ref().unwrap();
-    assert_eq!(recipes.kind, "smelting");
+    assert_eq!(recipes.tags, ["smelting"]);
     assert_eq!(recipes.input_slots, [furnace.slot_group("input").unwrap()]);
     assert_eq!(
         recipes.output_slots,
@@ -262,7 +286,7 @@ fn input_groups_take_only_what_a_recipe_takes() {
     assert!(!content.slot_group_takes(furnace, input, glass));
     // Coal ore has no ingot to smelt into; it burns in a generator.
     assert!(!content.slot_group_takes(furnace, input, coal_ore));
-    assert!(content.recipes_take("combustion", coal_ore));
+    assert!(content.recipes_take(&["combustion".into()], coal_ore));
     assert!(content.slot_group_takes(furnace, output, glass));
     let crate_box = content
         .machine(content.default_state("fixture:crate").unwrap())
@@ -278,13 +302,13 @@ fn bad_recipe_machines_are_errors() {
         );
         with(&[("blocks/m.json5", &text)]).errors.join("\n")
     };
-    let errors = block(r#"{ slots: { input: 1 }, recipes: { type: "s", inputs: ["nope"] } }"#);
+    let errors = block(r#"{ slots: { input: 1 }, recipes: { tags: "s", inputs: ["nope"] } }"#);
     assert!(
         errors.contains("names `nope`, which isn't one of its slot groups or tanks"),
         "{errors}"
     );
     let errors = block(
-        r#"{ slots: { input: 1, output: 1 }, recipes: { type: "s", inputs: ["input", "input"] } }"#,
+        r#"{ slots: { input: 1, output: 1 }, recipes: { tags: "s", inputs: ["input", "input"] } }"#,
     );
     assert!(
         errors.contains("machine `recipes` names `input` twice"),
@@ -292,7 +316,7 @@ fn bad_recipe_machines_are_errors() {
     );
     let errors = block(r#"{ energy: { capacity: 10, use: 5 }, recipes: "s" }"#);
     assert!(errors.contains("leave out `energy.use`"), "{errors}");
-    let errors = block(r#"{ recipes: { type: "s", speed: 2 } }"#);
+    let errors = block(r#"{ recipes: { tags: "s", speed: 2 } }"#);
     assert!(errors.contains("unknown field"), "{errors}");
 }
 
@@ -310,7 +334,7 @@ fn recipe_machines_that_cant_run_are_errors() {
         let (_, warnings) = check_recipe_machines(&content);
         (content.errors.join("\n"), warnings.join("\n"))
     };
-    let ore = r#"{ type: "smelting", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], energy: 100, time: 1 }"#;
+    let ore = r#"{ tags: "smelting", inputs: [{ item: "fixture:planks" }, { energy: 100 }], outputs: [{ item: "fixture:glass" }], time: 1 }"#;
     // No recipes of its type at all.
     let (errors, _) = block(r#"{ slots: { input: 1 }, recipes: "nothing" }"#, ore);
     assert!(
@@ -345,7 +369,7 @@ fn recipe_machines_that_cant_run_are_errors() {
         "{errors}"
     );
     // A generator making more in a tick than its buffer holds.
-    let burn = r#"{ type: "burning", inputs: [{ item: "fixture:planks" }], outputs: [{ energy: 1000 }], time: 1 }"#;
+    let burn = r#"{ tags: "burning", inputs: [{ item: "fixture:planks" }], outputs: [{ energy: 1000 }], time: 1 }"#;
     let (errors, _) = block(
         r#"{ energy: { capacity: 10, max_out: 10 }, slots: { input: 1 }, recipes: "burning" }"#,
         burn,
@@ -355,7 +379,7 @@ fn recipe_machines_that_cant_run_are_errors() {
         "{errors}"
     );
     // Fluids its tanks don't take.
-    let melt = r#"{ type: "melting", inputs: [{ fluid: "fixture:lava", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#;
+    let melt = r#"{ tags: "melting", inputs: [{ fluid: "fixture:lava", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#;
     let (errors, _) = block(
         r#"{ tanks: { input: { capacity: 1, accepts: ["fixture:water"] }, output: { capacity: 1 } }, recipes: "melting" }"#,
         melt,
@@ -367,7 +391,7 @@ fn recipe_machines_that_cant_run_are_errors() {
     // Able to run the fixture's smelting but not the test's: a warning.
     let (errors, warnings) = block(
         r#"{ ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }], energy: { capacity: 100, max_in: 100 }, slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
-        r#"{ type: "smelting", inputs: [{ item: "fixture:planks" }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#,
+        r#"{ tags: "smelting", inputs: [{ item: "fixture:planks" }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#,
     );
     assert_eq!(errors, "");
     assert!(
@@ -376,9 +400,9 @@ fn recipe_machines_that_cant_run_are_errors() {
     );
     // Fluid amounts larger than the tanks that take that fluid hold, in
     // or out.
-    let big = r#"{ type: "melting", inputs: [{ fluid: "fixture:lava", amount: 3 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#;
+    let big = r#"{ tags: "melting", inputs: [{ fluid: "fixture:lava", amount: 3 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#;
     let (errors, _) = block(
-        r#"{ tanks: { a: { capacity: 2 }, b: { capacity: 4, accepts: ["fixture:water"] }, output: { capacity: 1 } }, recipes: { type: "melting", inputs: ["a", "b"], outputs: ["output"] } }"#,
+        r#"{ tanks: { a: { capacity: 2 }, b: { capacity: 4, accepts: ["fixture:water"] }, output: { capacity: 1 } }, recipes: { tags: "melting", inputs: ["a", "b"], outputs: ["output"] } }"#,
         big,
     );
     assert!(
@@ -387,7 +411,7 @@ fn recipe_machines_that_cant_run_are_errors() {
     );
     let (errors, _) = block(
         r#"{ tanks: { input: { capacity: 1 }, output: { capacity: 1 } }, recipes: "melting" }"#,
-        r#"{ type: "melting", inputs: [{ fluid: "fixture:lava", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 2 }], time: 1 }"#,
+        r#"{ tags: "melting", inputs: [{ fluid: "fixture:lava", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 2 }], time: 1 }"#,
     );
     assert!(
         errors.contains("`test:r` gives 2 blocks of `fixture:water`, more than the machine's output tanks hold (1)"),
@@ -404,14 +428,14 @@ fn recipe_machines_that_cant_run_are_errors() {
         content.errors.join("\n")
     };
     let errors = unique(
-        r#"{ type: "bench", inputs: [{ item: "test:gem", count: 3 }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        r#"{ tags: "bench", inputs: [{ item: "test:gem", count: 3 }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
     );
     assert!(
         errors.contains("`test:r` takes 3 unique items, more than the machine's input slots (2)"),
         "{errors}"
     );
     let errors = unique(
-        r#"{ type: "bench", inputs: [{ item: "fixture:glass" }], outputs: [{ item: "test:gem", count: 3 }], time: 1 }"#,
+        r#"{ tags: "bench", inputs: [{ item: "fixture:glass" }], outputs: [{ item: "test:gem", count: 3 }], time: 1 }"#,
     );
     assert!(
         errors.contains("`test:r` gives 3 unique items, more than the machine's output slots (2)"),
@@ -421,7 +445,7 @@ fn recipe_machines_that_cant_run_are_errors() {
     // apart.
     let (errors, _) = block(
         r#"{ slots: { input: 1, output: 2 }, recipes: "mixing" }"#,
-        r#"{ type: "mixing", inputs: [{ item: "fixture:planks" }, { item: "fixture:glass" }], outputs: [{ item: "fixture:log" }], time: 1 }"#,
+        r#"{ tags: "mixing", inputs: [{ item: "fixture:planks" }, { item: "fixture:glass" }], outputs: [{ item: "fixture:log" }], time: 1 }"#,
     );
     assert!(
         errors.contains(
@@ -431,7 +455,7 @@ fn recipe_machines_that_cant_run_are_errors() {
     );
     let (errors, _) = block(
         r#"{ slots: { input: 2, output: 1 }, recipes: "mixing" }"#,
-        r#"{ type: "mixing", inputs: [{ item: "fixture:planks" }, { item: "fixture:glass" }], outputs: [{ item: "fixture:log" }, { item: "fixture:planks", count: 2 }], time: 1 }"#,
+        r#"{ tags: "mixing", inputs: [{ item: "fixture:planks" }, { item: "fixture:glass" }], outputs: [{ item: "fixture:log" }, { item: "fixture:planks", count: 2 }], time: 1 }"#,
     );
     assert!(
         errors.contains(
@@ -441,7 +465,7 @@ fn recipe_machines_that_cant_run_are_errors() {
     );
     let (errors, _) = block(
         r#"{ tanks: { input: { capacity: 1 }, output: { capacity: 1 } }, recipes: "mixing" }"#,
-        r#"{ type: "mixing", inputs: [{ fluid: "fixture:lava", amount: 1 }, { fluid: "fixture:water", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#,
+        r#"{ tags: "mixing", inputs: [{ fluid: "fixture:lava", amount: 1 }, { fluid: "fixture:water", amount: 1 }], outputs: [{ fluid: "fixture:water", amount: 1 }], time: 1 }"#,
     );
     assert!(
         errors.contains(
@@ -452,7 +476,7 @@ fn recipe_machines_that_cant_run_are_errors() {
     // Two of the same item, or inputs that could share a slot, are fine.
     let (errors, _) = block(
         r#"{ slots: { input: 1, output: 1 }, recipes: "mixing" }"#,
-        r#"{ type: "mixing", inputs: [{ item: "fixture:log" }, { item: "fixture:log", when: { wood: "fixture:oak" } }], outputs: [{ item: "fixture:planks" }, { item: "fixture:planks", count: 3 }], time: 1 }"#,
+        r#"{ tags: "mixing", inputs: [{ item: "fixture:log" }, { item: "fixture:log", when: { wood: "fixture:oak" } }], outputs: [{ item: "fixture:planks" }, { item: "fixture:planks", count: 3 }], time: 1 }"#,
     );
     assert_eq!(errors, "");
     // Uses energy, and nothing fills its buffer: no port that takes it, or
@@ -474,13 +498,13 @@ fn recipe_machines_that_cant_run_are_errors() {
         ore,
     );
     assert_eq!(errors, "");
-    // A recipe type no machine runs.
+    // A recipe tag no machine runs.
     let (_, warnings) = block(
         r#"{ slots: { input: 1, output: 1 }, recipes: "smelting" }"#,
         burn,
     );
     assert!(
-        warnings.contains("no machine runs `burning` recipes"),
+        warnings.contains("no machine runs recipes tagged `burning`"),
         "{warnings}"
     );
 }

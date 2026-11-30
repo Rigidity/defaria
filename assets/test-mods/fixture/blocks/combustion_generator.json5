@@ -43,7 +43,7 @@
     energy: { capacity: 10000, max_out: 1000 },
     slots: { fuel: 1 },
     tanks: { fuel: { capacity: 4, accepts: ["lava"] } },
-    recipes: { type: "combustion", inputs: ["fuel"] },
+    recipes: { tags: "combustion", inputs: ["fuel"] },
     active_state: { lit: "true" },
   },
 }

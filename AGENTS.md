@@ -648,7 +648,9 @@ relative path.
   through port filters, at the slowest tube's rate; and creative
   machines with `emits` (`ItemSource`) keep a slot group full.
 - `crates/defaria_core/src/game_mode.rs`: creative and survival (`GameMode` on the player,
-  C switches): whether breaking gives items and placing uses them up;
+  C switches; saved with the player, and new ones start in survival,
+  but in headless runs and tests, `NewPlayerMode`): whether breaking
+  gives items, placing uses them up and the player may fly;
   `crates/defaria_server/src/game_mode.rs` keeps the weight limit with it.
 - `crates/defaria_core/src/inventory/`: inventories. `model.rs` has `Inventory` (how many of
   each item, limited only by weight), a component any entity can have;
@@ -734,6 +736,17 @@ relative path.
   a tick at a time, and put out its outputs; `RecipeProgress`
   (`crates/defaria_core/src/recipe.rs`) is the saved part. Recipes are data (`recipes/` in a mod), baked in
   `crates/defaria_core/src/content/recipe.rs`, templated ones once per material combination.
+  A recipe's tags say who makes it: machines whose `recipes` name one,
+  and the player for `hand` (`content::HAND`).
+- Crafting by hand: `crates/defaria_core/src/crafting.rs` plans a
+  request for a `hand` recipe from what the player carries, making
+  missing ingredients with other hand recipes first (`plan`), and is
+  what the client is sent of the queue (`CraftView`);
+  `crates/defaria_server/src/crafting.rs` is each player's
+  `CraftingQueue`, run on network ticks, with what it took given back
+  on cancelling or saving; `crates/defaria_client/src/inventory_screen/crafting.rs`
+  is the recipes and the queue on the inventory screen in survival, and
+  the queue's copy beside the hotbar.
 - `crates/defaria_server/src/fluid_network.rs` (and `crates/defaria_server/src/fluid_network/`): the fluid solver. A
   network is one shared tank (`FluidNet`, in a `NetworkMap`) moving fluid
   between machines' tanks by role, on network ticks (20 Hz); pumps and

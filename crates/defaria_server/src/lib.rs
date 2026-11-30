@@ -11,6 +11,7 @@ pub mod block_entity;
 pub mod chat;
 pub mod command;
 pub mod connections;
+pub mod crafting;
 pub mod day;
 pub mod fluid;
 pub mod fluid_container;

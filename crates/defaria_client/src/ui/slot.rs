@@ -23,12 +23,14 @@ pub struct SlotPlugin;
 
 impl Plugin for SlotPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<ItemSlot>().add_systems(
-            PostUpdate,
-            (show_slot_items, style_slots)
-                .before(show_icons)
-                .in_set(UiWidgetSystems),
-        );
+        app.register_type::<ItemSlot>()
+            .register_type::<OwnTooltip>()
+            .add_systems(
+                PostUpdate,
+                (show_slot_items, style_slots)
+                    .before(show_icons)
+                    .in_set(UiWidgetSystems),
+            );
     }
 }
 
@@ -44,6 +46,9 @@ pub struct ItemSlot {
     /// Faded: none of the item is there, such as a hotbar slot whose item
     /// ran out.
     pub dimmed: bool,
+    /// Faded like a dimmed slot, but showing its count as usual: something
+    /// out of reach, such as a recipe the player can't make.
+    pub faded: bool,
     /// For a fluid container, what it holds.
     pub fluid: Option<SlotFluid>,
 }
@@ -98,6 +103,12 @@ impl ItemSlot {
         }
     }
 }
+
+/// A slot whose tooltip whoever spawned it writes, rather than the item's
+/// name (a recipe's, saying what it takes).
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct OwnTooltip;
 
 /// The icon inside an [`ItemSlot`].
 #[derive(Component, Debug, Clone, Copy)]
@@ -216,19 +227,19 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
 /// Passes each changed slot's item to its icon, count, gauge and tooltip.
 fn show_slot_items(
     content: Res<Content>,
-    mut slots: Query<(&ItemSlot, &Children, &mut Tooltip), Changed<ItemSlot>>,
+    mut slots: Query<(&ItemSlot, &Children, &mut Tooltip, Has<OwnTooltip>), Changed<ItemSlot>>,
     mut icons: Query<&mut ItemIcon, With<SlotIcon>>,
     mut counts: Query<&mut Text, With<SlotCount>>,
     mut gauges: Query<(&mut Node, &Children), (With<SlotGauge>, Without<SlotGaugeFill>)>,
     mut fills: Query<(&mut Node, &mut BackgroundColor), With<SlotGaugeFill>>,
 ) {
-    for (slot, children, mut tooltip) in &mut slots {
+    for (slot, children, mut tooltip, own) in &mut slots {
         let name = slot.item.and_then(|item| content.item_name(item));
         let mut text = name.unwrap_or_default().to_owned();
         if let Some(fluid) = slot.fluid.filter(|_| slot.item.is_some()) {
             text = format!("{text}\n{}", fluid.describe(&content));
         }
-        if tooltip.0 != text {
+        if !own && tooltip.0 != text {
             tooltip.0 = text;
         }
         for &child in children {
@@ -277,7 +288,7 @@ fn style_slots(
     for (slot, hovered, mut border, children) in &mut slots {
         // No item: nothing at all. An image node without an image draws a
         // white box, so it has to be see-through.
-        let tint = match (slot.item, slot.dimmed) {
+        let tint = match (slot.item, slot.dimmed || slot.faded) {
             (None, _) => Color::NONE,
             (Some(_), true) => Color::WHITE.with_alpha(0.3),
             (Some(_), false) => Color::WHITE,

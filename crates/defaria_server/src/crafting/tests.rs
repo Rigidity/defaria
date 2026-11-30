@@ -1,0 +1,182 @@
+use super::*;
+use defaria_core::content::fixture;
+
+const PICKAXE: &str = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:oak]";
+
+fn item(content: &Content, id: &str, values: &[(&str, &str)]) -> ItemState {
+    content.item(id).unwrap().state(values).unwrap()
+}
+
+struct Items {
+    log: ItemState,
+    stone: ItemState,
+    planks: ItemState,
+    sticks: ItemState,
+    pickaxe: ItemState,
+}
+
+fn items(content: &Content) -> Items {
+    let oak = [("wood", "fixture:oak")];
+    Items {
+        log: item(content, "fixture:log", &oak),
+        stone: content.default_item("fixture:stone").unwrap(),
+        planks: item(content, "fixture:planks", &oak),
+        sticks: item(content, "fixture:stick", &oak),
+        pickaxe: item(
+            content,
+            "fixture:pickaxe",
+            &[("head", "fixture:stone"), ("handle", "fixture:oak")],
+        ),
+    }
+}
+
+/// An inventory of 5 oak logs and 10 stone.
+fn inventory(content: &Content) -> Inventory {
+    let items = items(content);
+    let mut inventory = Inventory::new();
+    inventory.add(content, ItemStack::new(items.log, 5));
+    inventory.add(content, ItemStack::new(items.stone, 10));
+    inventory
+}
+
+/// Ticks the queue until it's empty, at most `limit` times; returns how
+/// many it took.
+fn run(queue: &mut CraftingQueue, content: &Content, inventory: &mut Inventory, limit: u32) -> u32 {
+    for n in 1..=limit {
+        queue.tick(content, inventory);
+        if queue.jobs.is_empty() {
+            return n;
+        }
+    }
+    panic!("still crafting after {limit} ticks: {:?}", queue.views());
+}
+
+/// A request takes everything it needs at once, makes the intermediate
+/// items, then the one asked for, each taking its recipe's time, and
+/// gives the player what's left over at the end.
+#[test]
+fn a_request_makes_its_ingredients_then_the_item() {
+    let content = fixture();
+    let items = items(content);
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 1), 1);
+    // A log and 3 stone are gone already.
+    assert_eq!(inventory.count(items.log), 4);
+    assert_eq!(inventory.count(items.stone), 7);
+    let view = &queue.views()[0];
+    assert_eq!((view.item, view.count), (items.pickaxe, 1));
+    // First the planks, half a second.
+    assert_eq!((view.making, view.total), (items.planks, 10));
+    // Planks (10 ticks), sticks (10), the pickaxe (20).
+    let ticks = run(&mut queue, content, &mut inventory, 100);
+    assert_eq!(ticks, 40);
+    assert_eq!(inventory.count(items.pickaxe), 1);
+    // 4 planks made, 2 used; 4 sticks made, 2 used.
+    assert_eq!(inventory.count(items.planks), 2);
+    assert_eq!(inventory.count(items.sticks), 2);
+}
+
+/// Nothing is queued for a request the player has nothing for, or for a
+/// recipe that isn't a hand recipe.
+#[test]
+fn impossible_requests_are_dropped() {
+    let content = fixture();
+    let mut inventory = Inventory::new();
+    let mut queue = CraftingQueue::default();
+    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 1), 0);
+    let mut inventory = self::inventory(content);
+    let before = inventory.clone();
+    let smelting = "fixture:smelt_sand";
+    assert_eq!(queue.request(content, &mut inventory, smelting, 1), 0);
+    assert_eq!(queue.request(content, &mut inventory, "nope", 1), 0);
+    assert!(queue.jobs.is_empty());
+    assert_eq!(inventory, before);
+}
+
+/// Cancelling gives back what was taken: the last pickaxe asked for alone,
+/// or the whole job, what it made along the way included.
+#[test]
+fn cancelling_gives_back_what_was_taken() {
+    let content = fixture();
+    let items = items(content);
+    let mut inventory = inventory(content);
+    let before = inventory.clone();
+    let mut queue = CraftingQueue::default();
+    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 3), 3);
+    assert_eq!(inventory.count(items.stone), 1);
+    let id = queue.jobs[0].id;
+    // The planks and the first sticks are made.
+    for _ in 0..20 {
+        queue.tick(content, &mut inventory);
+    }
+    assert!(queue.cancel(content, &mut inventory, id, false));
+    assert_eq!(queue.views()[0].count, 2);
+    assert_eq!(inventory.count(items.stone), 4);
+    assert!(queue.cancel(content, &mut inventory, id, true));
+    assert!(queue.jobs.is_empty());
+    // The planks and sticks made so far come back as they are.
+    assert_eq!(inventory.count(items.stone), 10);
+    assert_eq!(inventory.count(items.log), 4);
+    assert_eq!(inventory.count(items.planks), 2);
+    assert_eq!(inventory.count(items.sticks), 4);
+    assert_ne!(inventory, before);
+    assert!(!queue.cancel(content, &mut inventory, id, true));
+}
+
+/// Jobs run one after another, in the order they were asked for, and a
+/// later job can use what an earlier one left the player.
+#[test]
+fn jobs_run_in_order() {
+    let content = fixture();
+    let items = items(content);
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    let planks = "fixture:planks[wood=fixture:oak]";
+    assert_eq!(queue.request(content, &mut inventory, planks, 2), 2);
+    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 1), 1);
+    assert_eq!(queue.jobs.len(), 2);
+    assert_eq!(queue.views()[0].item, items.planks);
+    run(&mut queue, content, &mut inventory, 200);
+    assert_eq!(inventory.count(items.pickaxe), 1);
+    assert_eq!(inventory.count(items.log), 2);
+}
+
+/// The item asked for waits until it fits in the inventory.
+#[test]
+fn the_item_waits_for_room() {
+    let content = fixture();
+    let items = items(content);
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    let planks = "fixture:planks[wood=fixture:oak]";
+    queue.request(content, &mut inventory, planks, 1);
+    // No room for anything more.
+    inventory.max_weight = Some(inventory.weight(content));
+    for _ in 0..30 {
+        assert!(!queue.tick(content, &mut inventory));
+    }
+    assert!(queue.views()[0].blocked);
+    inventory.max_weight = None;
+    assert!(queue.tick(content, &mut inventory));
+    assert!(queue.jobs.is_empty());
+    assert_eq!(inventory.count(items.planks), 4);
+}
+
+/// A queue's refund is everything its jobs took and hold.
+#[test]
+fn a_queue_refunds_everything() {
+    let content = fixture();
+    let mut inventory = inventory(content);
+    let before = inventory.clone();
+    let mut queue = CraftingQueue::default();
+    queue.request(content, &mut inventory, PICKAXE, 2);
+    let mut back = inventory.clone();
+    give_back(content, &mut back, &queue.refund());
+    let sorted = |inventory: &Inventory| {
+        let mut entries = inventory.entries().to_vec();
+        entries.sort_by_key(|stack| stack.item);
+        entries
+    };
+    assert_eq!(sorted(&back), sorted(&before));
+}

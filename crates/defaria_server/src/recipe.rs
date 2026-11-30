@@ -1,10 +1,10 @@
 //! Recipe machines: machines with `recipes` (see "Recipes" in
-//! `docs/modding.md`) run the recipes of their type on what's in their
+//! `docs/modding.md`) run the recipes with their tags on what's in their
 //! input slots and tanks, whoever put it there (a player, a tube, a pipe,
 //! a script).
 //!
 //! On each network tick ([`NetworkClock`], after the solvers), a
-//! machine that isn't running a recipe tries its type's recipes in order
+//! machine that isn't running a recipe tries its tags' recipes in order
 //! and starts the first whose inputs it holds, whose outputs fit and whose
 //! first tick it can pay for: it takes the inputs then. A running recipe
 //! takes its energy from the machine's buffer a tick's share at a time,
@@ -208,7 +208,7 @@ pub fn step(content: &Content, progress: &mut RecipeProgress, holdings: &mut Hol
     true
 }
 
-/// Starts the first recipe of the machine's type whose inputs it holds,
+/// Starts the first recipe with one of the machine's tags whose inputs it holds,
 /// whose outputs would fit, and whose first tick it can pay for, taking
 /// its inputs. Says why it can't in the status otherwise: waiting for
 /// energy if any recipe it holds the inputs for and has room for could
@@ -217,7 +217,7 @@ pub fn step(content: &Content, progress: &mut RecipeProgress, holdings: &mut Hol
 fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdings) -> bool {
     let mut status = RecipeStatus::Idle;
     let mut cost = 0;
-    for recipe in content.recipes_of(&progress.spec.kind) {
+    for recipe in content.recipes_of(&progress.spec.tags) {
         if !could_take(recipe, &progress.spec, holdings) {
             continue;
         }
@@ -286,6 +286,7 @@ fn could_take(recipe: &Recipe, spec: &MachineRecipes, holdings: &Holdings) -> bo
                 .sum();
             held >= *count as u64
         }),
+        RecipeInput::Energy(_) => true,
         RecipeInput::Fluid { fluid, amount } => holdings.tanks.as_ref().is_some_and(|tanks| {
             let held: u64 = spec
                 .input_tanks
@@ -340,6 +341,8 @@ fn take_inputs(recipe: &Recipe, spec: &MachineRecipes, holdings: &mut Holdings) 
                     return false;
                 }
             }
+            // Drawn a tick at a time as it runs.
+            RecipeInput::Energy(_) => {}
         }
     }
     true

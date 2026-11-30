@@ -67,7 +67,7 @@ use palette::Palette;
 pub use place::Placement;
 pub use planet::{Cover, Ground, Grow, Knot, MAX_HEIGHT, Noise, Planet, Ring, Sea, Shape, Trees};
 pub use reaction::Reaction;
-pub use recipe::{Recipe, RecipeInput, RecipeOutput, share};
+pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use sky::{MAX_DAY, Sky, SkyColors};
 pub use state_name::StateName;
@@ -890,9 +890,9 @@ pub struct Content {
     block_index: HashMap<String, usize>,
     item_index: HashMap<String, usize>,
     recipe_index: HashMap<String, usize>,
-    /// Each recipe type's recipes, as indices into `recipes`.
-    recipe_types: HashMap<String, Vec<usize>>,
-    /// The item states some recipe of each type takes, sorted.
+    /// Each recipe tag's recipes, as indices into `recipes`, in load order.
+    recipe_tags: HashMap<String, Vec<usize>>,
+    /// The item states some recipe with each tag takes, sorted.
     recipe_items: HashMap<String, Vec<ItemState>>,
     /// Each pair of fluid blocks that react, both ways round, as an index
     /// into `reactions`.
@@ -1506,7 +1506,7 @@ mod tests {
     }
 
     /// The base game, from `assets/mods`, loads with no errors, with a
-    /// planet, a kit and cracks.
+    /// planet and cracks, and no kit: new players start with nothing.
     #[test]
     fn the_base_game_loads_cleanly() {
         let content = Content::load(MODS_DIR);
@@ -1515,7 +1515,7 @@ mod tests {
         assert_eq!(content.planet().unwrap().id, "defaria:home");
         assert_eq!(content.cracks.len(), 10);
         assert_eq!(content.cracks[0], "mods/defaria/images/cracks/stage_0.png");
-        assert!(content.kit.is_some());
+        assert!(content.kit.is_none());
     }
 
     /// The test mods load with no errors and have what the tests expect.

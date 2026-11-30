@@ -1,0 +1,12 @@
+// A pickaxe with a head carved from a log on a stick handle, by hand:
+// one for each wood of head and handle.
+{
+  tags: ["hand"],
+  materials: { head: "#wood", wood: "#wood" },
+  inputs: [
+    { item: "log", when: { wood: "{head}" } },
+    { item: "stick", when: { wood: "{wood}" }, count: 2 },
+  ],
+  outputs: [{ item: "pickaxe", properties: { head: "{head}", handle: "{wood}" } }],
+  time: 1,
+}

@@ -1,0 +1,11 @@
+// A wrench, by hand, from two ingots, which only a furnace makes.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal", wood: "#wood" },
+  inputs: [
+    { item: "ingot", when: { metal: "{metal}" }, count: 2 },
+    { item: "stick", when: { wood: "{wood}" } },
+  ],
+  outputs: [{ item: "wrench", properties: { head: "{metal}", handle: "{wood}" } }],
+  time: 1,
+}

@@ -1,8 +1,10 @@
 // Sand melts into glass.
 {
-  type: "smelting",
-  inputs: [{ item: "soil", when: { soil: "sand", turf: "none" } }],
+  tags: ["smelting"],
+  inputs: [
+    { item: "soil", when: { soil: "sand", turf: "none" } },
+    { energy: 1500 },
+  ],
   outputs: [{ item: "glass" }],
-  energy: 1500,
   time: 3,
 }

@@ -324,11 +324,11 @@ mod tests {
         let content = test_content(&[
             (
                 "blocks/bench.json5",
-                r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { work: 1, catalyst: 1, done: 1 }, recipes: { type: "polish", inputs: ["work"], outputs: ["done"] } } }"#,
+                r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { work: 1, catalyst: 1, done: 1 }, recipes: { tags: "polish", inputs: ["work"], outputs: ["done"] } } }"#,
             ),
             (
                 "recipes/polish.json5",
-                r#"{ type: "polish", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+                r#"{ tags: "polish", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
             ),
         ]);
         let state = content.default_state("test:bench").unwrap();

@@ -133,6 +133,7 @@ impl Plugin for ServerPlugin {
                 defaria_server::chat::ChatPlugin,
                 defaria_server::command::CommandPlugin,
                 defaria_server::day::DayPlugin,
+                defaria_server::crafting::CraftingPlugin,
             ));
     }
 }

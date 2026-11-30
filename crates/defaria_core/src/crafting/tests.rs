@@ -1,0 +1,240 @@
+use super::*;
+use crate::{content::fixture, inventory::ItemStack, testing::test_content};
+
+fn item(content: &Content, id: &str, values: &[(&str, &str)]) -> ItemState {
+    content.item(id).unwrap().state(values).unwrap()
+}
+
+fn recipe<'a>(content: &'a Content, id: &str) -> &'a Recipe {
+    content
+        .recipe(id)
+        .unwrap_or_else(|| panic!("no recipe `{id}`"))
+}
+
+fn have(pairs: &[(ItemState, u32)]) -> BTreeMap<ItemState, u32> {
+    pairs.iter().copied().collect()
+}
+
+const OAK_PICKAXE: &str = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:oak]";
+const OAK_STICKS: &str = "fixture:sticks[wood=fixture:oak]";
+const OAK_PLANKS: &str = "fixture:planks[wood=fixture:oak]";
+
+/// With the ingredients there, a recipe is one step, taking them from
+/// the player and giving its items.
+#[test]
+fn a_recipe_with_its_ingredients_is_one_step() {
+    let content = fixture();
+    let log = item(content, "fixture:log", &[("wood", "fixture:oak")]);
+    let planks = item(content, "fixture:planks", &[("wood", "fixture:oak")]);
+    let plan = plan(content, &have(&[(log, 3)]), recipe(content, OAK_PLANKS), 2);
+    assert_eq!(plan.units, 2);
+    assert!(!plan.has_intermediates());
+    assert_eq!(plan.steps.len(), 2);
+    assert_eq!(plan.steps[0].from_player, [(log, 1)]);
+    assert_eq!(plan.steps[0].outputs, [(planks, 4)]);
+    assert!(plan.steps.iter().all(|step| step.last));
+    assert_eq!(plan.taken(), [(log, 2)]);
+    assert_eq!(plan.ticks(), 20);
+}
+
+/// Missing ingredients another hand recipe makes are made first: a
+/// pickaxe from logs and stone makes planks, then sticks, then the
+/// pickaxe, and what's made along the way is used up by the steps after.
+#[test]
+fn missing_ingredients_are_made_first() {
+    let content = fixture();
+    let log = item(content, "fixture:log", &[("wood", "fixture:oak")]);
+    let stone = content.default_item("fixture:stone").unwrap();
+    let planks = item(content, "fixture:planks", &[("wood", "fixture:oak")]);
+    let sticks = item(content, "fixture:stick", &[("wood", "fixture:oak")]);
+    let plan = plan(
+        content,
+        &have(&[(log, 5), (stone, 10)]),
+        recipe(content, OAK_PICKAXE),
+        1,
+    );
+    assert_eq!(plan.units, 1);
+    let recipes: Vec<&str> = plan.steps.iter().map(|s| s.recipe.as_str()).collect();
+    assert_eq!(recipes, [OAK_PLANKS, OAK_STICKS, OAK_PICKAXE]);
+    assert_eq!(plan.steps[1].from_job, [(planks, 2)]);
+    assert_eq!(plan.steps[2].from_job, [(sticks, 2)]);
+    assert_eq!(plan.steps[2].from_player, [(stone, 3)]);
+    assert!(plan.has_intermediates());
+    assert_eq!(sorted(plan.taken()), sorted(vec![(stone, 3), (log, 1)]));
+    // Two more pickaxes use the planks and sticks left over before making
+    // any more.
+    let plan = plan_for(content, &[(log, 5), (stone, 10)], OAK_PICKAXE, 3);
+    assert_eq!(plan.units, 3);
+    let made = |id: &str| plan.steps.iter().filter(|s| s.recipe == id).count();
+    // 3 pickaxes: 6 sticks, from 2 crafts of 4 (4 planks, 1 log).
+    assert_eq!((made(OAK_PLANKS), made(OAK_STICKS)), (1, 2));
+    assert_eq!(plan.steps.last().unwrap().unit, 2);
+}
+
+fn sorted(mut items: Items) -> Items {
+    items.sort();
+    items
+}
+
+fn plan_for(content: &Content, items: &[(ItemState, u32)], id: &str, times: u32) -> Plan {
+    plan(content, &have(items), recipe(content, id), times)
+}
+
+/// A plan makes as many as the ingredients allow, up to what's asked for,
+/// and none without them.
+#[test]
+fn a_plan_makes_as_many_as_it_can() {
+    let content = fixture();
+    let log = item(content, "fixture:log", &[("wood", "fixture:oak")]);
+    let stone = content.default_item("fixture:stone").unwrap();
+    // Four stone: one pickaxe.
+    let plan = plan_for(content, &[(log, 5), (stone, 4)], OAK_PICKAXE, 5);
+    assert_eq!(plan.units, 1);
+    // No stone at all.
+    let plan = plan_for(content, &[(log, 5)], OAK_PICKAXE, 5);
+    assert_eq!(plan, Plan::default());
+    assert_eq!(
+        craftable(content, &have(&[(log, 5)]), recipe(content, OAK_PICKAXE)),
+        Craftable::No
+    );
+    assert_eq!(
+        craftable(
+            content,
+            &have(&[(log, 5), (stone, 3)]),
+            recipe(content, OAK_PICKAXE)
+        ),
+        Craftable::WithIntermediates
+    );
+    assert_eq!(
+        craftable(content, &have(&[(log, 5)]), recipe(content, OAK_PLANKS)),
+        Craftable::Now
+    );
+    // Ingredients only a machine makes are never made by hand.
+    let wrench = "fixture:wrench[metal=fixture:iron,wood=fixture:oak]";
+    let plan = plan_for(content, &[(log, 5), (stone, 4)], wrench, 1);
+    assert_eq!(plan.units, 0);
+}
+
+/// An ingredient of any of several items is made from whichever a recipe
+/// can make it from: a crate's planks of any wood, from the one wood the
+/// player has logs of.
+#[test]
+fn any_of_several_ingredients_is_made_from_what_there_is() {
+    let content = fixture();
+    let spruce = item(content, "fixture:log", &[("wood", "fixture:spruce")]);
+    let planks = item(content, "fixture:planks", &[("wood", "fixture:spruce")]);
+    let plan = plan_for(content, &[(spruce, 2)], "fixture:crate", 1);
+    assert_eq!(plan.units, 1);
+    assert_eq!(plan.taken(), [(spruce, 2)]);
+    assert_eq!(plan.steps[2].from_job, [(planks, 8)]);
+    // Only what's missing is made, and what's made is used first (so
+    // none of it is left over): five oak planks there, three short, makes
+    // four spruce, and takes four oak.
+    let oak = item(content, "fixture:planks", &[("wood", "fixture:oak")]);
+    let plan = plan_for(content, &[(spruce, 2), (oak, 5)], "fixture:crate", 1);
+    assert_eq!(sorted(plan.taken()), sorted(vec![(oak, 4), (spruce, 1)]));
+}
+
+/// Recipes that make each other's ingredients don't plan forever: a
+/// recipe isn't made to make its own ingredients.
+#[test]
+fn cycles_end() {
+    let content = test_content(&[
+        (
+            "recipes/up.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:glass", count: 2 }], outputs: [{ item: "fixture:planks" }], time: 1 }"#,
+        ),
+        (
+            "recipes/down.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass", count: 2 }], time: 1 }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let glass = content.default_item("fixture:glass").unwrap();
+    let up = content.recipe("test:up").unwrap();
+    assert_eq!(plan(&content, &have(&[]), up, 1).units, 0);
+    assert_eq!(plan(&content, &have(&[(glass, 3)]), up, 5).units, 1);
+}
+
+/// Items with data of their own (a filled bucket) aren't ingredients.
+#[test]
+fn only_plain_items_are_ingredients() {
+    let content = fixture();
+    let bucket = content.default_item("fixture:bucket").unwrap();
+    let mut inventory = Inventory::new();
+    inventory.add(content, ItemStack::new(bucket, 2));
+    let full = ItemStack {
+        data: ItemData::holding("fixture:water", 1000),
+        ..ItemStack::new(bucket, 3)
+    };
+    inventory.add(content, full);
+    assert_eq!(craftable_items(&inventory), have(&[(bucket, 2)]));
+}
+
+/// A machine with several tags runs the recipes with any of them, and a
+/// recipe with several tags runs in machines with any of them, in load
+/// order.
+#[test]
+fn recipes_run_on_any_of_their_tags() {
+    let content = fixture();
+    let tags = |tags: &[&str]| tags.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    let ids = |tags: &[String]| -> Vec<String> {
+        content.recipes_of(tags).map(|r| r.id.clone()).collect()
+    };
+    assert_eq!(ids(&tags(&["assembling"])), ["fixture:crate"]);
+    let both = ids(&tags(&["assembling", "combustion"]));
+    assert_eq!(both[0], "fixture:burn_coal");
+    assert!(both.contains(&"fixture:crate".to_string()));
+    assert!(content.hand_recipes().any(|r| r.id == "fixture:crate"));
+    let mut sorted = both.clone();
+    sorted.sort();
+    assert_eq!(both, sorted, "in load order: each mod's by id");
+}
+
+/// An input of several items is named by what their names share.
+#[test]
+fn inputs_are_named_by_what_their_items_share() {
+    let content = fixture();
+    let crate_recipe = recipe(content, "fixture:crate");
+    let RecipeInput::Item { items, .. } = &crate_recipe.inputs[0] else {
+        panic!("an item input");
+    };
+    assert_eq!(input_name(content, items), "any Planks");
+    let log = item(content, "fixture:log", &[("wood", "fixture:oak")]);
+    assert_eq!(input_name(content, &[log]), "Oak Log");
+}
+
+/// The base game's hand recipes are made from what the terrain gives:
+/// oak logs and leaves and stone make every one, a stone pickaxe on an
+/// oak handle with its sticks first.
+#[test]
+fn the_base_game_crafts_from_the_terrain() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let oak = [("wood", "defaria:oak")];
+    let have = have(&[
+        (item(&content, "defaria:log", &oak), 4),
+        (item(&content, "defaria:leaves", &oak), 4),
+        (content.default_item("defaria:stone").unwrap(), 8),
+    ]);
+    for id in [
+        "defaria:sticks[wood=defaria:oak]",
+        "defaria:rock_pickaxe[rock=defaria:stone,wood=defaria:oak]",
+        "defaria:wooden_pickaxe[head=defaria:oak,wood=defaria:oak]",
+        "defaria:torch",
+        "defaria:slab[rock=defaria:stone]",
+        "defaria:stairs[rock=defaria:stone]",
+        "defaria:vertical_slab[rock=defaria:stone]",
+    ] {
+        let recipe = recipe(&content, id);
+        assert_ne!(craftable(&content, &have, recipe), Craftable::No, "{id}");
+    }
+    let pickaxe = recipe(
+        &content,
+        "defaria:rock_pickaxe[rock=defaria:stone,wood=defaria:oak]",
+    );
+    assert_eq!(
+        craftable(&content, &have, pickaxe),
+        Craftable::WithIntermediates
+    );
+}

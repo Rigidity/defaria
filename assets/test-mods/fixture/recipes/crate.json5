@@ -1,0 +1,7 @@
+// A crate from eight planks of any wood, by hand or in an assembler.
+{
+  tags: ["hand", "assembling"],
+  inputs: [{ item: "planks", count: 8 }],
+  outputs: [{ item: "crate" }],
+  time: 2,
+}

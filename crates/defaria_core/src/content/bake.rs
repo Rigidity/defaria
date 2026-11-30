@@ -186,7 +186,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         block_index: HashMap::new(),
         item_index: HashMap::new(),
         recipe_index: HashMap::new(),
-        recipe_types: HashMap::new(),
+        recipe_tags: HashMap::new(),
         recipe_items: HashMap::new(),
         reaction_index: HashMap::new(),
         combined: None,

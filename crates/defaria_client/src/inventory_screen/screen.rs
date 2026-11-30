@@ -4,7 +4,8 @@
 //! - E opens and closes it, while no other screen is open; Escape closes it
 //!   too (see [`crate::ui::screen`]).
 //! - In creative, the catalog, on top, lists every item the mods define,
-//!   scrolling when there are more than fit.
+//!   scrolling when there are more than fit. In survival, crafting takes
+//!   its place (see `crafting`).
 //! - Under it, the player's inventory lists what they carry, sorted, with
 //!   how many of each and the weight they carry out of what they can.
 //! - The hotbar below stays where it is and takes part: items are dragged
@@ -163,6 +164,8 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
                         CATALOG_ROWS,
                         Name::new("Catalog"),
                     );
+                } else {
+                    super::crafting::crafting_section(panel, theme);
                 }
                 panel.spawn(heading(
                     theme,
@@ -173,7 +176,7 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
                         theme.text_font(),
                         TextColor(theme.text_dim),
                     ),
-                    if creative { 6.0 } else { 0.0 },
+                    6.0,
                 ));
                 // In survival there's nowhere for the items to go.
                 let sends_to = creative.then_some(ListSource::Catalog);

@@ -228,11 +228,11 @@ fn dear_recipes() -> &'static Content {
         test_content(&[
             (
                 "recipes/dear.json5",
-                r#"{ type: "smelting", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], energy: 100000, time: 1 }"#,
+                r#"{ tags: "smelting", inputs: [{ item: "fixture:planks" }, { energy: 100000 }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
             ),
             (
                 "recipes/spark.json5",
-                r#"{ type: "smelting", inputs: [{ item: "fixture:stone", when: { ore: "fixture:iron" } }], outputs: [{ energy: 10 }], energy: 1000, time: 1 }"#,
+                r#"{ tags: "smelting", inputs: [{ item: "fixture:stone", when: { ore: "fixture:iron" } }, { energy: 1000 }], outputs: [{ energy: 10 }], time: 1 }"#,
             ),
         ])
     })
