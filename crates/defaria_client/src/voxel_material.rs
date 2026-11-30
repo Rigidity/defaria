@@ -577,6 +577,16 @@ mod tests {
         assert!(shader.contains(&format!(
             "const MAX_DYNAMIC_LIGHTS: u32 = {MAX_DYNAMIC_LIGHTS}u;"
         )));
+        // The dynamic lights' boxes of detours, as `dynamic_light::reach`
+        // lays them out, and where each light's box is.
+        use crate::dynamic_light::reach::{REACH_SIZE, UNREACHED};
+        for line in [
+            format!("const REACH_SIZE: i32 = {REACH_SIZE};"),
+            format!("const UNREACHED: f32 = {UNREACHED}.0;"),
+            "origin: vec4<i32>,".into(),
+        ] {
+            assert!(shader.contains(&line), "the shader doesn't say {line}");
+        }
         assert!(shader.contains("fn vertex("));
         // The vertex inputs at the locations `specialize` feeds them to.
         for (location, (_, declaration)) in VERTEX_INPUTS.iter().enumerate() {

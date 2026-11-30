@@ -21,14 +21,14 @@
 //! eyes). [`held_light`] is a light of any levels in the hand, as the
 //! headless runner's `player-light` puts there, apart from the item's.
 
-mod reach;
+pub(crate) mod reach;
 
 use bevy::{
     asset::RenderAssetUsages, platform::collections::HashMap, prelude::*,
     render::storage::ShaderBuffer,
 };
 
-pub use reach::{REACH_BYTES, REACH_CENTRE, REACH_SIZE, Reach, UNREACHED, spread};
+use reach::{REACH_CENTRE, REACH_SIZE, Reach, spread};
 
 use crate::{
     fly_camera::EyeView,
@@ -157,7 +157,8 @@ struct Spread {
     /// loaded).
     chunks: Vec<Option<Entity>>,
     reach: Reach,
-    /// Counts each spread, so the buffer is rebuilt when one is new.
+    /// Changes each time the reach does, so the buffer is rebuilt only
+    /// then.
     generation: u64,
 }
 
@@ -169,7 +170,67 @@ struct Kept {
     table: Option<LightTable>,
     spreads: HashMap<Entity, Spread>,
     generation: u64,
-    in_buffer: Vec<(Entity, u64)>,
+    in_buffer: Vec<u64>,
+}
+
+impl Kept {
+    /// Brings the spreads of the `drawn` lights up to date, spreading again
+    /// each one that's moved into another voxel, changed its levels, or
+    /// whose box covers a chunk that changed, loaded or went; and forgets
+    /// the rest. All of them when the content (so the light rules) changed.
+    fn refresh(
+        &mut self,
+        drawn: &[(Entity, DynamicLight, Vec3)],
+        content: &Res<Content>,
+        map: &ChunkMap,
+        chunks: &Query<Ref<Chunk>>,
+    ) {
+        if content.is_changed() || self.table.is_none() {
+            self.table = Some(LightTable::new(content));
+            self.spreads.clear();
+        }
+        let table = self.table.as_ref().unwrap();
+        self.spreads
+            .retain(|entity, _| drawn.iter().any(|(e, ..)| e == entity));
+        for (entity, light, position) in drawn {
+            let voxel = position.floor().as_ivec3();
+            let levels = light.levels.max_element().clamp(0.0, 255.0).ceil() as u8;
+            let covered = box_chunks(map, voxel);
+            let kept = self.spreads.get(entity);
+            let current = kept.is_some_and(|spread| {
+                spread.voxel == voxel
+                    && spread.levels == levels
+                    && spread.chunks == covered
+                    && covered
+                        .iter()
+                        .flatten()
+                        .all(|&chunk| chunks.get(chunk).is_ok_and(|chunk| !chunk.is_changed()))
+            });
+            if current {
+                continue;
+            }
+            let reach = spread(table, voxel, f32::from(levels), voxel_reader(map, chunks));
+            // A change that left the reach as it was (water moving far off
+            // in a chunk it covers) needn't upload it again.
+            let generation = match kept {
+                Some(spread) if spread.reach == reach => spread.generation,
+                _ => {
+                    self.generation += 1;
+                    self.generation
+                }
+            };
+            self.spreads.insert(
+                *entity,
+                Spread {
+                    voxel,
+                    levels,
+                    chunks: covered,
+                    reach,
+                    generation,
+                },
+            );
+        }
+    }
 }
 
 /// Puts the sky colour and the dynamic lights nearest the camera into the
@@ -193,43 +254,7 @@ fn update_lighting(
             .iter()
             .map(|(entity, light, transform)| (entity, *light, transform.translation())),
     );
-    let kept = &mut *kept;
-    if content.is_changed() || kept.table.is_none() {
-        kept.table = Some(LightTable::new(&content));
-        kept.spreads.clear();
-    }
-    let table = kept.table.as_ref().unwrap();
-    kept.spreads
-        .retain(|entity, _| drawn.iter().any(|(e, ..)| e == entity));
-    for (entity, light, position) in &drawn {
-        let voxel = position.floor().as_ivec3();
-        let levels = light.levels.max_element().clamp(0.0, 255.0).ceil() as u8;
-        let covered = box_chunks(&map, voxel);
-        let current = kept.spreads.get(entity).is_some_and(|spread| {
-            spread.voxel == voxel
-                && spread.levels == levels
-                && spread.chunks == covered
-                && covered
-                    .iter()
-                    .flatten()
-                    .all(|&chunk| chunks.get(chunk).is_ok_and(|chunk| !chunk.is_changed()))
-        });
-        if current {
-            continue;
-        }
-        let reach = spread(table, voxel, f32::from(levels), voxel_reader(&map, &chunks));
-        kept.generation += 1;
-        kept.spreads.insert(
-            *entity,
-            Spread {
-                voxel,
-                levels,
-                chunks: covered,
-                reach,
-                generation: kept.generation,
-            },
-        );
-    }
+    kept.refresh(&drawn, &content, &map, &chunks);
     let spreads: Vec<&Spread> = drawn
         .iter()
         .map(|(entity, ..)| &kept.spreads[entity])
@@ -241,23 +266,14 @@ fn update_lighting(
             .zip(&spreads)
             .map(|((_, light, position), spread)| (*light, *position, spread.reach.origin)),
     );
-    // The detours, rebuilt only when the lights drawn or their spreads
+    // The detours, rebuilt only when the lights drawn or their reaches
     // change: uploading them is half a megabyte with every light drawn.
-    let in_buffer: Vec<(Entity, u64)> = drawn
-        .iter()
-        .zip(&spreads)
-        .map(|((entity, ..), spread)| (*entity, spread.generation))
-        .collect();
+    let in_buffer: Vec<u64> = spreads.iter().map(|spread| spread.generation).collect();
     let reach = (in_buffer != kept.in_buffer).then(|| {
-        let mut bytes: Vec<u8> = spreads
-            .iter()
-            .flat_map(|spread| spread.reach.detours.iter().copied())
-            .collect();
-        if bytes.is_empty() {
-            // A binding can't be empty.
-            bytes = vec![0; 4];
-        }
-        buffers.add(ShaderBuffer::new(bytes, RenderAssetUsages::RENDER_WORLD))
+        buffers.add(ShaderBuffer::new(
+            reach_bytes(&spreads),
+            RenderAssetUsages::RENDER_WORLD,
+        ))
     });
     kept.in_buffer = in_buffer;
     // Only touch a material when something changed: modifying it makes
@@ -266,9 +282,10 @@ fn update_lighting(
     // frame); with many more, move the lights to a buffer of their own.
     // All three chunk materials (opaque, cut-out, translucent) get it.
     for handle in block.all() {
-        let stale = materials.get(handle).is_some_and(|material| {
-            material.lighting != uniform || reach.as_ref().is_some_and(|r| material.reach != *r)
-        });
+        let stale = reach.is_some()
+            || materials
+                .get(handle)
+                .is_some_and(|material| material.lighting != uniform);
         if stale && let Some(mut material) = materials.get_mut(handle) {
             material.lighting = uniform;
             if let Some(reach) = &reach {
@@ -276,6 +293,19 @@ fn update_lighting(
             }
         }
     }
+}
+
+/// The lights' detours, one box after another in the order they're drawn,
+/// as the shader reads them: a word at least, as a binding can't be empty.
+fn reach_bytes(spreads: &[&Spread]) -> Vec<u8> {
+    let mut bytes: Vec<u8> = spreads
+        .iter()
+        .flat_map(|spread| spread.reach.detours.iter().copied())
+        .collect();
+    if bytes.is_empty() {
+        bytes = vec![0; 4];
+    }
+    bytes
 }
 
 /// The chunks a light's box around `voxel` covers, in order.
@@ -341,7 +371,7 @@ fn nearest<K>(
 
 /// The lighting the shader gets: the sky colour, and the lights drawn,
 /// each with the corner of its box of detours.
-pub fn lighting_uniform(
+fn lighting_uniform(
     sky: Color,
     lights: impl Iterator<Item = (DynamicLight, Vec3, IVec3)>,
 ) -> LightingUniform {
@@ -365,6 +395,8 @@ pub fn lighting_uniform(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use defaria_core::world::{ChunkCoord, ChunkMap};
+    use reach::{REACH_BYTES, UNREACHED};
 
     fn light(levels: f32) -> DynamicLight {
         DynamicLight {
@@ -500,7 +532,9 @@ mod tests {
 
     /// The detours the chunk materials have for their first light, and
     /// its box's corner.
-    fn first_reach(app: &App) -> Reach {
+    /// The detours the chunk materials have, a box per light drawn, each
+    /// with its corner, in the order they're drawn.
+    fn reaches(app: &App) -> Vec<Reach> {
         let block = app.world().resource::<BlockMaterial>();
         let material = app
             .world()
@@ -515,10 +549,46 @@ mod tests {
         let bevy::render::storage::ShaderBufferData::Initialized { data, .. } = &buffer.data else {
             panic!("an empty reach buffer");
         };
-        Reach {
-            origin: material.lighting.dynamic[0].origin.truncate(),
-            detours: data[..REACH_BYTES].to_vec(),
+        let lights = &material.lighting.dynamic[..material.lighting.dynamic_count as usize];
+        assert_eq!(data.len(), (lights.len() * REACH_BYTES).max(4));
+        lights
+            .iter()
+            .zip(data.chunks(REACH_BYTES))
+            .map(|(light, detours)| Reach {
+                origin: light.origin.truncate(),
+                detours: detours.to_vec(),
+            })
+            .collect()
+    }
+
+    fn first_reach(app: &App) -> Reach {
+        reaches(app).remove(0)
+    }
+
+    fn air() -> Chunk {
+        Chunk::filled(defaria_core::content::BlockState::AIR)
+    }
+
+    /// The test app with chunks of air at `coords`, and a light of
+    /// `levels` at `at`.
+    fn lit_app(coords: &[IVec3], levels: f32, at: Vec3) -> (App, Entity) {
+        let mut app = app();
+        app.add_plugins(defaria_core::testing::ChunkMapPlugin);
+        for &coord in coords {
+            defaria_core::testing::insert_chunk(&mut app, coord, air());
         }
+        let light = app
+            .world_mut()
+            .spawn((
+                DynamicLight {
+                    levels: Vec3::splat(levels),
+                    on: true,
+                },
+                Transform::from_translation(at),
+            ))
+            .id();
+        app.update();
+        (app, light)
     }
 
     /// A light's reach goes to the shader, and is spread again when the
@@ -526,21 +596,7 @@ mod tests {
     /// behind it.
     #[test]
     fn a_wall_put_up_shuts_the_light_out() {
-        let mut app = app();
-        app.add_plugins(defaria_core::testing::ChunkMapPlugin);
-        let chunk = defaria_core::testing::insert_chunk(
-            &mut app,
-            IVec3::ZERO,
-            Chunk::filled(defaria_core::content::BlockState::AIR),
-        );
-        app.world_mut().spawn((
-            DynamicLight {
-                levels: Vec3::splat(14.0),
-                on: true,
-            },
-            Transform::from_xyz(8.5, 8.5, 8.5),
-        ));
-        app.update();
+        let (mut app, _) = lit_app(&[IVec3::ZERO], 14.0, Vec3::splat(8.5));
         let reach = first_reach(&app);
         assert_eq!(reach.origin, IVec3::splat(8 - REACH_CENTRE));
         let behind = IVec3::new(12, 8, 8);
@@ -548,6 +604,11 @@ mod tests {
         // Nothing beyond the chunk is loaded, so a wall across it at x = 10
         // closes the light in.
         let stone = defaria_core::content::block("stone");
+        let chunk = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO))
+            .unwrap();
         let mut voxels = app.world_mut().get_mut::<Chunk>(chunk).unwrap();
         for y in 0..16 {
             for z in 0..16 {
@@ -558,6 +619,128 @@ mod tests {
         let reach = first_reach(&app);
         assert_eq!(reach.at(behind), UNREACHED);
         assert_eq!(reach.at(IVec3::new(9, 8, 8)), 0);
+    }
+
+    /// A light that moves into another voxel is spread again from there.
+    #[test]
+    fn a_light_that_moves_is_spread_from_where_it_went() {
+        let (mut app, light) = lit_app(&[IVec3::ZERO], 6.0, Vec3::splat(2.5));
+        let far = IVec3::new(12, 2, 2);
+        assert_eq!(first_reach(&app).at(far), UNREACHED, "out of its reach");
+        app.world_mut()
+            .get_mut::<Transform>(light)
+            .unwrap()
+            .translation = Vec3::new(10.5, 2.5, 2.5);
+        app.update();
+        let reach = first_reach(&app);
+        assert_eq!(
+            reach.origin,
+            IVec3::new(10, 2, 2) - IVec3::splat(REACH_CENTRE)
+        );
+        assert_eq!(reach.at(far), 0);
+    }
+
+    /// A light that brightens reaches farther.
+    #[test]
+    fn a_brighter_light_is_spread_farther() {
+        let (mut app, light) = lit_app(&[IVec3::ZERO], 4.0, Vec3::splat(2.5));
+        let far = IVec3::new(11, 2, 2);
+        assert_eq!(first_reach(&app).at(far), UNREACHED);
+        app.world_mut()
+            .get_mut::<DynamicLight>(light)
+            .unwrap()
+            .levels = Vec3::splat(14.0);
+        app.update();
+        assert_eq!(first_reach(&app).at(far), 0);
+    }
+
+    /// A chunk that loads in a light's box is spread into, and one that
+    /// goes is dark again.
+    #[test]
+    fn a_light_is_spread_into_chunks_as_they_load() {
+        let (mut app, _) = lit_app(&[IVec3::ZERO], 14.0, Vec3::new(14.5, 8.5, 8.5));
+        let across = IVec3::new(18, 8, 8);
+        assert_eq!(first_reach(&app).at(across), UNREACHED, "not loaded");
+        defaria_core::testing::insert_chunk(&mut app, IVec3::X, air());
+        app.update();
+        assert_eq!(first_reach(&app).at(across), 0);
+        let chunk = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::X))
+            .unwrap();
+        app.world_mut()
+            .resource_mut::<ChunkMap>()
+            .remove(ChunkCoord(IVec3::X));
+        app.world_mut().despawn(chunk);
+        app.update();
+        assert_eq!(first_reach(&app).at(across), UNREACHED, "gone again");
+    }
+
+    /// Other content, so other light rules, spreads every light again.
+    #[test]
+    fn new_content_spreads_the_lights_again() {
+        let (mut app, _) = lit_app(&[IVec3::ZERO], 14.0, Vec3::splat(8.5));
+        let stone = defaria_core::content::block("stone");
+        let chunk = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO))
+            .unwrap();
+        app.world_mut()
+            .get_mut::<Chunk>(chunk)
+            .unwrap()
+            .set(10, 8, 8, stone);
+        app.update();
+        assert_eq!(first_reach(&app).at(IVec3::new(10, 8, 8)), UNREACHED);
+        // Every block see-through: light goes through stone.
+        let mut content = defaria_core::content::fixture().clone();
+        for state in &mut content.states {
+            state.render = defaria_core::content::Render::Cutout;
+        }
+        app.insert_resource(content);
+        app.update();
+        assert_eq!(first_reach(&app).at(IVec3::new(10, 8, 8)), 0);
+    }
+
+    /// Several lights' boxes go to the shader in the order the lights are,
+    /// each the light's own.
+    #[test]
+    fn each_light_drawn_has_its_own_box() {
+        let (mut app, _) = lit_app(&[IVec3::ZERO], 14.0, Vec3::splat(3.5));
+        app.world_mut().spawn((
+            DynamicLight {
+                levels: Vec3::splat(14.0),
+                on: true,
+            },
+            Transform::from_xyz(12.5, 3.5, 3.5),
+        ));
+        // A wall between them, so each one's box differs.
+        let stone = defaria_core::content::block("stone");
+        let chunk = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO))
+            .unwrap();
+        let mut voxels = app.world_mut().get_mut::<Chunk>(chunk).unwrap();
+        for y in 0..16 {
+            for z in 0..16 {
+                voxels.set(8, y, z, stone);
+            }
+        }
+        app.update();
+        let reaches = reaches(&app);
+        assert_eq!(reaches.len(), 2);
+        for reach in reaches {
+            let light = reach.origin + IVec3::splat(REACH_CENTRE);
+            assert_eq!(reach.at(light), 0, "lit where it is");
+            let other = if light.x < 8 {
+                IVec3::new(12, 3, 3)
+            } else {
+                IVec3::new(3, 3, 3)
+            };
+            assert_eq!(reach.at(other), UNREACHED, "not past the wall");
+        }
     }
 
     /// The levels of the local player's item light, if it has one.

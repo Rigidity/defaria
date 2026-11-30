@@ -17,17 +17,21 @@ each voxel's *detour*: how much more the light lost getting there than
 the straight line along the axes, or that it doesn't get there. The
 boxes go to the shader in a storage buffer (half a megabyte with every
 light drawn), which takes the detour off the light's level less its
-straight distance, blended across a face toward its neighbours only
-ever darker. A light is spread again when it moves into another voxel,
-its levels change, or a chunk its box covers changes or loads; about a
-millisecond and a half each in a dev build, on the main thread.
+straight distance, blended across a face with its neighbours as the
+mesher blends block light, leaving out voxels it doesn't reach. A light
+is spread again when it moves into another voxel,
+its levels change, or a chunk its box covers changes or loads, and
+uploaded again only if that changed its reach; about a millisecond and
+a half each in a dev build, on the main thread.
 
 **What's wrong with it.** Light crossing a voxel border recomputes the
 whole box and uploads every light's again, and every chunk change near
-a light (water flowing, say) does too, so many moving lights near
-flowing water cost several milliseconds a frame. The detour is a whole
-number of levels a voxel, so the edge of a shadow is as blocky as
-block light's, smoothed only across a face. Lights past the nearest
+a light (water flowing, say) spreads it again, so many moving lights
+near flowing water cost several milliseconds a frame. The detour is a
+whole number of levels a voxel, so the edge of a shadow is as blocky
+as block light's, smoothed only across a face. Faces turned away from
+a light get none of it, unlike block light, which lights every face of
+a voxel it reaches. Lights past the nearest
 `MAX_DYNAMIC_LIGHTS` aren't drawn at all.
 
 **What should replace it.** Spreading on a task, or only the part of

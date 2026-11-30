@@ -31,10 +31,6 @@ pub const MAX_MODEL_FACES: usize = 1 << FACE_BITS;
 /// texture.
 pub const FACE_WORDS: usize = 24;
 
-/// The bit of a face's texture word that says it's lit from the voxel in
-/// front of it ([`ModelFace::lit_from_front`]).
-pub const LIT_FROM_FRONT: u32 = 1 << 31;
-
 /// One entry: a model face as the shader reads it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModelFace {
@@ -43,12 +39,8 @@ pub struct ModelFace {
     pub positions: [Vec3; 4],
     pub uvs: [Vec2; 4],
     pub normal: Vec3,
-    /// The texture's index, below [`LIT_FROM_FRONT`].
+    /// The texture's index.
     pub texture: u32,
-    /// Whether it's lit from the voxel in front of it, rather than its
-    /// own, as the mesher lights it (`build::shade_face`): an axis-aligned
-    /// face on its block's boundary. The shader's dynamic light goes by it.
-    pub lit_from_front: bool,
     /// Whether it has three corners rather than four. The shader needn't
     /// know: a triangle has no twist (see [`super::packed`]).
     pub triangle: bool,
@@ -62,9 +54,6 @@ impl ModelFace {
             uvs: std::array::from_fn(|i| corner(i).uv),
             normal: face.normal,
             texture: face.layer,
-            lit_from_front: face.cull.is_some()
-                && face.normal.round() == face.normal
-                && face.normal.abs().element_sum() == 1.0,
             triangle: face.vertices.len() == 3,
         }
     }
@@ -78,12 +67,7 @@ impl ModelFace {
             words[16 + i] = uv.y.to_bits();
         }
         words[20..23].copy_from_slice(&self.normal.to_array().map(f32::to_bits));
-        words[23] = self.texture
-            | if self.lit_from_front {
-                LIT_FROM_FRONT
-            } else {
-                0
-            };
+        words[23] = self.texture;
         words
     }
 }
@@ -336,7 +320,6 @@ mod tests {
             ],
             normal: Vec3::NEG_Y,
             texture: 7,
-            lit_from_front: true,
             triangle: false,
         };
         let words = face.words();
@@ -345,6 +328,6 @@ mod tests {
         assert_eq!(f(words[7]), 0.3);
         assert_eq!(f(words[17]), 0.4);
         assert_eq!([f(words[20]), f(words[21]), f(words[22])], [0.0, -1.0, 0.0]);
-        assert_eq!(words[23], 7 | 1 << 31);
+        assert_eq!(words[23], 7);
     }
 }

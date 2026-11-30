@@ -29,11 +29,13 @@ pub const REACH_BYTES: usize = REACH_SIZE * REACH_SIZE * REACH_SIZE;
 /// The detour of a voxel the light doesn't reach.
 pub const UNREACHED: u8 = u8::MAX;
 
-/// How far the shader may measure past a voxel's middle: from the light,
-/// anywhere in its own voxel, to the middle of the front of a face, half a
-/// voxel off another's. A voxel that close to the edge of the light's
-/// reach is still spread to.
-const SLACK: f32 = 1.5;
+/// How much nearer the shader may measure a light than the spread does,
+/// voxel middle to voxel middle: the light anywhere in its own voxel
+/// (√3/2), the point it measures to anywhere across the face's voxel
+/// (√2/2), and half a voxel more for a face lit from the voxel behind its
+/// point (the back of a double-sided face). A voxel that near the edge of
+/// the light's reach is still spread to.
+const SLACK: f32 = 2.1;
 
 /// A light's detours, around the voxel it's in.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +48,7 @@ pub struct Reach {
 
 impl Reach {
     /// The detour at world voxel `pos`: [`UNREACHED`] outside the box.
+    #[cfg(test)]
     pub fn at(&self, pos: IVec3) -> u8 {
         index(pos - self.origin).map_or(UNREACHED, |i| self.detours[i])
     }
@@ -172,6 +175,9 @@ mod tests {
         // Diagonally, 9 blocks away in a straight line but 21 along the
         // axes: in reach, with no detour.
         assert_eq!(reach.at(IVec3::new(7, 7, 7)), 0);
+        // At the edge of its reach, kept for the shader's nearer measure
+        // (`SLACK`), and cut at the box's.
+        assert_eq!(reach.at(IVec3::new(15, 0, 0)), 0);
         assert_eq!(reach.at(IVec3::new(0, 0, 16)), UNREACHED);
         assert_eq!(reach.at(IVec3::new(12, 12, 0)), UNREACHED);
     }

@@ -4,9 +4,10 @@
 // A dynamic light is measured like block light, from where it is: its
 // level less its distance, less its detour at the voxel a face is lit
 // from (the voxel in front of a face on its block's boundary, else its
-// own, as the mesher picks), which says how much farther it had to go to
-// get there than straight, through the voxels by block light's rules, or
-// that it doesn't (see crates/defaria_client/src/dynamic_light/reach.rs).
+// own, as the mesher picks and flags in the vertex: LIT_FROM_FRONT). The
+// detour says how much farther the light had to go to get there than
+// straight, through the voxels by block light's rules, or that it
+// doesn't get there (see crates/defaria_client/src/dynamic_light/reach.rs).
 // So it stops at walls and goes around corners.
 //
 // Bindings must match `VoxelMaterial` in crates/defaria_client/src/voxel_material.rs, and the
@@ -98,11 +99,6 @@ struct ModelFace {
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var<storage, read> faces: array<ModelFace>;
-// A face's texture word's bit saying it's lit from the voxel in front of
-// it, and the bits that are the texture. As `LIT_FROM_FRONT` in
-// crates/defaria_client/src/meshing/model_faces.rs.
-const LIT_FROM_FRONT: u32 = 0x80000000u;
-const TEXTURE_BITS: u32 = 0x7fffffffu;
 
 // Each dynamic light's detours, a box after another in the lights' order:
 // REACH_SIZE voxels a side, x fastest, then y, then z, a byte each, packed
@@ -110,7 +106,7 @@ const TEXTURE_BITS: u32 = 0x7fffffffu;
 // crates/defaria_client/src/dynamic_light/reach.rs.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<storage, read> reach: array<u32>;
 const REACH_SIZE: i32 = 32;
-const REACH_WORDS: u32 = 8192u;
+const REACH_WORDS: u32 = u32(REACH_SIZE * REACH_SIZE * REACH_SIZE) / 4u;
 // The detour of a voxel a light doesn't reach.
 const UNREACHED: f32 = 255.0;
 
@@ -130,6 +126,7 @@ const CORNER: vec3<u32> = vec3<u32>(2u, 26u, 2u);
 const BACK: vec3<u32> = vec3<u32>(2u, 28u, 1u);
 const FLOWING: vec3<u32> = vec3<u32>(2u, 29u, 1u);
 const WRAPPED: vec3<u32> = vec3<u32>(2u, 30u, 1u);
+const LIT_FROM_FRONT: vec3<u32> = vec3<u32>(2u, 31u, 1u);
 const FACE: vec3<u32> = vec3<u32>(3u, 0u, 16u);
 const HEIGHT: vec3<u32> = vec3<u32>(3u, 16u, 16u);
 // A block's height in HEIGHT's steps.
@@ -255,9 +252,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.occlusion = f32(field(words, AO));
     out.occlusion_twist = signed_field(words, AO_TWIST);
     let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u);
-    let texture = faces[face].texture;
-    out.face = vec2<u32>(texture & TEXTURE_BITS, flags);
-    let front = select(vec3<f32>(0.0), round(normal), (texture & LIT_FROM_FRONT) != 0u);
+    out.face = vec2<u32>(faces[face].texture, flags);
+    let front = select(vec3<f32>(0.0), round(normal), field(words, LIT_FROM_FRONT) != 0u);
     let lit = mesh_position_local_to_world(world_from_local, vec4<f32>(voxel + 0.5 + front, 1.0));
     out.lit_voxel = vec3<i32>(floor(lit.xyz));
     out.flow = vertex.flow;
@@ -294,11 +290,12 @@ fn detour_at(light: u32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
 
 // Dynamic light `light`'s detour where `front` is (half a block in front
 // of a face), in the voxel `voxel` the face is lit from: that voxel's,
-// blended toward its neighbours' across the face's plane, as the mesher
-// blends block light between a face's corners, but only ever darker, so
-// light never gets past a wall at its edge. Neighbours the light doesn't
-// reach (solid blocks) are left out of the blend. UNREACHED if it doesn't
-// reach the voxel itself.
+// blended bilinearly with its neighbours' across the face's plane, as the
+// mesher blends block light between a face's corners, so a shadow's edge
+// is soft. As the mesher does, neighbours the light doesn't reach (solid
+// blocks) are left out, and so is the diagonal one when neither between
+// is reached, so light doesn't round a wall's corner. UNREACHED if it
+// doesn't reach the voxel itself.
 fn detour(light: u32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, normal: vec3<f32>) -> f32 {
     let own = detour_at(light, origin, voxel);
     let axis = abs(normal);
@@ -315,16 +312,21 @@ fn detour(light: u32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, nor
     let tb = abs(dot(offset, vec3<f32>(b)));
     var total = own * (1.0 - ta) * (1.0 - tb);
     var weight = (1.0 - ta) * (1.0 - tb);
-    let taps = array<vec3<i32>, 3>(toward * a, toward * b, toward * (a + b));
+    let along_a = detour_at(light, origin, voxel + toward * a);
+    let along_b = detour_at(light, origin, voxel + toward * b);
+    var diagonal = UNREACHED;
+    if along_a < UNREACHED || along_b < UNREACHED {
+        diagonal = detour_at(light, origin, voxel + toward * (a + b));
+    }
+    let taps = array<f32, 3>(along_a, along_b, diagonal);
     let weights = array<f32, 3>(ta * (1.0 - tb), (1.0 - ta) * tb, ta * tb);
     for (var t = 0u; t < 3u; t = t + 1u) {
-        let d = detour_at(light, origin, voxel + taps[t]);
-        if d < UNREACHED {
-            total = total + d * weights[t];
+        if taps[t] < UNREACHED {
+            total = total + taps[t] * weights[t];
             weight = weight + weights[t];
         }
     }
-    return max(own, total / weight);
+    return total / weight;
 }
 
 // Red, green and blue levels from the dynamic lights, measured like block

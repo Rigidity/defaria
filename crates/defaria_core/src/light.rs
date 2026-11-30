@@ -11,7 +11,7 @@ use crate::world::{Chunk, ChunkArray};
 
 mod table;
 
-pub use table::{ALL_DIRECTIONS, DIRECTIONS, DOWN, LightTable, Lit, opposite};
+pub use table::{DIRECTIONS, DOWN, LightTable, Lit, opposite};
 
 /// The sky's channel in a [`Light`]; red, green and blue follow it.
 pub const SKY: usize = 0;

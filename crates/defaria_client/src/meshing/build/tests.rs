@@ -1569,3 +1569,39 @@ fn wires_go_over_to_the_surface_that_wins() {
     // on the floor and two arms on it, then the floor wire's core and arm.
     assert_eq!(cutout(floor), 6 + 5 + 6 + 5 + 5 + 6 + 5);
 }
+
+/// Each quad's corners and whether its first vertex says it's lit from
+/// the voxel in front of it.
+fn lit_from_front(mesh: &Mesh) -> Vec<(Vec<Vec3>, bool)> {
+    let Some(VertexAttributeValues::Uint32x4(words)) = mesh.attribute(ATTRIBUTE_PACKED) else {
+        panic!("packed vertices");
+    };
+    let positions = vec3s(mesh, Mesh::ATTRIBUTE_POSITION);
+    positions
+        .chunks(4)
+        .zip(words.chunks(4))
+        .map(|(quad, words)| {
+            (
+                quad.to_vec(),
+                packed::Vertex::unpack(words[0]).lit_from_front,
+            )
+        })
+        .collect()
+}
+
+/// A face on its block's boundary is flagged lit from the voxel in front
+/// of it, as the mesher shades it, and one inside its voxel (a bottom
+/// slab's top) isn't, so the shader's dynamic lights read the same voxel
+/// for it as the baked light came from.
+#[test]
+fn faces_say_which_voxel_lights_them() {
+    let mut chunk = Chunk::default();
+    chunk.set(5, 5, 5, block("stone"));
+    chunk.set(8, 5, 5, block_with("stone_slab", &[("half", "bottom")]));
+    let quads = lit_from_front(&mesh(&chunk, air));
+    assert_eq!(quads.len(), 12);
+    for (quad, front) in quads {
+        let slab_top = quad.iter().all(|p| p.y == 5.5);
+        assert_eq!(front, !slab_top, "{quad:?}");
+    }
+}

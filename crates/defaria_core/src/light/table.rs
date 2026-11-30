@@ -54,17 +54,17 @@ impl LightTable {
         }
     }
 
-    pub fn filter(&self, state: BlockState) -> u8 {
+    fn filter(&self, state: BlockState) -> u8 {
         self.filter.get(state.0 as usize).copied().unwrap_or(0)
     }
 
-    pub fn room(&self, state: BlockState) -> u16 {
+    fn room(&self, state: BlockState) -> u16 {
         self.room.get(state.0 as usize).copied().unwrap_or(0)
     }
 
     /// Whether `voxel` holds fluid that doesn't fill the room its block
     /// leaves: what's in the voxel sticks out of it.
-    pub fn part_full(&self, voxel: Lit) -> bool {
+    fn part_full(&self, voxel: Lit) -> bool {
         !voxel.fluid.is_air() && voxel.amount < self.room(voxel.block)
     }
 
@@ -73,7 +73,7 @@ impl LightTable {
     /// fills, rounded. A film takes off none, a voxel nearly full all of
     /// it, as a full one would; 0 for a full voxel, whose fluid dims the
     /// light coming in instead (see [`LightTable::entering`]).
-    pub fn part_full_dim(&self, voxel: Lit) -> u8 {
+    fn part_full_dim(&self, voxel: Lit) -> u8 {
         if !self.part_full(voxel) {
             return 0;
         }
@@ -110,7 +110,7 @@ impl LightTable {
     }
 
     /// The sides `state` closes, as [`LightTable::closed`] bits.
-    pub fn closed_bits(&self, state: BlockState) -> u8 {
+    fn closed_bits(&self, state: BlockState) -> u8 {
         self.closed.get(state.0 as usize).copied().unwrap_or(0)
     }
 
@@ -148,7 +148,7 @@ impl LightTable {
     /// what part-full fluid in it filters out by how full it is. Beyond a
     /// voxel nearly full, light is as it would be if it were full; beyond
     /// a film, as if it weren't there.
-    pub fn spreading(&self, voxel: Lit, level: u8) -> u8 {
+    fn spreading(&self, voxel: Lit, level: u8) -> u8 {
         level.saturating_sub(self.part_full_dim(voxel))
     }
 
@@ -236,6 +236,7 @@ pub struct Lit {
     pub amount: u16,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl From<BlockState> for Lit {
     /// A voxel of `block` alone, with no fluid.
     fn from(block: BlockState) -> Self {
@@ -260,7 +261,7 @@ impl Lit {
 }
 
 /// [`LightTable::closed`] bits for every side.
-pub const ALL_DIRECTIONS: u8 = (1 << DIRECTIONS.len()) - 1;
+const ALL_DIRECTIONS: u8 = (1 << DIRECTIONS.len()) - 1;
 
 /// The index in [`DIRECTIONS`] of the opposite direction.
 pub const fn opposite(direction: usize) -> usize {
