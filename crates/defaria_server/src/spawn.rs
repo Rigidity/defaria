@@ -206,6 +206,7 @@ mod tests {
         slabs: HashSet<IVec3>,
         fluid: HashSet<IVec3>,
         loaded_below: Option<i32>,
+        unloaded_below: Option<i32>,
         west_unloaded: bool,
     }
 
@@ -217,6 +218,7 @@ mod tests {
     impl Shapes for Blocks {
         fn shape(&self, block: IVec3) -> Option<Cow<'_, [BlockBox]>> {
             if self.loaded_below.is_some_and(|top| block.y >= top)
+                || self.unloaded_below.is_some_and(|bottom| block.y < bottom)
                 || (self.west_unloaded && block.x < 0)
             {
                 return None;
@@ -283,6 +285,15 @@ mod tests {
         assert_eq!(blocks.find(0.0, 54.4, 0.0), at(0.0, 15.0, 0.0));
     }
 
+    /// A body whose side is on a block's edge doesn't reach into the
+    /// block beyond: water there isn't under it.
+    #[test]
+    fn up_to_a_blocks_edge_but_not_beyond() {
+        let mut blocks = Blocks::ground(0, 15);
+        blocks.fluid.extend((15..20).map(|y| IVec3::new(1, y, 0)));
+        assert_eq!(blocks.find(0.7, 54.4, 0.5), at(0.7, 15.0, 0.5));
+    }
+
     /// Inside a hill, the ground is its top, not a cave below.
     #[test]
     fn from_inside_a_hill_up_to_its_top() {
@@ -329,6 +340,12 @@ mod tests {
         // A neighbouring chunk the body reaches into.
         let blocks = Blocks {
             west_unloaded: true,
+            ..Blocks::ground(0, 15)
+        };
+        assert_eq!(blocks.find(0.0, 54.4, 0.0), Ground::Loading);
+        // Loaded where it is, but not below, where it'd come to rest.
+        let blocks = Blocks {
+            unloaded_below: Some(20),
             ..Blocks::ground(0, 15)
         };
         assert_eq!(blocks.find(0.0, 54.4, 0.0), Ground::Loading);

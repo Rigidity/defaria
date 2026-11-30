@@ -23,9 +23,10 @@ height deep. Health comes back by itself, 1 a second after 8 seconds
 unhurt. At no health a player dies: everyone is told how, their screen
 says so, and **Respawn** brings them back where new players start, full,
 with everything they carried. New and respawning players are put on the
-ground at the start's column once it loads (`defaria_server::spawn`),
-the highest surface with room there, and their falls don't count until
-then.
+ground at the start once it loads (`defaria_server::spawn`): where
+their body comes to rest, dropped from the first place with room at or
+above the start, or on the top of a fluid on the way down; their falls
+don't count until then, and with no ground within reach they wait.
 
 **What's wrong with it.**
 - The numbers (most health, the safe fall, damage a block, regeneration)
@@ -37,9 +38,11 @@ then.
 - Dying costs nothing: what the player carried stays with them, since
   there are no dropped items to leave behind. And they respawn where new
   players start, not at a bed or a base.
-- The start is a fixed column, and its ground is whatever is highest
-  there: the top of a tree, or the sea. A world should pick a spawn
-  point that suits a new player, and remember it.
+- The start is a fixed place, and its ground is whatever is under it:
+  the top of a tree or a pillar someone built, or the sea's top, where
+  the player then sinks (and in lava, once lava hurts, would die). A
+  world should pick a spawn point that suits a new player, and
+  remember it.
 - A player saved dead is told only that they died, not how: the cause
   isn't saved.
 - Only falls hurt. Lava, drowning, creatures and the planets' hazards

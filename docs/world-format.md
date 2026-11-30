@@ -115,7 +115,8 @@ player and on any server.
   name: "Player",     // what they were called, for people reading this
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
-  // a player who's never been anywhere.
+  // a player who's never been anywhere, or who left before they were put
+  // on the ground where players start.
   position: {
     feet: [64.5, 54.38, 92.5],
     flying: false,

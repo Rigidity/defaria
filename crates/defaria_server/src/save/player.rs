@@ -45,8 +45,8 @@ pub struct PlayerFile {
     /// reading the file (who they are is the file's name).
     #[serde(default)]
     pub name: String,
-    /// Where they were, if they've been anywhere: a new player starts
-    /// where new players do.
+    /// Where they were, if they've been anywhere (and been put on the
+    /// ground at the start): otherwise they start where new players do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<SavedPosition>,
     /// Creative or survival: what they play in when they come back.
