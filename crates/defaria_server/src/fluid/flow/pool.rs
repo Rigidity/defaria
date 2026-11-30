@@ -77,8 +77,12 @@ struct Column {
     /// Whether there's a drop beside its top cell: open space a fluid there
     /// would fall into.
     drop: bool,
-    /// Whether it's a heap of fallen fluid: a block or more higher than
-    /// open space beside its bottom.
+    /// Whether there's open space beside its bottom, below its top.
+    open_bottom: bool,
+    /// Whether it's a heap of fallen fluid: with open space beside its
+    /// bottom, joined to a column whose floor is two or more higher (the
+    /// lake it fell from), not to one on the same bed (a lake's edge by a
+    /// channel).
     heap: bool,
 }
 
@@ -116,8 +120,10 @@ fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) 
     let stack = plan.stack(cells, kind, pos)?;
     let stack = plan.stack_at(stack);
     let open = |pos: IVec3| matches!(cells.cell(pos), Some(Cell::Open(_)));
+    // Open space beside its bottom, below its top: it may be a heap (see
+    // `find`).
     let bottom = stack.floor.y..(stack.floor.y + 2).min(stack.top);
-    let heap = bottom
+    let open_bottom = bottom
         .flat_map(|y| SIDES.map(|side| stack.floor.with_y(y) + side))
         .any(open);
     let top = stack.floor.with_y(stack.top);
@@ -142,7 +148,8 @@ fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) 
         head: stack.surface,
         room: ceiling as i64 * UNIT - base,
         drop,
-        heap,
+        open_bottom,
+        heap: false,
     })
 }
 
@@ -226,6 +233,14 @@ fn find(
                 if !found.neighbours[here].contains(&next) {
                     found.neighbours[here].push(next);
                     found.neighbours[next].push(here);
+                }
+                // The lower of two columns whose floors are two or more apart,
+                // with open space beside its bottom, is a heap under a fall.
+                for (low, high) in [(here, next), (next, here)] {
+                    let (a, b) = (found.columns[low], found.columns[high]);
+                    if a.open_bottom && a.floor.y + 2 <= b.floor.y {
+                        found.columns[low].heap = true;
+                    }
                 }
             }
         }
@@ -586,9 +601,13 @@ pub fn would_level(
     levels
 }
 
-/// How many steps a body bigger than [`SMALL`] found nearly level (all but
-/// a few of its columns moving by a ripple or less) is left before it's
-/// levelled again: a leak from a lake or the
+/// The most columns of a body moving by more than a ripple in a step for
+/// it to count as nearly level (see [`CALM_STEPS`]).
+pub const CALM_BUSY: usize = 4;
+
+/// How many steps a body bigger than [`SMALL`] found level or nearly (no
+/// more than [`CALM_BUSY`] of its columns moving by more than a ripple) is
+/// left before it's levelled again: a leak from a lake or the
 /// sea touches it every step, and levelling all of it each time for a unit
 /// or two cost as much as the body is big.
 pub const CALM_STEPS: u32 = 8;
@@ -678,20 +697,21 @@ pub fn level_bodies_calmly(
             levelled_cells += found.cells;
         }
         let moved = level_found(&found, kind, share, fluid.ripple as i64, sea);
-        // A body bigger than a small one, found nearly level (all but a
-        // thirty-second of its columns moving by a ripple or less, as when
-        // it only feeds a leak): left alone a few steps, its moves now
-        // made. (Small ones cost little, and settle sooner levelled every
-        // step.)
+        // A body bigger than a small one, found level or nearly (no more
+        // than a few of its columns moving by more than a ripple, as when
+        // it only feeds a leak, or a leak was just stopped): left alone a
+        // few steps, its moves now made, and the stacks just past it too.
+        // (A channel filling from it keeps hundreds of columns moving. Small
+        // bodies cost little, and settle sooner levelled every step.)
         let ripple = fluid.ripple as i64;
         let busy = moved
             .iter()
             .filter(|&&(c, head, _)| (head - c.head).abs() > ripple)
             .count();
-        if found.cells > SMALL && !moved.is_empty() && busy * 32 <= found.columns.len() {
+        if found.cells > SMALL && busy <= CALM_BUSY {
             let until = round.wrapping_add(CALM_STEPS);
-            calm.0
-                .extend(found.columns.iter().map(|c| (c.floor, until)));
+            let around = found.columns.iter().chain(&found.frontier);
+            calm.0.extend(around.map(|c| (c.floor, until)));
         }
         levelled.extend(moved);
     }
@@ -751,6 +771,7 @@ mod tests {
             head,
             room: UNIT,
             drop: false,
+            open_bottom: false,
             heap: false,
         }
     }
@@ -1380,9 +1401,9 @@ mod tests {
         );
     }
 
-    /// A big body levelled nearly level (all but a column or two moving by a
-    /// ripple or less, as when it feeds a leak) is left alone for a few
-    /// steps: its stacks wait, and step again.
+    /// A big body levelled nearly level (a column or two moving by more
+    /// than a ripple, as when it feeds a leak) is left alone for a few
+    /// steps: its stacks wait, and step again. One found level is too.
     #[test]
     fn a_big_body_nearly_level_is_left_alone_a_while() {
         let mut grid = big_body(100);
@@ -1412,6 +1433,43 @@ mod tests {
             later,
         );
         assert!(!after.writes.is_empty(), "levelled again after a while");
+        // Level now, found again: left alone too.
+        let mut level = big_body(100);
+        for x in 0..100 {
+            for z in 0..100 {
+                level.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 500, FULL_FLUID));
+            }
+        }
+        let mut calm = Calm::default();
+        let found = level_bodies_calmly(&level, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        assert!(found.writes.is_empty());
+        let again = level_bodies_calmly(&level, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
+        assert_eq!(again.waiting, [IVec3::ZERO], "a level body waits too");
+    }
+
+    /// A lake bigger than a small one, opened into a channel, isn't left
+    /// alone while the channel fills: its hundreds of columns moving keep
+    /// it levelled every step.
+    #[test]
+    fn a_big_lake_filling_a_channel_isnt_left_alone() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(79, 4, 79));
+        super::super::tests::flood(&mut grid, IVec3::ZERO, IVec3::new(79, 3, 79));
+        let channel: Vec<IVec3> = (80..120)
+            .flat_map(|x| (39..42).map(move |z| IVec3::new(x, 0, z)))
+            .collect();
+        for &pos in &channel {
+            grid.open(pos, pos + IVec3::new(0, 4, 0));
+            grid.set(pos, Cell::Fluid(WATER, 500, FULL_FLUID));
+        }
+        let mut calm = Calm::default();
+        level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        let again = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
+        assert!(
+            again.waiting.is_empty() && !again.writes.is_empty(),
+            "{:?}",
+            again.waiting
+        );
     }
 
     /// Regions of a sea are counted in cells, not columns: one three deep
