@@ -671,11 +671,28 @@ impl Editor {
                 changed = true;
             }
         }
-        if self
-            .open
-            .as_ref()
-            .is_some_and(|file| !self.project.contains(file) && !self.docs.contains_key(file))
-        {
+        self.images
+            .retain(|file, image| project.contains(file) || image.dirty());
+        for image in self.images.values_mut() {
+            if image.dirty() {
+                continue;
+            }
+            let Ok(bytes) = fs::read(project.path_of(&image.file)) else {
+                continue;
+            };
+            // Saved elsewhere, such as in Aseprite.
+            if bytes != image.disk
+                && let Ok(read) = ImageDoc::read(image.file.clone(), bytes)
+            {
+                *image = read;
+                changed = true;
+            }
+        }
+        if self.open.as_ref().is_some_and(|file| {
+            !self.project.contains(file)
+                && !self.docs.contains_key(file)
+                && !self.images.contains_key(file)
+        }) {
             self.open = None;
         }
         self.generation += changed as u64;
