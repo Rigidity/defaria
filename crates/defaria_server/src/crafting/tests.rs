@@ -180,3 +180,103 @@ fn a_queue_refunds_everything() {
     };
     assert_eq!(sorted(&back), sorted(&before));
 }
+
+/// A queue holds at most [`MAX_JOBS`] jobs: a request past it takes
+/// nothing and queues nothing.
+#[test]
+fn a_full_queue_takes_no_more() {
+    let content = fixture();
+    let items = items(content);
+    let mut inventory = Inventory::new();
+    inventory.add(content, ItemStack::new(items.log, MAX_JOBS as u32 + 5));
+    let mut queue = CraftingQueue::default();
+    let planks = "fixture:planks[wood=fixture:oak]";
+    for _ in 0..MAX_JOBS {
+        assert_eq!(queue.request(content, &mut inventory, planks, 1), 1);
+    }
+    let before = inventory.clone();
+    assert_eq!(queue.request(content, &mut inventory, planks, 1), 0);
+    assert_eq!(inventory, before);
+    assert_eq!(queue.jobs.len(), MAX_JOBS);
+}
+
+/// Cancelling the one recipe a job has left, partway through its
+/// intermediate steps, cancels the job: what it took and what it made so
+/// far come back.
+#[test]
+fn cancelling_the_last_unit_cancels_the_job() {
+    let content = fixture();
+    let items = items(content);
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    queue.request(content, &mut inventory, PICKAXE, 1);
+    let id = queue.jobs[0].id;
+    // The planks are made; the sticks are under way.
+    for _ in 0..15 {
+        queue.tick(content, &mut inventory);
+    }
+    assert!(queue.cancel(content, &mut inventory, id, false));
+    assert!(queue.jobs.is_empty());
+    assert_eq!(inventory.count(items.stone), 10);
+    assert_eq!(inventory.count(items.log), 4);
+    assert_eq!(inventory.count(items.planks), 4);
+}
+
+/// The last step waits for room for what's left over too: the leftover
+/// sticks and planks never take the player past their weight limit.
+#[test]
+fn leftovers_wait_for_room_too() {
+    let content = fixture();
+    let items = items(content);
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    queue.request(content, &mut inventory, PICKAXE, 1);
+    // Room for the pickaxe alone.
+    let pickaxe = ItemStack::new(items.pickaxe, 1).weight(content);
+    inventory.max_weight = Some(inventory.weight(content) + pickaxe);
+    for _ in 0..100 {
+        queue.tick(content, &mut inventory);
+    }
+    assert!(queue.views()[0].blocked);
+    assert_eq!(inventory.count(items.pickaxe), 0);
+    inventory.max_weight = None;
+    queue.tick(content, &mut inventory);
+    assert!(queue.jobs.is_empty());
+    assert_eq!(inventory.count(items.pickaxe), 1);
+}
+
+/// Switching to creative cancels the queue, giving back what it took.
+#[test]
+fn creative_cancels_the_queue() {
+    let content = fixture();
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(content.clone())
+        .add_systems(Update, cancel_in_creative);
+    let mut inventory = inventory(content);
+    let before = inventory.clone();
+    let mut queue = CraftingQueue::default();
+    queue.request(content, &mut inventory, PICKAXE, 2);
+    let player = app
+        .world_mut()
+        .spawn((inventory, queue, GameMode::Survival))
+        .id();
+    app.update();
+    assert_eq!(
+        app.world().get::<CraftingQueue>(player).unwrap().jobs.len(),
+        1
+    );
+    *app.world_mut().get_mut::<GameMode>(player).unwrap() = GameMode::Creative;
+    app.update();
+    assert!(
+        app.world()
+            .get::<CraftingQueue>(player)
+            .unwrap()
+            .jobs
+            .is_empty()
+    );
+    let after = app.world().get::<Inventory>(player).unwrap();
+    for stack in before.entries() {
+        assert_eq!(after.count(stack.item), stack.count);
+    }
+}

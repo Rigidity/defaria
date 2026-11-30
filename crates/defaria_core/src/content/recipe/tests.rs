@@ -53,7 +53,7 @@ fn a_templated_recipe_smelts_each_ore_into_its_ingot() {
         content.item_name(item(content, "fixture:ingot", &[("metal", "fixture:gold")])),
         Some("Gold Ingot")
     );
-    assert_eq!((iron.energy, iron.ticks), (2000, 80));
+    assert_eq!((iron.uses(), iron.ticks), (2000, 80));
     assert!(
         content
             .recipe("fixture:smelt_ore[ore=fixture:coal]")
@@ -74,7 +74,7 @@ fn recipes_take_fluids_and_make_energy() {
             amount: 100,
         }]
     );
-    assert_eq!((lava.energy, lava.generates(), lava.ticks), (0, 20000, 400));
+    assert_eq!((lava.uses(), lava.generates(), lava.ticks), (0, 20000, 400));
     // A log of any wood, any way up.
     let log = content.recipe("fixture:burn_log").unwrap();
     let logs = content.item("fixture:log").unwrap();

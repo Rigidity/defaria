@@ -174,7 +174,7 @@ pub fn step(content: &Content, progress: &mut RecipeProgress, holdings: &mut Hol
         return false;
     };
     if progress.ticks < recipe.ticks {
-        let cost = share(recipe.energy, progress.ticks, recipe.ticks);
+        let cost = share(recipe.uses(), progress.ticks, recipe.ticks);
         let gain = share(recipe.generates(), progress.ticks, recipe.ticks);
         if holdings.stored() < cost {
             progress.status = RecipeStatus::NoEnergy;
@@ -234,7 +234,7 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
             }
             continue;
         }
-        let first = share(recipe.energy, 0, recipe.ticks);
+        let first = share(recipe.uses(), 0, recipe.ticks);
         if holdings.stored() < first {
             if status != RecipeStatus::NoEnergy {
                 status = RecipeStatus::NoEnergy;

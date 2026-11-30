@@ -56,8 +56,15 @@ impl Plugin for ServerNetPlugin {
                     accept,
                     receive,
                     (
-                        (movement::take_inputs, movement::move_by_inputs).chain(),
-                        apply_intents,
+                        // A new game mode takes effect before the inputs
+                        // after it are stepped, as the client predicts.
+                        (
+                            movement::take_inputs,
+                            apply_intents,
+                            defaria_core::game_mode::ground_in_survival,
+                            movement::move_by_inputs,
+                        )
+                            .chain(),
                         apply_transfers,
                         note_pauses,
                         take_uses.after(movement::move_by_inputs),

@@ -71,7 +71,7 @@ impl RecipeProgress {
         let running = self.recipe.as_ref().and_then(|id| content.recipe(id));
         match running {
             Some(recipe) if self.ticks < recipe.ticks => {
-                share(recipe.energy, self.ticks, recipe.ticks)
+                share(recipe.uses(), self.ticks, recipe.ticks)
             }
             None if self.status == RecipeStatus::NoEnergy => self.start_cost,
             _ => 0,

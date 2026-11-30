@@ -197,7 +197,8 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
 /// A weight for people: kilograms, or tonnes from a thousand.
 pub fn format_weight(kilograms: f32) -> String {
     if kilograms < 1000.0 {
-        format!("{} kg", kilograms.round())
+        // An empty sum is -0.0, which would read "-0 kg".
+        format!("{} kg", kilograms.round() + 0.0)
     } else {
         let tonnes = format!("{:.1}", kilograms / 1000.0);
         format!("{} t", tonnes.trim_end_matches(".0"))
@@ -226,5 +227,19 @@ pub fn show_weight(
         if label.0 != text {
             label.0.clone_from(&text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nothing carried reads "0 kg", not "-0 kg" (an empty sum is -0.0).
+    #[test]
+    fn weights_read_well() {
+        assert_eq!(format_weight(-0.0), "0 kg");
+        assert_eq!(format_weight(12.4), "12 kg");
+        assert_eq!(format_weight(2500.0), "2.5 t");
+        assert_eq!(weight_text(0.0, Some(10_000.0)), "0 kg of 10 t");
     }
 }

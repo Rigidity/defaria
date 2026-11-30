@@ -135,6 +135,33 @@ pub fn harvest(
 mod tests {
     use super::*;
     use crate::content::{block, fixture};
+    use crate::player::Player;
+
+    /// A player may fly in creative and not in survival, from the moment
+    /// it has the mode, and as it switches.
+    #[test]
+    fn only_creative_flies() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_systems(Update, ground_in_survival);
+        let survivor = app
+            .world_mut()
+            .spawn((Player::default(), GameMode::Survival))
+            .id();
+        let flier = app
+            .world_mut()
+            .spawn((Player::default(), GameMode::Creative))
+            .id();
+        app.update();
+        let can_fly = |app: &App, entity| app.world().get::<Player>(entity).unwrap().can_fly;
+        assert!(!can_fly(&app, survivor));
+        assert!(can_fly(&app, flier));
+        *app.world_mut().get_mut::<GameMode>(flier).unwrap() = GameMode::Survival;
+        *app.world_mut().get_mut::<GameMode>(survivor).unwrap() = GameMode::Creative;
+        app.update();
+        assert!(!can_fly(&app, flier));
+        assert!(can_fly(&app, survivor));
+    }
 
     #[test]
     fn blocks_break_into_their_items() {

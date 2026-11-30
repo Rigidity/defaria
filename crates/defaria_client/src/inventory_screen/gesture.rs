@@ -156,7 +156,7 @@ fn click_entry(
     if !travel.is_click() {
         return;
     }
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let shift = crate::machine_screen::shift(&keys);
     let count = amount(entry, click.button, shift);
     move_items(&mut to_server, entry.source, to, &entry.stack, count);
 }

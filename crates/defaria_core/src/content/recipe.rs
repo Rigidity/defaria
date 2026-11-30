@@ -34,8 +34,6 @@ pub struct Recipe {
     pub tags: Vec<String>,
     pub inputs: Vec<RecipeInput>,
     pub outputs: Vec<RecipeOutput>,
-    /// Joules it uses, over its time: its energy inputs together.
-    pub energy: u64,
     /// How long it takes, in network ticks (at least 1).
     pub ticks: u32,
 }
@@ -82,6 +80,17 @@ impl RecipeInput {
 }
 
 impl Recipe {
+    /// The energy it uses, over its time: its energy inputs together.
+    pub fn uses(&self) -> u64 {
+        self.inputs
+            .iter()
+            .map(|input| match input {
+                RecipeInput::Energy(energy) => *energy,
+                RecipeInput::Item { .. } | RecipeInput::Fluid { .. } => 0,
+            })
+            .sum()
+    }
+
     /// Its file's id: for a templated recipe, the id all its
     /// combinations share (`defaria:smelt_ore`).
     pub fn template(&self) -> &str {
@@ -134,18 +143,22 @@ impl Content {
     /// Every recipe with one of `tags`, in load order (each mod's by id):
     /// the order a machine tries them in.
     pub fn recipes_of<'a>(&'a self, tags: &[String]) -> impl Iterator<Item = &'a Recipe> + use<'a> {
-        // One tag, the usual case, is looked up; several are merged in
-        // load order.
-        let one = match tags {
-            [tag] => Some(self.recipe_tags.get(tag).map_or(&[][..], Vec::as_slice)),
-            _ => None,
+        // One tag, the usual case, is its list; several are merged from
+        // theirs, each already in load order, so it never scans every
+        // recipe.
+        let list = |tag: &String| self.recipe_tags.get(tag).map_or(&[][..], Vec::as_slice);
+        let (one, merged) = match tags {
+            [tag] => (Some(list(tag)), None),
+            _ => {
+                let mut merged: Vec<usize> = tags.iter().flat_map(list).copied().collect();
+                merged.sort_unstable();
+                merged.dedup();
+                (None, Some(merged))
+            }
         };
-        let several = one.is_none().then(|| tags.to_vec());
-        let indices = one.into_iter().flatten().copied();
-        let all = several.into_iter().flat_map(move |tags| {
-            (0..self.recipes.len()).filter(move |&i| self.recipes[i].runs_on(&tags))
-        });
-        indices.chain(all).map(|i| &self.recipes[i])
+        let one = one.into_iter().flatten().copied();
+        one.chain(merged.into_iter().flatten())
+            .map(|i| &self.recipes[i])
     }
 
     /// Every recipe the player makes by hand ([`HAND`]), in load order.
@@ -377,7 +390,7 @@ fn cannot_run(
     }
     // Energy it uses has to get into its buffer: through a port that
     // takes it from a network, or made by the machine itself.
-    if recipe.energy > 0
+    if recipe.uses() > 0
         && let Some(energy) = machine.energy
     {
         let fed = energy.max_in > 0
@@ -393,7 +406,7 @@ fn cannot_run(
         }
     }
     let capacity = machine.energy.map(|energy| energy.capacity);
-    for (energy, what) in [(recipe.energy, "uses"), (recipe.generates(), "makes")] {
+    for (energy, what) in [(recipe.uses(), "uses"), (recipe.generates(), "makes")] {
         let per_tick = energy.div_ceil(recipe.ticks.max(1) as u64);
         match capacity {
             _ if energy == 0 => {}
@@ -496,7 +509,7 @@ fn too_many_kinds(
                 .iter()
                 .filter_map(|input| match input {
                     RecipeInput::Fluid { fluid, .. } => Some(fluid.as_str()),
-                    _ => None,
+                    RecipeInput::Item { .. } | RecipeInput::Energy(_) => None,
                 })
                 .collect::<BTreeSet<&str>>(),
             "takes",
@@ -687,19 +700,11 @@ fn bake_one(
             tags.push(tag.clone());
         }
     }
-    let energy = inputs
-        .iter()
-        .map(|input| match input {
-            RecipeInput::Energy(energy) => *energy,
-            _ => 0,
-        })
-        .sum();
     let recipe = Recipe {
         id,
         tags,
         inputs,
         outputs,
-        energy,
         ticks,
     };
     if recipe.has_tag(HAND) {

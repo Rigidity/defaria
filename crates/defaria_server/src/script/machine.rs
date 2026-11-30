@@ -300,7 +300,7 @@ fn recipe_table(lua: &Lua, content: &Content, id: &str) -> mlua::Result<mlua::Ta
             lua.create_sequence_from(recipe.tags.iter().cloned())?,
         )?;
         table.raw_set("ticks", recipe.ticks)?;
-        table.raw_set("energy", recipe.energy as f64 - recipe.generates() as f64)?;
+        table.raw_set("energy", recipe.uses() as f64 - recipe.generates() as f64)?;
     }
     Ok(table)
 }

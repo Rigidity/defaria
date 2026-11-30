@@ -30,7 +30,8 @@ rock and wood doesn't fill the grid.
   recipes tried a plan), not an optimiser: it can miss a plan that
   exists when the first ingredients it picks starve a later input.
 - The queue isn't saved; leaving or saving mid-craft keeps what it took,
-  given back, and loses the progress.
+  given back, and loses the progress. Switching to creative cancels it
+  the same way, since creative has no crafting screen to see it on.
 - Recipes are open to everyone from the start. The design wants some
   found or unlocked (ruins holding shortcut recipes), which needs a
   per-player list of known recipes.

@@ -34,7 +34,7 @@ fn a_recipe_with_its_ingredients_is_one_step() {
     assert_eq!(plan.steps[0].outputs, [(planks, 4)]);
     assert!(plan.steps.iter().all(|step| step.last));
     assert_eq!(plan.taken(), [(log, 2)]);
-    assert_eq!(plan.ticks(), 20);
+    assert_eq!(plan.steps.iter().map(|step| step.ticks).sum::<u32>(), 20);
 }
 
 /// Missing ingredients another hand recipe makes are made first: a

@@ -17,6 +17,8 @@
 
 use std::collections::BTreeMap;
 
+use bevy::prelude::*;
+
 use crate::{
     content::{Content, HAND, ItemState, Recipe, RecipeInput},
     inventory::{Inventory, model::ItemData},
@@ -38,7 +40,7 @@ pub type Items = Vec<(ItemState, u32)>;
 
 /// One recipe made, as part of a plan: what it takes from the player and
 /// from what earlier steps of its job made, and what it gives.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Reflect, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CraftStep {
     /// The recipe's id.
     pub recipe: String,
@@ -83,11 +85,6 @@ impl Plan {
     /// for.
     pub fn has_intermediates(&self) -> bool {
         self.steps.iter().any(|step| !step.last)
-    }
-
-    /// Network ticks it takes, every step together.
-    pub fn ticks(&self) -> u32 {
-        self.steps.iter().map(|step| step.ticks).sum()
     }
 }
 
@@ -349,7 +346,7 @@ pub fn add(items: &mut Items, item: ItemState, count: u32) {
 }
 
 /// A job in the player's crafting queue, as their client shows it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Reflect, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CraftView {
     /// The job's number, to cancel it by.
     pub id: u32,

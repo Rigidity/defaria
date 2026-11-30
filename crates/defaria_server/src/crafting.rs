@@ -2,7 +2,7 @@
 //! after another, a network tick at a time (see `defaria_core::crafting`
 //! for how a request is planned).
 //!
-//! - A request ([`ClientMessage::Craft`]) is planned from what the player
+//! - A request ([`ClientMessage::Craft`]) from a player in survival is planned from what the player
 //!   carries and becomes a [`CraftJob`] at the end of the queue, taking
 //!   everything it needs from the player at once, so nothing they do
 //!   meanwhile can leave it short. A request nothing can be made of is
@@ -12,7 +12,9 @@
 //!   it, and the recipe asked for's go to the player: or, if they don't
 //!   fit (the weight limit), it waits until they do. Once a job's last
 //!   step is done, whatever its intermediate steps made that nothing used
-//!   goes to the player too.
+//!   goes to the player too (that last step waits for room for both).
+//! - Switching to creative cancels the queue, giving back what it took:
+//!   creative has no crafting.
 //! - Cancelling ([`ClientMessage::CancelCraft`]) drops a job's last
 //!   recipe asked for, or the whole job, and gives back what they took.
 //! - What's queued isn't saved: a player saved with a queue is saved as if
@@ -30,6 +32,7 @@ use crate::{
 use defaria_core::{
     content::{Content, HAND, ItemState},
     crafting::{CraftStep, CraftView, Items, MAX_REQUEST, add, craftable_items, plan},
+    game_mode::{GameMode, GameModeSystems},
     inventory::{Inventory, ItemStack},
     net::{ClientMessage, ServerMessage},
     player::Player,
@@ -45,8 +48,10 @@ pub struct CraftingPlugin;
 
 impl Plugin for CraftingPlugin {
     fn build(&self, app: &mut App) {
-        app.register_required_components::<Player, CraftingQueue>()
+        app.register_type::<CraftingQueue>()
+            .register_required_components::<Player, CraftingQueue>()
             .add_systems(PreUpdate, take_requests.after(ReceiveSystems))
+            .add_systems(Update, cancel_in_creative.after(GameModeSystems))
             .add_systems(
                 FixedUpdate,
                 run_crafting
@@ -58,7 +63,8 @@ impl Plugin for CraftingPlugin {
 }
 
 /// A player's crafting queue: the jobs they asked for, first first.
-#[derive(Component, Debug, Clone, Default, PartialEq)]
+#[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
+#[reflect(Component)]
 pub struct CraftingQueue {
     pub jobs: Vec<CraftJob>,
     /// The next job's number.
@@ -69,7 +75,7 @@ pub struct CraftingQueue {
 
 /// One request: a hand recipe asked for some number of times, with what
 /// has to be made first.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Reflect, Debug, Clone, PartialEq)]
 pub struct CraftJob {
     pub id: u32,
     /// What it's for: the recipe's first item, and how many of it each
@@ -230,12 +236,8 @@ impl CraftingQueue {
         let Some(job) = self.jobs.first_mut() else {
             return false;
         };
-        let Some(step) = job.steps.front() else {
-            // Nothing left (shouldn't be): drop it.
-            let job = self.jobs.remove(0);
-            give_back(content, inventory, &job.made);
-            return true;
-        };
+        // A job goes as its last step finishes, or is cancelled whole.
+        let step = job.steps.front().expect("a queued job has steps");
         if job.ticks < step.ticks {
             job.ticks += 1;
         }
@@ -243,12 +245,15 @@ impl CraftingQueue {
             return false;
         }
         if step.last {
-            let mut room = inventory.clone();
-            let fits = step
-                .outputs
-                .iter()
-                .all(|&(item, count)| room.add(content, ItemStack::new(item, count)).is_none());
-            if !fits {
+            // What it gives, and, as the job's last, what's left over.
+            let mut weight = weight_of(content, &step.outputs);
+            if job.steps.len() == 1 {
+                weight += weight_of(content, &job.made);
+            }
+            if inventory
+                .spare_weight(content)
+                .is_some_and(|spare| weight > spare)
+            {
                 job.blocked = true;
                 return false;
             }
@@ -280,6 +285,14 @@ impl CraftingQueue {
     }
 }
 
+/// What `items` weigh together, in kilograms.
+fn weight_of(content: &Content, items: &Items) -> f32 {
+    items
+        .iter()
+        .map(|&(item, count)| ItemStack::new(item, count).weight(content))
+        .sum()
+}
+
 /// Puts `items` in `inventory`, whatever its weight limit: they were the
 /// player's, or are what they asked for and were checked to fit.
 pub fn give_back(content: &Content, inventory: &mut Inventory, items: &Items) {
@@ -295,12 +308,19 @@ pub fn give_back(content: &Content, inventory: &mut Inventory, items: &Items) {
 /// Queues and cancels what players ask for.
 fn take_requests(
     content: Res<Content>,
-    mut players: Query<(&Connection, &mut Inventory, &mut CraftingQueue)>,
+    mut players: Query<(
+        &Connection,
+        &mut Inventory,
+        &mut CraftingQueue,
+        Option<&GameMode>,
+    )>,
 ) {
-    for (connection, mut inventory, mut queue) in &mut players {
+    for (connection, mut inventory, mut queue, mode) in &mut players {
+        // Creative has no crafting.
+        let creative = mode.is_none_or(|mode| mode.is_creative());
         for message in connection.inbox() {
             match message {
-                ClientMessage::Craft { recipe, count } => {
+                ClientMessage::Craft { recipe, count } if !creative => {
                     queue.request(&content, &mut inventory, recipe, *count);
                 }
                 ClientMessage::CancelCraft { job, all } => {
@@ -326,9 +346,26 @@ fn run_crafting(content: Res<Content>, mut players: Query<(&mut Inventory, &mut 
     }
 }
 
+/// Cancels the queue of a player who switches to creative, which has no
+/// crafting (nor a screen to see the queue on), giving back what it took.
+fn cancel_in_creative(
+    content: Res<Content>,
+    mut players: Query<(&GameMode, &mut Inventory, &mut CraftingQueue), Changed<GameMode>>,
+) {
+    for (mode, mut inventory, mut queue) in &mut players {
+        if mode.is_creative() && !queue.jobs.is_empty() {
+            give_back(&content, &mut inventory, &queue.refund());
+            queue.jobs.clear();
+        }
+    }
+}
+
 /// Sends each client its queue when it changes.
 fn send_crafting(mut players: Query<(&mut Connection, &mut CraftingQueue)>) {
     for (mut connection, mut queue) in &mut players {
+        if !queue.is_changed() && queue.sent.is_some() {
+            continue;
+        }
         let views = queue.views();
         if queue.sent.as_ref() != Some(&views) {
             connection.send(ServerMessage::Crafting(views.clone()));

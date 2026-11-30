@@ -1879,7 +1879,8 @@ at least one. The screen shows one slot per recipe file, each of its
 material combinations that the player can make (the first, faded, when
 they can make none), with its first item output; hovering one says what
 it takes, how many of each they have, and how many they can make.
-Clicking crafts one (right click five, Shift as many as they can).
+Clicking crafts one (right click five, Shift as many as they can, or
+ten of a `unique` item, each of which is its own inventory entry).
 
 Ingredients that are missing but that another hand recipe makes are made
 first, as in Factorio: the first hand recipe (in load order) that makes
@@ -1891,8 +1892,9 @@ makes one recipe after another, each taking its `time`. What a recipe
 asked for makes goes to the player as it's made, waiting while it
 doesn't fit (their weight limit); what was made along the way and not
 used goes to them at the end. Cancelling from the queue gives back what
-was taken. The queue isn't saved: a player saved with one is saved with
-what it took given back.
+was taken, as does switching to creative, which has no crafting. The
+queue isn't saved: a player saved with one is saved with what it took
+given back.
 
 ## Reactions
 

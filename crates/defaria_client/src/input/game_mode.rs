@@ -23,8 +23,13 @@ impl Plugin for GameModeInputPlugin {
                 .run_if(not(typing))
                 .before(GameModeSystems),
         )
-        // The server's, predicted: no flying in survival.
-        .add_systems(Update, ground_in_survival.in_set(GameModeSystems));
+        // The server's, predicted: no flying in survival. As soon as a
+        // new mode arrives, before the physics steps that predict with it,
+        // as the server does.
+        .add_systems(
+            PreUpdate,
+            ground_in_survival.after(crate::net::ReceiveSystems),
+        );
     }
 }
 
