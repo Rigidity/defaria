@@ -1,8 +1,0 @@
-    Blocking waiting for file lock on package cache
-    Blocking waiting for file lock on package cache
-    Blocking waiting for file lock on package cache
-    Blocking waiting for file lock on shared package cache
-    Blocking waiting for file lock on build directory
-    Finished `dev` profile [optimized + debuginfo] target(s) in 0.60s
-     Running `target/debug/defaria --headless shore.txt`
-error: can't read shore.txt: No such file or directory (os error 2)

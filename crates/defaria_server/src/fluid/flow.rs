@@ -773,16 +773,25 @@ fn finish_step(
     for (pos, cell) in writes {
         change(&*cells, &mut step.changes, pos, cell);
     }
-    let stale = step
-        .changes
-        .iter()
-        .any(|(&pos, &(was, _))| cells.cell(pos) != was);
-    if stale {
-        next.extend(step.cells);
-        return 0;
+    // A cell something else changed since the step began (a film drying
+    // up, say) takes the step's change on top of that one, if it can; if
+    // any can't, the step is dropped and goes again. (Dropping a big step
+    // for any change in it starved a sea's breach: some film always dried.)
+    let mut writes = Vec::with_capacity(step.changes.len());
+    for (&pos, &(was, now)) in &step.changes {
+        let current = cells.cell(pos);
+        let Some(merged) = (if current == was {
+            Some(now)
+        } else {
+            on_top(was, now, current)
+        }) else {
+            next.extend(step.cells);
+            return 0;
+        };
+        writes.push((pos, current, merged));
     }
-    for (pos, (was, now)) in step.changes {
-        if was != Some(now) {
+    for (pos, current, now) in writes {
+        if current != Some(now) {
             cells.set(pos, now);
         }
         // Even fluid that ended as it began moved: it fell and was refilled,
@@ -793,6 +802,33 @@ fn finish_step(
         .into_iter()
         .map(|(from, to)| meet(cells, from, to, changed))
         .sum()
+}
+
+/// The change from `was` to `now` made on top of the cell as it is now,
+/// `current`, keeping both changes' amounts: if all three hold the same
+/// fluid (or none) in the same room, and the sum fits.
+fn on_top(was: Option<Cell>, now: Cell, current: Option<Cell>) -> Option<Cell> {
+    let parts = |cell: Cell| match cell {
+        Cell::Open(room) => Some((None, 0, room)),
+        Cell::Fluid(kind, amount, room) => Some((Some(kind), amount as i32, room)),
+        Cell::Closed => None,
+    };
+    let (was, now, current) = (parts(was?)?, parts(now)?, parts(current?)?);
+    let room = now.2;
+    if was.2 != room || current.2 != room {
+        return None;
+    }
+    let mut kinds = [was.0, now.0, current.0].into_iter().flatten();
+    let kind = kinds.next();
+    if kinds.any(|other| Some(other) != kind) {
+        return None;
+    }
+    let amount = current.1 + now.1 - was.1;
+    match (kind, amount) {
+        (_, 0) => Some(Cell::Open(room)),
+        (Some(kind), 1..) if amount <= room as i32 => Some(Cell::Fluid(kind, amount as u16, room)),
+        _ => None,
+    }
 }
 
 /// Sets the cell at `pos` to `cell` in `changes` over `world`.
@@ -1156,6 +1192,30 @@ pub mod tests {
             // (The test grid fails if flow writes over the closed cell.)
             assert_eq!(grid.total(WATER), 10 * FULL_FLUID as u64);
         }
+    }
+
+    /// Fluid put in a cell a step under way has changed (as a film drying
+    /// up takes some away) doesn't throw the step away: the step's change
+    /// is made on top of it, and the step shows when it's done, keeping
+    /// both.
+    #[test]
+    fn a_step_takes_a_change_made_under_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::Y);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::Y, WATER, 500);
+        let under_way = |sim: &Simulation| sim.queues.values().any(|queue| queue.step.is_some());
+        // Once the step has let the water fall (its first visit),
+        while !under_way(&sim) {
+            sim.tick(&mut grid, fluids, 0.01, usize::MAX);
+        }
+        assert_eq!(grid.amount(IVec3::Y), 500, "nothing shows mid-step");
+        // ten units land under it.
+        grid.set(IVec3::ZERO, Cell::Fluid(WATER, 10, FULL_FLUID));
+        while under_way(&sim) {
+            sim.tick(&mut grid, fluids, 0.01, usize::MAX);
+        }
+        assert_eq!((grid.amount(IVec3::Y), grid.amount(IVec3::ZERO)), (0, 510));
     }
 
     /// Fluid running off an edge doesn't pass through a block put on the
@@ -2020,39 +2080,50 @@ pub mod tests {
         );
     }
 
-    /// A gap one wide through a wall as thick as [`pool::SHORT`] is a gap,
-    /// and pours slowly; through a wall a block thicker it's a trench, and
-    /// the basin beyond levels with the pond. A gap that turns a corner in
-    /// the wall is a gap too, and a trench that winds still levels.
+    /// A gap one wide through a wall pours into a basin slowly, however
+    /// thick the wall (a tunnel joining the pond and the basin), and
+    /// turning a corner or not; a trench one wide, winding, dug off the
+    /// pond to end nowhere, fills with it.
     #[test]
-    fn a_gap_is_short_and_narrow() {
-        let passed = |path: &[IVec3]| {
+    fn a_gap_pours_and_a_trench_fills() {
+        // A pond 12 across, two deep, `path` dug from its side at x = 12,
+        // and with `basin`, a basin beyond the path's end.
+        let dug = |path: &[IVec3], basin: bool| {
             let mut grid = Grid::default();
             grid.open(IVec3::ZERO, IVec3::new(11, 2, 11));
             flood(&mut grid, IVec3::ZERO, IVec3::new(11, 1, 11));
-            let end = *path.last().unwrap() + IVec3::X;
             for &pos in path {
                 grid.open(pos, pos + IVec3::Y);
             }
-            grid.open(end.with_z(0), end.with_z(11) + IVec3::new(7, 2, 0));
+            let end = *path.last().unwrap() + IVec3::X;
+            let (low, high) = (end.with_z(0), end.with_z(11) + IVec3::new(7, 2, 0));
+            if basin {
+                grid.open(low, high);
+            }
             flow_for(&mut grid, 2.0);
-            blocks_in(&grid, end.with_z(0), end.with_z(11) + IVec3::new(7, 2, 0))
+            let through = blocks_in(&grid, low, high);
+            let along: f32 = path
+                .iter()
+                .map(|&pos| grid.amount(pos) as f32 / 1000.0)
+                .sum();
+            (through, along / path.len() as f32)
         };
         let straight =
             |long: i32| -> Vec<IVec3> { (12..12 + long).map(|x| IVec3::new(x, 0, 5)).collect() };
-        let short = passed(&straight(pool::SHORT as i32));
-        let long = passed(&straight(pool::SHORT as i32 + 1));
+        let (short, _) = dug(&straight(pool::SHORT as i32), true);
         assert!(short < 10.0, "{short} through a gap");
+        let (long, _) = dug(&straight(pool::SHORT as i32 + 3), true);
         assert!(
-            long > 5.0 * short,
-            "{long} through a trench, {short} through a gap"
+            long < 2.0 * short,
+            "{long} through a tunnel, {short} through a gap"
         );
-        let corner = passed(&[
+        let corner = [
             IVec3::new(12, 0, 5),
             IVec3::new(12, 0, 6),
             IVec3::new(13, 0, 6),
-        ]);
-        assert!(corner < 10.0, "{corner} through a gap that turns");
+        ];
+        let (corner, _) = dug(&corner, true);
+        assert!(corner < 2.0 * short, "{corner} through a gap that turns");
         // East two, then a turn north or south, over and over.
         let winding: Vec<IVec3> = (0..5)
             .flat_map(|i| {
@@ -2065,8 +2136,8 @@ pub mod tests {
                 ]
             })
             .collect();
-        let winding = passed(&winding);
-        assert!(winding > 5.0 * short, "{winding} through a winding trench");
+        let (_, full) = dug(&winding, false);
+        assert!(full > 0.8, "a winding trench {full} full");
     }
 
     /// A pond filled well over its brim overflows onto the ground around

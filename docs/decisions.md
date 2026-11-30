@@ -2574,12 +2574,14 @@ by bisection, and every column moves a share of the way to it a step (a
 quarter of `speed` / `rate`, so 0.25 for water), in whole units, donors
 giving at least a unit and receivers sharing by largest remainder, down
 to the unit, so a body ends flat. A column is narrow if it isn't a
-corner of any two by two square of the body's columns, and a run of at
-most `SHORT` (3) narrow columns is a gap: gaps level among themselves,
-and between a gap and the bodies it joins fluid goes only through the
-links, so a one-wide gap in a wall pours (straight or turning a corner),
-while a breach makes one body, and a longer narrow run (a trench,
-winding or with side pockets) levels with its pond. (Counting neighbours
+corner of any two by two square of the body's columns, and a run of
+narrow columns is a gap if it's at most `SHORT` (3) long or joins two
+wide parts of the body: gaps level among themselves, and between a gap
+and the bodies it joins fluid goes only through the links, so a one-wide
+gap in a wall pours (straight or turning a corner, however thick the
+wall: a longer tunnel pouring faster than a short one surprised), while
+a breach makes one body, and a narrow run reaching out from just one
+part (a trench, winding or with side pockets) levels with its pond. (Counting neighbours
 along each axis instead cut winding trenches into gaps and made a gap
 turning a corner wide.) A body of more than `REACH` (32,768) cells
 levels about that many at a time, the nearest to where the step touched
@@ -2588,7 +2590,10 @@ it, the stacks at the region's edge starting the next, at most
 costs as much as it's deep, so a lake 100 across and 3 deep levels
 whole while a sea 60 deep levels a few hundred columns at a time. A
 column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
-cells, and a column's room stops at fluid falling into it. Ties break by
+cells, and a column's room stops at fluid falling into it. A step spread over ticks whose cells change meanwhile (a film drying up)
+makes its change on top of theirs, keeping both, and is dropped only if
+it can't (a block placed, a chunk unloaded): dropping it for any change
+starved a sea's breach, where some film always dried. Ties break by
 position, not by the order cells were woken in, and `might_move` asks
 whether a stack's body would level (once per body a chunk load), so a
 loaded chunk wakes exactly what would move.
@@ -2617,6 +2622,12 @@ random scenes (edits, budgets and step lengths) conserves fluid,
 settles, and agrees with `might_move`.
 
 **What's wrong with it.**
+- **Big lakes are slower.** A lake levelling moves every column of it a
+  step, and each column moved steps again, so a lake 100 across keeps its
+  whole surface active while it feeds a channel, saturating the tick
+  budget: it fills one 60 long in 12 to 20 s, against 7 s for a lake 30
+  across (40 s for one 100 across and 5 deep). Not waking the columns
+  inside a body was tried, but a body could then stop part-way levelled.
 - **Big bodies.** A breach in the sea lowers the sea around it, and the
   drawdown spreads across it a region at a time, keeping ten thousand
   voxels or more active for a while; the region nearest the breach is

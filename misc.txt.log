@@ -1,4 +1,0 @@
-    Blocking waiting for file lock on package cache
-    Finished `dev` profile [optimized + debuginfo] target(s) in 0.44s
-     Running `target/debug/defaria --headless misc.txt`
-error: can't read misc.txt: No such file or directory (os error 2)

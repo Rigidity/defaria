@@ -13,8 +13,10 @@
 //! any two by two square of the body's columns, is a **gap**, and fluid
 //! passes through it only through its openings, as much as their size lets
 //! it. So a gap one wide pours into a basin slowly, while a wide breach
-//! joins the two into one body, which levels fast. A longer narrow run (a
-//! trench, a tunnel, winding or not) levels with the body it opens onto.
+//! joins the two into one body, which levels fast. A longer narrow run is
+//! a gap too if it joins two wide parts of the body (a tunnel between two
+//! ponds), but one that reaches out from just one (a trench, winding or
+//! not) levels with it.
 //!
 //! A body of more than [`REACH`] cells (a sea, a deep lake) levels a region
 //! of about that many at a time, the nearest to where the step touched it,
@@ -43,7 +45,8 @@ pub const REACH: usize = 32_768;
 pub const MOST_A_STEP: usize = 2 * REACH;
 
 /// The longest run of narrow columns that's a gap, not part of the bodies
-/// it joins.
+/// it joins, whatever they are (a longer one is a gap only if it joins two
+/// wide parts of the body).
 pub const SHORT: usize = 3;
 
 /// The most cells above a column's surface it can rise into in a step.
@@ -350,6 +353,18 @@ fn groups(found: &Found) -> Vec<Vec<usize>> {
         }
         members
     };
+    // Which wide part of the body each wide column is in.
+    let mut part = vec![usize::MAX; found.columns.len()];
+    for seed in 0..found.columns.len() {
+        if !narrow[seed] && part[seed] == usize::MAX {
+            for i in joined(&narrow, seed) {
+                part[i] = seed;
+            }
+        }
+    }
+    // A run of narrow columns is a gap if it's short, or if it joins two
+    // wide parts (a tunnel between two ponds, however long); one that
+    // only reaches out from one (a trench) levels with it.
     let mut gap = narrow.clone();
     let mut looked = vec![false; found.columns.len()];
     for seed in 0..found.columns.len() {
@@ -357,9 +372,15 @@ fn groups(found: &Found) -> Vec<Vec<usize>> {
             continue;
         }
         let run = joined(&narrow, seed);
+        let parts: HashSet<usize> = run
+            .iter()
+            .flat_map(|&i| &found.neighbours[i])
+            .map(|&next| part[next])
+            .filter(|&part| part != usize::MAX)
+            .collect();
         for &i in &run {
             looked[i] = true;
-            gap[i] = run.len() <= SHORT;
+            gap[i] = run.len() <= SHORT || parts.len() > 1;
         }
     }
     let mut grouped = vec![false; found.columns.len()];
@@ -509,21 +530,30 @@ mod tests {
         assert_eq!(level_group(&columns, 0.25), Some(vec![9, 1, 0, 0]));
     }
 
-    /// A body a block deep and `size` by `size`, each column a little off
-    /// the level.
-    fn big_body(size: i32) -> Grid {
+    /// A body `depth` deep and `size` by `size`, each column's top a
+    /// little off the level.
+    fn deep_body(size: i32, depth: i32) -> Grid {
         let mut grid = Grid::default();
-        grid.open(IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, depth, size - 1));
         for x in 0..size {
             for z in 0..size {
+                for y in 0..depth - 1 {
+                    grid.set(
+                        IVec3::new(x, y, z),
+                        Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+                    );
+                }
                 let amount = 500 + (7 * x + 13 * z) % 50;
-                grid.set(
-                    IVec3::new(x, 0, z),
-                    Cell::Fluid(WATER, amount as u16, FULL_FLUID),
-                );
+                let top = IVec3::new(x, depth - 1, z);
+                grid.set(top, Cell::Fluid(WATER, amount as u16, FULL_FLUID));
             }
         }
         grid
+    }
+
+    /// [`deep_body`] a block deep.
+    fn big_body(size: i32) -> Grid {
+        deep_body(size, 1)
     }
 
     /// What `writes` add to `grid`'s fluid in all.
@@ -553,6 +583,67 @@ mod tests {
             columns.len()
         );
         assert_eq!(added(&grid, &writes), 0, "nothing made or lost");
+    }
+
+    /// Regions are counted in cells, not columns: a body three deep levels
+    /// a third as many columns at a time.
+    #[test]
+    fn regions_are_counted_in_cells() {
+        let grid = deep_body(200, 3);
+        let writes = level_bodies(&grid, WATER, &water(), [IVec3::ZERO]);
+        let columns: HashSet<IVec3> = writes.iter().map(|(pos, _)| pos.with_y(0)).collect();
+        assert!(
+            (REACH / 6..=MOST_A_STEP / 3 + 300).contains(&columns.len()),
+            "{} columns",
+            columns.len()
+        );
+        assert_eq!(added(&grid, &writes), 0, "nothing made or lost");
+    }
+
+    /// A column rises at most [`MOST_ROOM`] (four) cells over its top in a step,
+    /// however far below the body's level it is: a pit a block deep beside
+    /// a column ten deep, levelling all the way in one step.
+    #[test]
+    fn a_column_rises_at_most_its_room_a_step() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(1, 20, 0));
+        for y in 0..10 {
+            grid.set(
+                IVec3::new(0, y, 0),
+                Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+            );
+        }
+        grid.set(IVec3::X, Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID));
+        let fluid = Fluid {
+            speed: 4.0 * water().rate,
+            ..water()
+        };
+        let writes = level_bodies(&grid, WATER, &fluid, [IVec3::ZERO]);
+        let highest = writes
+            .iter()
+            .filter(|(pos, cell)| pos.x == 1 && matches!(cell, Cell::Fluid(..)))
+            .map(|(pos, _)| pos.y)
+            .max();
+        assert_eq!(highest, Some(4), "{writes:?}");
+        assert_eq!(added(&grid, &writes), 0);
+    }
+
+    /// A column with another fluid lying on it levels too, under it, and
+    /// leaves the other fluid alone.
+    #[test]
+    fn a_column_under_another_fluid_levels() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(1, 1, 0));
+        grid.set(IVec3::ZERO, Cell::Fluid(WATER, 300, FULL_FLUID));
+        grid.set(IVec3::X, Cell::Fluid(WATER, 900, FULL_FLUID));
+        let lava = BlockState(2);
+        grid.set(IVec3::Y, Cell::Fluid(lava, FULL_FLUID, FULL_FLUID));
+        let writes = level_bodies(&grid, WATER, &water(), [IVec3::ZERO]);
+        assert!(
+            writes.iter().any(|(pos, _)| *pos == IVec3::ZERO),
+            "{writes:?}"
+        );
+        assert!(writes.iter().all(|(pos, _)| *pos != IVec3::Y), "{writes:?}");
     }
 
     /// Touched at both ends, a big body levels a region at each, never the
@@ -590,8 +681,7 @@ mod tests {
             speed: 16.0,
             ..water()
         };
-        let writes = level_bodies(&grid, WATER, &fluid, [IVec3::ZERO]);
-        let mut writes = writes;
+        let mut writes = level_bodies(&grid, WATER, &fluid, [IVec3::ZERO]);
         writes.sort_by_key(|(pos, _)| pos.x);
         assert_eq!(
             writes,
