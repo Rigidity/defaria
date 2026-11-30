@@ -13,7 +13,9 @@
 //! isn't loaded keeps its value, so unloading changes nothing.
 //!
 //! The update goes through [`Voxels::update`]: it isn't an edit, so it
-//! wakes no fluid, and each chunk it touches is remeshed once.
+//! wakes no fluid but what the new state leaves no room for (a stair
+//! turned into a corner), which is pushed aside, and each chunk it touches
+//! is remeshed once.
 //!
 //! A conduit's faces can be blocked (with a wrench, see `wrench`): its
 //! block entity's [`BlockedFaces`] names them, and a blocked face is never

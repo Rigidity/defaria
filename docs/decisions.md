@@ -1766,7 +1766,9 @@ a hook runs a tick after its cause, and what it changes runs the next
 hooks a tick later again. Scripts reach the world through `ScriptWorld`:
 `set_state` goes through `Voxels::update` (so a lamp switching keeps its
 block entity and fluid, and isn't an edit that wakes fluid), and `set`
-through `Voxels::set`. `set` refuses to put fluid in a voxel, to replace
+through `Voxels::set`. Both refuse a state with less room than the fluid
+in the voxel (which would push it aside, or delete it where there's no
+room around). `set` refuses to put fluid in a voxel, to replace
 fluid, to replace a block that has a block entity, and to make one (a
 different block with a block entity), so no script makes or loses fluid,
 a machine (a creative generator), its contents or a block's data (provisional, for

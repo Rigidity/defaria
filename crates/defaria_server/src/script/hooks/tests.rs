@@ -116,11 +116,13 @@ end
 
 const SETTER: &str = r#"
 -- Tries to make fluid, destroy it (stone where water is leaves it no
--- room, a slab only half), replace a block with a block entity,
--- and make one from air; logs whether each worked, and what it was told.
+-- room, a slab only half, a stair full of water turned into a corner a
+-- half), replace a block with a block entity, and make one from air; logs
+-- whether each worked, and what it was told.
 function on_used(block)
     local up, down, east = block:neighbour("up"), block:neighbour("down"), block:neighbour("east")
-    local west = block:neighbour("west")
+    local west, north = block:neighbour("west"), block:neighbour("north")
+    local cornered = pcall(north.set_state, north, { shape = "inner_left" })
     local made, said = pcall(up.set, up, "fixture:water")
     local drained = pcall(down.set, down, "fixture:stone")
     local halved = pcall(down.set, down, "fixture:slab(fixture:stone)")
@@ -128,7 +130,7 @@ function on_used(block)
     local cleared = down:set("air")
     local broke, why = pcall(east.set, east, "air")
     local built, reason = pcall(west.set, west, "test:switch")
-    log.info(made, drained, halved, cleared, broke, built, said, why, reason)
+    log.info(made, drained, halved, cleared, broke, built, cornered, said, why, reason)
 end
 "#;
 
@@ -511,8 +513,9 @@ fn positions_no_world_reaches_are_errors() {
     assert!(message.contains("at most 1073741824"), "{message}");
 }
 
-/// `set` neither makes nor destroys fluid, nor replaces a block with a
-/// block entity (with what that holds), nor makes one.
+/// `set` and `set_state` neither make nor destroy fluid, nor does `set`
+/// replace a block with a block entity (with what that holds), nor make
+/// one.
 #[test]
 fn set_doesnt_make_or_lose_fluid_or_block_entities() {
     let mut app = app();
@@ -520,13 +523,46 @@ fn set_doesnt_make_or_lose_fluid_or_block_entities() {
     let switch = state("test:switch", &[]);
     place(&mut app, AT - IVec3::Y, water);
     place(&mut app, AT + IVec3::X, switch);
+    place(
+        &mut app,
+        AT - IVec3::Z,
+        state("fixture:stairs(fixture:planks)", &[("facing", "north")]),
+    );
+    // (As it turned with the blocks around it.)
+    let stair = get(&mut app, AT - IVec3::Z);
+    let content = content();
+    let values: Vec<(String, String)> = content
+        .state(stair)
+        .values
+        .iter()
+        .map(|(name, value)| {
+            let value = if name.as_str() == "shape" {
+                "inner_left"
+            } else {
+                value.as_str()
+            };
+            (name.to_string(), value.to_string())
+        })
+        .collect();
+    let values: Vec<(&str, &str)> = values
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    let corner = content
+        .block_state("fixture:stairs(fixture:planks)", &values)
+        .unwrap();
+    assert!(content_room(corner) < content_room(stair));
+    let full_stair = defaria_core::world::VoxelFluid::of(water, content_room(stair));
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set_fluid(AT - IVec3::Z, full_stair))
+        .unwrap();
     place(&mut app, AT, state("test:setter", &[]));
     use_block(&mut app, AT);
     assert!(!disabled(&app, AT));
     let lines = app.world().resource::<ScriptRuntime>().log_lines();
     let message = &lines.last().unwrap().message;
     assert!(
-        message.starts_with("false false false false false false "),
+        message.starts_with("false false false false false false false "),
         "{message}"
     );
     assert!(message.contains("tanks pour and draw"), "{message}");
@@ -545,6 +581,16 @@ fn set_doesnt_make_or_lose_fluid_or_block_entities() {
         "the water is still there"
     );
     assert_eq!(get(&mut app, AT + IVec3::X), switch);
+    let stair_now = app
+        .world_mut()
+        .run_system_once(|voxels: Voxels| voxels.get_with_fluid(AT - IVec3::Z).unwrap())
+        .unwrap();
+    assert_eq!(stair_now, (stair, full_stair), "the stair is still full");
+}
+
+/// How much fluid a voxel of `state` has room for.
+fn content_room(state: BlockState) -> u16 {
+    content().state(state).fluid_room
 }
 
 /// Out of its reach, a hook reads a block's data but can't change it.
