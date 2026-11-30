@@ -8,76 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::{Def, Defs};
-use crate::content::check_name;
-
-/// The kinds of definition, each in its own folder.
-#[derive(Debug, Clone, Copy)]
-enum Kind {
-    Categories,
-    Networks,
-    Materials,
-    Textures,
-    Models,
-    Blocks,
-    Shapes,
-    Items,
-    Recipes,
-    Reactions,
-    Structures,
-    Particles,
-    Features,
-    Planets,
-    Kits,
-    Cracks,
-    Stats,
-    Quests,
-}
-
-impl Kind {
-    const ALL: [Kind; 18] = [
-        Kind::Categories,
-        Kind::Networks,
-        Kind::Materials,
-        Kind::Textures,
-        Kind::Models,
-        Kind::Blocks,
-        Kind::Shapes,
-        Kind::Items,
-        Kind::Recipes,
-        Kind::Reactions,
-        Kind::Structures,
-        Kind::Particles,
-        Kind::Features,
-        Kind::Planets,
-        Kind::Kits,
-        Kind::Cracks,
-        Kind::Stats,
-        Kind::Quests,
-    ];
-
-    fn folder(self) -> &'static str {
-        match self {
-            Kind::Categories => "categories",
-            Kind::Networks => "networks",
-            Kind::Materials => "materials",
-            Kind::Textures => "textures",
-            Kind::Models => "models",
-            Kind::Blocks => "blocks",
-            Kind::Shapes => "shapes",
-            Kind::Items => "items",
-            Kind::Recipes => "recipes",
-            Kind::Reactions => "reactions",
-            Kind::Structures => "structures",
-            Kind::Particles => "particles",
-            Kind::Features => "features",
-            Kind::Planets => "planets",
-            Kind::Kits => "kits",
-            Kind::Cracks => "cracks",
-            Kind::Stats => "stats",
-            Kind::Quests => "quests",
-        }
-    }
-}
+use crate::content::{DefKind as Kind, check_name};
 
 /// One mod's patch to another mod's definition.
 #[derive(Debug, Clone)]

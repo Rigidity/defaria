@@ -33,6 +33,8 @@ mod combine;
 mod connect;
 mod drops;
 mod feature;
+mod kind;
+pub use kind::{DefKind, manifest_schema};
 mod kit;
 pub mod load;
 mod machine;

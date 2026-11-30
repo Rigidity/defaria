@@ -23,7 +23,7 @@ pub const MAX_DEPTH: usize = 32;
 /// Saved as JSON5 (a script's `storage` and `player.data`), a float with
 /// no fraction comes back an integer; a script's numbers are made so
 /// anyway (`script::api::from_lua`).
-#[derive(Reflect, Serialize, Deserialize, Debug, Clone)]
+#[derive(Reflect, Serialize, Deserialize, schemars::JsonSchema, Debug, Clone)]
 #[serde(untagged)]
 pub enum Value {
     Bool(bool),

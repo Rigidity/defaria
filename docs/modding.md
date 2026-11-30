@@ -12,6 +12,15 @@ file (and the line, for syntax errors) and left out, along with anything
 that refers to it; everything else still loads. Unknown fields are errors,
 so a misspelt key never fails silently.
 
+`cargo content-check` loads the mods as the game does and prints every
+error, without starting the game (`--mods test-mods`, or any folder of
+`assets/` or absolute path, for other mods). `cargo content-schema`
+writes a [JSON Schema](https://json-schema.org) of each kind of file into
+`target/schemas/` (`blocks.schema.json`, and `mod.schema.json` for
+manifests), made from the same types the loader reads, with the
+descriptions below; editors that read schemas can complete and check
+mod files with them.
+
 ## A mod folder
 
 ```text

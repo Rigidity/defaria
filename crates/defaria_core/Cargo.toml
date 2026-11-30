@@ -11,11 +11,14 @@ bevy = { workspace = true }
 json5 = { workspace = true }
 mlua = { workspace = true }
 postcard = { workspace = true }
+schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# Checking the mod files against their JSON Schema.
+jsonschema = { version = "0.63", default-features = false }
 
 [features]
 # The same Bevy features as the game's `dev` (see the root Cargo.toml), so
