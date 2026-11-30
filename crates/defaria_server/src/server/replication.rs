@@ -249,6 +249,29 @@ mod tests {
         assert!(hand_lights(&mut client).is_empty());
     }
 
+    /// A player holding a lamp has its hand's light kept from it, and a
+    /// client that sees it is told once, not every frame it holds it.
+    #[test]
+    fn a_held_lamp_lights_the_hand_and_is_told_once() {
+        use defaria_core::content::fixture;
+        let (mut app, mut client, connection, player) = watched([0; 3]);
+        app.insert_resource(fixture().clone())
+            .add_systems(Update, light_the_hands.before(send_entities));
+        let lamp = fixture().default_item("fixture:lamp").unwrap();
+        let mut hotbar = Hotbar::default();
+        hotbar.assign(0, Some(lamp));
+        app.world_mut()
+            .entity_mut(player)
+            .insert((hotbar, ActiveSlot(0), GameMode::Creative));
+        send_the_chunk(&mut app, connection);
+        app.update();
+        assert_eq!(hand_lights(&mut client), [[15, 14, 12]]);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(hand_lights(&mut client).is_empty(), "not again");
+    }
+
     /// A snapshot goes every third frame at 60 frames a second, twenty a
     /// second, however the frames' times round; every seventh or eighth
     /// at 144, and every frame or two at 30: twenty a second still.

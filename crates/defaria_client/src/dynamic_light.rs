@@ -823,6 +823,44 @@ mod tests {
         }
     }
 
+    /// Another player's replica lights the world from its eyes with what
+    /// its hand gives off, changed in place when that changes (one light,
+    /// not another beside it), and put out when it goes dark.
+    #[test]
+    fn a_replicas_hand_lights_it() {
+        let mut app = app();
+        let replica = app
+            .world_mut()
+            .spawn((
+                Replica {
+                    id: 7,
+                    kind: defaria_core::replication::Kind::Player,
+                },
+                HandLight([15, 14, 12]),
+                Transform::default(),
+            ))
+            .id();
+        let lights = |app: &mut App| -> Vec<(Vec3, Entity, f32)> {
+            app.world_mut()
+                .query_filtered::<(&DynamicLight, &ChildOf, &Transform), With<ReplicaHandLight>>()
+                .iter(app.world())
+                .map(|(light, parent, at)| (light.levels, parent.parent(), at.translation.y))
+                .collect()
+        };
+        app.update();
+        let eyes = (EYE_HEIGHT - SIZE.y / 2.0) as f32;
+        assert_eq!(
+            lights(&mut app),
+            [(Vec3::new(15.0, 14.0, 12.0), replica, eyes)]
+        );
+        app.world_mut().get_mut::<HandLight>(replica).unwrap().0 = [8, 8, 8];
+        app.update();
+        assert_eq!(lights(&mut app), [(Vec3::splat(8.0), replica, eyes)]);
+        app.world_mut().get_mut::<HandLight>(replica).unwrap().0 = [0; 3];
+        app.update();
+        assert_eq!(lights(&mut app), []);
+    }
+
     /// The levels of the local player's item light, if it has one.
     fn item_light(app: &mut App) -> Option<Vec3> {
         let mut lights = app
