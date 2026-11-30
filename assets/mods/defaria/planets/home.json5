@@ -1,8 +1,22 @@
 // The first planet: grassy dirt over stone, sandy shores and sea beds,
-// tufts on the grass, and forests of three trees. See "Planets" in
-// docs/modding.md.
+// tufts on the grass, forests of three trees, and days and nights. See
+// "Planets" in docs/modding.md.
 {
-  sky: { color: "#87bff2" },
+  // A day and its night take 24 minutes: an hour of the clock a minute.
+  // A new world starts in the morning. Long nights, lit dimly blue, and
+  // short warm sunrises and sunsets between them and the day.
+  sky: {
+    day: 1440,
+    start: 0.3,
+    colors: [
+      { time: 0.2, color: "#070b1c", light: "#5a6a94" },
+      { time: 0.25, color: "#e9a06a", light: "#ffc49a" },
+      { time: 0.3, color: "#87bff2", light: "#ffffff" },
+      { time: 0.7, color: "#87bff2", light: "#ffffff" },
+      { time: 0.75, color: "#e3835a", light: "#ffad80" },
+      { time: 0.8, color: "#070b1c", light: "#5a6a94" },
+    ],
+  },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },

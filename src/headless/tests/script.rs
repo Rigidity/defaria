@@ -42,6 +42,15 @@ fn a_panel_makes_energy_from_the_sky_and_keeps_its_count() {
     assert_eq!(made_later as u64, stored_later, "nothing else filled it");
     assert_eq!(panel_data(&app, roofed), (0, 0));
 
+    // At midnight it makes what the dim night sky's daylight gives
+    // (about a tenth, on the test planet), and at noon all of it again.
+    run_more(&mut app, "time set midnight\nwait 2");
+    let (night, _) = panel_data(&app, open);
+    run_more(&mut app, "wait 120");
+    let gained = panel_data(&app, open).0 - night;
+    assert!((6..=20).contains(&gained), "made {gained} J by night");
+    run_more(&mut app, "time set noon\nwait 2");
+
     // Roofed over, it stops, and its count stays as it is.
     run_more(&mut app, "fill 40 121 38 40 121 38 stone\nwait 2");
     let (kept, _) = panel_data(&app, open);

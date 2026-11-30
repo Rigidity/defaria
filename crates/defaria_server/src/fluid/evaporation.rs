@@ -14,7 +14,8 @@
 //!
 //! Open sky means the voxel above the film has full sky light: sky light
 //! only stays at full strength straight down from the sky, through
-//! nothing that dims it.
+//! nothing that dims it. Films dry as much slower at night as the
+//! planet's daylight is dimmer (`day::daylight`).
 
 use std::collections::VecDeque;
 
@@ -26,6 +27,7 @@ use bevy::{
 use super::{FluidStats, FluidView, WorldCells, flow::Cell, flow::CellView};
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, Fluid, MAX_LIGHT},
+    day::WorldTime,
     light::{ChunkLight, SKY},
     world::{Chunk, ChunkCoord, ChunkMap, FluidChanged, VoxelChanged, VoxelFluid},
 };
@@ -162,6 +164,7 @@ pub(super) fn note_films(
 pub(super) fn evaporate(
     time: Res<Time>,
     speed: Res<EvaporationSpeed>,
+    world_time: Option<Res<WorldTime>>,
     mut films: ResMut<Films>,
     mut stats: ResMut<FluidStats>,
     mut cells: WorldCells,
@@ -174,12 +177,17 @@ pub(super) fn evaporate(
             .and_then(|entity| lights.get(entity).ok())
             .is_some_and(|light| light.at(local).get(SKY) == MAX_LIGHT)
     };
+    // By night, as much less as the sky's light is dimmer.
+    let speed = speed.0
+        * world_time.map_or(1.0, |now| {
+            defaria_core::day::daylight(&cells.content, now.ticks)
+        });
     for pos in films.take_due(time.delta_secs()) {
         let Some((kind, amount, fluid)) = film(&cells, &cells.content, pos) else {
             continue;
         };
         if open_sky(pos) {
-            let lost = films.lose(kind, fluid, speed.0).min(amount);
+            let lost = films.lose(kind, fluid, speed).min(amount);
             stats.evaporated += lost as u64;
             if lost == amount {
                 // Gone, leaving the voxel's block as it was (a slab's room

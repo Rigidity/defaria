@@ -442,6 +442,9 @@ mod tests {
         fn light(&self, _: IVec3) -> Option<Light> {
             Some(Light::new(15, [0; 3]))
         }
+        fn time(&self) -> u64 {
+            0
+        }
     }
 
     #[test]

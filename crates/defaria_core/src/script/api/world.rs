@@ -19,6 +19,7 @@ use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Scope, Table, 
 use super::block::BlockRef;
 use crate::{
     content::{BlockState, Content, Direction},
+    day::WorldTime,
     light::{ChunkLight, Light},
     script::{CallError, Caller, ScriptRuntime},
     world::{Chunk, ChunkCoord, ChunkMap, VoxelFluid},
@@ -52,6 +53,7 @@ pub enum Op {
     MaterialDef,
     Light,
     Fluid,
+    Time,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
@@ -73,7 +75,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 29] = [
+    const ALL: [Op; 30] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -87,6 +89,7 @@ impl Op {
         Op::MaterialDef,
         Op::Light,
         Op::Fluid,
+        Op::Time,
         Op::Active,
         Op::SetActive,
         Op::Ports,
@@ -203,6 +206,8 @@ pub trait WorldView {
     fn fluid(&self, pos: IVec3) -> Option<VoxelFluid>;
     /// The light at `pos`, if it's loaded.
     fn light(&self, pos: IVec3) -> Option<Light>;
+    /// The world's time, in ticks ([`WorldTime`]).
+    fn time(&self) -> u64;
 }
 
 /// The loaded chunks, to read: what a client's scripts see of its copy
@@ -211,6 +216,7 @@ pub trait WorldView {
 #[derive(SystemParam)]
 pub struct ChunkReader<'w, 's> {
     pub content: Res<'w, Content>,
+    time: Option<Res<'w, WorldTime>>,
     map: Res<'w, ChunkMap>,
     chunks: Query<'w, 's, (&'static Chunk, Option<&'static ChunkLight>)>,
 }
@@ -241,6 +247,10 @@ impl WorldView for ChunkReader<'_, '_> {
         let (_, light, local) = self.at(pos)?;
         light.map(|light| light.at(local))
     }
+
+    fn time(&self) -> u64 {
+        self.time.as_ref().map_or(0, |time| time.ticks)
+    }
 }
 
 /// Answers `op`, which must be one [`Op::is_read`] says is, from `view`.
@@ -255,6 +265,9 @@ pub fn read(
     let mut args = args.into_iter();
     let mut arg = move || args.next().unwrap_or(Value::Nil);
     let content = view.content();
+    if op == Op::Time {
+        return time_table(lua, content, view.time());
+    }
     if let Op::BlockDef | Op::ItemDef | Op::MaterialDef = op {
         let id: String = lua.unpack(arg())?;
         return match op {
@@ -416,8 +429,27 @@ fn material_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
     Ok(Value::Table(table))
 }
 
+/// What `world.time()` says at `ticks` of the world's time: `{ ticks,
+/// day, time, daylight }`, `day` counted from 1, `time` the time of day
+/// (0 to 1, 0 midnight) and `daylight` how bright the sky's light is (0
+/// to 1, see [`Sky::daylight`](crate::content::Sky::daylight)). With no
+/// planet, it's always the first midnight, in full daylight.
+fn time_table(lua: &Lua, content: &Content, ticks: u64) -> mlua::Result<Value> {
+    let sky = content.planet().map(|planet| &planet.sky);
+    let time = sky.map_or(0.0, |sky| sky.time_of_day(ticks as f64));
+    let day = sky.and_then(|sky| sky.day).map_or(0, |day| ticks / day) + 1;
+    let daylight = crate::day::daylight(content, ticks);
+    let table = lua.create_table_with_capacity(0, 4)?;
+    table.raw_set("ticks", ticks)?;
+    table.raw_set("day", day)?;
+    table.raw_set("time", time)?;
+    table.raw_set("daylight", daylight)?;
+    Ok(Value::Table(table))
+}
+
 /// The `world` global: `world.block(pos)`, `world.block_def(id)`,
-/// `world.item_def(id)` and `world.material_def(id)`. Read-only.
+/// `world.item_def(id)`, `world.material_def(id)` and `world.time()`.
+/// Read-only.
 pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     table.raw_set(
@@ -443,6 +475,12 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         "material_def",
         lua.create_function(|lua, id: String| {
             world_op(lua, current_serial(lua), Op::MaterialDef, IVec3::ZERO, id)
+        })?,
+    )?;
+    table.raw_set(
+        "time",
+        lua.create_function(|lua, ()| {
+            world_op(lua, current_serial(lua), Op::Time, IVec3::ZERO, ())
         })?,
     )?;
     let faces = lua.create_sequence_from(Direction::ALL.map(Direction::name))?;

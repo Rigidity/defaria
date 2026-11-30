@@ -1,5 +1,6 @@
-// Makes electricity from the sky: up to 60 W in open sky, less the less
-// sky light falls on its top, and none roofed over. Its script
+// Makes electricity from the sky: up to 60 W in open sky by day, less
+// the less sky light falls on its top or the dimmer the day (a tenth at
+// night), and none roofed over. Its script
 // (scripts/solar_panel.luau) does that, and counts what it's made in its
 // data. Wires join it on its sides and bottom.
 {

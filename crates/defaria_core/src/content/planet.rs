@@ -14,6 +14,7 @@ use super::{
     feature::{Feature, Tree},
     qualify,
     schema::{KnotDef, PlanetDef, RingDef, StateDef, TreesDef},
+    sky::{Sky, bake_sky},
 };
 
 /// The most layers a noise may have.
@@ -31,8 +32,8 @@ pub const MAX_CELL: i32 = 64;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
     pub id: String,
-    /// The sky's color, and the fog's.
-    pub sky: Color,
+    /// Its sky and days.
+    pub sky: Sky,
     pub ground: Ground,
     pub sea: Sea,
     pub cover: Option<Cover>,
@@ -178,8 +179,7 @@ pub fn bake_planet(
         block_state(&def.block, &def.properties, namespace, content)
             .map_err(|error| format!("`{field}`: {error}"))
     };
-    let sky = Srgba::hex(&def.sky.color)
-        .map_err(|_| format!("`sky.color`: `{}` isn't a hex color", def.sky.color))?;
+    let sky = bake_sky(&def.sky)?;
     if def.ground.depth > MAX_DEPTH {
         return Err(format!(
             "`ground.depth` of {}: it's 0 to {MAX_DEPTH}",
@@ -237,7 +237,7 @@ pub fn bake_planet(
         .transpose()?;
     Ok(Planet {
         id: id.into(),
-        sky: sky.into(),
+        sky,
         ground,
         sea: Sea {
             fluid,
@@ -420,6 +420,8 @@ mod tests {
         assert_eq!(planet.ground.rock, block("stone"));
         assert_eq!(planet.sea.fluid, block("water"));
         assert_eq!(planet.cover.unwrap().per_thousand, 80);
+        assert_eq!(planet.sky.day, Some(1200 * 20));
+        assert_eq!(planet.sky.start_ticks(), 600 * 20, "noon");
         let trees = planet.trees.as_ref().unwrap();
         assert_eq!(trees.reach(), 3);
         let spruce = [("wood", "fixture:spruce"), ("axis", "y")];
@@ -485,10 +487,11 @@ mod tests {
                 "`sea.fluid`: block `fixture:stone` isn't a fluid",
             ),
             (
-                "  sky",
-                r#"{ color: "blue" }"#,
-                "`sky.color`: `blue` isn't a hex color",
+                "      { time",
+                r##"0.2, color: "blue", light: "#ffffff" }"##,
+                "`sky.colors` 1: `color`: `blue` isn't a hex color",
             ),
+            ("    day", "0", "`sky.day` of 0: it's 1 to 10000000 seconds"),
             ("    cell", "1", "`trees.cell` of 1: it's 2 to 64"),
             (
                 "      { feature",
