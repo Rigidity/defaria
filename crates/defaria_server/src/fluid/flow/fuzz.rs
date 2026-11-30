@@ -347,6 +347,14 @@ fn run(seed: u64) {
     );
 }
 
+/// A scene whose body levelled from a film that then wasn't at rest, which
+/// it went on levelling only from its deepest column: settles, then moves
+/// nothing woken.
+#[test]
+fn a_body_levelled_from_a_film_levels_on() {
+    run(0x93e737f63e3);
+}
+
 #[test]
 fn random_scenes_conserve_settle_and_wake_what_moves() {
     let var = |name: &str| std::env::var(name).ok();

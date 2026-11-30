@@ -3055,6 +3055,43 @@ pub mod tests {
         (filled, visits)
     }
 
+    /// Water in a slab walled in over the middle of a lake falls onto the
+    /// lake when it drains below it: levelling the column under it, inside
+    /// the lake, wakes it. Once settled, woken, nothing moves.
+    #[test]
+    fn water_in_a_slab_over_a_lake_falls_when_it_drains() {
+        let size = 12;
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, 3, size - 1));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        let z = size / 2;
+        grid.open(IVec3::new(size, 0, z - 1), IVec3::new(size + 29, 3, z + 1));
+        let slab = IVec3::new(5, 2, 5);
+        for side in SIDES {
+            grid.cells.insert(slab + side, Cell::Closed);
+        }
+        grid.cells.insert(slab, Cell::Fluid(WATER, 400, 500));
+        let mut sim = Simulation::default();
+        for y in 0..4 {
+            for dz in -1..=1 {
+                sim.wake_around(&grid, IVec3::new(size, y, z + dz));
+            }
+        }
+        settle(&mut grid, &mut sim, 4000);
+        let before = grid.cells.clone();
+        let fluid: Vec<IVec3> = grid
+            .cells
+            .iter()
+            .filter(|(_, cell)| matches!(cell, Cell::Fluid(..)))
+            .map(|(&pos, _)| pos)
+            .collect();
+        for pos in fluid {
+            sim.wake(&grid, pos);
+        }
+        settle(&mut grid, &mut sim, 400);
+        assert!(grid.cells == before, "settled, but moved when woken");
+    }
+
     /// A lake bigger than a region with a bridge across it, the columns
     /// under the bridge a block lower than those beside it, settles once
     /// what's poured on it has levelled: the regions either side of a
@@ -3350,5 +3387,51 @@ mod tuning {
                 start.elapsed().as_secs_f64() * 1000.0
             );
         }
+    }
+
+    /// A lake `size` across and 2 deep draining through a hole 10 across in
+    /// its bed into a cave 40 by 40 by 4 below: flow's cost, the worst
+    /// tick, and how full the cave is, over `SECONDS` (40).
+    #[test]
+    #[ignore]
+    fn a_big_lake_drains() {
+        let size: i32 = std::env::var("SIZE").map_or(200, |s| s.parse().unwrap());
+        let seconds: f32 = std::env::var("SECONDS").map_or(40.0, |s| s.parse().unwrap());
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(0, 10, 0), IVec3::new(size - 1, 13, size - 1));
+        flood(
+            &mut grid,
+            IVec3::new(0, 10, 0),
+            IVec3::new(size - 1, 11, size - 1),
+        );
+        let c = size / 2;
+        grid.open(IVec3::new(c - 20, 0, c - 20), IVec3::new(c + 19, 3, c + 19));
+        let hole = (IVec3::new(c - 5, 4, c - 5), IVec3::new(c + 4, 9, c + 4));
+        grid.open(hole.0, hole.1);
+        let mut sim = Simulation::default();
+        for x in hole.0.x..=hole.1.x {
+            for z in hole.0.z..=hole.1.z {
+                sim.wake_around(&grid, IVec3::new(x, 9, z));
+            }
+        }
+        let dt = 1.0 / 64.0;
+        let (mut time, mut worst) = (0.0, 0.0f64);
+        let start = std::time::Instant::now();
+        while time < seconds {
+            let t = std::time::Instant::now();
+            sim.tick(&mut grid, fluids, dt, 4096);
+            worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
+            time += dt;
+        }
+        let cave = blocks_in(
+            &grid,
+            IVec3::new(c - 20, 0, c - 20),
+            IVec3::new(c + 19, 3, c + 19),
+        );
+        println!(
+            "lake {size}: {:.0} ms of flow, worst tick {worst:.1} ms, cave {cave:.0} of 6400, {} active",
+            start.elapsed().as_secs_f64() * 1000.0,
+            sim.active()
+        );
     }
 }

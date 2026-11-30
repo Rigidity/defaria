@@ -499,10 +499,13 @@ fn inside(
                 && n.top >= top.max(c.top)
         })
     };
+    // (Its own cells and the one over it too: fluid resting over it, on a
+    // slab say, falls onto it once it's lower.)
     !(c.drop || c.open_bottom || c.heap)
         && SIDES
             .iter()
             .all(|&side| tall(side) || covered(c, side, head, ours))
+        && covered(c, IVec3::ZERO, head, ours)
 }
 
 /// Where a group of a body moves toward.
