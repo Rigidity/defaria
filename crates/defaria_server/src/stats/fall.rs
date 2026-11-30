@@ -1,30 +1,31 @@
 //! Fall damage: a player who lands after falling more than [`SAFE_FALL`]
 //! blocks is hurt [`DAMAGE_PER_BLOCK`] for each block (or part of one)
-//! past it, as Minecraft's players are (a twentieth of their health a
-//! block), so a fall of about 23 blocks kills a player with full health.
+//! past it, so a fall of about 39 blocks kills a player with full health.
 //!
 //! How far a player fell is from the highest it was since it last stood,
-//! flew or was in a fluid, to where it landed: so a jump counts from its
-//! top, and landing in water (or flying) breaks any fall. The server
+//! could fly (in creative) or was in a fluid, to where it landed: so a
+//! jump counts from its top, and landing in water breaks any fall. The
+//! server
 //! follows each player's [`Fall`] after every physics step it takes
 //! (`server::movement`), and a teleport starts it afresh.
 
 use bevy::prelude::*;
 
-use super::Damage;
-use defaria_core::{fluid::FluidView, physics::Body, player::Player, stats::DamageCause};
+use super::{Damage, DamageCause};
+use defaria_core::{fluid::FluidView, physics::Body, player::Player};
 
 /// The farthest a player falls unhurt, in blocks.
-pub const SAFE_FALL: f64 = 3.0;
+pub const SAFE_FALL: f64 = 5.0;
 /// Health a fall takes for each block past [`SAFE_FALL`].
-pub const DAMAGE_PER_BLOCK: f32 = 5.0;
+pub const DAMAGE_PER_BLOCK: f32 = 3.0;
 /// How much of the body must be under a fluid for it to break a fall: a
 /// puddle doesn't, a pool half a block deep does.
 pub const FLUID_DEPTH: f64 = 0.25;
 
 /// How far a player has fallen, since it last stood, flew or was in a
 /// fluid, and the falls it landed from that haven't hurt it yet.
-#[derive(Component, Debug, Clone, Default, PartialEq)]
+#[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
+#[reflect(Component)]
 pub struct Fall {
     /// The highest its feet were since; `None` to start from where they
     /// are next.
@@ -37,11 +38,10 @@ pub struct Fall {
 }
 
 impl Fall {
-    /// Starts afresh, from wherever the player is next: it was put
-    /// somewhere.
+    /// Starts afresh, from wherever the player is next, forgetting
+    /// falls it landed and hasn't been hurt by yet: it was put somewhere.
     pub fn reset(&mut self) {
-        self.peak = None;
-        self.airborne = false;
+        *self = Self::default();
     }
 
     /// Follows the player through a physics step that left it as `body`
@@ -52,7 +52,9 @@ impl Fall {
         let in_fluid = fluids
             .immersion(body.position.x, body.position.z, aabb.min.y, aabb.max.y)
             .is_some_and(|(_, depth)| depth >= FLUID_DEPTH);
-        if player.flying || in_fluid {
+        // A creative player isn't hurt by falls, and one that switches to
+        // survival mid-air falls from there.
+        if player.flying || player.can_fly || in_fluid {
             self.peak = Some(y);
             self.airborne = false;
             return;
@@ -78,9 +80,9 @@ impl Fall {
 
 /// The health a fall of `distance` blocks takes.
 pub fn fall_damage(distance: f64) -> f32 {
-    // A fall of exactly a whole number of blocks, give or take rounding,
-    // counts as that many.
-    let past = (distance - SAFE_FALL - 1e-6).ceil().max(0.0);
+    // A fall of a whole number of blocks, give or take rounding (feet
+    // put somewhere in `f32`), counts as that many.
+    let past = (distance - SAFE_FALL - 1e-3).ceil().max(0.0);
     past as f32 * DAMAGE_PER_BLOCK
 }
 
@@ -112,22 +114,25 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{BlockState, block},
+        content::{FULL_FLUID, block},
         physics::STEP,
         player::tests::{app as player_app, floor, spawn},
+        world::{Chunk, ChunkCoord, ChunkMap, VoxelFluid},
     };
 
     #[test]
-    fn falls_past_three_blocks_hurt_a_block_at_a_time() {
+    fn falls_past_five_blocks_hurt_a_block_at_a_time() {
         for (distance, damage) in [
             (0.0, 0.0),
             (1.25, 0.0),
-            (3.0, 0.0),
-            (3.0 + 1e-9, 0.0),
-            (3.1, 5.0),
-            (4.0, 5.0),
-            (4.5, 10.0),
-            (23.0, 100.0),
+            (5.0, 0.0),
+            (5.0 + 3e-6, 0.0),
+            (5.1, 3.0),
+            (6.0, 3.0),
+            (6.5, 6.0),
+            (10.0, 15.0),
+            (38.0, 99.0),
+            (38.5, 102.0),
         ] {
             assert_eq!(fall_damage(distance), damage, "a fall of {distance}");
         }
@@ -136,18 +141,28 @@ mod tests {
     /// The floor's top.
     const TOP: i32 = 10;
 
-    /// A player's world: a floor at [`TOP`] with water `water` blocks deep
-    /// on it.
-    fn world(water: i32) -> App {
-        player_app(IVec3::new(0, TOP, 0), STEP, move |pos: IVec3| {
-            if pos.y < TOP {
-                floor(TOP)(pos)
-            } else if pos.y < TOP + water {
-                block("water")
-            } else {
-                BlockState::AIR
-            }
-        })
+    /// A player's world: a floor whose top is [`TOP`], with `water`
+    /// thousandths of a block of water on it, around the player's column.
+    fn world(water: u16) -> App {
+        let mut app = player_app(IVec3::new(0, TOP, 0), STEP, floor(TOP));
+        if water > 0 {
+            let (coord, local) = ChunkCoord::split(IVec3::new(0, TOP, 0));
+            let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+            let mut chunk = app.world_mut().get_mut::<Chunk>(entity).unwrap();
+            let fluid = VoxelFluid::of(block("water"), water);
+            assert!(chunk.set_fluid_at(local, fluid, FULL_FLUID));
+        }
+        app
+    }
+
+    /// A survival player (it can't fly) with its feet at `feet`, its fall
+    /// followed.
+    fn survivor(app: &mut App, feet: DVec3) -> Entity {
+        let player = spawn(app, feet);
+        let mut entity = app.world_mut().entity_mut(player);
+        entity.insert(Fall::default());
+        entity.get_mut::<Player>().unwrap().can_fly = false;
+        player
     }
 
     /// Follows `player`'s fall through the step just taken.
@@ -165,11 +180,9 @@ mod tests {
     /// A player dropped from `height` blocks above the floor of
     /// [`world`]`(water)`, stepped until it's landed: how far it fell,
     /// each time it landed.
-    fn drop(height: f64, water: i32) -> Vec<f64> {
+    fn drop(height: f64, water: u16) -> Vec<f64> {
         let mut app = world(water);
-        let feet = DVec3::new(0.5, TOP as f64 + height, 0.5);
-        let player = spawn(&mut app, feet);
-        app.world_mut().entity_mut(player).insert(Fall::default());
+        let player = survivor(&mut app, DVec3::new(0.5, TOP as f64 + height, 0.5));
         let mut landed = Vec::new();
         for _ in 0..300 {
             app.update();
@@ -182,7 +195,7 @@ mod tests {
             );
         }
         let body = app.world().get::<Body>(player).unwrap();
-        assert!(body.on_ground || water > 0, "landed");
+        assert!(body.on_ground || water >= 500, "landed, or swimming");
         landed
     }
 
@@ -194,10 +207,14 @@ mod tests {
         assert!((landed[0] - 10.0).abs() < 0.01, "{landed:?}");
     }
 
-    /// A pool deep enough breaks the fall, even onto its floor.
+    /// A block of water breaks a fall onto the floor under it; a film too
+    /// shallow to swim in doesn't.
     #[test]
-    fn water_breaks_a_fall() {
-        assert_eq!(drop(30.0, 2), Vec::<f64>::new());
+    fn water_breaks_a_fall_but_a_film_doesnt() {
+        assert_eq!(drop(30.0, 1000), Vec::<f64>::new());
+        let landed = drop(10.0, 100);
+        assert_eq!(landed.len(), 1, "{landed:?}");
+        assert!((landed[0] - 10.0).abs() < 0.01, "{landed:?}");
     }
 
     /// Going up and down by hand, as `after_step` sees it: a jump on flat
@@ -206,8 +223,7 @@ mod tests {
     #[test]
     fn jumps_count_from_their_top_and_flying_breaks_a_fall() {
         let mut app = world(0);
-        let player = spawn(&mut app, DVec3::new(0.5, 200.0, 0.5));
-        app.world_mut().entity_mut(player).insert(Fall::default());
+        let player = survivor(&mut app, DVec3::new(0.5, 200.0, 0.5));
         let step = |app: &mut App, y: f64, on_ground: bool, flying: bool| {
             let world = app.world_mut();
             let mut body = world.get_mut::<Body>(player).unwrap();
@@ -232,6 +248,15 @@ mod tests {
         step(&mut app, ground + 2.0, false, true);
         step(&mut app, ground + 1.0, false, false);
         assert_eq!(step(&mut app, ground, true, false), vec![2.0]);
+
+        // Able to fly (creative) mid-fall: it counts from where it stopped
+        // being able to.
+        step(&mut app, ground + 30.0, false, false);
+        app.world_mut().get_mut::<Player>(player).unwrap().can_fly = true;
+        step(&mut app, ground + 10.0, false, false);
+        app.world_mut().get_mut::<Player>(player).unwrap().can_fly = false;
+        step(&mut app, ground + 6.0, false, false);
+        assert_eq!(step(&mut app, ground, true, false), vec![10.0]);
 
         // Put somewhere lower mid-fall: it counts from there.
         step(&mut app, ground + 50.0, false, false);

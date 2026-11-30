@@ -157,8 +157,8 @@ whose properties changed comes back in its default state.
 Each player's is written when they leave, every 30 seconds while they
 play and when the server stops, to `<id>.json5.tmp` and then renamed over
 the old file; a player who joins gets what it says. A player without one
-(new to the world) starts as a new player, where new players start, in
-creative, with a new player's inventory and hotbar. A client keeps
+(new to the world) starts as a new player, on the ground where new
+players start, in survival (creative in headless runs and tests), with a new player's inventory and hotbar. A client keeps
 which way its player looks, so a player who joins is turned the way
 their file says by a message of its own. A player's file that can't be
 read (newer than the build, or damaged) is reported and left alone: that

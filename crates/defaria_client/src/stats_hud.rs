@@ -1,8 +1,9 @@
 //! The player's stats on the HUD (see `defaria_core::stats`): a bar for
 //! each, in the row above the hotbar (`hotbar_ui::AboveHotbar`), with
 //! how much of it the player has. Two fit side by side, health on the
-//! left; more wrap onto rows above. They show in survival only, since
-//! creative players aren't hurt.
+//! left (a third needs the row to grow). They show in survival only,
+//! since creative players aren't hurt; in creative the row takes no
+//! room.
 //!
 //! The server sends the player's stats when they change
 //! (`ServerMessage::Stats`), which this puts on the local player; losing
@@ -82,7 +83,6 @@ fn spawn_stat_bars(add: On<Add<AboveHotbar>>, mut commands: Commands, theme: Res
                 Name::new(kind.name()),
                 StatBar(kind),
                 bar(&theme, shown, width, ABOVE_HOTBAR_HEIGHT),
-                Visibility::Hidden,
                 Pickable::IGNORE,
             ))
             .with_child((
@@ -142,7 +142,8 @@ fn take_stats(
 /// Each bar shows its stat, in survival, once the server's sent them.
 fn show_stats(
     player: Option<Single<(Option<Ref<Stats>>, Option<Ref<GameMode>>), With<LocalPlayer>>>,
-    mut bars: Query<(&StatBar, &mut Bar, &mut Visibility)>,
+    mut rows: Query<&mut Node, With<AboveHotbar>>,
+    mut bars: Query<(&StatBar, &mut Bar)>,
     mut labels: Query<(&StatLabel, &mut Text)>,
 ) {
     let (stats, mode) = match player {
@@ -150,28 +151,27 @@ fn show_stats(
         None => (None, None),
     };
     let survival = mode.as_ref().is_some_and(|mode| !mode.is_creative());
-    for (&StatBar(kind), mut bar, mut visibility) in &mut bars {
-        let stat = stats.as_ref().and_then(|stats| stats.get(kind));
-        let wanted = match stat {
-            Some(_) if survival => Visibility::Inherited,
-            _ => Visibility::Hidden,
-        };
-        visibility.set_if_neq(wanted);
-        if let Some(stat) = stat
-            && bar.fraction != stat.fraction()
-        {
-            bar.fraction = stat.fraction();
+    let shown = survival && stats.is_some();
+    let display = if shown { Display::Flex } else { Display::None };
+    for mut row in &mut rows {
+        if row.display != display {
+            row.display = display;
         }
     }
-    let Some(stats) = stats.filter(|stats| stats.is_changed()) else {
+    let Some(stats) = stats else {
         return;
     };
+    for (&StatBar(kind), mut bar) in &mut bars {
+        let fraction = stats.get(kind).fraction();
+        if bar.fraction != fraction {
+            bar.fraction = fraction;
+        }
+    }
     for (&StatLabel(kind), mut text) in &mut labels {
-        if let Some(stat) = stats.get(kind) {
-            let wanted = stat_text(stat.value, stat.max);
-            if text.0 != wanted {
-                text.0 = wanted;
-            }
+        let stat = stats.get(kind);
+        let wanted = stat_text(stat.value, stat.max);
+        if text.0 != wanted {
+            text.0 = wanted;
         }
     }
 }
@@ -225,7 +225,7 @@ mod tests {
             .init_resource::<UiTheme>()
             .add_message::<FromServer>()
             .add_plugins((crate::ui::bar::BarPlugin, StatsHudPlugin));
-        app.world_mut().spawn(AboveHotbar);
+        app.world_mut().spawn((AboveHotbar, Node::default()));
         let player = app
             .world_mut()
             .spawn((LocalPlayer, GameMode::Survival))
@@ -244,17 +244,24 @@ mod tests {
         Stats::with_values(&[(StatKind::Health, health)].into())
     }
 
-    fn health_bar(app: &mut App) -> (Bar, Visibility, String) {
+    /// The health bar, whether its row shows, and what it says.
+    fn health_bar(app: &mut App) -> (Bar, bool, String) {
         let world = app.world_mut();
-        let (entity, bar, visibility) = world
-            .query::<(Entity, &Bar, &Visibility)>()
+        let shown = world
+            .query_filtered::<&Node, With<AboveHotbar>>()
             .single(world)
-            .map(|(entity, bar, visibility)| (entity, *bar, *visibility))
+            .unwrap()
+            .display
+            != Display::None;
+        let (entity, bar) = world
+            .query::<(Entity, &Bar)>()
+            .single(world)
+            .map(|(entity, bar)| (entity, *bar))
             .unwrap();
         let label = world.get::<Children>(entity).unwrap()[1];
         let label = world.get::<Children>(label).unwrap()[0];
         let text = world.get::<Text>(label).unwrap().0.clone();
-        (bar, visibility, text)
+        (bar, shown, text)
     }
 
     fn flash(app: &mut App) -> f32 {
@@ -267,12 +274,12 @@ mod tests {
     #[test]
     fn the_health_bar_shows_the_players_health() {
         let (mut app, player) = app();
-        assert_eq!(health_bar(&mut app).1, Visibility::Hidden, "nothing yet");
+        assert!(!health_bar(&mut app).1, "nothing yet");
         send(&mut app, with_health(100.0));
         assert_eq!(flash(&mut app), 0.0, "not for the first");
         send(&mut app, with_health(64.2));
-        let (bar, visibility, text) = health_bar(&mut app);
-        assert_eq!(visibility, Visibility::Inherited);
+        let (bar, shown, text) = health_bar(&mut app);
+        assert!(shown);
         assert!((bar.fraction - 0.642).abs() < 1e-6);
         assert_eq!(text, "65 / 100");
         assert!(flash(&mut app) > 0.0);
@@ -285,7 +292,7 @@ mod tests {
 
         *app.world_mut().get_mut::<GameMode>(player).unwrap() = GameMode::Creative;
         app.update();
-        assert_eq!(health_bar(&mut app).1, Visibility::Hidden);
+        assert!(!health_bar(&mut app).1);
     }
 
     #[test]

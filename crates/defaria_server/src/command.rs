@@ -302,9 +302,7 @@ fn execute(
         }
         ServerCommand::Teleport(eyes) => {
             let player = source.player("tp")?;
-            world
-                .run_system_cached_with(scene::teleport, (player, eyes))
-                .map_err(|error| error.to_string())??;
+            scene::teleport(world, player, eyes)?;
             format!("teleported to {} {} {}", eyes.x, eyes.y, eyes.z)
         }
         ServerCommand::Health(None) => {

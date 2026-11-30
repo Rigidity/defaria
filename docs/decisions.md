@@ -16,13 +16,16 @@ server changes them (`defaria_server::stats`), sends them to the player's
 client when they change, and saves them in the player's file; the HUD
 draws a bar for each kind above the hotbar, two to a row, in survival.
 Damage is a `Damage` message anything can send; only falls and the
-`health` command do now. A fall past 3 blocks takes 5 a block (as
-Minecraft's, a twentieth a block), counted from the highest point since
-the player last stood, flew or was in a fluid at least a quarter of its
+`health` command do now. A fall past 5 blocks takes 3 a block, so about
+39 blocks kills, counted from the highest point since the player last
+stood, could fly (creative) or was in a fluid at least a quarter of its
 height deep. Health comes back by itself, 1 a second after 8 seconds
 unhurt. At no health a player dies: everyone is told how, their screen
 says so, and **Respawn** brings them back where new players start, full,
-with everything they carried.
+with everything they carried. New and respawning players are put on the
+ground at the start's column once it loads (`defaria_server::spawn`),
+the highest surface with room there, and their falls don't count until
+then.
 
 **What's wrong with it.**
 - The numbers (most health, the safe fall, damage a block, regeneration)
@@ -34,6 +37,11 @@ with everything they carried.
 - Dying costs nothing: what the player carried stays with them, since
   there are no dropped items to leave behind. And they respawn where new
   players start, not at a bed or a base.
+- The start is a fixed column, and its ground is whatever is highest
+  there: the top of a tree, or the sea. A world should pick a spawn
+  point that suits a new player, and remember it.
+- A player saved dead is told only that they died, not how: the cause
+  isn't saved.
 - Only falls hurt. Lava, drowning, creatures and the planets' hazards
   will each send `Damage`, and scripts can't yet (no `player:damage`).
 - A stat is a value from nothing to a most. Temperature is a range with

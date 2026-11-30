@@ -152,7 +152,8 @@ pub fn hotbar_width(theme: &UiTheme) -> f32 {
 
 /// The row just above the hotbar, as wide as it and
 /// [`ABOVE_HOTBAR_HEIGHT`] tall, below the item name: where the HUD shows
-/// the player's stats (`stats_hud`), which spawns them in it.
+/// the player's stats (`stats_hud`), which spawns them in it and hides it
+/// when there are none to show. (Screens leave room for it either way.)
 #[derive(Component, Debug, Clone, Copy)]
 pub struct AboveHotbar;
 
@@ -203,9 +204,6 @@ fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
                     width: px(hotbar_width(&theme)),
                     height: px(ABOVE_HOTBAR_HEIGHT),
                     column_gap: px(theme.slot_gap),
-                    row_gap: px(theme.slot_gap),
-                    // Bars past a row's worth rise above it.
-                    flex_wrap: FlexWrap::WrapReverse,
                     ..default()
                 },
                 Pickable::IGNORE,

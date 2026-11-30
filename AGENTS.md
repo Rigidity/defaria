@@ -711,6 +711,10 @@ relative path.
   bar of each above the hotbar (`hotbar_ui::AboveHotbar`), and
   `crates/defaria_client/src/death.rs` is the death screen. Something
   new that hurts a player writes a `Damage`.
+  `crates/defaria_server/src/spawn.rs` puts new and respawning players
+  on the ground at the start (`PlaceOnGround`), and is how the server
+  moves a player at once (`put_player`: body, eyes, fall, and the
+  client told); use it rather than moving a body by hand.
 - Days and nights: `crates/defaria_core/src/day.rs` is the world's time
   (`WorldTime`, ticks that only go forward); a planet's `sky`
   (`crates/defaria_core/src/content/sky.rs`) says how long its day is and

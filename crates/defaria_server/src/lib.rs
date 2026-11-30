@@ -26,6 +26,7 @@ pub mod recipe;
 pub mod save;
 pub mod script;
 pub mod server;
+pub mod spawn;
 pub mod stats;
 pub mod streaming;
 pub mod support;

@@ -5,8 +5,9 @@
 //! A player who joins gets what they had when they were last saved: from
 //! this run, if they left since the server started (kept in memory, so a
 //! world kept in memory keeps its players too), or from their file. A
-//! player new to the world starts in creative, with what
-//! `defaria_core::inventory::player` says, where new players start.
+//! player new to the world starts in survival, with what
+//! `defaria_core::inventory::player` says, on the ground where new players
+//! start (`spawn`).
 //! Every player is saved when they leave, every
 //! [`StreamingSettings::autosave_seconds`] and when the server stops. A
 //! player without an id (a test's) starts new and isn't saved.
@@ -25,7 +26,8 @@ use crate::{
         self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
         SavedStack,
     },
-    server::TurnClient,
+    spawn::{PlaceOnGround, put_player},
+    stats::Dead,
     streaming::SaveOnExit,
 };
 use defaria_core::{
@@ -106,23 +108,34 @@ fn equip_new_player(
     };
     let Some(saved) = saved else {
         let (inventory, hotbar) = new_player(&content);
-        commands
-            .entity(entity)
-            .insert_if_new((inventory, hotbar, ActiveSlot::default(), mode.0));
+        commands.entity(entity).insert_if_new((
+            inventory,
+            hotbar,
+            ActiveSlot::default(),
+            mode.0,
+            PlaceOnGround,
+        ));
         return;
     };
     let (inventory, hotbar, active) = load(&saved, &content);
-    commands
-        .entity(entity)
-        .insert_if_new((inventory, hotbar, active, saved.game_mode))
-        // Over the full stats every player is given (`stats`).
-        .insert(Stats::with_values(&saved.stats));
-    if let Some(position) = saved.position {
-        commands
-            .entity(entity)
-            .queue(move |mut entity: EntityWorldMut| {
+    let stats = Stats::with_values(&saved.stats);
+    let mut player = commands.entity(entity);
+    player.insert_if_new((inventory, hotbar, active, saved.game_mode));
+    if stats.is_dead() {
+        let name = ids.get(entity).ok().and_then(|(_, name)| name);
+        player.insert(Dead::saved(name));
+    }
+    // Over the full stats every player is given (`stats`).
+    player.insert(stats);
+    match saved.position {
+        Some(position) => {
+            player.queue(move |mut entity: EntityWorldMut| {
                 put_at(&mut entity, position);
             });
+        }
+        None => {
+            player.insert(PlaceOnGround);
+        }
     }
 }
 
@@ -131,24 +144,11 @@ fn put_at(entity: &mut EntityWorldMut, position: SavedPosition) {
     let feet = bevy::math::DVec3::from_array(position.feet);
     if !feet.is_finite() {
         warn!("a saved player was at {feet}; they start where new players do");
+        entity.insert(PlaceOnGround);
         return;
     }
-    if let Some(mut body) = entity.get_mut::<Body>() {
-        body.teleport(feet);
-        body.velocity = default();
-    }
-    if let Some(mut transform) = entity.get_mut::<Transform>() {
-        transform.translation = feet.as_vec3();
-    }
-    if let Some(mut player) = entity.get_mut::<Player>() {
-        player.flying = position.flying;
-    }
-    if let Some(saved) = position.look.and_then(SavedLook::look)
-        && let Some(mut look) = entity.get_mut::<Look>()
-    {
-        *look = saved;
-        entity.insert(TurnClient(saved));
-    }
+    let look = position.look.and_then(SavedLook::look);
+    put_player(entity, feet, position.flying, look);
 }
 
 /// What `saved` holds. Items that no longer exist are left out with a
@@ -418,14 +418,38 @@ mod tests {
             assert!(world.get::<Player>(again).unwrap().flying);
             assert_eq!(world.get::<Stats>(again).unwrap().health(), 37.0);
 
+            assert!(
+                world.get::<PlaceOnGround>(again).is_none(),
+                "where they were"
+            );
+            assert!(world.get::<Dead>(again).is_none());
+
             let someone = join(&mut app, Some(PlayerId([8; 32])));
             let nobody = join(&mut app, None);
             for new in [someone, nobody] {
                 let world = app.world();
                 assert_eq!(world.get::<GameMode>(new), Some(&GameMode::Survival));
                 assert_eq!(world.get::<Body>(new).unwrap().position.x, 1.0);
+                assert!(world.get::<PlaceOnGround>(new).is_some(), "to the ground");
             }
         }
+    }
+
+    /// A player who left dead joins dead, and full of everything else.
+    #[test]
+    fn a_player_who_left_dead_joins_dead() {
+        let mut app = app(None);
+        let id = PlayerId([6; 32]);
+        let first = join(&mut app, Some(id));
+        let world = app.world_mut();
+        world.entity_mut(first).insert(Stats::with_values(
+            &[(defaria_core::stats::StatKind::Health, 0.0)].into(),
+        ));
+        world.despawn(first);
+        let again = join(&mut app, Some(id));
+        let world = app.world();
+        assert_eq!(world.get::<Stats>(again).unwrap().health(), 0.0);
+        assert!(world.get::<Dead>(again).is_some());
     }
 
     /// A player who leaves while crafting is saved with what their queue

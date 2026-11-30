@@ -11,22 +11,25 @@
 //!   for [`REGEN_DELAY`]. (When there's hunger, it should come from food.)
 //! - **At no health a player dies** ([`Dead`]): everyone is told how, and
 //!   their client shows it until they ask to respawn
-//!   (`ClientMessage::Respawn`). They come back where players start, with
-//!   every stat full and what they carried. A player saved dead (who left
-//!   from the death screen) is dead again as they join.
+//!   (`ClientMessage::Respawn`). They come back on the ground where
+//!   players start (`spawn`), with every stat full and what they carried.
+//!   A player saved dead (who left from the death screen) is dead again
+//!   as they join (`inventory::player`).
 
 pub mod fall;
 
 use bevy::prelude::*;
 
-use crate::server::{Connection, PlayerInputs, ReceiveSystems, TurnClient};
+use crate::{
+    server::{Connection, ReceiveSystems},
+    spawn::{PlaceOnGround, SpawnSystems, put_player},
+};
 use defaria_core::{
     chat::{ChatKind, ChatLine},
     game_mode::GameMode,
     net::{ClientMessage, ServerMessage},
-    physics::Body,
-    player::{EYE_HEIGHT, Player, start_pose},
-    stats::{DamageCause, StatKind, Stats},
+    player::{Look, Player, start_pose},
+    stats::{StatKind, Stats},
 };
 use fall::Fall;
 
@@ -45,17 +48,22 @@ impl Plugin for StatsPlugin {
         app.register_type::<Stats>()
             .register_type::<Dead>()
             .register_type::<Hurt>()
+            .register_type::<Fall>()
             .add_message::<Damage>()
             .add_observer(give_stats)
             .add_systems(
                 PreUpdate,
-                (respawn, fall::hurt_by_falls).chain().after(ReceiveSystems),
+                (
+                    respawn.before(SpawnSystems),
+                    fall::hurt_by_falls.after(SpawnSystems),
+                )
+                    .after(ReceiveSystems),
             )
             .add_systems(
                 Update,
                 (take_damage, regenerate, die).chain().in_set(StatSystems),
             )
-            .add_systems(Last, send_stats);
+            .add_systems(Last, (show_death, send_stats));
     }
 }
 
@@ -71,10 +79,37 @@ pub struct Damage {
     pub cause: DamageCause,
 }
 
-/// A player whose health ran out, until they respawn.
-#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+/// What took a player's health, which says how they died.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DamageCause {
+    /// Landing too hard.
+    Fall,
+    /// A server command (`health`).
+    Command,
+}
+
+impl DamageCause {
+    /// How someone called `name` died of it, to tell everyone.
+    pub fn death_message(self, name: &str) -> String {
+        match self {
+            DamageCause::Fall => format!("{name} hit the ground too hard"),
+            DamageCause::Command => format!("{name} died"),
+        }
+    }
+}
+
+/// A player whose health ran out, until they respawn, and how they died,
+/// to show them.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
 #[reflect(Component)]
-pub struct Dead;
+pub struct Dead(pub String);
+
+impl Dead {
+    /// A player called `name` who was saved dead: how isn't saved.
+    pub fn saved(name: Option<&Name>) -> Self {
+        Self(format!("{} died", name.map_or("A player", Name::as_str)))
+    }
+}
 
 /// When a player was last hurt, and by what.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
@@ -82,11 +117,21 @@ pub struct Dead;
 pub struct Hurt {
     /// Seconds since they were last hurt (or since they joined).
     pub since: f32,
-    /// What hurt them last, if anything has since they joined or
-    /// respawned: what they died of, if they die.
+    /// What hurt them last: what they die of, if they die.
     pub cause: Option<DamageCause>,
     /// Seconds toward the next [`REGEN_AMOUNT`] of health.
     regen: f32,
+}
+
+impl Hurt {
+    /// Hurt just now, by `cause`.
+    fn by(cause: DamageCause) -> Self {
+        Self {
+            since: 0.0,
+            cause: Some(cause),
+            regen: 0.0,
+        }
+    }
 }
 
 /// Every player has stats (full, unless `inventory::player` gives them
@@ -115,14 +160,8 @@ fn take_damage(
         if mode.is_none_or(|mode| mode.is_creative()) || amount <= 0.0 {
             continue;
         }
-        if let Some(health) = stats.get_mut(StatKind::Health) {
-            health.change(-amount);
-        }
-        *hurt = Hurt {
-            since: 0.0,
-            cause: Some(cause),
-            regen: 0.0,
-        };
+        stats.get_mut(StatKind::Health).change(-amount);
+        *hurt = Hurt::by(cause);
     }
 }
 
@@ -135,9 +174,7 @@ fn regenerate(
     let dt = time.delta_secs();
     for (mut stats, mut hurt, mode) in &mut players {
         hurt.since += dt;
-        let Some(health) = stats.get(StatKind::Health) else {
-            continue;
-        };
+        let health = stats.get(StatKind::Health);
         let healing = mode.is_some_and(|mode| !mode.is_creative())
             && hurt.since >= REGEN_DELAY
             && health.value < health.max;
@@ -151,102 +188,70 @@ fn regenerate(
             hurt.regen -= REGEN_INTERVAL;
             gained += REGEN_AMOUNT;
         }
-        if gained > 0.0
-            && let Some(health) = stats.get_mut(StatKind::Health)
-        {
-            health.change(gained);
+        if gained > 0.0 {
+            stats.get_mut(StatKind::Health).change(gained);
         }
     }
 }
 
-/// A player whose health ran out dies: everyone is told how (unless
-/// they were dead already as they joined), and their client shows it.
+/// A player whose health ran out dies, and everyone is told how.
 fn die(
     mut commands: Commands,
     players: Query<(Entity, &Stats, &Hurt, Option<&Name>), Without<Dead>>,
-    mut connections: Query<(Entity, &mut Connection)>,
+    mut connections: Query<&mut Connection>,
 ) {
     for (entity, stats, hurt, name) in &players {
         if !stats.is_dead() {
             continue;
         }
-        commands.entity(entity).insert(Dead);
         let name = name.map_or("A player", Name::as_str);
         let text = hurt
             .cause
             .unwrap_or(DamageCause::Command)
             .death_message(name);
-        if let Ok((_, mut connection)) = connections.get_mut(entity) {
-            connection.send(ServerMessage::Died(text.clone()));
-        }
-        if hurt.cause.is_none() {
-            continue;
-        }
         info!("{text}");
         let line = ChatLine {
             kind: ChatKind::Notice,
             from: None,
-            text,
+            text: text.clone(),
         };
-        for (_, mut connection) in &mut connections {
+        for mut connection in &mut connections {
             connection.send(ServerMessage::Chat(line.clone()));
         }
+        commands.entity(entity).insert(Dead(text));
     }
 }
 
-/// A dead player who asks to respawn comes back where players start,
-/// standing, with every stat full.
+/// Shows each player who died (or joined dead) that they did.
+fn show_death(mut players: Query<(&mut Connection, &Dead), Added<Dead>>) {
+    for (mut connection, dead) in &mut players {
+        connection.send(ServerMessage::Died(dead.0.clone()));
+    }
+}
+
+/// A dead player who asks to respawn comes back on the ground where
+/// players start, with every stat full.
 fn respawn(
     mut commands: Commands,
-    mut players: Query<
-        (
-            Entity,
-            &Connection,
-            &mut Stats,
-            &mut Hurt,
-            &mut Body,
-            &mut Player,
-            &mut Transform,
-            Option<&mut Fall>,
-            Option<&mut PlayerInputs>,
-        ),
-        With<Dead>,
-    >,
+    mut players: Query<(Entity, &Connection, &mut Stats, &mut Hurt), With<Dead>>,
 ) {
-    for (
-        entity,
-        connection,
-        mut stats,
-        mut hurt,
-        mut body,
-        mut player,
-        mut transform,
-        fall,
-        inputs,
-    ) in &mut players
-    {
-        let asked = connection.inbox().contains(&ClientMessage::Respawn);
-        if !asked {
+    for (entity, connection, mut stats, mut hurt) in &mut players {
+        if !connection.inbox().contains(&ClientMessage::Respawn) {
             continue;
         }
-        commands.entity(entity).remove::<Dead>();
         stats.restore();
         *hurt = Hurt::default();
         let (feet, look) = start_pose();
-        body.teleport(feet);
-        body.velocity = default();
-        transform.translation = feet.as_vec3();
-        player.flying = false;
-        player.eye_height = EYE_HEIGHT;
-        player.previous_eye_height = EYE_HEIGHT;
-        player.drawn_eye_height = EYE_HEIGHT;
-        if let Some(mut fall) = fall {
-            fall.reset();
-        }
-        if let Some(mut inputs) = inputs {
-            inputs.moved_now();
-        }
-        commands.entity(entity).insert(TurnClient(look));
+        // Facing the start's way, but level: on the ground, the start's
+        // look (down from above the hills) would be at their feet.
+        let look = Look { pitch: 0.0, ..look };
+        commands
+            .entity(entity)
+            .remove::<Dead>()
+            .queue(move |mut entity: EntityWorldMut| {
+                put_player(&mut entity, feet, false, Some(look));
+            })
+            .insert(PlaceOnGround);
     }
 }
 
@@ -272,21 +277,15 @@ pub fn set_health(world: &mut World, player: Entity, value: f32) -> Result<f32, 
     }
     let mut stats = entity
         .get_mut::<Stats>()
-        .ok_or("health: the player has no health")?;
-    let health = stats
-        .get_mut(StatKind::Health)
-        .ok_or("health: the player has no health")?;
+        .ok_or("health: the player has no stats")?;
+    let health = stats.get_mut(StatKind::Health);
     let before = health.value;
     health.change(value - before);
     let now = health.value;
     if now < before
         && let Some(mut hurt) = entity.get_mut::<Hurt>()
     {
-        *hurt = Hurt {
-            since: 0.0,
-            cause: Some(DamageCause::Command),
-            regen: 0.0,
-        };
+        *hurt = Hurt::by(DamageCause::Command);
     }
     Ok(now)
 }
@@ -298,8 +297,8 @@ pub fn report_health(world: &World, player: Entity) -> Result<String, String> {
         .map_err(|_| "health: there's no player".to_string())?;
     let health = entity
         .get::<Stats>()
-        .and_then(|stats| stats.get(StatKind::Health))
-        .ok_or("health: the player has no health")?;
+        .ok_or("health: the player has no stats")?
+        .get(StatKind::Health);
     let dead = if entity.contains::<Dead>() {
         " (dead)"
     } else {
@@ -315,9 +314,11 @@ mod tests {
     use bevy::{math::DVec3, time::TimeUpdateStrategy};
 
     use super::*;
+    use crate::server::{PlayerInputs, TurnClient};
     use defaria_core::{
         net::{ClientLink, link},
-        player::{Look, player},
+        physics::Body,
+        player::player,
         stats::MAX_HEALTH,
     };
 
@@ -404,9 +405,9 @@ mod tests {
         assert_eq!(health(&app, player), MAX_HEALTH);
     }
 
-    /// At no health the player dies: they and everyone are told how, and
-    /// they take no more damage until they respawn where players start,
-    /// full.
+    /// At no health the player dies: they and everyone are told how. Dead,
+    /// they take no damage and don't heal, however long they wait, until
+    /// they respawn where players start, full, to be put on the ground.
     #[test]
     fn a_player_dies_and_respawns() {
         let (mut app, player, mut client) = app();
@@ -421,7 +422,13 @@ mod tests {
                 .any(|message| matches!(message, ServerMessage::Chat(line) if line.text == died))
         );
         hurt(&mut app, player, 5.0);
-        assert_eq!(health(&app, player), 0.0);
+        let hurt_since = app.world().get::<Hurt>(player).unwrap().since;
+        assert!(hurt_since > 0.0, "not hurt again while dead");
+        for _ in 0..((REGEN_DELAY + 3.0 * REGEN_INTERVAL) / 0.1) as usize {
+            app.update();
+        }
+        assert_eq!(health(&app, player), 0.0, "no healing while dead");
+        assert!(app.world().get::<Dead>(player).is_some());
 
         // Its connection takes what the client sent at the start of a
         // frame (`server::receive`), which this app hasn't got.
@@ -434,22 +441,25 @@ mod tests {
         assert!(app.world().get::<Dead>(player).is_none());
         assert_eq!(health(&app, player), MAX_HEALTH);
         let (feet, _) = start_pose();
-        assert_eq!(app.world().get::<Body>(player).unwrap().position, feet);
-        assert!(app.world().get::<TurnClient>(player).is_some());
+        let world = app.world();
+        assert_eq!(world.get::<Body>(player).unwrap().position, feet);
+        assert!(world.get::<TurnClient>(player).is_some());
+        assert!(world.get::<PlaceOnGround>(player).is_some());
     }
 
-    /// A player saved dead is dead again as they join: they're shown it,
-    /// but nobody else is told they died again.
+    /// A player who joins dead (`Dead` as they're loaded) is shown it, but
+    /// nobody is told they died again.
     #[test]
-    fn a_player_saved_dead_joins_dead() {
+    fn a_player_who_joins_dead_is_shown_it() {
         let (mut app, player, mut client) = app();
         client.receive();
         let mut stats = Stats::default();
-        stats.get_mut(StatKind::Health).unwrap().value = 0.0;
+        stats.get_mut(StatKind::Health).value = 0.0;
         let world = app.world_mut();
-        world.entity_mut(player).insert((stats, Hurt::default()));
+        world
+            .entity_mut(player)
+            .insert((stats, Dead::saved(Some(&Name::new("Ada")))));
         app.update();
-        assert!(app.world().get::<Dead>(player).is_some());
         let sent = client.receive();
         assert!(sent.contains(&ServerMessage::Died("Ada died".into())));
         assert!(

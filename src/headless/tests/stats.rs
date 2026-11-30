@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use defaria_client::{
     death::{DeathScreen, RespawnButton},
+    hotbar_ui::AboveHotbar,
     stats_hud::StatBar,
     ui::Bar,
 };
@@ -32,13 +33,17 @@ fn client_health(app: &mut App) -> f32 {
     players.single(app.world()).unwrap().health()
 }
 
-/// The health bar's fill, and whether it shows.
+/// The health bar's fill, and whether its row shows.
 fn health_bar(app: &mut App) -> (f32, bool) {
-    let mut bars = app
-        .world_mut()
-        .query::<(&StatBar, &Bar, &InheritedVisibility)>();
-    let (_, bar, visible) = bars.single(app.world()).unwrap();
-    (bar.fraction, visible.get())
+    let world = app.world_mut();
+    let shown = world
+        .query_filtered::<&Node, With<AboveHotbar>>()
+        .single(world)
+        .unwrap()
+        .display
+        != Display::None;
+    let mut bars = world.query_filtered::<&Bar, With<StatBar>>();
+    (bars.single(world).unwrap().fraction, shown)
 }
 
 fn death_screens(app: &mut App) -> usize {
@@ -66,29 +71,30 @@ fn falls_hurt_and_a_long_one_kills() {
         &mut app,
         "fill 36 100 36 46 100 46 stone\nwait 2\nhold MouseLeft 1  # lock the cursor\nwait 1",
     );
-    // In creative a fall doesn't hurt, and there's no bar.
+    // No bar in creative (where `camera` leaves the player flying).
     drop_from(&mut app, 30.0);
     assert_eq!(server_health(&mut app), (MAX_HEALTH, false));
     assert!(!health_bar(&mut app).1, "no bar in creative");
 
     run_more(&mut app, "hold KeyC 1\nwait 2");
-    // Ten blocks: seven past the three that are safe, five each.
+    // Ten blocks: five past the five that are safe, three each.
     drop_from(&mut app, 10.0);
-    assert_eq!(server_health(&mut app), (MAX_HEALTH - 35.0, false));
-    assert_eq!(client_health(&mut app), MAX_HEALTH - 35.0);
+    assert_eq!(server_health(&mut app), (MAX_HEALTH - 15.0, false));
+    assert_eq!(client_health(&mut app), MAX_HEALTH - 15.0);
     let (fraction, shown) = health_bar(&mut app);
     assert!(shown);
-    assert!((fraction - 0.65).abs() < 1e-6, "{fraction}");
-    // Three is safe.
-    drop_from(&mut app, 3.0);
-    assert_eq!(server_health(&mut app).0, MAX_HEALTH - 35.0);
+    assert!((fraction - 0.85).abs() < 1e-6, "{fraction}");
+    // Five is safe.
+    drop_from(&mut app, 5.0);
+    assert_eq!(server_health(&mut app).0, MAX_HEALTH - 15.0);
 
     // Too far: dead, and shown it.
-    drop_from(&mut app, 30.0);
+    drop_from(&mut app, 40.0);
     assert_eq!(server_health(&mut app), (0.0, true));
     assert_eq!(death_screens(&mut app), 1);
 
-    // Respawn: back where players start, whole.
+    // Respawn: on the ground where players start (far below where their
+    // eyes start), whole, and still whole once they've landed.
     let at = {
         let mut buttons = app
             .world_mut()
@@ -97,18 +103,27 @@ fn falls_hurt_and_a_long_one_kills() {
     };
     run_more(
         &mut app,
-        &format!("cursor {} {}\nwait 1\nhold MouseLeft 1\nwait 3", at.x, at.y),
+        &format!(
+            "cursor {} {}\nwait 1\nhold MouseLeft 1\nwait 300",
+            at.x, at.y
+        ),
     );
     assert_eq!(death_screens(&mut app), 0);
     assert_eq!(server_health(&mut app), (MAX_HEALTH, false));
     assert_eq!(client_health(&mut app), MAX_HEALTH);
-    let (feet, _) = start_pose();
+    let (start, _) = start_pose();
     let world = server(&mut app);
     let mut bodies = world.query_filtered::<&Body, With<Player>>();
     let body = bodies.single(world).unwrap();
+    assert!(body.on_ground, "landed");
     assert!(
-        body.position.xz().distance(feet.xz()) < 1.0,
+        body.position.xz().distance(start.xz()) < 1.0,
         "{} isn't where players start",
+        body.position
+    );
+    assert!(
+        body.position.y < start.y - 10.0,
+        "{} is on the ground, well below where the start's eyes are",
         body.position
     );
 }

@@ -28,7 +28,8 @@ pub enum StatKind {
 }
 
 impl StatKind {
-    /// Every kind, in the order the HUD shows them.
+    /// Every kind, in the order of its variants (a kind's place in
+    /// [`Stats`] is its number), which is the order the HUD shows them.
     pub const ALL: [StatKind; 1] = [StatKind::Health];
 
     /// What it's called, to show.
@@ -81,37 +82,31 @@ impl Stat {
     }
 }
 
-/// A player's stats, by kind. Every player the server has has every
-/// kind; a client's local player has them once the server has said.
+/// A player's stats: one of each kind. Every player the server has has
+/// them; a client's local player has them once the server has said.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[reflect(Component)]
-pub struct Stats(pub BTreeMap<StatKind, Stat>);
+pub struct Stats([Stat; StatKind::ALL.len()]);
 
 impl Default for Stats {
     /// Every kind, full.
     fn default() -> Self {
-        Self(
-            StatKind::ALL
-                .into_iter()
-                .map(|kind| (kind, Stat::full(kind.max())))
-                .collect(),
-        )
+        Self(StatKind::ALL.map(|kind| Stat::full(kind.max())))
     }
 }
 
 impl Stats {
-    pub fn get(&self, kind: StatKind) -> Option<Stat> {
-        self.0.get(&kind).copied()
+    pub fn get(&self, kind: StatKind) -> Stat {
+        self.0[kind as usize]
     }
 
-    pub fn get_mut(&mut self, kind: StatKind) -> Option<&mut Stat> {
-        self.0.get_mut(&kind)
+    pub fn get_mut(&mut self, kind: StatKind) -> &mut Stat {
+        &mut self.0[kind as usize]
     }
 
-    /// How much health is left; none without health.
+    /// How much health is left.
     pub fn health(&self) -> f32 {
-        self.get(StatKind::Health)
-            .map_or(0.0, |health| health.value)
+        self.get(StatKind::Health).value
     }
 
     /// Whether health has run out.
@@ -128,8 +123,9 @@ impl Stats {
     /// saved at its value, kept within its most; those not saved full.
     pub fn with_values(values: &BTreeMap<StatKind, f32>) -> Self {
         let mut stats = Self::default();
-        for (kind, stat) in &mut stats.0 {
-            if let Some(&value) = values.get(kind) {
+        for kind in StatKind::ALL {
+            if let Some(&value) = values.get(&kind) {
+                let stat = stats.get_mut(kind);
                 stat.value = if value.is_finite() {
                     value.clamp(0.0, stat.max)
                 } else {
@@ -142,29 +138,10 @@ impl Stats {
 
     /// Each kind's value, to save.
     pub fn values(&self) -> BTreeMap<StatKind, f32> {
-        self.0
-            .iter()
-            .map(|(&kind, stat)| (kind, stat.value))
+        StatKind::ALL
+            .into_iter()
+            .map(|kind| (kind, self.get(kind).value))
             .collect()
-    }
-}
-
-/// What took a player's health, which says how they died.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DamageCause {
-    /// Landing too hard.
-    Fall,
-    /// A server command (`health`).
-    Command,
-}
-
-impl DamageCause {
-    /// How someone called `name` died of it, to tell everyone.
-    pub fn death_message(self, name: &str) -> String {
-        match self {
-            DamageCause::Fall => format!("{name} hit the ground too hard"),
-            DamageCause::Command => format!("{name} died"),
-        }
     }
 }
 
@@ -189,7 +166,7 @@ mod tests {
         let mut stats = Stats::default();
         assert_eq!(stats.health(), MAX_HEALTH);
         assert!(!stats.is_dead());
-        stats.get_mut(StatKind::Health).unwrap().change(-MAX_HEALTH);
+        stats.get_mut(StatKind::Health).change(-MAX_HEALTH);
         assert!(stats.is_dead());
         stats.restore();
         assert_eq!(stats.health(), MAX_HEALTH);
@@ -200,7 +177,7 @@ mod tests {
     #[test]
     fn saved_values_round_trip_within_their_most() {
         let mut stats = Stats::default();
-        stats.get_mut(StatKind::Health).unwrap().value = 42.5;
+        stats.get_mut(StatKind::Health).value = 42.5;
         assert_eq!(Stats::with_values(&stats.values()), stats);
         for (saved, loaded) in [(500.0, MAX_HEALTH), (-3.0, 0.0), (f32::NAN, MAX_HEALTH)] {
             let values = BTreeMap::from([(StatKind::Health, saved)]);
