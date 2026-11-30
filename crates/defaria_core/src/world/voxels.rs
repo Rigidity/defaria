@@ -199,10 +199,13 @@ impl Voxels<'_, '_> {
 
     /// Sets the voxel at a world position to `state`, another state of the
     /// block it holds, as the engine does when properties it derives from
-    /// the world change. It isn't an edit: any fluid it holds is kept, and
-    /// it sends [`PropertiesUpdated`] rather than [`VoxelChanged`]. The
-    /// chunks that show it are remeshed, once a frame however many voxels
-    /// change. Returns whether it changed.
+    /// the world change. It isn't an edit: it sends [`PropertiesUpdated`]
+    /// rather than [`VoxelChanged`], and any fluid it holds is kept, as
+    /// much as the new state leaves room for (a stair turned into a corner
+    /// has less); what doesn't fit is displaced
+    /// ([`PropertiesUpdated::displaced`]), as a block placed in it would
+    /// displace it. The chunks that show it are remeshed, once a frame
+    /// however many voxels change. Returns whether it changed.
     pub fn update(&mut self, pos: IVec3, state: BlockState) -> bool {
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
@@ -218,11 +221,22 @@ impl Voxels<'_, '_> {
             return false;
         }
         chunk.bypass_change_detection().set_at(local, state);
+        let fluid = chunk.fluid_at(local);
         self.touched(pos);
+        // What the new state leaves no room for is displaced.
+        let room = self.content.state(state).fluid_room;
+        let displaced = fluid.and_then(|fluid| {
+            let over = fluid.amount.saturating_sub(room);
+            (over > 0).then(|| {
+                self.set_fluid(pos, VoxelFluid::of(fluid.kind, room));
+                VoxelFluid::of(fluid.kind, over)
+            })?
+        });
         self.updates.write(PropertiesUpdated {
             pos,
             before,
             after: state,
+            displaced,
         });
         true
     }

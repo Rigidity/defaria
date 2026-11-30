@@ -457,6 +457,7 @@ mod tests {
                 pos: IVec3::ZERO,
                 before,
                 after,
+                displaced: None,
             });
             app.update();
             let queued = !app.world().resource::<LightQueue>().is_empty();

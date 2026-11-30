@@ -606,18 +606,19 @@ pub fn would_level(
 /// level (see [`CALM_STEPS`]).
 pub const CALM_BUSY: usize = 4;
 
-/// How many steps a body bigger than [`SMALL`] found level or nearly (no
-/// more than [`CALM_BUSY`] of its columns more than an eighth of a block
-/// from it) is left before it's levelled again, for a fluid that moves a
-/// quarter of the way to its level a step, as water does (see
+/// How many steps after a body bigger than [`SMALL`] is found level or
+/// nearly (no more than [`CALM_BUSY`] of its columns more than an eighth of
+/// a block from it) it's levelled again, left alone between, for a fluid
+/// that moves a quarter of the way to its level a step, as water does (see
 /// [`calm_steps`]): a leak from a lake or the sea touches it every step,
 /// and levelling all of it each time for a unit or two cost as much as the
 /// body is big.
 pub const CALM_STEPS: u32 = 8;
 
-/// How many steps a nearly level body of a fluid that moves `share` of the
-/// way to its level a step is left alone: [`CALM_STEPS`] for a quarter,
-/// fewer in proportion for a slower fluid (at least one), so a slow
+/// How many steps after a nearly level body of a fluid that moves `share`
+/// of the way to its level a step is found so it's levelled again:
+/// [`CALM_STEPS`] for a quarter, fewer in proportion for a slower fluid (at
+/// least one, the next step: not left alone at all), so a slow
 /// fluid's body, which moves little of the way each time, isn't left
 /// tilted many times as long.
 pub fn calm_steps(share: f32) -> u32 {

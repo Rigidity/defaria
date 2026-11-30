@@ -52,7 +52,10 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use defaria_core::fluid::FluidView;
 use defaria_core::{
     content::{BlockState, Content},
-    world::{CHUNK_SIZE, Chunk, ChunkCoord, FluidChanged, VoxelChanged, VoxelFluid, Voxels},
+    world::{
+        CHUNK_SIZE, Chunk, ChunkCoord, FluidChanged, PropertiesUpdated, VoxelChanged, VoxelFluid,
+        Voxels,
+    },
 };
 use flow::{AROUND, Cell, CellView, Cells, Simulation};
 
@@ -282,18 +285,20 @@ fn wake_around_edits(
 }
 
 /// Notes the fluid each block (or other fluid) was put in place of, for
-/// [`run_flow`] to pass to [`fluid_displaced`]: what a new block leaves no
-/// room for, and fluid that another fluid was poured over. It's read from
-/// the edit itself, not the voxel now, so fluid that had already flowed
-/// away isn't counted.
+/// [`run_flow`] to pass to [`fluid_displaced`]: what a new block, or a
+/// block's new properties, leave no room for, and fluid that another fluid
+/// was poured over. It's read from the edit itself, not the voxel now, so
+/// fluid that had already flowed away isn't counted.
 fn note_displaced_fluid(
     mut changes: MessageReader<VoxelChanged>,
+    mut updates: MessageReader<PropertiesUpdated>,
     mut fluid_changes: MessageReader<FluidChanged>,
     mut sim: ResMut<FluidSim>,
 ) {
     let edits = changes
         .read()
-        .map(|change| (change.pos, change.displaced()));
+        .map(|change| (change.pos, change.displaced()))
+        .chain(updates.read().map(|update| (update.pos, update.displaced)));
     let replaced = fluid_changes.read().map(|change| {
         let replaced = match (change.before, change.after) {
             (Some(before), Some(after)) if !change.by_flow && before.kind != after.kind => {
@@ -423,7 +428,7 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{FULL_FLUID, block, fixture},
+        content::{FULL_FLUID, block, block_with, fixture},
         testing::{chunk_app, insert_chunk},
         world::{ChunkMap, FLUID_STEPS},
     };
@@ -894,6 +899,44 @@ mod tests {
             .count();
         assert!(spread > 10, "{spread}");
         assert_eq!(stats.active, 0, "settled");
+    }
+
+    /// A stair in a pond turned into a corner (by a stair set beside it)
+    /// has less room for water: what no longer fits is pushed aside, as a
+    /// block placed there would push it, and none is lost.
+    #[test]
+    fn a_stair_turning_a_corner_in_a_pond_pushes_its_water_aside() {
+        let mut app = app();
+        app.add_systems(Update, note_displaced_fluid.before(wake_around_edits));
+        let mut chunk = pond(6, 2, 3);
+        let water = VoxelFluid::of(block("water"), 500);
+        for x in 1..=6 {
+            for z in 1..=6 {
+                chunk.set_fluid_at(IVec3::new(x, 2, z), water, FULL_FLUID);
+            }
+        }
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        run(&mut app, 0.5);
+        let stair =
+            |shape: &str| block_with("stairs(planks)", &[("facing", "north"), ("shape", shape)]);
+        let at = IVec3::new(3, 1, 3);
+        place(&mut app, vec![at], stair("straight"));
+        run(&mut app, 4.0);
+        let before = total(&app, 6, 5);
+        let room = |shape| fixture().state(stair(shape)).fluid_room;
+        assert!(room("inner_left") < room("straight"));
+        assert_eq!(amount(&app, at), room("straight"), "full of water");
+        let placed = app.world().resource::<FluidStats>().clone();
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| voxels.update(at, stair("inner_left")))
+            .unwrap();
+        assert_eq!(amount(&app, at), room("inner_left"), "what fits stays");
+        run(&mut app, 8.0);
+        let stats = app.world().resource::<FluidStats>().clone();
+        let over = (room("straight") - room("inner_left")) as u64;
+        assert_eq!(stats.deleted, placed.deleted, "none deleted");
+        assert_eq!(stats.pushed_aside - placed.pushed_aside, over);
+        assert_eq!(total(&app, 6, 5), before, "none lost");
     }
 
     /// A block dropped into a pond whose top layer isn't full pushes its
