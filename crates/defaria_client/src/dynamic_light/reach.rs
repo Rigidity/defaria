@@ -117,8 +117,12 @@ pub fn spread(
         if offset.as_vec3().length() - SLACK + detour as f32 >= reach {
             continue;
         }
-        detours[i] = detour.clamp(0, i32::from(UNREACHED) - 1) as u8;
         let here = lit(pos, &mut read).expect("only loaded voxels are queued");
+        // The faces lit from a voxel of part-full fluid are under it, so
+        // dimmed as it dims what it passes on, as the mesher dims block
+        // light on them; the light spreading on from it pays that anyway.
+        let under = i32::from(table.part_full_dim(here));
+        detours[i] = (detour + under).clamp(0, i32::from(UNREACHED) - 1) as u8;
         for (direction, step) in DIRECTIONS.into_iter().enumerate() {
             let next = pos + step;
             let Some(n) = index(next - origin) else {
@@ -252,6 +256,26 @@ mod tests {
         let reach = spread(&table(), IVec3::ZERO, 14.0, world(&blocks, &[]));
         assert_eq!(reach.at(IVec3::new(3, 1, 0)), 0);
         assert_eq!(reach.at(IVec3::new(3, 2, 0)), UNREACHED);
+    }
+
+    /// A voxel of part-full water lets the light in as air does, but the
+    /// faces under it are dimmed by it as block light's are, and so is what
+    /// it passes on.
+    #[test]
+    fn part_full_water_dims_what_is_under_it() {
+        let water = block("water");
+        let full = fixture().state(water).light_filter;
+        let puddle = IVec3::new(3, 0, 0);
+        let reach = spread(&table(), IVec3::ZERO, 14.0, move |pos| {
+            let mut lit = Lit::from(BlockState::AIR);
+            if pos == puddle {
+                lit.fluid = water;
+                lit.amount = FULL_FLUID * 15 / 16;
+            }
+            Some(lit)
+        });
+        assert_eq!(reach.at(puddle), full, "nearly full: as dim as full");
+        assert_eq!(reach.at(IVec3::new(2, 0, 0)), 0, "beside it, open");
     }
 
     /// Water dims it as it dims block light: each block of it costs its

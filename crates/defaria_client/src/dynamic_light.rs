@@ -703,6 +703,46 @@ mod tests {
         assert_eq!(first_reach(&app).at(IVec3::new(10, 8, 8)), 0);
     }
 
+    /// The reach buffer the chunk materials have.
+    fn reach_buffer(app: &App) -> AssetId<ShaderBuffer> {
+        let block = app.world().resource::<BlockMaterial>();
+        app.world()
+            .resource::<Assets<VoxelMaterial>>()
+            .get(&block.material)
+            .unwrap()
+            .reach
+            .id()
+    }
+
+    /// The detours are uploaded again only when a light's reach changes:
+    /// not every frame, nor for a change in a chunk it covers that leaves
+    /// its reach as it was.
+    #[test]
+    fn an_unchanged_reach_isnt_uploaded_again() {
+        let (mut app, _) = lit_app(&[IVec3::ZERO], 4.0, Vec3::splat(2.5));
+        let uploaded = reach_buffer(&app);
+        app.update();
+        assert_eq!(reach_buffer(&app), uploaded, "nothing changed");
+        let stone = defaria_core::content::block("stone");
+        let chunk = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO))
+            .unwrap();
+        app.world_mut()
+            .get_mut::<Chunk>(chunk)
+            .unwrap()
+            .set(15, 15, 15, stone);
+        app.update();
+        assert_eq!(reach_buffer(&app), uploaded, "out of its reach");
+        app.world_mut()
+            .get_mut::<Chunk>(chunk)
+            .unwrap()
+            .set(3, 2, 2, stone);
+        app.update();
+        assert_ne!(reach_buffer(&app), uploaded, "in its reach");
+    }
+
     /// Several lights' boxes go to the shader in the order the lights are,
     /// each the light's own.
     #[test]

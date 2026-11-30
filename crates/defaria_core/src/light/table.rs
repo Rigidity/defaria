@@ -72,8 +72,9 @@ impl LightTable {
     /// on: its fluid's filter, in proportion to how much of its room it
     /// fills, rounded. A film takes off none, a voxel nearly full all of
     /// it, as a full one would; 0 for a full voxel, whose fluid dims the
-    /// light coming in instead (see [`LightTable::entering`]).
-    fn part_full_dim(&self, voxel: Lit) -> u8 {
+    /// light coming in instead (see [`LightTable::entering`]). What the
+    /// faces lit from the voxel are dimmed by, as they're under it.
+    pub fn part_full_dim(&self, voxel: Lit) -> u8 {
         if !self.part_full(voxel) {
             return 0;
         }
