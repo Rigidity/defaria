@@ -1,0 +1,22 @@
+# The content editor's form for a block, edited and checked.
+# Run: cargo editor --headless scenarios/editor/form.txt
+wait 3
+open defaria/blocks/log.json5
+errors 0
+screenshot target/scenarios/editor/form/log.png
+wait 1
+set .hardness 2.5
+remove .category
+settle
+screenshot target/scenarios/editor/form/edited.png
+wait 1
+# A broken reference shows as a problem, with what it breaks.
+set .model "no_such_model"
+settle
+screenshot target/scenarios/editor/form/broken.png
+wait 1
+undo
+errors 0
+tab json5
+wait 2
+screenshot target/scenarios/editor/form/json5.png

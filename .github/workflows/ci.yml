@@ -124,3 +124,11 @@ jobs:
             cargo run --profile ci --locked -- --headless "$script" --no-render --radius 4
             echo "::endgroup::"
           done
+          # The content editor's scenarios, on one shard: they're quick.
+          if [ ${{ matrix.shard }} -eq 1 ]; then
+            for script in scenarios/editor/*.txt; do
+              echo "::group::$script"
+              cargo run --profile ci --locked -- editor --headless "$script" --no-render
+              echo "::endgroup::"
+            done
+          fi

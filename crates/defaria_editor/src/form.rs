@@ -1,0 +1,736 @@
+//! A file's form: its value shown as fields, built from its schema, and
+//! edited in place.
+//!
+//! Each field's widget follows its [`Shape`]: checkboxes, numbers, text
+//! (with a swatch for colors), lists to pick from, and fields, lists and
+//! maps that fold open. Fields the schema doesn't know are shown in red, to
+//! fix or remove. What a field means (its doc comment in `schema.rs`) is
+//! its label's hover text.
+
+use bevy_egui::egui::{
+    self, Color32, ComboBox, DragValue, Id, RichText, TextEdit, Ui,
+    collapsing_header::CollapsingState,
+};
+
+use crate::{
+    schema::{Node, Shape},
+    value::{Json, Number, Step, path_text},
+    write,
+};
+
+/// How wide a field's label is, so fields line up.
+const LABEL_WIDTH: f32 = 150.0;
+/// How wide text fields are.
+const TEXT_WIDTH: f32 = 260.0;
+/// The color of what's wrong.
+pub const ERROR: Color32 = Color32::from_rgb(230, 90, 80);
+
+/// Shows `value` as a form for `schema`, changing it as it's edited.
+/// Returns whether it changed.
+pub fn show(ui: &mut Ui, id: Id, schema: Node, value: &mut Json) -> bool {
+    show_with(ui, id, schema, value, false)
+}
+
+/// [`show`], with every fold open at first if `open` (for tests).
+fn show_with(ui: &mut Ui, id: Id, schema: Node, value: &mut Json, open: bool) -> bool {
+    let mut form = Form {
+        id,
+        changed: false,
+        open,
+    };
+    let mut path = Vec::new();
+    match schema.shape() {
+        // A file is an object: its fields at the top level, not folded.
+        Shape::Struct { .. } => form.fields(ui, schema, value, &mut path),
+        Shape::Variants(forms) => {
+            let picked = form.variant_picker(ui, schema, &forms, value, &path);
+            form.fields(ui, forms[picked], value, &mut path);
+        }
+        _ => form.value(ui, schema, value, &mut path),
+    }
+    form.changed
+}
+
+struct Form {
+    id: Id,
+    changed: bool,
+    /// Whether folds start open, however deep.
+    open: bool,
+}
+
+/// What a field's row does after it's drawn.
+enum RowAction {
+    None,
+    Remove,
+    MoveUp,
+    MoveDown,
+}
+
+impl Form {
+    fn id_of(&self, path: &[Step]) -> Id {
+        self.id.with(path_text(path))
+    }
+
+    /// An object's fields: those it has, in its order, then a menu to add
+    /// the others.
+    fn fields(&mut self, ui: &mut Ui, schema: Node, value: &mut Json, path: &mut Vec<Step>) {
+        let Shape::Struct {
+            properties,
+            required,
+        } = schema.shape()
+        else {
+            return self.value(ui, schema, value, path);
+        };
+        let schema = schema.resolve();
+        if !matches!(value, Json::Object(_)) {
+            self.wrong_type(ui, schema, value, "an object");
+            return;
+        }
+        let Json::Object(members) = value else {
+            unreachable!()
+        };
+        let mut remove = None;
+        for (key, member) in members.iter_mut() {
+            path.push(Step::Key(key.clone()));
+            let field = properties.get(key).map(|field| Node {
+                root: schema.root,
+                value: field,
+            });
+            let is_required = required.contains(&key.as_str());
+            let action = match field {
+                Some(field) => self.row(ui, key, is_required, field, member, path, !is_required),
+                None => self.unknown_row(ui, key, member, path),
+            };
+            if matches!(action, RowAction::Remove) {
+                remove = Some(key.clone());
+            }
+            path.pop();
+        }
+        if let Some(key) = remove {
+            members.retain(|(k, _)| *k != key);
+            self.changed = true;
+        }
+        let mut missing: Vec<(&String, Node, bool)> = properties
+            .iter()
+            .filter(|(name, _)| !members.iter().any(|(k, v)| k == *name && *v != Json::Null))
+            .map(|(name, field)| {
+                let field = Node {
+                    root: schema.root,
+                    value: field,
+                };
+                (name, field, required.contains(&name.as_str()))
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        missing.sort_by_key(|(name, _, required)| (!required, name.as_str()));
+        ui.menu_button("+ Add field", |ui| {
+            for (name, field, is_required) in missing {
+                let text = if is_required {
+                    RichText::new(format!("{name} (required)")).strong()
+                } else {
+                    RichText::new(name)
+                };
+                let mut button = ui.button(text);
+                if let Some(description) = field.description() {
+                    button = button.on_hover_text(description);
+                }
+                if button.clicked() {
+                    members.retain(|(k, _)| k != name);
+                    members.push((name.clone(), field.new_value()));
+                    self.changed = true;
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    /// One field: its label, and its value beside it or folded under it.
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        label: &str,
+        strong: bool,
+        schema: Node,
+        value: &mut Json,
+        path: &mut Vec<Step>,
+        removable: bool,
+    ) -> RowAction {
+        self.row_with(ui, label, strong, schema, value, path, removable, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row_with(
+        &mut self,
+        ui: &mut Ui,
+        label: &str,
+        strong: bool,
+        schema: Node,
+        value: &mut Json,
+        path: &mut Vec<Step>,
+        removable: bool,
+        movable: bool,
+    ) -> RowAction {
+        let mut action = RowAction::None;
+        let label_text = if strong {
+            RichText::new(label).strong()
+        } else {
+            RichText::new(label)
+        };
+        let description = schema.description();
+        let buttons = |ui: &mut Ui, action: &mut RowAction| {
+            if movable {
+                if ui.small_button("⏶").on_hover_text("Move up").clicked() {
+                    *action = RowAction::MoveUp;
+                }
+                if ui.small_button("⏷").on_hover_text("Move down").clicked() {
+                    *action = RowAction::MoveDown;
+                }
+            }
+            if removable && ui.small_button("🗙").on_hover_text("Remove").clicked() {
+                *action = RowAction::Remove;
+            }
+        };
+        if self.is_inline(schema, value) {
+            ui.horizontal(|ui| {
+                let response = field_label(ui, egui::Label::new(label_text).truncate());
+                if let Some(description) = description {
+                    response.on_hover_text(description);
+                }
+                self.value(ui, schema, value, path);
+                buttons(ui, &mut action);
+            });
+            return action;
+        }
+        let id = self.id_of(path);
+        let state =
+            CollapsingState::load_with_default_open(ui.ctx(), id, self.open || path.len() <= 1);
+        let open = state.is_open();
+        state
+            .show_header(ui, |ui| {
+                let response = ui.label(label_text);
+                if let Some(description) = description {
+                    response.on_hover_text(description);
+                }
+                if let Shape::Variants(forms) = schema.shape() {
+                    self.variant_picker(ui, schema, &forms, value, path);
+                }
+                if !open {
+                    ui.label(RichText::new(summary(value)).weak());
+                }
+                buttons(ui, &mut action);
+            })
+            .body(|ui| match schema.shape() {
+                Shape::Variants(forms) => {
+                    let picked = Node::pick(&forms, value);
+                    self.value(ui, forms[picked], value, path);
+                }
+                _ => self.value(ui, schema, value, path),
+            });
+        action
+    }
+
+    /// A field the schema doesn't have: an error to fix by removing it.
+    fn unknown_row(
+        &mut self,
+        ui: &mut Ui,
+        key: &str,
+        value: &mut Json,
+        path: &[Step],
+    ) -> RowAction {
+        let mut action = RowAction::None;
+        ui.horizontal(|ui| {
+            field_label(
+                ui,
+                egui::Label::new(RichText::new(key).color(ERROR)).truncate(),
+            )
+            .on_hover_text("Not a field here: the game won't load this file with it.");
+            self.any(ui, value, path);
+            if ui.small_button("🗙").on_hover_text("Remove").clicked() {
+                action = RowAction::Remove;
+            }
+        });
+        action
+    }
+
+    /// Whether the field's value fits beside its label.
+    fn is_inline(&self, schema: Node, value: &Json) -> bool {
+        match schema.shape() {
+            Shape::Struct { .. } | Shape::Map(_) | Shape::List { .. } => false,
+            Shape::Variants(forms) => {
+                let picked = Node::pick(&forms, value);
+                self.is_inline(forms[picked], value)
+            }
+            _ => true,
+        }
+    }
+
+    /// A combo box to pick which of `forms` the value is written in;
+    /// picking another replaces the value with a new one of that form.
+    /// Returns the form it's in.
+    fn variant_picker(
+        &mut self,
+        ui: &mut Ui,
+        schema: Node,
+        forms: &[Node],
+        value: &mut Json,
+        path: &[Step],
+    ) -> usize {
+        let picked = Node::pick(forms, value);
+        let mut choice = picked;
+        ComboBox::from_id_salt(self.id_of(path).with("form"))
+            .selected_text(forms[picked].label())
+            .show_ui(ui, |ui| {
+                for (i, form) in forms.iter().enumerate() {
+                    let mut response = ui.selectable_value(&mut choice, i, form.label());
+                    if let Some(description) = form.description() {
+                        response = response.on_hover_text(description);
+                    }
+                    let _ = response;
+                }
+            })
+            .response
+            .on_hover_text(schema.description().unwrap_or("Which form it's written in"));
+        if choice != picked {
+            *value = forms[choice].new_value();
+            self.changed = true;
+        }
+        choice
+    }
+
+    /// The value's own widget.
+    fn value(&mut self, ui: &mut Ui, schema: Node, value: &mut Json, path: &mut Vec<Step>) {
+        match schema.shape() {
+            Shape::Any => self.any(ui, value, path),
+            Shape::Bool => match value {
+                Json::Bool(b) => self.changed |= ui.checkbox(b, "").changed(),
+                _ => self.wrong_type(ui, schema, value, "yes or no"),
+            },
+            Shape::Integer { min, max } => self.number(ui, schema, value, min, max, true),
+            Shape::Number { min, max } => self.number(ui, schema, value, min, max, false),
+            Shape::String => match value {
+                Json::String(text) => self.text(ui, text),
+                _ => self.wrong_type(ui, schema, value, "text"),
+            },
+            Shape::Choice(choices) => self.choice(ui, schema, value, &choices, path),
+            Shape::Const(expected) => {
+                let expected = Json::from_serde(expected);
+                if *value == expected {
+                    ui.label(write::inline(value));
+                } else {
+                    self.wrong_type(ui, schema, value, &write::inline(&expected));
+                }
+            }
+            Shape::Struct { .. } => {
+                ui.vertical(|ui| self.fields(ui, schema, value, path));
+            }
+            Shape::Map(values) => self.map(ui, schema, values, value, path),
+            Shape::List { items, min, max } => self.list(ui, schema, items, min, max, value, path),
+            Shape::Variants(forms) => {
+                let picked = self.variant_picker(ui, schema, &forms, value, path);
+                if self.is_inline(forms[picked], value) {
+                    self.value(ui, forms[picked], value, path);
+                } else {
+                    ui.vertical(|ui| self.value(ui, forms[picked], value, path));
+                }
+            }
+        }
+    }
+
+    fn text(&mut self, ui: &mut Ui, text: &mut String) {
+        if let Some(mut rgb) = parse_color(text)
+            && egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed()
+        {
+            *text = format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+            self.changed = true;
+        }
+        self.changed |= ui
+            .add(TextEdit::singleline(text).desired_width(TEXT_WIDTH))
+            .changed();
+    }
+
+    fn number(
+        &mut self,
+        ui: &mut Ui,
+        schema: Node,
+        value: &mut Json,
+        min: Option<f64>,
+        max: Option<f64>,
+        integer: bool,
+    ) {
+        let Json::Number(number) = value else {
+            return self.wrong_type(ui, schema, value, "a number");
+        };
+        let mut n = number.as_f64();
+        let mut drag = DragValue::new(&mut n)
+            .range(min.unwrap_or(f64::NEG_INFINITY)..=max.unwrap_or(f64::INFINITY));
+        drag = if integer {
+            drag.speed(0.1).fixed_decimals(0)
+        } else {
+            drag.speed(0.01).max_decimals(6)
+        };
+        if ui.add(drag).changed() {
+            *number = if integer {
+                Number::Int(n.round() as i64)
+            } else {
+                Number::Float(n)
+            };
+            self.changed = true;
+        }
+    }
+
+    fn choice(
+        &mut self,
+        ui: &mut Ui,
+        schema: Node,
+        value: &mut Json,
+        choices: &[(String, Option<&str>)],
+        path: &[Step],
+    ) {
+        let current = value.as_str().map(str::to_string);
+        let known = current
+            .as_ref()
+            .is_some_and(|current| choices.iter().any(|(c, _)| c == current));
+        let shown = match &current {
+            Some(text) if known => RichText::new(text),
+            Some(text) => RichText::new(text).color(ERROR),
+            None => RichText::new(write::inline(value)).color(ERROR),
+        };
+        let mut picked = None;
+        ComboBox::from_id_salt(self.id_of(path).with("choice"))
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for (choice, description) in choices {
+                    let selected = current.as_deref() == Some(choice.as_str());
+                    let mut response = ui.selectable_label(selected, choice);
+                    if let Some(description) = description {
+                        response = response.on_hover_text(*description);
+                    }
+                    if response.clicked() {
+                        picked = Some(choice.clone());
+                    }
+                }
+            })
+            .response
+            .on_hover_text(schema.description().unwrap_or_default());
+        if let Some(choice) = picked
+            && current.as_deref() != Some(choice.as_str())
+        {
+            *value = Json::String(choice);
+            self.changed = true;
+        }
+    }
+
+    /// Any value, as JSON5 text, taken when what's typed reads.
+    fn any(&mut self, ui: &mut Ui, value: &mut Json, path: &[Step]) {
+        let id = self.id_of(path).with("any");
+        let written = write::inline(value);
+        let mut text = ui
+            .data_mut(|data| data.get_temp::<(String, String)>(id))
+            .filter(|(was, _)| *was == written)
+            .map_or_else(|| written.clone(), |(_, text)| text);
+        let reads = Json::parse(&text);
+        let mut edit = TextEdit::singleline(&mut text)
+            .desired_width(TEXT_WIDTH)
+            .code_editor();
+        if reads.is_err() {
+            edit = edit.text_color(ERROR);
+        }
+        let response = ui.add(edit);
+        if response.changed()
+            && let Ok(new) = Json::parse(&text)
+            && new != *value
+        {
+            *value = new;
+            self.changed = true;
+        }
+        let written = write::inline(value);
+        ui.data_mut(|data| data.insert_temp(id, (written, text)));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        schema: Node,
+        items: Node,
+        min: Option<usize>,
+        max: Option<usize>,
+        value: &mut Json,
+        path: &mut Vec<Step>,
+    ) {
+        let Json::Array(list) = value else {
+            return self.wrong_type(ui, schema, value, "a list");
+        };
+        // A short list of plain values (a color, a light) edits on a line.
+        let fixed = min.is_some() && min == max;
+        if fixed && list.iter().all(|item| self.is_inline(items, item)) {
+            ui.horizontal(|ui| {
+                for (i, item) in list.iter_mut().enumerate() {
+                    path.push(Step::Index(i));
+                    self.value(ui, items, item, path);
+                    path.pop();
+                }
+            });
+            return;
+        }
+        let mut action = (0, RowAction::None);
+        ui.vertical(|ui| {
+            for (i, item) in list.iter_mut().enumerate() {
+                path.push(Step::Index(i));
+                let removable = min.is_none_or(|min| i >= min) || !fixed;
+                match self.row_with(
+                    ui,
+                    &i.to_string(),
+                    false,
+                    items,
+                    item,
+                    path,
+                    removable,
+                    true,
+                ) {
+                    RowAction::None => {}
+                    other => action = (i, other),
+                }
+                path.pop();
+            }
+            if max.is_none_or(|max| list.len() < max) && ui.small_button("+ Add").clicked() {
+                list.push(items.new_value());
+                self.changed = true;
+            }
+        });
+        let (i, action) = action;
+        match action {
+            RowAction::None => return,
+            RowAction::Remove => {
+                list.remove(i);
+            }
+            RowAction::MoveUp if i > 0 => list.swap(i, i - 1),
+            RowAction::MoveDown if i + 1 < list.len() => list.swap(i, i + 1),
+            _ => return,
+        }
+        self.changed = true;
+    }
+
+    fn map(
+        &mut self,
+        ui: &mut Ui,
+        schema: Node,
+        values: Node,
+        value: &mut Json,
+        path: &mut Vec<Step>,
+    ) {
+        let Json::Object(members) = value else {
+            return self.wrong_type(ui, schema, value, "an object");
+        };
+        let mut remove = None;
+        let mut rename = None;
+        ui.vertical(|ui| {
+            for (key, member) in members.iter_mut() {
+                path.push(Step::Key(key.clone()));
+                let id = self.id_of(path).with("key");
+                if self.is_inline(values, member) {
+                    ui.horizontal(|ui| {
+                        if let Some(new) = key_field(ui, id, key) {
+                            rename = Some((key.clone(), new));
+                        }
+                        self.value(ui, values, member, path);
+                        if ui.small_button("🗙").on_hover_text("Remove").clicked() {
+                            remove = Some(key.clone());
+                        }
+                    });
+                } else {
+                    let state = CollapsingState::load_with_default_open(
+                        ui.ctx(),
+                        self.id_of(path),
+                        self.open,
+                    );
+                    let open = state.is_open();
+                    state
+                        .show_header(ui, |ui| {
+                            if let Some(new) = key_field(ui, id, key) {
+                                rename = Some((key.clone(), new));
+                            }
+                            if let Shape::Variants(forms) = values.shape() {
+                                self.variant_picker(ui, values, &forms, member, path);
+                            }
+                            if !open {
+                                ui.label(RichText::new(summary(member)).weak());
+                            }
+                            if ui.small_button("🗙").on_hover_text("Remove").clicked() {
+                                remove = Some(key.clone());
+                            }
+                        })
+                        .body(|ui| match values.shape() {
+                            Shape::Variants(forms) => {
+                                let picked = Node::pick(&forms, member);
+                                self.value(ui, forms[picked], member, path);
+                            }
+                            _ => self.value(ui, values, member, path),
+                        });
+                }
+                path.pop();
+            }
+            if ui.small_button("+ Add").clicked() {
+                let name = (1..)
+                    .map(|n| {
+                        if n == 1 {
+                            "new".to_string()
+                        } else {
+                            format!("new{n}")
+                        }
+                    })
+                    .find(|name| !members.iter().any(|(k, _)| k == name))
+                    .unwrap();
+                members.push((name, values.new_value()));
+                self.changed = true;
+            }
+        });
+        if let Some(key) = remove {
+            members.retain(|(k, _)| *k != key);
+            self.changed = true;
+        }
+        if let Some((old, new)) = rename
+            && !members.iter().any(|(k, _)| *k == new)
+            && let Some(member) = members.iter_mut().find(|(k, _)| *k == old)
+        {
+            member.0 = new;
+            self.changed = true;
+        }
+    }
+
+    /// A value that isn't what the schema asks: shown in red, with a
+    /// button to replace it.
+    fn wrong_type(&mut self, ui: &mut Ui, schema: Node, value: &mut Json, expected: &str) {
+        ui.label(RichText::new(write::inline(value)).color(ERROR))
+            .on_hover_text(format!("Should be {expected}"));
+        if ui
+            .small_button("Reset")
+            .on_hover_text(format!("Replace with {expected}"))
+            .clicked()
+        {
+            *value = schema.new_value();
+            self.changed = true;
+        }
+    }
+}
+
+/// A field's label, left-aligned in a column of its own width.
+fn field_label(ui: &mut Ui, label: egui::Label) -> egui::Response {
+    let size = egui::vec2(LABEL_WIDTH, ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(
+        size,
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_size(size);
+            ui.add(label)
+        },
+    )
+    .inner
+}
+
+/// A map's key, edited in place and taken on Enter or leaving the field.
+/// Returns the new key once it's taken.
+fn key_field(ui: &mut Ui, id: Id, key: &str) -> Option<String> {
+    let mut text = ui
+        .data_mut(|data| data.get_temp::<String>(id))
+        .unwrap_or_else(|| key.to_string());
+    let response = ui.add_sized(
+        [LABEL_WIDTH, ui.spacing().interact_size.y],
+        TextEdit::singleline(&mut text),
+    );
+    if response.lost_focus() {
+        ui.data_mut(|data| data.remove::<String>(id));
+        return (!text.is_empty() && text != key).then_some(text);
+    }
+    if response.has_focus() {
+        ui.data_mut(|data| data.insert_temp(id, text));
+    }
+    None
+}
+
+/// A folded value's contents on one line, cut short.
+pub fn summary(value: &Json) -> String {
+    let text = write::inline(value);
+    const MAX: usize = 60;
+    match text.char_indices().nth(MAX) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text,
+    }
+}
+
+/// `#rgb` or `#rrggbb` as bytes.
+pub fn parse_color(text: &str) -> Option<[u8; 3]> {
+    let hex = text.strip_prefix('#')?;
+    let digit = |i: usize| u8::from_str_radix(hex.get(i..i + 1)?, 16).ok();
+    match hex.len() {
+        3 => Some([digit(0)? * 17, digit(1)? * 17, digit(2)? * 17]),
+        6 => {
+            let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+            Some([byte(0)?, byte(2)?, byte(4)?])
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use defaria_core::content::{DefKind, assets_dir};
+
+    use super::*;
+
+    #[test]
+    fn colors_read_both_ways() {
+        assert_eq!(parse_color("#8a7650"), Some([0x8a, 0x76, 0x50]));
+        assert_eq!(parse_color("#fff"), Some([255, 255, 255]));
+        assert_eq!(parse_color("stone"), None);
+        assert_eq!(parse_color("#12345"), None);
+    }
+
+    /// Drawing the form of every definition under `assets/`, with
+    /// every fold open, leaves it as it was: showing a file never
+    /// changes it.
+    #[test]
+    fn showing_every_file_changes_nothing() {
+        let ctx = egui::Context::default();
+        let mut shown = 0;
+        for mods in ["mods", "test-mods"] {
+            for entry in fs::read_dir(assets_dir().join(mods))
+                .unwrap()
+                .filter_map(Result::ok)
+            {
+                for kind in DefKind::ALL {
+                    let Ok(files) = fs::read_dir(entry.path().join(kind.folder())) else {
+                        continue;
+                    };
+                    let schema = kind.schema();
+                    for file in files.filter_map(Result::ok) {
+                        if file.path().extension().is_none_or(|e| e != "json5") {
+                            continue;
+                        }
+                        let text = fs::read_to_string(file.path()).unwrap();
+                        let original = Json::parse(&text).unwrap();
+                        let mut value = original.clone();
+                        for _ in 0..2 {
+                            let mut output = ctx.run_ui(Default::default(), |ui| {
+                                let id = Id::new(file.path());
+                                // Every fold open, so every field is drawn.
+                                let schema = Node::root(schema.as_value());
+                                let changed = show_with(ui, id, schema, &mut value, true);
+                                assert!(!changed, "{}", file.path().display());
+                            });
+                            output.textures_delta.clear();
+                        }
+                        assert_eq!(value, original, "{}", file.path().display());
+                        shown += 1;
+                    }
+                }
+            }
+        }
+        assert!(shown > 100, "only {shown}");
+    }
+}

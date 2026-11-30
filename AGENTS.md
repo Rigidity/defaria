@@ -16,9 +16,11 @@ A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 | Run a dedicated server, no window | `cargo server [--port N] [--world DIR] [--radius N] [--data DIR] [--mods FOLDER]` |
 | Check a mods folder, no window | `cargo content-check [--mods FOLDER]` |
 | JSON Schema of the mod formats | `cargo content-schema [FOLDER]` |
+| Content editor, headless (a copy of the mods) | `cargo editor --headless <script> [--mods FOLDER]` |
 | Shipping build | `cargo dist` |
 
-`cargo run`, `cargo play` and `cargo shot` open the game window. They're for
+`cargo run`, `cargo play` and `cargo shot` open the game window, and
+`cargo editor` without `--headless` the content editor's. They're for
 the user; see "Don't open the game window" below.
 
 Before you finish, run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`
@@ -357,7 +359,7 @@ goes, or rebuild what's cached from it when it changes.
 
 ## Code layout
 
-The code is a Cargo workspace of four crates:
+The code is a Cargo workspace of five crates:
 
 - **`defaria_core`** (`crates/defaria_core/`): what both sides know.
   Content and mods, the world's chunks and `Voxels`, physics and the
@@ -384,6 +386,14 @@ The code is a Cargo workspace of four crates:
   and played. Meshing and materials, the camera and fog, the UI and its
   screens, `input`, which turns the keys and mouse into the local
   player's intents, and the client's script hooks (`script`).
+- **`defaria_editor`** (`crates/defaria_editor/`): the content editor,
+  `EditorPlugin`, drawn with egui (`bevy_egui`): mods' definition files
+  as forms built from their JSON Schema (`schema.rs`, `form.rs`), the
+  files and their undo histories (`editor.rs`, `project.rs`), the
+  loader's check of the files as edited (`check.rs`), saving
+  (`write.rs`, which drops comments) and its headless script runner
+  (`headless.rs`, documented at its top; scenarios in
+  `scenarios/editor/`). It depends on core only.
 - **`defaria`** (the root: `src/`): the one binary. `GamePlugin`, headless
   mode, dev tools, and the end-to-end tests that need the whole game.
 
@@ -543,6 +553,8 @@ relative path.
   in the server; drawing, UI and input in the client). Put new features in new modules so parallel work doesn't
   collide. Touch `lib.rs` only to register the plugin.
 - `src/devtools.rs`: CLI flags, windowed screenshot mode and BRP.
+- `src/editor.rs`: the `editor` subcommand, which opens the content
+  editor in its own window, or runs it headless on a copy of the mods.
 - `src/content_tools.rs`: the `content-check` and `content-schema`
   subcommands. Which folder of a mod holds which kind of file, and the
   JSON Schema of each, is `crates/defaria_core/src/content/kind.rs`

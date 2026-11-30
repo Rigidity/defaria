@@ -9,6 +9,10 @@
 //! drawing, UI and input are `defaria_client`. Nothing here draws, shows
 //! UI or reads input.
 
+// Only so dev builds share the editor's Bevy features (see Cargo.toml).
+#[cfg(feature = "dev")]
+use bevy_egui as _;
+
 pub mod block_edit;
 pub mod block_entity;
 pub mod chat;

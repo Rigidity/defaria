@@ -12,6 +12,11 @@ json5 = { workspace = true }
 mlua = { workspace = true }
 postcard = { workspace = true }
 schemars = { workspace = true }
+# Unused here: the content editor's UI. Its `dev` feature pulls it in so
+# that this crate, built on its own, compiles Bevy with the features
+# bevy_egui turns on (bevy_winit's defaults, and others), the same as the
+# whole workspace does, and shares the one compiled Bevy.
+bevy_egui = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
@@ -28,6 +33,7 @@ dev = [
     "bevy/dynamic_linking",
     "bevy/dev",
     "bevy/bevy_remote",
+    "dep:bevy_egui",
 ]
 # Test helpers (`testing`, and the helpers in some modules' tests) for
 # other crates' tests.

@@ -1,0 +1,11 @@
+# Driving the content editor with the pointer: unfold a mod's materials,
+# open one and look at its palettes.
+# Run: cargo editor --headless scenarios/editor/click.txt
+wait 3
+click 80 119   # Materials (8)
+wait 2
+click 80 140   # the first material, birch
+wait 2
+screenshot target/scenarios/editor/click/material.png
+wait 1
+print

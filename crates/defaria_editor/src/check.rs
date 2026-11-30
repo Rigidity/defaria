@@ -1,0 +1,110 @@
+//! The loader's verdict on the mods as they're being edited: the game's
+//! own `Content::from_mods` run in the background over what's on disk,
+//! with the open files' unsaved changes in place of their saved text, so
+//! errors show as they're made, and the editor never disagrees with the
+//! game.
+
+use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
+use defaria_core::content::{
+    Content,
+    load::{self, MANIFEST},
+};
+
+use crate::project::{FileRef, Project};
+
+/// The errors the loader finds in `project`'s mods, reading `unsaved`'s
+/// text in place of those files'.
+pub fn check(project: &Project, unsaved: &[(FileRef, String)]) -> Vec<String> {
+    let (mut mods, mut errors) = load::read_mods(&project.root, &project.label);
+    for (file, text) in unsaved {
+        let dir = format!("{}/{}", project.label, file.module);
+        let Some(module) = mods.iter_mut().find(|m| m.dir == dir) else {
+            continue;
+        };
+        if file.path == MANIFEST {
+            module.manifest = text.clone();
+        } else {
+            module.files.insert(file.path.clone(), text.clone());
+        }
+    }
+    let content = Content::from_mods(mods);
+    errors.extend(content.errors);
+    errors
+}
+
+/// The latest check, and the one running.
+#[derive(Default)]
+pub struct Checker {
+    /// The errors, and which [`Editor::generation`](crate::editor::Editor)
+    /// they're of.
+    pub result: Option<(u64, Vec<String>)>,
+    running: Option<(u64, Task<Vec<String>>)>,
+}
+
+impl Checker {
+    /// Starts checking `generation` if it isn't the one checked or being
+    /// checked and nothing is running, and takes a finished check's
+    /// result. Returns whether a result came in.
+    /// `unsaved` is called only when a check starts.
+    pub fn update(
+        &mut self,
+        generation: u64,
+        project: &Project,
+        unsaved: impl FnOnce() -> Vec<(FileRef, String)>,
+    ) -> bool {
+        let mut finished = false;
+        if let Some((checked, task)) = &mut self.running
+            && let Some(errors) = block_on(poll_once(task))
+        {
+            self.result = Some((*checked, errors));
+            self.running = None;
+            finished = true;
+        }
+        let current = |g: Option<u64>| g == Some(generation);
+        if self.running.is_none() && !current(self.result.as_ref().map(|(g, _)| *g)) {
+            let project = project.clone();
+            let unsaved = unsaved();
+            let task = AsyncComputeTaskPool::get().spawn(async move { check(&project, &unsaved) });
+            self.running = Some((generation, task));
+        }
+        finished
+    }
+
+    /// Whether the latest result is of `generation`.
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.result.as_ref().is_some_and(|(g, _)| *g == generation)
+    }
+
+    pub fn errors(&self) -> &[String] {
+        self.result.as_ref().map_or(&[], |(_, errors)| errors)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use defaria_core::content::{TEST_MODS_DIR, assets_dir, mods_dir};
+
+    use super::*;
+
+    #[test]
+    fn the_shipped_mods_check_clean() {
+        for root in [mods_dir(), assets_dir().join(TEST_MODS_DIR)] {
+            let errors = check(&Project::scan(&root), &[]);
+            assert!(errors.is_empty(), "{errors:#?}");
+        }
+    }
+
+    #[test]
+    fn unsaved_text_is_checked_in_place_of_the_files() {
+        let project = Project::scan(&mods_dir());
+        let stone = FileRef::new("defaria", "blocks/stone.json5");
+        let errors = check(&project, &[(stone.clone(), "{ modle: 1 }".into())]);
+        assert!(!errors.is_empty());
+        assert!(
+            errors
+                .iter()
+                .any(|e| project.file_of_error(e) == Some(stone.clone())),
+            "{errors:#?}"
+        );
+    }
+}

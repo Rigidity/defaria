@@ -1,0 +1,666 @@
+//! How the editor is drawn: the mods and their files on the left, the open
+//! file's form (or its JSON5) in the middle, and what the loader says is
+//! wrong at the bottom.
+
+use std::collections::{BTreeMap, HashMap};
+
+use bevy_egui::egui::{
+    self, Align, Color32, ComboBox, Context, Id, Key, KeyboardShortcut, Layout, Modifiers, Panel,
+    RichText, ScrollArea, TextEdit, Ui, UiBuilder,
+};
+use defaria_core::content::DefKind;
+use schemars::Schema;
+
+use crate::{
+    check::Checker,
+    editor::Editor,
+    form::{self, ERROR},
+    project::{FileKind, FileRef},
+    schema::Node,
+    value::Json,
+};
+
+const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const SAVE_ALL: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
+const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+const REDO: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
+
+/// What the open file is shown as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Form,
+    Json5,
+}
+
+/// The UI's own state, beside the [`Editor`]'s.
+#[derive(bevy::prelude::Resource, Default)]
+pub struct EditorUi {
+    pub tab: Tab,
+    /// Filters the file list.
+    pub search: String,
+    /// The loader's check of the mods as edited.
+    pub checker: Checker,
+    /// The JSON5 tab's text, for the file it's of, and the value it was
+    /// written from (to notice the value changing elsewhere).
+    raw: Option<(FileRef, Json, String)>,
+    /// The new file window, when it's open.
+    pub new_file: Option<NewFile>,
+    /// A file waiting for its deletion to be confirmed.
+    pub deleting: Option<FileRef>,
+    /// Whether closing is waiting for unsaved changes to be dealt with.
+    pub quitting: bool,
+    /// Set once quitting is confirmed: the app should exit.
+    pub quit: bool,
+    schemas: HashMap<FileKind, Schema>,
+}
+
+/// The new file window's fields.
+#[derive(Debug, Clone, Default)]
+pub struct NewFile {
+    pub module: String,
+    pub kind: Option<DefKind>,
+    pub name: String,
+    pub error: Option<String>,
+}
+
+impl EditorUi {
+    fn schema(&mut self, kind: FileKind, file: &FileRef) -> Option<&Schema> {
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.schemas.entry(kind) {
+            entry.insert(Editor::schema_of(file)?);
+        }
+        self.schemas.get(&kind)
+    }
+}
+
+/// Draws the editor for a frame, at `now` seconds.
+pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f64) {
+    shortcuts(ctx, editor);
+    let errors = errors_by_file(editor, ui_state);
+    let mut root = Ui::new(
+        ctx.clone(),
+        "editor".into(),
+        UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.content_rect()),
+    );
+    Panel::top("menu").show(&mut root, |ui| menu_bar(ui, editor, ui_state));
+    Panel::bottom("problems")
+        .resizable(true)
+        .default_size(140.0)
+        .show(&mut root, |ui| problems(ui, editor, ui_state));
+    Panel::left("files")
+        .resizable(true)
+        .default_size(260.0)
+        .show(&mut root, |ui| file_list(ui, editor, ui_state, &errors));
+    egui::CentralPanel::default_margins().show(&mut root, |ui| {
+        open_file(ui, editor, ui_state, &errors, now)
+    });
+    new_file_window(ctx, editor, ui_state);
+    delete_window(ctx, editor, ui_state);
+    quit_window(ctx, editor, ui_state);
+}
+
+fn shortcuts(ctx: &Context, editor: &mut Editor) {
+    // The longest shortcut first, or ⌘S would take ⌘⇧S.
+    if ctx.input_mut(|input| input.consume_shortcut(&SAVE_ALL)) {
+        report(editor, |editor| editor.save_all());
+    }
+    if ctx.input_mut(|input| input.consume_shortcut(&SAVE))
+        && let Some(file) = editor.open.clone()
+    {
+        report(editor, |editor| editor.save(&file));
+    }
+    if ctx.input_mut(|input| input.consume_shortcut(&REDO)) {
+        editor.redo();
+    }
+    if ctx.input_mut(|input| input.consume_shortcut(&UNDO)) {
+        editor.undo();
+    }
+}
+
+/// Runs `action`, putting its error in the status line.
+fn report(editor: &mut Editor, action: impl FnOnce(&mut Editor) -> Result<(), String>) {
+    if let Err(error) = action(editor) {
+        editor.status = Some(error);
+    }
+}
+
+/// The loader's errors, by the file each is about.
+fn errors_by_file(editor: &Editor, ui_state: &EditorUi) -> BTreeMap<FileRef, Vec<String>> {
+    let mut by_file: BTreeMap<FileRef, Vec<String>> = BTreeMap::new();
+    for error in ui_state.checker.errors() {
+        if let Some(file) = editor.project.file_of_error(error) {
+            by_file.entry(file).or_default().push(error.clone());
+        }
+    }
+    by_file
+}
+
+fn menu_bar(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi) {
+    egui::MenuBar::new().ui(ui, |ui| {
+        ui.menu_button("File", |ui| {
+            if ui.button("New…").clicked() {
+                ui_state.new_file = Some(NewFile {
+                    module: editor
+                        .open
+                        .as_ref()
+                        .map(|f| f.module.clone())
+                        .unwrap_or_default(),
+                    ..Default::default()
+                });
+                ui.close();
+            }
+            let open = editor.open.clone();
+            if ui
+                .add_enabled(
+                    open.is_some(),
+                    egui::Button::new("Save").shortcut_text(ui.ctx().format_shortcut(&SAVE)),
+                )
+                .clicked()
+                && let Some(file) = open
+            {
+                report(editor, |editor| editor.save(&file));
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    editor.any_dirty(),
+                    egui::Button::new("Save all")
+                        .shortcut_text(ui.ctx().format_shortcut(&SAVE_ALL)),
+                )
+                .clicked()
+            {
+                report(editor, Editor::save_all);
+                ui.close();
+            }
+            if ui.button("Reload from disk").clicked() {
+                editor.rescan();
+                ui.close();
+            }
+        });
+        ui.menu_button("Edit", |ui| {
+            let (undo, redo) = editor
+                .open
+                .as_ref()
+                .and_then(|file| editor.docs.get(file))
+                .map_or((false, false), |doc| (doc.can_undo(), doc.can_redo()));
+            if ui
+                .add_enabled(
+                    undo,
+                    egui::Button::new("Undo").shortcut_text(ui.ctx().format_shortcut(&UNDO)),
+                )
+                .clicked()
+            {
+                editor.undo();
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    redo,
+                    egui::Button::new("Redo").shortcut_text(ui.ctx().format_shortcut(&REDO)),
+                )
+                .clicked()
+            {
+                editor.redo();
+                ui.close();
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(editor.project.root.display().to_string()).weak());
+            if let Some(status) = &editor.status {
+                ui.label(status);
+            }
+        });
+    });
+}
+
+fn problems(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi) {
+    let current = ui_state.checker.is_current(editor.generation);
+    let errors = ui_state.checker.errors().to_vec();
+    ui.horizontal(|ui| {
+        ui.strong("Problems");
+        if !current {
+            ui.spinner();
+            ui.label(RichText::new("checking…").weak());
+        } else if errors.is_empty() {
+            ui.label(
+                RichText::new("The mods load without errors")
+                    .color(Color32::from_rgb(110, 190, 110)),
+            );
+        } else {
+            ui.label(RichText::new(format!("{} errors", errors.len())).color(ERROR));
+        }
+    });
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        for error in &errors {
+            let file = editor.project.file_of_error(error);
+            let text = RichText::new(error).color(ERROR).monospace();
+            match file {
+                Some(file) => {
+                    if ui
+                        .link(text)
+                        .on_hover_text(format!("Open {file}"))
+                        .clicked()
+                    {
+                        report(editor, |editor| editor.open(&file));
+                    }
+                }
+                None => {
+                    ui.label(text);
+                }
+            }
+        }
+    });
+}
+
+fn file_list(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    ui_state: &mut EditorUi,
+    errors: &BTreeMap<FileRef, Vec<String>>,
+) {
+    ui.horizontal(|ui| {
+        ui.add(
+            TextEdit::singleline(&mut ui_state.search)
+                .hint_text("Search files")
+                .desired_width(ui.available_width() - 30.0),
+        );
+        if ui.button("+").on_hover_text("New file").clicked() {
+            ui_state.new_file = Some(NewFile {
+                module: editor
+                    .open
+                    .as_ref()
+                    .map(|f| f.module.clone())
+                    .unwrap_or_default(),
+                ..Default::default()
+            });
+        }
+    });
+    let search = ui_state.search.to_lowercase();
+    let mut open = None;
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        for module in &editor.project.mods {
+            let title = match (&module.name, &module.id) {
+                (Some(name), Some(id)) => format!("{name} ({id})"),
+                _ => module.folder.clone(),
+            };
+            egui::CollapsingHeader::new(RichText::new(title).strong())
+                .id_salt(("mod", &module.folder))
+                .default_open(true)
+                .show(ui, |ui| {
+                    let files: Vec<FileRef> = module
+                        .files
+                        .iter()
+                        .map(|path| FileRef::new(&module.folder, path))
+                        .filter(|file| file.kind().is_form())
+                        .filter(|file| {
+                            search.is_empty() || file.path.to_lowercase().contains(&search)
+                        })
+                        .collect();
+                    let mut groups: BTreeMap<FileKind, Vec<&FileRef>> = BTreeMap::new();
+                    for file in &files {
+                        groups.entry(file.kind()).or_default().push(file);
+                    }
+                    for (kind, files) in groups {
+                        let mut item = |ui: &mut Ui, file: &FileRef, label: &str| {
+                            let selected = editor.open.as_ref() == Some(file);
+                            let dirty = editor.docs.get(file).is_some_and(|doc| doc.dirty());
+                            let mut text = RichText::new(if dirty {
+                                format!("{label} •")
+                            } else {
+                                label.to_string()
+                            });
+                            if errors.contains_key(file) {
+                                text = text.color(ERROR);
+                            }
+                            let response = ui.selectable_label(selected, text);
+                            if response.clicked() {
+                                open = Some(file.clone());
+                            }
+                            if let Some(errors) = errors.get(file) {
+                                response.on_hover_text(errors.join("\n"));
+                            }
+                        };
+                        match kind {
+                            FileKind::Manifest => item(ui, files[0], "mod.json5"),
+                            FileKind::Def(def) => {
+                                let has_errors = files.iter().any(|f| errors.contains_key(*f));
+                                let mut heading = RichText::new(format!(
+                                    "{} ({})",
+                                    title_case(def.folder()),
+                                    files.len()
+                                ));
+                                if has_errors {
+                                    heading = heading.color(ERROR);
+                                }
+                                egui::CollapsingHeader::new(heading)
+                                    .id_salt(("kind", &module.folder, def.folder()))
+                                    .default_open(!search.is_empty())
+                                    .show(ui, |ui| {
+                                        for file in files {
+                                            item(ui, file, file.name());
+                                        }
+                                    });
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+        }
+    });
+    if let Some(file) = open {
+        report(editor, |editor| editor.open(&file));
+    }
+}
+
+fn open_file(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    ui_state: &mut EditorUi,
+    errors: &BTreeMap<FileRef, Vec<String>>,
+    now: f64,
+) {
+    let Some(file) = editor.open.clone() else {
+        ui.centered_and_justified(|ui| {
+            ui.label(RichText::new("Pick a file on the left, or make one with +.").weak());
+        });
+        return;
+    };
+    let Some(schema) = ui_state.schema(file.kind(), &file).cloned() else {
+        ui.label(format!("{file} isn't a file the editor edits yet."));
+        return;
+    };
+    let Some(doc) = editor.docs.get_mut(&file) else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.heading(file.to_string());
+        let kind = match file.kind() {
+            FileKind::Def(kind) => kind.singular(),
+            _ => "manifest",
+        };
+        ui.label(RichText::new(kind).weak());
+        if doc.dirty() {
+            ui.label(RichText::new("• unsaved").color(Color32::from_rgb(230, 190, 90)));
+        }
+    });
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut ui_state.tab, Tab::Form, "Form");
+        ui.selectable_value(&mut ui_state.tab, Tab::Json5, "JSON5");
+        ui.separator();
+        if ui
+            .add_enabled(doc.dirty(), egui::Button::new("Save"))
+            .clicked()
+        {
+            action = Some("save");
+        }
+        if ui
+            .add_enabled(doc.dirty(), egui::Button::new("Revert"))
+            .on_hover_text("Throw away the changes and read the file again")
+            .clicked()
+        {
+            action = Some("revert");
+        }
+        if file.kind() != FileKind::Manifest && ui.button("Delete…").clicked() {
+            ui_state.deleting = Some(file.clone());
+        }
+    });
+    if doc.has_comments() {
+        ui.label(
+            RichText::new("Saving rewrites this file in one style, without its comments.")
+                .weak()
+                .small(),
+        );
+    }
+    if let Some(errors) = errors.get(&file) {
+        for error in errors {
+            ui.label(RichText::new(error).color(ERROR));
+        }
+    }
+    ui.separator();
+    let mut changed = false;
+    match ui_state.tab {
+        Tab::Form => match &mut doc.value {
+            Ok(value) => {
+                let before = value.clone();
+                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    let id = Id::new(("form", &file));
+                    if form::show(ui, id, Node::root(schema.as_value()), value) {
+                        changed = true;
+                    }
+                });
+                if changed {
+                    doc.changed_from(before, now);
+                }
+            }
+            Err(error) => {
+                ui.label(RichText::new(format!("This file doesn't read: {error}")).color(ERROR));
+                ui.label("Fix it in the JSON5 tab.");
+            }
+        },
+        Tab::Json5 => {
+            let written = doc.value.as_ref().ok().cloned();
+            let stale = match (&ui_state.raw, &written) {
+                (Some((raw_file, was, _)), Some(value)) => raw_file != &file || was != value,
+                (Some((raw_file, _, _)), None) => raw_file != &file,
+                (None, _) => true,
+            };
+            if stale {
+                ui_state.raw = Some((
+                    file.clone(),
+                    written.clone().unwrap_or(Json::Null),
+                    doc.text(),
+                ));
+            }
+            let (_, was, text) = ui_state.raw.as_mut().unwrap();
+            let parsed = Json::parse(text);
+            if let Err(error) = &parsed {
+                ui.label(RichText::new(error).color(ERROR));
+            }
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                let response = ui.add(
+                    TextEdit::multiline(text)
+                        .code_editor()
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(30),
+                );
+                if response.changed()
+                    && let Ok(value) = Json::parse(text)
+                    && doc.value.as_ref().ok() != Some(&value)
+                {
+                    let before = doc.value.as_ref().ok().cloned();
+                    doc.value = Ok(value.clone());
+                    *was = value;
+                    if let Some(before) = before {
+                        doc.changed_from(before, now);
+                    }
+                    changed = true;
+                }
+            });
+        }
+    }
+    if changed {
+        editor.generation += 1;
+    }
+    match action {
+        Some("save") => report(editor, |editor| editor.save(&file)),
+        Some("revert") => {
+            if let Some(doc) = editor.docs.get_mut(&file) {
+                doc.value = Json::parse(&doc.disk_text);
+                doc.saved = doc.value.as_ref().ok().cloned();
+            }
+            editor.generation += 1;
+        }
+        _ => {}
+    }
+}
+
+fn new_file_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
+    let Some(new) = &mut ui_state.new_file else {
+        return;
+    };
+    let mut open = true;
+    let mut created = false;
+    egui::Window::new("New file")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            egui::Grid::new("new file").num_columns(2).show(ui, |ui| {
+                ui.label("Mod");
+                ComboBox::from_id_salt("new file mod")
+                    .selected_text(new.module.clone())
+                    .show_ui(ui, |ui| {
+                        for module in &editor.project.mods {
+                            ui.selectable_value(
+                                &mut new.module,
+                                module.folder.clone(),
+                                &module.folder,
+                            );
+                        }
+                    });
+                ui.end_row();
+                ui.label("Kind");
+                ComboBox::from_id_salt("new file kind")
+                    .selected_text(new.kind.map_or("", |kind| kind.singular()))
+                    .show_ui(ui, |ui| {
+                        for kind in DefKind::ALL {
+                            ui.selectable_value(&mut new.kind, Some(kind), kind.singular());
+                        }
+                    });
+                ui.end_row();
+                ui.label("Name");
+                ui.add(TextEdit::singleline(&mut new.name).hint_text("stone"));
+                ui.end_row();
+            });
+            if let Some(error) = &new.error {
+                ui.label(RichText::new(error).color(ERROR));
+            }
+            let ready = !new.module.is_empty() && new.kind.is_some() && !new.name.is_empty();
+            if ui
+                .add_enabled(ready, egui::Button::new("Make it"))
+                .clicked()
+                && let Some(kind) = new.kind
+            {
+                match editor.create(&new.module, kind, &new.name) {
+                    Ok(_) => created = true,
+                    Err(error) => new.error = Some(error),
+                }
+            }
+        });
+    if !open || created {
+        ui_state.new_file = None;
+        ui_state.tab = Tab::Form;
+    }
+}
+
+fn delete_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
+    let Some(file) = ui_state.deleting.clone() else {
+        return;
+    };
+    let mut done = false;
+    egui::Modal::new(Id::new("delete")).show(ctx, |ui| {
+        ui.label(format!("Delete {file} from disk?"));
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new("Delete").color(ERROR)).clicked() {
+                report(editor, |editor| editor.delete(&file));
+                done = true;
+            }
+            if ui.button("Cancel").clicked() {
+                done = true;
+            }
+        });
+    });
+    if done {
+        ui_state.deleting = None;
+    }
+}
+
+fn quit_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
+    if !ui_state.quitting {
+        return;
+    }
+    if !editor.any_dirty() {
+        ui_state.quit = true;
+        return;
+    }
+    egui::Modal::new(Id::new("quit")).show(ctx, |ui| {
+        let dirty: Vec<String> = editor
+            .docs
+            .values()
+            .filter(|doc| doc.dirty())
+            .map(|doc| doc.file.to_string())
+            .collect();
+        ui.label("These files have changes that aren't saved:");
+        for file in &dirty {
+            ui.label(RichText::new(file).monospace());
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Save all and close").clicked() {
+                match editor.save_all() {
+                    Ok(()) => ui_state.quit = true,
+                    Err(error) => editor.status = Some(error),
+                }
+            }
+            if ui
+                .button(RichText::new("Close without saving").color(ERROR))
+                .clicked()
+            {
+                ui_state.quit = true;
+            }
+            if ui.button("Cancel").clicked() {
+                ui_state.quitting = false;
+            }
+        });
+    });
+}
+
+/// `blocks` as `Blocks`.
+fn title_case(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use defaria_core::content::mods_dir;
+
+    use super::*;
+    use crate::project::Project;
+
+    /// The whole editor draws with each of the base game's files open, in
+    /// both tabs, without changing any of them.
+    #[test]
+    fn every_file_draws_in_both_tabs() {
+        let ctx = Context::default();
+        let mut editor = Editor::new(Project::scan(&mods_dir()));
+        let mut ui_state = EditorUi::default();
+        let files: Vec<FileRef> = editor
+            .project
+            .files()
+            .filter(|f| f.kind().is_form())
+            .collect();
+        assert!(files.len() > 20);
+        for file in files {
+            editor.open(&file).unwrap();
+            for tab in [Tab::Form, Tab::Json5] {
+                ui_state.tab = tab;
+                for _ in 0..2 {
+                    let mut output = ctx.run_ui(Default::default(), |ui| {
+                        draw(ui.ctx(), &mut editor, &mut ui_state, 0.0);
+                    });
+                    output.textures_delta.clear();
+                }
+            }
+            assert!(!editor.any_dirty(), "{file}");
+        }
+        assert_eq!(editor.generation, 0);
+    }
+}

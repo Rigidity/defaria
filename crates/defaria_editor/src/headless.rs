@@ -1,0 +1,455 @@
+//! Running the editor from a script, with no window: `defaria editor
+//! --headless <script>` (`cargo editor --headless <script>`). It renders
+//! offscreen, runs the script a frame at a time and exits when it ends,
+//! so agents and tests can drive it and look at it.
+//!
+//! A headless run edits a copy of the mods folder in the temporary
+//! folder, never the mods themselves, so a script may save freely.
+//!
+//! One command a line; `#` at the start of a line or after a space starts
+//! a comment.
+//!
+//! - `wait <frames>`: let that many frames pass.
+//! - `settle`: wait for the loader's check of the files as they are now.
+//! - `open <mod>/<path>`: open a file (`open defaria/blocks/stone.json5`).
+//! - `set <path> <json5>`: set a value in the open file (`set
+//!   .layers[0].image "stone"`), adding the key if it's missing.
+//! - `remove <path>`: remove a key or a list's item from the open file.
+//! - `undo`, `redo`, `save`, `save-all`.
+//! - `new <mod> <kind> <name>`: make a file (`new defaria blocks marble`;
+//!   the kind is its folder) and open it.
+//! - `delete <mod>/<path>`: delete a file.
+//! - `tab form` or `tab json5`: show the open file as a form or as text.
+//! - `search <text>`: filter the file list.
+//! - `cursor <x> <y>`: move the pointer to a point, in logical pixels.
+//! - `click <x> <y>`: click there: the pointer moves there, presses and
+//!   lets go, a frame each.
+//! - `type <text>`: type text into whatever has the keyboard.
+//! - `errors <count>`: settle, then fail unless the loader finds that many
+//!   errors.
+//! - `print`: print the open file as it would be saved.
+//! - `screenshot <path>`: save the frame as a PNG (skipped with
+//!   `--no-render`).
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use bevy::{
+    camera::RenderTarget,
+    prelude::*,
+    render::{
+        render_resource::{TextureFormat, TextureUsages},
+        view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    },
+    window::PrimaryWindow,
+};
+use bevy_egui::{PrimaryEguiContext, egui, input::EguiInputEvent};
+use defaria_core::content::DefKind;
+
+use crate::{
+    editor::Editor,
+    project::FileRef,
+    ui::{EditorUi, Tab},
+    value::{Json, Step, parse_path},
+    write,
+};
+
+/// A script's commands, with the line each is on.
+#[derive(Debug, Clone, Default)]
+pub struct EditorScript {
+    pub commands: Vec<(usize, Command)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Wait(u32),
+    Settle,
+    Open(FileRef),
+    Set(Vec<Step>, Json),
+    Remove(Vec<Step>),
+    Undo,
+    Redo,
+    Save,
+    SaveAll,
+    New(String, DefKind, String),
+    Delete(FileRef),
+    Tab(Tab),
+    Search(String),
+    Cursor(f32, f32),
+    Click(f32, f32),
+    Type(String),
+    Errors(usize),
+    Print,
+    Screenshot(PathBuf),
+}
+
+impl EditorScript {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = fs::read_to_string(path)
+            .map_err(|error| format!("can't read {}: {error}", path.display()))?;
+        Self::parse(&text).map_err(|error| format!("{}: {error}", path.display()))
+    }
+
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut commands = Vec::new();
+        for (i, line) in text.lines().enumerate() {
+            let line = strip_comment(line).trim();
+            if line.is_empty() {
+                continue;
+            }
+            let command =
+                parse_command(line).map_err(|error| format!("line {}: {error}", i + 1))?;
+            commands.push((i + 1, command));
+        }
+        Ok(Self { commands })
+    }
+}
+
+/// The line without its comment: from a `#` at its start or after a
+/// space (so `"#8a7650"` isn't one).
+fn strip_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let start = (0..bytes.len())
+        .find(|&i| bytes[i] == b'#' && (i == 0 || bytes[i - 1].is_ascii_whitespace()));
+    &line[..start.unwrap_or(line.len())]
+}
+
+fn parse_command(line: &str) -> Result<Command, String> {
+    let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let rest = rest.trim();
+    let file =
+        |text: &str| FileRef::parse(text).ok_or_else(|| format!("`{text}` isn't <mod>/<path>"));
+    let number = |text: &str| {
+        text.parse::<f32>()
+            .map_err(|_| format!("`{text}` isn't a number"))
+    };
+    let point = |rest: &str| -> Result<(f32, f32), String> {
+        let (x, y) = rest
+            .split_once(char::is_whitespace)
+            .ok_or("needs <x> <y>")?;
+        Ok((number(x)?, number(y.trim())?))
+    };
+    Ok(match name {
+        "wait" => Command::Wait(rest.parse().map_err(|_| "wait needs a number of frames")?),
+        "settle" => Command::Settle,
+        "open" => Command::Open(file(rest)?),
+        "set" => {
+            let (path, value) = rest
+                .split_once(char::is_whitespace)
+                .ok_or("set needs <path> <json5>")?;
+            Command::Set(parse_path(path), Json::parse(value.trim())?)
+        }
+        "remove" => Command::Remove(parse_path(rest)),
+        "undo" => Command::Undo,
+        "redo" => Command::Redo,
+        "save" => Command::Save,
+        "save-all" => Command::SaveAll,
+        "new" => {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let [module, kind, name] = words[..] else {
+                return Err("new needs <mod> <kind> <name>".into());
+            };
+            let kind = DefKind::from_folder(kind).ok_or_else(|| format!("no kind `{kind}`"))?;
+            Command::New(module.into(), kind, name.into())
+        }
+        "delete" => Command::Delete(file(rest)?),
+        "tab" => Command::Tab(match rest {
+            "form" => Tab::Form,
+            "json5" => Tab::Json5,
+            _ => return Err("tab is `form` or `json5`".into()),
+        }),
+        "search" => Command::Search(rest.into()),
+        "cursor" => {
+            let (x, y) = point(rest)?;
+            Command::Cursor(x, y)
+        }
+        "click" => {
+            let (x, y) = point(rest)?;
+            Command::Click(x, y)
+        }
+        "type" => Command::Type(rest.into()),
+        "errors" => Command::Errors(rest.parse().map_err(|_| "errors needs a count")?),
+        "print" => Command::Print,
+        "screenshot" => Command::Screenshot(PathBuf::from(rest)),
+        _ => return Err(format!("no command `{name}`")),
+    })
+}
+
+/// Runs a script in the editor's app.
+pub struct EditorScriptPlugin {
+    pub script: EditorScript,
+    /// Whether frames are rendered (and screenshots taken).
+    pub rendering: bool,
+}
+
+impl Plugin for EditorScriptPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(Runner {
+            commands: self.script.commands.clone(),
+            rendering: self.rendering,
+            ..default()
+        })
+        .add_systems(Update, run);
+        if self.rendering {
+            app.add_systems(PreStartup, create_target)
+                .add_observer(render_to_image);
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+struct Runner {
+    commands: Vec<(usize, Command)>,
+    next: usize,
+    rendering: bool,
+    /// Frames left to wait.
+    waiting: u32,
+    /// Waiting for the check of the files as they are.
+    settling: Option<usize>,
+    /// Input to send on the frames to come, one list a frame (a click is
+    /// the pointer moving there, then its button pressed, then let go: egui
+    /// clicks only what was under the pointer the frame before).
+    input: std::collections::VecDeque<Vec<egui::Event>>,
+    pending_captures: usize,
+    failed: bool,
+}
+
+#[derive(Resource)]
+struct Target(Handle<Image>);
+
+fn create_target(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+) {
+    let size = window
+        .single()
+        .map_or(UVec2::new(1280, 720), Window::physical_size);
+    let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    commands.insert_resource(Target(images.add(image)));
+}
+
+/// With no window, the camera draws into the offscreen image.
+fn render_to_image(add: On<Add<Camera>>, target: Res<Target>, mut commands: Commands) {
+    commands
+        .entity(add.entity)
+        .insert(RenderTarget::Image(target.0.clone().into()));
+}
+
+fn run(world: &mut World) {
+    let context = world
+        .query_filtered::<Entity, With<PrimaryEguiContext>>()
+        .iter(world)
+        .next();
+    let mut runner = world.remove_resource::<Runner>().unwrap();
+    // No animations, so a screenshot a frame after a click shows its end.
+    for mut ctx in world.query::<&mut bevy_egui::EguiContext>().iter_mut(world) {
+        ctx.get_mut()
+            .all_styles_mut(|style| style.animation_time = 0.0);
+    }
+    if let Some(events) = runner.input.pop_front()
+        && let Some(context) = context
+    {
+        for event in events {
+            world.write_message(EguiInputEvent { context, event });
+        }
+    }
+    loop {
+        if !runner.input.is_empty() {
+            break;
+        }
+        if runner.waiting > 0 {
+            runner.waiting -= 1;
+            break;
+        }
+        if let Some(expected) = runner.settling {
+            let editor = world.resource::<Editor>();
+            let ui_state = world.resource::<EditorUi>();
+            if !ui_state.checker.is_current(editor.generation) {
+                break;
+            }
+            runner.settling = None;
+            let errors = ui_state.checker.errors();
+            if expected != usize::MAX && errors.len() != expected {
+                fail(
+                    &mut runner,
+                    &format!(
+                        "expected {expected} errors, found {}: {errors:#?}",
+                        errors.len()
+                    ),
+                );
+            } else {
+                println!("settled: {} errors", errors.len());
+            }
+            continue;
+        }
+        let Some((line, command)) = runner.commands.get(runner.next).cloned() else {
+            break;
+        };
+        runner.next += 1;
+        if let Err(error) = execute(world, &mut runner, context, command) {
+            fail(&mut runner, &format!("line {line}: {error}"));
+            break;
+        }
+    }
+    let done =
+        runner.next >= runner.commands.len() && runner.waiting == 0 && runner.settling.is_none();
+    // Screenshots taken finish saving first, even when the run failed.
+    if (runner.failed || done) && runner.pending_captures == 0 && runner.input.is_empty() {
+        world.write_message(if runner.failed {
+            AppExit::error()
+        } else {
+            AppExit::Success
+        });
+    }
+    world.insert_resource(runner);
+}
+
+fn fail(runner: &mut Runner, error: &str) {
+    eprintln!("error: {error}");
+    runner.failed = true;
+    runner.commands.clear();
+}
+
+fn execute(
+    world: &mut World,
+    runner: &mut Runner,
+    context: Option<Entity>,
+    command: Command,
+) -> Result<(), String> {
+    let mut editor = world.resource_mut::<Editor>();
+    match command {
+        Command::Wait(frames) => runner.waiting = frames,
+        Command::Settle => runner.settling = Some(usize::MAX),
+        Command::Errors(count) => runner.settling = Some(count),
+        Command::Open(file) => editor.open(&file)?,
+        Command::Set(path, value) => editor.set(&path, value)?,
+        Command::Remove(path) => editor.remove(&path)?,
+        Command::Undo => {
+            editor.undo();
+        }
+        Command::Redo => {
+            editor.redo();
+        }
+        Command::Save => {
+            let file = editor.open.clone().ok_or("no file is open")?;
+            editor.save(&file)?;
+        }
+        Command::SaveAll => editor.save_all()?,
+        Command::New(module, kind, name) => {
+            editor.create(&module, kind, &name)?;
+        }
+        Command::Delete(file) => editor.delete(&file)?,
+        Command::Print => {
+            let doc = editor.current().ok_or("no file is open")?;
+            match &doc.value {
+                Ok(value) => print!("{}", write::to_json5(value)),
+                Err(error) => return Err(error.clone()),
+            }
+        }
+        Command::Tab(tab) => world.resource_mut::<EditorUi>().tab = tab,
+        Command::Search(text) => world.resource_mut::<EditorUi>().search = text,
+        Command::Cursor(x, y) => {
+            context.ok_or("no egui context yet")?;
+            runner
+                .input
+                .push_back(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+        }
+        Command::Click(x, y) => {
+            context.ok_or("no egui context yet")?;
+            let pos = egui::pos2(x, y);
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            runner.input.extend([
+                vec![egui::Event::PointerMoved(pos)],
+                vec![button(true)],
+                vec![button(false)],
+            ]);
+        }
+        Command::Type(text) => {
+            context.ok_or("no egui context yet")?;
+            runner.input.push_back(vec![egui::Event::Text(text)]);
+        }
+        Command::Screenshot(path) => {
+            if !runner.rendering {
+                println!("skipped screenshot {} (rendering is off)", path.display());
+                return Ok(());
+            }
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+            }
+            let image = world.resource::<Target>().0.clone();
+            runner.pending_captures += 1;
+            println!("screenshot {}", path.display());
+            world
+                .spawn(Screenshot::image(image))
+                .observe(save_to_disk(path))
+                .observe(|_: On<ScreenshotCaptured>, mut runner: ResMut<Runner>| {
+                    runner.pending_captures -= 1;
+                });
+        }
+    }
+    Ok(())
+}
+
+/// Copies the folder `from` into `to` (made fresh), for a headless run to
+/// edit a copy of the mods.
+pub fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    let _ = fs::remove_dir_all(to);
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scripts_parse() {
+        let script = EditorScript::parse(
+            "# a comment\nopen defaria/blocks/stone.json5\nset .hardness 2.5 # inline\nset .palette[0] \"#fff\"\nnew defaria blocks marble\nclick 10 20\nerrors 0\n",
+        )
+        .unwrap();
+        assert_eq!(
+            script.commands,
+            vec![
+                (
+                    2,
+                    Command::Open(FileRef::new("defaria", "blocks/stone.json5"))
+                ),
+                (
+                    3,
+                    Command::Set(parse_path("hardness"), Json::parse("2.5").unwrap())
+                ),
+                (
+                    4,
+                    Command::Set(parse_path("palette.0"), Json::String("#fff".into()))
+                ),
+                (
+                    5,
+                    Command::New("defaria".into(), DefKind::Blocks, "marble".into())
+                ),
+                (6, Command::Click(10.0, 20.0)),
+                (7, Command::Errors(0)),
+            ]
+        );
+        assert!(EditorScript::parse("frobnicate").is_err());
+        assert!(EditorScript::parse("new defaria nonsense x").is_err());
+    }
+}

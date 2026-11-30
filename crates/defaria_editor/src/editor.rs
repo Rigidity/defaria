@@ -1,0 +1,480 @@
+//! The editor's state, apart from how it's drawn: the mods folder, the
+//! files open in it, their undo histories, and saving. The UI and headless
+//! scripts both work through these methods.
+
+use std::{collections::BTreeMap, fs};
+
+use bevy::prelude::Resource;
+use defaria_core::content::{DefKind, check_name, load::MANIFEST, manifest_schema};
+use schemars::Schema;
+
+use crate::{
+    project::{FileKind, FileRef, Project},
+    schema::Node,
+    value::{Json, Step},
+    write,
+};
+
+/// Edits closer together than this, in seconds, undo as one (typing a
+/// word, dragging a number).
+pub const UNDO_GROUP: f64 = 0.75;
+
+/// A definition file or manifest, open in the editor.
+#[derive(Debug, Clone)]
+pub struct Document {
+    pub file: FileRef,
+    /// The text on disk, as last read or saved.
+    pub disk_text: String,
+    /// What it holds, or why it doesn't read.
+    pub value: Result<Json, String>,
+    /// What it held when last read or saved.
+    pub saved: Option<Json>,
+    undo: Vec<Json>,
+    redo: Vec<Json>,
+    /// When it was last edited, to group edits for undo.
+    last_edit: Option<f64>,
+}
+
+impl Document {
+    fn read(file: FileRef, text: String) -> Document {
+        let value = Json::parse(&text);
+        Document {
+            file,
+            saved: value.as_ref().ok().cloned(),
+            value,
+            disk_text: text,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+        }
+    }
+
+    /// Whether it has changes that aren't saved.
+    pub fn dirty(&self) -> bool {
+        self.value.as_ref().ok() != self.saved.as_ref()
+    }
+
+    /// Whether the file on disk has comments, which saving drops.
+    pub fn has_comments(&self) -> bool {
+        self.disk_text.contains("//") || self.disk_text.contains("/*")
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Records that its value changed from `before`, at `now` (seconds):
+    /// a new undo step, unless it's close enough to the last edit to be
+    /// part of it.
+    pub fn changed_from(&mut self, before: Json, now: f64) {
+        let grouped = self.last_edit.is_some_and(|last| now - last < UNDO_GROUP);
+        if !grouped {
+            self.undo.push(before);
+        }
+        self.redo.clear();
+        self.last_edit = Some(now);
+    }
+
+    /// Changes its value with `edit`, as one undo step of its own.
+    pub fn edit(
+        &mut self,
+        edit: impl FnOnce(&mut Json) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let value = self.value.as_mut().map_err(|error| error.clone())?;
+        let before = value.clone();
+        edit(value)?;
+        if *value != before {
+            self.undo.push(before);
+            self.redo.clear();
+            self.last_edit = None;
+        }
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let (Some(previous), Ok(value)) = (self.undo.pop(), self.value.as_mut()) else {
+            return false;
+        };
+        self.redo.push(std::mem::replace(value, previous));
+        self.last_edit = None;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let (Some(next), Ok(value)) = (self.redo.pop(), self.value.as_mut()) else {
+            return false;
+        };
+        self.undo.push(std::mem::replace(value, next));
+        self.last_edit = None;
+        true
+    }
+
+    /// Its text as it would be saved, or the text on disk if it doesn't
+    /// read.
+    pub fn text(&self) -> String {
+        match &self.value {
+            Ok(value) => write::to_json5(value),
+            Err(_) => self.disk_text.clone(),
+        }
+    }
+}
+
+/// The editor.
+#[derive(Resource)]
+pub struct Editor {
+    pub project: Project,
+    pub docs: BTreeMap<FileRef, Document>,
+    /// The file shown.
+    pub open: Option<FileRef>,
+    /// Bumped by every change to what the files hold, saved or not, so the
+    /// loader's check knows when it's out of date.
+    pub generation: u64,
+    /// The last thing that happened worth telling, such as a failed save.
+    pub status: Option<String>,
+}
+
+impl Editor {
+    pub fn new(project: Project) -> Editor {
+        Editor {
+            project,
+            docs: BTreeMap::new(),
+            open: None,
+            generation: 0,
+            status: None,
+        }
+    }
+
+    /// The schema `file` is written in, if it's a form.
+    pub fn schema_of(file: &FileRef) -> Option<Schema> {
+        match file.kind() {
+            FileKind::Manifest => Some(manifest_schema()),
+            FileKind::Def(kind) => Some(kind.schema()),
+            _ => None,
+        }
+    }
+
+    /// Shows `file`, reading it if it isn't open yet.
+    pub fn open(&mut self, file: &FileRef) -> Result<(), String> {
+        if !self.project.contains(file) {
+            return Err(format!("no file {file}"));
+        }
+        if file.kind().is_form() && !self.docs.contains_key(file) {
+            let text = fs::read_to_string(self.project.path_of(file))
+                .map_err(|error| format!("{file}: {error}"))?;
+            self.docs
+                .insert(file.clone(), Document::read(file.clone(), text));
+        }
+        self.open = Some(file.clone());
+        Ok(())
+    }
+
+    /// The open file's document.
+    pub fn current(&mut self) -> Option<&mut Document> {
+        self.docs.get_mut(self.open.as_ref()?)
+    }
+
+    /// Edits the open file as one undo step.
+    pub fn edit(
+        &mut self,
+        edit: impl FnOnce(&mut Json) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let doc = self.current().ok_or("no file is open")?;
+        doc.edit(edit)?;
+        self.generation += 1;
+        Ok(())
+    }
+
+    /// Sets the value at `path` in the open file.
+    pub fn set(&mut self, path: &[Step], value: Json) -> Result<(), String> {
+        self.edit(|json| json.set(path, value))
+    }
+
+    /// Removes the value at `path` in the open file.
+    pub fn remove(&mut self, path: &[Step]) -> Result<(), String> {
+        self.edit(|json| {
+            json.remove(path)
+                .map(drop)
+                .ok_or_else(|| format!("nothing at {}", crate::value::path_text(path)))
+        })
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let undone = self.current().is_some_and(Document::undo);
+        self.generation += undone as u64;
+        undone
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let redone = self.current().is_some_and(Document::redo);
+        self.generation += redone as u64;
+        redone
+    }
+
+    /// Saves `file`, if it's open and changed.
+    pub fn save(&mut self, file: &FileRef) -> Result<(), String> {
+        let path = self.project.path_of(file);
+        let Some(doc) = self.docs.get_mut(file) else {
+            return Ok(());
+        };
+        let Ok(value) = &doc.value else {
+            return Err(format!("{file} doesn't read, so it can't be saved"));
+        };
+        if !doc.dirty() {
+            return Ok(());
+        }
+        let text = write::to_json5(value);
+        fs::write(&path, &text).map_err(|error| format!("{file}: {error}"))?;
+        doc.saved = Some(value.clone());
+        doc.disk_text = text;
+        self.status = Some(format!("Saved {file}"));
+        Ok(())
+    }
+
+    /// Saves every changed file.
+    pub fn save_all(&mut self) -> Result<(), String> {
+        let dirty: Vec<FileRef> = self
+            .docs
+            .values()
+            .filter(|doc| doc.dirty())
+            .map(|doc| doc.file.clone())
+            .collect();
+        for file in &dirty {
+            self.save(file)?;
+        }
+        if dirty.len() > 1 {
+            self.status = Some(format!("Saved {} files", dirty.len()));
+        }
+        Ok(())
+    }
+
+    /// Whether any file has changes that aren't saved.
+    pub fn any_dirty(&self) -> bool {
+        self.docs.values().any(Document::dirty)
+    }
+
+    /// Makes a new definition, `name` of `kind` in mod `module`, from its
+    /// schema's simplest value, saves it and opens it.
+    pub fn create(&mut self, module: &str, kind: DefKind, name: &str) -> Result<FileRef, String> {
+        check_name(name)?;
+        if self.project.module(module).is_none() {
+            return Err(format!("no mod {module}"));
+        }
+        let file = FileRef::new(module, &format!("{}/{name}.json5", kind.folder()));
+        let path = self.project.path_of(&file);
+        if path.exists() {
+            return Err(format!("{file} is already there"));
+        }
+        let schema = kind.schema();
+        let value = Node::root(schema.as_value()).new_value();
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        }
+        fs::write(&path, write::to_json5(&value)).map_err(|error| error.to_string())?;
+        self.rescan();
+        self.open(&file)?;
+        self.generation += 1;
+        self.status = Some(format!("Made {file}"));
+        Ok(file)
+    }
+
+    /// Deletes `file` from disk, and closes it.
+    pub fn delete(&mut self, file: &FileRef) -> Result<(), String> {
+        if file.path == MANIFEST {
+            return Err("a mod's manifest can't be deleted here".into());
+        }
+        fs::remove_file(self.project.path_of(file)).map_err(|error| format!("{file}: {error}"))?;
+        self.docs.remove(file);
+        if self.open.as_ref() == Some(file) {
+            self.open = None;
+        }
+        self.rescan();
+        self.generation += 1;
+        self.status = Some(format!("Deleted {file}"));
+        Ok(())
+    }
+
+    /// Reads the mods folder's files again, and reloads the open files
+    /// that changed on disk and have no changes of their own. Returns
+    /// whether anything changed.
+    pub fn rescan(&mut self) -> bool {
+        let project = Project::scan(&self.project.root);
+        let mut changed = project != self.project;
+        self.project = project;
+        let project = &self.project;
+        self.docs
+            .retain(|file, doc| project.contains(file) || doc.dirty());
+        for doc in self.docs.values_mut() {
+            if doc.dirty() {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(project.path_of(&doc.file)) else {
+                continue;
+            };
+            if text != doc.disk_text {
+                let undo = std::mem::take(&mut doc.undo);
+                *doc = Document::read(doc.file.clone(), text);
+                doc.undo = undo;
+                changed = true;
+            }
+        }
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|file| !self.project.contains(file) && !self.docs.contains_key(file))
+        {
+            self.open = None;
+        }
+        self.generation += changed as u64;
+        changed
+    }
+
+    /// The text of every open file with changes that aren't saved, which
+    /// the loader's check reads in place of what's on disk.
+    pub fn unsaved(&self) -> Vec<(FileRef, String)> {
+        self.docs
+            .values()
+            .filter(|doc| doc.dirty())
+            .map(|doc| (doc.file.clone(), doc.text()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::value::parse_path;
+
+    /// A copy of a small mod in a folder of its own.
+    fn scratch(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("defaria-editor-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let module = root.join("mods").join("demo");
+        fs::create_dir_all(module.join("materials")).unwrap();
+        fs::write(module.join(MANIFEST), r#"{ id: "demo", name: "Demo" }"#).unwrap();
+        fs::write(
+            module.join("materials/rock.json5"),
+            "// Grey.\n{ name: \"Rock\", palette: [\"#000\"], hardness: 1, weight: 2 }\n",
+        )
+        .unwrap();
+        root.join("mods")
+    }
+
+    #[test]
+    fn edits_undo_redo_and_save() {
+        let root = scratch("edits");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        assert!(editor.current().unwrap().has_comments());
+        editor
+            .set(&parse_path("name"), Json::String("Stone".into()))
+            .unwrap();
+        editor
+            .set(&parse_path("hardness"), Json::parse("2.5").unwrap())
+            .unwrap();
+        assert!(editor.any_dirty());
+        assert!(editor.undo());
+        assert_eq!(
+            editor
+                .current()
+                .unwrap()
+                .value
+                .as_ref()
+                .unwrap()
+                .get("hardness"),
+            Some(&Json::parse("1").unwrap())
+        );
+        assert!(editor.redo());
+        editor.save(&rock).unwrap();
+        assert!(!editor.any_dirty());
+        let text = fs::read_to_string(root.join("demo/materials/rock.json5")).unwrap();
+        assert_eq!(
+            text,
+            "{\n  name: \"Stone\",\n  palette: [\"#000\"],\n  hardness: 2.5,\n  weight: 2,\n}\n"
+        );
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn edits_close_together_undo_as_one() {
+        let mut doc = Document::read(FileRef::new("m", "kits/k.json5"), "{ a: 1 }".into());
+        for (n, time) in [(2, 0.0), (3, 0.2), (4, 0.4), (5, 2.0)] {
+            let value = doc.value.as_mut().unwrap();
+            let before = value.clone();
+            value
+                .set(&parse_path("a"), Json::parse(&n.to_string()).unwrap())
+                .unwrap();
+            doc.changed_from(before, time);
+        }
+        assert!(doc.undo());
+        assert_eq!(
+            doc.value.as_ref().unwrap(),
+            &Json::parse("{ a: 4 }").unwrap()
+        );
+        assert!(doc.undo());
+        assert_eq!(
+            doc.value.as_ref().unwrap(),
+            &Json::parse("{ a: 1 }").unwrap()
+        );
+        assert!(!doc.undo());
+    }
+
+    #[test]
+    fn files_are_made_and_deleted() {
+        let root = scratch("create");
+        let mut editor = Editor::new(Project::scan(&root));
+        assert!(editor.create("demo", DefKind::Blocks, "Bad Name").is_err());
+        let file = editor.create("demo", DefKind::Blocks, "thing").unwrap();
+        assert_eq!(file, FileRef::new("demo", "blocks/thing.json5"));
+        assert!(editor.project.contains(&file));
+        assert!(editor.create("demo", DefKind::Blocks, "thing").is_err());
+        editor.delete(&file).unwrap();
+        assert!(!editor.project.contains(&file));
+        assert_eq!(editor.open, None);
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn files_changed_on_disk_reload_unless_edited() {
+        let root = scratch("reload");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        let path = root.join("demo/materials/rock.json5");
+        fs::write(
+            &path,
+            "{ name: \"Changed\", palette: [], hardness: 1, weight: 2 }",
+        )
+        .unwrap();
+        assert!(editor.rescan());
+        let name = |editor: &mut Editor| {
+            editor
+                .current()
+                .unwrap()
+                .value
+                .as_ref()
+                .unwrap()
+                .get("name")
+                .cloned()
+        };
+        assert_eq!(name(&mut editor), Some(Json::String("Changed".into())));
+        editor
+            .set(&parse_path("name"), Json::String("Mine".into()))
+            .unwrap();
+        fs::write(
+            &path,
+            "{ name: \"Again\", palette: [], hardness: 1, weight: 2 }",
+        )
+        .unwrap();
+        editor.rescan();
+        assert_eq!(name(&mut editor), Some(Json::String("Mine".into())));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+}
