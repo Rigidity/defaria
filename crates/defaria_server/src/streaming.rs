@@ -55,13 +55,14 @@ use defaria_core::streaming::{StreamingSettings, StreamingStatus, StreamingStatu
 
 use crate::{
     block_entity::{BlockEntityChanged, BlockEntitySystems, ChunkSaver},
-    light::{LightQueue, LightTable, Prelit, light_alone, sky::Sky},
+    light::{LightQueue, Prelit, light_alone, sky::Sky},
     save::{WorldStore, region},
     worldgen::{Terrain, TerrainSettings},
 };
 use defaria_core::{
     content::Content,
-    light::ChunkLight,
+    day::WorldTime,
+    light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
     save::WorldFolder,
     world::{
@@ -191,6 +192,8 @@ pub struct WorldSource {
     pub terrain: Option<Arc<Terrain>>,
     pub light: Arc<LightTable>,
     pub sky: Sky,
+    /// The world's folder, if it's saved: where `world.json5` goes.
+    pub folder: Option<std::path::PathBuf>,
 }
 
 /// The chunks that are loaded or on their way.
@@ -280,8 +283,8 @@ fn distance_squared(centers: &[IVec3], chunk: IVec3) -> i64 {
         .unwrap_or(i64::MAX)
 }
 
-/// Opens the world in [`WorldFolder`] (keeping its seed), or one in memory
-/// without it.
+/// Opens the world in [`WorldFolder`] (keeping its seed and time), or one
+/// in memory without it, which starts at its planet's `start`.
 fn open_world(
     mut commands: Commands,
     folder: Option<Res<WorldFolder>>,
@@ -293,6 +296,7 @@ fn open_world(
     // Chunks generated without a planet would be saved as air for good,
     // so a world isn't saved unless one loaded.
     let planet = content.planet();
+    let mut time = planet.map(|planet| planet.sky.start_ticks());
     if planet.is_none() {
         error!("no mod has a planet that loaded: the world is air, and won't be saved");
     }
@@ -300,9 +304,10 @@ fn open_world(
     let folder =
         folder.and_then(
             |folder| match defaria_core::save::open_world(&folder.0, settings.seed) {
-                Ok(seed) => {
+                Ok(info) => {
                     info!("playing the world in {}", folder.0.display());
-                    settings.seed = seed;
+                    settings.seed = info.seed;
+                    time = info.time.or(time);
                     Some(folder.0.clone())
                 }
                 Err(error) => {
@@ -316,6 +321,10 @@ fn open_world(
         terrain: planet.map(|planet| Arc::new(Terrain::new(settings.seed, planet))),
         light: Arc::new(light.clone()),
         sky: sky.clone(),
+        folder,
+    });
+    commands.insert_resource(WorldTime {
+        ticks: time.unwrap_or(0),
     });
 }
 

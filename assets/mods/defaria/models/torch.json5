@@ -1,0 +1,49 @@
+// A torch standing on the floor: a stick 2/16 wide and 10/16 tall in the
+// middle of its block, the flame at its top.
+// Written by scripts/torch-models.py: change that and run it again.
+{
+  slots: { all: null, side: "all", top: "all", bottom: "all" },
+  // It covers no side and you walk through it; the crosshair picks a box
+  // around it.
+  occludes: [],
+  collision: [],
+  target: [{ from: [0.375, 0, 0.375], to: [0.625, 0.6875, 0.625] }],
+  faces: [
+    { texture: "side", vertices: [
+      { pos: [0.5625, 0, 0.5625], uv: [0.4375, 1] },
+      { pos: [0.5625, 0, 0.4375], uv: [0.5625, 1] },
+      { pos: [0.5625, 0.625, 0.4375], uv: [0.5625, 0.375] },
+      { pos: [0.5625, 0.625, 0.5625], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "side", vertices: [
+      { pos: [0.4375, 0, 0.4375], uv: [0.4375, 1] },
+      { pos: [0.4375, 0, 0.5625], uv: [0.5625, 1] },
+      { pos: [0.4375, 0.625, 0.5625], uv: [0.5625, 0.375] },
+      { pos: [0.4375, 0.625, 0.4375], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "side", vertices: [
+      { pos: [0.4375, 0, 0.5625], uv: [0.4375, 1] },
+      { pos: [0.5625, 0, 0.5625], uv: [0.5625, 1] },
+      { pos: [0.5625, 0.625, 0.5625], uv: [0.5625, 0.375] },
+      { pos: [0.4375, 0.625, 0.5625], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "side", vertices: [
+      { pos: [0.5625, 0, 0.4375], uv: [0.4375, 1] },
+      { pos: [0.4375, 0, 0.4375], uv: [0.5625, 1] },
+      { pos: [0.4375, 0.625, 0.4375], uv: [0.5625, 0.375] },
+      { pos: [0.5625, 0.625, 0.4375], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "top", vertices: [
+      { pos: [0.4375, 0.625, 0.5625], uv: [0.4375, 0.5] },
+      { pos: [0.5625, 0.625, 0.5625], uv: [0.5625, 0.5] },
+      { pos: [0.5625, 0.625, 0.4375], uv: [0.5625, 0.375] },
+      { pos: [0.4375, 0.625, 0.4375], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "bottom", vertices: [
+      { pos: [0.4375, 0, 0.4375], uv: [0.4375, 1] },
+      { pos: [0.5625, 0, 0.4375], uv: [0.5625, 1] },
+      { pos: [0.5625, 0, 0.5625], uv: [0.5625, 0.875] },
+      { pos: [0.4375, 0, 0.5625], uv: [0.4375, 0.875] },
+    ] },
+  ],
+}

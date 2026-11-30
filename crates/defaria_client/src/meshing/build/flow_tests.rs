@@ -397,7 +397,7 @@ fn flow_runs_on_through_waterlogged_blocks() {
             let at = |x| IVec3::new(x, FLOOR + 1, z);
             voxels.push((at(3), "water", fluid_step(amounts[0]), amounts[0]));
             let slab = fluid_step(filled(amounts[1], room));
-            voxels.push((at(4), "stone_slab+water", slab, amounts[1]));
+            voxels.push((at(4), "slab(stone)+water", slab, amounts[1]));
             voxels.push((at(5), "water", fluid_step(amounts[2]), amounts[2]));
         }
         faces(voxels)

@@ -13,7 +13,7 @@
 //! | 2 | 10, 4 | the twist for blue and for ambient occlusion |
 //! | 2 | 4, 4, 4 | its voxel in the chunk: x, y, z |
 //! | 2 | 2 | which corner of the model face it is |
-//! | 2 | 1, 1, 1 | flags: [`BACK`], [`FLOWING`], [`WRAPPED`] |
+//! | 2 | 1, 1, 1, 1 | flags: [`BACK`], [`FLOWING`], [`WRAPPED`], [`LIT_FROM_FRONT`] |
 //! | 3 | 16 | the model face's index in the table |
 //! | 3 | 16 | a fluid face's height at this corner, in [`HEIGHT_STEPS`] a block (0 elsewhere) |
 //! | flow | 2 × 16 | a fluid face's flow here, `Snorm16x2` ([`ATTRIBUTE_FLOW`]) |
@@ -148,18 +148,19 @@ pub const FLOWING: Field = Field::new(2, 29, 1);
 /// A fluid face: its height is scaled and its texture coordinates come
 /// from where it is, wrapping every block (see `scroll::uv_at`).
 pub const WRAPPED: Field = Field::new(2, 30, 1);
+/// A face lit from the voxel in front of it rather than its own, as the
+/// mesher shades it (`build::shade_face`): the dynamic lights read their
+/// reach there in the shader, so they light a face from the same voxel.
+pub const LIT_FROM_FRONT: Field = Field::new(2, 31, 1);
 pub const FACE: Field = Field::new(3, 0, FACE_BITS);
 pub const HEIGHT: Field = Field::new(3, 16, 16);
 /// A block's height in [`HEIGHT`]'s steps: 3 × 2¹⁴, so thirds and
 /// powers of two divide it.
 pub const HEIGHT_STEPS: u32 = 3 << 14;
 
-/// The word's one bit no field uses.
-const SPARE: Field = Field::new(2, 31, 1);
-
 /// Every field, by the name the shader gives it, for checking they don't
 /// overlap and that the shader reads them where they are.
-pub const FIELDS: [(&str, Field); 16] = [
+pub const FIELDS: [(&str, Field); 17] = [
     ("LIGHT", LIGHT),
     ("LIGHT_TWIST_SKY", LIGHT_TWIST[0]),
     ("LIGHT_TWIST_RED", LIGHT_TWIST[1]),
@@ -174,6 +175,7 @@ pub const FIELDS: [(&str, Field); 16] = [
     ("BACK", BACK),
     ("FLOWING", FLOWING),
     ("WRAPPED", WRAPPED),
+    ("LIT_FROM_FRONT", LIT_FROM_FRONT),
     ("FACE", FACE),
     ("HEIGHT", HEIGHT),
 ];
@@ -181,12 +183,8 @@ pub const FIELDS: [(&str, Field); 16] = [
 const fn fields_fit() -> bool {
     let mut used = [0u32; 4];
     let mut i = 0;
-    while i <= FIELDS.len() {
-        let field = if i == FIELDS.len() {
-            SPARE
-        } else {
-            FIELDS[i].1
-        };
+    while i < FIELDS.len() {
+        let field = FIELDS[i].1;
         if field.offset + field.bits > 32 || used[field.word] & field.mask() != 0 {
             return false;
         }
@@ -217,6 +215,7 @@ pub struct Vertex {
     pub back: bool,
     pub flowing: bool,
     pub wrapped: bool,
+    pub lit_from_front: bool,
     /// A fluid face's height at this corner, from 0 to 1.
     pub height: f32,
     /// Its corner's sky, red, green and blue light, 255 at level 15.
@@ -244,6 +243,7 @@ impl Vertex {
         BACK.put(&mut words, self.back as u32);
         FLOWING.put(&mut words, self.flowing as u32);
         WRAPPED.put(&mut words, self.wrapped as u32);
+        LIT_FROM_FRONT.put(&mut words, self.lit_from_front as u32);
         FACE.put(&mut words, self.face as u32);
         HEIGHT.put(&mut words, height_steps(self.height));
         words
@@ -258,6 +258,7 @@ impl Vertex {
             back: BACK.get(&words) != 0,
             flowing: FLOWING.get(&words) != 0,
             wrapped: WRAPPED.get(&words) != 0,
+            lit_from_front: LIT_FROM_FRONT.get(&words) != 0,
             height: HEIGHT.get(&words) as f32 / HEIGHT_STEPS as f32,
             light: LIGHT.get(&words).to_le_bytes(),
             light_twist: LIGHT_TWIST.map(|field| field.get_signed(&words) as i16),
@@ -310,6 +311,7 @@ mod tests {
                 back: true,
                 flowing: true,
                 wrapped: true,
+                lit_from_front: true,
                 height: 1.0,
                 light: [255, 0, 17, 254],
                 light_twist: [-510, 510, 0, -1],

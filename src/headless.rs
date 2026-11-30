@@ -27,8 +27,8 @@
 //!
 //! The game is a client and a server (see `crate::integrated`); the script
 //! drives the client. The commands that set up the world (`fill`, `pour`,
-//! `put`, `hotbar`, `give`, `random-ticks`, `evaporation`) and the
-//! `fluids` and `network` reports are server commands
+//! `put`, `hotbar`, `give`, `random-ticks`, `evaporation`, `time set`)
+//! and the `fluids`, `network` and `time` reports are server commands
 //! (`defaria_server::command`, the same a player types after `/` in chat
 //! and a dedicated server's console takes): the runner sends each line to
 //! the server as the player, which runs it at the end of the frame, and
@@ -38,7 +38,8 @@
 //! the server in the game's own process may run any command. `camera`
 //! moves the client's player, as the mouse and keys do; `lookups` times
 //! the server's voxels in this process; `reload-mods` loads the mods
-//! again; `player-light` puts a light in the client's player's hand;
+//! again; `player-light` puts a light in the client's player's hand, and
+//! `light` one anywhere;
 //! `inspect` looks in the client's
 //! world, then the server's. A run starts playing a world in
 //! memory; its pause menu's **Main menu** leads to a world list in a
@@ -59,7 +60,7 @@
 //! | `screenshot <path.png>` | Save this frame as a PNG. |
 //! | `grain` | Print a texture-noise number for this frame (see below). |
 //! | `inspect <Type>` | Print that component on every entity that has it, or that resource. |
-//! | `fill <x0> <y0> <z0> <x1> <y1> <z1> <block>` | Set every voxel in the box between the two corners (both included, at most 256³ voxels) to a block, by id (`defaria:stone`, or `stone` for the first mod's with one; `air` clears, fluid too), in its default state or with some properties set as in a saved name (`log[axis=x,wood=birch]`; a material with no mod is the block's mod's), or two halves joined by `+` for the voxel of both, as saves name it (`stone_slab[half=bottom]+planks_slab[half=top]`). As placing does, a block keeps as much of the fluid in a voxel as it leaves room for (half a block for a slab, none for stone), and a fluid (`water`) fills the room each voxel's block leaves, or takes the place of a block that leaves none. Like any edit, it's followed by the engine setting connection properties, so `pipe` joins the pipes next to it. |
+//! | `fill <x0> <y0> <z0> <x1> <y1> <z1> <block>` | Set every voxel in the box between the two corners (both included, at most 256³ voxels) to a block, by id (`defaria:stone`, or `stone` for the first mod's with one; `air` clears, fluid too), in its default state or with some properties set as in a saved name (`log[axis=x,wood=birch]`; a material with no mod is the block's mod's), or two halves joined by `+` for the voxel of both, as saves name it (`slab(stone)[half=bottom]+slab(planks)[half=top]`). As placing does, a block keeps as much of the fluid in a voxel as it leaves room for (half a block for a slab, none for stone), and a fluid (`water`) fills the room each voxel's block leaves, or takes the place of a block that leaves none. Like any edit, it's followed by the engine setting connection properties, so `pipe` joins the pipes next to it. |
 //! | `pour <x> <y> <z> <fluid> <amount>` | Put `amount` blocks of a fluid (`water`, `lava` or any block with `fluid` set, named as for `fill`) in one voxel, from a sliver to `1`, a full block, replacing what's there: any other fluid, and a block that leaves no room for fluid. A block that leaves some (a slab) keeps it, and holds at most its room. It flows from there. |
 //! | `hotbar <slot> <item>` | Put an item in a hotbar slot (1–9) and make it the one in hand: an item id (`fixture:wrench`, or `wrench` for the first mod's with one), in its default state or with some properties set as for `fill` (`wrench[head=copper]`). It doesn't put any in the inventory. |
 //! | `give <item> <count> [<fluid> <amount>]` | Put `count` of an item (named as for `hotbar`) in the player's inventory, as many as its weight limit lets in. A fluid container can be given filled, each holding `amount` blocks of a fluid (named as for `pour`): `give bucket 2 water 1`. |
@@ -77,9 +78,11 @@
 //! | `connect-timeout <seconds>` | Give servers being joined that long to answer (10 seconds by default), so a scenario showing a server that doesn't answer needn't wait long. |
 //! | `memory` | Print what the loaded chunks hold, counted from their data rather than the process's memory, so it's the same every run: how many chunks, how many are air or one other block throughout and how many have one light level throughout, the bytes of block states, light and partial fluid, how much of that (in KiB) is in chunks that are one value throughout but still kept a value per voxel, and how many such chunks there are (0 once compaction has caught up), and the chunk meshes and the bytes of vertices and indices they keep in the main world; and what the meshes sent the GPU: vertices, of how many chunks, bytes of vertices and of indices, bytes a face and a meshed chunk on average, and the model face table's size. |
 //! | `tp <x> <y> <z>` | Put the player's eyes at a position (at most ten million blocks from the middle on each axis), on the server, flying; the client follows. (`camera` is quicker for setting up a view: it's at once, and turns the player too.) |
+//! | `time [set <when>]` | Print the world's day and time of day (`day 1, 12:00`), or move the world's time on to the next time of day `when` names (`midnight`, `sunrise`, `noon`, `sunset`, a clock's `HH:MM`, or a number from 0 to 1, as in a planet's `sky`) and print it; the sky's colours follow the next frame. A planet with no `day` can't change it, and the run fails. |
 //! | `save`, `stop`, `list`, `help`, `say <text>`, `op <player>`, `deop <player>` | The rest of the server commands (see `defaria_server::command`): save the world, stop the server (back to the menu, for the server in the game's own process), print who's playing or the commands, say something to everyone, let a player run commands or stop letting them. |
 //! | `lookups <x0> <y0> <z0> <x1> <y1> <z1>` | Read every voxel in the box between the two corners twice, timing each: once by world position as most systems do ([`Voxels::get`](defaria_core::world::Voxels::get), a hash and a query per voxel), then a chunk at a time, and print both. A box of more than 16,777,216 voxels (256 a side) fails the run. |
-//! | `player-light <r> <g> <b>`, `player-light off` | Put a light in the player's hand, at its eyes, of those red, green and blue levels (0 to 15, as a block's `light`), in place of any it held; or take it away. The player holds none to start with: until a light is an item, this is how a scenario shows a moving light (`dynamic_light`). |
+//! | `player-light <r> <g> <b>`, `player-light off` | Put a light in the player's hand, at its eyes, of those red, green and blue levels (0 to 15, as a block's `light`), in place of any it held; or take it away. The player holds none to start with. It's apart from the light the item in hand gives off (a torch's; see `dynamic_light`), which `hotbar` puts there. |
+//! | `light <x> <y> <z> <r> <g> <b>`, `light off` | Put a dynamic light of those red, green and blue levels at a position in the world, where it stays, beside any put there before (to look at how one is shadowed from somewhere else, as a held light can't be from the eyes holding it); or take every one away. |
 //! | `reload-mods` | Load the mods folder again and play on with it, as editing a mod does in the windowed game (`mod_reload`): the world saves, restarts with the new content and loads again around the player, so follow it with `settle`. The world must be on disk (`--world`); a world in memory, or mods with new errors, fail the run. |
 //!
 //! The mouse commands (`cursor`, mouse buttons, `scroll`) also drive

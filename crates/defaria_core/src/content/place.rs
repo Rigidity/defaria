@@ -270,7 +270,9 @@ mod tests {
     #[test]
     fn nearest_takes_the_side_nearest_the_click() {
         let content = fixture();
-        let vertical = content.block("fixture:stone_vertical_slab").unwrap();
+        let vertical = content
+            .block("fixture:vertical_slab(fixture:stone)")
+            .unwrap();
         let v = |h| vertical.state(&[("half", h)]).unwrap();
         let s = vertical.default_state();
         // Looking mostly east along a wall.
@@ -289,7 +291,7 @@ mod tests {
             assert_eq!(placed, v(expected), "{face:?} at {at}");
         }
 
-        let slab = content.block("fixture:stone_slab").unwrap();
+        let slab = content.block("fixture:slab(fixture:stone)").unwrap();
         let h = |h| slab.state(&[("half", h)]).unwrap();
         let s = slab.default_state();
         for (face, at, expected) in [

@@ -6,4 +6,6 @@
   hardness: { materials: { wood: 1 } },
   weight: { materials: { wood: 1 } },
   category: "building",
+  // Cut into slabs and stairs (`shapes/`).
+  tags: ["cuttable"],
 }

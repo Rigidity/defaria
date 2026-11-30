@@ -1,0 +1,15 @@
+// Half a block, in its bottom or top half: on top of a block it sits low,
+// under one it sits high, and against a block's side in the half you
+// click. Two in one voxel (a stone bottom under a planks top) fill it.
+{
+  name: "{block} Slab",
+  blocks: "#cuttable",
+  category: "building",               // stone's are natural; its slabs aren't
+  properties: {
+    half: {
+      values: ["bottom", "top"],
+      place: { from: "nearest", values: { down: "bottom", up: "top" } },
+    },
+  },
+  model: "slab_{half}",
+}

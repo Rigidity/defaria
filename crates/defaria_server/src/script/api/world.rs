@@ -17,6 +17,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content},
+    day::WorldTime,
     light::{ChunkLight, Light},
     machine::{EnergyBuffer, MachineActive, Slots, Tanks},
     script::{
@@ -45,6 +46,7 @@ pub(super) type MachineParts = (
 #[derive(SystemParam)]
 pub struct ScriptWorld<'w, 's> {
     pub content: Res<'w, Content>,
+    time: Res<'w, WorldTime>,
     pub voxels: Voxels<'w, 's>,
     block_entities: Res<'w, BlockEntities>,
     data: Query<'w, 's, &'static mut BlockData>,
@@ -102,6 +104,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
     pub fn begin(&mut self, origin: Option<IVec3>) -> WorldCall<'_, 'w, 's> {
         let ScriptWorld {
             content,
+            time,
             voxels,
             block_entities,
             data,
@@ -113,6 +116,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
         } = self;
         WorldCall(RefCell::new(Call {
             content,
+            time: time.ticks,
             voxels,
             block_entities,
             data,
@@ -181,6 +185,8 @@ impl WorldCall<'_, '_, '_> {
 /// One call's view of the world.
 pub(super) struct Call<'a, 'w, 's> {
     pub(super) content: &'a Content,
+    /// The world's time as the call began.
+    time: u64,
     pub(super) voxels: &'a mut Voxels<'w, 's>,
     pub(super) block_entities: &'a BlockEntities,
     data: &'a mut Query<'w, 's, &'static mut BlockData>,
@@ -419,5 +425,9 @@ impl WorldView for Call<'_, '_, '_> {
         let (coord, local) = ChunkCoord::split(pos);
         let chunk = self.map.get(coord)?;
         self.lights.get(chunk).ok().map(|light| light.at(local))
+    }
+
+    fn time(&self) -> u64 {
+        self.time
     }
 }

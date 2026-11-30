@@ -536,7 +536,7 @@ fn lists_stay_in_order_as_the_inventory_changes() {
     // Empty Building (planks and the stone slab), then add planks back.
     let (planks, slab) = (
         item(&app, "fixture:planks"),
-        item(&app, "fixture:stone_slab"),
+        item(&app, "fixture:slab(fixture:stone)"),
     );
     let change = |app: &mut App, change: &dyn Fn(&mut Inventory)| {
         let server = crate::headless::server(app);

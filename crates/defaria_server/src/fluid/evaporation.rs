@@ -16,7 +16,8 @@
 //!
 //! Open sky means the voxel above the film has full sky light: sky light
 //! only stays at full strength straight down from the sky, through
-//! nothing that dims it.
+//! nothing that dims it. Films dry as much slower at night as the
+//! planet's daylight is dimmer (`day::daylight`).
 
 use std::collections::VecDeque;
 
@@ -28,6 +29,7 @@ use bevy::{
 use super::{FluidStats, FluidView, WorldCells, flow::Cell, flow::CellView};
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, Fluid, MAX_LIGHT},
+    day::WorldTime,
     light::{ChunkLight, SKY},
     world::{Chunk, ChunkCoord, ChunkMap, FluidChanged, VoxelChanged, VoxelFluid},
 };
@@ -169,6 +171,7 @@ pub(super) fn note_films(
 pub(super) fn evaporate(
     time: Res<Time>,
     speed: Res<EvaporationSpeed>,
+    world_time: Res<WorldTime>,
     mut films: ResMut<Films>,
     mut stats: ResMut<FluidStats>,
     mut cells: WorldCells,
@@ -181,12 +184,14 @@ pub(super) fn evaporate(
             .and_then(|entity| lights.get(entity).ok())
             .is_some_and(|light| light.at(local).get(SKY) == MAX_LIGHT)
     };
+    // By night, as much less as the sky's light is dimmer.
+    let speed = speed.0 * defaria_core::day::daylight(&cells.content, world_time.ticks);
     for pos in films.take_due(time.delta_secs()) {
         let Some((kind, amount, fluid)) = film(&cells, &cells.content, pos) else {
             continue;
         };
         if open_sky(pos) {
-            let lost = films.lose(kind, fluid, speed.0).min(amount);
+            let lost = films.lose(kind, fluid, speed).min(amount);
             stats.evaporated += lost as u64;
             if lost == amount {
                 // Gone, leaving the voxel's block as it was (a slab's room
@@ -224,9 +229,18 @@ mod tests {
     };
 
     /// Flow and evaporation alone, on chunks spawned by the test.
+    /// The test planet at noon, in full daylight.
     fn app() -> App {
+        let noon = fixture().planet().unwrap().sky.start_ticks();
+        app_at(noon)
+    }
+
+    /// At `ticks` of the world's time, which the game moves on no further
+    /// here (nothing counts it).
+    fn app_at(ticks: u64) -> App {
         let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
-        app.init_resource::<FluidSettings>()
+        app.insert_resource(WorldTime { ticks })
+            .init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
             .init_resource::<Films>()
@@ -395,6 +409,34 @@ mod tests {
         );
     }
 
+    /// At night a film dries as much slower as the daylight is dimmer:
+    /// on the test planet, about a tenth as fast as at noon.
+    #[test]
+    fn films_dry_slower_at_night() {
+        let lost = |ticks: u64| {
+            let mut app = app_at(ticks);
+            app.insert_resource(EvaporationSpeed(20.0));
+            let pos = IVec3::new(3, 1, 3);
+            insert_chunk(
+                &mut app,
+                IVec3::ZERO,
+                floor(&[(pos, block("water"), 60)], &[]),
+            );
+            run(&mut app, VISIT_SECONDS * 4.0);
+            app.world().resource::<FluidStats>().evaporated as f32
+        };
+        let noon = lost(fixture().planet().unwrap().sky.start_ticks());
+        let midnight = lost(0);
+        let daylight = defaria_core::day::daylight(fixture(), 0);
+        assert!((0.05..0.2).contains(&daylight), "{daylight}");
+        assert!(noon > 20.0, "noon lost {noon}");
+        let ratio = midnight / noon;
+        assert!(
+            (ratio - daylight).abs() < 0.06,
+            "midnight lost {midnight}, noon {noon}: {ratio} of it, daylight {daylight}"
+        );
+    }
+
     /// A rate that isn't a whole number of units a visit still comes out
     /// right on average: a fifth of a unit a visit loses one unit every
     /// fifth visit.
@@ -429,7 +471,7 @@ mod tests {
         let mut app = app();
         let pos = IVec3::new(5, 1, 5);
         let (mut chunk, light) = floor(&[], &[]);
-        let slab = block("stone_slab");
+        let slab = block("slab(stone)");
         let room = fixture().state(slab).fluid_room;
         chunk.set_at(pos, slab);
         let film = VoxelFluid {

@@ -1,0 +1,23 @@
+# Days and nights on the base game's planet: the same view of the start
+# at noon, at sunset, at midnight and at sunrise. The sky and the fog take
+# the time of day's color, and sky light dims to a cool blue at night.
+# Run: cargo headless scenarios/day-night.txt
+camera 64 56 92 -60 -20            # from the start, looking east toward the spruces
+settle
+time
+time set noon
+wait 2
+screenshot target/scenarios/day-night/0-noon.png
+wait 1
+time set 17:50                     # the sun going down
+wait 2
+screenshot target/scenarios/day-night/1-sunset.png
+wait 1
+time set midnight
+wait 2
+screenshot target/scenarios/day-night/2-midnight.png
+wait 1
+time set 06:10                     # the sun coming up
+wait 2
+screenshot target/scenarios/day-night/3-sunrise.png
+time

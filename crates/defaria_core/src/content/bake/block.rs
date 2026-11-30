@@ -12,13 +12,13 @@ use super::{
     look::look,
     mix::{Attributes, Numbers},
     parts::{Part, parts},
-    property::{check_count, combinations, connection_rule, properties},
+    property::{check_count, combinations, connection_rule, corner_rule, properties},
     state::bake_state,
     texture::Textures,
     when::all_whens,
 };
 use crate::content::{
-    Block, Connections, Content,
+    Block, Connections, Content, check_name,
     machine::MachineMix,
     qualify,
     schema::{BlockDef, Render},
@@ -32,9 +32,13 @@ pub(super) fn add_block(
     textures: &Textures,
 ) -> Result<(), String> {
     let block = &def.def;
+    for tag in &block.tags {
+        check_name(tag).map_err(|error| format!("tag {error}"))?;
+    }
     let properties = properties(&block.properties, &def.namespace, content, true)?;
     let connections = connection_rule(&block.properties, &def.namespace, block.conduit.is_some())?
         .and_then(|rule| Connections::new(rule, &properties));
+    let corners = corner_rule(&block.properties, &def.namespace, &properties)?;
     let conduit = block
         .conduit
         .as_ref()
@@ -186,6 +190,7 @@ pub(super) fn add_block(
         first_state,
         state_count: count as u16,
         connections,
+        corners,
         // A machine keeps what it holds in its block entity, and a conduit
         // what it carries.
         block_entity: block

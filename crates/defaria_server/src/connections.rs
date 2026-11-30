@@ -406,6 +406,46 @@ mod tests {
         assert_eq!(joined(&mut app, IVec3::new(4, 5, 4)), [Direction::Down]);
     }
 
+    /// A stair of the fixture's planks facing `facing`, straight.
+    fn stair(facing: &str) -> BlockState {
+        fixture()
+            .block_state("fixture:stairs(fixture:planks)", &[("facing", facing)])
+            .unwrap()
+    }
+
+    /// The corner the stair at `pos` turns.
+    fn shape(app: &mut App, pos: IVec3) -> String {
+        let state = get(app, pos);
+        let values = &fixture().state(state).values;
+        values
+            .iter()
+            .find(|(name, _)| name == "shape")
+            .unwrap()
+            .1
+            .clone()
+    }
+
+    /// Stairs placed beside each other turn their corners as they go, and
+    /// go straight again when the one they turned toward does.
+    #[test]
+    fn stairs_turn_corners_as_theyre_placed() {
+        let mut app = one_chunk();
+        let (a, b) = (IVec3::new(4, 4, 4), IVec3::new(5, 4, 4));
+        set(&mut app, a, stair("north"));
+        assert_eq!(shape(&mut app, a), "straight");
+        // East of it, facing west, its back to the first's side: the
+        // second turns an outer corner toward it, and the first stays.
+        set(&mut app, b, stair("west"));
+        assert_eq!(shape(&mut app, b), "outer_right");
+        assert_eq!(shape(&mut app, a), "straight");
+        // A stair facing east in front of the first turns it inward.
+        set(&mut app, a + IVec3::Z, stair("east"));
+        assert_eq!(shape(&mut app, a), "inner_right");
+        set(&mut app, a + IVec3::Z, BlockState::AIR);
+        set(&mut app, a, BlockState::AIR);
+        assert_eq!(shape(&mut app, b), "straight");
+    }
+
     #[test]
     fn different_rules_dont_join() {
         let mut app = one_chunk();

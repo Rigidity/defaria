@@ -190,6 +190,10 @@ pub enum ServerMessage {
     Spawn { id: u64, kind: Kind, pose: Pose },
     /// A replicated entity left the client's range, or went.
     Despawn(u64),
+    /// The light a replicated entity's hand gives off
+    /// ([`HandLight`](crate::replication::HandLight)): sent after its
+    /// [`ServerMessage::Spawn`] if it has any, and when it changes.
+    HandLight { id: u64, light: [u8; 3] },
     /// Where the replicated entities in the client's range were at `time`
     /// (seconds of the server's clock). Not reliable: another follows
     /// soon.
@@ -210,6 +214,10 @@ pub enum ServerMessage {
     Chat(ChatLine),
     /// What a command the client sent answered (one each, by its id).
     CommandReply(CommandReply),
+    /// The world's time ([`WorldTime`](crate::day::WorldTime)'s ticks):
+    /// sent as the client joins, every second after, and at once when a
+    /// command sets it. The client counts on from it in between.
+    Time(u64),
 }
 
 impl ServerMessage {
@@ -759,6 +767,10 @@ mod tests {
                 entities: vec![EntityPose { id: 42, pose }],
             },
             ServerMessage::Despawn(42),
+            ServerMessage::HandLight {
+                id: 42,
+                light: [14, 12, 8],
+            },
             ServerMessage::Script(script_message()),
             ServerMessage::Dropped("why".into()),
             ServerMessage::Chat(crate::chat::ChatLine {
@@ -772,13 +784,15 @@ mod tests {
                 text: "filled 8 voxels".into(),
                 filled: Some((8, 1200)),
             }),
+            ServerMessage::Time(86_400),
         ];
         for message in server {
-            // Chat and command replies must arrive, and go with the
-            // control messages, not behind the chunks.
+            // Chat, command replies and the time must arrive (a time
+            // arriving out of order would turn the sky back), and go with
+            // the control messages, not behind the chunks.
             if matches!(
                 message,
-                ServerMessage::Chat(_) | ServerMessage::CommandReply(_)
+                ServerMessage::Chat(_) | ServerMessage::CommandReply(_) | ServerMessage::Time(_)
             ) {
                 assert!(message.reliable() && !message.bulk(), "{message:?}");
             }

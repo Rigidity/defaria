@@ -50,7 +50,7 @@ mod tests {
                 "fixture:soil",
                 "fixture:soil",
                 "fixture:soil",
-                "fixture:stone_slab",
+                "fixture:slab(fixture:stone)",
                 "fixture:log",
                 "fixture:planks",
                 "fixture:lamp",

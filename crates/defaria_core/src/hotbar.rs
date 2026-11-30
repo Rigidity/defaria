@@ -23,9 +23,36 @@
 
 use bevy::prelude::*;
 
-use crate::content::{BlockState, Content, ItemState};
+use crate::{
+    content::{BlockState, Content, ItemState},
+    game_mode::{GameMode, has_one},
+    inventory::Inventory,
+};
 
 pub const HOTBAR_SLOTS: usize = 9;
+
+/// The light the item in a player's hand gives off: the `light` of the
+/// block it places, while they have one to use ([`has_one`]: always in
+/// creative); none for an item that places nothing or no light. The same
+/// on the client, for its own player's hand, and the server, for what
+/// the other players see (`replication::HandLight`).
+pub fn item_light(
+    content: &Content,
+    hotbar: &Hotbar,
+    active: ActiveSlot,
+    inventory: Option<&Inventory>,
+    mode: GameMode,
+) -> [u8; 3] {
+    let Some(item) = hotbar.item(active) else {
+        return [0; 3];
+    };
+    if !has_one(mode, inventory, item) {
+        return [0; 3];
+    }
+    hotbar
+        .block(active, content)
+        .map_or([0; 3], |state| content.state(state).light)
+}
 
 pub struct HotbarPlugin;
 

@@ -20,8 +20,8 @@ mod voxels;
 #[cfg(any(test, feature = "test-support"))]
 pub use chunk::split_fluid;
 pub use chunk::{
-    CHUNK_SIZE, CHUNK_VOLUME, Chunk, FLUID_STEPS, VoxelFluid, axis_of, filled, fluid_step,
-    fluid_surface, offsets_within, sticky_step, touching_offsets,
+    CHUNK_SIZE, CHUNK_VOLUME, Chunk, FLUID_STEPS, VoxelBlock, VoxelFluid, axis_of, filled,
+    fluid_step, fluid_surface, offsets_within, sticky_step, touching_offsets,
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;
@@ -45,6 +45,10 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ChunkMap>()
+            // The server's streaming sets it as the world opens; the
+            // client's sky as the server says it.
+            .init_resource::<crate::day::WorldTime>()
+            .register_type::<crate::day::WorldTime>()
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
             .add_message::<PropertiesUpdated>()

@@ -21,9 +21,9 @@ use crate::{
 pub(super) struct Template {
     layers: Vec<LayerTemplate>,
     animation: Option<Animation>,
-    /// The inputs its layers use, and for a `#tag` input the tag its
-    /// materials need.
-    inputs: BTreeMap<String, Option<String>>,
+    /// The inputs its layers use, and for a `#tag` input the tags its
+    /// materials need one of.
+    inputs: BTreeMap<String, Option<Vec<String>>>,
 }
 
 impl Template {
@@ -142,7 +142,7 @@ fn layer_template(
     namespace: &str,
     content: &Content,
     dirs: &HashMap<String, String>,
-    inputs: &mut BTreeMap<String, Option<String>>,
+    inputs: &mut BTreeMap<String, Option<Vec<String>>>,
 ) -> Result<LayerTemplate, String> {
     let image = if layer.image.contains('{') {
         LayerImage::Pattern(layer.image.clone())
@@ -150,10 +150,12 @@ fn layer_template(
         LayerImage::Path(image_path(&qualify(&layer.image, namespace)?, dirs)?)
     };
     let role = layer.role.clone();
-    let mut input = |name: &str, tag: Option<String>| {
+    let mut input = |name: &str, tag: Option<Vec<String>>| {
         check_name(name).map_err(|error| format!("input {error}"))?;
         if inputs.get(name).is_some_and(|t| *t != tag) {
-            return Err(format!("`${name}` and `#{name}` can't both be inputs"));
+            return Err(format!(
+                "`${name}` and `#{name}` can't both be inputs, nor `#{name}` two lists of tags"
+            ));
         }
         inputs.insert(name.to_owned(), tag);
         Ok(LayerColor::Input {
@@ -163,11 +165,23 @@ fn layer_template(
     };
     let color = match (&layer.material, &layer.palette) {
         (Some(material), None) => {
-            if let Some(name) = material.strip_prefix('$') {
+            let tags: Option<Vec<String>> = (material.values().iter())
+                .map(|value| value.strip_prefix('#').map(str::to_owned))
+                .collect();
+            let (first, many) = (&material.values()[0], material.values().len() > 1);
+            if let Some(tags) = tags {
+                for tag in &tags {
+                    check_name(tag).map_err(|error| format!("tag {error}"))?;
+                }
+                input(&tags[0].clone(), Some(tags))?
+            } else if many {
+                return Err(
+                    "a layer's `material` is one material or input, or a list of `#tag`s".into(),
+                );
+            } else if let Some(name) = first.strip_prefix('$') {
                 input(name, None)?
-            } else if let Some(tag) = material.strip_prefix('#') {
-                input(tag, Some(tag.to_owned()))?
             } else {
+                let material = first;
                 let id = qualify(material, namespace)?;
                 if !content.materials.contains_key(&id) {
                     return Err(format!("no material `{id}`"));
@@ -227,11 +241,11 @@ impl Textures {
             .inputs
             .iter()
             .map(|(name, tag)| {
-                let tag = tag.as_deref().unwrap_or_default();
+                let tags = tag.as_deref().unwrap_or_default();
                 let materials = content
                     .materials
                     .iter()
-                    .filter(|(_, material)| material.has_tag(tag))
+                    .filter(|(_, material)| tags.iter().any(|tag| material.has_tag(tag)))
                     .map(|(id, _)| id)
                     .collect();
                 (name, materials)
@@ -314,11 +328,13 @@ impl Textures {
                 .materials
                 .get(material)
                 .ok_or_else(|| format!("no material `{material}`"))?;
-            if let Some(tag) = tag
-                && !found.has_tag(tag)
+            if let Some(tags) = tag
+                && !tags.iter().any(|tag| found.has_tag(tag))
             {
+                let tags: Vec<String> = tags.iter().map(|tag| format!("`#{tag}`")).collect();
                 return Err(format!(
-                    "texture `{id}` input `{input}` takes `#{tag}` materials, and `{material}` isn't one"
+                    "texture `{id}` input `{input}` takes {} materials, and `{material}` isn't one",
+                    tags.join(" or ")
                 ));
             }
         }

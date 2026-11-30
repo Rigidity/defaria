@@ -332,6 +332,8 @@ fn execute(
             report::fluid_report(world, region)
         }
         ServerCommand::Network(pos) => report::network_report(world, pos),
+        ServerCommand::Time(None) => crate::day::report(world),
+        ServerCommand::Time(Some(time)) => crate::day::set(world, time)?,
         ServerCommand::Save => {
             *world.resource_mut::<SaveNow>() = SaveNow {
                 chunks: true,

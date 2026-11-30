@@ -1,0 +1,36 @@
+# Torches at night, on a stone floor built in the air with a wall along
+# its north side: one placed by clicking the wall leans out from it, one
+# placed by clicking the floor stands on it, and one in the hand lights
+# the way. Each lights the stone around it warm against the blue night.
+# Run: cargo headless scenarios/torches.txt
+camera 48.5 84 50.5 0 -15          # over the floor, looking north at the wall
+settle
+time set midnight
+fill 40 80 40 56 80 56 stone       # the floor
+fill 40 81 40 56 87 40 stone       # the wall, facing south
+fill 40 81 41 56 87 56 air         # nothing standing on the floor
+hotbar 2 stone                     # stone in hand: no light
+wait 2
+screenshot target/scenarios/torches/0-dark.png
+wait 1
+hotbar 1 torch                     # a torch in hand lights the way
+wait 2
+screenshot target/scenarios/torches/1-held.png
+wait 1
+hold MouseLeft 1                   # lock the cursor; this click breaks nothing
+camera 46.5 83 44.5 0 0            # facing the wall, four blocks off
+wait 1
+hold MouseRight 1                  # on the wall
+wait 2
+camera 50.5 83 44.5 0 -60          # looking down at the floor
+wait 1
+hold MouseRight 1                  # on the floor
+wait 2
+hotbar 2 stone                     # put it away: only the placed ones light it
+camera 48.5 84 50.5 0 -15
+wait 3
+screenshot target/scenarios/torches/2-placed.png
+wait 1
+camera 48 83.6 43.3 37 -8          # close up on the wall torch
+wait 2
+screenshot target/scenarios/torches/3-close.png

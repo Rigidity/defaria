@@ -78,6 +78,7 @@ impl Plugin for ServerNetPlugin {
                     send_player_state,
                     send_look,
                     send_mining,
+                    replication::light_the_hands,
                     replication::send_entities,
                     send_machine_contents,
                     send_status,

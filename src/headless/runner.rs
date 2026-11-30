@@ -385,7 +385,8 @@ fn run_script(
             Command::Camera { .. }
             | Command::Lookups { .. }
             | Command::ReloadMods
-            | Command::PlayerLight(_) => runner.world_commands.push(command),
+            | Command::PlayerLight(_)
+            | Command::Light(_) => runner.world_commands.push(command),
             Command::Server { line, command } => runner.to_send.push((line, command)),
             Command::Memory => runner.memory_report = true,
             Command::Type(text) => {
@@ -452,7 +453,8 @@ fn send_server_commands(
 }
 
 /// Takes what the server answered the commands sent: one that failed
-/// fails the run; the reports (`fluids`, `network`, `list`, `help`) are
+/// fails the run; the reports (`fluids`, `network`, `list`, `help`,
+/// `time`) are
 /// printed; `fill`s count towards `timing`.
 fn take_replies(
     mut runner: ResMut<ScriptRunner>,
@@ -485,6 +487,7 @@ fn take_replies(
                 | ServerCommand::Network(_)
                 | ServerCommand::List
                 | ServerCommand::Help
+                | ServerCommand::Time(_)
         );
         if reports {
             println!("[frame {frame}] {}", reply.text);

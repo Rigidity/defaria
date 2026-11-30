@@ -172,8 +172,10 @@ changes.
    quickly enough to watch) and `joined` (wait until joining a server is
    done, and print how it went) and `connect-timeout` (how long a server
    being joined has to answer) and `player-light` (a light in the
-   player's hand, until lights are items). `fill`, `pour`, `put`, `hotbar`, `give`,
-   `random-ticks`, `evaporation`, `fluids` and `network` (and `tp`,
+   player's hand, apart from the item it holds, whose block's light
+   the hand gives off too) and `light` (a dynamic light anywhere, to
+   see its shadows from elsewhere). `fill`, `pour`, `put`, `hotbar`, `give`,
+   `random-ticks`, `evaporation`, `fluids`, `network` and `time` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as
    a player typing `/fill ...` would, a failure fails the run, and a
@@ -459,7 +461,10 @@ frame; the messages between them are `defaria_core::net`. So:
   has and sent snapshots of them, and draws them as `Replica`s a little
   behind, between snapshots
   (`crates/defaria_server/src/server/replication.rs`,
-  `crates/defaria_client/src/replication.rs`).
+  `crates/defaria_client/src/replication.rs`). What a client draws of
+  one beyond where it is goes in a component of its own, sent when it
+  changes: `replication::HandLight`, the light a player's hand gives
+  off, lights the world around its replica.
 - The client is in a `session::GameState`: `Menu` (the main menu, the
   world list and the new world screen, `crates/defaria_client/src/menu.rs`,
   and the Multiplayer screen, `menu/multiplayer.rs`) or `Playing` a
@@ -561,7 +566,10 @@ relative path.
   `ChunkArray`, a value per voxel of a chunk, kept as a single value
   while the chunk is one value throughout; what `Chunk` keeps its block
   states in and `ChunkLight` its light. Changed chunks are compacted once
-  a frame.
+  a frame. A voxel of two halves (a double slab) keeps them in its chunk
+  beside its state, the engine's `combined` one for their axis
+  (`VoxelBlock`, `Chunk::halves_at`, `Voxels::set_block`; see
+  `content/combine.rs`).
 - `crates/defaria_client/src/meshing.rs` (and `crates/defaria_client/src/meshing/`): drawing chunks. Remeshing the
   ones that changed (`RemeshChunks`, `MeshTask`, `AwaitingNeighbours`) and
   showing the meshes: opaque faces on the chunk's entity, cut-out and
@@ -689,6 +697,14 @@ relative path.
   (`StreamingSettings`) and whether it all is (`StreamingStatus`), which
   the client keeps too.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
+- Days and nights: `crates/defaria_core/src/day.rs` is the world's time
+  (`WorldTime`, ticks that only go forward); a planet's `sky`
+  (`crates/defaria_core/src/content/sky.rs`) says how long its day is and
+  the sky's and sky light's colours through it.
+  `crates/defaria_server/src/day.rs` counts the time, saves it in
+  `world.json5`, sends it to clients (`ServerMessage::Time`) and is the
+  `time` command; `crates/defaria_client/src/sky.rs` counts on from what
+  the server last said and colours the sky and sky light by it.
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`
@@ -759,7 +775,8 @@ relative path.
   `docs/scripting.md`.
 - `scenarios/`: reusable scenario scripts for `cargo headless`.
 - `crates/defaria_core/src/content.rs` (and `crates/defaria_core/src/content/`): mod loading and the `Content`
-  registry.
+  registry. Shapes (`shapes/` in a mod: slabs, stairs) are made into
+  block definitions before blocks bake (`content/bake/shape.rs`).
 - `assets/`: loaded through `AssetServer`. They hot reload in dev builds.
   Mods are in `assets/mods/`; their JSON5 files load once at startup.
 - `docs/modding.md`: the mod file formats.
@@ -768,8 +785,8 @@ relative path.
   replace them. Add to it when you make one.
 - `scripts/`: helper scripts, such as `pr-screenshots.sh` for PR
   descriptions, `roadmap.sh` for keeping the roadmap project in step with
-  the issues, and the ones that write the test mods' conduit and slab
-  models (`wire-models.py`, `pipe-models.py`, `slab-models.py`).
+  the issues, and the ones that write the test mods' conduit models
+  (`wire-models.py`, `pipe-models.py`).
 
 ## Conventions
 

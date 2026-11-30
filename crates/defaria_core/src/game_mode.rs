@@ -75,6 +75,14 @@ pub fn item_for_block(content: &Content, state: BlockState) -> Option<ItemState>
         .map(|(_, std::cmp::Reverse(index))| ItemState(index as u32))
 }
 
+/// Whether someone in `mode` has `item` to use: in creative always, in
+/// survival with one in `inventory`. What [`use_up`] takes one from, and
+/// what the client goes by to show it (placing it ahead of the server, a
+/// held item's light).
+pub fn has_one(mode: GameMode, inventory: Option<&Inventory>, item: ItemState) -> bool {
+    mode.is_creative() || inventory.is_some_and(|inventory| inventory.count(item) > 0)
+}
+
 /// Whether someone in `mode` can place `item`, using one up from
 /// `inventory` if so: in creative always, using nothing; in survival only
 /// with one to use. No inventory has nothing to use.

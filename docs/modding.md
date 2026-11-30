@@ -22,6 +22,7 @@ assets/mods/<folder>/
   textures/          images and materials, layered into tiles
   models/            mesh data with texture slots
   blocks/            blocks and their states
+  shapes/            forms blocks are cut into: slabs, stairs
   items/             items (blocks get one automatically)
   categories/        headings items are listed under in the inventory
   networks/          kinds of network conduits form
@@ -51,6 +52,18 @@ Inside a file, a reference without a colon means the same mod: in mod
 `defaria`, `"stone"` means `"defaria:stone"`. To use another mod's
 definition, write its full id, `"othermod:stone"`, and list that mod as a
 dependency.
+
+A block a [shape](#shapes) makes from another has the id
+`<shape id>(<block id>)`: `defaria:stairs(defaria:planks)`, its item
+too. Either part may leave out its mod as any reference does, so in mod
+`defaria`, `"stairs(planks)"` is that block.
+
+**Tags** group materials and blocks, so a property, a texture or a
+shape can take every one with the tag, a mod's included. They aren't
+ids: they have no mod, and the same tag means the same group in every
+mod. Wherever something has tags (`tags: ["rock", "building"]`) it can
+have several, and wherever a reference takes a `#tag` it takes a list
+of them too, picking what has any of them.
 
 ## `mod.json5`
 
@@ -225,6 +238,10 @@ can bring its own image:
 }
 ```
 
+A layer's `material` can be a list of tags, `["#soil", "#mud"]`: one
+input, named after the first tag (`soil`), taking materials with any of
+them.
+
 `{name}` gives the material's id without its mod (`sand` for
 `defaria:sand`), and the image is looked up in that material's mod, unless
 the image names a mod of its own (`"defaria:{soil}"`). A missing image is
@@ -342,6 +359,38 @@ fills.
   middle of its crossed quads, 14/16 high; `models/low_cross.json5`, the
   mushroom's, one 11/16 high.
 
+### Models made of boxes
+
+A model can give **`boxes`** instead of `faces`, and the engine makes
+their faces:
+
+```json5
+// models/stairs_straight_bottom.json5: a slab with a step on its north half.
+{
+  boxes: [
+    { from: [0, 0, 0], to: [1, 0.5, 1] },
+    { from: [0, 0.5, 0], to: [1, 1, 0.5] },
+  ],
+}
+```
+
+- Each box gets a face on each side, but where another box covers it
+  (the slab's top under the step). A face on the block's edge culls
+  against the neighbour there; one inside it has no `cull`.
+- Each face shows the part of its texture a full block's face would
+  where it is, so pieces side by side, or two halves in one voxel, look
+  like one block, and it's in the slot of the side it faces. Turned by
+  a block's `rotate`, the boxes turn and their faces are made again, so
+  they still line up, each in the slot of the side it faces now: a
+  stair facing east has its `up` texture on top the same way round as
+  one facing north.
+- Its slots are a full block's (`all`, `side`, `end` and the six sides,
+  as `models/cube.json5` has them) unless it gives its own, which must
+  include the six sides.
+- It covers the sides its boxes fill completely, so it has no
+  `occludes`. It bumps into its boxes, and the crosshair picks them,
+  unless it gives its own `collision` or `target`.
+
 ## Blocks
 
 `blocks/<name>.json5`.
@@ -355,7 +404,9 @@ fills.
 ```
 
 `textures` fills the model's slots; each slot it leaves empty falls back as
-the model says. A texture is its id, or its id with materials for its
+the model says. **`tags`** puts the block in groups, which [shapes](#shapes)
+pick blocks by: `tags: ["cuttable"]` gets the test mods' slabs and
+stairs. A texture is its id, or its id with materials for its
 inputs (see [Textures](#textures)). A face whose slot ends up with no texture is an error.
 Textures for slots a state's model doesn't have are ignored for that state,
 so a block can set textures for several models and switch between them in
@@ -378,6 +429,15 @@ red, green and blue. Each colour spreads on its own and drops one level per
 block, so a level-15 colour reaches 14 blocks and colours shift as they
 fade. A block that gives off light is drawn fully lit. Variants can set
 `light` too; a later one replaces an earlier one's.
+
+Its item gives off the same light in the player's hand, while they have
+one (or play in creative): a torch lights the way as it's carried, for
+everyone who can see the player carrying it. The light is the state its
+item places, at the eyes, and moves with them. It
+goes where block light from there would: it stops at walls and at the
+sides blocks cover, is dimmed by water and goes around corners, though
+in the open it reaches a round distance as far as the levels say, not
+block light's diamond (see `crates/defaria_client/src/dynamic_light.rs`).
 
 Light doesn't pass through a side a block covers (its model's
 `occludes`), going in or out, but it passes through every other side, and
@@ -569,15 +629,13 @@ into the room it leaves, as into air; breaking the block leaves the fluid
 behind. Any fluid works, not just water.
 
 ```json5
-// blocks/stone_slab.json5
-{
-  model: "slab_{half}",
-  fluid_room: 0.5,   // half its voxel: a slab in a pond stays under water
-  // ...
-}
+// blocks/tuft.json5 (in part): grass water flows through.
+fluid_room: 1,
 ```
 
-The test mods give slabs half their voxel, and plants all of it. The
+The test mods' plants leave all of their voxel, and a block a
+[shape](#shapes) makes leaves the room its boxes don't fill: half a
+slab's voxel, a quarter of a stair's. The
 fluid is drawn in the part of the voxel the block doesn't cover: a slab's
 half full of water reaches the top of its voxel, so the pond's surface
 runs on unbroken over it, and less stands that much higher than the
@@ -604,8 +662,8 @@ of one stat of its material properties' materials:
 hardness: { materials: { rock: 3, ore: 1 } },
 weight: { materials: { rock: 3, ore: 1 } },
 
-// blocks/stone_slab.json5: half a block of rock.
-weight: { base: 0.5, materials: { rock: 1 } },
+// blocks/stone_bricks.json5: a block of rock.
+weight: { materials: { rock: 1 } },
 
 // A wire's stat (see below): 500 for each unit of its metal's
 // conductivity, and 50 for a metal that doesn't say.
@@ -628,8 +686,9 @@ stats: { capacity: { base: 500, stat: "conductivity", materials: { metal: 1 }, d
   every material a counted property can be must have it: one that doesn't
   is an error naming the material and the stat.
 - **`base`** multiplies the average; it defaults to 1. A material's weight
-  is per whole block, so a slab's base is 0.5, and a tool's is its volume
-  in cubic metres (a 0.7-litre pickaxe is `0.0007`).
+  is per whole block, so a half-height block's base is 0.5 (a
+  [shape](#shapes) works that out from its boxes), and a tool's is its
+  volume in cubic metres (a 0.7-litre pickaxe is `0.0007`).
 - Left out, a block's hardness and weight are 0.
 
 A block can have other numbers too, by name, in `stats`, each an
@@ -909,7 +968,7 @@ properties: {
   },
   ```
 
-  A vertical slab is a block of its own, standing against the block
+  A vertical slab is a shape of its own, standing against the block
   whose side you click, and on a floor or under a ceiling in the half
   of its voxel you click:
 
@@ -954,7 +1013,7 @@ sees that from the state itself; there's nothing to declare. A state is a
   or the same split along X or Z;
 - its model `occludes` the side of the voxel that half is against;
 - the crosshair picks it by that same box (no smaller `target`);
-- it's drawn `opaque`;
+- it's drawn `opaque`, and gives off no `light`;
 - and it's a plain block: not a fluid, a conduit or a machine, not
   `replaceable`, and with no `block_entity`, `script`, connections,
   `support` or [parts drawn by their neighbours](#parts-drawn-by-their-neighbours).
@@ -972,17 +1031,16 @@ The voxel is then one block made of both: it covers every side, so it
 hides its neighbours' faces, stops light and shades corners like a full
 block, and has no room for fluid. Each half's faces are drawn, but not
 the two between them, so their models should show the part of the
-texture a full block's face would there (the test mods' `slab_{half}`
-models do), to leave no seam where the halves meet. The crosshair picks
-the half it's on, and mining breaks that half alone, giving its item and
-leaving the other. It glows as brightly as the brighter half, and dims
-light coming in by the larger `light_filter`.
+texture a full block's face would there (a [model made of
+boxes](#models-made-of-boxes) does), to leave no seam where the halves
+meet. The crosshair picks the half it's on, and mining breaks that half
+alone, giving its item and leaving the other.
 
-The game bakes a state for every pair when it loads, in an engine block
-called `combined` (scripts see that id, with no state values). Their
-number is the product of the halves on each side, so a mod with many
-slab materials adds many; if they don't all fit in the 65536 states
-there's room for, the game reports an error and no halves combine.
+The voxel keeps its two halves beside its block, whose state is the
+engine's block `combined`, one for each axis (`combined[axis=y]`):
+what light, physics and scripts see there. Nothing is made per pair, so
+any number of halves combine. A server command names the voxel by its
+halves joined by a `+`: `fill ... slab(stone)[half=bottom]+slab(planks)[half=top]`.
 
 ### Connections
 
@@ -1024,6 +1082,44 @@ properties: {
   called one of the six sides. It's for blocks only; the item doesn't
   carry the sides. `true` is only for a conduit, and a conduit must have
   one with `true`.
+
+### Corners
+
+Stairs turn corners with the stairs around them, as Minecraft's do. A
+property with `corners` is set by the engine to how the block turns:
+
+```json5
+properties: {
+  facing: { values: ["north", "south", "east", "west"], place: "look" },
+  half: { values: ["bottom", "top"], place: { from: "nearest", values: { down: "bottom", up: "top" } } },
+  shape: { corners: { rule: "stairs", facing: "facing", half: "half" } },
+},
+model: "stairs_{shape}_{half}",
+```
+
+- Its values are `straight`, `inner_left`, `inner_right`, `outer_left`
+  and `outer_right`; `when` and `{property}` use them like any other.
+- **`rule`** is like an id (`stairs` is `<this mod>:stairs`): blocks
+  with the same rule turn corners together, whatever their blocks, so
+  stone stairs meet planks stairs.
+- **`facing`** names the block's property for the side its tall back is
+  on, whose values are `north`, `south`, `east` and `west`.
+- **`half`**, if it's given, names its property for which half of the
+  voxel it's in: only blocks whose half has the same value turn
+  together, so stairs of every shape on one rule should name their
+  halves alike (`bottom`, `top`).
+- With a block of the same rule behind its back facing across it, it
+  turns an **outer** corner toward where that one faces: `outer_left`
+  if that's a quarter turn counter-clockwise from its own facing (seen
+  from above: west of north), `outer_right` the other way. With one in
+  front of it facing across it, an **inner** corner the same way. Not
+  where the block beside it on that side faces its own way, which
+  carries its straight run on. A block whose neighbour isn't loaded
+  keeps its corner.
+- The engine sets it as the block is placed, whenever a neighbour
+  changes, and when a chunk loads, as it does connections. A `corners`
+  property goes alone, as a `connections` one does, and a block has at
+  most one.
 
 ### Conduits
 
@@ -1332,6 +1428,78 @@ digits and `_`. A port naming a network kind, tank or slot group that
 doesn't exist, a role the network's solver doesn't take, two ports on
 one face and network kind, an empty filter, or a filter or `emits` naming
 an item or material that doesn't exist, is an error.
+
+## Shapes
+
+`shapes/<name>.json5`: a form blocks are cut into, such as a slab or
+stairs. A shape names blocks, and each gets a block of the shape,
+`<shape id>(<block id>)`, so a mod adding a rock gets its slabs and
+stairs from another mod's shapes, and a mod adding stairs gets them in
+every other mod's blocks, without either listing the other's:
+
+```json5
+// shapes/slab.json5
+{
+  name: "{block} Slab",              // `{block}` is the block's own name
+  blocks: ["#cuttable"],             // ids, and `#tag`s for every block with the tag
+  properties: {
+    half: {
+      values: ["bottom", "top"],
+      place: { from: "nearest", values: { down: "bottom", up: "top" } },
+    },
+  },
+  model: "slab_{half}",
+}
+
+// blocks/planks.json5 (in part)
+tags: ["cuttable"],
+```
+
+- **`blocks`** is an id or `#tag`, or a list of them. An id with no block
+  is an error; a tag no block has picks none.
+- The shaped block is its block's: its properties, textures, `light`,
+  `render`, hardness, stats, category and item, its name in the shape's
+  `name`, and its block's variants that read only properties it keeps,
+  for their textures, name, `light` and `render`. It weighs what its block
+  does times the share of its voxel its boxes fill, and leaves the rest
+  of the voxel as room for fluid (see [Room for fluid](#room-for-fluid)):
+  a slab is half a block, a stair three quarters (for a model of faces
+  rather than boxes, the share its collision boxes fill).
+- **`category`** lists its blocks under another category than their
+  block's: the test mods' stone is natural, but its slabs are building.
+- It has the shape's **`properties`**, beside the block's: plain values,
+  [placement](#placement) and [corners](#corners), not materials, which
+  come from the block. One of the block's properties that means nothing
+  in a shape is left out with **`shaped: false`** (the test mods' rock
+  keeps its rock, but not its ore):
+
+  ```json5
+  ore: { materials: "#ore", optional: true, shaped: false },
+  ```
+
+  A block's variant that changes its model or turns it (a log's `axis`)
+  can't be kept, since the shape's model replaces it: that's an error
+  until the properties the variant reads are `shaped: false`.
+
+- Its look is the shape's **`model`**, **`rotate`** and **`variants`**,
+  which can change its model and turn it as a block's do. A shape
+  variant's `name` may use `{block}` too, the block's own `name` (not
+  its variants'). The shape's
+  models and rules are the shape's mod's; the textures and materials
+  are the block's.
+- Only a plain block can be shaped: not a fluid, a conduit or a machine,
+  not `replaceable`, and with no `block_entity`, `script`, `support`,
+  `parts` or property the engine sets. Each block a shape can't be made
+  from is an error, and the shape is still made from the others. Shapes
+  aren't made from shapes: a shaped block has no tags, and naming one in
+  `blocks` is an error.
+- A shape's models are best [made of boxes](#models-made-of-boxes), so
+  they line up with whole blocks and with each other however they turn.
+
+The base game and the test mods have the same three: `slab` and
+`vertical_slab` (each half a [half](#halves), so two share a voxel) and
+`stairs`, which turn [corners](#corners), all made from the blocks tagged
+`cuttable` (in the base game, only its rock).
 
 ## Items
 
@@ -1742,7 +1910,7 @@ out, so the planet loaded before it stays the world's.
 ```json5
 // planets/home.json5
 {
-  sky: { color: "#87bff2" },        // `#rrggbb`: the clear colour; the fog fades into it
+  sky: { ... },                     // its days and colours, below
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
@@ -1769,6 +1937,52 @@ all the way down. Columns high up (`shape.rock_line`) and on cliffs
 with `sea.fluid`, which must be a fluid (`fluid` in its block). The
 `cover` grows on a share of the `top`'s columns (`chance`, 0 to 1, to a
 thousandth), standing in the voxel above it.
+
+### Days and the sky
+
+A planet's `sky` says how long its days are and what colour the sky is
+through them:
+
+```json5
+sky: {
+  day: 1440,                        // optional: seconds from one midnight to the next, 1 to 10000000
+  start: 0.3,                       // optional: the time of day a new world starts at (0, the default: midnight)
+  colors: [                         // at least one, in order of `time`, each once
+    { time: 0.2, color: "#070b1c", light: "#5a6a94" },
+    { time: 0.25, color: "#e9a06a", light: "#ffc49a" },
+    { time: 0.3, color: "#87bff2", light: "#ffffff" },
+    // ...
+  ],
+}
+```
+
+A time of day is a number from 0 up to 1: 0 is midnight, 0.25 sunrise,
+0.5 noon and 0.75 sunset (by convention; nothing but the colours makes
+them so). At each `time` in `colors`, `color` is the sky's colour (the
+clear colour, which the fog in the distance fades into) and `light` sky
+light's colour at full strength: white lights the world as its textures
+are, a darker colour dims it and a tinted one tints it. Between two
+times the colours blend, and past the last time they blend back into the
+first, across midnight; one entry is the sky all day. Block light isn't
+touched, so lamps are as bright at night.
+
+The world's time goes on 20 ticks a second while the game runs (not
+while it's paused), and is saved with the world (see
+`docs/world-format.md`). With no `day`, the time of day stays at `start`
+for good. The `time` server command says the day and the time
+(`day 3, 07:12`), and `time set` moves the world on to the next time of
+day it names: `midnight`, `sunrise`, `noon`, `sunset`, a clock's `HH:MM`,
+or a number from 0 to 1. It never takes the world's time back.
+
+How bright the day is, its daylight (0 to 1), is the luminance of the
+`light` colour: 1 for white, about 0.14 for the base game's night blue.
+Gameplay goes by it, since sky light's levels in the voxels are the same
+by night as by day: films of fluid evaporate as much slower, and scripts
+read it as `world.time().daylight` (see `docs/scripting.md`), as the
+test mods' solar panel does.
+
+Nothing in the sky moves yet: there's no sun, moon or stars, only the
+colours.
 
 ### The land's shape
 

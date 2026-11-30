@@ -3,10 +3,10 @@
 use bevy::prelude::*;
 use defaria_core::{
     content::Content,
-    light::{ChunkLight, Light},
+    light::{ChunkLight, Light, LightTable},
     world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkCoord},
 };
-use defaria_server::light::{ChunkStore, LightQueue, LightTable, sky::Sky};
+use defaria_server::light::{ChunkStore, LightQueue, sky::Sky};
 
 /// Breaking a block under a pool of water, so it drains into a chamber
 /// below and its level drops, leaves the light around it as lighting
@@ -161,4 +161,37 @@ fn player_light_puts_a_light_in_the_players_hand() {
     assert_eq!(held(&mut app), [Vec3::new(3.0, 0.0, 9.0)]);
     run_more(&mut app, "player-light off\nwait 1");
     assert_eq!(held(&mut app), []);
+}
+
+/// `light` puts a dynamic light where it says, beside any put there
+/// before, and `off` takes them all away.
+#[test]
+fn light_puts_lights_in_the_world() {
+    use crate::headless::{Script, run_more, settle, test_game};
+    use defaria_client::dynamic_light::{DynamicLight, HeldLight};
+
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    let placed = |app: &mut App| {
+        let mut lights = app
+            .world_mut()
+            .query_filtered::<(&DynamicLight, &Transform), Without<HeldLight>>();
+        let mut found: Vec<(Vec3, Vec3)> = lights
+            .iter(app.world())
+            .map(|(light, at)| (at.translation, light.levels))
+            .collect();
+        found.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+        found
+    };
+    assert_eq!(placed(&mut app), []);
+    run_more(&mut app, "light 1 2 3 14 12 8\nlight 5 2 3 4 4 4\nwait 1");
+    assert_eq!(
+        placed(&mut app),
+        [
+            (Vec3::new(1.0, 2.0, 3.0), Vec3::new(14.0, 12.0, 8.0)),
+            (Vec3::new(5.0, 2.0, 3.0), Vec3::splat(4.0)),
+        ]
+    );
+    run_more(&mut app, "light off\nwait 1");
+    assert_eq!(placed(&mut app), []);
 }

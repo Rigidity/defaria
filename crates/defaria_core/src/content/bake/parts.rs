@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{fill::fill, look::Look, when::When};
+use super::{fill::fill, look::Look, model::turned, when::When};
 use crate::content::{
     Content, Direction, Model, qualify,
     schema::{BlockDef, Condition, TextureRef},
@@ -52,6 +52,19 @@ fn find_model<'a>(
         .ok_or_else(|| format!("no model `{id}`"))
 }
 
+/// `model` turned by `rotate`: a model made of boxes is made again from
+/// its boxes turned, which leaves nothing more to turn; any other keeps
+/// its faces and turns as it's baked.
+fn turn(model: &Model, rotate: Option<[i32; 3]>) -> Result<(Model, Option<[i32; 3]>), String> {
+    match rotate {
+        Some(degrees) => match turned(model, degrees)? {
+            Some(model) => Ok((model, None)),
+            None => Ok((model.clone(), rotate)),
+        },
+        None => Ok((model.clone(), None)),
+    }
+}
+
 /// A state's parts: the model its look chose, if any, then every one of
 /// the block's `parts` that matches it. A block with no `parts` must
 /// have a model.
@@ -66,13 +79,16 @@ pub(super) fn parts<'d>(
 ) -> Result<Vec<Part<'d>>, String> {
     let mut parts = Vec::new();
     match look.model {
-        Some(id) => parts.push(Part {
-            model: find_model(id, values, namespace, content)?.clone(),
-            rotate: look.rotate,
-            textures: None,
-            next: None,
-            reaches: None,
-        }),
+        Some(id) => {
+            let (model, rotate) = turn(find_model(id, values, namespace, content)?, look.rotate)?;
+            parts.push(Part {
+                model,
+                rotate,
+                textures: None,
+                next: None,
+                reaches: None,
+            })
+        }
         None if block.parts.is_empty() => return Err("no `model`".into()),
         None => {}
     }
@@ -98,9 +114,11 @@ pub(super) fn parts<'d>(
                 model.id
             ));
         }
+        let (model, rotate) =
+            turn(model, part.rotate).map_err(|error| format!("part {}: {error}", i + 1))?;
         parts.push(Part {
-            model: model.clone(),
-            rotate: part.rotate,
+            model,
+            rotate,
             textures: Some(&part.textures),
             next,
             reaches: reaches(&part.when),

@@ -1,0 +1,2 @@
+// The top half of a block.
+{ boxes: [{ from: [0, 0.5, 0], to: [1, 1, 1] }] }

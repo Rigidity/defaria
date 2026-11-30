@@ -426,8 +426,8 @@ mod tests {
         assert!(error.contains("sends to a player"), "{error}");
     }
 
-    /// A world of stone everywhere, with full sky light.
-    struct Stone(Content);
+    /// A world of stone everywhere, with full sky light, at a time.
+    struct Stone(Content, u64);
 
     impl WorldView for Stone {
         fn content(&self) -> &Content {
@@ -442,6 +442,9 @@ mod tests {
         fn light(&self, _: IVec3) -> Option<Light> {
             Some(Light::new(15, [0; 3]))
         }
+        fn time(&self) -> u64 {
+            self.1
+        }
     }
 
     #[test]
@@ -455,7 +458,7 @@ mod tests {
              function on_write() world.block(0, 0, 0):set('fixture:glass') end\n\
              function on_set_state() world.block(0, 0, 0):set_state({ lit = true }) end",
         );
-        let view = Stone(fixture().clone());
+        let view = Stone(fixture().clone(), 0);
         let read = call_read_only::<_, (String, u8, bool, String)>(
             &mut runtime,
             CALLER,
@@ -485,6 +488,47 @@ mod tests {
             assert_eq!(error.line, Some(5 + i as u32), "{error}");
             assert!(runtime.is_disabled(caller));
         }
+    }
+
+    /// `world.time()` says the world's ticks, which day it is from 1, the
+    /// time of day and the daylight then, on the test planet's 20-minute
+    /// days (24000 ticks); with no planet, it's always day 1's midnight
+    /// in full daylight.
+    #[test]
+    fn scripts_read_the_world_time() {
+        let mut runtime = runtime(
+            Side::Client,
+            "function on_time()\n\
+             \tlocal t = world.time()\n\
+             \treturn t.ticks, t.day, t.time, t.daylight\n\
+             end",
+        );
+        let mut read = |content: &Content, ticks: u64| {
+            call_read_only::<_, (u64, u64, f64, f32)>(
+                &mut runtime,
+                CALLER,
+                "m:s",
+                "on_time",
+                &Stone(content.clone(), ticks),
+                |_| Ok(()),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        assert_eq!(
+            read(fixture(), 12_000),
+            (12_000, 1, 0.5, 1.0),
+            "noon of day 1"
+        );
+        let (ticks, day, time, daylight) = read(fixture(), 24_000 + 6_000);
+        assert_eq!((ticks, day, time), (30_000, 2, 0.25));
+        assert!(0.0 < daylight && daylight < 1.0, "dawn: {daylight}");
+        let midnight = read(fixture(), 48_000);
+        assert_eq!(midnight.1, 3);
+        assert!(midnight.3 < 0.2, "night: {}", midnight.3);
+        let mut no_planet = fixture().clone();
+        no_planet.planets.clear();
+        assert_eq!(read(&no_planet, 30_000), (30_000, 1, 0.0, 1.0));
     }
 
     #[test]

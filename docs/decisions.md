@@ -3,6 +3,174 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Shapes are block definitions made at load, baked like any block (2026-11-29)
+
+**Context.** Every slab was a file of its own, a copy of its block's
+textures, hardness and weight with a slab's model and properties (12 in
+the test mods for 6 blocks), and a mod adding a rock or wood had to
+write its slabs too, and every other mod's. Stairs would have doubled
+that.
+
+**Decision.** A shape (`shapes/` in a mod: a slab, a vertical slab,
+stairs) names the blocks it's made from by tag and id, and loading makes
+a block definition for each pair, `<shape>(<block>)`, before blocks bake:
+the block's properties (but those marked `shaped: false`), textures,
+look-only variants and stats, with the shape's own properties, model and
+variants; its weight is the block's times the share of the voxel its
+boxes fill, and the rest is room for fluid. Then it bakes as any block,
+so items, recipes, kits, saves and commands take it by id with nothing
+new. Shapes' models are made of boxes, whose faces the engine makes
+after turning them, so one model per shape serves every facing and lines
+up with the blocks beside it. Stairs turn corners by a `corners`
+property the engine sets from the stairs around (Minecraft's rule), as
+it sets connections.
+
+**What's wrong with it.** Every shaped block is all its states: stairs
+are 40 states in each material, so a shape over many blocks of many
+materials eats into the 65,536 block states (each block's 4,096 too) and
+fills the model face table, where each facing of each stair is entries
+of its own in each texture (the test mods' stairs are most of their
+4,300 entries of 65,536). A shape can't be made of a block with parts,
+connections, a block entity or a script, and a shape's block has no tags,
+so shapes don't stack (no stairs of slabs). A shaped block's name is the
+shape's around its block's (`Oak Planks Stairs`, not `Oak Stairs`).
+
+**What should replace it.** A shape kept as a shape: a voxel's block and
+its shape stored apart, as two halves now are, so a shape over every
+block costs nothing until it's placed, and the face table holds a
+shape's faces once with the block's texture applied when drawn. Names
+could take a block's short name for its shapes.
+
+**When to revisit.** When shapes' states or face entries near their
+limits, or when shapes should apply to blocks with parts or behaviour.
+
+## Two halves in a voxel are kept beside it, with an engine state per axis (2026-11-29)
+
+**Context.** Placing a slab on a slab made two slabs in two voxels, and
+there was no double slab (#80). Slabs take a top half too, and each slab
+has a vertical slab, its half (north, south, east or west) the side of
+its voxel nearest the click (`place: "nearest"`). Vertical slabs are a
+shape of their own so that clicking a block's side still places a slab
+rather than standing one up. The first double slabs baked a state for
+every pair of halves at load, which multiplied: about 1,700 for 24 slab
+materials, 30,000 for a hundred, and every block with slabs made from it
+(see "Shapes are block definitions made at load") adds more.
+
+**Decision.** A state whose only box is half its voxel, that covers that
+side and is a plain opaque block that gives off no light, is a *half*
+(`State::half`), worked out from its shape, so a mod's half-height
+blocks combine without declaring anything. A voxel of two halves of
+opposite sides keeps them in its chunk beside its block state
+(`Chunk::halves_at`, a `VoxelBlock::Halves`), and its state is one of
+the engine's block `combined`, one per axis (`combined[axis=y]`): a full
+opaque block whose two boxes are the halves'. So culling, light,
+physics and fluid flow read the state as any full block and needed no
+change; meshing draws each half's faces but the two between them;
+placing (filling the open half), the crosshair (which half:
+`Hit::shape_box`), mining (breaking one half, leaving the other), the
+client's prediction, `fill` (`a+b`) and saves read the pair. Chunk format
+6 saves the `combined` state and lists each voxel's halves by palette
+entry, so saves stay valid when mods change; a half that's gone leaves
+the other. Nothing is baked per pair: any number of halves combine.
+
+**What's wrong with it.** Only whole halves of one axis share a voxel:
+no quarters, stairs or small pieces, nor three parts. See-through halves
+(glass slabs), glowing ones (light reads the voxel's state, which gives
+off none) and anything with a block entity, script or connections don't
+share a voxel. `VoxelChanged` names the `combined` state, not the halves,
+so its readers can't tell a voxel's halves changed (none need to yet).
+Scripts see a voxel of two halves as the `combined` block, not its
+halves. Fluid can't stay in a voxel of two halves, which is fine while
+they fill it but won't be for parts that don't.
+
+**What should replace it.** The same storage holding any parts: a voxel
+of several pieces, meshed, culled, lit and collided part by part, which
+Chisel & Bits-style small pieces need anyway; the `combined` state per
+axis becomes one per arrangement of parts, and light reads each part's.
+Multipart states (`State::parts`, see "Multipart states are flattened at
+load") and shapes should move to the same storage.
+
+**When to revisit.** When quarter blocks or small pieces come, when a
+see-through, glowing or scripted half should share a voxel, or when
+scripts need to read a voxel's halves.
+## Dynamic lights spread on the client, a box each, every time they move a block (2026-11-29)
+
+**Context.** Moving lights (a torch in hand) aren't baked into the
+chunks' light: the shader lights each pixel from the nearest
+`MAX_DYNAMIC_LIGHTS` directly, a light's level less its distance.
+Until now they shone through walls.
+
+**Decision.** The client spreads each drawn light through the voxels
+around it by block light's own step (`LightTable::step_cost`, shared
+with the server's flood fill), within a box 32 voxels a side, and keeps
+each voxel's *detour*: how much more the light lost getting there than
+the straight line along the axes, or that it doesn't get there. The
+boxes go to the shader in a storage buffer (half a megabyte with every
+light drawn), which takes the detour off the light's level less its
+straight distance, blended across a face with its neighbours as the
+mesher blends block light, leaving out voxels it doesn't reach. A light
+is spread again when it moves into another voxel,
+its levels change, or a chunk its box covers changes or loads, and
+uploaded again only if that changed its reach; about a millisecond and
+a half each in a dev build, on the main thread.
+
+**What's wrong with it.** Light crossing a voxel border recomputes the
+whole box and uploads every light's again, and every chunk change near
+a light (water flowing, say) spreads it again, so many moving lights
+near flowing water cost several milliseconds a frame. The detour is a
+whole number of levels a voxel, so the edge of a shadow is as blocky
+as block light's, smoothed only across a face. Faces turned away from
+a light get none of it, unlike block light, which lights every face of
+a voxel it reaches. Lights past the nearest
+`MAX_DYNAMIC_LIGHTS` aren't drawn at all.
+
+**What should replace it.** Spreading on a task, or only the part of
+the box a change touches; uploading only the boxes that changed (a
+buffer with a slot per light, written in place); and, if shadows need
+to be sharper, the detour at the corners of each voxel rather than its
+middle.
+
+## Day and night: colours through the day, no sun, no relighting (2026-11-29)
+
+**Context.** A planet's `sky` gives its day's length and the sky's and
+sky light's colours at times through it (`content::Sky`). The server
+keeps the world's time (`day::WorldTime`, 20 ticks a second, saved in
+`world.json5`) and sends it to clients every second
+(`ServerMessage::Time`); each client counts on from it and draws the sky
+at that time of day (`defaria_client::sky`).
+
+**Decision.** Night is only colour: the clear colour (and so the fog)
+and sky light's colour, which the shader multiplies the voxels' sky
+light levels by. The sky light levels themselves (0 to 15, spread by
+the server) don't change with the time, so nothing is relit or resent
+as the day goes by. The colours are rounded to 8-bit steps before
+they're put in the chunk materials, so the materials change a few times
+a second at dusk and dawn rather than every frame. There's no sun, moon
+or stars, and the sky is one colour from the horizon up. The time only
+goes forward: `time set` moves it on to the next such time of day.
+What depends on the sun goes by daylight, the luminance of the sky
+light colour (`Sky::daylight`): scripts read it from `world.time()`, and
+evaporation slows by it.
+
+**What's wrong with it.** No sun moving across the sky, so a player
+can't tell the time by looking up, and no direction to the light: faces
+are shaded the same at noon and at dusk, and nothing casts a shadow. A
+whole dark-blue sky at night with nothing in it looks flat. Daylight is
+one number for the whole world, worked out from a colour chosen for
+looks; a planet can't give it separately. Scripts must ask for it (a
+panel multiplies its sky light by it): the light a block handle reports
+is still the level, full at midnight.
+
+**What should replace it.** A sky drawn behind the world: a gradient
+from the horizon, and a sun, moon and stars (art from the designer)
+whose paths come from the planet's file. A `daylight` per colour key
+in the planet, if the luminance stops being a good guess. `WorldTime` only goes forward and is saved, so #128's catching up on
+unloaded chunks can count on it rather than a clock of its own.
+
+**When to revisit.** When something in the game should depend on the
+time of day, when there's art for the sun and moon, or with the second
+planet.
+
 ## One planet, the last loaded, built by a fixed recipe (2026-11-29)
 
 **Context.** Planets are content (`planets/`): each says what its
@@ -26,8 +194,9 @@ order, not from the world. A planet can only vary the recipe's numbers
 and blocks, not its steps: no caves, no 3D terrain (the far planet in
 the design is 3D), no planet without a sea, no second cover block, no
 features but trees, and trees only on the top. There are no biomes:
-which tree grows where is a noise and the height. Each planet's sky is
-one colour; sky light and the space above aren't per planet.
+which tree grows where is a noise and the height. A planet's sky is
+flat colours through its day (see the day and night entry); the space
+above isn't per planet.
 
 **What should replace it.** A world (and later a ship's destination)
 names its planet. Biomes within a planet, each with its own blocks,
@@ -1019,61 +1188,6 @@ cut the face count itself.
 **When to revisit.** When chunk meshes' GPU memory or upload time
 matters again (a much larger view distance), when mods near the face
 table's limit, or when meshes merge faces.
-
-## Two halves in a voxel are a combined state, baked per pair at load (2026-11-27)
-
-**Context.** Placing a slab on a slab made two slabs in two voxels, and
-there was no double slab (#80). Slabs also only came as bottom halves;
-they now have a top half too, and each slab has a vertical slab beside it, a block of its own whose
-half (north, south, east or west) is the side of its voxel nearest the
-click (`place: "nearest"`): against the block whose side you click, or
-on a floor the half you click. Slabs take their half the same way, so
-one placed on the upper half of a block's side is a top slab. Vertical
-halves are separate blocks so that clicking a block's side still places
-a slab rather than standing one up.
-
-**Decision.** A voxel still holds one block state. A state whose only box
-is half its voxel, that covers that side and is a plain opaque block, is
-a *half* (`State::half`), worked out from its shape, so a mod's
-half-height blocks combine without declaring anything. At load the game
-bakes a *combined* state (`State::combined`) for every pair of halves on
-opposite sides of an axis, whatever their blocks (a stone bottom under a
-planks top), in an engine block, `combined`, after every mod's blocks.
-Its faces are both halves' but the two between them, its boxes both
-halves' (the low one first), and it covers every side. So meshing,
-culling, light, physics and fluid flow read it as any full block and
-needed no change; only placing (filling the open half), the crosshair
-(which half: `Hit::shape_box`), mining (breaking one half, leaving the
-other) and saves know the parts. Saves name a combined state by its two
-halves, `a+b`, so they stay valid when mods change; a half that's gone
-leaves the other. Chunk format 5, for that name. This is the first of
-the two ways #80 offered: a state per pair, rather than a voxel that
-stores parts.
-
-**What's wrong with it.** States multiply: the pairs are the product of
-the halves on each side of each axis, about 1,700 for the base game's
-24 slab materials, and a mod with a hundred slab materials would need
-30,000 of the 65,536 states there are; past that nothing combines, with
-an error. Every pair's faces are stored, used or not. Only whole halves
-of one axis combine: no quarters, stairs or small pieces, nor three
-parts, and see-through halves (glass slabs) and anything with a block
-entity, script or connections don't share a voxel. Scripts see a
-combined voxel as the `combined` block with no values, not its halves.
-Fluid can't stay in a voxel of two halves, which is fine while they fill
-it but won't be for shapes that don't.
-
-**What should replace it.** A voxel that stores its parts (per-voxel
-data beside the block state, as the fluid layer is, or a block entity),
-meshed, culled, lit and collided part by part, which the Chisel &
-Bits-style small pieces need anyway; `State::combined`, `Content::half_at`
-and `Content::without` are where placing, mining and saves would read
-the parts from instead. Multipart states (`State::parts`, see
-"Multipart states are flattened at load") should move to the same
-storage.
-
-**When to revisit.** When the state count nears the limit, when stairs,
-quarter blocks or small pieces come, when a see-through or scripted half
-should share a voxel, or when scripts need to read a voxel's halves.
 
 ## Chunks that fluid changes are remeshed at once, uncapped (2026-11-26)
 

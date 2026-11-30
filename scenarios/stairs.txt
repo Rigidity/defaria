@@ -1,0 +1,75 @@
+# Stairs, made from blocks by the test mods' `stairs` shape, on a flat
+# stone platform built in the air. Front row, west to east: a stair of
+# stone, planks, thatch and granite bricks facing each way, then one
+# hanging from its top half the same. Behind them two rings of stairs
+# turn corners as Minecraft's do: the left one faces out, its tall backs
+# a rim with inner corners; the right one faces in, a little pyramid with
+# outer corners. Behind those, a flight climbs to a landing.
+# The last view places stairs by hand: the first faces the way the
+# camera looks, and the second, beside it facing across, turns a corner.
+# Run: cargo headless scenarios/stairs.txt
+mods test-mods                                            # the engine's test content
+wait 5
+fill 20 45 20 44 45 44 stone       # the platform
+# Front row, along z = 24: bottom stairs facing north, east, south, west.
+fill 22 46 24 22 46 24 stairs(stone)[facing=north]
+fill 24 46 24 24 46 24 stairs(planks)[facing=east]
+fill 26 46 24 26 46 24 stairs(thatch)[facing=south]
+fill 28 46 24 28 46 24 stairs(stone_bricks)[facing=west,rock=fixture:granite]
+# Top stairs, hanging, the same.
+fill 31 46 24 31 46 24 stairs(stone)[facing=north,half=top]
+fill 33 46 24 33 46 24 stairs(planks)[facing=east,half=top]
+fill 35 46 24 35 46 24 stairs(thatch)[facing=south,half=top]
+fill 37 46 24 37 46 24 stairs(stone_bricks)[facing=west,half=top,rock=fixture:granite]
+# A ring facing out (x 22..26, z 28..32): tall backs outward, inner corners.
+fill 22 46 28 26 46 28 stairs(planks)[facing=north]
+fill 22 46 32 26 46 32 stairs(planks)[facing=south]
+fill 22 46 29 22 46 31 stairs(planks)[facing=west]
+fill 26 46 29 26 46 31 stairs(planks)[facing=east]
+# A ring facing in (x 30..34, z 28..32): tall backs inward, outer corners.
+fill 30 46 28 34 46 28 stairs(thatch)[facing=south]
+fill 30 46 32 34 46 32 stairs(thatch)[facing=north]
+fill 30 46 29 30 46 31 stairs(thatch)[facing=east]
+fill 34 46 29 34 46 31 stairs(thatch)[facing=west]
+fill 31 46 29 33 46 31 thatch      # its middle
+# A flight up to a landing, facing north (climbing north).
+fill 38 46 32 40 46 32 stairs(cobblestone)[facing=north]
+fill 38 46 31 40 46 31 cobblestone
+fill 38 47 31 40 47 31 stairs(cobblestone)[facing=north]
+fill 38 46 30 40 47 30 cobblestone
+fill 38 48 30 40 48 30 stairs(cobblestone)[facing=north]
+fill 38 46 28 40 48 29 cobblestone
+wait 1
+camera 31 53 42 0 -35              # south of it, looking down at it all
+settle
+wait 2
+screenshot target/scenarios/stairs/0-overview.png
+wait 1
+camera 29.5 48 20.5 180 -20        # close on the front row, from the north
+wait 2
+screenshot target/scenarios/stairs/1-front-row.png
+wait 1
+camera 28.5 50 36.5 0 -40          # down at the two rings, from the south
+wait 2
+screenshot target/scenarios/stairs/2-corners.png
+wait 1
+camera 44 49.5 35 50 -25           # the flight, from the south-east
+wait 2
+screenshot target/scenarios/stairs/3-flight.png
+wait 1
+# Placing: a stair on the floor at (24, 46, 38), the camera looking north,
+# then one east of it, placed looking west, which turns an outer corner
+# toward the first's back.
+hold MouseLeft 1                   # lock the cursor
+hotbar 1 stairs(planks)
+camera 24.5 48.6 40.5 0 -50        # down at the floor at (24, 45, 38)
+wait 2
+hold MouseRight 1
+wait 20
+camera 27.5 48.6 38.5 90 -50       # east of it, looking west at (25, 45, 38)
+wait 2
+hold MouseRight 1
+wait 20
+camera 26.5 49 41.5 20 -35         # back to look at the pair
+wait 2
+screenshot target/scenarios/stairs/4-placed.png

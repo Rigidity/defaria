@@ -42,19 +42,27 @@ can't read at all is treated the same way.
 
 ```json5
 {
-  format: 2,          // this file's format
+  format: 3,          // this file's format
   seed: 233808922,    // the terrain's seed
+  time: 52000,        // the world's time, once it's been played
 }
 ```
 
-Format 2 keeps players by id in `players/`. A format 1 world is played
-(and written back as format 2), but the single `player.json5` it kept is
-left alone, unread: its player starts as a new one.
+Format 3 keeps the world's `time`: ticks, 20 a second of play, from its
+first day's midnight (`day::WorldTime`); how far into its day that is
+depends on the planet's day (see "Days and the sky" in
+`docs/modding.md`). A world with no `time` (one not yet played, or of an
+older format) starts at its planet's `start`. Format 2 keeps players by
+id in `players/`. A format 1 world is played (and written back as this
+build's format), but the single `player.json5` it kept is left alone,
+unread: its player starts as a new one.
 
-Written when the world is created, and written again (unchanged) each time
-it's opened, so when it was last written is when the world was last played:
-the world list puts the most recently played first. A world keeps its seed
-for good, whatever seed the game would otherwise use.
+Written when the world is created, again each time it's opened, and again
+with the time whenever the chunks are saved (every autosave, the `save`
+command, and as the game stops), so when it was last written is about
+when the world was last played: the world list puts the most recently
+played first. A world keeps its seed for good, whatever seed the game
+would otherwise use.
 
 Worlds are folders in the game's `worlds` folder, named after the world: the
 name given on the new world screen, with characters folder names can't have
@@ -297,11 +305,11 @@ Chunks that aren't in the table have never been saved, and are generated when
 they're loaded. A region file that's damaged is renamed to `<name>.broken`
 (and logged), and the region starts over.
 
-### Chunk blob, format 5
+### Chunk blob, format 6
 
 | Bytes | Field |
 |---|---|
-| 1 | Format: `5` |
+| 1 | Format: `6` |
 | rest | The payload below, zlib-compressed |
 
 The payload uses unsigned LEB128 varints (seven bits a byte, lowest first, the
@@ -312,6 +320,9 @@ varint  palette length P (at least 1)
 P ×     varint name length, then the name in UTF-8
 packed  4096 voxels, B bits each, B = ceil(log2 P)
         (0 bits when P is 1: the chunk is one block)
+varint  H, the number of voxels holding two halves
+H ×     varint voxel index, then varint palette index of the low
+        half, then of the high half
 varint  fluid palette length Q (0 for a chunk with no fluid)
 Q ×     string: a fluid's block name
 packed  4096 voxels' fluid, C bits each, C = ceil(log2 (Q + 1)):
@@ -403,12 +414,15 @@ loading, a block that no longer exists becomes air, and a state whose
 properties changed becomes its block's default state.
 
 A voxel holding two halves (a double slab, see "Halves" in
-`docs/modding.md`) is named by its two halves joined by a `+`, the one
-on the low side (down, north or west) first:
-`defaria:stone_slab[half=bottom,rock=defaria:stone]+defaria:planks_slab[half=top,wood=defaria:oak]`.
-When loading, each half is read as above; if one is gone (it became
-air) the voxel keeps the other, and if the two don't fit together any
-more it keeps the first.
+`docs/modding.md`) is saved as the engine's `combined` state for the
+axis they split it along (`combined[axis=y]`), and its two halves are
+listed after the voxels, in increasing index order: each by its
+palette entry, the one on the low side (west, down or north) first.
+The palette has the halves' names whether or not a voxel of the chunk is
+one alone. When loading, each half is read as above; if one is gone (it
+became air) the voxel keeps the other, and if the two don't fit together
+any more it keeps the first. A `combined` voxel with no halves listed is
+air.
 
 An all-air or all-dirt chunk takes about 15 bytes and a chunk of hillside a
 few hundred, against 8 KiB in memory; a freshly explored area averages about

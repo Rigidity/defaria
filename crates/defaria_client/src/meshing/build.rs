@@ -45,6 +45,7 @@
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    platform::collections::HashMap,
     prelude::*,
     shape::Aabb3d,
 };
@@ -110,6 +111,9 @@ pub(super) struct Neighborhood {
     /// Each voxel's fluid, and the height it's drawn at (see
     /// [`Chunk::fluid_step_at`]).
     fluids: Vec<(Option<VoxelFluid>, u16)>,
+    /// The two halves of each voxel of the middle chunk holding two, by
+    /// position: what's drawn there (see [`Chunk::halves_at`]).
+    halves: HashMap<IVec3, [BlockState; 2]>,
 }
 
 impl Neighborhood {
@@ -122,7 +126,8 @@ impl Neighborhood {
             chunk(IVec3::new(i % 3, i / 3 % 3, i / 9) - IVec3::ONE)
         });
         let size = IVec3::splat(CHUNK_SIZE as i32);
-        Self::with_steps(|pos| {
+        let middle = chunks[13].map(|(chunk, _)| chunk);
+        let mut neighborhood = Self::with_steps(|pos| {
             let offset = pos.div_euclid(size) + IVec3::ONE;
             match chunks[(offset.x + offset.y * 3 + offset.z * 9) as usize] {
                 Some((chunk, light)) => {
@@ -132,7 +137,22 @@ impl Neighborhood {
                 }
                 None => (BlockState::AIR, OPEN_SKY, (None, 0)),
             }
-        })
+        });
+        if let Some(chunk) = middle {
+            neighborhood.halves = chunk
+                .halves()
+                .map(|(index, halves)| (Chunk::position_of(index), halves))
+                .collect();
+        }
+        neighborhood
+    }
+
+    /// Puts two halves in the voxel at `pos`, whose block is the
+    /// `combined` state for their axis.
+    #[cfg(test)]
+    pub fn with_halves(mut self, pos: IVec3, halves: [BlockState; 2]) -> Self {
+        self.halves.insert(pos, halves);
+        self
     }
 
     /// Fills every position from `voxel`, with no fluid.
@@ -180,6 +200,7 @@ impl Neighborhood {
             blocks,
             light,
             fluids,
+            halves: HashMap::new(),
         }
     }
 
@@ -414,6 +435,34 @@ impl Neighborhood {
         }
     }
 
+    /// Adds the faces of the two halves in the voxel at `pos` (whose
+    /// block is the `combined` state for their axis): each half's own,
+    /// but those between the two, culled against the neighbours as the
+    /// half's own would be.
+    fn half_faces(
+        &self,
+        content: &Content,
+        pos: IVec3,
+        halves: [BlockState; 2],
+        faces: &FaceIndex,
+        builders: &mut [MeshBuilder; 3],
+        opaque: &impl Fn(IVec3) -> bool,
+    ) {
+        for half in halves {
+            let builder = &mut builders[content.state(half).render as usize];
+            for (index, face) in content.outer_faces(half) {
+                if face.hidden_by(|side| self.hides(content, half, pos + side.normal(), side)) {
+                    continue;
+                }
+                let Some(id) = faces.id(half, index) else {
+                    continue;
+                };
+                let shading = self.shade_face(content, pos, face, false, opaque);
+                builder.push(pos, id, face, &shading, false, None);
+            }
+        }
+    }
+
     /// Builds the meshes of every voxel's model faces in the middle chunk,
     /// and its fluid's, one per way faces are drawn (see [`Render`]),
     /// leaving out each face its neighbour on its `cull` side hides (see
@@ -443,6 +492,10 @@ impl Neighborhood {
             }
             let voxel = self.block(pos);
             if voxel.is_air() {
+                continue;
+            }
+            if let Some(halves) = self.halves.get(&pos) {
+                self.half_faces(content, pos, *halves, faces, &mut builders, &opaque_at);
                 continue;
             }
             let state = content.state(voxel);
@@ -550,6 +603,7 @@ impl Neighborhood {
         FaceShading {
             light: corners.map(|c| u32::from_le_bytes(c.light)),
             occlusion: u32::from_le_bytes(corners.map(|c| c.occlusion)),
+            lit_from_front: axis_aligned && front != pos,
         }
     }
 
@@ -793,6 +847,7 @@ impl MeshBuilder {
                 back,
                 flowing: surface.is_some_and(|surface| surface.flowing),
                 wrapped: surface.is_some(),
+                lit_from_front: shading.lit_from_front,
                 height: surface.map_or(0.0, |surface| surface.heights[index]),
                 light: light[index],
                 light_twist,
@@ -855,6 +910,8 @@ const LEVEL_STEP: f32 = u8::MAX as f32 / MAX_LIGHT as f32;
 struct FaceShading {
     light: [u32; 4],
     occlusion: u32,
+    /// Shaded from the voxel in front of it, not its own.
+    lit_from_front: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

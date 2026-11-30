@@ -38,7 +38,7 @@ use defaria_core::{
     player::SIZE,
     testing::{chunk_app, insert_chunk},
     use_action::{UseActionPlugin, UseSystems},
-    world::{Chunk, ChunkCoord},
+    world::{Chunk, ChunkCoord, VoxelBlock},
 };
 use defaria_server::block_edit::BlockEditPlugin;
 use defaria_server::{
@@ -146,6 +146,12 @@ fn app_with(content: Content, hotbar: Hotbar) -> (App, Entity, Entity) {
 
 fn voxel(app: &App, chunk: Entity, x: usize, y: usize, z: usize) -> BlockState {
     app.world().get::<Chunk>(chunk).unwrap().get(x, y, z)
+}
+
+/// The voxel's block: its state, or its two halves.
+fn block_at(app: &App, chunk: Entity, x: i32, y: i32, z: i32) -> VoxelBlock {
+    let chunk = app.world().get::<Chunk>(chunk).unwrap();
+    chunk.block_at(IVec3::new(x, y, z))
 }
 
 /// How much fluid the voxel holds.
@@ -297,11 +303,11 @@ fn a_slab_placed_in_water_keeps_its_share() {
     chunk.fill_fluid_at(IVec3::new(13, 1, 5), block("water"));
     app.update();
     let mut hotbar = player(&mut app).0;
-    hotbar.assign(0, fixture().default_item("fixture:stone_slab"));
+    hotbar.assign(0, fixture().default_item("fixture:slab(fixture:stone)"));
     set_hotbar(&mut app, hotbar);
     press_key(&mut app, KeyCode::Digit1);
     click(&mut app, MouseButton::Right);
-    assert_eq!(voxel(&app, left, 13, 1, 5), block("stone_slab"));
+    assert_eq!(voxel(&app, left, 13, 1, 5), block("slab(stone)"));
     assert_eq!(fluid(&app, left, 13, 1, 5), FULL_FLUID / 2);
     mine_target(&mut app);
     assert_eq!(voxel(&app, left, 13, 1, 5), BlockState::AIR);
@@ -509,10 +515,10 @@ fn blocks_arent_placed_into_bodies() {
     assert_eq!(voxel(&app, left, 13, 1, 5), BlockState::AIR);
     press_key(&mut app, KeyCode::Digit5);
     click(&mut app, MouseButton::Right);
-    assert_eq!(voxel(&app, left, 13, 1, 5), block("stone_slab"));
+    assert_eq!(voxel(&app, left, 13, 1, 5), block("slab(stone)"));
     // Nor does its top half: that would go into the body too.
     click(&mut app, MouseButton::Right);
-    assert_eq!(voxel(&app, left, 13, 1, 5), block("stone_slab"));
+    assert_eq!(voxel(&app, left, 13, 1, 5), block("slab(stone)"));
 }
 
 use defaria_core::content::slab;
@@ -604,12 +610,12 @@ fn slabs_take_the_half_nearest_the_click() {
         (Direction::East, Vec3::new(1.0, 0.7, 0.1), "top", "west"),
         (Direction::West, Vec3::new(0.0, 0.1, 0.5), "bottom", "east"),
     ] {
-        let placed = place(&mut app, "fixture:stone_slab", face, aim);
-        assert_eq!(placed, slab("stone_slab", half), "{face:?} at {aim}");
-        let placed = place(&mut app, "fixture:stone_vertical_slab", face, aim);
+        let placed = place(&mut app, "fixture:slab(fixture:stone)", face, aim);
+        assert_eq!(placed, slab("slab(stone)", half), "{face:?} at {aim}");
+        let placed = place(&mut app, "fixture:vertical_slab(fixture:stone)", face, aim);
         assert_eq!(
             placed,
-            slab("stone_vertical_slab", vertical),
+            slab("vertical_slab(stone)", vertical),
             "{face:?} at {aim}"
         );
     }
@@ -626,27 +632,27 @@ fn a_slab_placed_on_a_slabs_open_side_fills_its_other_half() {
     let pos = IVec3::new(13, 1, 5);
     // From the west, against the dirt's west face: a vertical slab
     // standing against it.
-    hold(&mut app, "fixture:stone_vertical_slab");
+    hold(&mut app, "fixture:vertical_slab(fixture:stone)");
     click(&mut app, MouseButton::Right);
-    let stone = slab("stone_vertical_slab", "east");
+    let stone = slab("vertical_slab(stone)", "east");
     assert_eq!(voxel(&app, left, 13, 1, 5), stone);
     // A slab doesn't fit its open side: it goes in front, as against
     // any block.
-    hold(&mut app, "fixture:planks_slab");
+    hold(&mut app, "fixture:slab(fixture:planks)");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), stone);
-    assert_eq!(voxel(&app, left, 12, 1, 5), block("planks_slab"));
+    assert_eq!(voxel(&app, left, 12, 1, 5), block("slab(planks)"));
     app.world_mut()
         .get_mut::<Chunk>(left)
         .unwrap()
         .set(12, 1, 5, BlockState::AIR);
     // A vertical planks slab does.
-    hold(&mut app, "fixture:planks_vertical_slab");
+    hold(&mut app, "fixture:vertical_slab(fixture:planks)");
     click(&mut app, MouseButton::Right);
     let both = content
-        .combine(slab("planks_vertical_slab", "west"), stone)
+        .combine(slab("vertical_slab(planks)", "west"), stone)
         .unwrap();
-    assert_eq!(voxel(&app, left, 13, 1, 5), both);
+    assert_eq!(block_at(&app, left, 13, 1, 5), both);
     assert_eq!(voxel(&app, left, 12, 1, 5), BlockState::AIR);
     // The planks half is the one in front.
     mine_until_changed(&mut app, pos);
@@ -661,19 +667,19 @@ fn a_slab_placed_on_a_slabs_open_side_fills_its_other_half() {
         .set(13, 0, 5, block("stone"));
     let from = Vec3::new(13.5, 3.5, 5.5);
     look_at(&mut app, from, Vec3::new(0.01, -1.0, 0.02).normalize());
-    hold(&mut app, "fixture:stone_slab");
+    hold(&mut app, "fixture:slab(fixture:stone)");
     click(&mut app, MouseButton::Right);
-    assert_eq!(voxel(&app, left, 13, 1, 5), slab("stone_slab", "bottom"));
-    hold(&mut app, "fixture:thatch_slab");
+    assert_eq!(voxel(&app, left, 13, 1, 5), slab("slab(stone)", "bottom"));
+    hold(&mut app, "fixture:slab(fixture:thatch)");
     click(&mut app, MouseButton::Right);
     let both = content
-        .combine(slab("stone_slab", "bottom"), slab("thatch_slab", "top"))
+        .combine(slab("slab(stone)", "bottom"), slab("slab(thatch)", "top"))
         .unwrap();
-    assert_eq!(voxel(&app, left, 13, 1, 5), both);
+    assert_eq!(block_at(&app, left, 13, 1, 5), both);
     // Full now, so the next goes on top, as on any block.
     click(&mut app, MouseButton::Right);
-    assert_eq!(voxel(&app, left, 13, 1, 5), both);
-    assert_eq!(voxel(&app, left, 13, 2, 5), slab("thatch_slab", "bottom"));
+    assert_eq!(block_at(&app, left, 13, 1, 5), both);
+    assert_eq!(voxel(&app, left, 13, 2, 5), slab("slab(thatch)", "bottom"));
 }
 
 /// Clicking a side of a half that it covers places beside it, as
@@ -682,18 +688,18 @@ fn a_slab_placed_on_a_slabs_open_side_fills_its_other_half() {
 #[test]
 fn clicking_a_halfs_covered_side_places_beside_it() {
     let (mut app, left, _) = app();
-    let bottom = slab("stone_slab", "bottom");
+    let bottom = slab("slab(stone)", "bottom");
     app.world_mut()
         .get_mut::<Chunk>(left)
         .unwrap()
         .set(13, 1, 5, bottom);
     look_at(&mut app, Vec3::new(11.5, 1.25, 5.5), Vec3::X);
-    hold(&mut app, "fixture:stone_slab");
+    hold(&mut app, "fixture:slab(fixture:stone)");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), bottom);
     assert_eq!(voxel(&app, left, 12, 1, 5), bottom);
 
-    let east = slab("stone_vertical_slab", "east");
+    let east = slab("vertical_slab(stone)", "east");
     app.world_mut()
         .get_mut::<Chunk>(left)
         .unwrap()
@@ -703,13 +709,13 @@ fn clicking_a_halfs_covered_side_places_beside_it() {
         Vec3::new(13.75, 3.5, 5.5),
         Vec3::new(0.01, -1.0, 0.02).normalize(),
     );
-    hold(&mut app, "fixture:stone_vertical_slab");
+    hold(&mut app, "fixture:vertical_slab(fixture:stone)");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), east);
     // On its top, a floor: in the half clicked, the east.
     assert_eq!(
         voxel(&app, left, 13, 2, 5),
-        slab("stone_vertical_slab", "east")
+        slab("vertical_slab(stone)", "east")
     );
 }
 
@@ -722,7 +728,7 @@ fn a_vertical_slab_on_a_plant_faces_the_view() {
         .get_mut::<Chunk>(left)
         .unwrap()
         .set(13, 2, 5, block("tuft"));
-    hold(&mut app, "fixture:stone_vertical_slab");
+    hold(&mut app, "fixture:vertical_slab(fixture:stone)");
     for (from, half) in [
         (Vec3::new(13.5, 4.5, 6.6), "north"),
         (Vec3::new(13.5, 4.5, 4.4), "south"),
@@ -733,7 +739,7 @@ fn a_vertical_slab_on_a_plant_faces_the_view() {
         click(&mut app, MouseButton::Right);
         assert_eq!(
             voxel(&app, left, 13, 2, 5),
-            slab("stone_vertical_slab", half),
+            slab("vertical_slab(stone)", half),
             "from {from}"
         );
         app.world_mut()
@@ -748,12 +754,12 @@ fn a_vertical_slab_on_a_plant_faces_the_view() {
 #[test]
 fn a_plant_past_a_half_is_built_over() {
     let (mut app, left, _) = app();
-    let bottom = slab("stone_slab", "bottom");
+    let bottom = slab("slab(stone)", "bottom");
     let mut chunk = app.world_mut().get_mut::<Chunk>(left).unwrap();
     chunk.set(13, 2, 5, bottom);
     chunk.set(14, 2, 5, block("tuft"));
     look_at(&mut app, Vec3::new(11.5, 2.75, 5.5), Vec3::X);
-    hold(&mut app, "fixture:stone_slab");
+    hold(&mut app, "fixture:slab(fixture:stone)");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 2, 5), bottom);
     assert_eq!(voxel(&app, left, 14, 2, 5), bottom);
@@ -768,23 +774,23 @@ fn placing_into_a_voxel_with_a_half_fills_the_rest() {
     app.world_mut()
         .get_mut::<Chunk>(left)
         .unwrap()
-        .set(13, 1, 5, slab("stone_slab", "top"));
+        .set(13, 1, 5, slab("slab(stone)", "top"));
     let from = Vec3::new(11.5, 1.25, 5.5);
     look_at(&mut app, from, Vec3::X);
-    hold(&mut app, "fixture:planks_slab");
+    hold(&mut app, "fixture:slab(fixture:planks)");
     click(&mut app, MouseButton::Right);
     let both = fixture()
-        .combine(slab("planks_slab", "bottom"), slab("stone_slab", "top"))
+        .combine(slab("slab(planks)", "bottom"), slab("slab(stone)", "top"))
         .unwrap();
-    assert_eq!(voxel(&app, left, 13, 1, 5), both);
+    assert_eq!(block_at(&app, left, 13, 1, 5), both);
     // A full block in hand fills nothing.
     app.world_mut()
         .get_mut::<Chunk>(left)
         .unwrap()
-        .set(13, 1, 5, slab("stone_slab", "top"));
+        .set(13, 1, 5, slab("slab(stone)", "top"));
     press_key(&mut app, KeyCode::Digit2);
     click(&mut app, MouseButton::Right);
-    assert_eq!(voxel(&app, left, 13, 1, 5), slab("stone_slab", "top"));
+    assert_eq!(voxel(&app, left, 13, 1, 5), slab("slab(stone)", "top"));
 }
 
 /// A plant is only placed on a block that supports it: a dead bush
@@ -884,7 +890,7 @@ fn count(app: &App, owner: Entity, id: &str) -> u32 {
 #[test]
 fn filling_a_half_in_survival_uses_up_the_slab_and_gives_nothing() {
     let (mut app, left, _) = app();
-    let bottom = slab("stone_slab", "bottom");
+    let bottom = slab("slab(stone)", "bottom");
     let set = |app: &mut App, state| {
         app.world_mut()
             .get_mut::<Chunk>(left)
@@ -892,7 +898,7 @@ fn filling_a_half_in_survival_uses_up_the_slab_and_gives_nothing() {
             .set(13, 1, 5, state);
     };
     set(&mut app, bottom);
-    let owner = survival_with(&mut app, &["fixture:thatch_slab"]);
+    let owner = survival_with(&mut app, &["fixture:slab(fixture:thatch)"]);
     look_at(
         &mut app,
         Vec3::new(13.5, 3.5, 5.5),
@@ -900,11 +906,11 @@ fn filling_a_half_in_survival_uses_up_the_slab_and_gives_nothing() {
     );
     click(&mut app, MouseButton::Right);
     let both = fixture()
-        .combine(bottom, slab("thatch_slab", "top"))
+        .combine(bottom, slab("slab(thatch)", "top"))
         .unwrap();
-    assert_eq!(voxel(&app, left, 13, 1, 5), both);
-    assert_eq!(count(&app, owner, "fixture:thatch_slab"), 0);
-    assert_eq!(count(&app, owner, "fixture:stone_slab"), 0);
+    assert_eq!(block_at(&app, left, 13, 1, 5), both);
+    assert_eq!(count(&app, owner, "fixture:slab(fixture:thatch)"), 0);
+    assert_eq!(count(&app, owner, "fixture:slab(fixture:stone)"), 0);
     // None left: nothing happens.
     set(&mut app, bottom);
     click(&mut app, MouseButton::Right);
@@ -916,7 +922,7 @@ fn filling_a_half_in_survival_uses_up_the_slab_and_gives_nothing() {
 #[test]
 fn filling_a_slab_in_water_pushes_the_water_out() {
     let (mut app, left, _) = app();
-    let bottom = slab("stone_slab", "bottom");
+    let bottom = slab("slab(stone)", "bottom");
     let mut chunk = app.world_mut().get_mut::<Chunk>(left).unwrap();
     chunk.set(13, 1, 5, bottom);
     chunk.set_fluid_at(
@@ -930,12 +936,12 @@ fn filling_a_slab_in_water_pushes_the_water_out() {
         Vec3::new(13.5, 3.5, 5.5),
         Vec3::new(0.01, -1.0, 0.02).normalize(),
     );
-    hold(&mut app, "fixture:planks_slab");
+    hold(&mut app, "fixture:slab(fixture:planks)");
     click(&mut app, MouseButton::Right);
     let both = fixture()
-        .combine(bottom, slab("planks_slab", "top"))
+        .combine(bottom, slab("slab(planks)", "top"))
         .unwrap();
-    assert_eq!(voxel(&app, left, 13, 1, 5), both);
+    assert_eq!(block_at(&app, left, 13, 1, 5), both);
     assert_eq!(fluid(&app, left, 13, 1, 5), 0);
 }
 
@@ -994,12 +1000,12 @@ fn blocks_that_arent_replaceable_arent_placed_over() {
     let (mut app, left, _) = app();
     meadow(&mut app, left);
     let mut chunk = app.world_mut().get_mut::<Chunk>(left).unwrap();
-    chunk.set(13, 1, 5, block("stone_slab"));
+    chunk.set(13, 1, 5, block("slab(stone)"));
     let owner = survival_with(&mut app, &["fixture:stone"]);
     // Over the slab, at the soil's face behind it.
     look_at(&mut app, Vec3::new(11.5, 1.95, 5.5), Vec3::X);
     click(&mut app, MouseButton::Right);
-    assert_eq!(voxel(&app, left, 13, 1, 5), block("stone_slab"));
+    assert_eq!(voxel(&app, left, 13, 1, 5), block("slab(stone)"));
     assert_eq!(count(&app, owner, "fixture:stone"), 1, "nothing used up");
 }
 

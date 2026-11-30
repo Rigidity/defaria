@@ -1,0 +1,4 @@
+// The torch's item: its tile, flat, as the icon.
+{
+  texture: "torch",
+}

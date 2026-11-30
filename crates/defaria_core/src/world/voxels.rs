@@ -4,7 +4,8 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
-    Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, VoxelChanged, VoxelFluid,
+    Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, VoxelBlock, VoxelChanged,
+    VoxelFluid,
 };
 use crate::content::{BlockState, Content, FULL_FLUID};
 
@@ -32,6 +33,14 @@ impl Voxels<'_, '_> {
         let (coord, local) = ChunkCoord::split(pos);
         let chunk = self.chunks.get(self.map.get(coord)?).ok()?;
         Some(chunk.at(local))
+    }
+
+    /// The block at a world position: its state, or the two halves it
+    /// holds. `None` outside the loaded chunks.
+    pub fn block(&self, pos: IVec3) -> Option<VoxelBlock> {
+        let (coord, local) = ChunkCoord::split(pos);
+        let chunk = self.chunks.get(self.map.get(coord)?).ok()?;
+        Some(chunk.block_at(local))
     }
 
     /// The block at a world position and the fluid in it; `None` outside
@@ -75,6 +84,30 @@ impl Voxels<'_, '_> {
         if self.content.state(state).is_fluid() {
             return self.fill(pos, state);
         }
+        // Only `set_block` puts two halves in a voxel.
+        if self.content.is_combined(state) {
+            return false;
+        }
+        self.put(pos, VoxelBlock::One(state), state)
+    }
+
+    /// [`Voxels::set`] for a block that may be two halves, which the voxel
+    /// then holds (see [`VoxelBlock::Halves`]): its state becomes the
+    /// engine's `combined` one for their axis, which leaves no room for
+    /// fluid. Two halves that don't fit together aren't put, and it
+    /// returns false.
+    pub fn set_block(&mut self, pos: IVec3, block: VoxelBlock) -> bool {
+        match block {
+            VoxelBlock::One(state) => self.set(pos, state),
+            VoxelBlock::Halves(halves) => match self.content.combined_state(halves) {
+                Some(state) => self.put(pos, block, state),
+                None => false,
+            },
+        }
+    }
+
+    /// Puts `block`, whose voxel's state is `state`, at `pos`.
+    fn put(&mut self, pos: IVec3, block: VoxelBlock, state: BlockState) -> bool {
         // (How what's above lies now, to tell whether that changes.)
         let lay_above = self.lies_on_its_own(pos + IVec3::Y);
         let (coord, local) = ChunkCoord::split(pos);
@@ -85,15 +118,18 @@ impl Voxels<'_, '_> {
         else {
             return false;
         };
-        let before = chunk.at(local);
-        if before == state {
+        if chunk.block_at(local) == block {
             return true;
         }
+        let before = chunk.at(local);
         let fluid_before = chunk.fluid_at(local);
         let room = self.content.state(state).fluid_room;
         let fluid_after =
             fluid_before.and_then(|fluid| VoxelFluid::of(fluid.kind, fluid.amount.min(room)));
-        chunk.set_at(local, state);
+        match block {
+            VoxelBlock::One(state) => chunk.set_at(local, state),
+            VoxelBlock::Halves(halves) => chunk.set_halves_at(local, state, halves),
+        }
         if fluid_before.is_some() {
             // Drawn afresh, up the new block's room.
             chunk.start_fluid_at(local, fluid_after, room);
@@ -177,7 +213,8 @@ impl Voxels<'_, '_> {
             return false;
         };
         let before = chunk.at(local);
-        if before == state {
+        // Two halves aren't properties: they're put only by `set_block`.
+        if before == state || self.content.is_combined(before) || self.content.is_combined(state) {
             return false;
         }
         chunk.bypass_change_detection().set_at(local, state);
@@ -338,7 +375,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        content::{FULL_FLUID, block, fixture},
+        content::{FULL_FLUID, block, fixture, slab},
         testing::{ChunkMapPlugin, insert_chunk},
     };
 
@@ -462,7 +499,7 @@ mod tests {
         run(
             &mut app,
             Box::new(move |v| {
-                v.set(sliver, block("planks_slab"));
+                v.set(sliver, slab("slab(planks)", "bottom"));
             }),
         );
         assert!(step_at(&mut app, sliver) > 0, "in a slab's room, it shows");
@@ -609,8 +646,8 @@ mod tests {
         );
         assert_eq!((fluid[0].before, fluid[0].after), (water(250), water(1000)));
 
-        let (slab, amount, changes, _) = set(&mut app, block("stone_slab"));
-        assert_eq!((slab, amount), (block("stone_slab"), 500));
+        let (slab, amount, changes, _) = set(&mut app, block("slab(stone)"));
+        assert_eq!((slab, amount), (block("slab(stone)"), 500));
         assert_eq!(changes[0].displaced(), water(500));
 
         // Filling a slab fills its half.
@@ -638,5 +675,78 @@ mod tests {
             (FULL_FLUID, None),
             "breaking keeps it"
         );
+    }
+
+    /// Two halves go in a voxel together: its state is the engine's for
+    /// their axis, which leaves no room for its fluid, and it changes when
+    /// either half does. Setting a state there takes them both out; two
+    /// halves that don't fit, or the engine's state alone, aren't put.
+    #[test]
+    fn two_halves_share_a_voxel() {
+        let pos = IVec3::new(3, 4, 5);
+        let mut chunk = Chunk::default();
+        chunk.set_at(pos, slab("slab(stone)", "bottom"));
+        chunk.start_fluid_at(pos, VoxelFluid::of(block("water"), 500), FULL_FLUID / 2);
+        let (mut app, entity) = voxels_app(chunk);
+        let mut put = |block: VoxelBlock| {
+            let done = app
+                .world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    (voxels.set_block(pos, block), voxels.block(pos))
+                })
+                .unwrap();
+            let changes: Vec<VoxelChanged> = app
+                .world_mut()
+                .resource_mut::<Messages<VoxelChanged>>()
+                .drain()
+                .collect();
+            let chunk = app.world().get::<Chunk>(entity).unwrap();
+            (
+                done,
+                chunk.at(pos),
+                chunk.fluid_amount_at(pos),
+                changes.len(),
+            )
+        };
+        let content = fixture();
+        let (bottom, top) = (slab("slab(stone)", "bottom"), slab("slab(planks)", "top"));
+        let both = content.combine(bottom, top).unwrap();
+        let combined = content.voxel_state(both).unwrap();
+        let ((done, read), state, fluid, changes) = put(both);
+        assert!(done);
+        assert_eq!(read, Some(both));
+        assert_eq!((state, fluid, changes), (combined, 0, 1));
+        // Another top, the same state: still a change.
+        let other = content
+            .combine(bottom, slab("slab(thatch)", "top"))
+            .unwrap();
+        let ((_, read), state, _, changes) = put(other);
+        assert_eq!((read, state, changes), (Some(other), combined, 1));
+        // The same again: none.
+        assert_eq!(put(other).3, 0);
+        // A state takes both halves out.
+        let ((_, read), state, _, _) = put(VoxelBlock::One(top));
+        assert_eq!((read, state), (Some(VoxelBlock::One(top)), top));
+        // Halves that don't fit, and the engine's state, aren't put.
+        let ((done, read), _, _, changes) = put(VoxelBlock::Halves([top, bottom]));
+        assert_eq!(
+            (done, read, changes),
+            (false, Some(VoxelBlock::One(top)), 0)
+        );
+        let ((done, read), _, _, _) = put(VoxelBlock::One(combined));
+        assert_eq!((done, read), (false, Some(VoxelBlock::One(top))));
+        // Nor does updating a voxel's properties make it the engine's state
+        // or change a voxel of two halves (a script setting `axis`).
+        put(both);
+        let updated = app
+            .world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                let other_axis = fixture().combined_states().unwrap()[0];
+                voxels.update(pos, other_axis)
+            })
+            .unwrap();
+        assert!(!updated);
+        let chunk = app.world().get::<Chunk>(entity).unwrap();
+        assert_eq!(chunk.block_at(pos), both);
     }
 }
