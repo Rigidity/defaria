@@ -1,7 +1,8 @@
 //! How fluid moves, on any grid of [`Cells`], and the [`Simulation`] that
 //! decides which cells move when.
 //!
-//! Flow goes in steps, and a step's moves never make or destroy fluid. In a
+//! Flow goes in steps, and a step's moves never make or destroy fluid,
+//! but in seas (see [`pool`]). In a
 //! step, each active cell first **falls**: as much as the cell below has
 //! room for, up to the fluid's `fall`. Cells fall bottom up, so a falling
 //! column moves down a cell a step without breaking up.
@@ -33,9 +34,11 @@
 //! seconds, where links alone would take longer the farther it goes. A
 //! gap in a wall (a short run of narrow columns, ones that aren't a corner
 //! of any two by two square of the body) isn't part of the bodies it
-//! joins, so through it fluid goes only as fast as its openings let it. A body too big to level at
-//! once (a sea) levels a region at a time, around where the step touched
-//! it.
+//! joins, so through it fluid goes only as fast as its openings let it. A
+//! body too big to level at once is a sea, which keeps its level: the
+//! region around where the step touched it moves toward the sea's level,
+//! the fluid that takes made or lost (and counted, in
+//! [`TickReport::from_seas`] and [`TickReport::into_seas`]).
 //!
 //! - A film thinner than the fluid's `film` doesn't spread onto dry
 //!   ground, but runs over an edge however thin: at least a quarter of
@@ -522,8 +525,6 @@ struct Step {
     plan: Plan,
     /// Fluids that met, to tell the world about.
     meetings: Vec<(IVec3, IVec3)>,
-    /// Cells fluid fell into this step, which it doesn't fall on from.
-    fell_into: HashSet<IVec3>,
 }
 
 impl Step {
@@ -592,6 +593,11 @@ pub struct TickReport {
     pub active: usize,
     /// Fluid used up by reactions, in thousandths of a block.
     pub reacted: u64,
+    /// Fluid seas gave (to keep their level as a cut or a drain draws on
+    /// them) and took in (poured into them), in thousandths of a block
+    /// (see [`pool`]).
+    pub from_seas: u64,
+    pub into_seas: u64,
 }
 
 impl Simulation {
@@ -643,6 +649,8 @@ impl Simulation {
         let mut stepped = 0;
         let mut reacted = 0;
         let mut changed = Vec::new();
+        // What seas gave and took in (and each step's reactions, briefly).
+        let mut seas = TickReport::default();
         let mut kinds: Vec<BlockState> = self.queues.keys().copied().collect();
         if !kinds.is_empty() {
             let first = self.first % kinds.len();
@@ -682,7 +690,6 @@ impl Simulation {
                         changes: &step.changes,
                     };
                     if let Some(falls) = fall(&layer, flow, pos, &mut step.meetings) {
-                        step.fell_into.insert(falls.to);
                         apply(&*cells, &mut step.changes, falls);
                     }
                 } else {
@@ -710,7 +717,17 @@ impl Simulation {
                 stepped += 1;
                 if step.visited == step.visits() {
                     let step = queue.step.take().expect("started");
-                    reacted += finish_step(cells, kind, flow, step, &mut queue.next, &mut changed);
+                    finish_step(
+                        cells,
+                        kind,
+                        flow,
+                        step,
+                        &mut queue.next,
+                        &mut changed,
+                        &mut seas,
+                    );
+                    reacted += seas.reacted;
+                    seas.reacted = 0;
                 }
             }
         }
@@ -724,6 +741,7 @@ impl Simulation {
             stepped,
             active: self.active(),
             reacted,
+            ..seas
         }
     }
 }
@@ -737,11 +755,13 @@ impl Queue {
     }
 }
 
-/// Moves what `step`'s links carry, then makes all its changes in the
-/// world, pushing each cell it touched onto `changed`, and then lets the
-/// fluids it found touching others react. Returns how much fluid they used
-/// up. If the world has changed under the step since it began, it's
-/// dropped instead, and its cells go back in `next` to step again.
+/// Moves what `step`'s links carry, levels the bodies it touched, then
+/// makes all its changes in the world, pushing each cell it touched onto
+/// `changed`, and then lets the fluids it found touching others react,
+/// adding what they used up and what seas gave and took in to `report`.
+/// If the world has changed under the step since it began in a way its
+/// changes can't be made on top of, it's dropped instead, and its cells go
+/// back in `next` to step again.
 fn finish_step(
     cells: &mut impl Cells,
     kind: BlockState,
@@ -749,7 +769,8 @@ fn finish_step(
     mut step: Step,
     next: &mut HashSet<IVec3>,
     changed: &mut Vec<IVec3>,
-) -> u64 {
+    report: &mut TickReport,
+) {
     for planned in step.plan.flows() {
         flow_through(
             &*cells,
@@ -769,8 +790,8 @@ fn finish_step(
     let mut into: Vec<IVec3> = step.changes.keys().copied().collect();
     into.sort_by_key(|p| (p.y, p.x, p.z));
     starts.extend(into);
-    let writes = pool::level_bodies(&layer, kind, fluid, starts);
-    for (pos, cell) in writes {
+    let levelled = pool::level_bodies(&layer, kind, fluid, starts);
+    for (pos, cell) in levelled.writes {
         change(&*cells, &mut step.changes, pos, cell);
     }
     // A cell something else changed since the step began (a film drying
@@ -786,7 +807,7 @@ fn finish_step(
             on_top(was, now, current)
         }) else {
             next.extend(step.cells);
-            return 0;
+            return;
         };
         writes.push((pos, current, merged));
     }
@@ -798,10 +819,13 @@ fn finish_step(
         // say, and will again.
         changed.push(pos);
     }
-    step.meetings
+    report.from_seas += levelled.from_seas;
+    report.into_seas += levelled.into_seas;
+    report.reacted += step
+        .meetings
         .into_iter()
         .map(|(from, to)| meet(cells, from, to, changed))
-        .sum()
+        .sum::<u64>();
 }
 
 /// The change from `was` to `now` made on top of the cell as it is now,
@@ -1216,6 +1240,26 @@ pub mod tests {
             sim.tick(&mut grid, fluids, 0.01, usize::MAX);
         }
         assert_eq!((grid.amount(IVec3::Y), grid.amount(IVec3::ZERO)), (0, 510));
+    }
+
+    /// A slab put in a cell a step under way let water fall into changes
+    /// the room there, which the step's change can't be made on top of:
+    /// the step is dropped, and nothing shows when it would have ended.
+    #[test]
+    fn a_step_under_a_new_slab_is_dropped() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::Y);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::Y, WATER, 500);
+        let under_way = |sim: &Simulation| sim.queues.values().any(|queue| queue.step.is_some());
+        while !under_way(&sim) {
+            sim.tick(&mut grid, fluids, 0.01, usize::MAX);
+        }
+        grid.set(IVec3::ZERO, Cell::Open(500));
+        while under_way(&sim) {
+            sim.tick(&mut grid, fluids, 0.01, usize::MAX);
+        }
+        assert_eq!((grid.amount(IVec3::Y), grid.amount(IVec3::ZERO)), (500, 0));
     }
 
     /// Fluid running off an edge doesn't pass through a block put on the
@@ -2082,8 +2126,8 @@ pub mod tests {
 
     /// A gap one wide through a wall pours into a basin slowly, however
     /// thick the wall (a tunnel joining the pond and the basin), and
-    /// turning a corner or not; a trench one wide, winding, dug off the
-    /// pond to end nowhere, fills with it.
+    /// turning a corner or not; a trench one wide dug off the pond to end
+    /// nowhere, winding or widened a little partway, fills with it.
     #[test]
     fn a_gap_pours_and_a_trench_fills() {
         // A pond 12 across, two deep, `path` dug from its side at x = 12,
@@ -2138,6 +2182,12 @@ pub mod tests {
             .collect();
         let (_, full) = dug(&winding, false);
         assert!(full > 0.8, "a winding trench {full} full");
+        // Thirty long, widened by two cells partway (a two by two with it):
+        // still a trench.
+        let mut widened = straight(30);
+        widened.extend([IVec3::new(16, 0, 6), IVec3::new(17, 0, 6)]);
+        let (_, full) = dug(&widened, false);
+        assert!(full > 0.7, "a widened trench {full} full");
     }
 
     /// A pond filled well over its brim overflows onto the ground around

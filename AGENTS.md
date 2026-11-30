@@ -142,8 +142,9 @@ changes.
    has the keyboard, such as a text field), `pour` (put an amount of a
    fluid in a voxel) and `fluids` (each fluid's total in a fixed box, or
    the chunks the camera's position loads, and in pipes and tanks, so two
-   counts compare; how much of it is active; and what was lost to
-   blocks placed into it, to reactions and to evaporation), `network`
+   counts compare; how much of it is active; what seas made to keep
+   their level; and what was lost to blocks placed into it, to
+   reactions, to evaporation and into seas), `network`
    (the network the conduit at a voxel is part of: kind, size, frozen or
    running, its ports and their roles, on an energy network what it
    stored, produced and consumed, and what a fluid network holds),

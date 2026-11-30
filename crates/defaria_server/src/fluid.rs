@@ -126,6 +126,10 @@ pub struct FluidStats {
     /// Fluid evaporated since the start, in thousandths of a block (see
     /// [`evaporation`]).
     pub evaporated: u64,
+    /// Fluid seas gave to keep their level since the start, and took in
+    /// over it, in thousandths of a block (see [`flow::pool`]).
+    pub from_seas: u64,
+    pub into_seas: u64,
     /// Films waiting to evaporate: [`evaporation::Films`]'s length, kept
     /// here too so `inspect FluidStats` shows it.
     pub films: usize,
@@ -237,6 +241,8 @@ pub fn run_flow(
         settings.cells_per_tick,
     );
     stats.reacted += report.reacted;
+    stats.from_seas += report.from_seas;
+    stats.into_seas += report.into_seas;
     if report.stepped > 0 || stats.active != report.active {
         let millis = start.elapsed().as_secs_f64() * 1000.0;
         stats.stepped += report.stepped as u64;

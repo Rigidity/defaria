@@ -18,10 +18,13 @@
 //! ponds), but one that reaches out from just one (a trench, winding or
 //! not) levels with it.
 //!
-//! A body of more than [`REACH`] cells (a sea, a deep lake) levels a region
-//! of about that many at a time, the nearest to where the step touched it,
-//! and the stacks at its edge start the next region, so a breach in a sea
-//! draws on the sea around it, a ring at a time.
+//! A body of more than [`REACH`] cells is a **sea**: it keeps its level. The
+//! region of about that many cells nearest where a step touched it moves
+//! toward the sea's level (the commonest surface height in the region),
+//! the water to raise a column coming from nowhere and what's poured in
+//! over it going nowhere, both counted. So a breach in a sea fills the cut
+//! as fast as a pond fills a channel, and the sea stays flat, as seas are
+//! in most games: it's the one place fluid is made or lost.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -34,10 +37,10 @@ use super::{Cell, CellView, SIDES};
 
 const UNIT: i64 = FULL_FLUID as i64;
 
-/// The most cells of fluid levelled as one: a bigger body levels about
-/// this many around where a step touched it. (Cells, not columns, since a
-/// column costs as much to look at as it's deep: a lake 100 across and
-/// three deep levels whole.)
+/// The most cells of fluid levelled as one: a bigger body is a sea, and
+/// about this many of its cells around where a step touched it move toward
+/// its level. (Cells, not columns, since a column costs as much to look at
+/// as it's deep: a lake 100 across and three deep levels whole.)
 pub const REACH: usize = 32_768;
 
 /// The most cells levelled in a step, in all: past it, the bodies a step
@@ -48,6 +51,10 @@ pub const MOST_A_STEP: usize = 2 * REACH;
 /// it joins, whatever they are (a longer one is a gap only if it joins two
 /// wide parts of the body).
 pub const SHORT: usize = 3;
+
+/// The fewest columns a wide part of a body needs to be an end of a gap
+/// (three by three): a smaller one is part of the narrow run around it.
+pub const BASIN: usize = 9;
 
 /// The most cells above a column's surface it can rise into in a step.
 const MOST_ROOM: i32 = 4;
@@ -74,9 +81,8 @@ struct Found {
     neighbours: Vec<Vec<usize>>,
     /// Its cells of fluid, about.
     cells: usize,
-    /// The floors of the stacks just past it, if it's a region of a body
-    /// bigger than [`REACH`].
-    edge: Vec<IVec3>,
+    /// Whether it's a region of a body bigger than [`REACH`]: a sea.
+    sea: bool,
 }
 
 impl Column {
@@ -127,7 +133,7 @@ fn find(
         columns: vec![first],
         neighbours: vec![Vec::new()],
         cells: first.cells(),
-        edge: Vec::new(),
+        sea: false,
     };
     let mut queue = VecDeque::from([first]);
     while let Some(here_column) = queue.pop_front() {
@@ -168,7 +174,7 @@ fn find(
                 let next = match index.get(&other.floor) {
                     Some(&next) => next,
                     None if found.cells >= REACH => {
-                        found.edge.push(other.floor);
+                        found.sea = true;
                         continue;
                     }
                     None => {
@@ -310,6 +316,60 @@ fn level_group(columns: &[&Column], share: f32) -> Option<Vec<i64>> {
     )
 }
 
+/// The level of the sea `found` is a region of: the commonest surface
+/// height in it (a sea is mostly flat; ties to the higher).
+fn sea_level(found: &Found) -> i64 {
+    let mut counts: HashMap<i64, usize> = HashMap::new();
+    for column in &found.columns {
+        *counts.entry(column.head).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .max_by_key(|&(head, count)| (count, head))
+        .map_or(0, |(head, _)| head)
+}
+
+/// Moves each of `group`, part of a sea, `share` of the way to the sea's
+/// `level` (at least a unit), as far as its room lets it. Returns each
+/// column's new surface, or nothing if it's already there.
+fn toward_sea(columns: &[&Column], level: i64, share: f32) -> Option<Vec<i64>> {
+    let heads: Vec<i64> = columns
+        .iter()
+        .map(|c| {
+            let target = level.clamp(c.base, c.base + c.room);
+            let gap = target - c.head;
+            let step = ((gap.abs() as f32 * share) as i64).clamp(1, gap.abs().max(1));
+            c.head + gap.signum() * step.min(gap.abs())
+        })
+        .collect();
+    (heads.iter().zip(columns).any(|(&head, c)| head != c.head)).then_some(heads)
+}
+
+/// The new surface of each column of `found` that moves this step, a share
+/// `share` of the way, and whether it moved toward a sea's level (making
+/// or losing fluid) rather than its own body's.
+fn level_found(found: &Found, share: f32) -> Vec<(Column, i64, bool)> {
+    let level = found.sea.then(|| sea_level(found));
+    let mut moved = Vec::new();
+    for (members, gap) in groups(found) {
+        let columns: Vec<&Column> = members.iter().map(|&i| &found.columns[i]).collect();
+        let (heads, sea) = match level {
+            Some(level) if !gap => (toward_sea(&columns, level, share), true),
+            _ => (level_group(&columns, share), false),
+        };
+        if let Some(heads) = heads {
+            moved.extend(
+                columns
+                    .into_iter()
+                    .copied()
+                    .zip(heads)
+                    .map(|(c, h)| (c, h, sea)),
+            );
+        }
+    }
+    moved
+}
+
 /// How much of the way to its flat level a body of `fluid` moves a step:
 /// a quarter of how many blocks it flows a step.
 fn share(fluid: &Fluid) -> f32 {
@@ -318,8 +378,9 @@ fn share(fluid: &Fluid) -> f32 {
 
 /// The groups of a body that level as one, by index: gaps (short runs of
 /// narrow columns, see [`SHORT`]) and the rest apart, each group joined
-/// through its own kind. Groups of a single column are left out.
-fn groups(found: &Found) -> Vec<Vec<usize>> {
+/// through its own kind, each with whether it's a gap. Groups of a single
+/// column are left out.
+fn groups(found: &Found) -> Vec<(Vec<usize>, bool)> {
     // Narrow: not a corner of any two by two square of the body's columns
     // (neighbours along each axis that share another neighbour). A
     // trench's turns and side pockets aren't wide, a pond's edge is.
@@ -353,12 +414,22 @@ fn groups(found: &Found) -> Vec<Vec<usize>> {
         }
         members
     };
-    // Which wide part of the body each wide column is in.
+    // Which wide part of the body each wide column is in. A part smaller
+    // than a basin (a trench widened by a block) is part of the narrow run
+    // around it, not an end of it.
     let mut part = vec![usize::MAX; found.columns.len()];
+    let mut narrow = narrow;
     for seed in 0..found.columns.len() {
         if !narrow[seed] && part[seed] == usize::MAX {
-            for i in joined(&narrow, seed) {
+            let members = joined(&narrow, seed);
+            for &i in &members {
                 part[i] = seed;
+            }
+            if members.len() < BASIN {
+                for &i in &members {
+                    narrow[i] = true;
+                    part[i] = usize::MAX;
+                }
             }
         }
     }
@@ -394,7 +465,7 @@ fn groups(found: &Found) -> Vec<Vec<usize>> {
             grouped[i] = true;
         }
         if members.len() > 1 {
-            groups.push(members);
+            groups.push((members, gap[seed]));
         }
     }
     groups
@@ -421,34 +492,38 @@ pub fn would_level(
         plan.levels.insert(floor, false);
         return false;
     };
-    let share = share(fluid);
-    let levels = groups(&found).iter().any(|members| {
-        let columns: Vec<&Column> = members.iter().map(|&i| &found.columns[i]).collect();
-        level_group(&columns, share).is_some()
-    });
+    let levels = !level_found(&found, share(fluid)).is_empty();
     plan.levels
         .extend(found.columns.iter().map(|c| (c.floor, levels)));
     levels
 }
 
+/// What levelling a step's bodies does.
+#[derive(Debug, Default)]
+pub struct Levelled {
+    /// The cells that change.
+    pub writes: Vec<(IVec3, Cell)>,
+    /// What seas gave to keep their level, in units.
+    pub from_seas: u64,
+    /// What seas took in over their level, in units.
+    pub into_seas: u64,
+}
+
 /// Levels each body of `kind` one of `starts` (cells of its stacks) is part
 /// of, a share of the way a step, set by the fluid's `speed` and `rate`.
-/// Returns the cells that change.
 pub fn level_bodies(
     cells: &impl CellView,
     kind: BlockState,
     fluid: &Fluid,
     starts: impl IntoIterator<Item = IVec3>,
-) -> Vec<(IVec3, Cell)> {
+) -> Levelled {
     let share = share(fluid);
     // The stacks looked at so far, each levelled at most once a step.
     let mut taken: HashSet<IVec3> = HashSet::new();
     let mut levelled = Vec::new();
     let mut plan = Plan::default();
-    // The stacks the step touched, then the edges of the regions levelled.
-    let mut starts: VecDeque<IVec3> = starts.into_iter().collect();
     let mut levelled_cells = 0;
-    while let Some(start) = starts.pop_front() {
+    for start in starts {
         if levelled_cells >= MOST_A_STEP {
             break;
         }
@@ -465,16 +540,10 @@ pub fn level_bodies(
         };
         taken.extend(found.columns.iter().map(|c| c.floor));
         levelled_cells += found.cells;
-        starts.extend(found.edge.iter().copied());
-        for members in groups(&found) {
-            let columns: Vec<&Column> = members.iter().map(|&i| &found.columns[i]).collect();
-            if let Some(heads) = level_group(&columns, share) {
-                levelled.extend(columns.into_iter().copied().zip(heads));
-            }
-        }
+        levelled.extend(level_found(&found, share));
     }
-    let mut writes = Vec::new();
-    for (column, head) in levelled {
+    let mut done = Levelled::default();
+    for (column, head, sea) in levelled {
         if head == column.head {
             continue;
         }
@@ -496,11 +565,19 @@ pub fn level_bodies(
                 Cell::Fluid(kind, amount, room)
             };
             if cell != Some(now) {
-                writes.push((pos, now));
+                done.writes.push((pos, now));
+                if sea {
+                    let was = match cell {
+                        Some(Cell::Fluid(_, amount, _)) => amount,
+                        _ => 0,
+                    };
+                    done.from_seas += amount.saturating_sub(was) as u64;
+                    done.into_seas += was.saturating_sub(amount) as u64;
+                }
             }
         }
     }
-    writes
+    done
 }
 
 #[cfg(test)]
@@ -568,36 +645,62 @@ mod tests {
             .sum()
     }
 
-    /// A body bigger than [`REACH`] levels a region of about that many
-    /// cells around where it was touched (and the region past its edge, up
-    /// to [`MOST_A_STEP`]), keeping what it holds.
+    /// A body bigger than [`REACH`] is a sea: about that many of its
+    /// cells around where it was touched move toward its level, and what
+    /// that makes or loses is counted.
     #[test]
-    fn a_big_body_levels_a_region_at_a_time() {
-        // More than `MOST_A_STEP` cells.
+    fn a_sea_moves_a_region_toward_its_level() {
         let grid = big_body(300);
-        let writes = level_bodies(&grid, WATER, &water(), [IVec3::ZERO]);
-        let columns: HashSet<IVec3> = writes.iter().map(|(pos, _)| pos.with_y(0)).collect();
+        let done = level_bodies(&grid, WATER, &water(), [IVec3::ZERO]);
+        let columns: HashSet<IVec3> = done.writes.iter().map(|(pos, _)| pos.with_y(0)).collect();
         assert!(
-            (MOST_A_STEP / 2..=MOST_A_STEP + 300).contains(&columns.len()),
+            (REACH / 2..=REACH + 300).contains(&columns.len()),
             "{} columns",
             columns.len()
         );
-        assert_eq!(added(&grid, &writes), 0, "nothing made or lost");
+        let made = done.from_seas as i64 - done.into_seas as i64;
+        assert_eq!(added(&grid, &done.writes), made, "counted");
+        assert!(done.from_seas > 0 && done.into_seas > 0);
     }
 
-    /// Regions are counted in cells, not columns: a body three deep levels
-    /// a third as many columns at a time.
+    /// A cut breached into a sea fills toward the sea's level, the water
+    /// coming from the sea, which stays as it was.
+    #[test]
+    fn a_cut_fills_from_a_sea_that_keeps_its_level() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(201, 1, 199));
+        for x in 0..200 {
+            for z in 0..200 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 800, FULL_FLUID));
+            }
+        }
+        // A cut two by two off its side.
+        let cut =
+            [(200, 100), (200, 101), (201, 100), (201, 101)].map(|(x, z)| IVec3::new(x, 0, z));
+        for pos in cut {
+            grid.set(pos, Cell::Fluid(WATER, 100, FULL_FLUID));
+        }
+        let mut done = level_bodies(&grid, WATER, &water(), [cut[0]]);
+        done.writes.sort_by_key(|(pos, _)| (pos.x, pos.z));
+        assert_eq!(
+            done.writes,
+            cut.map(|pos| (pos, Cell::Fluid(WATER, 275, FULL_FLUID)))
+        );
+        assert_eq!((done.from_seas, done.into_seas), (4 * 175, 0));
+    }
+
+    /// Regions of a sea are counted in cells, not columns: one three deep
+    /// moves a third as many columns at a time.
     #[test]
     fn regions_are_counted_in_cells() {
         let grid = deep_body(200, 3);
-        let writes = level_bodies(&grid, WATER, &water(), [IVec3::ZERO]);
+        let writes = level_bodies(&grid, WATER, &water(), [IVec3::ZERO]).writes;
         let columns: HashSet<IVec3> = writes.iter().map(|(pos, _)| pos.with_y(0)).collect();
         assert!(
-            (REACH / 6..=MOST_A_STEP / 3 + 300).contains(&columns.len()),
+            (REACH / 6..=REACH / 3 + 300).contains(&columns.len()),
             "{} columns",
             columns.len()
         );
-        assert_eq!(added(&grid, &writes), 0, "nothing made or lost");
     }
 
     /// A column rises at most [`MOST_ROOM`] (four) cells over its top in a step,
@@ -618,7 +721,7 @@ mod tests {
             speed: 4.0 * water().rate,
             ..water()
         };
-        let writes = level_bodies(&grid, WATER, &fluid, [IVec3::ZERO]);
+        let writes = level_bodies(&grid, WATER, &fluid, [IVec3::ZERO]).writes;
         let highest = writes
             .iter()
             .filter(|(pos, cell)| pos.x == 1 && matches!(cell, Cell::Fluid(..)))
@@ -638,7 +741,7 @@ mod tests {
         grid.set(IVec3::X, Cell::Fluid(WATER, 900, FULL_FLUID));
         let lava = BlockState(2);
         grid.set(IVec3::Y, Cell::Fluid(lava, FULL_FLUID, FULL_FLUID));
-        let writes = level_bodies(&grid, WATER, &water(), [IVec3::ZERO]);
+        let writes = level_bodies(&grid, WATER, &water(), [IVec3::ZERO]).writes;
         assert!(
             writes.iter().any(|(pos, _)| *pos == IVec3::ZERO),
             "{writes:?}"
@@ -646,26 +749,21 @@ mod tests {
         assert!(writes.iter().all(|(pos, _)| *pos != IVec3::Y), "{writes:?}");
     }
 
-    /// Touched at both ends, a big body levels a region at each, never the
-    /// same stack twice in a step, so nothing is made or lost where they'd
-    /// overlap.
+    /// Touched in several places, a sea moves a region around each, never
+    /// the same stack twice in a step.
     #[test]
-    fn regions_touched_at_both_ends_keep_what_there_is() {
-        // More than `REACH` cells, but less than two regions' worth.
+    fn regions_touched_in_several_places_meet() {
         let grid = big_body(200);
-        let writes = level_bodies(
-            &grid,
-            WATER,
-            &water(),
-            [
-                IVec3::ZERO,
-                IVec3::new(199, 0, 199),
-                IVec3::new(100, 0, 100),
-            ],
-        );
-        let positions: HashSet<IVec3> = writes.iter().map(|(pos, _)| *pos).collect();
-        assert_eq!(positions.len(), writes.len(), "each cell written once");
-        assert_eq!(added(&grid, &writes), 0, "nothing made or lost");
+        let starts = [
+            IVec3::ZERO,
+            IVec3::new(199, 0, 199),
+            IVec3::new(100, 0, 100),
+        ];
+        let done = level_bodies(&grid, WATER, &water(), starts);
+        let positions: HashSet<IVec3> = done.writes.iter().map(|(pos, _)| *pos).collect();
+        assert_eq!(positions.len(), done.writes.len(), "each cell written once");
+        let made = done.from_seas as i64 - done.into_seas as i64;
+        assert_eq!(added(&grid, &done.writes), made, "counted");
     }
 
     /// A body moves a quarter of `speed` / `rate` of the way to its flat
@@ -681,7 +779,7 @@ mod tests {
             speed: 16.0,
             ..water()
         };
-        let mut writes = level_bodies(&grid, WATER, &fluid, [IVec3::ZERO]);
+        let mut writes = level_bodies(&grid, WATER, &fluid, [IVec3::ZERO]).writes;
         writes.sort_by_key(|(pos, _)| pos.x);
         assert_eq!(
             writes,

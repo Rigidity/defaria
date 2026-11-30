@@ -2576,7 +2576,8 @@ giving at least a unit and receivers sharing by largest remainder, down
 to the unit, so a body ends flat. A column is narrow if it isn't a
 corner of any two by two square of the body's columns, and a run of
 narrow columns is a gap if it's at most `SHORT` (3) long or joins two
-wide parts of the body: gaps level among themselves, and between a gap
+wide parts of the body (each at least `BASIN`, 9 columns: a smaller one,
+a trench widened by a block, is part of the run): gaps level among themselves, and between a gap
 and the bodies it joins fluid goes only through the links, so a one-wide
 gap in a wall pours (straight or turning a corner, however thick the
 wall: a longer tunnel pouring faster than a short one surprised), while
@@ -2584,11 +2585,18 @@ a breach makes one body, and a narrow run reaching out from just one
 part (a trench, winding or with side pockets) levels with its pond. (Counting neighbours
 along each axis instead cut winding trenches into gaps and made a gap
 turning a corner wide.) A body of more than `REACH` (32,768) cells
-levels about that many at a time, the nearest to where the step touched
-it, the stacks at the region's edge starting the next, at most
-`MOST_A_STEP` (twice that) a step: cells, not columns, since a column
-costs as much as it's deep, so a lake 100 across and 3 deep levels
-whole while a sea 60 deep levels a few hundred columns at a time. A
+is a sea, and keeps its level (the user's choice): the region of about
+that many cells nearest where the step touched it moves toward the
+sea's level (the commonest surface height in the region), the fluid to
+raise a column made and what's poured in over it lost, both counted
+(`FluidStats::from_seas`, `into_seas`, and the `fluids` report). It's
+the one place fluid is made or lost, as seas are in most games. Cells,
+not columns, since a column costs as much as it's deep: a lake 100
+across and 3 deep levels whole, conserving. Levelling a sea's regions
+while conserving was tried first: a breach drew the region nearest it
+down faster than links could refill it from the sea beyond, leaving a
+basin 4 blocks deep with cliffs at its edges for minutes, and hitches of
+80 ms. A
 column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
 cells, and a column's room stops at fluid falling into it. A step spread over ticks whose cells change meanwhile (a film drying up)
 makes its change on top of theirs, keeping both, and is dropped only if
@@ -2608,9 +2616,10 @@ loaded chunk wakes exactly what would move.
 - A basin fed through a gap five wide holds 1,295 blocks at 2 s and is
   level by 3 s; through a gap a block wide, 12 / 33 / 67 / 131 blocks at
   2 / 5 / 10 / 20 s.
-- `sea-breach.txt` (headless, the same machine): the cut takes 6,817
-  blocks in 20 s (`main`: 1,251); mean frame 6.2 to 8.5 ms (`main`: 4.8
-  to 7.1), worst flow tick 44 ms (`main`: 6 to 8 ms).
+- `sea-breach.txt` (headless, the same machine): the cut fills, 23,808
+  blocks, in about 10 s and goes still (`main`: 1,251 blocks at 20 s);
+  mean frame about 7 ms while it fills (`main`: 5 to 7), worst flow tick
+  15 ms (`main`: 6 to 8 ms).
 - A pond draining through a hole into a cave below never rises in the
   cave, and settles in 2 s.
 
@@ -2628,22 +2637,19 @@ settles, and agrees with `might_move`.
   budget: it fills one 60 long in 12 to 20 s, against 7 s for a lake 30
   across (40 s for one 100 across and 5 deep). Not waking the columns
   inside a body was tried, but a body could then stop part-way levelled.
-- **Big bodies.** A breach in the sea lowers the sea around it, and the
-  drawdown spreads across it a region at a time, keeping ten thousand
-  voxels or more active for a while; the region nearest the breach is
-  levelled every step, so for a while the sea slopes away from it in
-  terraces a sixteenth apart. A step's moves are made in one tick (#259),
-  so its worst tick is several times `main`'s.
+- **Seas make and lose fluid.** A pump or a cut draws on a sea for free,
+  and what's poured in is lost; a lake just over `REACH` cells is a sea
+  too.
 - **One-wide gaps.** Their rate is set by `SHARE`, not `speed`: about 6
   blocks a second for water. Provisional, for the user to judge in play.
 - **Gaps by shape.** Whether a column is part of a gap is decided by its
   neighbours and how long its run is, so a gap two wide levels with what
   it joins, and a gap four long in a thick wall levels too.
   Provisional, for the user.
-- **A layer on a body that isn't levelled.** Bodies over `MOST_A_STEP`
-  cells touched in many places level only as far as the step's limit,
-  and which depends on which stacks were woken; for water that's a
-  ripple's difference at most, for lava up to its `ripple`.
+- **A layer on a body that isn't levelled.** Seas touched in many
+  places level only as far as `MOST_A_STEP` cells a step, and which
+  depends on which stacks were woken; for water that's a ripple's
+  difference at most, for lava up to its `ripple`.
 - **Thin sheets ooze.** A sheet of lava thinner than its `film` on a
   ledge runs over the edge at a quarter of what's above the lip a step,
   and stays active for a minute or so as it thins.
