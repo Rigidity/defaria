@@ -42,6 +42,8 @@
 //! - `click <x> <y>`: click there: the pointer moves there, presses and
 //!   lets go, a frame each.
 //! - `type <text>`: type text into whatever has the keyboard.
+//! - `key <name>`: press and let go of a key: `Enter`, `Escape`, `Tab`,
+//!   `Backspace`, or a letter with `cmd+` before it (`cmd+S`).
 //! - `errors <count>`: settle, then fail unless the loader finds that many
 //!   errors; `errors some` fails unless it finds at least one.
 //! - `print`: print the open file as it would be saved.
@@ -106,6 +108,7 @@ pub enum Command {
     Cursor(f32, f32),
     Click(f32, f32),
     Type(String),
+    Key(egui::Key, egui::Modifiers),
     Errors(ErrorCount),
     Print,
     Screenshot(PathBuf),
@@ -274,6 +277,14 @@ fn parse_command(line: &str) -> Result<Command, String> {
             Command::Click(x, y)
         }
         "type" => Command::Type(rest.into()),
+        "key" => {
+            let (modifiers, name) = match rest.strip_prefix("cmd+") {
+                Some(name) => (egui::Modifiers::COMMAND, name),
+                None => (egui::Modifiers::NONE, rest),
+            };
+            let key = egui::Key::from_name(name).ok_or_else(|| format!("no key `{name}`"))?;
+            Command::Key(key, modifiers)
+        }
         "errors" => Command::Errors(match rest {
             "some" => ErrorCount::Some,
             count => ErrorCount::Exactly(
@@ -534,6 +545,17 @@ fn execute(
                 vec![button(true)],
                 vec![button(false)],
             ]);
+        }
+        Command::Key(key, modifiers) => {
+            context.ok_or("no egui context yet")?;
+            let event = |pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            runner.input.extend([vec![event(true)], vec![event(false)]]);
         }
         Command::Type(text) => {
             context.ok_or("no egui context yet")?;

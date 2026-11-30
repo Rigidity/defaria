@@ -1,0 +1,21 @@
+# Adding content from the file list: each kind's +, a name and Enter make
+# the file and open it; ⌘S saves everything unsaved.
+# Run: cargo editor --headless scenarios/editor/adding.txt
+wait 3
+click 116 392   # Scripts (0) +
+wait 2
+screenshot target/scenarios/editor/adding/naming.png
+wait 1
+type sprinkler
+key Enter
+wait 3
+screenshot target/scenarios/editor/adding/made.png
+wait 1
+open defaria/blocks/stone.json5
+set .hardness 9
+open defaria/materials/oak.json5
+set .hardness 9
+key cmd+S
+wait 3
+screenshot target/scenarios/editor/adding/saved.png
+wait 1

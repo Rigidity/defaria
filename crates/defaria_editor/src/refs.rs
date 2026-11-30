@@ -59,6 +59,15 @@ impl RefKind {
         Some((RefKind::Script, name))
     }
 
+    /// The folder of a mod its files are in.
+    pub fn folder(self) -> &'static str {
+        match self {
+            RefKind::Def(kind) => kind.folder(),
+            RefKind::Image => "images",
+            RefKind::Script => "scripts",
+        }
+    }
+
     /// The file `name` of this kind would be, in a mod.
     pub fn path_of(self, name: &str) -> String {
         match self {
