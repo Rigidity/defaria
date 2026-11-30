@@ -44,7 +44,8 @@ fn advance_time(time: Res<Time>, mut since: Local<Duration>, mut world_time: Res
 }
 
 /// Sends the time to clients that have just joined, and to every client
-/// once a second and whenever it jumps (a command set it).
+/// whenever it reaches another second: once a second, and at once when a
+/// command moves it on (`set`, which goes to another day).
 fn send_time(
     world_time: Res<WorldTime>,
     mut last_sent: Local<Option<u64>>,
@@ -52,7 +53,7 @@ fn send_time(
 ) {
     let ticks = world_time.ticks;
     let second = u64::from(TICKS_PER_SECOND);
-    let due = last_sent.is_none_or(|last| ticks / second != last / second || ticks < last);
+    let due = last_sent.is_none_or(|last| ticks / second != last / second);
     for mut connection in &mut connections {
         if due || connection.is_added() {
             connection.send(ServerMessage::Time(ticks));
@@ -228,6 +229,16 @@ mod tests {
             app.update();
         }
         assert_eq!(times(&mut client).len(), 1, "again a second later");
+        // Set partway through a second: told at once, not at the next
+        // second.
+        while app.world().resource::<WorldTime>().ticks % u64::from(TICKS_PER_SECOND) != 3 {
+            app.update();
+        }
+        times(&mut client);
+        set(app.world_mut(), 0.25).unwrap();
+        app.update();
+        let now = app.world().resource::<WorldTime>().ticks;
+        assert_eq!(times(&mut client), [now], "told as it's set");
     }
 
     fn app_without_days() -> App {
@@ -243,16 +254,15 @@ mod tests {
     #[test]
     fn the_time_is_saved_with_the_world() {
         let folder = temp_folder("day-save");
+        // Time stands still, so the numbers are exact.
+        let still = || TimeUpdateStrategy::ManualDuration(Duration::ZERO);
         let mut app = crate::testing::world_app(content_with_days(60))
             .plugins(DayPlugin)
+            .resource(still())
             .folder(Some(&folder))
             .build();
-        // Settling took some time.
         let start = app.world().resource::<WorldTime>().ticks;
-        assert!(
-            (600..700).contains(&start),
-            "a new world starts at noon: {start}"
-        );
+        assert_eq!(start, 600, "a new world starts at noon");
         // An autosave (here the `save` command's) writes it.
         app.world_mut().resource_mut::<WorldTime>().ticks = 5_000;
         app.world_mut()
@@ -262,19 +272,20 @@ mod tests {
         let text = std::fs::read_to_string(folder.join(defaria_core::save::WORLD_FILE)).unwrap();
         let autosaved: defaria_core::save::WorldInfo = json5::from_str(&text).unwrap();
         let autosaved = autosaved.time.unwrap();
-        assert!((5_000..5_005).contains(&autosaved), "{autosaved}");
+        assert_eq!(autosaved, 5_000);
         // And so does stopping.
         app.world_mut().resource_mut::<WorldTime>().ticks = 12_345;
         app.world_mut().write_message(AppExit::Success);
         app.update();
         let info = defaria_core::save::open_world(&folder, 0).unwrap();
         let saved = info.time.unwrap();
-        assert!((12_345..12_350).contains(&saved), "{saved}");
+        assert_eq!(saved, 12_345);
         // And it opens with it.
         let app = crate::testing::world_app(content_with_days(60))
             .plugins(DayPlugin)
+            .resource(still())
             .folder(Some(&folder))
             .build();
-        assert!(app.world().resource::<WorldTime>().ticks >= saved);
+        assert_eq!(app.world().resource::<WorldTime>().ticks, saved);
     }
 }

@@ -1,5 +1,6 @@
-//! The world's time: [`WorldTime`], ticks ([`TICKS_PER_SECOND`] a second)
-//! that only go forward, saved with the world. How far into its day that
+//! The world's time: [`WorldTime`], ticks (20 a second,
+//! [`TICKS_PER_SECOND`](crate::network::TICKS_PER_SECOND)) that only go
+//! forward, saved with the world. How far into its day that
 //! is, and what the sky looks like then, is the planet's
 //! ([`Sky`](crate::content::Sky)). The server keeps it
 //! (`defaria_server::day`) and sends it to clients
@@ -7,8 +8,6 @@
 //! the sky by it.
 
 use bevy::prelude::*;
-
-use crate::network::TICKS_PER_SECOND;
 
 /// The world's time, in ticks since it began (from its planet's `start`):
 /// day `ticks / day`, and `ticks % day` into it. Setting the time of day
@@ -55,11 +54,6 @@ pub fn parse_time_of_day(text: &str) -> Option<f64> {
     text.parse::<f64>()
         .ok()
         .filter(|time| (0.0..=1.0).contains(time))
-}
-
-/// Seconds of `ticks`.
-pub fn seconds(ticks: u64) -> f64 {
-    ticks as f64 / TICKS_PER_SECOND as f64
 }
 
 #[cfg(test)]
