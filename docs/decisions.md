@@ -2626,8 +2626,9 @@ into the heap under it, which piled seven high over its basin's rim. A narrow ru
 top (a wall's top) is a gap however long: what runs along it falls off
 it. A big
 body (over `SMALL`) found level or nearly, no more than `CALM_BUSY` (4)
-of its columns moving by more than a ripple (as when it only feeds a
-leak, or a leak was just stopped), is left alone `CALM_STEPS` (8) steps
+of its columns moving by more than half a `film` (as when it only feeds
+a leak, or a leak was just stopped, or a waterfall stirs the mound where
+it lands a few units a column), is left alone `CALM_STEPS` (8) steps
 with the stacks just past it, its stacks waiting (a share of its columns
 instead let a lake filling a channel count as nearly level, and filled
 it half as fast); each eighth step it's levelled again, a frame of
@@ -2685,6 +2686,10 @@ settles, and agrees with `might_move`.
   sea but standing exactly at sea level counts as the sea (an endless
   spring), where one a block lower doesn't; telling them apart means
   searching for the sea itself. Provisional, for the user.
+- **Wide heaps.** A heap more than a column wide under a fall off a low
+  cliff isn't all caught (only columns with open space beside their own
+  bottom are), so a lake bigger than a region pouring off a whole edge
+  piles about a block more there than it should.
 - **Big shallow bodies cost.** A flooded field 200 across, levelling a
   region of 16,000 columns a step, has a worst flow tick of about 60 ms
   (`main`: 10), though it drains into a pit 25 times as fast.

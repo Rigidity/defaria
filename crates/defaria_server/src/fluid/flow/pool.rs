@@ -601,12 +601,12 @@ pub fn would_level(
     levels
 }
 
-/// The most columns of a body moving by more than a ripple in a step for
-/// it to count as nearly level (see [`CALM_STEPS`]).
+/// The most columns of a body moving by more than half its fluid's `film`
+/// in a step for it to count as nearly level (see [`CALM_STEPS`]).
 pub const CALM_BUSY: usize = 4;
 
 /// How many steps a body bigger than [`SMALL`] found level or nearly (no
-/// more than [`CALM_BUSY`] of its columns moving by more than a ripple) is
+/// more than [`CALM_BUSY`] of its columns moving by more than half a film) is
 /// left before it's levelled again: a leak from a lake or the
 /// sea touches it every step, and levelling all of it each time for a unit
 /// or two cost as much as the body is big.
@@ -698,15 +698,17 @@ pub fn level_bodies_calmly(
         }
         let moved = level_found(&found, kind, share, fluid.ripple as i64, sea);
         // A body bigger than a small one, found level or nearly (no more
-        // than a few of its columns moving by more than a ripple, as when
+        // than a few of its columns moving by more than half a film, as when
         // it only feeds a leak, or a leak was just stopped): left alone a
         // few steps, its moves now made, and the stacks just past it too.
         // (A channel filling from it keeps hundreds of columns moving. Small
         // bodies cost little, and settle sooner levelled every step.)
-        let ripple = fluid.ripple as i64;
+        // (Busy: moving by more than half a film, so the mound a waterfall
+        // keeps stirring where it lands, a few units a column, isn't.)
+        let stirred = (fluid.ripple as i64).max(fluid.film as i64 / 2);
         let busy = moved
             .iter()
-            .filter(|&&(c, head, _)| (head - c.head).abs() > ripple)
+            .filter(|&&(c, head, _)| (head - c.head).abs() > stirred)
             .count();
         if found.cells > SMALL && busy <= CALM_BUSY {
             let until = round.wrapping_add(CALM_STEPS);
@@ -1470,6 +1472,60 @@ mod tests {
             "{:?}",
             again.waiting
         );
+    }
+
+    /// The heap rule's boundary: water two blocks below the lake's bed,
+    /// with open space beside its bottom, is a heap; on a step a block down
+    /// it's part of the lake, and levels with it.
+    #[test]
+    fn a_heap_is_two_blocks_below() {
+        let poured = |drop: i32| {
+            let mut grid = Grid::default();
+            let full = Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID);
+            // The lake, three deep on a bed `drop` up, and the lower column
+            // at its foot, filled to the lake's bed, open ground beyond.
+            grid.open(IVec3::new(-3, drop, 0), IVec3::new(0, drop + 4, 0));
+            for x in -3..=0 {
+                for y in drop..drop + 3 {
+                    grid.set(IVec3::new(x, y, 0), full);
+                }
+            }
+            grid.open(IVec3::new(1, 0, 0), IVec3::new(4, drop + 4, 0));
+            for y in 0..=drop {
+                grid.set(IVec3::new(1, y, 0), full);
+            }
+            let start = IVec3::new(-3, drop, 0);
+            let writes = level_bodies(&grid, WATER, &water(), [start], None).writes;
+            writes.iter().any(|(pos, _)| pos.x == 1)
+        };
+        assert!(!poured(2), "two below: a heap, left alone");
+        assert!(poured(1), "a step one below: levelled with the lake");
+    }
+
+    /// A big body left alone leaves the stacks just past its region alone
+    /// too: a step starting there waits rather than finding a region anew.
+    #[test]
+    fn a_body_left_alone_leaves_its_frontier_alone() {
+        let mut grid = big_body(300);
+        for x in 0..300 {
+            for z in 0..300 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 500, FULL_FLUID));
+            }
+        }
+        let found = find(
+            &grid,
+            WATER,
+            IVec3::ZERO,
+            &HashSet::new(),
+            &mut Plan::default(),
+            REACH,
+        )
+        .unwrap();
+        let past = found.frontier[0].floor;
+        let mut calm = Calm::default();
+        level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        let again = level_bodies_calmly(&grid, WATER, &water(), [past], None, &mut calm, 2);
+        assert_eq!(again.waiting, [past]);
     }
 
     /// Regions of a sea are counted in cells, not columns: one three deep
