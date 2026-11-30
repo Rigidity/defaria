@@ -380,8 +380,9 @@ fade. A block that gives off light is drawn fully lit. Variants can set
 `light` too; a later one replaces an earlier one's.
 
 Its item gives off the same light in the player's hand, while they have
-one (or play in creative): a torch lights the way as it's carried. The
-light is the state its item places, at the eyes, and moves with them. It
+one (or play in creative): a torch lights the way as it's carried, for
+everyone who can see the player carrying it. The light is the state its
+item places, at the eyes, and moves with them. It
 goes where block light from there would: it stops at walls and at the
 sides blocks cover, is dimmed by water and goes around corners, though
 in the open it reaches a round distance as far as the levels say, not

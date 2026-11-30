@@ -460,7 +460,10 @@ frame; the messages between them are `defaria_core::net`. So:
   has and sent snapshots of them, and draws them as `Replica`s a little
   behind, between snapshots
   (`crates/defaria_server/src/server/replication.rs`,
-  `crates/defaria_client/src/replication.rs`).
+  `crates/defaria_client/src/replication.rs`). What a client draws of
+  one beyond where it is goes in a component of its own, sent when it
+  changes: `replication::HandLight`, the light a player's hand gives
+  off, lights the world around its replica.
 - The client is in a `session::GameState`: `Menu` (the main menu, the
   world list and the new world screen, `crates/defaria_client/src/menu.rs`,
   and the Multiplayer screen, `menu/multiplayer.rs`) or `Playing` a

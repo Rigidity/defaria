@@ -383,3 +383,77 @@ struct Frame {
     playing: f64,
     newest: Option<f64>,
 }
+
+/// The light the other player's hand gives off, as client `watcher`
+/// draws it: none, or its levels.
+fn other_players_light(game: &mut crate::headless::Multiplayer, watcher: usize) -> Option<Vec3> {
+    use defaria_client::dynamic_light::{DynamicLight, ReplicaHandLight};
+    let world = game.clients[watcher].world_mut();
+    let replica = world
+        .query_filtered::<Entity, With<Replica>>()
+        .single(world)
+        .unwrap();
+    let mut lights = world.query_filtered::<(&DynamicLight, &ChildOf), With<ReplicaHandLight>>();
+    let found: Vec<Vec3> = lights
+        .iter(world)
+        .map(|(light, parent)| {
+            assert_eq!(parent.parent(), replica, "a light of the replica's");
+            light.levels
+        })
+        .collect();
+    assert!(found.len() <= 1, "{found:?}");
+    found.first().copied()
+}
+
+/// Puts `item` in the first player's active hotbar slot, on the server,
+/// in creative, where there's always one to use.
+fn first_player_holds(game: &mut crate::headless::Multiplayer, item: &str) {
+    use defaria_core::{
+        content::Content,
+        game_mode::GameMode,
+        hotbar::{ActiveSlot, Hotbar},
+        identity::PlayerId,
+    };
+    let world = game.server.world_mut();
+    let item = world.resource::<Content>().default_item(item).unwrap();
+    let mut players = world.query::<(&PlayerId, &mut Hotbar, &ActiveSlot, &mut GameMode)>();
+    let (_, mut hotbar, active, mut mode) = players
+        .iter_mut(world)
+        .find(|(id, ..)| **id == crate::headless::test_player_id(0))
+        .unwrap();
+    let slot = active.0;
+    hotbar.assign(slot, Some(item));
+    *mode = GameMode::Creative;
+}
+
+/// A lamp in one player's hand lights the world around them for the
+/// other player too, from where the other sees them; putting it away puts
+/// the light out for both.
+#[test]
+fn the_light_in_another_players_hand_shows() {
+    let mut game = test_multiplayer(2);
+    game.settle();
+    assert_eq!(other_players_light(&mut game, 1), None);
+
+    first_player_holds(&mut game, "fixture:lamp");
+    game.run(0, "wait 3");
+    assert_eq!(
+        other_players_light(&mut game, 1),
+        Some(Vec3::new(15.0, 14.0, 12.0))
+    );
+    // In the second player's view, at the first's eyes.
+    let world = game.clients[1].world_mut();
+    let mut lights = world
+        .query_filtered::<&GlobalTransform, With<defaria_client::dynamic_light::ReplicaHandLight>>(
+        );
+    let eyes = lights.single(world).unwrap().translation();
+    let figure = other_player(&mut game, 1);
+    assert!(
+        (eyes - figure - Vec3::Y * (1.62 - 0.9)).length() < 0.01,
+        "{eyes} {figure}"
+    );
+
+    first_player_holds(&mut game, "fixture:stone");
+    game.run(0, "wait 3");
+    assert_eq!(other_players_light(&mut game, 1), None);
+}

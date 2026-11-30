@@ -190,6 +190,10 @@ pub enum ServerMessage {
     Spawn { id: u64, kind: Kind, pose: Pose },
     /// A replicated entity left the client's range, or went.
     Despawn(u64),
+    /// The light a replicated entity's hand gives off
+    /// ([`HandLight`](crate::replication::HandLight)): sent after its
+    /// [`ServerMessage::Spawn`] if it has any, and when it changes.
+    HandLight { id: u64, light: [u8; 3] },
     /// Where the replicated entities in the client's range were at `time`
     /// (seconds of the server's clock). Not reliable: another follows
     /// soon.
@@ -763,6 +767,10 @@ mod tests {
                 entities: vec![EntityPose { id: 42, pose }],
             },
             ServerMessage::Despawn(42),
+            ServerMessage::HandLight {
+                id: 42,
+                light: [14, 12, 8],
+            },
             ServerMessage::Script(script_message()),
             ServerMessage::Dropped("why".into()),
             ServerMessage::Chat(crate::chat::ChatLine {
