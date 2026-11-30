@@ -32,7 +32,11 @@ any material's palette and tiled, and the textures that use it as the
 game draws them; "Open in Aseprite" opens the file there, and what's
 saved there shows in the editor. A block's page shows it in 3D, drawn
 as the game draws it, in any of its states, alone or beside itself, and
-an item's its icon and the block it places.
+an item's its icon and the block it places. Scripts open in a code
+editor with Luau colored, and a script that doesn't load shows its
+error at its line; "Open externally" opens it in your own editor (with
+`luau-lsp`, for completion), and what's saved there shows in the
+editor.
 Saving writes the file in one style, without its comments.
 
 ## A mod folder

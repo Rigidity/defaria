@@ -397,7 +397,9 @@ The code is a Cargo workspace of five crates:
   (`image.rs` the image, `pixels.rs` its UI), previews drawn by the
   client's own `block_texture` (`preview.rs`), the 3D preview of a
   block, drawn by the client's own `MeshingPlugin` and voxel material
-  into an image (`preview3d.rs`), saving (`write.rs`,
+  into an image (`preview3d.rs`), the script editor (`code.rs`; the
+  check loads the scripts on both sides, so their load errors show at
+  their lines), saving (`write.rs`,
   which drops comments) and its headless script runner (`headless.rs`,
   documented at its top; scenarios in `scenarios/editor/`). It depends
   on core and the client, for drawing as the game draws.

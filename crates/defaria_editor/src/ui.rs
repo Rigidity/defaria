@@ -268,7 +268,13 @@ fn problems(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi) {
                     .color(Color32::from_rgb(110, 190, 110)),
             );
         } else {
-            ui.label(RichText::new(format!("{} errors", errors.len())).color(ERROR));
+            ui.label(
+                RichText::new(match errors.len() {
+                    1 => "1 error".to_string(),
+                    n => format!("{n} errors"),
+                })
+                .color(ERROR),
+            );
         }
     });
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -332,7 +338,10 @@ fn file_list(
                         .files
                         .iter()
                         .map(|path| FileRef::new(&module.folder, path))
-                        .filter(|file| file.kind().is_form() || file.kind() == FileKind::Image)
+                        .filter(|file| {
+                            file.kind().is_form()
+                                || matches!(file.kind(), FileKind::Image | FileKind::Script)
+                        })
                         .filter(|file| {
                             search.is_empty() || file.path.to_lowercase().contains(&search)
                         })
@@ -382,9 +391,20 @@ fn file_list(
                                         }
                                     });
                             }
-                            FileKind::Image => {
-                                egui::CollapsingHeader::new(format!("Images ({})", files.len()))
-                                    .id_salt(("kind", &module.folder, "images"))
+                            FileKind::Image | FileKind::Script => {
+                                let (title, folder) = if kind == FileKind::Image {
+                                    ("Images", "images")
+                                } else {
+                                    ("Scripts", "scripts")
+                                };
+                                let has_errors = files.iter().any(|f| errors.contains_key(*f));
+                                let mut heading =
+                                    RichText::new(format!("{title} ({})", files.len()));
+                                if has_errors {
+                                    heading = heading.color(ERROR);
+                                }
+                                egui::CollapsingHeader::new(heading)
+                                    .id_salt(("kind", &module.folder, folder))
                                     .default_open(!search.is_empty())
                                     .show(ui, |ui| {
                                         for file in files {
@@ -429,6 +449,9 @@ fn open_file(
     };
     if file.kind() == FileKind::Image {
         return image_file(ui, editor, ui_state, &file, now);
+    }
+    if file.kind() == FileKind::Script {
+        return script_file(ui, editor, ui_state, &file, errors, now);
     }
     // The form needs about 560 points beside a preview of 240 or more:
     // with less, the preview folds above the form, below the file's header.
@@ -825,6 +848,83 @@ fn texture_previews(
     });
 }
 
+/// A script open in the code editor, with its header and the errors
+/// loading it gave.
+fn script_file(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    ui_state: &mut EditorUi,
+    file: &FileRef,
+    errors: &BTreeMap<FileRef, Vec<String>>,
+    now: f64,
+) {
+    let Some(script) = editor.scripts.get(file) else {
+        return;
+    };
+    let dirty = script.dirty();
+    ui.horizontal(|ui| {
+        ui.heading(file.to_string());
+        ui.label(RichText::new("script").weak());
+        if dirty {
+            ui.label(RichText::new("• unsaved").color(Color32::from_rgb(230, 190, 90)));
+        }
+    });
+    let mut action = None;
+    ui.horizontal(|ui| {
+        if ui.add_enabled(dirty, egui::Button::new("Save")).clicked() {
+            action = Some("save");
+        }
+        if ui.add_enabled(dirty, egui::Button::new("Revert")).clicked() {
+            action = Some("revert");
+        }
+        if ui
+            .button("Open externally")
+            .on_hover_text("Open it in the system's editor for Luau (with luau-lsp, say); saving there shows here")
+            .clicked()
+        {
+            action = Some("external");
+        }
+        if ui.button("Rename…").on_hover_text("Rename it, and every reference to it").clicked() {
+            ui_state.renaming = Some((file.clone(), file.name().to_string(), None));
+        }
+        if ui.button("Delete…").clicked() {
+            ui_state.deleting = Some(file.clone());
+        }
+    });
+    let mut goto = None;
+    used_by(ui, file, ui_state.refs(editor), &mut goto);
+    let asset_path = Previews::asset_path(editor, file);
+    let failing =
+        crate::code::error_lines(errors.get(file).map_or(&[][..], Vec::as_slice), &asset_path);
+    if let Some(file_errors) = errors.get(file) {
+        for error in file_errors {
+            ui.label(RichText::new(error).color(ERROR));
+        }
+    }
+    ui.separator();
+    if let Some(script) = editor.scripts.get_mut(file)
+        && crate::code::show(ui, script, &failing, now)
+    {
+        editor.generation += 1;
+    }
+    match action {
+        Some("save") => report(editor, |editor| editor.save(file)),
+        Some("revert") => {
+            if let Some(script) = editor.scripts.get_mut(file) {
+                let before = script.text.clone();
+                script.text = script.saved.clone();
+                script.changed_from(before, now);
+            }
+            editor.generation += 1;
+        }
+        Some("external") => open_externally(&editor.project.path_of(file)),
+        _ => {}
+    }
+    if let Some(target) = goto {
+        report(editor, |editor| editor.open(&target));
+    }
+}
+
 /// An image open in the pixel editor, with its header.
 fn image_file(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi, file: &FileRef, now: f64) {
     let Some(image) = editor.images.get(file) else {
@@ -1082,7 +1182,7 @@ fn new_file_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) 
                     RefKind::Image => {
                         editor.create_image(&new.module, &new.name, new.frames.max(1))
                     }
-                    RefKind::Script => Err("scripts can't be made here yet".into()),
+                    RefKind::Script => editor.create_script(&new.module, &new.name),
                 };
                 match made {
                     Ok(_) => created = true,
@@ -1186,7 +1286,7 @@ mod tests {
         let files: Vec<FileRef> = editor
             .project
             .files()
-            .filter(|f| f.kind().is_form() || f.kind() == FileKind::Image)
+            .filter(|f| f.kind() != FileKind::Other)
             .collect();
         assert!(files.len() > 20);
         for file in files {

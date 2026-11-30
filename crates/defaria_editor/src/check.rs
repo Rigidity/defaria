@@ -7,9 +7,12 @@
 use std::sync::Arc;
 
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
-use defaria_core::content::{
-    Content,
-    load::{self, MANIFEST},
+use defaria_core::{
+    content::{
+        Content,
+        load::{self, MANIFEST},
+    },
+    script::{ScriptRuntime, ScriptSettings, ScriptSources, Side},
 };
 
 use crate::project::{FileRef, Project};
@@ -60,12 +63,16 @@ pub fn load_with(
         };
         if file.path == MANIFEST {
             module.manifest = text.clone();
+        } else if file.path.ends_with(".luau") {
+            module.scripts.insert(file.path.clone(), text.clone());
         } else {
             module.files.insert(file.path.clone(), text.clone());
         }
     }
+    let scripts = script_errors(mods.clone());
     let mut content = Content::from_mods(mods);
     errors.append(&mut content.errors);
+    errors.extend(scripts);
     content.errors = errors;
     content
 }
@@ -90,6 +97,27 @@ fn load_caught(
         )];
         content
     })
+}
+
+/// The errors loading the mods' scripts gives, on either side: each
+/// starts with its file and line (`mods/m/scripts/x.luau:3: ...`).
+fn script_errors(mods: Vec<load::ModFiles>) -> Vec<String> {
+    let ordered = load::order(mods, &mut Vec::new());
+    let sources = ScriptSources::from_mods(&ordered);
+    let mut errors: Vec<String> = sources.errors.clone();
+    if sources.sources.is_empty() {
+        return errors;
+    }
+    for side in [Side::Server, Side::Client] {
+        let runtime = ScriptRuntime::new(side, sources.clone(), ScriptSettings::default());
+        for error in runtime.load_errors() {
+            let text = error.to_string();
+            if !errors.contains(&text) {
+                errors.push(text);
+            }
+        }
+    }
+    errors
 }
 
 /// The latest check, and the one running.
@@ -173,6 +201,24 @@ mod tests {
             .image_bytes("test-mods/fixture/images/stone.png")
             .expect("the image's bytes");
         assert_eq!(&**held, &bytes[..]);
+    }
+
+    #[test]
+    fn scripts_that_dont_load_are_errors_at_their_line() {
+        let project = Project::scan(&assets_dir().join(TEST_MODS_DIR));
+        let moss = FileRef::new("fixture", "scripts/moss.luau");
+        let errors = check(
+            &project,
+            &[(moss.clone(), "local x = \n\nlocal = 3\n".into())],
+        );
+        let error = errors
+            .iter()
+            .find(|e| project.file_of_error(e) == Some(moss.clone()))
+            .unwrap_or_else(|| panic!("{errors:#?}"));
+        assert!(
+            error.starts_with("test-mods/fixture/scripts/moss.luau:3:"),
+            "{error}"
+        );
     }
 
     #[test]
