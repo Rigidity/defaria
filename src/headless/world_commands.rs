@@ -2,8 +2,9 @@
 //! through the server: `camera`, which puts the client's player
 //! somewhere (as the mouse and keys move it), `lookups`, which times
 //! reading the server's voxels here, `reload-mods`, which loads the
-//! mods again as editing them does in the windowed game, and
-//! `player-light`, which puts a light in the player's hand. The scene-building ones (`fill`,
+//! mods again as editing them does in the windowed game,
+//! `player-light`, which puts a light in the player's hand, and `light`,
+//! which puts one anywhere. The scene-building ones (`fill`,
 //! `give`, ...) and the `fluids` and `network` reports are server
 //! commands (`defaria_server::command`), which the runner sends.
 
@@ -11,7 +12,7 @@ use bevy::prelude::*;
 
 use super::{memory, runner::ScriptRunner, script::Command};
 use defaria_client::{
-    dynamic_light::{HeldLight, held_light},
+    dynamic_light::{DynamicLight, HeldLight, held_light},
     view_bob::ViewBob,
 };
 use defaria_core::{
@@ -19,8 +20,8 @@ use defaria_core::{
     player::{EYE_HEIGHT, LocalPlayer, Look, MAX_PITCH, Player, Teleported, put_eyes},
 };
 
-/// Applies this frame's `camera`, `lookups`, `reload-mods` and
-/// `player-light` commands. A mistake in one
+/// Applies this frame's `camera`, `lookups`, `reload-mods`,
+/// `player-light` and `light` commands. A mistake in one
 /// (no camera, a box too big) fails the run.
 pub(super) fn apply_world_commands(world: &mut World) {
     let commands = std::mem::take(&mut world.resource_mut::<ScriptRunner>().world_commands);
@@ -56,6 +57,9 @@ pub(super) fn apply_world_commands(world: &mut World) {
                 .run_system_cached_with(hold_light, levels)
                 .map_err(|error| error.to_string())
                 .and_then(|result| result),
+            Command::Light(light) => world
+                .run_system_cached_with(place_light, light)
+                .map_err(|error| error.to_string()),
             _ => Ok(()),
         };
         if let Err(error) = result {
@@ -83,6 +87,31 @@ fn hold_light(
         commands.spawn((held_light(levels), ChildOf(player)));
     }
     Ok(())
+}
+
+/// A light a scenario put somewhere (`light`).
+#[derive(Component)]
+struct PlacedLight;
+
+/// Puts a light of `levels` at `position`, or takes every placed one away.
+fn place_light(
+    In(light): In<Option<(Vec3, Vec3)>>,
+    mut commands: Commands,
+    placed: Query<Entity, With<PlacedLight>>,
+) {
+    let Some((position, levels)) = light else {
+        for light in &placed {
+            commands.entity(light).despawn();
+        }
+        return;
+    };
+    commands.spawn((
+        Name::new("Placed Light"),
+        PlacedLight,
+        DynamicLight { levels, on: true },
+        Transform::from_translation(position),
+        DespawnOnExit(defaria_client::session::GameState::Playing),
+    ));
 }
 
 /// Puts the local player's eyes at `position`, looking along `yaw` and

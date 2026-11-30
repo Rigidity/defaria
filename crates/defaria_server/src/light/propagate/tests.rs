@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::light::sky::AssumeOpenSky;
-use defaria_core::content::{FULL_FLUID, block, fixture};
+use defaria_core::content::{BlockState, FULL_FLUID, block, fixture};
+use defaria_core::light::Light;
 
 /// Chunks in memory, for driving the fill without an ECS world.
 #[derive(Clone)]

@@ -55,14 +55,14 @@ use defaria_core::streaming::{StreamingSettings, StreamingStatus, StreamingStatu
 
 use crate::{
     block_entity::{BlockEntityChanged, BlockEntitySystems, ChunkSaver},
-    light::{LightQueue, LightTable, Prelit, light_alone, sky::Sky},
+    light::{LightQueue, Prelit, light_alone, sky::Sky},
     save::{WorldStore, region},
     worldgen::{Terrain, TerrainSettings},
 };
 use defaria_core::{
     content::Content,
     day::WorldTime,
-    light::ChunkLight,
+    light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
     save::WorldFolder,
     world::{

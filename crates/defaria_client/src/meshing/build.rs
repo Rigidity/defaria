@@ -546,6 +546,7 @@ impl Neighborhood {
         FaceShading {
             light: corners.map(|c| u32::from_le_bytes(c.light)),
             occlusion: u32::from_le_bytes(corners.map(|c| c.occlusion)),
+            lit_from_front: axis_aligned && front != pos,
         }
     }
 
@@ -789,6 +790,7 @@ impl MeshBuilder {
                 back,
                 flowing: surface.is_some_and(|surface| surface.flowing),
                 wrapped: surface.is_some(),
+                lit_from_front: shading.lit_from_front,
                 height: surface.map_or(0.0, |surface| surface.heights[index]),
                 light: light[index],
                 light_twist,
@@ -851,6 +853,8 @@ const LEVEL_STEP: f32 = u8::MAX as f32 / MAX_LIGHT as f32;
 struct FaceShading {
     light: [u32; 4],
     occlusion: u32,
+    /// Shaded from the voxel in front of it, not its own.
+    lit_from_front: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

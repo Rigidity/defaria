@@ -381,9 +381,11 @@ fade. A block that gives off light is drawn fully lit. Variants can set
 
 Its item gives off the same light in the player's hand, while they have
 one (or play in creative): a torch lights the way as it's carried. The
-light is the state its item places, at the eyes, and moves with them
-without spreading through the blocks: it reaches as far as the levels
-say, through walls too (see `crates/defaria_client/src/dynamic_light.rs`).
+light is the state its item places, at the eyes, and moves with them. It
+goes where block light from there would: it stops at walls and at the
+sides blocks cover, is dimmed by water and goes around corners, though
+in the open it reaches a round distance as far as the levels say, not
+block light's diamond (see `crates/defaria_client/src/dynamic_light.rs`).
 
 Light doesn't pass through a side a block covers (its model's
 `occludes`), going in or out, but it passes through every other side, and
