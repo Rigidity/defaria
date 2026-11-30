@@ -3,7 +3,9 @@
 //! `defaria_core::crafting`; the server runs the queue).
 //!
 //! - The recipes stay in one order (by their item's category, then item),
-//!   so they don't move about as what the player carries changes. One the
+//!   so they don't move about as what the player carries changes, and
+//!   hold still while the pointer is over them, so clicking again crafts
+//!   the same recipe. One the
 //!   player can't make is faded; hovering one says what it takes, how
 //!   much of each they have, and what will be made first.
 //! - **Left click** crafts one, **right click** five, **Shift** as many as
@@ -91,7 +93,11 @@ pub struct CraftQueue(pub Vec<CraftView>);
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 #[require(ListFilter)]
-pub struct RecipeGrid;
+pub struct RecipeGrid {
+    /// Whether the tiles it shows aren't those it would lay out now: held
+    /// while the pointer is over it, laid out afresh once it leaves.
+    pub stale: bool,
+}
 
 /// One hand recipe in the grid, by its id. Its [`ItemSlot`] shows what it
 /// makes, faded if the player can't.
@@ -177,7 +183,7 @@ pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
             ..default()
         },
         slot + gap,
-        (Name::new("Recipes"), RecipeGrid),
+        (Name::new("Recipes"), RecipeGrid::default()),
         |_| {},
     );
     panel
@@ -274,40 +280,59 @@ fn shown_recipes(
 }
 
 /// Fills new grids, and keeps them in step with what the player carries
-/// and the search.
+/// and the search. While the pointer is over a grid its tiles hold still,
+/// so clicking one again crafts the same recipe: a recipe that can no
+/// longer be made fades where it is, and the tiles are laid out afresh
+/// once the pointer leaves ([`RecipeGrid::stale`]).
 fn refresh_recipes(
     mut commands: Commands,
     theme: Res<UiTheme>,
     content: Res<Content>,
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
-    grids: Query<(Entity, Ref<ListFilter>, Option<&Children>), With<RecipeGrid>>,
-    mut entries: Query<(&mut RecipeEntry, &mut ItemSlot)>,
+    mut grids: Query<(Entity, &mut RecipeGrid, Ref<ListFilter>, Option<&Children>)>,
+    mut entries: Query<(&mut RecipeEntry, &mut ItemSlot, &Hovered)>,
 ) {
     let Some(inventory) = player else {
         return;
     };
-    for (grid, filter, children) in &grids {
+    for (grid, mut state, filter, children) in &mut grids {
+        let children: Vec<Entity> = children.map(|c| c.to_vec()).unwrap_or_default();
+        let hovered = children
+            .iter()
+            .any(|&child| entries.get(child).is_ok_and(|(.., hovered)| hovered.get()));
         let fresh = filter.is_changed() || content.is_changed();
-        if !fresh && !inventory.is_changed() {
+        let settle = state.stale && !hovered;
+        if !fresh && !settle && !inventory.is_changed() {
             continue;
         }
         let have = craftable_items(&inventory);
         let wanted = shown_recipes(&content, &filter, &have);
-        let children: Vec<Entity> = children.map(|c| c.to_vec()).unwrap_or_default();
         let same = children.len() == wanted.len()
             && children.iter().zip(&wanted).all(|(&child, (entry, _))| {
                 entries
                     .get(child)
-                    .is_ok_and(|(there, _)| there.recipe == entry.recipe)
+                    .is_ok_and(|(there, ..)| there.recipe == entry.recipe)
             });
-        if same {
-            for (&child, (entry, slot)) in children.iter().zip(wanted) {
-                if let Ok((mut there, mut there_slot)) = entries.get_mut(child) {
-                    there.set_if_neq(entry);
-                    there_slot.set_if_neq(slot);
+        if same || (hovered && !fresh) {
+            // In place: the same tiles, each faded or not as it is now.
+            for &child in &children {
+                let Ok((entry, mut slot, _)) = entries.get_mut(child) else {
+                    continue;
+                };
+                let faded = content.recipe(&entry.recipe).is_none_or(|recipe| {
+                    crafting::craftable(&content, &have, recipe) == Craftable::No
+                });
+                if slot.faded != faded {
+                    slot.faded = faded;
                 }
             }
+            if state.stale != !same {
+                state.stale = !same;
+            }
             continue;
+        }
+        if state.stale {
+            state.stale = false;
         }
         for child in children {
             commands.entity(child).despawn();
@@ -841,6 +866,66 @@ mod tests {
             shown
                 .iter()
                 .all(|(entry, _)| entry.recipe.starts_with("fixture:sticks"))
+        );
+    }
+
+    fn view(id: u32, item: ItemState, blocked: bool) -> CraftView {
+        CraftView {
+            id,
+            item,
+            count: 1,
+            making: item,
+            ticks: 5,
+            total: 10,
+            ticks_left: 25,
+            blocked,
+        }
+    }
+
+    /// The screen's queue row shows each job; the hotbar's copy (not to be
+    /// clicked) only the first and how many more, clear of the hotbar. The
+    /// heading says how long they've left, or that the first waits for
+    /// room.
+    #[test]
+    fn the_queue_shows_its_jobs() {
+        let stone = fixture().default_item("fixture:stone").unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .insert_resource(CraftQueue(
+                (0..3).map(|id| view(id, stone, false)).collect(),
+            ))
+            .add_systems(Update, ((show_queue, fill_queue).chain(), show_time_left));
+        let screen = app.world_mut().spawn(QueueRow).id();
+        let hud = app.world_mut().spawn((QueueRow, Pickable::IGNORE)).id();
+        let label = app.world_mut().spawn((TimeLeft, Text::default())).id();
+        app.update();
+        let shown = |app: &mut App, row: Entity| -> (usize, Vec<String>) {
+            let world = app.world();
+            let children: Vec<Entity> = world
+                .get::<Children>(row)
+                .map(|c| c.to_vec())
+                .unwrap_or_default();
+            let jobs = children
+                .iter()
+                .filter(|&&c| world.get::<QueueHolder>(c).is_some())
+                .count();
+            let more = children
+                .iter()
+                .filter(|&&c| world.get::<QueueMore>(c).is_some())
+                .map(|&c| world.get::<Text>(c).unwrap().0.clone())
+                .collect();
+            (jobs, more)
+        };
+        assert_eq!(shown(&mut app, screen), (3, vec![]));
+        assert_eq!(shown(&mut app, hud), (1, vec!["+2".to_owned()]));
+        assert_eq!(app.world().get::<Text>(label).unwrap().0, "3.8 s left");
+        app.world_mut().resource_mut::<CraftQueue>().0[0].blocked = true;
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(label).unwrap().0,
+            "Waiting for room in your inventory"
         );
     }
 

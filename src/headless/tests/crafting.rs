@@ -116,3 +116,21 @@ fn the_queue_cancels() {
     assert!(app.world().resource::<CraftQueue>().0.is_empty());
     assert_eq!(inventory(&mut app).count(stone), before);
 }
+
+/// Creative has no crafting: the server queues nothing a creative player
+/// asks for, and takes nothing.
+#[test]
+fn creative_crafts_nothing() {
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    let before = inventory(&mut app);
+    app.world_mut().write_message(defaria_client::net::ToServer(
+        defaria_core::net::ClientMessage::Craft {
+            recipe: PICKAXE.into(),
+            count: 1,
+        },
+    ));
+    run_more(&mut app, "wait 5");
+    assert!(app.world().resource::<CraftQueue>().0.is_empty());
+    assert_eq!(inventory(&mut app), before);
+}

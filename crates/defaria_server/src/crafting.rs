@@ -245,10 +245,13 @@ impl CraftingQueue {
             return false;
         }
         if step.last {
-            // What it gives, and, as the job's last, what's left over.
+            // What it gives, and, as the job's last, what's left over
+            // once it's used what it takes of what the job made.
             let mut weight = weight_of(content, &step.outputs);
             if job.steps.len() == 1 {
-                weight += weight_of(content, &job.made);
+                let mut left = job.made.clone();
+                take(&mut left, &step.from_job);
+                weight += weight_of(content, &left);
             }
             if inventory
                 .spare_weight(content)
@@ -261,12 +264,7 @@ impl CraftingQueue {
         job.blocked = false;
         job.ticks = 0;
         let step = job.steps.pop_front().expect("checked");
-        for &(item, count) in &step.from_job {
-            if let Some((_, held)) = job.made.iter_mut().find(|(there, _)| *there == item) {
-                *held = held.saturating_sub(count);
-            }
-        }
-        job.made.retain(|&(_, count)| count > 0);
+        take(&mut job.made, &step.from_job);
         let mut changed = false;
         if step.last {
             give_back(content, inventory, &step.outputs);
@@ -283,6 +281,16 @@ impl CraftingQueue {
         }
         changed
     }
+}
+
+/// Takes `taken` out of `items`.
+fn take(items: &mut Items, taken: &Items) {
+    for &(item, count) in taken {
+        if let Some((_, held)) = items.iter_mut().find(|(there, _)| *there == item) {
+            *held = held.saturating_sub(count);
+        }
+    }
+    items.retain(|&(_, count)| count > 0);
 }
 
 /// What `items` weigh together, in kilograms.

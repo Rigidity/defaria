@@ -245,6 +245,26 @@ fn leftovers_wait_for_room_too() {
     assert_eq!(inventory.count(items.pickaxe), 1);
 }
 
+/// Room for exactly what the job gives, the pickaxe and the true
+/// leftovers (2 planks, 2 sticks), is enough: what the last step uses up
+/// of what the job made isn't counted.
+#[test]
+fn leftovers_are_weighed_after_the_last_step() {
+    let content = fixture();
+    let items = items(content);
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    queue.request(content, &mut inventory, PICKAXE, 1);
+    let weight = |item, count| ItemStack::new(item, count).weight(content);
+    let gives = weight(items.pickaxe, 1) + weight(items.planks, 2) + weight(items.sticks, 2);
+    inventory.max_weight = Some(inventory.weight(content) + gives);
+    for _ in 0..100 {
+        queue.tick(content, &mut inventory);
+    }
+    assert!(queue.jobs.is_empty(), "{:?}", queue.views());
+    assert_eq!(inventory.count(items.pickaxe), 1);
+}
+
 /// Switching to creative cancels the queue, giving back what it took.
 #[test]
 fn creative_cancels_the_queue() {

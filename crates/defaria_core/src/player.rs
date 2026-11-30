@@ -1472,6 +1472,20 @@ pub mod tests {
         run(&mut app, 0.5);
         assert!(!self::player(&app, other).flying);
         assert!(body(&app, other).position.y < 7.0, "it falls");
+        // Asking to fly as it falls doesn't stop its fall either.
+        app.world_mut()
+            .get_mut::<Body>(other)
+            .unwrap()
+            .teleport(DVec3::new(4.5, 7.0, 8.5));
+        run(&mut app, 0.15);
+        let falling = body(&app, other).velocity.y;
+        assert!(falling < -1.0, "{falling}");
+        app.world_mut()
+            .get_mut::<Controls>(other)
+            .unwrap()
+            .toggle_fly = true;
+        run(&mut app, STEP.as_secs_f64());
+        assert!(body(&app, other).velocity.y < falling, "still falling");
     }
 
     /// The local player's eyes look along its [`Look`], and only the yaw
