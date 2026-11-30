@@ -1166,11 +1166,13 @@ impl LevelJob {
             wake: std::mem::take(&mut self.wake),
             ..default()
         };
+        // (Stacks as they are now, if it stopped for a later tick.)
+        let mut now = Plan::default();
         for (start, moved) in std::mem::take(&mut self.levelled) {
             if self.paused
                 && moved
                     .iter()
-                    .any(|m| !as_found(cells, kind, &m.column, m.head))
+                    .any(|m| !as_found(cells, kind, &mut now, &m.column))
             {
                 done.wake.push(start);
                 continue;
@@ -1222,21 +1224,15 @@ impl LevelJob {
     }
 }
 
-/// Whether `column` of `kind`, to rise or fall to `head`, is still as it
-/// was found: its fluid in every cell from its floor to its top, as much
-/// as there was, and the cells it would rise into still open.
-fn as_found(cells: &impl CellView, kind: BlockState, column: &Column, head: i64) -> bool {
-    let mut held = 0;
-    for y in column.floor.y..=column.top {
-        match cells.cell(column.floor.with_y(y)) {
-            Some(Cell::Fluid(k, amount, _)) if k == kind => held += amount as i64,
-            _ => return false,
-        }
-    }
-    let top = (head - 1).div_euclid(UNIT) as i32;
-    held == column.head - column.base
-        && (column.top + 1..=top)
-            .all(|y| matches!(cells.cell(column.floor.with_y(y)), Some(Cell::Open(_))))
+/// Whether `found`, a column of `kind`, is still as it was: the same
+/// stack, as high, with as much in it, standing on as much of its floor's
+/// cell, with as much room above it (a slab put in it, or over it, changes
+/// that).
+fn as_found(cells: &impl CellView, kind: BlockState, plan: &mut Plan, found: &Column) -> bool {
+    column(cells, kind, plan, found.floor).is_some_and(|now| {
+        (now.floor, now.top, now.base, now.head, now.room)
+            == (found.floor, found.top, found.base, found.head, found.room)
+    })
 }
 
 #[cfg(test)]

@@ -2828,7 +2828,10 @@ settles, and agrees with `might_move`.
   hole in its bed has flow ticks of at most about 40 ms (130 when each
   region was searched in one tick) and costs half the flow it did. A
   body found before the job stopped for a later tick, any of whose
-  columns changed meanwhile, is left to level the next step. A channel
+  columns changed meanwhile (its fluid, or its room: a slab put in it or
+  over it), is left to level the next step. A levelling that comes later
+  than a step's interval after the last moves as far as that many steps
+  would (at most four). A channel
   off a lake 200 across fills in about 5 s, a tenth slower than off a
   pond. (Levelling big bodies only every other step halved the drain's
   cost too, but slowed that channel to 8 s.) A body bigger than a region settles a region at a time,

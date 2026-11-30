@@ -537,7 +537,8 @@ struct Queue {
     rounds: u32,
     /// The bodies found nearly level lately (see [`pool::Calm`]).
     calm: pool::Calm,
-    /// Seconds since its last step began.
+    /// Seconds since its last step's bodies levelled: how far the next
+    /// step's move (see `pool::LevelJob::run`).
     since: f32,
 }
 
@@ -551,9 +552,6 @@ struct Step {
     /// Its levelling, once its cells are visited, which may take a few
     /// ticks (see `pool::LevelJob`).
     levelling: Option<pool::LevelJob>,
-    /// Seconds from when the step before it began to when its bodies
-    /// level: how far they move (see `pool::LevelJob::run`).
-    seconds: f32,
     /// Visits so far: each cell is visited twice, to fall and then to plan
     /// its spreading.
     visited: usize,
@@ -722,9 +720,6 @@ impl Simulation {
             queue.clock = (queue.clock + seconds).min(interval * 2.0);
             let mut left = queue.per_tick;
             queue.since += seconds;
-            if let Some(step) = &mut queue.step {
-                step.seconds += seconds;
-            }
             while stepped < budget {
                 if queue.step.is_none() {
                     if queue.clock < interval || (queue.next.is_empty() && queue.bodies.is_empty())
@@ -732,11 +727,7 @@ impl Simulation {
                         break;
                     }
                     queue.clock -= interval;
-                    let since = std::mem::take(&mut queue.since);
                     queue.start_step();
-                    // (From when the last step began: one late for a big
-                    // body's levelling moves its bodies that much further.)
-                    queue.step.as_mut().expect("started").seconds = since - seconds;
                     let step = queue.step.as_ref().expect("started");
                     let share = step.visits() as f32 * (seconds / interval).min(1.0);
                     queue.per_tick = (share.ceil() as usize).max(1);
@@ -750,7 +741,6 @@ impl Simulation {
                     if step.levelling.is_none() {
                         begin_levelling(&*cells, kind, step, sea, limits, round);
                     }
-                    let step_seconds = step.seconds;
                     let Step {
                         changes, levelling, ..
                     } = step;
@@ -758,15 +748,18 @@ impl Simulation {
                         world: &*cells,
                         changes,
                     };
-                    // (A step that's taken longer than its interval moves its
-                    // bodies as far as that many would have.)
-                    let took = (step_seconds / interval).max(1.0);
+                    // (Levelling that's come later than a step's interval
+                    // after the last, as a big body's spread over ticks
+                    // does, moves its bodies as far as that many steps
+                    // would have; at most a few, after a stall.)
+                    let took = (queue.since / interval).clamp(1.0, 4.0);
                     let job = levelling.as_mut().expect("begun");
                     let Some(levelled) =
                         job.run(&layer, flow, took, &mut queue.calm, &mut level_left)
                     else {
                         break;
                     };
+                    queue.since = 0.0;
                     let step = queue.step.take().expect("started");
                     finish_step(
                         cells,
@@ -3139,6 +3132,89 @@ pub mod tests {
         }
         settle(&mut grid, &mut sim, 400);
         assert!(grid.cells == before, "settled, but moved when woken");
+    }
+
+    /// A lake 20 across with a layer over its west half, woken at one
+    /// cell, its levelling spread over ticks by a budget of one: a slab
+    /// put in it (`edit`) once its levelling has paused three ticks loses
+    /// none of its water. (A column whose room a slab changed was levelled
+    /// as if it hadn't, and lost what didn't fit.)
+    fn slab_while_paused(edit: Cell, at: IVec3) {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(19, 3, 19));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(19, 0, 19));
+        for x in 0..10 {
+            for z in 0..20 {
+                grid.set(IVec3::new(x, 1, z), Cell::Fluid(WATER, 400, FULL_FLUID));
+            }
+        }
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::new(9, 1, 10));
+        let total = grid.total(WATER);
+        let paused = |sim: &Simulation| {
+            sim.queues
+                .get(&WATER)
+                .and_then(|queue| queue.step.as_ref())
+                .is_some_and(|step| step.levelling.is_some())
+        };
+        let mut paused_ticks = 0;
+        for _ in 0..4000 {
+            sim.tick(&mut grid, fluids, 0.05, 1);
+            paused_ticks += paused(&sim) as usize;
+            if paused_ticks == 3 {
+                grid.set(at, edit);
+                sim.wake_around(&grid, at);
+                paused_ticks += 1;
+            }
+            if paused_ticks > 3 && sim.active() == 0 {
+                break;
+            }
+        }
+        assert!(paused_ticks > 3, "its levelling paused");
+        assert_eq!(grid.total(WATER), total, "none lost or made");
+    }
+
+    #[test]
+    fn a_slab_put_in_a_lake_while_its_levelling_is_paused_keeps_its_water() {
+        // In a column's top cell, keeping the water that fits in it.
+        slab_while_paused(
+            Cell::Fluid(WATER, 400, FULL_FLUID / 2),
+            IVec3::new(9, 1, 11),
+        );
+        // In the air a column would rise into.
+        slab_while_paused(Cell::Open(FULL_FLUID / 2), IVec3::new(10, 1, 11));
+    }
+
+    /// A lake bigger than a region, tilted, levelled over several ticks a
+    /// search (a small budget) still flattens in a few seconds: each
+    /// levelling moves it as far as the steps it took would have.
+    #[test]
+    fn a_big_lake_levelled_over_many_ticks_flattens_soon() {
+        let flatten = |budget: usize| {
+            let size = 180;
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(size - 1, 2, size - 1));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 0, size - 1));
+            for x in 0..size {
+                for z in 0..size {
+                    let top = if x < size / 2 { 600 } else { 200 };
+                    grid.set(IVec3::new(x, 1, z), Cell::Fluid(WATER, top, FULL_FLUID));
+                }
+            }
+            let mut sim = Simulation::default();
+            sim.wake(&grid, IVec3::new(size / 2, 1, size / 2));
+            let corner = |grid: &Grid| grid.amount(IVec3::new(size - 1, 1, size - 1));
+            let mut time = 0.0;
+            while corner(&grid) < 350 {
+                sim.tick(&mut grid, fluids, 1.0 / 64.0, budget);
+                time += 1.0 / 64.0;
+                assert!(time < 60.0, "never flattened at {budget}");
+            }
+            time
+        };
+        // (Levelled as often as each search took, it took 16 s.)
+        let spread = flatten(1024);
+        assert!(spread < 6.0, "flattened in {spread} s");
     }
 
     /// A big lake feeding a channel levels a region of it a few ticks at a

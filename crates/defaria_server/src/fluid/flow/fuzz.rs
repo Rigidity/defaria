@@ -13,7 +13,10 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use defaria_core::{content::BlockState, perlin::splitmix64};
+use defaria_core::{
+    content::{BlockState, FULL_FLUID},
+    perlin::splitmix64,
+};
 
 use super::pool::{Limits, SeaLevel};
 use super::tests::{Grid, WATER, fluids};
@@ -158,11 +161,12 @@ fn scene(rng: &mut Rng) -> (Grid, Vec<IVec3>) {
 }
 
 /// One edit, as the server makes it: a block placed (pushing its fluid
-/// aside) or broken, a cell loaded or unloaded, or water poured. Returns
-/// what it lost and what it added.
+/// aside) or broken, a slab put in a cell (keeping what fits, pushing the
+/// rest aside) or broken out of one, a cell loaded or unloaded, or water
+/// poured. Returns what it lost and what it added.
 fn edit(grid: &mut Grid, sim: &mut Simulation, rng: &mut Rng, open: &[IVec3]) -> (u64, u64) {
     let pos = rng.pick(open);
-    match rng.below(4) {
+    match rng.below(5) {
         0 if !grid.unloaded.contains(&pos) => {
             let cell = grid.cell(pos);
             grid.cells.insert(pos, Cell::Closed);
@@ -198,6 +202,27 @@ fn edit(grid: &mut Grid, sim: &mut Simulation, rng: &mut Rng, open: &[IVec3]) ->
             grid.set(pos, Cell::Fluid(WATER, amount, room));
             sim.wake_around(grid, pos);
             (0, amount as u64)
+        }
+        4 if !grid.unloaded.contains(&pos) => {
+            let half = FULL_FLUID / 2;
+            let (cell, lost) = match grid.cell(pos) {
+                Some(Cell::Open(FULL_FLUID)) => (Cell::Open(half), 0),
+                Some(Cell::Open(room)) => (Cell::Open(FULL_FLUID.max(room)), 0),
+                Some(Cell::Fluid(kind, amount, FULL_FLUID)) => {
+                    let kept = amount.min(half);
+                    grid.cells.insert(pos, Cell::Fluid(kind, kept, half));
+                    let (deleted, into) = push_aside(grid, pos, kind, amount - kept);
+                    for at in into {
+                        sim.wake_around(grid, at);
+                    }
+                    (Cell::Fluid(kind, kept, half), deleted as u64)
+                }
+                Some(Cell::Fluid(kind, amount, _)) => (Cell::Fluid(kind, amount, FULL_FLUID), 0),
+                _ => return (0, 0),
+            };
+            grid.cells.insert(pos, cell);
+            sim.wake_around(grid, pos);
+            (lost, 0)
         }
         _ => (0, 0),
     }
