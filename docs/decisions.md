@@ -2793,15 +2793,20 @@ random scenes (edits, budgets and step lengths) conserves fluid,
 settles, and agrees with `might_move`.
 
 **What's wrong with it.**
-- **Big lakes are slower.** A lake levelling moves every column of it a
-  step, and each column moved steps again, so a lake 100 across keeps its
-  whole surface active while it feeds a channel, saturating the tick
-  budget: it fills one 60 long in 12 to 20 s, against 7 s for a lake 30
-  across (40 s for one 100 across and 5 deep). A lake 130 across opened
-  into a quarry dug below its bed fills it slower than `main` at first
-  (136 blocks at 5 s against 334; 834 at 30 s against 899), with flow
-  ticks up to 90 ms. Not waking the columns inside a body was tried, but
-  a body could then stop part-way levelled.
+- **Big bodies cost CPU, not time.** A channel fills as fast off a lake
+  200 across as off a pond 30 across (about 4.5 s for one 60 long):
+  levelling wakes only a body's edges (where it meets walls with
+  openings, drops, other fluid and the regions past it), and carries one
+  stack of it to the next step to level it on, so a big body's steps stay
+  small. (Waking every column levelling set filled the next step with the
+  whole surface, spread it over many ticks, and a lake 130 across filled
+  the channel in 16 s.) But levelling still looks at the whole body (up to
+  a region) each step it moves: a lake 130 across feeding a channel costs
+  about 1.2 s of flow over those 5 s, in steps of 10 to 30 ms, against
+  0.1 s for the pond. A pond fills a channel a little slower than when
+  links inside it ran too (4.7 s against 3.6). Keeping bodies found
+  between steps would cut the cost, at the price of keeping them in step
+  with every edit.
 - **Seas make and lose fluid.** A pump or a cut draws on the sea for
   free, and what's poured in is lost. Only water at the planet's sea
   level is a sea; a big lake elsewhere levels a region at a time,

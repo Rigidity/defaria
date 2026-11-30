@@ -41,6 +41,12 @@
 //! fluid that takes made or lost (and counted, in
 //! [`TickReport::from_seas`] and [`TickReport::into_seas`]).
 //!
+//! What levelling sets inside a body (a column with its body's fluid, or
+//! walls, on all four sides) wakes nothing: only levelling moves fluid
+//! there, and a stack of each body that moved is carried to the next step
+//! to level it on ([`pool::Levelled::wake`]). So a big body's steps are as
+//! small as its edges, and it fills a channel as fast as a pond does.
+//!
 //! - A film thinner than the fluid's `film` doesn't spread onto dry
 //!   ground, but runs over an edge however thin: at least a quarter of
 //!   what's above a lip goes over it a step. A film on the ground spreads
@@ -80,7 +86,9 @@ pub mod stack;
 
 pub use stack::Plan;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
+
+use bevy::platform::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
@@ -478,9 +486,10 @@ const LOOKS_PER_VISIT: usize = 8;
 /// Which cells step when.
 ///
 /// Only **active** cells step: ones that changed, or whose neighbours did,
-/// since the last step (see [`affected_by`]). Settled fluid isn't active, so
-/// it costs nothing, however much of it there is. Each fluid steps at its
-/// own `rate`.
+/// since the last step (see [`affected_by`]), but for what levelling set
+/// inside a body; and bodies carried over to level on. Settled fluid isn't
+/// active, so it costs nothing, however much of it there is. Each fluid
+/// steps at its own `rate`.
 ///
 /// A step's changes are kept aside until the step is done and then made
 /// all at once, so the world (and what's drawn) only ever shows whole
@@ -508,6 +517,9 @@ pub struct Simulation {
 struct Queue {
     /// Active cells, for the next step.
     next: HashSet<IVec3>,
+    /// Stacks of bodies to level in the next step, though none of their
+    /// cells is active (see `pool::Levelled::wake`).
+    bodies: HashSet<IVec3>,
     /// The step under way, if one is.
     step: Option<Step>,
     /// Seconds toward the next step.
@@ -527,6 +539,8 @@ struct Queue {
 struct Step {
     /// Its cells, bottom up.
     cells: Vec<IVec3>,
+    /// Stacks of bodies it levels though none of their cells is in it.
+    bodies: Vec<IVec3>,
     /// Visits so far: each cell is visited twice, to fall and then to plan
     /// its spreading.
     visited: usize,
@@ -539,8 +553,10 @@ struct Step {
 }
 
 impl Step {
+    /// Its visits: two a cell, or one to level its bodies if it has no
+    /// cells.
     fn visits(&self) -> usize {
-        self.cells.len() * 2
+        (self.cells.len() * 2).max(1)
     }
 }
 
@@ -643,7 +659,14 @@ impl Simulation {
     pub fn active(&self) -> usize {
         self.queues
             .values()
-            .map(|queue| queue.next.len() + queue.step.as_ref().map_or(0, |s| s.cells.len()))
+            .map(|queue| {
+                queue.next.len()
+                    + queue.bodies.len()
+                    + queue
+                        .step
+                        .as_ref()
+                        .map_or(0, |s| s.cells.len() + s.bodies.len())
+            })
             .sum()
     }
 
@@ -681,7 +704,8 @@ impl Simulation {
             let mut left = queue.per_tick;
             while stepped < budget {
                 if queue.step.is_none() {
-                    if queue.clock < interval || queue.next.is_empty() {
+                    if queue.clock < interval || (queue.next.is_empty() && queue.bodies.is_empty())
+                    {
                         break;
                     }
                     queue.clock -= interval;
@@ -695,8 +719,10 @@ impl Simulation {
                 }
                 let step = queue.step.as_mut().expect("started");
                 let count = step.cells.len();
-                let pos = step.cells[step.visited % count];
-                if step.visited < count {
+                if count == 0 {
+                    // Only bodies to level: no cells to visit.
+                } else if step.visited < count {
+                    let pos = step.cells[step.visited];
                     let layer = Layer {
                         world: &*cells,
                         changes: &step.changes,
@@ -705,6 +731,7 @@ impl Simulation {
                         apply(&*cells, &mut step.changes, falls);
                     }
                 } else {
+                    let pos = step.cells[step.visited % count];
                     let Step {
                         changes,
                         plan,
@@ -735,6 +762,7 @@ impl Simulation {
                         flow,
                         step,
                         &mut queue.next,
+                        &mut queue.bodies,
                         sea,
                         queue.rounds,
                         &mut queue.calm,
@@ -751,8 +779,9 @@ impl Simulation {
         for cell in changed.drain(..) {
             self.wake_around(cells, cell);
         }
-        self.queues
-            .retain(|_, queue| !queue.next.is_empty() || queue.step.is_some());
+        self.queues.retain(|_, queue| {
+            !queue.next.is_empty() || !queue.bodies.is_empty() || queue.step.is_some()
+        });
         TickReport {
             stepped,
             active: self.active(),
@@ -767,7 +796,13 @@ impl Queue {
     fn start_step(&mut self) -> &Step {
         let mut cells: Vec<IVec3> = self.next.drain().collect();
         cells.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
-        self.step.insert(Step { cells, ..default() })
+        let mut bodies: Vec<IVec3> = self.bodies.drain().collect();
+        bodies.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
+        self.step.insert(Step {
+            cells,
+            bodies,
+            ..default()
+        })
     }
 }
 
@@ -784,6 +819,7 @@ fn finish_step(
     fluid: &Fluid,
     mut step: Step,
     next: &mut HashSet<IVec3>,
+    bodies: &mut HashSet<IVec3>,
     sea: Option<pool::SeaLevel>,
     round: u32,
     calm: &mut pool::Calm,
@@ -809,6 +845,8 @@ fn finish_step(
     let mut into: Vec<IVec3> = step.changes.keys().copied().collect();
     into.sort_by_key(|p| (p.y, p.x, p.z));
     starts.extend(into);
+    // (And the bodies left to level from the last step.)
+    starts.extend(step.bodies.iter().copied());
     // Started from a different place each step, so when big bodies use up
     // a step's levelling (see `pool::MOST_A_STEP`), each gets its turn.
     if !starts.is_empty() {
@@ -816,6 +854,14 @@ fn finish_step(
         starts.rotate_left(turn);
     }
     let levelled = pool::level_bodies_calmly(&layer, kind, fluid, starts, sea, calm, round);
+    // Cells only levelling set, inside their bodies, wake nothing (see
+    // `pool::Levelled::quiet`).
+    let quiet: HashSet<IVec3> = levelled
+        .quiet
+        .iter()
+        .filter(|&&pos| !step.changes.contains_key(&pos))
+        .copied()
+        .collect();
     for (pos, cell) in levelled.writes {
         change(&*cells, &mut step.changes, pos, cell);
     }
@@ -832,6 +878,7 @@ fn finish_step(
             on_top(was, now, current)
         }) else {
             next.extend(step.cells);
+            bodies.extend(step.bodies);
             return;
         };
         writes.push((pos, current, merged));
@@ -842,11 +889,14 @@ fn finish_step(
         }
         // Even fluid that ended as it began moved: it fell and was refilled,
         // say, and will again.
-        changed.push(pos);
+        if !quiet.contains(&pos) {
+            changed.push(pos);
+        }
     }
     report.from_seas += levelled.from_seas;
     report.into_seas += levelled.into_seas;
     next.extend(levelled.waiting);
+    bodies.extend(levelled.wake);
     report.reacted += step
         .meetings
         .into_iter()
@@ -2955,6 +3005,54 @@ pub mod tests {
         }
     }
 
+    /// A lake `size` across and 2 deep, at rest, and a channel 3 wide and
+    /// 60 long dug off it to its bed: when the channel holds nine tenths of
+    /// what it will (none if not in a minute), and how many cells flow
+    /// visited.
+    pub fn channel_off_a_lake(size: i32) -> (Option<f32>, usize) {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, 3, size - 1));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        let z = size / 2;
+        let (from, to) = (IVec3::new(size, 0, z - 1), IVec3::new(size + 59, 3, z + 1));
+        grid.open(from, to);
+        let area = (size * size + 180) as f32;
+        let level = 2.0 * (size * size) as f32 / area;
+        let want = 0.9 * 180.0 * level;
+        // The lake at rest, the channel just dug: what that wakes.
+        let mut sim = Simulation::default();
+        for y in 0..4 {
+            for dz in -1..=1 {
+                sim.wake_around(&grid, IVec3::new(size, y, z + dz));
+            }
+        }
+        let dt = 1.0 / 64.0;
+        let (mut time, mut filled) = (0.0, None);
+        let total = grid.total(WATER);
+        let mut visits = 0;
+        while time < 60.0 && filled.is_none() {
+            visits += sim.tick(&mut grid, fluids, dt, 4096).stepped;
+            time += dt;
+            if blocks_in(&grid, from, to) >= want {
+                filled = Some(time);
+            }
+        }
+        assert_eq!(grid.total(WATER), total);
+        (filled, visits)
+    }
+
+    /// A channel fills as fast off a lake bigger than a region as off a
+    /// pond: levelling a body wakes only its edges, so a big one's steps
+    /// don't spread over many ticks. (Waking its whole surface, a lake 130
+    /// across filled the channel in 16 s, a pond 30 across in 4.)
+    #[test]
+    fn a_channel_fills_as_fast_off_a_big_lake_as_off_a_pond() {
+        let (pond, _) = channel_off_a_lake(24);
+        let (lake, _) = channel_off_a_lake(140);
+        let (pond, lake) = (pond.unwrap(), lake.unwrap());
+        assert!(lake <= pond * 1.15, "pond {pond} s, lake {lake} s");
+    }
+
     /// The water in the box from `min` to `max`, both included, in blocks.
     pub fn blocks_in(grid: &Grid, min: IVec3, max: IVec3) -> f32 {
         let mut total = 0;
@@ -3191,6 +3289,26 @@ mod tuning {
                 g1.0, g1.3, g5.0, g5.1, g5.3
             );
             println!("  drain: rises {} settled {:?}", drain.2, drain.1);
+        }
+    }
+
+    /// A channel 3 wide and 60 long opened off lakes of different sizes,
+    /// 2 deep: how long until it holds nine tenths of what it will, and
+    /// what flow cost. `LAKES=30,130` picks the sizes.
+    #[test]
+    #[ignore]
+    fn channel_off_lakes_of_any_size() {
+        let sizes: Vec<i32> = std::env::var("LAKES")
+            .ok()
+            .map(|s| s.split(',').map(|n| n.parse().unwrap()).collect())
+            .unwrap_or(vec![30, 60, 100, 130, 200]);
+        for size in sizes {
+            let start = std::time::Instant::now();
+            let (filled, visits) = channel_off_a_lake(size);
+            println!(
+                "lake {size}: channel nine tenths full at {filled:?} s, {:.0} ms of flow, {visits} visits",
+                start.elapsed().as_secs_f64() * 1000.0
+            );
         }
     }
 }

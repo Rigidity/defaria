@@ -26,7 +26,9 @@
 //! as fast as a pond fills a channel, and the sea stays flat, as seas are
 //! in most games: it's the one place fluid is made or lost.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
+
+use bevy::platform::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
@@ -99,6 +101,9 @@ struct Found {
     /// Whether it joins stacks a region levelled already this step took:
     /// it's part of a bigger body.
     bordered: bool,
+    /// The columns of the body just past it (in its frontier, or taken
+    /// already this step), each with the index of the column it joins.
+    past: Vec<(usize, Column)>,
 }
 
 impl Column {
@@ -173,6 +178,7 @@ fn find(
         cells: first.cells(),
         frontier: Vec::new(),
         bordered: false,
+        past: Vec::new(),
     };
     let mut queue = VecDeque::from([first]);
     while let Some(here_column) = queue.pop_front() {
@@ -196,7 +202,12 @@ fn find(
                     y += 1;
                     continue;
                 }
-                let Some(other) = column(cells, kind, plan, there) else {
+                // (A column found already isn't worked out again.)
+                let known = plan
+                    .stack(cells, kind, there)
+                    .and_then(|stack| index.get(&plan.stack_at(stack).floor))
+                    .map(|&i| found.columns[i]);
+                let Some(other) = known.or_else(|| column(cells, kind, plan, there)) else {
                     // (Its stack, if it's one, goes on up from here.)
                     y = plan
                         .stack(cells, kind, there)
@@ -212,12 +223,14 @@ fn find(
                 }
                 if taken.contains(&other.floor) {
                     found.bordered = true;
+                    found.past.push((here, other));
                     continue;
                 }
                 let next = match index.get(&other.floor) {
                     Some(&next) => next,
                     None if found.cells >= reach => {
                         found.frontier.push(other);
+                        found.past.push((here, other));
                         continue;
                     }
                     None => {
@@ -397,16 +410,32 @@ fn toward_sea(columns: &[&Column], level: i64, share: f32) -> Option<Vec<i64>> {
     (heads.iter().zip(columns).any(|(&head, c)| head != c.head)).then_some(heads)
 }
 
+/// A column of a body that moves in a step.
+#[derive(Debug, Clone, Copy)]
+struct Moved {
+    column: Column,
+    /// Its new surface.
+    head: i64,
+    /// Whether it moved toward a sea's level (making or losing fluid)
+    /// rather than its own body's.
+    sea: bool,
+    /// Whether it's inside its group: its group's columns on all four
+    /// sides, and no drop or open space beside it. Only levelling moves
+    /// fluid in it, so what it's set to wakes nothing (see
+    /// [`Levelled::quiet`]).
+    inside: bool,
+}
+
 /// The new surface of each column of `found` that moves this step, a share
-/// `share` of the way, and whether it moved toward a sea's level (making
-/// or losing fluid) rather than its own body's.
+/// `share` of the way.
 fn level_found(
     found: &Found,
     kind: BlockState,
     share: f32,
     ripple: i64,
     sea: Option<SeaLevel>,
-) -> Vec<(Column, i64, bool)> {
+    walled: impl Fn(&Column, IVec3) -> bool,
+) -> Vec<Moved> {
     // A region of a body too big to level at once is the sea if it's the
     // sea's fluid and some of the body just past it stands at the sea's
     // surface (where it's undisturbed); its level is the sea's. (A big
@@ -473,13 +502,30 @@ fn level_found(
             None => (level_group(&columns, share), false),
         };
         if let Some(heads) = heads {
-            moved.extend(
-                columns
-                    .into_iter()
-                    .copied()
-                    .zip(heads)
-                    .map(|(c, h)| (c, h, sea)),
-            );
+            let ours: HashSet<usize> = members.iter().copied().collect();
+            // (The body past a region counts: it's the body's fluid,
+            // which the regions it's in level.)
+            let inside = |i: usize| {
+                let c = &found.columns[i];
+                let beside = |side: IVec3| {
+                    let xz = (c.floor + side).xz();
+                    found.neighbours[i]
+                        .iter()
+                        .any(|&n| ours.contains(&n) && found.columns[n].floor.xz() == xz)
+                        || found
+                            .past
+                            .iter()
+                            .any(|&(from, past)| from == i && past.floor.xz() == xz)
+                };
+                !(c.drop || c.open_bottom || c.heap)
+                    && SIDES.iter().all(|&side| beside(side) || walled(c, side))
+            };
+            moved.extend(members.iter().zip(heads).map(|(&i, head)| Moved {
+                column: found.columns[i],
+                head,
+                sea,
+                inside: inside(i),
+            }));
         }
     }
     moved
@@ -595,7 +641,15 @@ pub fn would_level(
         plan.levels.insert(floor, false);
         return false;
     };
-    let levels = !level_found(&found, kind, share(fluid), fluid.ripple as i64, plan.sea).is_empty();
+    let levels = !level_found(
+        &found,
+        kind,
+        share(fluid),
+        fluid.ripple as i64,
+        plan.sea,
+        |_, _| false,
+    )
+    .is_empty();
     plan.levels
         .extend(found.columns.iter().map(|c| (c.floor, levels)));
     levels
@@ -641,6 +695,15 @@ pub struct Levelled {
     pub into_seas: u64,
     /// Stacks of bodies left alone this step (see [`Calm`]), to step again.
     pub waiting: Vec<IVec3>,
+    /// The cells of `writes` inside their bodies (see [`Moved::inside`]):
+    /// nothing but levelling moves fluid there, so setting them wakes
+    /// nothing. (Waking them filled the next step with a whole lake's
+    /// surface, which spread it over many ticks: a big lake filled a
+    /// channel several times slower than a pond.)
+    pub quiet: HashSet<IVec3>,
+    /// A stack of each body that moved, to step again: it finds the body,
+    /// so it levels on though its inside wasn't woken.
+    pub wake: Vec<IVec3>,
 }
 
 /// Levels each body of `kind` one of `starts` (cells of its stacks) is part
@@ -674,6 +737,7 @@ pub fn level_bodies_calmly(
     // The stacks looked at so far, each levelled at most once a step.
     let mut taken: HashSet<IVec3> = HashSet::new();
     let mut levelled = Vec::new();
+    let mut wake = Vec::new();
     let mut plan = Plan::default();
     let mut levelled_cells = 0;
     for start in starts {
@@ -703,13 +767,26 @@ pub fn level_bodies_calmly(
         let big = !found.frontier.is_empty() || found.bordered;
         if big && spent {
             taken.extend(found.columns.iter().map(|c| c.floor));
+            // Its turn comes in a later step.
+            wake.push(start);
             continue;
         }
         taken.extend(found.columns.iter().map(|c| c.floor));
         if big {
             levelled_cells += found.cells;
         }
-        let moved = level_found(&found, kind, share, fluid.ripple as i64, sea);
+        // A side of a column walled from its floor up to its ceiling, so
+        // nothing flows through it (unloaded counts: flow waits for it).
+        let walled = |c: &Column, side: IVec3| {
+            let ceiling = (c.base + c.room).div_euclid(UNIT) as i32;
+            (c.floor.y..ceiling.max(c.top + 1)).all(|y| {
+                matches!(
+                    cells.cell(c.floor.with_y(y) + side),
+                    Some(Cell::Closed) | None
+                )
+            })
+        };
+        let moved = level_found(&found, kind, share, fluid.ripple as i64, sea, walled);
         // A body bigger than a small one, found level or nearly (no more
         // than a few of its columns more than an eighth of a block off, as when
         // it only feeds a leak, or a leak was just stopped): left alone a
@@ -728,20 +805,48 @@ pub fn level_bodies_calmly(
             * share;
         let busy = moved
             .iter()
-            .filter(|&&(c, head, _)| (head - c.head).abs() as f32 > stirred)
+            .filter(|m| (m.head - m.column.head).abs() as f32 > stirred)
             .count();
         if found.cells > SMALL && busy <= CALM_BUSY {
             let until = round.wrapping_add(calm_steps(share));
             let around = found.columns.iter().chain(&found.frontier);
             calm.0.extend(around.map(|c| (c.floor, until)));
         }
+        // A stack of it, to level it on next step (its inside isn't woken).
+        if !moved.is_empty() {
+            wake.push(found.columns[0].floor);
+        }
+        // And of the body past it, if that stands apart from it by more
+        // than a ripple now: that region's turn levels them together (the
+        // columns between aren't woken, so links don't).
+        let heads: HashMap<IVec3, i64> = moved.iter().map(|m| (m.column.floor, m.head)).collect();
+        let apart = found
+            .past
+            .iter()
+            .map(|&(from, past)| {
+                let edge = found.columns[from];
+                let head = heads.get(&edge.floor).copied().unwrap_or(edge.head);
+                ((past.head - head).abs(), past.floor)
+            })
+            .filter(|&(gap, _)| gap > fluid.ripple as i64)
+            .max_by_key(|&(gap, floor)| (gap, std::cmp::Reverse(key(floor))));
+        if let Some((_, floor)) = apart {
+            wake.push(floor);
+        }
         levelled.extend(moved);
     }
     let mut done = Levelled {
         waiting,
+        wake,
         ..default()
     };
-    for (column, head, sea) in levelled {
+    for moved in levelled {
+        let Moved {
+            column,
+            head,
+            sea,
+            inside,
+        } = moved;
         if head == column.head {
             continue;
         }
@@ -764,6 +869,9 @@ pub fn level_bodies_calmly(
             };
             if cell != Some(now) {
                 done.writes.push((pos, now));
+                if inside {
+                    done.quiet.insert(pos);
+                }
                 if sea {
                     let was = match cell {
                         Some(Cell::Fluid(_, amount, _)) => amount,

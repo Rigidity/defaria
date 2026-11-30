@@ -10,7 +10,7 @@
 //! depends only on the two columns, so it's the same link from either
 //! side, and is planned once a step by its [`LinkKey`].
 
-use std::collections::{HashMap, HashSet};
+use bevy::platform::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
