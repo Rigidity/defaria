@@ -289,15 +289,18 @@ fn run_recipe_hooks(
     }
 }
 
-/// A recipe as a table: `{ id, type, ticks, energy }`, `energy` what it
+/// A recipe as a table: `{ id, tags, ticks, energy }`, `energy` what it
 /// uses (or, negative, makes) over its time.
 fn recipe_table(lua: &Lua, content: &Content, id: &str) -> mlua::Result<mlua::Table> {
     let table = lua.create_table()?;
     table.raw_set("id", id)?;
     if let Some(recipe) = content.recipe(id) {
-        table.raw_set("type", recipe.kind.as_str())?;
+        table.raw_set(
+            "tags",
+            lua.create_sequence_from(recipe.tags.iter().cloned())?,
+        )?;
         table.raw_set("ticks", recipe.ticks)?;
-        table.raw_set("energy", recipe.energy as f64 - recipe.generates() as f64)?;
+        table.raw_set("energy", recipe.uses() as f64 - recipe.generates() as f64)?;
     }
     Ok(table)
 }

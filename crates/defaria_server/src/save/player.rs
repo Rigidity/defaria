@@ -46,7 +46,8 @@ pub struct PlayerFile {
     /// where new players do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<SavedPosition>,
-    /// Creative or survival.
+    /// Creative or survival: what they play in when they come back.
+    /// Every file this build writes has it.
     #[serde(default)]
     pub game_mode: GameMode,
     /// The hotbar slot in hand, from 0.

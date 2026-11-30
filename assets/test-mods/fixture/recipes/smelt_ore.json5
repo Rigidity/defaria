@@ -2,11 +2,13 @@
 // in: one recipe for each `#ore` material, skipping those (coal) that
 // have no ingot.
 {
-  type: "smelting",
+  tags: ["smelting"],
   materials: { ore: "#ore" },
-  inputs: [{ item: "stone", when: { ore: "{ore}" } }],
+  inputs: [
+    { item: "stone", when: { ore: "{ore}" } },
+    // Joules over seconds: 500 W.
+    { energy: 2000 },
+  ],
   outputs: [{ item: "ingot", properties: { metal: "{ore}" } }],
-  // Joules over seconds: 500 W.
-  energy: 2000,
   time: 4,
 }

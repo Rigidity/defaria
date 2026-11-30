@@ -1,0 +1,9 @@
+// Three blocks of rock cut into four stairs of it, by hand: a stair is
+// three quarters of a block.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}" }, count: 3 }],
+  outputs: [{ item: "stairs(stone)", properties: { rock: "{rock}" }, count: 4 }],
+  time: 1,
+}

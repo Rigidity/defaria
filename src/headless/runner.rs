@@ -55,6 +55,11 @@ pub struct HeadlessPlugin {
 impl Plugin for HeadlessPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME_TIME))
+            // New players fly, as scenarios expect (the game's start in
+            // survival).
+            .insert_resource(defaria_server::inventory::player::NewPlayerMode(
+                defaria_core::game_mode::GameMode::Creative,
+            ))
             .insert_resource(ScriptRunner {
                 commands: self.script.commands.clone().into(),
                 settling: Some(0),

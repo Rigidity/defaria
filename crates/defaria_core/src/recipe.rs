@@ -71,7 +71,7 @@ impl RecipeProgress {
         let running = self.recipe.as_ref().and_then(|id| content.recipe(id));
         match running {
             Some(recipe) if self.ticks < recipe.ticks => {
-                share(recipe.energy, self.ticks, recipe.ticks)
+                share(recipe.uses(), self.ticks, recipe.ticks)
             }
             None if self.status == RecipeStatus::NoEnergy => self.start_cost,
             _ => 0,
@@ -116,7 +116,7 @@ impl BlockEntityPart for RecipeProgress {
             return Some(progress);
         };
         match content.recipe(id) {
-            Some(recipe) if recipe.kind == progress.spec.kind => {
+            Some(recipe) if recipe.runs_on(&progress.spec.tags) => {
                 let ticks = u32::try_from(table.get("ticks")?.as_int()?).ok()?;
                 progress.recipe = Some(id.clone());
                 progress.total = recipe.ticks;

@@ -1,0 +1,12 @@
+// A pickaxe with a head of plain rock (no ore in it) and a handle of
+// sticks, by hand: one for each rock and wood.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock", wood: "#wood" },
+  inputs: [
+    { item: "stone", when: { rock: "{rock}", ore: "none" }, count: 3 },
+    { item: "stick", when: { wood: "{wood}" }, count: 2 },
+  ],
+  outputs: [{ item: "pickaxe", properties: { head: "{rock}", handle: "{wood}" } }],
+  time: 1,
+}

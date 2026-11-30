@@ -1,0 +1,8 @@
+// A block of rock cuts into two vertical slabs of it, by hand.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}" } }],
+  outputs: [{ item: "vertical_slab(stone)", properties: { rock: "{rock}" }, count: 2 }],
+  time: 0.5,
+}

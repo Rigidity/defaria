@@ -26,7 +26,7 @@ assets/mods/<folder>/
   items/             items (blocks get one automatically)
   categories/        headings items are listed under in the inventory
   networks/          kinds of network conduits form
-  recipes/           what recipe machines take, make and need
+  recipes/           what recipes take and make, and who makes them
   reactions/         what fluids do where they meet
   features/          things the terrain generator puts in the world: trees
   planets/           worlds: their ground, seas, land, trees and sky
@@ -1341,7 +1341,7 @@ machine does with what it holds.
     slots: { input: 1, output: 1 },
     // Its state while it works; the defaults when it stops.
     active_state: { lit: "true" },
-    // The recipes it runs (see Recipes).
+    // The recipes it runs, by tag (see Recipes).
     recipes: "baking",
   },
 }
@@ -1391,12 +1391,14 @@ Every field is optional; `machine: {}` is a machine with nothing.
   machine has while working, set by the engine and undone when it stops. Its
   other properties (`facing`) stay as they are.
 - **`recipes`**: makes it a recipe machine, running the
-  [recipes](#recipes) of this type. The short form takes inputs from the
-  slot group and tank called `input` and puts outputs in those called
+  [recipes](#recipes) with any of these tags: a tag, or a list of them
+  (`["smelting", "baking"]`). The short forms take inputs from the slot
+  group and tank called `input` and put outputs in those called
   `output`; the long form names its own, slot groups and tanks alike:
-  `recipes: { type: "combustion", inputs: ["fuel"], outputs: [] }` (a
-  name that's both a slot group and a tank means both). A recipe machine
-  uses energy for its recipes itself, so it has no `energy.use`.
+  `recipes: { tags: "combustion", inputs: ["fuel"], outputs: [] }` (a
+  name that's both a slot group and a tank means both; `tags` is a tag
+  or a list). A recipe machine uses energy for its recipes itself, so it
+  has no `energy.use`.
 - **`filter`**, on an item port: the items it passes, by **`items`** (item
   ids) and **`materials`** (material ids, or tags as `"#metal"`; an item
   passes if one of its material properties is one). An item passes if it
@@ -1417,7 +1419,7 @@ wide for the window wrap onto more lines), a bar per
 tank and one for its energy with their numbers under them, each under
 its name with the first letter capitalised (name them to read well:
 `input`, `fuel`). The player's items go into a recipe machine's input
-slot groups (only what one of its type's recipes takes; see
+slot groups (only what one of the recipes it runs takes; see
 [Recipes](#recipes)), or any group of another machine, and come out of
 any slot. Dropped on a slot, they go into that slot's group first (any
 group but a recipe machine's outputs), so a group no recipe names, which
@@ -1773,35 +1775,43 @@ takes no more, and the items wait where they are.
 
 ## Recipes
 
-`recipes/<name>.json5`: something a recipe machine does. A machine with
-`recipes` (see [Machines](#machines)) runs those of its type: it takes
-the inputs from its input slots and tanks, uses energy from its buffer
-over the recipe's time, and puts the outputs in its output slots and
-tanks. Its input slot groups take only items that one of its type's
-recipes takes, whatever puts them there, so nothing sits in a furnace
-that it can't smelt.
+`recipes/<name>.json5`: what a recipe takes and makes, and who makes
+it, by its **tags**: every machine whose `recipes` (see
+[Machines](#machines)) names one of them, and the player, by hand, if
+it's tagged `hand` (see [Crafting](#crafting)). A recipe machine takes
+the inputs from its input slots and tanks, draws its energy inputs from
+its buffer over the recipe's time, and puts the outputs in its output
+slots and tanks, or its buffer. Its input slot groups take only items
+that one of its recipes takes, whatever puts them there, so nothing sits
+in a furnace that it can't smelt.
 
 ```json5
 // recipes/smelt_sand.json5
 {
-  type: "smelting",                 // run by machines with `recipes: "smelting"`
-  inputs: [{ item: "soil", when: { soil: "sand", turf: "none" } }],
+  tags: ["smelting"],               // run by machines with `recipes: "smelting"`
+  inputs: [
+    { item: "soil", when: { soil: "sand", turf: "none" } },
+    { energy: 1500 },               // joules, drawn evenly over its time
+  ],
   outputs: [{ item: "glass" }],
-  energy: 1500,                     // joules, drawn evenly over its time
   time: 3,                          // seconds
 }
 ```
 
-- **`type`** is a plain name (lowercase letters, digits and `_`), not an
-  id: any mod's recipes of a type run in every machine of that type, so a
-  mod's `smelting` recipes work in another mod's furnace.
-- **`inputs`** (at least one) are each an item or a fluid:
+- **`tags`**: a tag or a list of them (at least one), each a plain name
+  (lowercase letters, digits and `_`), not an id: any mod's recipes with
+  a tag run in every machine that runs it, so a mod's `smelting` recipes
+  work in another mod's furnace. One recipe can have several, so a crate
+  tagged `["hand", "assembling"]` is made by hand or in an assembler.
+- **`inputs`** (at least one) are each an item, a fluid or energy:
   - `{ item, when, count }`: `count` (default 1, at most 64) of an item.
     **`when`** says what its properties must be, as a variant's `when`
     does (see [Conditions](#conditions)); properties it leaves out can be
     anything, so `{ item: "log" }` takes a log of any wood.
   - `{ fluid, amount }`: `amount` blocks of a fluid (a block with
     `fluid`), as little as a thousandth.
+  - `{ energy }`: joules drawn from the machine's buffer, evenly over the
+    recipe's time.
 - **`outputs`** are each an item, a fluid or energy:
   - `{ item, properties, count }`: `count` of an item, with these
     property values and the rest at its defaults;
@@ -1809,9 +1819,8 @@ that it can't smelt.
   - `{ energy }`: joules made into the machine's buffer, evenly over the
     recipe's time. This is how a generator works: its recipes burn fuel
     into energy.
-- **`energy`**: joules it uses, evenly over its time; 0 if left out.
 - **`time`**: how long it takes, in seconds, counted in network ticks (20
-  a second).
+  a second). Crafting by hand takes it too.
 
 **Materials.** `materials` names materials the inputs and outputs use:
 the recipe is made once for each combination, with `{name}` in them
@@ -1822,11 +1831,10 @@ into it, and coal (an `#ore` but not a `#metal`) makes no recipe:
 ```json5
 // recipes/smelt_ore.json5
 {
-  type: "smelting",
+  tags: ["smelting"],
   materials: { ore: "#ore" },       // a material, `#tag` or a list of them
-  inputs: [{ item: "stone", when: { ore: "{ore}" } }],
+  inputs: [{ item: "stone", when: { ore: "{ore}" } }, { energy: 2000 }],
   outputs: [{ item: "ingot", properties: { metal: "{ore}" } }],
-  energy: 2000,
   time: 4,
 }
 ```
@@ -1836,8 +1844,8 @@ materials: `defaria:smelt_ore[ore=defaria:iron]`. A recipe none of whose
 combinations work is an error.
 
 Once everything has loaded, a recipe machine that can't run any recipe
-of its type is an error naming the block and why for each recipe: none
-of the type at all, items or fluids with no input or output slot group or
+with its tags is an error naming the block and why for each recipe:
+none with them at all, items or fluids with no input or output slot group or
 tank of the machine's to take or hold them, more of a fluid than its
 tanks for it hold together, inputs or outputs needing more tanks (one
 fluid each) than the machine has for them, or more slots (64 of one kind
@@ -1846,10 +1854,11 @@ slot groups have slots, energy with no buffer or nothing to fill it (no
 `consume` or `store` energy port with a `max_in`, and no `generate` or
 `max_generate`), or
 more energy in one tick than the buffer holds. A machine that can run
-only some of them, and a recipe type no machine runs, are warnings.
+only some of them, and a recipe no machine runs that isn't a `hand`
+recipe, are warnings.
 
 **Running.** On each network tick, a machine that isn't running a recipe
-tries its type's recipes in order (each mod's by id, mods in load order)
+tries the recipes with its tags in order (each mod's by id, mods in load order)
 and starts the first whose inputs it holds, whose outputs would fit, and
 whose first tick of energy it can pay for (and, for a generator, has room
 for). It takes the inputs then. Each tick it pays its share of the
@@ -1860,6 +1869,32 @@ straight away. The machine is in its `active_state` while it holds a
 recipe, running or waiting for energy or room, so it doesn't blink while
 power is short. Whatever put the inputs in its slots
 and tanks (a player, a tube, a pipe, a script), it runs on them the same.
+
+## Crafting
+
+A recipe tagged `hand` is one the player makes by hand, in survival,
+from the inventory screen: from what they carry, with no grid. It takes
+and gives only items (fluids or energy in one are an error) and gives
+at least one. The screen shows one slot per recipe file, each of its
+material combinations that the player can make (the first, faded, when
+they can make none), with its first item output; hovering one says what
+it takes, how many of each they have, and how many they can make.
+Clicking crafts one (right click five, Shift as many as they can, or
+ten of a `unique` item, each of which is its own inventory entry).
+
+Ingredients that are missing but that another hand recipe makes are made
+first, as in Factorio: the first hand recipe (in load order) that makes
+them and that the player has what it takes for, its own missing
+ingredients made first too, up to 12 recipes deep; a recipe isn't made
+to make its own ingredients. A request takes everything it needs from
+the player at once and joins the end of their crafting queue, which
+makes one recipe after another, each taking its `time`. What a recipe
+asked for makes goes to the player as it's made, waiting while it
+doesn't fit (their weight limit); what was made along the way and not
+used goes to them at the end. Cancelling from the queue gives back what
+was taken, as does switching to creative, which has no crafting. The
+queue isn't saved: a player saved with one is saved with what it took
+given back.
 
 ## Reactions
 

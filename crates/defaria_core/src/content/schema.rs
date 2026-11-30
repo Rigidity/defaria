@@ -576,8 +576,8 @@ pub struct MachineDef {
     /// defaults.
     #[serde(default)]
     pub active_state: BTreeMap<String, String>,
-    /// The recipes it runs: a recipe type, or `{ type, inputs, outputs }`
-    /// naming where it takes and puts things.
+    /// The recipes it runs: a recipe tag or a list of them, or
+    /// `{ tags, inputs, outputs }` naming where it takes and puts things.
     #[serde(default)]
     pub recipes: Option<MachineRecipesDef>,
     /// Creative and test machines: keeps a slot group full of an item,
@@ -586,11 +586,12 @@ pub struct MachineDef {
     pub emits: Option<EmitsDef>,
 }
 
-/// A machine's `recipes`: the type of recipe it runs, and the slot groups
-/// and tanks it takes inputs from and puts outputs in.
+/// A machine's `recipes`: the tags of the recipes it runs (any recipe with
+/// one of them), and the slot groups and tanks it takes inputs from and
+/// puts outputs in.
 #[derive(Debug, Clone)]
 pub struct MachineRecipesDef {
-    pub kind: String,
+    pub tags: Vec<String>,
     /// Slot groups and tanks, by name. Left out, whichever are called
     /// `input`.
     pub inputs: Option<Vec<String>>,
@@ -601,21 +602,21 @@ pub struct MachineRecipesDef {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 struct MachineRecipesSpec {
-    #[serde(rename = "type")]
-    kind: String,
+    tags: OneOrMany,
     #[serde(default)]
     inputs: Option<Vec<String>>,
     #[serde(default)]
     outputs: Option<Vec<String>>,
 }
 
-/// `recipes/<name>.json5`: what a recipe machine takes, makes and needs.
+/// `recipes/<name>.json5`: what a recipe takes and makes, and who makes
+/// it: machines whose `recipes` name one of its tags, and the player, by
+/// hand, for one tagged `hand`.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeDef {
-    /// Which machines run it: those with `recipes` of this type.
-    #[serde(rename = "type")]
-    pub kind: String,
+    /// Which machines run it: those whose `recipes` name one of these.
+    pub tags: OneOrMany,
     /// Names for materials, each a material, `#tag` or a list of them. The
     /// recipe is made once for each combination, with `{name}` in the
     /// inputs and outputs filled with the material's id.
@@ -624,14 +625,12 @@ pub struct RecipeDef {
     pub inputs: Vec<RecipeInputDef>,
     #[serde(default)]
     pub outputs: Vec<RecipeOutputDef>,
-    /// The energy it uses, in joules, drawn evenly over its time.
-    #[serde(default)]
-    pub energy: u64,
     /// How long it takes, in seconds.
     pub time: f32,
 }
 
-/// One of a recipe's inputs: some of an item, or an amount of a fluid.
+/// One of a recipe's inputs: some of an item, an amount of a fluid, or
+/// energy.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeInputDef {
@@ -649,6 +648,10 @@ pub struct RecipeInputDef {
     /// How much of the fluid, in blocks.
     #[serde(default)]
     pub amount: Option<f32>,
+    /// Joules drawn from the machine's energy buffer, evenly over the
+    /// recipe's time.
+    #[serde(default)]
+    pub energy: Option<u64>,
 }
 
 /// One of a recipe's outputs: some of an item, an amount of a fluid, or
@@ -1741,11 +1744,19 @@ impl Forms for ConnectionsDef {
 }
 
 impl Forms for MachineRecipesDef {
-    const EXPECTING: &'static str = "a recipe type, or `{ type, inputs, outputs }`";
+    const EXPECTING: &'static str = "a recipe tag, a list of them, or `{ tags, inputs, outputs }`";
 
     fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
         Ok(MachineRecipesDef {
-            kind: value.into(),
+            tags: vec![value.into()],
+            inputs: None,
+            outputs: None,
+        })
+    }
+
+    fn from_seq<'de, A: SeqAccess<'de>>(s: A) -> Result<Self, A::Error> {
+        Ok(MachineRecipesDef {
+            tags: seq(s)?,
             inputs: None,
             outputs: None,
         })
@@ -1754,7 +1765,7 @@ impl Forms for MachineRecipesDef {
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
         let spec: MachineRecipesSpec = map(m)?;
         Ok(MachineRecipesDef {
-            kind: spec.kind,
+            tags: spec.tags.values().to_vec(),
             inputs: spec.inputs,
             outputs: spec.outputs,
         })

@@ -47,8 +47,8 @@ pub struct Machine {
 /// outputs: indices into [`Machine::slots`] and [`Machine::tanks`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MachineRecipes {
-    /// The recipe type, such as `smelting`.
-    pub kind: String,
+    /// It runs the recipes with any of these tags, such as `smelting`.
+    pub tags: Vec<String>,
     pub input_slots: Vec<usize>,
     pub input_tanks: Vec<usize>,
     pub output_slots: Vec<usize>,
@@ -557,7 +557,12 @@ fn machine_recipes(
     tanks: &[(String, Mix, Vec<String>)],
     slots: &[SlotGroupSpec],
 ) -> Result<MachineRecipes, String> {
-    check_namespace(&def.kind).map_err(|error| format!("machine recipe type {error}"))?;
+    if def.tags.is_empty() {
+        return Err("machine `recipes` names no recipe tags".into());
+    }
+    for tag in &def.tags {
+        check_namespace(tag).map_err(|error| format!("machine recipe tag {error}"))?;
+    }
     let uses = machine.energy.as_ref().map(|energy| &energy.uses);
     if uses.is_some_and(|uses| !matches!(uses, Attribute::Fixed(n) if *n == 0.0)) {
         return Err(
@@ -590,7 +595,7 @@ fn machine_recipes(
     let (input_slots, input_tanks) = find(&def.inputs, "input")?;
     let (output_slots, output_tanks) = find(&def.outputs, "output")?;
     Ok(MachineRecipes {
-        kind: def.kind.clone(),
+        tags: def.tags.clone(),
         input_slots,
         input_tanks,
         output_slots,

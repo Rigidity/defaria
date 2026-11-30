@@ -121,7 +121,7 @@ player and on any server.
     flying: false,
     look: { yaw: 0.52, pitch: -0.3 },
   },
-  game_mode: "survival", // or "creative" (the default)
+  game_mode: "survival", // or "creative"; new players start in survival
   active_slot: 2,     // the hotbar slot in hand, 0 to 8
   // Each hotbar slot's item, or null for an empty slot.
   hotbar: ["defaria:dirt", null, "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]"],

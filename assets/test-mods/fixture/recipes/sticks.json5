@@ -1,0 +1,8 @@
+// Two planks split into four sticks of their wood, by hand.
+{
+  tags: ["hand"],
+  materials: { wood: "#wood" },
+  inputs: [{ item: "planks", when: { wood: "{wood}" }, count: 2 }],
+  outputs: [{ item: "stick", properties: { wood: "{wood}" }, count: 4 }],
+  time: 0.5,
+}

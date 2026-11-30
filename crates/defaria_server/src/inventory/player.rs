@@ -20,6 +20,7 @@ use defaria_core::inventory::{
 };
 
 use crate::{
+    crafting::{CraftingQueue, give_back},
     save::player::{
         self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
         SavedStack,
@@ -44,9 +45,22 @@ pub struct PlayerInventoryPlugin;
 impl Plugin for PlayerInventoryPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LeftPlayers>()
+            .init_resource::<NewPlayerMode>()
             .add_observer(equip_new_player)
             .add_observer(save_leaving_player)
             .add_systems(SaveOnExit, save_players);
+    }
+}
+
+/// The game mode a player with no file starts in: survival, but in
+/// headless runs and tests, whose scenarios fly the camera about, creative.
+/// (A player's mode is saved in their file, and they come back in it.)
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewPlayerMode(pub GameMode);
+
+impl Default for NewPlayerMode {
+    fn default() -> Self {
+        Self(GameMode::Survival)
     }
 }
 
@@ -70,6 +84,7 @@ fn equip_new_player(
     content: Res<Content>,
     folder: Option<Res<WorldFolder>>,
     left: Res<LeftPlayers>,
+    mode: Res<NewPlayerMode>,
     mut commands: Commands,
 ) {
     let entity = add.entity;
@@ -90,12 +105,9 @@ fn equip_new_player(
     };
     let Some(saved) = saved else {
         let (inventory, hotbar) = new_player(&content);
-        commands.entity(entity).insert_if_new((
-            inventory,
-            hotbar,
-            ActiveSlot::default(),
-            GameMode::default(),
-        ));
+        commands
+            .entity(entity)
+            .insert_if_new((inventory, hotbar, ActiveSlot::default(), mode.0));
         return;
     };
     let (inventory, hotbar, active) = load(&saved, &content);
@@ -226,13 +238,19 @@ type Saved<'a> = (
     &'a ActiveSlot,
     &'a GameMode,
     Option<(&'a Body, &'a Player, &'a Look)>,
+    Option<&'a CraftingQueue>,
 );
 
 /// A player's file, as they are now.
 fn saved_player(
-    (_, name, inventory, hotbar, active, mode, body): Saved,
+    (_, name, inventory, hotbar, active, mode, body, crafting): Saved,
     content: &Content,
 ) -> PlayerFile {
+    // What's queued isn't saved: what it took is, as if it were cancelled.
+    let mut inventory = inventory.clone();
+    if let Some(crafting) = crafting {
+        give_back(content, &mut inventory, &crafting.refund());
+    }
     PlayerFile {
         name: name
             .map(|name| name.as_str().to_owned())
@@ -242,7 +260,7 @@ fn saved_player(
             flying: player.flying,
             look: Some((*look).into()),
         }),
-        ..save(inventory, hotbar, *active, *mode, content)
+        ..save(&inventory, hotbar, *active, *mode, content)
     }
 }
 
@@ -394,10 +412,37 @@ mod tests {
             let nobody = join(&mut app, None);
             for new in [someone, nobody] {
                 let world = app.world();
-                assert_eq!(world.get::<GameMode>(new), Some(&GameMode::Creative));
+                assert_eq!(world.get::<GameMode>(new), Some(&GameMode::Survival));
                 assert_eq!(world.get::<Body>(new).unwrap().position.x, 1.0);
             }
         }
+    }
+
+    /// A player who leaves while crafting is saved with what their queue
+    /// took given back, and the queue isn't kept.
+    #[test]
+    fn a_player_who_leaves_crafting_keeps_what_it_took() {
+        let mut app = app(None);
+        let content = fixture();
+        let log = content
+            .item("fixture:log")
+            .unwrap()
+            .state(&[("wood", "fixture:oak")])
+            .unwrap();
+        let id = PlayerId([7; 32]);
+        let first = join(&mut app, Some(id));
+        let world = app.world_mut();
+        let mut inventory = world.get::<Inventory>(first).unwrap().clone();
+        let had = inventory.count(log);
+        let mut queue = crate::crafting::CraftingQueue::default();
+        let planks = "fixture:planks[wood=fixture:oak]";
+        assert_eq!(queue.request(content, &mut inventory, planks, 3), 3);
+        assert_eq!(inventory.count(log), had - 3);
+        world.entity_mut(first).insert((inventory, queue));
+        world.despawn(first);
+        let again = join(&mut app, Some(id));
+        let world = app.world();
+        assert_eq!(world.get::<Inventory>(again).unwrap().count(log), had);
     }
 
     /// In a world on disk, every player is saved when the server stops.

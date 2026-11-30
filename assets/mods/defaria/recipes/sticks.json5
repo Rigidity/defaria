@@ -1,0 +1,8 @@
+// A log splits into four sticks of its wood, by hand.
+{
+  tags: ["hand"],
+  materials: { wood: "#wood" },
+  inputs: [{ item: "log", when: { wood: "{wood}" } }],
+  outputs: [{ item: "stick", properties: { wood: "{wood}" }, count: 4 }],
+  time: 0.5,
+}

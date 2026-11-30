@@ -444,6 +444,10 @@ pub struct LocalPlayer;
 #[require(Look, Controls, Transform, Visibility, crate::use_action::UseAction)]
 pub struct Player {
     pub flying: bool,
+    /// Whether it may fly: in creative, not survival (see
+    /// `game_mode::ground_in_survival`). Without it, it stops flying and
+    /// can't start.
+    pub can_fly: bool,
     pub sneaking: bool,
     pub sprinting: bool,
     /// How high the eyes are above the feet: [`EYE_HEIGHT`], or
@@ -460,6 +464,7 @@ impl Default for Player {
     fn default() -> Self {
         Self {
             flying: false,
+            can_fly: true,
             sneaking: false,
             sprinting: false,
             eye_height: EYE_HEIGHT,
@@ -539,8 +544,13 @@ fn move_player(
     }
     if controls.toggle_fly {
         controls.toggle_fly = false;
-        player.flying = !player.flying;
-        body.velocity.y = 0.0;
+        if player.can_fly || player.flying {
+            player.flying = !player.flying;
+            body.velocity.y = 0.0;
+        }
+    }
+    if player.flying && !player.can_fly {
+        player.flying = false;
     }
     let Controls {
         forward: forward_input,
@@ -1425,6 +1435,57 @@ pub mod tests {
             .toggle_fly = true;
         run(&mut app, STEP.as_secs_f64());
         assert!(!self::player(&app, other).flying);
+    }
+
+    /// A player that can't fly (in survival) doesn't start when asked,
+    /// and one flying as it loses the right comes down.
+    #[test]
+    fn only_a_player_who_can_fly_flies() {
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
+        let other = app
+            .world_mut()
+            .spawn((
+                Player {
+                    can_fly: false,
+                    ..default()
+                },
+                Body::new(DVec3::new(4.5, 4.0, 8.5), SIZE, STEP_HEIGHT),
+                Controls {
+                    toggle_fly: true,
+                    ..default()
+                },
+            ))
+            .id();
+        run(&mut app, 0.2);
+        assert!(!self::player(&app, other).flying);
+        assert!(!app.world().get::<Controls>(other).unwrap().toggle_fly);
+        let mut player = app.world_mut().get_mut::<Player>(other).unwrap();
+        player.can_fly = true;
+        player.flying = true;
+        app.world_mut()
+            .get_mut::<Body>(other)
+            .unwrap()
+            .teleport(DVec3::new(4.5, 7.0, 8.5));
+        run(&mut app, 0.1);
+        assert!(self::player(&app, other).flying);
+        app.world_mut().get_mut::<Player>(other).unwrap().can_fly = false;
+        run(&mut app, 0.5);
+        assert!(!self::player(&app, other).flying);
+        assert!(body(&app, other).position.y < 7.0, "it falls");
+        // Asking to fly as it falls doesn't stop its fall either.
+        app.world_mut()
+            .get_mut::<Body>(other)
+            .unwrap()
+            .teleport(DVec3::new(4.5, 7.0, 8.5));
+        run(&mut app, 0.15);
+        let falling = body(&app, other).velocity.y;
+        assert!(falling < -1.0, "{falling}");
+        app.world_mut()
+            .get_mut::<Controls>(other)
+            .unwrap()
+            .toggle_fly = true;
+        run(&mut app, STEP.as_secs_f64());
+        assert!(body(&app, other).velocity.y < falling, "still falling");
     }
 
     /// The local player's eyes look along its [`Look`], and only the yaw

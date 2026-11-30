@@ -56,8 +56,15 @@ impl Plugin for ServerNetPlugin {
                     accept,
                     receive,
                     (
-                        (movement::take_inputs, movement::move_by_inputs).chain(),
-                        apply_intents,
+                        // A new game mode takes effect before the inputs
+                        // after it are stepped, as the client predicts.
+                        (
+                            movement::take_inputs,
+                            apply_intents,
+                            defaria_core::game_mode::ground_in_survival,
+                            movement::move_by_inputs,
+                        )
+                            .chain(),
                         apply_transfers,
                         note_pauses,
                         take_uses.after(movement::move_by_inputs),
@@ -938,7 +945,8 @@ mod tests {
         let state = state.expect("its state was sent");
         let stone = fixture().default_item("fixture:stone").unwrap();
         assert_eq!(state.inventory.count(stone), STARTING_COUNT);
-        assert_eq!(state.game_mode, GameMode::Creative);
+        // New players start in survival.
+        assert_eq!(state.game_mode, GameMode::Survival);
         assert!(app.world().get::<Player>(player).is_some());
     }
 
@@ -1292,7 +1300,8 @@ mod tests {
         let Some(ServerMessage::PlayerState(state)) = sent.last() else {
             unreachable!();
         };
-        assert_eq!(state.game_mode, GameMode::Survival);
+        // From survival, where new players start.
+        assert_eq!(state.game_mode, GameMode::Creative);
     }
 
     /// A client that goes leaves: its player is gone.

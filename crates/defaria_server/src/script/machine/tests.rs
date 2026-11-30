@@ -127,7 +127,7 @@ const OVEN: &str = r#"
 function on_recipe_finished(m, recipe)
     m.data.done += 1
     m.data.last = recipe.id
-    m.data.kind = recipe.type
+    m.data.kind = recipe.tags[1]
     m.data.back += m.slots.output:move(1, "input")
 end
 "#;

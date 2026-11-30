@@ -1,12 +1,12 @@
 //! Creative and survival: whether items are used up.
 //!
-//! - **Survival**: breaking a block puts its item in the breaker's
+//! - **Survival**: no flying (see [`ground_in_survival`]); breaking a block puts its item in the breaker's
 //!   inventory (and a block whose item is too heavy to carry won't break),
 //!   placing one uses it up (and needs one to place), and what's carried is
 //!   capped by weight. A fluid's block (water, lava) isn't placed at all:
 //!   that would make fluid from nothing, so fluid comes only from
 //!   containers (a bucket, see `fluid_container`) and the terrain.
-//! - **Creative**: breaking gives nothing, placing uses nothing up (the
+//! - **Creative**: flying (double-tap Space), breaking gives nothing, placing uses nothing up (the
 //!   hotbar places its items whether you have any or not), there's no
 //!   weight limit, and the inventory screen has the catalog of every item.
 //!
@@ -16,7 +16,8 @@
 //! C switches it while playing (`input::game_mode`), and the server
 //! keeps a player's weight limit in step with it
 //! (`defaria_server::game_mode`). New players start in
-//! creative.
+//! survival (`defaria_server::inventory::player::NewPlayerMode`; headless
+//! runs and tests, in creative), and a player's mode is saved with them.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,20 @@ pub enum GameMode {
 impl GameMode {
     pub fn is_creative(self) -> bool {
         self == Self::Creative
+    }
+}
+
+/// Lets a player fly in creative, and not in survival: one flying when it
+/// switches comes down on its next physics step. Both sides run it, so a
+/// client predicts its player as the server moves it.
+pub fn ground_in_survival(
+    mut players: Query<(&GameMode, &mut crate::player::Player), Changed<GameMode>>,
+) {
+    for (mode, mut player) in &mut players {
+        let can_fly = mode.is_creative();
+        if player.can_fly != can_fly {
+            player.can_fly = can_fly;
+        }
     }
 }
 
@@ -120,6 +135,33 @@ pub fn harvest(
 mod tests {
     use super::*;
     use crate::content::{block, fixture};
+    use crate::player::Player;
+
+    /// A player may fly in creative and not in survival, from the moment
+    /// it has the mode, and as it switches.
+    #[test]
+    fn only_creative_flies() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_systems(Update, ground_in_survival);
+        let survivor = app
+            .world_mut()
+            .spawn((Player::default(), GameMode::Survival))
+            .id();
+        let flier = app
+            .world_mut()
+            .spawn((Player::default(), GameMode::Creative))
+            .id();
+        app.update();
+        let can_fly = |app: &App, entity| app.world().get::<Player>(entity).unwrap().can_fly;
+        assert!(!can_fly(&app, survivor));
+        assert!(can_fly(&app, flier));
+        *app.world_mut().get_mut::<GameMode>(flier).unwrap() = GameMode::Survival;
+        *app.world_mut().get_mut::<GameMode>(survivor).unwrap() = GameMode::Creative;
+        app.update();
+        assert!(!can_fly(&app, flier));
+        assert!(can_fly(&app, survivor));
+    }
 
     #[test]
     fn blocks_break_into_their_items() {

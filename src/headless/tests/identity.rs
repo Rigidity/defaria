@@ -113,11 +113,12 @@ fn an_install_is_the_same_player_across_reconnects_and_restarts() {
     join(&mut game, &address, &data).unwrap();
     assert!(on_server(&mut game, id).is_some(), "joined as its key's id");
 
-    // Somewhere else, in survival.
+    // Somewhere else, in survival, landed on the ground (survival doesn't
+    // fly).
     run(
         &mut game,
         0,
-        "camera 80.5 70 100.5 0 0\nwait 20\nhold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 20",
+        "camera 80.5 70 100.5 0 0\nwait 20\nhold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 300",
     );
     let (mode, _) = on_server(&mut game, id).unwrap();
     assert_eq!(mode, GameMode::Survival);

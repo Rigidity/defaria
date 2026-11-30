@@ -3,6 +3,51 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Recipes are tagged, and the player crafts the `hand` ones (2026-11-30)
+
+**Context.** Recipes had one `type`, which one kind of machine ran, and
+nothing let the player make things by hand. A recipe made both by hand
+and by a machine (an assembler) would have needed two files.
+
+**Decision.** A recipe has `tags`, and a machine runs those with any of
+the tags its `recipes` names. Energy a recipe uses is one of its inputs,
+as energy a generator makes is one of its outputs. The engine names one
+tag, `hand`: the player makes those recipes from the inventory screen in
+survival, from anything they carry (no grid), each taking its `time`.
+Missing ingredients another hand recipe makes are made first, choosing
+the first such recipe in load order that the player can make,
+backtracking to the next when it can't; a request takes everything it
+needs at once and joins the player's queue (`defaria_server::crafting`),
+and cancelling gives it back. The screen shows one slot per recipe file,
+its combinations the player can make, so a pickaxe templated over every
+rock and wood doesn't fill the grid.
+
+**What's wrong with it.**
+- Which recipe makes a missing ingredient is load order, not the
+  player's choice: with two ways to make sticks, the first that works is
+  used, even if the player would rather keep its ingredients.
+- The planner is a depth-first search with a budget (12 deep, 20,000
+  recipes tried a plan), not an optimiser: it can miss a plan that
+  exists when the first ingredients it picks starve a later input.
+- The queue isn't saved; leaving or saving mid-craft keeps what it took,
+  given back, and loses the progress. Switching to creative cancels it
+  the same way, since creative has no crafting screen to see it on.
+- Recipes are open to everyone from the start. The design wants some
+  found or unlocked (ruins holding shortcut recipes), which needs a
+  per-player list of known recipes.
+- Hand recipes are all items; a hand recipe can't need a tool, a
+  workbench nearby, or water.
+- The base game's torch (a stick and leaves) stands in until the game
+  has a fuel to make one from.
+
+**What should replace it.** Recipe choice (a preferred recipe per item,
+or one the player picks from the tooltip), a saved queue, known
+recipes kept per player, and conditions on hand recipes (a block within
+reach) once the content needs them.
+
+**When to revisit.** When the base game has two hand recipes for one
+item, or recipes to unlock.
+
 ## Shapes are block definitions made at load, baked like any block (2026-11-29)
 
 **Context.** Every slab was a file of its own, a copy of its block's
@@ -2109,9 +2154,11 @@ energy. Whatever fills them (a player through a screen, #119; tubes,
 #120; pipes, #113; scripts, #118) must work the same, and their state
 must save with the chunk.
 
-**Decision.** Recipes are data (`recipes/<name>.json5`), each with a
-plain `type` that machines name in `machine.recipes`: types aren't
-namespaced, so any mod's recipes run in any machine of the type. A
+**Decision.** Recipes are data (`recipes/<name>.json5`), each with
+plain `tags` that machines name in `machine.recipes` (originally a
+single `type`; see "Recipes are tagged, and the player crafts the
+`hand` ones" above): tags aren't namespaced, so any mod's recipes run in
+any machine with the tag. A
 recipe with `materials` is baked once per combination, and combinations
 naming something that isn't there are skipped (so coal, an ore with no
 ingot, makes no smelting recipe). A machine tries its type's recipes in

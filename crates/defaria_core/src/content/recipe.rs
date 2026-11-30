@@ -1,5 +1,7 @@
-//! Recipes as content: `recipes/<name>.json5`, what a recipe machine takes,
-//! makes and needs (see "Recipes" in `docs/modding.md`).
+//! Recipes as content: `recipes/<name>.json5`, what a recipe takes and
+//! makes: items, fluids and energy (see "Recipes" in `docs/modding.md`).
+//! Its tags say who makes it: machines whose `recipes` name one of them,
+//! and the player, by hand, for one tagged [`HAND`] (see `crafting`).
 //!
 //! A recipe with `materials` is a template: it's baked once for each
 //! combination of its materials, with `{name}` in its inputs and outputs
@@ -27,15 +29,18 @@ pub struct Recipe {
     /// `defaria:smelt_ore[ore=defaria:iron]`. What a machine's progress is
     /// saved under.
     pub id: String,
-    /// Which machines run it: those whose `recipes` is this type.
-    pub kind: String,
+    /// Who makes it: machines whose `recipes` name one of these, and the
+    /// player for [`HAND`].
+    pub tags: Vec<String>,
     pub inputs: Vec<RecipeInput>,
     pub outputs: Vec<RecipeOutput>,
-    /// Joules it uses, over its time.
-    pub energy: u64,
     /// How long it takes, in network ticks (at least 1).
     pub ticks: u32,
 }
+
+/// The recipe tag the player makes recipes by hand with, from the
+/// inventory screen. Hand recipes take and give only items.
+pub const HAND: &str = "hand";
 
 /// What a recipe takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +49,8 @@ pub enum RecipeInput {
     Item { items: Vec<ItemState>, count: u32 },
     /// `amount` of a fluid, in [`FULL_FLUID`] units, by its block's id.
     Fluid { fluid: String, amount: u64 },
+    /// Joules from the machine's buffer, over the recipe's time.
+    Energy(u64),
 }
 
 /// What a recipe gives.
@@ -67,12 +74,47 @@ impl RecipeInput {
     pub fn takes(&self, item: ItemState) -> bool {
         match self {
             RecipeInput::Item { items, .. } => items.binary_search(&item).is_ok(),
-            RecipeInput::Fluid { .. } => false,
+            RecipeInput::Fluid { .. } | RecipeInput::Energy(_) => false,
         }
     }
 }
 
 impl Recipe {
+    /// The energy it uses, over its time: its energy inputs together.
+    pub fn uses(&self) -> u64 {
+        self.inputs
+            .iter()
+            .map(|input| match input {
+                RecipeInput::Energy(energy) => *energy,
+                RecipeInput::Item { .. } | RecipeInput::Fluid { .. } => 0,
+            })
+            .sum()
+    }
+
+    /// Its file's id: for a templated recipe, the id all its
+    /// combinations share (`defaria:smelt_ore`).
+    pub fn template(&self) -> &str {
+        self.id.split_once('[').map_or(&self.id, |(file, _)| file)
+    }
+
+    /// Whether it has `tag`.
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags.iter().any(|t| t == tag)
+    }
+
+    /// Whether a machine running `tags` runs it.
+    pub fn runs_on(&self, tags: &[String]) -> bool {
+        self.tags.iter().any(|tag| tags.contains(tag))
+    }
+
+    /// Its item outputs, in order.
+    pub fn item_outputs(&self) -> impl Iterator<Item = (ItemState, u32)> + '_ {
+        self.outputs.iter().filter_map(|output| match output {
+            RecipeOutput::Item { item, count } => Some((*item, *count)),
+            _ => None,
+        })
+    }
+
     /// The energy it makes, over its time.
     pub fn generates(&self) -> u64 {
         self.outputs
@@ -98,21 +140,43 @@ impl Content {
         self.recipe_index.get(id).map(|&i| &self.recipes[i])
     }
 
-    /// Every recipe of type `kind`, in load order (each mod's by id): the
-    /// order a machine tries them in.
-    pub fn recipes_of<'a>(&'a self, kind: &str) -> impl Iterator<Item = &'a Recipe> + 'a {
-        self.recipe_types
-            .get(kind)
+    /// Every recipe with one of `tags`, in load order (each mod's by id):
+    /// the order a machine tries them in.
+    pub fn recipes_of<'a>(&'a self, tags: &[String]) -> impl Iterator<Item = &'a Recipe> + use<'a> {
+        // One tag, the usual case, is its list; several are merged from
+        // theirs, each already in load order, so it never scans every
+        // recipe.
+        let list = |tag: &String| self.recipe_tags.get(tag).map_or(&[][..], Vec::as_slice);
+        let (one, merged) = match tags {
+            [tag] => (Some(list(tag)), None),
+            _ => {
+                let mut merged: Vec<usize> = tags.iter().flat_map(list).copied().collect();
+                merged.sort_unstable();
+                merged.dedup();
+                (None, Some(merged))
+            }
+        };
+        let one = one.into_iter().flatten().copied();
+        one.chain(merged.into_iter().flatten())
+            .map(|i| &self.recipes[i])
+    }
+
+    /// Every recipe the player makes by hand ([`HAND`]), in load order.
+    pub fn hand_recipes(&self) -> impl Iterator<Item = &Recipe> + '_ {
+        self.recipe_tags
+            .get(HAND)
             .into_iter()
             .flatten()
             .map(|&i| &self.recipes[i])
     }
 
-    /// Whether some recipe of type `kind` takes `item`.
-    pub fn recipes_take(&self, kind: &str, item: ItemState) -> bool {
-        self.recipe_items
-            .get(kind)
-            .is_some_and(|items| items.binary_search(&item).is_ok())
+    /// Whether some recipe with one of `tags` takes `item`.
+    pub fn recipes_take(&self, tags: &[String], item: ItemState) -> bool {
+        tags.iter().any(|tag| {
+            self.recipe_items
+                .get(tag)
+                .is_some_and(|items| items.binary_search(&item).is_ok())
+        })
     }
 
     /// Whether slot group `group` of `machine` takes `item`: a recipe
@@ -121,7 +185,7 @@ impl Content {
     /// other group takes anything.
     pub fn slot_group_takes(&self, machine: &Machine, group: usize, item: ItemState) -> bool {
         match &machine.recipes {
-            Some(spec) if spec.input_slots.contains(&group) => self.recipes_take(&spec.kind, item),
+            Some(spec) if spec.input_slots.contains(&group) => self.recipes_take(&spec.tags, item),
             _ => true,
         }
     }
@@ -129,18 +193,17 @@ impl Content {
     /// Adds recipes, after every item has loaded.
     pub(super) fn add_recipes(&mut self, recipes: Vec<Recipe>) {
         for recipe in recipes {
-            let taken = self.recipe_items.entry(recipe.kind.clone()).or_default();
-            for input in &recipe.inputs {
-                if let RecipeInput::Item { items, .. } = input {
-                    taken.extend(items);
-                }
-            }
             let index = self.recipes.len();
+            for tag in &recipe.tags {
+                let taken = self.recipe_items.entry(tag.clone()).or_default();
+                for input in &recipe.inputs {
+                    if let RecipeInput::Item { items, .. } = input {
+                        taken.extend(items);
+                    }
+                }
+                self.recipe_tags.entry(tag.clone()).or_default().push(index);
+            }
             self.recipe_index.insert(recipe.id.clone(), index);
-            self.recipe_types
-                .entry(recipe.kind.clone())
-                .or_default()
-                .push(index);
             self.recipes.push(recipe);
         }
         for items in self.recipe_items.values_mut() {
@@ -151,17 +214,18 @@ impl Content {
 }
 
 /// Recipe setups that can never run, once every block and recipe has
-/// loaded: errors for a recipe machine none of whose type's recipes it can
-/// run (or whose type has none), warnings for one that can run only some
-/// of them (another machine of the type may run the rest) and for a recipe
-/// type no machine runs. Each names the block and the recipes.
+/// loaded: errors for a recipe machine none of whose tags' recipes it can
+/// run (or whose tags have none), warnings for one that can run only some
+/// of them (another machine with the tag may run the rest) and for a
+/// recipe no machine runs and the player can't make by hand. Each names
+/// the block and the recipes.
 pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<String>) {
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
-    let mut run = BTreeSet::new();
+    let mut run: BTreeSet<&str> = BTreeSet::from([HAND]);
     for block in &content.blocks {
         let mut problems = BTreeSet::new();
         let mut runs_one = false;
-        let mut kind = None;
+        let mut tags = None;
         for offset in 0..block.state_count {
             let state = BlockState(block.first_state + offset);
             let Some(machine) = content.machine(state) else {
@@ -170,8 +234,8 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
             let Some(spec) = &machine.recipes else {
                 continue;
             };
-            kind = Some(spec.kind.as_str());
-            for recipe in content.recipes_of(&spec.kind) {
+            tags = Some(spec.tags.as_slice());
+            for recipe in content.recipes_of(&spec.tags) {
                 match cannot_run(content, recipe, machine, spec) {
                     Some(why) => {
                         problems.insert(format!("`{}` {why}", recipe.id));
@@ -180,33 +244,45 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
                 }
             }
         }
-        let Some(kind) = kind else {
+        let Some(tags) = tags else {
             continue;
         };
-        run.insert(kind);
+        run.extend(tags.iter().map(String::as_str));
+        let kind = tags
+            .iter()
+            .map(|tag| format!("`{tag}`"))
+            .collect::<Vec<_>>()
+            .join(" or ");
         let problems: Vec<String> = problems.into_iter().collect();
-        if content.recipes_of(kind).next().is_none() {
+        if content.recipes_of(tags).next().is_none() {
             errors.push(format!(
-                "block `{}` runs `{kind}` recipes, and there are none",
+                "block `{}` runs {kind} recipes, and there are none",
                 block.id
             ));
         } else if !runs_one {
             errors.push(format!(
-                "block `{}` can't run any of its `{kind}` recipes: {}",
+                "block `{}` can't run any of its {kind} recipes: {}",
                 block.id,
                 problems.join("; ")
             ));
         } else if !problems.is_empty() {
             warnings.push(format!(
-                "block `{}` can't run some of its `{kind}` recipes: {}",
+                "block `{}` can't run some of its {kind} recipes: {}",
                 block.id,
                 problems.join("; ")
             ));
         }
     }
-    let kinds: BTreeSet<&str> = content.recipes.iter().map(|r| r.kind.as_str()).collect();
-    for kind in kinds.difference(&run) {
-        warnings.push(format!("no machine runs `{kind}` recipes"));
+    let unmade: BTreeSet<String> = content
+        .recipes
+        .iter()
+        .filter(|recipe| !recipe.tags.iter().any(|tag| run.contains(tag.as_str())))
+        .map(|recipe| recipe.tags.join("`, `"))
+        .collect();
+    for tags in unmade {
+        warnings.push(format!(
+            "no machine runs recipes tagged `{tags}`, and they aren't `{HAND}` recipes"
+        ));
     }
     (errors, warnings)
 }
@@ -314,7 +390,7 @@ fn cannot_run(
     }
     // Energy it uses has to get into its buffer: through a port that
     // takes it from a network, or made by the machine itself.
-    if recipe.energy > 0
+    if recipe.uses() > 0
         && let Some(energy) = machine.energy
     {
         let fed = energy.max_in > 0
@@ -330,7 +406,7 @@ fn cannot_run(
         }
     }
     let capacity = machine.energy.map(|energy| energy.capacity);
-    for (energy, what) in [(recipe.energy, "uses"), (recipe.generates(), "makes")] {
+    for (energy, what) in [(recipe.uses(), "uses"), (recipe.generates(), "makes")] {
         let per_tick = energy.div_ceil(recipe.ticks.max(1) as u64);
         match capacity {
             _ if energy == 0 => {}
@@ -387,7 +463,7 @@ fn too_many_kinds(
         .iter()
         .filter_map(|input| match input {
             RecipeInput::Item { items, count } => Some((items, *count)),
-            RecipeInput::Fluid { .. } => None,
+            RecipeInput::Fluid { .. } | RecipeInput::Energy(_) => None,
         })
         .collect();
     let apart = items.iter().enumerate().all(|(i, (a, _))| {
@@ -433,7 +509,7 @@ fn too_many_kinds(
                 .iter()
                 .filter_map(|input| match input {
                     RecipeInput::Fluid { fluid, .. } => Some(fluid.as_str()),
-                    RecipeInput::Item { .. } => None,
+                    RecipeInput::Item { .. } | RecipeInput::Energy(_) => None,
                 })
                 .collect::<BTreeSet<&str>>(),
             "takes",
@@ -487,7 +563,12 @@ pub(super) fn bake_recipe(
     def: &RecipeDef,
     content: &Content,
 ) -> Result<Vec<Recipe>, String> {
-    check_namespace(&def.kind).map_err(|error| format!("recipe type {error}"))?;
+    if def.tags.values().is_empty() {
+        return Err("a recipe needs at least one tag".into());
+    }
+    for tag in def.tags.values() {
+        check_namespace(tag).map_err(|error| format!("recipe tag {error}"))?;
+    }
     if def.inputs.is_empty() {
         return Err("a recipe needs at least one input".into());
     }
@@ -613,14 +694,45 @@ fn bake_one(
         outputs.push(output);
     }
     let ticks = (def.time * TICKS_PER_SECOND as f32).round().max(1.0) as u32;
-    Ok(Recipe {
+    let mut tags: Vec<String> = Vec::new();
+    for tag in def.tags.values() {
+        if !tags.contains(tag) {
+            tags.push(tag.clone());
+        }
+    }
+    let recipe = Recipe {
         id,
-        kind: def.kind.clone(),
+        tags,
         inputs,
         outputs,
-        energy: def.energy,
         ticks,
-    })
+    };
+    if recipe.has_tag(HAND) {
+        check_hand(&recipe).map_err(Miss::Fail)?;
+    }
+    Ok(recipe)
+}
+
+/// Why the player can't make `recipe` by hand, if they can't: hand recipes
+/// take and give only items, and give at least one.
+fn check_hand(recipe: &Recipe) -> Result<(), String> {
+    let items_only = recipe
+        .inputs
+        .iter()
+        .all(|input| matches!(input, RecipeInput::Item { .. }))
+        && recipe
+            .outputs
+            .iter()
+            .all(|output| matches!(output, RecipeOutput::Item { .. }));
+    if !items_only {
+        return Err(format!(
+            "a `{HAND}` recipe takes and gives only items, not fluids or energy"
+        ));
+    }
+    if recipe.item_outputs().next().is_none() {
+        return Err(format!("a `{HAND}` recipe gives at least one item"));
+    }
+    Ok(())
 }
 
 fn at(what: &str, i: usize, miss: Miss) -> Miss {
@@ -679,8 +791,8 @@ fn bake_input(
     values: &[(String, String)],
     content: &Content,
 ) -> Result<RecipeInput, Miss> {
-    match (&def.item, &def.fluid) {
-        (Some(item), None) => {
+    match (&def.item, &def.fluid, def.energy) {
+        (Some(item), None, None) => {
             if def.amount.is_some() {
                 return Err(Miss::Fail("an item has a `count`, not an `amount`".into()));
             }
@@ -690,7 +802,7 @@ fn bake_input(
             );
             Ok(RecipeInput::Item { items, count })
         }
-        (None, Some(name)) => {
+        (None, Some(name), None) => {
             if def.count.is_some() || !def.when.is_empty() {
                 return Err(Miss::Fail(
                     "a fluid has an `amount`, not a `count` or `when`".into(),
@@ -699,7 +811,22 @@ fn bake_input(
             let (fluid, amount) = fluid(name, def.amount, namespace, values, content)?;
             Ok(RecipeInput::Fluid { fluid, amount })
         }
-        _ => Err(Miss::Fail("an input is an `item` or a `fluid`".into())),
+        (None, None, Some(energy)) => {
+            if def.count.is_some() || def.amount.is_some() || !def.when.is_empty() {
+                return Err(Miss::Fail(
+                    "`energy` is a number of joules on its own".into(),
+                ));
+            }
+            if energy == 0 {
+                return Err(Miss::Fail(
+                    "`energy` is 0; use some, or leave it out".into(),
+                ));
+            }
+            Ok(RecipeInput::Energy(energy))
+        }
+        _ => Err(Miss::Fail(
+            "an input is an `item`, a `fluid` or `energy`".into(),
+        )),
     }
 }
 

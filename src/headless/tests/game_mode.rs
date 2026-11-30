@@ -17,8 +17,12 @@ use crate::headless::{Script, run_more, settle, test_game};
 #[test]
 fn breaking_and_placing_round_trip_in_survival() {
     use crate::headless::{Script, run_more, settle, test_game};
-    // A stone in the air, the camera two blocks over it looking down.
-    let script = Script::parse("camera 40.5 123 40.5 0 -90\nwait 2").unwrap();
+    // A stone in the air, the camera standing on a block beside it (so
+    // survival, which doesn't fly, stays put), looking down at it.
+    let script = Script::parse(
+        "camera 40.5 122.62 41.5 0 -65.8\nwait 2\nfill 40 120 41 40 120 41 stone\nwait 2",
+    )
+    .unwrap();
     let mut app = test_game(script);
     settle(&mut app);
     let at = IVec3::new(40, 120, 40);
@@ -60,7 +64,10 @@ fn breaking_and_placing_round_trip_in_survival() {
 #[test]
 fn a_full_inventory_leaves_the_block() {
     use crate::headless::{Script, run_more, settle, test_game};
-    let script = Script::parse("camera 40.5 123 40.5 0 -90\nwait 2").unwrap();
+    let script = Script::parse(
+        "camera 40.5 122.62 41.5 0 -65.8\nwait 2\nfill 40 120 41 40 120 41 stone\nwait 2",
+    )
+    .unwrap();
     let mut app = test_game(script);
     settle(&mut app);
     run_more(&mut app, "fill 40 120 40 40 120 40 glass\nwait 2");
@@ -84,7 +91,10 @@ fn a_full_inventory_leaves_the_block() {
 /// shows dimmed; in creative it places all the same, undimmed.
 #[test]
 fn survival_needs_the_item_to_place() {
-    let script = Script::parse("camera 40.5 123 40.5 0 -90\nwait 2").unwrap();
+    let script = Script::parse(
+        "camera 40.5 122.62 41.5 0 -65.8\nwait 2\nfill 40 120 41 40 120 41 stone\nwait 2",
+    )
+    .unwrap();
     let mut app = test_game(script);
     settle(&mut app);
     let at = IVec3::new(40, 120, 40);
@@ -133,4 +143,37 @@ fn player(app: &mut App) -> (Inventory, GameMode) {
         .query_filtered::<(&Inventory, &GameMode), With<LocalPlayer>>();
     let (inventory, mode) = players.single(app.world()).unwrap();
     (inventory.clone(), *mode)
+}
+
+/// Through the real game: a player flying in creative falls once C puts
+/// it in survival, on the server and as its client predicts, and
+/// double-tapping Space doesn't lift it again.
+#[test]
+fn survival_doesnt_fly() {
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    settle(&mut app);
+    run_more(&mut app, "camera 40.5 123 40.5 0 0\nsettle\nwait 2");
+    let flying = |app: &mut App| {
+        let mut players = app
+            .world_mut()
+            .query_filtered::<(&defaria_core::player::Player, &defaria_core::physics::Body), With<LocalPlayer>>();
+        let (player, body) = players.single(app.world()).unwrap();
+        (player.flying, body.position.y)
+    };
+    let (up, start) = flying(&mut app);
+    assert!(up, "the camera puts it there flying, at {start}");
+    run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 30");
+    assert_eq!(player(&mut app).1, GameMode::Survival);
+    let (up, y) = flying(&mut app);
+    assert!(!up && y < start - 1.0, "it falls: from {start} to {y}");
+    let server = crate::headless::server(&mut app);
+    let mut players = server.query::<&defaria_core::player::Player>();
+    assert!(
+        players
+            .iter(server)
+            .all(|player| !player.flying && !player.can_fly)
+    );
+    // A double tap of Space: still falling.
+    run_more(&mut app, "hold Space 2\nwait 3\nhold Space 2\nwait 10");
+    assert!(!flying(&mut app).0);
 }

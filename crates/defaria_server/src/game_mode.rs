@@ -1,10 +1,10 @@
 //! A player's game mode taking effect on the server: the weight limit
-//! that goes with it. The modes and their rules are
+//! that goes with it, and flying only in creative. The modes and their rules are
 //! `defaria_core::game_mode`.
 
 use bevy::prelude::*;
 use defaria_core::{
-    game_mode::{GameMode, GameModeSystems},
+    game_mode::{GameMode, GameModeSystems, ground_in_survival},
     inventory::{Inventory, player::PLAYER_MAX_WEIGHT},
 };
 
@@ -12,8 +12,10 @@ pub struct GameModePlugin;
 
 impl Plugin for GameModePlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<GameMode>()
-            .add_systems(Update, limit_weight.in_set(GameModeSystems));
+        app.register_type::<GameMode>().add_systems(
+            Update,
+            (limit_weight, ground_in_survival).in_set(GameModeSystems),
+        );
     }
 }
 

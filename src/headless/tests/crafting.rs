@@ -1,0 +1,136 @@
+//! Crafting from the inventory screen in survival, through the whole game:
+//! clicking a recipe queues it on the server, which makes its missing
+//! ingredients first and the item after, and clicking the queue cancels.
+
+use bevy::{prelude::*, ui::UiGlobalTransform};
+use defaria_client::inventory_screen::crafting::{CraftQueue, QueueSlot, RecipeEntry};
+use defaria_core::{
+    content::{Content, ItemState},
+    inventory::Inventory,
+    player::LocalPlayer,
+};
+
+use crate::headless::{Script, run_more, settle, test_game};
+
+const PICKAXE: &str = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:oak]";
+
+fn inventory(app: &mut App) -> Inventory {
+    let mut players = app
+        .world_mut()
+        .query_filtered::<&Inventory, With<LocalPlayer>>();
+    players.single(app.world()).unwrap().clone()
+}
+
+fn item(app: &App, id: &str, values: &[(&str, &str)]) -> ItemState {
+    let content = app.world().resource::<Content>();
+    content.item(id).unwrap().state(values).unwrap()
+}
+
+fn recipe_at(app: &mut App, id: &str) -> Vec2 {
+    let mut entries = app
+        .world_mut()
+        .query::<(&RecipeEntry, &UiGlobalTransform)>();
+    entries
+        .iter(app.world())
+        .find(|(entry, _)| entry.recipe == id)
+        .unwrap_or_else(|| panic!("no recipe `{id}` shown"))
+        .1
+        .translation
+}
+
+fn queue_slot_at(app: &mut App) -> Vec2 {
+    let mut slots = app.world_mut().query::<(&QueueSlot, &UiGlobalTransform)>();
+    let mut found: Vec<(u32, Vec2)> = slots
+        .iter(app.world())
+        .map(|(slot, at)| (slot.0, at.translation))
+        .collect();
+    // The screen's, above the hidden copy beside the hotbar.
+    found.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    found.first().expect("a queued job's slot").1
+}
+
+fn click(button: &str, at: Vec2) -> String {
+    format!("cursor {} {}\nwait 1\nhold {button} 1\nwait 1", at.x, at.y)
+}
+
+/// A survival game with the inventory open.
+fn crafting() -> App {
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 2\nhold KeyE 1\nwait 3",
+    );
+    app
+}
+
+/// Clicking a pickaxe makes the sticks it needs from planks, then the
+/// pickaxe, over their recipes' time; the queue shows it meanwhile.
+#[test]
+fn clicking_a_recipe_crafts_it() {
+    let mut app = crafting();
+    let planks = item(&app, "fixture:planks", &[("wood", "fixture:oak")]);
+    let sticks = item(&app, "fixture:stick", &[("wood", "fixture:oak")]);
+    let pickaxe = item(
+        &app,
+        "fixture:pickaxe",
+        &[("head", "fixture:stone"), ("handle", "fixture:oak")],
+    );
+    let before = inventory(&mut app);
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    // Taken at once: two planks for the sticks.
+    assert_eq!(inventory(&mut app).count(planks), before.count(planks) - 2);
+    let queue = app.world().resource::<CraftQueue>().0.clone();
+    assert_eq!(queue.len(), 1);
+    assert_eq!((queue[0].item, queue[0].count), (pickaxe, 1));
+    assert_eq!(queue[0].making, sticks);
+    // Sticks half a second, the pickaxe a second.
+    run_more(&mut app, "wait 100");
+    let after = inventory(&mut app);
+    assert_eq!(after.count(pickaxe), 1);
+    assert_eq!(after.count(sticks), 2, "the sticks left over");
+    assert!(app.world().resource::<CraftQueue>().0.is_empty());
+}
+
+/// Right click queues five; clicking the queue cancels the last, and
+/// right clicking it the rest, giving back what they took.
+#[test]
+fn the_queue_cancels() {
+    let mut app = crafting();
+    let stone = item(&app, "fixture:stone", &[]);
+    let before = inventory(&mut app).count(stone);
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseRight", at));
+    run_more(&mut app, "wait 2");
+    assert_eq!(inventory(&mut app).count(stone), before - 15);
+    assert_eq!(app.world().resource::<CraftQueue>().0[0].count, 5);
+    let at = queue_slot_at(&mut app);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 2");
+    assert_eq!(app.world().resource::<CraftQueue>().0[0].count, 4);
+    assert_eq!(inventory(&mut app).count(stone), before - 12);
+    run_more(&mut app, &click("MouseRight", at));
+    run_more(&mut app, "wait 2");
+    assert!(app.world().resource::<CraftQueue>().0.is_empty());
+    assert_eq!(inventory(&mut app).count(stone), before);
+}
+
+/// Creative has no crafting: the server queues nothing a creative player
+/// asks for, and takes nothing.
+#[test]
+fn creative_crafts_nothing() {
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    let before = inventory(&mut app);
+    app.world_mut().write_message(defaria_client::net::ToServer(
+        defaria_core::net::ClientMessage::Craft {
+            recipe: PICKAXE.into(),
+            count: 1,
+        },
+    ));
+    run_more(&mut app, "wait 5");
+    assert!(app.world().resource::<CraftQueue>().0.is_empty());
+    assert_eq!(inventory(&mut app), before);
+}

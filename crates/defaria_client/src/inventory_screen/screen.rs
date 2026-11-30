@@ -4,7 +4,8 @@
 //! - E opens and closes it, while no other screen is open; Escape closes it
 //!   too (see [`crate::ui::screen`]).
 //! - In creative, the catalog, on top, lists every item the mods define,
-//!   scrolling when there are more than fit.
+//!   scrolling when there are more than fit. In survival, crafting takes
+//!   its place (see `crafting`).
 //! - Under it, the player's inventory lists what they carry, sorted, with
 //!   how many of each and the weight they carry out of what they can.
 //! - The hotbar below stays where it is and takes part: items are dragged
@@ -163,6 +164,8 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
                         CATALOG_ROWS,
                         Name::new("Catalog"),
                     );
+                } else {
+                    super::crafting::crafting_section(panel, theme);
                 }
                 panel.spawn(heading(
                     theme,
@@ -173,7 +176,7 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
                         theme.text_font(),
                         TextColor(theme.text_dim),
                     ),
-                    if creative { 6.0 } else { 0.0 },
+                    6.0,
                 ));
                 // In survival there's nowhere for the items to go.
                 let sends_to = creative.then_some(ListSource::Catalog);
@@ -194,7 +197,8 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
 /// A weight for people: kilograms, or tonnes from a thousand.
 pub fn format_weight(kilograms: f32) -> String {
     if kilograms < 1000.0 {
-        format!("{} kg", kilograms.round())
+        // An empty sum is -0.0, which would read "-0 kg".
+        format!("{} kg", kilograms.round() + 0.0)
     } else {
         let tonnes = format!("{:.1}", kilograms / 1000.0);
         format!("{} t", tonnes.trim_end_matches(".0"))
@@ -223,5 +227,19 @@ pub fn show_weight(
         if label.0 != text {
             label.0.clone_from(&text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nothing carried reads "0 kg", not "-0 kg" (an empty sum is -0.0).
+    #[test]
+    fn weights_read_well() {
+        assert_eq!(format_weight(-0.0), "0 kg");
+        assert_eq!(format_weight(12.4), "12 kg");
+        assert_eq!(format_weight(2500.0), "2.5 t");
+        assert_eq!(weight_text(0.0, Some(10_000.0)), "0 kg of 10 t");
     }
 }

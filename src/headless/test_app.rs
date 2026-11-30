@@ -255,6 +255,9 @@ pub fn test_server_with(
     server
         .insert_resource(defaria_core::script::ScriptSettings::untimed())
         .insert_resource(defaria_server::script::hooks::HookSettings::untimed())
+        .insert_resource(defaria_server::inventory::player::NewPlayerMode(
+            defaria_core::game_mode::GameMode::Creative,
+        ))
         .insert_resource(defaria_core::streaming::StreamingSettings {
             radius: 4,
             ..default()

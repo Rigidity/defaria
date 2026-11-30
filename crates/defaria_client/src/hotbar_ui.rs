@@ -128,7 +128,7 @@ struct ActiveItemName(f32);
 
 /// From the bottom of the window to the hotbar, and from the bar to the
 /// item name above it, in logical pixels.
-const BOTTOM: f32 = 12.0;
+pub const BOTTOM: f32 = 12.0;
 const NAME_GAP: f32 = 8.0;
 
 /// How much of the bottom of the window the hotbar and its item name take
@@ -257,6 +257,7 @@ fn show_hotbar(
             count,
             selected: index == active.0,
             dimmed: item.is_some() && count == 0 && !creative,
+            faded: false,
             fluid: item.and_then(|item| hotbar_fluid(&content, &inventory, item)),
         });
     }
@@ -458,6 +459,7 @@ mod tests {
                 count: STARTING_COUNT_FOR_TESTS + 7,
                 selected: true,
                 dimmed: false,
+                faded: false,
                 fluid: None,
             }
         )));
@@ -469,6 +471,7 @@ mod tests {
                 count: STARTING_COUNT_FOR_TESTS,
                 selected: false,
                 dimmed: false,
+                faded: false,
                 fluid: None,
             }
         )));
@@ -482,6 +485,7 @@ mod tests {
                 count: 0,
                 selected: false,
                 dimmed: true,
+                faded: false,
                 fluid: None,
             }
         )));

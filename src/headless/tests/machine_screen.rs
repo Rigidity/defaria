@@ -282,11 +282,11 @@ fn dropping_on_a_group_puts_items_there() {
     let content = test_content(&[
         (
             "blocks/bench.json5",
-            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { work: 1, catalyst: 1, done: 1 }, recipes: { type: "polish", inputs: ["work"], outputs: ["done"] } } }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { work: 1, catalyst: 1, done: 1 }, recipes: { tags: "polish", inputs: ["work"], outputs: ["done"] } } }"#,
         ),
         (
             "recipes/polish.json5",
-            r#"{ type: "polish", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            r#"{ tags: "polish", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
         ),
     ]);
     let catalyst = content
@@ -449,11 +449,11 @@ fn a_group_both_in_and_out_is_drawn_once() {
     let content = test_content(&[
         (
             "blocks/bench.json5",
-            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { work: 2, spare: 1 }, recipes: { type: "polish", inputs: ["work"], outputs: ["work"] } } }"#,
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: { slots: { work: 2, spare: 1 }, recipes: { tags: "polish", inputs: ["work"], outputs: ["work"] } } }"#,
         ),
         (
             "recipes/polish.json5",
-            r#"{ type: "polish", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            r#"{ tags: "polish", inputs: [{ item: "fixture:planks" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
         ),
     ]);
     let state = content.default_state("test:bench").unwrap();
