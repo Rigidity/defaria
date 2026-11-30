@@ -290,7 +290,7 @@ mod tests {
         assert!(!content.supports(wire("down"), wire("up")));
         assert!(!content.supports(wire("down"), content.default_state("fixture:pipe").unwrap()));
         // A slab holds a wire on its full bottom face, not on its top.
-        let slab = block("stone_slab");
+        let slab = block("slab(stone)");
         assert!(content.supports(wire("up"), slab));
         assert!(!content.supports(wire("down"), slab));
         // Plants still stand on the blocks they list, under them.

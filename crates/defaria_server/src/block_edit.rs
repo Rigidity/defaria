@@ -77,6 +77,6 @@ fn edit_blocks(
         if let Some(inventory) = inventory {
             harvest(mode, inventory, &content, replaced);
         }
-        voxels.set(pos, block);
+        voxels.set_block(pos, block);
     }
 }

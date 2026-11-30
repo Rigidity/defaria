@@ -6,10 +6,10 @@
 mods test-mods                                            # the engine's test content
 wait 5
 fill 20 45 20 44 45 44 stone       # the platform, top at y = 46
-fill 30 46 37 34 46 37 stone_slab  # steps north: half a block,
+fill 30 46 37 34 46 37 slab(stone)  # steps north: half a block,
 fill 30 46 36 34 46 36 stone       # one block,
 fill 30 46 35 34 46 35 stone       # one and a half,
-fill 30 47 35 34 47 35 stone_slab
+fill 30 47 35 34 47 35 slab(stone)
 fill 30 46 34 34 47 34 stone       # two,
 fill 30 46 28 34 48 33 planks      # then a ledge three blocks high
 camera 32.5 49 41.5 0 -15          # south of the steps, flying

@@ -454,9 +454,9 @@ mod tests {
         chunk.set_to_fluid(IVec3::new(1, 1, 8), block("water"));
         chunk.set_to_fluid(IVec3::new(2, 1, 8), block("water"));
         let slab = IVec3::new(10, 0, 8);
-        let room = fixture().state(block("stone_slab")).fluid_room;
+        let room = fixture().state(block("slab(stone)")).fluid_room;
         assert_eq!(room, FULL_FLUID / 2);
-        chunk.set_at(slab, block("stone_slab"));
+        chunk.set_at(slab, block("slab(stone)"));
         let lava = VoxelFluid {
             kind: block("lava"),
             amount: room,
@@ -597,9 +597,9 @@ mod tests {
         for x in 1..=3 {
             chunk.set_to_fluid(IVec3::new(x, 1, 1), block("water"));
         }
-        chunk.set(4, 1, 1, block("stone_slab"));
+        chunk.set(4, 1, 1, block("slab(stone)"));
         chunk.set(5, 1, 1, block("tuft"));
-        chunk.set(1, 0, 1, block("stone_slab"));
+        chunk.set(1, 0, 1, block("slab(stone)"));
         insert_chunk(&mut app, IVec3::ZERO, chunk);
         run(&mut app, 6.0);
         let at = |x, y| amount(&app, IVec3::new(x, y, 1));
@@ -613,7 +613,7 @@ mod tests {
             .resource::<ChunkMap>()
             .get(ChunkCoord(IVec3::ZERO));
         let chunk = app.world().get::<Chunk>(entity.unwrap()).unwrap();
-        assert_eq!(chunk.at(IVec3::new(4, 1, 1)), block("stone_slab"));
+        assert_eq!(chunk.at(IVec3::new(4, 1, 1)), block("slab(stone)"));
         assert_eq!(chunk.at(IVec3::new(5, 1, 1)), block("tuft"));
     }
 
@@ -711,7 +711,7 @@ mod tests {
         let before = total(&app, 6, 5);
         assert_eq!(before, 72_000);
         place(&mut app, vec![IVec3::new(3, 2, 3)], block("stone"));
-        place(&mut app, vec![IVec3::new(5, 2, 5)], block("stone_slab"));
+        place(&mut app, vec![IVec3::new(5, 2, 5)], block("slab(stone)"));
         run(&mut app, 8.0);
         let stats = app.world().resource::<FluidStats>().clone();
         assert_eq!((stats.pushed_aside, stats.deleted), (1500, 0));

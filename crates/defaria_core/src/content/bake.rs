@@ -1,6 +1,6 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
-//! models, blocks, items, recipes, reactions, features, planets and
+//! models, blocks (the shapes' with them), items, recipes, reactions, features, planets and
 //! kits.
 //!
 //! Each definition that fails is reported once, naming its file, and left
@@ -24,6 +24,7 @@ mod model;
 mod parse;
 mod parts;
 mod property;
+mod shape;
 mod state;
 mod texture;
 mod when;
@@ -63,7 +64,7 @@ use texture::{Textures, image_path, template};
 pub use fill::title_case;
 pub(super) use mix::Mix;
 pub(super) use model::rotation;
-pub(super) use state::side_texture;
+pub use shape::shaped_id;
 pub(super) use when::{When, pattern_matches};
 
 /// A parsed definition and where it came from.
@@ -84,6 +85,7 @@ struct Defs {
     textures: Vec<Def<TextureDef>>,
     models: Vec<Def<ModelDef>>,
     blocks: Vec<Def<BlockDef>>,
+    shapes: Vec<Def<BlockShapeDef>>,
     items: Vec<Def<ItemDef>>,
     recipes: Vec<Def<RecipeDef>>,
     reactions: Vec<Def<ReactionDef>>,
@@ -113,6 +115,12 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             }
         }
     }
+
+    shape::add_shaped_blocks(&mut defs, &mut |file, result| {
+        if let Err(error) = result {
+            errors.push(format!("{file}: {error}"));
+        }
+    });
 
     let cracks = cracks(&mods, &images, &dirs, errors);
 
@@ -149,6 +157,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             first_state: 0,
             state_count: 1,
             connections: None,
+            corners: None,
             block_entity: None,
             script: None,
             support: None,
@@ -180,7 +189,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         recipe_types: HashMap::new(),
         recipe_items: HashMap::new(),
         reaction_index: HashMap::new(),
-        combinations: HashMap::new(),
+        combined: None,
     };
     content.block_index.insert(AIR.into(), 0);
 
@@ -272,7 +281,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     }
     let mut problems = Vec::new();
-    combine::add_combinations(&mut content, &mut problems);
+    combine::add_combined(&mut content, &mut problems);
     for problem in problems {
         report("halves", Err(problem));
     }

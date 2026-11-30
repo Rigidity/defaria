@@ -13,8 +13,8 @@ use super::{
     texture::Textures,
 };
 use crate::content::{
-    BakedFace, BlockBox, Content, Direction, MAX_LIGHT, Model, NextPart, SideTexture, State,
-    StatePart, Vertex,
+    BakedFace, BlockBox, Content, Direction, FULL_FLUID, MAX_LIGHT, Model, NextPart, SideTexture,
+    State, StatePart, Vertex,
     schema::{BlockDef, TextureRef},
 };
 
@@ -80,10 +80,47 @@ pub(super) fn bake_state(
         state.target_reaches.push(None);
     }
     state.fluid = fluid;
+    // A shape made of a block weighs its share of a whole one, and leaves
+    // the rest of its voxel to fluid.
+    if def.cut {
+        let filled = filled_share(&state.collision);
+        state.weight *= filled;
+        state.fluid_room = ((1.0 - filled) * FULL_FLUID as f32).round() as u16;
+    }
     for side in Direction::ALL {
         state.side_textures[side as usize] = side_texture(&state.faces, side);
     }
     Ok(state)
+}
+
+/// The share of a voxel `boxes` fill together, overlaps counted once.
+fn filled_share(boxes: &[BlockBox]) -> f32 {
+    // Cut the voxel along every box's sides, and count the cells inside one.
+    let cuts = |axis: usize| {
+        let mut at: Vec<f32> = boxes
+            .iter()
+            .flat_map(|b| [b.min[axis], b.max[axis]])
+            .collect();
+        at.sort_by(f32::total_cmp);
+        at.dedup();
+        at
+    };
+    let [xs, ys, zs] = [0, 1, 2].map(cuts);
+    let mut filled = 0.0;
+    for x in xs.windows(2) {
+        for y in ys.windows(2) {
+            for z in zs.windows(2) {
+                let middle = Vec3::new(x[0] + x[1], y[0] + y[1], z[0] + z[1]) / 2.0;
+                if boxes
+                    .iter()
+                    .any(|b| middle.cmpgt(b.min).all() && middle.cmplt(b.max).all())
+                {
+                    filled += (x[1] - x[0]) * (y[1] - y[0]) * (z[1] - z[0]);
+                }
+            }
+        }
+    }
+    filled
 }
 
 /// The textures of the faces culled against `side`.

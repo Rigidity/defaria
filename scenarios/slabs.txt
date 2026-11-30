@@ -9,20 +9,20 @@
 mods test-mods                                            # the engine's test content
 wait 5
 fill 20 45 20 44 45 44 stone       # the platform
-fill 23 46 23 23 46 23 stone_slab  # a staircase: slab, block, block + slab
+fill 23 46 23 23 46 23 slab(stone)  # a staircase: slab, block, block + slab
 fill 24 46 23 24 46 23 stone
 fill 25 46 23 25 46 23 stone
-fill 25 47 23 25 47 23 stone_slab
+fill 25 47 23 25 47 23 slab(stone)
 fill 28 46 23 28 46 23 planks      # a slab on a block
-fill 28 47 23 28 47 23 planks_slab
+fill 28 47 23 28 47 23 slab(planks)
 fill 31 46 22 35 48 22 planks      # a wall with slabs along it
-fill 31 46 23 35 46 23 stone_slab
-fill 22 49 29 30 49 37 planks_slab # a slab roof on four pillars
+fill 31 46 23 35 46 23 slab(stone)
+fill 22 49 29 30 49 37 slab(planks) # a slab roof on four pillars
 fill 22 46 29 22 48 29 planks
 fill 30 46 29 30 48 29 planks
 fill 22 46 37 22 48 37 planks
 fill 30 46 37 30 48 37 planks
-fill 36 46 30 40 46 34 stone_slab  # a patch of slabs, a lamp under one
+fill 36 46 30 40 46 34 slab(stone)  # a patch of slabs, a lamp under one
 fill 38 45 32 38 45 32 lamp
 camera 32 58 50 0 -40              # south of it, looking down at it all
 wait 2

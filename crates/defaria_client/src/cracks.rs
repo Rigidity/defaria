@@ -325,7 +325,7 @@ mod tests {
         let content = fixture();
         let full = positions(&crack_mesh(content, block("stone"), &Around::AIR, |_| true).unwrap());
         let slab =
-            positions(&crack_mesh(content, block("stone_slab"), &Around::AIR, |_| true).unwrap());
+            positions(&crack_mesh(content, block("slab(stone)"), &Around::AIR, |_| true).unwrap());
         assert_eq!(full.len(), 6 * 4);
         assert_eq!(slab.len(), 6 * 4);
         let top = |points: &[Vec3]| points.iter().map(|p| p.y).fold(f32::MIN, f32::max);
@@ -350,7 +350,7 @@ mod tests {
             4
         );
         assert_eq!(
-            positions(&crack_mesh(content, block("stone_slab"), &Around::AIR, |_| false).unwrap())
+            positions(&crack_mesh(content, block("slab(stone)"), &Around::AIR, |_| false).unwrap())
                 .len(),
             4
         );
@@ -403,7 +403,7 @@ mod tests {
                     .chain(),
             );
         let mut chunk = Chunk::default();
-        chunk.set(5, 1, 5, block("stone_slab"));
+        chunk.set(5, 1, 5, block("slab(stone)"));
         chunk.set(5, 0, 5, block("stone"));
         insert_chunk(&mut app, IVec3::ZERO, chunk);
         app.world_mut().spawn(Mining::default());
@@ -419,7 +419,7 @@ mod tests {
         content.cracks.clear();
         let mut app = app_with(content.clone());
         app.update();
-        let slab = Some((IVec3::new(5, 1, 5), block("stone_slab")));
+        let slab = Some((IVec3::new(5, 1, 5), block("slab(stone)")));
         mine(&mut app, slab, 0.5);
         let (stage, _, visibility, _, _) = overlay(&mut app);
         assert_eq!((stage, visibility), (None, Visibility::Hidden));
@@ -558,7 +558,7 @@ mod tests {
         assert!(points.is_empty());
 
         let slab = IVec3::new(5, 1, 5);
-        mine(&mut app, Some((slab, block("stone_slab"))), 0.55);
+        mine(&mut app, Some((slab, block("slab(stone)"))), 0.55);
         let (stage, at, visibility, points, material) = overlay(&mut app);
         assert_eq!(
             (stage, at, visibility),
@@ -569,7 +569,7 @@ mod tests {
         assert_eq!(points.len(), 5 * 4);
         assert!(points.iter().all(|p| p.y >= 0.0));
 
-        mine(&mut app, Some((slab, block("stone_slab"))), 0.95);
+        mine(&mut app, Some((slab, block("slab(stone)"))), 0.95);
         assert_eq!(overlay(&mut app).0, Some(9));
         mine(&mut app, None, 0.0);
         let (stage, _, visibility, _, _) = overlay(&mut app);
@@ -594,7 +594,7 @@ mod tests {
     fn a_fully_covered_block_hides_the_overlay() {
         let mut app = app();
         let slab = IVec3::new(5, 1, 5);
-        mine(&mut app, Some((slab, block("stone_slab"))), 0.55);
+        mine(&mut app, Some((slab, block("slab(stone)"))), 0.55);
         let (stage, _, visibility, points, _) = overlay(&mut app);
         assert_eq!((stage, visibility), (Some(5), Visibility::Inherited));
         assert!(!points.is_empty());

@@ -46,6 +46,58 @@ pub struct Chunk {
     /// sent to clients, which don't keep them.
     #[serde(skip)]
     block_entities: HashMap<u16, BlockEntityData>,
+    /// The two halves of each voxel holding two (see
+    /// [`VoxelBlock::Halves`]), by voxel index. The voxel's own state is
+    /// the engine's `combined` one for their axis.
+    halves: HashMap<u16, [BlockState; 2]>,
+}
+
+/// The block in a voxel: one state, or two halves sharing it (a double
+/// slab, or a stone bottom under a planks top; see `content::combine`).
+/// Its fluid is kept apart, as a [`VoxelFluid`].
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VoxelBlock {
+    One(BlockState),
+    /// The half on the low side (west, down or north) first.
+    Halves([BlockState; 2]),
+}
+
+impl From<BlockState> for VoxelBlock {
+    fn from(state: BlockState) -> Self {
+        Self::One(state)
+    }
+}
+
+impl VoxelBlock {
+    /// The states it's made of: its one, or both halves.
+    pub fn parts(&self) -> &[BlockState] {
+        match self {
+            Self::One(state) => std::slice::from_ref(state),
+            Self::Halves(halves) => halves,
+        }
+    }
+
+    /// The part in the crosshair's box number `index` (see
+    /// `State::target`): the half there, of two, which have a box each;
+    /// its one state for anything else.
+    pub fn part_at(self, index: usize) -> BlockState {
+        match self {
+            Self::One(state) => state,
+            Self::Halves(halves) => halves[index.min(1)],
+        }
+    }
+
+    /// Its one state, if it isn't two halves.
+    pub fn single(self) -> Option<BlockState> {
+        match self {
+            Self::One(state) => Some(state),
+            Self::Halves(_) => None,
+        }
+    }
+
+    pub fn is_air(self) -> bool {
+        self == Self::One(BlockState::AIR)
+    }
 }
 
 /// The fluid in a voxel: which fluid, by its block's state, and how much,
@@ -94,6 +146,7 @@ impl Chunk {
             voxels: ChunkArray::from_vec(voxels),
             fluid: ChunkArray::Uniform(NO_FLUID),
             block_entities: HashMap::new(),
+            halves: HashMap::new(),
         })
     }
 
@@ -103,6 +156,7 @@ impl Chunk {
             voxels: ChunkArray::Uniform(state),
             fluid: ChunkArray::Uniform(NO_FLUID),
             block_entities: HashMap::new(),
+            halves: HashMap::new(),
         }
     }
 
@@ -272,9 +326,45 @@ impl Chunk {
         self.voxels.get(Self::index(x, y, z))
     }
 
-    /// Sets a voxel's block, leaving its fluid alone.
+    /// Sets a voxel's block, leaving its fluid alone. Two halves it held
+    /// go.
     pub fn set(&mut self, x: usize, y: usize, z: usize, state: BlockState) {
-        self.voxels.set(Self::index(x, y, z), state);
+        let index = Self::index(x, y, z);
+        if !self.halves.is_empty() {
+            self.halves.remove(&(index as u16));
+        }
+        self.voxels.set(index, state);
+    }
+
+    /// The two halves in the voxel at a chunk-local position, if it holds
+    /// two.
+    pub fn halves_at(&self, pos: IVec3) -> Option<[BlockState; 2]> {
+        self.halves.get(&(Self::index_of(pos) as u16)).copied()
+    }
+
+    /// The block in the voxel at a chunk-local position: its state, or its
+    /// two halves.
+    pub fn block_at(&self, pos: IVec3) -> VoxelBlock {
+        match self.halves_at(pos) {
+            Some(halves) => VoxelBlock::Halves(halves),
+            None => VoxelBlock::One(self.at(pos)),
+        }
+    }
+
+    /// Puts two halves in the voxel at a chunk-local position, leaving its
+    /// fluid alone. `state` is the voxel's own: the `combined` state for
+    /// their axis (see `Content::combined_state`).
+    pub fn set_halves_at(&mut self, pos: IVec3, state: BlockState, halves: [BlockState; 2]) {
+        let index = Self::index_of(pos);
+        self.voxels.set(index, state);
+        self.halves.insert(index as u16, halves);
+    }
+
+    /// Every voxel holding two halves, by index, and its halves.
+    pub fn halves(&self) -> impl Iterator<Item = (usize, [BlockState; 2])> + '_ {
+        self.halves
+            .iter()
+            .map(|(&index, &halves)| (index as usize, halves))
     }
 
     /// [`Chunk::get`] for a chunk-local position given as an `IVec3`.

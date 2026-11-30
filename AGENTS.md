@@ -565,7 +565,10 @@ relative path.
   `ChunkArray`, a value per voxel of a chunk, kept as a single value
   while the chunk is one value throughout; what `Chunk` keeps its block
   states in and `ChunkLight` its light. Changed chunks are compacted once
-  a frame.
+  a frame. A voxel of two halves (a double slab) keeps them in its chunk
+  beside its state, the engine's `combined` one for their axis
+  (`VoxelBlock`, `Chunk::halves_at`, `Voxels::set_block`; see
+  `content/combine.rs`).
 - `crates/defaria_client/src/meshing.rs` (and `crates/defaria_client/src/meshing/`): drawing chunks. Remeshing the
   ones that changed (`RemeshChunks`, `MeshTask`, `AwaitingNeighbours`) and
   showing the meshes: opaque faces on the chunk's entity, cut-out and
@@ -768,7 +771,8 @@ relative path.
   `docs/scripting.md`.
 - `scenarios/`: reusable scenario scripts for `cargo headless`.
 - `crates/defaria_core/src/content.rs` (and `crates/defaria_core/src/content/`): mod loading and the `Content`
-  registry.
+  registry. Shapes (`shapes/` in a mod: slabs, stairs) are made into
+  block definitions before blocks bake (`content/bake/shape.rs`).
 - `assets/`: loaded through `AssetServer`. They hot reload in dev builds.
   Mods are in `assets/mods/`; their JSON5 files load once at startup.
 - `docs/modding.md`: the mod file formats.
@@ -777,8 +781,8 @@ relative path.
   replace them. Add to it when you make one.
 - `scripts/`: helper scripts, such as `pr-screenshots.sh` for PR
   descriptions, `roadmap.sh` for keeping the roadmap project in step with
-  the issues, and the ones that write the test mods' conduit and slab
-  models (`wire-models.py`, `pipe-models.py`, `slab-models.py`).
+  the issues, and the ones that write the test mods' conduit models
+  (`wire-models.py`, `pipe-models.py`).
 
 ## Conventions
 

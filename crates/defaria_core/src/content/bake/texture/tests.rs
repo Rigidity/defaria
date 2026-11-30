@@ -365,6 +365,56 @@ fn tagged_input_mistakes_are_reported() {
     }
 }
 
+/// A layer's `material` can be several tags: one input, named after the
+/// first, taking materials with any of them, so the texture is made for
+/// each; a material with none of them is reported. A list is of tags
+/// alone.
+#[test]
+fn a_tagged_input_takes_any_of_its_tags() {
+    let content = Content::from_mods(vec![soil_mod(&[
+        (
+            "textures/ground.json5",
+            r##"{ layers: [{ image: "overhang", material: ["#soil", "#turf"] }] }"##,
+        ),
+        (
+            "materials/rock.json5",
+            r##"{ palette: ["#000000", "#111111"], hardness: 1, weight: 1 }"##,
+        ),
+    ])]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    for material in ["dirt", "sand", "moss", "fern"] {
+        let key = format!("base:ground(soil=base:{material})");
+        assert!(content.texture(&key).is_some(), "{key}");
+    }
+    assert!(content.texture("base:ground(soil=base:rock)").is_none());
+    // A material with neither tag is refused.
+    let content = Content::from_mods(vec![soil_mod(&[
+        (
+            "textures/ground.json5",
+            r##"{ layers: [{ image: "overhang", material: ["#soil", "#turf"] }] }"##,
+        ),
+        (
+            "materials/rock.json5",
+            r##"{ palette: ["#000000", "#111111"], hardness: 1, weight: 1 }"##,
+        ),
+        (
+            "blocks/x.json5",
+            r##"{ model: "quad", textures: { all: { texture: "ground", materials: { soil: "rock" } } } }"##,
+        ),
+    ])]);
+    let expected = "takes `#soil` or `#turf` materials, and `base:rock` isn't one";
+    assert!(errors(&content).contains(expected), "{}", errors(&content));
+    let content = Content::from_mods(vec![soil_mod(&[(
+        "textures/x.json5",
+        r##"{ layers: [{ image: "overhang", material: ["#soil", "dirt"] }] }"##,
+    )])]);
+    assert!(
+        errors(&content).contains("a list of `#tag`s"),
+        "{}",
+        errors(&content)
+    );
+}
+
 /// A texture's `animation` loads onto it, and onto every tile a
 /// templated one makes; one with a frame time or scroll out of range
 /// is reported and left out.

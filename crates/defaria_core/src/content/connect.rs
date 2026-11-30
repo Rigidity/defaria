@@ -53,6 +53,46 @@ impl Connections {
     }
 }
 
+/// The values of a `corners` property: how a stair turns a corner with
+/// the stairs around it.
+pub const CORNERS: [&str; 5] = [
+    "straight",
+    "inner_left",
+    "inner_right",
+    "outer_left",
+    "outer_right",
+];
+
+/// A block's `corners` property: the engine sets it from the blocks
+/// around with the same rule, as Minecraft's stairs turn corners.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Corners {
+    /// The rule's name, as `mod:name`: blocks with the same rule turn
+    /// corners together.
+    pub rule: String,
+    /// The `corners` property itself, as an index into the block's
+    /// properties: its values are [`CORNERS`].
+    pub shape: usize,
+    /// The property naming the side its tall back is on (`north`,
+    /// `south`, `east` or `west`).
+    pub facing: usize,
+    /// The property for the half of its voxel it's in, if it has one:
+    /// stairs turn corners only with those in the same half.
+    pub half: Option<usize>,
+}
+
+/// The side a quarter turn counter-clockwise from `side` (seen from above)
+/// faces: north's is west.
+fn counter_clockwise(side: Direction) -> Direction {
+    match side {
+        Direction::North => Direction::West,
+        Direction::West => Direction::South,
+        Direction::South => Direction::East,
+        Direction::East => Direction::North,
+        other => other,
+    }
+}
+
 /// The six properties a `connections` property becomes.
 pub(super) fn side_properties() -> impl Iterator<Item = Property> {
     Direction::ALL.into_iter().map(|side| Property {
@@ -106,7 +146,66 @@ impl Content {
     /// Whether the engine sets some of `state`'s properties from its
     /// neighbours.
     pub fn connects(&self, state: BlockState) -> bool {
-        self.block_of(state).connections.is_some()
+        let block = self.block_of(state);
+        block.connections.is_some() || block.corners.is_some()
+    }
+
+    /// The way `state` faces and the half it's in (its value's index, or
+    /// 0 without one), if it turns corners by `rule`.
+    fn corner_of(&self, state: BlockState, rule: &str) -> Option<(Direction, usize)> {
+        let block = self.block_of(state);
+        let corners = block
+            .corners
+            .as_ref()
+            .filter(|corners| corners.rule == rule)?;
+        let index = index_of(&block.properties, (state.0 - block.first_state) as usize);
+        let facing = &block.properties[corners.facing].values[index[corners.facing]];
+        let half = corners.half.map_or(0, |half| index[half]);
+        Some((Direction::from_name(facing)?, half))
+    }
+
+    /// The corner `state` (which turns corners by `corners`) makes with
+    /// the blocks around it, as an index into [`CORNERS`], or `None` if a
+    /// block it needs to see isn't loaded. As Minecraft's stairs: a stair
+    /// facing the way its tall back is, with a stair across its back
+    /// facing across it, turns an outer corner toward that one; with one
+    /// in front of it facing across it, an inner corner. Only stairs of
+    /// the same rule and in the same half count, and not where the stair
+    /// beside it on the corner's side faces its way, which carries the
+    /// straight run on.
+    fn corner(
+        &self,
+        state: BlockState,
+        corners: &Corners,
+        mut neighbour: impl FnMut(Direction) -> Option<BlockState>,
+    ) -> Option<usize> {
+        let (facing, half) = self.corner_of(state, &corners.rule)?;
+        let rule = corners.rule.as_str();
+        // The stair on `side`, if there is one; `None` if it isn't loaded.
+        let mut stair_at = |side: Direction| -> Option<Option<(Direction, usize)>> {
+            Some(self.corner_of(neighbour(side)?, rule))
+        };
+        let across = |other: Direction| other != facing && other != facing.opposite();
+        let left = counter_clockwise(facing);
+        // Whether `stair` doesn't carry this one's straight run on.
+        let free = |stair: Option<(Direction, usize)>| {
+            stair.is_none_or(|(other, h)| other != facing || h != half)
+        };
+        if let Some((other, h)) = stair_at(facing)?
+            && h == half
+            && across(other)
+            && free(stair_at(other.opposite())?)
+        {
+            return Some(if other == left { 3 } else { 4 });
+        }
+        if let Some((other, h)) = stair_at(facing.opposite())?
+            && h == half
+            && across(other)
+            && free(stair_at(other)?)
+        {
+            return Some(if other == left { 1 } else { 2 });
+        }
+        Some(0)
     }
 
     /// The state `state` should be in with these neighbours: each side
@@ -131,14 +230,20 @@ impl Content {
         mut neighbour: impl FnMut(Direction) -> Option<BlockState>,
     ) -> BlockState {
         let block = self.block_of(state);
+        let offset = (state.0 - block.first_state) as usize;
+        let mut index = index_of(&block.properties, offset);
+        if let Some(corners) = &block.corners
+            && let Some(corner) = self.corner(state, corners, &mut neighbour)
+        {
+            index[corners.shape] = corner;
+        }
+        let state = BlockState(block.first_state + offset_of(&block.properties, &index) as u16);
         let Some(connections) = &block.connections else {
             return state;
         };
         let Some(joins) = self.joins(state) else {
             return state;
         };
-        let offset = (state.0 - block.first_state) as usize;
-        let mut index = index_of(&block.properties, offset);
         for side in Direction::ALL {
             let joined = if blocked(side) {
                 false
@@ -518,5 +623,134 @@ mod tests {
             "{:?}",
             content.errors
         );
+    }
+
+    /// A fixture stair of planks, facing `facing` in `half`, its corner
+    /// `shape`.
+    fn stair(facing: &str, half: &str, shape: &str) -> BlockState {
+        let values = [("facing", facing), ("half", half), ("shape", shape)];
+        fixture()
+            .block_state("fixture:stairs(fixture:planks)", &values)
+            .unwrap()
+    }
+
+    /// The corner a stair facing `facing` turns with these blocks around
+    /// it, every other side air.
+    fn corner(facing: &str, around: &[(Direction, BlockState)]) -> String {
+        let content = fixture();
+        let state = content.connected(stair(facing, "bottom", "straight"), |side| {
+            Some(
+                around
+                    .iter()
+                    .find(|(at, _)| *at == side)
+                    .map_or(BlockState::AIR, |(_, state)| *state),
+            )
+        });
+        let (_, shape) = content
+            .state(state)
+            .values
+            .iter()
+            .find(|(n, _)| n == "shape")
+            .unwrap();
+        shape.clone()
+    }
+
+    /// Stairs turn corners as Minecraft's do: with a stair across their
+    /// back facing across them, an outer corner toward that stair's
+    /// facing; with one in front facing across, an inner corner. Only
+    /// stairs in the same half count, and not where the stair beside
+    /// carries the run on straight.
+    #[test]
+    fn stairs_turn_corners_with_the_stairs_around() {
+        let content = fixture();
+        let stairs = content.block("fixture:stairs(fixture:planks)").unwrap();
+        assert!(content.connects(stairs.default_state()));
+        let property = &stairs.properties[stairs.corners.as_ref().unwrap().shape];
+        assert_eq!(property.values, CORNERS);
+        let east = stair("east", "bottom", "straight");
+        let west = stair("west", "bottom", "straight");
+        let north = stair("north", "bottom", "straight");
+        // Alone, or beside stairs facing its way: straight.
+        assert_eq!(corner("north", &[]), "straight");
+        assert_eq!(
+            corner(
+                "north",
+                &[(Direction::East, north), (Direction::West, north)]
+            ),
+            "straight"
+        );
+        // Behind its back (north) a stair facing west, its left: an
+        // outer corner to the left; facing east, to the right.
+        assert_eq!(corner("north", &[(Direction::North, west)]), "outer_left");
+        assert_eq!(corner("north", &[(Direction::North, east)]), "outer_right");
+        // In front of it (south), an inner corner.
+        assert_eq!(corner("north", &[(Direction::South, west)]), "inner_left");
+        assert_eq!(corner("north", &[(Direction::South, east)]), "inner_right");
+        // Facing along it, or the other half's, don't turn it.
+        assert_eq!(corner("north", &[(Direction::North, north)]), "straight");
+        let top_west = stair("west", "top", "straight");
+        assert_eq!(corner("north", &[(Direction::North, top_west)]), "straight");
+        // A stair beside it on the corner's side facing its way carries
+        // the run on: no corner.
+        assert_eq!(
+            corner(
+                "north",
+                &[(Direction::North, west), (Direction::East, north)]
+            ),
+            "straight"
+        );
+        assert_eq!(
+            corner(
+                "north",
+                &[(Direction::South, west), (Direction::West, north)]
+            ),
+            "straight"
+        );
+        // Another block turns nothing.
+        assert_eq!(
+            corner("north", &[(Direction::North, block("stone"))]),
+            "straight"
+        );
+        // Stairs of another block, with the same rule, turn it too.
+        let stone = content
+            .block_state("fixture:stairs(fixture:stone)", &[("facing", "west")])
+            .unwrap();
+        assert_eq!(corner("north", &[(Direction::North, stone)]), "outer_left");
+    }
+
+    /// A stair whose neighbour it needs isn't loaded keeps its corner.
+    #[test]
+    fn a_stair_by_an_unloaded_neighbour_keeps_its_corner() {
+        let content = fixture();
+        let turned = stair("north", "bottom", "inner_left");
+        assert_eq!(content.connected(turned, |_| None), turned);
+    }
+
+    #[test]
+    fn corners_are_checked() {
+        let model = ("models/m.json5", "{ faces: [] }");
+        for (properties, error) in [
+            (
+                r#"shape: { corners: { rule: "r", facing: "facing" } }, facing: ["up", "down"]"#,
+                "`facing` is the way it faces",
+            ),
+            (
+                r#"shape: { corners: { rule: "r", facing: "nothing" } }"#,
+                "`corners` names `nothing`",
+            ),
+            (
+                r#"shape: { corners: { rule: "r", facing: "f" }, values: ["a"] }, f: ["north"]"#,
+                "`corners` goes alone",
+            ),
+            (
+                r#"a: { corners: { rule: "r", facing: "f" } }, b: { corners: { rule: "r", facing: "f" } }, f: ["north"]"#,
+                "at most one `corners` property",
+            ),
+        ] {
+            let block = format!(r#"{{ model: "m", properties: {{ {properties} }} }}"#);
+            let content = test_mod(&[model, ("blocks/b.json5", &block)]);
+            assert_eq!(content.errors.len(), 1, "{properties}");
+            assert!(content.errors[0].contains(error), "{}", content.errors[0]);
+        }
     }
 }

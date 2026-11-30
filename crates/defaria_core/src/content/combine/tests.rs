@@ -1,5 +1,8 @@
 use super::*;
-use crate::content::{SideTexture, block_with, fixture, slab, test_mod};
+use crate::{
+    content::{block_with, fixture, slab, test_mod},
+    world::VoxelBlock,
+};
 
 #[test]
 fn every_slab_is_a_half_on_the_side_it_names() {
@@ -8,7 +11,7 @@ fn every_slab_is_a_half_on_the_side_it_names() {
         "stone",
         "planks",
         "thatch",
-        "stone_brick",
+        "stone_bricks",
         "smooth_stone",
         "cobblestone",
     ];
@@ -21,19 +24,19 @@ fn every_slab_is_a_half_on_the_side_it_names() {
         ("west", Direction::West),
     ] {
         // Bottom and top are a slab's; the others a vertical slab's.
-        let kind = if side.normal().y == 0 {
+        let shape = if side.normal().y == 0 {
             "vertical_slab"
         } else {
             "slab"
         };
-        for id in ids.map(|id| format!("{id}_{kind}")) {
+        for id in ids.map(|id| format!("{shape}({id})")) {
             let state = slab(&id, half);
             assert_eq!(content.half(state), Some(side), "{id} {half}");
             assert_eq!(content.state(state).collision, [half_box(side)]);
         }
     }
-    // Full blocks, plants, fluids and conduits aren't halves.
-    for id in ["stone", "tuft", "water", "pipe", "lamp"] {
+    // Full blocks, stairs, plants, fluids and conduits aren't halves.
+    for id in ["stone", "stairs(stone)", "tuft", "water", "pipe", "lamp"] {
         assert_eq!(content.half(block_with(id, &[])), None, "{id}");
     }
 }
@@ -41,46 +44,58 @@ fn every_slab_is_a_half_on_the_side_it_names() {
 #[test]
 fn opposite_halves_combine_in_either_order_and_others_do_not() {
     let content = fixture();
-    let (bottom, top) = (slab("stone_slab", "bottom"), slab("planks_slab", "top"));
+    let (bottom, top) = (slab("slab(stone)", "bottom"), slab("slab(planks)", "top"));
     let both = content.combine(bottom, top).unwrap();
     assert_eq!(content.combine(top, bottom), Some(both));
-    assert_eq!(content.halves(both), Some([bottom, top]));
-    assert_eq!(content.block_of(both).id, COMBINED);
-    assert_eq!(content.state(both).name, "Stone Slab and Oak Slab");
+    assert_eq!(both, VoxelBlock::Halves([bottom, top]));
+    assert_eq!(content.voxel_name(both), "Stone Slab and Oak Planks Slab");
+    // The voxel's own state is the engine's, for the axis.
+    let state = content.voxel_state(both).unwrap();
+    assert_eq!(content.block_of(state).id, COMBINED);
+    assert_eq!(content.state(state).values, [("axis".into(), "y".into())]);
+    assert!(content.is_combined(state));
     // Each axis's pair, the low side first.
     let (north, south) = (
-        slab("thatch_vertical_slab", "north"),
-        slab("stone_vertical_slab", "south"),
+        slab("vertical_slab(thatch)", "north"),
+        slab("vertical_slab(stone)", "south"),
     );
     assert_eq!(
-        content.halves(content.combine(south, north).unwrap()),
-        Some([north, south])
+        content.combine(south, north),
+        Some(VoxelBlock::Halves([north, south]))
     );
     let (west, east) = (
-        slab("planks_vertical_slab", "west"),
-        slab("planks_vertical_slab", "east"),
+        slab("vertical_slab(planks)", "west"),
+        slab("vertical_slab(planks)", "east"),
     );
-    assert!(content.combine(west, east).is_some());
+    assert_eq!(
+        content.combine(east, west),
+        Some(VoxelBlock::Halves([west, east]))
+    );
     // Two of the same half, halves across axes, and full blocks don't.
     assert_eq!(content.combine(bottom, bottom), None);
     assert_eq!(content.combine(bottom, north), None);
     assert_eq!(content.combine(bottom, block_with("stone", &[])), None);
     assert_eq!(content.combine(bottom, BlockState::AIR), None);
-    // A combined state is no half to combine again.
-    assert_eq!(content.half(both), None);
-    assert_eq!(content.combine(both, top), None);
+    // The voxel's state is no half to combine again.
+    assert_eq!(content.half(state), None);
+    assert_eq!(content.combine(state, top), None);
+    // Halves out of order make no voxel.
+    assert_eq!(content.combined_state([top, bottom]), None);
 }
 
-/// Two halves together fill the voxel: it hides its neighbours' faces,
-/// stops light on every side and shades corners like a full block, has
-/// no room for fluid, and keeps each half's box and outer faces, but
-/// not the two faces between the halves.
+/// Two halves together fill the voxel: its state hides its neighbours'
+/// faces, stops light on every side and shades corners like a full
+/// block, has no room for fluid, and has each half's box, the low one
+/// first. What's drawn is each half's outer faces, but not the two faces
+/// between the halves.
 #[test]
-fn a_combined_state_is_a_full_block_made_of_both_halves() {
+fn two_halves_make_a_full_block_drawn_with_both() {
     let content = fixture();
-    let (bottom, top) = (slab("stone_slab", "bottom"), slab("planks_slab", "top"));
-    let both = content.state(content.combine(bottom, top).unwrap());
-    let stone = content.state(block_with("stone", &[]));
+    let (bottom, top) = (slab("slab(stone)", "bottom"), slab("slab(planks)", "top"));
+    let combined = content
+        .voxel_state(content.combine(bottom, top).unwrap())
+        .unwrap();
+    let both = content.state(combined);
     assert!(both.is_opaque());
     for side in Direction::ALL {
         assert!(both.occludes(side), "{side:?}");
@@ -91,27 +106,24 @@ fn a_combined_state_is_a_full_block_made_of_both_halves() {
         both.collision,
         [half_box(Direction::Down), half_box(Direction::Up)]
     );
+    assert_eq!(both.target, both.collision);
     // Five outer faces of each half: four half sides and its end.
-    assert_eq!(both.faces.len(), 10);
-    assert!(both.faces.iter().all(|face| face.cull.is_some()));
-    let (a, b) = (content.state(bottom), content.state(top));
-    for face in &both.faces {
-        assert!(a.faces.contains(face) || b.faces.contains(face));
+    for half in [bottom, top] {
+        let outer: Vec<_> = content.outer_faces(half).collect();
+        assert_eq!(outer.len(), 5);
+        assert!(outer.iter().all(|(_, face)| face.cull.is_some()));
+        for (index, face) in outer {
+            assert_eq!(&content.state(half).faces[index], face);
+        }
     }
-    assert_eq!(both.weight, a.weight + b.weight);
-    // Each side shows both halves' textures, so it never matches a
-    // translucent neighbour's.
-    assert_eq!(both.side_texture(Direction::North), SideTexture::Mixed);
     // Its neighbours' faces are hidden, as against stone.
-    let stone_state = block_with("stone", &[]);
-    let combined = content.combine(bottom, top).unwrap();
+    let stone = block_with("stone", &[]);
     for side in Direction::ALL {
         assert_eq!(
-            content.hides(stone_state, combined, side),
-            content.hides(stone_state, stone_state, side)
+            content.hides(stone, combined, side),
+            content.hides(stone, stone, side)
         );
     }
-    assert!(stone.is_opaque());
 }
 
 /// Halves of the same texture side by side, or together in one voxel, line
@@ -136,9 +148,9 @@ fn halves_show_the_part_of_the_tile_a_cube_would() {
     };
     for half in ["bottom", "top", "north", "south", "east", "west"] {
         let id = if matches!(half, "bottom" | "top") {
-            "planks_slab"
+            "slab(planks)"
         } else {
-            "planks_vertical_slab"
+            "vertical_slab(planks)"
         };
         let state = content.state(slab(id, half));
         for face in &state.faces {
@@ -159,16 +171,16 @@ fn halves_show_the_part_of_the_tile_a_cube_would() {
 #[test]
 fn breaking_one_part_leaves_the_other() {
     let content = fixture();
-    let (bottom, top) = (slab("stone_slab", "bottom"), slab("planks_slab", "top"));
+    let (bottom, top) = (slab("slab(stone)", "bottom"), slab("slab(planks)", "top"));
     let both = content.combine(bottom, top).unwrap();
     assert_eq!(content.without(both, bottom), top);
     assert_eq!(content.without(both, top), bottom);
-    assert_eq!(content.half_at(both, 0), bottom);
-    assert_eq!(content.half_at(both, 1), top);
+    assert_eq!(both.part_at(0), bottom);
+    assert_eq!(both.part_at(1), top);
     // Anything else is the whole block.
-    let stone = block_with("stone", &[]);
-    assert_eq!(content.without(stone, stone), BlockState::AIR);
-    assert_eq!(content.half_at(stone, 0), stone);
+    let stone = VoxelBlock::One(block_with("stone", &[]));
+    assert_eq!(content.without(stone, stone.part_at(0)), BlockState::AIR);
+    assert_eq!(stone.part_at(0), block_with("stone", &[]));
 }
 
 /// Placing a slab into a voxel with a half fills the other half, with the
@@ -176,38 +188,45 @@ fn breaking_one_part_leaves_the_other() {
 #[test]
 fn filling_a_half_keeps_the_placed_blocks_material() {
     let content = fixture();
-    let bottom = slab("stone_slab", "bottom");
+    let bottom = slab("slab(stone)", "bottom");
     let granite = block_with(
-        "stone_slab",
+        "slab(stone)",
         &[("rock", "fixture:granite"), ("half", "bottom")],
     );
-    let (both, half) = content.fill_half(bottom, granite).unwrap();
+    let (both, half) = content.fill_half(bottom.into(), granite).unwrap();
     let granite_top = block_with(
-        "stone_slab",
+        "slab(stone)",
         &[("rock", "fixture:granite"), ("half", "top")],
     );
     assert_eq!(half, granite_top);
-    assert_eq!(content.halves(both), Some([bottom, granite_top]));
+    assert_eq!(both, VoxelBlock::Halves([bottom, granite_top]));
     // A vertical slab in its voxel takes a vertical slab facing it, but
     // not a slab, which has no half on that side.
-    let east = slab("planks_vertical_slab", "east");
+    let east = slab("vertical_slab(planks)", "east");
     let granite_vertical = block_with(
-        "stone_vertical_slab",
+        "vertical_slab(stone)",
         &[("rock", "fixture:granite"), ("half", "north")],
     );
-    let (_, west) = content.fill_half(east, granite_vertical).unwrap();
+    let (_, west) = content.fill_half(east.into(), granite_vertical).unwrap();
     assert_eq!(
         west,
         block_with(
-            "stone_vertical_slab",
+            "vertical_slab(stone)",
             &[("rock", "fixture:granite"), ("half", "west")]
         )
     );
-    assert_eq!(content.fill_half(east, granite), None);
-    assert_eq!(content.fill_half(bottom, granite_vertical), None);
-    // Nothing fills a full block, and a full block fills nothing.
-    assert_eq!(content.fill_half(block_with("stone", &[]), granite), None);
-    assert_eq!(content.fill_half(bottom, block_with("stone", &[])), None);
+    assert_eq!(content.fill_half(east.into(), granite), None);
+    assert_eq!(content.fill_half(bottom.into(), granite_vertical), None);
+    // Nothing fills a full block, two halves, or a full block anything.
+    assert_eq!(
+        content.fill_half(block_with("stone", &[]).into(), granite),
+        None
+    );
+    assert_eq!(content.fill_half(both, granite), None);
+    assert_eq!(
+        content.fill_half(bottom.into(), block_with("stone", &[])),
+        None
+    );
 }
 
 /// A mod's own half-height blocks combine, with each other and with
@@ -218,8 +237,8 @@ fn any_plain_half_combines() {
     // The bottom half, picked by a smaller box.
     let small_target =
         include_str!("../../../../../assets/test-mods/fixture/models/slab_bottom.json5").replacen(
-            "  faces: [",
-            "  target: [{ from: [0.25, 0, 0.25], to: [0.75, 0.5, 0.75] }],\n  faces: [",
+            "{ boxes:",
+            "{ target: [{ from: [0.25, 0, 0.25], to: [0.75, 0.5, 0.75] }], boxes:",
             1,
         );
     let content = test_mod(&[
@@ -253,6 +272,10 @@ fn any_plain_half_combines() {
             "blocks/scripted.json5",
             r#"{ model: "top", textures: { all: "a" }, script: "s" }"#,
         ),
+        (
+            "blocks/glowing.json5",
+            r#"{ model: "top", textures: { all: "a" }, light: [9, 9, 9] }"#,
+        ),
         ("scripts/s.luau", "return {}"),
     ]);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
@@ -263,8 +286,9 @@ fn any_plain_half_combines() {
     assert!(content.combine(top, other).is_some());
     let scripted = content.default_state("test:scripted").unwrap();
     assert_eq!(content.half(scripted), None);
-    // Nor one placing replaces, or one picked by another box.
-    for id in ["test:replaceable", "test:small_target"] {
+    // Nor one placing replaces, one picked by another box, or one that
+    // glows (the light the voxel gives off is its state's).
+    for id in ["test:replaceable", "test:small_target", "test:glowing"] {
         assert_eq!(
             content.half(content.default_state(id).unwrap()),
             None,
@@ -303,6 +327,6 @@ fn filling_a_half_keeps_what_placing_picked() {
     let existing = state("bottom", "north");
     let placing = content.placed(existing, Direction::Up, Vec3::Z);
     assert_eq!(placing, state("bottom", "south"));
-    let (_, half) = content.fill_half(existing, placing).unwrap();
+    let (_, half) = content.fill_half(existing.into(), placing).unwrap();
     assert_eq!(half, state("top", "south"));
 }

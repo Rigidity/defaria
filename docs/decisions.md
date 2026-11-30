@@ -3,6 +3,96 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Shapes are block definitions made at load, baked like any block (2026-11-29)
+
+**Context.** Every slab was a file of its own, a copy of its block's
+textures, hardness and weight with a slab's model and properties (12 in
+the test mods for 6 blocks), and a mod adding a rock or wood had to
+write its slabs too, and every other mod's. Stairs would have doubled
+that.
+
+**Decision.** A shape (`shapes/` in a mod: a slab, a vertical slab,
+stairs) names the blocks it's made from by tag and id, and loading makes
+a block definition for each pair, `<shape>(<block>)`, before blocks bake:
+the block's properties (but those marked `shaped: false`), textures,
+look-only variants and stats, with the shape's own properties, model and
+variants; its weight is the block's times the share of the voxel its
+boxes fill, and the rest is room for fluid. Then it bakes as any block,
+so items, recipes, kits, saves and commands take it by id with nothing
+new. Shapes' models are made of boxes, whose faces the engine makes
+after turning them, so one model per shape serves every facing and lines
+up with the blocks beside it. Stairs turn corners by a `corners`
+property the engine sets from the stairs around (Minecraft's rule), as
+it sets connections.
+
+**What's wrong with it.** Every shaped block is all its states: stairs
+are 40 states in each material, so a shape over many blocks of many
+materials eats into the 65,536 block states (each block's 4,096 too) and
+fills the model face table, where each facing of each stair is entries
+of its own in each texture (the test mods' stairs are most of their
+4,300 entries of 65,536). A shape can't be made of a block with parts,
+connections, a block entity or a script, and a shape's block has no tags,
+so shapes don't stack (no stairs of slabs). A shaped block's name is the
+shape's around its block's (`Oak Planks Stairs`, not `Oak Stairs`).
+
+**What should replace it.** A shape kept as a shape: a voxel's block and
+its shape stored apart, as two halves now are, so a shape over every
+block costs nothing until it's placed, and the face table holds a
+shape's faces once with the block's texture applied when drawn. Names
+could take a block's short name for its shapes.
+
+**When to revisit.** When shapes' states or face entries near their
+limits, or when shapes should apply to blocks with parts or behaviour.
+
+## Two halves in a voxel are kept beside it, with an engine state per axis (2026-11-29)
+
+**Context.** Placing a slab on a slab made two slabs in two voxels, and
+there was no double slab (#80). Slabs take a top half too, and each slab
+has a vertical slab, its half (north, south, east or west) the side of
+its voxel nearest the click (`place: "nearest"`). Vertical slabs are a
+shape of their own so that clicking a block's side still places a slab
+rather than standing one up. The first double slabs baked a state for
+every pair of halves at load, which multiplied: about 1,700 for 24 slab
+materials, 30,000 for a hundred, and every block with slabs made from it
+(see "Shapes are block definitions made at load") adds more.
+
+**Decision.** A state whose only box is half its voxel, that covers that
+side and is a plain opaque block that gives off no light, is a *half*
+(`State::half`), worked out from its shape, so a mod's half-height
+blocks combine without declaring anything. A voxel of two halves of
+opposite sides keeps them in its chunk beside its block state
+(`Chunk::halves_at`, a `VoxelBlock::Halves`), and its state is one of
+the engine's block `combined`, one per axis (`combined[axis=y]`): a full
+opaque block whose two boxes are the halves'. So culling, light,
+physics and fluid flow read the state as any full block and needed no
+change; meshing draws each half's faces but the two between them;
+placing (filling the open half), the crosshair (which half:
+`Hit::shape_box`), mining (breaking one half, leaving the other), the
+client's prediction, `fill` (`a+b`) and saves read the pair. Chunk format
+6 saves the `combined` state and lists each voxel's halves by palette
+entry, so saves stay valid when mods change; a half that's gone leaves
+the other. Nothing is baked per pair: any number of halves combine.
+
+**What's wrong with it.** Only whole halves of one axis share a voxel:
+no quarters, stairs or small pieces, nor three parts. See-through halves
+(glass slabs), glowing ones (light reads the voxel's state, which gives
+off none) and anything with a block entity, script or connections don't
+share a voxel. `VoxelChanged` names the `combined` state, not the halves,
+so its readers can't tell a voxel's halves changed (none need to yet).
+Scripts see a voxel of two halves as the `combined` block, not its
+halves. Fluid can't stay in a voxel of two halves, which is fine while
+they fill it but won't be for parts that don't.
+
+**What should replace it.** The same storage holding any parts: a voxel
+of several pieces, meshed, culled, lit and collided part by part, which
+Chisel & Bits-style small pieces need anyway; the `combined` state per
+axis becomes one per arrangement of parts, and light reads each part's.
+Multipart states (`State::parts`, see "Multipart states are flattened at
+load") and shapes should move to the same storage.
+
+**When to revisit.** When quarter blocks or small pieces come, when a
+see-through, glowing or scripted half should share a voxel, or when
+scripts need to read a voxel's halves.
 ## Dynamic lights spread on the client, a box each, every time they move a block (2026-11-29)
 
 **Context.** Moving lights (a torch in hand) aren't baked into the
@@ -1098,61 +1188,6 @@ cut the face count itself.
 **When to revisit.** When chunk meshes' GPU memory or upload time
 matters again (a much larger view distance), when mods near the face
 table's limit, or when meshes merge faces.
-
-## Two halves in a voxel are a combined state, baked per pair at load (2026-11-27)
-
-**Context.** Placing a slab on a slab made two slabs in two voxels, and
-there was no double slab (#80). Slabs also only came as bottom halves;
-they now have a top half too, and each slab has a vertical slab beside it, a block of its own whose
-half (north, south, east or west) is the side of its voxel nearest the
-click (`place: "nearest"`): against the block whose side you click, or
-on a floor the half you click. Slabs take their half the same way, so
-one placed on the upper half of a block's side is a top slab. Vertical
-halves are separate blocks so that clicking a block's side still places
-a slab rather than standing one up.
-
-**Decision.** A voxel still holds one block state. A state whose only box
-is half its voxel, that covers that side and is a plain opaque block, is
-a *half* (`State::half`), worked out from its shape, so a mod's
-half-height blocks combine without declaring anything. At load the game
-bakes a *combined* state (`State::combined`) for every pair of halves on
-opposite sides of an axis, whatever their blocks (a stone bottom under a
-planks top), in an engine block, `combined`, after every mod's blocks.
-Its faces are both halves' but the two between them, its boxes both
-halves' (the low one first), and it covers every side. So meshing,
-culling, light, physics and fluid flow read it as any full block and
-needed no change; only placing (filling the open half), the crosshair
-(which half: `Hit::shape_box`), mining (breaking one half, leaving the
-other) and saves know the parts. Saves name a combined state by its two
-halves, `a+b`, so they stay valid when mods change; a half that's gone
-leaves the other. Chunk format 5, for that name. This is the first of
-the two ways #80 offered: a state per pair, rather than a voxel that
-stores parts.
-
-**What's wrong with it.** States multiply: the pairs are the product of
-the halves on each side of each axis, about 1,700 for the base game's
-24 slab materials, and a mod with a hundred slab materials would need
-30,000 of the 65,536 states there are; past that nothing combines, with
-an error. Every pair's faces are stored, used or not. Only whole halves
-of one axis combine: no quarters, stairs or small pieces, nor three
-parts, and see-through halves (glass slabs) and anything with a block
-entity, script or connections don't share a voxel. Scripts see a
-combined voxel as the `combined` block with no values, not its halves.
-Fluid can't stay in a voxel of two halves, which is fine while they fill
-it but won't be for shapes that don't.
-
-**What should replace it.** A voxel that stores its parts (per-voxel
-data beside the block state, as the fluid layer is, or a block entity),
-meshed, culled, lit and collided part by part, which the Chisel &
-Bits-style small pieces need anyway; `State::combined`, `Content::half_at`
-and `Content::without` are where placing, mining and saves would read
-the parts from instead. Multipart states (`State::parts`, see
-"Multipart states are flattened at load") should move to the same
-storage.
-
-**When to revisit.** When the state count nears the limit, when stairs,
-quarter blocks or small pieces come, when a see-through or scripted half
-should share a voxel, or when scripts need to read a voxel's halves.
 
 ## Chunks that fluid changes are remeshed at once, uncapped (2026-11-26)
 

@@ -14,6 +14,7 @@ enum Kind {
     Textures,
     Models,
     Blocks,
+    Shapes,
     Items,
     Recipes,
     Reactions,
@@ -23,13 +24,14 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 12] = [
+    const ALL: [Kind; 13] = [
         Kind::Categories,
         Kind::Networks,
         Kind::Materials,
         Kind::Textures,
         Kind::Models,
         Kind::Blocks,
+        Kind::Shapes,
         Kind::Items,
         Kind::Recipes,
         Kind::Reactions,
@@ -46,6 +48,7 @@ impl Kind {
             Kind::Textures => "textures",
             Kind::Models => "models",
             Kind::Blocks => "blocks",
+            Kind::Shapes => "shapes",
             Kind::Items => "items",
             Kind::Recipes => "recipes",
             Kind::Reactions => "reactions",
@@ -99,6 +102,7 @@ pub(super) fn parse_file(
         Kind::Textures => defs.textures.push(def(id, namespace, file, text)?),
         Kind::Models => defs.models.push(def(id, namespace, file, text)?),
         Kind::Blocks => defs.blocks.push(def(id, namespace, file, text)?),
+        Kind::Shapes => defs.shapes.push(def(id, namespace, file, text)?),
         Kind::Items => defs.items.push(def(id, namespace, file, text)?),
         Kind::Recipes => defs.recipes.push(def(id, namespace, file, text)?),
         Kind::Reactions => defs.reactions.push(def(id, namespace, file, text)?),

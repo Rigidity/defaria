@@ -8,7 +8,7 @@ use super::super::block_entity::BlockEntities;
 use defaria_core::{
     content::{
         BlockState, Content, FULL_FLUID, ItemState, PART_SEPARATOR, Property, StateName,
-        property_values, str_pairs,
+        property_values, shaped_id, str_pairs,
     },
     fluid_container,
     hotbar::{ActiveSlot, Hotbar},
@@ -16,7 +16,7 @@ use defaria_core::{
     machine::{Slots, Tanks},
     physics::Body,
     player::{EYE_HEIGHT, Player, put_eyes},
-    world::{VoxelFluid, Voxels},
+    world::{VoxelBlock, VoxelFluid, Voxels},
 };
 
 /// The state name `name` (see [`StateName`]). An id with no mod is the
@@ -28,14 +28,33 @@ fn split_name(
     exists: impl Fn(&str) -> bool,
 ) -> Result<StateName, String> {
     let mut parsed = StateName::parse(name)?;
-    if !parsed.id.contains(':')
-        && let Some(id) = (content.mods.iter())
-            .map(|m| format!("{}:{}", m.id, parsed.id))
-            .find(|id| exists(id))
-    {
+    if let Some(id) = ids(content, &parsed.id).into_iter().find(|id| exists(id)) {
         parsed.id = id;
     }
     Ok(parsed)
+}
+
+/// The ids `id` may mean, in the order they're tried: itself if it names
+/// its mod, or else the same name in each mod, in load order. A block a
+/// shape made (`slab(stone)`) may leave out the mod of either, or both.
+fn ids(content: &Content, id: &str) -> Vec<String> {
+    if let Some((shape, rest)) = id.split_once('(')
+        && let Some(block) = rest.strip_suffix(')')
+    {
+        let blocks = ids(content, block);
+        return ids(content, shape)
+            .iter()
+            .flat_map(|shape| blocks.iter().map(move |block| shaped_id(shape, block)))
+            .collect();
+    }
+    if id.contains(':') {
+        return vec![id.to_owned()];
+    }
+    content
+        .mods
+        .iter()
+        .map(|m| format!("{}:{id}", m.id))
+        .collect()
 }
 
 /// The item state `name` means, named as for [`fill_state`].
@@ -61,18 +80,23 @@ fn values(parsed: &StateName, properties: &[Property]) -> Result<Vec<(String, St
         .map_err(|error| format!("`{}` {error}", parsed.id))
 }
 
+/// The block `name` means: a state, as [`fill_state`] reads it, or two
+/// halves joined by a `+`, for the voxel of both
+/// (`slab(stone)[half=bottom]+slab(planks)[half=top]`).
+pub fn fill_block(content: &Content, name: &str) -> Result<VoxelBlock, String> {
+    let Some((low, high)) = name.split_once(PART_SEPARATOR) else {
+        return fill_state(content, name).map(VoxelBlock::One);
+    };
+    let (low, high) = (fill_state(content, low)?, fill_state(content, high)?);
+    content
+        .combine(low, high)
+        .ok_or_else(|| format!("`{name}`: those two halves don't fit in one voxel"))
+}
+
 /// The state `name` means: a block id (with no mod, the first mod's that
 /// has one so named), with `[property=value,…]` setting some of its
-/// properties (a material with no mod being the block's mod's);
-/// or two halves joined by a `+`, for the voxel of both
-/// (`stone_slab[half=bottom]+planks_slab[half=top]`).
+/// properties (a material with no mod being the block's mod's).
 pub fn fill_state(content: &Content, name: &str) -> Result<BlockState, String> {
-    if let Some((low, high)) = name.split_once(PART_SEPARATOR) {
-        let (low, high) = (fill_state(content, low)?, fill_state(content, high)?);
-        return content
-            .combine(low, high)
-            .ok_or_else(|| format!("`{name}`: those two halves don't fit in one voxel"));
-    }
     let parsed = split_name(content, name, |id| content.block(id).is_some())?;
     let id = &parsed.id;
     let block = content
@@ -97,10 +121,10 @@ pub(super) fn fill(
     if box_volume(min, max) > MAX_BOX {
         return Err(format!("fill: that's more than {MAX_BOX} voxels"));
     }
-    let state = if id == defaria_core::content::AIR {
-        BlockState::AIR
+    let block = if id == defaria_core::content::AIR {
+        VoxelBlock::One(BlockState::AIR)
     } else {
-        fill_state(&content, &id).map_err(|error| format!("fill: {error}"))?
+        fill_block(&content, &id).map_err(|error| format!("fill: {error}"))?
     };
     let mut set = 0;
     for x in min.x..=max.x {
@@ -108,9 +132,9 @@ pub(super) fn fill(
             for z in min.z..=max.z {
                 let pos = IVec3::new(x, y, z);
                 let before = voxels.get_with_fluid(pos);
-                voxels.set(pos, state);
+                voxels.set_block(pos, block);
                 // Air clears fluid too.
-                if state.is_air() {
+                if block.is_air() {
                     voxels.set_fluid(pos, None);
                 }
                 if before.is_some() && voxels.get_with_fluid(pos) != before {

@@ -9,7 +9,12 @@ fn base_states_have_hardness_and_weight() {
     let content = crate::content::fixture();
     let air = content.state(BlockState::AIR);
     assert_eq!((air.hardness, air.weight), (0.0, 0.0));
-    for state in &content.states[1..] {
+    // A voxel of two halves is mined a half at a time, as hard as each.
+    let halves = content.combined_states().unwrap();
+    for (i, state) in content.states.iter().enumerate().skip(1) {
+        if halves.contains(&BlockState(i as u16)) {
+            continue;
+        }
         assert!(
             state.hardness > 0.0 || state.is_fluid(),
             "{} hardness",
@@ -39,7 +44,11 @@ fn base_states_have_hardness_and_weight() {
         .state(stone.state(&[("ore", "fixture:iron")]).unwrap())
         .hardness;
     assert_eq!(ore, (3.0 * 1.5 + 3.0) / 4.0);
-    let slab = content.state(content.default_state("fixture:stone_slab").unwrap());
+    let slab = content.state(
+        content
+            .default_state("fixture:slab(fixture:stone)")
+            .unwrap(),
+    );
     assert_eq!((slab.hardness, slab.weight), (1.5, 1300.0));
     let soil = content.block("fixture:soil").unwrap();
     let dirt = content.state(soil.default_state());

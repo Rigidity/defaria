@@ -152,8 +152,10 @@ pub struct AnimationDef {
 #[serde(deny_unknown_fields)]
 pub struct LayerDef {
     pub image: String,
+    /// A material, a `$name` input, or `#tag`s: an input named after the
+    /// first, taking materials with any of them.
     #[serde(default)]
-    pub material: Option<String>,
+    pub material: Option<OneOrMany>,
     /// Which of the material's `palettes` to use, falling back to its main
     /// one.
     #[serde(default)]
@@ -222,6 +224,34 @@ pub struct PropertySpec {
     /// for blocks, once per block.
     #[serde(default)]
     pub connections: Option<ConnectionsDef>,
+    /// A stair's corners: the property's values are `straight`,
+    /// `inner_left`, `inner_right`, `outer_left` and `outer_right`, set by
+    /// the engine from the blocks around with the same rule, as
+    /// Minecraft's stairs turn corners. Nothing else goes with it. Only for
+    /// blocks, once per block.
+    #[serde(default)]
+    pub corners: Option<CornersDef>,
+    /// Whether the shapes made from the block keep the property: off for
+    /// one that means nothing in a slab or stairs (a rock's ore). On by
+    /// default. Only for blocks.
+    #[serde(default)]
+    pub shaped: Option<bool>,
+}
+
+/// What a `corners` property turns corners by.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CornersDef {
+    /// A rule's name, like an id: blocks with the same rule turn corners
+    /// together.
+    pub rule: String,
+    /// The block's property naming the way it faces: `north`, `south`,
+    /// `east` or `west`, the side its tall back is on.
+    pub facing: String,
+    /// The block's property for which half of its voxel it's in, if it
+    /// has one: blocks turn corners only with those in the same half.
+    #[serde(default)]
+    pub half: Option<String>,
 }
 
 /// What a `connections` property connects by.
@@ -302,7 +332,15 @@ pub struct ModelDef {
     /// `collision`, or the whole block if that's `[]`.
     #[serde(default)]
     pub target: Option<Vec<BoxDef>>,
+    /// Hand-made faces. A model gives these or `boxes`.
+    #[serde(default)]
     pub faces: Vec<FaceDef>,
+    /// Boxes, whose faces the engine makes: each side's, but where
+    /// another box covers it, textured as a full block's face would be
+    /// there, and made again after the model turns. A model gives these
+    /// or `faces`.
+    #[serde(default)]
+    pub boxes: Option<Vec<BoxDef>>,
 }
 
 /// A box inside a block, from one corner to the opposite one.
@@ -440,6 +478,43 @@ pub struct BlockDef {
     /// holding.
     #[serde(default)]
     pub support: Option<SupportsDef>,
+    /// Groups it's in, which shapes (and anything else naming blocks by
+    /// `#tag`) pick blocks by. Names aren't qualified with the mod, so
+    /// another mod's shapes reach it.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Set for a block a shape made from another (see [`BlockShapeDef`]): its
+    /// weight is its block's times the share of its voxel its boxes
+    /// fill, and the rest of the voxel is room for fluid.
+    #[serde(skip)]
+    pub cut: bool,
+}
+
+/// `shapes/<name>.json5`: a form other blocks are cut into, such as a
+/// slab or stairs. Every block it names gets a block of this shape,
+/// `<shape id>(<block id>)` (`defaria:slab(defaria:stone)`), looking and
+/// weighing like it but shaped by the shape's models, with the block's
+/// properties (but those it marks `shaped: false`) and the shape's own.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct BlockShapeDef {
+    /// `{block}` is the block's own name, and `{property}` works as in a
+    /// block's: `"{block} Slab"`.
+    pub name: String,
+    /// The blocks it's made from: ids, and `#tag` for every block with the
+    /// tag.
+    pub blocks: OneOrMany,
+    /// The shape's own properties, beside the block's: plain values only.
+    #[serde(default)]
+    pub properties: BTreeMap<String, PropertyDef>,
+    /// `{property}` is replaced by its value.
+    pub model: String,
+    #[serde(default)]
+    pub rotate: Option<[i32; 3]>,
+    /// As a block's; after the block's own, which can only change its
+    /// textures, name, light and render.
+    #[serde(default)]
+    pub variants: Vec<VariantDef>,
 }
 
 /// A block's `support`: the blocks it can stand on (under it), or a rule

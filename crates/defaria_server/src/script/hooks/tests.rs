@@ -123,7 +123,7 @@ function on_used(block)
     local west = block:neighbour("west")
     local made, said = pcall(up.set, up, "fixture:water")
     local drained = pcall(down.set, down, "fixture:stone")
-    local halved = pcall(down.set, down, "fixture:stone_slab")
+    local halved = pcall(down.set, down, "fixture:slab(fixture:stone)")
     -- Air keeps all the water: nothing's lost, so it's allowed.
     local cleared = down:set("air")
     local broke, why = pcall(east.set, east, "air")
@@ -788,11 +788,15 @@ fn hooks_read_a_voxels_fluid() {
         lines.last().unwrap().message.clone()
     };
     assert_eq!(message(&app), "air fixture:water 1000 Glass true 7");
-    place(&mut app, AT - IVec3::Y, state("fixture:stone_slab", &[]));
+    place(
+        &mut app,
+        AT - IVec3::Y,
+        state("fixture:slab(fixture:stone)", &[]),
+    );
     use_block(&mut app, AT);
     assert_eq!(
         message(&app),
-        "fixture:stone_slab fixture:water 500 Glass true 7"
+        "fixture:slab(fixture:stone) fixture:water 500 Glass true 7"
     );
 }
 

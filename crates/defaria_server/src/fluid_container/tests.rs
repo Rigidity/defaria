@@ -228,8 +228,8 @@ fn the_crosshair_picks_fluid_by_its_height() {
     assert_eq!(height(air, water(500)), 0.5);
     assert_eq!(height(air, water(1)), 1.0 / 16.0);
     // Up the room a slab leaves: its half full reaches the top.
-    assert_eq!(height(block("stone_slab"), water(500)), 1.0);
-    assert_eq!(height(block("stone_slab"), water(250)), 0.75);
+    assert_eq!(height(block("slab(stone)"), water(500)), 1.0);
+    assert_eq!(height(block("slab(stone)"), water(250)), 0.75);
     let air = &defaria_core::content::Around::AIR;
     assert!(
         defaria_core::block_edit::fluid_shape(fixture(), BlockState::AIR, None, air).is_empty()
@@ -417,7 +417,7 @@ fn pouring_with_and_without_room() {
 #[test]
 fn buckets_fill_and_empty_a_slabs_room() {
     let mut app = world_app();
-    let slab = block("stone_slab");
+    let slab = block("slab(stone)");
     put(&mut app, A, slab, None);
     let mut inventory = inventory(&[buckets(1, WATER, FULL)]);
     assert!(with_world(&mut app, &mut inventory, pour_a));

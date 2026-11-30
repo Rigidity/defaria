@@ -15,7 +15,7 @@
 use bevy::{platform::collections::HashSet, prelude::*};
 use defaria_core::{
     block_edit::{claimed_before_placing, placing_for},
-    content::{BlockState, Content},
+    content::Content,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
@@ -23,7 +23,7 @@ use defaria_core::{
     physics::Body,
     player::LocalPlayer,
     use_action::{UseAction, UseStep},
-    world::{ChunkCoord, Voxels},
+    world::{ChunkCoord, VoxelBlock, Voxels},
 };
 
 use crate::{
@@ -67,8 +67,8 @@ impl PredictedEdits {
 struct Edit {
     number: u32,
     pos: IVec3,
-    placed: BlockState,
-    server: BlockState,
+    placed: VoxelBlock,
+    server: VoxelBlock,
 }
 
 /// A world left: the next starts afresh.
@@ -115,7 +115,7 @@ fn predict_placing(
     let Some(placing) = placing_for(&content, &voxels, &using, hotbar, *active, mode, boxes) else {
         return;
     };
-    let Some(server) = voxels.get(placing.pos) else {
+    let Some(server) = voxels.block(placing.pos) else {
         return;
     };
     edits.last += 1;
@@ -139,7 +139,7 @@ fn predict_placing(
         }),
     }
     edits.this_use = Some(number);
-    voxels.set(placing.pos, placing.block);
+    voxels.set_block(placing.pos, placing.block);
 }
 
 /// Keeps the blocks placed at once over the chunks the server sends,
@@ -158,12 +158,12 @@ fn settle_edits(
         if !received.contains(&ChunkCoord::split(edit.pos).0.0) {
             continue;
         }
-        let Some(now) = voxels.get(edit.pos) else {
+        let Some(now) = voxels.block(edit.pos) else {
             continue;
         };
         edit.server = now;
         if now != edit.placed {
-            voxels.set(edit.pos, edit.placed);
+            voxels.set_block(edit.pos, edit.placed);
         }
     }
     // Gone with their chunks.
@@ -182,8 +182,8 @@ fn settle_edits(
         if edit.server != edit.placed {
             edits.rolled_back += 1;
         }
-        if voxels.get(edit.pos) != Some(edit.server) {
-            voxels.set(edit.pos, edit.server);
+        if voxels.block(edit.pos) != Some(edit.server) {
+            voxels.set_block(edit.pos, edit.server);
         }
     }
 }

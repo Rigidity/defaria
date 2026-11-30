@@ -1,0 +1,24 @@
+// Stairs: a slab with a step on it, facing the way you look as you place
+// them, so you walk up them going forward, and hanging from the block
+// above in the upper half of a block's side or under a ceiling. They turn
+// corners with the stairs around them, as Minecraft's do.
+{
+  name: "{block} Stairs",
+  blocks: "#cuttable",
+  properties: {
+    // The side their tall back is on.
+    facing: { values: ["north", "south", "east", "west"], place: "look" },
+    half: {
+      values: ["bottom", "top"],
+      place: { from: "nearest", values: { down: "bottom", up: "top" } },
+    },
+    shape: { corners: { rule: "stairs", facing: "facing", half: "half" } },
+  },
+  // The models face north; the variants turn them.
+  model: "stairs_{shape}_{half}",
+  variants: [
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+  ],
+}

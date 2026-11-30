@@ -279,7 +279,7 @@ fn random_block(seed: u64) -> impl Fn(IVec3) -> BlockState {
             3..=5 => block("red_lamp"),
             6..=8 => block("blue_lamp"),
             9..=11 => block("green_lamp"),
-            12..=40 => block("stone_slab"),
+            12..=40 => block("slab(stone)"),
             41..=70 => block("water"),
             71..=100 => block("leaves"),
             n if n < 400 => block("stone"),
@@ -366,7 +366,7 @@ fn slabs_stop_light_only_at_their_bottom() {
         if pos.y <= 3 {
             block("stone")
         } else if pos.y == 10 && pos.x < 8 {
-            block("stone_slab")
+            block("slab(stone)")
         } else {
             BlockState::AIR
         }
@@ -406,11 +406,13 @@ fn slabs_stop_light_only_at_their_bottom() {
 fn two_halves_in_a_voxel_stop_light_like_a_block() {
     let content = fixture();
     let half = |id: &str, half: &str| content.block_state(id, &[("half", half)]).unwrap();
+    // Light reads a voxel's state: for two halves, the engine's own.
     let double = content
         .combine(
-            half("fixture:stone_slab", "bottom"),
-            half("fixture:planks_slab", "top"),
+            half("fixture:slab(fixture:stone)", "bottom"),
+            half("fixture:slab(fixture:planks)", "top"),
         )
+        .and_then(|both| content.voxel_state(both))
         .unwrap();
     let roofed = |roof: BlockState| {
         move |pos: IVec3| {
@@ -444,7 +446,7 @@ fn two_halves_in_a_voxel_stop_light_like_a_block() {
     let (mut world, mut queue) = (TestWorld::new(0), LightQueue::default());
     world.load(&mut queue, IVec3::ZERO, |pos| {
         if pos.x == 8 {
-            half("fixture:stone_vertical_slab", "east")
+            half("fixture:vertical_slab(fixture:stone)", "east")
         } else if pos.y == 0 || pos.y == 15 || pos.z == 0 || pos.z == 15 {
             block("stone")
         } else {
@@ -462,9 +464,10 @@ fn two_halves_in_a_voxel_stop_light_like_a_block() {
         IVec3::new(8, 7, 7),
         content
             .combine(
-                half("fixture:stone_vertical_slab", "west"),
-                half("fixture:stone_vertical_slab", "east"),
+                half("fixture:vertical_slab(fixture:stone)", "west"),
+                half("fixture:vertical_slab(fixture:stone)", "east"),
             )
+            .and_then(|both| content.voxel_state(both))
             .unwrap(),
     );
     world.run(&mut queue);
@@ -520,7 +523,7 @@ fn base_light_filters() {
     );
     // Water in with a slab dims light as water alone does.
     let slab_in_water = Lit {
-        block: block("stone_slab"),
+        block: block("slab(stone)"),
         fluid: block("water"),
         amount: 500,
     };
@@ -1007,7 +1010,7 @@ fn edits_keep_the_light_right() {
         BlockState::AIR,
         BlockState::AIR,
         block("stone"),
-        block("stone_slab"),
+        block("slab(stone)"),
         block("water"),
         block("leaves"),
         block("lamp"),
@@ -1132,7 +1135,7 @@ fn random_loads_and_edits_keep_the_light_right() {
         BlockState::AIR,
         block("stone"),
         block("stone"),
-        block("stone_slab"),
+        block("slab(stone)"),
         block("water"),
         block("leaves"),
         block("lamp"),
@@ -1363,7 +1366,7 @@ fn a_voxel_is_lit_as_its_block_and_its_fluid() {
     });
     world.run(&mut queue);
     let slab = IVec3::new(3, 4, 4);
-    world.set(&mut queue, slab, block("stone_slab"));
+    world.set(&mut queue, slab, block("slab(stone)"));
     world.pour(&mut queue, slab, block("lava"));
     let tuft = IVec3::new(8, 10, 8);
     world.set(&mut queue, tuft, block("tuft"));
@@ -1439,7 +1442,7 @@ fn random_wet_voxel(seed: u64) -> impl Fn(IVec3) -> (BlockState, u16) {
         match rng.below(1000) {
             0..=4 => (block("lamp"), 0),
             5..=8 => (block("blue_lamp"), 0),
-            9..=60 => (block("stone_slab"), maybe(&mut rng)),
+            9..=60 => (block("slab(stone)"), maybe(&mut rng)),
             61..=200 => (BlockState::AIR, water),
             201..=230 => (block("leaves"), 0),
             231..=260 => (block("tuft"), maybe(&mut rng)),
@@ -1530,7 +1533,7 @@ fn part_full_water_keeps_the_light_right() {
     let blocks = [
         BlockState::AIR,
         block("stone"),
-        block("stone_slab"),
+        block("slab(stone)"),
         block("tuft"),
         block("lamp"),
     ];

@@ -8,14 +8,14 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar},
     machine::{Slots, Tanks},
     streaming::StreamingStatus,
-    world::{Chunk, ChunkCoord, ChunkMap, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, VoxelBlock, Voxels},
 };
 use defaria_server::{
     block_entity::BlockEntities,
     command::{
         ServerCommand,
         report::{FluidRegion, fluid_report, network_report},
-        scene::{fill_state, item_state},
+        scene::{fill_block, fill_state, item_state},
     },
     fluid::FluidStats,
 };
@@ -158,20 +158,34 @@ fn fill_names_a_block_and_some_of_its_properties() {
     for bad in ["log[axis=w]", "log[axis]", "log[axis=x", "nonsense"] {
         assert!(fill_state(content, bad).is_err(), "{bad}");
     }
-    // Two halves, as saves name them; two that don't fit are an error.
-    let both = fill_state(content, "stone_slab[half=bottom]+planks_slab[half=top]").unwrap();
+    // A block a shape made, its mods left out.
     assert_eq!(
-        content.halves(both),
-        Some([
+        fill_state(content, "stairs(planks)[facing=east]"),
+        Ok(content
+            .block_state("fixture:stairs(fixture:planks)", &[("facing", "east")])
+            .unwrap())
+    );
+    // Two halves, joined by a `+`; two that don't fit are an error.
+    let both = fill_block(content, "slab(stone)[half=bottom]+slab(planks)[half=top]").unwrap();
+    assert_eq!(
+        both,
+        VoxelBlock::Halves([
             content
-                .block_state("fixture:stone_slab", &[("half", "bottom")])
+                .block_state("fixture:slab(fixture:stone)", &[("half", "bottom")])
                 .unwrap(),
             content
-                .block_state("fixture:planks_slab", &[("half", "top")])
+                .block_state("fixture:slab(fixture:planks)", &[("half", "top")])
                 .unwrap(),
         ])
     );
-    assert!(fill_state(content, "stone_slab[half=bottom]+planks_slab[half=bottom]").is_err());
+    assert!(
+        fill_block(
+            content,
+            "slab(stone)[half=bottom]+slab(planks)[half=bottom]"
+        )
+        .is_err()
+    );
+    assert!(fill_state(content, "slab(stone)[half=bottom]+slab(planks)[half=top]").is_err());
 }
 
 /// A block or item with no mod is the first mod's, in load order, that has
@@ -244,7 +258,7 @@ fn every_scenario_parses_and_fills_with_real_blocks() {
             };
             match command {
                 ServerCommand::Fill { block, .. } if block != defaria_core::content::AIR => {
-                    check(fill_state(content, &block).map(drop))
+                    check(fill_block(content, &block).map(drop))
                 }
                 ServerCommand::Pour { fluid, .. } => check(fill_state(content, &fluid).map(drop)),
                 ServerCommand::Hotbar { item, .. } => check(item_state(content, &item).map(drop)),
@@ -471,9 +485,9 @@ fn fill_and_pour_keep_fluid_to_a_blocks_room() {
          fill 5000 -1003 5000 5000 -1003 5000 water\n\
          fill 5002 -1003 5000 5002 -1003 5000 water\n\
          fill 5002 -1003 5000 5002 -1003 5000 air\n\
-         fill 5004 -1003 5000 5004 -1003 5000 stone_slab\n\
+         fill 5004 -1003 5000 5004 -1003 5000 slab(stone)\n\
          fill 5004 -1003 5000 5004 -1003 5000 water\n\
-         fill 5006 -1003 5000 5006 -1003 5000 stone_slab\n\
+         fill 5006 -1003 5000 5006 -1003 5000 slab(stone)\n\
          pour 5006 -1003 5000 water 1\n\
          pour 5008 -1003 5000 lava 0.25\n\
          wait 1\n",
@@ -493,7 +507,7 @@ fn fill_and_pour_keep_fluid_to_a_blocks_room() {
         (block(5002), fluid_at(&app, at(5002))),
         (BlockState::AIR, 0)
     );
-    let slab = defaria_core::content::block("stone_slab");
+    let slab = defaria_core::content::block("slab(stone)");
     assert_eq!((block(5004), fluid_at(&app, at(5004))), (slab, 500));
     assert_eq!((block(5006), fluid_at(&app, at(5006))), (slab, 500));
     assert_eq!(

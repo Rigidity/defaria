@@ -5,7 +5,7 @@ use defaria_core::{
     content::{
         Direction, FULL_FLUID, Render, block, block_with, fixture, grass, sand, slab, test_mod,
     },
-    world::split_fluid,
+    world::{VoxelBlock, split_fluid},
 };
 
 /// A completely full chunk: stone, topped with dirt, topped with grass.
@@ -30,15 +30,20 @@ fn air(_: IVec3) -> BlockState {
 /// sky light.
 fn chunk_mesh(chunk: &Chunk, content: &Content, outside: impl Fn(IVec3) -> BlockState) -> Mesh {
     let inside = |pos: IVec3| pos.cmpge(IVec3::ZERO).all() && pos.cmplt(IVec3::splat(16)).all();
-    Neighborhood::from_fn(|pos| {
+    let neighborhood = Neighborhood::from_fn(|pos| {
         let block = if inside(pos) {
             chunk.at(pos)
         } else {
             outside(pos)
         };
         (block, OPEN_SKY)
-    })
-    .mesh(content)
+    });
+    chunk
+        .halves()
+        .fold(neighborhood, |n, (index, halves)| {
+            n.with_halves(Chunk::position_of(index), halves)
+        })
+        .mesh(content)
 }
 
 fn mesh(chunk: &Chunk, outside: impl Fn(IVec3) -> BlockState) -> Mesh {
@@ -72,7 +77,7 @@ fn faces_between_solid_voxels_are_culled() {
 fn slabs_hide_only_what_they_cover() {
     let mut chunk = Chunk::default();
     chunk.set(5, 5, 5, block("stone"));
-    chunk.set(5, 6, 5, block("stone_slab"));
+    chunk.set(5, 6, 5, block("slab(stone)"));
     assert_eq!(faces(&mesh(&chunk, air)), 5 + 5);
     chunk.set(6, 6, 5, block("stone"));
     // The new block: all 6 faces; the slab loses its east side.
@@ -87,10 +92,18 @@ fn slabs_hide_only_what_they_cover() {
 }
 
 /// A stone bottom under a planks top, as one voxel.
-fn double_slab() -> BlockState {
+fn double_slab() -> VoxelBlock {
     fixture()
-        .combine(slab("stone_slab", "bottom"), slab("planks_slab", "top"))
+        .combine(slab("slab(stone)", "bottom"), slab("slab(planks)", "top"))
         .unwrap()
+}
+
+/// Puts two halves in the voxel at `pos`.
+fn put_halves(chunk: &mut Chunk, pos: IVec3, block: VoxelBlock) {
+    let VoxelBlock::Halves(halves) = block else {
+        panic!("not two halves");
+    };
+    chunk.set_halves_at(pos, fixture().voxel_state(block).unwrap(), halves);
 }
 
 /// Two halves in a voxel draw as one block: each side is the two halves'
@@ -99,7 +112,7 @@ fn double_slab() -> BlockState {
 #[test]
 fn two_halves_in_a_voxel_draw_as_one_block() {
     let mut chunk = Chunk::default();
-    chunk.set(5, 5, 5, double_slab());
+    put_halves(&mut chunk, IVec3::splat(5), double_slab());
     // Four sides of two half faces each, a top and a bottom.
     assert_eq!(faces(&mesh(&chunk, air)), 4 * 2 + 2);
     let positions = vec3s(&mesh(&chunk, air), Mesh::ATTRIBUTE_POSITION);
@@ -114,17 +127,17 @@ fn two_halves_in_a_voxel_draw_as_one_block() {
     chunk.set(6, 5, 5, block("stone"));
     assert_eq!(faces(&mesh(&chunk, air)), 4 * 2 + 2 - 2 + 5);
     // Between two double slabs, nothing.
-    chunk.set(6, 5, 5, double_slab());
+    put_halves(&mut chunk, IVec3::new(6, 5, 5), double_slab());
     assert_eq!(faces(&mesh(&chunk, air)), 2 * (4 * 2 + 2 - 2));
     // Two vertical halves the same, against stone to the south.
     let pair = fixture()
         .combine(
-            slab("stone_vertical_slab", "north"),
-            slab("thatch_vertical_slab", "south"),
+            slab("vertical_slab(stone)", "north"),
+            slab("vertical_slab(thatch)", "south"),
         )
         .unwrap();
     let mut chunk = Chunk::default();
-    chunk.set(5, 5, 5, pair);
+    put_halves(&mut chunk, IVec3::splat(5), pair);
     chunk.set(5, 5, 6, block("stone"));
     // Each half's east, west, top and bottom halves, and the north half's
     // north face; the south half's south face is hidden, as is the
@@ -146,8 +159,13 @@ fn two_halves_in_a_voxel_shade_corners_like_a_block() {
         )
         .occlusion
     };
-    assert_eq!(beside(double_slab()), beside(block("stone")));
-    assert_ne!(beside(slab("stone_slab", "bottom")), beside(block("stone")));
+    // Shading reads the voxel's state, which for two halves is the engine's.
+    let double = fixture().voxel_state(double_slab()).unwrap();
+    assert_eq!(beside(double), beside(block("stone")));
+    assert_ne!(
+        beside(slab("slab(stone)", "bottom")),
+        beside(block("stone"))
+    );
 }
 
 #[test]
@@ -889,7 +907,7 @@ fn top_heights(mesh: &Mesh) -> Vec<f32> {
 /// has no face where the slab covers its voxel's bottom.
 #[test]
 fn a_slab_in_water_is_under_an_unbroken_surface() {
-    let row = waterlogged("stone_slab", FULL_FLUID / 2);
+    let row = waterlogged("slab(stone)", FULL_FLUID / 2);
     assert_eq!(top_heights(&row.translucent), [1.0]);
     // Three tops, two bottoms, two ends and six sides, front and back.
     assert_eq!(faces(&row.translucent), 2 * 13);
@@ -902,7 +920,7 @@ fn a_slab_in_water_is_under_an_unbroken_surface() {
 /// counting the slab's water as the same fluid.
 #[test]
 fn water_in_a_slab_slopes_with_the_water_beside_it() {
-    let row = waterlogged("stone_slab", FULL_FLUID / 4);
+    let row = waterlogged("slab(stone)", FULL_FLUID / 4);
     assert_eq!(top_heights(&row.translucent), [0.875, 1.0]);
 }
 
@@ -928,7 +946,7 @@ fn fluid_in_a_block_hides_faces_as_alone() {
             OPEN_SKY,
             Some(VoxelFluid::full(block("water"))),
         ),
-        B => (block("stone_slab"), OPEN_SKY, lava),
+        B => (block("slab(stone)"), OPEN_SKY, lava),
         _ => (BlockState::AIR, OPEN_SKY, None),
     })
     .meshes(fixture());
@@ -1442,7 +1460,7 @@ fn meshes_carry_their_bounds() {
         (Vec3::from(aabb.min), Vec3::from(aabb.max))
     };
     let at = IVec3::new(2, 3, 4);
-    let slab = neighborhood(&[(at, block("stone_slab"))], |_| OPEN_SKY).mesh(fixture());
+    let slab = neighborhood(&[(at, block("slab(stone)"))], |_| OPEN_SKY).mesh(fixture());
     assert_eq!(
         bounds(&slab),
         (Vec3::new(2.0, 3.0, 4.0), Vec3::new(3.0, 3.5, 5.0))
