@@ -46,7 +46,7 @@ pub(super) type MachineParts = (
 #[derive(SystemParam)]
 pub struct ScriptWorld<'w, 's> {
     pub content: Res<'w, Content>,
-    time: Option<Res<'w, WorldTime>>,
+    time: Res<'w, WorldTime>,
     pub voxels: Voxels<'w, 's>,
     block_entities: Res<'w, BlockEntities>,
     data: Query<'w, 's, &'static mut BlockData>,
@@ -116,7 +116,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
         } = self;
         WorldCall(RefCell::new(Call {
             content,
-            time: time.as_ref().map_or(0, |time| time.ticks),
+            time: time.ticks,
             voxels,
             block_entities,
             data,

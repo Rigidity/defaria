@@ -46,6 +46,11 @@ impl Sky {
         }
     }
 
+    /// Which day `ticks` of the world's time are in, counted from 1.
+    pub fn day_number(&self, ticks: u64) -> u64 {
+        self.day.map_or(0, |day| ticks / day) + 1
+    }
+
     /// The world's time a new world starts at: its first day's `start`.
     pub fn start_ticks(&self) -> u64 {
         self.day

@@ -6,8 +6,11 @@
 //! The server says the world's time ([`ServerMessage::Time`]) as the
 //! client joins and every second after; [`SkyClock`] counts on from what
 //! it last said, so the sky moves smoothly in between, but never more
-//! than [`AHEAD`] beyond it, so a paused server's sky stays put. The
-//! client's scripts read it as [`WorldTime`]. Read
+//! than [`AHEAD`] beyond it, so a paused server's sky stays put. It
+//! never goes back for a time a little behind what it's counted (a
+//! message that took its time, or a server that paused): it waits for the
+//! server to catch up instead, as the server's own time only goes
+//! forward. The client's scripts read it as [`WorldTime`]. Read
 //! from the content as it goes, so joining a server with other mods
 //! changes it.
 
@@ -86,9 +89,15 @@ fn hear_the_time(
             heard = Some(ticks);
         }
     }
+    let per_second = f64::from(TICKS_PER_SECOND);
     if let Some(ticks) = heard {
+        // Behind what's been counted, by no more than it may run ahead:
+        // kept, so the time doesn't go back. Anything else (ahead, far
+        // behind, the first word) is taken as it is.
+        let behind = clock.ticks - ticks as f64;
+        let keep = clock.heard.is_some() && (0.0..=AHEAD * per_second).contains(&behind);
         *clock = SkyClock {
-            ticks: ticks as f64,
+            ticks: if keep { clock.ticks } else { ticks as f64 },
             heard: Some(ticks),
         };
         return;
@@ -96,7 +105,6 @@ fn hear_the_time(
     let Some(last) = clock.heard else {
         return;
     };
-    let per_second = f64::from(TICKS_PER_SECOND);
     let most = last as f64 + AHEAD * per_second;
     clock.ticks = (clock.ticks + time.delta_secs_f64() * per_second).min(most);
 }
@@ -260,5 +268,16 @@ mod tests {
         }
         let clock = *app.world().resource::<SkyClock>();
         assert_eq!(clock.ticks, 4000.0 + AHEAD * 20.0);
+        // The client's scripts read the same time.
+        assert_eq!(app.world().resource::<WorldTime>().ticks, 4040);
+
+        // A word a second behind what's been counted (the server paused,
+        // or the message was slow) doesn't take the time back; one from
+        // ahead moves it on.
+        tell_the_time(&mut app, 4020);
+        assert_eq!(app.world().resource::<SkyClock>().ticks, 4040.0);
+        assert_eq!(app.world().resource::<WorldTime>().ticks, 4040);
+        tell_the_time(&mut app, 4100);
+        assert_eq!(app.world().resource::<SkyClock>().ticks, 4100.0);
     }
 }

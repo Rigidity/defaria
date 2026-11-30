@@ -9,6 +9,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 
 use crate::{
+    network::TICK,
     server::Connection,
     streaming::{BeforeChunkSave, ChunksSaving, SaveOnExit, WorldSource},
     worldgen::TerrainSettings,
@@ -20,23 +21,20 @@ use defaria_core::{
     network::TICKS_PER_SECOND,
 };
 
-/// How long a tick of the world's time is.
-const TICK: Duration = Duration::from_millis(1000 / TICKS_PER_SECOND as u64);
-
 pub struct DayPlugin;
 
 impl Plugin for DayPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<WorldTime>()
-            .register_type::<WorldTime>()
-            .add_systems(FixedUpdate, advance_time)
+        app.add_systems(FixedUpdate, advance_time)
             .add_systems(Update, save_time.after(BeforeChunkSave))
             .add_systems(SaveOnExit, save_time.after(BeforeChunkSave))
             .add_systems(Last, send_time);
     }
 }
 
-/// Counts the world's time out of fixed time.
+/// Counts the world's time out of fixed time, a tick each network tick's
+/// length (`network::TICK`). Not the network clock itself: that one runs
+/// only with the networks, and from 0 each time the server starts.
 fn advance_time(time: Res<Time>, mut since: Local<Duration>, mut world_time: ResMut<WorldTime>) {
     *since += time.delta();
     while *since >= TICK {
@@ -97,7 +95,7 @@ pub fn report(world: &World) -> String {
     };
     let now = clock(sky.time_of_day(ticks as f64));
     match sky.day {
-        Some(day) => format!("day {}, {now}", ticks / day + 1),
+        Some(_) => format!("day {}, {now}", sky.day_number(ticks)),
         None => format!("it's always {now} on this planet"),
     }
 }
@@ -152,6 +150,7 @@ mod tests {
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 50,
             )))
+            .init_resource::<WorldTime>()
             .init_resource::<ChunksSaving>()
             .init_resource::<TerrainSettings>()
             .init_schedule(SaveOnExit)
@@ -199,6 +198,38 @@ mod tests {
         assert_eq!(report(app.world()), "it's always 00:00 on this planet");
     }
 
+    /// The time goes to a client the frame it joins, and to every client
+    /// once a second after, not every frame.
+    #[test]
+    fn a_joining_client_is_told_the_time_at_once() {
+        let mut app = app(content_with_days(60));
+        // Partway through a second.
+        while app.world().resource::<WorldTime>().ticks % u64::from(TICKS_PER_SECOND) != 7 {
+            app.update();
+        }
+        let (mut client, server) = defaria_core::net::link();
+        app.world_mut().spawn(Connection::new(server));
+        app.update();
+        let now = app.world().resource::<WorldTime>().ticks;
+        let times = |client: &mut defaria_core::net::ClientLink| -> Vec<u64> {
+            client
+                .receive()
+                .into_iter()
+                .filter_map(|message| match message {
+                    ServerMessage::Time(ticks) => Some(ticks),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(times(&mut client), [now], "told as it joins");
+        app.update();
+        assert!(times(&mut client).is_empty(), "not again the next frame");
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(times(&mut client).len(), 1, "again a second later");
+    }
+
     fn app_without_days() -> App {
         let mut content = content_with_days(60);
         let sky = &mut content.planets.last_mut().unwrap().sky;
@@ -222,6 +253,17 @@ mod tests {
             (600..700).contains(&start),
             "a new world starts at noon: {start}"
         );
+        // An autosave (here the `save` command's) writes it.
+        app.world_mut().resource_mut::<WorldTime>().ticks = 5_000;
+        app.world_mut()
+            .resource_mut::<crate::streaming::SaveNow>()
+            .chunks = true;
+        app.update();
+        let text = std::fs::read_to_string(folder.join(defaria_core::save::WORLD_FILE)).unwrap();
+        let autosaved: defaria_core::save::WorldInfo = json5::from_str(&text).unwrap();
+        let autosaved = autosaved.time.unwrap();
+        assert!((5_000..5_005).contains(&autosaved), "{autosaved}");
+        // And so does stopping.
         app.world_mut().resource_mut::<WorldTime>().ticks = 12_345;
         app.world_mut().write_message(AppExit::Success);
         app.update();

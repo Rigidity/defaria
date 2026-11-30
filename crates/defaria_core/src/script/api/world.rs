@@ -216,7 +216,7 @@ pub trait WorldView {
 #[derive(SystemParam)]
 pub struct ChunkReader<'w, 's> {
     pub content: Res<'w, Content>,
-    time: Option<Res<'w, WorldTime>>,
+    time: Res<'w, WorldTime>,
     map: Res<'w, ChunkMap>,
     chunks: Query<'w, 's, (&'static Chunk, Option<&'static ChunkLight>)>,
 }
@@ -249,7 +249,7 @@ impl WorldView for ChunkReader<'_, '_> {
     }
 
     fn time(&self) -> u64 {
-        self.time.as_ref().map_or(0, |time| time.ticks)
+        self.time.ticks
     }
 }
 
@@ -437,7 +437,7 @@ fn material_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
 fn time_table(lua: &Lua, content: &Content, ticks: u64) -> mlua::Result<Value> {
     let sky = content.planet().map(|planet| &planet.sky);
     let time = sky.map_or(0.0, |sky| sky.time_of_day(ticks as f64));
-    let day = sky.and_then(|sky| sky.day).map_or(0, |day| ticks / day) + 1;
+    let day = sky.map_or(1, |sky| sky.day_number(ticks));
     let daylight = crate::day::daylight(content, ticks);
     let table = lua.create_table_with_capacity(0, 4)?;
     table.raw_set("ticks", ticks)?;

@@ -84,19 +84,24 @@ impl WorldInfo {
             self.format, self.seed
         )
     }
+
+    /// Writes it as `folder`'s `world.json5`.
+    fn write(&self, folder: &Path) -> Result<(), String> {
+        let path = folder.join(WORLD_FILE);
+        write_atomically(&path, self.to_json5().as_bytes())
+            .map_err(|error| format!("can't write {}: {error}", path.display()))
+    }
 }
 
 /// Writes the world's `world.json5`, as this build's format, keeping the
 /// world's `seed` and `time` (the server's, as it saves).
 pub fn save_world_info(folder: &Path, seed: u64, time: u64) -> Result<(), String> {
-    let path = folder.join(WORLD_FILE);
-    let info = WorldInfo {
+    WorldInfo {
         format: WORLD_FORMAT,
         seed,
         time: Some(time),
-    };
-    write_atomically(&path, info.to_json5().as_bytes())
-        .map_err(|error| format!("can't write {}: {error}", path.display()))
+    }
+    .write(folder)
 }
 
 /// Reads the world's `world.json5`, or writes a new one with `seed` for a
@@ -121,8 +126,7 @@ pub fn open_world(folder: &Path, seed: u64) -> Result<WorldInfo, String> {
                 format: WORLD_FORMAT,
                 ..info
             };
-            write_atomically(&path, info.to_json5().as_bytes())
-                .map_err(|error| format!("can't write {}: {error}", path.display()))?;
+            info.write(folder)?;
             Ok(info)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -133,8 +137,7 @@ pub fn open_world(folder: &Path, seed: u64) -> Result<WorldInfo, String> {
                 seed,
                 time: None,
             };
-            write_atomically(&path, info.to_json5().as_bytes())
-                .map_err(|error| format!("can't write {}: {error}", path.display()))?;
+            info.write(folder)?;
             Ok(info)
         }
         Err(error) => Err(format!("can't read {}: {error}", path.display())),

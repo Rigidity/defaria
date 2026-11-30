@@ -8,12 +8,18 @@
   sky: {
     day: 1440,
     start: 0.3,
+    // Night, then indigo, orange and gold either side of the day, so the
+    // blends between them never pass through a muddy brown or gray.
     colors: [
       { time: 0.2, color: "#070b1c", light: "#5a6a94" },
+      { time: 0.225, color: "#262252", light: "#6c6a98" },
       { time: 0.25, color: "#e9a06a", light: "#ffc49a" },
+      { time: 0.27, color: "#f2c690", light: "#ffe2b8" },
       { time: 0.3, color: "#87bff2", light: "#ffffff" },
       { time: 0.7, color: "#87bff2", light: "#ffffff" },
+      { time: 0.73, color: "#eeb27a", light: "#ffd6a8" },
       { time: 0.75, color: "#e3835a", light: "#ffad80" },
+      { time: 0.775, color: "#2a2048", light: "#6a6494" },
       { time: 0.8, color: "#070b1c", light: "#5a6a94" },
     ],
   },

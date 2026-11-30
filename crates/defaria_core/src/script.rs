@@ -117,7 +117,10 @@ pub struct ScriptRuntimePlugin {
 
 impl Plugin for ScriptRuntimePlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<ScriptSettings>()
+        // Scripts read it (`world.time()`); the world's own plugin keeps
+        // it, but a script runtime can run without the world's.
+        app.init_resource::<crate::day::WorldTime>()
+            .register_type::<ScriptSettings>()
             .register_type::<Side>()
             .insert_resource(self.side)
             .init_resource::<ScriptSettings>()
