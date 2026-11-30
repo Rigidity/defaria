@@ -1,6 +1,7 @@
 //! Players' files, `players/<id>.json5`: one per player who has played
 //! in the world, named by their id (`defaria_core::identity::PlayerId`),
-//! with what they carry, their hotbar, game mode and where they were. See
+//! with what they carry, their hotbar, game mode, stats and where they
+//! were. See
 //! `docs/world-format.md`.
 //!
 //! Items are saved by name (`defaria:stone`,
@@ -19,12 +20,14 @@ use defaria_core::{
     game_mode::GameMode,
     identity::PlayerId,
     player::{Look, MAX_PITCH},
+    stats::StatKind,
 };
 
 /// The player file format this build writes. 2 added the fluid in a
 /// container (`fluid` on a stack); 3 moved the file to `players/<id>.json5`
-/// and added the name and position; 4 added which way they looked.
-pub const PLAYER_FORMAT: u32 = 4;
+/// and added the name and position; 4 added which way they looked; 5
+/// added their stats.
+pub const PLAYER_FORMAT: u32 = 5;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -56,6 +59,10 @@ pub struct PlayerFile {
     pub hotbar: Vec<Option<String>>,
     /// What the inventory holds.
     pub inventory: Vec<SavedStack>,
+    /// Their stats (`health`, ...), by kind; a kind not saved is full.
+    /// At no health they're dead, and join dead.
+    #[serde(default)]
+    pub stats: std::collections::BTreeMap<StatKind, f32>,
 }
 
 /// Where a saved player was: their feet, whether they were flying and
@@ -256,6 +263,7 @@ mod tests {
                 count: 12,
                 fluid: None,
             }],
+            stats: [(StatKind::Health, 42.5)].into(),
         };
         write(&folder, id, &file).unwrap();
         assert_eq!(read(&folder, id), Ok(Some(file)));

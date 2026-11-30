@@ -307,6 +307,15 @@ fn execute(
                 .map_err(|error| error.to_string())??;
             format!("teleported to {} {} {}", eyes.x, eyes.y, eyes.z)
         }
+        ServerCommand::Health(None) => {
+            let player = source.player("health")?;
+            crate::stats::report_health(world, player)?
+        }
+        ServerCommand::Health(Some(amount)) => {
+            let player = source.player("health")?;
+            let now = crate::stats::set_health(world, player, amount)?;
+            format!("health set to {now}")
+        }
         ServerCommand::RandomTicks(per_chunk) => {
             world
                 .get_resource_mut::<RandomTicks>()

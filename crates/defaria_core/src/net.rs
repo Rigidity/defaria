@@ -34,6 +34,7 @@ use crate::{
     player::{Controls, Look, Motion},
     recipe::RecipeProgress,
     replication::{EntityPose, Kind, Pose},
+    stats::Stats,
     use_action::Use,
     world::{Chunk, ChunkCoord},
 };
@@ -91,6 +92,9 @@ pub enum ClientMessage {
     /// ([`CraftView::id`]): its last recipe asked for, or with `all`
     /// every one; what they took is given back.
     CancelCraft { job: u32, all: bool },
+    /// The player, dead, asks to play again, where players respawn
+    /// ([`ServerMessage::Died`]).
+    Respawn,
 }
 
 impl ClientMessage {
@@ -230,6 +234,11 @@ pub enum ServerMessage {
     /// The player's crafting queue, first job first, when it changes
     /// (every network tick, while it's making something).
     Crafting(Vec<CraftView>),
+    /// The player's stats (`stats`): as it joins, and when they change.
+    Stats(Stats),
+    /// The player died, and how: the client shows it, and asks to
+    /// [`ClientMessage::Respawn`]. Sent again as a dead player joins.
+    Died(String),
 }
 
 impl ServerMessage {
@@ -797,6 +806,8 @@ mod tests {
                 filled: Some((8, 1200)),
             }),
             ServerMessage::Time(86_400),
+            ServerMessage::Stats(crate::stats::Stats::default()),
+            ServerMessage::Died("Ada hit the ground too hard".into()),
         ];
         for message in server {
             // Chat, command replies and the time must arrive (a time
@@ -827,6 +838,7 @@ mod tests {
             },
             ClientMessage::Mining(true),
             ClientMessage::ToggleGameMode,
+            ClientMessage::Respawn,
             ClientMessage::Paused(true),
             ClientMessage::Script(ScriptMessage {
                 value: None,

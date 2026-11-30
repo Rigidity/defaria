@@ -1,5 +1,5 @@
 //! Players' saved state: what they carry, their hotbar and the slot in
-//! hand, their game mode and where they were, kept by their id
+//! hand, their game mode, their stats and where they were, kept by their id
 //! (`PlayerId`) in the world's `players/<id>.json5`.
 //!
 //! A player who joins gets what they had when they were last saved: from
@@ -37,6 +37,7 @@ use defaria_core::{
     physics::Body,
     player::{Look, Player},
     save::WorldFolder,
+    stats::Stats,
     streaming::StreamingSettings,
 };
 
@@ -113,7 +114,9 @@ fn equip_new_player(
     let (inventory, hotbar, active) = load(&saved, &content);
     commands
         .entity(entity)
-        .insert_if_new((inventory, hotbar, active, saved.game_mode));
+        .insert_if_new((inventory, hotbar, active, saved.game_mode))
+        // Over the full stats every player is given (`stats`).
+        .insert(Stats::with_values(&saved.stats));
     if let Some(position) = saved.position {
         commands
             .entity(entity)
@@ -226,6 +229,7 @@ pub fn save(
         active_slot: active.0,
         hotbar: hotbar.collect(),
         inventory: stacks.collect(),
+        stats: default(),
     }
 }
 
@@ -239,11 +243,12 @@ type Saved<'a> = (
     &'a GameMode,
     Option<(&'a Body, &'a Player, &'a Look)>,
     Option<&'a CraftingQueue>,
+    Option<&'a Stats>,
 );
 
 /// A player's file, as they are now.
 fn saved_player(
-    (_, name, inventory, hotbar, active, mode, body, crafting): Saved,
+    (_, name, inventory, hotbar, active, mode, body, crafting, stats): Saved,
     content: &Content,
 ) -> PlayerFile {
     // What's queued isn't saved: what it took is, as if it were cancelled.
@@ -260,6 +265,7 @@ fn saved_player(
             flying: player.flying,
             look: Some((*look).into()),
         }),
+        stats: stats.map(Stats::values).unwrap_or_default(),
         ..save(&inventory, hotbar, *active, *mode, content)
     }
 }
@@ -383,6 +389,9 @@ mod tests {
                 .unwrap()
                 .teleport(DVec3::new(10.0, -20.0, 30.5));
             world.get_mut::<Player>(first).unwrap().flying = true;
+            world.entity_mut(first).insert(Stats::with_values(
+                &[(defaria_core::stats::StatKind::Health, 37.0)].into(),
+            ));
             let had = world.get::<Inventory>(first).unwrap().count(lamp);
             world.despawn(first);
             assert!(
@@ -407,6 +416,7 @@ mod tests {
                 Vec3::new(10.0, -20.0, 30.5)
             );
             assert!(world.get::<Player>(again).unwrap().flying);
+            assert_eq!(world.get::<Stats>(again).unwrap().health(), 37.0);
 
             let someone = join(&mut app, Some(PlayerId([8; 32])));
             let nobody = join(&mut app, None);
@@ -502,6 +512,7 @@ mod tests {
                     fluid: None,
                 },
             ],
+            stats: default(),
         };
         let (inventory, hotbar, active) = load(&saved, content);
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));

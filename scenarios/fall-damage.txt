@@ -1,0 +1,36 @@
+# Health and fall damage: in survival, a ten block fall onto a platform
+# takes 35 of 100 health (five a block past the three that are safe),
+# which the bar above the hotbar shows, with a red flash. A fall of
+# thirty kills: the death screen says how, and Respawn brings the player
+# back where players start, whole.
+# Run: cargo headless scenarios/fall-damage.txt
+mods test-mods                   # the engine's test content
+camera 41.5 102.62 41.5 0 -20    # where the platform will be
+wait 5
+fill 36 100 36 46 100 46 stone   # a platform in the air, its top at 101
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 30
+screenshot target/scenarios/fall-damage/0-full.png
+wait 1
+camera 41.5 112.62 41.5 0 -20    # ten blocks up
+wait 100
+screenshot target/scenarios/fall-damage/1-landed.png  # still flashing
+wait 60
+health                           # 65 of 100
+inspect Stats
+screenshot target/scenarios/fall-damage/2-hurt.png
+wait 1
+camera 41.5 132.62 41.5 0 -20    # thirty up
+wait 180
+health                           # 0, dead
+screenshot target/scenarios/fall-damage/3-dead.png
+wait 1
+cursor 640 395                   # Respawn
+wait 2
+hold MouseLeft 1
+wait 60
+health                           # full again
+screenshot target/scenarios/fall-damage/4-respawned.png

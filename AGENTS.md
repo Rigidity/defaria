@@ -175,7 +175,7 @@ changes.
    player's hand, apart from the item it holds, whose block's light
    the hand gives off too) and `light` (a dynamic light anywhere, to
    see its shadows from elsewhere). `fill`, `pour`, `put`, `hotbar`, `give`,
-   `random-ticks`, `evaporation`, `fluids`, `network` and `time` (and `tp`,
+   `random-ticks`, `evaporation`, `fluids`, `network`, `time` and `health` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as
    a player typing `/fill ...` would, a failure fails the run, and a
@@ -699,6 +699,18 @@ relative path.
   (`StreamingSettings`) and whether it all is (`StreamingStatus`), which
   the client keeps too.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
+- Stats: `crates/defaria_core/src/stats.rs` is a player's `Stats` (a
+  value and a most of each `StatKind`: health now; hunger, temperature
+  and the like are each a new kind). `crates/defaria_server/src/stats.rs`
+  changes them: `Damage` messages take health in survival, health comes
+  back, a player at none is `Dead` until they respawn
+  (`ClientMessage::Respawn`); `stats/fall.rs` follows each player's fall
+  after every physics step and hurts them on landing. Their client is
+  sent them as they change (`ServerMessage::Stats`), and they're saved
+  in the player's file. `crates/defaria_client/src/stats_hud.rs` draws a
+  bar of each above the hotbar (`hotbar_ui::AboveHotbar`), and
+  `crates/defaria_client/src/death.rs` is the death screen. Something
+  new that hurts a player writes a `Damage`.
 - Days and nights: `crates/defaria_core/src/day.rs` is the world's time
   (`WorldTime`, ticks that only go forward); a planet's `sky`
   (`crates/defaria_core/src/content/sky.rs`) says how long its day is and

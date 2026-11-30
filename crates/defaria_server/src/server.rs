@@ -35,7 +35,7 @@ use defaria_core::{
     },
     mining::Mining,
     net::{ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
-    player::{Look, MovedByInputs, START_POSITION, START_TARGET, feet_below, player},
+    player::{Look, MovedByInputs, player, start_pose},
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
     streaming::{StreamingSettings, StreamingStatus},
@@ -184,6 +184,13 @@ impl Connection {
         &self.inbox
     }
 
+    /// Puts what the client sent this frame, for tests of what acts on it
+    /// without the rest of the server.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_inbox(&mut self, inbox: Vec<ClientMessage>) {
+        self.inbox = inbox;
+    }
+
     /// How many chunks the client has.
     pub fn chunks_sent(&self) -> usize {
         self.sent.len()
@@ -231,12 +238,11 @@ fn accept(
             commands.entity(entity).despawn();
         }
         info!("{name} ({id}) joined");
-        let eyes = Transform::from_translation(START_POSITION).looking_at(START_TARGET, Vec3::Y);
-        let feet = feet_below(START_POSITION.as_dvec3(), defaria_core::player::EYE_HEIGHT);
+        let (feet, look) = start_pose();
         commands.spawn((
             Name::new(name),
             id,
-            player(feet, Look::from_rotation(eyes.rotation)),
+            player(feet, look),
             MovedByInputs,
             PlayerInputs::new(in_process),
             Replicated(Kind::Player),
@@ -782,6 +788,7 @@ mod tests {
         block_entity::BlockEntityPlugin, game_mode::GameModePlugin, inventory::InventoryPlugin,
         mining::MiningPlugin, testing::world_app,
     };
+    use defaria_core::player::START_POSITION;
     use defaria_core::{
         content::{block, fixture},
         hotbar::HotbarPlugin,

@@ -26,6 +26,7 @@ pub mod recipe;
 pub mod save;
 pub mod script;
 pub mod server;
+pub mod stats;
 pub mod streaming;
 pub mod support;
 #[cfg(any(test, feature = "test-support"))]

@@ -286,9 +286,10 @@ pub(super) fn teleport(
         &mut Player,
         &mut Transform,
         Option<&mut crate::server::PlayerInputs>,
+        Option<&mut crate::stats::fall::Fall>,
     )>,
 ) -> Result<(), String> {
-    let (mut body, mut state, mut transform, inputs) = players
+    let (mut body, mut state, mut transform, inputs, fall) = players
         .get_mut(player)
         .map_err(|_| "tp: there's no player".to_string())?;
     state.flying = true;
@@ -299,6 +300,9 @@ pub(super) fn teleport(
     put_eyes(eyes.as_dvec3(), EYE_HEIGHT, &mut body, &mut transform);
     if let Some(mut inputs) = inputs {
         inputs.moved_now();
+    }
+    if let Some(mut fall) = fall {
+        fall.reset();
     }
     Ok(())
 }

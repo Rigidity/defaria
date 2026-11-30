@@ -22,6 +22,7 @@ mod prediction;
 mod script;
 mod script_channel;
 mod server_list;
+mod stats;
 mod support;
 mod ui;
 mod wrench;

@@ -87,7 +87,11 @@ impl Plugin for ClientPlugin {
             defaria_client::connecting::ConnectStatusPlugin,
             defaria_client::chat::ChatPlugin,
         ))
-        .add_plugins(defaria_client::sky::SkyPlugin);
+        .add_plugins((
+            defaria_client::sky::SkyPlugin,
+            defaria_client::stats_hud::StatsHudPlugin,
+            defaria_client::death::DeathPlugin,
+        ));
     }
 }
 
@@ -134,6 +138,7 @@ impl Plugin for ServerPlugin {
                 defaria_server::command::CommandPlugin,
                 defaria_server::day::DayPlugin,
                 defaria_server::crafting::CraftingPlugin,
+                defaria_server::stats::StatsPlugin,
             ));
     }
 }

@@ -40,6 +40,8 @@ pub enum ServerCommand {
     },
     /// Put the player's eyes here.
     Teleport(Vec3),
+    /// Say the player's health, or set it (at none, they die).
+    Health(Option<f32>),
     /// Voxels picked for random ticks in each chunk each tick.
     RandomTicks(u32),
     /// How many times faster than their rate films evaporate.
@@ -88,7 +90,7 @@ pour <x y z> <fluid> <amount>, \
 put <x y z> <slot group or tank> <amount> <item or fluid>, \
 hotbar <slot 1-9> <item>, \
 give <item> <count> [<fluid> <amount>], \
-tp <x y z>, \
+tp <x y z>, health [<amount>], \
 random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
 time [set <midnight|sunrise|noon|sunset|HH:MM|0-1>], \
@@ -103,6 +105,7 @@ pub const NAMES: &[&str] = &[
     "hotbar",
     "give",
     "tp",
+    "health",
     "random-ticks",
     "evaporation",
     "fluids",
@@ -118,13 +121,16 @@ pub const NAMES: &[&str] = &[
 ];
 
 impl ServerCommand {
-    /// Whether anyone may run it: only `list`, `help` and `time` without
-    /// setting it, which change nothing and tell nothing secret. The rest
-    /// are for those allowed (see `ops`).
+    /// Whether anyone may run it: only `list`, `help`, and `time` and
+    /// `health` without setting them, which change nothing and tell
+    /// nothing secret. The rest are for those allowed (see `ops`).
     pub fn open_to_all(&self) -> bool {
         matches!(
             self,
-            ServerCommand::List | ServerCommand::Help | ServerCommand::Time(None)
+            ServerCommand::List
+                | ServerCommand::Help
+                | ServerCommand::Time(None)
+                | ServerCommand::Health(None)
         )
     }
 }
@@ -216,6 +222,17 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
             }
             ServerCommand::Teleport(at)
         }
+        "health" => ServerCommand::Health(match args {
+            [] => None,
+            [amount] => {
+                let amount: f32 = parse_number(amount)?;
+                if !amount.is_finite() || amount < 0.0 {
+                    return Err(format!("`{amount}` isn't an amount of health: {line}"));
+                }
+                Some(amount)
+            }
+            _ => return Err(format!("`health` takes nothing, or an amount: {line}")),
+        }),
         "random-ticks" => {
             expect(1)?;
             let per_chunk: u32 = parse_number(args[0])?;
@@ -386,6 +403,8 @@ mod tests {
                 "tp 1 2.5 -3",
                 ServerCommand::Teleport(Vec3::new(1.0, 2.5, -3.0)),
             ),
+            ("health", ServerCommand::Health(None)),
+            ("health 42.5", ServerCommand::Health(Some(42.5))),
             ("random-ticks 64", ServerCommand::RandomTicks(64)),
             ("random-ticks 4096", ServerCommand::RandomTicks(4096)),
             (
@@ -452,6 +471,9 @@ mod tests {
             "give bucket 1 water",
             "give bucket lots",
             "tp 1 2",
+            "health -1",
+            "health 1 2",
+            "health lots",
             "tp 1 2 inf",
             "tp 1e30 1e30 1e30",
             "tp 0 0 10000001",

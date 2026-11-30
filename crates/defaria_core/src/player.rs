@@ -217,6 +217,14 @@ pub fn player(feet: DVec3, look: Look) -> impl Bundle {
     )
 }
 
+/// Where players start, and respawn: their feet, and which way they look
+/// (from [`START_POSITION`] at [`START_TARGET`]).
+pub fn start_pose() -> (DVec3, Look) {
+    let eyes = Transform::from_translation(START_POSITION).looking_at(START_TARGET, Vec3::Y);
+    let feet = feet_below(START_POSITION.as_dvec3(), EYE_HEIGHT);
+    (feet, Look::from_rotation(eyes.rotation))
+}
+
 /// Where the feet are for eyes at `eyes`, `eye_height` above them.
 pub fn feet_below(eyes: DVec3, eye_height: f64) -> DVec3 {
     eyes - DVec3::Y * eye_height
