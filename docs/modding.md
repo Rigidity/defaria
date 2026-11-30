@@ -1476,9 +1476,10 @@ tags: ["cuttable"],
 - A shape's models are best [made of boxes](#models-made-of-boxes), so
   they line up with whole blocks and with each other however they turn.
 
-The test mods' are `slab` and `vertical_slab` (each half a
-[half](#halves), so two share a voxel) and `stairs`, which turn
-[corners](#corners), all made from the blocks tagged `cuttable`.
+The base game and the test mods have the same three: `slab` and
+`vertical_slab` (each half a [half](#halves), so two share a voxel) and
+`stairs`, which turn [corners](#corners), all made from the blocks tagged
+`cuttable` (in the base game, only its rock).
 
 ## Items
 

@@ -1,0 +1,5 @@
+// The bottom half of a block.
+// One of six, one per half (`slab_{half}`). Made of a box, its faces
+// show the part of their texture a full block's would there, so halves
+// side by side, or two in one voxel, look like one block.
+{ boxes: [{ from: [0, 0, 0], to: [1, 0.5, 1] }] }

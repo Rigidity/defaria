@@ -1,0 +1,2 @@
+// The west half of a block.
+{ boxes: [{ from: [0, 0, 0], to: [0.5, 1, 1] }] }
