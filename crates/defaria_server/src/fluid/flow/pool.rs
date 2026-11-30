@@ -608,11 +608,21 @@ pub const CALM_BUSY: usize = 4;
 
 /// How many steps a body bigger than [`SMALL`] found level or nearly (no
 /// more than [`CALM_BUSY`] of its columns more than an eighth of a block
-/// from it) is
-/// left before it's levelled again: a leak from a lake or the
-/// sea touches it every step, and levelling all of it each time for a unit
-/// or two cost as much as the body is big.
+/// from it) is left before it's levelled again, for a fluid that moves a
+/// quarter of the way to its level a step, as water does (see
+/// [`calm_steps`]): a leak from a lake or the sea touches it every step,
+/// and levelling all of it each time for a unit or two cost as much as the
+/// body is big.
 pub const CALM_STEPS: u32 = 8;
+
+/// How many steps a nearly level body of a fluid that moves `share` of the
+/// way to its level a step is left alone: [`CALM_STEPS`] for a quarter,
+/// fewer in proportion for a slower fluid (at least one), so a slow
+/// fluid's body, which moves little of the way each time, isn't left
+/// tilted many times as long.
+pub fn calm_steps(share: f32) -> u32 {
+    ((CALM_STEPS as f32 * share * 4.0).round() as u32).clamp(1, CALM_STEPS)
+}
 
 /// The bodies found nearly level lately, by their stacks' floors, each with
 /// the step until which it's left alone.
@@ -720,7 +730,7 @@ pub fn level_bodies_calmly(
             .filter(|&&(c, head, _)| (head - c.head).abs() as f32 > stirred)
             .count();
         if found.cells > SMALL && busy <= CALM_BUSY {
-            let until = round.wrapping_add(CALM_STEPS);
+            let until = round.wrapping_add(calm_steps(share));
             let around = found.columns.iter().chain(&found.frontier);
             calm.0.extend(around.map(|c| (c.floor, until)));
         }
@@ -1522,6 +1532,59 @@ mod tests {
         assert!(!first.writes.is_empty());
         let again = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
         assert_eq!(again.waiting, [IVec3::ZERO], "{again:?}");
+    }
+
+    /// A big body of a slow fluid a little tilted (under an eighth of a
+    /// block from its level, so nearly level) flattens at its own pace:
+    /// left alone fewer steps at a time than water, it reaches a sixteenth
+    /// of a block in under three times as many steps as levelled every
+    /// step. (Left alone as long as water, it took eight times as many.)
+    #[test]
+    fn a_slow_fluids_body_left_alone_still_flattens() {
+        let lava = super::super::tests::lava();
+        let kind = super::super::tests::LAVA;
+        let flatten = |calmly: bool| {
+            let n = 60;
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(n - 1, 2, n - 1));
+            for x in 0..n {
+                for z in 0..n {
+                    grid.set(
+                        IVec3::new(x, 0, z),
+                        Cell::Fluid(kind, FULL_FLUID, FULL_FLUID),
+                    );
+                    let top = 500 + 120 * (2 * x - (n - 1)) / (n - 1);
+                    grid.set(
+                        IVec3::new(x, 1, z),
+                        Cell::Fluid(kind, top as u16, FULL_FLUID),
+                    );
+                }
+            }
+            let total = grid.total(kind);
+            let mut calm = Calm::default();
+            for round in 1..1000 {
+                if !calmly {
+                    calm = Calm::default();
+                }
+                let done =
+                    level_bodies_calmly(&grid, kind, &lava, [IVec3::ZERO], None, &mut calm, round);
+                for (pos, cell) in done.writes {
+                    grid.set(pos, cell);
+                }
+                let tops: Vec<u16> = (0..n).map(|x| grid.amount(IVec3::new(x, 1, 0))).collect();
+                let spread = tops.iter().max().unwrap() - tops.iter().min().unwrap();
+                if spread <= 62 {
+                    assert_eq!(grid.total(kind), total);
+                    return round;
+                }
+            }
+            panic!("never flattened");
+        };
+        let (calmly, every_step) = (flatten(true), flatten(false));
+        assert!(
+            calmly < every_step * 3,
+            "{calmly} steps, {every_step} levelled every step"
+        );
     }
 
     /// A lake bigger than a small one, opened into a channel, isn't left
