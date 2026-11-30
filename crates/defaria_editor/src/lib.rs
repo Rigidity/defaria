@@ -25,7 +25,9 @@ pub mod write;
 use std::{path::PathBuf, time::Duration};
 
 use bevy::{prelude::*, window::WindowCloseRequested};
-use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{
+    EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext,
+};
 
 pub use bevy_egui;
 use editor::Editor;
@@ -46,6 +48,11 @@ impl Plugin for EditorPlugin {
         if !app.is_plugin_added::<EguiPlugin>() {
             app.add_plugins(EguiPlugin::default());
         }
+        // Egui draws on the editor's camera (`spawn_camera`), not on
+        // whichever camera spawns first.
+        app.world_mut()
+            .get_resource_or_init::<EguiGlobalSettings>()
+            .auto_create_primary_context = false;
         let project = Project::scan(&self.mods);
         // The block texture and model table are built from content as the
         // app starts, so the preview starts with the mods as they are.
@@ -60,12 +67,15 @@ impl Plugin for EditorPlugin {
     }
 }
 
-/// The camera egui draws on.
+/// The editor's own camera, which egui draws on.
 #[derive(Component)]
 pub struct EditorCamera;
 
+/// The camera egui draws on. It's made egui's primary context by hand:
+/// egui would otherwise take whichever camera spawned first, and the 3D
+/// preview's (drawing into an image) may be first.
 fn spawn_camera(mut commands: Commands) {
-    commands.spawn((Camera2d, EditorCamera));
+    commands.spawn((Camera2d, EditorCamera, PrimaryEguiContext));
 }
 
 fn draw(
