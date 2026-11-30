@@ -970,7 +970,7 @@ pub mod tests {
     use defaria_core::world::fluid_step;
 
     pub const WATER: BlockState = BlockState(1);
-    const LAVA: BlockState = BlockState(2);
+    pub const LAVA: BlockState = BlockState(2);
 
     pub fn water() -> Fluid {
         Fluid {
@@ -986,7 +986,7 @@ pub mod tests {
         }
     }
 
-    fn lava() -> Fluid {
+    pub fn lava() -> Fluid {
         Fluid {
             rate: 4.0,
             speed: 1.2,

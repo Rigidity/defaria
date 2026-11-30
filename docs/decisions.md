@@ -2626,9 +2626,11 @@ into the heap under it, which piled seven high over its basin's rim. A narrow ru
 top (a wall's top) is a gap however long: what runs along it falls off
 it. A big
 body (over `SMALL`) found level or nearly, no more than `CALM_BUSY` (4)
-of its columns moving by more than half a `film` (as when it only feeds
-a leak, or a leak was just stopped, or a waterfall stirs the mound where
-it lands a few units a column), is left alone `CALM_STEPS` (8) steps
+of its columns more than half a `film` from its level (as when it only
+feeds a leak, or a leak was just stopped, or a waterfall stirs the mound
+where it lands a few units a column; judged by how far each is, its
+move over the share, since judged by the move a slow fluid's body half a
+block tilted counted as level and stayed so for half a minute), is left alone `CALM_STEPS` (8) steps
 with the stacks just past it, its stacks waiting (a share of its columns
 instead let a lake filling a channel count as nearly level, and filled
 it half as fast); each eighth step it's levelled again, a frame of

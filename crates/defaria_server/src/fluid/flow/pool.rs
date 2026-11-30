@@ -601,12 +601,12 @@ pub fn would_level(
     levels
 }
 
-/// The most columns of a body moving by more than half its fluid's `film`
-/// in a step for it to count as nearly level (see [`CALM_STEPS`]).
+/// The most columns of a body more than half its fluid's `film` from its
+/// level in a step for it to count as nearly level (see [`CALM_STEPS`]).
 pub const CALM_BUSY: usize = 4;
 
 /// How many steps a body bigger than [`SMALL`] found level or nearly (no
-/// more than [`CALM_BUSY`] of its columns moving by more than half a film) is
+/// more than [`CALM_BUSY`] of its columns more than half a film from it) is
 /// left before it's levelled again: a leak from a lake or the
 /// sea touches it every step, and levelling all of it each time for a unit
 /// or two cost as much as the body is big.
@@ -698,17 +698,20 @@ pub fn level_bodies_calmly(
         }
         let moved = level_found(&found, kind, share, fluid.ripple as i64, sea);
         // A body bigger than a small one, found level or nearly (no more
-        // than a few of its columns moving by more than half a film, as when
+        // than a few of its columns more than half a film off, as when
         // it only feeds a leak, or a leak was just stopped): left alone a
         // few steps, its moves now made, and the stacks just past it too.
         // (A channel filling from it keeps hundreds of columns moving. Small
         // bodies cost little, and settle sooner levelled every step.)
-        // (Busy: moving by more than half a film, so the mound a waterfall
-        // keeps stirring where it lands, a few units a column, isn't.)
-        let stirred = (fluid.ripple as i64).max(fluid.film as i64 / 2);
+        // (Busy: more than half a film from its level, so the mound a
+        // waterfall keeps stirring where it lands, a few units a column,
+        // isn't. A column moves `share` of the way to its level a step, so
+        // how far it is is how far it moves over the share: judged so,
+        // a slow fluid's tilted body is as busy as a quick one's.)
+        let stirred = (fluid.ripple as f32).max(fluid.film as f32 / 2.0) * share;
         let busy = moved
             .iter()
-            .filter(|&&(c, head, _)| (head - c.head).abs() > stirred)
+            .filter(|&&(c, head, _)| (head - c.head).abs() as f32 > stirred)
             .count();
         if found.cells > SMALL && busy <= CALM_BUSY {
             let until = round.wrapping_add(CALM_STEPS);
@@ -1447,6 +1450,55 @@ mod tests {
         assert!(found.writes.is_empty());
         let again = level_bodies_calmly(&level, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
         assert_eq!(again.waiting, [IVec3::ZERO], "a level body waits too");
+    }
+
+    /// A big body of a slow fluid tilted by more than half a film isn't
+    /// left alone: each column moves only a little of the way a step, but
+    /// it's still far from level. (Judged by the step's moves, lava half a
+    /// block tilted stayed so for half a minute.)
+    #[test]
+    fn a_tilted_body_of_a_slow_fluid_isnt_left_alone() {
+        let lava = super::super::tests::lava();
+        let kind = super::super::tests::LAVA;
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(49, 2, 49));
+        for x in 0..50 {
+            for z in 0..50 {
+                grid.set(
+                    IVec3::new(x, 0, z),
+                    Cell::Fluid(kind, FULL_FLUID, FULL_FLUID),
+                );
+                let top = if x < 25 { 800 } else { 200 };
+                grid.set(IVec3::new(x, 1, z), Cell::Fluid(kind, top, FULL_FLUID));
+            }
+        }
+        let mut calm = Calm::default();
+        let first = level_bodies_calmly(&grid, kind, &lava, [IVec3::ZERO], None, &mut calm, 1);
+        assert!(!first.writes.is_empty());
+        let again = level_bodies_calmly(&grid, kind, &lava, [IVec3::ZERO], None, &mut calm, 2);
+        assert!(again.waiting.is_empty(), "{:?}", again.waiting);
+    }
+
+    /// A big lake with a mound where a waterfall lands, a few columns a few
+    /// units over its level, is left alone: the mound isn't busy.
+    #[test]
+    fn a_mound_on_a_big_lake_leaves_it_alone() {
+        let mut grid = big_body(100);
+        for x in 0..100 {
+            for z in 0..100 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 500, FULL_FLUID));
+            }
+        }
+        for x in 0..4 {
+            for z in 0..4 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 520, FULL_FLUID));
+            }
+        }
+        let mut calm = Calm::default();
+        let first = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        assert!(!first.writes.is_empty());
+        let again = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
+        assert_eq!(again.waiting, [IVec3::ZERO], "{again:?}");
     }
 
     /// A lake bigger than a small one, opened into a channel, isn't left
