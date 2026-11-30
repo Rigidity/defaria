@@ -365,9 +365,12 @@ fn sea_level(found: &Found, seas: Option<&mut Seas>) -> i64 {
             .map(|&(level, _)| level)
             .max()
     });
+    // (All of the frontier full to a ceiling, under a deck: the sea stands
+    // at least as high as the highest of it. Never the region's own
+    // columns, which the step disturbed.)
     let level = remembered
         .or_else(|| commonest(&found.frontier))
-        .or_else(|| commonest(&found.columns))
+        .or_else(|| found.frontier.iter().map(|c| c.head).max())
         .unwrap_or(found.columns[0].head);
     if let Some(seas) = seas {
         let now = seas.step;
@@ -399,14 +402,25 @@ fn toward_sea(columns: &[&Column], level: i64, share: f32) -> Option<Vec<i64>> {
 fn level_found(found: &Found, share: f32, seas: Option<&mut Seas>) -> Vec<(Column, i64, bool)> {
     let level = (!found.frontier.is_empty()).then(|| sea_level(found, seas));
     let groups = groups(found);
-    // The sea itself is the biggest group but gaps; the rest (a basin
+    // The sea itself is the group (but gaps) with the most columns at its
+    // level, or full to a ceiling below it; the rest (a basin filling
     // through a gap from it, the gap) level as bodies of their own.
-    let sea_group = groups
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, gap))| !gap)
-        .max_by_key(|(_, (members, _))| members.len())
-        .map(|(i, _)| i);
+    let sea_group = level.and_then(|level| {
+        groups
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, gap))| !gap)
+            .map(|(i, (members, _))| {
+                let at_level = members
+                    .iter()
+                    .map(|&m| found.columns[m])
+                    .filter(|c| c.head >= level || c.head == c.base + c.room)
+                    .count();
+                (i, at_level, members.len())
+            })
+            .max_by_key(|&(_, at_level, size)| (at_level, size))
+            .map(|(i, ..)| i)
+    });
     let mut moved = Vec::new();
     for (i, (members, _)) in groups.iter().enumerate() {
         let columns: Vec<&Column> = members.iter().map(|&i| &found.columns[i]).collect();
@@ -811,7 +825,11 @@ mod tests {
             assert!(ticks < 2000, "{} still active", sim.active());
         }
         let levels: HashSet<u16> = grid.cells.keys().map(|&pos| grid.amount(pos)).collect();
-        assert_eq!(levels.len(), 2, "one level (and the air above): {levels:?}");
+        assert_eq!(
+            levels,
+            HashSet::from([0, 900]),
+            "the higher level (and the air above)"
+        );
     }
 
     /// A sea column far below the sea's level rises at most [`MOST_ROOM`]
@@ -863,6 +881,62 @@ mod tests {
                 .filter(|(pos, _)| basin.contains(pos))
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// A sea decked over wholly, beside a cut: just past the region every
+    /// column is full to the deck, so the sea's level is at least the
+    /// deck's underside, never the cut's.
+    #[test]
+    fn a_sea_decked_over_keeps_its_level() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(203, 1, 199));
+        for x in 0..200 {
+            for z in 0..200 {
+                grid.set(
+                    IVec3::new(x, 0, z),
+                    Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+                );
+                grid.cells.insert(IVec3::new(x, 1, z), Cell::Closed);
+            }
+        }
+        let cut: Vec<IVec3> = (200..204)
+            .flat_map(|x| (98..103).map(move |z| IVec3::new(x, 0, z)))
+            .collect();
+        for &pos in &cut {
+            grid.set(pos, Cell::Fluid(WATER, 100, FULL_FLUID));
+        }
+        let done = level_bodies(&grid, WATER, &water(), [cut[0]], &mut Seas::default());
+        assert_eq!(done.into_seas, 0, "nothing drawn down");
+        assert!(done.from_seas > 0, "the cut fills");
+    }
+
+    /// A basin behind a gap from a sea, bigger in the region than the sea's
+    /// part of it, still isn't the sea: the sea is the group at its level.
+    #[test]
+    fn a_big_basin_through_a_gap_from_a_sea_isnt_the_sea() {
+        let mut grid = big_body(200);
+        for x in 0..200 {
+            for z in 0..200 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 800, FULL_FLUID));
+            }
+        }
+        let gap = IVec3::new(200, 0, 100);
+        grid.open(gap, gap + IVec3::Y);
+        grid.set(gap, Cell::Fluid(WATER, 400, FULL_FLUID));
+        grid.open(IVec3::new(201, 0, 0), IVec3::new(400, 1, 199));
+        for x in 201..401 {
+            for z in 0..200 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 100, FULL_FLUID));
+            }
+        }
+        let done = level_bodies(
+            &grid,
+            WATER,
+            &water(),
+            [IVec3::new(215, 0, 100)],
+            &mut Seas::default(),
+        );
+        assert_eq!(done.from_seas, 0, "nothing made in the basin");
     }
 
     /// Regions of a sea are counted in cells, not columns: one three deep

@@ -2594,15 +2594,17 @@ it lost, both counted
 the one place fluid is made or lost, as seas are in most games. The
 sea's level is the commonest surface just past the region, where the
 search stopped (where the sea is as it was, not drawn down by a cut or
-poured into), leaving out columns full to a ceiling (under a deck); it's
+poured into), leaving out columns full to a ceiling (under a deck), or,
+if all of them are, the highest of those; it's
 remembered for each stack levelled (`Seas`, forgotten after a minute
 unvisited), and a region whose stacks remember different levels takes
 the highest, so a sea found at two levels ends at one. (A vote of the
 whole region let a deck over a sea, or a shallow lagoon dug beside it,
 set its level, drawing the sea down, and overlapping regions voting
 apart kept a two-level sea churning.) Within a sea's region only the
-biggest group is the sea: a basin reached through a gap from it, and
-the gap, level as bodies of their own. Cells,
+group with the most columns at its level (or full to a ceiling below
+it) is the sea: a basin reached through a gap from it, and the gap,
+level as bodies of their own. Cells,
 not columns, since a column costs as much as it's deep: a lake 100
 across and 3 deep levels whole, conserving. Levelling a sea's regions
 while conserving was tried first: a breach drew the region nearest it
