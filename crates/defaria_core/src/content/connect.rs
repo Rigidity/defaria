@@ -63,6 +63,13 @@ pub const CORNERS: [&str; 5] = [
     "outer_right",
 ];
 
+/// The index of each of the [`CORNERS`].
+const STRAIGHT: usize = 0;
+const INNER_LEFT: usize = 1;
+const INNER_RIGHT: usize = 2;
+const OUTER_LEFT: usize = 3;
+const OUTER_RIGHT: usize = 4;
+
 /// A block's `corners` property: the engine sets it from the blocks
 /// around with the same rule, as Minecraft's stairs turn corners.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,16 +203,24 @@ impl Content {
             && across(other)
             && free(stair_at(other.opposite())?)
         {
-            return Some(if other == left { 3 } else { 4 });
+            return Some(if other == left {
+                OUTER_LEFT
+            } else {
+                OUTER_RIGHT
+            });
         }
         if let Some((other, h)) = stair_at(facing.opposite())?
             && h == half
             && across(other)
             && free(stair_at(other)?)
         {
-            return Some(if other == left { 1 } else { 2 });
+            return Some(if other == left {
+                INNER_LEFT
+            } else {
+                INNER_RIGHT
+            });
         }
-        Some(0)
+        Some(STRAIGHT)
     }
 
     /// The state `state` should be in with these neighbours: each side
@@ -705,6 +720,16 @@ mod tests {
                 &[(Direction::South, west), (Direction::West, north)]
             ),
             "straight"
+        );
+        // A stair of the other half beside it facing its way doesn't
+        // carry its run on: it still turns.
+        let top_north = stair("north", "top", "straight");
+        assert_eq!(
+            corner(
+                "north",
+                &[(Direction::South, west), (Direction::West, top_north)]
+            ),
+            "inner_left"
         );
         // Another block turns nothing.
         assert_eq!(

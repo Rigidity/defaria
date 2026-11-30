@@ -20,6 +20,13 @@ pub fn shaped_id(shape: &str, block: &str) -> String {
     format!("{shape}({block})")
 }
 
+/// The shape and block a [`shaped_id`] is made of, if `id` is one: `slab`
+/// and `stone` for `slab(stone)`, each with its mod if it's given one.
+pub fn shaped_parts(id: &str) -> Option<(&str, &str)> {
+    let (shape, rest) = id.split_once('(')?;
+    Some((shape, rest.strip_suffix(')')?))
+}
+
 /// Adds the blocks every shape makes, after the blocks from files: for
 /// each shape, in load order, one for each block it names, in load order.
 /// A block a shape can't be made from is reported, and left out.
@@ -27,6 +34,7 @@ pub(super) fn add_shaped_blocks(
     defs: &mut Defs,
     report: &mut impl FnMut(&str, Result<(), String>),
 ) {
+    let shape_ids: Vec<&str> = defs.shapes.iter().map(|shape| shape.id.as_str()).collect();
     let mut made = Vec::new();
     for shape in &defs.shapes {
         let picks = match picks(shape) {
@@ -36,11 +44,18 @@ pub(super) fn add_shaped_blocks(
                 continue;
             }
         };
-        // Ids it names must be blocks; a tag may have none.
+        // Ids it names must be blocks a shape can be made from; a tag may
+        // have none.
         for id in &picks.ids {
-            if !defs.blocks.iter().any(|block| block.id == *id) {
-                report(&shape.file, Err(format!("`blocks`: no block `{id}`")));
-            }
+            let shaped = shaped_parts(id).is_some_and(|(of, _)| shape_ids.contains(&of));
+            let error = if shaped {
+                format!("`blocks`: `{id}` is a shape's block, and shapes aren't made from shapes")
+            } else if !defs.blocks.iter().any(|block| block.id == *id) {
+                format!("`blocks`: no block `{id}`")
+            } else {
+                continue;
+            };
+            report(&shape.file, Err(error));
         }
         for block in defs.blocks.iter().filter(|block| picks.takes(block)) {
             match shaped(shape, block) {
@@ -143,27 +158,44 @@ fn shaped(shape: &Def<BlockShapeDef>, block: &Def<BlockDef>) -> Result<Def<Block
     let block_name = base.name.clone().unwrap_or_else(|| title_case(&block.id));
     let name = |of: &str| shape.def.name.replace("{block}", of);
     // The block's variants that only read the properties it keeps, as to
-    // how it looks but its shape: textures, name, light and render.
-    let mut variants: Vec<VariantDef> = base
+    // how it looks but its shape: textures, name, light and render. One
+    // that turns it or changes its model would be lost, so the properties
+    // it reads must be left out.
+    let kept_variants = base
         .variants
         .iter()
-        .filter(|variant| variant.when.keys().all(|property| kept.contains(property)))
-        .map(|variant| VariantDef {
+        .enumerate()
+        .filter(|(_, variant)| variant.when.keys().all(|property| kept.contains(property)));
+    let mut variants = Vec::new();
+    for (i, variant) in kept_variants {
+        if variant.model.is_some() || variant.rotate.is_some() {
+            return Err(format!(
+                "its variant {} changes its model or turns it, which a shape can't; mark the \
+                 properties it reads `shaped: false`",
+                i + 1
+            ));
+        }
+        variants.push(VariantDef {
             name: variant.name.as_deref().map(name),
-            model: None,
-            rotate: None,
             ..variant.clone()
-        })
-        .collect();
+        });
+    }
     variants.extend(shape.def.variants.iter().map(|variant| {
         VariantDef {
-            model: variant
-                .model
+            name: variant
+                .name
                 .as_deref()
-                .map(|model| in_mod(model, &shape.namespace)),
+                .map(|own| own.replace("{block}", &block_name)),
+            model: (variant.model.as_deref()).map(|model| in_mod(model, &shape.namespace)),
             ..variant.clone()
         }
     }));
+    let category = match &shape.def.category {
+        Some(category) => Some(
+            qualify(category, &shape.namespace).map_err(|error| format!("`category`: {error}"))?,
+        ),
+        None => base.category.clone(),
+    };
     // What it's as hard and heavy as, of the materials it keeps.
     let keep = |attribute: &Attribute| match attribute {
         Attribute::Mixed(mixed) => Attribute::Mixed(MixedAttribute {
@@ -190,6 +222,7 @@ fn shaped(shape: &Def<BlockShapeDef>, block: &Def<BlockDef>) -> Result<Def<Block
             stats: (base.stats.iter())
                 .map(|(name, stat)| (name.clone(), keep(stat)))
                 .collect(),
+            category,
             fluid_room: None,
             tags: Vec::new(),
             cut: true,

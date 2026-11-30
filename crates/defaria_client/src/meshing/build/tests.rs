@@ -213,6 +213,27 @@ fn gather_copies_the_edges_of_the_chunks_around() {
     assert_eq!(n.light(IVec3::new(16, 16, 16)), OPEN_SKY);
 }
 
+/// The neighbourhood a chunk is meshed from copies its voxels' halves,
+/// so they're drawn; a neighbouring chunk's voxel of two halves is a full
+/// block to the faces against it.
+#[test]
+fn gather_copies_the_chunks_halves() {
+    let mut middle = Chunk::default();
+    put_halves(&mut middle, IVec3::splat(5), double_slab());
+    middle.set(0, 5, 5, block("stone"));
+    let mut west = Chunk::default();
+    put_halves(&mut west, IVec3::new(15, 5, 5), double_slab());
+    let dark = ChunkLight::default();
+    let n = Neighborhood::gather(|offset| match offset.to_array() {
+        [0, 0, 0] => Some((&middle, &dark)),
+        [-1, 0, 0] => Some((&west, &dark)),
+        _ => None,
+    });
+    // The two halves' ten faces, and the stone's five, its west face
+    // against the other chunk's two halves hidden.
+    assert_eq!(faces(&n.mesh(fixture())), 4 * 2 + 2 + 5);
+}
+
 #[test]
 fn empty_chunk_has_empty_mesh() {
     let mesh = mesh(&Chunk::default(), air);

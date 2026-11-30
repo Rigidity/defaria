@@ -28,7 +28,7 @@
 //! with it.
 
 mod bake;
-pub use bake::{shaped_id, title_case};
+pub use bake::{shaped_id, shaped_parts, title_case};
 mod combine;
 mod connect;
 mod feature;
@@ -277,7 +277,7 @@ pub struct Model {
     pub target: Vec<BlockBox>,
     pub faces: Vec<ModelFace>,
     /// For a model made of boxes, the boxes its faces were made from,
-    /// which are made again when it turns (see `bake::model::boxes`).
+    /// which are made again when it turns (see `bake::model::turned`).
     pub boxes: Option<Vec<BlockBox>>,
 }
 
@@ -1279,9 +1279,7 @@ pub(crate) fn block_state(
 /// `namespace:name`, and `other:name` stays as it is.
 pub fn qualify(reference: &str, namespace: &str) -> Result<String, String> {
     // A block a shape made: `slab(stone)` is `<mod>:slab(<mod>:stone)`.
-    if let Some((shape, rest)) = reference.split_once('(')
-        && let Some(block) = rest.strip_suffix(')')
-    {
+    if let Some((shape, block)) = shaped_parts(reference) {
         return Ok(shaped_id(
             &qualify(shape, namespace)?,
             &qualify(block, namespace)?,

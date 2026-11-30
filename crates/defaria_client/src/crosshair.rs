@@ -85,12 +85,13 @@ fn outline_target(
         fluid_shape(&content, state, partial, &around(&voxels, pos))
     } else {
         let boxes = target_at(&content, &voxels, pos).boxes;
-        match content.is_combined(state) {
+        if content.is_combined(state) {
             // Just the half under the crosshair.
-            true => boxes
+            boxes
                 .get(hit.shape_box)
-                .map_or(boxes.clone(), |b| vec![*b].into()),
-            false => boxes,
+                .map_or(boxes.clone(), |b| vec![*b].into())
+        } else {
+            boxes
         }
     };
     for edge in outline::outline(&shape) {

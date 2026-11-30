@@ -515,6 +515,9 @@ pub struct BlockShapeDef {
     /// textures, name, light and render.
     #[serde(default)]
     pub variants: Vec<VariantDef>,
+    /// The category its blocks are listed under, if not their block's.
+    #[serde(default)]
+    pub category: Option<String>,
 }
 
 /// A block's `support`: the blocks it can stand on (under it), or a rule

@@ -257,7 +257,8 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<Chunk, String> {
         .map_err(|error| format!("chunk doesn't decompress: {error:?}"))?;
     let mut reader = Reader::new(&payload);
 
-    let palette_len = reader.length(CHUNK_VOLUME)?;
+    // Each voxel's state, and the halves of each voxel of two.
+    let palette_len = reader.length(3 * CHUNK_VOLUME)?;
     if palette_len == 0 {
         return Err("the chunk's palette is empty".into());
     }
@@ -613,6 +614,11 @@ mod tests {
             VoxelBlock::One(bottom)
         );
         assert_eq!(loaded.at(IVec3::new(3, 2, 3)), BlockState::AIR);
+        // Without the stone slab, the low half, the planks top stays.
+        let mut changed = content.clone();
+        changed.blocks[content.state(bottom).block].id = "fixture:gone".into();
+        let loaded = decode(&saved, &StateNames::new(&changed)).unwrap();
+        assert_eq!(loaded.block_at(IVec3::new(1, 2, 3)), VoxelBlock::One(top));
         let mut swapped = content.clone();
         for state in &mut swapped.states {
             if state.half == Some(Direction::Down) {
@@ -629,6 +635,18 @@ mod tests {
             names.state(defaria_core::content::COMBINED),
             BlockState::AIR
         );
+        // A voxel of the engine's state with no halves listed is air.
+        let mut payload = Vec::new();
+        write_varint(&mut payload, 1);
+        write_text(&mut payload, "combined[axis=y]");
+        for _ in 0..4 {
+            // No halves, no fluid (and so no fluid bits), no partial
+            // amounts, no block entities.
+            write_varint(&mut payload, 0);
+        }
+        let mut blob = vec![CHUNK_FORMAT];
+        blob.extend(miniz_oxide::deflate::compress_to_vec_zlib(&payload, 6));
+        assert_eq!(decode(&blob, &names).unwrap(), Chunk::default());
     }
 
     /// A chunk of one block costs a few bytes, and terrain-like chunks

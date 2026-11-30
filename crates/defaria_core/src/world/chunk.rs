@@ -69,14 +69,6 @@ impl From<BlockState> for VoxelBlock {
 }
 
 impl VoxelBlock {
-    /// The states it's made of: its one, or both halves.
-    pub fn parts(&self) -> &[BlockState] {
-        match self {
-            Self::One(state) => std::slice::from_ref(state),
-            Self::Halves(halves) => halves,
-        }
-    }
-
     /// The part in the crosshair's box number `index` (see
     /// `State::target`): the half there, of two, which have a box each;
     /// its one state for anything else.
@@ -84,14 +76,6 @@ impl VoxelBlock {
         match self {
             Self::One(state) => state,
             Self::Halves(halves) => halves[index.min(1)],
-        }
-    }
-
-    /// Its one state, if it isn't two halves.
-    pub fn single(self) -> Option<BlockState> {
-        match self {
-            Self::One(state) => Some(state),
-            Self::Halves(_) => None,
         }
     }
 

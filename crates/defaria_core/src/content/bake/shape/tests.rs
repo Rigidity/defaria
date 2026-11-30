@@ -200,3 +200,138 @@ fn shaped_is_only_for_blocks() {
     assert_eq!(content.errors.len(), 1, "{}", errors(&content));
     assert!(content.errors[0].contains("`shaped` is only for block properties"));
 }
+
+/// The test mods' stairs are shaped as their corners say, facing each
+/// way: straight, the tall back the side they face; an outer corner, the
+/// step on the quarter of that side and the one to its left or right; an
+/// inner corner, the step on that side and the whole of its left or right.
+#[test]
+fn the_fixtures_stairs_are_shaped_as_their_corners_say() {
+    let content = fixture();
+    let stairs = content.block("fixture:stairs(fixture:planks)").unwrap();
+    // The upper half's boxes, as cells of a 2x2 grid: (x, z), 0 or 1.
+    let steps = |facing: &str, shape: &str| {
+        let state = stairs
+            .state(&[("facing", facing), ("shape", shape)])
+            .unwrap();
+        let mut cells = Vec::new();
+        for b in &content.state(state).collision {
+            if b.min.y < 0.5 {
+                continue;
+            }
+            for x in 0..2 {
+                for z in 0..2 {
+                    let middle =
+                        Vec3::new(x as f32 + 0.5, 0.75, z as f32 + 0.5) / Vec3::new(2.0, 1.0, 2.0);
+                    if middle.cmpgt(b.min).all() && middle.cmplt(b.max).all() {
+                        cells.push((x, z));
+                    }
+                }
+            }
+        }
+        cells.sort();
+        cells
+    };
+    // North is -Z (z = 0), west is -X (x = 0).
+    assert_eq!(steps("north", "straight"), [(0, 0), (1, 0)]);
+    assert_eq!(steps("east", "straight"), [(1, 0), (1, 1)]);
+    assert_eq!(steps("south", "straight"), [(0, 1), (1, 1)]);
+    assert_eq!(steps("west", "straight"), [(0, 0), (0, 1)]);
+    // Left of north is west.
+    assert_eq!(steps("north", "outer_left"), [(0, 0)]);
+    assert_eq!(steps("north", "outer_right"), [(1, 0)]);
+    assert_eq!(steps("north", "inner_left"), [(0, 0), (0, 1), (1, 0)]);
+    assert_eq!(steps("north", "inner_right"), [(0, 0), (1, 0), (1, 1)]);
+    // Left of east is north.
+    assert_eq!(steps("east", "outer_left"), [(1, 0)]);
+    assert_eq!(steps("east", "inner_right"), [(0, 1), (1, 0), (1, 1)]);
+    // Hanging, the step is below and the slab above, the same way round.
+    let top = stairs
+        .state(&[("facing", "west"), ("half", "top")])
+        .unwrap();
+    let boxes = &content.state(top).collision;
+    assert!(boxes.contains(&BlockBox {
+        min: Vec3::new(0.0, 0.5, 0.0),
+        max: Vec3::ONE,
+    }));
+    assert!(boxes.contains(&BlockBox {
+        min: Vec3::ZERO,
+        max: Vec3::new(0.5, 0.5, 1.0),
+    }));
+}
+
+/// A shape's own variants may name `{block}` too; one of the block's
+/// variants that turns it or changes its model is an error unless the
+/// properties it reads are left out; a shape can't be made from a shape's
+/// block; and `category` lists its blocks elsewhere.
+#[test]
+fn a_shapes_variants_names_and_category() {
+    let shape = r###"{
+        name: "{block} Slab",
+        blocks: ["#cuttable"],
+        properties: { half: ["bottom", "top"] },
+        model: "bottom",
+        variants: [{ when: { half: "top" }, name: "Upper {block} Slab" }],
+        category: "stuff",
+    }"###;
+    let content = cut(
+        shape,
+        &[("categories/stuff.json5", r###"{ name: "Stuff" }"###)],
+    );
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let block = content.block("test:slab(test:rock)").unwrap();
+    let upper = block.state(&[("half", "top")]).unwrap();
+    assert_eq!(
+        content.state(upper).name,
+        "Upper {rock} Rock Slab".replace("{rock}", "Granite")
+    );
+    let item = content.item("test:slab(test:rock)").unwrap();
+    assert_eq!(
+        content.item_category(item.default_state()).unwrap().id,
+        "test:stuff"
+    );
+
+    let turned = [(
+        "blocks/log.json5",
+        r###"{ model: "quad", textures: { all: "a" }, properties: { axis: ["y", "x"] },
+             variants: [{ when: { axis: "x" }, rotate: [0, 0, 90] }], tags: ["cuttable"] }"###,
+    )];
+    let content = cut(SLAB, &turned);
+    assert_eq!(content.errors.len(), 1, "{}", errors(&content));
+    assert!(content.errors[0].contains("variant 1 changes its model or turns it"));
+    let left_out = r###"{ model: "quad", textures: { all: "a" },
+        properties: { axis: { values: ["y", "x"], shaped: false } },
+        variants: [{ when: { axis: "x" }, rotate: [0, 0, 90] }], tags: ["cuttable"] }"###;
+    let content = cut(SLAB, &[("blocks/log.json5", left_out)]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    assert!(content.block("test:slab(test:log)").is_some());
+
+    let content = cut(
+        SLAB,
+        &[(
+            "shapes/twice.json5",
+            r###"{ name: "{block}", blocks: "slab(rock)", model: "bottom" }"###,
+        )],
+    );
+    assert_eq!(content.errors.len(), 1, "{}", errors(&content));
+    assert!(content.errors[0].contains("shapes aren't made from shapes"));
+}
+
+/// A shaped block weighs, and leaves room for fluid, by its model's
+/// boxes, whatever it bumps into.
+#[test]
+fn a_shapes_share_is_its_models_boxes_not_its_collision() {
+    let content = cut(
+        SLAB,
+        &[(
+            "models/bottom.json5",
+            r###"{ boxes: [{ from: [0, 0, 0], to: [1, 0.5, 1] }],
+                 collision: [{ from: [0, 0, 0], to: [1, 1, 1] }] }"###,
+        )],
+    );
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let state = content.state(content.default_state("test:slab(test:rock)").unwrap());
+    assert_eq!(state.collision, [BlockBox::FULL]);
+    assert_eq!(state.weight, 1000.0);
+    assert_eq!(state.fluid_room, FULL_FLUID / 2);
+}

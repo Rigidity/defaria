@@ -43,14 +43,6 @@ impl Voxels<'_, '_> {
         Some(chunk.block_at(local))
     }
 
-    /// The two halves the voxel at a world position holds, if it holds
-    /// two.
-    pub fn halves(&self, pos: IVec3) -> Option<[BlockState; 2]> {
-        let (coord, local) = ChunkCoord::split(pos);
-        let chunk = self.chunks.get(self.map.get(coord)?).ok()?;
-        chunk.halves_at(local)
-    }
-
     /// The block at a world position and the fluid in it; `None` outside
     /// the loaded chunks.
     pub fn get_with_fluid(&self, pos: IVec3) -> Option<(BlockState, Option<VoxelFluid>)> {
@@ -212,7 +204,8 @@ impl Voxels<'_, '_> {
             return false;
         };
         let before = chunk.at(local);
-        if before == state {
+        // Two halves aren't properties: they're put only by `set_block`.
+        if before == state || self.content.is_combined(before) || self.content.is_combined(state) {
             return false;
         }
         chunk.bypass_change_detection().set_at(local, state);
@@ -438,11 +431,7 @@ mod tests {
             let done = app
                 .world_mut()
                 .run_system_once(move |mut voxels: Voxels| {
-                    (
-                        voxels.set_block(pos, block),
-                        voxels.block(pos),
-                        voxels.halves(pos),
-                    )
+                    (voxels.set_block(pos, block), voxels.block(pos))
                 })
                 .unwrap();
             let changes: Vec<VoxelChanged> = app
@@ -462,31 +451,41 @@ mod tests {
         let (bottom, top) = (slab("slab(stone)", "bottom"), slab("slab(planks)", "top"));
         let both = content.combine(bottom, top).unwrap();
         let combined = content.voxel_state(both).unwrap();
-        let ((done, read, halves), state, fluid, changes) = put(both);
+        let ((done, read), state, fluid, changes) = put(both);
         assert!(done);
-        assert_eq!((read, halves), (Some(both), Some([bottom, top])));
+        assert_eq!(read, Some(both));
         assert_eq!((state, fluid, changes), (combined, 0, 1));
         // Another top, the same state: still a change.
         let other = content
             .combine(bottom, slab("slab(thatch)", "top"))
             .unwrap();
-        let ((_, read, _), state, _, changes) = put(other);
+        let ((_, read), state, _, changes) = put(other);
         assert_eq!((read, state, changes), (Some(other), combined, 1));
         // The same again: none.
         assert_eq!(put(other).3, 0);
         // A state takes both halves out.
-        let ((_, read, halves), state, _, _) = put(VoxelBlock::One(top));
-        assert_eq!(
-            (read, halves, state),
-            (Some(VoxelBlock::One(top)), None, top)
-        );
+        let ((_, read), state, _, _) = put(VoxelBlock::One(top));
+        assert_eq!((read, state), (Some(VoxelBlock::One(top)), top));
         // Halves that don't fit, and the engine's state, aren't put.
-        let ((done, read, _), _, _, changes) = put(VoxelBlock::Halves([top, bottom]));
+        let ((done, read), _, _, changes) = put(VoxelBlock::Halves([top, bottom]));
         assert_eq!(
             (done, read, changes),
             (false, Some(VoxelBlock::One(top)), 0)
         );
-        let ((done, read, _), _, _, _) = put(VoxelBlock::One(combined));
+        let ((done, read), _, _, _) = put(VoxelBlock::One(combined));
         assert_eq!((done, read), (false, Some(VoxelBlock::One(top))));
+        // Nor does updating a voxel's properties make it the engine's state
+        // or change a voxel of two halves (a script setting `axis`).
+        put(both);
+        let updated = app
+            .world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                let other_axis = fixture().combined_states().unwrap()[0];
+                voxels.update(pos, other_axis)
+            })
+            .unwrap();
+        assert!(!updated);
+        let chunk = app.world().get::<Chunk>(entity).unwrap();
+        assert_eq!(chunk.block_at(pos), both);
     }
 }

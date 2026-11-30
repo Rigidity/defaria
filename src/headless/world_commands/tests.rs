@@ -1,7 +1,7 @@
 use super::*;
 use crate::headless::{
     Script,
-    test_app::{camera, light_at, play, run_game, run_more},
+    test_app::{camera, light_at, play, run_game, run_more, server},
 };
 use defaria_core::{
     content::{BlockState, Content},
@@ -53,6 +53,48 @@ fn fill_and_camera_set_up_a_scene() {
     assert!((camera.pitch + 10f32.to_radians()).abs() < 1e-5);
     // Yaw 180 faces south (+Z), at the lamp.
     assert!(transform.forward().z > 0.9);
+}
+
+/// End to end: `fill` with two halves joined by a `+` puts both in each
+/// voxel, on the server and in the client's copy it's sent, and counts
+/// each voxel whose halves change, even when its state doesn't.
+#[test]
+fn fill_puts_two_halves_in_a_voxel() {
+    let (mut app, exit) = run_game(
+        "wait 2\n\
+         fill 50 20 50 51 20 50 slab(stone)[half=bottom]+slab(planks)[half=top]\n\
+         fill 50 20 50 50 20 50 slab(stone)[half=bottom]+slab(thatch)[half=top]\n\
+         wait 2\n",
+    );
+    assert_eq!(exit, AppExit::Success);
+    let content = defaria_core::content::fixture();
+    let half = |id: &str, half: &str| content.block_state(id, &[("half", half)]).unwrap();
+    let bottom = half("fixture:slab(fixture:stone)", "bottom");
+    let planks = half("fixture:slab(fixture:planks)", "top");
+    let thatch = half("fixture:slab(fixture:thatch)", "top");
+    let block_at = |world: &mut World, pos: IVec3| {
+        use bevy::ecs::system::RunSystemOnce;
+        world
+            .run_system_once(move |voxels: Voxels| voxels.block(pos))
+            .unwrap()
+    };
+    for on_server in [true, false] {
+        let world = if on_server {
+            server(&mut app)
+        } else {
+            app.world_mut()
+        };
+        assert_eq!(
+            block_at(world, IVec3::new(50, 20, 50)),
+            Some(VoxelBlock::Halves([bottom, thatch]))
+        );
+        assert_eq!(
+            block_at(world, IVec3::new(51, 20, 50)),
+            Some(VoxelBlock::Halves([bottom, planks]))
+        );
+    }
+    assert_eq!(app.world().resource::<ScriptRunner>().filled.0, 3);
+    assert!(fill_state(content, "combined[axis=y]").is_err());
 }
 
 /// End to end: `random-ticks` speeds random ticks up, so mossy stone

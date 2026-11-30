@@ -81,9 +81,15 @@ pub(super) fn bake_state(
     }
     state.fluid = fluid;
     // A shape made of a block weighs its share of a whole one, and leaves
-    // the rest of its voxel to fluid.
+    // the rest of its voxel to fluid: the share its models' boxes fill, or
+    // for models of faces, its collision boxes.
     if def.cut {
-        let filled = filled_share(&state.collision);
+        let boxes: Option<Vec<BlockBox>> = parts
+            .iter()
+            .map(|part| part.model.boxes.clone())
+            .collect::<Option<Vec<_>>>()
+            .map(|boxes| boxes.concat());
+        let filled = filled_share(boxes.as_deref().unwrap_or(&state.collision));
         state.weight *= filled;
         state.fluid_room = ((1.0 - filled) * FULL_FLUID as f32).round() as u16;
     }

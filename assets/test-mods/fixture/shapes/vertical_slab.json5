@@ -4,6 +4,7 @@
 {
   name: "{block} Vertical Slab",
   blocks: "#cuttable",
+  category: "building",               // stone's are natural; its slabs aren't
   properties: {
     half: { values: ["north", "south", "east", "west"], place: "nearest" },
   },

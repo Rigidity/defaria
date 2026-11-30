@@ -179,24 +179,9 @@ impl Content {
         self.combined.is_some_and(|states| states.contains(&state))
     }
 
-    /// `a` and `b` in the order a voxel holds them, the one on the low
-    /// side (west, down or north) first, if they fill opposite halves of
-    /// a voxel.
-    pub fn pair(&self, a: BlockState, b: BlockState) -> Option<[BlockState; 2]> {
-        let (side_a, side_b) = (self.half(a)?, self.half(b)?);
-        if side_a.opposite() != side_b {
-            return None;
-        }
-        Some(if LOW_SIDES.contains(&side_a) {
-            [a, b]
-        } else {
-            [b, a]
-        })
-    }
-
     /// The state a voxel holding `halves` has: the [`COMBINED`] block's
-    /// for the axis they split it along, if they're a [`Content::pair`]
-    /// in that order.
+    /// for the axis they split it along, if they fill opposite halves of
+    /// it, the low one (west, down or north) first.
     pub fn combined_state(&self, halves: [BlockState; 2]) -> Option<BlockState> {
         let [low, high] = halves.map(|half| self.half(half));
         Some(self.combined?[split_axis(low?, high?)?])
@@ -218,10 +203,15 @@ impl Content {
         }
     }
 
-    /// `a` and `b` together in one voxel, if they fill opposite halves of
-    /// it.
+    /// `a` and `b` together in one voxel, in either order, if they fill
+    /// opposite halves of it: the low one (west, down or north) first.
     pub fn combine(&self, a: BlockState, b: BlockState) -> Option<VoxelBlock> {
-        self.pair(a, b).map(VoxelBlock::Halves)
+        let (side_a, side_b) = (self.half(a)?, self.half(b)?);
+        if side_a.opposite() != side_b {
+            return None;
+        }
+        let low = LOW_SIDES.contains(&side_a);
+        Some(VoxelBlock::Halves(if low { [a, b] } else { [b, a] }))
     }
 
     /// What's left of `block` when its part `part` goes: the other half
@@ -293,17 +283,6 @@ impl Content {
             .filter_map(|s| Some((kept(self.state(s))?, s)))
             .max_by_key(|&(same, s)| (same, std::cmp::Reverse(s)))
             .map(|(_, s)| s)
-    }
-
-    /// What a voxel holding `block` is called: its state's name, or both
-    /// halves'.
-    pub fn voxel_name(&self, block: VoxelBlock) -> String {
-        match block {
-            VoxelBlock::One(state) => self.state(state).name.clone(),
-            VoxelBlock::Halves([low, high]) => {
-                format!("{} and {}", self.state(low).name, self.state(high).name)
-            }
-        }
     }
 }
 

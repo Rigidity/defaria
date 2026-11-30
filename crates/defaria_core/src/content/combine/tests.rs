@@ -48,7 +48,6 @@ fn opposite_halves_combine_in_either_order_and_others_do_not() {
     let both = content.combine(bottom, top).unwrap();
     assert_eq!(content.combine(top, bottom), Some(both));
     assert_eq!(both, VoxelBlock::Halves([bottom, top]));
-    assert_eq!(content.voxel_name(both), "Stone Slab and Oak Planks Slab");
     // The voxel's own state is the engine's, for the axis.
     let state = content.voxel_state(both).unwrap();
     assert_eq!(content.block_of(state).id, COMBINED);

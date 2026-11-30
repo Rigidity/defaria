@@ -6,7 +6,7 @@
 # one block and of two. A double slab next to a full block shows no
 # seam where they meet, and a wall of them shades like a full wall.
 # A slab in a pool keeps the water in its other half; a double slab
-# beside it pushes the water out.
+# beside it pushes the water out, over the full pool's brim.
 # The last views place and mine: a planks slab dropped onto the open top
 # of a cobblestone one fills it, and mining the top half of a double slab
 # leaves the bottom.
@@ -37,9 +37,9 @@ fill 29 46 32 29 47 32 stone
 # A pool walled in stone: a slab in it, a double slab beside it.
 fill 35 46 30 41 46 36 stone
 fill 36 46 31 40 46 35 air
-fill 38 46 33 38 46 33 slab(stone)[half=bottom]
-fill 39 46 33 39 46 33 slab(stone)[half=bottom]+slab(stone)[half=top]
-fill 36 46 31 40 46 35 water       # fills the room the blocks leave
+fill 36 46 31 40 46 35 water       # the pool first: the blocks go into it
+fill 38 46 33 38 46 33 slab(stone)[half=bottom]   # keeps the water in its other half
+fill 39 46 33 39 46 33 slab(stone)[half=bottom]+slab(planks)[half=top]   # pushes it out, over the brim
 wait 1
 camera 30 54 42 0 -38              # south of it, looking down at it all
 settle

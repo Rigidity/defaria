@@ -7,8 +7,8 @@ use bevy::prelude::*;
 use super::super::block_entity::BlockEntities;
 use defaria_core::{
     content::{
-        BlockState, Content, FULL_FLUID, ItemState, PART_SEPARATOR, Property, StateName,
-        property_values, shaped_id, str_pairs,
+        BlockState, COMBINED, Content, FULL_FLUID, ItemState, PART_SEPARATOR, Property, StateName,
+        property_values, shaped_id, shaped_parts, str_pairs,
     },
     fluid_container,
     hotbar::{ActiveSlot, Hotbar},
@@ -38,9 +38,7 @@ fn split_name(
 /// its mod, or else the same name in each mod, in load order. A block a
 /// shape made (`slab(stone)`) may leave out the mod of either, or both.
 fn ids(content: &Content, id: &str) -> Vec<String> {
-    if let Some((shape, rest)) = id.split_once('(')
-        && let Some(block) = rest.strip_suffix(')')
-    {
+    if let Some((shape, block)) = shaped_parts(id) {
         let blocks = ids(content, block);
         return ids(content, shape)
             .iter()
@@ -102,6 +100,11 @@ pub fn fill_state(content: &Content, name: &str) -> Result<BlockState, String> {
     let block = content
         .block(id)
         .ok_or_else(|| format!("no block `{id}`"))?;
+    if id == COMBINED {
+        return Err(format!(
+            "`{COMBINED}` is two halves: name them, joined by a `{PART_SEPARATOR}`"
+        ));
+    }
     let values = values(&parsed, &block.properties)?;
     block
         .state(&str_pairs(&values))
@@ -131,13 +134,15 @@ pub(super) fn fill(
         for y in min.y..=max.y {
             for z in min.z..=max.z {
                 let pos = IVec3::new(x, y, z);
-                let before = voxels.get_with_fluid(pos);
+                let now =
+                    |voxels: &Voxels| Some((voxels.block(pos)?, voxels.get_with_fluid(pos)?.1));
+                let before = now(&voxels);
                 voxels.set_block(pos, block);
                 // Air clears fluid too.
                 if block.is_air() {
                     voxels.set_fluid(pos, None);
                 }
-                if before.is_some() && voxels.get_with_fluid(pos) != before {
+                if before.is_some() && now(&voxels) != before {
                     set += 1;
                 }
             }
