@@ -1,39 +1,74 @@
 //! How fluid moves, on any grid of [`Cells`], and the [`Simulation`] that
 //! decides which cells move when.
 //!
-//! Flow goes in steps, and a step's moves never make or destroy fluid. In a
+//! Flow goes in steps, and a step's moves never make or destroy fluid
+//! (the sea's give and take what it holds, see [`pool`]). In a
 //! step, each active cell first **falls**: as much as the cell below has
 //! room for, up to the fluid's `fall`. Cells fall bottom up, so a falling
-//! column moves down a cell a step without breaking up. Then each cell
-//! that can't fall any further **spreads** to its four sides, giving each
-//! lower side an eighth of the difference between them ([`SHARE`]):
+//! column moves down a cell a step without breaking up.
 //!
-//! - an open side, if the cell holds at least a `film` of fluid;
-//! - a side with the same fluid, if it's at least a `ripple` lower (where an
-//!   eighth of the difference rounds down to nothing, a single unit, if
-//!   that can't overshoot);
-//! - a side with room below it, however thin the cell: it runs off an
-//!   edge. Half of what it holds goes over its edges in a step, straight
-//!   into the cell below the edge, since what goes over falls away. (Into
-//!   the edge itself, it would fill and empty the edge step after step.)
+//! Then fluid at rest flows **sideways**, by stacks and links ([`stack`]).
+//! A stack is a run of one fluid up a column, resting on its floor and
+//! full through every cell but its top, so it has one surface. Two
+//! neighbouring columns meet through openings: runs of cells open to the
+//! fluid in both, each a link. Fluid only ever flows downhill through a
+//! link, from the higher surface to the lower: a quarter of the difference
+//! a step ([`stack::SHARE`], so a column giving to all four sides never
+//! drops below the lowest of them), and at most what the fluid's `speed`
+//! passes through the wet part of the opening (`speed` blocks a second for
+//! each block of it, up to [`stack::MAX_DEPTH`] cells deep). So a narrow
+//! gap passes less than a wide breach, and nothing overshoots: fluid never
+//! climbs above where it came from. Fluid below an opening's bottom
+//! neither pushes nor pulls through it, and a stack never gives more than
+//! it has above its openings. What goes through an opening lands on the
+//! far stack's top if its surface is above the opening's bottom, and
+//! otherwise in the cell at the opening's bottom, from which it falls:
+//! fluid spilling over a ledge falls as a stream. Whole units move, a
+//! source short of what its links would take sharing what it has, so
+//! nothing is made or lost.
 //!
-//! What spreads is worked out from where the fluid is once it has fallen,
-//! and then moved all at once (and whatever spreads onto room falls into it
-//! straight away), so the order cells are visited in doesn't
-//! matter and flow has no favourite direction. An eighth is small enough
-//! that what a cell gives never drops it below a neighbour it gives to,
-//! even giving to four at once, so levels drift toward each other rather
-//! than swinging back and forth. Falling lowers fluid and spreading evens it out, so a closed
-//! scene always settles. The `film` and `ripple` say how flat it settles: a
-//! puddle stays put once it's thinner than a film, and neighbours stop
-//! flowing once they're less than a ripple apart, or so close that a unit
-//! trickling between them could overshoot (a few units at most).
+//! Then each **body** the step touched levels as one ([`pool`]): the
+//! stacks joined through openings with the fluid above the opening on both
+//! sides move part of the way toward the level they'd stand at if flat.
+//! That carries fluid across a body however far it reaches, in a few
+//! seconds, where links alone would take longer the farther it goes. A
+//! gap in a wall (a short run of narrow columns, ones that aren't a corner
+//! of any two by two square of the body) isn't part of the bodies it
+//! joins, so through it fluid goes only as fast as its openings let it. A
+//! body too big to level at once levels a region at a time; if it's the
+//! world's sea ([`Simulation::sea`]), the region around where the step
+//! touched it moves toward the sea's level, the fluid that takes coming
+//! from the sea or going into it (counted, in [`TickReport::from_seas`]
+//! and [`TickReport::into_seas`], and kept by the sea's balance).
+//!
+//! What levelling sets inside a body (a column with its body's fluid, or
+//! walls, on all four sides) wakes nothing: only levelling moves fluid
+//! there, and a stack of each body that moved is carried to the next step
+//! to level it on ([`pool::Levelled::wake`]). So a big body's steps are as
+//! small as its edges, and it fills a channel as fast as a pond does.
+//!
+//! - A film thinner than the fluid's `film` doesn't spread onto dry
+//!   ground, but runs over an edge however thin: at least a quarter of
+//!   what's above a lip goes over it a step. A film on the ground spreads
+//!   onto a cell beside a drop, so it reaches a step's edge and runs off;
+//!   one lying on more of its fluid (a pond a little over its brim) never
+//!   spreads onto dry ground. Fluid lying on its own fluid isn't on dry
+//!   ground, and joins it.
+//! - A full stack under a cell a block takes part of (a slab) has no room
+//!   above it, so nothing flows into it.
+//! - Two stacks within the fluid's `ripple` of each other don't flow
+//!   through their links (but over an edge); bodies level to the unit.
+//!
+//! The flows are worked out from where the fluid is once it has fallen,
+//! and then moved all at once, in a fixed order, so the order cells are
+//! visited in doesn't matter.
 //!
 //! A cell has room for a whole block of fluid if it's air, and for some
 //! if its block leaves room (a slab, see `fluid_room`). Levels are
 //! compared by how high the fluid stands: its amount on top of the part of
 //! the cell the block takes, so a pond around a slab is level when the
-//! slab's half of its cell is full.
+//! slab's half of its cell is full. A cell a block takes part of starts a
+//! stack of its own.
 //!
 //! Different fluids that touch don't flow into each other: they stop, like
 //! fluid against a wall. Where a step finds two that react (a
@@ -44,12 +79,21 @@
 //! counted ([`TickReport::reacted`]). The block is a wall, so a boundary
 //! reacts once and then stops, and nothing stays active for it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+#[cfg(test)]
+mod fuzz;
+pub mod pool;
+pub mod stack;
+
+pub use stack::Plan;
+
+use std::collections::BTreeMap;
+
+use bevy::platform::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
 use defaria_core::content::{BlockState, FULL_FLUID, Fluid};
-use defaria_core::fluid::SHARE;
+use stack::Target;
 
 /// What a cell holds, as flow sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,9 +171,11 @@ pub const AROUND: [IVec3; 6] = [
     IVec3::NEG_Z,
 ];
 
-/// Cells in the same layer as a cell whose spreading can depend on it
-/// without touching it: whether a unit trickles between two cells counts
-/// the cells around the one it would go to.
+/// The cells in a cell's layer two steps from it, which wake too when it
+/// changes: a link's flow depends on the stacks on both sides of the
+/// cells beside a cell, and the levels around a body's edge (without them
+/// the random-scene fuzz finds settled scenes `might_move` says would
+/// move).
 const NEAR_SIDES: [IVec3; 8] = [
     IVec3::new(2, 0, 0),
     IVec3::new(-2, 0, 0),
@@ -142,14 +188,17 @@ const NEAR_SIDES: [IVec3; 8] = [
 ];
 
 /// The cells whose fluid might move when a cell changes: the cell, the six
-/// around it, the four diagonally above it, whose fluid can run off an edge
-/// into it, and the cells two steps away in its layer (see
-/// [`NEAR_SIDES`]).
+/// around it, the four diagonally above it, whose fluid can run off an
+/// edge into it, and the cells two steps away in its layer and the layer
+/// above, which with it (or the fluid on it) may now stand around a dry
+/// cell between them (see [`NEAR_SIDES`]).
+/// Waking any cell of a stack steps the whole stack and every link it has.
 pub fn affected_by(pos: IVec3) -> impl Iterator<Item = IVec3> {
     std::iter::once(pos)
         .chain(AROUND.map(|offset| pos + offset))
         .chain(SIDES.map(|side| pos + IVec3::Y + side))
         .chain(NEAR_SIDES.map(|offset| pos + offset))
+        .chain(NEAR_SIDES.map(|offset| pos + IVec3::Y + offset))
 }
 
 /// How much more of `kind` a cell has room for, if any: all its room if
@@ -162,6 +211,15 @@ fn room(kind: BlockState, cell: Option<Cell>) -> Option<u16> {
     }
 }
 
+/// `cell`, which has room for them, with `amount` more of `kind` in it.
+fn added(kind: BlockState, cell: Option<Cell>, amount: u16) -> Cell {
+    match cell {
+        Some(Cell::Fluid(_, there, room)) => Cell::Fluid(kind, there + amount, room),
+        Some(Cell::Open(room)) => Cell::Fluid(kind, amount, room),
+        _ => unreachable!("only cells with room"),
+    }
+}
+
 /// A cell with `room` holding `amount` of `kind`: open if that's none.
 fn fill(kind: BlockState, amount: u16, room: u16) -> Cell {
     if amount == 0 {
@@ -171,42 +229,12 @@ fn fill(kind: BlockState, amount: u16, room: u16) -> Cell {
     }
 }
 
-/// How many sides of the cell at `at`, with `kind` standing at `here`
-/// (see [`level`]), hold `kind` at least a ripple `higher` or lower: the
-/// cells it takes from, or gives to.
-fn differing(
-    cells: &impl CellView,
-    kind: BlockState,
-    fluid: &Fluid,
-    at: IVec3,
-    here: u16,
-    higher: bool,
-) -> u16 {
-    SIDES
-        .iter()
-        .filter(|&&side| match cells.cell(at + side) {
-            Some(Cell::Fluid(k, amount, room)) if k == kind => {
-                let there = level(amount, room);
-                if higher {
-                    there >= here.saturating_add(fluid.ripple)
-                } else {
-                    here >= there.saturating_add(fluid.ripple)
-                }
-            }
-            _ => false,
-        })
-        .count() as u16
-}
-
 /// Fluid to move from one cell to another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Transfer {
     from: IVec3,
     to: IVec3,
     amount: u16,
-    /// The edge it goes over, for fluid running off one into the cell
-    /// below it, which must still be open when it moves.
-    over: Option<IVec3>,
 }
 
 /// What of the fluid at `pos` falls into the cell below: as much as fits,
@@ -232,98 +260,20 @@ fn fall(
         from: pos,
         to: below,
         amount: amount.min(space).min(fluid.fall),
-        over: None,
     })
 }
 
-/// Works out what the fluid at `pos` gives to its sides, as the module
-/// docs describe, without moving any. Pushes onto `meetings` for each side
-/// holding a different fluid.
-fn plan_spread(
-    cells: &impl CellView,
-    fluid: &Fluid,
-    pos: IVec3,
-    transfers: &mut Vec<Transfer>,
-    meetings: &mut Vec<(IVec3, IVec3)>,
-) {
-    let Some(Cell::Fluid(kind, amount, own_room)) = cells.cell(pos) else {
+/// Notes each side of the fluid at `pos` that holds a different fluid,
+/// for [`meet`].
+fn meet_sides(cells: &impl CellView, pos: IVec3, meetings: &mut Vec<(IVec3, IVec3)>) {
+    let Some(Cell::Fluid(kind, ..)) = cells.cell(pos) else {
         return;
     };
-    let here = level(amount, own_room);
-    // Still falling.
-    if room(kind, cells.cell(pos - IVec3::Y)).is_some() {
-        return;
-    }
-    // Sides it runs off an edge into: open or holding the same fluid, with
-    // room below them, so whatever goes there falls on.
-    let below = SIDES.map(|side| cells.cell(pos + side - IVec3::Y));
-    let falling: [bool; 4] = std::array::from_fn(|i| {
-        room(kind, cells.cell(pos + SIDES[i])).is_some() && room(kind, below[i]).is_some()
-    });
-    let edges = falling.iter().filter(|&&falling| falling).count() as u16;
-    let lower = std::cell::OnceCell::new();
-    let mut given = 0;
-    for ((side, falling), below) in SIDES.into_iter().zip(falling).zip(below) {
-        let next = pos + side;
-        let gives = match cells.cell(next) {
-            // Half of it goes over its edges in a step, however thin: what
-            // goes over falls away, so it can't come back.
-            Some(Cell::Open(_)) if falling => (amount / (2 * edges)).max(1),
-            Some(Cell::Fluid(k, there, room)) if k == kind && falling => {
-                here.saturating_sub(level(there, room)) / (2 * edges)
-            }
-            // A fluid a reaction would use up whole doesn't spread out over
-            // the fluid it reacts with: lava doesn't creep out across water
-            // an eighth at a time, each eighth cooling away and the next
-            // following it, but stops at the edge, where it meets the water
-            // below it whole. It still runs off edges onto it.
-            Some(Cell::Open(_)) if spent_on(cells, kind, below) => 0,
-            // Onto the floor of an open cell, if it's below the fluid.
-            Some(Cell::Open(room)) => {
-                let floor = level(0, room);
-                if amount >= fluid.film && here > floor {
-                    (here - floor) / SHARE
-                } else {
-                    0
-                }
-            }
-            Some(Cell::Fluid(k, there, room)) if k == kind => {
-                let there = level(there, room);
-                let difference = here.saturating_sub(there);
-                if difference < fluid.ripple {
-                    0
-                } else if difference >= SHARE {
-                    difference / SHARE
-                } else if difference
-                    >= *lower.get_or_init(|| differing(cells, kind, fluid, pos, here, false))
-                        + differing(cells, kind, fluid, next, there, true)
-                {
-                    // Too close for an eighth to be anything: a unit
-                    // trickles, if every unit this cell gives and that
-                    // one takes still can't put it above this one. Wide
-                    // pools settle flat this way rather than in a slope.
-                    1
-                } else {
-                    0
-                }
-            }
-            Some(Cell::Fluid(..)) => {
-                meetings.push((pos, next));
-                0
-            }
-            _ => 0,
-        };
-        let gives = gives.min(amount - given);
-        if gives > 0 {
-            transfers.push(Transfer {
-                from: pos,
-                // What goes over an edge goes straight down past it, so the
-                // lip doesn't fill and empty step after step.
-                to: if falling { next - IVec3::Y } else { next },
-                amount: gives,
-                over: falling.then_some(next),
-            });
-            given += gives;
+    for side in SIDES {
+        if let Some(Cell::Fluid(other, ..)) = cells.cell(pos + side)
+            && other != kind
+        {
+            meetings.push((pos, pos + side));
         }
     }
 }
@@ -428,12 +378,7 @@ impl Push {
         if given == 0 {
             return;
         }
-        let cell = match cell {
-            Some(Cell::Fluid(_, there, room)) => Cell::Fluid(self.kind, there + given, room),
-            Some(Cell::Open(room)) => Cell::Fluid(self.kind, given, room),
-            _ => unreachable!("only cells with room"),
-        };
-        cells.set(at, cell);
+        cells.set(at, added(self.kind, cell, given));
         self.left -= given;
         self.into.push(at);
     }
@@ -483,32 +428,68 @@ fn spent_on(cells: &impl CellView, kind: BlockState, below: Option<Cell>) -> boo
     }
 }
 
-/// Whether the fluid at `pos` would move if it stepped now: it has room
-/// below it, or it would spread, or it touches a fluid it reacts with.
-/// False where there's no fluid. This is flow's own rule, so waking only
-/// the fluid this says might move loses nothing.
-pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3) -> bool {
-    let Some(Cell::Fluid(kind, ..)) = cells.cell(pos) else {
+/// Whether the fluid at `pos` would move if it stepped now, from rest: it
+/// has room below it, or touches a fluid it reacts with, or a link of its
+/// stack would flow. False where there's no fluid. This is flow's own
+/// rule, so waking only the fluid this says might move loses nothing.
+/// `plan` keeps the stacks worked out, for the next cells of `pos`'s
+/// fluid asked about while the world is as it is.
+pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3, plan: &mut Plan) -> bool {
+    let Some(Cell::Fluid(kind, amount, room_here)) = cells.cell(pos) else {
         return false;
     };
     let mut meetings = Vec::new();
     if fall(cells, fluid, pos, &mut meetings).is_some() {
         return true;
     }
-    let mut transfers = Vec::new();
-    plan_spread(cells, fluid, pos, &mut transfers, &mut meetings);
-    !transfers.is_empty()
-        || meetings.iter().any(|&(_, to)| {
-            matches!(cells.cell(to), Some(Cell::Fluid(other, ..)) if cells.reaction(kind, other).is_some())
-        })
+    meet_sides(cells, pos, &mut meetings);
+    let reacts = meetings.iter().any(|&(_, to)| {
+        matches!(cells.cell(to), Some(Cell::Fluid(other, ..)) if cells.reaction(kind, other).is_some())
+    });
+    if reacts {
+        return true;
+    }
+    // Only a stack's top, or a cell with room beside it, can be where an
+    // opening's surfaces differ: a full cell under more of its fluid,
+    // between others like it, is in the middle of a body.
+    let top = amount < room_here
+        || !matches!(cells.cell(pos + IVec3::Y), Some(Cell::Fluid(k, ..)) if k == kind);
+    let room_beside = SIDES
+        .iter()
+        .any(|&side| room(kind, cells.cell(pos + side)).is_some());
+    if !top && !room_beside {
+        return false;
+    }
+    // A full top between others like it, or walls, is in the still surface
+    // of a body: its stack's openings lower down are found from the cells
+    // beside them, which have room.
+    let still_surface = top
+        && !room_beside
+        && amount == FULL_FLUID
+        && SIDES.iter().all(|&side| match cells.cell(pos + side) {
+            Some(Cell::Fluid(k, FULL_FLUID, FULL_FLUID)) if k == kind => {
+                !matches!(cells.cell(pos + side + IVec3::Y), Some(Cell::Fluid(k, ..)) if k == kind)
+            }
+            Some(Cell::Closed) => true,
+            _ => false,
+        });
+    !still_surface
+        && (plan.would_flow(cells, kind, fluid, pos)
+            || pool::would_level(cells, kind, fluid, pos, plan))
 }
+
+/// How many cells looked up count as one cell visited, toward the budget
+/// of [`Simulation::tick`]: about what falling and checking the sides of
+/// one cell look at.
+const LOOKS_PER_VISIT: usize = 8;
 
 /// Which cells step when.
 ///
 /// Only **active** cells step: ones that changed, or whose neighbours did,
-/// since the last step (see [`affected_by`]). Settled fluid isn't active, so
-/// it costs nothing, however much of it there is. Each fluid steps at its
-/// own `rate`.
+/// since the last step (see [`affected_by`]), but for what levelling set
+/// inside a body; and bodies carried over to level on. Settled fluid isn't
+/// active, so it costs nothing, however much of it there is. Each fluid
+/// steps at its own `rate`.
 ///
 /// A step's changes are kept aside until the step is done and then made
 /// all at once, so the world (and what's drawn) only ever shows whole
@@ -516,9 +497,12 @@ pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3) -> bool {
 /// one, rather than done all in one, so its cost doesn't land on a single
 /// frame. And [`Simulation::tick`] does at most a budget of work: a step
 /// that doesn't fit carries on in the next tick, so a big flood slows down
-/// rather than taking longer each frame. If a cell a step changes is
-/// changed by something else before the step is done, or unloads, the step
-/// is dropped and its cells step again.
+/// rather than taking longer each frame. Its levelling too: a big body's
+/// search goes on over a few ticks ([`LEVEL_PER_VISIT`]), and a step that
+/// took longer than its interval moves its bodies that much further. If a cell a step changes is
+/// changed by something else before the step is done, the step's change is
+/// made on top of that one; if it can't be (a block put there, another
+/// fluid, the cell unloaded), the step is dropped and its cells step again.
 #[derive(Debug, Default)]
 pub struct Simulation {
     /// By fluid block, in order, so runs come out the same every time.
@@ -527,12 +511,20 @@ pub struct Simulation {
     /// so a flood of one fluid can't use up the budget every time before
     /// the others get any.
     first: usize,
+    /// The world's sea, at the level what it holds puts it (see [`pool`]);
+    /// none, no sea.
+    pub sea: Option<pool::SeaLevel>,
+    /// How far bodies are levelled at once (the defaults but in tests).
+    pub limits: pool::Limits,
 }
 
 #[derive(Debug, Default)]
 struct Queue {
     /// Active cells, for the next step.
     next: HashSet<IVec3>,
+    /// Stacks of bodies to level in the next step, though none of their
+    /// cells is active (see `pool::Levelled::wake`).
+    bodies: HashSet<IVec3>,
     /// The step under way, if one is.
     step: Option<Step>,
     /// Seconds toward the next step.
@@ -540,6 +532,14 @@ struct Queue {
     /// How many cells to visit each tick, to finish the step in time for
     /// the next one.
     per_tick: usize,
+    /// How many steps it has finished, to take turns by (see
+    /// `finish_step`).
+    rounds: u32,
+    /// The bodies found nearly level lately (see [`pool::Calm`]).
+    calm: pool::Calm,
+    /// Seconds since its last step's bodies levelled: how far the next
+    /// step's move (see `pool::LevelJob::run`).
+    since: f32,
 }
 
 /// A step under way.
@@ -547,22 +547,27 @@ struct Queue {
 struct Step {
     /// Its cells, bottom up.
     cells: Vec<IVec3>,
+    /// Stacks of bodies it levels though none of their cells is in it.
+    bodies: Vec<IVec3>,
+    /// Its levelling, once its cells are visited, which may take a few
+    /// ticks (see `pool::LevelJob`).
+    levelling: Option<pool::LevelJob>,
     /// Visits so far: each cell is visited twice, to fall and then to plan
     /// its spreading.
     visited: usize,
     /// What it has changed so far, kept aside.
     changes: Changes,
-    /// What spreads, once everything has fallen.
-    transfers: Vec<Transfer>,
+    /// The stacks and links found, once everything has fallen.
+    plan: Plan,
     /// Fluids that met, to tell the world about.
     meetings: Vec<(IVec3, IVec3)>,
-    /// Cells fluid fell into this step, which it doesn't fall on from.
-    fell_into: HashSet<IVec3>,
 }
 
 impl Step {
+    /// Its visits: two a cell, or one to level its bodies if it has no
+    /// cells.
     fn visits(&self) -> usize {
-        self.cells.len() * 2
+        (self.cells.len() * 2).max(1)
     }
 }
 
@@ -593,21 +598,12 @@ impl<C: CellView> CellView for Layer<'_, C> {
 /// Moves fluid as `transfer` says, in `changes` over `world`: as much as
 /// there is, and as the cell it goes to has room for.
 fn apply(world: &impl CellView, changes: &mut Changes, transfer: Transfer) {
-    let Transfer {
-        from,
-        to,
-        amount,
-        over,
-    } = transfer;
+    let Transfer { from, to, amount } = transfer;
     let layer = Layer { world, changes };
     let (Some(Cell::Fluid(kind, has, from_room)), there) = (layer.cell(from), layer.cell(to))
     else {
         return;
     };
-    // Something filled the edge since this was planned.
-    if over.is_some_and(|edge| room(kind, layer.cell(edge)).is_none()) {
-        return;
-    }
     let amount = amount.min(has).min(room(kind, there).unwrap_or(0));
     if amount == 0 {
         return;
@@ -617,25 +613,31 @@ fn apply(world: &impl CellView, changes: &mut Changes, transfer: Transfer) {
         Some(Cell::Open(room)) => (0, room),
         _ => return,
     };
-    for (pos, cell) in [
-        (to, Cell::Fluid(kind, there + amount, to_room)),
-        (from, fill(kind, has - amount, from_room)),
-    ] {
-        let was = world.cell(pos);
-        changes
-            .entry(pos)
-            .and_modify(|(_, now)| *now = cell)
-            .or_insert((was, cell));
-    }
+    change(
+        world,
+        changes,
+        to,
+        Cell::Fluid(kind, there + amount, to_room),
+    );
+    change(world, changes, from, fill(kind, has - amount, from_room));
 }
 
 /// How many cells a [`Simulation::tick`] visited, and how many are active.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TickReport {
+    /// Cells visited, with what working out stacks' links looked at
+    /// counted as more (see [`LOOKS_PER_VISIT`]).
     pub stepped: usize,
     pub active: usize,
     /// Fluid used up by reactions, in thousandths of a block.
     pub reacted: u64,
+    /// Fluid seas gave (to keep their level as a cut or a drain draws on
+    /// them) and took in (poured into them), in thousandths of a block
+    /// (see [`pool`]).
+    pub from_seas: u64,
+    pub into_seas: u64,
+    /// Columns levelling looked at (see [`LEVEL_PER_VISIT`]).
+    pub looked: usize,
 }
 
 impl Simulation {
@@ -654,16 +656,36 @@ impl Simulation {
         }
     }
 
+    /// The cells active now, for tests.
+    #[cfg(test)]
+    pub fn active_cells(&self) -> Vec<IVec3> {
+        let mut cells: Vec<IVec3> = self
+            .queues
+            .values()
+            .flat_map(|queue| queue.next.iter().copied())
+            .collect();
+        cells.sort_by_key(|p| (p.y, p.x, p.z));
+        cells
+    }
+
     /// Cells active now or in a step under way.
     pub fn active(&self) -> usize {
         self.queues
             .values()
-            .map(|queue| queue.next.len() + queue.step.as_ref().map_or(0, |s| s.cells.len()))
+            .map(|queue| {
+                queue.next.len()
+                    + queue.bodies.len()
+                    + queue
+                        .step
+                        .as_ref()
+                        .map_or(0, |s| s.cells.len() + s.bodies.len())
+            })
             .sum()
     }
 
-    /// Runs `seconds` of flow, visiting at most `budget` cells, with
-    /// `fluid` giving each fluid block's flow.
+    /// Runs `seconds` of flow, visiting at most `budget` cells (counted
+    /// as [`TickReport::stepped`] counts them; the last visit may go over
+    /// by what it looked at), with `fluid` giving each fluid block's flow.
     pub fn tick<'a>(
         &mut self,
         cells: &mut impl Cells,
@@ -674,6 +696,13 @@ impl Simulation {
         let mut stepped = 0;
         let mut reacted = 0;
         let mut changed = Vec::new();
+        // What seas gave and took in (and each step's reactions, briefly).
+        let mut steps = TickReport::default();
+        let (sea, limits) = (self.sea, self.limits);
+        // Columns levelling may look at this tick: a big body's search is
+        // spread over ticks rather than landing on one.
+        let level_budget = budget.saturating_mul(LEVEL_PER_VISIT);
+        let mut level_left = level_budget;
         let mut kinds: Vec<BlockState> = self.queues.keys().copied().collect();
         if !kinds.is_empty() {
             let first = self.first % kinds.len();
@@ -690,54 +719,116 @@ impl Simulation {
             let queue = self.queues.get_mut(&kind).expect("listed");
             queue.clock = (queue.clock + seconds).min(interval * 2.0);
             let mut left = queue.per_tick;
+            queue.since += seconds;
             while stepped < budget {
                 if queue.step.is_none() {
-                    if queue.clock < interval || queue.next.is_empty() {
+                    if queue.clock < interval || (queue.next.is_empty() && queue.bodies.is_empty())
+                    {
                         break;
                     }
                     queue.clock -= interval;
-                    let step = queue.start_step();
+                    queue.start_step();
+                    let step = queue.step.as_ref().expect("started");
                     let share = step.visits() as f32 * (seconds / interval).min(1.0);
                     queue.per_tick = (share.ceil() as usize).max(1);
                     left = queue.per_tick;
                 }
+                let step = queue.step.as_mut().expect("started");
+                if step.visited == step.visits() {
+                    // Its cells visited: its bodies level, as far as this
+                    // tick's budget for it goes.
+                    let round = queue.rounds;
+                    if step.levelling.is_none() {
+                        begin_levelling(&*cells, kind, step, sea, limits, round);
+                    }
+                    let Step {
+                        changes, levelling, ..
+                    } = step;
+                    let layer = Layer {
+                        world: &*cells,
+                        changes,
+                    };
+                    // (Levelling that's come later than a step's interval
+                    // after the last, as a big body's spread over ticks
+                    // does, moves its bodies as far as that many steps
+                    // would have; at most a few, after a stall.)
+                    let took = (queue.since / interval).clamp(1.0, 4.0);
+                    let job = levelling.as_mut().expect("begun");
+                    let Some(levelled) =
+                        job.run(&layer, flow, took, &mut queue.calm, &mut level_left)
+                    else {
+                        break;
+                    };
+                    queue.since = 0.0;
+                    let step = queue.step.take().expect("started");
+                    finish_step(
+                        cells,
+                        step,
+                        levelled,
+                        &mut queue.next,
+                        &mut queue.bodies,
+                        &mut changed,
+                        &mut steps,
+                    );
+                    queue.rounds = queue.rounds.wrapping_add(1);
+                    reacted += steps.reacted;
+                    steps.reacted = 0;
+                    continue;
+                }
                 if left == 0 {
                     break;
                 }
-                let step = queue.step.as_mut().expect("started");
                 let count = step.cells.len();
-                let pos = step.cells[step.visited % count];
-                let layer = Layer {
-                    world: &*cells,
-                    changes: &step.changes,
-                };
-                if step.visited < count {
+                if count == 0 {
+                    // Only bodies to level: no cells to visit.
+                } else if step.visited < count {
+                    let pos = step.cells[step.visited];
+                    let layer = Layer {
+                        world: &*cells,
+                        changes: &step.changes,
+                    };
                     if let Some(falls) = fall(&layer, flow, pos, &mut step.meetings) {
-                        step.fell_into.insert(falls.to);
                         apply(&*cells, &mut step.changes, falls);
                     }
                 } else {
-                    plan_spread(&layer, flow, pos, &mut step.transfers, &mut step.meetings);
+                    let pos = step.cells[step.visited % count];
+                    let Step {
+                        changes,
+                        plan,
+                        meetings,
+                        ..
+                    } = step;
+                    let layer = Layer {
+                        world: &*cells,
+                        changes,
+                    };
+                    meet_sides(&layer, pos, meetings);
+                    let counted = stack::Counted::new(&layer);
+                    if let Some(stack) = plan.stack(&counted, kind, pos) {
+                        plan.plan_stack(&counted, kind, flow, stack);
+                    }
+                    // Working out a stack's links looks at many cells: the
+                    // budget counts them, a visit's worth at a time.
+                    stepped += counted.looked.get() / LOOKS_PER_VISIT;
                 }
                 step.visited += 1;
                 left -= 1;
                 stepped += 1;
-                if step.visited == step.visits() {
-                    let step = queue.step.take().expect("started");
-                    reacted += finish_step(cells, flow, step, &mut queue.next, &mut changed);
-                }
             }
         }
         // Everything that might move because of what moved.
         for cell in changed.drain(..) {
             self.wake_around(cells, cell);
         }
-        self.queues
-            .retain(|_, queue| !queue.next.is_empty() || queue.step.is_some());
+        self.queues.retain(|_, queue| {
+            !queue.next.is_empty() || !queue.bodies.is_empty() || queue.step.is_some()
+        });
         TickReport {
             stepped,
             active: self.active(),
             reacted,
+            looked: level_budget - level_left,
+            ..steps
         }
     }
 }
@@ -747,63 +838,225 @@ impl Queue {
     fn start_step(&mut self) -> &Step {
         let mut cells: Vec<IVec3> = self.next.drain().collect();
         cells.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
-        self.step.insert(Step { cells, ..default() })
+        let mut bodies: Vec<IVec3> = self.bodies.drain().collect();
+        bodies.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
+        self.step.insert(Step {
+            cells,
+            bodies,
+            ..default()
+        })
     }
 }
 
-/// Spreads what `step` planned, then makes all its changes in the world,
-/// pushing each cell it touched onto `changed`, and then lets the fluids
-/// it found touching others react. Returns how much fluid they used up. If
-/// the world has changed under the step since it began, it's dropped
-/// instead, and its cells go back in `next` to step again.
+/// How many columns levelling may look at a tick for each cell visit the
+/// tick's budget allows (see [`Simulation::tick`]): a big body's search
+/// (a region of about 16,000 columns) then takes a few ticks, about a
+/// step's worth at water's rate, rather than all of one. (Done in one, a
+/// lake 200 across draining through its bed made ticks of 70 to 130 ms.)
+const LEVEL_PER_VISIT: usize = 4;
+
+/// Moves what `step`'s links carry, and sets it levelling the bodies it
+/// touched (see [`finish_step`]).
+fn begin_levelling(
+    cells: &impl CellView,
+    kind: BlockState,
+    step: &mut Step,
+    sea: Option<pool::SeaLevel>,
+    limits: pool::Limits,
+    round: u32,
+) {
+    for planned in step.plan.flows() {
+        flow_through(cells, &mut step.changes, kind, &planned, planned.flow.abs());
+    }
+    // Then each body the step touched levels as one (see `pool`).
+    // (The stacks fluid flowed into too, which may not have been woken.)
+    let mut starts: Vec<IVec3> = step.plan.floors().collect();
+    let mut into: Vec<IVec3> = step.changes.keys().copied().collect();
+    into.sort_by_key(|p| (p.y, p.x, p.z));
+    starts.extend(into);
+    // (And the bodies left to level from the last step.)
+    starts.extend(step.bodies.iter().copied());
+    // Started from a different place each step, so when big bodies use up
+    // a step's levelling (see `pool::MOST_A_STEP`), each gets its turn.
+    if !starts.is_empty() {
+        let turn = (round as usize).wrapping_mul(7919) % starts.len();
+        starts.rotate_left(turn);
+    }
+    step.levelling = Some(pool::LevelJob::new(kind, starts, sea, round, limits));
+}
+
+/// Makes all `step`'s changes, its links' and what its bodies' levelling
+/// came to (`levelled`), in the world, pushing each cell it touched onto
+/// `changed`, and then lets the fluids it found touching others react,
+/// adding what they used up and what seas gave and took in to `report`.
+/// If the world has changed under the step since it began in a way its
+/// changes can't be made on top of, it's dropped instead, and its cells go
+/// back in `next` to step again.
 fn finish_step(
     cells: &mut impl Cells,
-    fluid: &Fluid,
     mut step: Step,
+    levelled: pool::Levelled,
     next: &mut HashSet<IVec3>,
+    bodies: &mut HashSet<IVec3>,
     changed: &mut Vec<IVec3>,
-) -> u64 {
-    let transfers = std::mem::take(&mut step.transfers);
-    let mut landed: Vec<IVec3> = transfers.iter().map(|transfer| transfer.to).collect();
-    for transfer in transfers {
-        apply(&*cells, &mut step.changes, transfer);
-    }
-    // What spread onto fluid that's drained in the same step falls into it
-    // now, bottom up, rather than showing on top for a step and then
-    // dropping in.
-    // Not where fluid already fell this step: it falls a cell a step.
-    landed.retain(|pos| !step.fell_into.contains(pos));
-    landed.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
-    landed.dedup();
-    for pos in landed {
-        let layer = Layer {
-            world: &*cells,
-            changes: &step.changes,
-        };
-        if let Some(falls) = fall(&layer, fluid, pos, &mut step.meetings) {
-            apply(&*cells, &mut step.changes, falls);
-        }
-    }
-    let stale = step
-        .changes
+    report: &mut TickReport,
+) {
+    // Cells only levelling set, inside their bodies, wake nothing (see
+    // `pool::Levelled::quiet`).
+    let quiet: HashSet<IVec3> = levelled
+        .quiet
         .iter()
-        .any(|(&pos, &(was, _))| cells.cell(pos) != was);
-    if stale {
-        next.extend(step.cells);
-        return 0;
+        .filter(|&&pos| !step.changes.contains_key(&pos))
+        .copied()
+        .collect();
+    for (pos, cell) in levelled.writes {
+        change(&*cells, &mut step.changes, pos, cell);
     }
-    for (pos, (was, now)) in step.changes {
-        if was != Some(now) {
+    // A cell something else changed since the step began (a film drying
+    // up, say) takes the step's change on top of that one, if it can; if
+    // any can't, the step is dropped and goes again. (Dropping a big step
+    // for any change in it starved a sea's breach: some film always dried.)
+    let mut writes = Vec::with_capacity(step.changes.len());
+    for (&pos, &(was, now)) in &step.changes {
+        let current = cells.cell(pos);
+        let Some(merged) = (if current == was {
+            Some(now)
+        } else {
+            on_top(was, now, current)
+        }) else {
+            next.extend(step.cells);
+            bodies.extend(step.bodies);
+            return;
+        };
+        writes.push((pos, current, merged));
+    }
+    for (pos, current, now) in writes {
+        if current != Some(now) {
             cells.set(pos, now);
         }
         // Even fluid that ended as it began moved: it fell and was refilled,
         // say, and will again.
-        changed.push(pos);
+        if !quiet.contains(&pos) {
+            changed.push(pos);
+        }
     }
-    step.meetings
+    report.from_seas += levelled.from_seas;
+    report.into_seas += levelled.into_seas;
+    bodies.extend(levelled.waiting);
+    bodies.extend(levelled.wake);
+    report.reacted += step
+        .meetings
         .into_iter()
         .map(|(from, to)| meet(cells, from, to, changed))
-        .sum()
+        .sum::<u64>();
+}
+
+/// The change from `was` to `now` made on top of the cell as it is now,
+/// `current`, keeping both changes' amounts: if all three hold the same
+/// fluid (or none) in the same room, and the sum fits.
+fn on_top(was: Option<Cell>, now: Cell, current: Option<Cell>) -> Option<Cell> {
+    let parts = |cell: Cell| match cell {
+        Cell::Open(room) => Some((None, 0, room)),
+        Cell::Fluid(kind, amount, room) => Some((Some(kind), amount as i32, room)),
+        Cell::Closed => None,
+    };
+    let (was, now, current) = (parts(was?)?, parts(now)?, parts(current?)?);
+    let room = now.2;
+    if was.2 != room || current.2 != room {
+        return None;
+    }
+    let mut kinds = [was.0, now.0, current.0].into_iter().flatten();
+    let kind = kinds.next();
+    if kinds.any(|other| Some(other) != kind) {
+        return None;
+    }
+    let amount = current.1 + now.1 - was.1;
+    match (kind, amount) {
+        (_, 0) => Some(Cell::Open(room)),
+        (Some(kind), 1..) if amount <= room as i32 => Some(Cell::Fluid(kind, amount as u16, room)),
+        _ => None,
+    }
+}
+
+/// Sets the cell at `pos` to `cell` in `changes` over `world`.
+fn change(world: &impl CellView, changes: &mut Changes, pos: IVec3, cell: Cell) {
+    let was = world.cell(pos);
+    changes
+        .entry(pos)
+        .and_modify(|(_, now)| *now = cell)
+        .or_insert((was, cell));
+}
+
+/// Moves up to `amount` of `kind` through a link, as `planned` says, in
+/// `changes` over `world`: off the top of the stack it comes from, as much
+/// as that has above the opening, into what's beyond, as much as that has
+/// room for. Returns how much moved.
+fn flow_through(
+    world: &impl CellView,
+    changes: &mut Changes,
+    kind: BlockState,
+    planned: &stack::Planned,
+    amount: i64,
+) -> i64 {
+    let layer = Layer { world, changes };
+    let Some((top, top_amount, top_room)) = stack::top_of(&layer, kind, planned.from) else {
+        return 0;
+    };
+    let surface = stack::surface(top, top_amount, top_room);
+    let has = (surface - planned.low).max(0);
+    // The cells it goes into, bottom up, with their room.
+    let start = match planned.to {
+        Target::Stack(floor) => match stack::top_of(&layer, kind, floor) {
+            Some((top, there, room)) if there < room => floor.with_y(top),
+            Some((top, ..)) => floor.with_y(top + 1),
+            None => floor,
+        },
+        Target::Cell(pos) => pos,
+    };
+    let mut into = Vec::new();
+    let mut room_there = 0;
+    let mut pos = start;
+    while room_there < amount.min(has) && into.len() < 2 * stack::MAX_DEPTH as usize {
+        let Some(room) = room(kind, layer.cell(pos)) else {
+            break;
+        };
+        room_there += room as i64;
+        into.push((pos, room));
+        if matches!(planned.to, Target::Cell(_)) {
+            break;
+        }
+        pos += IVec3::Y;
+        // A cell a block takes part of starts a stack of its own.
+        if stack::partial(layer.cell(pos)) {
+            break;
+        }
+    }
+    let moved = amount.min(has).min(room_there);
+    // Off the top, down.
+    let mut left = moved;
+    let mut y = top;
+    while left > 0 {
+        let at = planned.from.with_y(y);
+        let Some(Cell::Fluid(_, there, room)) = Layer { world, changes }.cell(at) else {
+            unreachable!("a stack's cells hold its fluid");
+        };
+        let take = left.min(there as i64) as u16;
+        change(world, changes, at, fill(kind, there - take, room));
+        left -= take as i64;
+        y -= 1;
+    }
+    // Into what's beyond, up.
+    let mut left = moved;
+    for (at, room) in into {
+        if left == 0 {
+            break;
+        }
+        let give = left.min(room as i64) as u16;
+        let cell = added(kind, (Layer { world, changes }).cell(at), give);
+        change(world, changes, at, cell);
+        left -= give as i64;
+    }
+    moved
 }
 
 #[cfg(test)]
@@ -814,11 +1067,12 @@ pub mod tests {
     use defaria_core::world::fluid_step;
 
     pub const WATER: BlockState = BlockState(1);
-    const LAVA: BlockState = BlockState(2);
+    pub const LAVA: BlockState = BlockState(2);
 
     pub fn water() -> Fluid {
         Fluid {
-            rate: 10.0,
+            rate: 20.0,
+            speed: 20.0,
             fall: FULL_FLUID,
             film: 62,
             ripple: 2,
@@ -829,9 +1083,10 @@ pub mod tests {
         }
     }
 
-    fn lava() -> Fluid {
+    pub fn lava() -> Fluid {
         Fluid {
-            rate: 2.0,
+            rate: 4.0,
+            speed: 1.2,
             fall: 500,
             film: 250,
             ripple: 50,
@@ -906,7 +1161,7 @@ pub mod tests {
             }
         }
 
-        fn total(&self, kind: BlockState) -> u64 {
+        pub fn total(&self, kind: BlockState) -> u64 {
             self.cells
                 .values()
                 .map(|cell| match cell {
@@ -916,7 +1171,7 @@ pub mod tests {
                 .sum()
         }
 
-        fn amount(&self, pos: IVec3) -> u16 {
+        pub fn amount(&self, pos: IVec3) -> u16 {
             match self.cells.get(&pos) {
                 Some(Cell::Fluid(_, amount, _)) => *amount,
                 _ => 0,
@@ -924,7 +1179,7 @@ pub mod tests {
         }
     }
 
-    fn fluids(state: BlockState) -> Option<&'static Fluid> {
+    pub fn fluids(state: BlockState) -> Option<&'static Fluid> {
         static WATER_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(water);
         static LAVA_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(lava);
         match state {
@@ -952,7 +1207,15 @@ pub mod tests {
             sim.tick(grid, fluids, 0.1, usize::MAX);
             assert_eq!([WATER, LAVA].map(|kind| grid.total(kind)), totals);
         }
-        panic!("still {} active after {limit} ticks", sim.active());
+        let cells: Vec<_> = sim
+            .active_cells()
+            .into_iter()
+            .map(|p| (p, grid.cell(p)))
+            .collect();
+        panic!(
+            "still {} active after {limit} ticks: {cells:?}",
+            sim.active()
+        );
     }
 
     /// Fluid falls to the floor, a cell a step, and keeps all of itself.
@@ -1057,8 +1320,8 @@ pub mod tests {
             }
             let before = grid.cells.clone();
             // Ticks of a hundredth of a second: the first step starts and
-            // is under way, a fifth done.
-            for _ in 0..12 {
+            // is under way, two fifths done.
+            for _ in 0..6 {
                 sim.tick(&mut grid, fluids, 0.01, usize::MAX);
             }
             assert!(grid.cells == before, "nothing shows mid-step");
@@ -1076,6 +1339,50 @@ pub mod tests {
             // (The test grid fails if flow writes over the closed cell.)
             assert_eq!(grid.total(WATER), 10 * FULL_FLUID as u64);
         }
+    }
+
+    /// Fluid put in a cell a step under way has changed (as a film drying
+    /// up takes some away) doesn't throw the step away: the step's change
+    /// is made on top of it, and the step shows when it's done, keeping
+    /// both.
+    #[test]
+    fn a_step_takes_a_change_made_under_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::Y);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::Y, WATER, 500);
+        let under_way = |sim: &Simulation| sim.queues.values().any(|queue| queue.step.is_some());
+        // Once the step has let the water fall (its first visit),
+        while !under_way(&sim) {
+            sim.tick(&mut grid, fluids, 0.01, usize::MAX);
+        }
+        assert_eq!(grid.amount(IVec3::Y), 500, "nothing shows mid-step");
+        // ten units land under it.
+        grid.set(IVec3::ZERO, Cell::Fluid(WATER, 10, FULL_FLUID));
+        while under_way(&sim) {
+            sim.tick(&mut grid, fluids, 0.01, usize::MAX);
+        }
+        assert_eq!((grid.amount(IVec3::Y), grid.amount(IVec3::ZERO)), (0, 510));
+    }
+
+    /// A slab put in a cell a step under way let water fall into changes
+    /// the room there, which the step's change can't be made on top of:
+    /// the step is dropped, and nothing shows when it would have ended.
+    #[test]
+    fn a_step_under_a_new_slab_is_dropped() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::Y);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::Y, WATER, 500);
+        let under_way = |sim: &Simulation| sim.queues.values().any(|queue| queue.step.is_some());
+        while !under_way(&sim) {
+            sim.tick(&mut grid, fluids, 0.01, usize::MAX);
+        }
+        grid.set(IVec3::ZERO, Cell::Open(500));
+        while under_way(&sim) {
+            sim.tick(&mut grid, fluids, 0.01, usize::MAX);
+        }
+        assert_eq!((grid.amount(IVec3::Y), grid.amount(IVec3::ZERO)), (500, 0));
     }
 
     /// Fluid running off an edge doesn't pass through a block put on the
@@ -1107,14 +1414,14 @@ pub mod tests {
     }
 
     /// Fluid falls at most one cell a step: what fell into a cell this
-    /// step doesn't fall on again at its end, though fluid that spread in
-    /// beside it can.
+    /// step doesn't fall on again at its end. A stack gives sideways off
+    /// its top, so the full cell under what fell stays full.
     #[test]
     fn fluid_falls_one_cell_a_step() {
         let mut grid = Grid::default();
         // Lava 1000 at A falls into B (400) below it, over C (1000, on the
-        // floor), which spreads into the open cell beside it, making room;
-        // D beside B spreads into it.
+        // floor); B and C are one stack, which flows into the open cells
+        // beside it, and D beside B flows into that.
         let (a, b, c, d) = (
             IVec3::new(0, 2, 0),
             IVec3::Y,
@@ -1130,32 +1437,26 @@ pub mod tests {
         }
         sim.tick(&mut grid, fluids, 0.5, usize::MAX);
         assert_eq!(grid.amount(a), 500, "half fell");
-        assert_eq!(
-            grid.amount(c),
-            875,
-            "C gave an eighth, and took nothing from above"
-        );
+        assert_eq!(grid.amount(c), 1000, "the stack gave off its top");
+        assert!(grid.amount(b) < 1000, "B gave some sideways");
         assert_eq!(grid.total(LAVA), 3400);
     }
 
-    /// Half of a cell goes over its edges in a step, shared between them,
-    /// straight into the cells below the edges.
+    /// At least a quarter of what's above a lip goes over it in a step,
+    /// into the cell past the lip, from which it falls; however thin, it
+    /// all runs off in the end.
     #[test]
-    fn half_goes_over_the_edges_in_a_step() {
-        for edges in [1, 2] {
-            let mut grid = Grid::default();
-            grid.open(IVec3::ZERO, IVec3::X);
-            grid.cells.insert(IVec3::new(1, -1, 0), Cell::OPEN);
-            if edges == 2 {
-                grid.open(IVec3::new(-1, -1, 0), IVec3::NEG_X);
-            }
-            let mut sim = Simulation::default();
-            pour(&mut grid, &mut sim, IVec3::ZERO, LAVA, 400);
-            sim.tick(&mut grid, fluids, 0.5, usize::MAX);
-            assert_eq!(grid.amount(IVec3::ZERO), 200, "{edges} edges");
-            assert_eq!(grid.amount(IVec3::X), 0, "the lip stays empty");
-            assert_eq!(grid.amount(IVec3::new(1, -1, 0)), 200 / edges);
-        }
+    fn fluid_runs_over_an_edge() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::X);
+        grid.cells.insert(IVec3::new(1, -1, 0), Cell::OPEN);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::ZERO, LAVA, 400);
+        sim.tick(&mut grid, fluids, 0.25, usize::MAX);
+        assert!(grid.amount(IVec3::ZERO) <= 300, "a quarter went over");
+        assert_eq!(grid.amount(IVec3::ZERO) + grid.amount(IVec3::X), 400);
+        settle(&mut grid, &mut sim, 500);
+        assert_eq!(grid.amount(IVec3::new(1, -1, 0)), 400, "it all fell");
     }
 
     /// Cells less than a ripple apart are level, so they don't flow; further
@@ -1249,8 +1550,878 @@ pub mod tests {
             for _ in 0..40 {
                 sim.tick(&mut grid, fluids, 0.25, usize::MAX);
             }
-            assert!(grid.cells == before, "settled, but moved when woken");
+            if grid.cells != before {
+                let mut moved: Vec<_> = grid
+                    .cells
+                    .iter()
+                    .filter(|(p, c)| before.get(*p) != Some(*c))
+                    .map(|(p, c)| (*p, before.get(p).copied(), *c))
+                    .collect();
+                moved.sort_by_key(|m| (m.0.y, m.0.x, m.0.z));
+                let mut fluid: Vec<_> = before
+                    .iter()
+                    .filter(|(_, c)| matches!(c, Cell::Fluid(..)))
+                    .map(|(p, c)| (*p, *c))
+                    .collect();
+                fluid.sort_by_key(|m| (m.0.y, m.0.x, m.0.z));
+                panic!("settled, but moved when woken: {moved:?}\nfluid before: {fluid:?}");
+            }
         }
+    }
+
+    /// A full stack with a slab (room for half a block) above it, beside
+    /// higher water: the slab is a stack of its own, so the water fills it
+    /// through its own opening, not up through the full stack under it,
+    /// and settles.
+    #[test]
+    fn a_slab_over_a_full_stack_fills_from_beside_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(1, 1, 0));
+        grid.cells.insert(IVec3::new(1, 1, 0), Cell::Open(500));
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(0, 0, 0), WATER, 1000);
+        pour(&mut grid, &mut sim, IVec3::new(1, 0, 0), WATER, 1000);
+        pour(&mut grid, &mut sim, IVec3::new(0, 1, 0), WATER, 400);
+        settle(&mut grid, &mut sim, 10_000);
+        // 400 stands below the slab's top half, which stays dry, and the
+        // full cell under the slab takes none of it.
+        assert_eq!(grid.amount(IVec3::new(0, 1, 0)), 400);
+        assert_eq!(grid.amount(IVec3::new(1, 0, 0)), FULL_FLUID);
+        assert_eq!(grid.amount(IVec3::new(1, 1, 0)), 0);
+    }
+
+    /// Working out a stack's links counts toward the budget by the cells
+    /// it looks at, so a tick on a budget of one visit reports more.
+    #[test]
+    fn planning_counts_toward_the_budget() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(2, 3, 0));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(0, 3, 0));
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::new(0, 3, 0));
+        // Its one cell falls (or not) in the first visit, and plans the
+        // stack's links in the second.
+        let mut most = 0;
+        for _ in 0..4 {
+            most = most.max(sim.tick(&mut grid, fluids, 0.05, 1).stepped);
+        }
+        assert!(most > 1, "{most}");
+    }
+
+    /// A fluid's `speed` far above what its `rate` keeps stable is capped:
+    /// a pond opened into a channel still settles, keeping all of itself.
+    #[test]
+    fn too_great_a_speed_is_capped() {
+        static FAST: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(|| Fluid {
+            speed: 1000.0,
+            ..water()
+        });
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(7, 3, 7));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(7, 2, 7));
+        grid.open(IVec3::new(8, 0, 3), IVec3::new(23, 3, 4));
+        let mut sim = Simulation::default();
+        let cells: Vec<IVec3> = grid.cells.keys().copied().collect();
+        for pos in cells {
+            sim.wake(&grid, pos);
+        }
+        let total = grid.total(WATER);
+        for ticks in 0.. {
+            if sim.active() == 0 {
+                break;
+            }
+            sim.tick(&mut grid, |_| Some(&*FAST), 0.05, usize::MAX);
+            assert_eq!(grid.total(WATER), total);
+            assert!(ticks < 4000, "never settled");
+        }
+        let (pond, end) = (
+            grid.amount(IVec3::new(2, 0, 2)),
+            grid.amount(IVec3::new(23, 0, 3)),
+        );
+        assert!(pond == FULL_FLUID && end == FULL_FLUID, "{pond} {end}");
+    }
+
+    /// A stack giving through several links at once gives each its share
+    /// of what it has: a column in a cross of shallow water, too short to
+    /// give all four what they'd take, fills them evenly.
+    #[test]
+    fn a_stack_shares_what_it_has_between_its_links() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(0, 3, 0));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(0, 3, 0));
+        let arms = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let mut sim = Simulation::default();
+        for arm in arms {
+            grid.open(arm, arm + IVec3::new(0, 3, 0));
+            pour(&mut grid, &mut sim, arm, WATER, 100);
+        }
+        sim.wake(&grid, IVec3::new(0, 3, 0));
+        sim.tick(&mut grid, fluids, 0.05, usize::MAX);
+        let got: Vec<f32> = arms
+            .iter()
+            .map(|&arm| blocks_in(&grid, arm, arm + IVec3::new(0, 3, 0)))
+            .collect();
+        assert!(got[0] > 0.2, "{got:?}");
+        assert!(got.iter().all(|&g| (g - got[0]).abs() < 0.003), "{got:?}");
+    }
+
+    /// Through an opening a fluid passes at most its `speed` a second for
+    /// each block of it wet, a step: a column four deep beside an empty
+    /// one, with a speed of 2 blocks a second at 20 steps a second, gives
+    /// 400 units through the opening four high (not the quarter of the
+    /// difference, 1,000).
+    #[test]
+    fn an_opening_passes_at_most_the_fluids_speed() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(1, 3, 0));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(0, 3, 0));
+        let fluid = Fluid {
+            speed: 2.0,
+            ..water()
+        };
+        let mut plan = Plan::default();
+        let stack = plan.stack(&grid, WATER, IVec3::ZERO).unwrap();
+        plan.plan_stack(&grid, WATER, &fluid, stack);
+        let flows: Vec<i64> = plan.flows().iter().map(|p| p.flow.abs()).collect();
+        assert_eq!(flows, [400]);
+    }
+
+    /// A film on a ledge a cell from its edge, too thin to spread over dry
+    /// ground, still runs onto the edge's cell, beside the drop, and over.
+    #[test]
+    fn a_film_runs_off_a_ledge_beside_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(0, 1, 0), IVec3::new(3, 1, 0));
+        grid.open(IVec3::new(4, -3, 0), IVec3::new(4, 1, 0));
+        grid.set(IVec3::new(2, 1, 0), Cell::Fluid(WATER, 40, FULL_FLUID));
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::new(2, 1, 0));
+        settle(&mut grid, &mut sim, 400);
+        let fell: u32 = (-3..1)
+            .map(|y| grid.amount(IVec3::new(4, y, 0)) as u32)
+            .sum();
+        assert!(fell > 30, "{fell} ran off");
+    }
+
+    /// A slab full of water on a full stack is a stack of its own: it
+    /// levels with the water beside it through its own opening, and the
+    /// full cell under it stays full.
+    #[test]
+    fn a_full_slab_on_a_stack_levels_through_its_own_opening() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(1, 1, 0));
+        grid.set(IVec3::ZERO, Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID));
+        grid.cells.insert(IVec3::Y, Cell::Fluid(WATER, 500, 500));
+        grid.set(IVec3::X, Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID));
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(1, 1, 0), WATER, 300);
+        sim.wake_around(&grid, IVec3::Y);
+        settle(&mut grid, &mut sim, 2000);
+        assert_eq!(
+            grid.amount(IVec3::ZERO),
+            FULL_FLUID,
+            "the full cell stays full"
+        );
+        // Level: the slab's 500 under its water, beside water standing as
+        // high, and between them 800 to share: 150 and 650.
+        let (slab, beside) = (
+            grid.amount(IVec3::Y) as i32,
+            grid.amount(IVec3::new(1, 1, 0)) as i32,
+        );
+        assert!(
+            (slab + 500 - beside).abs() <= 4,
+            "{slab} in the slab, {beside} beside it"
+        );
+        assert_eq!(slab + beside, 800);
+    }
+
+    /// Water in a full column doesn't rise through a slab capping a pit
+    /// it fills: the slab is a stack of its own, over the full one, and
+    /// its solid half is between them.
+    #[test]
+    fn water_doesnt_rise_through_a_slab_capping_a_pit() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(0, 3, 0));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(0, 3, 0));
+        grid.open(IVec3::new(1, 0, 0), IVec3::new(2, 0, 0));
+        let slab = IVec3::new(2, 1, 0);
+        grid.cells.insert(slab, Cell::Open(500));
+        grid.cells.insert(IVec3::new(2, 2, 0), Cell::OPEN);
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::new(0, 3, 0));
+        sim.wake(&grid, IVec3::ZERO);
+        for _ in 0..400 {
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+            assert_eq!(grid.amount(slab), 0, "rose through the slab");
+        }
+        assert!(grid.amount(IVec3::new(2, 0, 0)) >= FULL_FLUID - 2);
+    }
+
+    /// Half a bucket poured on the shore beside a pond full to the brim,
+    /// level with the ground, runs into the pond: a film beside its own
+    /// fluid isn't stopped from joining it.
+    #[test]
+    fn water_poured_beside_a_brimful_pond_runs_into_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(7, 2, 7));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(7, 0, 7));
+        grid.open(IVec3::new(8, 1, 0), IVec3::new(12, 2, 7));
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(8, 1, 4), WATER, 500);
+        settle(&mut grid, &mut sim, 4000);
+        let shore = blocks_in(&grid, IVec3::new(8, 1, 0), IVec3::new(12, 2, 7));
+        assert!(shore < 0.1, "{shore} blocks stand on the shore");
+    }
+
+    /// A puddle on a ledge beside a full column, its top level with the
+    /// ledge, runs onto the column.
+    #[test]
+    fn a_puddle_on_a_ledge_runs_onto_the_water_beside_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(-1, 0, 0), IVec3::new(-1, 1, 0));
+        grid.cells.insert(IVec3::Y, Cell::OPEN);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(-1, 0, 0), WATER, FULL_FLUID);
+        pour(&mut grid, &mut sim, IVec3::Y, WATER, 500);
+        settle(&mut grid, &mut sim, 4000);
+        assert!(grid.amount(IVec3::Y) < 400, "{}", grid.amount(IVec3::Y));
+    }
+
+    /// A bucket poured on a flat floor spreads into a puddle with no dry
+    /// hole where it was poured: what rushes out of the middle at first
+    /// comes back into it, though it's thinner than a film.
+    #[test]
+    fn a_bucket_on_a_flat_floor_leaves_no_dry_hole() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(16, 1, 16));
+        let mut sim = Simulation::default();
+        let middle = IVec3::new(8, 0, 8);
+        pour(&mut grid, &mut sim, middle, WATER, FULL_FLUID);
+        settle(&mut grid, &mut sim, 4000);
+        let beside: Vec<u16> = SIDES
+            .iter()
+            .map(|&side| grid.amount(middle + side))
+            .collect();
+        assert!(beside.iter().all(|&amount| amount > 0), "{beside:?}");
+        assert!(
+            grid.amount(middle) > 0,
+            "dry in the middle, {beside:?} beside"
+        );
+    }
+
+    /// A bucket poured near the edge of the top step of a staircase runs
+    /// down it, step by step: a film on a step reaches the step's edge and
+    /// runs off, rather than stopping a cell short as a puddle.
+    #[test]
+    fn a_bucket_runs_down_a_staircase() {
+        let mut grid = Grid::default();
+        // Steps four wide, a block high each, down in +x: floors at y 3,
+        // 2, 1 and 0.
+        for step in 0..4 {
+            let x = step * 4;
+            grid.open(IVec3::new(x, 3 - step, 0), IVec3::new(x + 3, 5, 2));
+        }
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(2, 3, 1), WATER, FULL_FLUID);
+        settle(&mut grid, &mut sim, 8000);
+        let lowest = blocks_in(&grid, IVec3::new(12, 0, 0), IVec3::new(15, 0, 2));
+        assert!(lowest > 0.5, "{lowest} blocks reached the bottom step");
+    }
+
+    /// An opening is only as deep as the cells open in full in both
+    /// columns: a slab or another fluid above its bottom cell ends it, as a
+    /// block there does, so the flow from rest is the same.
+    #[test]
+    fn an_opening_ends_under_a_slab_or_another_fluid() {
+        let first_flow = |cap: Cell| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(1, 3, 0));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(0, 3, 0));
+            grid.cells.insert(IVec3::new(1, 1, 0), cap);
+            let mut plan = stack::Plan::default();
+            let s = plan.stack(&grid, WATER, IVec3::ZERO).unwrap();
+            plan.plan_stack(&grid, WATER, fluids(WATER).unwrap(), s);
+            let flows = plan.flows();
+            flows.iter().find(|p| p.key.y == 0).map(|p| p.flow).unwrap()
+        };
+        let closed = first_flow(Cell::Closed);
+        assert_eq!(first_flow(Cell::Open(500)), closed, "under a slab");
+        assert_eq!(
+            first_flow(Cell::Fluid(LAVA, FULL_FLUID, FULL_FLUID)),
+            closed,
+            "under lava"
+        );
+    }
+
+    /// A full stack under a full slab of its own fluid is a stack of
+    /// its own, whichever cell is asked about first.
+    #[test]
+    fn a_slab_on_a_full_stack_is_its_own_stack() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(0, 2, 0));
+        grid.cells
+            .insert(IVec3::ZERO, Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID));
+        grid.cells.insert(IVec3::Y, Cell::Fluid(WATER, 500, 500));
+        let mut plan = stack::Plan::default();
+        let lower = plan.stack(&grid, WATER, IVec3::ZERO);
+        let slab = plan.stack(&grid, WATER, IVec3::Y);
+        assert!(lower.is_some() && slab.is_some());
+        assert_ne!(lower, slab);
+    }
+
+    /// A bucket poured on a pool of another fluid that doesn't
+    /// react with it leaves no dry hole either: water lying on lava lies
+    /// on the ground.
+    #[test]
+    fn a_bucket_on_another_fluid_leaves_no_dry_hole() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(16, 2, 16));
+        for x in 0..=16 {
+            for z in 0..=16 {
+                grid.cells.insert(
+                    IVec3::new(x, 0, z),
+                    Cell::Fluid(LAVA, FULL_FLUID, FULL_FLUID),
+                );
+            }
+        }
+        let mut sim = Simulation::default();
+        let middle = IVec3::new(8, 1, 8);
+        pour(&mut grid, &mut sim, middle, WATER, FULL_FLUID);
+        settle(&mut grid, &mut sim, 4000);
+        let beside: Vec<u16> = SIDES
+            .iter()
+            .map(|&side| grid.amount(middle + side))
+            .collect();
+        assert!(beside.iter().all(|&amount| amount > 0), "{beside:?}");
+        assert!(
+            grid.amount(middle) > 0,
+            "dry in the middle, {beside:?} beside"
+        );
+    }
+
+    /// Breaking a block on a pond's shore, at the water, in the middle of a
+    /// side or at a corner: the pond fills the hole, and none spills onto
+    /// the shore around it, the cells right beside the hole included.
+    #[test]
+    fn water_rushing_into_a_hole_on_the_shore_stays_off_the_shore() {
+        for depth in [1, 2, 4] {
+            for (x, z, below) in [(8, 4, 0), (8, 7, 0), (8, 4, 1), (8, 0, 1)] {
+                // A pond 8×8, `depth` deep and full, in ground whose top is
+                // level with it, open above all around; a shore block at
+                // the water, or one below it, is broken.
+                let top = depth - 1;
+                let mut grid = Grid::default();
+                grid.open(IVec3::ZERO, IVec3::new(7, depth + 1, 7));
+                flood(&mut grid, IVec3::ZERO, IVec3::new(7, top, 7));
+                grid.open(IVec3::new(-4, depth, -4), IVec3::new(12, depth + 1, 12));
+                let hole = IVec3::new(x, top - below, z);
+                if hole.y < 0 {
+                    continue;
+                }
+                let mut sim = Simulation::default();
+                grid.cells.insert(hole, Cell::OPEN);
+                sim.wake_around(&grid, hole);
+                let pond = |p: IVec3| (0..8).contains(&p.x) && (0..8).contains(&p.z);
+                for tick in 0..640 {
+                    sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+                    let shore: Vec<(IVec3, u16)> = grid
+                        .cells
+                        .keys()
+                        .filter(|&&p| p.y >= depth && !pond(p) && p.xz() != hole.xz())
+                        .map(|&p| (p, grid.amount(p)))
+                        .filter(|&(_, amount)| amount > 0)
+                        .collect();
+                    assert!(
+                        shore.is_empty(),
+                        "{depth} deep, {hole}, tick {tick}: {shore:?}"
+                    );
+                }
+                assert!(grid.amount(hole) > 900, "the hole at {hole} filled");
+            }
+        }
+    }
+
+    /// A slot three tall broken in a pond's side, a dry shaft dug in its
+    /// shore and then opened to it, a notch around its corner, or a pit
+    /// beside it: the pond fills each, and none spills onto the shore.
+    #[test]
+    fn water_rushing_into_a_deep_hole_by_a_pond_stays_off_the_shore() {
+        let shaft = [
+            IVec3::new(9, 3, 7),
+            IVec3::new(9, 2, 7),
+            IVec3::new(9, 1, 7),
+        ];
+        let slot = [
+            IVec3::new(8, 3, 4),
+            IVec3::new(8, 2, 4),
+            IVec3::new(8, 1, 4),
+        ];
+        // An L-shaped notch two deep around the pond's corner, and a pit
+        // dug beside it, two wide and as deep as the pond.
+        let notch: Vec<IVec3> = [(7, 8), (8, 8), (8, 7)]
+            .into_iter()
+            .flat_map(|(x, z)| [IVec3::new(x, 3, z), IVec3::new(x, 2, z)])
+            .collect();
+        let pit: Vec<IVec3> = (8..10)
+            .flat_map(|x| (1..6).flat_map(move |z| (0..4).map(move |y| IVec3::new(x, y, z))))
+            .collect();
+        for (dug, opened) in [
+            (&[][..], &slot[..]),
+            (&shaft[..], &[IVec3::new(8, 3, 7)][..]),
+            (&[][..], &notch[..]),
+            (&[][..], &pit[..]),
+        ] {
+            // A pond 8×8, four deep and full, in ground level with it.
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(7, 5, 7));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(7, 3, 7));
+            grid.open(IVec3::new(-4, 4, -4), IVec3::new(12, 5, 12));
+            for &cell in dug {
+                grid.cells.insert(cell, Cell::OPEN);
+            }
+            let mut sim = Simulation::default();
+            for &cell in opened {
+                grid.cells.insert(cell, Cell::OPEN);
+                sim.wake_around(&grid, cell);
+            }
+            let holes: Vec<IVec2> = dug.iter().chain(opened).map(|p| p.xz()).collect();
+            let pond = |p: IVec3| (0..8).contains(&p.x) && (0..8).contains(&p.z);
+            for tick in 0..1280 {
+                sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+                let shore: Vec<(IVec3, u16)> = grid
+                    .cells
+                    .keys()
+                    .filter(|&&p| p.y >= 4 && !pond(p) && !holes.contains(&p.xz()))
+                    .map(|&p| (p, grid.amount(p)))
+                    .filter(|&(_, amount)| amount > 0)
+                    .collect();
+                assert!(shore.is_empty(), "{opened:?}, tick {tick}: {shore:?}");
+            }
+        }
+    }
+
+    /// A dead-end slot two deep cut from a full pond in one go: the water
+    /// rushing in doesn't pile up past the pond's level and onto the shore
+    /// beyond the slot's end, however wide the slot.
+    #[test]
+    fn a_dead_end_slot_cut_from_a_pond_stays_in_it() {
+        for width in [1, 3, 5] {
+            // A pond 21×21, five deep and full, flush with the ground.
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(20, 8, 20));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(20, 4, 20));
+            grid.open(IVec3::new(-4, 5, -4), IVec3::new(32, 8, 26));
+            let z = 10 - width / 2;
+            let slot: Vec<IVec3> = (21..26)
+                .flat_map(|x| {
+                    (z..z + width).flat_map(move |z| [IVec3::new(x, 3, z), IVec3::new(x, 4, z)])
+                })
+                .collect();
+            let mut sim = Simulation::default();
+            for &cell in &slot {
+                grid.cells.insert(cell, Cell::OPEN);
+            }
+            for &cell in &slot {
+                sim.wake_around(&grid, cell);
+            }
+            let cut: Vec<IVec2> = slot.iter().map(|p| p.xz()).collect();
+            let pond = |p: IVec3| (0..21).contains(&p.x) && (0..21).contains(&p.z);
+            for tick in 0..1280 {
+                sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+                let shore: Vec<(IVec3, u16)> = grid
+                    .cells
+                    .keys()
+                    .filter(|&&p| p.y >= 5 && !pond(p) && !cut.contains(&p.xz()))
+                    .map(|&p| (p, grid.amount(p)))
+                    .filter(|&(_, amount)| amount > 0)
+                    .collect();
+                assert!(shore.is_empty(), "{width} wide, tick {tick}: {shore:?}");
+            }
+        }
+    }
+
+    /// A small pit a hard stream pours into spills over its brim before
+    /// it stands a couple of blocks over it, rather than building a tower
+    /// of water while the stream runs.
+    #[test]
+    fn a_pit_a_hard_stream_pours_into_spills_rather_than_towering() {
+        let mut grid = Grid::default();
+        // A pit 2×2 and a block deep, in open ground.
+        grid.open(IVec3::ZERO, IVec3::new(1, 0, 1));
+        grid.open(IVec3::new(-6, 1, -6), IVec3::new(7, 30, 7));
+        let mut sim = Simulation::default();
+        let inlet = IVec3::new(0, 29, 0);
+        let pit = |p: IVec3| (0..2).contains(&p.x) && (0..2).contains(&p.z);
+        let mut deepest = 0;
+        for _ in 0..400 {
+            let has = grid.amount(inlet);
+            pour(
+                &mut grid,
+                &mut sim,
+                inlet,
+                WATER,
+                (has + 300).min(FULL_FLUID),
+            );
+            sim.tick(&mut grid, fluids, 0.05, usize::MAX);
+            let spilled = grid
+                .cells
+                .keys()
+                .any(|&p| p.y == 1 && !pit(p) && grid.amount(p) > 0);
+            if spilled {
+                break;
+            }
+            // The column farthest from the stream, above the ground.
+            let far: u32 = (1..30)
+                .map(|y| grid.amount(IVec3::new(1, y, 1)) as u32)
+                .sum();
+            deepest = deepest.max(far);
+        }
+        assert!(
+            deepest < 2 * FULL_FLUID as u32,
+            "stood {deepest} over the brim"
+        );
+    }
+
+    /// A pond a stream keeps pouring into rises over its brim and
+    /// overflows: the water spreading from the stream doesn't count as
+    /// moving water that mustn't spill.
+    #[test]
+    fn a_pond_a_stream_pours_into_overflows() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(5, 2, 5));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(5, 0, 5));
+        grid.open(IVec3::new(-4, 1, -4), IVec3::new(9, 2, 9));
+        let mut sim = Simulation::default();
+        let inlet = IVec3::new(0, 2, 0);
+        let pond = |p: IVec3| (0..6).contains(&p.x) && (0..6).contains(&p.z);
+        for _ in 0..640 {
+            let has = grid.amount(inlet);
+            if has < FULL_FLUID {
+                pour(
+                    &mut grid,
+                    &mut sim,
+                    inlet,
+                    WATER,
+                    (has + 20).min(FULL_FLUID),
+                );
+            }
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+        }
+        let around: u32 = grid
+            .cells
+            .keys()
+            .filter(|&&p| p.y == 1 && !pond(p))
+            .map(|&p| grid.amount(p) as u32)
+            .sum();
+        assert!(around > 1000, "{around} overflowed");
+    }
+
+    /// A film beside a row of slabs over open air doesn't creep along the
+    /// row: a slab's floor is above the film's, so the air under it isn't
+    /// a drop the film runs off.
+    #[test]
+    fn a_film_beside_slabs_over_air_stays_a_puddle() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(0, 1, 0), IVec3::new(29, 2, 0));
+        for x in 0..30 {
+            grid.cells.insert(IVec3::new(x, 1, 1), Cell::Open(500));
+            grid.cells.insert(IVec3::new(x, 0, 1), Cell::OPEN);
+        }
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(0, 1, 0), WATER, 300);
+        settle(&mut grid, &mut sim, 4000);
+        let wet = (0..30)
+            .filter(|&x| grid.amount(IVec3::new(x, 1, 0)) > 0)
+            .count();
+        assert!(wet <= 8, "spread over {wet} cells");
+    }
+
+    /// A pond filled a little over its brim, by less than a film, holds it
+    /// as a thin layer over its surface (drawn as nothing, see #261), and a
+    /// hole dug a block from its shore stays dry: the layer lies on the
+    /// pond, not on the ground, so it doesn't run off toward a drop as a
+    /// film on the ground would.
+    #[test]
+    fn a_pond_a_little_over_its_brim_keeps_it_from_a_hole_nearby() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(7, 2, 7));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(7, 0, 7));
+        grid.open(IVec3::new(-4, 1, -4), IVec3::new(11, 2, 11));
+        let mut sim = Simulation::default();
+        // A block over the 64 columns: 15 or 16 units each.
+        pour(&mut grid, &mut sim, IVec3::new(3, 1, 3), WATER, FULL_FLUID);
+        settle(&mut grid, &mut sim, 4000);
+        let layer: Vec<u16> = (0..8)
+            .flat_map(|x| (0..8).map(move |z| IVec3::new(x, 1, z)))
+            .map(|pos| grid.amount(pos))
+            .collect();
+        assert!(layer.iter().all(|&a| (15..=16).contains(&a)), "{layer:?}");
+        // A hole a block from the shore, by the middle of a side.
+        let hole = IVec3::new(9, 0, 4);
+        grid.cells.insert(hole, Cell::OPEN);
+        sim.wake_around(&grid, hole);
+        for _ in 0..640 {
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+        }
+        assert_eq!(grid.amount(hole), 0, "the hole stayed dry");
+        assert_eq!(grid.amount(IVec3::new(8, 1, 4)), 0, "and the shore");
+    }
+
+    /// Two columns a ripple apart don't flow through their link, but as a
+    /// body they level: `might_move` says they'd move (as a chunk loading
+    /// asks), and they settle to the unit.
+    #[test]
+    fn columns_a_ripple_apart_level_as_a_body() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(1, 1, 0));
+        grid.set(IVec3::ZERO, Cell::Fluid(WATER, 251, FULL_FLUID));
+        grid.set(IVec3::X, Cell::Fluid(WATER, 249, FULL_FLUID));
+        let mut plan = Plan::default();
+        assert!(might_move(&grid, &water(), IVec3::ZERO, &mut plan));
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::ZERO);
+        settle(&mut grid, &mut sim, 100);
+        assert_eq!(
+            [grid.amount(IVec3::ZERO), grid.amount(IVec3::X)],
+            [250, 250]
+        );
+    }
+
+    /// Two pits either side of a row of bottom slabs, the slabs' tops wet
+    /// with a film: the pits are lower than the slabs' tops, so they don't
+    /// meet there, and each keeps its own level as the film runs off into
+    /// them.
+    #[test]
+    fn pits_beside_a_wet_slab_keep_their_own_levels() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(2, 1, 2));
+        for z in 0..3 {
+            grid.set(IVec3::new(0, 0, z), Cell::Fluid(WATER, 400, FULL_FLUID));
+            grid.set(IVec3::new(1, 0, z), Cell::Fluid(WATER, 20, 500));
+            grid.set(IVec3::new(2, 0, z), Cell::Fluid(WATER, 100, FULL_FLUID));
+        }
+        let mut sim = Simulation::default();
+        for pos in grid.cells.keys().copied().collect::<Vec<_>>() {
+            sim.wake(&grid, pos);
+        }
+        settle(&mut grid, &mut sim, 400);
+        for z in 0..3 {
+            assert!(
+                grid.amount(IVec3::new(0, 0, z)) >= 400,
+                "the high pit kept its own"
+            );
+            assert!(
+                grid.amount(IVec3::new(2, 0, z)) <= 125,
+                "the low pit took only the film"
+            );
+        }
+    }
+
+    /// Water falling down a well one wide, joined at its foot to a full one
+    /// beside it, isn't written over as the well levels with it: levelling
+    /// stops at the falling water, so nothing is lost.
+    #[test]
+    fn levelling_a_well_keeps_the_water_falling_down_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(0, 29, 0));
+        grid.open(IVec3::new(1, 0, 0), IVec3::new(1, 0, 0));
+        grid.open(IVec3::new(2, 0, 0), IVec3::new(2, 31, 0));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(0, 29, 0));
+        for y in (6..=30).step_by(3) {
+            grid.set(
+                IVec3::new(2, y, 0),
+                Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+            );
+        }
+        let mut sim = Simulation::default();
+        for pos in grid.cells.keys().copied().collect::<Vec<_>>() {
+            sim.wake(&grid, pos);
+        }
+        // `settle` checks the total every tick.
+        settle(&mut grid, &mut sim, 4000);
+    }
+
+    /// Another fluid lying on a body below y = 0 (that doesn't react with
+    /// it) stays as the body levels under it.
+    #[test]
+    fn levelling_below_zero_leaves_another_fluid_on_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(0, -3, 0), IVec3::new(1, -2, 0));
+        grid.set(IVec3::new(0, -3, 0), Cell::Fluid(WATER, 300, FULL_FLUID));
+        grid.set(IVec3::new(1, -3, 0), Cell::Fluid(WATER, 900, FULL_FLUID));
+        grid.set(
+            IVec3::new(0, -2, 0),
+            Cell::Fluid(LAVA, FULL_FLUID, FULL_FLUID),
+        );
+        let mut sim = Simulation::default();
+        for pos in grid.cells.keys().copied().collect::<Vec<_>>() {
+            sim.wake(&grid, pos);
+        }
+        for _ in 0..40 {
+            sim.tick(&mut grid, fluids, 0.05, usize::MAX);
+        }
+        assert_eq!(grid.total(LAVA), FULL_FLUID as u64);
+        assert_eq!(grid.total(WATER), 1200);
+    }
+
+    /// A trench one wide dug off a pond fills about as fast as one two wide
+    /// (it levels with the pond), while a gap one wide in a wall, short, is
+    /// a passage that pours.
+    #[test]
+    fn a_long_trench_one_wide_levels_with_its_pond() {
+        let filled = |width: i32| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(11, 2, 11));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(11, 1, 11));
+            grid.open(IVec3::new(12, 0, 4), IVec3::new(31, 2, 3 + width));
+            flow_for(&mut grid, 3.0);
+            let trench = blocks_in(&grid, IVec3::new(12, 0, 4), IVec3::new(31, 2, 3 + width));
+            trench / (20.0 * width as f32 * 2.0)
+        };
+        let (one, two) = (filled(1), filled(2));
+        assert!(
+            one > 0.6 && one > 0.8 * two,
+            "{one} full one wide, {two} two wide"
+        );
+    }
+
+    /// A gap one wide through a wall up to [`pool::SHORT`] thick pours into
+    /// a basin slowly, turning a corner or not; through a thicker one it's
+    /// a tunnel, which levels the two; and a trench one wide dug off the
+    /// pond, winding or widened a little partway, fills with it.
+    #[test]
+    fn a_gap_pours_and_a_trench_fills() {
+        // A pond 12 across, two deep, `path` dug from its side at x = 12,
+        // and with `basin`, a basin beyond the path's end.
+        let dug = |path: &[IVec3], basin: bool| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(11, 2, 11));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(11, 1, 11));
+            for &pos in path {
+                grid.open(pos, pos + IVec3::Y);
+            }
+            let end = *path.last().unwrap() + IVec3::X;
+            let (low, high) = (end.with_z(0), end.with_z(11) + IVec3::new(7, 2, 0));
+            if basin {
+                grid.open(low, high);
+            }
+            flow_for(&mut grid, 2.0);
+            let through = blocks_in(&grid, low, high);
+            let along: f32 = path
+                .iter()
+                .map(|&pos| grid.amount(pos) as f32 / 1000.0)
+                .sum();
+            (through, along / path.len() as f32)
+        };
+        let straight =
+            |long: i32| -> Vec<IVec3> { (12..12 + long).map(|x| IVec3::new(x, 0, 5)).collect() };
+        let (short, _) = dug(&straight(pool::SHORT as i32), true);
+        assert!(short < 10.0, "{short} through a gap");
+        let (long, _) = dug(&straight(pool::SHORT as i32 + 3), true);
+        assert!(
+            long > 5.0 * short,
+            "{long} through a tunnel, {short} through a gap"
+        );
+        let corner = [
+            IVec3::new(12, 0, 5),
+            IVec3::new(12, 0, 6),
+            IVec3::new(13, 0, 6),
+        ];
+        let (corner, _) = dug(&corner, true);
+        assert!(corner < 2.0 * short, "{corner} through a gap that turns");
+        // East two, then a turn north or south, over and over.
+        let winding: Vec<IVec3> = (0..5)
+            .flat_map(|i| {
+                let (x, z) = (12 + 2 * i, 5 + i % 2);
+                let turn = 5 + (i + 1) % 2;
+                [
+                    IVec3::new(x, 0, z),
+                    IVec3::new(x + 1, 0, z),
+                    IVec3::new(x + 1, 0, turn),
+                ]
+            })
+            .collect();
+        let (_, full) = dug(&winding, false);
+        assert!(full > 0.8, "a winding trench {full} full");
+        // Thirty long, widened by two cells partway (a two by two with it):
+        // still a trench.
+        let mut widened = straight(30);
+        widened.extend([IVec3::new(16, 0, 6), IVec3::new(17, 0, 6)]);
+        let (_, full) = dug(&widened, false);
+        assert!(full > 0.7, "a widened trench {full} full");
+    }
+
+    /// A cut dug beside the sea down below its bed fills to the sea's level
+    /// as fast as the sea can level into it: the sea's edge above the drop
+    /// isn't a heap of fallen water to it.
+    #[test]
+    fn a_cut_below_the_seas_bed_fills_from_it() {
+        let mut grid = Grid::default();
+        // The sea four deep on a bed at y 10, and a cut beside it to y 0.
+        grid.open(IVec3::new(0, 10, 0), IVec3::new(199, 15, 199));
+        flood(&mut grid, IVec3::new(0, 10, 0), IVec3::new(199, 13, 199));
+        let cut = (IVec3::new(200, 0, 85), IVec3::new(229, 15, 114));
+        grid.open(cut.0, cut.1);
+        let mut sim = Simulation {
+            sea: Some(pool::SeaLevel {
+                fluid: WATER,
+                base: 14_000,
+                surface: 14_000,
+            }),
+            ..default()
+        };
+        for z in 0..200 {
+            for y in 10..14 {
+                sim.wake(&grid, IVec3::new(199, y, z));
+            }
+        }
+        for _ in 0..12 * 64 {
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+        }
+        // 30 by 30, 14 deep to the sea's level.
+        let filled = blocks_in(&grid, cut.0, cut.1);
+        assert!(filled > 0.9 * 12_600.0, "{filled} blocks in the cut");
+    }
+
+    /// A pond filled well over its brim overflows onto the ground around
+    /// it: what keeps waves in doesn't keep it from rising out.
+    #[test]
+    fn a_pond_filled_over_its_brim_overflows() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(3, 2, 3));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(3, 0, 3));
+        grid.open(IVec3::new(-4, 1, -4), IVec3::new(7, 2, 7));
+        let mut sim = Simulation::default();
+        // Four blocks more over the 16 columns: a quarter of a block over
+        // the brim.
+        for x in 0..4 {
+            pour(&mut grid, &mut sim, IVec3::new(x, 1, 1), WATER, FULL_FLUID);
+        }
+        settle(&mut grid, &mut sim, 4000);
+        let pond = |p: IVec3| (0..4).contains(&p.x) && (0..4).contains(&p.z);
+        let around: u32 = grid
+            .cells
+            .keys()
+            .filter(|&&p| p.y == 1 && !pond(p))
+            .map(|&p| grid.amount(p) as u32)
+            .sum();
+        assert!(around > 500, "{around} overflowed");
+    }
+
+    /// Lava in three columns, the middle one capped by water: the lava
+    /// beside it, a little higher, can't flow in, and the scene settles.
+    #[test]
+    fn lava_beside_a_capped_stack_settles() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(2, 1, 0));
+        let mut sim = Simulation::default();
+        for x in 0..3 {
+            pour(&mut grid, &mut sim, IVec3::new(x, 0, 0), LAVA, 1000);
+        }
+        pour(&mut grid, &mut sim, IVec3::new(1, 1, 0), WATER, 1000);
+        pour(&mut grid, &mut sim, IVec3::new(0, 1, 0), LAVA, 20);
+        pour(&mut grid, &mut sim, IVec3::new(2, 1, 0), LAVA, 20);
+        settle(&mut grid, &mut sim, 10_000);
     }
 
     /// A cell with room for half a block (a slab) between full ones fills
@@ -1475,14 +2646,15 @@ pub mod tests {
         grid.open(IVec3::new(-5, 0, 0), IVec3::new(5, 0, 0));
         let mut sim = Simulation::default();
         pour(&mut grid, &mut sim, IVec3::ZERO, WATER, FULL_FLUID);
-        sim.tick(&mut grid, fluids, 0.1, usize::MAX);
+        // Water steps twenty times a second.
+        sim.tick(&mut grid, fluids, 0.05, usize::MAX);
         let wet = |grid: &Grid| {
             (-5..=5)
                 .filter(|&x| grid.amount(IVec3::new(x, 0, 0)) > 0)
                 .collect::<Vec<_>>()
         };
         assert_eq!(wet(&grid), [-1, 0, 1]);
-        sim.tick(&mut grid, fluids, 0.1, usize::MAX);
+        sim.tick(&mut grid, fluids, 0.05, usize::MAX);
         assert_eq!(wet(&grid), [-2, -1, 0, 1, 2]);
     }
 
@@ -1542,7 +2714,15 @@ pub mod tests {
             reacted += sim.tick(grid, fluids, 0.1, usize::MAX).reacted;
             assert_eq!(total(grid) + reacted, start);
         }
-        panic!("still {} active after {limit} ticks", sim.active());
+        let cells: Vec<_> = sim
+            .active_cells()
+            .into_iter()
+            .map(|p| (p, grid.cell(p)))
+            .collect();
+        panic!(
+            "still {} active after {limit} ticks: {cells:?}",
+            sim.active()
+        );
     }
 
     /// Water poured beside half a block or more of lava turns the lava to
@@ -1661,8 +2841,8 @@ pub mod tests {
 
     /// A lava pool two deep beside a channel of shallower water: the lava
     /// below the water's surface turns to stone, and the lava above it
-    /// stays at its edge rather than creeping out over the water an
-    /// eighth at a time, each eighth cooling away. It settles after a
+    /// stays at its edge rather than creeping out over the water in
+    /// slivers, each cooling away. It settles after a
     /// handful of reactions, not draining the pool.
     #[test]
     fn lava_doesnt_bleed_out_over_water() {
@@ -1786,23 +2966,20 @@ pub mod tests {
         for x in 0..10 {
             pour(&mut grid, &mut sim, IVec3::new(x, 1, 0), WATER, FULL_FLUID);
         }
-        // Water steps ten times a second; ticks of a hundredth of a second
-        // do a tenth of a step each.
+        // Water steps twenty times a second; ticks of a hundredth of a
+        // second do a fifth of a step each.
         let stepped: Vec<usize> = (0..21)
             .map(|_| sim.tick(&mut grid, fluids, 0.01, usize::MAX).stepped)
             .collect();
-        // Each cell is visited twice in a step: to fall, then to spread.
+        // Each cell is visited twice in a step: to fall, then to flow
+        // sideways.
         let first = stepped.iter().position(|&n| n > 0).unwrap();
-        assert!((9..=10).contains(&first), "waits for the first step");
-        assert_eq!(stepped[first..first + 10], [2; 10], "{stepped:?}");
+        assert!((4..=5).contains(&first), "waits for the first step");
+        assert_eq!(stepped[first..first + 5], [4; 5], "{stepped:?}");
     }
 
     /// A pond draining through a hole in its floor goes down steadily: no
-    /// voxel ever gains more than a few units, and its drawn height almost
-    /// never rises, so the surface doesn't flicker as it empties. (A voxel
-    /// that gets too thin to spread onto dry ground can gain a little from
-    /// its neighbours before they level off; once in a while that crosses
-    /// into the next sixteenth.)
+    /// voxel's drawn height ever goes back up.
     #[test]
     fn a_draining_pond_goes_down_steadily() {
         let mut grid = Grid::default();
@@ -1816,27 +2993,33 @@ pub mod tests {
         for &pos in &pond {
             pour(&mut grid, &mut sim, pos, WATER, 600);
         }
-        let mut last: Vec<u16> = pond.iter().map(|&p| grid.amount(p)).collect();
-        let mut drawn_rises = 0;
+        // As drawn: each height held while the amount is within half a step
+        // of it, as chunks keep them.
+        let drawn = |grid: &Grid, before: &[u16]| -> Vec<u16> {
+            pond.iter()
+                .zip(before)
+                .map(|(&p, &before)| match grid.amount(p) {
+                    0 => 0,
+                    amount => defaria_core::world::sticky_step(amount, before),
+                })
+                .collect()
+        };
+        let mut last: Vec<u16> = pond.iter().map(|&p| fluid_step(grid.amount(p))).collect();
         for tick in 0..400 {
             sim.tick(&mut grid, fluids, 0.02, usize::MAX);
-            let now: Vec<u16> = pond.iter().map(|&p| grid.amount(p)).collect();
+            let now = drawn(&grid, &last);
             for (i, (&before, &after)) in last.iter().zip(&now).enumerate() {
                 assert!(
-                    after < before + SHARE,
+                    after <= before,
                     "tick {tick}: {} rose from {before} to {after}",
                     pond[i]
                 );
-                drawn_rises += (fluid_step(after) > fluid_step(before)) as usize;
             }
             last = now;
         }
-        assert!(drawn_rises <= 2, "drawn heights rose {drawn_rises} times");
-        assert!(last.iter().all(|&a| a < 600), "{last:?}");
+        assert!(last.iter().all(|&step| step < fluid_step(600)), "{last:?}");
     }
 
-    /// With a budget, a step spreads over several ticks, but fluid still
-    /// settles and keeps all of itself.
     #[test]
     fn a_budget_spreads_steps_over_ticks() {
         let mut grid = Grid::default();
@@ -1849,10 +3032,560 @@ pub mod tests {
         let mut ticks = 0;
         while sim.active() > 0 {
             let report = sim.tick(&mut grid, fluids, 0.1, 3);
-            assert!(report.stepped <= 3);
+            // Its last visit can go over by what it looked at.
+            assert!(report.stepped <= 3 + 32, "{report:?}");
             assert_eq!(grid.total(WATER), total);
             ticks += 1;
             assert!(ticks < 20_000, "never settled");
         }
+    }
+
+    /// Fills the box from `min` to `max`, both included, with full cells of
+    /// water.
+    pub fn flood(grid: &mut Grid, min: IVec3, max: IVec3) {
+        for x in min.x..=max.x {
+            for y in min.y..=max.y {
+                for z in min.z..=max.z {
+                    let full = Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID);
+                    grid.cells.insert(IVec3::new(x, y, z), full);
+                }
+            }
+        }
+    }
+
+    /// A lake `size` across and `depth` deep, at rest, and a channel 3
+    /// wide and 60 long dug off it to its bed: when the channel holds nine
+    /// tenths of what it will (none if not in a minute), and how many cells
+    /// flow visited.
+    pub fn channel_off_a_lake(size: i32, depth: i32) -> (Option<f32>, usize) {
+        let mut grid = Grid::default();
+        let top = depth + 1;
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, top, size - 1));
+        flood(
+            &mut grid,
+            IVec3::ZERO,
+            IVec3::new(size - 1, depth - 1, size - 1),
+        );
+        let z = size / 2;
+        let (from, to) = (
+            IVec3::new(size, 0, z - 1),
+            IVec3::new(size + 59, top, z + 1),
+        );
+        grid.open(from, to);
+        let area = (size * size + 180) as f32;
+        let level = depth as f32 * (size * size) as f32 / area;
+        let want = 0.9 * 180.0 * level;
+        // The lake at rest, the channel just dug: what that wakes.
+        let mut sim = Simulation::default();
+        for y in 0..=top {
+            for dz in -1..=1 {
+                sim.wake_around(&grid, IVec3::new(size, y, z + dz));
+            }
+        }
+        let dt = 1.0 / 64.0;
+        let (mut time, mut filled) = (0.0, None);
+        let total = grid.total(WATER);
+        let mut visits = 0;
+        while time < 60.0 && filled.is_none() {
+            visits += sim.tick(&mut grid, fluids, dt, 4096).stepped;
+            time += dt;
+            if blocks_in(&grid, from, to) >= want {
+                filled = Some(time);
+            }
+        }
+        assert_eq!(grid.total(WATER), total);
+        (filled, visits)
+    }
+
+    /// Water in a slab walled in over the middle of a lake falls onto the
+    /// lake when it drains below it: levelling the column under it, inside
+    /// the lake, wakes it. Once settled, woken, nothing moves.
+    #[test]
+    fn water_in_a_slab_over_a_lake_falls_when_it_drains() {
+        let size = 12;
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, 3, size - 1));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        let z = size / 2;
+        grid.open(IVec3::new(size, 0, z - 1), IVec3::new(size + 29, 3, z + 1));
+        let slab = IVec3::new(5, 2, 5);
+        for side in SIDES {
+            grid.cells.insert(slab + side, Cell::Closed);
+        }
+        grid.cells.insert(slab, Cell::Fluid(WATER, 400, 500));
+        let mut sim = Simulation::default();
+        for y in 0..4 {
+            for dz in -1..=1 {
+                sim.wake_around(&grid, IVec3::new(size, y, z + dz));
+            }
+        }
+        settle(&mut grid, &mut sim, 4000);
+        let before = grid.cells.clone();
+        let fluid: Vec<IVec3> = grid
+            .cells
+            .iter()
+            .filter(|(_, cell)| matches!(cell, Cell::Fluid(..)))
+            .map(|(&pos, _)| pos)
+            .collect();
+        for pos in fluid {
+            sim.wake(&grid, pos);
+        }
+        settle(&mut grid, &mut sim, 400);
+        assert!(grid.cells == before, "settled, but moved when woken");
+    }
+
+    /// A lake 20 across with a layer over its west half, woken at one
+    /// cell, its levelling spread over ticks by a budget of one: a slab
+    /// put in it (`edit`) once its levelling has paused three ticks loses
+    /// none of its water. (A column whose room a slab changed was levelled
+    /// as if it hadn't, and lost what didn't fit.)
+    fn slab_while_paused(edit: Cell, at: IVec3) {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(19, 3, 19));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(19, 0, 19));
+        for x in 0..10 {
+            for z in 0..20 {
+                grid.set(IVec3::new(x, 1, z), Cell::Fluid(WATER, 400, FULL_FLUID));
+            }
+        }
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::new(9, 1, 10));
+        let total = grid.total(WATER);
+        let paused = |sim: &Simulation| {
+            sim.queues
+                .get(&WATER)
+                .and_then(|queue| queue.step.as_ref())
+                .is_some_and(|step| step.levelling.is_some())
+        };
+        let mut paused_ticks = 0;
+        for _ in 0..4000 {
+            sim.tick(&mut grid, fluids, 0.05, 1);
+            paused_ticks += paused(&sim) as usize;
+            if paused_ticks == 3 {
+                grid.set(at, edit);
+                sim.wake_around(&grid, at);
+                paused_ticks += 1;
+            }
+            if paused_ticks > 3 && sim.active() == 0 {
+                break;
+            }
+        }
+        assert!(paused_ticks > 3, "its levelling paused");
+        assert_eq!(grid.total(WATER), total, "none lost or made");
+    }
+
+    #[test]
+    fn a_slab_put_in_a_lake_while_its_levelling_is_paused_keeps_its_water() {
+        // In a column's top cell, keeping the water that fits in it.
+        slab_while_paused(
+            Cell::Fluid(WATER, 400, FULL_FLUID / 2),
+            IVec3::new(9, 1, 11),
+        );
+        // In the air a column would rise into.
+        slab_while_paused(Cell::Open(FULL_FLUID / 2), IVec3::new(10, 1, 11));
+    }
+
+    /// A lake bigger than a region, tilted, levelled over several ticks a
+    /// search (a small budget) still flattens in a few seconds: each
+    /// levelling moves it as far as the steps it took would have.
+    #[test]
+    fn a_big_lake_levelled_over_many_ticks_flattens_soon() {
+        let flatten = |budget: usize| {
+            let size = 180;
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(size - 1, 2, size - 1));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 0, size - 1));
+            for x in 0..size {
+                for z in 0..size {
+                    let top = if x < size / 2 { 600 } else { 200 };
+                    grid.set(IVec3::new(x, 1, z), Cell::Fluid(WATER, top, FULL_FLUID));
+                }
+            }
+            let mut sim = Simulation::default();
+            sim.wake(&grid, IVec3::new(size / 2, 1, size / 2));
+            let corner = |grid: &Grid| grid.amount(IVec3::new(size - 1, 1, size - 1));
+            let mut time = 0.0;
+            while corner(&grid) < 350 {
+                sim.tick(&mut grid, fluids, 1.0 / 64.0, budget);
+                time += 1.0 / 64.0;
+                assert!(time < 60.0, "never flattened at {budget}");
+            }
+            time
+        };
+        // (Levelled as often as each search took, it took 16 s.)
+        let spread = flatten(1024);
+        assert!(spread < 6.0, "flattened in {spread} s");
+    }
+
+    /// A big lake feeding a channel levels a region of it a few ticks at a
+    /// time, never looking at more columns a tick than the budget allows,
+    /// so no frame takes all of a region's search.
+    #[test]
+    fn a_big_lakes_levelling_is_spread_over_ticks() {
+        let size = 150;
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, 3, size - 1));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        let z = size / 2;
+        grid.open(IVec3::new(size, 0, z - 1), IVec3::new(size + 59, 3, z + 1));
+        let mut sim = Simulation::default();
+        for y in 0..4 {
+            for dz in -1..=1 {
+                sim.wake_around(&grid, IVec3::new(size, y, z + dz));
+            }
+        }
+        let budget = 4096;
+        let (mut most, mut ticks_looking) = (0, 0);
+        for _ in 0..3 * 64 {
+            let report = sim.tick(&mut grid, fluids, 1.0 / 64.0, budget);
+            most = report.looked.max(most);
+            ticks_looking += (report.looked > 0) as usize;
+        }
+        assert!(most <= budget * LEVEL_PER_VISIT, "{most} columns in a tick");
+        assert!(most > budget, "a region's search fills a tick's budget");
+        assert!(ticks_looking > 3 * 20, "spread over {ticks_looking} ticks");
+    }
+
+    /// A lake bigger than a region with a bridge across it, the columns
+    /// under the bridge a block lower than those beside it, settles once
+    /// what's poured on it has levelled: the regions either side of a
+    /// pair of columns that stay apart don't wake each other for ever.
+    #[test]
+    fn a_big_lake_with_a_bridge_across_it_settles() {
+        let size = 200;
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, 3, size - 1));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        for x in 0..size {
+            grid.cells.insert(IVec3::new(x, 1, size / 2), Cell::Closed);
+        }
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(5, 2, 5), WATER, 1000);
+        settle(&mut grid, &mut sim, 400);
+    }
+
+    /// A channel fills as fast off a lake bigger than a region as off a
+    /// pond, shallow or deep: levelling a body wakes only its edges, so a
+    /// big one's steps don't spread over many ticks. (Waking its whole
+    /// surface, a lake 130 across filled the channel in 16 s, a pond 30
+    /// across in 4; with the edges of each region woken too, a lake 200
+    /// across and 4 deep took 10 s.)
+    #[test]
+    fn a_channel_fills_as_fast_off_a_big_lake_as_off_a_pond() {
+        for (depth, slack) in [(2, 1.15), (4, 1.3)] {
+            let (pond, _) = channel_off_a_lake(24, depth);
+            let (lake, _) = channel_off_a_lake(150, depth);
+            let (pond, lake) = (pond.unwrap(), lake.unwrap());
+            assert!(
+                lake <= pond * slack,
+                "{depth} deep: pond {pond} s, lake {lake} s"
+            );
+        }
+    }
+
+    /// The water in the box from `min` to `max`, both included, in blocks.
+    pub fn blocks_in(grid: &Grid, min: IVec3, max: IVec3) -> f32 {
+        let mut total = 0;
+        for x in min.x..=max.x {
+            for y in min.y..=max.y {
+                for z in min.z..=max.z {
+                    total += grid.amount(IVec3::new(x, y, z)) as u32;
+                }
+            }
+        }
+        total as f32 / FULL_FLUID as f32
+    }
+
+    /// Runs `seconds` of flow in ticks of a sixty-fourth, every cell woken
+    /// first, checking that no water is made or lost.
+    fn flow_for(grid: &mut Grid, seconds: f32) -> Simulation {
+        let mut sim = Simulation::default();
+        let cells: Vec<IVec3> = grid.cells.keys().copied().collect();
+        for pos in cells {
+            sim.wake(grid, pos);
+        }
+        let total = grid.total(WATER);
+        for _ in 0..(seconds * 64.0) as usize {
+            sim.tick(grid, fluids, 1.0 / 64.0, usize::MAX);
+        }
+        assert_eq!(grid.total(WATER), total);
+        sim
+    }
+
+    /// A pond opened into a long channel fills it in seconds, a front
+    /// running down it, rather than creeping in a voxel at a time.
+    #[test]
+    fn a_pond_fills_a_long_channel_in_seconds() {
+        let mut grid = Grid::default();
+        // A 20×20 pond four deep, and a channel three wide and 40 long:
+        // level, the channel holds 369 blocks.
+        grid.open(IVec3::ZERO, IVec3::new(19, 5, 19));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(19, 3, 19));
+        grid.open(IVec3::new(20, 0, 9), IVec3::new(59, 5, 11));
+        flow_for(&mut grid, 10.0);
+        let channel = blocks_in(&grid, IVec3::new(20, 0, 9), IVec3::new(59, 5, 11));
+        // About 196 blocks (and 12% on the old flow).
+        assert!(channel > 0.5 * 369.0, "{channel} blocks in the channel");
+        let far_end = blocks_in(&grid, IVec3::new(55, 0, 9), IVec3::new(59, 5, 11));
+        // The front has reached it (and it fills on from there).
+        assert!(far_end > 0.5, "{far_end} blocks at its far end");
+    }
+
+    /// What passes through an opening grows with its width: a lake pours
+    /// into a basin through a gap five wide several times as fast as
+    /// through one a block wide.
+    #[test]
+    fn a_wider_gap_passes_more() {
+        let passed = |width: i32| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(31, 5, 31));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(31, 3, 31));
+            grid.open(IVec3::new(32, 0, 16), IVec3::new(32, 5, 15 + width));
+            grid.open(IVec3::new(33, 0, 0), IVec3::new(48, 5, 31));
+            flow_for(&mut grid, 5.0);
+            blocks_in(&grid, IVec3::new(33, 0, 0), IVec3::new(48, 5, 31))
+        };
+        let (narrow, wide) = (passed(1), passed(5));
+        assert!(narrow > 20.0, "{narrow} blocks through one");
+        // About 2.9 times.
+        assert!(
+            wide > 2.5 * narrow,
+            "{wide} through five, {narrow} through one"
+        );
+    }
+
+    /// Water poured onto a full pond joins it: it spreads over the whole
+    /// pond's surface, within a few units of level, rather than standing on
+    /// it in a patch a film thick. (Drawing those few units as nothing is
+    /// #261.)
+    #[test]
+    fn water_poured_on_a_pond_joins_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(15, 3, 15));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(15, 1, 15));
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(8, 2, 8), WATER, FULL_FLUID);
+        settle(&mut grid, &mut sim, 2000);
+        let above: Vec<u16> = (0..16)
+            .flat_map(|x| (0..16).map(move |z| IVec3::new(x, 2, z)))
+            .map(|pos| grid.amount(pos))
+            .collect();
+        let (low, high) = (above.iter().min().unwrap(), above.iter().max().unwrap());
+        // A thousand units over 256 columns: about four each.
+        assert!(*high <= 8, "{low} to {high}");
+        let wet = above.iter().filter(|&&amount| amount > 0).count();
+        assert!(wet > 200, "{wet} of 256 columns");
+        assert_eq!(grid.total(WATER), 513 * FULL_FLUID as u64);
+    }
+
+    /// A pond above a flooded cave, with a hole in the floor between
+    /// them: each is a body of its own, and the pond drains through the
+    /// hole into the cave below.
+    #[test]
+    fn a_pond_drains_into_the_cave_below() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(15, 5, 15));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(15, 1, 15));
+        grid.open(IVec3::new(0, 10, 0), IVec3::new(15, 13, 15));
+        flood(&mut grid, IVec3::new(0, 10, 0), IVec3::new(15, 12, 15));
+        let mut sim = Simulation::default();
+        let cells: Vec<IVec3> = grid.cells.keys().copied().collect();
+        for pos in cells {
+            sim.wake(&grid, pos);
+        }
+        settle(&mut grid, &mut sim, 100);
+        let pond = |grid: &Grid| blocks_in(grid, IVec3::new(0, 10, 0), IVec3::new(15, 13, 15));
+        assert_eq!(pond(&grid), 768.0, "both at rest");
+        // The hole.
+        grid.open(IVec3::new(8, 6, 8), IVec3::new(8, 9, 8));
+        sim.wake_around(&grid, IVec3::new(8, 9, 8));
+        flow_for(&mut grid, 60.0);
+        assert!(
+            pond(&grid) < 0.2 * 768.0,
+            "{} blocks left above",
+            pond(&grid)
+        );
+        assert_eq!(grid.total(WATER), (512 + 768) * FULL_FLUID as u64);
+    }
+}
+
+/// Measuring how a fluid's `speed` changes flow, for tuning:
+/// `cargo nextest run -p defaria_server tuning --run-ignored only --no-capture`.
+#[cfg(test)]
+mod tuning {
+    use super::tests::*;
+    use super::*;
+    use defaria_core::world::fluid_step;
+
+    /// Runs `seconds`, sampling the box at 2, 5, 10 and 20 s, counting
+    /// drawn rises in `watch`; returns the samples, when it settled, the
+    /// rises and the milliseconds flow took.
+    fn run(
+        grid: &mut Grid,
+        fluid: &Fluid,
+        measure: (IVec3, IVec3),
+        watch: &[IVec3],
+        seconds: f32,
+    ) -> (Vec<f32>, Option<f32>, usize, f64) {
+        let mut sim = Simulation::default();
+        let cells: Vec<IVec3> = grid.cells.keys().copied().collect();
+        for pos in cells {
+            sim.wake(grid, pos);
+        }
+        let dt = 1.0 / 64.0;
+        let mut time = 0.0;
+        let mut samples = Vec::new();
+        let mut settled = None;
+        let mut rises = 0;
+        let mut last: Vec<u16> = watch.iter().map(|&p| fluid_step(grid.amount(p))).collect();
+        let start = std::time::Instant::now();
+        let total = grid.total(WATER);
+        while time < seconds {
+            sim.tick(grid, |_| Some(fluid), dt, 4096);
+            time += dt;
+            for t in [2.0, 5.0, 10.0, 20.0] {
+                if time >= t && time - dt < t {
+                    samples.push(blocks_in(grid, measure.0, measure.1));
+                }
+            }
+            let now: Vec<u16> = watch.iter().map(|&p| fluid_step(grid.amount(p))).collect();
+            rises += now.iter().zip(&last).filter(|(a, b)| a > b).count();
+            last = now;
+            if settled.is_none() && sim.active() == 0 {
+                settled = Some(time);
+                break;
+            }
+        }
+        assert_eq!(grid.total(WATER), total);
+        (samples, settled, rises, start.elapsed().as_secs_f64() * 1e3)
+    }
+
+    #[test]
+    #[ignore = "prints how speed changes flow"]
+    fn sweep() {
+        for speed in [5.0, 10.0, 20.0, 40.0] {
+            let fluid = Fluid { speed, ..water() };
+            // A 20×20 pond 4 deep into a channel 3 wide and 40 long: 369 blocks when level.
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(19, 5, 19));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(19, 3, 19));
+            grid.open(IVec3::new(20, 0, 9), IVec3::new(59, 5, 11));
+            let channel = run(
+                &mut grid,
+                &fluid,
+                (IVec3::new(20, 0, 9), IVec3::new(59, 5, 11)),
+                &[],
+                40.0,
+            );
+            // A 32×32 lake 4 deep into a 16×32 basin through a gap: about 1,360 blocks when level.
+            let gap = |width: i32| {
+                let mut grid = Grid::default();
+                grid.open(IVec3::ZERO, IVec3::new(31, 5, 31));
+                flood(&mut grid, IVec3::ZERO, IVec3::new(31, 3, 31));
+                grid.open(IVec3::new(32, 0, 16), IVec3::new(32, 5, 15 + width));
+                grid.open(IVec3::new(33, 0, 0), IVec3::new(48, 5, 31));
+                run(
+                    &mut grid,
+                    &fluid,
+                    (IVec3::new(33, 0, 0), IVec3::new(48, 5, 31)),
+                    &[],
+                    20.0,
+                )
+            };
+            // A 6×6 pond 2 deep draining through its side over a lip: drawn rises.
+            let mut grid = Grid::default();
+            grid.open(IVec3::new(0, 1, 0), IVec3::new(5, 2, 5));
+            flood(&mut grid, IVec3::new(0, 1, 0), IVec3::new(5, 2, 5));
+            grid.open(IVec3::new(0, 1, 6), IVec3::new(5, 2, 6));
+            grid.open(IVec3::new(0, 0, 7), IVec3::new(5, 2, 9));
+            let watch: Vec<IVec3> = (0..6)
+                .flat_map(|x| (0..6).flat_map(move |z| [IVec3::new(x, 1, z), IVec3::new(x, 2, z)]))
+                .collect();
+            let drain = run(
+                &mut grid,
+                &fluid,
+                (IVec3::new(0, 1, 0), IVec3::new(5, 2, 5)),
+                &watch,
+                20.0,
+            );
+            println!("speed {speed}");
+            println!(
+                "  channel {:?} settled {:?} {:.0} ms",
+                channel.0, channel.1, channel.3
+            );
+            let (g1, g5) = (gap(1), gap(5));
+            println!(
+                "  gap1 {:?} {:.0} ms | gap5 {:?} settled {:?} {:.0} ms",
+                g1.0, g1.3, g5.0, g5.1, g5.3
+            );
+            println!("  drain: rises {} settled {:?}", drain.2, drain.1);
+        }
+    }
+
+    /// A channel 3 wide and 60 long opened off lakes of different sizes,
+    /// 2 deep: how long until it holds nine tenths of what it will, and
+    /// what flow cost. `LAKES=30,130` picks the sizes.
+    #[test]
+    #[ignore]
+    fn channel_off_lakes_of_any_size() {
+        let sizes: Vec<i32> = std::env::var("LAKES")
+            .ok()
+            .map(|s| s.split(',').map(|n| n.parse().unwrap()).collect())
+            .unwrap_or(vec![30, 60, 100, 130, 200]);
+        let depth: i32 = std::env::var("DEPTH").map_or(2, |d| d.parse().unwrap());
+        for size in sizes {
+            let start = std::time::Instant::now();
+            let (filled, visits) = channel_off_a_lake(size, depth);
+            println!(
+                "lake {size}x{depth}: channel nine tenths full at {filled:?} s, {:.0} ms of flow, {visits} visits",
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+    }
+
+    /// A lake `size` across and 2 deep draining through a hole 10 across in
+    /// its bed into a cave 40 by 40 by 4 below: flow's cost, the worst
+    /// tick, and how full the cave is, over `SECONDS` (40).
+    #[test]
+    #[ignore]
+    fn a_big_lake_drains() {
+        let size: i32 = std::env::var("SIZE").map_or(200, |s| s.parse().unwrap());
+        let seconds: f32 = std::env::var("SECONDS").map_or(40.0, |s| s.parse().unwrap());
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(0, 10, 0), IVec3::new(size - 1, 13, size - 1));
+        flood(
+            &mut grid,
+            IVec3::new(0, 10, 0),
+            IVec3::new(size - 1, 11, size - 1),
+        );
+        let c = size / 2;
+        grid.open(IVec3::new(c - 20, 0, c - 20), IVec3::new(c + 19, 3, c + 19));
+        let hole = (IVec3::new(c - 5, 4, c - 5), IVec3::new(c + 4, 9, c + 4));
+        grid.open(hole.0, hole.1);
+        let mut sim = Simulation::default();
+        for x in hole.0.x..=hole.1.x {
+            for z in hole.0.z..=hole.1.z {
+                sim.wake_around(&grid, IVec3::new(x, 9, z));
+            }
+        }
+        let dt = 1.0 / 64.0;
+        let (mut time, mut worst) = (0.0, 0.0f64);
+        let start = std::time::Instant::now();
+        while time < seconds {
+            let t = std::time::Instant::now();
+            sim.tick(&mut grid, fluids, dt, 4096);
+            worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
+            time += dt;
+        }
+        let cave = blocks_in(
+            &grid,
+            IVec3::new(c - 20, 0, c - 20),
+            IVec3::new(c + 19, 3, c + 19),
+        );
+        println!(
+            "lake {size}: {:.0} ms of flow, worst tick {worst:.1} ms, cave {cave:.0} of 6400, {} active",
+            start.elapsed().as_secs_f64() * 1000.0,
+            sim.active()
+        );
     }
 }

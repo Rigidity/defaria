@@ -20,8 +20,8 @@ use serde::Deserialize;
 
 /// The `world.json5` format this build writes. 2 keeps players by id, in
 /// `players/` (a format 1 world's `player.json5` is left alone, unread);
-/// 3 keeps the world's time.
-pub const WORLD_FORMAT: u32 = 3;
+/// 3 keeps the world's time; 4 the sea's balance.
+pub const WORLD_FORMAT: u32 = 4;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
 /// The folder of region files, in the world's.
@@ -71,6 +71,12 @@ pub struct WorldInfo {
     /// `start`.
     #[serde(default)]
     pub time: Option<u64>,
+    /// What the sea has taken in, less what it's given, in thousandths of
+    /// a block (`fluid::SeaBalance`), once it's moved any: it sets the
+    /// sea's level. None for a world saved before format 4, whose sea
+    /// starts where its planet says.
+    #[serde(default)]
+    pub sea: Option<i64>,
 }
 
 impl WorldInfo {
@@ -78,9 +84,12 @@ impl WorldInfo {
         let time = self
             .time
             .map_or(String::new(), |time| format!("  time: {time},\n"));
+        let sea = self
+            .sea
+            .map_or(String::new(), |sea| format!("  sea: {sea},\n"));
         format!(
             "// A Defaria world. Its chunks are in regions/; see docs/world-format.md.\n\
-             {{\n  format: {},\n  seed: {},\n{time}}}\n",
+             {{\n  format: {},\n  seed: {},\n{time}{sea}}}\n",
             self.format, self.seed
         )
     }
@@ -94,12 +103,13 @@ impl WorldInfo {
 }
 
 /// Writes the world's `world.json5`, as this build's format, keeping the
-/// world's `seed` and `time` (the server's, as it saves).
-pub fn save_world_info(folder: &Path, seed: u64, time: u64) -> Result<(), String> {
+/// world's `seed`, `time` and `sea` balance (the server's, as it saves).
+pub fn save_world_info(folder: &Path, seed: u64, time: u64, sea: i64) -> Result<(), String> {
     WorldInfo {
         format: WORLD_FORMAT,
         seed,
         time: Some(time),
+        sea: Some(sea),
     }
     .write(folder)
 }
@@ -136,6 +146,7 @@ pub fn open_world(folder: &Path, seed: u64) -> Result<WorldInfo, String> {
                 format: WORLD_FORMAT,
                 seed,
                 time: None,
+                sea: None,
             };
             info.write(folder)?;
             Ok(info)
@@ -335,16 +346,21 @@ mod tests {
         assert!(open_world(&folder, 7).unwrap_err().contains("newer"));
     }
 
-    /// A world not yet played has no time; once saved with one, it opens
-    /// with it, and keeps its seed.
+    /// A world not yet played has no time and no sea balance; once saved
+    /// with them, it opens with them, and keeps its seed.
     #[test]
-    fn world_info_keeps_the_time() {
+    fn world_info_keeps_the_time_and_the_sea() {
         let folder = temp_folder("info-time");
-        assert_eq!(open_world(&folder, 42).unwrap().time, None);
-        save_world_info(&folder, 42, 12_345).unwrap();
+        let info = open_world(&folder, 42).unwrap();
+        assert_eq!((info.time, info.sea), (None, None));
+        save_world_info(&folder, 42, 12_345, -6_789).unwrap();
         let info = open_world(&folder, 7).unwrap();
-        assert_eq!((info.seed, info.time), (42, Some(12_345)));
-        assert_eq!(open_world(&folder, 7).unwrap().time, Some(12_345));
+        assert_eq!(
+            (info.seed, info.time, info.sea),
+            (42, Some(12_345), Some(-6_789))
+        );
+        let info = open_world(&folder, 7).unwrap();
+        assert_eq!((info.time, info.sea), (Some(12_345), Some(-6_789)));
     }
 
     #[test]

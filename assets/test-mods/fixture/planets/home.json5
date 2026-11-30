@@ -23,6 +23,10 @@
   sea: {
     fluid: { block: "water" },
     level: 12,
+    // The sea's extent, in columns, for how much what it gives and takes
+    // in moves its level: 4096 by 4096, so a block moved shifts it about
+    // a sixteen-millionth of a block.
+    area: 16777216,
   },
   // Tufts of grass on one column of the top in about twelve.
   cover: { block: "tuft", chance: 0.08 },

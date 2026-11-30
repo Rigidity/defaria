@@ -154,52 +154,57 @@ fn mistakes_name_the_file_and_skip_only_that_definition() {
         ("blocks/fixture:x.json5", "{}", "must be"),
         (
             "blocks/x.json5",
-            r##"{ model: "quad", textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+            r##"{ model: "quad", textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
             "a fluid has no `model`",
         ),
         (
             "blocks/x.json5",
-            r##"{ rotate: [0, 90, 0], textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+            r##"{ rotate: [0, 90, 0], textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
             "a fluid can't be rotated",
         ),
         (
             "blocks/x.json5",
-            r##"{ textures: { all: "a" }, fluid: { rate: 0, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+            r##"{ textures: { all: "a" }, fluid: { rate: 0, speed: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
             "fluid `rate` is 0; it must be above 0",
         ),
         (
             "blocks/x.json5",
-            r##"{ textures: { all: "a" }, fluid: { rate: 10, fall: 1.5, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1.5, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
             "fluid `fall` is 1.5; it must be from 0 to 1 block",
         ),
         (
             "blocks/x.json5",
-            r##"{ textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: -0.1, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 0, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+            "fluid `speed` is 0; it must be above 0",
+        ),
+        (
+            "blocks/x.json5",
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1, film: -0.1, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
             "fluid `film` is -0.1",
         ),
         (
             "blocks/x.json5",
-            r##"{ textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: 0.06, ripple: 0.001, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1, film: 0.06, ripple: 0.001, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
             "fluid `ripple` is 0.001; it must be at least 0.002",
         ),
         (
             "blocks/x.json5",
-            r##"{ textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 2, view: { color: "#203060", distance: 12 } } }"##,
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 2, view: { color: "#203060", distance: 12 } } }"##,
             "fluid `move_speed` is 2",
         ),
         (
             "blocks/x.json5",
-            r##"{ textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 0 } } }"##,
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 0 } } }"##,
             "fluid view `distance` is 0",
         ),
         (
             "blocks/x.json5",
-            r##"{ textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "blue", distance: 12 } } }"##,
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "blue", distance: 12 } } }"##,
             "`blue` isn't a hex color",
         ),
         (
             "blocks/x.json5",
-            r##"{ textures: { all: "a" }, fluid: { rate: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 }, depth: 3 } }"##,
+            r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 }, depth: 3 } }"##,
             "unknown field `depth`",
         ),
         (

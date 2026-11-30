@@ -989,6 +989,30 @@ fn a_sliver_on_a_surface_leaves_no_hole() {
     assert_eq!(top, A.y as f32 + 1.0 + 1.0 / 16.0);
 }
 
+/// A sliver lying on a full voxel of its own fluid, drawn at no height
+/// (as the server draws one, see `Chunk::redraw_fluid_at`), is the surface
+/// of what it lies on: its top is a block up, not a sixteenth above it.
+#[test]
+fn a_sliver_drawn_at_no_height_is_the_surface() {
+    let water = block("water");
+    let meshes = Neighborhood::with_steps(|pos| {
+        let fluid = if pos == A {
+            (Some(VoxelFluid::full(water)), FLUID_STEPS)
+        } else if pos == A + IVec3::Y {
+            (VoxelFluid::of(water, 4), 0)
+        } else {
+            (None, 0)
+        };
+        (BlockState::AIR, OPEN_SKY, fluid)
+    })
+    .meshes(fixture());
+    let top = positions(&meshes.translucent)
+        .iter()
+        .map(|p| p.y)
+        .fold(f32::MIN, f32::max);
+    assert_eq!(top, A.y as f32 + 1.0);
+}
+
 /// Fluid with the same fluid above it is drawn full height, so a falling
 /// column has no seams, and has no top.
 #[test]

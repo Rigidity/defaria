@@ -537,16 +537,29 @@ and the terrain.
 
 A voxel of a fluid holds an amount of it, from a sliver to a full block,
 and is drawn that high, at one of 16 heights (a full block with the same
-fluid above it). Fluid flows: it only ever moves between voxels, so none
+fluid above it). Any fluid at all is drawn at least a sixteenth high,
+except fluid lying on a full voxel of itself, which is drawn at its
+nearest height: a sliver poured on a pond shows as the pond's surface. Fluid flows: it only ever moves between voxels, so none
 is made or lost. Each step, a voxel's fluid first falls into the voxel
-below, as much as fits; then, if that's full, it spreads to its four
-sides, giving each lower side an eighth of the difference, and half of
-itself over any edge it can run off, straight into the voxel below the
-edge. Levels only ever move toward each
-other, so a draining pond goes down smoothly. Fluid only flows into the
-room blocks leave (all of air's voxel, half a slab's) and into the same
-fluid: two different fluids that touch stop there, unless they react
-(see [Reactions](#reactions)).
+below, as much as fits. Then fluid at rest flows sideways by columns: a
+run of it up a column, full but for its top, has one surface, and two
+neighbouring columns meet through openings, the cells open to it in both.
+Fluid flows downhill through an opening, as much as its `speed` and how
+much of the opening is wet let through, so a narrow gap passes less than
+a wide breach. A body of it (columns joined through openings under its
+surface) levels as one, so a pond fills a long channel in a few seconds
+however far it reaches (a trench one wide too); a gap one wide in a wall,
+a few blocks long at most, isn't part of either side, so water pours
+through it into a basin only as fast as the gap lets it. The world's sea (its planet's
+`sea` fluid, at the planet's sea level) is as big as its planet's
+`sea.area` says, far bigger than what's loaded of it: a cut breached
+from it fills to the sea's level, and fluid poured into it goes into the
+sea, which keeps what it gives and takes in, and stands lower or higher
+by that spread over its area. What spills
+over a ledge falls from it as a stream. Fluid only flows into the room
+blocks leave (all of air's voxel, half a slab's) and into the same fluid:
+two different fluids that touch stop there, unless they react (see
+[Reactions](#reactions)).
 A fluid has no `model` (nor `rotate`): the engine draws it as a box as
 high as it's full, its sides cut to fit with their texture cut off rather
 than squashed. Give it textures as for a full block: `all`, or `side` and
@@ -563,6 +576,7 @@ blocks (1 is a full block):
   double_sided: true,
   fluid: {
     rate: 20,          // flow steps a second
+    speed: 20,         // blocks a second through each block of an opening
     fall: 1,           // the most that falls into the voxel below in a step
     film: 0.0625,      // the thinnest layer that spreads onto dry ground
     ripple: 0.002,     // the smallest difference that flows sideways
@@ -574,19 +588,25 @@ blocks (1 is a full block):
 }
 ```
 
-- **`rate`**: how many times a second it flows. Lava's 2 to water's 20
-  makes it creep.
+- **`rate`**: how many times a second it flows. Each step, flow moves
+  a column at most, so this is also how fast a front can travel, in
+  blocks a second. A higher rate costs more.
+- **`speed`**: how fast it flows, above 0: the most that passes through
+  an opening, in blocks a second for each block of the opening that's
+  wet, and how quickly a body of it levels (a quarter of `speed` / `rate`
+  of the way a step). Water's 20 fills a 40-long channel from a pond in
+  about four seconds. A gap a block wide passes about 6 blocks a second
+  of water whatever its speed, since a step moves at most a quarter of the
+  difference across an opening; lava's 1.2 makes it ooze.
 - **`fall`**: how much falls into the voxel below in a step, from a
   sliver to 1. Under 1, a stream poured off a ledge falls as a thin
   column.
 - **`film`**: fluid thinner than this stays where it is on dry ground
   (it still runs off an edge). Water's sixteenth lets a block of it spread
   thin over a wide puddle; lava's quarter keeps it in a thick blob.
-- **`ripple`**: two voxels of it closer than this count as level, so
-  nothing flows between them (nor between voxels a few thousandths apart,
-  where a trickle could overshoot). At least 0.002. Small, and surfaces settle
-  flat; bigger, and flow settles sooner, but surfaces can be left sloping
-  by up to this much a voxel, which adds up across a wide pool.
+- **`ripple`**: two columns of it closer than this don't flow into each
+  other through an opening (a body of it still levels, to the
+  thousandth). At least 0.002.
 - **`move_speed`**: how fast the player walks and swims in it, from 0 to
   1 of walking speed. It also scales swimming up and sinking.
 - **`view`**: the fog's `color` (`#rrggbb`) and how far you can see
@@ -595,7 +615,9 @@ blocks (1 is a full block):
   longer spreads) dries up under open sky, in blocks a second, from 0 to
   1. Left out, it's 0 and it never does: lava. Water's 0.001 dries a
   sixteenth of a block in about a minute. Open sky means full sky light
-  just above it, so a roof, or water above, stops it. A film in a
+  just above it, so a roof, or water above, stops it. Fluid lying on more
+  of itself (a bucket poured on a pond, spread thin over it) isn't a film,
+  and stays. A film in a
   block's room (a slab's half) dries too, leaving the block. It's gone
   for good: nothing brings it back as rain.
 
@@ -1866,8 +1888,8 @@ away uses a quarter of the sliver. It's the same whichever fluid flows
 onto which. Fluids react where they flow into each other, and where they
 already touch when a chunk loads. `makes` is a solid block, so a
 boundary reacts once and then it's a wall. `fluid` doesn't spread
-sideways onto a voxel resting on `with` (it would only creep out an
-eighth at a time, each too thin to make anything), though it still runs
+sideways onto a voxel resting on `with` (it would only creep out in
+slivers, each too thin to make anything), though it still runs
 off edges onto it; `with` spreads onto `fluid` as usual, reacting as it
 goes. Two fluids can only react one way: a second reaction naming the
 same pair, either way round, is an error.
@@ -1898,7 +1920,7 @@ out, so the planet loaded before it stays the world's.
     rock: { block: "stone" },       // everything deeper, and peaks and cliffs
     shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
   },
-  sea: { fluid: { block: "water" }, level: 12 },
+  sea: { fluid: { block: "water" }, level: 12, area: 16777216 },
   cover: { block: "tuft", chance: 0.08 },  // optional
   shape: { ... },                   // below
   trees: { ... },                   // optional, below
@@ -1914,7 +1936,15 @@ From the top down, a column is: the `top` (or, at and under the sea's
 edge, the `shore`), `depth` blocks of `soil` (or `shore`), then `rock`
 all the way down. Columns high up (`shape.rock_line`) and on cliffs
 (`shape.cliff`) are `rock` to the top. Hollows below `sea.level` fill
-with `sea.fluid`, which must be a fluid (`fluid` in its block). The
+with `sea.fluid`, which must be a fluid (`fluid` in its block).
+`sea.area` (at least 1) is how many columns of sea the world is taken to
+have: what the sea gives (to a cut breached from it, a pump) and takes
+in moves its level by that much spread over them (4096 by 4096 columns:
+a block of water moves it a sixteen-millionth of a block). Fluid below
+where the sea stands, anywhere from its level now to `sea.level`, rises
+to it, and fluid above falls to it, so the sea in voxels stays where it
+was generated however its level moves, and a cut breached from it fills
+to its level now. The
 `cover` grows on a share of the `top`'s columns (`chance`, 0 to 1, to a
 thousandth), standing in the voxel above it.
 

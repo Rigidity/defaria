@@ -550,7 +550,7 @@ bandwidth for light or chunks shows up in the `net` report.
 - A few constants both sides use moved to core with what uses them:
   `network::TICKS_PER_SECOND` (recipes' times are baked in ticks),
   `replication::SNAPSHOT_INTERVAL`, and the fluid constants meshing and
-  content read (`fluid::SHARE`, `MIN_RIPPLE`), with `FluidAmount`,
+  content read (`fluid::MIN_RIPPLE`), with `FluidAmount`,
   which items keep.
 - The client's crate never depends on the server's, but its tests do
   (a dev-dependency): a few run the server's systems beside the
@@ -1193,7 +1193,7 @@ table's limit, or when meshes merge faces.
 
 **Context.** Moving fluid remeshes the chunks that show it on the frame
 it moves, with no cap of its own, while flow itself is budgeted per tick
-(#102, and "Fluid flows a voxel at a time" below). The worry was a flood
+(#102, and "Fluid flows sideways by stacks" below). The worry was a flood
 across many chunks costing frame time in proportion to them.
 
 Measured with `systems`, on a machine busy with other builds, by CPU
@@ -1511,8 +1511,8 @@ Fluid in a block's room (a slab's half) reacts like any other. A boundary turns 
 stone doesn't react, and nothing stays active for it. For that to hold,
 the fluid a reaction uses up whole (lava) doesn't spread sideways onto a
 voxel resting on the fluid it reacts with: otherwise a lava pool whose
-surface is above a water channel's creeps out over the water an eighth
-of a block at a time, each eighth too thin for stone and cooling away,
+surface is above a water channel's creeps out over the water in
+slivers, each too thin for stone and cooling away,
 and drains the pool without ever making a wall. It still runs off edges
 onto it, and water still spreads over lava, crusting it to stone.
 
@@ -1766,7 +1766,9 @@ a hook runs a tick after its cause, and what it changes runs the next
 hooks a tick later again. Scripts reach the world through `ScriptWorld`:
 `set_state` goes through `Voxels::update` (so a lamp switching keeps its
 block entity and fluid, and isn't an edit that wakes fluid), and `set`
-through `Voxels::set`. `set` refuses to put fluid in a voxel, to replace
+through `Voxels::set`. Both refuse a state with less room than the fluid
+in the voxel (which would push it aside, or delete it where there's no
+room around). `set` refuses to put fluid in a voxel, to replace
 fluid, to replace a block that has a block entity, and to make one (a
 different block with a block entity), so no script makes or loses fluid,
 a machine (a creative generator), its contents or a block's data (provisional, for
@@ -2647,48 +2649,270 @@ unique item.
 **When to revisit.** With #87, with chests or machines, with dropped
 items, or with items that hold items or wear out.
 
-## Fluid flows a voxel at a time (2026-11-25)
+## Fluid flows downhill by stacks, and bodies level as one (2026-11-29)
 
-**Context.** Fluid is volumetric: each voxel holds an amount, and flow
-moves amounts between neighbouring voxels (`crates/defaria_server/src/fluid/flow.rs`). Only
-active voxels step, so settled fluid is free. Each fixed tick visits at
-most `FluidSettings::cells_per_tick` (4096) of them, a fluid's step is
-spread evenly over the ticks until its next one, and the step's changes
-are made all at once when it's done.
+**Context.** Flow used to give each lower neighbour an eighth of the
+difference a step. Sideways that's diffusion: the time to fill grows
+with the square of the distance, so a pond never filled a 40-long
+channel, and a sea breached into a cut filled a few percent of it in 20
+seconds. Keeping a body level as one reservoir (#202, closed) made it
+instant through any opening, and missed small and stacked bodies. A
+first version of this (#262, closed) gave links momentum, so a front ran
+down a channel; but water then overshot, and keeping it off the shore
+took rule after rule (a brim, columns counted as moving, stirred links,
+a cap on climbing), and the user still saw it spill in play. This game
+isn't a fluid simulator: water needs to fill what it should, stay where
+it's put and serve machines, so momentum went.
 
-**Decision.** Keep flow local: a voxel only ever looks at the voxels
-near it, and gives each lower side at most an eighth of the difference
-between them, so levels drift together rather than swinging back and
-forth. Where an eighth rounds down to nothing, a single unit trickles if it
-can't overshoot, so a wide pool settles within a drawn height of flat
-rather than in a slope. A surface counts as level once neighbours are
-within the fluid's `ripple`.
+**Decision.** Falling stays a voxel at a time. Sideways, flow works on
+stacks (a column's run of one fluid resting on its floor, full but its
+top) joined by links (openings: runs of cells open in both columns,
+keyed by their bottom cell, so the same from either side), in
+`crates/defaria_server/src/fluid/flow/stack.rs`. A link carries fluid
+only downhill: a quarter of the difference a step (`SHARE`), at most the
+fluid's `speed` times the wetted part of the opening (to `MAX_DEPTH`, 4
+cells), and never more than its source has above the opening; a source
+short of what its links take shares it by largest remainder. Nothing
+overshoots, so nothing climbs a shore. Lips get at least a quarter of
+what's above them, so films run off edges; a film doesn't spread onto
+dry ground, but a film on the ground does onto a cell beside a drop (so
+water runs down steps), while one lying on more of its fluid never does:
+a pond a little over its brim holds the extra as a layer drawn as
+nothing, and the user saw it run off into a hole dug a block from the
+shore. Within a `ripple`, two stacks don't flow through their link.
 
-**What's wrong with it.** Sideways, local flow is diffusion. Measured in
-`scenarios/sea-breach.txt` (a cut 64 long, 31 wide and 12 deep opened onto
-the sea): the sea pours in slowly, its front creeping rather than
-rushing, and after 20 seconds the cut is still mostly dry. The sea around
-the breach drops in a shallow cone, and that disturbance keeps spreading
-out across the loaded sea: 1,000
-active voxels after one second, 3,900 after twenty, under a microsecond
-each. Frame times stay in budget (mean 3.2 to 3.8 ms, worst under 10 ms,
-against 2.5 to 3 ms with the same cut on `main`, where water doesn't
-flow), but a longer drain wakes more and more of the sea until the budget
-caps it, and then flow slows down. A settled sea costs nothing: flying
-over one is as fast as on `main`. Small scenes take a while to come to
-rest too: the last units trickle for up to half a minute after water
-poured down `scenarios/fluid-flow.txt`'s stairs has visibly stopped,
-though they cost little. Chunks whose fluid changed are remeshed
-on the frame it changes, with no cap of their own; measured floods didn't
-need one (see "Chunks that fluid changes are remeshed at once, uncapped").
+Then each body a step touched levels as one
+(`crates/defaria_server/src/fluid/flow/pool.rs`): the stacks joined
+through openings with the fluid above where they meet on both sides
+(above the higher of the two cells' blocks, so not through a slab whose
+top is above both). The flat level they'd hold their fluid at is found
+by bisection, and every column moves a share of the way to it a step (a
+quarter of `speed` / `rate`, so 0.25 for water), in whole units, donors
+giving at least a unit and receivers sharing by largest remainder, down
+to the unit, so a body ends flat. A column is narrow if it isn't a
+corner of any two by two square of the body's columns, and a run of
+narrow columns is a gap if it's at most `SHORT` (3) long: gaps level
+among themselves, and between a gap and the bodies it joins fluid goes
+only through the links, so a one-wide gap in a wall pours (straight or
+turning a corner), while a breach makes one body, and a longer narrow
+run (a trench or tunnel, winding or widened here and there) levels with
+what it joins. Telling a long tunnel between two ponds from a trench
+was tried (a run joining two wide parts, each of at least nine columns,
+was a gap), but every version cut some widened trench or moat into slow
+tunnels. (Counting neighbours
+along each axis instead cut winding trenches into gaps and made a gap
+turning a corner wide.) A body of more than `REACH` (32,768) cells, each
+column counting as at least two, levels a region of about that many at a
+time, the nearest to where the step touched it, at most `MOST_A_STEP`
+(one region's worth) of big bodies' regions a step; past it, bodies are
+looked for only a short way (`SMALL`) and level if they fit and touch no
+region taken already, while big ones wait, and the step starts from a
+different place each time, so big regions take turns (counting small
+bodies let a sea breach stop every pond elsewhere levelling; looking for
+big ones in full past the limit made steps three times slower; and
+always starting in one place let one busy opening into the sea keep a
+basin at another from ever filling): cells, not columns, since a column costs as
+much as it's deep, so a lake 100 across and 3 deep levels whole. If the
+body is the world's sea (the planet's sea fluid, standing at the
+planet's sea level just past the region, where it's undisturbed), its
+group in the region (the one with the most columns where the sea
+stands, or full to a ceiling below it) moves toward the sea's level, the
+fluid to raise a column coming from the sea and what's poured in over it
+going into it, both counted (`FluidStats::from_seas`, `into_seas`, and
+the `fluids` report). The sea is finite (the user's choice): it keeps
+what it gives and takes in (`fluid::SeaBalance`, saved in
+`world.json5`), and its level moves by that spread over its planet's
+`sea.area`, so fluid is never made or lost. (It was infinite first,
+keeping its level; the user chose a finite sea.) A basin reached through a gap from it,
+a lower body the region reaches into, and the gap level as bodies of
+their own; a lake bigger than a region anywhere else (on a plateau) keeps
+what it has. Working the sea's level out from the water was tried
+first, and every way of doing it went wrong somewhere: a vote of the
+region let a deck over the sea, or a lagoon dug beside it, set its
+level; remembering levels let a lower body's spread into the sea, or a
+higher one's (a lake joined to it, a deck's displaced water) raise the
+whole ocean; and taking any big body as a sea made a lake on a plateau an
+endless spring. Levelling a sea's regions while conserving left a basin
+4 blocks deep with cliffs by a breach for minutes. A
+column with open space beside its bottom, below its top, joined to a
+column whose floor is two or more higher (the lake it fell from; a
+lake's edge by a channel stands on the same bed) is a heap of fallen
+fluid, not part of a body (but the sea's own group: a sea fills
+what's below its level, so a cut dug below the sea's bed fills as fast
+as the sea levels, where leaving the heaps out slowed a breach six
+times): a pool joined to the lake a waterfall came from poured the lake
+into the heap under it, which piled seven high over its basin's rim. A narrow run with a drop beside its
+top (a wall's top) is a gap however long: what runs along it falls off
+it. A big
+body (over `SMALL`) found level or nearly, no more than `CALM_BUSY` (4)
+of its columns more than an eighth of a block (or half a `film`) from its level (as when it only
+feeds a leak, or a leak was just stopped, or a waterfall stirs the mound
+where it lands, tens of units a column; judged by how far each is, its
+move over the share, since judged by the move a slow fluid's body half a
+block tilted counted as level and stayed so for half a minute; judged
+by half a film, a waterfall's landing kept a water lake busy, at 1.7
+times the cost), is left alone `CALM_STEPS` (8) steps (fewer for a
+slower fluid, in proportion to how much of the way it moves a step: a
+lava lake left alone as long as water stayed tilted eight times as long
+as levelled every step, now twice)
+with the stacks just past it, its stacks waiting (a share of its columns
+instead let a lake filling a channel count as nearly level, and filled
+it half as fast); each eighth step it's levelled again, a frame of
+about 50 ms for a lake bigger than a region: a one-wide
+leak from a lake or the sea touched it every step, and levelling all of
+it each time cost as much as it's big (285 ms of flow a second for a
+lake 60 across, now 117; `main`: 25). A
+column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
+cells, and a column's room stops at fluid falling into it. A step spread over ticks whose cells change meanwhile (a film drying up)
+makes its change on top of theirs, keeping both, and is dropped only if
+it can't (a block placed, a chunk unloaded): dropping it for any change
+starved a sea's breach, where some film always dried. Ties break by
+position, not by the order cells were woken in, and `might_move` asks
+whether a stack's body would level (once per body a chunk load), so a
+loaded chunk wakes exactly what would move.
 
-**What should replace it.** Treat a settled, connected body of a fluid as
-one reservoir with a shared level: water leaving it lowers the whole
-surface evenly, without stepping each voxel. That also makes a dam break
-fast, and it's what pumps drawing from a lake or an oil pool will need
-(#96 looks at this and other ways to speed flow up). Films thinner than
-`film` stay on dry ground until they evaporate (#98, under open sky; see
-its entry).
+**What it does** (grid tests, water at speed 20, rate 20):
+
+- A 40-long channel off a pond holds 276 of its 369 blocks at 2 s and
+  settles by 3.5 s (`main`: 10 at 2 s, 66 at 40 s; #262: 60 at 2 s). A
+  trench one wide fills about as fast as one two wide, winding or not.
+- A lake 100 by 100, 2 deep, fills a 40×3 channel off it (237 blocks) by
+  10 s: 48 at 2 s, 119 at 5 s.
+- A basin fed through a gap five wide holds 1,295 blocks at 2 s and is
+  level by 3 s; through a gap a block wide, 12 / 33 / 67 / 131 blocks at
+  2 / 5 / 10 / 20 s.
+- `sea-breach.txt` (headless, the same machine): the cut fills, 23,808
+  blocks, in about 10 s and goes still (`main`: 1,251 blocks at 20 s);
+  mean frame about 7 ms while it fills (`main`: 5 to 7), worst flow tick
+  15 ms (`main`: 6 to 8 ms).
+- A pond draining through a hole into a cave below never rises in the
+  cave, and settles in 2 s.
+
+Speed changes the channel and the wide gap but hardly the gap a block
+wide (about 6 blocks a second), which the quarter of the difference a
+step caps. Every shore, notch, pit,
+shaft and slot probe that #262 spilled stays dry, and a fuzz of 6,000
+random scenes (edits, budgets and step lengths) conserves fluid,
+settles, and agrees with `might_move`.
+
+**What's wrong with it.**
+- **Big bodies cost CPU, not time.** A channel fills as fast off a lake
+  200 across as off a pond 30 across (about 4.5 s for one 60 long; 5.6 s
+  off one 4 deep, three regions big): what levelling sets inside a body
+  wakes nothing, and one stack of each body that moved (the one it was
+  found from and its deepest: the first may be a film that's gone) is
+  carried to the next step to level it on, without being visited. Inside
+  means no drop, open space or heap, and on each side, from its floor to
+  its top, only walls and stacks of its group (or of the body past its
+  region), with no fluid but those a cell higher beside it or above it,
+  which might flow onto it once it's lower: a column of the group beside
+  it isn't enough, since a slab can start another stack above it. A
+  body left alone a few steps (calm) has its stacks carried the same way
+  (visited, they planned their neighbours' stacks, which became stacks
+  to carry in turn, and small regions kept each other calm for ever).
+  The body past a region is levelled on only when the region's edge
+  moved: two columns that stay apart, as under a bridge across a lake
+  and beside it, had the regions either side wake each other for ever.
+  (Waking every column levelling set filled the next step with the whole
+  surface and a lake 130 across filled the channel in 16 s; waking each
+  region's edge kept one 200 across and 4 deep at 10 s.) But levelling
+  still looks at the whole body (up to a region) each step it moves: a
+  lake 130 across feeding a channel costs about 1 s of flow over those
+  5 s, in steps of 10 to 50 ms, against 0.1 s for the pond. A pond fills
+  a channel a little slower than when links inside it ran too (4.7 s
+  against 3.6). A body's search is spread over ticks
+  (`pool::LevelJob`, at most `LEVEL_PER_VISIT` columns for each cell
+  visit a tick's budget allows), and a step that's taken longer than its
+  interval moves its bodies as far as that many steps would, so no frame
+  carries a whole region's search: a lake 200 across draining through a
+  hole in its bed has flow ticks of at most about 40 ms (130 when each
+  region was searched in one tick) and costs half the flow it did. A
+  body found before the job stopped for a later tick, any of whose
+  columns changed meanwhile (its fluid, or its room: a slab put in it or
+  over it), is left to level the next step. A levelling that comes later
+  than a step's interval after the last moves as far as that many steps
+  would (at most four). A channel
+  off a lake 200 across fills in about 5 s, a tenth slower than off a
+  pond. (Levelling big bodies only every other step halved the drain's
+  cost too, but slowed that channel to 8 s.) A body bigger than a region settles a region at a time,
+  each level within itself, so the fuzz (`flow::fuzz`, which levels bodies
+  a region of a few cells at a time in half its scenes) checks only that
+  those settle and keep their fluid. Making regions level toward the body
+  past them, paid for from there, was tried and was slower.
+- **The sea is one reservoir.** It's finite, but what it gives and takes
+  in is kept as one number for the whole world (`SeaBalance`), not taken
+  from the voxels near where it was drawn, and its level moves by it
+  spread over `sea.area`: 4096 by 4096 columns, so a cut drawing 24,000
+  blocks lowers it about a seven-hundredth of a block, and it takes
+  millions to show. The sea in voxels isn't moved to its level as that
+  moves: it stands anywhere between its level and the planet's
+  (`SeaLevel::band`), where it was generated; only fluid below that rises
+  (a cut fills to the sea's level now) and fluid above falls. Moving
+  every loaded voxel of it to each new level was tried: the whole loaded
+  ocean levelled region by region, what it gave moved the level again,
+  and it never settled (ticks of 170 ms). So a cut drawing more than the
+  sea's area holds a sixteenth of stands visibly lower than the sea
+  beside it. A big lake walled off from the sea but standing at sea level
+  counts as the sea (it trades with the reservoir, though nothing joins
+  them), where one a block lower doesn't; telling them apart means
+  searching for the sea itself.
+- **Wide heaps.** A heap more than a column wide under a fall off a low
+  cliff isn't all caught (only columns with open space beside their own
+  bottom are), so a lake bigger than a region pouring off a whole edge
+  piles about a block more there than it should.
+- **Big shallow bodies cost.** A flooded field 200 across, levelling a
+  region of 16,000 columns a step, has a worst flow tick of about 60 ms
+  (`main`: 10), though it drains into a pit 25 times as fast.
+- **One-wide gaps.** Their rate is set by `SHARE`, not `speed`: about 6
+  blocks a second for water. Provisional, for the user to judge in play.
+- **Gaps by shape.** Whether a column is part of a gap is decided by its
+  neighbours and how long its run is, so a gap two wide levels with what
+  it joins, and a one-wide tunnel through a wall four or more thick
+  levels the two sides as one body, pouring 25 times faster than through
+  a wall three thick. Provisional, for the user.
+- **A layer on a body that isn't levelled.** Big bodies touched in many
+  places level only as far as `MOST_A_STEP` cells a step, and which
+  depends on which stacks were woken; for water that's a ripple's
+  difference at most, for lava up to its `ripple`.
+- **Spills spread thin.** Water on flat ground spreads until it's a
+  `film` thick (a sixteenth of a block for water) and stops: a tank of
+  400 blocks emptied onto a yard 61 across covers all of it, and a
+  waterfall off a lake floods the ground below. `main` left a round
+  puddle, its diffusion stalling at ripple-sized slopes. A thicker film
+  keeps spills tighter. Provisional, for the user.
+- **Thin sheets ooze.** A sheet of lava thinner than its `film` on a
+  ledge runs over the edge at a quarter of what's above the lip a step,
+  and stays active for a minute or so as it thins.
+- **Jumps.** A column's drawn height moves a sixteenth at a time as it
+  levels; nothing smooths it between steps.
+
+## Fluid on a full voxel of itself is drawn at its nearest height (2026-11-29)
+
+**Context.** Any fluid is drawn at least a sixteenth high, so a few units
+show. With flow by stacks (#258), a bucket poured onto a pond spreads over
+it a few units a column, and those columns were drawn a sixteenth above
+the rest: a raised patch, looking like a separate layer and like more
+water than was poured.
+
+**Decision.** Fluid lying on a full voxel of its own fluid, both with a
+whole block's room, is drawn at its nearest height, 0 for a sliver
+(`sticky_nearest`, holding a height while within six tenths of a step,
+so it doesn't blink). The server works it out when a voxel's fluid is
+set (`Voxels::change_fluid` redraws the voxel and the one above it, which
+now lies on something else), across chunk borders, and so does setting
+a block (`Voxels::set`). A chunk loaded from a save redraws what lies on
+its own fluid within it, and on loading, the server redraws its bottom
+layer and the bottom layer of the chunk above (`redraw_loaded_faces`).
+Fluid that has just arrived, or just loaded, or whose voxel below has
+just become (or stopped being) a full voxel of it, is drawn at its
+nearest height outright, with nothing earlier to stick to. Chunks go to
+clients whole, drawn heights included, so the client draws the same.
+Meshing and swimming read the drawn height, so a sliver drawn at 0 is
+the surface of the voxel under it for both.
+
+**What's wrong with it.** A layer of fluid on its own fluid, drawn as
+nothing, is still there: a pond a little over its brim holds it, and a
+bucket scooping where it lies may take a sliver.
 
 ## Placing a block pushes fluid aside, sideways first within a bounded reach (2026-11-26)
 

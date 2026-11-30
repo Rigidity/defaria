@@ -10,6 +10,7 @@
   light_filter: 2,
   fluid: {
     rate: 20,
+    speed: 20,       // blocks a second through each block of an opening
     fall: 1,
     film: 0.0625,
     ripple: 0.002,

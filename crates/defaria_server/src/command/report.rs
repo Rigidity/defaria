@@ -149,9 +149,21 @@ pub fn fluid_report(world: &mut World, region: FluidRegion) -> String {
             line += &format!(" (world {here}, pipes {pipes}, machines {machines})");
         }
     }
-    // What's gone since the start, if any: what blocks placed into fluid
-    // displaced with nowhere to go (what they pushed aside is still here),
-    // what reactions used up and what evaporated.
+    // What the sea holds over what it started with (it keeps that, not
+    // voxels: see `fluid::SeaBalance`), and what it has given and taken in
+    // since this server started, if it's moved any.
+    let held = world
+        .get_resource::<crate::fluid::SeaBalance>()
+        .map_or(0, |sea| sea.0);
+    if held != 0 || stats.from_seas + stats.into_seas > 0 {
+        line += &format!(
+            "; sea: holds {held:+} (gave {}, took in {} this run)",
+            stats.from_seas, stats.into_seas
+        );
+    }
+    // And what's gone, if any: what blocks placed into fluid displaced with
+    // nowhere to go (what they pushed aside is still here), what reactions
+    // used up and what evaporated.
     let lost: Vec<String> = [
         ("displaced", stats.deleted),
         ("reacted", stats.reacted),

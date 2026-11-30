@@ -142,8 +142,9 @@ changes.
    has the keyboard, such as a text field), `pour` (put an amount of a
    fluid in a voxel) and `fluids` (each fluid's total in a fixed box, or
    the chunks the camera's position loads, and in pipes and tanks, so two
-   counts compare; how much of it is active; and what was lost to
-   blocks placed into it, to reactions and to evaporation), `network`
+   counts compare; how much of it is active; what the sea gave, took
+   in and holds; and what was lost to blocks placed into it, to
+   reactions and to evaporation), `network`
    (the network the conduit at a voxel is part of: kind, size, frozen or
    running, its ports and their roles, on an energy network what it
    stored, produced and consumed, and what a fluid network holds),
@@ -678,7 +679,10 @@ relative path.
 - `crates/defaria_server/src/fluid.rs` (and `crates/defaria_server/src/fluid/`): fluid flow. A voxel holds a fluid
   and its amount beside its block (`Chunk::fluid_at`, as much as the
   block's `fluid_room` leaves), and `crates/defaria_server/src/fluid/flow.rs` moves amounts
-  between voxels, losing fluid only to blocks placed into it with
+  between voxels: falling a voxel at a time, and sideways by stacks (a
+  column's run of fluid) and the links between them, which carry it
+  downhill (`flow/stack.rs`), each body levelling as one (`flow/pool.rs`),
+  losing fluid only to blocks placed into it with
   nowhere to push it and to reactions (`reactions/` in a mod), which it
   counts. `crates/defaria_server/src/fluid/evaporation.rs` dries up films under open sky, also
   counted. `crates/defaria_core/src/fluid.rs` is what both sides see of

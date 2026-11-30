@@ -283,8 +283,9 @@ fn distance_squared(centers: &[IVec3], chunk: IVec3) -> i64 {
         .unwrap_or(i64::MAX)
 }
 
-/// Opens the world in [`WorldFolder`] (keeping its seed and time), or one
-/// in memory without it, which starts at its planet's `start`.
+/// Opens the world in [`WorldFolder`] (keeping its seed, time and sea
+/// balance), or one in memory without it, which starts at its planet's
+/// `start`, its sea where its planet puts it.
 fn open_world(
     mut commands: Commands,
     folder: Option<Res<WorldFolder>>,
@@ -297,6 +298,7 @@ fn open_world(
     // so a world isn't saved unless one loaded.
     let planet = content.planet();
     let mut time = planet.map(|planet| planet.sky.start_ticks());
+    let mut sea = 0;
     if planet.is_none() {
         error!("no mod has a planet that loaded: the world is air, and won't be saved");
     }
@@ -308,6 +310,7 @@ fn open_world(
                     info!("playing the world in {}", folder.0.display());
                     settings.seed = info.seed;
                     time = info.time.or(time);
+                    sea = info.sea.unwrap_or(0);
                     Some(folder.0.clone())
                 }
                 Err(error) => {
@@ -326,6 +329,7 @@ fn open_world(
     commands.insert_resource(WorldTime {
         ticks: time.unwrap_or(0),
     });
+    commands.insert_resource(crate::fluid::SeaBalance(sea));
 }
 
 /// Marks the chunks of edited voxels for saving, including those whose

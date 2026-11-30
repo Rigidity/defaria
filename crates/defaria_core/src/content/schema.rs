@@ -900,6 +900,10 @@ pub enum Solver {
 pub struct FluidDef {
     /// Flow steps a second.
     pub rate: f32,
+    /// How fast it flows: the most that passes through an opening, in
+    /// blocks a second for each block of it that's wet; and how quickly a
+    /// body of it levels.
+    pub speed: f32,
     /// The most that falls from a cell into the one below in a step.
     pub fall: f32,
     /// The thinnest layer that still spreads onto dry ground. Thinner, it
@@ -1022,6 +1026,10 @@ pub struct SeaDef {
     pub fluid: StateDef,
     /// The sea's surface is the top of the voxels just under this height.
     pub level: i32,
+    /// How many columns of sea the world is taken to have: what the sea
+    /// gives (to a cut, a pump) or takes in moves its level by that much
+    /// spread over this many columns.
+    pub area: u64,
 }
 
 /// What grows here and there on the top of the ground.

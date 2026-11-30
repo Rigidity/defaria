@@ -21,7 +21,7 @@ mod voxels;
 pub use chunk::split_fluid;
 pub use chunk::{
     CHUNK_SIZE, CHUNK_VOLUME, Chunk, FLUID_STEPS, VoxelBlock, VoxelFluid, axis_of, filled,
-    fluid_step, fluid_surface, offsets_within, touching_offsets,
+    fluid_step, fluid_surface, offsets_within, sticky_step, touching_offsets,
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;
@@ -160,14 +160,18 @@ pub struct FluidChanged {
 
 /// The engine set some of a voxel's properties from the world around it,
 /// through [`Voxels::update`], such as which sides a pipe joins (see
-/// `connections`). The block is the same one, so this isn't an edit: it
-/// doesn't wake fluid, and a fluid in the voxel stays.
+/// `connections`) or the corner a stair turns. The block is the same one,
+/// so this isn't an edit: a fluid in the voxel stays, as much as the new
+/// state leaves room for.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PropertiesUpdated {
     pub pos: IVec3,
     pub before: BlockState,
     /// Another state of the same block.
     pub after: BlockState,
+    /// The fluid the new state left no room for, taken out of the voxel:
+    /// flow pushes it aside, as it does what a placed block displaces.
+    pub displaced: Option<VoxelFluid>,
 }
 
 /// Every loaded chunk's entity, by its coordinate.

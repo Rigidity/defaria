@@ -5,7 +5,8 @@
 {
   name: "Lava",
   fluid: {
-    rate: 2,
+    rate: 4,
+    speed: 1.2,
     fall: 0.5,
     film: 0.25,
     ripple: 0.05,

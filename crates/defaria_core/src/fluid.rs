@@ -15,11 +15,6 @@ use crate::{
     world::{Chunk, ChunkCoord, ChunkMap, FluidTop, VoxelFluid, fluid_surface},
 };
 
-/// A cell gives each lower side this fraction of the difference between
-/// them, at most: one over this. Eight is the most that keeps fluid moving
-/// only downhill when a cell gives to four sides at once.
-pub const SHARE: u16 = 8;
-
 /// The smallest `ripple` a fluid can have: a unit flowing between two cells
 /// a unit apart would only swap them.
 pub const MIN_RIPPLE: u16 = 2;

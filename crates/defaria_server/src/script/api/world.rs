@@ -225,6 +225,15 @@ impl Call<'_, '_, '_> {
                 self.check_writable(pos)?;
                 let changes: Table = lua.unpack(arg())?;
                 let after = with_values(content, state, &changes)?;
+                // Fluid the new state leaves no room for would be pushed
+                // aside, or deleted where there's no room around.
+                let fluid = self.voxels.get_with_fluid(pos).and_then(|(_, fluid)| fluid);
+                if fluid.is_some_and(|fluid| fluid.amount > content.state(after).fluid_room) {
+                    // Fluid is only ever moved, so none is made or lost.
+                    return Err(mlua::Error::runtime(
+                        "`set_state` can't leave less room than the fluid in the voxel",
+                    ));
+                }
                 Value::Boolean(self.voxels.update(pos, after))
             }
             Op::Set => {

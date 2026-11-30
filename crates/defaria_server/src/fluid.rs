@@ -52,7 +52,10 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use defaria_core::fluid::FluidView;
 use defaria_core::{
     content::{BlockState, Content},
-    world::{CHUNK_SIZE, Chunk, ChunkCoord, FluidChanged, VoxelChanged, VoxelFluid, Voxels},
+    world::{
+        CHUNK_SIZE, Chunk, ChunkCoord, FluidChanged, PropertiesUpdated, VoxelChanged, VoxelFluid,
+        Voxels,
+    },
 };
 use flow::{AROUND, Cell, CellView, Cells, Simulation};
 
@@ -64,6 +67,8 @@ impl Plugin for FluidPlugin {
             .init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
+            .init_resource::<SeaBalance>()
+            .register_type::<SeaBalance>()
             .init_resource::<evaporation::Films>()
             .init_resource::<evaporation::EvaporationSpeed>()
             .register_type::<evaporation::EvaporationSpeed>()
@@ -73,6 +78,7 @@ impl Plugin for FluidPlugin {
                     note_displaced_fluid,
                     wake_around_edits,
                     wake_loaded_chunks,
+                    redraw_loaded_faces,
                     evaporation::note_films,
                 )
                     .chain(),
@@ -125,6 +131,12 @@ pub struct FluidStats {
     /// Fluid evaporated since the start, in thousandths of a block (see
     /// [`evaporation`]).
     pub evaporated: u64,
+    /// Fluid the sea gave since the start (to a cut breached from it,
+    /// a pump), and took in (poured into it), in thousandths of a block
+    /// (see [`flow::pool`]): moved, not made or lost, since the sea keeps
+    /// it ([`SeaBalance`]).
+    pub from_seas: u64,
+    pub into_seas: u64,
     /// Films waiting to evaporate: [`evaporation::Films`]'s length, kept
     /// here too so `inspect FluidStats` shows it.
     pub films: usize,
@@ -214,12 +226,41 @@ pub fn cell_of(content: &Content, state: BlockState, fluid: Option<VoxelFluid>) 
     }
 }
 
+/// What the world's sea has taken in, less what it's given, in thousandths
+/// of a block: the fluid it holds beyond what it started with. The sea is
+/// finite, but as big as its planet's `sea.area` says (far bigger than
+/// what's loaded of it), so it keeps this rather than the fluid in voxels,
+/// and its level moves by it, spread over that area: a cut breached from
+/// it fills to its level, a hair lower for what it drew. Saved with the
+/// world (`world.json5`'s `sea`). So fluid is never made or lost anywhere:
+/// what's in voxels, pipes and tanks and this, together, only changes by
+/// what's counted lost (`FluidStats`).
+#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[reflect(Resource)]
+pub struct SeaBalance(pub i64);
+
+/// The world's sea, from its planet and what it holds: its fluid, the
+/// height its planet puts its surface at (air below the planet's sea level
+/// is the sea), and the height its surface is at now, moved by its
+/// balance spread over its area.
+fn sea_level(content: &Content, balance: SeaBalance) -> Option<flow::pool::SeaLevel> {
+    content.planet().map(|planet| {
+        let base = planet.sea.level as i64 * defaria_core::content::FULL_FLUID as i64;
+        flow::pool::SeaLevel {
+            fluid: planet.sea.fluid,
+            base,
+            surface: base + balance.0.div_euclid(planet.sea.area as i64),
+        }
+    })
+}
+
 /// Steps the fluid, at most [`FluidSettings::cells_per_tick`] voxels a tick.
 pub fn run_flow(
     time: Res<Time>,
     settings: Res<FluidSettings>,
     mut sim: ResMut<FluidSim>,
     mut stats: ResMut<FluidStats>,
+    mut balance: ResMut<SeaBalance>,
     content: Res<Content>,
     mut cells: WorldCells,
 ) {
@@ -228,6 +269,7 @@ pub fn run_flow(
         stats.pushed_aside += (amount - deleted) as u64;
         stats.deleted += deleted as u64;
     }
+    sim.sim.sea = sea_level(&content, *balance);
     let start = std::time::Instant::now();
     let report = sim.sim.tick(
         &mut cells,
@@ -236,6 +278,9 @@ pub fn run_flow(
         settings.cells_per_tick,
     );
     stats.reacted += report.reacted;
+    stats.from_seas += report.from_seas;
+    stats.into_seas += report.into_seas;
+    balance.0 += report.into_seas as i64 - report.from_seas as i64;
     if report.stepped > 0 || stats.active != report.active {
         let millis = start.elapsed().as_secs_f64() * 1000.0;
         stats.stepped += report.stepped as u64;
@@ -265,18 +310,20 @@ fn wake_around_edits(
 }
 
 /// Notes the fluid each block (or other fluid) was put in place of, for
-/// [`run_flow`] to pass to [`fluid_displaced`]: what a new block leaves no
-/// room for, and fluid that another fluid was poured over. It's read from
-/// the edit itself, not the voxel now, so fluid that had already flowed
-/// away isn't counted.
+/// [`run_flow`] to pass to [`fluid_displaced`]: what a new block, or a
+/// block's new properties, leave no room for, and fluid that another fluid
+/// was poured over. It's read from the edit itself, not the voxel now, so
+/// fluid that had already flowed away isn't counted.
 fn note_displaced_fluid(
     mut changes: MessageReader<VoxelChanged>,
+    mut updates: MessageReader<PropertiesUpdated>,
     mut fluid_changes: MessageReader<FluidChanged>,
     mut sim: ResMut<FluidSim>,
 ) {
     let edits = changes
         .read()
-        .map(|change| (change.pos, change.displaced()));
+        .map(|change| (change.pos, change.displaced()))
+        .chain(updates.read().map(|update| (update.pos, update.displaced)));
     let replaced = fluid_changes.read().map(|change| {
         let replaced = match (change.before, change.after) {
             (Some(before), Some(after)) if !change.by_flow && before.kind != after.kind => {
@@ -312,15 +359,45 @@ fn fluid_displaced(
     deleted
 }
 
+/// Draws again the fluid where each chunk that's just loaded meets the
+/// chunks below and above it: its bottom layer, which may lie on a full
+/// voxel of its fluid in the chunk below, and the bottom layer of the
+/// chunk above, which may lie on its top (see [`Voxels::redraw_loaded`];
+/// within the chunk, loading it drew them).
+fn redraw_loaded_faces(mut chunks: ParamSet<(Query<&ChunkCoord, Added<Chunk>>, Voxels)>) {
+    let added: Vec<ChunkCoord> = chunks.p0().iter().copied().collect();
+    let mut voxels = chunks.p1();
+    for coord in added {
+        for bottom in [
+            coord.origin(),
+            coord.origin() + IVec3::Y * CHUNK_SIZE as i32,
+        ] {
+            for x in 0..CHUNK_SIZE as i32 {
+                for z in 0..CHUNK_SIZE as i32 {
+                    let pos = bottom + IVec3::new(x, 0, z);
+                    if voxels.fluid_amount(pos) > 0 {
+                        voxels.redraw_loaded(pos);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Wakes the fluid that might move in each chunk that's just loaded, and
 /// along the faces of the loaded chunks next to it, which couldn't flow
 /// into it while it wasn't loaded.
 fn wake_loaded_chunks(
     added: Query<(&ChunkCoord, &Chunk), Added<Chunk>>,
     mut sim: ResMut<FluidSim>,
+    balance: Res<SeaBalance>,
     cells: FluidView,
 ) {
     let content = &cells.content;
+    let sea = sea_level(content, *balance);
+    // A plan for each fluid, shared by all its cells this frame, so each
+    // stack is worked out once.
+    let mut plans: std::collections::HashMap<BlockState, flow::Plan> = default();
     let mut wake = |chunk: &Chunk, origin: IVec3, local: IVec3| {
         let Some(kind) = chunk.fluid_at(local).map(|fluid| fluid.kind) else {
             return;
@@ -329,7 +406,10 @@ fn wake_loaded_chunks(
             return;
         };
         let pos = origin + local;
-        if flow::might_move(&cells, fluid, pos) {
+        let plan = plans
+            .entry(kind)
+            .or_insert_with(|| flow::Plan::with_sea(sea));
+        if flow::might_move(&cells, fluid, pos, plan) {
             sim.sim.wake(&cells, pos);
         }
     };
@@ -375,7 +455,7 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{FULL_FLUID, block, fixture},
+        content::{FULL_FLUID, block, block_with, fixture},
         testing::{chunk_app, insert_chunk},
         world::{ChunkMap, FLUID_STEPS},
     };
@@ -386,6 +466,7 @@ mod tests {
         app.init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
+            .init_resource::<SeaBalance>()
             .add_systems(Update, (wake_around_edits, wake_loaded_chunks).chain())
             .add_systems(FixedUpdate, run_flow);
         app
@@ -484,6 +565,82 @@ mod tests {
         );
         assert_eq!(water + stats.reacted, (2 * FULL_FLUID + room) as u64);
         assert_eq!((stats.pushed_aside, stats.deleted), (0, 0));
+    }
+
+    /// The simulation's sea is the planet's: its fluid, with its surface at
+    /// the planet's sea level (air below it is the sea), set as flow runs.
+    #[test]
+    fn the_sea_is_the_planets() {
+        let mut app = app();
+        for _ in 0..3 {
+            app.update();
+        }
+        let planet = fixture().planet().unwrap();
+        let base = planet.sea.level as i64 * FULL_FLUID as i64;
+        let expected = flow::pool::SeaLevel {
+            fluid: planet.sea.fluid,
+            base,
+            surface: base,
+        };
+        assert_eq!(app.world().resource::<FluidSim>().sim.sea, Some(expected));
+        assert_eq!(sea_level(fixture(), SeaBalance(0)), Some(expected));
+        // What the sea has given lowers it, spread over its area; what it
+        // has taken in raises it.
+        let area = planet.sea.area as i64;
+        let level = |balance| sea_level(fixture(), SeaBalance(balance)).unwrap().surface;
+        assert_eq!(level(-3 * area), base - 3);
+        assert_eq!(level(-1), base - 1);
+        assert_eq!(level(5 * area + 1), base + 5);
+    }
+
+    /// A sliver on a chunk's bottom layer, lying on a pond's surface at the
+    /// top of the chunk below, is drawn at no height once both have
+    /// loaded, whichever loads first, as it is within a chunk; and the
+    /// chunk it's in is redrawn for it, though it loaded first.
+    #[test]
+    fn a_sliver_across_a_chunk_face_is_drawn_as_it_lies() {
+        let water = block("water");
+        let sliver = IVec3::new(8, CHUNK_SIZE as i32, 8);
+        for lower_first in [true, false] {
+            let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
+            app.add_systems(Update, redraw_loaded_faces);
+            let mut lower = Chunk::filled(block("stone"));
+            lower.set_to_fluid(sliver - IVec3::Y, water);
+            let mut upper = Chunk::filled(block("stone"));
+            upper.set(8, 0, 8, BlockState::AIR);
+            upper.start_fluid_at(IVec3::new(8, 0, 8), VoxelFluid::of(water, 4), FULL_FLUID);
+            let chunks = [(IVec3::ZERO, lower), (IVec3::Y, upper)];
+            let order = if lower_first { [0, 1] } else { [1, 0] };
+            let mut chunks = chunks.map(Some);
+            let upper_changed =
+                app.world_mut()
+                    .register_system(|chunks: Query<(&ChunkCoord, Ref<Chunk>)>| {
+                        chunks
+                            .iter()
+                            .any(|(coord, chunk)| coord.0 == IVec3::Y && chunk.is_changed())
+                    });
+            for i in order {
+                let (coord, chunk) = chunks[i].take().unwrap();
+                insert_chunk(&mut app, coord, chunk);
+                app.world_mut().run_system(upper_changed).unwrap();
+                app.update();
+            }
+            assert!(
+                app.world_mut().run_system(upper_changed).unwrap(),
+                "the upper chunk is redrawn, lower chunk first: {lower_first}"
+            );
+            let entity = app
+                .world()
+                .resource::<ChunkMap>()
+                .get(ChunkCoord(IVec3::Y))
+                .unwrap();
+            let chunk = app.world().get::<Chunk>(entity).unwrap();
+            assert_eq!(
+                chunk.fluid_step_at(IVec3::new(8, 0, 8)),
+                0,
+                "lower chunk first: {lower_first}"
+            );
+        }
     }
 
     /// Lava stopped at the face of a chunk that wasn't loaded, which loads
@@ -676,6 +833,58 @@ mod tests {
         chunk
     }
 
+    /// A cut breached from a sea bigger than a region fills from it, and
+    /// the sea keeps what it gave: the water in the world and the sea's
+    /// balance together never change.
+    #[test]
+    fn the_sea_keeps_what_a_cut_draws_from_it() {
+        let mut app = app();
+        // The fixture's sea stands at y 12: a sea 130 across and 2 deep on
+        // a stone bed at y 9, and east of it a dry cut 10 by 10, breached.
+        let water = |p: IVec3| p.y >= 10 && p.y <= 11 && p.x < 130 && p.z < 130;
+        let air = |p: IVec3| {
+            let sea = p.x < 130 && p.z < 130;
+            let cut = (130..=140).contains(&p.x) && (60..70).contains(&p.z) && p.y <= 11;
+            p.y >= 10 && (sea || cut)
+        };
+        for cx in 0..9 {
+            for cz in 0..9 {
+                let origin = IVec3::new(cx * 16, 0, cz * 16);
+                let mut chunk = Chunk::filled(block("stone"));
+                for x in 0..16 {
+                    for y in 0..16 {
+                        for z in 0..16 {
+                            let (local, pos) = (IVec3::new(x, y, z), origin + IVec3::new(x, y, z));
+                            if water(pos) {
+                                chunk.set_to_fluid(local, block("water"));
+                            } else if air(pos) {
+                                chunk.set_at(local, BlockState::AIR);
+                            }
+                        }
+                    }
+                }
+                insert_chunk(&mut app, IVec3::new(cx, 0, cz), chunk);
+            }
+        }
+        let total = |app: &mut App| -> i64 {
+            app.world_mut()
+                .query::<&Chunk>()
+                .iter(app.world())
+                .flat_map(|chunk| chunk.fluids().map(|(_, fluid)| fluid.amount as i64))
+                .sum()
+        };
+        let before = total(&mut app);
+        run(&mut app, 10.0);
+        let balance = app.world().resource::<SeaBalance>().0;
+        assert_eq!(total(&mut app) + balance, before, "kept, by the sea");
+        let cut: u32 = (131..=140)
+            .flat_map(|x| (60..70).flat_map(move |z| [IVec3::new(x, 10, z), IVec3::new(x, 11, z)]))
+            .map(|pos| amount(&app, pos) as u32)
+            .sum();
+        assert!(cut > 180 * FULL_FLUID as u32, "the cut fills: {cut}");
+        assert!(balance < 0, "the sea gave: {balance}");
+    }
+
     /// Places `state` at each of `at` in one frame, as an edit.
     fn place(app: &mut App, at: Vec<IVec3>, state: BlockState) {
         app.world_mut()
@@ -697,6 +906,61 @@ mod tests {
             }
         }
         total
+    }
+
+    /// A bucket poured onto a full pond shows no patch: it spreads over
+    /// the pond a few units a column, and what lies on the pond's water is
+    /// drawn as its surface, so you swim at the pond's top there too. The
+    /// same poured on dry ground still shows.
+    #[test]
+    fn water_poured_on_a_pond_shows_no_patch() {
+        let mut app = app();
+        let mut chunk = pond(8, 2, 3);
+        // A dry floor beside the pond, walled off from it.
+        for x in 1..=8 {
+            chunk.set_at(IVec3::new(x, 3, 11), BlockState::AIR);
+        }
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        run(&mut app, 0.5);
+        let water = block("water");
+        let pour = |app: &mut App, pos: IVec3| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| voxels.pour(pos, water, FULL_FLUID))
+                .unwrap();
+        };
+        pour(&mut app, IVec3::new(4, 3, 4));
+        pour(&mut app, IVec3::new(4, 3, 11));
+        run(&mut app, 8.0);
+        let step_at = |app: &App, pos: IVec3| {
+            let entity = app
+                .world()
+                .resource::<ChunkMap>()
+                .get(ChunkCoord(IVec3::ZERO))
+                .unwrap();
+            app.world().get::<Chunk>(entity).unwrap().fluid_step_at(pos)
+        };
+        let over_pond: Vec<IVec3> = (1..=8)
+            .flat_map(|x| (1..=8).map(move |z| IVec3::new(x, 3, z)))
+            .collect();
+        assert!(
+            over_pond.iter().any(|&pos| amount(&app, pos) > 0),
+            "it spread over the pond"
+        );
+        let drawn: Vec<(IVec3, u16)> = over_pond
+            .iter()
+            .map(|&pos| (pos, step_at(&app, pos)))
+            .filter(|&(_, step)| step > 0)
+            .collect();
+        assert!(drawn.is_empty(), "drawn over the pond: {drawn:?}");
+        let surface = app
+            .world_mut()
+            .run_system_once(|fluids: FluidView| fluids.fluid_at(Vec3::new(4.5, 3.05, 4.5)))
+            .unwrap();
+        assert_eq!(surface, None, "above the pond's top is out of the water");
+        let puddle = (1..=8)
+            .filter(|&x| step_at(&app, IVec3::new(x, 3, 11)) > 0)
+            .count();
+        assert!(puddle > 0, "the puddle on the floor shows");
     }
 
     /// A block placed into a pond's surface pushes the water it takes the
@@ -724,6 +988,44 @@ mod tests {
             .count();
         assert!(spread > 10, "{spread}");
         assert_eq!(stats.active, 0, "settled");
+    }
+
+    /// A stair in a pond turned into a corner (by a stair set beside it)
+    /// has less room for water: what no longer fits is pushed aside, as a
+    /// block placed there would push it, and none is lost.
+    #[test]
+    fn a_stair_turning_a_corner_in_a_pond_pushes_its_water_aside() {
+        let mut app = app();
+        app.add_systems(Update, note_displaced_fluid.before(wake_around_edits));
+        let mut chunk = pond(6, 2, 3);
+        let water = VoxelFluid::of(block("water"), 500);
+        for x in 1..=6 {
+            for z in 1..=6 {
+                chunk.set_fluid_at(IVec3::new(x, 2, z), water, FULL_FLUID);
+            }
+        }
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        run(&mut app, 0.5);
+        let stair =
+            |shape: &str| block_with("stairs(planks)", &[("facing", "north"), ("shape", shape)]);
+        let at = IVec3::new(3, 1, 3);
+        place(&mut app, vec![at], stair("straight"));
+        run(&mut app, 4.0);
+        let before = total(&app, 6, 5);
+        let room = |shape| fixture().state(stair(shape)).fluid_room;
+        assert!(room("inner_left") < room("straight"));
+        assert_eq!(amount(&app, at), room("straight"), "full of water");
+        let placed = app.world().resource::<FluidStats>().clone();
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| voxels.update(at, stair("inner_left")))
+            .unwrap();
+        assert_eq!(amount(&app, at), room("inner_left"), "what fits stays");
+        run(&mut app, 8.0);
+        let stats = app.world().resource::<FluidStats>().clone();
+        let over = (room("straight") - room("inner_left")) as u64;
+        assert_eq!(stats.deleted, placed.deleted, "none deleted");
+        assert_eq!(stats.pushed_aside - placed.pushed_aside, over);
+        assert_eq!(total(&app, 6, 5), before, "none lost");
     }
 
     /// A block dropped into a pond whose top layer isn't full pushes its
@@ -859,7 +1161,8 @@ mod tests {
     }
 
     /// Flow steps at most `cells_per_tick` voxels a tick, however many
-    /// are active.
+    /// are active (counting what working out a stack's links looks at,
+    /// so a tick's last visit can go over by that).
     #[test]
     fn flow_keeps_to_its_budget() {
         let mut app = app();
@@ -877,7 +1180,13 @@ mod tests {
         run(&mut app, 2.0);
         let stats = app.world().resource::<FluidStats>();
         assert!(stats.stepped > 0);
-        assert_eq!(stats.most_in_a_tick, 7);
+        // A visit planning a stack's links counts what it looked at, so a
+        // tick goes over by its last visit's planning, but not by much.
+        assert!(
+            (8..7 + 32).contains(&stats.most_in_a_tick),
+            "{}",
+            stats.most_in_a_tick
+        );
     }
 
     /// Fluid that a block or another fluid takes the place of is passed to
@@ -993,6 +1302,65 @@ mod tests {
             .unwrap();
         assert_eq!(top.corner(1, 0), 1.0);
         assert_eq!(at(&mut app, q + Vec3::new(0.98, 0.9, 0.5)), water);
+    }
+
+    /// A column of water reaching down from a chunk that's already loaded
+    /// into one that loads later, with a dry tunnel off it there: the
+    /// column's cells beside the tunnel wake, and water runs into it.
+    #[test]
+    fn a_column_from_the_chunk_above_flows_out_of_a_breach_below() {
+        let mut app = app();
+        let mut upper = Chunk::filled(block("stone"));
+        for y in 0..4 {
+            upper.set(8, y, 8, BlockState::AIR);
+            upper.set_to_fluid(IVec3::new(8, y as i32, 8), block("water"));
+        }
+        insert_chunk(&mut app, IVec3::Y, upper);
+        run(&mut app, 1.0);
+        assert_eq!(app.world().resource::<FluidStats>().active, 0, "settled");
+        let mut lower = Chunk::filled(block("stone"));
+        for y in 10..16 {
+            lower.set(8, y, 8, BlockState::AIR);
+            lower.set_to_fluid(IVec3::new(8, y as i32, 8), block("water"));
+        }
+        for x in 9..15 {
+            lower.set(x, 10, 8, BlockState::AIR);
+        }
+        insert_chunk(&mut app, IVec3::ZERO, lower);
+        run(&mut app, 3.0);
+        let tunnel: u32 = (9..15)
+            .map(|x| amount(&app, IVec3::new(x, 10, 8)) as u32)
+            .sum();
+        assert!(tunnel > 0, "nothing flowed into the tunnel");
+    }
+
+    /// Loading a chunk wakes only the stacks in it that would flow: a
+    /// settled sea beside two small pockets that do stays asleep, though
+    /// the pockets are looked at first and their links flow.
+    #[test]
+    fn only_the_flowing_stacks_of_a_loaded_chunk_wake() {
+        let mut app = app();
+        let mut chunk = Chunk::filled(block("stone"));
+        for x in 1..15 {
+            for z in 1..15 {
+                for y in 4..12 {
+                    chunk.set(x, y, z, BlockState::AIR);
+                    chunk.set_to_fluid(IVec3::new(x as i32, y as i32, z as i32), block("water"));
+                }
+            }
+        }
+        for (a, b) in [((1, 1, 1), (2, 1, 1)), ((13, 1, 13), (12, 1, 13))] {
+            chunk.set(a.0, a.1, a.2, BlockState::AIR);
+            chunk.set(b.0, b.1, b.2, BlockState::AIR);
+            chunk.set_to_fluid(
+                IVec3::new(a.0 as i32, a.1 as i32, a.2 as i32),
+                block("water"),
+            );
+        }
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        app.update();
+        let active = app.world().resource::<FluidSim>().sim.active();
+        assert!(active < 10, "{active} woken");
     }
 
     /// A pond draining through a gap in its side goes down steadily as it's

@@ -108,6 +108,8 @@ impl Voxels<'_, '_> {
 
     /// Puts `block`, whose voxel's state is `state`, at `pos`.
     fn put(&mut self, pos: IVec3, block: VoxelBlock, state: BlockState) -> bool {
+        // (How what's above lies now, to tell whether that changes.)
+        let lay_above = self.lies_on_its_own(pos + IVec3::Y);
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
             .map
@@ -133,6 +135,11 @@ impl Voxels<'_, '_> {
             chunk.start_fluid_at(local, fluid_after, room);
         }
         self.touched(pos);
+        // What it holds and what lies on it may lie differently now.
+        if self.redraw(pos, true, None) {
+            self.touched_within(pos, MARGIN);
+        }
+        self.redraw_above(pos, lay_above);
         self.changes.write(VoxelChanged {
             pos,
             before,
@@ -143,6 +150,8 @@ impl Voxels<'_, '_> {
         true
     }
 
+    /// Fills the voxel at a world position with the fluid `kind`, as
+    /// [`Voxels::set`] does with a fluid.
     fn fill(&mut self, pos: IVec3, kind: BlockState) -> bool {
         let Some(block) = self.get(pos) else {
             return false;
@@ -190,10 +199,13 @@ impl Voxels<'_, '_> {
 
     /// Sets the voxel at a world position to `state`, another state of the
     /// block it holds, as the engine does when properties it derives from
-    /// the world change. It isn't an edit: any fluid it holds is kept, and
-    /// it sends [`PropertiesUpdated`] rather than [`VoxelChanged`]. The
-    /// chunks that show it are remeshed, once a frame however many voxels
-    /// change. Returns whether it changed.
+    /// the world change. It isn't an edit: it sends [`PropertiesUpdated`]
+    /// rather than [`VoxelChanged`], and any fluid it holds is kept, as
+    /// much as the new state leaves room for (a stair turned into a corner
+    /// has less); what doesn't fit is displaced
+    /// ([`PropertiesUpdated::displaced`]), as a block placed in it would
+    /// displace it. The chunks that show it are remeshed, once a frame
+    /// however many voxels change. Returns whether it changed.
     pub fn update(&mut self, pos: IVec3, state: BlockState) -> bool {
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
@@ -209,11 +221,22 @@ impl Voxels<'_, '_> {
             return false;
         }
         chunk.bypass_change_detection().set_at(local, state);
+        let fluid = chunk.fluid_at(local);
         self.touched(pos);
+        // What the new state leaves no room for is displaced.
+        let room = self.content.state(state).fluid_room;
+        let displaced = fluid.and_then(|fluid| {
+            let over = fluid.amount.saturating_sub(room);
+            (over > 0).then(|| {
+                self.set_fluid(pos, VoxelFluid::of(fluid.kind, room));
+                VoxelFluid::of(fluid.kind, over)
+            })?
+        });
         self.updates.write(PropertiesUpdated {
             pos,
             before,
             after: state,
+            displaced,
         });
         true
     }
@@ -233,6 +256,8 @@ impl Voxels<'_, '_> {
     }
 
     fn change_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>, by_flow: bool) -> bool {
+        // (How what's above lies now, to tell whether that changes.)
+        let lay_above = self.lies_on_its_own(pos + IVec3::Y);
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
             .map
@@ -252,11 +277,19 @@ impl Voxels<'_, '_> {
         );
         let room = self.content.state(chunk.at(local)).fluid_room;
         let chunk = chunk.bypass_change_detection();
-        if chunk.set_fluid_at(local, fluid, room) {
+        let drawn_before = chunk.fluid_step_at(local);
+        let drawn = chunk.set_fluid_at(local, fluid, room);
+        // It may lie on its own fluid, and the fluid above it on it.
+        let fresh = before
+            .zip(fluid)
+            .is_none_or(|(before, after)| before.kind != after.kind);
+        let redrawn = self.redraw(pos, fresh, Some(drawn_before));
+        if drawn || redrawn {
             // A fluid voxel decides the flow on faces further away than
             // its own neighbours' (see `meshing::scroll`).
             self.touched_within(pos, MARGIN);
         }
+        self.redraw_above(pos, lay_above);
         self.fluid_changes.write(FluidChanged {
             pos,
             by_flow,
@@ -264,6 +297,68 @@ impl Voxels<'_, '_> {
             after: fluid,
         });
         true
+    }
+
+    /// Draws the fluid at `pos` again as it lies, with no height drawn
+    /// before to stick to, as a chunk just loaded needs where it meets the
+    /// chunks around it (within a chunk, [`Chunk::redraw_fluid_lying_on_itself`]
+    /// does it). The chunks that show it are remeshed if it's drawn
+    /// differently, which it returns.
+    pub fn redraw_loaded(&mut self, pos: IVec3) -> bool {
+        let redrawn = self.redraw(pos, true, None);
+        if redrawn {
+            self.touched_within(pos, MARGIN);
+        }
+        redrawn
+    }
+
+    /// Draws the fluid above `pos` again, once `pos` has changed, as it now
+    /// lies: afresh if it lay on its own fluid before (`lay`) and no longer
+    /// does, or the other way round, since the height it was drawn at then
+    /// says nothing about how it lies now.
+    fn redraw_above(&mut self, pos: IVec3, lay: bool) {
+        let above = pos + IVec3::Y;
+        let fresh = self.lies_on_its_own(above) != lay;
+        if self.redraw(above, fresh, None) {
+            self.touched_within(above, MARGIN);
+        }
+    }
+
+    /// Draws the fluid at `pos` again, as it lies (see
+    /// [`Chunk::redraw_fluid_at`]): on a full voxel of itself, or not.
+    /// Returns whether it's drawn differently.
+    fn redraw(&mut self, pos: IVec3, fresh: bool, drawn: Option<u16>) -> bool {
+        let on_its_own = self.lies_on_its_own(pos);
+        let (coord, local) = ChunkCoord::split(pos);
+        let Some(mut chunk) = self
+            .map
+            .get(coord)
+            .and_then(|entity| self.chunks.get_mut(entity).ok())
+        else {
+            return false;
+        };
+        let room = self.content.state(chunk.at(local)).fluid_room;
+        chunk
+            .bypass_change_detection()
+            .redraw_fluid_at(local, room, on_its_own, fresh, drawn)
+    }
+
+    /// Whether the fluid at `pos` lies on a full voxel of itself, each in a
+    /// voxel with a whole block's room.
+    fn lies_on_its_own(&self, pos: IVec3) -> bool {
+        let whole = |block: BlockState| self.content.state(block).fluid_room == FULL_FLUID;
+        match (
+            self.get_with_fluid(pos),
+            self.get_with_fluid(pos - IVec3::Y),
+        ) {
+            (Some((block, Some(here))), Some((below_block, Some(below)))) => {
+                here.kind == below.kind
+                    && below.amount == FULL_FLUID
+                    && whole(block)
+                    && whole(below_block)
+            }
+            _ => false,
+        }
     }
 
     /// Marks the chunks that show the voxel at `pos` changed, so they're
@@ -306,6 +401,186 @@ mod tests {
             .insert_resource(fixture().clone());
         let entity = insert_chunk(&mut app, IVec3::ZERO, chunk);
         (app, entity)
+    }
+
+    /// Setting fluid draws it as it lies: a sliver on a full voxel of its
+    /// own fluid at no height, across a chunk's bottom too, and back a
+    /// step up once what it lay on is no longer full.
+    #[test]
+    fn fluid_is_drawn_as_it_lies_on_what_is_below() {
+        let (mut app, _) = voxels_app(Chunk::default());
+        insert_chunk(&mut app, IVec3::NEG_Y, Chunk::default());
+        let water = block("water");
+        let step_at = |app: &mut App, pos: IVec3| {
+            app.world_mut()
+                .run_system_once(move |chunks: Query<(&ChunkCoord, &Chunk)>| {
+                    let (coord, local) = ChunkCoord::split(pos);
+                    let (_, chunk) = chunks.iter().find(|(c, _)| **c == coord).unwrap();
+                    chunk.fluid_step_at(local)
+                })
+                .unwrap()
+        };
+        let set = |app: &mut App, pos: IVec3, amount: u16| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.set_fluid(pos, VoxelFluid::of(water, amount))
+                })
+                .unwrap();
+        };
+        // Within the chunk, and over its bottom face.
+        for below in [IVec3::new(4, 4, 4), IVec3::new(4, -1, 4)] {
+            let sliver = below + IVec3::Y;
+            set(&mut app, below, FULL_FLUID);
+            set(&mut app, sliver, 4);
+            assert_eq!(step_at(&mut app, sliver), 0, "on water at {below}");
+            // What it lies on drains a little: the sliver shows again.
+            set(&mut app, below, 900);
+            assert_eq!(step_at(&mut app, sliver), 1, "on 900 at {below}");
+            set(&mut app, below, FULL_FLUID);
+            assert_eq!(step_at(&mut app, sliver), 0, "full again at {below}");
+        }
+    }
+
+    /// A sliver that has just arrived on a pond is drawn at its nearest
+    /// height (none for 30 units, under half a step), not held at the
+    /// step it was first drawn at; and setting a block under a sliver, or
+    /// in its voxel, draws it again as it now lies.
+    #[test]
+    fn blocks_set_around_a_sliver_draw_it_again() {
+        let (mut app, _) = voxels_app(Chunk::default());
+        let water = block("water");
+        let (below, sliver) = (IVec3::new(4, 4, 4), IVec3::new(4, 5, 4));
+        let step_at = |app: &mut App, pos: IVec3| {
+            app.world_mut()
+                .run_system_once(move |chunks: Query<&Chunk>| {
+                    chunks.single().unwrap().fluid_step_at(pos)
+                })
+                .unwrap()
+        };
+        let run = |app: &mut App, edit: Box<dyn Fn(&mut Voxels) + Send + Sync>| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| edit(&mut voxels))
+                .unwrap();
+        };
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set_fluid(below, VoxelFluid::of(water, FULL_FLUID));
+            }),
+        );
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set_fluid(sliver, VoxelFluid::of(water, 30));
+            }),
+        );
+        assert_eq!(step_at(&mut app, sliver), 0, "fresh, at its nearest");
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set(below, block("stone"));
+            }),
+        );
+        assert_eq!(step_at(&mut app, sliver), 1, "on stone, it shows");
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set(below, water);
+            }),
+        );
+        assert_eq!(step_at(&mut app, sliver), 0, "on water again");
+        // Shown on stone, then a plant set in its voxel, which leaves it a
+        // whole block's room: drawn again, at no height.
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set(below, block("stone"));
+            }),
+        );
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set(below, water);
+            }),
+        );
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set(sliver, block("daisy"));
+            }),
+        );
+        assert_eq!(step_at(&mut app, sliver), 0, "under a plant");
+        run(
+            &mut app,
+            Box::new(move |v| {
+                v.set(sliver, slab("slab(planks)", "bottom"));
+            }),
+        );
+        assert!(step_at(&mut app, sliver) > 0, "in a slab's room, it shows");
+    }
+
+    /// A sliver on a pond holds the height it's drawn at while its amount
+    /// changes within six tenths of a step of it: 30 units, drawn at no
+    /// height, then 34 (over half a step, under six tenths) still at none.
+    #[test]
+    fn a_sliver_set_again_holds_its_height() {
+        let (mut app, _) = voxels_app(Chunk::default());
+        let water = block("water");
+        let (below, sliver) = (IVec3::new(4, 4, 4), IVec3::new(4, 5, 4));
+        let set = |app: &mut App, pos: IVec3, amount: u16| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.set_fluid(pos, VoxelFluid::of(water, amount))
+                })
+                .unwrap();
+        };
+        let step_at = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(move |chunks: Query<&Chunk>| {
+                    chunks.single().unwrap().fluid_step_at(sliver)
+                })
+                .unwrap()
+        };
+        set(&mut app, below, FULL_FLUID);
+        set(&mut app, sliver, 30);
+        assert_eq!(step_at(&mut app), 0);
+        set(&mut app, sliver, 34);
+        assert_eq!(step_at(&mut app), 0, "held");
+        set(&mut app, sliver, 40);
+        assert_eq!(step_at(&mut app), 1, "past six tenths");
+    }
+
+    /// A sliver drawn again because what it lies on changed remeshes the
+    /// chunks that show it: here the chunk above, two voxels away, which
+    /// the change below doesn't reach.
+    #[test]
+    fn a_sliver_drawn_again_remeshes_what_shows_it() {
+        let (mut app, _) = voxels_app(Chunk::default());
+        insert_chunk(&mut app, IVec3::Y, Chunk::default());
+        let water = block("water");
+        let (below, sliver) = (IVec3::new(4, 13, 4), IVec3::new(4, 14, 4));
+        let changed = app.world_mut().register_system(
+            |chunks: Query<(&ChunkCoord, Ref<Chunk>)>| -> Vec<IVec3> {
+                let mut changed: Vec<IVec3> = chunks
+                    .iter()
+                    .filter(|(_, chunk)| chunk.is_changed())
+                    .map(|(coord, _)| coord.0)
+                    .collect();
+                changed.sort_by_key(|c| c.y);
+                changed
+            },
+        );
+        let set = |app: &mut App, pos: IVec3, amount: u16| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.set_fluid(pos, VoxelFluid::of(water, amount))
+                })
+                .unwrap();
+            app.world_mut().run_system(changed).unwrap()
+        };
+        set(&mut app, below, FULL_FLUID);
+        set(&mut app, sliver, 30);
+        assert_eq!(set(&mut app, below, 900), [IVec3::ZERO, IVec3::Y]);
     }
 
     /// Setting a voxel's fluid remeshes the chunks that show it only when

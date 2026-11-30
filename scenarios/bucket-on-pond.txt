@@ -1,0 +1,30 @@
+# A bucket poured onto a full pond: a block of water poured onto the middle
+# of an 8×8 pond two deep spreads over the whole pond, a few thousandths of
+# a block a column, and shows as no patch on it (fluid lying on a full
+# voxel of itself is drawn at its nearest height). The pond sits in a
+# stone platform in the sky, its surface flush with the stone. `fluids`
+# before and after shows none made or lost.
+# Run: cargo headless scenarios/bucket-on-pond.txt
+camera 30 254 44 0 -45
+settle
+wait 5
+fill 18 245 22 42 247 42 stone                            # the platform
+fill 18 248 22 42 254 42 air                              # and clear air above it
+fill 26 246 28 33 247 35 water                            # the pond, flush with the stone
+wait 60
+fluids
+screenshot target/scenarios/bucket-on-pond/0-pond.png
+wait 1
+pour 29 248 31 water 1                                    # a bucket onto its middle
+wait 20
+screenshot target/scenarios/bucket-on-pond/1-poured.png
+wait 280
+fluids
+inspect FluidStats
+screenshot target/scenarios/bucket-on-pond/2-settled.png
+# Low over the surface, looking across it: a patch a sixteenth high would
+# show its edge.
+wait 1
+camera 29.5 248.6 38 0 -12
+wait 2
+screenshot target/scenarios/bucket-on-pond/3-low.png

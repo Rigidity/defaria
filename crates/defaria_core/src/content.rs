@@ -630,6 +630,10 @@ pub const FULL_FLUID: u16 = 1000;
 pub struct Fluid {
     /// Flow steps a second.
     pub rate: f32,
+    /// How fast it flows: the most that passes through an opening, in
+    /// blocks a second for each block of it that's wet; and how quickly a
+    /// body of it levels.
+    pub speed: f32,
     /// The most that falls into the cell below in a step, at least 1.
     pub fall: u16,
     /// The thinnest layer that spreads onto dry ground.
