@@ -43,8 +43,9 @@ const UNIT: i64 = FULL_FLUID as i64;
 /// as it's deep: a lake 100 across and three deep levels whole.)
 pub const REACH: usize = 32_768;
 
-/// The most cells levelled in a step, in all: past it, the bodies a step
-/// touched move only through their openings until a later step.
+/// The most cells of big bodies' regions levelled in a step: past it,
+/// the big bodies a step touched move only through their openings until a
+/// later step. (Bodies that fit in a region always level.)
 pub const MOST_A_STEP: usize = REACH;
 
 /// The longest run of narrow columns that's a gap, not part of the bodies
@@ -116,7 +117,7 @@ fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) 
 }
 
 /// Finds the body of `kind` the stack with its floor at `start` is part
-/// of, out to about [`REACH`] cells, nearest first, leaving out the stacks
+/// of, out to about `reach` cells, nearest first, leaving out the stacks
 /// in `taken` (levelled already this step); `None` if it's a single
 /// column.
 fn find(
@@ -125,6 +126,7 @@ fn find(
     start: IVec3,
     taken: &HashSet<IVec3>,
     plan: &mut Plan,
+    reach: usize,
 ) -> Option<Found> {
     let first = column(cells, kind, plan, start)?;
     let mut index: HashMap<IVec3, usize> = HashMap::from([(first.floor, 0)]);
@@ -172,7 +174,7 @@ fn find(
                 }
                 let next = match index.get(&other.floor) {
                     Some(&next) => next,
-                    None if found.cells >= REACH => {
+                    None if found.cells >= reach => {
                         found.frontier.push(other);
                         continue;
                     }
@@ -502,7 +504,7 @@ pub fn would_level(
     if let Some(&levels) = plan.levels.get(&floor) {
         return levels;
     }
-    let Some(found) = find(cells, kind, floor, &HashSet::new(), plan) else {
+    let Some(found) = find(cells, kind, floor, &HashSet::new(), plan, REACH) else {
         plan.levels.insert(floor, false);
         return false;
     };
@@ -539,9 +541,6 @@ pub fn level_bodies(
     let mut plan = Plan::default();
     let mut levelled_cells = 0;
     for start in starts {
-        if levelled_cells >= MOST_A_STEP {
-            break;
-        }
         let Some(stack) = plan.stack(cells, kind, start) else {
             continue;
         };
@@ -549,12 +548,23 @@ pub fn level_bodies(
         if taken.contains(&start) {
             continue;
         }
-        let Some(found) = find(cells, kind, start, &taken, &mut plan) else {
+        let Some(found) = find(cells, kind, start, &taken, &mut plan, REACH) else {
             taken.insert(start);
             continue;
         };
+        // Regions of big bodies (the sea, a big lake) count toward the
+        // step's limit, and past it wait for a later step; a body that fits
+        // in a region always levels, so a breach in the sea doesn't stop a
+        // pond elsewhere levelling.
+        let big = !found.frontier.is_empty();
+        if big && levelled_cells >= MOST_A_STEP {
+            taken.extend(found.columns.iter().map(|c| c.floor));
+            continue;
+        }
         taken.extend(found.columns.iter().map(|c| c.floor));
-        levelled_cells += found.cells;
+        if big {
+            levelled_cells += found.cells;
+        }
         levelled.extend(level_found(&found, kind, share, fluid.ripple as i64, sea));
     }
     let mut done = Levelled::default();
@@ -1040,6 +1050,43 @@ mod tests {
             grid.amount(IVec3::new(255, 0, 100)) < 700,
             "the lake drains"
         );
+    }
+
+    /// A big body's region uses up a step's limit, but a pond elsewhere the
+    /// step touched still levels.
+    #[test]
+    fn a_pond_levels_beside_a_big_body_in_the_same_step() {
+        let mut grid = big_body(300);
+        let pond = [IVec3::new(400, 0, 0), IVec3::new(401, 0, 0)];
+        grid.open(pond[0], pond[1] + IVec3::Y);
+        grid.set(pond[0], Cell::Fluid(WATER, 700, FULL_FLUID));
+        grid.set(pond[1], Cell::Fluid(WATER, 300, FULL_FLUID));
+        let starts = [IVec3::ZERO, IVec3::new(299, 0, 299), pond[0]];
+        let done = level_bodies(&grid, WATER, &water(), starts, None);
+        assert!(
+            done.writes.iter().any(|(pos, _)| *pos == pond[0]),
+            "the pond levelled"
+        );
+    }
+
+    /// Another fluid's big body at the sea's level isn't the sea.
+    #[test]
+    fn only_the_seas_fluid_is_the_sea() {
+        let mut grid = big_body(300);
+        let lava = BlockState(2);
+        for x in 0..300 {
+            for z in 0..300 {
+                let pos = IVec3::new(x, 0, z);
+                let amount = grid.amount(pos);
+                grid.set(pos, Cell::Fluid(lava, amount, FULL_FLUID));
+            }
+        }
+        let sea = Some(SeaLevel {
+            fluid: WATER,
+            surface: 525,
+        });
+        let done = level_bodies(&grid, lava, &water(), [IVec3::ZERO], sea);
+        assert_eq!((done.from_seas, done.into_seas), (0, 0));
     }
 
     /// Regions of a sea are counted in cells, not columns: one three deep

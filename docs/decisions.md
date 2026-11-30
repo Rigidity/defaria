@@ -2588,7 +2588,9 @@ along each axis instead cut winding trenches into gaps and made a gap
 turning a corner wide.) A body of more than `REACH` (32,768) cells, each
 column counting as at least two, levels a region of about that many at a
 time, the nearest to where the step touched it, at most `MOST_A_STEP`
-(one region's worth) a step: cells, not columns, since a column costs as
+(one region's worth) of big bodies' regions a step, while bodies that
+fit in a region always level (counting them too let a sea breach stop
+every pond elsewhere levelling): cells, not columns, since a column costs as
 much as it's deep, so a lake 100 across and 3 deep levels whole. If the
 body is the world's sea (the planet's sea fluid, standing at the
 planet's sea level just past the region, where it's undisturbed), it
@@ -2651,7 +2653,10 @@ settles, and agrees with `might_move`.
 - **Seas make and lose fluid.** A pump or a cut draws on the sea for
   free, and what's poured in is lost. Only water at the planet's sea
   level is a sea; a big lake elsewhere levels a region at a time,
-  slowly when it's much bigger than one.
+  slowly when it's much bigger than one. A big lake walled off from the
+  sea but standing exactly at sea level counts as the sea (an endless
+  spring), where one a block lower doesn't; telling them apart means
+  searching for the sea itself. Provisional, for the user.
 - **Big shallow bodies cost.** A flooded field 200 across, levelling a
   region of 16,000 columns a step, has a worst flow tick of about 60 ms
   (`main`: 10), though it drains into a pit 25 times as fast.

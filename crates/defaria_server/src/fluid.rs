@@ -534,6 +534,23 @@ mod tests {
         assert_eq!((stats.pushed_aside, stats.deleted), (0, 0));
     }
 
+    /// The simulation's sea is the planet's: its fluid, with its surface at
+    /// the planet's sea level (air below it is the sea), set as flow runs.
+    #[test]
+    fn the_sea_is_the_planets() {
+        let mut app = app();
+        for _ in 0..3 {
+            app.update();
+        }
+        let planet = fixture().planet().unwrap();
+        let expected = flow::pool::SeaLevel {
+            fluid: planet.sea.fluid,
+            surface: planet.sea.level as i64 * FULL_FLUID as i64,
+        };
+        assert_eq!(app.world().resource::<FluidSim>().sim.sea, Some(expected));
+        assert_eq!(sea_level(fixture()), Some(expected));
+    }
+
     /// A sliver on a chunk's bottom layer, lying on a pond's surface at the
     /// top of the chunk below, is drawn at no height once both have
     /// loaded, whichever loads first, as it is within a chunk; and the
