@@ -162,9 +162,11 @@ pub const AROUND: [IVec3; 6] = [
     IVec3::NEG_Z,
 ];
 
-/// The cells in a cell's layer two steps from it: when a cell gets fluid,
-/// the dry cells beside it may now have fluid on two sides (see
-/// `stack::surrounded`), and these hold the fluid on their other sides.
+/// The cells in a cell's layer two steps from it, which wake too when it
+/// changes: a link's flow depends on the stacks on both sides of the
+/// cells beside a cell, and the levels around a body's edge (without them
+/// the random-scene fuzz finds settled scenes `might_move` says would
+/// move).
 const NEAR_SIDES: [IVec3; 8] = [
     IVec3::new(2, 0, 0),
     IVec3::new(-2, 0, 0),
@@ -486,8 +488,9 @@ const LOOKS_PER_VISIT: usize = 8;
 /// frame. And [`Simulation::tick`] does at most a budget of work: a step
 /// that doesn't fit carries on in the next tick, so a big flood slows down
 /// rather than taking longer each frame. If a cell a step changes is
-/// changed by something else before the step is done, or unloads, the step
-/// is dropped and its cells step again.
+/// changed by something else before the step is done, the step's change is
+/// made on top of that one; if it can't be (a block put there, another
+/// fluid, the cell unloaded), the step is dropped and its cells step again.
 #[derive(Debug, Default)]
 pub struct Simulation {
     /// By fluid block, in order, so runs come out the same every time.
@@ -1546,6 +1549,44 @@ pub mod tests {
         assert!(got.iter().all(|&g| (g - got[0]).abs() < 0.003), "{got:?}");
     }
 
+    /// Through an opening a fluid passes at most its `speed` a second for
+    /// each block of it wet, a step: a column four deep beside an empty
+    /// one, with a speed of 2 blocks a second at 20 steps a second, gives
+    /// 400 units through the opening four high (not the quarter of the
+    /// difference, 1,000).
+    #[test]
+    fn an_opening_passes_at_most_the_fluids_speed() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(1, 3, 0));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(0, 3, 0));
+        let fluid = Fluid {
+            speed: 2.0,
+            ..water()
+        };
+        let mut plan = Plan::default();
+        let stack = plan.stack(&grid, WATER, IVec3::ZERO).unwrap();
+        plan.plan_stack(&grid, WATER, &fluid, stack);
+        let flows: Vec<i64> = plan.flows().iter().map(|p| p.flow.abs()).collect();
+        assert_eq!(flows, [400]);
+    }
+
+    /// A film on a ledge a cell from its edge, too thin to spread over dry
+    /// ground, still runs onto the edge's cell, beside the drop, and over.
+    #[test]
+    fn a_film_runs_off_a_ledge_beside_it() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(0, 1, 0), IVec3::new(3, 1, 0));
+        grid.open(IVec3::new(4, -3, 0), IVec3::new(4, 1, 0));
+        grid.set(IVec3::new(2, 1, 0), Cell::Fluid(WATER, 40, FULL_FLUID));
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::new(2, 1, 0));
+        settle(&mut grid, &mut sim, 400);
+        let fell: u32 = (-3..1)
+            .map(|y| grid.amount(IVec3::new(4, y, 0)) as u32)
+            .sum();
+        assert!(fell > 30, "{fell} ran off");
+    }
+
     /// A slab full of water on a full stack is a stack of its own: it
     /// levels with the water beside it through its own opening, and the
     /// full cell under it stays full.
@@ -2220,9 +2261,9 @@ pub mod tests {
     }
 
     /// Lava in three columns, the middle one capped by water: the lava
-    /// beside it, a little higher, can't creep in, and the scene settles.
+    /// beside it, a little higher, can't flow in, and the scene settles.
     #[test]
-    fn creeps_into_a_capped_stack_settle() {
+    fn lava_beside_a_capped_stack_settles() {
         let mut grid = Grid::default();
         grid.open(IVec3::ZERO, IVec3::new(2, 1, 0));
         let mut sim = Simulation::default();

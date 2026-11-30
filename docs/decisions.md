@@ -2592,19 +2592,21 @@ sea's level, the fluid to raise a column made and what's poured in over
 it lost, both counted
 (`FluidStats::from_seas`, `into_seas`, and the `fluids` report). It's
 the one place fluid is made or lost, as seas are in most games. The
-sea's level is the commonest surface just past the region, where the
-search stopped (where the sea is as it was, not drawn down by a cut or
-poured into), leaving out columns full to a ceiling (under a deck), or,
-if all of them are, the highest of those; it's
-remembered for each stack levelled (`Seas`, forgotten after a minute
-unvisited), and a region whose stacks remember different levels takes
-the highest, so a sea found at two levels ends at one. (A vote of the
-whole region let a deck over a sea, or a shallow lagoon dug beside it,
-set its level, drawing the sea down, and overlapping regions voting
-apart kept a two-level sea churning.) Within a sea's region only the
-group with the most columns at its level (or full to a ceiling below
-it) is the sea: a basin reached through a gap from it, and the gap,
-level as bodies of their own. Cells,
+sea's level is the highest of what's remembered for the region's stacks
+and of the surfaces just past the region, where the search stopped (where
+the sea is as it was, not drawn down by a cut or poured into), that an
+eighth of them stand at, leaving out columns full to a ceiling (under a
+deck); if none stands out, the commonest; if all are full to a ceiling,
+the highest of them. It's remembered for the stacks of the group that's
+the sea (`Seas`, forgotten after a minute unvisited), and only those.
+Within a sea's region the sea is the group with the most columns at its
+level (within a ripple), or full to a ceiling below it; a basin reached
+through a gap from it, a lower body the region reaches into, and the gap
+level as bodies of their own. (A vote of the whole region let a deck
+over a sea, or a shallow lagoon dug beside it, set its level, drawing the
+sea down; overlapping regions voting apart kept a two-level sea
+churning; and remembering a lower body's level for the whole region let
+it spread into the sea.) Cells,
 not columns, since a column costs as much as it's deep: a lake 100
 across and 3 deep levels whole, conserving. Levelling a sea's regions
 while conserving was tried first: a breach drew the region nearest it
@@ -2665,6 +2667,12 @@ settles, and agrees with `might_move`.
   places level only as far as `MOST_A_STEP` cells a step, and which
   depends on which stacks were woken; for water that's a ripple's
   difference at most, for lava up to its `ripple`.
+- **Spills spread thin.** Water on flat ground spreads until it's a
+  `film` thick (a sixteenth of a block for water) and stops: a tank of
+  400 blocks emptied onto a yard 61 across covers all of it, and a
+  waterfall off a lake floods the ground below. `main` left a round
+  puddle, its diffusion stalling at ripple-sized slopes. A thicker film
+  keeps spills tighter. Provisional, for the user.
 - **Thin sheets ooze.** A sheet of lava thinner than its `film` on a
   ledge runs over the edge at a quarter of what's above the lip a step,
   and stays active for a minute or so as it thins.

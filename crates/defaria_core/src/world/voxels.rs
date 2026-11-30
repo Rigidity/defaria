@@ -100,7 +100,7 @@ impl Voxels<'_, '_> {
         }
         self.touched(pos);
         // What it holds and what lies on it may lie differently now.
-        if self.redraw(pos, true) {
+        if self.redraw(pos, true, None) {
             self.touched_within(pos, MARGIN);
         }
         self.redraw_above(pos, lay_above);
@@ -226,12 +226,13 @@ impl Voxels<'_, '_> {
         );
         let room = self.content.state(chunk.at(local)).fluid_room;
         let chunk = chunk.bypass_change_detection();
+        let drawn_before = chunk.fluid_step_at(local);
         let drawn = chunk.set_fluid_at(local, fluid, room);
         // It may lie on its own fluid, and the fluid above it on it.
         let fresh = before
             .zip(fluid)
             .is_none_or(|(before, after)| before.kind != after.kind);
-        let redrawn = self.redraw(pos, fresh);
+        let redrawn = self.redraw(pos, fresh, Some(drawn_before));
         if drawn || redrawn {
             // A fluid voxel decides the flow on faces further away than
             // its own neighbours' (see `meshing::scroll`).
@@ -253,7 +254,7 @@ impl Voxels<'_, '_> {
     /// does it). The chunks that show it are remeshed if it's drawn
     /// differently, which it returns.
     pub fn redraw_loaded(&mut self, pos: IVec3) -> bool {
-        let redrawn = self.redraw(pos, true);
+        let redrawn = self.redraw(pos, true, None);
         if redrawn {
             self.touched_within(pos, MARGIN);
         }
@@ -267,7 +268,7 @@ impl Voxels<'_, '_> {
     fn redraw_above(&mut self, pos: IVec3, lay: bool) {
         let above = pos + IVec3::Y;
         let fresh = self.lies_on_its_own(above) != lay;
-        if self.redraw(above, fresh) {
+        if self.redraw(above, fresh, None) {
             self.touched_within(above, MARGIN);
         }
     }
@@ -275,7 +276,7 @@ impl Voxels<'_, '_> {
     /// Draws the fluid at `pos` again, as it lies (see
     /// [`Chunk::redraw_fluid_at`]): on a full voxel of itself, or not.
     /// Returns whether it's drawn differently.
-    fn redraw(&mut self, pos: IVec3, fresh: bool) -> bool {
+    fn redraw(&mut self, pos: IVec3, fresh: bool, drawn: Option<u16>) -> bool {
         let on_its_own = self.lies_on_its_own(pos);
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
@@ -288,7 +289,7 @@ impl Voxels<'_, '_> {
         let room = self.content.state(chunk.at(local)).fluid_room;
         chunk
             .bypass_change_detection()
-            .redraw_fluid_at(local, room, on_its_own, fresh)
+            .redraw_fluid_at(local, room, on_its_own, fresh, drawn)
     }
 
     /// Whether the fluid at `pos` lies on a full voxel of itself, each in a
@@ -465,6 +466,37 @@ mod tests {
             }),
         );
         assert!(step_at(&mut app, sliver) > 0, "in a slab's room, it shows");
+    }
+
+    /// A sliver on a pond holds the height it's drawn at while its amount
+    /// changes within six tenths of a step of it: 30 units, drawn at no
+    /// height, then 34 (over half a step, under six tenths) still at none.
+    #[test]
+    fn a_sliver_set_again_holds_its_height() {
+        let (mut app, _) = voxels_app(Chunk::default());
+        let water = block("water");
+        let (below, sliver) = (IVec3::new(4, 4, 4), IVec3::new(4, 5, 4));
+        let set = |app: &mut App, pos: IVec3, amount: u16| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.set_fluid(pos, VoxelFluid::of(water, amount))
+                })
+                .unwrap();
+        };
+        let step_at = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(move |chunks: Query<&Chunk>| {
+                    chunks.single().unwrap().fluid_step_at(sliver)
+                })
+                .unwrap()
+        };
+        set(&mut app, below, FULL_FLUID);
+        set(&mut app, sliver, 30);
+        assert_eq!(step_at(&mut app), 0);
+        set(&mut app, sliver, 34);
+        assert_eq!(step_at(&mut app), 0, "held");
+        set(&mut app, sliver, 40);
+        assert_eq!(step_at(&mut app), 1, "past six tenths");
     }
 
     /// A sliver drawn again because what it lies on changed remeshes the

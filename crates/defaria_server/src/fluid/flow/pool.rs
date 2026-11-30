@@ -19,7 +19,8 @@
 //!
 //! A body of more than [`REACH`] cells is a **sea**: it keeps its level. The
 //! region of about that many cells nearest where a step touched it moves
-//! toward the sea's level (the commonest surface height in the region),
+//! toward the sea's level (remembered for its stacks, or taken from just
+//! past the region, where the sea is undisturbed: see [`sea_level`]),
 //! the water to raise a column coming from nowhere and what's poured in
 //! over it going nowhere, both counted. So a breach in a sea fills the cut
 //! as fast as a pond fills a channel, and the sea stays flat, as seas are
@@ -335,29 +336,23 @@ impl Seas {
     }
 }
 
-/// The commonest surface among `columns`, leaving out those full to a
-/// ceiling (under a deck, say), which can't stand at the sea's level; ties
-/// to the higher.
-fn commonest<'a>(columns: impl IntoIterator<Item = &'a Column>) -> Option<i64> {
-    let mut counts: HashMap<i64, usize> = HashMap::new();
-    for column in columns {
-        if column.head < column.base + column.room {
-            *counts.entry(column.head).or_default() += 1;
-        }
-    }
-    counts
-        .into_iter()
-        .max_by_key(|&(head, count)| (count, head))
-        .map(|(head, _)| head)
+/// Whether `column` is full to a ceiling (under a deck, say): it can't
+/// stand at a sea's level, only below it.
+fn pinned(column: &Column) -> bool {
+    column.head >= column.base + column.room
 }
 
-/// The level of the sea `found` is a region of: the one `seas` remembers
-/// for its stacks, if it does (the highest, if they differ, so a sea
-/// found at two levels ends at one), and otherwise the commonest surface
-/// just past the region, where the sea is as it was (not where a step drew
-/// it down or poured into it), which `seas` then remembers.
-fn sea_level(found: &Found, seas: Option<&mut Seas>) -> i64 {
-    let remembered = seas.as_ref().and_then(|seas| {
+/// The level of the sea `found` is a region of: the highest of what
+/// `seas` remembers for its stacks and of the surfaces just past the
+/// region (where the sea is as it was, not where a step drew it down or
+/// poured into it) that at least an eighth of them stand at, leaving out
+/// those full to a ceiling; or, if none stands out, the commonest of
+/// those; or, if all of them are full to a ceiling, the highest. The
+/// highest, so a sea found at two levels, or joined to a lower body the
+/// region reaches into, ends at the sea's; never the region's own columns,
+/// which the step disturbed.
+fn sea_level(found: &Found, seas: Option<&Seas>) -> i64 {
+    let remembered = seas.and_then(|seas| {
         found
             .columns
             .iter()
@@ -365,19 +360,24 @@ fn sea_level(found: &Found, seas: Option<&mut Seas>) -> i64 {
             .map(|&(level, _)| level)
             .max()
     });
-    // (All of the frontier full to a ceiling, under a deck: the sea stands
-    // at least as high as the highest of it. Never the region's own
-    // columns, which the step disturbed.)
-    let level = remembered
-        .or_else(|| commonest(&found.frontier))
-        .or_else(|| found.frontier.iter().map(|c| c.head).max())
-        .unwrap_or(found.columns[0].head);
-    if let Some(seas) = seas {
-        let now = seas.step;
-        seas.levels
-            .extend(found.columns.iter().map(|c| (c.floor, (level, now))));
+    let mut counts: HashMap<i64, usize> = HashMap::new();
+    for column in found.frontier.iter().filter(|c| !pinned(c)) {
+        *counts.entry(column.head).or_default() += 1;
     }
-    level
+    let enough = counts.values().sum::<usize>().div_ceil(8).max(1);
+    let frontier = counts
+        .iter()
+        .filter(|&(_, &count)| count >= enough)
+        .map(|(&head, _)| head)
+        .max()
+        .or_else(|| {
+            counts
+                .iter()
+                .max_by_key(|&(&head, &count)| (count, head))
+                .map(|(&head, _)| head)
+        })
+        .or_else(|| found.frontier.iter().map(|c| c.head).max());
+    remembered.max(frontier).unwrap_or(found.columns[0].head)
 }
 
 /// Moves each of `group`, part of a sea, `share` of the way to the sea's
@@ -399,12 +399,18 @@ fn toward_sea(columns: &[&Column], level: i64, share: f32) -> Option<Vec<i64>> {
 /// The new surface of each column of `found` that moves this step, a share
 /// `share` of the way, and whether it moved toward a sea's level (making
 /// or losing fluid) rather than its own body's.
-fn level_found(found: &Found, share: f32, seas: Option<&mut Seas>) -> Vec<(Column, i64, bool)> {
-    let level = (!found.frontier.is_empty()).then(|| sea_level(found, seas));
+fn level_found(
+    found: &Found,
+    share: f32,
+    ripple: i64,
+    seas: Option<&mut Seas>,
+) -> Vec<(Column, i64, bool)> {
+    let level = (!found.frontier.is_empty()).then(|| sea_level(found, seas.as_deref()));
     let groups = groups(found);
     // The sea itself is the group (but gaps) with the most columns at its
-    // level, or full to a ceiling below it; the rest (a basin filling
-    // through a gap from it, the gap) level as bodies of their own.
+    // level (within a ripple), or full to a ceiling below it; the rest (a
+    // basin filling through a gap from it, a lower body the region reaches
+    // into, the gap) level as bodies of their own.
     let sea_group = level.and_then(|level| {
         groups
             .iter()
@@ -414,13 +420,24 @@ fn level_found(found: &Found, share: f32, seas: Option<&mut Seas>) -> Vec<(Colum
                 let at_level = members
                     .iter()
                     .map(|&m| found.columns[m])
-                    .filter(|c| c.head >= level || c.head == c.base + c.room)
+                    .filter(|c| (c.head - level).abs() <= ripple || (pinned(c) && c.head < level))
                     .count();
                 (i, at_level, members.len())
             })
+            .filter(|&(_, at_level, _)| at_level > 0)
             .max_by_key(|&(_, at_level, size)| (at_level, size))
             .map(|(i, ..)| i)
     });
+    // Its level is remembered for its stacks, and only its.
+    if let (Some(level), Some(group), Some(seas)) = (level, sea_group, seas) {
+        let now = seas.step;
+        seas.levels.extend(
+            groups[group]
+                .0
+                .iter()
+                .map(|&m| (found.columns[m].floor, (level, now))),
+        );
+    }
     let mut moved = Vec::new();
     for (i, (members, _)) in groups.iter().enumerate() {
         let columns: Vec<&Column> = members.iter().map(|&i| &found.columns[i]).collect();
@@ -537,7 +554,7 @@ pub fn would_level(
         plan.levels.insert(floor, false);
         return false;
     };
-    let levels = !level_found(&found, share(fluid), None).is_empty();
+    let levels = !level_found(&found, share(fluid), fluid.ripple as i64, None).is_empty();
     plan.levels
         .extend(found.columns.iter().map(|c| (c.floor, levels)));
     levels
@@ -587,7 +604,12 @@ pub fn level_bodies(
         };
         taken.extend(found.columns.iter().map(|c| c.floor));
         levelled_cells += found.cells;
-        levelled.extend(level_found(&found, share, Some(&mut *seas)));
+        levelled.extend(level_found(
+            &found,
+            share,
+            fluid.ripple as i64,
+            Some(&mut *seas),
+        ));
     }
     let mut done = Levelled::default();
     for (column, head, sea) in levelled {
@@ -937,6 +959,79 @@ mod tests {
             &mut Seas::default(),
         );
         assert_eq!(done.from_seas, 0, "nothing made in the basin");
+    }
+
+    /// A sea at 800 beside a lower body at 100, `across` wide, joined by a
+    /// gap or along a whole side.
+    fn sea_beside_a_lower_body(wide: bool, across: i32) -> Grid {
+        let mut grid = big_body(200);
+        for x in 0..200 {
+            for z in 0..200 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 800, FULL_FLUID));
+            }
+        }
+        let joins = if wide { 0..200 } else { 100..101 };
+        for z in joins {
+            let pos = IVec3::new(200, 0, z);
+            grid.open(pos, pos + IVec3::Y);
+            grid.set(pos, Cell::Fluid(WATER, 400, FULL_FLUID));
+        }
+        grid.open(IVec3::new(201, 0, 0), IVec3::new(200 + across, 1, 199));
+        for x in 201..201 + across {
+            for z in 0..200 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 100, FULL_FLUID));
+            }
+        }
+        grid
+    }
+
+    /// A region in the lower body behind a gap from a sea remembers the
+    /// lower body's level for its own stacks only: a region from the sea's
+    /// side after it doesn't draw the sea down to it.
+    #[test]
+    fn a_lower_body_by_a_sea_doesnt_set_the_seas_level() {
+        // (The lower body bigger than a region too.)
+        let grid = sea_beside_a_lower_body(false, 200);
+        let mut seas = Seas::default();
+        level_bodies(&grid, WATER, &water(), [IVec3::new(320, 0, 100)], &mut seas);
+        let done = level_bodies(&grid, WATER, &water(), [IVec3::new(195, 0, 100)], &mut seas);
+        assert_eq!(done.into_seas, 0, "the sea isn't drawn down");
+    }
+
+    /// A sea joined along a whole side to a lower body, touched only at the
+    /// lower body's far end, fills it toward the sea's level, the sea
+    /// staying where it was; what the ticks report the seas made is what
+    /// the world gained.
+    #[test]
+    fn a_sea_joined_wide_to_a_lower_body_fills_it() {
+        let mut grid = sea_beside_a_lower_body(true, 60);
+        let before: i64 = grid.total(WATER) as i64;
+        let mut sim = super::super::Simulation::default();
+        for x in 250..260 {
+            for z in 90..110 {
+                sim.wake(&grid, IVec3::new(x, 0, z));
+            }
+        }
+        let (mut made, mut lost) = (0, 0);
+        for _ in 0..100 {
+            let report = sim.tick(&mut grid, super::super::tests::fluids, 0.05, usize::MAX);
+            (made, lost) = (made + report.from_seas, lost + report.into_seas);
+        }
+        assert_eq!(grid.amount(IVec3::new(100, 0, 100)), 800, "the sea stayed");
+        assert_eq!(
+            grid.amount(IVec3::new(199, 0, 100)),
+            800,
+            "even beside the join"
+        );
+        assert!(
+            grid.amount(IVec3::new(255, 0, 100)) > 400,
+            "the lower body fills"
+        );
+        assert_eq!(
+            grid.total(WATER) as i64 - before,
+            made as i64 - lost as i64,
+            "counted"
+        );
     }
 
     /// Regions of a sea are counted in cells, not columns: one three deep

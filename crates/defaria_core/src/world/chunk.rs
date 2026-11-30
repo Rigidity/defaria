@@ -162,19 +162,22 @@ impl Chunk {
     /// pond's surface, not a sixteenth above it; anything else is drawn at
     /// least a step high, as [`Chunk::set_fluid_at`] draws it. A `fresh`
     /// voxel (its fluid just arrived, or just loaded) has no height drawn
-    /// before to stick to.
+    /// before to stick to; otherwise it sticks to `drawn`, the height it
+    /// was drawn at before its fluid changed (if it was set since), or the
+    /// one it's drawn at now.
     pub fn redraw_fluid_at(
         &mut self,
         pos: IVec3,
         room: u16,
         on_its_own: bool,
         fresh: bool,
+        drawn: Option<u16>,
     ) -> bool {
         let Some(fluid) = self.fluid_at(pos) else {
             return false;
         };
         let amount = filled(fluid.amount, room);
-        let before = self.fluid_step_at(pos);
+        let before = drawn.unwrap_or_else(|| self.fluid_step_at(pos));
         // (Drawn at no height before, it lay on its own fluid: elsewhere it
         // shows, so it's drawn afresh.)
         let step = match (on_its_own && room == FULL_FLUID, fresh || before == 0) {
@@ -210,7 +213,7 @@ impl Chunk {
             .collect();
         for pos in lying {
             let room = room(self.at(pos));
-            self.redraw_fluid_at(pos, room, true, true);
+            self.redraw_fluid_at(pos, room, true, true, None);
         }
     }
 
@@ -552,12 +555,12 @@ mod tests {
         chunk.fill_fluid_at(below, block("water"));
         chunk.set_fluid_at(pos, VoxelFluid::of(block("water"), 4), FULL_FLUID);
         assert_eq!(chunk.fluid_step_at(pos), 1, "drawn as any fluid, at first");
-        assert!(chunk.redraw_fluid_at(pos, FULL_FLUID, true, false));
+        assert!(chunk.redraw_fluid_at(pos, FULL_FLUID, true, false, None));
         assert_eq!(chunk.fluid_step_at(pos), 0);
-        assert!(chunk.redraw_fluid_at(pos, FULL_FLUID, false, false));
+        assert!(chunk.redraw_fluid_at(pos, FULL_FLUID, false, false, None));
         assert_eq!(chunk.fluid_step_at(pos), 1);
         // In a slab's room it's never drawn at no height.
-        chunk.redraw_fluid_at(pos, FULL_FLUID / 2, true, false);
+        chunk.redraw_fluid_at(pos, FULL_FLUID / 2, true, false, None);
         assert_eq!(chunk.fluid_step_at(pos), 1);
     }
 
