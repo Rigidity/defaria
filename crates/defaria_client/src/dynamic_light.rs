@@ -93,8 +93,8 @@ fn light_the_held_item(
     let levels = player.as_ref().and_then(|player| {
         let (_, hotbar, active, inventory, mode) = **player;
         let item = hotbar.item(*active)?;
-        let creative = mode.is_none_or(|mode| mode.is_creative());
-        if !creative && inventory.is_none_or(|inventory| inventory.count(item) == 0) {
+        let mode = mode.copied().unwrap_or_default();
+        if !defaria_core::game_mode::has_one(mode, inventory, item) {
             return None;
         }
         let state = hotbar.block(*active, &content)?;
