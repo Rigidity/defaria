@@ -3,6 +3,39 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Dynamic lights spread on the client, a box each, every time they move a block (2026-11-29)
+
+**Context.** Moving lights (a torch in hand) aren't baked into the
+chunks' light: the shader lights each pixel from the nearest
+`MAX_DYNAMIC_LIGHTS` directly, a light's level less its distance.
+Until now they shone through walls.
+
+**Decision.** The client spreads each drawn light through the voxels
+around it by block light's own step (`LightTable::step_cost`, shared
+with the server's flood fill), within a box 32 voxels a side, and keeps
+each voxel's *detour*: how much more the light lost getting there than
+the straight line along the axes, or that it doesn't get there. The
+boxes go to the shader in a storage buffer (half a megabyte with every
+light drawn), which takes the detour off the light's level less its
+straight distance, blended across a face toward its neighbours only
+ever darker. A light is spread again when it moves into another voxel,
+its levels change, or a chunk its box covers changes or loads; about a
+millisecond and a half each in a dev build, on the main thread.
+
+**What's wrong with it.** Light crossing a voxel border recomputes the
+whole box and uploads every light's again, and every chunk change near
+a light (water flowing, say) does too, so many moving lights near
+flowing water cost several milliseconds a frame. The detour is a whole
+number of levels a voxel, so the edge of a shadow is as blocky as
+block light's, smoothed only across a face. Lights past the nearest
+`MAX_DYNAMIC_LIGHTS` aren't drawn at all.
+
+**What should replace it.** Spreading on a task, or only the part of
+the box a change touches; uploading only the boxes that changed (a
+buffer with a slot per light, written in place); and, if shadows need
+to be sharper, the detour at the corners of each voxel rather than its
+middle.
+
 ## Day and night: colours through the day, no sun, no relighting (2026-11-29)
 
 **Context.** A planet's `sky` gives its day's length and the sky's and

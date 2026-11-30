@@ -91,6 +91,10 @@ pub struct VoxelMaterial {
     /// The model face table ([`ModelFaces::words`]).
     #[storage(4, read_only, visibility(vertex))]
     pub faces: Handle<ShaderBuffer>,
+    /// Where each of `lighting`'s dynamic lights reaches, in order: a box
+    /// of detours each (`dynamic_light::Reach`, see `dynamic_light`).
+    #[storage(5, read_only, visibility(fragment))]
+    pub reach: Handle<ShaderBuffer>,
     /// Opaque, cut out (alpha to coverage, with holes where the texture is
     /// transparent) or blended.
     pub alpha_mode: AlphaMode,
@@ -124,6 +128,9 @@ pub struct GpuDynamicLight {
     pub position: Vec4,
     /// Red, green and blue light levels, as for block light; `w` is unused.
     pub levels: Vec4,
+    /// The voxel at the corner of its box in the material's `reach`, the
+    /// box after the one before it; `w` is unused.
+    pub origin: IVec4,
 }
 
 impl Material for VoxelMaterial {
@@ -284,6 +291,13 @@ impl FromWorld for BlockMaterial {
         let animations = world.resource::<Assets<ShaderBuffer>>().reserve_handle();
         // Until the table's first built.
         let faces = world.resource::<Assets<ShaderBuffer>>().reserve_handle();
+        // No lights yet: a word, as a binding can't be empty.
+        let reach = world
+            .resource_mut::<Assets<ShaderBuffer>>()
+            .add(ShaderBuffer::new(
+                vec![0u32],
+                RenderAssetUsages::RENDER_WORLD,
+            ));
         let mut materials = world.resource_mut::<Assets<VoxelMaterial>>();
         let mut add = |alpha_mode| {
             materials.add(VoxelMaterial {
@@ -291,6 +305,7 @@ impl FromWorld for BlockMaterial {
                 lighting: default(),
                 animations: animations.clone(),
                 faces: faces.clone(),
+                reach: reach.clone(),
                 alpha_mode,
             })
         };
@@ -462,6 +477,7 @@ mod tests {
         assert!(shader.contains("@binding(2) var<uniform> lighting: Lighting"));
         assert!(shader.contains("@binding(3) var<storage, read> animations: array<Animation>"));
         assert!(shader.contains("@binding(4) var<storage, read> faces: array<ModelFace>"));
+        assert!(shader.contains("@binding(5) var<storage, read> reach: array<u32>"));
         // The packed vertex's fields, where the mesher puts them.
         use crate::meshing::{model_faces, packed};
         let constants = packed::FIELDS.iter().map(|(name, field)| {

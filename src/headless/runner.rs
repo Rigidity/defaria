@@ -385,7 +385,8 @@ fn run_script(
             Command::Camera { .. }
             | Command::Lookups { .. }
             | Command::ReloadMods
-            | Command::PlayerLight(_) => runner.world_commands.push(command),
+            | Command::PlayerLight(_)
+            | Command::Light(_) => runner.world_commands.push(command),
             Command::Server { line, command } => runner.to_send.push((line, command)),
             Command::Memory => runner.memory_report = true,
             Command::Type(text) => {

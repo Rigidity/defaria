@@ -1,0 +1,23 @@
+# Dynamic lights stopped by walls, as block light is: a light put on one
+# side of a stone wall with a doorway in it, in a sealed room in the air so
+# nothing else lights it, seen from the other side, where only what the
+# doorway lets through is lit; and a table of slabs it shines down on,
+# whose top it lights and whose underside stays dark.
+# Run: cargo headless scenarios/dynamic-light-walls.txt
+mods test-mods                     # the engine's test content
+wait 5
+fill 40 40 40 60 50 60 stone       # the shell
+fill 41 41 41 59 49 59 air         # hollowed out
+fill 50 41 41 50 49 59 stone       # a wall across the room
+fill 50 41 49 50 43 50 air         # with a doorway in it
+fill 43 43 51 47 43 55 stone_slab[half=bottom]  # a table of slabs
+fill 43 41 51 43 42 51 planks      # on legs
+fill 47 41 55 47 42 55 planks
+light 46.5 44.5 46.5 14 12 8       # a torch-coloured light by the wall
+camera 58.5 47.5 52.5 70 -30       # the other side, looking back at the doorway
+wait 2
+screenshot target/scenarios/dynamic-light-walls/0-through-the-doorway.png
+wait 1
+camera 42.5 42 58.5 -25 -5         # low, looking under the table at the light
+wait 2
+screenshot target/scenarios/dynamic-light-walls/1-under-the-table.png

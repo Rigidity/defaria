@@ -51,16 +51,16 @@ pub mod sky;
 use bevy::{platform::collections::HashSet, prelude::*};
 
 use defaria_core::light::{
-    CHANNELS, ChunkLight, Light, LightSystems, MAX_LIGHT, SKY, SkyLight, part_full_dim,
+    CHANNELS, ChunkLight, LightSystems, LightTable, MAX_LIGHT, SKY, SkyLight,
 };
 use defaria_core::{
-    content::{BlockState, Content},
+    content::BlockState,
     world::{
         Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, RemeshChunks, VoxelChanged,
         VoxelFluid,
     },
 };
-pub use propagate::{ChunkStore, LightQueue, LightTable, light_alone};
+pub use propagate::{ChunkStore, LightQueue, light_alone};
 use sky::Sky;
 
 pub struct LightPlugin;
@@ -226,19 +226,13 @@ pub fn propagate_light(
     }
 }
 
-impl FromWorld for LightTable {
-    fn from_world(world: &mut World) -> Self {
-        Self::new(world.resource::<Content>())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::patch_app;
     use bevy::ecs::system::RunSystemOnce;
     use defaria_core::{
-        content::{BlockState, block, fixture},
+        content::{BlockState, Content, block, fixture},
         testing::{ChunkMapPlugin, test_content},
         world::{CHUNK_SIZE, Voxels},
     };
