@@ -2249,6 +2249,37 @@ pub mod tests {
         assert!(full > 0.7, "a widened trench {full} full");
     }
 
+    /// A cut dug beside the sea down below its bed fills to the sea's level
+    /// as fast as the sea can level into it: the sea's edge above the drop
+    /// isn't a heap of fallen water to it.
+    #[test]
+    fn a_cut_below_the_seas_bed_fills_from_it() {
+        let mut grid = Grid::default();
+        // The sea four deep on a bed at y 10, and a cut beside it to y 0.
+        grid.open(IVec3::new(0, 10, 0), IVec3::new(199, 15, 199));
+        flood(&mut grid, IVec3::new(0, 10, 0), IVec3::new(199, 13, 199));
+        let cut = (IVec3::new(200, 0, 85), IVec3::new(229, 15, 114));
+        grid.open(cut.0, cut.1);
+        let mut sim = Simulation {
+            sea: Some(pool::SeaLevel {
+                fluid: WATER,
+                surface: 14_000,
+            }),
+            ..default()
+        };
+        for z in 0..200 {
+            for y in 10..14 {
+                sim.wake(&grid, IVec3::new(199, y, z));
+            }
+        }
+        for _ in 0..12 * 64 {
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+        }
+        // 30 by 30, 14 deep to the sea's level.
+        let filled = blocks_in(&grid, cut.0, cut.1);
+        assert!(filled > 0.9 * 12_600.0, "{filled} blocks in the cut");
+    }
+
     /// A pond filled well over its brim overflows onto the ground around
     /// it: what keeps waves in doesn't keep it from rising out.
     #[test]

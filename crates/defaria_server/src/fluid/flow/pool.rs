@@ -45,7 +45,8 @@ pub const REACH: usize = 32_768;
 
 /// The most cells of big bodies' regions levelled in a step: past it,
 /// the big bodies a step touched move only through their openings until a
-/// later step. (Bodies that fit in a region always level.)
+/// later step, and bodies are looked for only to [`SMALL`]: those that
+/// fit level still; bigger ones wait their turn.
 pub const MOST_A_STEP: usize = REACH;
 
 /// How far a body is looked for once a step has levelled [`MOST_A_STEP`]:
@@ -76,6 +77,9 @@ struct Column {
     /// Whether there's a drop beside its top cell: open space a fluid there
     /// would fall into.
     drop: bool,
+    /// Whether it's a heap of fallen fluid: a block or more higher than
+    /// open space beside its bottom.
+    heap: bool,
 }
 
 /// A body (or the region of one levelled at a time) found from a stack.
@@ -103,22 +107,19 @@ impl Column {
     }
 }
 
-/// The column of the stack holding `pos`, if there's one that stands as a
-/// body would: not a heap of fluid fallen onto the ground, a block or more
-/// higher than open space beside its bottom, which spreads through its
-/// links as it falls apart (a pool joining it to the lake it falls from
-/// would pour the lake into it, piling it higher).
+/// The column of the stack holding `pos`, if there's one. It may be a
+/// heap of fluid fallen onto the ground, a block or more higher than open
+/// space beside its bottom, which a body (but the sea) leaves out: it
+/// spreads through its links as it falls apart (a lake levelled with the
+/// heap under its waterfall poured itself into it, piling it higher).
 fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) -> Option<Column> {
     let stack = plan.stack(cells, kind, pos)?;
     let stack = plan.stack_at(stack);
     let open = |pos: IVec3| matches!(cells.cell(pos), Some(Cell::Open(_)));
     let bottom = stack.floor.y..(stack.floor.y + 2).min(stack.top);
-    if bottom
+    let heap = bottom
         .flat_map(|y| SIDES.map(|side| stack.floor.with_y(y) + side))
-        .any(open)
-    {
-        return None;
-    }
+        .any(open);
     let top = stack.floor.with_y(stack.top);
     let drop = SIDES
         .iter()
@@ -141,6 +142,7 @@ fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) 
         head: stack.surface,
         room: ceiling as i64 * UNIT - base,
         drop,
+        heap,
     })
 }
 
@@ -403,7 +405,7 @@ fn level_found(
                     .any(|c| (c.head - sea.surface).abs() <= ripple)
         })
         .map(|sea| sea.surface);
-    let groups = groups(found);
+    let groups = groups(found, level.is_some());
     // The sea itself is the group (but gaps) with the most columns at its
     // level (within a ripple), or full to a ceiling below it; the rest (a
     // basin filling through a gap from it, a lower body the region reaches
@@ -455,21 +457,32 @@ fn share(fluid: &Fluid) -> f32 {
 /// narrow columns, see [`SHORT`]) and the rest apart, each group joined
 /// through its own kind, each with whether it's a gap. Groups of a single
 /// column are left out.
-fn groups(found: &Found) -> Vec<(Vec<usize>, bool)> {
+fn groups(found: &Found, heaps: bool) -> Vec<(Vec<usize>, bool)> {
+    // Heaps are left out (but for the sea), so they join nothing either.
+    let left_out = |i: usize| !heaps && found.columns[i].heap;
+    let neighbours: Vec<Vec<usize>> = (0..found.columns.len())
+        .map(|i| {
+            found.neighbours[i]
+                .iter()
+                .copied()
+                .filter(|&next| !left_out(next))
+                .collect()
+        })
+        .collect();
     // Narrow: not a corner of any two by two square of the body's columns
     // (neighbours along each axis that share another neighbour). A
     // trench's turns and side pockets aren't wide, a pond's edge is.
     let at = |i: usize| found.columns[i].floor;
     let narrow: Vec<bool> = (0..found.columns.len())
         .map(|i| {
-            let around = &found.neighbours[i];
+            let around = &neighbours[i];
             !around.iter().any(|&a| {
                 around.iter().any(|&b| {
                     at(a).x != at(b).x
                         && at(a).z != at(b).z
-                        && found.neighbours[a]
+                        && neighbours[a]
                             .iter()
-                            .any(|&c| c != i && found.neighbours[b].contains(&c))
+                            .any(|&c| c != i && neighbours[b].contains(&c))
                 })
             })
         })
@@ -480,7 +493,7 @@ fn groups(found: &Found) -> Vec<(Vec<usize>, bool)> {
         let mut seen = HashSet::from([seed]);
         let mut queue = vec![seed];
         while let Some(here) = queue.pop() {
-            for &next in &found.neighbours[here] {
+            for &next in &neighbours[here] {
                 if gap[next] == gap[seed] && seen.insert(next) {
                     members.push(next);
                     queue.push(next);
@@ -494,7 +507,7 @@ fn groups(found: &Found) -> Vec<(Vec<usize>, bool)> {
     let mut gap = narrow.clone();
     let mut looked = vec![false; found.columns.len()];
     for seed in 0..found.columns.len() {
-        if !narrow[seed] || looked[seed] {
+        if !narrow[seed] || looked[seed] || left_out(seed) {
             continue;
         }
         let run = joined(&narrow, seed);
@@ -509,7 +522,7 @@ fn groups(found: &Found) -> Vec<(Vec<usize>, bool)> {
     let mut grouped = vec![false; found.columns.len()];
     let mut groups = Vec::new();
     for seed in 0..found.columns.len() {
-        if grouped[seed] {
+        if grouped[seed] || left_out(seed) {
             continue;
         }
         let members = joined(&gap, seed);
@@ -660,6 +673,7 @@ mod tests {
             head,
             room: UNIT,
             drop: false,
+            heap: false,
         }
     }
 

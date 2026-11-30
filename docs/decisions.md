@@ -2616,9 +2616,11 @@ whole ocean; and taking any big body as a sea made a lake on a plateau an
 endless spring. Levelling a sea's regions while conserving left a basin
 4 blocks deep with cliffs by a breach for minutes. A
 column standing a block or more above open space beside its bottom is a
-heap of fallen fluid, not part of a body: a pool joined to the lake a
-waterfall came from poured the lake into the heap under it, which piled
-seven high over its basin's rim. A narrow run with a drop beside its
+heap of fallen fluid, not part of a body (but the sea's: a sea fills
+what's below its level, so a cut dug below the sea's bed fills as fast
+as the sea levels, where leaving the heaps out slowed a breach six
+times): a pool joined to the lake a waterfall came from poured the lake
+into the heap under it, which piled seven high over its basin's rim. A narrow run with a drop beside its
 top (a wall's top) is a gap however long: what runs along it falls off
 it. A
 column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
@@ -2659,8 +2661,11 @@ settles, and agrees with `might_move`.
   step, and each column moved steps again, so a lake 100 across keeps its
   whole surface active while it feeds a channel, saturating the tick
   budget: it fills one 60 long in 12 to 20 s, against 7 s for a lake 30
-  across (40 s for one 100 across and 5 deep). Not waking the columns
-  inside a body was tried, but a body could then stop part-way levelled.
+  across (40 s for one 100 across and 5 deep). A lake 130 across opened
+  into a quarry dug below its bed fills it slower than `main` at first
+  (136 blocks at 5 s against 334; 834 at 30 s against 899), with flow
+  ticks up to 90 ms. Not waking the columns inside a body was tried, but
+  a body could then stop part-way levelled.
 - **Seas make and lose fluid.** A pump or a cut draws on the sea for
   free, and what's poured in is lost. Only water at the planet's sea
   level is a sea; a big lake elsewhere levels a region at a time,
