@@ -22,7 +22,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::{
     net::ServerMessage,
     player::{EYE_HEIGHT, SIZE, SNEAK_EYE_HEIGHT},
-    replication::{Kind, Pose, SNAPSHOT_INTERVAL},
+    replication::{HandLight, Kind, Pose, SNAPSHOT_INTERVAL},
 };
 
 use crate::{net::FromServer, session::GameState};
@@ -341,6 +341,11 @@ fn take_entities(
             ServerMessage::Despawn(id) => {
                 if let Some(entity) = ids.0.remove(id) {
                     commands.entity(entity).despawn();
+                }
+            }
+            ServerMessage::HandLight { id, light } => {
+                if let Some(&entity) = ids.0.get(id) {
+                    commands.entity(entity).insert(HandLight(*light));
                 }
             }
             ServerMessage::Snapshot { time, entities } => {

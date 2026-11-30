@@ -32,6 +32,7 @@ use reach::{REACH_CENTRE, REACH_SIZE, Reach, spread};
 
 use crate::{
     fly_camera::EyeView,
+    replication::Replica,
     voxel_material::{
         BlockMaterial, GpuDynamicLight, LightingUniform, MAX_DYNAMIC_LIGHTS, VoxelMaterial,
     },
@@ -39,10 +40,11 @@ use crate::{
 use defaria_core::{
     content::Content,
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
+    hotbar::{ActiveSlot, Hotbar, item_light},
     inventory::Inventory,
     light::{LightTable, Lit, SkyLight},
-    player::{EYE_HEIGHT, LocalPlayer},
+    player::{EYE_HEIGHT, LocalPlayer, SIZE},
+    replication::HandLight,
     world::{Chunk, ChunkCoord, ChunkMap},
 };
 
@@ -51,7 +53,7 @@ pub struct DynamicLightPlugin;
 impl Plugin for DynamicLightPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SkyLight>()
-            .add_systems(Update, light_the_held_item)
+            .add_systems(Update, (light_the_held_item, light_the_replicas_hands))
             .add_systems(
                 PostUpdate,
                 // After transforms propagate, so lights are drawn where
@@ -104,13 +106,8 @@ fn light_the_held_item(
 ) {
     let levels = player.as_ref().and_then(|player| {
         let (_, hotbar, active, inventory, mode) = **player;
-        let item = hotbar.item(*active)?;
         let mode = mode.copied().unwrap_or_default();
-        if !defaria_core::game_mode::has_one(mode, inventory, item) {
-            return None;
-        }
-        let state = hotbar.block(*active, &content)?;
-        let light = content.state(state).light;
+        let light = item_light(&content, hotbar, *active, inventory, mode);
         (light != [0; 3]).then(|| Vec3::from_array(light.map(f32::from)))
     });
     let mut current = lights.iter_mut();
@@ -132,6 +129,49 @@ fn light_the_held_item(
         }
         (None, Some((entity, _))) => commands.entity(entity).despawn(),
         (None, None) => {}
+    }
+}
+
+/// Marks the light another player's hand gives off: a child of its
+/// replica, at its eyes.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct ReplicaHandLight;
+
+/// Lights the world around other players from what their hands give off
+/// ([`HandLight`], as the server says): a [`ReplicaHandLight`] at a
+/// replica's eyes while it's any, changed with it.
+fn light_the_replicas_hands(
+    mut commands: Commands,
+    hands: Query<(Entity, &HandLight, Option<&Children>), (With<Replica>, Changed<HandLight>)>,
+    mut lights: Query<&mut DynamicLight, With<ReplicaHandLight>>,
+) {
+    for (replica, hand, children) in &hands {
+        let current = children
+            .into_iter()
+            .flatten()
+            .copied()
+            .find(|child| lights.contains(*child));
+        let levels = Vec3::from_array(hand.0.map(f32::from));
+        match (hand.0 != [0; 3], current) {
+            (true, Some(light)) => {
+                if let Ok(mut light) = lights.get_mut(light) {
+                    light.levels = levels;
+                }
+            }
+            (true, None) => {
+                commands.spawn((
+                    Name::new("Replica Hand Light"),
+                    ReplicaHandLight,
+                    DynamicLight { levels, on: true },
+                    // From the figure's middle, where it's drawn.
+                    Transform::from_xyz(0.0, (EYE_HEIGHT - SIZE.y / 2.0) as f32, 0.0),
+                    ChildOf(replica),
+                ));
+            }
+            (false, Some(light)) => commands.entity(light).despawn(),
+            (false, None) => {}
+        }
     }
 }
 

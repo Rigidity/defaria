@@ -22,7 +22,20 @@ pub const SNAPSHOT_INTERVAL: f64 = 1.0 / 20.0;
 /// An entity clients are shown, and what kind it is.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
+#[require(HandLight)]
 pub struct Replicated(pub Kind);
+
+/// The red, green and blue light (0 to 15 each, as a block's `light`) a
+/// replicated entity's hand gives off: for a player, the item in it's
+/// (`hotbar::item_light`). The server keeps it and sends it to the clients
+/// that see the entity
+/// ([`ServerMessage::HandLight`](crate::net::ServerMessage::HandLight)) as
+/// it comes into range and when it changes; a client puts it on the
+/// entity's replica, which lights the world around it from its eyes
+/// (`defaria_client::dynamic_light`).
+#[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct HandLight(pub [u8; 3]);
 
 /// What kind of entity a replicated one is: what a client draws.
 #[derive(
