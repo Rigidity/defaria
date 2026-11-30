@@ -171,7 +171,8 @@ changes.
    quickly enough to watch) and `joined` (wait until joining a server is
    done, and print how it went) and `connect-timeout` (how long a server
    being joined has to answer) and `player-light` (a light in the
-   player's hand, until lights are items). `fill`, `pour`, `put`, `hotbar`, `give`,
+   player's hand, apart from the item it holds, whose block's light
+   the hand gives off too). `fill`, `pour`, `put`, `hotbar`, `give`,
    `random-ticks`, `evaporation`, `fluids`, `network` and `time` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as

@@ -1,0 +1,50 @@
+// A torch on a wall: the floor torch's stick leaning 22.5 degrees out
+// from the block's north side, its foot against the wall 3.5/16 up. The
+// torch turns it to face the other walls.
+// Written by scripts/torch-models.py: change that and run it again.
+{
+  slots: { all: null, side: "all", top: "all", bottom: "all" },
+  // It covers no side and you walk through it; the crosshair picks a box
+  // around it.
+  occludes: [],
+  collision: [],
+  target: [{ from: [0.375, 0.13233, 0], to: [0.625, 0.88259, 0.42192] }],
+  faces: [
+    { texture: "side", vertices: [
+      { pos: [0.5625, 0.19483, 0.12024], uv: [0.4375, 1] },
+      { pos: [0.5625, 0.24267, 0.00476], uv: [0.5625, 1] },
+      { pos: [0.5625, 0.82009, 0.24393], uv: [0.5625, 0.375] },
+      { pos: [0.5625, 0.77226, 0.35942], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "side", vertices: [
+      { pos: [0.4375, 0.24267, 0.00476], uv: [0.4375, 1] },
+      { pos: [0.4375, 0.19483, 0.12024], uv: [0.5625, 1] },
+      { pos: [0.4375, 0.77226, 0.35942], uv: [0.5625, 0.375] },
+      { pos: [0.4375, 0.82009, 0.24393], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "side", vertices: [
+      { pos: [0.4375, 0.19483, 0.12024], uv: [0.4375, 1] },
+      { pos: [0.5625, 0.19483, 0.12024], uv: [0.5625, 1] },
+      { pos: [0.5625, 0.77226, 0.35942], uv: [0.5625, 0.375] },
+      { pos: [0.4375, 0.77226, 0.35942], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "side", vertices: [
+      { pos: [0.5625, 0.24267, 0.00476], uv: [0.4375, 1] },
+      { pos: [0.4375, 0.24267, 0.00476], uv: [0.5625, 1] },
+      { pos: [0.4375, 0.82009, 0.24393], uv: [0.5625, 0.375] },
+      { pos: [0.5625, 0.82009, 0.24393], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "top", vertices: [
+      { pos: [0.4375, 0.77226, 0.35942], uv: [0.4375, 0.5] },
+      { pos: [0.5625, 0.77226, 0.35942], uv: [0.5625, 0.5] },
+      { pos: [0.5625, 0.82009, 0.24393], uv: [0.5625, 0.375] },
+      { pos: [0.4375, 0.82009, 0.24393], uv: [0.4375, 0.375] },
+    ] },
+    { texture: "bottom", vertices: [
+      { pos: [0.4375, 0.24267, 0.00476], uv: [0.4375, 1] },
+      { pos: [0.5625, 0.24267, 0.00476], uv: [0.5625, 1] },
+      { pos: [0.5625, 0.19483, 0.12024], uv: [0.5625, 0.875] },
+      { pos: [0.4375, 0.19483, 0.12024], uv: [0.4375, 0.875] },
+    ] },
+  ],
+}

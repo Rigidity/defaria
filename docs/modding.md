@@ -379,6 +379,12 @@ block, so a level-15 colour reaches 14 blocks and colours shift as they
 fade. A block that gives off light is drawn fully lit. Variants can set
 `light` too; a later one replaces an earlier one's.
 
+Its item gives off the same light in the player's hand, while they have
+one (or play in creative): a torch lights the way as it's carried. The
+light is the state its item places, at the eyes, and moves with them
+without spreading through the blocks: it reaches as far as the levels
+say, through walls too (see `crates/defaria_client/src/dynamic_light.rs`).
+
 Light doesn't pass through a side a block covers (its model's
 `occludes`), going in or out, but it passes through every other side, and
 through every side of a see-through block (see [Rendering](#rendering)). So a
