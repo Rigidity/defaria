@@ -515,6 +515,9 @@ struct Queue {
     /// How many cells to visit each tick, to finish the step in time for
     /// the next one.
     per_tick: usize,
+    /// How many steps it has finished, to take turns by (see
+    /// `finish_step`).
+    rounds: u32,
 }
 
 /// A step under way.
@@ -731,9 +734,11 @@ impl Simulation {
                         step,
                         &mut queue.next,
                         sea,
+                        queue.rounds,
                         &mut changed,
                         &mut steps,
                     );
+                    queue.rounds = queue.rounds.wrapping_add(1);
                     reacted += steps.reacted;
                     steps.reacted = 0;
                 }
@@ -777,6 +782,7 @@ fn finish_step(
     mut step: Step,
     next: &mut HashSet<IVec3>,
     sea: Option<pool::SeaLevel>,
+    round: u32,
     changed: &mut Vec<IVec3>,
     report: &mut TickReport,
 ) {
@@ -799,6 +805,12 @@ fn finish_step(
     let mut into: Vec<IVec3> = step.changes.keys().copied().collect();
     into.sort_by_key(|p| (p.y, p.x, p.z));
     starts.extend(into);
+    // Started from a different place each step, so when big bodies use up
+    // a step's levelling (see `pool::MOST_A_STEP`), each gets its turn.
+    if !starts.is_empty() {
+        let turn = (round as usize).wrapping_mul(7919) % starts.len();
+        starts.rotate_left(turn);
+    }
     let levelled = pool::level_bodies(&layer, kind, fluid, starts, sea);
     for (pos, cell) in levelled.writes {
         change(&*cells, &mut step.changes, pos, cell);

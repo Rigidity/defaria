@@ -48,6 +48,11 @@ pub const REACH: usize = 32_768;
 /// later step. (Bodies that fit in a region always level.)
 pub const MOST_A_STEP: usize = REACH;
 
+/// How far a body is looked for once a step has levelled [`MOST_A_STEP`]:
+/// one that fits levels; a bigger one waits for a later step (which takes
+/// the bodies it touched in another order, see `flow::finish_step`).
+pub const SMALL: usize = REACH / 16;
+
 /// The longest run of narrow columns that's a gap, not part of the bodies
 /// it joins.
 pub const SHORT: usize = 3;
@@ -68,6 +73,9 @@ struct Column {
     head: i64,
     /// How much it can hold, in units, up to its ceiling.
     room: i64,
+    /// Whether there's a drop beside its top cell: open space a fluid there
+    /// would fall into.
+    drop: bool,
 }
 
 /// A body (or the region of one levelled at a time) found from a stack.
@@ -80,6 +88,9 @@ struct Found {
     /// If it's a region of a body bigger than [`REACH`] (a sea), the
     /// columns just past it, where the sea is as it was.
     frontier: Vec<Column>,
+    /// Whether it joins stacks a region levelled already this step took:
+    /// it's part of a bigger body.
+    bordered: bool,
 }
 
 impl Column {
@@ -92,10 +103,26 @@ impl Column {
     }
 }
 
-/// The column of the stack holding `pos`, if there's one.
+/// The column of the stack holding `pos`, if there's one that stands as a
+/// body would: not a heap of fluid fallen onto the ground, a block or more
+/// higher than open space beside its bottom, which spreads through its
+/// links as it falls apart (a pool joining it to the lake it falls from
+/// would pour the lake into it, piling it higher).
 fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) -> Option<Column> {
     let stack = plan.stack(cells, kind, pos)?;
     let stack = plan.stack_at(stack);
+    let open = |pos: IVec3| matches!(cells.cell(pos), Some(Cell::Open(_)));
+    let bottom = stack.floor.y..(stack.floor.y + 2).min(stack.top);
+    if bottom
+        .flat_map(|y| SIDES.map(|side| stack.floor.with_y(y) + side))
+        .any(open)
+    {
+        return None;
+    }
+    let top = stack.floor.with_y(stack.top);
+    let drop = SIDES
+        .iter()
+        .any(|&side| open(top + side) && open(top + side - IVec3::Y));
     let base = bottom_of(stack.floor.y, room_of(cells.cell(stack.floor)));
     // Its ceiling: up through open cells that take the fluid whole (not
     // through more fluid, which is falling, and would be written over).
@@ -113,6 +140,7 @@ fn column(cells: &impl CellView, kind: BlockState, plan: &mut Plan, pos: IVec3) 
         base,
         head: stack.surface,
         room: ceiling as i64 * UNIT - base,
+        drop,
     })
 }
 
@@ -135,6 +163,7 @@ fn find(
         neighbours: vec![Vec::new()],
         cells: first.cells(),
         frontier: Vec::new(),
+        bordered: false,
     };
     let mut queue = VecDeque::from([first]);
     while let Some(here_column) = queue.pop_front() {
@@ -169,7 +198,11 @@ fn find(
                 y = other.top.max(y) + 1;
                 // They meet above the higher of the two cells' blocks.
                 let low = bottom_of(there.y, room.min(here_room));
-                if other.head <= low || head <= low || taken.contains(&other.floor) {
+                if other.head <= low || head <= low {
+                    continue;
+                }
+                if taken.contains(&other.floor) {
+                    found.bordered = true;
                     continue;
                 }
                 let next = match index.get(&other.floor) {
@@ -465,9 +498,12 @@ fn groups(found: &Found) -> Vec<(Vec<usize>, bool)> {
             continue;
         }
         let run = joined(&narrow, seed);
+        // (One with a drop beside it, a wall's top, say, is a gap too: what
+        // runs along it falls off it.)
+        let drops = run.iter().any(|&i| found.columns[i].drop);
         for &i in &run {
             looked[i] = true;
-            gap[i] = run.len() <= SHORT;
+            gap[i] = run.len() <= SHORT || drops;
         }
     }
     let mut grouped = vec![false; found.columns.len()];
@@ -541,6 +577,9 @@ pub fn level_bodies(
     let mut plan = Plan::default();
     let mut levelled_cells = 0;
     for start in starts {
+        // Past the step's limit, bodies are looked for only a little way:
+        // those that fit level still, the rest (the big ones) wait.
+        let spent = levelled_cells >= MOST_A_STEP;
         let Some(stack) = plan.stack(cells, kind, start) else {
             continue;
         };
@@ -548,16 +587,17 @@ pub fn level_bodies(
         if taken.contains(&start) {
             continue;
         }
-        let Some(found) = find(cells, kind, start, &taken, &mut plan, REACH) else {
+        let reach = if spent { SMALL } else { REACH };
+        let Some(found) = find(cells, kind, start, &taken, &mut plan, reach) else {
             taken.insert(start);
             continue;
         };
-        // Regions of big bodies (the sea, a big lake) count toward the
-        // step's limit, and past it wait for a later step; a body that fits
-        // in a region always levels, so a breach in the sea doesn't stop a
-        // pond elsewhere levelling.
-        let big = !found.frontier.is_empty();
-        if big && levelled_cells >= MOST_A_STEP {
+        // Regions of big bodies (the sea, a big lake, or a part of one a
+        // region took already) count toward the step's limit, and past it
+        // wait for a later step; a small body levels anyway, so a breach in
+        // the sea doesn't stop a pond elsewhere levelling.
+        let big = !found.frontier.is_empty() || found.bordered;
+        if big && spent {
             taken.extend(found.columns.iter().map(|c| c.floor));
             continue;
         }
@@ -619,6 +659,7 @@ mod tests {
             base: 0,
             head,
             room: UNIT,
+            drop: false,
         }
     }
 
@@ -806,38 +847,31 @@ mod tests {
     }
 
     /// A sea column far below the sea's level rises at most [`MOST_ROOM`]
-    /// (four) cells a step, as a body's does: a patch beside a sea eight
-    /// deep holding half a block, levelling all the way in one step.
+    /// (four) cells a step, as a body's does: a patch on a ledge five up
+    /// beside a sea twenty deep, levelling all the way in one step.
     #[test]
     fn a_column_rises_into_a_sea_at_most_its_room_a_step() {
-        let mut grid = deep_body(200, 8);
-        let patch =
-            [(200, 100), (200, 101), (201, 100), (201, 101)].map(|(x, z)| IVec3::new(x, 0, z));
+        let mut grid = deep_body(60, 20);
+        let patch = [(60, 30), (60, 31), (61, 30), (61, 31)].map(|(x, z)| IVec3::new(x, 5, z));
         for pos in patch {
-            grid.open(pos, pos.with_y(8));
+            grid.open(pos, pos.with_y(30));
             grid.set(pos, Cell::Fluid(WATER, 500, FULL_FLUID));
         }
         let fluid = Fluid {
             speed: 4.0 * water().rate,
             ..water()
         };
-        let writes = level_bodies(
-            &grid,
-            WATER,
-            &fluid,
-            [patch[0]],
-            Some(SeaLevel {
-                fluid: WATER,
-                surface: 7525,
-            }),
-        )
-        .writes;
+        let sea = Some(SeaLevel {
+            fluid: WATER,
+            surface: 19_525,
+        });
+        let writes = level_bodies(&grid, WATER, &fluid, [patch[0]], sea).writes;
         let highest = writes
             .iter()
-            .filter(|(pos, cell)| pos.x == 200 && matches!(cell, Cell::Fluid(..)))
+            .filter(|(pos, cell)| pos.x == 60 && matches!(cell, Cell::Fluid(..)))
             .map(|(pos, _)| pos.y)
             .max();
-        assert_eq!(highest, Some(4), "{writes:?}");
+        assert_eq!(highest, Some(5 + 4), "{writes:?}");
     }
 
     /// A basin reached from a sea only through a gap one wide is a body of
@@ -1067,6 +1101,14 @@ mod tests {
             done.writes.iter().any(|(pos, _)| *pos == pond[0]),
             "the pond levelled"
         );
+        // The second big region, at the far corner, waits.
+        let far = IVec3::new(299, 0, 299);
+        assert!(
+            done.writes
+                .iter()
+                .all(|(pos, _)| pos.distance_squared(far) > 50 * 50),
+            "the far corner levelled too"
+        );
     }
 
     /// Another fluid's big body at the sea's level isn't the sea.
@@ -1087,6 +1129,89 @@ mod tests {
         });
         let done = level_bodies(&grid, lava, &water(), [IVec3::ZERO], sea);
         assert_eq!((done.from_seas, done.into_seas), (0, 0));
+    }
+
+    /// Water fallen down a cliff into a heap seven high, dry ground beside
+    /// its bottom, isn't a body the lake above joins: levelling doesn't
+    /// pour the lake into it (it spreads through its links).
+    #[test]
+    fn a_heap_under_a_fall_isnt_part_of_the_lake() {
+        let mut grid = Grid::default();
+        // The lake on the cliff top, its edge over the heap.
+        grid.open(IVec3::new(-3, 6, 0), IVec3::new(0, 10, 0));
+        for x in -3..=0 {
+            for y in 6..9 {
+                grid.set(
+                    IVec3::new(x, y, 0),
+                    Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+                );
+            }
+        }
+        // The heap at the cliff's foot, dry ground beyond it.
+        grid.open(IVec3::new(1, 0, 0), IVec3::new(4, 10, 0));
+        for y in 0..7 {
+            grid.set(
+                IVec3::new(1, y, 0),
+                Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+            );
+        }
+        let writes = level_bodies(&grid, WATER, &water(), [IVec3::new(-3, 6, 0)], None).writes;
+        assert!(writes.iter().all(|(pos, _)| pos.x != 1), "{writes:?}");
+    }
+
+    /// A run one wide along a wall's top, a drop on both sides of it, is a
+    /// gap however long: it doesn't level with the pond it runs from
+    /// (what runs along it falls off it).
+    #[test]
+    fn a_run_along_a_wall_top_is_a_gap() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(3, 1, 3));
+        for x in 0..4 {
+            for z in 0..4 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 900, FULL_FLUID));
+            }
+        }
+        let run: Vec<IVec3> = (4..10).map(|x| IVec3::new(x, 0, 1)).collect();
+        for &pos in &run {
+            grid.open(pos, pos + IVec3::Y);
+            grid.set(pos, Cell::Fluid(WATER, 100, FULL_FLUID));
+            for side in [IVec3::Z, IVec3::NEG_Z] {
+                grid.open(pos + side - IVec3::new(0, 3, 0), pos + side + IVec3::Y);
+            }
+        }
+        let writes = level_bodies(&grid, WATER, &water(), [IVec3::ZERO], None).writes;
+        assert!(
+            writes.iter().all(|(pos, _)| !run.contains(pos)),
+            "{writes:?}"
+        );
+    }
+
+    /// A big body touched at two far corners, more than a step's levelling
+    /// between them, one kept busy by a drain: they take turns, and the
+    /// other levels too.
+    #[test]
+    fn big_regions_take_turns() {
+        let mut grid = big_body(200);
+        // A shaft under the near corner, which it drains into all along.
+        grid.open(IVec3::new(0, -200, 0), IVec3::new(0, -1, 0));
+        let mut sim = super::super::Simulation::default();
+        for (x, z) in [(0, 0), (190, 190)] {
+            for dx in 0..10 {
+                for dz in 0..10 {
+                    sim.wake(&grid, IVec3::new(x + dx, 0, z + dz));
+                }
+            }
+        }
+        for _ in 0..40 {
+            sim.tick(&mut grid, super::super::tests::fluids, 0.05, usize::MAX);
+        }
+        // (Through its links alone it ends a few units uneven.)
+        let far: Vec<u16> = (190..200)
+            .flat_map(|x| (190..200).map(move |z| IVec3::new(x, 0, z)))
+            .map(|pos| grid.amount(pos))
+            .collect();
+        let (low, high) = (far.iter().min().unwrap(), far.iter().max().unwrap());
+        assert!(high - low <= 2, "the far corner levelled: {low} to {high}");
     }
 
     /// Regions of a sea are counted in cells, not columns: one three deep
@@ -1110,20 +1235,25 @@ mod tests {
         );
     }
 
-    /// A column rises at most [`MOST_ROOM`] (four) cells over its top in a step,
-    /// however far below the body's level it is: a pit a block deep beside
-    /// a column ten deep, levelling all the way in one step.
+    /// A column rises at most [`MOST_ROOM`] (four) cells over its top in a
+    /// step, however far below the body's level it is: a column a block
+    /// deep on a ledge five up, beside a column twenty deep walled below
+    /// the ledge, levelling all the way in one step.
     #[test]
     fn a_column_rises_at_most_its_room_a_step() {
         let mut grid = Grid::default();
-        grid.open(IVec3::ZERO, IVec3::new(1, 20, 0));
-        for y in 0..10 {
+        grid.open(IVec3::ZERO, IVec3::new(0, 20, 0));
+        grid.open(IVec3::new(1, 5, 0), IVec3::new(1, 30, 0));
+        for y in 0..20 {
             grid.set(
                 IVec3::new(0, y, 0),
                 Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
             );
         }
-        grid.set(IVec3::X, Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID));
+        grid.set(
+            IVec3::new(1, 5, 0),
+            Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+        );
         let fluid = Fluid {
             speed: 4.0 * water().rate,
             ..water()
@@ -1134,7 +1264,7 @@ mod tests {
             .filter(|(pos, cell)| pos.x == 1 && matches!(cell, Cell::Fluid(..)))
             .map(|(pos, _)| pos.y)
             .max();
-        assert_eq!(highest, Some(4), "{writes:?}");
+        assert_eq!(highest, Some(5 + 4), "{writes:?}");
         assert_eq!(added(&grid, &writes), 0);
     }
 

@@ -2588,9 +2588,14 @@ along each axis instead cut winding trenches into gaps and made a gap
 turning a corner wide.) A body of more than `REACH` (32,768) cells, each
 column counting as at least two, levels a region of about that many at a
 time, the nearest to where the step touched it, at most `MOST_A_STEP`
-(one region's worth) of big bodies' regions a step, while bodies that
-fit in a region always level (counting them too let a sea breach stop
-every pond elsewhere levelling): cells, not columns, since a column costs as
+(one region's worth) of big bodies' regions a step; past it, bodies are
+looked for only a short way (`SMALL`) and level if they fit and touch no
+region taken already, while big ones wait, and the step starts from a
+different place each time, so big regions take turns (counting small
+bodies let a sea breach stop every pond elsewhere levelling; looking for
+big ones in full past the limit made steps three times slower; and
+always starting in one place let one busy opening into the sea keep a
+basin at another from ever filling): cells, not columns, since a column costs as
 much as it's deep, so a lake 100 across and 3 deep levels whole. If the
 body is the world's sea (the planet's sea fluid, standing at the
 planet's sea level just past the region, where it's undisturbed), it
@@ -2610,6 +2615,12 @@ higher one's (a lake joined to it, a deck's displaced water) raise the
 whole ocean; and taking any big body as a sea made a lake on a plateau an
 endless spring. Levelling a sea's regions while conserving left a basin
 4 blocks deep with cliffs by a breach for minutes. A
+column standing a block or more above open space beside its bottom is a
+heap of fallen fluid, not part of a body: a pool joined to the lake a
+waterfall came from poured the lake into the heap under it, which piled
+seven high over its basin's rim. A narrow run with a drop beside its
+top (a wall's top) is a gap however long: what runs along it falls off
+it. A
 column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
 cells, and a column's room stops at fluid falling into it. A step spread over ticks whose cells change meanwhile (a film drying up)
 makes its change on top of theirs, keeping both, and is dropped only if
