@@ -180,6 +180,7 @@ pub fn show(ui: &mut Ui, script: &mut ScriptDoc, errors: &[(u32, String)], now: 
             };
             let response = ui.add(
                 TextEdit::multiline(&mut script.text)
+                    .id(egui::Id::new(("script", &script.file)))
                     .code_editor()
                     .desired_width(f32::INFINITY)
                     .desired_rows(lines.max(30))

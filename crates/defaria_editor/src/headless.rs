@@ -47,6 +47,8 @@
 //! - `errors <count>`: settle, then fail unless the loader finds that many
 //!   errors; `errors some` fails unless it finds at least one.
 //! - `print`: print the open file as it would be saved.
+//! - `expect <path> <json5>`: fail unless the open file has that value
+//!   there.
 //! - `screenshot <path>`: save the frame as a PNG (skipped with
 //!   `--no-render`).
 
@@ -111,6 +113,7 @@ pub enum Command {
     Key(egui::Key, egui::Modifiers),
     Errors(ErrorCount),
     Print,
+    Expect(Vec<Step>, Json),
     Screenshot(PathBuf),
 }
 
@@ -294,6 +297,12 @@ fn parse_command(line: &str) -> Result<Command, String> {
             ),
         }),
         "print" => Command::Print,
+        "expect" => {
+            let (path, value) = rest
+                .split_once(char::is_whitespace)
+                .ok_or("expect needs <path> <json5>")?;
+            Command::Expect(parse_path(path), Json::parse(value.trim())?)
+        }
         "screenshot" => Command::Screenshot(PathBuf::from(rest)),
         _ => return Err(format!("no command `{name}`")),
     })
@@ -515,6 +524,19 @@ fn execute(
         Command::Rename(name) => {
             let file = editor.open.clone().ok_or("no file is open")?;
             editor.rename(&file, &name)?;
+        }
+        Command::Expect(path, expected) => {
+            let doc = editor.current().ok_or("no file is open")?;
+            let value = doc.value.as_ref().map_err(Clone::clone)?;
+            let found = value.at(&path);
+            if found != Some(&expected) {
+                return Err(format!(
+                    "expected {} at {}, found {}",
+                    write::inline(&expected),
+                    crate::value::path_text(&path),
+                    found.map_or("nothing".into(), write::inline)
+                ));
+            }
         }
         Command::Print if editor.current_script().is_some() => {
             print!("{}", editor.current_script().unwrap().text);

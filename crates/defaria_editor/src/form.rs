@@ -104,6 +104,9 @@ enum RowAction {
 }
 
 impl Form<'_> {
+    /// The id of the field at `path`: the same however the page above it
+    /// changes, so a text field keeps the keyboard while typing makes an
+    /// error appear above the form (as typing a `{` does).
     fn id_of(&self, path: &[Step]) -> Id {
         self.id.with(path_text(path))
     }
@@ -391,7 +394,7 @@ impl Form<'_> {
             Shape::String => match value {
                 Json::String(text) => match (self.reference, self.refs) {
                     (Some(kind), Some(refs)) => self.reference(ui, kind, refs, text, path),
-                    _ => self.text(ui, text),
+                    _ => self.text(ui, text, path),
                 },
                 _ => self.wrong_type(ui, schema, value, "text"),
             },
@@ -420,7 +423,7 @@ impl Form<'_> {
         }
     }
 
-    fn text(&mut self, ui: &mut Ui, text: &mut String) {
+    fn text(&mut self, ui: &mut Ui, text: &mut String, path: &[Step]) {
         if let Some(mut rgb) = parse_color(text)
             && egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed()
         {
@@ -428,7 +431,11 @@ impl Form<'_> {
             self.changed = true;
         }
         self.changed |= ui
-            .add(TextEdit::singleline(text).desired_width(TEXT_WIDTH))
+            .add(
+                TextEdit::singleline(text)
+                    .id(self.id_of(path).with("text"))
+                    .desired_width(TEXT_WIDTH),
+            )
             .changed();
     }
 
@@ -443,7 +450,9 @@ impl Form<'_> {
         path: &[Step],
     ) {
         let resolved = refs.index.resolve(kind, text, refs.module);
-        let mut edit = TextEdit::singleline(text).desired_width(TEXT_WIDTH - 52.0);
+        let mut edit = TextEdit::singleline(text)
+            .id(self.id_of(path).with("text"))
+            .desired_width(TEXT_WIDTH - 52.0);
         if matches!(resolved, Resolved::Missing(_)) {
             edit = edit.text_color(ERROR);
         }
@@ -605,6 +614,7 @@ impl Form<'_> {
             .map_or_else(|| written.clone(), |(_, text)| text);
         let reads = Json::parse(&text);
         let mut edit = TextEdit::singleline(&mut text)
+            .id(id.with("text"))
             .desired_width(TEXT_WIDTH)
             .code_editor();
         if reads.is_err() {

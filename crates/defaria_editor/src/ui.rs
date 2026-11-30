@@ -270,6 +270,7 @@ fn file_list(
 ) {
     ui.add(
         TextEdit::singleline(&mut ui_state.search)
+            .id(Id::new("search files"))
             .hint_text("Search files")
             .desired_width(f32::INFINITY),
     );
@@ -437,6 +438,11 @@ enum NameField {
 fn new_name_field(ui: &mut Ui, adding: &mut Adding) -> NameField {
     let response = ui.add(
         TextEdit::singleline(&mut adding.name)
+            .id(Id::new((
+                "new file name",
+                &adding.module,
+                adding.kind.folder(),
+            )))
             .hint_text(format!("new {} name, then Enter", adding.kind.singular()))
             .desired_width(f32::INFINITY),
     );
@@ -659,6 +665,7 @@ fn open_file(
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let response = ui.add(
                     TextEdit::multiline(text)
+                        .id(Id::new(("json5", &file)))
                         .code_editor()
                         .desired_width(f32::INFINITY)
                         .desired_rows(30),
@@ -1086,7 +1093,7 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     let mut done = !editor.project.contains(file);
     let modal = egui::Modal::new(Id::new("rename")).show(ctx, |ui| {
         ui.label(format!("Rename {file}, and every reference to it, to:"));
-        let response = ui.add(TextEdit::singleline(name));
+        let response = ui.add(TextEdit::singleline(name).id(Id::new("rename")));
         response.request_focus();
         if let Some(error) = error {
             ui.label(RichText::new(error.as_str()).color(ERROR));
