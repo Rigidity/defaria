@@ -24,7 +24,7 @@ pub const COMBINED: &str = "combined";
 
 /// Between the names of a voxel's two halves where they're written down
 /// together, as a server command takes them:
-/// `defaria:stone_slab[half=bottom,…]+defaria:planks_slab[half=top,…]`.
+/// `slab(stone)[half=bottom]+slab(planks)[half=top]`.
 pub const PART_SEPARATOR: char = '+';
 
 /// The sides a voxel's first half can fill: the low side of each axis,

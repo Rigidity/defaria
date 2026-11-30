@@ -1636,7 +1636,7 @@ fn lit_from_front(mesh: &Mesh) -> Vec<(Vec<Vec3>, bool)> {
 fn faces_say_which_voxel_lights_them() {
     let mut chunk = Chunk::default();
     chunk.set(5, 5, 5, block("stone"));
-    chunk.set(8, 5, 5, block_with("stone_slab", &[("half", "bottom")]));
+    chunk.set(8, 5, 5, block_with("slab(stone)", &[("half", "bottom")]));
     let quads = lit_from_front(&mesh(&chunk, air));
     assert_eq!(quads.len(), 12);
     for (quad, front) in quads {
