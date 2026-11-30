@@ -61,6 +61,10 @@ pub struct EditorUi {
     pub pixels: PixelState,
     /// Textures drawn for previews.
     pub previews: Previews,
+    /// The 3D preview of a block.
+    pub preview: crate::preview3d::PreviewState,
+    /// The file the 3D preview was set up for.
+    preview_file: Option<FileRef>,
     /// Whether closing is waiting for unsaved changes to be dealt with.
     pub quitting: bool,
     /// Set once quitting is confirmed: the app should exit.
@@ -413,6 +417,14 @@ fn open_file(
     if file.kind() == FileKind::Image {
         return image_file(ui, editor, ui_state, &file, now);
     }
+    if matches!(file.kind(), FileKind::Def(DefKind::Blocks | DefKind::Items)) {
+        egui::Panel::right("preview")
+            .resizable(true)
+            .default_size(330.0)
+            .show(ui, |ui| preview_panel(ui, editor, ui_state, &file, now));
+    } else {
+        ui_state.preview.state = None;
+    }
     let Some(schema) = ui_state.schema(file.kind(), &file).cloned() else {
         ui.label(format!("{file} isn't a file the editor edits yet."));
         return;
@@ -604,6 +616,120 @@ fn open_file(
             editor.generation += 1;
         }
         _ => {}
+    }
+}
+
+/// A block's 3D preview, with which of its states and how they're laid
+/// out; or an item's icon, and its block's preview if it places one.
+fn preview_panel(ui: &mut Ui, editor: &Editor, ui_state: &mut EditorUi, file: &FileRef, now: f64) {
+    use crate::preview3d::Layout;
+    use defaria_core::content::{BlockState, StateName};
+
+    let (Some(content), Some(id)) = (
+        ui_state.checker.content().cloned(),
+        ui_state.refs(editor).id_of(file),
+    ) else {
+        ui.spinner();
+        return;
+    };
+    let fresh = ui_state.preview_file.as_ref() != Some(file);
+    ui_state.preview_file = Some(file.clone());
+    // The states it can show: a block's, or the block an item places.
+    let (states, icon): (Vec<BlockState>, Option<u32>) = match file.kind() {
+        FileKind::Def(DefKind::Blocks) => match content.block(&id) {
+            Some(block) => (
+                (block.first_state..block.first_state + block.state_count)
+                    .map(BlockState)
+                    .collect(),
+                None,
+            ),
+            None => (Vec::new(), None),
+        },
+        _ => match content
+            .default_item(&id)
+            .and_then(|item| content.item_state(item))
+        {
+            Some(info) => (info.block.into_iter().collect(), info.texture),
+            None => (Vec::new(), None),
+        },
+    };
+    let current = ui_state
+        .preview
+        .state
+        .filter(|state| states.contains(state));
+    if fresh || current.is_none() {
+        ui_state.preview.state = states.first().copied();
+        if file.kind() == FileKind::Def(DefKind::Blocks)
+            && let Some(block) = content.block(&id)
+        {
+            ui_state.preview.state = Some(block.default_state());
+        }
+    }
+    if let Some(texture) = icon.and_then(|i| content.textures.get(i as usize)) {
+        ui.label("Icon");
+        let frames = ui_state.previews.frames(editor, texture);
+        let frame = preview::frame_at(texture, frames.len(), now);
+        ui_state
+            .previews
+            .tile(ui, "item icon", &frames[frame], 64.0, 1);
+    }
+    let Some(state) = ui_state.preview.state else {
+        if icon.is_none() {
+            ui.label(RichText::new("Nothing to preview: the loader didn't make it.").weak());
+        }
+        return;
+    };
+    let name = |state: BlockState| {
+        let info = content.state(state);
+        if info.values.is_empty() {
+            "default".to_string()
+        } else {
+            StateName::new("", info.values.iter().cloned())
+                .to_string()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_string()
+        }
+    };
+    ui.horizontal(|ui| {
+        if states.len() > 1 {
+            ComboBox::from_id_salt("preview state")
+                .selected_text(name(state))
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    for option in &states {
+                        ui.selectable_value(
+                            &mut ui_state.preview.state,
+                            Some(*option),
+                            name(*option),
+                        );
+                    }
+                });
+        }
+        ComboBox::from_id_salt("preview layout")
+            .selected_text(ui_state.preview.layout.label())
+            .show_ui(ui, |ui| {
+                for layout in Layout::ALL {
+                    ui.selectable_value(&mut ui_state.preview.layout, layout, layout.label());
+                }
+            });
+    });
+    let Some(texture) = ui_state.preview.texture else {
+        return;
+    };
+    let size = ui.available_width().min(400.0);
+    let response = ui.add(
+        egui::Image::new((texture, egui::vec2(size, size))).sense(egui::Sense::click_and_drag()),
+    );
+    let response = response.on_hover_text("Drag to turn it, scroll to come closer");
+    if response.dragged() {
+        let delta = response.drag_delta();
+        ui_state.preview.yaw -= delta.x * 0.01;
+        ui_state.preview.pitch = (ui_state.preview.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
+    }
+    if response.hovered() {
+        let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+        ui_state.preview.distance = (ui_state.preview.distance - scroll * 0.01).clamp(1.5, 12.0);
     }
 }
 

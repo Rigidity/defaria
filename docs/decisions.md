@@ -23,6 +23,13 @@ comments and its own layout. `defaria_core` depends on `bevy_egui` in
 its `dev` feature only so every crate built alone compiles Bevy with the
 same features as the workspace.
 
+The 3D preview runs the client's own `MeshingPlugin` and
+`VoxelMaterialPlugin` in the editor's app, on a chunk of its own, with
+the `Content` of the latest check, whose images are all held in memory
+(as a mod a server sent has them, so the material loads them from
+there, unsaved edits included); a camera renders it into an image egui
+shows.
+
 **What's wrong with it.** Saving loses the base game's explanatory
 comments (#280 is a lossless JSON5 tree, closed as not a goal for now).
 The editor can't sit beside the game in one window: the game would need
@@ -30,7 +37,10 @@ an egui context on a window or camera of its own, and closing the editor
 window exits the app. Schema field order is alphabetical, since
 `serde_json` sorts keys without its `preserve_order` feature, which would
 change Bevy's build. Pointer input in headless runs goes straight to
-egui (`EguiInputEvent`), not through Bevy's window events.
+egui (`EguiInputEvent`), not through Bevy's window events. The preview
+shows a block's states as they're baked, so connections, corners and
+neighbour-drawn parts, which the server sets from the blocks around,
+show as their defaults.
 
 **What should replace it.** A lossless JSON5 tree, if comments in mod
 files matter again. For the editor in the game, an `EditorPlugin` option

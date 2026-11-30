@@ -14,6 +14,7 @@ pub mod headless;
 pub mod image;
 pub mod pixels;
 pub mod preview;
+pub mod preview3d;
 pub mod project;
 pub mod refs;
 pub mod schema;
@@ -45,8 +46,13 @@ impl Plugin for EditorPlugin {
         if !app.is_plugin_added::<EguiPlugin>() {
             app.add_plugins(EguiPlugin::default());
         }
-        app.insert_resource(Editor::new(Project::scan(&self.mods)))
+        let project = Project::scan(&self.mods);
+        // The block texture and model table are built from content as the
+        // app starts, so the preview starts with the mods as they are.
+        let content = check::load_with(&project, &[], &[]);
+        app.insert_resource(Editor::new(project))
             .init_resource::<EditorUi>()
+            .add_plugins(preview3d::Preview3dPlugin { content })
             .insert_resource(ClearColor(Color::srgb(0.1, 0.1, 0.1)))
             .add_systems(Startup, spawn_camera)
             .add_systems(EguiPrimaryContextPass, draw)
@@ -68,6 +74,12 @@ fn draw(
     mut ui_state: ResMut<EditorUi>,
     time: Res<Time<Real>>,
 ) -> Result {
+    if ui_state.preview.texture.is_none()
+        && let Some(image) = ui_state.preview.image.clone()
+    {
+        ui_state.preview.texture =
+            Some(contexts.add_image(bevy_egui::EguiTextureHandle::Strong(image)));
+    }
     let ctx = contexts.ctx_mut()?.clone();
     ui::draw(&ctx, &mut editor, &mut ui_state, time.elapsed_secs_f64());
     Ok(())
@@ -78,7 +90,15 @@ fn check(editor: Res<Editor>, mut ui_state: ResMut<EditorUi>) {
     let editor = &*editor;
     ui_state
         .checker
-        .update(editor.generation, &editor.project, || editor.unsaved());
+        .update(editor.generation, &editor.project, || {
+            let images = editor
+                .images
+                .values()
+                .filter(|image| image.dirty())
+                .map(|image| (image.file.clone(), image.png()))
+                .collect();
+            (editor.unsaved(), images)
+        });
 }
 
 fn rescan(mut editor: ResMut<Editor>, time: Res<Time<Real>>, mut last: Local<Duration>) {

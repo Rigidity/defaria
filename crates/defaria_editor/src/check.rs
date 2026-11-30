@@ -23,7 +23,36 @@ pub fn check(project: &Project, unsaved: &[(FileRef, String)]) -> Vec<String> {
 /// The content the loader makes of `project`'s mods, reading `unsaved`'s
 /// text in place of those files', with its errors and those reading them.
 pub fn load(project: &Project, unsaved: &[(FileRef, String)]) -> Content {
+    load_with(project, unsaved, &[])
+}
+
+/// [`load`], with every image's bytes held in the content (as a mod a
+/// server sent has them), `images`' in place of those files', so what
+/// draws the content reads the images as they are in the editor.
+pub fn load_with(
+    project: &Project,
+    unsaved: &[(FileRef, String)],
+    images: &[(FileRef, Vec<u8>)],
+) -> Content {
     let (mut mods, mut errors) = load::read_mods(&project.root, &project.label);
+    for module in &mut mods {
+        let Some(folder) = module.folder.clone() else {
+            continue;
+        };
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        for path in module.images.clone() {
+            let edited = images
+                .iter()
+                .find(|(file, _)| file.module == name && file.path == path)
+                .map(|(_, bytes)| bytes.clone());
+            if let Some(bytes) = edited.or_else(|| std::fs::read(folder.join(&path)).ok()) {
+                module.image_bytes.insert(path, Arc::from(bytes));
+            }
+        }
+    }
     for (file, text) in unsaved {
         let dir = format!("{}/{}", project.label, file.module);
         let Some(module) = mods.iter_mut().find(|m| m.dir == dir) else {
@@ -41,11 +70,15 @@ pub fn load(project: &Project, unsaved: &[(FileRef, String)]) -> Content {
     content
 }
 
-/// [`load`], with a loader that panics (a bug in the game, which the
+/// [`load_with`], with a loader that panics (a bug in the game, which the
 /// files being edited can find) reported as an error rather than taking
 /// the editor down.
-fn load_caught(project: &Project, unsaved: &[(FileRef, String)]) -> Content {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load(project, unsaved))).unwrap_or_else(|panic| {
+fn load_caught(
+    project: &Project,
+    unsaved: &[(FileRef, String)],
+    images: &[(FileRef, Vec<u8>)],
+) -> Content {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load_with(project, unsaved, images))).unwrap_or_else(|panic| {
         let message = panic
             .downcast_ref::<String>()
             .cloned()
@@ -77,7 +110,7 @@ impl Checker {
         &mut self,
         generation: u64,
         project: &Project,
-        unsaved: impl FnOnce() -> Vec<(FileRef, String)>,
+        unsaved: impl FnOnce() -> (Vec<(FileRef, String)>, Vec<(FileRef, Vec<u8>)>),
     ) -> bool {
         let mut finished = false;
         if let Some((checked, task)) = &mut self.running
@@ -90,9 +123,9 @@ impl Checker {
         let current = |g: Option<u64>| g == Some(generation);
         if self.running.is_none() && !current(self.result.as_ref().map(|(g, _)| *g)) {
             let project = project.clone();
-            let unsaved = unsaved();
-            let task =
-                AsyncComputeTaskPool::get().spawn(async move { load_caught(&project, &unsaved) });
+            let (unsaved, images) = unsaved();
+            let task = AsyncComputeTaskPool::get()
+                .spawn(async move { load_caught(&project, &unsaved, &images) });
             self.running = Some((generation, task));
         }
         finished

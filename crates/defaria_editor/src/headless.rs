@@ -29,6 +29,9 @@
 //! - `fill <x> <y> <ink>`: fill the area around a pixel, in its frame.
 //! - `material <id>`: color the pixel editor's previews with a material's
 //!   palette (`defaria:stone`); a material the mods don't have fails.
+//! - `layout <alone|row|floor|column>`: how the 3D preview lays out the
+//!   block shown.
+//! - `turn <yaw> <pitch>`: turn the 3D preview's camera, in degrees.
 //! - `tab form` or `tab json5`: show the open file as a form or as text.
 //! - `search <text>`: filter the file list.
 //! - `cursor <x> <y>`: move the pointer to a point, in logical pixels.
@@ -90,6 +93,8 @@ pub enum Command {
     Pixel(i32, i32, Ink),
     Fill(i32, i32, Ink),
     Material(String),
+    Layout(crate::preview3d::Layout),
+    Turn(f32, f32),
     Tab(Tab),
     Search(String),
     Cursor(f32, f32),
@@ -227,6 +232,20 @@ fn parse_command(line: &str) -> Result<Command, String> {
             }
         }
         "material" => Command::Material(rest.into()),
+        "layout" => {
+            use crate::preview3d::Layout;
+            Command::Layout(match rest {
+                "alone" => Layout::Alone,
+                "row" => Layout::Row,
+                "floor" => Layout::Floor,
+                "column" => Layout::Column,
+                _ => return Err("layout is alone, row, floor or column".into()),
+            })
+        }
+        "turn" => {
+            let (yaw, pitch) = point(rest)?;
+            Command::Turn(yaw, pitch)
+        }
         "tab" => Command::Tab(match rest {
             "form" => Tab::Form,
             "json5" => Tab::Json5,
@@ -311,8 +330,8 @@ fn create_target(
     commands.insert_resource(Target(images.add(image)));
 }
 
-/// With no window, the camera draws into the offscreen image.
-fn render_to_image(add: On<Add<Camera>>, target: Res<Target>, mut commands: Commands) {
+/// With no window, the editor's camera draws into the offscreen image.
+fn render_to_image(add: On<Add<crate::EditorCamera>>, target: Res<Target>, mut commands: Commands) {
     commands
         .entity(add.entity)
         .insert(RenderTarget::Image(target.0.clone().into()));
@@ -453,6 +472,12 @@ fn execute(
                 return Err(format!("no material `{id}`"));
             }
             ui_state.pixels.choose_material(id, image);
+        }
+        Command::Layout(layout) => world.resource_mut::<EditorUi>().preview.layout = layout,
+        Command::Turn(yaw, pitch) => {
+            let mut ui_state = world.resource_mut::<EditorUi>();
+            ui_state.preview.yaw = yaw.to_radians();
+            ui_state.preview.pitch = pitch.to_radians();
         }
         Command::Rename(name) => {
             let file = editor.open.clone().ok_or("no file is open")?;

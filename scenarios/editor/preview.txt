@@ -1,0 +1,35 @@
+# The 3D preview: a block drawn by the game's own meshing and material,
+# laid out beside itself, turned, and following an edit to its texture's
+# image.
+# Run: cargo editor --headless scenarios/editor/preview.txt
+wait 3
+open defaria/blocks/log.json5
+settle
+wait 10
+screenshot target/scenarios/editor/preview/log.png
+wait 1
+layout floor
+turn 30 40
+wait 5
+screenshot target/scenarios/editor/preview/log-floor.png
+wait 1
+layout alone
+open defaria/blocks/stone.json5
+wait 10
+screenshot target/scenarios/editor/preview/stone.png
+wait 1
+open defaria/images/stone.png
+fill 0 0 0
+fill 8 8 0
+fill 15 15 0
+fill 4 12 0
+fill 12 4 0
+open defaria/blocks/stone.json5
+settle
+wait 10
+screenshot target/scenarios/editor/preview/stone-edited.png
+wait 1
+open defaria/items/torch.json5
+wait 10
+screenshot target/scenarios/editor/preview/torch.png
+wait 1
