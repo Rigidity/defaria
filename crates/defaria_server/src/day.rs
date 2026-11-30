@@ -9,6 +9,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 
 use crate::{
+    fluid::SeaBalance,
     network::TICK,
     server::Connection,
     streaming::{BeforeChunkSave, ChunksSaving, SaveOnExit, WorldSource},
@@ -64,13 +65,15 @@ fn send_time(
     }
 }
 
-/// Writes the time to `world.json5` whenever the chunks are saved (an
-/// autosave, the `save` command, or the game stopping).
+/// Writes the time (and the sea's balance, `fluid::SeaBalance`) to
+/// `world.json5` whenever the chunks are saved (an autosave, the `save`
+/// command, or the game stopping).
 fn save_time(
     saving: Res<ChunksSaving>,
     source: Option<Res<WorldSource>>,
     settings: Res<TerrainSettings>,
     world_time: Res<WorldTime>,
+    sea: Option<Res<SeaBalance>>,
 ) {
     if !saving.loaded {
         return;
@@ -78,7 +81,9 @@ fn save_time(
     let Some(folder) = source.as_ref().and_then(|source| source.folder.as_ref()) else {
         return;
     };
-    if let Err(error) = defaria_core::save::save_world_info(folder, settings.seed, world_time.ticks)
+    let sea = sea.map_or(0, |sea| sea.0);
+    if let Err(error) =
+        defaria_core::save::save_world_info(folder, settings.seed, world_time.ticks, sea)
     {
         error!("{error}");
     }
@@ -249,10 +254,10 @@ mod tests {
         app(content)
     }
 
-    /// Saving the chunks writes the time to `world.json5`, which opens
-    /// with it again.
+    /// Saving the chunks writes the time and the sea's balance to
+    /// `world.json5`, which opens with them again.
     #[test]
-    fn the_time_is_saved_with_the_world() {
+    fn the_time_and_the_sea_are_saved_with_the_world() {
         let folder = temp_folder("day-save");
         // Time stands still, so the numbers are exact.
         let still = || TimeUpdateStrategy::ManualDuration(Duration::ZERO);
@@ -275,11 +280,12 @@ mod tests {
         assert_eq!(autosaved, 5_000);
         // And so does stopping.
         app.world_mut().resource_mut::<WorldTime>().ticks = 12_345;
+        app.world_mut().resource_mut::<SeaBalance>().0 = -777;
         app.world_mut().write_message(AppExit::Success);
         app.update();
         let info = defaria_core::save::open_world(&folder, 0).unwrap();
         let saved = info.time.unwrap();
-        assert_eq!(saved, 12_345);
+        assert_eq!((saved, info.sea), (12_345, Some(-777)));
         // And it opens with it.
         let app = crate::testing::world_app(content_with_days(60))
             .plugins(DayPlugin)
@@ -287,5 +293,6 @@ mod tests {
             .folder(Some(&folder))
             .build();
         assert_eq!(app.world().resource::<WorldTime>().ticks, saved);
+        assert_eq!(*app.world().resource::<SeaBalance>(), SeaBalance(-777));
     }
 }

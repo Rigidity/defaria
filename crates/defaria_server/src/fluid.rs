@@ -67,6 +67,8 @@ impl Plugin for FluidPlugin {
             .init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
+            .init_resource::<SeaBalance>()
+            .register_type::<SeaBalance>()
             .init_resource::<evaporation::Films>()
             .init_resource::<evaporation::EvaporationSpeed>()
             .register_type::<evaporation::EvaporationSpeed>()
@@ -129,8 +131,10 @@ pub struct FluidStats {
     /// Fluid evaporated since the start, in thousandths of a block (see
     /// [`evaporation`]).
     pub evaporated: u64,
-    /// Fluid seas gave to keep their level since the start, and took in
-    /// over it, in thousandths of a block (see [`flow::pool`]).
+    /// Fluid the sea gave since the start (to a cut breached from it,
+    /// a pump), and took in (poured into it), in thousandths of a block
+    /// (see [`flow::pool`]): moved, not made or lost, since the sea keeps
+    /// it ([`SeaBalance`]).
     pub from_seas: u64,
     pub into_seas: u64,
     /// Films waiting to evaporate: [`evaporation::Films`]'s length, kept
@@ -222,12 +226,31 @@ pub fn cell_of(content: &Content, state: BlockState, fluid: Option<VoxelFluid>) 
     }
 }
 
-/// The world's sea, from its planet: its fluid, and the height of its
-/// surface (air below the planet's sea level is the sea).
-fn sea_level(content: &Content) -> Option<flow::pool::SeaLevel> {
-    content.planet().map(|planet| flow::pool::SeaLevel {
-        fluid: planet.sea.fluid,
-        surface: planet.sea.level as i64 * defaria_core::content::FULL_FLUID as i64,
+/// What the world's sea has taken in, less what it's given, in thousandths
+/// of a block: the fluid it holds beyond what it started with. The sea is
+/// finite, but as big as its planet's `sea.area` says (far bigger than
+/// what's loaded of it), so it keeps this rather than the fluid in voxels,
+/// and its level moves by it, spread over that area: a cut breached from
+/// it fills to its level, a hair lower for what it drew. Saved with the
+/// world (`world.json5`'s `sea`). So fluid is never made or lost anywhere:
+/// what's in voxels, pipes and tanks and this, together, only changes by
+/// what's counted lost (`FluidStats`).
+#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[reflect(Resource)]
+pub struct SeaBalance(pub i64);
+
+/// The world's sea, from its planet and what it holds: its fluid, the
+/// height its planet puts its surface at (air below the planet's sea level
+/// is the sea), and the height its surface is at now, moved by its
+/// balance spread over its area.
+fn sea_level(content: &Content, balance: SeaBalance) -> Option<flow::pool::SeaLevel> {
+    content.planet().map(|planet| {
+        let base = planet.sea.level as i64 * defaria_core::content::FULL_FLUID as i64;
+        flow::pool::SeaLevel {
+            fluid: planet.sea.fluid,
+            base,
+            surface: base + balance.0.div_euclid(planet.sea.area as i64),
+        }
     })
 }
 
@@ -237,6 +260,7 @@ pub fn run_flow(
     settings: Res<FluidSettings>,
     mut sim: ResMut<FluidSim>,
     mut stats: ResMut<FluidStats>,
+    mut balance: ResMut<SeaBalance>,
     content: Res<Content>,
     mut cells: WorldCells,
 ) {
@@ -245,7 +269,7 @@ pub fn run_flow(
         stats.pushed_aside += (amount - deleted) as u64;
         stats.deleted += deleted as u64;
     }
-    sim.sim.sea = sea_level(&content);
+    sim.sim.sea = sea_level(&content, *balance);
     let start = std::time::Instant::now();
     let report = sim.sim.tick(
         &mut cells,
@@ -256,6 +280,7 @@ pub fn run_flow(
     stats.reacted += report.reacted;
     stats.from_seas += report.from_seas;
     stats.into_seas += report.into_seas;
+    balance.0 += report.into_seas as i64 - report.from_seas as i64;
     if report.stepped > 0 || stats.active != report.active {
         let millis = start.elapsed().as_secs_f64() * 1000.0;
         stats.stepped += report.stepped as u64;
@@ -365,9 +390,11 @@ fn redraw_loaded_faces(mut chunks: ParamSet<(Query<&ChunkCoord, Added<Chunk>>, V
 fn wake_loaded_chunks(
     added: Query<(&ChunkCoord, &Chunk), Added<Chunk>>,
     mut sim: ResMut<FluidSim>,
+    balance: Res<SeaBalance>,
     cells: FluidView,
 ) {
     let content = &cells.content;
+    let sea = sea_level(content, *balance);
     // A plan for each fluid, shared by all its cells this frame, so each
     // stack is worked out once.
     let mut plans: std::collections::HashMap<BlockState, flow::Plan> = default();
@@ -381,7 +408,7 @@ fn wake_loaded_chunks(
         let pos = origin + local;
         let plan = plans
             .entry(kind)
-            .or_insert_with(|| flow::Plan::with_sea(sea_level(content)));
+            .or_insert_with(|| flow::Plan::with_sea(sea));
         if flow::might_move(&cells, fluid, pos, plan) {
             sim.sim.wake(&cells, pos);
         }
@@ -439,6 +466,7 @@ mod tests {
         app.init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
+            .init_resource::<SeaBalance>()
             .add_systems(Update, (wake_around_edits, wake_loaded_chunks).chain())
             .add_systems(FixedUpdate, run_flow);
         app
@@ -548,12 +576,21 @@ mod tests {
             app.update();
         }
         let planet = fixture().planet().unwrap();
+        let base = planet.sea.level as i64 * FULL_FLUID as i64;
         let expected = flow::pool::SeaLevel {
             fluid: planet.sea.fluid,
-            surface: planet.sea.level as i64 * FULL_FLUID as i64,
+            base,
+            surface: base,
         };
         assert_eq!(app.world().resource::<FluidSim>().sim.sea, Some(expected));
-        assert_eq!(sea_level(fixture()), Some(expected));
+        assert_eq!(sea_level(fixture(), SeaBalance(0)), Some(expected));
+        // What the sea has given lowers it, spread over its area; what it
+        // has taken in raises it.
+        let area = planet.sea.area as i64;
+        let level = |balance| sea_level(fixture(), SeaBalance(balance)).unwrap().surface;
+        assert_eq!(level(-3 * area), base - 3);
+        assert_eq!(level(-1), base - 1);
+        assert_eq!(level(5 * area + 1), base + 5);
     }
 
     /// A sliver on a chunk's bottom layer, lying on a pond's surface at the
@@ -794,6 +831,58 @@ mod tests {
             }
         }
         chunk
+    }
+
+    /// A cut breached from a sea bigger than a region fills from it, and
+    /// the sea keeps what it gave: the water in the world and the sea's
+    /// balance together never change.
+    #[test]
+    fn the_sea_keeps_what_a_cut_draws_from_it() {
+        let mut app = app();
+        // The fixture's sea stands at y 12: a sea 130 across and 2 deep on
+        // a stone bed at y 9, and east of it a dry cut 10 by 10, breached.
+        let water = |p: IVec3| p.y >= 10 && p.y <= 11 && p.x < 130 && p.z < 130;
+        let air = |p: IVec3| {
+            let sea = p.x < 130 && p.z < 130;
+            let cut = (130..=140).contains(&p.x) && (60..70).contains(&p.z) && p.y <= 11;
+            p.y >= 10 && (sea || cut)
+        };
+        for cx in 0..9 {
+            for cz in 0..9 {
+                let origin = IVec3::new(cx * 16, 0, cz * 16);
+                let mut chunk = Chunk::filled(block("stone"));
+                for x in 0..16 {
+                    for y in 0..16 {
+                        for z in 0..16 {
+                            let (local, pos) = (IVec3::new(x, y, z), origin + IVec3::new(x, y, z));
+                            if water(pos) {
+                                chunk.set_to_fluid(local, block("water"));
+                            } else if air(pos) {
+                                chunk.set_at(local, BlockState::AIR);
+                            }
+                        }
+                    }
+                }
+                insert_chunk(&mut app, IVec3::new(cx, 0, cz), chunk);
+            }
+        }
+        let total = |app: &mut App| -> i64 {
+            app.world_mut()
+                .query::<&Chunk>()
+                .iter(app.world())
+                .flat_map(|chunk| chunk.fluids().map(|(_, fluid)| fluid.amount as i64))
+                .sum()
+        };
+        let before = total(&mut app);
+        run(&mut app, 10.0);
+        let balance = app.world().resource::<SeaBalance>().0;
+        assert_eq!(total(&mut app) + balance, before, "kept, by the sea");
+        let cut: u32 = (131..=140)
+            .flat_map(|x| (60..70).flat_map(move |z| [IVec3::new(x, 10, z), IVec3::new(x, 11, z)]))
+            .map(|pos| amount(&app, pos) as u32)
+            .sum();
+        assert!(cut > 180 * FULL_FLUID as u32, "the cut fills: {cut}");
+        assert!(balance < 0, "the sea gave: {balance}");
     }
 
     /// Places `state` at each of `at` in one frame, as an edit.

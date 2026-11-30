@@ -1,8 +1,8 @@
 //! How fluid moves, on any grid of [`Cells`], and the [`Simulation`] that
 //! decides which cells move when.
 //!
-//! Flow goes in steps, and a step's moves never make or destroy fluid,
-//! but in seas (see [`pool`]). In a
+//! Flow goes in steps, and a step's moves never make or destroy fluid
+//! (the sea's give and take what it holds, see [`pool`]). In a
 //! step, each active cell first **falls**: as much as the cell below has
 //! room for, up to the fluid's `fall`. Cells fall bottom up, so a falling
 //! column moves down a cell a step without breaking up.
@@ -36,10 +36,10 @@
 //! of any two by two square of the body) isn't part of the bodies it
 //! joins, so through it fluid goes only as fast as its openings let it. A
 //! body too big to level at once levels a region at a time; if it's the
-//! world's sea ([`Simulation::sea`]), it keeps its level: the region
-//! around where the step touched it moves toward the sea's level, the
-//! fluid that takes made or lost (and counted, in
-//! [`TickReport::from_seas`] and [`TickReport::into_seas`]).
+//! world's sea ([`Simulation::sea`]), the region around where the step
+//! touched it moves toward the sea's level, the fluid that takes coming
+//! from the sea or going into it (counted, in [`TickReport::from_seas`]
+//! and [`TickReport::into_seas`], and kept by the sea's balance).
 //!
 //! What levelling sets inside a body (a column with its body's fluid, or
 //! walls, on all four sides) wakes nothing: only levelling moves fluid
@@ -509,7 +509,8 @@ pub struct Simulation {
     /// so a flood of one fluid can't use up the budget every time before
     /// the others get any.
     first: usize,
-    /// The world's sea, which keeps its level (see [`pool`]); none, no sea.
+    /// The world's sea, at the level what it holds puts it (see [`pool`]);
+    /// none, no sea.
     pub sea: Option<pool::SeaLevel>,
 }
 
@@ -2318,6 +2319,7 @@ pub mod tests {
         let mut sim = Simulation {
             sea: Some(pool::SeaLevel {
                 fluid: WATER,
+                base: 14_000,
                 surface: 14_000,
             }),
             ..default()

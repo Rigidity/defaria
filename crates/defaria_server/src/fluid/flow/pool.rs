@@ -19,12 +19,14 @@
 //!
 //! A body of more than [`REACH`] cells levels a region of about that many
 //! at a time, the nearest to where a step touched it. If it's the world's
-//! sea (its fluid, standing at its level just past the region), it's a
-//! **sea**: it keeps its level. The region moves toward the sea's level,
-//! the water to raise a column coming from nowhere and what's poured in
-//! over it going nowhere, both counted. So a breach in a sea fills the cut
-//! as fast as a pond fills a channel, and the sea stays flat, as seas are
-//! in most games: it's the one place fluid is made or lost.
+//! sea (its fluid, standing where the sea does just past the region), it's
+//! the **sea**, which is far bigger than what's loaded of it: the region
+//! moves toward the sea's level, the water to raise a column coming from
+//! the sea's balance and what's poured in over it going into it, both
+//! counted (`fluid::SeaBalance`, which moves the sea's level by what it
+//! holds spread over its planet's `sea.area`). So a breach in a sea fills
+//! the cut as fast as a pond fills a channel, the sea stays flat, and no
+//! fluid is made or lost.
 
 use std::collections::VecDeque;
 
@@ -385,7 +387,31 @@ fn level_group(columns: &[&Column], share: f32) -> Option<Vec<i64>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeaLevel {
     pub fluid: BlockState,
+    /// Where its planet puts its surface: where it stands in chunks that
+    /// haven't been levelled since it moved.
+    pub base: i64,
+    /// Where its surface stands now (see `fluid::SeaBalance`).
     pub surface: i64,
+}
+
+impl SeaLevel {
+    /// Where the sea stands: anywhere from its level now to where its
+    /// planet puts it, lowest first. Its fluid in voxels isn't moved to its
+    /// level as that moves (that would be every voxel of it loaded,
+    /// churning as what they gave moved it again): only fluid below where
+    /// it stands rises to it (a cut breached from it fills to its level
+    /// now), and fluid above falls to it. The sea's area makes the two a
+    /// hair apart.
+    fn band(&self) -> (i64, i64) {
+        (self.base.min(self.surface), self.base.max(self.surface))
+    }
+
+    /// Whether a column of the sea with its surface at `head` stands where
+    /// the sea does (see [`SeaLevel::band`]), within `ripple`.
+    fn holds(&self, head: i64, ripple: i64) -> bool {
+        let (low, high) = self.band();
+        (low - ripple..=high + ripple).contains(&head)
+    }
 }
 
 /// Whether `column` is full to a ceiling (under a deck, say): it can't
@@ -394,14 +420,16 @@ fn pinned(column: &Column) -> bool {
     column.head >= column.base + column.room
 }
 
-/// Moves each of `group`, part of a sea, `share` of the way to the sea's
-/// `level` (at least a unit), as far as its room lets it. Returns each
-/// column's new surface, or nothing if it's already there.
-fn toward_sea(columns: &[&Column], level: i64, share: f32) -> Option<Vec<i64>> {
+/// Moves each of `group`, part of a sea, `share` of the way (at least a
+/// unit) to where the sea stands, `low` to `high` (see [`SeaLevel::band`]),
+/// as far as its room lets it: one below it up to `low`, one above it
+/// down to `high`, one in it nowhere. Returns each column's new surface,
+/// or nothing if each is where it stands already.
+fn toward_sea(columns: &[&Column], (low, high): (i64, i64), share: f32) -> Option<Vec<i64>> {
     let heads: Vec<i64> = columns
         .iter()
         .map(|c| {
-            let target = level.clamp(c.base, c.base + c.room);
+            let target = c.head.clamp(low, high).clamp(c.base, c.base + c.room);
             let gap = target - c.head;
             let step = ((gap.abs() as f32 * share) as i64).clamp(1, gap.abs().max(1));
             c.head + gap.signum() * step.min(gap.abs())
@@ -437,24 +465,19 @@ fn level_found(
     walled: impl Fn(&Column, IVec3) -> bool,
 ) -> Vec<Moved> {
     // A region of a body too big to level at once is the sea if it's the
-    // sea's fluid and some of the body just past it stands at the sea's
-    // surface (where it's undisturbed); its level is the sea's. (A big
-    // lake anywhere else levels a region at a time, keeping what it has.)
-    let level = sea
-        .filter(|sea| {
-            sea.fluid == kind
-                && found
-                    .frontier
-                    .iter()
-                    .any(|c| (c.head - sea.surface).abs() <= ripple)
-        })
-        .map(|sea| sea.surface);
-    let groups = groups(found, level.is_some());
-    // The sea itself is the group (but gaps) with the most columns at its
-    // level (within a ripple), or full to a ceiling below it; the rest (a
-    // basin filling through a gap from it, a lower body the region reaches
-    // into, the gap) level as bodies of their own.
-    let sea_group = level.and_then(|level| {
+    // sea's fluid and some of the body just past it stands where the sea
+    // does (where it's undisturbed); its level is the sea's. (A big lake
+    // anywhere else levels a region at a time, keeping what it has.)
+    let the_sea = sea.filter(|sea| {
+        sea.fluid == kind && found.frontier.iter().any(|c| sea.holds(c.head, ripple))
+    });
+    let groups = groups(found, the_sea.is_some());
+    // The sea itself is the group (but gaps) with the most columns where
+    // it stands (see `SeaLevel::holds`), or full to a ceiling below it; the
+    // rest (a basin filling through a gap from it, a lower body the region
+    // reaches into, the gap) level as bodies of their own.
+    let sea_group = the_sea.and_then(|sea| {
+        let (low, _) = sea.band();
         groups
             .iter()
             .enumerate()
@@ -463,7 +486,7 @@ fn level_found(
                 let at_level = members
                     .iter()
                     .map(|&m| found.columns[m])
-                    .filter(|c| (c.head - level).abs() <= ripple || (pinned(c) && c.head < level))
+                    .filter(|c| sea.holds(c.head, ripple) || (pinned(c) && c.head < low))
                     .count();
                 (i, at_level, members.len())
             })
@@ -474,11 +497,11 @@ fn level_found(
     // Only the sea takes in heaps: the rest are grouped again without them
     // (a lake behind a gap from the sea doesn't pour itself into the heap
     // under its waterfall).
-    let mut levelling: Vec<(Vec<usize>, Option<i64>)> = Vec::new();
-    match (level, sea_group) {
-        (Some(level), Some(sea)) => {
+    let mut levelling: Vec<(Vec<usize>, Option<(i64, i64)>)> = Vec::new();
+    match (the_sea.map(|sea| sea.band()), sea_group) {
+        (Some(band), Some(sea)) => {
             let ours: HashSet<usize> = groups[sea].0.iter().copied().collect();
-            levelling.push((groups[sea].0.clone(), Some(level)));
+            levelling.push((groups[sea].0.clone(), Some(band)));
             levelling.extend(
                 self::groups(found, false)
                     .into_iter()
@@ -498,7 +521,7 @@ fn level_found(
     for (members, level) in &levelling {
         let columns: Vec<&Column> = members.iter().map(|&i| &found.columns[i]).collect();
         let (heads, sea) = match *level {
-            Some(level) => (toward_sea(&columns, level, share), true),
+            Some(band) => (toward_sea(&columns, band, share), true),
             None => (level_group(&columns, share), false),
         };
         if let Some(heads) = heads {
@@ -968,6 +991,7 @@ mod tests {
             [IVec3::ZERO],
             Some(SeaLevel {
                 fluid: WATER,
+                base: 525,
                 surface: 525,
             }),
         );
@@ -980,6 +1004,31 @@ mod tests {
         let made = done.from_seas as i64 - done.into_seas as i64;
         assert_eq!(added(&grid, &done.writes), made, "counted");
         assert!(done.from_seas > 0 && done.into_seas > 0);
+    }
+
+    /// A sea whose level has moved (it gave more than it took in, so its
+    /// level is lower than where its planet put it) is still the sea where
+    /// it stands where its planet put it, untouched since: what's above
+    /// that falls to it, into the sea, and what's between stays. A body as
+    /// far off the planet's level, but with the sea where it was, isn't
+    /// the sea.
+    #[test]
+    fn a_sea_lowered_by_what_it_gave_is_still_the_sea() {
+        let grid = big_body(300);
+        let sea = |base, surface| {
+            Some(SeaLevel {
+                fluid: WATER,
+                base,
+                surface,
+            })
+        };
+        let done = level_bodies(&grid, WATER, &water(), [IVec3::ZERO], sea(525, 400));
+        assert!(done.into_seas > 0 && done.from_seas == 0, "{done:?}");
+        let made = done.from_seas as i64 - done.into_seas as i64;
+        assert_eq!(added(&grid, &done.writes), made, "counted");
+        let done = level_bodies(&grid, WATER, &water(), [IVec3::ZERO], sea(400, 400));
+        assert_eq!((done.from_seas, done.into_seas), (0, 0), "not the sea");
+        assert_eq!(added(&grid, &done.writes), 0);
     }
 
     /// A cut breached into a sea fills toward the sea's level, the water
@@ -1006,6 +1055,7 @@ mod tests {
             [cut[0]],
             Some(SeaLevel {
                 fluid: WATER,
+                base: 800,
                 surface: 800,
             }),
         );
@@ -1045,6 +1095,7 @@ mod tests {
             [IVec3::new(120, 0, 100)],
             Some(SeaLevel {
                 fluid: WATER,
+                base: 1800,
                 surface: 1800,
             }),
         );
@@ -1082,6 +1133,7 @@ mod tests {
             [IVec3::new(250, 2, 100)],
             Some(SeaLevel {
                 fluid: WATER,
+                base: 2800,
                 surface: 2800,
             }),
         );
@@ -1106,6 +1158,7 @@ mod tests {
         };
         let sea = Some(SeaLevel {
             fluid: WATER,
+            base: 19_525,
             surface: 19_525,
         });
         let writes = level_bodies(&grid, WATER, &fluid, [patch[0]], sea).writes;
@@ -1139,6 +1192,7 @@ mod tests {
             [basin[4]],
             Some(SeaLevel {
                 fluid: WATER,
+                base: 525,
                 surface: 525,
             }),
         )
@@ -1177,6 +1231,7 @@ mod tests {
         }
         let sea = Some(SeaLevel {
             fluid: WATER,
+            base: 1000,
             surface: 1000,
         });
         let done = level_bodies(&grid, WATER, &water(), [cut[0]], sea);
@@ -1191,6 +1246,7 @@ mod tests {
         let grid = big_body(200);
         let sea = Some(SeaLevel {
             fluid: WATER,
+            base: 5000,
             surface: 5000,
         });
         let done = level_bodies(&grid, WATER, &water(), [IVec3::ZERO], sea);
@@ -1225,6 +1281,7 @@ mod tests {
             [IVec3::new(215, 0, 100)],
             Some(SeaLevel {
                 fluid: WATER,
+                base: 800,
                 surface: 800,
             }),
         );
@@ -1266,6 +1323,7 @@ mod tests {
         let mut sim = super::super::Simulation {
             sea: Some(SeaLevel {
                 fluid: WATER,
+                base: 800,
                 surface: 800,
             }),
             ..default()
@@ -1312,6 +1370,7 @@ mod tests {
         let mut sim = super::super::Simulation {
             sea: Some(SeaLevel {
                 fluid: WATER,
+                base: 400,
                 surface: 400,
             }),
             ..default()
@@ -1368,6 +1427,7 @@ mod tests {
         }
         let sea = Some(SeaLevel {
             fluid: WATER,
+            base: 525,
             surface: 525,
         });
         let done = level_bodies(&grid, lava, &water(), [IVec3::ZERO], sea);
@@ -1492,6 +1552,7 @@ mod tests {
         }
         let sea = Some(SeaLevel {
             fluid: WATER,
+            base: 9000,
             surface: 9000,
         });
         let writes = level_bodies(&grid, WATER, &water(), [IVec3::new(1, 0, 2)], sea).writes;
@@ -1864,6 +1925,7 @@ mod tests {
             starts,
             Some(SeaLevel {
                 fluid: WATER,
+                base: 525,
                 surface: 525,
             }),
         );

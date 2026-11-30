@@ -59,6 +59,10 @@ pub struct Sea {
     pub fluid: BlockState,
     /// Air below this height is the fluid.
     pub level: i32,
+    /// How many columns of sea the world is taken to have (at least 1):
+    /// what the sea gives or takes in moves its level by that much spread
+    /// over them.
+    pub area: u64,
 }
 
 /// What grows here and there on the top of the ground.
@@ -242,6 +246,10 @@ pub fn bake_planet(
         sea: Sea {
             fluid,
             level: level("sea.level", def.sea.level)?,
+            area: match def.sea.area {
+                0 => return Err("`sea.area` of 0: it's at least 1".into()),
+                area => area,
+            },
         },
         cover,
         shape,

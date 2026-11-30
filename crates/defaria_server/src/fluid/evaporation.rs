@@ -243,6 +243,7 @@ mod tests {
             .init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
+            .init_resource::<crate::fluid::SeaBalance>()
             .init_resource::<Films>()
             .init_resource::<EvaporationSpeed>()
             .add_systems(

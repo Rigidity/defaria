@@ -2714,13 +2714,16 @@ always starting in one place let one busy opening into the sea keep a
 basin at another from ever filling): cells, not columns, since a column costs as
 much as it's deep, so a lake 100 across and 3 deep levels whole. If the
 body is the world's sea (the planet's sea fluid, standing at the
-planet's sea level just past the region, where it's undisturbed), it
-keeps its level (the user's choice): its group in the region (the one
-with the most columns at the sea level, or full to a ceiling below it)
-moves toward that level, the fluid to raise a column made and what's
-poured in over it lost, both counted (`FluidStats::from_seas`,
-`into_seas`, and the `fluids` report): the one place fluid is made or
-lost, as seas are in most games. A basin reached through a gap from it,
+planet's sea level just past the region, where it's undisturbed), its
+group in the region (the one with the most columns where the sea
+stands, or full to a ceiling below it) moves toward the sea's level, the
+fluid to raise a column coming from the sea and what's poured in over it
+going into it, both counted (`FluidStats::from_seas`, `into_seas`, and
+the `fluids` report). The sea is finite (the user's choice): it keeps
+what it gives and takes in (`fluid::SeaBalance`, saved in
+`world.json5`), and its level moves by that spread over its planet's
+`sea.area`, so fluid is never made or lost. (It was infinite first,
+keeping its level; the user chose a finite sea.) A basin reached through a gap from it,
 a lower body the region reaches into, and the gap level as bodies of
 their own; a lake bigger than a region anywhere else (on a plateau) keeps
 what it has. Working the sea's level out from the water was tried
@@ -2807,13 +2810,23 @@ settles, and agrees with `might_move`.
   links inside it ran too (4.7 s against 3.6). Keeping bodies found
   between steps would cut the cost, at the price of keeping them in step
   with every edit.
-- **Seas make and lose fluid.** A pump or a cut draws on the sea for
-  free, and what's poured in is lost. Only water at the planet's sea
-  level is a sea; a big lake elsewhere levels a region at a time,
-  slowly when it's much bigger than one. A big lake walled off from the
-  sea but standing exactly at sea level counts as the sea (an endless
-  spring), where one a block lower doesn't; telling them apart means
-  searching for the sea itself. Provisional, for the user.
+- **The sea is one reservoir.** It's finite, but what it gives and takes
+  in is kept as one number for the whole world (`SeaBalance`), not taken
+  from the voxels near where it was drawn, and its level moves by it
+  spread over `sea.area`: 4096 by 4096 columns, so a cut drawing 24,000
+  blocks lowers it about a seven-hundredth of a block, and it takes
+  millions to show. The sea in voxels isn't moved to its level as that
+  moves: it stands anywhere between its level and the planet's
+  (`SeaLevel::band`), where it was generated; only fluid below that rises
+  (a cut fills to the sea's level now) and fluid above falls. Moving
+  every loaded voxel of it to each new level was tried: the whole loaded
+  ocean levelled region by region, what it gave moved the level again,
+  and it never settled (ticks of 170 ms). So a cut drawing more than the
+  sea's area holds a sixteenth of stands visibly lower than the sea
+  beside it. A big lake walled off from the sea but standing at sea level
+  counts as the sea (it trades with the reservoir, though nothing joins
+  them), where one a block lower doesn't; telling them apart means
+  searching for the sea itself.
 - **Wide heaps.** A heap more than a column wide under a fall off a low
   cliff isn't all caught (only columns with open space beside their own
   bottom are), so a lake bigger than a region pouring off a whole edge

@@ -551,9 +551,11 @@ surface) levels as one, so a pond fills a long channel in a few seconds
 however far it reaches (a trench one wide too); a gap one wide in a wall,
 a few blocks long at most, isn't part of either side, so water pours
 through it into a basin only as fast as the gap lets it. The world's sea (its planet's
-`sea` fluid, at the planet's sea level) keeps its level, so a cut
-breached from it fills to the sea's level, and fluid poured into it is
-lost, the one place fluid is made or lost. What spills
+`sea` fluid, at the planet's sea level) is as big as its planet's
+`sea.area` says, far bigger than what's loaded of it: a cut breached
+from it fills to the sea's level, and fluid poured into it goes into the
+sea, which keeps what it gives and takes in, and stands lower or higher
+by that spread over its area. What spills
 over a ledge falls from it as a stream. Fluid only flows into the room
 blocks leave (all of air's voxel, half a slab's) and into the same fluid:
 two different fluids that touch stop there, unless they react (see
@@ -1918,7 +1920,7 @@ out, so the planet loaded before it stays the world's.
     rock: { block: "stone" },       // everything deeper, and peaks and cliffs
     shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
   },
-  sea: { fluid: { block: "water" }, level: 12 },
+  sea: { fluid: { block: "water" }, level: 12, area: 16777216 },
   cover: { block: "tuft", chance: 0.08 },  // optional
   shape: { ... },                   // below
   trees: { ... },                   // optional, below
@@ -1934,7 +1936,15 @@ From the top down, a column is: the `top` (or, at and under the sea's
 edge, the `shore`), `depth` blocks of `soil` (or `shore`), then `rock`
 all the way down. Columns high up (`shape.rock_line`) and on cliffs
 (`shape.cliff`) are `rock` to the top. Hollows below `sea.level` fill
-with `sea.fluid`, which must be a fluid (`fluid` in its block). The
+with `sea.fluid`, which must be a fluid (`fluid` in its block).
+`sea.area` (at least 1) is how many columns of sea the world is taken to
+have: what the sea gives (to a cut breached from it, a pump) and takes
+in moves its level by that much spread over them (4096 by 4096 columns:
+a block of water moves it a sixteen-millionth of a block). Fluid below
+where the sea stands, anywhere from its level now to `sea.level`, rises
+to it, and fluid above falls to it, so the sea in voxels stays where it
+was generated however its level moves, and a cut breached from it fills
+to its level now. The
 `cover` grows on a share of the `top`'s columns (`chance`, 0 to 1, to a
 thousandth), standing in the voxel above it.
 

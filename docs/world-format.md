@@ -42,13 +42,19 @@ can't read at all is treated the same way.
 
 ```json5
 {
-  format: 3,          // this file's format
+  format: 4,          // this file's format
   seed: 233808922,    // the terrain's seed
   time: 52000,        // the world's time, once it's been played
+  sea: -184000,       // what the sea holds over what it started with, once it's moved any
 }
 ```
 
-Format 3 keeps the world's `time`: ticks, 20 a second of play, from its
+Format 4 keeps the sea's balance, `sea`: what the world's sea has taken
+in (fluid poured into it) less what it's given (to a cut breached from
+it, a pump), in thousandths of a block (`fluid::SeaBalance`). It moves
+the sea's level, spread over its planet's `sea.area`, so fluid is never
+made or lost. A world with no `sea` (one not yet played, or of an older
+format) has its sea where its planet puts it. Format 3 keeps the world's `time`: ticks, 20 a second of play, from its
 first day's midnight (`day::WorldTime`); how far into its day that is
 depends on the planet's day (see "Days and the sky" in
 `docs/modding.md`). A world with no `time` (one not yet played, or of an

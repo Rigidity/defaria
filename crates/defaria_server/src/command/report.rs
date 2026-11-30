@@ -149,18 +149,25 @@ pub fn fluid_report(world: &mut World, region: FluidRegion) -> String {
             line += &format!(" (world {here}, pipes {pipes}, machines {machines})");
         }
     }
-    // What's come from seas since the start, and what's gone, if any: what
-    // blocks placed into fluid displaced with nowhere to go (what they
-    // pushed aside is still here), what reactions used up, what evaporated
-    // and what seas took in.
-    if stats.from_seas > 0 {
-        line += &format!("; made: from seas {}", stats.from_seas);
+    // What the sea has given and taken in since the start, and what it
+    // holds over what it started with (it keeps that, not voxels: see
+    // `fluid::SeaBalance`), if it's moved any.
+    if stats.from_seas + stats.into_seas > 0 {
+        let held = world
+            .get_resource::<crate::fluid::SeaBalance>()
+            .map_or(0, |sea| sea.0);
+        line += &format!(
+            "; sea: gave {}, took in {}, holds {held:+}",
+            stats.from_seas, stats.into_seas
+        );
     }
+    // And what's gone, if any: what blocks placed into fluid displaced with
+    // nowhere to go (what they pushed aside is still here), what reactions
+    // used up and what evaporated.
     let lost: Vec<String> = [
         ("displaced", stats.deleted),
         ("reacted", stats.reacted),
         ("evaporated", stats.evaporated),
-        ("into seas", stats.into_seas),
     ]
     .into_iter()
     .filter(|&(_, amount)| amount > 0)
