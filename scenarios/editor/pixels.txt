@@ -1,0 +1,32 @@
+# The pixel editor: an image painted in gray levels, previewed in a
+# material's colors, tiled, and in the textures that use it; then a
+# texture's previews as the game draws them.
+# Run: cargo editor --headless scenarios/editor/pixels.txt
+wait 3
+open defaria/images/stone.png
+material defaria:stone
+settle
+wait 2
+screenshot target/scenarios/editor/pixels/stone.png
+wait 1
+# Paint a dark cross through it, and see the previews follow.
+fill 0 0 7
+pixel 7 7 0
+pixel 8 8 0
+wait 2
+screenshot target/scenarios/editor/pixels/painted.png
+wait 1
+undo
+undo
+undo
+# A texture's previews: the log's bark in each wood.
+open defaria/textures/log_side.json5
+wait 2
+screenshot target/scenarios/editor/pixels/texture.png
+wait 1
+new-image defaria ore 2
+pixel 3 3 5
+save
+wait 1
+screenshot target/scenarios/editor/pixels/new.png
+wait 1

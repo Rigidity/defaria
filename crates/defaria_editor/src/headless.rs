@@ -21,6 +21,12 @@
 //! - `delete <mod>/<path>`: delete a file.
 //! - `rename <name>`: rename the open file (`rename marble` for
 //!   `blocks/marble.json5`), and every reference to it.
+//! - `new-image <mod> <name> [frames]`: make a clear image and open it.
+//! - `pixel <x> <y> <ink>`: paint a pixel of the open image (`y` down the
+//!   whole strip); the ink is a gray level, `0` to `7`, or `clear`.
+//! - `fill <x> <y> <ink>`: fill the area around a pixel, in its frame.
+//! - `material <id>`: color the pixel editor's previews with a material's
+//!   palette (`defaria:stone`).
 //! - `tab form` or `tab json5`: show the open file as a form or as text.
 //! - `search <text>`: filter the file list.
 //! - `cursor <x> <y>`: move the pointer to a point, in logical pixels.
@@ -52,6 +58,7 @@ use defaria_core::content::DefKind;
 
 use crate::{
     editor::Editor,
+    image::Ink,
     project::FileRef,
     ui::{EditorUi, Tab},
     value::{Json, Step, parse_path},
@@ -77,6 +84,10 @@ pub enum Command {
     New(String, DefKind, String),
     Delete(FileRef),
     Rename(String),
+    NewImage(String, String, u32),
+    Pixel(i32, i32, Ink),
+    Fill(i32, i32, Ink),
+    Material(String),
     Tab(Tab),
     Search(String),
     Cursor(f32, f32),
@@ -178,6 +189,42 @@ fn parse_command(line: &str) -> Result<Command, String> {
         }
         "delete" => Command::Delete(file(rest)?),
         "rename" => Command::Rename(rest.into()),
+        "new-image" => {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let (module, name, frames) = match words[..] {
+                [module, name] => (module, name, 1),
+                [module, name, frames] => (
+                    module,
+                    name,
+                    frames.parse().map_err(|_| "frames is a number")?,
+                ),
+                _ => return Err("new-image needs <mod> <name> [frames]".into()),
+            };
+            Command::NewImage(module.into(), name.into(), frames)
+        }
+        "pixel" | "fill" => {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let [x, y, ink] = words[..] else {
+                return Err(format!("{name} needs <x> <y> <ink>"));
+            };
+            let (x, y) = (number(x)? as i32, number(y)? as i32);
+            let ink = match ink {
+                "clear" => Ink::Clear,
+                level => Ink::Level(
+                    level
+                        .parse()
+                        .ok()
+                        .filter(|l| *l < 8)
+                        .ok_or("an ink is 0 to 7 or clear")?,
+                ),
+            };
+            if name == "pixel" {
+                Command::Pixel(x, y, ink)
+            } else {
+                Command::Fill(x, y, ink)
+            }
+        }
+        "material" => Command::Material(rest.into()),
         "tab" => Command::Tab(match rest {
             "form" => Tab::Form,
             "json5" => Tab::Json5,
@@ -373,6 +420,22 @@ fn execute(
             editor.create(&module, kind, &name)?;
         }
         Command::Delete(file) => editor.delete(&file)?,
+        Command::NewImage(module, name, frames) => {
+            editor.create_image(&module, &name, frames)?;
+        }
+        Command::Pixel(x, y, ink) => {
+            let image = editor.current_image().ok_or("no image is open")?;
+            image.checkpoint();
+            image.paint(x, y, ink);
+            editor.image_changed();
+        }
+        Command::Fill(x, y, ink) => {
+            let image = editor.current_image().ok_or("no image is open")?;
+            image.checkpoint();
+            image.fill(x, y, ink);
+            editor.image_changed();
+        }
+        Command::Material(id) => world.resource_mut::<EditorUi>().pixels.material = Some(id),
         Command::Rename(name) => {
             let file = editor.open.clone().ok_or("no file is open")?;
             editor.rename(&file, &name)?;

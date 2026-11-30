@@ -15,8 +15,10 @@ use crate::{
     check::Checker,
     editor::Editor,
     form::{self, ERROR},
+    pixels::{self, PixelState},
+    preview::{self, Previews},
     project::{FileKind, FileRef},
-    refs::{RefIndex, renamable},
+    refs::{RefIndex, RefKind, renamable},
     schema::Node,
     value::Json,
 };
@@ -55,6 +57,10 @@ pub struct EditorUi {
     pub renaming: Option<(FileRef, String, Option<String>)>,
     /// The references between files, as of an [`Editor::generation`].
     refs: Option<(u64, RefIndex)>,
+    /// The pixel editor's tools and settings.
+    pub pixels: PixelState,
+    /// Textures drawn for previews.
+    pub previews: Previews,
     /// Whether closing is waiting for unsaved changes to be dealt with.
     pub quitting: bool,
     /// Set once quitting is confirmed: the app should exit.
@@ -66,8 +72,10 @@ pub struct EditorUi {
 #[derive(Debug, Clone, Default)]
 pub struct NewFile {
     pub module: String,
-    pub kind: Option<DefKind>,
+    pub kind: Option<RefKind>,
     pub name: String,
+    /// How many frames a new image has.
+    pub frames: u32,
     pub error: Option<String>,
 }
 
@@ -316,7 +324,7 @@ fn file_list(
                         .files
                         .iter()
                         .map(|path| FileRef::new(&module.folder, path))
-                        .filter(|file| file.kind().is_form())
+                        .filter(|file| file.kind().is_form() || file.kind() == FileKind::Image)
                         .filter(|file| {
                             search.is_empty() || file.path.to_lowercase().contains(&search)
                         })
@@ -328,7 +336,7 @@ fn file_list(
                     for (kind, files) in groups {
                         let mut item = |ui: &mut Ui, file: &FileRef, label: &str| {
                             let selected = editor.open.as_ref() == Some(file);
-                            let dirty = editor.docs.get(file).is_some_and(|doc| doc.dirty());
+                            let dirty = editor.is_dirty(file);
                             let mut text = RichText::new(if dirty {
                                 format!("{label} •")
                             } else {
@@ -366,6 +374,18 @@ fn file_list(
                                         }
                                     });
                             }
+                            FileKind::Image => {
+                                egui::CollapsingHeader::new(format!("Images ({})", files.len()))
+                                    .id_salt(("kind", &module.folder, "images"))
+                                    .default_open(!search.is_empty())
+                                    .show(ui, |ui| {
+                                        for file in files {
+                                            let name = RefKind::of_path(&file.path)
+                                                .map_or(file.path.as_str(), |(_, name)| name);
+                                            item(ui, file, name);
+                                        }
+                                    });
+                            }
                             _ => {}
                         }
                     }
@@ -390,6 +410,9 @@ fn open_file(
         });
         return;
     };
+    if file.kind() == FileKind::Image {
+        return image_file(ui, editor, ui_state, &file, now);
+    }
     let Some(schema) = ui_state.schema(file.kind(), &file).cloned() else {
         ui.label(format!("{file} isn't a file the editor edits yet."));
         return;
@@ -452,6 +475,9 @@ fn open_file(
     }
     let mut goto = None;
     used_by(ui, &file, ui_state.refs(editor), &mut goto);
+    if file.kind() == FileKind::Def(DefKind::Textures) {
+        texture_previews(ui, editor, ui_state, &file, now);
+    }
     let refs_index = ui_state.refs.take();
     let Some(doc) = editor.docs.get_mut(&file) else {
         ui_state.refs = refs_index;
@@ -581,6 +607,151 @@ fn open_file(
     }
 }
 
+/// A texture file's textures, as the game draws them: one for each set of
+/// materials its inputs are given.
+fn texture_previews(
+    ui: &mut Ui,
+    editor: &Editor,
+    ui_state: &mut EditorUi,
+    file: &FileRef,
+    now: f64,
+) {
+    let (Some(content), Some(id)) = (
+        ui_state.checker.content().cloned(),
+        ui_state.refs(editor).id_of(file),
+    ) else {
+        return;
+    };
+    let textures = preview::textures_of(&content, &id);
+    if textures.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for texture in textures {
+            let frames = ui_state.previews.frames(editor, texture);
+            let frame = preview::frame_at(texture, frames.len(), now);
+            ui_state
+                .previews
+                .tile(
+                    ui,
+                    &format!("texture {}", texture.id),
+                    &frames[frame],
+                    48.0,
+                    1,
+                )
+                .on_hover_text(&texture.id);
+            if frames.len() > 1 {
+                ui.ctx().request_repaint();
+            }
+        }
+    });
+}
+
+/// An image open in the pixel editor, with its header.
+fn image_file(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi, file: &FileRef, now: f64) {
+    let Some(image) = editor.images.get(file) else {
+        return;
+    };
+    let dirty = image.dirty();
+    let size = format!("16 × {}, {} frames", image.height, image.frames());
+    ui.horizontal(|ui| {
+        ui.heading(file.to_string());
+        ui.label(RichText::new(format!("image, {size}")).weak());
+        if dirty {
+            ui.label(RichText::new("• unsaved").color(Color32::from_rgb(230, 190, 90)));
+        }
+    });
+    let mut action = None;
+    ui.horizontal(|ui| {
+        if ui.add_enabled(dirty, egui::Button::new("Save")).clicked() {
+            action = Some("save");
+        }
+        if ui.add_enabled(dirty, egui::Button::new("Revert")).clicked() {
+            action = Some("revert");
+        }
+        if ui
+            .button("Open in Aseprite")
+            .on_hover_text(
+                "Open it in Aseprite, or the system's image editor; saving there shows here",
+            )
+            .clicked()
+        {
+            action = Some("external");
+        }
+        if ui
+            .button("Rename…")
+            .on_hover_text("Rename it, and every reference to it")
+            .clicked()
+        {
+            ui_state.renaming = Some((file.clone(), file.name().to_string(), None));
+        }
+        if ui.button("Delete…").clicked() {
+            ui_state.deleting = Some(file.clone());
+        }
+    });
+    let mut goto = None;
+    used_by(ui, file, ui_state.refs(editor), &mut goto);
+    ui.separator();
+    let content = ui_state.checker.content().cloned();
+    let refs = ui_state.refs.take();
+    let index = refs.as_ref().map(|(_, index)| index);
+    let empty = RefIndex::default();
+    let opened = pixels::show(
+        ui,
+        editor,
+        file,
+        &mut ui_state.pixels,
+        &mut ui_state.previews,
+        content.as_deref(),
+        index.unwrap_or(&empty),
+        now,
+    );
+    ui_state.refs = refs;
+    match action {
+        Some("save") => report(editor, |editor| editor.save(file)),
+        Some("revert") => {
+            editor.images.remove(file);
+            report(editor, |editor| editor.open(file));
+            editor.image_changed();
+        }
+        Some("external") => open_externally(&editor.project.path_of(file)),
+        _ => {}
+    }
+    if let Some(target) = goto.or(opened) {
+        report(editor, |editor| editor.open(&target));
+    }
+}
+
+/// Opens a file in Aseprite if it's installed, or else in the system's
+/// own editor for it. The editor picks up what's saved there when it next
+/// reads the folder.
+pub fn open_externally(path: &std::path::Path) {
+    use std::process::Command;
+    let result = if cfg!(target_os = "macos") {
+        let aseprite = std::path::Path::new("/Applications/Aseprite.app").exists()
+            && path.extension().is_some_and(|e| e == "png");
+        if aseprite {
+            Command::new("open")
+                .arg("-a")
+                .arg("Aseprite")
+                .arg(path)
+                .spawn()
+        } else {
+            Command::new("open").arg(path).spawn()
+        }
+    } else if cfg!(target_os = "windows") {
+        Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(path)
+            .spawn()
+    } else {
+        Command::new("xdg-open").arg(path).spawn()
+    };
+    if let Err(error) = result {
+        bevy::log::warn!("can't open {}: {error}", path.display());
+    }
+}
+
 /// The files that name `file`, each a link to the place in it.
 fn used_by(ui: &mut Ui, file: &FileRef, index: &RefIndex, goto: &mut Option<FileRef>) {
     let uses = index.uses.get(file).map_or(&[][..], Vec::as_slice);
@@ -699,11 +870,22 @@ fn new_file_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) 
                 ComboBox::from_id_salt("new file kind")
                     .selected_text(new.kind.map_or("", |kind| kind.singular()))
                     .show_ui(ui, |ui| {
-                        for kind in DefKind::ALL {
+                        for kind in DefKind::ALL
+                            .map(RefKind::Def)
+                            .into_iter()
+                            .chain([RefKind::Image])
+                        {
                             ui.selectable_value(&mut new.kind, Some(kind), kind.singular());
                         }
                     });
                 ui.end_row();
+                if new.kind == Some(RefKind::Image) {
+                    ui.label("Frames");
+                    ui.add(
+                        egui::DragValue::new(&mut new.frames).range(1..=crate::image::MAX_FRAMES),
+                    );
+                    ui.end_row();
+                }
                 ui.label("Name");
                 ui.add(TextEdit::singleline(&mut new.name).hint_text("stone"));
                 ui.end_row();
@@ -717,7 +899,14 @@ fn new_file_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) 
                 .clicked()
                 && let Some(kind) = new.kind
             {
-                match editor.create(&new.module, kind, &new.name) {
+                let made = match kind {
+                    RefKind::Def(kind) => editor.create(&new.module, kind, &new.name),
+                    RefKind::Image => {
+                        editor.create_image(&new.module, &new.name, new.frames.max(1))
+                    }
+                    RefKind::Script => Err("scripts can't be made here yet".into()),
+                };
+                match made {
                     Ok(_) => created = true,
                     Err(error) => new.error = Some(error),
                 }
@@ -762,10 +951,9 @@ fn quit_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     }
     let modal = egui::Modal::new(Id::new("quit")).show(ctx, |ui| {
         let dirty: Vec<String> = editor
-            .docs
-            .values()
-            .filter(|doc| doc.dirty())
-            .map(|doc| doc.file.to_string())
+            .dirty_files()
+            .iter()
+            .map(FileRef::to_string)
             .collect();
         ui.label("These files have changes that aren't saved:");
         for file in &dirty {
@@ -820,7 +1008,7 @@ mod tests {
         let files: Vec<FileRef> = editor
             .project
             .files()
-            .filter(|f| f.kind().is_form())
+            .filter(|f| f.kind().is_form() || f.kind() == FileKind::Image)
             .collect();
         assert!(files.len() > 20);
         for file in files {

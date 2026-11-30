@@ -393,10 +393,12 @@ The code is a Cargo workspace of five crates:
   loader's check of the files as edited (`check.rs`), the references
   between files (`refs.rs`: what a field marked `x-ref`, or a map's
   keys marked `x-ref-keys`, in core's `schema.rs` names; mark new
-  reference fields so), saving
-  (`write.rs`, which drops comments) and its headless script runner
-  (`headless.rs`, documented at its top; scenarios in
-  `scenarios/editor/`). It depends on core only.
+  reference fields so), the pixel editor
+  (`image.rs` the image, `pixels.rs` its UI), previews drawn by the
+  client's own `block_texture` (`preview.rs`), saving (`write.rs`,
+  which drops comments) and its headless script runner (`headless.rs`,
+  documented at its top; scenarios in `scenarios/editor/`). It depends
+  on core and the client, for drawing as the game draws.
 - **`defaria`** (the root: `src/`): the one binary. `GamePlugin`, headless
   mode, dev tools, and the end-to-end tests that need the whole game.
 

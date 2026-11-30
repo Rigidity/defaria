@@ -36,12 +36,10 @@ impl FileRef {
         FileKind::of(&self.path)
     }
 
-    /// Its name without its folder or extension (`stone`).
+    /// Its name without its folder or extension (`stone`), if it's one
+    /// references name, or else its path.
     pub fn name(&self) -> &str {
-        match self.kind() {
-            FileKind::Def(_) => DefKind::of_path(&self.path).map_or(&self.path, |(_, name)| name),
-            _ => &self.path,
-        }
+        crate::refs::RefKind::of_path(&self.path).map_or(&self.path, |(_, name)| name)
     }
 }
 
