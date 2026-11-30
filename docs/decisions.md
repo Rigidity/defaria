@@ -2575,22 +2575,34 @@ quarter of `speed` / `rate`, so 0.25 for water), in whole units, donors
 giving at least a unit and receivers sharing by largest remainder, down
 to the unit, so a body ends flat. A column is narrow if it isn't a
 corner of any two by two square of the body's columns, and a run of
-narrow columns is a gap if it's at most `SHORT` (3) long or joins two
-wide parts of the body (each at least `BASIN`, 9 columns: a smaller one,
-a trench widened by a block, is part of the run): gaps level among themselves, and between a gap
-and the bodies it joins fluid goes only through the links, so a one-wide
-gap in a wall pours (straight or turning a corner, however thick the
-wall: a longer tunnel pouring faster than a short one surprised), while
-a breach makes one body, and a narrow run reaching out from just one
-part (a trench, winding or with side pockets) levels with its pond. (Counting neighbours
+narrow columns is a gap if it's at most `SHORT` (3) long: gaps level
+among themselves, and between a gap and the bodies it joins fluid goes
+only through the links, so a one-wide gap in a wall pours (straight or
+turning a corner), while a breach makes one body, and a longer narrow
+run (a trench or tunnel, winding or widened here and there) levels with
+what it joins. Telling a long tunnel between two ponds from a trench
+was tried (a run joining two wide parts, each of at least nine columns,
+was a gap), but every version cut some widened trench or moat into slow
+tunnels. (Counting neighbours
 along each axis instead cut winding trenches into gaps and made a gap
 turning a corner wide.) A body of more than `REACH` (32,768) cells
 is a sea, and keeps its level (the user's choice): the region of about
 that many cells nearest where the step touched it moves toward the
-sea's level (the commonest surface height in the region), the fluid to
-raise a column made and what's poured in over it lost, both counted
+sea's level, the fluid to raise a column made and what's poured in over
+it lost, both counted
 (`FluidStats::from_seas`, `into_seas`, and the `fluids` report). It's
-the one place fluid is made or lost, as seas are in most games. Cells,
+the one place fluid is made or lost, as seas are in most games. The
+sea's level is the commonest surface just past the region, where the
+search stopped (where the sea is as it was, not drawn down by a cut or
+poured into), leaving out columns full to a ceiling (under a deck); it's
+remembered for each stack levelled (`Seas`, forgotten after a minute
+unvisited), and a region whose stacks remember different levels takes
+the highest, so a sea found at two levels ends at one. (A vote of the
+whole region let a deck over a sea, or a shallow lagoon dug beside it,
+set its level, drawing the sea down, and overlapping regions voting
+apart kept a two-level sea churning.) Within a sea's region only the
+biggest group is the sea: a basin reached through a gap from it, and
+the gap, level as bodies of their own. Cells,
 not columns, since a column costs as much as it's deep: a lake 100
 across and 3 deep levels whole, conserving. Levelling a sea's regions
 while conserving was tried first: a breach drew the region nearest it
@@ -2644,8 +2656,9 @@ settles, and agrees with `might_move`.
   blocks a second for water. Provisional, for the user to judge in play.
 - **Gaps by shape.** Whether a column is part of a gap is decided by its
   neighbours and how long its run is, so a gap two wide levels with what
-  it joins, and a gap four long in a thick wall levels too.
-  Provisional, for the user.
+  it joins, and a one-wide tunnel through a wall four or more thick
+  levels the two sides as one body, pouring 25 times faster than through
+  a wall three thick. Provisional, for the user.
 - **A layer on a body that isn't levelled.** Seas touched in many
   places level only as far as `MOST_A_STEP` cells a step, and which
   depends on which stacks were woken; for water that's a ripple's

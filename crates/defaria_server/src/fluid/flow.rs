@@ -509,6 +509,8 @@ struct Queue {
     /// How many cells to visit each tick, to finish the step in time for
     /// the next one.
     per_tick: usize,
+    /// The levels of the seas it has stepped (see [`pool::Seas`]).
+    seas: pool::Seas,
 }
 
 /// A step under way.
@@ -650,7 +652,7 @@ impl Simulation {
         let mut reacted = 0;
         let mut changed = Vec::new();
         // What seas gave and took in (and each step's reactions, briefly).
-        let mut seas = TickReport::default();
+        let mut steps = TickReport::default();
         let mut kinds: Vec<BlockState> = self.queues.keys().copied().collect();
         if !kinds.is_empty() {
             let first = self.first % kinds.len();
@@ -723,11 +725,12 @@ impl Simulation {
                         flow,
                         step,
                         &mut queue.next,
+                        &mut queue.seas,
                         &mut changed,
-                        &mut seas,
+                        &mut steps,
                     );
-                    reacted += seas.reacted;
-                    seas.reacted = 0;
+                    reacted += steps.reacted;
+                    steps.reacted = 0;
                 }
             }
         }
@@ -741,7 +744,7 @@ impl Simulation {
             stepped,
             active: self.active(),
             reacted,
-            ..seas
+            ..steps
         }
     }
 }
@@ -768,6 +771,7 @@ fn finish_step(
     fluid: &Fluid,
     mut step: Step,
     next: &mut HashSet<IVec3>,
+    seas: &mut pool::Seas,
     changed: &mut Vec<IVec3>,
     report: &mut TickReport,
 ) {
@@ -790,7 +794,7 @@ fn finish_step(
     let mut into: Vec<IVec3> = step.changes.keys().copied().collect();
     into.sort_by_key(|p| (p.y, p.x, p.z));
     starts.extend(into);
-    let levelled = pool::level_bodies(&layer, kind, fluid, starts);
+    let levelled = pool::level_bodies(&layer, kind, fluid, starts, seas);
     for (pos, cell) in levelled.writes {
         change(&*cells, &mut step.changes, pos, cell);
     }
@@ -2124,10 +2128,10 @@ pub mod tests {
         );
     }
 
-    /// A gap one wide through a wall pours into a basin slowly, however
-    /// thick the wall (a tunnel joining the pond and the basin), and
-    /// turning a corner or not; a trench one wide dug off the pond to end
-    /// nowhere, winding or widened a little partway, fills with it.
+    /// A gap one wide through a wall up to [`pool::SHORT`] thick pours into
+    /// a basin slowly, turning a corner or not; through a thicker one it's
+    /// a tunnel, which levels the two; and a trench one wide dug off the
+    /// pond, winding or widened a little partway, fills with it.
     #[test]
     fn a_gap_pours_and_a_trench_fills() {
         // A pond 12 across, two deep, `path` dug from its side at x = 12,
@@ -2158,7 +2162,7 @@ pub mod tests {
         assert!(short < 10.0, "{short} through a gap");
         let (long, _) = dug(&straight(pool::SHORT as i32 + 3), true);
         assert!(
-            long < 2.0 * short,
+            long > 5.0 * short,
             "{long} through a tunnel, {short} through a gap"
         );
         let corner = [
