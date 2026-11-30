@@ -490,10 +490,10 @@ a wide breach. A body of it (columns joined through openings under its
 surface) levels as one, so a pond fills a long channel in a few seconds
 however far it reaches (a trench one wide too); a gap one wide in a wall,
 a few blocks long at most, isn't part of either side, so water pours
-through it into a basin only as fast as the gap lets it. A body too big to
-level as one (over about 33,000 voxels of fluid: a sea) keeps its level, so
-a cut breached from it fills to the sea's level, and fluid poured into it
-is lost, the one place fluid is made or lost. What spills
+through it into a basin only as fast as the gap lets it. The world's sea (its planet's
+`sea` fluid, at the planet's sea level) keeps its level, so a cut
+breached from it fills to the sea's level, and fluid poured into it is
+lost, the one place fluid is made or lost. What spills
 over a ledge falls from it as a stream. Fluid only flows into the room
 blocks leave (all of air's voxel, half a slab's) and into the same fluid:
 two different fluids that touch stop there, unless they react (see

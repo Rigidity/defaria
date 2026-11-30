@@ -219,6 +219,15 @@ pub fn cell_of(content: &Content, state: BlockState, fluid: Option<VoxelFluid>) 
     }
 }
 
+/// The world's sea, from its planet: its fluid, and the height of its
+/// surface (air below the planet's sea level is the sea).
+fn sea_level(content: &Content) -> Option<flow::pool::SeaLevel> {
+    content.planet().map(|planet| flow::pool::SeaLevel {
+        fluid: planet.sea.fluid,
+        surface: planet.sea.level as i64 * defaria_core::content::FULL_FLUID as i64,
+    })
+}
+
 /// Steps the fluid, at most [`FluidSettings::cells_per_tick`] voxels a tick.
 pub fn run_flow(
     time: Res<Time>,
@@ -233,6 +242,7 @@ pub fn run_flow(
         stats.pushed_aside += (amount - deleted) as u64;
         stats.deleted += deleted as u64;
     }
+    sim.sim.sea = sea_level(&content);
     let start = std::time::Instant::now();
     let report = sim.sim.tick(
         &mut cells,
@@ -364,7 +374,10 @@ fn wake_loaded_chunks(
             return;
         };
         let pos = origin + local;
-        if flow::might_move(&cells, fluid, pos, plans.entry(kind).or_default()) {
+        let plan = plans
+            .entry(kind)
+            .or_insert_with(|| flow::Plan::with_sea(sea_level(content)));
+        if flow::might_move(&cells, fluid, pos, plan) {
             sim.sim.wake(&cells, pos);
         }
     };

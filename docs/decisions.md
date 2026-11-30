@@ -2585,34 +2585,29 @@ was tried (a run joining two wide parts, each of at least nine columns,
 was a gap), but every version cut some widened trench or moat into slow
 tunnels. (Counting neighbours
 along each axis instead cut winding trenches into gaps and made a gap
-turning a corner wide.) A body of more than `REACH` (32,768) cells
-is a sea, and keeps its level (the user's choice): the region of about
-that many cells nearest where the step touched it moves toward the
-sea's level, the fluid to raise a column made and what's poured in over
-it lost, both counted
-(`FluidStats::from_seas`, `into_seas`, and the `fluids` report). It's
-the one place fluid is made or lost, as seas are in most games. The
-sea's level is the highest of what's remembered for the region's stacks
-and of the surfaces just past the region, where the search stopped (where
-the sea is as it was, not drawn down by a cut or poured into), that an
-eighth of them stand at, leaving out columns full to a ceiling (under a
-deck); if none stands out, the commonest; if all are full to a ceiling,
-the highest of them. It's remembered for the stacks of the group that's
-the sea (`Seas`, forgotten after a minute unvisited), and only those.
-Within a sea's region the sea is the group with the most columns at its
-level (within a ripple), or full to a ceiling below it; a basin reached
-through a gap from it, a lower body the region reaches into, and the gap
-level as bodies of their own. (A vote of the whole region let a deck
-over a sea, or a shallow lagoon dug beside it, set its level, drawing the
-sea down; overlapping regions voting apart kept a two-level sea
-churning; and remembering a lower body's level for the whole region let
-it spread into the sea.) Cells,
-not columns, since a column costs as much as it's deep: a lake 100
-across and 3 deep levels whole, conserving. Levelling a sea's regions
-while conserving was tried first: a breach drew the region nearest it
-down faster than links could refill it from the sea beyond, leaving a
-basin 4 blocks deep with cliffs at its edges for minutes, and hitches of
-80 ms. A
+turning a corner wide.) A body of more than `REACH` (32,768) cells, each
+column counting as at least two, levels a region of about that many at a
+time, the nearest to where the step touched it, at most `MOST_A_STEP`
+(one region's worth) a step: cells, not columns, since a column costs as
+much as it's deep, so a lake 100 across and 3 deep levels whole. If the
+body is the world's sea (the planet's sea fluid, standing at the
+planet's sea level just past the region, where it's undisturbed), it
+keeps its level (the user's choice): its group in the region (the one
+with the most columns at the sea level, or full to a ceiling below it)
+moves toward that level, the fluid to raise a column made and what's
+poured in over it lost, both counted (`FluidStats::from_seas`,
+`into_seas`, and the `fluids` report): the one place fluid is made or
+lost, as seas are in most games. A basin reached through a gap from it,
+a lower body the region reaches into, and the gap level as bodies of
+their own; a lake bigger than a region anywhere else (on a plateau) keeps
+what it has. Working the sea's level out from the water was tried
+first, and every way of doing it went wrong somewhere: a vote of the
+region let a deck over the sea, or a lagoon dug beside it, set its
+level; remembering levels let a lower body's spread into the sea, or a
+higher one's (a lake joined to it, a deck's displaced water) raise the
+whole ocean; and taking any big body as a sea made a lake on a plateau an
+endless spring. Levelling a sea's regions while conserving left a basin
+4 blocks deep with cliffs by a breach for minutes. A
 column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
 cells, and a column's room stops at fluid falling into it. A step spread over ticks whose cells change meanwhile (a film drying up)
 makes its change on top of theirs, keeping both, and is dropped only if
@@ -2653,9 +2648,13 @@ settles, and agrees with `might_move`.
   budget: it fills one 60 long in 12 to 20 s, against 7 s for a lake 30
   across (40 s for one 100 across and 5 deep). Not waking the columns
   inside a body was tried, but a body could then stop part-way levelled.
-- **Seas make and lose fluid.** A pump or a cut draws on a sea for free,
-  and what's poured in is lost; a lake just over `REACH` cells is a sea
-  too.
+- **Seas make and lose fluid.** A pump or a cut draws on the sea for
+  free, and what's poured in is lost. Only water at the planet's sea
+  level is a sea; a big lake elsewhere levels a region at a time,
+  slowly when it's much bigger than one.
+- **Big shallow bodies cost.** A flooded field 200 across, levelling a
+  region of 16,000 columns a step, has a worst flow tick of about 60 ms
+  (`main`: 10), though it drains into a pit 25 times as fast.
 - **One-wide gaps.** Their rate is set by `SHARE`, not `speed`: about 6
   blocks a second for water. Provisional, for the user to judge in play.
 - **Gaps by shape.** Whether a column is part of a gap is decided by its
@@ -2663,7 +2662,7 @@ settles, and agrees with `might_move`.
   it joins, and a one-wide tunnel through a wall four or more thick
   levels the two sides as one body, pouring 25 times faster than through
   a wall three thick. Provisional, for the user.
-- **A layer on a body that isn't levelled.** Seas touched in many
+- **A layer on a body that isn't levelled.** Big bodies touched in many
   places level only as far as `MOST_A_STEP` cells a step, and which
   depends on which stacks were woken; for water that's a ripple's
   difference at most, for lava up to its `ripple`.

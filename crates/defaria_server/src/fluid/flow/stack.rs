@@ -117,6 +117,8 @@ pub struct Plan {
     /// Whether the body each stack (by its floor) is part of would level
     /// (see [`super::pool::would_level`]).
     pub(super) levels: HashMap<IVec3, bool>,
+    /// The world's sea, for working out whether a body would level.
+    pub sea: Option<super::pool::SeaLevel>,
 }
 
 /// One side of a link.
@@ -260,6 +262,11 @@ pub(super) fn surface(top: i32, amount: u16, room: u16) -> i64 {
 }
 
 impl Plan {
+    /// A plan for a world with `sea` (see [`super::pool`]).
+    pub fn with_sea(sea: Option<super::pool::SeaLevel>) -> Self {
+        Self { sea, ..default() }
+    }
+
     /// The stack the cell at `pos` is part of, if it holds `kind` at rest.
     pub fn stack(&mut self, cells: &impl CellView, kind: BlockState, pos: IVec3) -> Option<usize> {
         if let Some(&stack) = self.stack_of.get(&pos) {

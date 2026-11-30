@@ -35,9 +35,10 @@
 //! gap in a wall (a short run of narrow columns, ones that aren't a corner
 //! of any two by two square of the body) isn't part of the bodies it
 //! joins, so through it fluid goes only as fast as its openings let it. A
-//! body too big to level at once is a sea, which keeps its level: the
-//! region around where the step touched it moves toward the sea's level,
-//! the fluid that takes made or lost (and counted, in
+//! body too big to level at once levels a region at a time; if it's the
+//! world's sea ([`Simulation::sea`]), it keeps its level: the region
+//! around where the step touched it moves toward the sea's level, the
+//! fluid that takes made or lost (and counted, in
 //! [`TickReport::from_seas`] and [`TickReport::into_seas`]).
 //!
 //! - A film thinner than the fluid's `film` doesn't spread onto dry
@@ -499,6 +500,8 @@ pub struct Simulation {
     /// so a flood of one fluid can't use up the budget every time before
     /// the others get any.
     first: usize,
+    /// The world's sea, which keeps its level (see [`pool`]); none, no sea.
+    pub sea: Option<pool::SeaLevel>,
 }
 
 #[derive(Debug, Default)]
@@ -512,8 +515,6 @@ struct Queue {
     /// How many cells to visit each tick, to finish the step in time for
     /// the next one.
     per_tick: usize,
-    /// The levels of the seas it has stepped (see [`pool::Seas`]).
-    seas: pool::Seas,
 }
 
 /// A step under way.
@@ -656,6 +657,7 @@ impl Simulation {
         let mut changed = Vec::new();
         // What seas gave and took in (and each step's reactions, briefly).
         let mut steps = TickReport::default();
+        let sea = self.sea;
         let mut kinds: Vec<BlockState> = self.queues.keys().copied().collect();
         if !kinds.is_empty() {
             let first = self.first % kinds.len();
@@ -728,7 +730,7 @@ impl Simulation {
                         flow,
                         step,
                         &mut queue.next,
-                        &mut queue.seas,
+                        sea,
                         &mut changed,
                         &mut steps,
                     );
@@ -774,7 +776,7 @@ fn finish_step(
     fluid: &Fluid,
     mut step: Step,
     next: &mut HashSet<IVec3>,
-    seas: &mut pool::Seas,
+    sea: Option<pool::SeaLevel>,
     changed: &mut Vec<IVec3>,
     report: &mut TickReport,
 ) {
@@ -797,7 +799,7 @@ fn finish_step(
     let mut into: Vec<IVec3> = step.changes.keys().copied().collect();
     into.sort_by_key(|p| (p.y, p.x, p.z));
     starts.extend(into);
-    let levelled = pool::level_bodies(&layer, kind, fluid, starts, seas);
+    let levelled = pool::level_bodies(&layer, kind, fluid, starts, sea);
     for (pos, cell) in levelled.writes {
         change(&*cells, &mut step.changes, pos, cell);
     }
