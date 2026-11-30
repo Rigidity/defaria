@@ -14,6 +14,18 @@ fn textures_use_materials_or_inline_palettes() {
     assert_eq!(red, [255, 0, 0, 255]);
 }
 
+/// A layer whose `material` is an empty list is an error, not a crash.
+#[test]
+fn an_empty_material_list_is_an_error() {
+    let content = content(&[(
+        "textures/x.json5",
+        r#"{ layers: [{ image: "a", material: [] }] }"#,
+    )]);
+    let all = errors(&content);
+    assert!(all.contains("can't be an empty list"), "{all}");
+    assert!(content.texture("test:x").is_none());
+}
+
 /// An image file that isn't there is reported, but the texture still
 /// loads, so blocks using it show the placeholder instead of vanishing.
 #[test]

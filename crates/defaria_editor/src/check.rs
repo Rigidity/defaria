@@ -32,6 +32,22 @@ pub fn check(project: &Project, unsaved: &[(FileRef, String)]) -> Vec<String> {
     errors
 }
 
+/// [`check`], with a loader that panics (a bug in the game, which the
+/// files being edited can find) reported as an error rather than taking
+/// the editor down.
+fn check_caught(project: &Project, unsaved: &[(FileRef, String)]) -> Vec<String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(project, unsaved))).unwrap_or_else(|panic| {
+        let message = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string()))
+            .unwrap_or_default();
+        vec![format!(
+            "the game's loader crashed on these files ({message}): a bug in the game; undo the last change to go on"
+        )]
+    })
+}
+
 /// The latest check, and the one running.
 #[derive(Default)]
 pub struct Checker {
@@ -64,7 +80,8 @@ impl Checker {
         if self.running.is_none() && !current(self.result.as_ref().map(|(g, _)| *g)) {
             let project = project.clone();
             let unsaved = unsaved();
-            let task = AsyncComputeTaskPool::get().spawn(async move { check(&project, &unsaved) });
+            let task =
+                AsyncComputeTaskPool::get().spawn(async move { check_caught(&project, &unsaved) });
             self.running = Some((generation, task));
         }
         finished
