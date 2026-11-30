@@ -174,42 +174,79 @@ fn snapshot_due(next: &mut f64, now: f64) -> bool {
 mod tests {
     use super::*;
 
-    /// A client is told of the light in a player's hand as the player
-    /// comes into range, if there's any, and then only when it changes.
-    #[test]
-    fn a_hands_light_is_told_as_it_comes_and_changes() {
+    /// The hand lights a client is sent this frame.
+    fn hand_lights(client: &mut defaria_core::net::ClientLink) -> Vec<[u8; 3]> {
+        client
+            .receive()
+            .into_iter()
+            .filter_map(|message| match message {
+                ServerMessage::HandLight { light, .. } => Some(light),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A server with a client that has no chunks yet, and a player in the
+    /// chunk at the origin with `hand` in its hand.
+    fn watched(hand: [u8; 3]) -> (App, defaria_core::net::ClientLink, Entity, Entity) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_systems(Update, send_entities);
-        let (mut client, server) = defaria_core::net::link();
-        let mut connection = Connection::new(server);
-        connection.sent.insert(IVec3::ZERO);
-        app.world_mut().spawn((connection, Interest::default()));
+        let (client, server) = defaria_core::net::link();
+        let connection = app
+            .world_mut()
+            .spawn((Connection::new(server), Interest::default()))
+            .id();
         let player = app
             .world_mut()
             .spawn((
                 Replicated(defaria_core::replication::Kind::Player),
-                HandLight([14, 12, 8]),
+                HandLight(hand),
                 Transform::from_xyz(1.0, 1.0, 1.0),
             ))
             .id();
-        let lights = |client: &mut defaria_core::net::ClientLink| -> Vec<[u8; 3]> {
-            client
-                .receive()
-                .into_iter()
-                .filter_map(|message| match message {
-                    ServerMessage::HandLight { light, .. } => Some(light),
-                    _ => None,
-                })
-                .collect()
-        };
+        (app, client, connection, player)
+    }
+
+    /// The client gets the chunk at the origin, so it sees the player.
+    fn send_the_chunk(app: &mut App, connection: Entity) {
+        app.world_mut()
+            .get_mut::<Connection>(connection)
+            .unwrap()
+            .sent
+            .insert(IVec3::ZERO);
+    }
+
+    /// A client is told of the light in a player's hand as the player
+    /// comes into range holding it, though it didn't change then, and
+    /// after that only when it changes.
+    #[test]
+    fn a_hands_light_is_told_as_it_comes_and_changes() {
+        let (mut app, mut client, connection, player) = watched([14, 12, 8]);
+        // Out of range a while, so the light is long unchanged when the
+        // player comes.
         app.update();
-        assert_eq!(lights(&mut client), [[14, 12, 8]], "told as it comes");
         app.update();
-        assert!(lights(&mut client).is_empty(), "not again");
+        assert!(hand_lights(&mut client).is_empty(), "out of range");
+        send_the_chunk(&mut app, connection);
+        app.update();
+        assert_eq!(hand_lights(&mut client), [[14, 12, 8]], "told as it comes");
+        app.update();
+        assert!(hand_lights(&mut client).is_empty(), "not again");
         app.world_mut().get_mut::<HandLight>(player).unwrap().0 = [0; 3];
         app.update();
-        assert_eq!(lights(&mut client), [[0; 3]], "told it went out");
+        assert_eq!(hand_lights(&mut client), [[0; 3]], "told it went out");
+    }
+
+    /// A player with nothing lit in hand comes into range with no word of
+    /// it.
+    #[test]
+    fn a_dark_hand_isnt_told() {
+        let (mut app, mut client, connection, _) = watched([0; 3]);
+        app.update();
+        send_the_chunk(&mut app, connection);
+        app.update();
+        assert!(hand_lights(&mut client).is_empty());
     }
 
     /// A snapshot goes every third frame at 60 frames a second, twenty a

@@ -26,8 +26,8 @@ pub const SNAPSHOT_INTERVAL: f64 = 1.0 / 20.0;
 pub struct Replicated(pub Kind);
 
 /// The red, green and blue light (0 to 15 each, as a block's `light`) a
-/// replicated entity's hand gives off: for a player, the item in it's
-/// (`hotbar::item_light`). The server keeps it and sends it to the clients
+/// replicated entity's hand gives off: for a player, the light of the
+/// item in its hand (`hotbar::item_light`). The server keeps it and sends it to the clients
 /// that see the entity
 /// ([`ServerMessage::HandLight`](crate::net::ServerMessage::HandLight)) as
 /// it comes into range and when it changes; a client puts it on the
