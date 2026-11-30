@@ -16,6 +16,7 @@ use crate::{
     editor::Editor,
     form::{self, ERROR},
     project::{FileKind, FileRef},
+    refs::{RefIndex, renamable},
     schema::Node,
     value::Json,
 };
@@ -50,6 +51,10 @@ pub struct EditorUi {
     pub new_file: Option<NewFile>,
     /// A file waiting for its deletion to be confirmed.
     pub deleting: Option<FileRef>,
+    /// The rename window, when it's open: the file and its new name.
+    pub renaming: Option<(FileRef, String, Option<String>)>,
+    /// The references between files, as of an [`Editor::generation`].
+    refs: Option<(u64, RefIndex)>,
     /// Whether closing is waiting for unsaved changes to be dealt with.
     pub quitting: bool,
     /// Set once quitting is confirmed: the app should exit.
@@ -67,6 +72,21 @@ pub struct NewFile {
 }
 
 impl EditorUi {
+    /// The references between files, built again if the files changed.
+    pub fn refs(&mut self, editor: &Editor) -> &RefIndex {
+        if self
+            .refs
+            .as_ref()
+            .is_none_or(|(generation, _)| *generation != editor.generation)
+        {
+            self.refs = Some((
+                editor.generation,
+                RefIndex::build(&editor.project, &editor.docs),
+            ));
+        }
+        &self.refs.as_ref().unwrap().1
+    }
+
     fn schema(&mut self, kind: FileKind, file: &FileRef) -> Option<&Schema> {
         if let std::collections::hash_map::Entry::Vacant(entry) = self.schemas.entry(kind) {
             entry.insert(Editor::schema_of(file)?);
@@ -99,6 +119,7 @@ pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f6
         open_file(ui, editor, ui_state, &errors, now)
     });
     new_file_window(ctx, editor, ui_state);
+    rename_window(ctx, editor, ui_state);
     delete_window(ctx, editor, ui_state);
     quit_window(ctx, editor, ui_state);
 }
@@ -405,6 +426,14 @@ fn open_file(
         {
             action = Some("revert");
         }
+        if renamable(&file)
+            && ui
+                .button("Rename…")
+                .on_hover_text("Rename it, and every reference to it")
+                .clicked()
+        {
+            ui_state.renaming = Some((file.clone(), file.name().to_string(), None));
+        }
         if file.kind() != FileKind::Manifest && ui.button("Delete…").clicked() {
             ui_state.deleting = Some(file.clone());
         }
@@ -421,6 +450,13 @@ fn open_file(
             ui.label(RichText::new(error).color(ERROR));
         }
     }
+    let mut goto = None;
+    used_by(ui, &file, ui_state.refs(editor), &mut goto);
+    let refs_index = ui_state.refs.take();
+    let Some(doc) = editor.docs.get_mut(&file) else {
+        ui_state.refs = refs_index;
+        return;
+    };
     ui.separator();
     let mut changed = false;
     match ui_state.tab {
@@ -433,9 +469,13 @@ fn open_file(
                 let before = value.clone();
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     let id = Id::new(("form", &file));
-                    if form::show(ui, id, Node::root(schema.as_value()), value) {
-                        changed = true;
-                    }
+                    let refs = refs_index.as_ref().map(|(_, index)| form::Refs {
+                        index,
+                        module: &file.module,
+                    });
+                    let output = form::show(ui, id, Node::root(schema.as_value()), value, refs);
+                    changed |= output.changed;
+                    goto = goto.take().or(output.open);
                 });
                 if changed {
                     doc.changed_from(before, now);
@@ -522,8 +562,12 @@ fn open_file(
             });
         }
     }
+    ui_state.refs = refs_index;
     if changed {
         editor.generation += 1;
+    }
+    if let Some(target) = goto {
+        report(editor, |editor| editor.open(&target));
     }
     match action {
         Some("save") => report(editor, |editor| editor.save(&file)),
@@ -534,6 +578,68 @@ fn open_file(
             editor.generation += 1;
         }
         _ => {}
+    }
+}
+
+/// The files that name `file`, each a link to the place in it.
+fn used_by(ui: &mut Ui, file: &FileRef, index: &RefIndex, goto: &mut Option<FileRef>) {
+    let uses = index.uses.get(file).map_or(&[][..], Vec::as_slice);
+    let mut files: Vec<&FileRef> = uses.iter().map(|u| &u.file).collect();
+    files.dedup();
+    let title = match files.len() {
+        0 => "Nothing names it".to_string(),
+        1 => "Used by 1 file".to_string(),
+        n => format!("Used by {n} files"),
+    };
+    egui::CollapsingHeader::new(RichText::new(title).small())
+        .id_salt(("used by", file))
+        .enabled(!uses.is_empty())
+        .show(ui, |ui| {
+            for reference in uses {
+                let text = format!(
+                    "{}  {}",
+                    reference.file,
+                    crate::value::path_text(&reference.path)
+                );
+                if ui.link(RichText::new(text).monospace().small()).clicked() {
+                    *goto = Some(reference.file.clone());
+                }
+            }
+        });
+}
+
+fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
+    let Some((file, name, error)) = &mut ui_state.renaming else {
+        return;
+    };
+    let mut done = false;
+    egui::Modal::new(Id::new("rename")).show(ctx, |ui| {
+        ui.label(format!("Rename {file}, and every reference to it, to:"));
+        let response = ui.add(TextEdit::singleline(name));
+        response.request_focus();
+        if let Some(error) = error {
+            ui.label(RichText::new(error.as_str()).color(ERROR));
+        }
+        ui.label(
+            RichText::new("This saves every file it changes, and can't be undone.")
+                .weak()
+                .small(),
+        );
+        ui.horizontal(|ui| {
+            let enter = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            if ui.button("Rename").clicked() || enter {
+                match editor.rename(file, name) {
+                    Ok(_) => done = true,
+                    Err(problem) => *error = Some(problem),
+                }
+            }
+            if ui.button("Cancel").clicked() {
+                done = true;
+            }
+        });
+    });
+    if done {
+        ui_state.renaming = None;
     }
 }
 

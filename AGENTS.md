@@ -390,7 +390,9 @@ The code is a Cargo workspace of five crates:
   `EditorPlugin`, drawn with egui (`bevy_egui`): mods' definition files
   as forms built from their JSON Schema (`schema.rs`, `form.rs`), the
   files and their undo histories (`editor.rs`, `project.rs`), the
-  loader's check of the files as edited (`check.rs`), saving
+  loader's check of the files as edited (`check.rs`), the references
+  between files (`refs.rs`: what a field marked `x-ref` in core's
+  `schema.rs` names; mark new reference fields so), saving
   (`write.rs`, which drops comments) and its headless script runner
   (`headless.rs`, documented at its top; scenarios in
   `scenarios/editor/`). It depends on core only.

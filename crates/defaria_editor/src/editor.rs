@@ -388,6 +388,68 @@ impl Editor {
         Ok(())
     }
 
+    /// Renames `file` to `new_name` (its name in its kind's folder:
+    /// `marble` for `blocks/marble.json5`), rewriting every reference to it
+    /// in every file, and saving them. Files with unsaved changes it touches
+    /// are saved too. Returns the renamed file.
+    pub fn rename(&mut self, file: &FileRef, new_name: &str) -> Result<FileRef, String> {
+        use crate::refs::{RefIndex, RefKind, renamed_text};
+
+        check_name(new_name)?;
+        let (kind, _) =
+            RefKind::of_path(&file.path).ok_or_else(|| format!("{file} can't be renamed"))?;
+        let renamed = FileRef::new(&file.module, &kind.path_of(new_name));
+        if self.project.path_of(&renamed).exists() {
+            return Err(format!("{renamed} is already there"));
+        }
+        let index = RefIndex::build(&self.project, &self.docs);
+        let namespace = index
+            .namespaces
+            .get(&file.module)
+            .cloned()
+            .unwrap_or_else(|| file.module.clone());
+        let uses = index.uses.get(file).cloned().unwrap_or_default();
+        let mut touched = Vec::new();
+        for reference in uses {
+            if !self.docs.contains_key(&reference.file) {
+                let text = fs::read_to_string(self.project.path_of(&reference.file))
+                    .map_err(|error| format!("{}: {error}", reference.file))?;
+                self.docs.insert(
+                    reference.file.clone(),
+                    Document::read(reference.file.clone(), text),
+                );
+            }
+            let doc = self.docs.get_mut(&reference.file).unwrap();
+            let text = renamed_text(&reference.text, new_name, &namespace);
+            doc.edit(|value| value.set(&reference.path, Json::String(text)))?;
+            if !touched.contains(&reference.file) {
+                touched.push(reference.file.clone());
+            }
+        }
+        if self.docs.get(file).is_some_and(Document::dirty) {
+            touched.push(file.clone());
+        }
+        for touched in &touched {
+            self.save(touched)?;
+        }
+        let to = self.project.path_of(&renamed);
+        fs::rename(self.project.path_of(file), &to).map_err(|error| format!("{file}: {error}"))?;
+        if let Some(mut doc) = self.docs.remove(file) {
+            doc.file = renamed.clone();
+            self.docs.insert(renamed.clone(), doc);
+        }
+        if self.open.as_ref() == Some(file) {
+            self.open = Some(renamed.clone());
+        }
+        self.rescan();
+        self.generation += 1;
+        self.status = Some(format!(
+            "Renamed {file} to {renamed}, and {} files that name it",
+            touched.iter().filter(|t| *t != file).count()
+        ));
+        Ok(renamed)
+    }
+
     /// Reads the mods folder's files again, and reloads the open files
     /// that changed on disk and have no changes of their own. Returns
     /// whether anything changed.
@@ -530,6 +592,32 @@ mod tests {
         assert!(!editor.project.contains(&file));
         assert_eq!(editor.open, None);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// Renaming a definition renames its file and every reference to it,
+    /// and the mods still load.
+    #[test]
+    fn renaming_follows_references() {
+        let root =
+            std::env::temp_dir().join(format!("defaria-editor-rename-{}", std::process::id()));
+        crate::headless::copy_folder(&defaria_core::content::mods_dir(), &root).unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let cube = FileRef::new("defaria", "models/cube.json5");
+        editor.open(&cube).unwrap();
+        let renamed = editor.rename(&cube, "block").unwrap();
+        assert_eq!(renamed, FileRef::new("defaria", "models/block.json5"));
+        assert!(!root.join("defaria/models/cube.json5").exists());
+        assert_eq!(editor.open, Some(renamed));
+        let log = fs::read_to_string(root.join("defaria/blocks/log.json5")).unwrap();
+        assert!(log.contains("model: \"block\""), "{log}");
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            editor
+                .rename(&FileRef::new("defaria", "models/block.json5"), "cross")
+                .is_err()
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
