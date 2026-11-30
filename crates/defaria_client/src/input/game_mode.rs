@@ -7,7 +7,10 @@ use crate::{
     net::ToServer,
     ui::{playing, typing},
 };
-use defaria_core::{game_mode::GameModeSystems, net::ClientMessage};
+use defaria_core::{
+    game_mode::{GameModeSystems, ground_in_survival},
+    net::ClientMessage,
+};
 
 pub struct GameModeInputPlugin;
 
@@ -19,7 +22,9 @@ impl Plugin for GameModeInputPlugin {
                 .run_if(playing)
                 .run_if(not(typing))
                 .before(GameModeSystems),
-        );
+        )
+        // The server's, predicted: no flying in survival.
+        .add_systems(Update, ground_in_survival.in_set(GameModeSystems));
     }
 }
 

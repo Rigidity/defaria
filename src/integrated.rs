@@ -49,6 +49,7 @@ use defaria_core::{
 use defaria_server::{
     command::Host,
     fluid::FluidSettings,
+    inventory::player::NewPlayerMode,
     script::{hooks::HookSettings, random_tick::RandomTicks},
     server::{Incoming, Joining, PauseWithPlayers},
     worldgen::TerrainSettings,
@@ -108,6 +109,7 @@ pub fn start_server(world: &mut World) {
     forward::<HookSettings>(world, &mut app);
     forward::<RandomTicks>(world, &mut app);
     forward::<FluidSettings>(world, &mut app);
+    forward::<NewPlayerMode>(world, &mut app);
     crate::server::build_server(&mut app);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
     // In single player, pausing pauses the game, and the player may run
