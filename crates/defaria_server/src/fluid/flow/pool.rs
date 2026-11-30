@@ -58,6 +58,26 @@ pub const MOST_A_STEP: usize = REACH;
 /// the bodies it touched in another order, see `flow::finish_step`).
 pub const SMALL: usize = REACH / 16;
 
+/// How far bodies are levelled at once: [`REACH`], [`MOST_A_STEP`] and
+/// [`SMALL`], or smaller ones, for tests to find bodies bigger than a
+/// region in small scenes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub reach: usize,
+    pub most_a_step: usize,
+    pub small: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            reach: REACH,
+            most_a_step: MOST_A_STEP,
+            small: SMALL,
+        }
+    }
+}
+
 /// The longest run of narrow columns that's a gap, not part of the bodies
 /// it joins.
 pub const SHORT: usize = 3;
@@ -454,15 +474,56 @@ struct Moved {
     inside: bool,
 }
 
+/// Whether column `i` of `found`, its surface moving to `head`, is inside
+/// the group `ours` (see [`Moved::inside`]): no drop, open space beside it
+/// or heap, and on each side, all the way up, the group's columns or the
+/// body past the region (its fluid, which the regions it's in level), or
+/// walls (as `covered` says, given the floors of both). A column of the
+/// group beside it as tall as it covers that side at once.
+fn inside(
+    found: &Found,
+    i: usize,
+    head: i64,
+    ours: &HashSet<IVec3>,
+    covered: &impl Fn(&Column, IVec3, i64, &HashSet<IVec3>) -> bool,
+) -> bool {
+    let c = &found.columns[i];
+    let top = (c.head.max(head) - 1).div_euclid(UNIT) as i32;
+    let tall = |side: IVec3| {
+        let xz = (c.floor + side).xz();
+        found.neighbours[i].iter().any(|&n| {
+            let n = &found.columns[n];
+            ours.contains(&n.floor)
+                && n.floor.xz() == xz
+                && n.floor.y <= c.floor.y
+                && n.top >= top.max(c.top)
+        })
+    };
+    !(c.drop || c.open_bottom || c.heap)
+        && SIDES
+            .iter()
+            .all(|&side| tall(side) || covered(c, side, head, ours))
+}
+
+/// Where a group of a body moves toward.
+#[derive(Debug, Clone, Copy)]
+enum Target {
+    /// Its own flat level, keeping what it has.
+    Own,
+    /// Where the sea stands (see [`SeaLevel::band`]).
+    Sea((i64, i64)),
+}
+
 /// The new surface of each column of `found` that moves this step, a share
-/// `share` of the way.
+/// `share` of the way: toward the sea if it's a region of the sea, and
+/// otherwise each group toward its own flat level.
 fn level_found(
     found: &Found,
     kind: BlockState,
     share: f32,
     ripple: i64,
     sea: Option<SeaLevel>,
-    walled: impl Fn(&Column, IVec3) -> bool,
+    covered: impl Fn(&Column, IVec3, i64, &HashSet<IVec3>) -> bool,
 ) -> Vec<Moved> {
     // A region of a body too big to level at once is the sea if it's the
     // sea's fluid and some of the body just past it stands where the sea
@@ -497,57 +558,49 @@ fn level_found(
     // Only the sea takes in heaps: the rest are grouped again without them
     // (a lake behind a gap from the sea doesn't pour itself into the heap
     // under its waterfall).
-    let mut levelling: Vec<(Vec<usize>, Option<(i64, i64)>)> = Vec::new();
+    let mut levelling: Vec<(Vec<usize>, Target)> = Vec::new();
     match (the_sea.map(|sea| sea.band()), sea_group) {
         (Some(band), Some(sea)) => {
             let ours: HashSet<usize> = groups[sea].0.iter().copied().collect();
-            levelling.push((groups[sea].0.clone(), Some(band)));
+            levelling.push((groups[sea].0.clone(), Target::Sea(band)));
             levelling.extend(
                 self::groups(found, false)
                     .into_iter()
                     .filter(|(members, _)| members.iter().all(|m| !ours.contains(m)))
-                    .map(|(members, _)| (members, None)),
+                    .map(|(members, _)| (members, Target::Own)),
             );
         }
         // (Without a sea, the groups were made without heaps already.)
-        (None, _) => levelling.extend(groups.into_iter().map(|(members, _)| (members, None))),
+        (None, _) => levelling.extend(
+            groups
+                .into_iter()
+                .map(|(members, _)| (members, Target::Own)),
+        ),
         (Some(_), None) => levelling.extend(
             self::groups(found, false)
                 .into_iter()
-                .map(|(members, _)| (members, None)),
+                .map(|(members, _)| (members, Target::Own)),
         ),
     }
     let mut moved = Vec::new();
-    for (members, level) in &levelling {
+    for (members, target) in &levelling {
         let columns: Vec<&Column> = members.iter().map(|&i| &found.columns[i]).collect();
-        let (heads, sea) = match *level {
-            Some(band) => (toward_sea(&columns, band, share), true),
-            None => (level_group(&columns, share), false),
+        let (heads, sea) = match *target {
+            Target::Sea(band) => (toward_sea(&columns, band, share), true),
+            Target::Own => (level_group(&columns, share), false),
         };
         if let Some(heads) = heads {
-            let ours: HashSet<usize> = members.iter().copied().collect();
-            // (The body past a region counts: it's the body's fluid,
-            // which the regions it's in level.)
-            let inside = |i: usize| {
-                let c = &found.columns[i];
-                let beside = |side: IVec3| {
-                    let xz = (c.floor + side).xz();
-                    found.neighbours[i]
-                        .iter()
-                        .any(|&n| ours.contains(&n) && found.columns[n].floor.xz() == xz)
-                        || found
-                            .past
-                            .iter()
-                            .any(|&(from, past)| from == i && past.floor.xz() == xz)
-                };
-                !(c.drop || c.open_bottom || c.heap)
-                    && SIDES.iter().all(|&side| beside(side) || walled(c, side))
-            };
+            // (The body past a region is its fluid too.)
+            let ours: HashSet<IVec3> = members
+                .iter()
+                .map(|&i| found.columns[i].floor)
+                .chain(found.past.iter().map(|(_, c)| c.floor))
+                .collect();
             moved.extend(members.iter().zip(heads).map(|(&i, head)| Moved {
                 column: found.columns[i],
                 head,
                 sea,
-                inside: inside(i),
+                inside: inside(found, i, head, &ours, &covered),
             }));
         }
     }
@@ -660,7 +713,8 @@ pub fn would_level(
     if let Some(&levels) = plan.levels.get(&floor) {
         return levels;
     }
-    let Some(found) = find(cells, kind, floor, &HashSet::new(), plan, REACH) else {
+    let reach = plan.limits.reach;
+    let Some(found) = find(cells, kind, floor, &HashSet::new(), plan, reach) else {
         plan.levels.insert(floor, false);
         return false;
     };
@@ -670,7 +724,7 @@ pub fn would_level(
         share(fluid),
         fluid.ripple as i64,
         plan.sea,
-        |_, _| false,
+        |_, _, _, _| false,
     )
     .is_empty();
     plan.levels
@@ -738,7 +792,16 @@ pub fn level_bodies(
     starts: impl IntoIterator<Item = IVec3>,
     sea: Option<SeaLevel>,
 ) -> Levelled {
-    level_bodies_calmly(cells, kind, fluid, starts, sea, &mut Calm::default(), 0)
+    level_bodies_calmly(
+        cells,
+        kind,
+        fluid,
+        starts,
+        sea,
+        &mut Calm::default(),
+        0,
+        Limits::default(),
+    )
 }
 
 /// [`level_bodies`], leaving alone for a few steps the bodies found nearly
@@ -751,6 +814,7 @@ pub fn level_bodies_calmly(
     sea: Option<SeaLevel>,
     calm: &mut Calm,
     round: u32,
+    limits: Limits,
 ) -> Levelled {
     if round.is_multiple_of(64) {
         calm.0.retain(|_, until| *until > round);
@@ -761,12 +825,14 @@ pub fn level_bodies_calmly(
     let mut taken: HashSet<IVec3> = HashSet::new();
     let mut levelled = Vec::new();
     let mut wake = Vec::new();
-    let mut plan = Plan::default();
+    let mut plan = Plan::with_limits(limits);
+    // Stacks beside levelled columns, looked up (see `covered`).
+    let side_plan = std::cell::RefCell::new(Plan::default());
     let mut levelled_cells = 0;
     for start in starts {
         // Past the step's limit, bodies are looked for only a little way:
         // those that fit level still, the rest (the big ones) wait.
-        let spent = levelled_cells >= MOST_A_STEP;
+        let spent = levelled_cells >= limits.most_a_step;
         let Some(stack) = plan.stack(cells, kind, start) else {
             continue;
         };
@@ -778,7 +844,7 @@ pub fn level_bodies_calmly(
             waiting.push(start);
             continue;
         }
-        let reach = if spent { SMALL } else { REACH };
+        let reach = if spent { limits.small } else { limits.reach };
         let Some(found) = find(cells, kind, start, &taken, &mut plan, reach) else {
             taken.insert(start);
             continue;
@@ -798,18 +864,34 @@ pub fn level_bodies_calmly(
         if big {
             levelled_cells += found.cells;
         }
-        // A side of a column walled from its floor up to its ceiling, so
-        // nothing flows through it (unloaded counts: flow waits for it).
-        let walled = |c: &Column, side: IVec3| {
-            let ceiling = (c.base + c.room).div_euclid(UNIT) as i32;
-            (c.floor.y..ceiling.max(c.top + 1)).all(|y| {
-                matches!(
-                    cells.cell(c.floor.with_y(y) + side),
-                    Some(Cell::Closed) | None
-                )
-            })
+        // Whether a side of a column, its surface moving to `head`, holds
+        // nothing levelling doesn't move, up to its top: walls (unloaded
+        // counts: flow waits for it) and stacks of `ours`, not open space,
+        // which fluid there would flow into; and a cell higher, beside it
+        // and above it, no fluid but ours, which might flow onto it.
+        let covered = |c: &Column, side: IVec3, head: i64, ours: &HashSet<IVec3>| {
+            let top = (c.head.max(head) - 1).div_euclid(UNIT).max(c.top as i64) as i32;
+            let mut plan = side_plan.borrow_mut();
+            let mut ours_at = |pos: IVec3| {
+                plan.stack(cells, kind, pos)
+                    .is_some_and(|stack| ours.contains(&plan.stack_at(stack).floor))
+            };
+            let beside = (c.floor.y..=top).all(|y| {
+                let at = c.floor.with_y(y) + side;
+                match cells.cell(at) {
+                    Some(Cell::Closed) | None => true,
+                    Some(Cell::Fluid(k, ..)) => k == kind && ours_at(at),
+                    Some(Cell::Open(_)) => false,
+                }
+            });
+            let mut above = |at: IVec3| match cells.cell(at) {
+                Some(Cell::Fluid(k, ..)) => k == kind && ours_at(at),
+                _ => true,
+            };
+            let over = c.floor.with_y(top + 1);
+            beside && above(over + side) && above(over)
         };
-        let moved = level_found(&found, kind, share, fluid.ripple as i64, sea, walled);
+        let moved = level_found(&found, kind, share, fluid.ripple as i64, sea, covered);
         // A body bigger than a small one, found level or nearly (no more
         // than a few of its columns more than an eighth of a block off, as when
         // it only feeds a leak, or a leak was just stopped): left alone a
@@ -830,26 +912,42 @@ pub fn level_bodies_calmly(
             .iter()
             .filter(|m| (m.head - m.column.head).abs() as f32 > stirred)
             .count();
-        if found.cells > SMALL && busy <= CALM_BUSY {
+        if found.cells > limits.small && busy <= CALM_BUSY {
             let until = round.wrapping_add(calm_steps(share));
             let around = found.columns.iter().chain(&found.frontier);
             calm.0.extend(around.map(|c| (c.floor, until)));
         }
-        // A stack of it, to level it on next step (its inside isn't woken).
+        // A stack of it, to level it on next step (its inside isn't woken):
+        // the one it was found from, and its deepest (the first may be a
+        // film that's gone, or no longer at rest, by then).
         if !moved.is_empty() {
             wake.push(found.columns[0].floor);
+            if let Some(deepest) = found
+                .columns
+                .iter()
+                .min_by_key(|c| (c.floor.y, key(c.floor)))
+            {
+                wake.push(deepest.floor);
+            }
         }
-        // And of the body past it, if that stands apart from it by more
-        // than a ripple now: that region's turn levels them together (the
-        // columns between aren't woken, so links don't).
-        let heads: HashMap<IVec3, i64> = moved.iter().map(|m| (m.column.floor, m.head)).collect();
+        // And of the body past it, if a column of its edge moved this step
+        // and now stands apart from the body past it by more than a ripple:
+        // that region's turn levels them together (the columns between
+        // aren't woken, so links don't). (Not where neither moved: two
+        // columns that stay apart, as under a bridge across a lake and
+        // beside it, would have the regions either side wake each other
+        // for ever.)
+        let heads: HashMap<IVec3, i64> = moved
+            .iter()
+            .filter(|m| m.head != m.column.head)
+            .map(|m| (m.column.floor, m.head))
+            .collect();
         let apart = found
             .past
             .iter()
-            .map(|&(from, past)| {
-                let edge = found.columns[from];
-                let head = heads.get(&edge.floor).copied().unwrap_or(edge.head);
-                ((past.head - head).abs(), past.floor)
+            .filter_map(|&(from, past)| {
+                let head = *heads.get(&found.columns[from].floor)?;
+                Some(((past.head - head).abs(), past.floor))
             })
             .filter(|&(gap, _)| gap > fluid.ripple as i64)
             .max_by_key(|&(gap, floor)| (gap, std::cmp::Reverse(key(floor))));
@@ -915,6 +1013,28 @@ mod tests {
     use super::super::tests::{Grid, WATER, water};
     use super::*;
     use bevy::prelude::default;
+
+    /// [`level_bodies_calmly`] with the usual limits.
+    fn calmly(
+        cells: &impl CellView,
+        kind: BlockState,
+        fluid: &Fluid,
+        starts: impl IntoIterator<Item = IVec3>,
+        sea: Option<SeaLevel>,
+        calm: &mut Calm,
+        round: u32,
+    ) -> Levelled {
+        level_bodies_calmly(
+            cells,
+            kind,
+            fluid,
+            starts,
+            sea,
+            calm,
+            round,
+            Limits::default(),
+        )
+    }
 
     fn column(x: i32, head: i64) -> Column {
         Column {
@@ -1024,6 +1144,16 @@ mod tests {
         };
         let done = level_bodies(&grid, WATER, &water(), [IVec3::ZERO], sea(525, 400));
         assert!(done.into_seas > 0 && done.from_seas == 0, "{done:?}");
+        // What's above where it stands falls to it; what's between stays.
+        for &(pos, cell) in &done.writes {
+            let Some(Cell::Fluid(_, before, _)) = grid.cell(pos) else {
+                panic!("{pos}: {cell:?}");
+            };
+            let Cell::Fluid(_, after, _) = cell else {
+                panic!("{pos}: {cell:?}");
+            };
+            assert!(before > 525 && after < before && after >= 525, "{pos}");
+        }
         let made = done.from_seas as i64 - done.into_seas as i64;
         assert_eq!(added(&grid, &done.writes), made, "counted");
         let done = level_bodies(&grid, WATER, &water(), [IVec3::ZERO], sea(400, 400));
@@ -1606,15 +1736,15 @@ mod tests {
         // One column drained by a leak.
         grid.set(IVec3::ZERO, Cell::Fluid(WATER, 100, FULL_FLUID));
         let mut calm = Calm::default();
-        let first = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        let first = calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
         assert!(!first.writes.is_empty());
-        let again = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
+        let again = calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
         assert!(
             again.writes.is_empty() && again.waiting == [IVec3::ZERO],
             "{again:?}"
         );
         let later = 1 + CALM_STEPS;
-        let after = level_bodies_calmly(
+        let after = calmly(
             &grid,
             WATER,
             &water(),
@@ -1632,9 +1762,9 @@ mod tests {
             }
         }
         let mut calm = Calm::default();
-        let found = level_bodies_calmly(&level, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        let found = calmly(&level, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
         assert!(found.writes.is_empty());
-        let again = level_bodies_calmly(&level, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
+        let again = calmly(&level, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
         assert_eq!(again.waiting, [IVec3::ZERO], "a level body waits too");
     }
 
@@ -1659,9 +1789,9 @@ mod tests {
             }
         }
         let mut calm = Calm::default();
-        let first = level_bodies_calmly(&grid, kind, &lava, [IVec3::ZERO], None, &mut calm, 1);
+        let first = calmly(&grid, kind, &lava, [IVec3::ZERO], None, &mut calm, 1);
         assert!(!first.writes.is_empty());
-        let again = level_bodies_calmly(&grid, kind, &lava, [IVec3::ZERO], None, &mut calm, 2);
+        let again = calmly(&grid, kind, &lava, [IVec3::ZERO], None, &mut calm, 2);
         assert!(again.waiting.is_empty(), "{:?}", again.waiting);
     }
 
@@ -1698,9 +1828,9 @@ mod tests {
             );
         }
         let mut calm = Calm::default();
-        let first = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        let first = calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
         assert!(!first.writes.is_empty());
-        let again = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
+        let again = calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
         assert_eq!(again.waiting, [IVec3::ZERO], "{again:?}");
     }
 
@@ -1713,7 +1843,7 @@ mod tests {
     fn a_slow_fluids_body_left_alone_still_flattens() {
         let lava = super::super::tests::lava();
         let kind = super::super::tests::LAVA;
-        let flatten = |calmly: bool| {
+        let flatten = |left_alone: bool| {
             let n = 60;
             let mut grid = Grid::default();
             grid.open(IVec3::ZERO, IVec3::new(n - 1, 2, n - 1));
@@ -1733,11 +1863,10 @@ mod tests {
             let total = grid.total(kind);
             let mut calm = Calm::default();
             for round in 1..1000 {
-                if !calmly {
+                if !left_alone {
                     calm = Calm::default();
                 }
-                let done =
-                    level_bodies_calmly(&grid, kind, &lava, [IVec3::ZERO], None, &mut calm, round);
+                let done = calmly(&grid, kind, &lava, [IVec3::ZERO], None, &mut calm, round);
                 for (pos, cell) in done.writes {
                     grid.set(pos, cell);
                 }
@@ -1773,8 +1902,8 @@ mod tests {
             grid.set(pos, Cell::Fluid(WATER, 500, FULL_FLUID));
         }
         let mut calm = Calm::default();
-        level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
-        let again = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
+        calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        let again = calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
         assert!(
             again.waiting.is_empty() && !again.writes.is_empty(),
             "{:?}",
@@ -1831,8 +1960,8 @@ mod tests {
         .unwrap();
         let past = found.frontier[0].floor;
         let mut calm = Calm::default();
-        level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
-        let again = level_bodies_calmly(&grid, WATER, &water(), [past], None, &mut calm, 2);
+        calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        let again = calmly(&grid, WATER, &water(), [past], None, &mut calm, 2);
         assert_eq!(again.waiting, [past]);
     }
 

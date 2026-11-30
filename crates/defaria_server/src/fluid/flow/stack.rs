@@ -119,6 +119,8 @@ pub struct Plan {
     pub(super) levels: HashMap<IVec3, bool>,
     /// The world's sea, for working out whether a body would level.
     pub sea: Option<super::pool::SeaLevel>,
+    /// How far bodies are levelled at once.
+    pub limits: super::pool::Limits,
 }
 
 /// One side of a link.
@@ -265,6 +267,14 @@ impl Plan {
     /// A plan for a world with `sea` (see [`super::pool`]).
     pub fn with_sea(sea: Option<super::pool::SeaLevel>) -> Self {
         Self { sea, ..default() }
+    }
+
+    /// A plan levelling bodies as far as `limits` say.
+    pub fn with_limits(limits: super::pool::Limits) -> Self {
+        Self {
+            limits,
+            ..default()
+        }
     }
 
     /// The stack the cell at `pos` is part of, if it holds `kind` at rest.

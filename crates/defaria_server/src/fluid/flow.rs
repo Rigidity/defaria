@@ -512,6 +512,8 @@ pub struct Simulation {
     /// The world's sea, at the level what it holds puts it (see [`pool`]);
     /// none, no sea.
     pub sea: Option<pool::SeaLevel>,
+    /// How far bodies are levelled at once (the defaults but in tests).
+    pub limits: pool::Limits,
 }
 
 #[derive(Debug, Default)]
@@ -686,7 +688,7 @@ impl Simulation {
         let mut changed = Vec::new();
         // What seas gave and took in (and each step's reactions, briefly).
         let mut steps = TickReport::default();
-        let sea = self.sea;
+        let (sea, limits) = (self.sea, self.limits);
         let mut kinds: Vec<BlockState> = self.queues.keys().copied().collect();
         if !kinds.is_empty() {
             let first = self.first % kinds.len();
@@ -765,6 +767,7 @@ impl Simulation {
                         &mut queue.next,
                         &mut queue.bodies,
                         sea,
+                        limits,
                         queue.rounds,
                         &mut queue.calm,
                         &mut changed,
@@ -822,6 +825,7 @@ fn finish_step(
     next: &mut HashSet<IVec3>,
     bodies: &mut HashSet<IVec3>,
     sea: Option<pool::SeaLevel>,
+    limits: pool::Limits,
     round: u32,
     calm: &mut pool::Calm,
     changed: &mut Vec<IVec3>,
@@ -854,7 +858,7 @@ fn finish_step(
         let turn = (round as usize).wrapping_mul(7919) % starts.len();
         starts.rotate_left(turn);
     }
-    let levelled = pool::level_bodies_calmly(&layer, kind, fluid, starts, sea, calm, round);
+    let levelled = pool::level_bodies_calmly(&layer, kind, fluid, starts, sea, calm, round, limits);
     // Cells only levelling set, inside their bodies, wake nothing (see
     // `pool::Levelled::quiet`).
     let quiet: HashSet<IVec3> = levelled
@@ -896,7 +900,7 @@ fn finish_step(
     }
     report.from_seas += levelled.from_seas;
     report.into_seas += levelled.into_seas;
-    next.extend(levelled.waiting);
+    bodies.extend(levelled.waiting);
     bodies.extend(levelled.wake);
     report.reacted += step
         .meetings
@@ -3007,23 +3011,31 @@ pub mod tests {
         }
     }
 
-    /// A lake `size` across and 2 deep, at rest, and a channel 3 wide and
-    /// 60 long dug off it to its bed: when the channel holds nine tenths of
-    /// what it will (none if not in a minute), and how many cells flow
-    /// visited.
-    pub fn channel_off_a_lake(size: i32) -> (Option<f32>, usize) {
+    /// A lake `size` across and `depth` deep, at rest, and a channel 3
+    /// wide and 60 long dug off it to its bed: when the channel holds nine
+    /// tenths of what it will (none if not in a minute), and how many cells
+    /// flow visited.
+    pub fn channel_off_a_lake(size: i32, depth: i32) -> (Option<f32>, usize) {
         let mut grid = Grid::default();
-        grid.open(IVec3::ZERO, IVec3::new(size - 1, 3, size - 1));
-        flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        let top = depth + 1;
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, top, size - 1));
+        flood(
+            &mut grid,
+            IVec3::ZERO,
+            IVec3::new(size - 1, depth - 1, size - 1),
+        );
         let z = size / 2;
-        let (from, to) = (IVec3::new(size, 0, z - 1), IVec3::new(size + 59, 3, z + 1));
+        let (from, to) = (
+            IVec3::new(size, 0, z - 1),
+            IVec3::new(size + 59, top, z + 1),
+        );
         grid.open(from, to);
         let area = (size * size + 180) as f32;
-        let level = 2.0 * (size * size) as f32 / area;
+        let level = depth as f32 * (size * size) as f32 / area;
         let want = 0.9 * 180.0 * level;
         // The lake at rest, the channel just dug: what that wakes.
         let mut sim = Simulation::default();
-        for y in 0..4 {
+        for y in 0..=top {
             for dz in -1..=1 {
                 sim.wake_around(&grid, IVec3::new(size, y, z + dz));
             }
@@ -3043,16 +3055,41 @@ pub mod tests {
         (filled, visits)
     }
 
+    /// A lake bigger than a region with a bridge across it, the columns
+    /// under the bridge a block lower than those beside it, settles once
+    /// what's poured on it has levelled: the regions either side of a
+    /// pair of columns that stay apart don't wake each other for ever.
+    #[test]
+    fn a_big_lake_with_a_bridge_across_it_settles() {
+        let size = 200;
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, 3, size - 1));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        for x in 0..size {
+            grid.cells.insert(IVec3::new(x, 1, size / 2), Cell::Closed);
+        }
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(5, 2, 5), WATER, 1000);
+        settle(&mut grid, &mut sim, 400);
+    }
+
     /// A channel fills as fast off a lake bigger than a region as off a
-    /// pond: levelling a body wakes only its edges, so a big one's steps
-    /// don't spread over many ticks. (Waking its whole surface, a lake 130
-    /// across filled the channel in 16 s, a pond 30 across in 4.)
+    /// pond, shallow or deep: levelling a body wakes only its edges, so a
+    /// big one's steps don't spread over many ticks. (Waking its whole
+    /// surface, a lake 130 across filled the channel in 16 s, a pond 30
+    /// across in 4; with the edges of each region woken too, a lake 200
+    /// across and 4 deep took 10 s.)
     #[test]
     fn a_channel_fills_as_fast_off_a_big_lake_as_off_a_pond() {
-        let (pond, _) = channel_off_a_lake(24);
-        let (lake, _) = channel_off_a_lake(140);
-        let (pond, lake) = (pond.unwrap(), lake.unwrap());
-        assert!(lake <= pond * 1.15, "pond {pond} s, lake {lake} s");
+        for (depth, slack) in [(2, 1.15), (4, 1.3)] {
+            let (pond, _) = channel_off_a_lake(24, depth);
+            let (lake, _) = channel_off_a_lake(150, depth);
+            let (pond, lake) = (pond.unwrap(), lake.unwrap());
+            assert!(
+                lake <= pond * slack,
+                "{depth} deep: pond {pond} s, lake {lake} s"
+            );
+        }
     }
 
     /// The water in the box from `min` to `max`, both included, in blocks.
@@ -3304,11 +3341,12 @@ mod tuning {
             .ok()
             .map(|s| s.split(',').map(|n| n.parse().unwrap()).collect())
             .unwrap_or(vec![30, 60, 100, 130, 200]);
+        let depth: i32 = std::env::var("DEPTH").map_or(2, |d| d.parse().unwrap());
         for size in sizes {
             let start = std::time::Instant::now();
-            let (filled, visits) = channel_off_a_lake(size);
+            let (filled, visits) = channel_off_a_lake(size, depth);
             println!(
-                "lake {size}: channel nine tenths full at {filled:?} s, {:.0} ms of flow, {visits} visits",
+                "lake {size}x{depth}: channel nine tenths full at {filled:?} s, {:.0} ms of flow, {visits} visits",
                 start.elapsed().as_secs_f64() * 1000.0
             );
         }

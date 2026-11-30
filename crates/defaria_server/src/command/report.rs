@@ -149,15 +149,15 @@ pub fn fluid_report(world: &mut World, region: FluidRegion) -> String {
             line += &format!(" (world {here}, pipes {pipes}, machines {machines})");
         }
     }
-    // What the sea has given and taken in since the start, and what it
-    // holds over what it started with (it keeps that, not voxels: see
-    // `fluid::SeaBalance`), if it's moved any.
-    if stats.from_seas + stats.into_seas > 0 {
-        let held = world
-            .get_resource::<crate::fluid::SeaBalance>()
-            .map_or(0, |sea| sea.0);
+    // What the sea holds over what it started with (it keeps that, not
+    // voxels: see `fluid::SeaBalance`), and what it has given and taken in
+    // since this server started, if it's moved any.
+    let held = world
+        .get_resource::<crate::fluid::SeaBalance>()
+        .map_or(0, |sea| sea.0);
+    if held != 0 || stats.from_seas + stats.into_seas > 0 {
         line += &format!(
-            "; sea: gave {}, took in {}, holds {held:+}",
+            "; sea: holds {held:+} (gave {}, took in {} this run)",
             stats.from_seas, stats.into_seas
         );
     }

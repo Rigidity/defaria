@@ -2797,19 +2797,34 @@ settles, and agrees with `might_move`.
 
 **What's wrong with it.**
 - **Big bodies cost CPU, not time.** A channel fills as fast off a lake
-  200 across as off a pond 30 across (about 4.5 s for one 60 long):
-  levelling wakes only a body's edges (where it meets walls with
-  openings, drops, other fluid and the regions past it), and carries one
-  stack of it to the next step to level it on, so a big body's steps stay
-  small. (Waking every column levelling set filled the next step with the
-  whole surface, spread it over many ticks, and a lake 130 across filled
-  the channel in 16 s.) But levelling still looks at the whole body (up to
-  a region) each step it moves: a lake 130 across feeding a channel costs
-  about 1.2 s of flow over those 5 s, in steps of 10 to 30 ms, against
-  0.1 s for the pond. A pond fills a channel a little slower than when
-  links inside it ran too (4.7 s against 3.6). Keeping bodies found
-  between steps would cut the cost, at the price of keeping them in step
-  with every edit.
+  200 across as off a pond 30 across (about 4.5 s for one 60 long; 5.6 s
+  off one 4 deep, three regions big): what levelling sets inside a body
+  wakes nothing, and one stack of each body that moved (the one it was
+  found from and its deepest: the first may be a film that's gone) is
+  carried to the next step to level it on, without being visited. Inside
+  means no drop, open space or heap, and on each side, from its floor to
+  its top, only walls and stacks of its group (or of the body past its
+  region), with no fluid but those a cell higher beside it or above it,
+  which might flow onto it once it's lower: a column of the group beside
+  it isn't enough, since a slab can start another stack above it. A
+  body left alone a few steps (calm) has its stacks carried the same way
+  (visited, they planned their neighbours' stacks, which became stacks
+  to carry in turn, and small regions kept each other calm for ever).
+  The body past a region is levelled on only when the region's edge
+  moved: two columns that stay apart, as under a bridge across a lake
+  and beside it, had the regions either side wake each other for ever.
+  (Waking every column levelling set filled the next step with the whole
+  surface and a lake 130 across filled the channel in 16 s; waking each
+  region's edge kept one 200 across and 4 deep at 10 s.) But levelling
+  still looks at the whole body (up to a region) each step it moves: a
+  lake 130 across feeding a channel costs about 1 s of flow over those
+  5 s, in steps of 10 to 50 ms, against 0.1 s for the pond. A pond fills
+  a channel a little slower than when links inside it ran too (4.7 s
+  against 3.6). A body bigger than a region settles a region at a time,
+  each level within itself, so the fuzz (`flow::fuzz`, which levels bodies
+  a region of a few cells at a time in half its scenes) checks only that
+  those settle and keep their fluid. Making regions level toward the body
+  past them, paid for from there, was tried and was slower.
 - **The sea is one reservoir.** It's finite, but what it gives and takes
   in is kept as one number for the whole world (`SeaBalance`), not taken
   from the voxels near where it was drawn, and its level moves by it

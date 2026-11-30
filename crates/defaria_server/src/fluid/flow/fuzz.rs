@@ -1,7 +1,9 @@
-//! Random scenes, flowing with random edits, budgets and step lengths:
-//! fluid is never made or lost (but by reactions and blocks placed into
-//! it), every scene settles, and [`might_move`] wakes exactly the cells
-//! that would move.
+//! Random scenes, flowing with random edits, budgets and step lengths,
+//! some levelling bodies a region of a few cells at a time (so even small
+//! scenes have bodies bigger than a region) and some with a sea: fluid is
+//! never made or lost (but by reactions and blocks placed into it, and what
+//! the sea gives and takes in), every scene settles, and (levelling whole
+//! bodies) [`might_move`] wakes exactly the cells that would move.
 //!
 //! `FUZZ_N` sets how many scenes (200 by default), `FUZZ_START` the first,
 //! and `FUZZ_SEED` runs one scene by its seed, as a failure prints it:
@@ -13,6 +15,7 @@ use bevy::prelude::*;
 
 use defaria_core::{content::BlockState, perlin::splitmix64};
 
+use super::pool::{Limits, SeaLevel};
 use super::tests::{Grid, WATER, fluids};
 use super::{Cell, CellView, Cells, Plan, Reaction, Simulation, fall, might_move, push_aside};
 
@@ -59,8 +62,9 @@ fn fluid_cells(grid: &Grid) -> Vec<IVec3> {
 }
 
 /// The fluid cells [`might_move`] says might move, as a chunk load asks,
-/// a plan for each fluid shared by its cells.
-fn movers(grid: &Grid) -> Vec<IVec3> {
+/// a plan for each fluid shared by its cells, levelling bodies as `sim`
+/// does.
+fn movers(grid: &Grid, sim: &Simulation) -> Vec<IVec3> {
     let mut plans: HashMap<BlockState, Plan> = HashMap::new();
     fluid_cells(grid)
         .into_iter()
@@ -72,7 +76,11 @@ fn movers(grid: &Grid) -> Vec<IVec3> {
                 grid,
                 fluids(kind).unwrap(),
                 pos,
-                plans.entry(kind).or_default(),
+                plans.entry(kind).or_insert_with(|| {
+                    let mut plan = Plan::with_limits(sim.limits);
+                    plan.sea = sim.sea;
+                    plan
+                }),
             )
         })
         .collect()
@@ -197,8 +205,13 @@ fn edit(grid: &mut Grid, sim: &mut Simulation, rng: &mut Rng, open: &[IVec3]) ->
 
 /// Waking every fluid cell of `grid` and waking only those [`might_move`]
 /// says might move step the same, a tick each from fresh simulations,
-/// once nothing is falling (a chunk loads with its fluid at rest).
-fn wakes_agree(grid: &Grid, seed: u64, tick: usize) {
+/// once nothing is falling (a chunk loads with its fluid at rest). (Not
+/// with bodies levelled a region of a few cells at a time: which region
+/// levels depends on where it was started from.)
+fn wakes_agree(grid: &Grid, like: &Simulation, seed: u64, tick: usize) {
+    if like.limits != Limits::default() {
+        return;
+    }
     let mut meetings = Vec::new();
     let falling = fluid_cells(grid).into_iter().any(|pos| {
         let Some(Cell::Fluid(kind, ..)) = grid.cell(pos) else {
@@ -210,11 +223,16 @@ fn wakes_agree(grid: &Grid, seed: u64, tick: usize) {
         return;
     }
     let (mut all, mut some) = (grid.clone(), grid.clone());
-    let (mut all_sim, mut some_sim) = (Simulation::default(), Simulation::default());
+    let fresh = || Simulation {
+        sea: like.sea,
+        limits: like.limits,
+        ..Simulation::default()
+    };
+    let (mut all_sim, mut some_sim) = (fresh(), fresh());
     for pos in fluid_cells(grid) {
         all_sim.wake(&all, pos);
     }
-    for pos in movers(grid) {
+    for pos in movers(grid, like) {
         some_sim.wake(&some, pos);
     }
     all_sim.tick(&mut all, fluids, 0.05, usize::MAX);
@@ -228,7 +246,9 @@ fn wakes_agree(grid: &Grid, seed: u64, tick: usize) {
     assert!(
         differ.is_empty(),
         "seed {seed:#x}, tick {tick}: waking all and waking movers differ \
-         (where, before, all woken, movers woken): {differ:?}"
+         (where, before, all woken, movers woken): {differ:?} ({:?}, sea {:?})",
+        like.limits,
+        like.sea
     );
 }
 
@@ -240,10 +260,31 @@ fn run(seed: u64) {
         return;
     }
     let mut sim = Simulation::default();
+    // Bodies levelled a region of a few cells at a time, often.
+    if rng.below(2) == 0 {
+        let reach = 4 + rng.below(40) as usize;
+        sim.limits = Limits {
+            reach,
+            most_a_step: reach * (1 + rng.below(3) as usize),
+            small: (reach / (1 + rng.below(4) as usize)).max(1),
+        };
+    }
+    // And sometimes a sea of water, its level somewhere in the scene,
+    // perhaps moved from where its planet put it.
+    if rng.below(3) == 0 {
+        let base = rng.below(6000) as i64;
+        let surface = base + rng.below(600) as i64 - 300;
+        sim.sea = Some(SeaLevel {
+            fluid: WATER,
+            base,
+            surface,
+        });
+    }
     for pos in fluid_cells(&grid) {
         sim.wake(&grid, pos);
     }
     let mut expected = total(&grid);
+    let (mut from_sea, mut into_sea) = (0, 0);
     let mut reacted = 0;
     let seconds = [0.004, 1.0 / 60.0, 0.05, 0.25][rng.below(4) as usize];
     let budget = [1, 3, 7, 50, 400, usize::MAX][rng.below(6) as usize];
@@ -253,7 +294,7 @@ fn run(seed: u64) {
     let mut tick = 0;
     loop {
         if tick % 7 == 0 && tick <= check_until * 3 {
-            wakes_agree(&grid, seed, tick);
+            wakes_agree(&grid, &sim, seed, tick);
         }
         while edits.first() == Some(&tick) {
             edits.remove(0);
@@ -263,23 +304,34 @@ fn run(seed: u64) {
         if sim.active() == 0 && edits.is_empty() && tick > check_until {
             break;
         }
-        reacted += sim.tick(&mut grid, fluids, seconds, budget).reacted;
+        let report = sim.tick(&mut grid, fluids, seconds, budget);
+        reacted += report.reacted;
+        (from_sea, into_sea) = (from_sea + report.from_seas, into_sea + report.into_seas);
         assert_eq!(
-            total(&grid) + reacted,
-            expected,
+            total(&grid) + reacted + into_sea,
+            expected + from_sea,
             "seed {seed:#x}, tick {tick}: fluid made or lost"
         );
         tick += 1;
         assert!(
             tick <= 400_000,
-            "seed {seed:#x}: never settled, {:?} active",
-            sim.active_cells()
+            "seed {seed:#x}: never settled, {:?} active ({:?}, sea {:?})",
+            sim.active_cells(),
+            sim.limits,
+            sim.sea
         );
     }
-    let movers = movers(&grid);
+    // A body bigger than a region settles a region at a time, each level
+    // within itself, so another start's region may find more to level:
+    // with small regions, only that it settles.
+    if sim.limits != Limits::default() {
+        return;
+    }
+    let movers = movers(&grid, &sim);
     assert!(
         movers.is_empty(),
-        "seed {seed:#x}: settled, but might_move says {movers:?} might move"
+        "seed {seed:#x}: settled, but might_move says {movers:?} might move (sea {:?})",
+        sim.sea
     );
     // And woken, nothing moves.
     let before = grid.cells.clone();
