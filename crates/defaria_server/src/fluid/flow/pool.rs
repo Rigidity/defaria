@@ -427,12 +427,35 @@ fn level_found(
             .max_by_key(|&(_, at_level, size)| (at_level, size))
             .map(|(i, ..)| i)
     });
+    // Only the sea takes in heaps: the rest are grouped again without them
+    // (a lake behind a gap from the sea doesn't pour itself into the heap
+    // under its waterfall).
+    let mut levelling: Vec<(Vec<usize>, Option<i64>)> = Vec::new();
+    match (level, sea_group) {
+        (Some(level), Some(sea)) => {
+            let ours: HashSet<usize> = groups[sea].0.iter().copied().collect();
+            levelling.push((groups[sea].0.clone(), Some(level)));
+            levelling.extend(
+                self::groups(found, false)
+                    .into_iter()
+                    .filter(|(members, _)| members.iter().all(|m| !ours.contains(m)))
+                    .map(|(members, _)| (members, None)),
+            );
+        }
+        // (Without a sea, the groups were made without heaps already.)
+        (None, _) => levelling.extend(groups.into_iter().map(|(members, _)| (members, None))),
+        (Some(_), None) => levelling.extend(
+            self::groups(found, false)
+                .into_iter()
+                .map(|(members, _)| (members, None)),
+        ),
+    }
     let mut moved = Vec::new();
-    for (i, (members, _)) in groups.iter().enumerate() {
+    for (members, level) in &levelling {
         let columns: Vec<&Column> = members.iter().map(|&i| &found.columns[i]).collect();
-        let (heads, sea) = match level {
-            Some(level) if Some(i) == sea_group => (toward_sea(&columns, level, share), true),
-            _ => (level_group(&columns, share), false),
+        let (heads, sea) = match *level {
+            Some(level) => (toward_sea(&columns, level, share), true),
+            None => (level_group(&columns, share), false),
         };
         if let Some(heads) = heads {
             moved.extend(
@@ -563,6 +586,18 @@ pub fn would_level(
     levels
 }
 
+/// How many steps a body bigger than [`SMALL`] found nearly level (all but
+/// a few of its columns moving by a ripple or less) is left before it's
+/// levelled again: a leak from a lake or the
+/// sea touches it every step, and levelling all of it each time for a unit
+/// or two cost as much as the body is big.
+pub const CALM_STEPS: u32 = 8;
+
+/// The bodies found nearly level lately, by their stacks' floors, each with
+/// the step until which it's left alone.
+#[derive(Debug, Default)]
+pub struct Calm(HashMap<IVec3, u32>);
+
 /// What levelling a step's bodies does.
 #[derive(Debug, Default)]
 pub struct Levelled {
@@ -572,6 +607,8 @@ pub struct Levelled {
     pub from_seas: u64,
     /// What seas took in over their level, in units.
     pub into_seas: u64,
+    /// Stacks of bodies left alone this step (see [`Calm`]), to step again.
+    pub waiting: Vec<IVec3>,
 }
 
 /// Levels each body of `kind` one of `starts` (cells of its stacks) is part
@@ -583,6 +620,24 @@ pub fn level_bodies(
     starts: impl IntoIterator<Item = IVec3>,
     sea: Option<SeaLevel>,
 ) -> Levelled {
+    level_bodies_calmly(cells, kind, fluid, starts, sea, &mut Calm::default(), 0)
+}
+
+/// [`level_bodies`], leaving alone for a few steps the bodies found nearly
+/// level lately (see [`Calm`]), `round` being the step's.
+pub fn level_bodies_calmly(
+    cells: &impl CellView,
+    kind: BlockState,
+    fluid: &Fluid,
+    starts: impl IntoIterator<Item = IVec3>,
+    sea: Option<SeaLevel>,
+    calm: &mut Calm,
+    round: u32,
+) -> Levelled {
+    if round.is_multiple_of(64) {
+        calm.0.retain(|_, until| *until > round);
+    }
+    let mut waiting = Vec::new();
     let share = share(fluid);
     // The stacks looked at so far, each levelled at most once a step.
     let mut taken: HashSet<IVec3> = HashSet::new();
@@ -598,6 +653,10 @@ pub fn level_bodies(
         };
         let start = plan.stack_at(stack).floor;
         if taken.contains(&start) {
+            continue;
+        }
+        if calm.0.get(&start).is_some_and(|&until| until > round) {
+            waiting.push(start);
             continue;
         }
         let reach = if spent { SMALL } else { REACH };
@@ -618,9 +677,28 @@ pub fn level_bodies(
         if big {
             levelled_cells += found.cells;
         }
-        levelled.extend(level_found(&found, kind, share, fluid.ripple as i64, sea));
+        let moved = level_found(&found, kind, share, fluid.ripple as i64, sea);
+        // A body bigger than a small one, found nearly level (all but a
+        // thirty-second of its columns moving by a ripple or less, as when
+        // it only feeds a leak): left alone a few steps, its moves now
+        // made. (Small ones cost little, and settle sooner levelled every
+        // step.)
+        let ripple = fluid.ripple as i64;
+        let busy = moved
+            .iter()
+            .filter(|&&(c, head, _)| (head - c.head).abs() > ripple)
+            .count();
+        if found.cells > SMALL && !moved.is_empty() && busy * 32 <= found.columns.len() {
+            let until = round.wrapping_add(CALM_STEPS);
+            calm.0
+                .extend(found.columns.iter().map(|c| (c.floor, until)));
+        }
+        levelled.extend(moved);
     }
-    let mut done = Levelled::default();
+    let mut done = Levelled {
+        waiting,
+        ..default()
+    };
     for (column, head, sea) in levelled {
         if head == column.head {
             continue;
@@ -1226,6 +1304,114 @@ mod tests {
             .collect();
         let (low, high) = (far.iter().min().unwrap(), far.iter().max().unwrap());
         assert!(high - low <= 2, "the far corner levelled: {low} to {high}");
+    }
+
+    /// A lake joined to the sea only through a gap one wide doesn't pour
+    /// itself into the heap under its waterfall: only the sea takes in
+    /// heaps.
+    #[test]
+    fn a_lake_behind_a_gap_from_the_sea_takes_in_no_heap() {
+        let mut grid = Grid::default();
+        let full = Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID);
+        // The sea, three deep on a bed at y 6.
+        grid.open(IVec3::new(-206, 6, -100), IVec3::new(-6, 10, 100));
+        for x in -206..=-6 {
+            for z in -100..=100 {
+                for y in 6..9 {
+                    grid.set(IVec3::new(x, y, z), full);
+                }
+            }
+        }
+        // The gap, the lake on the cliff top, and the heap at its foot.
+        grid.open(IVec3::new(-5, 6, 2), IVec3::new(-5, 10, 2));
+        grid.open(IVec3::new(-4, 6, 0), IVec3::new(0, 10, 4));
+        grid.open(IVec3::new(1, 0, 0), IVec3::new(4, 10, 4));
+        for y in 6..9 {
+            grid.set(IVec3::new(-5, y, 2), full);
+            for x in -4..=0 {
+                for z in 0..5 {
+                    grid.set(IVec3::new(x, y, z), full);
+                }
+            }
+        }
+        for z in 0..5 {
+            for y in 0..7 {
+                grid.set(IVec3::new(1, y, z), full);
+            }
+        }
+        let sea = Some(SeaLevel {
+            fluid: WATER,
+            surface: 9000,
+        });
+        let writes = level_bodies(&grid, WATER, &water(), [IVec3::new(1, 0, 2)], sea).writes;
+        assert!(writes.iter().all(|(pos, _)| pos.x != 1), "{writes:?}");
+    }
+
+    /// A heap at the end of a trench, where a step's levelling starts,
+    /// doesn't make the trench beside it a gap: the trench still levels
+    /// with its pond.
+    #[test]
+    fn a_heap_beside_a_trench_leaves_it_a_trench() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(3, 1, 3));
+        for x in 0..4 {
+            for z in 0..4 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 900, FULL_FLUID));
+            }
+        }
+        let trench: Vec<IVec3> = (4..12).map(|x| IVec3::new(x, 0, 1)).collect();
+        for &pos in &trench {
+            grid.open(pos, pos + IVec3::Y);
+            grid.set(pos, Cell::Fluid(WATER, 100, FULL_FLUID));
+        }
+        // A pit at its end, three deep, with a heap in it and dry space beyond.
+        grid.open(IVec3::new(12, -3, 1), IVec3::new(14, 1, 1));
+        for y in -3..1 {
+            grid.set(
+                IVec3::new(12, y, 1),
+                Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+            );
+        }
+        let heap = IVec3::new(12, -3, 1);
+        let writes = level_bodies(&grid, WATER, &water(), [heap], None).writes;
+        assert!(
+            writes.iter().any(|(pos, _)| trench.contains(pos)),
+            "{writes:?}"
+        );
+    }
+
+    /// A big body levelled nearly level (all but a column or two moving by a
+    /// ripple or less, as when it feeds a leak) is left alone for a few
+    /// steps: its stacks wait, and step again.
+    #[test]
+    fn a_big_body_nearly_level_is_left_alone_a_while() {
+        let mut grid = big_body(100);
+        for x in 0..100 {
+            for z in 0..100 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 500, FULL_FLUID));
+            }
+        }
+        // One column drained by a leak.
+        grid.set(IVec3::ZERO, Cell::Fluid(WATER, 100, FULL_FLUID));
+        let mut calm = Calm::default();
+        let first = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        assert!(!first.writes.is_empty());
+        let again = level_bodies_calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
+        assert!(
+            again.writes.is_empty() && again.waiting == [IVec3::ZERO],
+            "{again:?}"
+        );
+        let later = 1 + CALM_STEPS;
+        let after = level_bodies_calmly(
+            &grid,
+            WATER,
+            &water(),
+            [IVec3::ZERO],
+            None,
+            &mut calm,
+            later,
+        );
+        assert!(!after.writes.is_empty(), "levelled again after a while");
     }
 
     /// Regions of a sea are counted in cells, not columns: one three deep

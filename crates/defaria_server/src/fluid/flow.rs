@@ -518,6 +518,8 @@ struct Queue {
     /// How many steps it has finished, to take turns by (see
     /// `finish_step`).
     rounds: u32,
+    /// The bodies found nearly level lately (see [`pool::Calm`]).
+    calm: pool::Calm,
 }
 
 /// A step under way.
@@ -735,6 +737,7 @@ impl Simulation {
                         &mut queue.next,
                         sea,
                         queue.rounds,
+                        &mut queue.calm,
                         &mut changed,
                         &mut steps,
                     );
@@ -783,6 +786,7 @@ fn finish_step(
     next: &mut HashSet<IVec3>,
     sea: Option<pool::SeaLevel>,
     round: u32,
+    calm: &mut pool::Calm,
     changed: &mut Vec<IVec3>,
     report: &mut TickReport,
 ) {
@@ -811,7 +815,7 @@ fn finish_step(
         let turn = (round as usize).wrapping_mul(7919) % starts.len();
         starts.rotate_left(turn);
     }
-    let levelled = pool::level_bodies(&layer, kind, fluid, starts, sea);
+    let levelled = pool::level_bodies_calmly(&layer, kind, fluid, starts, sea, calm, round);
     for (pos, cell) in levelled.writes {
         change(&*cells, &mut step.changes, pos, cell);
     }
@@ -842,6 +846,7 @@ fn finish_step(
     }
     report.from_seas += levelled.from_seas;
     report.into_seas += levelled.into_seas;
+    next.extend(levelled.waiting);
     report.reacted += step
         .meetings
         .into_iter()

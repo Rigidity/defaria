@@ -2616,13 +2616,19 @@ whole ocean; and taking any big body as a sea made a lake on a plateau an
 endless spring. Levelling a sea's regions while conserving left a basin
 4 blocks deep with cliffs by a breach for minutes. A
 column standing a block or more above open space beside its bottom is a
-heap of fallen fluid, not part of a body (but the sea's: a sea fills
+heap of fallen fluid, not part of a body (but the sea's own group: a sea fills
 what's below its level, so a cut dug below the sea's bed fills as fast
 as the sea levels, where leaving the heaps out slowed a breach six
 times): a pool joined to the lake a waterfall came from poured the lake
 into the heap under it, which piled seven high over its basin's rim. A narrow run with a drop beside its
 top (a wall's top) is a gap however long: what runs along it falls off
-it. A
+it. A big
+body (over `SMALL`) levelled nearly level, all but a thirty-second of
+its columns moving by a ripple or less (as when it only feeds a leak),
+is left alone `CALM_STEPS` (8) steps, its stacks waiting: a one-wide
+leak from a lake or the sea touched it every step, and levelling all of
+it each time cost as much as it's big (285 ms of flow a second for a
+lake 60 across, now 117; `main`: 25). A
 column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
 cells, and a column's room stops at fluid falling into it. A step spread over ticks whose cells change meanwhile (a film drying up)
 makes its change on top of theirs, keeping both, and is dropped only if
