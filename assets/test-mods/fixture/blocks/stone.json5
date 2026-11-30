@@ -3,7 +3,8 @@
   name: "{rock}",
   properties: {
     rock: { materials: "#rock", default: "stone" },
-    ore: { materials: "#ore", optional: true },
+    // Its slabs and stairs are of the rock alone.
+    ore: { materials: "#ore", optional: true, shaped: false },
   },
   model: "cube",
   textures: { all: { texture: "stone", materials: { rock: "{rock}" } } },
@@ -18,4 +19,6 @@
   hardness: { materials: { rock: 3, ore: 1 } },
   weight: { materials: { rock: 3, ore: 1 } },
   category: "natural",
+  // Cut into slabs and stairs (`shapes/`).
+  tags: ["cuttable"],
 }

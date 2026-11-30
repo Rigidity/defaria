@@ -437,7 +437,7 @@ mod tests {
         let mut app = app();
         let pos = IVec3::new(5, 1, 5);
         let (mut chunk, light) = floor(&[], &[]);
-        let slab = block("stone_slab");
+        let slab = block("slab(stone)");
         let room = fixture().state(slab).fluid_room;
         chunk.set_at(pos, slab);
         let film = VoxelFluid {

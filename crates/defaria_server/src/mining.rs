@@ -18,7 +18,7 @@ use defaria_core::{
     game_mode::{GameMode, harvest},
     inventory::Inventory,
     player::{Eyes, Player},
-    world::{RemeshChunks, Voxels},
+    world::{RemeshChunks, VoxelBlock, Voxels},
 };
 
 /// How close to a break time or the end of [`BREAK_DELAY`] counts as
@@ -94,9 +94,11 @@ fn mine_one(
         mining.elapsed = Duration::ZERO;
         return;
     };
-    let whole = voxels.get(hit.block).unwrap_or(BlockState::AIR);
+    let whole = voxels
+        .block(hit.block)
+        .unwrap_or(VoxelBlock::One(BlockState::AIR));
     // In a voxel of two halves, the half under the crosshair.
-    let target = (hit.block, content.half_at(whole, hit.shape_box));
+    let target = (hit.block, whole.part_at(hit.shape_box));
     let seconds = break_time(content.state(target.1).hardness);
     // The engine updating its properties (a pipe joining one placed next
     // to it) doesn't make it another target, but the other half of the
@@ -194,6 +196,22 @@ mod tests {
         let mut chunks = app.world_mut().query::<&mut Chunk>();
         let mut chunk = chunks.single_mut(app.world_mut()).unwrap();
         chunk.set(pos.x as usize, pos.y as usize, pos.z as usize, state);
+    }
+
+    /// Puts two halves in the voxel at `pos`.
+    fn set_halves(app: &mut App, pos: IVec3, block: VoxelBlock) {
+        let VoxelBlock::Halves(halves) = block else {
+            panic!("not two halves");
+        };
+        let state = fixture().voxel_state(block).unwrap();
+        let mut chunks = app.world_mut().query::<&mut Chunk>();
+        let mut chunk = chunks.single_mut(app.world_mut()).unwrap();
+        chunk.set_halves_at(pos, state, halves);
+    }
+
+    fn block_at(app: &mut App, pos: IVec3) -> VoxelBlock {
+        let mut chunks = app.world_mut().query::<&Chunk>();
+        chunks.single(app.world()).unwrap().block_at(pos)
     }
 
     fn mining(app: &mut App) -> Mining {
@@ -556,12 +574,12 @@ mod tests {
     fn mining_a_double_slab_breaks_the_half_under_the_crosshair() {
         let content = fixture();
         let half = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
-        let bottom = half("fixture:stone_slab", &[("half", "bottom")]);
-        let top = half("fixture:thatch_slab", &[("half", "top")]);
+        let bottom = half("fixture:slab(fixture:stone)", &[("half", "bottom")]);
+        let top = half("fixture:slab(fixture:thatch)", &[("half", "top")]);
         let both = content.combine(bottom, top).unwrap();
         let mut app = app();
         let pos = IVec3::new(5, 1, 7);
-        set(&mut app, pos, both);
+        set_halves(&mut app, pos, both);
         let player = defaria_core::player::tests::local(&mut app);
         app.world_mut()
             .entity_mut(player)
@@ -581,7 +599,7 @@ mod tests {
         for _ in 0..frames_to_break(top) {
             frame(&mut app, false);
         }
-        assert_eq!(at(&mut app, pos), bottom);
+        assert_eq!(block_at(&mut app, pos), VoxelBlock::One(bottom));
         let item = |state| defaria_core::game_mode::item_for_block(fixture(), state).unwrap();
         let inventory = app.world().get::<Inventory>(player).unwrap();
         assert_eq!(inventory.count(item(top)), 1);
@@ -595,13 +613,13 @@ mod tests {
         let content = fixture();
         let half = |h: &str| {
             content
-                .block_state("fixture:stone_slab", &[("half", h)])
+                .block_state("fixture:slab(fixture:stone)", &[("half", h)])
                 .unwrap()
         };
         let (bottom, top) = (half("bottom"), half("top"));
         let mut app = app();
         let pos = IVec3::new(5, 1, 7);
-        set(&mut app, pos, content.combine(bottom, top).unwrap());
+        set_halves(&mut app, pos, content.combine(bottom, top).unwrap());
         look_at(&mut app, pos.as_vec3() + Vec3::new(0.5, 0.25, 0.0));
         frame(&mut app, true);
         for _ in 0..frames_to_break(bottom) - 1 {
@@ -613,6 +631,9 @@ mod tests {
         assert_eq!(mining(&mut app).target, Some((pos, top)));
         assert_eq!(mining(&mut app).progress, 0.0);
         frame(&mut app, false);
-        assert_eq!(at(&mut app, pos), content.combine(bottom, top).unwrap());
+        assert_eq!(
+            block_at(&mut app, pos),
+            content.combine(bottom, top).unwrap()
+        );
     }
 }

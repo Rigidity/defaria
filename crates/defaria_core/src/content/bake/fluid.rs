@@ -181,8 +181,8 @@ mod tests {
         assert_eq!(content.state(BlockState::AIR).fluid_room, FULL_FLUID);
         let base = crate::content::fixture();
         let room = |id: &str| base.state(base.default_state(id).unwrap()).fluid_room;
-        assert_eq!(room("fixture:stone_slab"), 500);
-        assert_eq!(room("fixture:planks_slab"), 500);
+        assert_eq!(room("fixture:slab(fixture:stone)"), 500);
+        assert_eq!(room("fixture:slab(fixture:planks)"), 500);
         for plant in [
             "tuft",
             "daisy",

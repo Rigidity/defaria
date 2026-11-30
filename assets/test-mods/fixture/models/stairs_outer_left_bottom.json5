@@ -1,0 +1,9 @@
+// A stair's outer corner, its step up in the north-west quarter only,
+// standing on its slab, facing north: its tall back is on the north side.
+// The stairs shape's variants turn it to the others.
+{
+  boxes: [
+    { from: [0, 0, 0], to: [1, 0.5, 1] },
+    { from: [0, 0.5, 0], to: [0.5, 1, 0.5] },
+  ],
+}

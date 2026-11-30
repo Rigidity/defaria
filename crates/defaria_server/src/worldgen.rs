@@ -948,25 +948,43 @@ mod tests {
             .unwrap();
     }
 
-    /// A hash of every voxel (block and fluid) of the chunks from `min`
-    /// to `max`, both included: FNV-1a, so it's the same on every
+    /// A hash of every voxel (block and fluid, by name) of the chunks from
+    /// `min` to `max`, both included: FNV-1a, so it's the same on every
     /// platform and toolchain.
     fn chunks_hash(terrain: &Terrain, min: IVec3, max: IVec3) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        let mut add = |value: u32| {
-            for byte in value.to_le_bytes() {
+        let mut add_bytes = |bytes: &[u8]| {
+            for &byte in bytes {
                 hash = (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3);
             }
         };
+        // States by name, so renumbering the mods' blocks changes nothing.
+        let content = fixture();
+        let name = |state: BlockState| {
+            let state = content.state(state);
+            defaria_core::content::StateName::new(
+                &content.blocks[state.block].id,
+                state.values.iter().cloned(),
+            )
+            .to_string()
+        };
+        let mut add = |value: u32| add_bytes(&value.to_le_bytes());
         for x in min.x..=max.x {
             for y in min.y..=max.y {
                 for z in min.z..=max.z {
                     let chunk = terrain.chunk(ChunkCoord(IVec3::new(x, y, z)));
                     for (x, y, z) in Chunk::positions() {
                         let local = IVec3::new(x as i32, y as i32, z as i32);
-                        add(chunk.at(local).0 as u32);
                         let fluid = chunk.fluid_at(local);
-                        add(fluid.map_or(u32::MAX, |fluid| fluid.kind.0 as u32));
+                        let kind = fluid.map_or(String::new(), |fluid| name(fluid.kind));
+                        let block = name(chunk.at(local));
+                        let mut add_text = |text: &str| {
+                            for byte in text.bytes().chain([0]) {
+                                add(byte as u32);
+                            }
+                        };
+                        add_text(&block);
+                        add_text(&kind);
                         add(fluid.map_or(0, |fluid| fluid.amount as u32));
                     }
                 }
@@ -991,7 +1009,7 @@ mod tests {
         let hashes = regions.map(|(min, max)| chunks_hash(&terrain, min, max));
         assert_eq!(
             hashes.map(|hash| format!("{hash:016x}")),
-            ["05c052aee05bdc81", "868fb1ce612d0991", "33fd6767936c6315"]
+            ["4b40750d77752ae6", "bbd9e396f1ce205e", "10dd329653a96cee"]
         );
     }
 

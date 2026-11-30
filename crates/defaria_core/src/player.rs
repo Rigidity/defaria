@@ -1069,7 +1069,7 @@ pub mod tests {
         // Heading north (−Z) from z = 8.5 on a floor with its top at 4.
         let world = |pos: IVec3| match (pos.y, pos.z) {
             (y, _) if y < 4 => block("stone"),
-            (4, 5..=6) => block("stone_slab"),
+            (4, 5..=6) => block("slab(stone)"),
             (4, ..=4) | (5, ..=3) => block("stone"),
             _ => BlockState::AIR,
         };

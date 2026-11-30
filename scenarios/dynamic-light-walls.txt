@@ -10,7 +10,7 @@ fill 40 40 40 60 50 60 stone       # the shell
 fill 41 41 41 59 49 59 air         # hollowed out
 fill 50 41 41 50 49 59 stone       # a wall across the room
 fill 50 41 49 50 43 50 air         # with a doorway in it
-fill 43 43 51 47 43 55 stone_slab[half=bottom]  # a table of slabs
+fill 43 43 51 47 43 55 slab(stone)[half=bottom]  # a table of slabs
 fill 43 41 51 43 42 51 planks      # on legs
 fill 47 41 55 47 42 55 planks
 light 46.5 44.5 46.5 14 12 8       # a torch-coloured light by the wall

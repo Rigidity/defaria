@@ -308,7 +308,7 @@ mod tests {
         let white = solid_tiles(|_| [255; 4]);
         let s = BLOCK_ICON_SIZE;
         let cube = opaque_rows(&icon_of(block("stone"), &white), s);
-        let slab = opaque_rows(&icon_of(block("stone_slab"), &white), s);
+        let slab = opaque_rows(&icon_of(block("slab(stone)"), &white), s);
         assert_eq!(slab.end(), cube.end());
         let (cube_h, slab_h) = (
             (cube.end() - cube.start()) as f32,

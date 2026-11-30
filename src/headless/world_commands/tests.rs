@@ -1,21 +1,21 @@
 use super::*;
 use crate::headless::{
     Script,
-    test_app::{camera, light_at, play, run_game, run_more},
+    test_app::{camera, light_at, play, run_game, run_more, server},
 };
 use defaria_core::{
     content::{BlockState, Content},
     hotbar::{ActiveSlot, Hotbar},
     machine::{Slots, Tanks},
     streaming::StreamingStatus,
-    world::{Chunk, ChunkCoord, ChunkMap, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, VoxelBlock, Voxels},
 };
 use defaria_server::{
     block_entity::BlockEntities,
     command::{
         ServerCommand,
         report::{FluidRegion, fluid_report, network_report},
-        scene::{fill_state, item_state},
+        scene::{fill_block, fill_state, item_state},
     },
     fluid::FluidStats,
 };
@@ -53,6 +53,48 @@ fn fill_and_camera_set_up_a_scene() {
     assert!((camera.pitch + 10f32.to_radians()).abs() < 1e-5);
     // Yaw 180 faces south (+Z), at the lamp.
     assert!(transform.forward().z > 0.9);
+}
+
+/// End to end: `fill` with two halves joined by a `+` puts both in each
+/// voxel, on the server and in the client's copy it's sent, and counts
+/// each voxel whose halves change, even when its state doesn't.
+#[test]
+fn fill_puts_two_halves_in_a_voxel() {
+    let (mut app, exit) = run_game(
+        "wait 2\n\
+         fill 50 20 50 51 20 50 slab(stone)[half=bottom]+slab(planks)[half=top]\n\
+         fill 50 20 50 50 20 50 slab(stone)[half=bottom]+slab(thatch)[half=top]\n\
+         wait 2\n",
+    );
+    assert_eq!(exit, AppExit::Success);
+    let content = defaria_core::content::fixture();
+    let half = |id: &str, half: &str| content.block_state(id, &[("half", half)]).unwrap();
+    let bottom = half("fixture:slab(fixture:stone)", "bottom");
+    let planks = half("fixture:slab(fixture:planks)", "top");
+    let thatch = half("fixture:slab(fixture:thatch)", "top");
+    let block_at = |world: &mut World, pos: IVec3| {
+        use bevy::ecs::system::RunSystemOnce;
+        world
+            .run_system_once(move |voxels: Voxels| voxels.block(pos))
+            .unwrap()
+    };
+    for on_server in [true, false] {
+        let world = if on_server {
+            server(&mut app)
+        } else {
+            app.world_mut()
+        };
+        assert_eq!(
+            block_at(world, IVec3::new(50, 20, 50)),
+            Some(VoxelBlock::Halves([bottom, thatch]))
+        );
+        assert_eq!(
+            block_at(world, IVec3::new(51, 20, 50)),
+            Some(VoxelBlock::Halves([bottom, planks]))
+        );
+    }
+    assert_eq!(app.world().resource::<ScriptRunner>().filled.0, 3);
+    assert!(fill_state(content, "combined[axis=y]").is_err());
 }
 
 /// End to end: `random-ticks` speeds random ticks up, so mossy stone
@@ -158,20 +200,34 @@ fn fill_names_a_block_and_some_of_its_properties() {
     for bad in ["log[axis=w]", "log[axis]", "log[axis=x", "nonsense"] {
         assert!(fill_state(content, bad).is_err(), "{bad}");
     }
-    // Two halves, as saves name them; two that don't fit are an error.
-    let both = fill_state(content, "stone_slab[half=bottom]+planks_slab[half=top]").unwrap();
+    // A block a shape made, its mods left out.
     assert_eq!(
-        content.halves(both),
-        Some([
+        fill_state(content, "stairs(planks)[facing=east]"),
+        Ok(content
+            .block_state("fixture:stairs(fixture:planks)", &[("facing", "east")])
+            .unwrap())
+    );
+    // Two halves, joined by a `+`; two that don't fit are an error.
+    let both = fill_block(content, "slab(stone)[half=bottom]+slab(planks)[half=top]").unwrap();
+    assert_eq!(
+        both,
+        VoxelBlock::Halves([
             content
-                .block_state("fixture:stone_slab", &[("half", "bottom")])
+                .block_state("fixture:slab(fixture:stone)", &[("half", "bottom")])
                 .unwrap(),
             content
-                .block_state("fixture:planks_slab", &[("half", "top")])
+                .block_state("fixture:slab(fixture:planks)", &[("half", "top")])
                 .unwrap(),
         ])
     );
-    assert!(fill_state(content, "stone_slab[half=bottom]+planks_slab[half=bottom]").is_err());
+    assert!(
+        fill_block(
+            content,
+            "slab(stone)[half=bottom]+slab(planks)[half=bottom]"
+        )
+        .is_err()
+    );
+    assert!(fill_state(content, "slab(stone)[half=bottom]+slab(planks)[half=top]").is_err());
 }
 
 /// A block or item with no mod is the first mod's, in load order, that has
@@ -244,7 +300,7 @@ fn every_scenario_parses_and_fills_with_real_blocks() {
             };
             match command {
                 ServerCommand::Fill { block, .. } if block != defaria_core::content::AIR => {
-                    check(fill_state(content, &block).map(drop))
+                    check(fill_block(content, &block).map(drop))
                 }
                 ServerCommand::Pour { fluid, .. } => check(fill_state(content, &fluid).map(drop)),
                 ServerCommand::Hotbar { item, .. } => check(item_state(content, &item).map(drop)),
@@ -471,9 +527,9 @@ fn fill_and_pour_keep_fluid_to_a_blocks_room() {
          fill 5000 -1003 5000 5000 -1003 5000 water\n\
          fill 5002 -1003 5000 5002 -1003 5000 water\n\
          fill 5002 -1003 5000 5002 -1003 5000 air\n\
-         fill 5004 -1003 5000 5004 -1003 5000 stone_slab\n\
+         fill 5004 -1003 5000 5004 -1003 5000 slab(stone)\n\
          fill 5004 -1003 5000 5004 -1003 5000 water\n\
-         fill 5006 -1003 5000 5006 -1003 5000 stone_slab\n\
+         fill 5006 -1003 5000 5006 -1003 5000 slab(stone)\n\
          pour 5006 -1003 5000 water 1\n\
          pour 5008 -1003 5000 lava 0.25\n\
          wait 1\n",
@@ -493,7 +549,7 @@ fn fill_and_pour_keep_fluid_to_a_blocks_room() {
         (block(5002), fluid_at(&app, at(5002))),
         (BlockState::AIR, 0)
     );
-    let slab = defaria_core::content::block("stone_slab");
+    let slab = defaria_core::content::block("slab(stone)");
     assert_eq!((block(5004), fluid_at(&app, at(5004))), (slab, 500));
     assert_eq!((block(5006), fluid_at(&app, at(5006))), (slab, 500));
     assert_eq!(

@@ -8,7 +8,10 @@
 //! of one block, such as all air or all stone). That's then
 //! zlib-compressed. Each voxel's fluid is saved the same way: a palette of
 //! the fluids the chunk holds, after "none", an index per voxel into it,
-//! and then the amounts of the fluid that isn't a full block.
+//! and then the amounts of the fluid that isn't a full block. A voxel
+//! holding two halves (a double slab) is saved as the engine's
+//! `combined` state for their axis, and its halves, each an index into
+//! the palette, in a list of their own after the voxels.
 //!
 //! The blob starts with a format byte, so a future format can still read
 //! chunks saved by this one.
@@ -18,12 +21,12 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use crate::block_entity::{read_text, read_value, write_text, write_value};
 use defaria_core::{
     block_entity::{BlockEntityData, SavedPart},
-    content::{BlockState, COMBINED, Content, FULL_FLUID, PART_SEPARATOR, State, StateName},
+    content::{BlockState, COMBINED, Content, Direction, FULL_FLUID, State, StateName, split_axis},
     world::{CHUNK_VOLUME, Chunk, VoxelFluid},
 };
 
 /// The chunk format this build writes.
-pub const CHUNK_FORMAT: u8 = 5;
+pub const CHUNK_FORMAT: u8 = 6;
 /// How hard zlib tries: 0 (store) to 10. 6 is its usual default; it's
 /// nearly as small as the slowest levels on voxel data and much faster.
 const COMPRESSION_LEVEL: u8 = 6;
@@ -41,8 +44,11 @@ pub struct StateNames {
     fluids: Vec<bool>,
     /// Each state's `fluid_room`, by state index.
     rooms: Vec<u16>,
-    /// Each combined state, by its two halves, the low one first.
-    combinations: HashMap<(BlockState, BlockState), BlockState>,
+    /// The side of its voxel each state fills half of, if it's a half,
+    /// by state index.
+    halves: Vec<Option<Direction>>,
+    /// The `combined` block's states, by axis, if any mod has halves.
+    combined: Option<[BlockState; 3]>,
 }
 
 impl StateNames {
@@ -54,19 +60,7 @@ impl StateNames {
             )
             .to_string()
         };
-        // A combined state is named by its halves.
-        let names: Vec<String> = content
-            .states
-            .iter()
-            .map(|state| match state.combined {
-                Some([low, high]) => format!(
-                    "{}{PART_SEPARATOR}{}",
-                    name(content.state(low)),
-                    name(content.state(high))
-                ),
-                None => name(state),
-            })
-            .collect();
+        let names: Vec<String> = content.states.iter().map(name).collect();
         let by_name = names
             .iter()
             .enumerate()
@@ -92,8 +86,22 @@ impl StateNames {
                 .iter()
                 .map(|state| state.fluid_room)
                 .collect(),
-            combinations: content.combinations().clone(),
+            halves: content.states.iter().map(|state| state.half).collect(),
+            combined: content.combined_states(),
         }
+    }
+
+    /// The `combined` state of a voxel holding `low` and `high`, in that
+    /// order, if they still fill its opposite halves.
+    fn combined(&self, low: BlockState, high: BlockState) -> Option<BlockState> {
+        let side = |state: BlockState| self.halves.get(state.0 as usize).copied().flatten();
+        Some(self.combined?[split_axis(side(low)?, side(high)?)?])
+    }
+
+    /// Whether `state` is a `combined` one, which only a voxel's halves
+    /// make.
+    fn is_combined(&self, state: BlockState) -> bool {
+        self.combined.is_some_and(|states| states.contains(&state))
     }
 
     /// How much fluid `state` leaves room for (see `fluid_room`).
@@ -122,19 +130,10 @@ impl StateNames {
 
     /// The state saved as `name`. A block that's gone (its mod was removed)
     /// comes back as air; a state whose properties changed comes back as its
-    /// block's default state. Of a voxel of two halves, a half that's gone
-    /// leaves the other, as do two that don't fit together any more.
+    /// block's default state.
     pub fn state(&self, name: &str) -> BlockState {
         if let Some(&state) = self.by_name.get(name) {
             return state;
-        }
-        if let Some((low, high)) = name.split_once(PART_SEPARATOR) {
-            let (low, high) = (self.state(low), self.state(high));
-            return self
-                .combinations
-                .get(&(low, high))
-                .copied()
-                .unwrap_or(if low.is_air() { high } else { low });
         }
         self.by_block
             .get(StateName::id_of(name))
@@ -157,6 +156,22 @@ pub fn encode(chunk: &Chunk, names: &StateNames) -> Vec<u8> {
             })
         })
         .collect();
+    // Each voxel of two halves, in voxel order, with its halves in the
+    // palette too.
+    let mut halves: Vec<(usize, [BlockState; 2])> = chunk.halves().collect();
+    halves.sort_unstable_by_key(|&(index, _)| index);
+    let halves: Vec<(usize, [u32; 2])> = halves
+        .into_iter()
+        .map(|(index, parts)| {
+            let entries = parts.map(|state| {
+                *palette_index.entry(state).or_insert_with(|| {
+                    palette.push(state);
+                    palette.len() as u32 - 1
+                })
+            });
+            (index, entries)
+        })
+        .collect();
 
     let mut payload = Vec::new();
     write_varint(&mut payload, palette.len() as u64);
@@ -166,6 +181,12 @@ pub fn encode(chunk: &Chunk, names: &StateNames) -> Vec<u8> {
         payload.extend_from_slice(name);
     }
     pack(&mut payload, &indices, bits_for(palette.len()));
+    write_varint(&mut payload, halves.len() as u64);
+    for (index, [low, high]) in halves {
+        write_varint(&mut payload, index as u64);
+        write_varint(&mut payload, low as u64);
+        write_varint(&mut payload, high as u64);
+    }
 
     // Fluid: its palette, after "none" at 0, and an index per voxel into
     // it; then the amounts that aren't full, in voxel order.
@@ -236,7 +257,8 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<Chunk, String> {
         .map_err(|error| format!("chunk doesn't decompress: {error:?}"))?;
     let mut reader = Reader::new(&payload);
 
-    let palette_len = reader.length(CHUNK_VOLUME)?;
+    // Each voxel's state, and the halves of each voxel of two.
+    let palette_len = reader.length(3 * CHUNK_VOLUME)?;
     if palette_len == 0 {
         return Err("the chunk's palette is empty".into());
     }
@@ -258,6 +280,32 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<Chunk, String> {
         );
     }
     let mut chunk = Chunk::from_voxels(voxels).expect("unpack yields a chunk's worth");
+    // Two halves, each still a half on its side, share their voxel; of two
+    // that don't fit together any more (a mod changed one), or one that's
+    // gone, what's left of them stays.
+    let halves = reader.length(CHUNK_VOLUME)?;
+    for _ in 0..halves {
+        let index = reader.length(CHUNK_VOLUME - 1)?;
+        let mut part = || -> Result<BlockState, String> {
+            let entry = reader.length(palette_len - 1)?;
+            Ok(palette[entry])
+        };
+        let (low, high) = (part()?, part()?);
+        let pos = Chunk::position_of(index);
+        match names.combined(low, high) {
+            Some(state) => chunk.set_halves_at(pos, state, [low, high]),
+            None => chunk.set_at(pos, if low.is_air() { high } else { low }),
+        }
+    }
+    // A voxel can't be `combined` without its halves.
+    if palette.iter().any(|&state| names.is_combined(state)) {
+        for index in 0..CHUNK_VOLUME {
+            let pos = Chunk::position_of(index);
+            if names.is_combined(chunk.at(pos)) && chunk.halves_at(pos).is_none() {
+                chunk.set_at(pos, BlockState::AIR);
+            }
+        }
+    }
 
     let fluid_count = reader.length(CHUNK_VOLUME)?;
     let mut fluids = vec![None];
@@ -456,7 +504,10 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::content::{block, fixture, grass};
+    use defaria_core::{
+        content::{block, fixture, grass},
+        world::VoxelBlock,
+    };
 
     fn names() -> StateNames {
         StateNames::new(fixture())
@@ -469,8 +520,12 @@ mod tests {
         // Every state there is, so the palette needs several bits.
         let states = fixture().states.len();
         for (i, pos) in (0..CHUNK_VOLUME).map(Chunk::position_of).enumerate() {
-            // A fluid in the voxel's fluid, in air.
-            busy.put(pos, BlockState((i * 7 % states) as u16));
+            // A fluid in the voxel's fluid, in air. Two halves' state goes
+            // only with its halves.
+            let state = BlockState((i * 7 % states) as u16);
+            if !fixture().is_combined(state) {
+                busy.put(pos, state);
+            }
         }
         let mut sparse = Chunk::default();
         sparse.set(3, 4, 5, block("lamp"));
@@ -482,7 +537,7 @@ mod tests {
         }
         pond.set_fluid_at(IVec3::new(2, 0, 0), water(1), FULL_FLUID);
         pond.set_fluid_at(IVec3::new(9, 0, 0), water(FULL_FLUID - 1), FULL_FLUID);
-        pond.set(4, 0, 0, block("stone_slab"));
+        pond.set(4, 0, 0, block("slab(stone)"));
         pond.start_fluid_at(IVec3::new(4, 0, 0), water(FULL_FLUID / 2), FULL_FLUID / 2);
         pond.fill_fluid_at(IVec3::new(0, 5, 0), block("lava"));
         // A chunk that once had fluid, and has none now.
@@ -507,57 +562,91 @@ mod tests {
         }
     }
 
-    /// A voxel of two halves is saved by their names and comes back as
-    /// the same two; a half that's gone leaves the other, and two that
-    /// don't fit together any more leave the first.
+    /// A voxel of two halves is saved as the engine's state for their
+    /// axis, with its halves by name, and comes back as the same two; a
+    /// half that's gone leaves the other, and two that don't fit together
+    /// any more leave the first.
     #[test]
     fn double_slabs_are_saved_as_their_halves() {
-        let names = names();
         let content = fixture();
         let slab = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
         let bottom = slab(
-            "fixture:stone_slab",
+            "fixture:slab(fixture:stone)",
             &[("half", "bottom"), ("rock", "fixture:granite")],
         );
         let top = slab(
-            "fixture:planks_slab",
+            "fixture:slab(fixture:planks)",
             &[("half", "top"), ("wood", "fixture:birch")],
         );
         let both = content.combine(bottom, top).unwrap();
-        assert_eq!(
-            names.name(both),
-            "fixture:stone_slab[half=bottom,rock=fixture:granite]\
-             +fixture:planks_slab[half=top,wood=fixture:birch]"
-        );
+        let state = content.voxel_state(both).unwrap();
+        let VoxelBlock::Halves(halves) = both else {
+            unreachable!()
+        };
+        let names = names();
+        assert_eq!(names.name(state), "combined[axis=y]");
         let mut chunk = Chunk::default();
-        chunk.set(1, 2, 3, both);
+        chunk.set_halves_at(IVec3::new(1, 2, 3), state, halves);
         chunk.set(2, 2, 3, bottom);
         chunk.set(3, 2, 3, top);
-        assert_eq!(decode(&encode(&chunk, &names), &names).unwrap(), chunk);
+        // Halves whose block isn't anywhere else in the chunk still name
+        // theirs.
+        chunk.set_halves_at(
+            IVec3::new(4, 2, 3),
+            state,
+            [
+                slab("fixture:slab(fixture:thatch)", &[("half", "bottom")]),
+                top,
+            ],
+        );
+        let saved = encode(&chunk, &names);
+        assert_eq!(decode(&saved, &names).unwrap(), chunk);
 
+        // Loaded by content without the planks slab, or where the stone
+        // slab's halves have swapped round, each voxel keeps what it can.
+        let mut changed = content.clone();
+        let planks = content.state(top).block;
+        changed.blocks[planks].id = "fixture:gone".into();
+        let without = StateNames::new(&changed);
+        let loaded = decode(&saved, &without).unwrap();
         assert_eq!(
-            names.state(
-                "fixture:gone[half=bottom]+fixture:planks_slab[half=top,wood=fixture:birch]"
-            ),
-            top
+            loaded.block_at(IVec3::new(1, 2, 3)),
+            VoxelBlock::One(bottom)
         );
+        assert_eq!(loaded.at(IVec3::new(3, 2, 3)), BlockState::AIR);
+        // Without the stone slab, the low half, the planks top stays.
+        let mut changed = content.clone();
+        changed.blocks[content.state(bottom).block].id = "fixture:gone".into();
+        let loaded = decode(&saved, &StateNames::new(&changed)).unwrap();
+        assert_eq!(loaded.block_at(IVec3::new(1, 2, 3)), VoxelBlock::One(top));
+        let mut swapped = content.clone();
+        for state in &mut swapped.states {
+            if state.half == Some(Direction::Down) {
+                state.half = Some(Direction::Up);
+            }
+        }
+        let loaded = decode(&saved, &StateNames::new(&swapped)).unwrap();
         assert_eq!(
-            names.state("fixture:stone_slab[half=bottom,rock=fixture:granite]+fixture:gone"),
-            bottom
-        );
-        // Both bottoms: they don't fit, so the first stays.
-        assert_eq!(
-            names.state(
-                "fixture:stone_slab[half=bottom,rock=fixture:granite]\
-                 +fixture:planks_slab[half=bottom,wood=fixture:birch]"
-            ),
-            bottom
+            loaded.block_at(IVec3::new(1, 2, 3)),
+            VoxelBlock::One(bottom)
         );
         // The engine's block isn't a name of its own.
         assert_eq!(
             names.state(defaria_core::content::COMBINED),
             BlockState::AIR
         );
+        // A voxel of the engine's state with no halves listed is air.
+        let mut payload = Vec::new();
+        write_varint(&mut payload, 1);
+        write_text(&mut payload, "combined[axis=y]");
+        for _ in 0..4 {
+            // No halves, no fluid (and so no fluid bits), no partial
+            // amounts, no block entities.
+            write_varint(&mut payload, 0);
+        }
+        let mut blob = vec![CHUNK_FORMAT];
+        blob.extend(miniz_oxide::deflate::compress_to_vec_zlib(&payload, 6));
+        assert_eq!(decode(&blob, &names).unwrap(), Chunk::default());
     }
 
     /// A chunk of one block costs a few bytes, and terrain-like chunks
@@ -646,6 +735,8 @@ mod tests {
             let mut payload = Vec::new();
             write_varint(&mut payload, 1);
             write_text(&mut payload, block);
+            // No voxels of two halves.
+            write_varint(&mut payload, 0);
             // One fluid, at voxel `at` (a bit a voxel).
             write_varint(&mut payload, 1);
             write_text(&mut payload, fluid);
@@ -679,7 +770,7 @@ mod tests {
         assert_eq!(gone.fluids().count(), 0, "a fluid that's gone");
         let stone = chunk("fixture:stone", 5, &[]).unwrap();
         assert_eq!(stone.fluids().count(), 0, "not a fluid");
-        let slab = names.name(block("stone_slab"));
+        let slab = names.name(block("slab(stone)"));
         let capped = in_block(slab, "fixture:water", 5, &[]).unwrap();
         assert_eq!(capped.fluid_amount_at(at), FULL_FLUID / 2, "a slab's half");
         let solid = in_block("fixture:stone", "fixture:water", 5, &[]).unwrap();

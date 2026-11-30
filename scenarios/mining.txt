@@ -11,7 +11,7 @@ mods test-mods                                            # the engine's test co
 wait 5
 fill 20 45 20 30 45 30 planks       # the platform
 fill 24 46 24 24 46 24 stone        # a block to mine
-fill 26 46 24 26 46 24 stone_slab   # and a slab
+fill 26 46 24 26 46 24 slab(stone)   # and a slab
 camera 24.5 48.5 26.8 0 -35         # over the block, looking down at it
 wait 2
 hold MouseLeft 1                    # lock the cursor; this click mines nothing

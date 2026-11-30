@@ -6,4 +6,6 @@
   hardness: 0.4,
   weight: 250,
   category: "building",
+  // Cut into slabs and stairs (`shapes/`).
+  tags: ["cuttable"],
 }

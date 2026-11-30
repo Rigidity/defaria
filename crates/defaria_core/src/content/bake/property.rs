@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::content::{
-    Content, NONE, Placement, Property, Rule,
+    CORNERS, Content, Corners, Direction, NONE, Placement, Property, Rule,
     connect::side_properties,
     index_of, qualify,
     schema::{ConnectionsDef, PropertyDef, PropertySpec},
@@ -29,6 +29,9 @@ pub(super) fn properties(
             PropertyDef::Full(spec) if spec.connections.is_some() => {
                 connection_properties(spec, for_block)
             }
+            PropertyDef::Full(spec) if spec.corners.is_some() => {
+                corner_property(name, spec, for_block).map(|p| vec![p])
+            }
             _ => property(name, def, namespace, content, for_block).map(|p| vec![p]),
         };
         out.extend(made.map_err(|error| format!("property `{name}`: {error}"))?);
@@ -50,16 +53,87 @@ fn connection_properties(spec: &PropertySpec, for_block: bool) -> Result<Vec<Pro
     if !for_block {
         return Err("`connections` is only for block properties".into());
     }
-    let alone = spec.values.is_none()
+    if !alone(spec) || spec.corners.is_some() {
+        return Err("`connections` goes alone: the engine sets its values".into());
+    }
+    Ok(side_properties().collect())
+}
+
+/// Whether `spec` has nothing but what makes it an engine-set property.
+fn alone(spec: &PropertySpec) -> bool {
+    spec.values.is_none()
         && spec.materials.is_none()
         && !spec.optional
         && spec.default.is_none()
         && spec.item.is_none()
-        && spec.place.is_none();
-    if !alone {
-        return Err("`connections` goes alone: the engine sets its values".into());
+        && spec.place.is_none()
+}
+
+/// The property a `corners` property is: the values of [`CORNERS`].
+fn corner_property(name: &str, spec: &PropertySpec, for_block: bool) -> Result<Property, String> {
+    if !for_block {
+        return Err("`corners` is only for block properties".into());
     }
-    Ok(side_properties().collect())
+    if !alone(spec) || spec.connections.is_some() {
+        return Err("`corners` goes alone: the engine sets its values".into());
+    }
+    Ok(Property {
+        name: name.into(),
+        values: CORNERS.map(String::from).to_vec(),
+        materials: false,
+        item: false,
+        place: None,
+    })
+}
+
+/// A block's `corners` property, if it has one: its rule, with its mod,
+/// and the properties it reads, among the block's `properties` (sorted,
+/// as they're made).
+pub(super) fn corner_rule(
+    defs: &BTreeMap<String, PropertyDef>,
+    namespace: &str,
+    properties: &[Property],
+) -> Result<Option<Corners>, String> {
+    let mut found = defs.iter().filter_map(|(name, def)| match def {
+        PropertyDef::Full(spec) => spec.corners.as_ref().map(|corners| (name, corners)),
+        PropertyDef::Values(_) => None,
+    });
+    let Some((name, def)) = found.next() else {
+        return Ok(None);
+    };
+    if found.next().is_some() {
+        return Err("a block has at most one `corners` property".into());
+    }
+    let at = |property: &str| {
+        properties
+            .iter()
+            .position(|p| p.name == property)
+            .ok_or_else(|| {
+                format!("property `{name}`: `corners` names `{property}`, which isn't a property")
+            })
+    };
+    let facing = at(&def.facing)?;
+    let sides = Direction::ALL.map(Direction::name);
+    if let Some(value) = properties[facing]
+        .values
+        .iter()
+        .find(|value| !sides[2..].contains(&value.as_str()))
+    {
+        return Err(format!(
+            "property `{name}`: `{}` is the way it faces, `north`, `south`, `east` or `west`, \
+             not `{value}`",
+            def.facing
+        ));
+    }
+    let half = def.half.as_deref().map(at).transpose()?;
+    let rule =
+        qualify(&def.rule, namespace).map_err(|error| format!("property `{name}`: {error}"))?;
+    Ok(Some(Corners {
+        rule,
+        shape: at(name)?,
+        facing,
+        half,
+    }))
 }
 
 /// What a block's `connections` property connects by: a rule, with its
@@ -107,6 +181,9 @@ fn property(
     let PropertyDef::Full(spec) = def else {
         return Ok(property);
     };
+    if spec.shaped.is_some() && !for_block {
+        return Err("`shaped` is only for block properties".into());
+    }
     if let Some(default) = &spec.default {
         let default = if property.materials && default != NONE {
             qualify(default, namespace)?

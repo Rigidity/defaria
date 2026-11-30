@@ -307,9 +307,9 @@ mod tests {
             voxel(block("stone")),
             voxel(block("glass")),
             voxel(block("leaves")),
-            voxel(block_with("stone_slab", &[("half", "bottom")])),
-            voxel(block_with("stone_slab", &[("half", "top")])),
-            voxel(block("stone_vertical_slab")),
+            voxel(block_with("slab(stone)", &[("half", "bottom")])),
+            voxel(block_with("slab(stone)", &[("half", "top")])),
+            voxel(block("vertical_slab(stone)")),
             Lit {
                 block: BlockState::AIR,
                 fluid: water,
@@ -340,7 +340,7 @@ mod tests {
         }
         // A bottom slab closes its floor: nothing from above gets down
         // through it, but light comes into it from the side.
-        let slab = voxel(block_with("stone_slab", &[("half", "bottom")]));
+        let slab = voxel(block_with("slab(stone)", &[("half", "bottom")]));
         let air = voxel(BlockState::AIR);
         assert_eq!(table.step_cost(slab, air, DOWN), None);
         assert_eq!(table.step_cost(air, slab, DOWN), Some(1));

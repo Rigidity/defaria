@@ -15,7 +15,7 @@ fill 57 77 80 58 78 80 stone[rock=fixture:granite,ore=none]
 fill 60 77 80 61 78 80 stone[rock=fixture:slate,ore=none]
 fill 63 77 80 64 78 80 stone[rock=fixture:shale,ore=none]
 fill 66 77 80 67 78 80 stone[rock=fixture:shale,ore=fixture:coal]
-fill 69 77 80 70 77 80 stone_slab[rock=fixture:shale]
+fill 69 77 80 70 77 80 slab(stone)[rock=fixture:shale]
 # Soils, 2x2 each: dirt, loam, sand, gravel; then loam with grass.
 fill 54 74 80 55 75 80 soil[soil=fixture:dirt,turf=none]
 fill 57 74 80 58 75 80 soil[soil=fixture:loam,turf=none]
@@ -25,7 +25,7 @@ fill 66 74 80 67 75 80 soil[soil=fixture:loam,turf=fixture:grass]
 fill 69 74 80 70 74 80 soil[soil=fixture:dirt,turf=fixture:grass]
 # Thatch: a 4x2 patch, then a row of slabs.
 fill 54 71 80 57 72 80 thatch
-fill 60 71 80 63 71 80 thatch_slab
+fill 60 71 80 63 71 80 slab(thatch)
 fill 66 71 80 69 72 80 planks[wood=fixture:oak]
 wait 3
 screenshot target/scenarios/more-materials/wall.png
@@ -47,9 +47,9 @@ fill 61 60 72 63 61 72 air
 fill 58 63 67 66 63 73 thatch
 fill 59 64 68 65 64 72 thatch
 fill 60 65 69 64 65 71 thatch
-fill 61 66 70 63 66 70 thatch_slab
-fill 58 64 67 66 64 67 thatch_slab
-fill 58 64 73 66 64 73 thatch_slab
+fill 61 66 70 63 66 70 slab(thatch)
+fill 58 64 67 66 64 67 slab(thatch)
+fill 58 64 73 66 64 73 slab(thatch)
 wait 3
 screenshot target/scenarios/more-materials/hut.png
 wait 1

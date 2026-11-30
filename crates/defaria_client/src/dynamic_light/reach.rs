@@ -233,7 +233,7 @@ mod tests {
     /// lets it in under them but not up through them.
     #[test]
     fn partial_blocks_stop_it_where_they_cover() {
-        let slab = block_with("stone_slab", &[("half", "bottom")]);
+        let slab = block_with("slab(stone)", &[("half", "bottom")]);
         let mut blocks = HashMap::new();
         for x in -15..=15 {
             for z in -15..=15 {
@@ -246,7 +246,7 @@ mod tests {
 
         // A top slab overhead is closed on its top, so the light gets into
         // its voxel, the space under its upper half.
-        let top = block_with("stone_slab", &[("half", "top")]);
+        let top = block_with("slab(stone)", &[("half", "top")]);
         let mut blocks = HashMap::new();
         for x in -15..=15 {
             for z in -15..=15 {

@@ -305,11 +305,11 @@ Chunks that aren't in the table have never been saved, and are generated when
 they're loaded. A region file that's damaged is renamed to `<name>.broken`
 (and logged), and the region starts over.
 
-### Chunk blob, format 5
+### Chunk blob, format 6
 
 | Bytes | Field |
 |---|---|
-| 1 | Format: `5` |
+| 1 | Format: `6` |
 | rest | The payload below, zlib-compressed |
 
 The payload uses unsigned LEB128 varints (seven bits a byte, lowest first, the
@@ -320,6 +320,9 @@ varint  palette length P (at least 1)
 P ×     varint name length, then the name in UTF-8
 packed  4096 voxels, B bits each, B = ceil(log2 P)
         (0 bits when P is 1: the chunk is one block)
+varint  H, the number of voxels holding two halves
+H ×     varint voxel index, then varint palette index of the low
+        half, then of the high half
 varint  fluid palette length Q (0 for a chunk with no fluid)
 Q ×     string: a fluid's block name
 packed  4096 voxels' fluid, C bits each, C = ceil(log2 (Q + 1)):
@@ -411,12 +414,15 @@ loading, a block that no longer exists becomes air, and a state whose
 properties changed becomes its block's default state.
 
 A voxel holding two halves (a double slab, see "Halves" in
-`docs/modding.md`) is named by its two halves joined by a `+`, the one
-on the low side (down, north or west) first:
-`defaria:stone_slab[half=bottom,rock=defaria:stone]+defaria:planks_slab[half=top,wood=defaria:oak]`.
-When loading, each half is read as above; if one is gone (it became
-air) the voxel keeps the other, and if the two don't fit together any
-more it keeps the first.
+`docs/modding.md`) is saved as the engine's `combined` state for the
+axis they split it along (`combined[axis=y]`), and its two halves are
+listed after the voxels, in increasing index order: each by its
+palette entry, the one on the low side (west, down or north) first.
+The palette has the halves' names whether or not a voxel of the chunk is
+one alone. When loading, each half is read as above; if one is gone (it
+became air) the voxel keeps the other, and if the two don't fit together
+any more it keeps the first. A `combined` voxel with no halves listed is
+air.
 
 An all-air or all-dirt chunk takes about 15 bytes and a chunk of hillside a
 few hundred, against 8 KiB in memory; a freshly explored area averages about

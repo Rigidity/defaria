@@ -43,7 +43,7 @@ use crate::{
     machine::has_screen,
     physics::Aabb,
     use_action::Use,
-    world::{FLUID_STEPS, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
+    world::{FLUID_STEPS, VoxelBlock, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
 };
 
 /// How far away, in blocks, you can break or place.
@@ -303,16 +303,14 @@ pub fn placing_for(
     };
     // Into a plant, from its side: as though placed on what it stands on,
     // if it can't rest on the side the plant's face gave it.
-    if placing.pos == hit.block && !rests(placing.pos, placing.block) {
+    if placing.pos == hit.block && !rests(placing.pos, placing.added) {
         let on_top = content.placed(item_block, Direction::Up, *using.eyes.forward());
         if rests(placing.pos, on_top) {
-            placing.block = on_top;
+            placing.block = VoxelBlock::One(on_top);
             placing.added = on_top;
         }
     }
-    let Placing {
-        pos, block, added, ..
-    } = placing;
+    let Placing { pos, added, .. } = placing;
     let boxes: Vec<Aabb> = content
         .state(added)
         .collision
@@ -320,8 +318,8 @@ pub fn placing_for(
         .map(|b| Aabb::of_block(pos, b))
         .collect();
     let overlaps = bodies.any(|body| boxes.iter().any(|b| body.intersects(b)));
-    let supported = rests(pos, block);
-    let fluid_in_survival = !mode.is_creative() && content.state(block).is_fluid();
+    let supported = rests(pos, added);
+    let fluid_in_survival = !mode.is_creative() && content.state(added).is_fluid();
     let into_eyes = pos == using.eyes.translation.floor().as_ivec3();
     (!into_eyes && !overlaps && supported && !fluid_in_survival).then_some(placing)
 }
@@ -390,9 +388,9 @@ fn placement(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Placing {
     pub pos: IVec3,
-    /// The voxel's new state.
-    pub block: BlockState,
-    /// What's new in it: `block`, or the half it adds to a combined one.
+    /// The voxel's new block.
+    pub block: VoxelBlock,
+    /// What's new in it: `block`, or the half it adds to the one there.
     pub added: BlockState,
     /// What it replaces, which a survival player gets: a plant, or air
     /// (which may hold fluid). Air too when it fills a half.
@@ -429,7 +427,7 @@ fn placing(
     };
     if pos != hit.block {
         let fill = |pos: IVec3| {
-            let (block, added) = content.fill_half(voxels.get(pos)?, placed)?;
+            let (block, added) = content.fill_half(voxels.block(pos)?, placed)?;
             Some(Placing {
                 pos,
                 block,
@@ -450,7 +448,7 @@ fn placing(
     let replaced = voxels.get(pos)?;
     replaces(content, replaced, placed).then_some(Placing {
         pos,
-        block: placed,
+        block: VoxelBlock::One(placed),
         added: placed,
         replaced,
     })
@@ -557,7 +555,7 @@ mod tests {
     #[test]
     fn rays_hit_the_shape_of_the_block() {
         let content = fixture();
-        let slab = block("stone_slab");
+        let slab = block("slab(stone)");
         let stone = block("stone");
         let at = |pos: IVec3| match pos.to_array() {
             [2, 0, 0] => slab,

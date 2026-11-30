@@ -210,8 +210,10 @@ mod tests {
     }
 
     /// Every face of every state has an entry holding what it baked to,
-    /// and states sharing a model and texture share entries: the base
-    /// game's fit with plenty of room.
+    /// and states sharing a model and texture share entries: the test
+    /// mods' fit with plenty of room. Most of their entries are stairs',
+    /// whose 40 states each turn their faces another way, in every rock
+    /// and wood.
     #[test]
     fn every_face_has_its_entry() {
         let content = fixture();
@@ -232,12 +234,12 @@ mod tests {
             }
         }
         assert!(
-            faces.index.len() * 8 < total,
+            faces.index.len() * 6 < total,
             "{} of {total}",
             faces.index.len()
         );
         assert!(
-            faces.index.len() * 16 < MAX_MODEL_FACES,
+            faces.index.len() * 12 < MAX_MODEL_FACES,
             "{}",
             faces.index.len()
         );

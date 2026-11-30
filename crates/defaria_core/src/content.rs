@@ -28,7 +28,7 @@
 //! with it.
 
 mod bake;
-pub use bake::title_case;
+pub use bake::{shaped_id, shaped_parts, title_case};
 mod combine;
 mod connect;
 mod feature;
@@ -52,8 +52,8 @@ use std::{collections::BTreeMap, ops::Range, path::PathBuf, sync::Arc};
 use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, prelude::*};
 
 pub use bake::MAX_TILES;
-pub use combine::{COMBINED, PART_SEPARATOR};
-pub use connect::{Connections, Joins, Rule, SIDE_VALUES};
+pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
+pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
 pub use feature::{Crown, Feature, Top, Tree, TreeForm};
 pub use kit::Kit;
 pub use machine::{
@@ -276,6 +276,9 @@ pub struct Model {
     /// What the crosshair picks: its `target`, or else its collision.
     pub target: Vec<BlockBox>,
     pub faces: Vec<ModelFace>,
+    /// For a model made of boxes, the boxes its faces were made from,
+    /// which are made again when it turns (see `bake::model::turned`).
+    pub boxes: Option<Vec<BlockBox>>,
 }
 
 /// A box inside a block, in the block's own coordinates: a full block runs
@@ -431,6 +434,9 @@ pub struct Block {
     pub state_count: u16,
     /// The properties the engine sets from the neighbours, if it has them.
     pub connections: Option<Connections>,
+    /// Its `corners` property, which the engine sets from the stairs
+    /// around it, if it has one.
+    pub corners: Option<Corners>,
     /// Its voxels' block entity, if they have one.
     pub block_entity: Option<schema::BlockEntityDef>,
     /// The id of the script whose hooks run for it.
@@ -567,10 +573,6 @@ pub struct State {
     /// half filling the other side can share its voxel (see
     /// [`Content::combine`]).
     pub half: Option<Direction>,
-    /// Set for a combined state: the two halves it's made of, the one on
-    /// the low side (down, north or west) first. Its boxes are theirs, in
-    /// that order, and it has no `parts` or `values` of its own.
-    pub combined: Option<[BlockState; 2]>,
 }
 
 /// A block state that's part of a network: a wire, pipe or tube.
@@ -891,8 +893,9 @@ pub struct Content {
     /// Each pair of fluid blocks that react, both ways round, as an index
     /// into `reactions`.
     reaction_index: HashMap<(usize, usize), usize>,
-    /// Each combined state, by its two halves, the low one first.
-    combinations: HashMap<(BlockState, BlockState), BlockState>,
+    /// The [`COMBINED`] block's states, by axis (X, Y, Z): a voxel
+    /// holding two halves. `None` if no mod has any halves.
+    combined: Option<[BlockState; 3]>,
 }
 
 /// The game's `assets` folder, where Bevy looks for it: beside the
@@ -1275,6 +1278,13 @@ pub(crate) fn block_state(
 /// The full id a reference in mod `namespace` means: `name` is
 /// `namespace:name`, and `other:name` stays as it is.
 pub fn qualify(reference: &str, namespace: &str) -> Result<String, String> {
+    // A block a shape made: `slab(stone)` is `<mod>:slab(<mod>:stone)`.
+    if let Some((shape, block)) = shaped_parts(reference) {
+        return Ok(shaped_id(
+            &qualify(shape, namespace)?,
+            &qualify(block, namespace)?,
+        ));
+    }
     let (namespace, name) = reference.split_once(':').unwrap_or((namespace, reference));
     check_namespace(namespace)?;
     check_name(name)?;
@@ -1317,12 +1327,13 @@ pub fn block(name: &str) -> BlockState {
 /// values, the rest at their defaults.
 #[cfg(any(test, feature = "test-support"))]
 pub fn block_with(name: &str, values: &[(&str, &str)]) -> BlockState {
+    let id = qualify(name, "fixture").unwrap_or_else(|error| panic!("{error}"));
     fixture()
-        .block_state(&format!("fixture:{name}"), values)
+        .block_state(&id, values)
         .unwrap_or_else(|| panic!("no block fixture:{name} with {values:?}"))
 }
 
-/// Fixture slab `fixture:<name>` (`stone_slab`, `planks_vertical_slab`,
+/// Fixture slab `fixture:<name>` (`slab(stone)`, `vertical_slab(planks)`,
 /// ...) filling `half` of its voxel, its other properties at their
 /// defaults.
 #[cfg(any(test, feature = "test-support"))]
@@ -1736,7 +1747,7 @@ mod tests {
             &[("rock", "fixture:shale"), ("ore", "fixture:coal")],
         );
         assert_eq!(content.state(ore).name, "Shale Coal Ore");
-        let slab = block_with("stone_slab", &[("rock", "fixture:shale")]);
+        let slab = block_with("slab(stone)", &[("rock", "fixture:shale")]);
         assert_eq!(content.state(slab).name, "Shale Slab");
         assert_eq!(content.state(slab).weight, shale.weight / 2.0);
         let face = &content.state(bare).faces[0];
@@ -1754,7 +1765,7 @@ mod tests {
         let thatch = &content.materials["fixture:thatch"];
         for (id, name, weight) in [
             ("thatch", "Thatch", thatch.weight),
-            ("thatch_slab", "Thatch Slab", thatch.weight / 2.0),
+            ("slab(thatch)", "Thatch Slab", thatch.weight / 2.0),
         ] {
             let state = content.state(block(id));
             assert_eq!(state.name, name);
@@ -1764,7 +1775,7 @@ mod tests {
             assert_eq!(texture.id, "fixture:thatch");
             assert!(texture.layers[0].image.ends_with("/thatch.png"));
             assert_eq!(texture.layers[0].palette, thatch.palette);
-            let item = content.item(&format!("fixture:{id}")).unwrap();
+            let item = content.item(&qualify(id, "fixture").unwrap()).unwrap();
             let category = content.item_category(item.default_state()).unwrap();
             assert_eq!(category.id, "fixture:building", "{id}");
         }
@@ -1787,11 +1798,11 @@ mod tests {
         // as a share of a whole block of the rock.
         let blocks = [
             ("cobblestone", "Cobbled {}", "cobblestone", 1.0),
-            ("cobblestone_slab", "Cobbled {} Slab", "cobblestone", 0.5),
+            ("slab(cobblestone)", "Cobbled {} Slab", "cobblestone", 0.5),
             ("stone_bricks", "{} Bricks", "stone_bricks", 1.0),
-            ("stone_brick_slab", "{} Brick Slab", "stone_bricks", 0.5),
+            ("slab(stone_bricks)", "{} Bricks Slab", "stone_bricks", 0.5),
             ("smooth_stone", "Smooth {}", "smooth_stone", 1.0),
-            ("smooth_stone_slab", "Smooth {} Slab", "smooth_stone", 0.5),
+            ("slab(smooth_stone)", "Smooth {} Slab", "smooth_stone", 0.5),
         ];
         let shape = |id: &str| &content.state(content.default_state(id).unwrap()).collision;
         // Slabs come in each of their halves too.
@@ -1806,12 +1817,12 @@ mod tests {
         };
         for (name, label, texture_name, share) in blocks {
             // A slab is the shape of a stone slab, the rest a whole block.
-            let model = if name.ends_with("_slab") {
-                "fixture:stone_slab"
+            let model = if name.starts_with("slab(") {
+                "fixture:slab(fixture:stone)"
             } else {
                 "fixture:stone"
             };
-            let id = format!("fixture:{name}");
+            let id = qualify(name, "fixture").unwrap();
             let block = content.block(&id).unwrap();
             assert_eq!(
                 block.state_count as usize,
@@ -1853,5 +1864,18 @@ mod tests {
         assert!(paths.contains(&"test-mods/fixture/images/dirt.png".to_string()));
         // Dirt is under both soil and soil_turf but loads once.
         assert_eq!(paths.iter().filter(|p| p.ends_with("/dirt.png")).count(), 1);
+    }
+
+    /// A block a shape made is written `shape(block)`, and either may
+    /// leave out its mod.
+    #[test]
+    fn shaped_ids_qualify_both_their_parts() {
+        assert_eq!(qualify("slab(stone)", "a"), Ok("a:slab(a:stone)".into()));
+        assert_eq!(
+            qualify("b:stairs(c:planks)", "a"),
+            Ok("b:stairs(c:planks)".into())
+        );
+        assert!(qualify("slab(St one)", "a").is_err());
+        assert!(qualify("slab(stone", "a").is_err());
     }
 }
