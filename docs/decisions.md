@@ -2820,13 +2820,18 @@ settles, and agrees with `might_move`.
   lake 130 across feeding a channel costs about 1 s of flow over those
   5 s, in steps of 10 to 50 ms, against 0.1 s for the pond. A pond fills
   a channel a little slower than when links inside it ran too (4.7 s
-  against 3.6). A lake 200 across draining through a hole in its bed costs
-  about twice the flow it did while big bodies' steps were spread over
-  ticks (18 s over 40 s, against 10; ticks up to 70 to 130 ms), but it
-  empties into the cave in 33 s, where it was still filling at 40 s.
-  Levelling big bodies only every other step, moving twice as far, cut
-  that to 13 s but slowed a channel off a lake 200 across and 4 deep from
-  5.6 s to 8.4 s; for the user to choose between. A body bigger than a region settles a region at a time,
+  against 3.6). A body's search is spread over ticks
+  (`pool::LevelJob`, at most `LEVEL_PER_VISIT` columns for each cell
+  visit a tick's budget allows), and a step that's taken longer than its
+  interval moves its bodies as far as that many steps would, so no frame
+  carries a whole region's search: a lake 200 across draining through a
+  hole in its bed has flow ticks of at most about 40 ms (130 when each
+  region was searched in one tick) and costs half the flow it did. A
+  body found before the job stopped for a later tick, any of whose
+  columns changed meanwhile, is left to level the next step. A channel
+  off a lake 200 across fills in about 5 s, a tenth slower than off a
+  pond. (Levelling big bodies only every other step halved the drain's
+  cost too, but slowed that channel to 8 s.) A body bigger than a region settles a region at a time,
   each level within itself, so the fuzz (`flow::fuzz`, which levels bodies
   a region of a few cells at a time in half its scenes) checks only that
   those settle and keep their fluid. Making regions level toward the body

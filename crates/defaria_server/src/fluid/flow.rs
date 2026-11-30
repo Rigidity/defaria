@@ -497,7 +497,9 @@ const LOOKS_PER_VISIT: usize = 8;
 /// one, rather than done all in one, so its cost doesn't land on a single
 /// frame. And [`Simulation::tick`] does at most a budget of work: a step
 /// that doesn't fit carries on in the next tick, so a big flood slows down
-/// rather than taking longer each frame. If a cell a step changes is
+/// rather than taking longer each frame. Its levelling too: a big body's
+/// search goes on over a few ticks ([`LEVEL_PER_VISIT`]), and a step that
+/// took longer than its interval moves its bodies that much further. If a cell a step changes is
 /// changed by something else before the step is done, the step's change is
 /// made on top of that one; if it can't be (a block put there, another
 /// fluid, the cell unloaded), the step is dropped and its cells step again.
@@ -535,6 +537,8 @@ struct Queue {
     rounds: u32,
     /// The bodies found nearly level lately (see [`pool::Calm`]).
     calm: pool::Calm,
+    /// Seconds since its last step began.
+    since: f32,
 }
 
 /// A step under way.
@@ -544,6 +548,12 @@ struct Step {
     cells: Vec<IVec3>,
     /// Stacks of bodies it levels though none of their cells is in it.
     bodies: Vec<IVec3>,
+    /// Its levelling, once its cells are visited, which may take a few
+    /// ticks (see `pool::LevelJob`).
+    levelling: Option<pool::LevelJob>,
+    /// Seconds from when the step before it began to when its bodies
+    /// level: how far they move (see `pool::LevelJob::run`).
+    seconds: f32,
     /// Visits so far: each cell is visited twice, to fall and then to plan
     /// its spreading.
     visited: usize,
@@ -628,6 +638,8 @@ pub struct TickReport {
     /// (see [`pool`]).
     pub from_seas: u64,
     pub into_seas: u64,
+    /// Columns levelling looked at (see [`LEVEL_PER_VISIT`]).
+    pub looked: usize,
 }
 
 impl Simulation {
@@ -689,6 +701,10 @@ impl Simulation {
         // What seas gave and took in (and each step's reactions, briefly).
         let mut steps = TickReport::default();
         let (sea, limits) = (self.sea, self.limits);
+        // Columns levelling may look at this tick: a big body's search is
+        // spread over ticks rather than landing on one.
+        let level_budget = budget.saturating_mul(LEVEL_PER_VISIT);
+        let mut level_left = level_budget;
         let mut kinds: Vec<BlockState> = self.queues.keys().copied().collect();
         if !kinds.is_empty() {
             let first = self.first % kinds.len();
@@ -705,6 +721,10 @@ impl Simulation {
             let queue = self.queues.get_mut(&kind).expect("listed");
             queue.clock = (queue.clock + seconds).min(interval * 2.0);
             let mut left = queue.per_tick;
+            queue.since += seconds;
+            if let Some(step) = &mut queue.step {
+                step.seconds += seconds;
+            }
             while stepped < budget {
                 if queue.step.is_none() {
                     if queue.clock < interval || (queue.next.is_empty() && queue.bodies.is_empty())
@@ -712,15 +732,59 @@ impl Simulation {
                         break;
                     }
                     queue.clock -= interval;
-                    let step = queue.start_step();
+                    let since = std::mem::take(&mut queue.since);
+                    queue.start_step();
+                    // (From when the last step began: one late for a big
+                    // body's levelling moves its bodies that much further.)
+                    queue.step.as_mut().expect("started").seconds = since - seconds;
+                    let step = queue.step.as_ref().expect("started");
                     let share = step.visits() as f32 * (seconds / interval).min(1.0);
                     queue.per_tick = (share.ceil() as usize).max(1);
                     left = queue.per_tick;
                 }
+                let step = queue.step.as_mut().expect("started");
+                if step.visited == step.visits() {
+                    // Its cells visited: its bodies level, as far as this
+                    // tick's budget for it goes.
+                    let round = queue.rounds;
+                    if step.levelling.is_none() {
+                        begin_levelling(&*cells, kind, step, sea, limits, round);
+                    }
+                    let step_seconds = step.seconds;
+                    let Step {
+                        changes, levelling, ..
+                    } = step;
+                    let layer = Layer {
+                        world: &*cells,
+                        changes,
+                    };
+                    // (A step that's taken longer than its interval moves its
+                    // bodies as far as that many would have.)
+                    let took = (step_seconds / interval).max(1.0);
+                    let job = levelling.as_mut().expect("begun");
+                    let Some(levelled) =
+                        job.run(&layer, flow, took, &mut queue.calm, &mut level_left)
+                    else {
+                        break;
+                    };
+                    let step = queue.step.take().expect("started");
+                    finish_step(
+                        cells,
+                        step,
+                        levelled,
+                        &mut queue.next,
+                        &mut queue.bodies,
+                        &mut changed,
+                        &mut steps,
+                    );
+                    queue.rounds = queue.rounds.wrapping_add(1);
+                    reacted += steps.reacted;
+                    steps.reacted = 0;
+                    continue;
+                }
                 if left == 0 {
                     break;
                 }
-                let step = queue.step.as_mut().expect("started");
                 let count = step.cells.len();
                 if count == 0 {
                     // Only bodies to level: no cells to visit.
@@ -757,26 +821,6 @@ impl Simulation {
                 step.visited += 1;
                 left -= 1;
                 stepped += 1;
-                if step.visited == step.visits() {
-                    let step = queue.step.take().expect("started");
-                    finish_step(
-                        cells,
-                        kind,
-                        flow,
-                        step,
-                        &mut queue.next,
-                        &mut queue.bodies,
-                        sea,
-                        limits,
-                        queue.rounds,
-                        &mut queue.calm,
-                        &mut changed,
-                        &mut steps,
-                    );
-                    queue.rounds = queue.rounds.wrapping_add(1);
-                    reacted += steps.reacted;
-                    steps.reacted = 0;
-                }
             }
         }
         // Everything that might move because of what moved.
@@ -790,6 +834,7 @@ impl Simulation {
             stepped,
             active: self.active(),
             reacted,
+            looked: level_budget - level_left,
             ..steps
         }
     }
@@ -810,41 +855,27 @@ impl Queue {
     }
 }
 
-/// Moves what `step`'s links carry, levels the bodies it touched, then
-/// makes all its changes in the world, pushing each cell it touched onto
-/// `changed`, and then lets the fluids it found touching others react,
-/// adding what they used up and what seas gave and took in to `report`.
-/// If the world has changed under the step since it began in a way its
-/// changes can't be made on top of, it's dropped instead, and its cells go
-/// back in `next` to step again.
-fn finish_step(
-    cells: &mut impl Cells,
+/// How many columns levelling may look at a tick for each cell visit the
+/// tick's budget allows (see [`Simulation::tick`]): a big body's search
+/// (a region of about 16,000 columns) then takes a few ticks, about a
+/// step's worth at water's rate, rather than all of one. (Done in one, a
+/// lake 200 across draining through its bed made ticks of 70 to 130 ms.)
+const LEVEL_PER_VISIT: usize = 4;
+
+/// Moves what `step`'s links carry, and sets it levelling the bodies it
+/// touched (see [`finish_step`]).
+fn begin_levelling(
+    cells: &impl CellView,
     kind: BlockState,
-    fluid: &Fluid,
-    mut step: Step,
-    next: &mut HashSet<IVec3>,
-    bodies: &mut HashSet<IVec3>,
+    step: &mut Step,
     sea: Option<pool::SeaLevel>,
     limits: pool::Limits,
     round: u32,
-    calm: &mut pool::Calm,
-    changed: &mut Vec<IVec3>,
-    report: &mut TickReport,
 ) {
     for planned in step.plan.flows() {
-        flow_through(
-            &*cells,
-            &mut step.changes,
-            kind,
-            &planned,
-            planned.flow.abs(),
-        );
+        flow_through(cells, &mut step.changes, kind, &planned, planned.flow.abs());
     }
     // Then each body the step touched levels as one (see `pool`).
-    let layer = Layer {
-        world: &*cells,
-        changes: &step.changes,
-    };
     // (The stacks fluid flowed into too, which may not have been woken.)
     let mut starts: Vec<IVec3> = step.plan.floors().collect();
     let mut into: Vec<IVec3> = step.changes.keys().copied().collect();
@@ -858,7 +889,25 @@ fn finish_step(
         let turn = (round as usize).wrapping_mul(7919) % starts.len();
         starts.rotate_left(turn);
     }
-    let levelled = pool::level_bodies_calmly(&layer, kind, fluid, starts, sea, calm, round, limits);
+    step.levelling = Some(pool::LevelJob::new(kind, starts, sea, round, limits));
+}
+
+/// Makes all `step`'s changes, its links' and what its bodies' levelling
+/// came to (`levelled`), in the world, pushing each cell it touched onto
+/// `changed`, and then lets the fluids it found touching others react,
+/// adding what they used up and what seas gave and took in to `report`.
+/// If the world has changed under the step since it began in a way its
+/// changes can't be made on top of, it's dropped instead, and its cells go
+/// back in `next` to step again.
+fn finish_step(
+    cells: &mut impl Cells,
+    mut step: Step,
+    levelled: pool::Levelled,
+    next: &mut HashSet<IVec3>,
+    bodies: &mut HashSet<IVec3>,
+    changed: &mut Vec<IVec3>,
+    report: &mut TickReport,
+) {
     // Cells only levelling set, inside their bodies, wake nothing (see
     // `pool::Levelled::quiet`).
     let quiet: HashSet<IVec3> = levelled
@@ -3090,6 +3139,35 @@ pub mod tests {
         }
         settle(&mut grid, &mut sim, 400);
         assert!(grid.cells == before, "settled, but moved when woken");
+    }
+
+    /// A big lake feeding a channel levels a region of it a few ticks at a
+    /// time, never looking at more columns a tick than the budget allows,
+    /// so no frame takes all of a region's search.
+    #[test]
+    fn a_big_lakes_levelling_is_spread_over_ticks() {
+        let size = 150;
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, 3, size - 1));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        let z = size / 2;
+        grid.open(IVec3::new(size, 0, z - 1), IVec3::new(size + 59, 3, z + 1));
+        let mut sim = Simulation::default();
+        for y in 0..4 {
+            for dz in -1..=1 {
+                sim.wake_around(&grid, IVec3::new(size, y, z + dz));
+            }
+        }
+        let budget = 4096;
+        let (mut most, mut ticks_looking) = (0, 0);
+        for _ in 0..3 * 64 {
+            let report = sim.tick(&mut grid, fluids, 1.0 / 64.0, budget);
+            most = report.looked.max(most);
+            ticks_looking += (report.looked > 0) as usize;
+        }
+        assert!(most <= budget * LEVEL_PER_VISIT, "{most} columns in a tick");
+        assert!(most > budget, "a region's search fills a tick's budget");
+        assert!(ticks_looking > 3 * 20, "spread over {ticks_looking} ticks");
     }
 
     /// A lake bigger than a region with a bridge across it, the columns
