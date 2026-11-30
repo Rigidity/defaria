@@ -172,7 +172,7 @@ changes.
    done, and print how it went) and `connect-timeout` (how long a server
    being joined has to answer) and `player-light` (a light in the
    player's hand, until lights are items). `fill`, `pour`, `put`, `hotbar`, `give`,
-   `random-ticks`, `evaporation`, `fluids` and `network` (and `tp`,
+   `random-ticks`, `evaporation`, `fluids`, `network` and `time` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as
    a player typing `/fill ...` would, a failure fails the run, and a
@@ -685,6 +685,14 @@ relative path.
   (`StreamingSettings`) and whether it all is (`StreamingStatus`), which
   the client keeps too.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
+- Days and nights: `crates/defaria_core/src/day.rs` is the world's time
+  (`WorldTime`, ticks that only go forward); a planet's `sky`
+  (`crates/defaria_core/src/content/sky.rs`) says how long its day is and
+  the sky's and sky light's colours through it.
+  `crates/defaria_server/src/day.rs` counts the time, saves it in
+  `world.json5`, sends it to clients (`ServerMessage::Time`) and is the
+  `time` command; `crates/defaria_client/src/sky.rs` counts on from what
+  the server last said and colours the sky and sky light by it.
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`

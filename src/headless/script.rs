@@ -355,6 +355,7 @@ mod tests {
              type  Iron ore 2 \n\
              random-ticks 64\n\
              evaporation 20\n\
+             time set noon\n\
              memory\n\
              reload-mods\n\
              player-light 15 14 12\n\
@@ -399,6 +400,7 @@ mod tests {
                 Command::Type("Iron ore 2".into()),
                 server("random-ticks 64"),
                 server("evaporation 20"),
+                server("time set noon"),
                 Command::Memory,
                 Command::ReloadMods,
                 Command::PlayerLight(Some(Vec3::new(15.0, 14.0, 12.0))),

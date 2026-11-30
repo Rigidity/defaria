@@ -210,6 +210,10 @@ pub enum ServerMessage {
     Chat(ChatLine),
     /// What a command the client sent answered (one each, by its id).
     CommandReply(CommandReply),
+    /// The world's time ([`WorldTime`](crate::day::WorldTime)'s ticks):
+    /// sent as the client joins, every second after, and at once when a
+    /// command sets it. The client counts on from it in between.
+    Time(u64),
 }
 
 impl ServerMessage {
@@ -772,13 +776,15 @@ mod tests {
                 text: "filled 8 voxels".into(),
                 filled: Some((8, 1200)),
             }),
+            ServerMessage::Time(86_400),
         ];
         for message in server {
-            // Chat and command replies must arrive, and go with the
-            // control messages, not behind the chunks.
+            // Chat, command replies and the time must arrive (a time
+            // arriving out of order would turn the sky back), and go with
+            // the control messages, not behind the chunks.
             if matches!(
                 message,
-                ServerMessage::Chat(_) | ServerMessage::CommandReply(_)
+                ServerMessage::Chat(_) | ServerMessage::CommandReply(_) | ServerMessage::Time(_)
             ) {
                 assert!(message.reliable() && !message.bulk(), "{message:?}");
             }

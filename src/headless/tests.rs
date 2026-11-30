@@ -3,6 +3,7 @@
 
 mod chat;
 mod cracks;
+mod day;
 mod editing;
 mod fluid_container;
 mod game_mode;

@@ -452,7 +452,8 @@ fn send_server_commands(
 }
 
 /// Takes what the server answered the commands sent: one that failed
-/// fails the run; the reports (`fluids`, `network`, `list`, `help`) are
+/// fails the run; the reports (`fluids`, `network`, `list`, `help`,
+/// `time`) are
 /// printed; `fill`s count towards `timing`.
 fn take_replies(
     mut runner: ResMut<ScriptRunner>,
@@ -485,6 +486,7 @@ fn take_replies(
                 | ServerCommand::Network(_)
                 | ServerCommand::List
                 | ServerCommand::Help
+                | ServerCommand::Time(_)
         );
         if reports {
             println!("[frame {frame}] {}", reply.text);

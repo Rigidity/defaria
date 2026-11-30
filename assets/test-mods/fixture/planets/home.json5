@@ -1,7 +1,18 @@
 // The planet the terrain generator builds: the base game's when tests
 // stopped using it. See "Planets" in docs/modding.md.
 {
-  sky: { color: "#87bff2" },
+  // Days of 20 minutes, starting at noon: the old sky all day, and dark
+  // blue nights.
+  sky: {
+    day: 1200,
+    start: 0.5,
+    colors: [
+      { time: 0.2, color: "#0a0f24", light: "#505a78" },
+      { time: 0.3, color: "#87bff2", light: "#ffffff" },
+      { time: 0.7, color: "#87bff2", light: "#ffffff" },
+      { time: 0.8, color: "#0a0f24", light: "#505a78" },
+    ],
+  },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },

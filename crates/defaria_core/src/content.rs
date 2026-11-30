@@ -42,6 +42,7 @@ mod planet;
 mod reaction;
 mod recipe;
 pub mod schema;
+mod sky;
 mod state_name;
 mod support;
 pub mod watch;
@@ -68,6 +69,7 @@ pub use planet::{Cover, Ground, Grow, Knot, MAX_HEIGHT, Noise, Planet, Ring, Sea
 pub use reaction::Reaction;
 pub use recipe::{Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
+pub use sky::{MAX_DAY, Sky, SkyColors};
 pub use state_name::StateName;
 pub use support::{Support, SupportBy, SupportSide};
 

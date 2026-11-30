@@ -45,6 +45,10 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ChunkMap>()
+            // The server's streaming sets it as the world opens; the
+            // client's sky as the server says it.
+            .init_resource::<crate::day::WorldTime>()
+            .register_type::<crate::day::WorldTime>()
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
             .add_message::<PropertiesUpdated>()

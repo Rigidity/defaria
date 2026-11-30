@@ -889,12 +889,35 @@ pub struct PlanetDef {
     pub trees: Option<TreesDef>,
 }
 
-/// A planet's sky.
+/// A planet's sky, and its days.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SkyDef {
-    /// Its color, as `#rrggbb`. The fog in the distance is the same.
+    /// Seconds from one midnight to the next. None: the time stays at
+    /// `start`, and so does the sky.
+    #[serde(default)]
+    pub day: Option<f64>,
+    /// The time of day a new world starts at: 0 is midnight, 0.25
+    /// sunrise, 0.5 noon and 0.75 sunset.
+    #[serde(default)]
+    pub start: f64,
+    /// The sky's colors through the day, blended between, in order of
+    /// `time`.
+    pub colors: Vec<SkyColorDef>,
+}
+
+/// The sky at one time of day.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SkyColorDef {
+    /// 0 to 1, as for `start`.
+    pub time: f64,
+    /// The sky's color, as `#rrggbb`: the clear color, which the fog in
+    /// the distance fades into.
     pub color: String,
+    /// Sky light's color at full strength, as `#rrggbb`: white lights
+    /// the world as its textures are, darker colors dim it.
+    pub light: String,
 }
 
 /// What a planet's ground is made of, from the top down.

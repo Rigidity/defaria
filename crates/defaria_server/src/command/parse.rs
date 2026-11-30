@@ -49,6 +49,8 @@ pub enum ServerCommand {
     Fluids(Option<(IVec3, IVec3)>),
     /// Describe the network of the conduit at a voxel.
     Network(IVec3),
+    /// Say the world's time, or move it on to a time of day (0 to 1).
+    Time(Option<f64>),
     /// Save the world now.
     Save,
     /// Save the world and stop the server.
@@ -89,6 +91,7 @@ give <item> <count> [<fluid> <amount>], \
 tp <x y z>, \
 random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
+time [set <midnight|sunrise|noon|sunset|HH:MM|0-1>], \
 save, stop, list, say <text>, op <player>, deop <player>, help";
 
 /// The words commands start with, for a scenario's parser to tell its
@@ -104,6 +107,7 @@ pub const NAMES: &[&str] = &[
     "evaporation",
     "fluids",
     "network",
+    "time",
     "save",
     "stop",
     "list",
@@ -114,11 +118,14 @@ pub const NAMES: &[&str] = &[
 ];
 
 impl ServerCommand {
-    /// Whether anyone may run it: only `list` and `help`, which change
-    /// nothing and tell nothing secret. The rest are for those allowed
-    /// (see `ops`).
+    /// Whether anyone may run it: only `list`, `help` and `time` without
+    /// setting it, which change nothing and tell nothing secret. The rest
+    /// are for those allowed (see `ops`).
     pub fn open_to_all(&self) -> bool {
-        matches!(self, ServerCommand::List | ServerCommand::Help)
+        matches!(
+            self,
+            ServerCommand::List | ServerCommand::Help | ServerCommand::Time(None)
+        )
     }
 }
 
@@ -240,6 +247,20 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
             expect(3)?;
             ServerCommand::Network(parse_pos(args)?)
         }
+        "time" => ServerCommand::Time(match args {
+            [] => None,
+            ["set", when] => Some(defaria_core::day::parse_time_of_day(when).ok_or_else(|| {
+                format!(
+                    "`{when}` isn't a time of day: midnight, sunrise, noon, sunset, a clock's \
+                     HH:MM or a number from 0 to 1"
+                )
+            })?),
+            _ => {
+                return Err(format!(
+                    "`time` takes nothing, or `set` and a time of day: {line}"
+                ));
+            }
+        }),
         "save" => {
             expect(0)?;
             ServerCommand::Save
@@ -385,6 +406,10 @@ mod tests {
                 "network 1 -2 3",
                 ServerCommand::Network(IVec3::new(1, -2, 3)),
             ),
+            ("time", ServerCommand::Time(None)),
+            ("time set noon", ServerCommand::Time(Some(0.5))),
+            ("time set 18:00", ServerCommand::Time(Some(0.75))),
+            ("time set 0.1", ServerCommand::Time(Some(0.1))),
             ("save", ServerCommand::Save),
             (" / stop ", ServerCommand::Stop),
             ("list", ServerCommand::List),
@@ -444,6 +469,10 @@ mod tests {
             "fluids 1 2 3",
             "network 1 2",
             "save now",
+            "time set",
+            "time set later",
+            "time noon",
+            "time set 25:00",
             "say",
             "op",
         ] {

@@ -19,8 +19,9 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 /// The `world.json5` format this build writes. 2 keeps players by id, in
-/// `players/` (a format 1 world's `player.json5` is left alone, unread).
-pub const WORLD_FORMAT: u32 = 2;
+/// `players/` (a format 1 world's `player.json5` is left alone, unread);
+/// 3 keeps the world's time.
+pub const WORLD_FORMAT: u32 = 3;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
 /// The folder of region files, in the world's.
@@ -65,21 +66,47 @@ pub struct WorldFolder(pub PathBuf);
 pub struct WorldInfo {
     pub format: u32,
     pub seed: u64,
+    /// The world's time (`day::WorldTime`), once it's been played: a world
+    /// not yet played, or saved before format 3, starts at its planet's
+    /// `start`.
+    #[serde(default)]
+    pub time: Option<u64>,
 }
 
 impl WorldInfo {
     fn to_json5(&self) -> String {
+        let time = self
+            .time
+            .map_or(String::new(), |time| format!("  time: {time},\n"));
         format!(
             "// A Defaria world. Its chunks are in regions/; see docs/world-format.md.\n\
-             {{\n  format: {},\n  seed: {},\n}}\n",
+             {{\n  format: {},\n  seed: {},\n{time}}}\n",
             self.format, self.seed
         )
     }
+
+    /// Writes it as `folder`'s `world.json5`.
+    fn write(&self, folder: &Path) -> Result<(), String> {
+        let path = folder.join(WORLD_FILE);
+        write_atomically(&path, self.to_json5().as_bytes())
+            .map_err(|error| format!("can't write {}: {error}", path.display()))
+    }
+}
+
+/// Writes the world's `world.json5`, as this build's format, keeping the
+/// world's `seed` and `time` (the server's, as it saves).
+pub fn save_world_info(folder: &Path, seed: u64, time: u64) -> Result<(), String> {
+    WorldInfo {
+        format: WORLD_FORMAT,
+        seed,
+        time: Some(time),
+    }
+    .write(folder)
 }
 
 /// Reads the world's `world.json5`, or writes a new one with `seed` for a
-/// new world. Returns the world's seed.
-pub fn open_world(folder: &Path, seed: u64) -> Result<u64, String> {
+/// new world. Returns what it says.
+pub fn open_world(folder: &Path, seed: u64) -> Result<WorldInfo, String> {
     let path = folder.join(WORLD_FILE);
     match std::fs::read_to_string(&path) {
         Ok(text) => {
@@ -99,9 +126,8 @@ pub fn open_world(folder: &Path, seed: u64) -> Result<u64, String> {
                 format: WORLD_FORMAT,
                 ..info
             };
-            write_atomically(&path, info.to_json5().as_bytes())
-                .map_err(|error| format!("can't write {}: {error}", path.display()))?;
-            Ok(info.seed)
+            info.write(folder)?;
+            Ok(info)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             std::fs::create_dir_all(folder.join(REGIONS_DIR))
@@ -109,10 +135,10 @@ pub fn open_world(folder: &Path, seed: u64) -> Result<u64, String> {
             let info = WorldInfo {
                 format: WORLD_FORMAT,
                 seed,
+                time: None,
             };
-            write_atomically(&path, info.to_json5().as_bytes())
-                .map_err(|error| format!("can't write {}: {error}", path.display()))?;
-            Ok(seed)
+            info.write(folder)?;
+            Ok(info)
         }
         Err(error) => Err(format!("can't read {}: {error}", path.display())),
     }
@@ -290,19 +316,35 @@ mod tests {
     use super::*;
     use crate::testing::temp_folder;
 
+    fn seed(info: Result<WorldInfo, String>) -> Result<u64, String> {
+        info.map(|info| info.seed)
+    }
+
     #[test]
     fn world_info_keeps_the_first_seed() {
         let folder = temp_folder("info");
-        assert_eq!(open_world(&folder, 42), Ok(42));
-        assert_eq!(open_world(&folder, 7), Ok(42), "the saved seed wins");
+        assert_eq!(seed(open_world(&folder, 42)), Ok(42));
+        assert_eq!(seed(open_world(&folder, 7)), Ok(42), "the saved seed wins");
         // An older world is played, and written back as this build's.
         std::fs::write(folder.join(WORLD_FILE), "{ format: 1, seed: 5 }").unwrap();
-        assert_eq!(open_world(&folder, 7), Ok(5));
+        assert_eq!(seed(open_world(&folder, 7)), Ok(5));
         let text = std::fs::read_to_string(folder.join(WORLD_FILE)).unwrap();
         let info: WorldInfo = json5::from_str(&text).unwrap();
         assert_eq!(info.format, WORLD_FORMAT);
         std::fs::write(folder.join(WORLD_FILE), "{ format: 99, seed: 1 }").unwrap();
         assert!(open_world(&folder, 7).unwrap_err().contains("newer"));
+    }
+
+    /// A world not yet played has no time; once saved with one, it opens
+    /// with it, and keeps its seed.
+    #[test]
+    fn world_info_keeps_the_time() {
+        let folder = temp_folder("info-time");
+        assert_eq!(open_world(&folder, 42).unwrap().time, None);
+        save_world_info(&folder, 42, 12_345).unwrap();
+        let info = open_world(&folder, 7).unwrap();
+        assert_eq!((info.seed, info.time), (42, Some(12_345)));
+        assert_eq!(open_world(&folder, 7).unwrap().time, Some(12_345));
     }
 
     #[test]
@@ -348,7 +390,7 @@ mod tests {
         assert_eq!(names, ["My World (2)", "New World", "My World", "abc"]);
         assert_eq!(listed[0].seed, 8);
         // Opening one makes it the most recent.
-        assert_eq!(open_world(&first, 0), Ok(7));
+        assert_eq!(seed(open_world(&first, 0)), Ok(7));
         assert_eq!(list_worlds(&worlds)[0].name, "My World");
         assert!(list_worlds(&worlds.join("missing")).is_empty());
     }

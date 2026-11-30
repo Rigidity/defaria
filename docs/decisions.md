@@ -3,6 +3,47 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Day and night: colours through the day, no sun, no relighting (2026-11-29)
+
+**Context.** A planet's `sky` gives its day's length and the sky's and
+sky light's colours at times through it (`content::Sky`). The server
+keeps the world's time (`day::WorldTime`, 20 ticks a second, saved in
+`world.json5`) and sends it to clients every second
+(`ServerMessage::Time`); each client counts on from it and draws the sky
+at that time of day (`defaria_client::sky`).
+
+**Decision.** Night is only colour: the clear colour (and so the fog)
+and sky light's colour, which the shader multiplies the voxels' sky
+light levels by. The sky light levels themselves (0 to 15, spread by
+the server) don't change with the time, so nothing is relit or resent
+as the day goes by. The colours are rounded to 8-bit steps before
+they're put in the chunk materials, so the materials change a few times
+a second at dusk and dawn rather than every frame. There's no sun, moon
+or stars, and the sky is one colour from the horizon up. The time only
+goes forward: `time set` moves it on to the next such time of day.
+What depends on the sun goes by daylight, the luminance of the sky
+light colour (`Sky::daylight`): scripts read it from `world.time()`, and
+evaporation slows by it.
+
+**What's wrong with it.** No sun moving across the sky, so a player
+can't tell the time by looking up, and no direction to the light: faces
+are shaded the same at noon and at dusk, and nothing casts a shadow. A
+whole dark-blue sky at night with nothing in it looks flat. Daylight is
+one number for the whole world, worked out from a colour chosen for
+looks; a planet can't give it separately. Scripts must ask for it (a
+panel multiplies its sky light by it): the light a block handle reports
+is still the level, full at midnight.
+
+**What should replace it.** A sky drawn behind the world: a gradient
+from the horizon, and a sun, moon and stars (art from the designer)
+whose paths come from the planet's file. A `daylight` per colour key
+in the planet, if the luminance stops being a good guess. `WorldTime` only goes forward and is saved, so #128's catching up on
+unloaded chunks can count on it rather than a clock of its own.
+
+**When to revisit.** When something in the game should depend on the
+time of day, when there's art for the sun and moon, or with the second
+planet.
+
 ## One planet, the last loaded, built by a fixed recipe (2026-11-29)
 
 **Context.** Planets are content (`planets/`): each says what its
@@ -26,8 +67,9 @@ order, not from the world. A planet can only vary the recipe's numbers
 and blocks, not its steps: no caves, no 3D terrain (the far planet in
 the design is 3D), no planet without a sea, no second cover block, no
 features but trees, and trees only on the top. There are no biomes:
-which tree grows where is a noise and the height. Each planet's sky is
-one colour; sky light and the space above aren't per planet.
+which tree grows where is a noise and the height. A planet's sky is
+flat colours through its day (see the day and night entry); the space
+above isn't per planet.
 
 **What should replace it.** A world (and later a ship's destination)
 names its planet. Biomes within a planet, each with its own blocks,

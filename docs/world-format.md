@@ -42,19 +42,27 @@ can't read at all is treated the same way.
 
 ```json5
 {
-  format: 2,          // this file's format
+  format: 3,          // this file's format
   seed: 233808922,    // the terrain's seed
+  time: 52000,        // the world's time, once it's been played
 }
 ```
 
-Format 2 keeps players by id in `players/`. A format 1 world is played
-(and written back as format 2), but the single `player.json5` it kept is
-left alone, unread: its player starts as a new one.
+Format 3 keeps the world's `time`: ticks, 20 a second of play, from its
+first day's midnight (`day::WorldTime`); how far into its day that is
+depends on the planet's day (see "Days and the sky" in
+`docs/modding.md`). A world with no `time` (one not yet played, or of an
+older format) starts at its planet's `start`. Format 2 keeps players by
+id in `players/`. A format 1 world is played (and written back as this
+build's format), but the single `player.json5` it kept is left alone,
+unread: its player starts as a new one.
 
-Written when the world is created, and written again (unchanged) each time
-it's opened, so when it was last written is when the world was last played:
-the world list puts the most recently played first. A world keeps its seed
-for good, whatever seed the game would otherwise use.
+Written when the world is created, again each time it's opened, and again
+with the time whenever the chunks are saved (every autosave, the `save`
+command, and as the game stops), so when it was last written is about
+when the world was last played: the world list puts the most recently
+played first. A world keeps its seed for good, whatever seed the game
+would otherwise use.
 
 Worlds are folders in the game's `worlds` folder, named after the world: the
 name given on the new world screen, with characters folder names can't have

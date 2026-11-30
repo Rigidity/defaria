@@ -1722,7 +1722,7 @@ out, so the planet loaded before it stays the world's.
 ```json5
 // planets/home.json5
 {
-  sky: { color: "#87bff2" },        // `#rrggbb`: the clear colour; the fog fades into it
+  sky: { ... },                     // its days and colours, below
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
@@ -1749,6 +1749,52 @@ all the way down. Columns high up (`shape.rock_line`) and on cliffs
 with `sea.fluid`, which must be a fluid (`fluid` in its block). The
 `cover` grows on a share of the `top`'s columns (`chance`, 0 to 1, to a
 thousandth), standing in the voxel above it.
+
+### Days and the sky
+
+A planet's `sky` says how long its days are and what colour the sky is
+through them:
+
+```json5
+sky: {
+  day: 1440,                        // optional: seconds from one midnight to the next, 1 to 10000000
+  start: 0.3,                       // optional: the time of day a new world starts at (0, the default: midnight)
+  colors: [                         // at least one, in order of `time`, each once
+    { time: 0.2, color: "#070b1c", light: "#5a6a94" },
+    { time: 0.25, color: "#e9a06a", light: "#ffc49a" },
+    { time: 0.3, color: "#87bff2", light: "#ffffff" },
+    // ...
+  ],
+}
+```
+
+A time of day is a number from 0 up to 1: 0 is midnight, 0.25 sunrise,
+0.5 noon and 0.75 sunset (by convention; nothing but the colours makes
+them so). At each `time` in `colors`, `color` is the sky's colour (the
+clear colour, which the fog in the distance fades into) and `light` sky
+light's colour at full strength: white lights the world as its textures
+are, a darker colour dims it and a tinted one tints it. Between two
+times the colours blend, and past the last time they blend back into the
+first, across midnight; one entry is the sky all day. Block light isn't
+touched, so lamps are as bright at night.
+
+The world's time goes on 20 ticks a second while the game runs (not
+while it's paused), and is saved with the world (see
+`docs/world-format.md`). With no `day`, the time of day stays at `start`
+for good. The `time` server command says the day and the time
+(`day 3, 07:12`), and `time set` moves the world on to the next time of
+day it names: `midnight`, `sunrise`, `noon`, `sunset`, a clock's `HH:MM`,
+or a number from 0 to 1. It never takes the world's time back.
+
+How bright the day is, its daylight (0 to 1), is the luminance of the
+`light` colour: 1 for white, about 0.14 for the base game's night blue.
+Gameplay goes by it, since sky light's levels in the voxels are the same
+by night as by day: films of fluid evaporate as much slower, and scripts
+read it as `world.time().daylight` (see `docs/scripting.md`), as the
+test mods' solar panel does.
+
+Nothing in the sky moves yet: there's no sun, moon or stars, only the
+colours.
 
 ### The land's shape
 
