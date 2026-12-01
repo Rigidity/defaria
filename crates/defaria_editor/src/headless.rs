@@ -53,7 +53,6 @@ use crate::{
     project::FileRef,
     ui::{EditorUi, Tab},
     value::{Json, Step, parse_path},
-    write,
 };
 
 /// A script's commands, with the line each is on.
@@ -372,11 +371,7 @@ fn execute(
         Command::Delete(file) => editor.delete(&file)?,
         Command::Print => {
             let doc = editor.current().ok_or("no file is open")?;
-            match (&doc.value, &doc.draft) {
-                (Ok(_), Some(draft)) => print!("{draft}"),
-                (Ok(value), None) => print!("{}", write::to_json5(value)),
-                (Err(error), _) => return Err(error.clone()),
-            }
+            print!("{}", doc.text());
         }
         Command::Tab(tab) => world.resource_mut::<EditorUi>().tab = tab,
         Command::Search(text) => world.resource_mut::<EditorUi>().search = text,

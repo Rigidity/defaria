@@ -113,8 +113,8 @@ mod tests {
 
     #[test]
     fn unsaved_text_is_checked_in_place_of_the_files() {
-        let project = Project::scan(&mods_dir());
-        let stone = FileRef::new("defaria", "blocks/stone.json5");
+        let project = Project::scan(&assets_dir().join(TEST_MODS_DIR));
+        let stone = FileRef::new("fixture", "blocks/stone.json5");
         let errors = check(&project, &[(stone.clone(), "{ modle: 1 }".into())]);
         assert!(!errors.is_empty());
         assert!(

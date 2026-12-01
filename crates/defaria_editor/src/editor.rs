@@ -32,6 +32,8 @@ pub struct Document {
     /// Text typed in the JSON5 tab that doesn't read (yet): kept, and
     /// checked, in place of `value` until it reads or is thrown away.
     pub draft: Option<String>,
+    /// A draft undo threw away, which redo brings back.
+    undone_draft: Option<String>,
     undo: Vec<Json>,
     redo: Vec<Json>,
     /// When it was last edited, to group edits for undo.
@@ -46,6 +48,7 @@ impl Document {
             saved: value.as_ref().ok().cloned(),
             value,
             draft: None,
+            undone_draft: None,
             disk_text: text,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -68,7 +71,35 @@ impl Document {
     }
 
     pub fn can_redo(&self) -> bool {
-        self.draft.is_none() && !self.redo.is_empty()
+        self.draft.is_none() && (!self.redo.is_empty() || self.undone_draft.is_some())
+    }
+
+    /// Keeps `text`, typed in the JSON5 tab, as its draft.
+    pub fn set_draft(&mut self, text: String) {
+        self.draft = Some(text);
+        self.undone_draft = None;
+    }
+
+    /// Throws away the changes and reads the file as it is on disk, as a
+    /// step undo can take back when what it threw away read.
+    pub fn revert(&mut self) {
+        self.draft = None;
+        self.undone_draft = None;
+        let read = Json::parse(&self.disk_text);
+        match (&self.value, &read) {
+            (Ok(value), Ok(disk)) if value != disk => {
+                self.undo.push(value.clone());
+                self.redo.clear();
+            }
+            (_, Err(_)) => {
+                self.undo.clear();
+                self.redo.clear();
+            }
+            _ => {}
+        }
+        self.saved = read.as_ref().ok().cloned();
+        self.value = read;
+        self.last_edit = None;
     }
 
     /// Records that its value changed from `before`, at `now` (seconds):
@@ -80,6 +111,7 @@ impl Document {
             self.undo.push(before);
         }
         self.redo.clear();
+        self.undone_draft = None;
         self.last_edit = Some(now);
     }
 
@@ -100,16 +132,23 @@ impl Document {
         if *value != before {
             self.undo.push(before);
             self.redo.clear();
+            self.undone_draft = None;
             self.last_edit = None;
         }
         Ok(())
     }
 
     pub fn undo(&mut self) -> bool {
-        // A draft is the latest change: undoing throws it away.
-        if self.draft.take().is_some() {
+        // A draft is the latest change: undoing throws it away, for redo
+        // to bring back.
+        if let Some(draft) = self.draft.take() {
+            self.undone_draft = Some(draft);
             return true;
         }
+        if self.undo.is_empty() || self.value.is_err() {
+            return false;
+        }
+        self.undone_draft = None;
         let (Some(previous), Ok(value)) = (self.undo.pop(), self.value.as_mut()) else {
             return false;
         };
@@ -120,6 +159,15 @@ impl Document {
 
     pub fn redo(&mut self) -> bool {
         if self.draft.is_some() {
+            return false;
+        }
+        if self.redo.is_empty()
+            && let Some(draft) = self.undone_draft.take()
+        {
+            self.draft = Some(draft);
+            return true;
+        }
+        if self.value.is_err() {
             return false;
         }
         let (Some(next), Ok(value)) = (self.redo.pop(), self.value.as_mut()) else {
@@ -600,6 +648,55 @@ mod tests {
         assert!(editor.save_all().is_err());
         let saved = fs::read_to_string(root.join("demo/materials/sand.json5")).unwrap();
         assert!(saved.contains("hardness: 9"), "{saved}");
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// Redo brings back a draft undo threw away; Revert is a step undo
+    /// takes back.
+    #[test]
+    fn redo_brings_back_a_draft_and_undo_a_revert() {
+        let root = scratch("redo-draft");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Stone".into()))
+            .unwrap();
+        editor
+            .docs
+            .get_mut(&rock)
+            .unwrap()
+            .set_draft("{ name:".into());
+        assert!(editor.undo());
+        assert!(editor.docs[&rock].can_redo());
+        assert!(editor.redo());
+        assert_eq!(editor.docs[&rock].draft.as_deref(), Some("{ name:"));
+        let doc = editor.docs.get_mut(&rock).unwrap();
+        doc.revert();
+        assert_eq!(doc.draft, None);
+        assert!(!doc.dirty());
+        assert!(doc.undo());
+        assert_eq!(
+            doc.value.as_ref().unwrap().get("name"),
+            Some(&Json::String("Stone".into()))
+        );
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// A file deleted on disk while it has changes stays open, with them.
+    #[test]
+    fn a_file_deleted_elsewhere_keeps_its_changes() {
+        let root = scratch("deleted");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Stone".into()))
+            .unwrap();
+        fs::remove_file(root.join("demo/materials/rock.json5")).unwrap();
+        assert!(editor.rescan());
+        assert!(editor.docs[&rock].dirty());
+        assert_eq!(editor.open, Some(rock));
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 }

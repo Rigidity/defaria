@@ -380,7 +380,10 @@ impl Form {
         };
         let mut n = number.as_f64();
         let mut drag = DragValue::new(&mut n)
-            .range(min.unwrap_or(f64::NEG_INFINITY)..=max.unwrap_or(f64::INFINITY));
+            .range(min.unwrap_or(f64::NEG_INFINITY)..=max.unwrap_or(f64::INFINITY))
+            // A value out of range is the loader's to report, not to
+            // change by showing it.
+            .clamp_existing_to_range(false);
         drag = if integer {
             drag.speed(0.1).fixed_decimals(0)
         } else {
@@ -660,7 +663,10 @@ fn key_field(ui: &mut Ui, id: Id, key: &str) -> Option<String> {
         ui.data_mut(|data| data.remove::<String>(id));
         return (!text.is_empty() && text != key).then_some(text);
     }
-    if response.has_focus() {
+    // What's typed is kept until the field lets go of the keyboard, when
+    // it renames the entry; text typed on a frame focus isn't reported
+    // counts too.
+    if response.has_focus() || response.changed() {
         ui.data_mut(|data| data.insert_temp(id, text));
     }
     None
@@ -711,22 +717,30 @@ mod tests {
     /// Draws `value`'s form for a few frames, clicking the first button
     /// whose text is `button`, and says whether the form changed it.
     fn click(kind: DefKind, value: &mut Json, button: &str) -> bool {
+        click_then(kind, value, button, &[])
+    }
+
+    /// [`click`], then each of `then` on a frame of its own (typing into
+    /// what was clicked).
+    fn click_then(kind: DefKind, value: &mut Json, button: &str, then: &[egui::Event]) -> bool {
         let ctx = egui::Context::default();
         let schema = kind.schema();
         let mut changed = false;
         let mut target = None;
-        for frame in 0..5 {
+        for frame in 0..6 + then.len() {
             let mut input = egui::RawInput::default();
             if let Some(pos) = target {
-                input.events.push(match frame {
-                    2 => egui::Event::PointerMoved(pos),
-                    _ => egui::Event::PointerButton {
+                match frame {
+                    2 => input.events.push(egui::Event::PointerMoved(pos)),
+                    3 | 4 => input.events.push(egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
                         pressed: frame == 3,
                         modifiers: Default::default(),
-                    },
-                });
+                    }),
+                    0 | 1 => {}
+                    _ => input.events.extend(then.get(frame - 5).cloned()),
+                }
             }
             let mut output = ctx.run_ui(input, |ui| {
                 let schema = Node::root(schema.as_value());
@@ -790,6 +804,58 @@ mod tests {
         assert_eq!(
             value.at(&parse_path(".slots.all")),
             Some(&Json::String(String::new()))
+        );
+    }
+
+    /// A number out of its range is shown as it is, not clamped into it
+    /// (which would change the file by opening it).
+    #[test]
+    fn numbers_out_of_range_are_left_alone() {
+        let mut value =
+            Json::parse(r##"{ model: "cube", light: [300, 14, 12], hardness: -2, weight: 1 }"##)
+                .unwrap();
+        let original = value.clone();
+        let ctx = egui::Context::default();
+        let schema = DefKind::Blocks.schema();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let schema = Node::root(schema.as_value());
+                assert!(!show_with(ui, Id::new("form"), schema, &mut value, true));
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(value, original);
+    }
+
+    /// A map's key renames its entry once typed in and Enter pressed.
+    #[test]
+    fn a_key_typed_renames_its_entry() {
+        let mut value = Json::parse(
+            r##"{ name: "Oak", palette: ["#000000"], palettes: { leaves: ["#000000"] }, hardness: 1, weight: 1 }"##,
+        )
+        .unwrap();
+        let key = |key: egui::Key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let changed = click_then(
+            DefKind::Materials,
+            &mut value,
+            "leaves",
+            &[
+                key(egui::Key::End),
+                egui::Event::Text("x".into()),
+                egui::Event::Text("y".into()),
+                key(egui::Key::Enter),
+            ],
+        );
+        assert!(changed);
+        assert!(
+            value.at(&parse_path(".palettes.leavesxy")).is_some(),
+            "{value:?}"
         );
     }
 

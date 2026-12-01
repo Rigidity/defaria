@@ -508,7 +508,7 @@ fn open_file(
                     // Kept as a draft, so it isn't lost and the check
                     // shows where it goes wrong.
                     Err(_) => {
-                        doc.draft = Some(text.clone());
+                        doc.set_draft(text.clone());
                         changed = true;
                     }
                 }
@@ -522,9 +522,7 @@ fn open_file(
         Some("save") => report(editor, |editor| editor.save(&file)),
         Some("revert") => {
             if let Some(doc) = editor.docs.get_mut(&file) {
-                doc.draft = None;
-                doc.value = Json::parse(&doc.disk_text);
-                doc.saved = doc.value.as_ref().ok().cloned();
+                doc.revert();
             }
             editor.generation += 1;
         }
@@ -596,7 +594,7 @@ fn delete_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
         return;
     };
     let mut done = false;
-    egui::Modal::new(Id::new("delete")).show(ctx, |ui| {
+    let modal = egui::Modal::new(Id::new("delete")).show(ctx, |ui| {
         ui.label(format!("Delete {file} from disk?"));
         ui.horizontal(|ui| {
             if ui.button(RichText::new("Delete").color(ERROR)).clicked() {
@@ -608,7 +606,8 @@ fn delete_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
             }
         });
     });
-    if done {
+    // Escape, or a click outside, cancels.
+    if done || modal.should_close() {
         ui_state.deleting = None;
     }
 }
@@ -621,7 +620,7 @@ fn quit_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
         ui_state.quit = true;
         return;
     }
-    egui::Modal::new(Id::new("quit")).show(ctx, |ui| {
+    let modal = egui::Modal::new(Id::new("quit")).show(ctx, |ui| {
         let dirty: Vec<String> = editor
             .docs
             .values()
@@ -650,6 +649,9 @@ fn quit_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
             }
         });
     });
+    if modal.should_close() {
+        ui_state.quitting = false;
+    }
 }
 
 /// `blocks` as `Blocks`.
@@ -730,6 +732,53 @@ mod tests {
         assert!(editor.undo());
         frame(&mut editor, &mut ui_state);
         assert_eq!(ui_state.raw.as_ref().unwrap().2, "{ broken");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Once a draft of a file that reads is undone or reverted, the JSON5
+    /// tab shows the file again.
+    #[test]
+    fn the_json5_tab_shows_a_file_that_reads_once_its_draft_is_gone() {
+        let root = std::env::temp_dir().join(format!(
+            "defaria-editor-ui-draft-reads-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let module = root.join("demo");
+        std::fs::create_dir_all(module.join("materials")).unwrap();
+        std::fs::write(module.join("mod.json5"), r#"{ id: "demo", name: "Demo" }"#).unwrap();
+        std::fs::write(
+            module.join("materials/rock.json5"),
+            r##"{ name: "Rock", palette: ["#000"], hardness: 1, weight: 2 }"##,
+        )
+        .unwrap();
+        let ctx = Context::default();
+        let mut editor = Editor::new(Project::scan(&root));
+        let mut ui_state = EditorUi {
+            tab: Tab::Json5,
+            ..EditorUi::default()
+        };
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        let frame = |editor: &mut Editor, ui_state: &mut EditorUi| {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                draw(ui.ctx(), editor, ui_state, 0.0);
+            });
+            output.textures_delta.clear();
+        };
+        for drop_it in [
+            (|editor: &mut Editor| assert!(editor.undo())) as fn(&mut Editor),
+            |editor: &mut Editor| editor.current().unwrap().revert(),
+        ] {
+            frame(&mut editor, &mut ui_state);
+            ui_state.raw.as_mut().unwrap().2 = "XYZZY".into();
+            editor.current().unwrap().set_draft("XYZZY".into());
+            frame(&mut editor, &mut ui_state);
+            drop_it(&mut editor);
+            frame(&mut editor, &mut ui_state);
+            let shown = Json::parse(&ui_state.raw.as_ref().unwrap().2).unwrap();
+            assert_eq!(Some(&shown), editor.docs[&rock].value.as_ref().ok());
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }

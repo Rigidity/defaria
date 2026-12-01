@@ -241,22 +241,22 @@ fn walk(folder: &Path, prefix: &str, files: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use defaria_core::content::mods_dir;
+    use defaria_core::content::{TEST_MODS_DIR, assets_dir};
 
     use super::*;
 
     #[test]
-    fn the_base_game_is_scanned() {
-        let project = Project::scan(&mods_dir());
-        let base = project.module("defaria").expect("the base game");
-        assert_eq!(base.id.as_deref(), Some("defaria"));
+    fn the_test_mods_are_scanned() {
+        let project = Project::scan(&assets_dir().join(TEST_MODS_DIR));
+        let base = project.module("fixture").expect("the fixture mod");
+        assert_eq!(base.id.as_deref(), Some("fixture"));
         assert!(base.files.contains(&"blocks/stone.json5".to_string()));
-        let stone = FileRef::parse("defaria/blocks/stone.json5").unwrap();
+        let stone = FileRef::parse("fixture/blocks/stone.json5").unwrap();
         assert!(project.contains(&stone));
         assert_eq!(stone.kind(), FileKind::Def(DefKind::Blocks));
         assert_eq!(stone.name(), "stone");
         assert_eq!(
-            project.file_of_error("mods/defaria/blocks/stone.json5: no such model"),
+            project.file_of_error("test-mods/fixture/blocks/stone.json5: no such model"),
             Some(stone)
         );
         assert_eq!(project.file_of_error("something else"), None);
