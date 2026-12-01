@@ -821,9 +821,9 @@ a model for each of the 64 ways its arms can go:
 #### Parts drawn by their neighbours
 
 A part's **`next`** says what the block on some of its sides must be for
-it to be there: for each side, a block (in the states that match its
-`when`, as in [Support](#support)), or `{ not: ... }` for anything but
-that. A block can change shape with the blocks around it this way, with
+it to be there: for each side, a [matcher](#matching-blocks-and-items),
+such as `{ block: "wire", when: { on: "down" } }`, or
+`{ not: "railing" }` for anything but a railing. A block can change shape with the blocks around it this way, with
 no property of its own for it:
 
 ```json5
@@ -1187,11 +1187,37 @@ A `when` gives each property it cares about one of:
 
 Each value must match something the property can be.
 
+### Matching blocks and items
+
+Wherever a file says which blocks or items something takes (a plant's
+`support`, a part's `next`, an item port's `filter`, a recipe's item
+inputs), it writes a **matcher**, the same way everywhere:
+
+- `"stone"`: a block or item, in all its states; `"#rock"`: every one
+  with that [tag](#ids-and-references).
+- `["stone", "#soil"]`: any of a list of matchers.
+- `{ not: "stone" }`: anything the matcher inside doesn't match (air
+  too, for blocks).
+- `{ block: "soil", when: { soil: "dirt" } }` (`item` in place of
+  `block` for items): the states `block` matches whose properties match
+  `when` (see [Conditions](#conditions)). `block` can be any matcher,
+  and left out it's every block: `{ when: { wood: "oak" } }` is anything
+  of oak. A block or item `block` matches that lacks a property `when`
+  names, or a value it asks for, is passed by.
+- `materials: "#metal"` beside `block` or `when` (a material, a tag or
+  a list of them): only states with a material property that's one of
+  them, whatever it's called.
+
+A matcher that matches nothing, or names a block, item, tag or material
+that isn't there, is an error naming it. Scripts match blocks and items
+the same way, with `block:is(matcher)` and `world.item_is(item,
+matcher)` (see `docs/scripting.md`).
+
 ### Support
 
-A plant says what it must stand on with `support`: a list of blocks, each
-in all its states or, with a `when` (see [Conditions](#conditions)), only
-those that match.
+A plant says what it must stand on with `support`: a
+[matcher](#matching-blocks-and-items), such as a list of blocks, each in
+all its states or, with a `when`, only those that match.
 
 ```json5
 // blocks/tuft.json5 (in part): on dirt or loam, grassy or bare, and on
@@ -1221,7 +1247,7 @@ support: { side: "{on}", solid: true },
 - **`side`**: the side it rests on: `"down"` (the default, and what a
   list means), another direction, or `"{property}"` for a property
   whose values are all directions.
-- **`blocks`**: the blocks that hold it there, as in a list, or
+- **`blocks`**: the blocks that hold it there, a matcher, or
   **`solid: true`** for any block that covers its face toward it
   (stone, planks, a slab's full side; not air, a plant, a wire or a
   pipe). Give one or the other.
@@ -1402,13 +1428,12 @@ Every field is optional; `machine: {}` is a machine with nothing.
   name that's both a slot group and a tank means both; `tags` is a tag
   or a list). A recipe machine uses energy for its recipes itself, so it
   has no `energy.use`.
-- **`filter`**, on an item port: the items it passes, by **`items`** (item
-  ids, or item tags as `"#fuel"`, which some item must have) and
-  **`materials`** (material ids, or tags as `"#metal"`; an item passes if
-  one of its material properties is one). An item passes if it matches
-  either list. An `input` with a filter takes only those from the
-  network, and an `output` offers only those. Left out, any item passes.
-  `filter: { materials: ["#wood"] }` takes planks and logs of every wood.
+- **`filter`**, on an item port: the items it passes, a
+  [matcher](#matching-blocks-and-items). An `input` with a filter takes
+  only those from the network, and an `output` offers only those. Left
+  out, any item passes. `filter: { materials: "#wood" }` takes planks
+  and logs of every wood; `filter: ["planks", "#fuel"]` planks and
+  anything tagged `fuel`.
 - **`emits`**, for creative and test machines: `{ item, slots }` keeps
   the slot group `slots` (left out, the only one) full of `item`, in its
   default state, out of nothing, so tubes can take it away. The base
@@ -1540,8 +1565,9 @@ The base game and the test mods have the same three: `slab` and
 
 `tags` put the item in groups, which [recipe](#recipes) inputs
 (`{ item: "#fuel" }`) and item ports' [filters](#machines)
-(`items: ["#fuel"]`) take items by, so another mod's fuel burns in this mod's generator by being tagged
-`fuel`. A block's item has its block's tags as well as its own.
+(`filter: "#fuel"`) take items by, as every
+[matcher](#matching-blocks-and-items) does, so another mod's fuel burns
+in this mod's generator by being tagged `fuel`. A block's item has its block's tags as well as its own.
 Scripts read them from `world.item_def(id).tags`.
 
 `action` gives the item something built in to do when it's used:
@@ -1828,13 +1854,12 @@ in a furnace that it can't smelt.
   work in another mod's furnace. One recipe can have several, so a crate
   tagged `["hand", "assembling"]` is made by hand or in an assembler.
 - **`inputs`** (at least one) are each an item, a fluid or energy:
-  - `{ item, when, count }`: `count` (default 1, at most 64) of an item.
-    **`when`** says what its properties must be, as a variant's `when`
-    does (see [Conditions](#conditions)); properties it leaves out can be
-    anything, so `{ item: "log" }` takes a log of any wood. `item` can be
-    a tag, `"#fuel"`, for any item with it; then `when` picks among the
-    tagged items that have the properties and values it names. A tag that
-    takes no item is an error.
+  - `{ item, when, materials, count }`: `count` (default 1, at most 64)
+    of the items a [matcher](#matching-blocks-and-items) matches, its
+    object form with `count` beside it: `{ item: "log" }` takes a log of
+    any wood, `{ item: "#fuel" }` anything tagged `fuel`, and
+    `{ item: "planks", when: { wood: "oak" }, count: 2 }` two oak
+    planks.
   - `{ fluid, amount }`: `amount` blocks of a fluid (a block with
     `fluid`), as little as a thousandth.
   - `{ energy }`: joules drawn from the machine's buffer, evenly over the

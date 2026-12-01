@@ -21,6 +21,8 @@ use crate::content::Direction;
 /// - `block.light`: the light in its voxel, `{ sky, red, green, blue }`
 ///   from 0 to 15, or nil where there's none worked out.
 /// - `block:stat(name)`: a stat of its state, or nil.
+/// - `block:is(matcher)`: whether its state is one a matcher matches (as
+///   in mod files: `"defaria:soil"`, `"#rock"`, `{ block, when }`, ...).
 /// - `block:set_state { prop = value }`: changes some of its properties.
 /// - `block:set(id, { prop = value }?)`: makes it another block.
 /// - `block:neighbour(face)`: the block next to it on that face, or nil
@@ -135,7 +137,7 @@ pub fn add_block_fields<T: Located, F: UserDataFields<T>>(fields: &mut F) {
     fields.add_field_method_get("fluid", |lua, block| block.op(lua, Op::Fluid, ()));
 }
 
-/// A block handle's methods: `stat`, `set_state`, `set`, `neighbour`, and
+/// A block handle's methods: `stat`, `is`, `set_state`, `set`, `neighbour`, and
 /// comparing and printing handles.
 pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut M) {
     methods.add_method("stat", |lua, block, name: String| {
@@ -150,6 +152,9 @@ pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut 
     );
     methods.add_method("schedule", |lua, block, ticks: Value| {
         block.op(lua, Op::Schedule, ticks)
+    });
+    methods.add_method("is", |lua, block, matcher: Value| {
+        block.op(lua, Op::Is, matcher)
     });
     methods.add_method("neighbour", |lua, block, face: String| {
         let face = face_named(&face)?;

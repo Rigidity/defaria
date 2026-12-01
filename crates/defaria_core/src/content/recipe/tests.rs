@@ -587,7 +587,7 @@ fn a_tag_input_must_take_something() {
     let errors = with(&files).errors.join("\n");
     assert!(errors.contains("no item has tag `nothing`"), "{errors}");
     assert!(
-        errors.contains("no item with tag `fuel` has every property `when` names"),
+        errors.contains("matches no item: `test:peat` has no property `wet`"),
         "{errors}"
     );
 }

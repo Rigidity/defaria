@@ -35,6 +35,7 @@ mod feature;
 mod kit;
 pub mod load;
 mod machine;
+pub mod matcher;
 mod next;
 pub mod palette;
 mod place;
@@ -449,6 +450,8 @@ pub struct Block {
     /// The rules of its parts drawn by their neighbours (those with a
     /// `next`), in part order (see [`NextPart::rule`]).
     pub next: Vec<NextRule>,
+    /// Groups it's in, which [matchers](matcher) pick blocks by.
+    pub tags: Vec<String>,
 }
 
 impl Block {
@@ -457,6 +460,10 @@ impl Block {
     /// carries and its blocked faces there), which get one when baked.
     pub fn has_block_entity(&self) -> bool {
         self.block_entity.is_some()
+    }
+
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags.iter().any(|t| t == tag)
     }
 
     /// Whether it's a conduit: it connects by its `conduit`.

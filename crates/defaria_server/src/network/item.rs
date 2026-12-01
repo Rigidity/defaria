@@ -315,7 +315,7 @@ pub fn route(
     let passes = |endpoint: &Endpoint, stack: &ItemStack| {
         endpoint
             .filter
-            .is_none_or(|filter| filter.passes(content, stack.item))
+            .is_none_or(|filter| filter.passes(stack.item))
     };
     let mut moved = 0;
     'moves: while moved < budget {

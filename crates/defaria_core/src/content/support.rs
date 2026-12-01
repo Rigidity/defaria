@@ -4,13 +4,7 @@
 //! is in, as it names other blocks, into a [`Support`] on the block
 //! ([`Block::support`](super::Block::support)).
 
-use super::{
-    BlockState, Content, Direction,
-    bake::When,
-    index_of, qualify,
-    schema::{SupportDef, SupportsDef},
-    state_count,
-};
+use super::{BlockState, Content, Direction, index_of, matcher::block_states, schema::SupportsDef};
 
 /// What a block must rest on: which side, and what holds it there.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,18 +42,21 @@ pub(super) fn bake(
     content: &mut Content,
 ) -> Result<(), String> {
     let (side, blocks, solid) = match def {
-        SupportsDef::Blocks(blocks) => (None, blocks.as_slice(), false),
-        SupportsDef::Rule(rule) => (rule.side.as_deref(), rule.blocks.as_slice(), rule.solid),
+        SupportsDef::Blocks(blocks) => (None, Some(blocks), false),
+        SupportsDef::Rule(rule) => (rule.side.as_deref(), rule.blocks.as_ref(), rule.solid),
     };
     let side = match side {
         None => SupportSide::Fixed(Direction::Down),
         Some(side) => parse_side(side, index, content)?,
     };
-    let by = match (blocks.is_empty(), solid) {
-        (true, false) => return Err("`support` lists no blocks".into()),
-        (false, true) => return Err("`support` lists blocks and says `solid`: give one".into()),
-        (true, true) => SupportBy::Solid,
-        (false, false) => SupportBy::States(states(blocks, namespace, content)?),
+    let by = match (blocks, solid) {
+        (None, false) => return Err("`support` names no blocks".into()),
+        (Some(_), true) => return Err("`support` names blocks and says `solid`: give one".into()),
+        (None, true) => SupportBy::Solid,
+        (Some(blocks), false) => SupportBy::States(
+            block_states(blocks, namespace, content)
+                .map_err(|error| format!("`support`: {error}"))?,
+        ),
     };
     // Each state's side, worked out once.
     let block = &content.blocks[index];
@@ -103,31 +100,6 @@ fn parse_side(side: &str, index: usize, content: &Content) -> Result<SupportSide
     Direction::from_name(side)
         .map(SupportSide::Fixed)
         .ok_or_else(|| format!("`support` side `{side}` isn't a direction or a `{{property}}`"))
-}
-
-/// The states `blocks` lists, sorted.
-fn states(
-    blocks: &[SupportDef],
-    namespace: &str,
-    content: &Content,
-) -> Result<Vec<BlockState>, String> {
-    let mut states = Vec::new();
-    for rule in blocks {
-        let id = qualify(&rule.block, namespace)?;
-        let block = content
-            .block(&id)
-            .ok_or_else(|| format!("`support` names `{id}`, which isn't a block"))?;
-        let when = When::new(&rule.when, &block.properties, namespace, content)
-            .map_err(|error| format!("`support` on `{id}`: {error}"))?;
-        states.extend(
-            (0..state_count(&block.properties))
-                .filter(|&offset| when.matches(&index_of(&block.properties, offset)))
-                .map(|offset| BlockState(block.first_state + offset as u16)),
-        );
-    }
-    states.sort_unstable();
-    states.dedup();
-    Ok(states)
 }
 
 impl Content {
@@ -304,8 +276,8 @@ mod tests {
     #[test]
     fn bad_support_is_reported() {
         for (support, error) in [
-            ("[]", "lists no blocks"),
-            ("{ side: \"up\" }", "lists no blocks"),
+            ("[]", "an empty list matches nothing"),
+            ("{ side: \"up\" }", "names no blocks"),
             (
                 "{ solid: true, blocks: [{ block: \"stone\" }] }",
                 "give one",
@@ -315,10 +287,7 @@ mod tests {
                 "{ side: \"{facing}\", solid: true }",
                 "no property `facing`",
             ),
-            (
-                r#"[{ block: "nothing" }]"#,
-                "`test:nothing`, which isn't a block",
-            ),
+            (r#"[{ block: "nothing" }]"#, "no block `test:nothing`"),
             (
                 r#"[{ block: "rock", when: { wet: "true" } }]"#,
                 "no property `wet`",

@@ -520,39 +520,175 @@ pub struct BlockShapeDef {
     pub category: Option<String>,
 }
 
-/// A block's `support`: the blocks it can stand on (under it), or a rule
-/// with a side and what holds it there.
-#[derive(Deserialize, Debug, Clone)]
-#[serde(untagged)]
+/// A block's `support`: the blocks it can stand on (under it), a
+/// matcher, or a rule with a side and what holds it there.
+#[derive(Debug, Clone)]
 pub enum SupportsDef {
-    Blocks(Vec<SupportDef>),
+    Blocks(MatcherDef),
     Rule(SupportRuleDef),
+}
+
+/// A `support` written as an object: a rule if it has `side`, `blocks`
+/// or `solid`, a matcher's object form otherwise.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+struct SupportMap {
+    #[serde(default)]
+    side: Option<String>,
+    #[serde(default)]
+    blocks: Option<MatcherDef>,
+    #[serde(default)]
+    solid: bool,
+    #[serde(default)]
+    block: Option<MatcherDef>,
+    #[serde(default)]
+    item: Option<MatcherDef>,
+    #[serde(default)]
+    when: BTreeMap<String, Condition>,
+    #[serde(default)]
+    materials: Option<OneOrMany>,
+    #[serde(default)]
+    not: Option<MatcherDef>,
+}
+
+impl Forms for SupportsDef {
+    const EXPECTING: &'static str = "a matcher of blocks, or `{ side, blocks, solid }`";
+
+    fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
+        MatcherDef::from_str(value).map(SupportsDef::Blocks)
+    }
+
+    fn from_seq<'de, A: SeqAccess<'de>>(s: A) -> Result<Self, A::Error> {
+        MatcherDef::from_seq(s).map(SupportsDef::Blocks)
+    }
+
+    fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
+        let m: SupportMap = map(m)?;
+        let matcher = MatcherMap {
+            block: m.block,
+            item: m.item,
+            when: m.when,
+            materials: m.materials,
+            not: m.not,
+        };
+        if m.side.is_none() && m.blocks.is_none() && !m.solid {
+            return MatcherDef::try_from(matcher)
+                .map(SupportsDef::Blocks)
+                .map_err(de::Error::custom);
+        }
+        let matcher_fields = matcher.block.is_some()
+            || matcher.item.is_some()
+            || matcher.not.is_some()
+            || matcher.materials.is_some()
+            || !matcher.when.is_empty();
+        if matcher_fields {
+            return Err(de::Error::custom(
+                "a `support` rule names its blocks in `blocks`: `{ side, blocks }`",
+            ));
+        }
+        Ok(SupportsDef::Rule(SupportRuleDef {
+            side: m.side,
+            blocks: m.blocks,
+            solid: m.solid,
+        }))
+    }
 }
 
 /// A `support` rule: the side the block rests on (`"down"` if left out,
 /// a direction, or `"{property}"` for a property whose values are
-/// directions), and what holds it there: the `blocks` listed, or, with
-/// `solid`, any block whose face toward it is solid (covers that side).
-#[derive(Deserialize, Debug, Clone)]
-#[serde(deny_unknown_fields)]
+/// directions), and what holds it there: the `blocks` a matcher
+/// matches, or, with `solid`, any block whose face toward it is solid
+/// (covers that side).
+#[derive(Debug, Clone)]
 pub struct SupportRuleDef {
-    #[serde(default)]
     pub side: Option<String>,
-    #[serde(default)]
-    pub blocks: Vec<SupportDef>,
-    #[serde(default)]
+    pub blocks: Option<MatcherDef>,
     pub solid: bool,
 }
 
-/// One kind of block a block can stand on (see [`BlockDef::support`]), or
-/// a part's neighbour must be (see [`PartDef::next`]): a block, and if
-/// `when` is given, only its states that match it.
-#[derive(Deserialize, Debug, Clone)]
+/// Which blocks, or which items, something takes: the one shape every
+/// mod file matches blocks and items with (see "Matching blocks and
+/// items" in `docs/modding.md`, and [`crate::content::matcher`]).
+///
+/// - `"stone"`: a block's or item's id; `"#rock"`: every one with the tag.
+/// - `[...]`: any of a list of matchers.
+/// - `{ not: ... }`: anything a matcher doesn't match.
+/// - `{ block, when, materials }` (`item` in place of `block` for items):
+///   the states `block` matches (left out, any) whose properties match
+///   `when`, and with `materials`, that have a material property that's
+///   one of them (an id or `#tag`).
+#[derive(Debug, Clone)]
+pub enum MatcherDef {
+    Id(String),
+    Any(Vec<MatcherDef>),
+    Not(Box<MatcherDef>),
+    Fields(MatchFields),
+}
+
+/// A matcher's object form: `{ block, when, materials }` or `{ item, ... }`.
+#[derive(Debug, Clone, Default)]
+pub struct MatchFields {
+    /// What it narrows: `block` in a block matcher, `item` in an item's.
+    /// Left out, every block or item.
+    pub of: Option<Box<MatcherDef>>,
+    /// Whether `of` was written `item` rather than `block`.
+    pub item: bool,
+    /// What each property must be. A state whose block or item lacks a
+    /// property it names doesn't match.
+    pub when: BTreeMap<String, Condition>,
+    /// Material ids or `#tags`: a state matches if one of its material
+    /// properties is one of them.
+    pub materials: Option<OneOrMany>,
+}
+
+/// A matcher's object form as written, before it's told apart (by
+/// [`MatcherDef::try_from`]): from a mod file, or a script's table.
+#[derive(Deserialize, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
-pub struct SupportDef {
-    pub block: String,
+pub struct MatcherMap {
+    #[serde(default)]
+    pub block: Option<MatcherDef>,
+    #[serde(default)]
+    pub item: Option<MatcherDef>,
     #[serde(default)]
     pub when: BTreeMap<String, Condition>,
+    #[serde(default)]
+    pub materials: Option<OneOrMany>,
+    #[serde(default)]
+    pub not: Option<MatcherDef>,
+}
+
+impl TryFrom<MatcherMap> for MatcherDef {
+    type Error = &'static str;
+
+    fn try_from(map: MatcherMap) -> Result<Self, Self::Error> {
+        if let Some(not) = map.not {
+            if map.block.is_some()
+                || map.item.is_some()
+                || !map.when.is_empty()
+                || map.materials.is_some()
+            {
+                return Err("`not` stands on its own: `{ not: ... }`");
+            }
+            return Ok(MatcherDef::Not(Box::new(not)));
+        }
+        if map.block.is_some() && map.item.is_some() {
+            return Err("a matcher has `block` or `item`, not both");
+        }
+        let item = map.item.is_some();
+        let of = map.block.or(map.item).map(Box::new);
+        if of.is_none() && map.when.is_empty() && map.materials.is_none() {
+            return Err(
+                "an empty matcher matches nothing: give it `block`/`item`, `when` or `materials`",
+            );
+        }
+        Ok(MatcherDef::Fields(MatchFields {
+            of,
+            item,
+            when: map.when,
+            materials: map.materials,
+        }))
+    }
 }
 
 /// A block's `machine`: what it connects to and what it holds.
@@ -634,14 +770,19 @@ pub struct RecipeDef {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeInputDef {
-    /// An item's id, or `"#tag"` for any item with that tag (each a
-    /// choice, any of which does).
+    /// The items it takes, a matcher, any of which does: an id, `"#tag"`,
+    /// a list and so on. With `when` and `materials` beside it, it's a
+    /// matcher's object form, `{ item, when, materials }`.
     #[serde(default)]
-    pub item: Option<String>,
+    pub item: Option<MatcherDef>,
     /// For an item, what its properties must be, as in a variant's `when`.
     /// Properties it leaves out can be anything.
     #[serde(default)]
     pub when: BTreeMap<String, Condition>,
+    /// For an item, materials (ids or `#tags`) one of its material
+    /// properties must be.
+    #[serde(default)]
+    pub materials: Option<OneOrMany>,
     /// How many of the item. Default 1.
     #[serde(default)]
     pub count: Option<u32>,
@@ -700,24 +841,11 @@ pub struct PortDef {
     /// machine's only group.
     #[serde(default)]
     pub slots: Option<String>,
-    /// For an item port, the items it passes: an input takes only these
-    /// from the network, an output offers only these. Left out, any.
+    /// For an item port, the items it passes, a matcher: an input takes
+    /// only these from the network, an output offers only these. Left
+    /// out, any.
     #[serde(default)]
-    pub filter: Option<FilterDef>,
-}
-
-/// The items an item port passes: those named or tagged, and those made
-/// of one of the materials. An item passes if it matches either list.
-#[derive(Deserialize, Debug, Clone, Default)]
-#[serde(deny_unknown_fields)]
-pub struct FilterDef {
-    /// Item ids, such as `"defaria:planks"`, or item tags as `"#fuel"`.
-    #[serde(default)]
-    pub items: Vec<String>,
-    /// Material ids, or tags as `"#metal"`: an item passes if one of its
-    /// material properties is one of them.
-    #[serde(default)]
-    pub materials: Vec<String>,
+    pub filter: Option<MatcherDef>,
 }
 
 /// A creative machine's endless supply of one item.
@@ -1426,26 +1554,11 @@ pub struct PartDef {
     /// turns: the block's `rotate` doesn't apply to it.
     #[serde(default)]
     pub rotate: Option<[i32; 3]>,
-    /// What the block on each side named must be, or not be, for the part
-    /// to be there: drawn, bumped into and aimed at. A part with any covers
-    /// no sides.
+    /// What the block on each side named must be, a matcher, for the
+    /// part to be there: drawn, bumped into and aimed at. A part with any
+    /// covers no sides.
     #[serde(default)]
-    pub next: BTreeMap<Direction, NextDef>,
-}
-
-/// What a part's neighbour on one side must be: a block (in states that
-/// match its `when`), or `{ not: ... }` for anything but that.
-#[derive(Deserialize, Debug, Clone)]
-#[serde(untagged)]
-pub enum NextDef {
-    Not(NotNext),
-    Is(SupportDef),
-}
-
-#[derive(Deserialize, Debug, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct NotNext {
-    pub not: SupportDef,
+    pub next: BTreeMap<Direction, MatcherDef>,
 }
 
 /// How a block's faces are drawn.
@@ -1717,7 +1830,9 @@ deserialize_forms!(
     Attribute,
     PlaceDef,
     ConnectionsDef,
-    MachineRecipesDef
+    MachineRecipesDef,
+    MatcherDef,
+    SupportsDef
 );
 
 fn seq<'de, T: Deserialize<'de>, A: SeqAccess<'de>>(seq: A) -> Result<T, A::Error> {
@@ -1765,6 +1880,24 @@ impl Forms for Condition {
 
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
         map(m).map(Condition::Not)
+    }
+}
+
+impl Forms for MatcherDef {
+    const EXPECTING: &'static str =
+        "an id or `#tag`, a list of matchers, `{ not }` or `{ block/item, when, materials }`";
+
+    fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
+        Ok(MatcherDef::Id(value.into()))
+    }
+
+    fn from_seq<'de, A: SeqAccess<'de>>(s: A) -> Result<Self, A::Error> {
+        seq(s).map(MatcherDef::Any)
+    }
+
+    fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
+        let map: MatcherMap = map(m)?;
+        MatcherDef::try_from(map).map_err(de::Error::custom)
     }
 }
 

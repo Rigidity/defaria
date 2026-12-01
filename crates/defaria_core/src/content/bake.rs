@@ -43,7 +43,7 @@ use super::{
     feature::bake_feature,
     kit::bake_kit,
     load::LoadedMod,
-    machine::{check_machine_items, check_tank_fluids},
+    machine::{bake_machine_items, check_tank_fluids},
     next,
     planet::bake_planet,
     reaction::bake_reaction,
@@ -66,7 +66,7 @@ pub use fill::title_case;
 pub(super) use mix::Mix;
 pub(super) use model::rotation;
 pub use shape::{shaped_id, shaped_parts};
-pub(super) use when::{When, pattern_matches};
+pub(super) use when::When;
 
 /// A parsed definition and where it came from.
 struct Def<T> {
@@ -164,6 +164,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             script: None,
             support: None,
             next: Vec::new(),
+            tags: Vec::new(),
         }],
         states: vec![State {
             name: "Air".into(),
@@ -306,11 +307,11 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     }
     for def in &defs.blocks {
         if let Some(machine) = &def.def.machine
-            && content.block(&def.id).is_some()
+            && let Some(&index) = content.block_index.get(&def.id)
         {
             report(
                 &def.file,
-                check_machine_items(machine, &def.namespace, &content),
+                bake_machine_items(machine, index, &def.namespace, &mut content),
             );
         }
     }

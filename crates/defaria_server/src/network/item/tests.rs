@@ -39,17 +39,17 @@ fn content() -> &'static Content {
         let files = [
             (
                 "blocks/wood_bin.json5",
-                bin(r##"{ materials: ["#wood"] }"##, "input"),
+                bin(r##"{ materials: "#wood" }"##, "input"),
             ),
             (
                 "blocks/planks_bin.json5",
-                bin(r#"{ items: ["fixture:planks"] }"#, "input"),
+                bin(r#""fixture:planks""#, "input"),
             ),
             (
                 "blocks/metal_out.json5",
-                bin(r##"{ materials: ["#metal"] }"##, "output"),
+                bin(r##"{ materials: "#metal" }"##, "output"),
             ),
-            ("blocks/fuel_bin.json5", bin(r##"{ items: ["#fuel"] }"##, "input")),
+            ("blocks/fuel_bin.json5", bin(r##""#fuel""##, "input")),
             (
                 "blocks/peat.json5",
                 r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#.into(),
@@ -206,13 +206,9 @@ fn filters_pick_what_passes() {
         (pick, true, false, true),
     ] {
         let name = content.saved_item_name(item).unwrap();
-        assert_eq!(wood.passes(content, item), wood_passes, "{name} wood");
-        assert_eq!(
-            planks_only.passes(content, item),
-            planks_passes,
-            "{name} planks"
-        );
-        assert_eq!(metal.passes(content, item), metal_passes, "{name} metal");
+        assert_eq!(wood.passes(item), wood_passes, "{name} wood");
+        assert_eq!(planks_only.passes(item), planks_passes, "{name} planks");
+        assert_eq!(metal.passes(item), metal_passes, "{name} metal");
     }
 
     // Stone and logs to a planks-only input and a wood input: the logs go
@@ -253,16 +249,15 @@ fn filters_pick_what_passes() {
     assert_eq!(count(&groups[1..], pick), 1);
 }
 
-/// A filter's `#tag` items pass items with the tag: a block's item has its
+/// A filter naming `#tag` passes items with the tag: a block's item has its
 /// block's tags.
 #[test]
 fn filters_pass_items_by_tag() {
-    let content = content();
     let fuel = filter("test:fuel_bin");
-    assert!(fuel.passes(content, item("test:peat", &[])));
-    assert!(fuel.passes(content, item("test:charcoal", &[])));
-    assert!(!fuel.passes(content, planks()));
-    assert!(!fuel.passes(content, item("fixture:pickaxe", &[])));
+    assert!(fuel.passes(item("test:peat", &[])));
+    assert!(fuel.passes(item("test:charcoal", &[])));
+    assert!(!fuel.passes(planks()));
+    assert!(!fuel.passes(item("fixture:pickaxe", &[])));
 }
 
 /// However items are routed, every item is somewhere, as many as before.
@@ -339,31 +334,27 @@ fn filter_mistakes_are_reported() {
     for (machine, error) in [
         (
             r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: {} }], slots: { a: 1 } }"#,
-            "`filter` is empty",
+            "an empty matcher matches nothing",
         ),
         (
-            r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { materials: ["#nope"] } }], slots: { a: 1 } }"##,
+            r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { materials: "#nope" } }], slots: { a: 1 } }"##,
             "no material has tag `nope`",
         ),
         (
-            r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { items: ["#nope"] } }], slots: { a: 1 } }"##,
+            r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: "#nope" }], slots: { a: 1 } }"##,
             "no item has tag `nope`",
         ),
         (
-            r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { items: ["#No!"] } }], slots: { a: 1 } }"##,
-            "`filter.items`: tag",
-        ),
-        (
-            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { materials: ["fixture:cheese"] } }], slots: { a: 1 } }"#,
+            r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { item: "fixture:planks", materials: "fixture:cheese" } }], slots: { a: 1 } }"##,
             "no material `fixture:cheese`",
         ),
         (
-            r#"{ ports: [{ faces: ["up"], network: "fixture:fluid", role: "input", filter: { items: ["fixture:planks"] } }], tanks: { a: { capacity: 1 } } }"#,
+            r#"{ ports: [{ faces: ["up"], network: "fixture:fluid", role: "input", filter: "fixture:planks" }], tanks: { a: { capacity: 1 } } }"#,
             "only a port on an item network has a `filter`",
         ),
         (
-            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { items: ["fixture:cheese"] } }], slots: { a: 1 } }"#,
-            "`filter.items` names `fixture:cheese`, which isn't an item",
+            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: ["fixture:planks", "fixture:cheese"] }], slots: { a: 1 } }"#,
+            "`filter`: no item `fixture:cheese`",
         ),
         (
             r#"{ slots: { a: 1 }, emits: { item: "fixture:cheese" } }"#,

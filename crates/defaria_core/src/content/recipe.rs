@@ -14,12 +14,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    BlockState, Content, FULL_FLUID, Item, ItemState, Machine, MachineRecipes, NONE, Solver,
-    StateName,
-    bake::{When, pattern_matches},
-    check_namespace, index_of, qualify,
-    schema::{Condition, OneOrMany, RecipeDef, RecipeInputDef, RecipeOutputDef},
-    state_count,
+    BlockState, Content, FULL_FLUID, ItemState, Machine, MachineRecipes, NONE, Solver, StateName,
+    check_namespace, matcher, qualify,
+    schema::{
+        Condition, MatchFields, MatcherDef, NotCondition, OneOrMany, RecipeDef, RecipeInputDef,
+        RecipeOutputDef,
+    },
 };
 use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
 
@@ -793,18 +793,18 @@ fn bake_input(
     content: &Content,
 ) -> Result<RecipeInput, Miss> {
     match (&def.item, &def.fluid, def.energy) {
-        (Some(item), None, None) => {
+        (Some(_), None, None) => {
             if def.amount.is_some() {
                 return Err(Miss::Fail("an item has a `count`, not an `amount`".into()));
             }
             let (items, count) = (
-                item_states(item, &def.when, namespace, values, content)?,
+                item_states(def, namespace, values, content)?,
                 count(def.count)?,
             );
             Ok(RecipeInput::Item { items, count })
         }
         (None, Some(name), None) => {
-            if def.count.is_some() || !def.when.is_empty() {
+            if def.count.is_some() || !def.when.is_empty() || def.materials.is_some() {
                 return Err(Miss::Fail(
                     "a fluid has an `amount`, not a `count` or `when`".into(),
                 ));
@@ -813,7 +813,11 @@ fn bake_input(
             Ok(RecipeInput::Fluid { fluid, amount })
         }
         (None, None, Some(energy)) => {
-            if def.count.is_some() || def.amount.is_some() || !def.when.is_empty() {
+            if def.count.is_some()
+                || def.amount.is_some()
+                || !def.when.is_empty()
+                || def.materials.is_some()
+            {
                 return Err(Miss::Fail(
                     "`energy` is a number of joules on its own".into(),
                 ));
@@ -831,115 +835,143 @@ fn bake_input(
     }
 }
 
-/// The item states an item input takes, `when` filled with the recipe's
-/// materials, in order: those of item `item`, or of every item with tag
-/// `#tag`, whose properties match `when`. With a tag, an item lacking a
-/// property `when` names, or any value it asks for, isn't taken, so one
-/// mod's tagged item never breaks another's recipe.
+/// The item states an item input takes: those its `item`, `when` and
+/// `materials` match, as a matcher's object form, with the recipe's
+/// materials filled in. A matcher that matches nothing once a material
+/// is filled in skips the combination.
 fn item_states(
-    item: &str,
-    when: &BTreeMap<String, Condition>,
+    def: &RecipeInputDef,
     namespace: &str,
     values: &[(String, String)],
     content: &Content,
 ) -> Result<Vec<ItemState>, Miss> {
-    let (item, filled) = fill(item, values)?;
-    let Some(tag) = item.strip_prefix('#') else {
-        let id = qualify(&item, namespace)?;
-        let item = content
-            .item(&id)
-            .ok_or_else(|| Miss::Fail(format!("no item `{id}`")))?;
-        return states_of(item, when, namespace, values, content);
+    let Some(item) = &def.item else {
+        return Err(Miss::Fail("an item input needs an `item`".into()));
     };
-    let mut states = Vec::new();
-    // The first tagged item's reason for not matching, and whether any
-    // was for a material filled in (a combination to skip).
-    let mut missed = None;
-    let mut skipped = false;
-    for item in content.items.iter().filter(|item| item.has_tag(tag)) {
-        if when
-            .keys()
-            .any(|name| !item.properties.iter().any(|p| &p.name == name))
-        {
-            continue;
+    let (of, mut filled) = fill_matcher(item, values)?;
+    let (when, filled_when) = fill_when(&def.when, values)?;
+    filled |= filled_when;
+    let materials = match &def.materials {
+        Some(materials) => {
+            let (out, any) = fill_all(materials.values(), values)?;
+            filled |= any;
+            Some(OneOrMany::Many(out))
         }
-        match states_of(item, when, namespace, values, content) {
-            Ok(found) => states.extend(found),
-            Err(Miss::Skip(why)) => {
-                skipped = true;
-                missed.get_or_insert(why);
-            }
-            Err(Miss::Fail(why)) => {
-                missed.get_or_insert(why);
-            }
-        }
-    }
-    if states.is_empty() {
-        let skip = filled || skipped;
-        let why = match missed {
-            Some(why) => format!("no item with tag `{tag}` matches: {why}"),
-            None if when.is_empty() => format!("no item has tag `{tag}`"),
-            None => format!("no item with tag `{tag}` has every property `when` names"),
-        };
-        return Err(if skip {
+        None => None,
+    };
+    let matcher = if when.is_empty() && materials.is_none() {
+        of
+    } else {
+        MatcherDef::Fields(MatchFields {
+            of: Some(Box::new(of)),
+            item: true,
+            when,
+            materials,
+        })
+    };
+    matcher::item_states(&matcher, namespace, content).map_err(|why| {
+        if filled {
             Miss::Skip(why)
         } else {
             Miss::Fail(why)
-        });
-    }
-    states.sort_unstable();
-    states.dedup();
-    Ok(states)
+        }
+    })
 }
 
-/// The states of `item` whose properties match `when`.
-fn states_of(
-    item: &Item,
+/// Fills `{name}` in each of `texts`, and says whether any was filled.
+fn fill_all(texts: &[String], values: &[(String, String)]) -> Result<(Vec<String>, bool), String> {
+    let mut any = false;
+    let out = texts
+        .iter()
+        .map(|text| {
+            let (text, filled) = fill(text, values)?;
+            any |= filled;
+            Ok(text)
+        })
+        .collect::<Result<_, String>>()?;
+    Ok((out, any))
+}
+
+/// A `when` with the recipe's materials filled in.
+fn fill_when(
     when: &BTreeMap<String, Condition>,
-    namespace: &str,
     values: &[(String, String)],
-    content: &Content,
-) -> Result<Vec<ItemState>, Miss> {
-    let id = &item.id;
-    let mut filled_when = BTreeMap::new();
+) -> Result<(BTreeMap<String, Condition>, bool), String> {
+    let mut any = false;
+    let mut out = BTreeMap::new();
     for (name, condition) in when {
-        let property = item
-            .properties
-            .iter()
-            .find(|p| &p.name == name)
-            .ok_or_else(|| Miss::Fail(format!("item `{id}` has no property `{name}`")))?;
-        let (patterns, not) = match condition {
-            Condition::Is(patterns) => (patterns, false),
-            Condition::Not(not) => (&not.not, true),
-        };
-        let mut out = Vec::new();
-        for pattern in patterns.values() {
-            let (pattern, filled) = fill(pattern, values)?;
-            if filled && pattern != NONE {
-                let hits = pattern_matches(property, &pattern, namespace, content)?;
-                if !hits.iter().any(|&hit| hit) {
-                    return Err(Miss::Skip(format!(
-                        "item `{id}` has no `{name}` of `{pattern}`"
-                    )));
-                }
+        let condition = match condition {
+            Condition::Is(patterns) => {
+                let (patterns, filled) = fill_all(patterns.values(), values)?;
+                any |= filled;
+                Condition::Is(OneOrMany::Many(patterns))
             }
-            out.push(pattern);
-        }
-        let patterns = OneOrMany::Many(out);
-        let condition = if not {
-            Condition::Not(super::schema::NotCondition { not: patterns })
-        } else {
-            Condition::Is(patterns)
+            Condition::Not(not) => {
+                let (patterns, filled) = fill_all(not.not.values(), values)?;
+                any |= filled;
+                Condition::Not(NotCondition {
+                    not: OneOrMany::Many(patterns),
+                })
+            }
         };
-        filled_when.insert(name.clone(), condition);
+        out.insert(name.clone(), condition);
     }
-    let when = When::new(&filled_when, &item.properties, namespace, content)
-        .map_err(|error| Miss::Fail(format!("item `{id}`: {error}")))?;
-    let states: Vec<ItemState> = (0..state_count(&item.properties))
-        .filter(|&offset| when.matches(&index_of(&item.properties, offset)))
-        .map(|offset| ItemState(item.first_state + offset as u32))
-        .collect();
-    Ok(states)
+    Ok((out, any))
+}
+
+/// A matcher with the recipe's materials filled in.
+fn fill_matcher(
+    def: &MatcherDef,
+    values: &[(String, String)],
+) -> Result<(MatcherDef, bool), String> {
+    Ok(match def {
+        MatcherDef::Id(id) => {
+            let (id, filled) = fill(id, values)?;
+            (MatcherDef::Id(id), filled)
+        }
+        MatcherDef::Any(list) => {
+            let mut any = false;
+            let mut out = Vec::new();
+            for def in list {
+                let (def, filled) = fill_matcher(def, values)?;
+                any |= filled;
+                out.push(def);
+            }
+            (MatcherDef::Any(out), any)
+        }
+        MatcherDef::Not(def) => {
+            let (def, filled) = fill_matcher(def, values)?;
+            (MatcherDef::Not(Box::new(def)), filled)
+        }
+        MatcherDef::Fields(fields) => {
+            let (of, mut any) = match &fields.of {
+                Some(of) => {
+                    let (of, filled) = fill_matcher(of, values)?;
+                    (Some(Box::new(of)), filled)
+                }
+                None => (None, false),
+            };
+            let (when, filled) = fill_when(&fields.when, values)?;
+            any |= filled;
+            let materials = match &fields.materials {
+                Some(materials) => {
+                    let (out, filled) = fill_all(materials.values(), values)?;
+                    any |= filled;
+                    Some(OneOrMany::Many(out))
+                }
+                None => None,
+            };
+            (
+                MatcherDef::Fields(MatchFields {
+                    of,
+                    item: fields.item,
+                    when,
+                    materials,
+                }),
+                any,
+            )
+        }
+    })
 }
 
 fn bake_output(

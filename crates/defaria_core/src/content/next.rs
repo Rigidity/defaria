@@ -17,10 +17,8 @@ use std::{borrow::Cow, ops::Range};
 
 use super::{
     BlockBox, BlockState, Content, Direction, State,
-    bake::When,
-    index_of, qualify,
-    schema::{BlockDef, NextDef},
-    state_count,
+    matcher::block_states,
+    schema::{BlockDef, MatcherDef},
 };
 
 /// A part of a state drawn only where its rule matches the neighbours.
@@ -119,26 +117,20 @@ pub(super) fn bake(
 }
 
 fn rule(
-    next: &std::collections::BTreeMap<Direction, NextDef>,
+    next: &std::collections::BTreeMap<Direction, MatcherDef>,
     namespace: &str,
     content: &Content,
 ) -> Result<NextRule, String> {
     let mut sides = Vec::new();
     for (&side, def) in next {
-        let (matching, is) = match def {
-            NextDef::Is(matching) => (matching, true),
-            NextDef::Not(not) => (&not.not, false),
+        // `{ not }` keeps the states it doesn't match, fewer than those it
+        // does.
+        let (def, is) = match def {
+            MatcherDef::Not(not) => (&**not, false),
+            def => (def, true),
         };
-        let id = qualify(&matching.block, namespace)?;
-        let block = content
-            .block(&id)
-            .ok_or_else(|| format!("`{id}` isn't a block"))?;
-        let when = When::new(&matching.when, &block.properties, namespace, content)
-            .map_err(|error| format!("`{id}`: {error}"))?;
-        let states = (0..state_count(&block.properties))
-            .filter(|&offset| when.matches(&index_of(&block.properties, offset)))
-            .map(|offset| BlockState(block.first_state + offset as u16))
-            .collect();
+        let states = block_states(def, namespace, content)
+            .map_err(|error| format!("{}: {error}", side.name()))?;
         sides.push((side, states, is));
     }
     Ok(NextRule { sides })

@@ -201,6 +201,7 @@ pub(super) fn add_block(
         // Filled in once every block is in, as it names other blocks.
         support: None,
         next: Vec::new(),
+        tags: block.tags.clone(),
     });
     content.block_index.insert(def.id.clone(), index);
     for state in states.iter().filter(|s| s.render == Render::Cutout) {

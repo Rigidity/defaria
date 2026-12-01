@@ -102,7 +102,7 @@ fn bad_rules_are_errors() {
     for (next, error) in [
         (
             r#"{ east: { block: "nothing" } }"#,
-            "`test:nothing` isn't a block",
+            "no block `test:nothing`",
         ),
         (
             r#"{ east: { block: "post", when: { short: "yes" } } }"#,
