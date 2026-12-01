@@ -64,8 +64,11 @@ loaded after an hour can cost a noticeable frame (72,000 recipe steps a
 machine at most). Rates that aren't a multiple of 20 a second are
 shared out from the start of a second, not where the clock was, so a
 part second can differ from a loaded run by a joule. A chunk that
-unloads again before its turn catches up at once, possibly before its
-networks were known. Outputs by chance are rolled from the shared drop
+unloads, autosaves or stops before its turn catches up then. A
+scripted machine's `on_catch_up` runs later than its chunk's catch-up,
+so a chunk unloading (or the game stopping) on that frame, or before a
+hook's turn under the budget, is saved as run until then without it:
+that machine loses the missed time. Outputs by chance are rolled from the shared drop
 generator, so they don't repeat what a loaded run would have rolled.
 
 **What should replace it.** Networks catching up as a whole once all of

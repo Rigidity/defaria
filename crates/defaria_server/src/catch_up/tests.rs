@@ -359,3 +359,44 @@ fn passing_by_keeps_the_missed_time() {
     assert_eq!(slots.0[0].total(), 0, "{slots:?} {progress:?}");
     assert_eq!(slots.0[1].total(), 5, "{slots:?}");
 }
+
+/// Stopping the game on the frame a chunk loaded behind, or just after,
+/// doesn't lose its catching up: it's saved caught up.
+#[test]
+fn stopping_as_a_chunk_loads_behind_keeps_the_missed_time() {
+    for extra in 0..3 {
+        let folder = temp_folder("catch-up-exit");
+        {
+            let mut app = app(Some(&folder), default());
+            furnace(&mut app, 5);
+            move_loader(&mut app, FAR);
+            app.world_mut().resource_mut::<WorldTime>().ticks += 60 * u64::from(TICKS_PER_SECOND);
+            let mut loaders = app
+                .world_mut()
+                .query::<(&mut Transform, &crate::streaming::ChunkLoader)>();
+            for (mut transform, loader) in loaders.iter_mut(app.world_mut()) {
+                if loader.drawn {
+                    transform.translation = HOME;
+                }
+            }
+            let mut frames = 0;
+            while app.world().resource::<BlockEntities>().get(POS).is_none() {
+                app.update();
+                frames += 1;
+                assert!(frames < 5000, "never loaded");
+            }
+            for _ in 0..extra {
+                app.update();
+            }
+            app.world_mut().write_message(AppExit::Success);
+            app.update();
+        }
+        let mut app = app(Some(&folder), default());
+        for _ in 0..3 {
+            app.update();
+        }
+        let (_, slots, _) = parts(&app, POS);
+        assert_eq!(slots.0[0].total(), 0, "{extra} frames: {slots:?}");
+        assert_eq!(slots.0[1].total(), 5, "{extra} frames: {slots:?}");
+    }
+}

@@ -28,7 +28,9 @@
 //!
 //! It happens the frame after the chunk spawns, once the networks have
 //! taken in its conduits, so a machine's networks are known (its
-//! [`Ports`]), or at once if the chunk is unloading again first. Rates
+//! [`Ports`]), before anything saves the chunk as run until then (it
+//! rewrites the machine's saved parts), and when the game stops first.
+//! Rates
 //! that aren't a multiple of [`TICKS_PER_SECOND`] are shared out over a
 //! second's ticks from its first, not from where the clock is, so a
 //! part second of them can differ from a loaded run by a joule.
@@ -53,7 +55,7 @@ use crate::{
     network::{NetworkSystems, per_tick},
     recipe::{Holdings, step},
     script::hooks::ScriptIndex,
-    streaming::{BeforeChunkSave, ChunksSaving, SimulatedUntil},
+    streaming::{BeforeChunkSave, SaveOnExit, SimulatedUntil},
 };
 
 pub struct CatchUpPlugin;
@@ -72,6 +74,14 @@ impl Plugin for CatchUpPlugin {
                     .after(BlockEntitySystems)
                     .after(crate::machine::ports::index_ports)
                     .after(crate::streaming::plan_saves)
+                    .before(BeforeChunkSave),
+            )
+            // The game stopping on the frame a chunk loaded behind saves it
+            // as run until now: it catches up first.
+            .add_systems(
+                SaveOnExit,
+                catch_up
+                    .after(crate::streaming::plan_exit_save)
                     .before(BeforeChunkSave),
             );
     }
@@ -96,10 +106,9 @@ impl Default for CatchUpSettings {
 }
 
 /// Chunks loaded behind the world's time, waiting to catch up: each
-/// chunk's entity, the network ticks it missed (capped), and whether a
-/// frame has passed since it spawned.
+/// chunk's entity and the network ticks it missed (capped).
 #[derive(Resource, Debug, Default)]
-struct Behind(Vec<(Entity, u64, bool)>);
+struct Behind(Vec<(Entity, u64)>);
 
 /// Scripted machines that missed time and whose script decides what to
 /// make of it: each machine's voxel and the seconds it missed. The
@@ -124,7 +133,7 @@ fn note_behind(
         .saturating_mul(u64::from(TICKS_PER_SECOND));
     let missed = time.ticks.saturating_sub(until).min(max);
     if missed > 0 {
-        behind.0.push((add.entity, missed, false));
+        behind.0.push((add.entity, missed));
     }
 }
 
@@ -139,12 +148,12 @@ type MachineParts<'a> = (
     &'a mut SavedParts,
 );
 
-/// Catches up the machines of the chunks that loaded behind, a frame
-/// after they spawned, or at once if they're unloading again first (so
-/// the time isn't lost: their save says they've run until now).
+/// Catches up the machines of the chunks that loaded behind: on the
+/// frame after they spawned (chunks spawn after this runs, and by the
+/// next frame the networks and machines' ports have taken them in), or
+/// when the game stops first.
 fn catch_up(
     mut behind: ResMut<Behind>,
-    saving: Option<Res<ChunksSaving>>,
     chunks: Query<(&Chunk, &ChunkCoord, Option<&Children>)>,
     mut machines: Query<MachineParts>,
     content: Res<Content>,
@@ -156,20 +165,10 @@ fn catch_up(
     if behind.0.is_empty() {
         return;
     }
-    let unloading = |coord: &ChunkCoord| {
-        saving
-            .as_ref()
-            .is_some_and(|saving| saving.unloading.contains(&coord.0))
-    };
-    let mut waiting = Vec::new();
-    for (chunk_entity, missed, waited) in std::mem::take(&mut behind.0) {
-        let Ok((chunk, coord, children)) = chunks.get(chunk_entity) else {
+    for (chunk_entity, missed) in std::mem::take(&mut behind.0) {
+        let Ok((chunk, _, children)) = chunks.get(chunk_entity) else {
             continue;
         };
-        if !waited && !unloading(coord) {
-            waiting.push((chunk_entity, missed, true));
-            continue;
-        }
         for &child in children.into_iter().flatten() {
             let Ok((block, progress, slots, tanks, energy, ports, mut saved)) =
                 machines.get_mut(child)
@@ -223,7 +222,6 @@ fn catch_up(
             changed.write(BlockEntityChanged { pos: block.pos });
         }
     }
-    behind.0 = waiting;
 }
 
 /// Writes `part`'s saved form into a block entity's saved parts.

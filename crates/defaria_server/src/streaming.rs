@@ -787,7 +787,7 @@ fn autosave(
 }
 
 /// When the game exits, notes that every loaded chunk is about to be saved.
-fn plan_exit_save(mut exits: MessageReader<AppExit>, mut saving: ResMut<ChunksSaving>) {
+pub(crate) fn plan_exit_save(mut exits: MessageReader<AppExit>, mut saving: ResMut<ChunksSaving>) {
     *saving = ChunksSaving {
         unloading: Vec::new(),
         loaded: exits.read().count() > 0,
