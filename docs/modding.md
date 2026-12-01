@@ -2725,11 +2725,14 @@ surface, wherever it is (not only where it's rugged):
 over the last 16 blocks of the depth, and can open at the surface,
 where nothing grows over them. Caves don't change the ground's layers:
 their floors and walls are what the ground was there, rock deep down.
-Above `sea.level` they're dry. Below it, those under the sea (whose
-surface is at or under its level) are flooded with `sea.fluid`, and
-those under land are dry; nothing is carved below the sea's level in a
-column next to one of the other kind, so the sea never meets a dry cave
-and nothing flows when they load. The base game's planet has them
+Above `sea.level` they're dry. Below it, those under the sea are
+flooded with `sea.fluid`, and those under land are dry: nothing is
+carved below the sea's level under land next to the sea, nor under the
+sea where it or a column next to it is less than 3 blocks deep, so the
+sea never meets a dry cave, no flooded pit opens in a beach, and
+nothing flows when they load. Underground, where no sky light reaches,
+the fog closes in to the chunks loaded around the player and darkens,
+so a cave that runs on past them fades into the dark. The base game's planet has them
 (`scenarios/caves.txt`).
 
 A 3D noise's `squash` is how much smaller its features are upwards than

@@ -68,9 +68,27 @@ impl Plugin for SkyBodiesPlugin {
                     turn_the_sky,
                     shine_the_stars,
                     color_the_horizon,
+                    hide_underground,
                 )
                     .before(TransformSystems::Propagate),
             );
+    }
+}
+
+/// Underground, where the fog closes in and darkens (`fog`), the sky's
+/// bodies don't show through a cave running past what's loaded.
+fn hide_underground(
+    fog: Option<Res<crate::fog::ChunkFog>>,
+    mut domes: Query<&mut Visibility, With<SkyDome>>,
+) {
+    let under = fog.is_some_and(|fog| fog.under > 0.5);
+    let wanted = if under {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    for mut visibility in &mut domes {
+        visibility.set_if_neq(wanted);
     }
 }
 

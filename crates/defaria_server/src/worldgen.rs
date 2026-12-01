@@ -152,6 +152,9 @@ pub struct Terrain {
 
 /// The first generator version with caves.
 const CAVES_SINCE: u32 = 2;
+/// How many blocks under the sea a column and those next to it are for
+/// its caves under the sea's level to be carved, flooded.
+const FLOODED_UNDER: i32 = 3;
 
 impl Terrain {
     /// The terrain of `planet` from `seed`, as this build's generator
@@ -335,7 +338,19 @@ impl Terrain {
                     samples[((z - origin.y + 1) * padded + x - origin.x + 1) as usize]
                 };
                 let sea = self.blocks.sea.level;
-                let wet = |x: i32, z: i32| sample(x, z).0.round() as i32 <= sea;
+                let height = |x: i32, z: i32| sample(x, z).0.round() as i32;
+                let wet = |x: i32, z: i32| height(x, z) <= sea;
+                let sunk = |x: i32, z: i32| height(x, z) <= sea - FLOODED_UNDER;
+                // Under the sea, only well under it with its neighbours,
+                // so no flooded pit opens in a beach; under land, only
+                // with no sea beside it.
+                let deep = |x: i32, z: i32| {
+                    let near = NEIGHBOURS.iter().map(|&(dx, dz)| (x + dx, z + dz));
+                    match wet(x, z) {
+                        true => sunk(x, z) && near.into_iter().all(|(x, z)| sunk(x, z)),
+                        false => near.into_iter().all(|(x, z)| !wet(x, z)),
+                    }
+                };
                 (0..size * size)
                     .map(|i| {
                         let (x, z) = (origin.x + i % size, origin.y + i / size);
@@ -344,9 +359,7 @@ impl Terrain {
                         let caves = self.carver.as_ref().map(|_| ColumnCaves {
                             surface: height,
                             wet: wet(x, z),
-                            deep: NEIGHBOURS
-                                .iter()
-                                .all(|&(dx, dz)| wet(x + dx, z + dz) == wet(x, z)),
+                            deep: deep(x, z),
                             open: false,
                         });
                         Column {
@@ -796,9 +809,9 @@ struct Plan {
 }
 
 impl Plan {
-    /// Chunks wholly below this are all rock: under the soil of the
-    /// lowest of its columns' floors, and of any structure sunk into
-    /// them.
+    /// Chunks wholly below this are under the ground: under the soil of
+    /// the lowest of its columns' floors, and of any structure sunk into
+    /// them. All rock but for caves ([`Span::surface_below`]).
     fn surface_below(&self, blocks: &TerrainBlocks) -> i32 {
         let floor = (self.ground.columns.iter())
             .map(|c| c.band.floor())
@@ -856,8 +869,9 @@ struct ColumnCaves {
     surface: i32,
     /// Under the sea: its caves below the sea's level are flooded.
     wet: bool,
-    /// Caves may be carved below the sea's level: the columns next to it
-    /// are as wet as it is, so dry caves and the sea never meet.
+    /// Caves may be carved below the sea's level: under land, with no sea
+    /// in the columns next to it, so dry caves and the sea never meet;
+    /// under the sea, with it and them [`FLOODED_UNDER`] blocks under.
     deep: bool,
     /// Its top voxel is carved out: a cave's mouth, where nothing grows.
     open: bool,
@@ -1343,46 +1357,70 @@ mod tests {
         let (mut a, mut b) = (generated(&caves), generated(&plain));
         let sea = sea_level();
         let water = block("water");
-        let (min, max) = (IVec3::new(-64, -80, -64), IVec3::new(63, 40, 63));
-        let (mut dry, mut flooded, mut dry_below_sea) = (0, 0, 0);
-        for x in min.x..=max.x {
-            for z in min.z..=max.z {
-                let wet = plain.height(x, z) <= sea;
-                for y in min.y..=max.y {
-                    let pos = IVec3::new(x, y, z);
-                    let (now, was) = (a(pos), b(pos));
-                    if now == water {
-                        // Beside water, nothing but water or ground.
-                        for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y] {
-                            assert!(!a(pos + side).is_air(), "water beside air at {pos}");
+        let (mut dry, mut flooded, mut dry_below_sea, mut mouths) = (0, 0, 0, 0);
+        let tuft = block("tuft");
+        // Around the start, and out at sea among islands.
+        for (min, max) in [
+            (IVec3::new(-64, -80, -64), IVec3::new(63, 40, 63)),
+            (IVec3::new(384, -80, 266), IVec3::new(511, 30, 393)),
+        ] {
+            for x in min.x..=max.x {
+                for z in min.z..=max.z {
+                    let height = plain.height(x, z);
+                    let wet = height <= sea;
+                    // A cave's mouth: nothing grows over it (leaves of trees
+                    // beside it may reach over).
+                    let top = IVec3::new(x, height - 1, z);
+                    if a(top) != b(top) && plain.blocks.rank(b(top)) == 3 {
+                        mouths += 1;
+                        let over = a(top + IVec3::Y);
+                        assert!(
+                            over != tuft && !plain.blocks.is_log(over),
+                            "{over:?} over {top}"
+                        );
+                    }
+                    for y in min.y..=max.y {
+                        let pos = IVec3::new(x, y, z);
+                        let (now, was) = (a(pos), b(pos));
+                        if now == water {
+                            // Beside water, nothing but water or ground.
+                            for side in
+                                [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y]
+                            {
+                                assert!(!a(pos + side).is_air(), "water beside air at {pos}");
+                            }
+                            assert!(y == sea - 1 || !a(pos + IVec3::Y).is_air(), "{pos}");
                         }
-                        assert!(y == sea - 1 || !a(pos + IVec3::Y).is_air(), "{pos}");
-                    }
-                    if now == was {
-                        continue;
-                    }
-                    // Trees and tufts that don't grow over a cave's mouth.
-                    if plain.blocks.rank(was) < 3 {
-                        assert!(y >= plain.height(x, z), "{was:?} gone at {pos}");
-                        continue;
-                    }
-                    // Carved: only out of the ground, only under the surface.
-                    assert_ne!(was, water, "the sea carved at {pos}");
-                    assert!(y < plain.height(x, z), "carved over the surface at {pos}");
-                    if y < sea && wet {
-                        assert_eq!(now, water, "a dry cave under the sea at {pos}");
-                        flooded += 1;
-                    } else {
-                        assert!(now.is_air(), "{now:?} in a cave at {pos}");
-                        dry += 1;
-                        dry_below_sea += (y < sea) as u32;
+                        if now == was {
+                            continue;
+                        }
+                        // Trees and tufts that don't grow over a cave's mouth.
+                        if plain.blocks.rank(was) < 3 {
+                            assert!(y >= plain.height(x, z), "{was:?} gone at {pos}");
+                            continue;
+                        }
+                        // Carved: only out of the ground, only under the surface.
+                        assert_ne!(was, water, "the sea carved at {pos}");
+                        assert!(y < plain.height(x, z), "carved over the surface at {pos}");
+                        if y < sea && wet {
+                            assert_eq!(now, water, "a dry cave under the sea at {pos}");
+                            assert!(
+                                height <= sea - FLOODED_UNDER,
+                                "a flooded pit in the shallows at {pos}"
+                            );
+                            flooded += 1;
+                        } else {
+                            assert!(now.is_air(), "{now:?} in a cave at {pos}");
+                            dry += 1;
+                            dry_below_sea += (y < sea) as u32;
+                        }
                     }
                 }
             }
         }
         assert!(
-            dry > 2000 && flooded > 0 && dry_below_sea > 500,
-            "{dry} dry, {flooded} flooded, {dry_below_sea} dry under the sea's level"
+            dry > 2000 && flooded > 0 && dry_below_sea > 500 && mouths > 20,
+            "{dry} dry, {flooded} flooded, {dry_below_sea} dry under the sea's level, {mouths} mouths"
         );
     }
 

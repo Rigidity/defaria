@@ -4288,9 +4288,14 @@ world-fixed lattice as the overhangs. Layers are worked out as if
 nothing were carved, so cave floors are rock. Below the sea's level a
 column under the sea floods its caves and a column under land leaves
 them dry, and a column whose neighbours aren't all its kind carves
-nothing below the sea's level: a wall of ground always stands between
+nothing below the sea's level (and a column under the sea carves
+nothing there unless it and its neighbours are 3 blocks under, so no
+flooded pit opens in a beach): a wall of ground always stands between
 the sea and a dry cave, so no water sits beside air and nothing flows
-or wakes as chunks load. Spans keep two floors: `full_below` (all rock,
+or wakes as chunks load. Underground only the box around the player is
+loaded below the land, so a cave running past it would open onto the
+sky colour: where no sky light reaches the eyes, the fog closes in to
+the box and darkens (`defaria_client::fog`, `ChunkFog::under`). Spans keep two floors: `full_below` (all rock,
 under the caves) for skipping generation, and `surface_below` (under
 the soil, as before) for how deep the land is loaded, so caves don't
 make streaming load any deeper. Measured with the start, summit and far
@@ -4305,7 +4310,10 @@ water left by overhangs below the sea's level could meet it; no planet
 has both. A tunnel's mouth is decided by its top voxel: trees don't
 grow over it, but a column whose top is carved deeper than that counts
 its top where the ground was (new players dropped there fall in).
-Deep caves are dark: nothing but a player's light lights them.
+Deep caves are dark: nothing but a player's light lights them. The
+fog's darkening underground goes by the sky light at the eyes, so in
+a cave's mouth, still lit by the sky, the fog stays open and a long
+cave beyond can still show its end at the box's edge.
 
 **What should replace it.** Aquifers, as in Minecraft: water levels
 picked per region of the underground, so caves flood by where they

@@ -2,7 +2,7 @@
 # tunnel under it lit by the sky through the shaft, and a cavern deep
 # down, dark but for a light in the player's hand.
 # Run: cargo headless scenarios/caves.txt
-camera -89 40 -65 180 -50          # over the forest, a shaft's mouth below
+camera -89 40 -65 0 -50            # over the forest, a shaft's mouth below
 settle
 timing                             # loading it all
 memory
