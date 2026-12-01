@@ -41,6 +41,7 @@ pub struct FarLandPlugin;
 impl Plugin for FarLandPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FarTiles>()
+            .init_resource::<RetiringTiles>()
             .register_type::<FarTile>()
             .add_systems(
                 Update,
@@ -65,6 +66,14 @@ impl Plugin for FarLandPlugin {
 /// The tiles of distant land the client has, by tile.
 #[derive(Resource, Default)]
 pub struct FarTiles(pub HashMap<Tile, Entity>);
+
+/// Tiles the server has dropped, still drawn until finer land covers
+/// them (so there's no hole while it comes) or [`RETIRE_SECONDS`] pass.
+#[derive(Resource, Default)]
+pub struct RetiringTiles(pub HashMap<Tile, (Entity, f32)>);
+
+/// The longest a dropped tile is still drawn, waiting for finer land.
+pub const RETIRE_SECONDS: f32 = 2.0;
 
 /// A tile of distant land: its cells, as the server sent them.
 #[derive(Component, Reflect)]
@@ -106,6 +115,8 @@ fn receive_far_land(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
     mut tiles: ResMut<FarTiles>,
+    mut retiring: ResMut<RetiringTiles>,
+    time: Res<Time>,
     content: Res<Content>,
     faces: Res<ModelFaces>,
     mut shared: Local<Option<Arc<Content>>>,
@@ -116,7 +127,10 @@ fn receive_far_land(
     for FromServer(message) in messages.read() {
         match message {
             ServerMessage::FarTile { tile, cells } => {
-                if let Some(old) = tiles.0.remove(tile) {
+                let old = (tiles.0.remove(tile))
+                    .into_iter()
+                    .chain(retiring.0.remove(tile).map(|(entity, _)| entity));
+                for old in old {
                     commands.entity(old).despawn();
                 }
                 let cells = Arc::new(cells.clone());
@@ -136,7 +150,7 @@ fn receive_far_land(
             }
             ServerMessage::FarDrop(tile) => {
                 if let Some(entity) = tiles.0.remove(tile) {
-                    commands.entity(entity).despawn();
+                    retiring.0.insert(*tile, (entity, time.elapsed_secs()));
                 }
             }
             _ => {}
@@ -259,6 +273,8 @@ fn show_far_meshes(
 fn hide_covered_pieces(
     mut commands: Commands,
     tiles: Res<FarTiles>,
+    mut retiring: ResMut<RetiringTiles>,
+    time: Res<Time>,
     map: Res<ChunkMap>,
     drawn: Query<(), With<Meshed>>,
     meshed: Query<(), With<FarPieces>>,
@@ -267,10 +283,28 @@ fn hide_covered_pieces(
     content: Res<Content>,
     faces: Res<ModelFaces>,
     mut shared: Local<Option<Arc<Content>>>,
+    newly_drawn: Query<(), Added<Meshed>>,
+    newly_meshed: Query<(), Changed<FarPieces>>,
+    mut undrawn: RemovedComponents<Meshed>,
 ) {
     if content.is_changed() {
         *shared = None;
     }
+    // Only when what covers what may have changed.
+    let changed = tiles.is_changed()
+        || !retiring.0.is_empty()
+        || !newly_drawn.is_empty()
+        || !newly_meshed.is_empty()
+        || undrawn.read().count() > 0;
+    if !changed {
+        return;
+    }
+    // Dropped a while ago: gone, covered or not.
+    let now = time.elapsed_secs();
+    let mut gone: Vec<(Tile, Entity)> = (retiring.0.iter())
+        .filter(|(_, (_, since))| now - since > RETIRE_SECONDS)
+        .map(|(tile, (entity, _))| (*tile, *entity))
+        .collect();
     let mut show = |entity: Entity, shown: bool| {
         if let Ok(mut visibility) = visibility.get_mut(entity) {
             visibility.set_if_neq(match shown {
@@ -282,8 +316,15 @@ fn hide_covered_pieces(
     for (entity, tile, pieces, meshing) in &far {
         let covered: [bool; 8] = std::array::from_fn(|piece| match tile.tile.child(piece) {
             Child::Chunk(coord) => map.get(coord).is_some_and(|chunk| drawn.contains(chunk)),
-            Child::Tile(child) => tiles.0.get(&child).is_some_and(|e| meshed.contains(*e)),
+            Child::Tile(child) => (tiles.0.get(&child))
+                .or(retiring.0.get(&child).map(|(entity, _)| entity))
+                .is_some_and(|e| meshed.contains(*e)),
         });
+        // A dropped tile goes once covered.
+        if retiring.0.contains_key(&tile.tile) && covered.iter().all(|&c| c) {
+            gone.push((tile.tile, entity));
+            continue;
+        }
         match pieces {
             FarPieces::Eighths(eighths) => {
                 for (piece, &eighth) in eighths.iter().enumerate() {
@@ -305,6 +346,11 @@ fn hide_covered_pieces(
             }
         }
     }
+    for (tile, entity) in gone {
+        if retiring.0.remove(&tile).is_some() {
+            commands.entity(entity).despawn();
+        }
+    }
 }
 
 /// Streaming isn't settled while a tile of distant land is being meshed.
@@ -321,8 +367,9 @@ fn unsettle_while_meshing(
 }
 
 /// Leaving the world, its distant land goes with it.
-fn forget_far_land(mut tiles: ResMut<FarTiles>) {
+fn forget_far_land(mut tiles: ResMut<FarTiles>, mut retiring: ResMut<RetiringTiles>) {
     tiles.0.clear();
+    retiring.0.clear();
 }
 
 #[cfg(test)]
@@ -481,17 +528,24 @@ mod tests {
             drawn += !piece_positions(&app, drawing(&app, tile, piece)).is_empty() as u32;
         }
         assert!(drawn >= 4, "{drawn} eighths drawn");
+        // Dropped: kept drawing until replaced (see below).
         send(&mut app, ServerMessage::FarDrop(tile));
         app.update();
         app.update();
         assert!(tile_entity(&app, tile).is_none());
-        assert!(app.world().get_entity(entity).is_err());
+        assert!(
+            app.world()
+                .resource::<RetiringTiles>()
+                .0
+                .contains_key(&tile)
+        );
     }
 
     /// A tile is split once finer land covers any of its eighths, and
     /// each piece is hidden where its eighth is drawn finer: a level 2
-    /// tile's under a meshed level 1 tile, a level 1 tile's under a drawn
-    /// chunk; shown again when that goes.
+    /// tile's under a level 1 tile once it's meshed (not before), a level
+    /// 1 tile's under a chunk once it's drawn (not just loaded); shown
+    /// again when that goes.
     #[test]
     fn pieces_hide_where_finer_land_is_drawn() {
         let mut app = app();
@@ -504,40 +558,92 @@ mod tests {
             level: 1,
             coord: IVec3::new(1, 0, 0),
         };
-        for tile in [coarse, fine] {
-            send(
-                &mut app,
-                ServerMessage::FarTile {
-                    tile,
-                    cells: terrain.far_tile(tile),
-                },
-            );
-        }
+        let tile_message = |tile: Tile| ServerMessage::FarTile {
+            tile,
+            cells: terrain.far_tile(tile),
+        };
+        send(&mut app, tile_message(coarse));
         mesh(&mut app);
+        // The fine tile arrives: until it's meshed, the coarse one draws
+        // its eighth.
+        send(&mut app, tile_message(fine));
+        app.update();
+        assert!(
+            app.world()
+                .get::<FarPieces>(tile_entity(&app, fine).unwrap())
+                .is_none()
+        );
+        assert!(visible(&app, coarse, 1));
         // Covered by the fine tile in its eighth 1, the coarse one splits.
         assert_eq!(coarse.child(1), Child::Tile(fine));
+        mesh(&mut app);
         mesh(&mut app);
         assert!(split(&app, coarse) && !split(&app, fine));
         assert!(!visible(&app, coarse, 1));
         assert!((0..8).filter(|&p| p != 1).all(|p| visible(&app, coarse, p)));
         assert!((0..8).all(|p| visible(&app, fine, p)));
-        // A chunk drawn under the fine tile's eighth 0.
+        // A chunk under the fine tile's eighth 0: loaded, not yet drawn,
+        // then drawn.
         let Child::Chunk(chunk) = fine.child(0) else {
             panic!("level 1's children are chunks");
         };
-        app.world_mut()
+        let cells = terrain.chunk(chunk);
+        let loaded = app
+            .world_mut()
             .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
-                spawn_chunk(&mut commands, &mut map, chunk, terrain.chunk(chunk), Meshed);
+                spawn_chunk(&mut commands, &mut map, chunk, cells.clone(), ())
             })
             .unwrap();
+        mesh(&mut app);
+        assert!(
+            !split(&app, fine) && visible(&app, fine, 0),
+            "covered by an undrawn chunk"
+        );
+        app.world_mut().entity_mut(loaded).insert(Meshed);
+        mesh(&mut app);
         mesh(&mut app);
         assert!(split(&app, fine));
         assert!(!visible(&app, fine, 0));
         assert!((1..8).all(|p| visible(&app, fine, p)));
-        // The fine tile dropped: the coarse one draws its eighth again.
-        send(&mut app, ServerMessage::FarDrop(fine));
+    }
+
+    /// A dropped tile is still drawn while what replaces it comes, and
+    /// goes once covered or after [`RETIRE_SECONDS`].
+    #[test]
+    fn dropped_tiles_wait_for_what_replaces_them() {
+        let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        let terrain = terrain();
+        let coarse = Tile {
+            level: 2,
+            coord: IVec3::new(0, 0, 0),
+        };
+        send(
+            &mut app,
+            ServerMessage::FarTile {
+                tile: coarse,
+                cells: terrain.far_tile(coarse),
+            },
+        );
+        mesh(&mut app);
+        let entity = tile_entity(&app, coarse).unwrap();
+        send(&mut app, ServerMessage::FarDrop(coarse));
         app.update();
         app.update();
-        assert!(visible(&app, coarse, 1));
+        assert!(tile_entity(&app, coarse).is_none());
+        assert!(app.world().get_entity(entity).is_ok(), "gone at once");
+        assert!(
+            app.world()
+                .resource::<RetiringTiles>()
+                .0
+                .contains_key(&coarse)
+        );
+        for _ in 0..30 {
+            app.update();
+        }
+        assert!(app.world().get_entity(entity).is_err(), "never gone");
+        assert!(app.world().resource::<RetiringTiles>().0.is_empty());
     }
 }

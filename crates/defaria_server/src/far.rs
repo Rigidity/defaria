@@ -101,7 +101,12 @@ fn send_far_land(
         if far.center != Some(center) || settings.is_changed() {
             far.center = Some(center);
             let wanted = far::wanted_columns(center, settings.surface, settings.far);
-            far.wanted = wanted.iter().copied().collect();
+            // Kept: what's wanted with the chunks' margin to spare.
+            let (surface, levels) = (settings.surface, settings.far);
+            let margin = settings.unload_margin;
+            far.wanted = far::wanted_within(center, surface, levels, margin)
+                .into_iter()
+                .collect();
             // Dropped: what the client has that's no longer wanted.
             let gone: Vec<Column> = (far.sent.keys())
                 .filter(|column| !far.wanted.contains(*column))
@@ -112,9 +117,12 @@ fn send_far_land(
                     connection.send(ServerMessage::FarDrop(tile));
                 }
             }
-            let making: HashSet<Column> = far.making.iter().map(|(column, _)| *column).collect();
+            // Made, being made or waiting to go: not made again.
+            let underway: HashSet<Column> = (far.making.iter().map(|(column, _)| *column))
+                .chain(far.made.iter().map(|(column, _)| *column))
+                .collect();
             far.queue = (wanted.into_iter())
-                .filter(|column| !far.sent.contains_key(column) && !making.contains(column))
+                .filter(|column| !far.sent.contains_key(column) && !underway.contains(column))
                 .collect();
         }
         // Made: kept for sending if still wanted.
@@ -263,5 +271,75 @@ mod tests {
             app.world().get::<FarLand>(player).unwrap().tiles_sent(),
             tiles.len()
         );
+    }
+
+    /// While the link has no room, nothing goes; moving back and forth
+    /// meanwhile makes each column once; with room again, each column's
+    /// tiles go once.
+    #[test]
+    fn nothing_goes_without_room_and_nothing_twice() {
+        let settings = StreamingSettings {
+            radius: 2,
+            above: 1,
+            below: 1,
+            surface: 3,
+            far: 2,
+            ..default()
+        };
+        let mut app = world_app(fixture().clone())
+            .resource(settings.clone())
+            .plugins(FarPlugin)
+            .build();
+        let (mut client, server) = link();
+        // A budget of a byte, all of it taken: no room.
+        client.backlog().set_budget(1);
+        client.backlog().carried(0, 1);
+        let player = app
+            .world_mut()
+            .spawn((Connection::new(server), Transform::default()))
+            .id();
+        let loader = app
+            .world_mut()
+            .spawn((
+                ChunkLoader::default(),
+                Transform::from_xyz(8.0, 40.0, 8.0),
+                ChildOf(player),
+            ))
+            .id();
+        let step = |app: &mut App, x: f32| {
+            app.world_mut()
+                .get_mut::<Transform>(loader)
+                .unwrap()
+                .translation
+                .x = x;
+            for _ in 0..100 {
+                app.update();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        for x in [8.0, 24.0, 8.0, 24.0] {
+            step(&mut app, x);
+        }
+        let far_tiles = |client: &mut defaria_core::net::ClientLink| {
+            (client.receive().into_iter())
+                .filter(|m| matches!(m, ServerMessage::FarTile { .. }))
+                .map(|m| match m {
+                    ServerMessage::FarTile { tile, .. } => tile,
+                    _ => unreachable!(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(far_tiles(&mut client).is_empty(), "sent without room");
+        let far = app.world().get::<FarLand>(player).unwrap();
+        let made: Vec<Column> = far.made.iter().map(|(column, _)| *column).collect();
+        let unique: HashSet<Column> = made.iter().copied().collect();
+        assert_eq!(made.len(), unique.len(), "made twice");
+        // Room again: each tile once.
+        client.backlog().set_budget(0);
+        step(&mut app, 24.0);
+        let sent = far_tiles(&mut client);
+        let unique: HashSet<Tile> = sent.iter().copied().collect();
+        assert!(!sent.is_empty());
+        assert_eq!(sent.len(), unique.len(), "sent twice");
     }
 }

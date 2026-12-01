@@ -109,17 +109,25 @@ pub fn radius(surface: i32, level: u8) -> i32 {
 /// nearest first. Level 1 also leaves out the columns wholly within the
 /// land's chunks that are drawn (a chunk in from the loaded edge).
 pub fn wanted_columns(center: IVec2, surface: i32, levels: u8) -> Vec<(u8, IVec2)> {
+    wanted_within(center, surface, levels, 0)
+}
+
+/// [`wanted_columns`], `margin` chunks looser each way: reaching further,
+/// and leaving out only what's further inside the finer level's reach.
+/// What a player has is kept while it's wanted this way, so walking back
+/// and forth over a chunk's edge doesn't drop land and send it again.
+pub fn wanted_within(center: IVec2, surface: i32, levels: u8, margin: i32) -> Vec<(u8, IVec2)> {
     let mut wanted = Vec::new();
     if surface <= 0 {
         return wanted;
     }
     for level in 1..=levels.min(MAX_LEVELS) {
         let size = 1 << level;
-        let reach = radius(surface, level);
+        let reach = radius(surface, level) + margin;
         let inner = match level {
             1 => surface - 2,
             _ => radius(surface, level - 1),
-        };
+        } - margin;
         // Chunk offsets from the center to a tile column's nearest and
         // furthest chunk.
         let first = (center - reach).div_euclid(IVec2::splat(size));
@@ -186,6 +194,16 @@ mod tests {
                 assert!(nearest.length_squared() <= radius(surface, level).pow(2));
             }
         }
+    }
+
+    /// With a margin, every column wanted without it is still wanted, and
+    /// more.
+    #[test]
+    fn a_margin_keeps_more() {
+        let center = IVec2::new(7, -3);
+        let tight: HashSet<_> = wanted_columns(center, 8, 3).into_iter().collect();
+        let loose: HashSet<_> = wanted_within(center, 8, 3, 2).into_iter().collect();
+        assert!(tight.is_subset(&loose) && loose.len() > tight.len());
     }
 
     /// The nearest columns come first, and there are none without the
