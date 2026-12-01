@@ -1321,6 +1321,20 @@ pub struct StatDef {
     /// What happens while it's at none. Default nothing.
     #[serde(default)]
     pub at_none: Option<AtNoneDef>,
+    /// Health comes back on its own only while this stat is above
+    /// `above` (the player is fed), using `cost` of it for each health
+    /// that comes back. Default: it has no say in health.
+    #[serde(default)]
+    pub heals: Option<HealsDef>,
+}
+
+/// How a stat lets health come back: only while it's above `above`,
+/// using `cost` of it for each health.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HealsDef {
+    pub above: f32,
+    pub cost: f32,
 }
 
 /// How much a stat changes for what a player does, beside its `rate`:

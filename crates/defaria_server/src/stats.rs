@@ -8,7 +8,9 @@
 //!   aren't hurt.
 //! - **Health comes back** on its own, [`REGEN_AMOUNT`] every
 //!   [`REGEN_INTERVAL`] seconds once a survival player hasn't been hurt
-//!   for [`REGEN_DELAY`]. (When there's hunger, it should come from food.)
+//!   for [`REGEN_DELAY`], while they're fed: while each stat with
+//!   `heals` (hunger) is above its `above`, which each health uses
+//!   `cost` of. With no such stat, it comes back for free.
 //! - **Mods' stats** (`stats/`, `content::StatKind`) change by their
 //!   `rate` once a second ([`STAT_TICK`]) for a survival player who's
 //!   alive, and by their `activity` for what it did meanwhile (sprinting,
@@ -32,7 +34,7 @@ use crate::{
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine},
-    content::Content,
+    content::{Content, Heals},
     game_mode::GameMode,
     net::{ClientMessage, ServerMessage},
     player::{Look, Player, start_pose},
@@ -258,10 +260,23 @@ fn take_damage(
     }
 }
 
+/// The stats that say when health comes back (`heals`), by id.
+fn healers(content: &Content) -> impl Iterator<Item = (&str, Heals)> {
+    (content.stats.iter()).filter_map(|kind| Some((kind.id.as_str(), kind.heals?)))
+}
+
+/// Whether the player is fed: each stat that says when health comes back
+/// is above its `above`.
+fn fed(content: &Content, stats: &Stats) -> bool {
+    healers(content).all(|(id, heals)| stats.get(id).is_some_and(|stat| stat.value > heals.above))
+}
+
 /// Health comes back to survival players a little at a time, once they
-/// haven't been hurt for a while.
+/// haven't been hurt for a while, while they're fed, using what feeds
+/// them.
 fn regenerate(
     time: Res<Time>,
+    content: Res<Content>,
     mut players: Query<(&mut Stats, &mut Hurt, Option<&GameMode>), Without<Dead>>,
 ) {
     let dt = time.delta_secs();
@@ -270,19 +285,25 @@ fn regenerate(
         let health = stats.health_stat();
         let healing = mode.is_some_and(|mode| !mode.is_creative())
             && hurt.since >= REGEN_DELAY
-            && health.value < health.max;
+            && health.value < health.max
+            && fed(&content, &stats);
         if !healing {
             hurt.regen = 0.0;
             continue;
         }
         hurt.regen += dt;
-        let mut gained = 0.0;
-        while hurt.regen >= REGEN_INTERVAL {
+        while hurt.regen >= REGEN_INTERVAL
+            && stats.health_stat().value < health.max
+            && fed(&content, &stats)
+        {
             hurt.regen -= REGEN_INTERVAL;
-            gained += REGEN_AMOUNT;
-        }
-        if gained > 0.0 {
-            stats.health_mut().change(gained);
+            // What came back, which may be less than a whole point.
+            let gained = stats.health_mut().change(REGEN_AMOUNT);
+            for (id, heals) in healers(&content) {
+                if let Some(stat) = stats.get_mut(id) {
+                    stat.change(-heals.cost * gained);
+                }
+            }
         }
     }
 }
@@ -568,6 +589,50 @@ mod tests {
             app.update();
         }
         assert_eq!(health(&app, player), MAX_HEALTH);
+    }
+
+    /// The fixture's hunger feeds health (`heals`: above 50, half a hunger
+    /// a health): health comes back only while hunger is over 50, using
+    /// it up; at 50 or below it stops. Content with no such stat heals for
+    /// free.
+    #[test]
+    fn health_comes_back_only_while_fed() {
+        let (mut app, player, _client) = app();
+        let set = |app: &mut App, health: f32, hunger_at: f32| {
+            let mut stats = app.world_mut().get_mut::<Stats>(player).unwrap();
+            stats.health_mut().value = health;
+            stats.get_mut("fixture:hunger").unwrap().value = hunger_at;
+        };
+        let frames = |seconds: f32| (seconds / 0.1).round() as usize;
+        set(&mut app, 50.0, 60.0);
+        for _ in 0..frames(REGEN_DELAY + 4.0 * REGEN_INTERVAL) + 1 {
+            app.update();
+        }
+        let healed = health(&app, player) - 50.0;
+        assert_eq!(healed, 4.0 * REGEN_AMOUNT, "fed");
+        // Half a hunger each, and the rate's 0.05 a second for 12 seconds.
+        let used = 60.0 - hunger(&app, player);
+        assert!((used - (2.0 + 0.6)).abs() < 0.11, "{used}");
+
+        // Just over the line: one point, which takes it under.
+        set(&mut app, 50.0, 50.3);
+        for _ in 0..frames(30.0) {
+            app.update();
+        }
+        assert_eq!(health(&app, player), 51.0, "fed only while over 50");
+
+        let mut content = defaria_core::content::fixture().clone();
+        for kind in &mut content.stats {
+            kind.heals = None;
+        }
+        app.insert_resource(content);
+        for _ in 0..frames(3.0) {
+            app.update();
+        }
+        assert!(
+            health(&app, player) > 50.0,
+            "no stat feeds health: for free"
+        );
     }
 
     /// At no health the player dies: they and everyone are told how. Dead,

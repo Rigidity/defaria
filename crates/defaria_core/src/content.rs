@@ -71,7 +71,7 @@ pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use sky::{MAX_DAY, Sky, SkyColors};
-pub use stat::{Activity, AtNone, Food, StatKind};
+pub use stat::{Activity, AtNone, Food, Heals, StatKind};
 pub use state_name::StateName;
 pub use support::{Support, SupportBy, SupportSide};
 

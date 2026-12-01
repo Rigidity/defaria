@@ -2206,6 +2206,7 @@ with the player.
   order: 1,
   rate: -0.05,
   activity: { sprinting: -0.1, jumping: -0.15, mining: -0.05 },
+  heals: { above: 50, cost: 0.5 },
   at_none: { damage: 1, death: "{player} starved" },
 }
 ```
@@ -2223,6 +2224,11 @@ with the player.
   survival, beside `rate`: `sprinting` each second sprinting (and
   moving), `jumping` each jump, `mining` each second mining a block.
   Negative drains it. Each is 0 unless given.
+- `heals`: health comes back on its own (a point a second, once the
+  player hasn't been hurt for 8 seconds) only while this stat is above
+  `above`, each point using `cost` of it: the player has to be fed to
+  heal. With several such stats, all must be above. With none, health
+  comes back for free. Default: the stat has no say in health.
 - `at_none`: what happens while it's at none: `damage` is the health it
   takes a second (which, like any hurt, stops health coming back for a
   while), and `death` what everyone is told if that kills the player,
