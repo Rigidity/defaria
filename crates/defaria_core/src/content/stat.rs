@@ -5,7 +5,7 @@
 
 use bevy::color::{Color, Srgba};
 
-pub use super::schema::ActivityDef as Activity;
+pub use super::schema::{ActivityDef as Activity, HealsDef as Heals};
 use super::{
     Content, qualify,
     schema::{FoodDef, StatDef},
@@ -30,6 +30,9 @@ pub struct StatKind {
     pub activity: Activity,
     /// What happens while it's at none.
     pub at_none: Option<AtNone>,
+    /// Health comes back only while it's above `above`, using `cost` of
+    /// it for each health.
+    pub heals: Option<Heals>,
 }
 
 /// What a stat at none does to the player.
@@ -111,6 +114,20 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
             return Err(format!("`activity.{name}` must be a number, not {value}"));
         }
     }
+    if let Some(heals) = def.heals {
+        if !(heals.above.is_finite() && (0.0..def.max).contains(&heals.above)) {
+            return Err(format!(
+                "`heals.above` must be from 0 to below `max`, not {}",
+                heals.above
+            ));
+        }
+        if !(heals.cost.is_finite() && heals.cost >= 0.0) {
+            return Err(format!(
+                "`heals.cost` must be 0 or more, not {}",
+                heals.cost
+            ));
+        }
+    }
     let color = Srgba::hex(&def.color)
         .map_err(|_| format!("`color`: `{}` isn't a hex color", def.color))?;
     let at_none = match &def.at_none {
@@ -137,6 +154,7 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
         rate: def.rate,
         activity,
         at_none,
+        heals: def.heals,
     })
 }
 
@@ -159,6 +177,7 @@ mod tests {
                 "stats/thirst.json5",
                 r##"{ name: "Thirst", max: 50, color: "#2040ff", order: 2, rate: -0.5,
                       activity: { sprinting: -1, jumping: 0.5 },
+                      heals: { above: 20, cost: 2 },
                       at_none: { damage: 2, death: "{player} dried up" } }"##,
             ),
             (
@@ -199,6 +218,14 @@ mod tests {
             (0.0, 0, &None)
         );
         assert_eq!(warmth.activity, Activity::default());
+        assert_eq!(warmth.heals, None);
+        assert_eq!(
+            thirst.heals,
+            Some(Heals {
+                above: 20.0,
+                cost: 2.0
+            })
+        );
         assert_eq!(warmth.color, Srgba::hex("#ff8000").unwrap().into());
     }
 
@@ -272,6 +299,14 @@ mod tests {
             (
                 r##"{ name: "X", max: 1, color: "red" }"##,
                 "`color`: `red` isn't a hex color",
+            ),
+            (
+                r##"{ name: "X", max: 10, color: "#000000", heals: { above: 10, cost: 1 } }"##,
+                "`heals.above` must be from 0 to below `max`, not 10",
+            ),
+            (
+                r##"{ name: "X", max: 10, color: "#000000", heals: { above: 1, cost: -1 } }"##,
+                "`heals.cost` must be 0 or more, not -1",
             ),
             (
                 r##"{ name: "X", max: 1, color: "#000000", at_none: { damage: -1 } }"##,

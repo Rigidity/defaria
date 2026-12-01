@@ -1,6 +1,7 @@
 // Hunger: falls slowly on its own (from full to none in about an hour and
 // a half, idle), faster sprinting, jumping and mining; at none, the
-// player starves, losing health. Food (#312) brings it back.
+// player starves, losing health. Food brings it back, and health comes
+// back only while it's over half.
 {
   name: "Hunger",
   max: 100,
@@ -8,5 +9,8 @@
   order: 1,
   rate: -0.02,
   activity: { sprinting: -0.1, jumping: -0.15, mining: -0.05 },
+  // Health comes back only while above half, using half a hunger for
+  // each health.
+  heals: { above: 50, cost: 0.5 },
   at_none: { damage: 0.5, death: "{player} starved" },
 }

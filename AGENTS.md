@@ -709,7 +709,7 @@ relative path.
   define in `stats/`, `content::StatKind`: hunger, temperature and the
   like are data). `crates/defaria_server/src/stats.rs`
   changes them: `Damage` messages take health in survival, health comes
-  back, mods' stats change at their rate and hurt at none, a player at
+  back while the player is fed (stats with `heals`), mods' stats change at their rate and hurt at none, a player at
   none is `Dead` until they respawn
   (`ClientMessage::Respawn`); `stats/fall.rs` follows each player's fall
   after every physics step and hurts them on landing. Their client is
