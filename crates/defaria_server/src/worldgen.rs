@@ -30,6 +30,7 @@ pub mod structures;
 pub mod trees;
 pub mod veins;
 
+use defaria_core::content::VEIN_REACH;
 use shape::{NEIGHBOURS, TerrainShape};
 use structures::{Placed, Settlements};
 use trees::{Forests, Part, Tree};
@@ -270,17 +271,22 @@ impl Terrain {
             origin,
             columns,
             structures: Vec::new(),
-            veins: Vec::new(),
             lowest,
         };
-        // The structures and veins reaching in.
+        // The structures reaching in.
         plan.structures = self.settled(plan.min(), plan.max(), |x, z| plan.top_height(self, x, z));
-        if !self.lodes.is_empty() {
-            plan.veins = self.lodes.reaching(plan.min(), plan.max(), |x, z| {
-                plan.height(x, z).unwrap_or_else(|| self.shape.height(x, z))
-            });
-        }
         plan
+    }
+
+    /// The veins that may reach into a planned chunk column, with its
+    /// columns' heights from the plan.
+    fn veins_in(&self, plan: &Plan) -> Vec<PlacedVein> {
+        if self.lodes.is_empty() {
+            return Vec::new();
+        }
+        self.lodes.reaching(plan.min(), plan.max(), |x, z| {
+            plan.height(x, z).unwrap_or_else(|| self.shape.height(x, z))
+        })
     }
 
     /// The trees reaching into a planned chunk column, with its columns
@@ -290,7 +296,9 @@ impl Terrain {
     }
 
     /// Below the result's `full_below`, every chunk of the chunk column
-    /// `column` the terrain fills is all its rock (`rock`), and above
+    /// `column` the terrain fills is all its rock (`rock`), but for the
+    /// veins in it (whose blocks the tracker takes to stop the sky as the
+    /// rock does), and above
     /// `empty_above` all air: what the surface tracker
     /// (`light::surface`) asks to skip generating chunks it knows the
     /// answer for.
@@ -313,14 +321,15 @@ impl Terrain {
         let Plan {
             columns,
             structures,
-            veins,
             ..
         } = &plan;
-        // Most chunks are all sky or all rock; skip the voxel loop. Trees
-        // only fill air, so an all-rock chunk has none, unless a structure
-        // sinks into it.
+        // Most chunks are all sky or all rock (but for veins); skip the
+        // voxel loop. Trees only fill air, so an all-rock chunk has none,
+        // unless a structure sinks into it.
         if origin.y + size <= plan.full_below(&self.blocks) {
-            return Chunk::filled(self.blocks.ground.rock);
+            let mut chunk = Chunk::filled(self.blocks.ground.rock);
+            self.put_veins(&mut chunk, &plan, &self.veins_in(&plan), origin);
+            return chunk;
         }
         // The trees reaching in, with the columns inside from above.
         let trees = self.trees_in(&plan);
@@ -343,19 +352,7 @@ impl Terrain {
         }
         // Veins in what they replace, before the trees, which never go
         // into the ground anyway.
-        for vein in veins {
-            let kind = &self.lodes.veins()[vein.kind].vein;
-            for &pos in &vein.blocks {
-                let local = pos - origin;
-                if inside(pos.x, pos.z)
-                    && (0..size).contains(&local.y)
-                    && chunk.fluid_at(local).is_none()
-                    && kind.replaces(chunk.at(local))
-                {
-                    chunk.set_at(local, kind.block);
-                }
-            }
-        }
+        self.put_veins(&mut chunk, &plan, &self.veins_in(&plan), origin);
         for tree in &trees {
             for &(pos, part) in &tree.parts {
                 let local = pos - origin;
@@ -392,12 +389,33 @@ impl Terrain {
         }
         chunk
     }
+    /// Puts `veins`, reaching into the chunk at `origin` of the chunk
+    /// column `plan`, in the blocks they replace there.
+    fn put_veins(&self, chunk: &mut Chunk, plan: &Plan, veins: &[PlacedVein], origin: IVec3) {
+        let size = CHUNK_SIZE as i32;
+        for vein in veins {
+            if (vein.start.y - origin.y).abs() > size + VEIN_REACH {
+                continue;
+            }
+            let kind = &self.lodes.veins()[vein.kind].vein;
+            for &pos in &vein.blocks {
+                let local = pos - origin;
+                if plan.inside(pos.x, pos.z)
+                    && (0..size).contains(&local.y)
+                    && chunk.fluid_at(local).is_none()
+                    && kind.replaces(chunk.at(local))
+                {
+                    chunk.set_at(local, kind.block);
+                }
+            }
+        }
+    }
 }
 
 /// Where the terrain fills a chunk column from: see [`Terrain::span`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
-    /// Chunks wholly below this height are all `rock`.
+    /// Chunks wholly below this height are all `rock`, but for veins.
     pub full_below: i32,
     /// Chunks wholly above this height are all air.
     pub empty_above: i32,
@@ -412,8 +430,6 @@ struct Plan {
     columns: Vec<Column>,
     /// The structures reaching in.
     structures: Vec<Placed>,
-    /// The veins that may reach in.
-    veins: Vec<PlacedVein>,
     /// The lowest of its columns' heights.
     lowest: i32,
 }
@@ -452,12 +468,11 @@ impl Plan {
         }
     }
 
-    /// Chunks wholly below this are all rock: under the soil of the
-    /// lowest column, any structure sunk into them and any vein.
+    /// Chunks wholly below this are all rock, but for the veins in it:
+    /// under the soil of the lowest column, and of any structure sunk
+    /// into them.
     fn full_below(&self, blocks: &TerrainBlocks) -> i32 {
-        let deepest = (self.structures.iter().map(Placed::bottom))
-            .chain(self.veins.iter().map(PlacedVein::bottom))
-            .min();
+        let deepest = self.structures.iter().map(Placed::bottom).min();
         (self.lowest - 1 - blocks.ground.depth).min(deepest.unwrap_or(i32::MAX))
     }
 
@@ -782,9 +797,12 @@ mod tests {
 
     /// A chunk column's span says truly where its chunks are all rock and
     /// all air, and isn't far off: the chunks between hold the surface.
+    /// Without the veins, which `deep_chunks_hold_their_veins` checks.
     #[test]
     fn spans_bound_what_chunks_hold() {
-        let terrain = terrain();
+        let mut planet = planet().clone();
+        planet.veins.clear();
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
         let size = CHUNK_SIZE as i32;
         for column in [IVec2::ZERO, IVec2::new(3, -2), IVec2::new(-40, 17)] {
             let span = terrain.span(column);
@@ -1048,6 +1066,39 @@ mod tests {
         assert!(
             in_soil > 50 && left > 50,
             "{in_soil} in the soil, {left} left"
+        );
+    }
+
+    /// Veins go down under the rock's shortcut: the chunks under the
+    /// start, down past the deepest vein, match the voxels worked out
+    /// alone, ore and all, and a span is the same with veins or without.
+    #[test]
+    fn deep_chunks_hold_their_veins() {
+        let terrain = terrain();
+        let span = terrain.span(IVec2::ZERO);
+        let mut planet = planet().clone();
+        planet.veins.clear();
+        let plain = Terrain::new(TerrainSettings::default().seed, &planet);
+        assert_eq!(plain.span(IVec2::ZERO), span);
+        let size = CHUNK_SIZE as i32;
+        let (mut ore, mut ore_under_rock) = (0, 0);
+        for y in -6..2 {
+            let coord = ChunkCoord(IVec3::new(0, y, 0));
+            let chunk = terrain.chunk(coord);
+            for (x, y, z) in Chunk::positions() {
+                let local = IVec3::new(x as i32, y as i32, z as i32);
+                let pos = coord.origin() + local;
+                let voxel = split_fluid(fixture(), terrain.voxel(pos));
+                assert_eq!((chunk.at(local), chunk.fluid_at(local)), voxel, "{pos}");
+                if voxel.0 != block("stone") && fixture().block_of(voxel.0).id == "fixture:stone" {
+                    ore += 1;
+                    ore_under_rock += (coord.origin().y + size <= span.full_below) as u32;
+                }
+            }
+        }
+        assert!(
+            ore_under_rock > 0 && ore > ore_under_rock,
+            "{ore} ore, {ore_under_rock} under the rock line"
         );
     }
 

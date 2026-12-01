@@ -1621,8 +1621,8 @@ pub struct VeinDef {
     /// How many blocks each one has: from the first to the second, 1 to
     /// 64.
     pub size: [u32; 2],
-    /// The blocks it replaces, a matcher: it goes nowhere else (not into
-    /// air, the sea or other blocks).
+    /// The blocks it replaces, a matcher: it goes nowhere else. Not air
+    /// or a fluid.
     #[schemars(extend("x-ref" = "blocks"))]
     pub replaces: MatcherDef,
 }

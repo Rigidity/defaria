@@ -2496,7 +2496,8 @@ one before it and none more than 3 blocks from where it started. Its
 blocks go only where the ground is one `replaces` matches (see
 [Matching blocks and items](#matching-blocks-and-items)): never into
 air, the sea or anything else, nor into another vein's ore unless it
-matches that too. Where veins overlap, those of a placement listed
+matches that too (a `replaces` that matches air or a fluid is an
+error). Where veins overlap, those of a placement listed
 earlier are placed first, so a later one goes into its ore only if it
 replaces that. Trees and structures go over them.
 

@@ -30,15 +30,6 @@ pub struct PlacedVein {
 }
 
 impl PlacedVein {
-    /// Its lowest voxel's height.
-    pub fn bottom(&self) -> i32 {
-        self.blocks
-            .iter()
-            .map(|pos| pos.y)
-            .min()
-            .unwrap_or(self.start.y)
-    }
-
     /// Whether it may reach the columns from `min` to `max`.
     fn reaches(&self, min: IVec2, max: IVec2) -> bool {
         let start = self.start.xz();

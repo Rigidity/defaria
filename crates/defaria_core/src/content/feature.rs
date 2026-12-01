@@ -171,6 +171,15 @@ fn bake_vein(id: &str, def: &VeinDef, namespace: &str, content: &Content) -> Res
     let size = range([low, high], 1, MAX_VEIN_SIZE).map_err(|e| format!("`size` {e}"))?;
     let replaces = matcher::block_states(&def.replaces, namespace, content)
         .map_err(|error| format!("`replaces`: {error}"))?;
+    // The generator keeps the sea in voxels' fluid, over air.
+    if let Some(&state) =
+        (replaces.iter()).find(|&&state| state.is_air() || content.state(state).fluid.is_some())
+    {
+        return Err(format!(
+            "`replaces` matches `{}`: a vein goes only into blocks, not air or fluids",
+            content.block_of(state).id
+        ));
+    }
     Ok(Vein {
         id: id.into(),
         block,

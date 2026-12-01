@@ -792,6 +792,14 @@ mod tests {
                 "`size` of 1 to 65: it's within 1 to 64",
             ),
             (vein("[1, 2]", r#""fixture:nothing""#), "`replaces`: "),
+            (
+                vein("[1, 2]", r#"{ not: "fixture:stone" }"#),
+                "`replaces` matches `air`: a vein goes only into blocks, not air or fluids",
+            ),
+            (
+                vein("[1, 2]", r#"["fixture:stone", "fixture:water"]"#),
+                "`replaces` matches `fixture:water`: a vein goes only into blocks, not air or fluids",
+            ),
         ] {
             let content = Content::from_mods(test_mods(&[("features/mine.json5", &text)]));
             assert!(
