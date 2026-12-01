@@ -1784,19 +1784,15 @@ pub struct ReachDef {
     /// Within `within` blocks of this point.
     #[serde(default)]
     pub near: Option<[f32; 3]>,
-    /// How near `near` they must be. Default 4.
-    #[serde(default = "reach_within")]
-    pub within: f32,
+    /// How near `near` they must be, with `near`. Default 4.
+    #[serde(default)]
+    pub within: Option<f32>,
     /// Lower than this height.
     #[serde(default)]
     pub below: Option<f32>,
     /// Higher than this height.
     #[serde(default)]
     pub above: Option<f32>,
-}
-
-fn reach_within() -> f32 {
-    4.0
 }
 
 /// The view from inside a fluid.

@@ -105,14 +105,16 @@ impl QuestLog {
         self.set(quest, goal, now.saturating_add(count))
     }
 
+    /// Whether every goal of `quest` is met.
+    pub fn all_met(&self, quest: &Quest) -> bool {
+        (0..quest.goals.len()).all(|goal| self.is_met(quest, goal))
+    }
+
     /// Marks done every open quest whose goals are all met, and returns
     /// them, as indices into [`Content::quests`], in order.
     pub fn finish(&mut self, content: &Content) -> Vec<usize> {
         let finished: Vec<usize> = (self.open(content))
-            .filter(|&i| {
-                let quest = &content.quests[i];
-                (0..quest.goals.len()).all(|goal| self.is_met(quest, goal))
-            })
+            .filter(|&i| self.all_met(&content.quests[i]))
             .collect();
         for &i in &finished {
             let id = &content.quests[i].id;

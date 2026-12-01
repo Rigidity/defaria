@@ -4181,3 +4181,10 @@ claims from (and could leave until there's room) is the alternative.
 Goals only count while their quest is open, and a met goal stays met,
 so a `have` goal isn't undone by putting the items down. `make` counts
 only what's crafted by hand: machines' outputs have no player to credit.
+
+A player's progress on a quest's goals is saved by position (a count per
+goal, in the quest's order), so a mod that reorders or inserts goals in
+a quest moves saved progress onto other goals. Keying counts by an `id`
+on each goal (or a fingerprint of it) would fix that, at the cost of a
+field modders write; worth it once the base game's quest line changes
+between releases while worlds keep playing.

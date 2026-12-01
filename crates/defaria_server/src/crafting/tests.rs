@@ -72,8 +72,15 @@ fn a_request_makes_its_ingredients_then_the_item() {
     // First the planks, half a second.
     assert_eq!((view.making, view.total), (items.planks, 10));
     // Planks (10 ticks), sticks (10), the pickaxe (20).
-    let ticks = run(&mut queue, content, &mut inventory, 100);
+    let mut made = Vec::new();
+    let mut ticks = 0;
+    while !queue.jobs.is_empty() && ticks < 100 {
+        queue.tick(content, &mut inventory, &mut made);
+        ticks += 1;
+    }
     assert_eq!(ticks, 40);
+    // Only what was asked for counts as made, not what it took.
+    assert_eq!(made, [(items.pickaxe, 1)]);
     assert_eq!(inventory.count(items.pickaxe), 1);
     // 4 planks made, 2 used; 4 sticks made, 2 used.
     assert_eq!(inventory.count(items.planks), 2);
@@ -280,6 +287,46 @@ fn leftovers_are_weighed_after_the_last_step() {
     }
     assert!(queue.jobs.is_empty(), "{:?}", queue.views());
     assert_eq!(inventory.count(items.pickaxe), 1);
+}
+
+/// A player's queue run on the server's systems says what it made, as
+/// it's given: the item asked for, once.
+#[test]
+fn running_the_queue_says_what_it_made() {
+    #[derive(Resource, Default)]
+    struct Heard(Vec<Crafted>);
+    let content = fixture();
+    let items = items(content);
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(content.clone())
+        .init_resource::<Heard>()
+        .add_message::<Crafted>()
+        .add_systems(
+            Update,
+            (
+                run_crafting,
+                |mut read: MessageReader<Crafted>, mut heard: ResMut<Heard>| {
+                    heard.0.extend(read.read().copied())
+                },
+            )
+                .chain(),
+        );
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    queue.request(content, &mut inventory, PICKAXE, 1, &mut 0);
+    let player = app.world_mut().spawn((inventory, queue)).id();
+    for _ in 0..45 {
+        app.update();
+    }
+    assert_eq!(
+        app.world().resource::<Heard>().0,
+        [Crafted {
+            player,
+            item: items.pickaxe,
+            count: 1
+        }]
+    );
 }
 
 /// Switching to creative cancels the queue, giving back what it took.

@@ -304,6 +304,9 @@ fn item_names<'a>(states: &[ItemState], content: &'a Content) -> Vec<&'a str> {
         .collect()
 }
 
+/// How near a `reach` goal's `near` the player must be, unless it says.
+const DEFAULT_WITHIN: f32 = 4.0;
+
 fn bake_reach(def: &ReachDef) -> Result<Reach, String> {
     if def.near.is_none() && def.below.is_none() && def.above.is_none() {
         return Err("`reach` needs `near`, `below` or `above`".into());
@@ -320,13 +323,14 @@ fn bake_reach(def: &ReachDef) -> Result<Reach, String> {
             for value in point {
                 finite(value, "near")?;
             }
-            if !(def.within.is_finite() && def.within > 0.0) {
-                return Err(format!(
-                    "`reach.within` must be more than 0, not {}",
-                    def.within
-                ));
+            let within = def.within.unwrap_or(DEFAULT_WITHIN);
+            if !(within.is_finite() && within > 0.0) {
+                return Err(format!("`reach.within` must be more than 0, not {within}"));
             }
-            Some((Vec3::from_array(point), def.within))
+            Some((Vec3::from_array(point), within))
+        }
+        None if def.within.is_some() => {
+            return Err("`reach.within` goes with `near`".into());
         }
         None => None,
     };

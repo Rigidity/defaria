@@ -192,10 +192,7 @@ fn finish_quests(
     for (player, mut log, mut inventory, mut connection) in &mut players {
         // Read first, so a log with nothing to finish isn't marked
         // changed again.
-        if !log
-            .open(&content)
-            .any(|i| all_met(&log, &content.quests[i]))
-        {
+        if !log.open(&content).any(|i| log.all_met(&content.quests[i])) {
             continue;
         }
         for i in log.finish(&content) {
@@ -213,10 +210,6 @@ fn finish_quests(
             done.write(QuestDone { player, quest: i });
         }
     }
-}
-
-fn all_met(log: &QuestLog, quest: &Quest) -> bool {
-    (0..quest.goals.len()).all(|goal| log.is_met(quest, goal))
 }
 
 /// Completes `script` goal `goal` of quest `quest` for a player, as

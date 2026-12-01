@@ -147,6 +147,10 @@ fn bad_quests_are_reported_and_left_out() {
             "`goals` 1: `reach.within` must be more than 0, not 0",
         ),
         (
+            r#"{ title: "X", goals: [{ reach: { below: 0, within: 3 } }] }"#,
+            "`goals` 1: `reach.within` goes with `near`",
+        ),
+        (
             r#"{ title: "X", goals: [{ have: "fixture:glass" }], rewards: [{ item: "nothing" }] }"#,
             "`rewards` 1: no item `test:nothing`",
         ),

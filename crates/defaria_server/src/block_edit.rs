@@ -49,7 +49,6 @@ impl Default for DropRng {
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Placed {
     pub player: Entity,
-    pub pos: IVec3,
     /// What's new in the voxel: the block, or the half it adds.
     pub block: BlockState,
 }
@@ -109,7 +108,6 @@ fn edit_blocks(
         voxels.set_block(pos, block);
         placed.write(Placed {
             player,
-            pos,
             block: added,
         });
         // The block in hand, whichever half of a voxel it went in.
