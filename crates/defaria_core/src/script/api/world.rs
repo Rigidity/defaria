@@ -62,6 +62,8 @@ pub enum Op {
     PlayerData,
     Is,
     ItemIs,
+    Player,
+    Players,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
@@ -83,7 +85,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 35] = [
+    const ALL: [Op; 37] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -103,6 +105,8 @@ impl Op {
         Op::PlayerData,
         Op::Is,
         Op::ItemIs,
+        Op::Player,
+        Op::Players,
         Op::Active,
         Op::SetActive,
         Op::Ports,
@@ -131,7 +135,14 @@ impl Op {
         !self.is_machine()
             && !matches!(
                 self,
-                Op::SetState | Op::Set | Op::Data | Op::Schedule | Op::Storage | Op::PlayerData
+                Op::SetState
+                    | Op::Set
+                    | Op::Data
+                    | Op::Schedule
+                    | Op::Storage
+                    | Op::PlayerData
+                    | Op::Player
+                    | Op::Players
             )
     }
 
@@ -144,6 +155,8 @@ impl Op {
             Op::Schedule => "block:schedule",
             Op::Storage => "storage",
             Op::PlayerData => "player.data",
+            Op::Player => "a player's methods",
+            Op::Players => "world.players",
             _ => "a machine's handle",
         }
     }
@@ -399,7 +412,7 @@ where
         let dispatch = |lua: &Lua, op: Op, pos: IVec3, args: MultiValue| {
             if op.is_read() {
                 read(lua, view, op, pos, args)
-            } else if matches!(op, Op::Data | Op::Storage | Op::PlayerData) {
+            } else if matches!(op, Op::Data | Op::Storage | Op::PlayerData | Op::Players) {
                 // Kept on the server.
                 Ok(Value::Nil)
             } else {
@@ -584,6 +597,12 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         "material_def",
         lua.create_function(|lua, id: String| {
             world_op(lua, current_serial(lua), Op::MaterialDef, IVec3::ZERO, id)
+        })?,
+    )?;
+    table.raw_set(
+        "players",
+        lua.create_function(|lua, ()| {
+            world_op(lua, current_serial(lua), Op::Players, IVec3::ZERO, ())
         })?,
     )?;
     table.raw_set(

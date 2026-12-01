@@ -1,0 +1,458 @@
+//! Players, as the server's hooks reach them: a player table's methods
+//! (`player:give`, `:take`, `:count`, `:damage`, `:teleport`, `:tell`) and
+//! `player.stats`, and `world.players()`. Each finds its player by id
+//! among those playing, so any hook can act on any player it's handed or
+//! finds. The inventory changes at once, within its weight limit (so
+//! `give` can say how many fit); damage, moving and telling are what
+//! happens to a player as the frame ends ([`PlayerActions`]), as the
+//! engine's own would.
+
+use bevy::{ecs::system::SystemParam, math::DVec3, prelude::*};
+use mlua::{Lua, MultiValue, Table, Value};
+
+use super::{PlayerView, player_table};
+use crate::{
+    script::storage::PlayerScriptData,
+    server::Connection,
+    spawn::put_player,
+    stats::{Damage, DamageCause},
+};
+use defaria_core::{
+    chat::{ChatKind, ChatLine, MAX_MESSAGE, clean_text},
+    content::{Content, ItemState, matcher::item_matches, schema::MatcherDef},
+    game_mode::{GameMode, use_up},
+    identity::PlayerId,
+    inventory::{Inventory, ItemStack},
+    net::ServerMessage,
+    player::{Look, Player, eyes},
+    script::api::matcher_from_lua,
+    stats::Stats,
+};
+
+pub(in crate::script) fn plugin(app: &mut App) {
+    app.init_resource::<PlayerActions>()
+        .add_message::<Damage>()
+        .add_systems(PostUpdate, apply_player_actions);
+}
+
+/// What a hook reaches of a player.
+type PlayerParts = (
+    Entity,
+    // A test's player may have none: it's reached only by its entity.
+    Option<&'static PlayerId>,
+    Option<&'static mut Inventory>,
+    Option<&'static mut PlayerScriptData>,
+    Option<&'static GameMode>,
+    Option<&'static Stats>,
+    Option<(&'static Transform, &'static Player, &'static Look)>,
+);
+
+/// The players hooks reach: by id, those playing.
+#[derive(SystemParam)]
+pub struct ScriptPlayers<'w, 's> {
+    players: Query<'w, 's, PlayerParts, Or<(With<PlayerId>, With<Inventory>)>>,
+    /// Left out in apps without it, such as some tests: what it would
+    /// hold is an error there.
+    actions: Option<ResMut<'w, PlayerActions>>,
+}
+
+/// What scripts did to players that happens as the frame ends: damage,
+/// moving them and telling them something, in the order they asked.
+#[derive(Resource, Debug, Default)]
+pub struct PlayerActions(Vec<(Entity, PlayerAction)>);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlayerAction {
+    Damage {
+        amount: f32,
+        cause: String,
+    },
+    /// Put their feet here.
+    Teleport(DVec3),
+    Tell(String),
+}
+
+/// The most `give` puts in at once: a unique item is an entry per copy,
+/// so a bigger count could take all the server's memory.
+const MAX_GIVE: u32 = 1 << 16;
+
+/// The longest a damage's cause may be, in characters: it's part of the
+/// death message everyone's told.
+const MAX_CAUSE: usize = 100;
+
+impl ScriptPlayers<'_, '_> {
+    /// The playing player with this id (64 hex digits), if any.
+    fn find(&self, id: &str) -> Option<Entity> {
+        let id: PlayerId = id.parse().ok()?;
+        (self.players.iter())
+            .find(|(_, player, ..)| *player == Some(&id))
+            .map(|(entity, ..)| entity)
+    }
+
+    /// Player `id`'s script data, if they're playing.
+    pub(super) fn script_data(&mut self, id: PlayerId) -> Option<Mut<'_, PlayerScriptData>> {
+        (self.players.iter_mut())
+            .find(|(_, player, ..)| *player == Some(&id))
+            .and_then(|(.., data, _, _, _)| data)
+    }
+
+    /// Uses up one `item` that `player` used, in survival: whether they
+    /// had one (or play in creative).
+    pub fn use_up(&mut self, player: Entity, item: ItemState) -> bool {
+        let Ok((_, _, inventory, _, mode, ..)) = self.players.get_mut(player) else {
+            return false;
+        };
+        let mode = mode.copied().unwrap_or_default();
+        use_up(mode, inventory.map(Mut::into_inner), item)
+    }
+
+    /// `world.players()`: a table for every player playing, in id order.
+    pub(super) fn list(&self, lua: &Lua) -> mlua::Result<Value> {
+        let mut views: Vec<PlayerView> = (self.players.iter())
+            .filter_map(|(_, id, _, _, mode, _, body)| Some((*id?, mode, body)))
+            .map(|(id, mode, body)| PlayerView {
+                id: Some(id),
+                pos: body.map_or(Vec3::ZERO, |(t, p, l)| eyes(t, p, l).translation),
+                look: body.map_or(Vec3::NEG_Z, |(t, p, l)| *eyes(t, p, l).forward()),
+                mode: mode.copied().unwrap_or_default(),
+                sneaking: body.is_some_and(|(_, player, _)| player.sneaking),
+                target: None,
+            })
+            .collect();
+        views.sort_by_key(|view| view.id.map(|id| id.0));
+        let list = lua.create_table()?;
+        for view in &views {
+            list.raw_push(player_table(lua, view)?)?;
+        }
+        Ok(Value::Table(list))
+    }
+
+    /// A player table's method or field: `args` are the player's id, what's
+    /// asked for (`"give"`, `"stats"`, ...) and the script's arguments.
+    pub(super) fn op(
+        &mut self,
+        lua: &Lua,
+        content: &Content,
+        args: MultiValue,
+    ) -> mlua::Result<Value> {
+        let mut args = args.into_iter();
+        let mut arg = move || args.next().unwrap_or(Value::Nil);
+        let id: String = lua.unpack(arg())?;
+        let what: String = lua.unpack(arg())?;
+        let Some(entity) = self.find(&id) else {
+            return match what.as_str() {
+                // Someone who's left has nothing to read.
+                "stats" | "count" => Ok(Value::Nil),
+                _ => Err(mlua::Error::runtime(format!(
+                    "`player:{what}`: that player isn't playing"
+                ))),
+            };
+        };
+        let Ok((_, _, inventory, _, _, stats, _)) = self.players.get_mut(entity) else {
+            return Ok(Value::Nil);
+        };
+        Ok(match what.as_str() {
+            "stats" => {
+                let Some(stats) = stats else {
+                    return Ok(Value::Nil);
+                };
+                let table = lua.create_table()?;
+                for (id, stat) in stats.iter() {
+                    let entry = lua.create_table()?;
+                    entry.raw_set("value", stat.value)?;
+                    entry.raw_set("max", stat.max)?;
+                    table.raw_set(id, entry)?;
+                }
+                table.set_readonly(true);
+                Value::Table(table)
+            }
+            "give" => {
+                let id = arg();
+                let count = count(lua, arg())?;
+                if count > MAX_GIVE {
+                    return Err(mlua::Error::runtime(format!(
+                        "`player:give` gives at most {MAX_GIVE} at once"
+                    )));
+                }
+                let item = item_state(lua, content, id, arg_values(lua, arg())?.as_ref())?;
+                let mut inventory = inventory.ok_or_else(no_inventory)?;
+                let refused = inventory.add(content, ItemStack::new(item, count));
+                Value::Integer((count - refused.map_or(0, |stack| stack.count)) as i64)
+            }
+            "take" => {
+                let first = arg();
+                let count = count(lua, arg())?;
+                let matcher = matcher(lua, first, arg())?;
+                let mut inventory = inventory.ok_or_else(no_inventory)?;
+                let states = held(content, &inventory, &matcher)?;
+                let total: u64 = states.iter().map(|&s| inventory.count(s) as u64).sum();
+                if total < count as u64 {
+                    return Ok(Value::Boolean(false));
+                }
+                // The latest first, as the inventory takes.
+                let mut left = count;
+                for state in states.into_iter().rev() {
+                    let taken = left.min(inventory.count(state));
+                    inventory.remove(state, taken);
+                    left -= taken;
+                }
+                Value::Boolean(true)
+            }
+            "count" => {
+                let first = arg();
+                let matcher = matcher(lua, first, arg())?;
+                let Some(inventory) = inventory else {
+                    return Ok(Value::Integer(0));
+                };
+                let states = held(content, &inventory, &matcher)?;
+                let total: u64 = states.iter().map(|&s| inventory.count(s) as u64).sum();
+                Value::Integer(total.min(i64::MAX as u64) as i64)
+            }
+            "damage" => {
+                let amount: f64 = lua.unpack(arg())?;
+                if !(amount.is_finite() && amount > 0.0) {
+                    return Err(mlua::Error::runtime(
+                        "`player:damage` takes an amount above 0",
+                    ));
+                }
+                let cause: Option<String> = lua.unpack(arg())?;
+                let cause = clean_text(cause.as_deref().unwrap_or("died"));
+                let cause: String = cause.chars().take(MAX_CAUSE).collect();
+                self.act(
+                    entity,
+                    PlayerAction::Damage {
+                        amount: amount as f32,
+                        cause,
+                    },
+                )?
+            }
+            "teleport" => {
+                let Value::Vector(pos) = arg() else {
+                    return Err(mlua::Error::runtime("`player:teleport` takes a vector"));
+                };
+                let feet = DVec3::new(pos.x() as f64, pos.y() as f64, pos.z() as f64);
+                if !feet.is_finite() || feet.abs().max_element() > (1 << 30) as f64 {
+                    return Err(mlua::Error::runtime(
+                        "`player:teleport` takes a position at most 2^30 from the origin",
+                    ));
+                }
+                self.act(entity, PlayerAction::Teleport(feet))?
+            }
+            "tell" => {
+                let text: String = lua.unpack(arg())?;
+                let text = clean_text(&text);
+                if text.chars().count() > MAX_MESSAGE {
+                    return Err(mlua::Error::runtime(format!(
+                        "`player:tell` takes at most {MAX_MESSAGE} characters"
+                    )));
+                }
+                self.act(entity, PlayerAction::Tell(text))?
+            }
+            _ => return Err(mlua::Error::runtime(format!("a player has no `{what}`"))),
+        })
+    }
+
+    /// Queues `action` for `entity`, for the end of the frame.
+    fn act(&mut self, entity: Entity, action: PlayerAction) -> mlua::Result<Value> {
+        let actions = self
+            .actions
+            .as_deref_mut()
+            .ok_or_else(|| mlua::Error::runtime("players can't be changed here"))?;
+        actions.0.push((entity, action));
+        Ok(Value::Nil)
+    }
+}
+
+fn no_inventory() -> mlua::Error {
+    mlua::Error::runtime("that player has no inventory")
+}
+
+/// A count a script gave: a whole number, 0 or more.
+fn count(lua: &Lua, value: Value) -> mlua::Result<u32> {
+    let n: f64 = lua.unpack(value)?;
+    if n.fract() != 0.0 || !(0.0..=u32::MAX as f64).contains(&n) {
+        return Err(mlua::Error::runtime(format!(
+            "a count is a whole number from 0 to {}",
+            u32::MAX
+        )));
+    }
+    Ok(n as u32)
+}
+
+/// Property values a script gave (`{ head = "defaria:iron" }`), if any,
+/// as text.
+fn arg_values(lua: &Lua, value: Value) -> mlua::Result<Option<Vec<(String, String)>>> {
+    let Some(table): Option<Table> = lua.unpack(value)? else {
+        return Ok(None);
+    };
+    let mut values = Vec::new();
+    for pair in table.pairs::<String, Value>() {
+        let (name, value) = pair?;
+        let text = match value {
+            Value::Boolean(b) => b.to_string(),
+            Value::Integer(n) => n.to_string(),
+            Value::Number(n) if n.fract() == 0.0 => (n as i64).to_string(),
+            Value::String(text) => text.to_str()?.to_string(),
+            other => {
+                return Err(mlua::Error::runtime(format!(
+                    "property `{name}` can't be a {}",
+                    other.type_name()
+                )));
+            }
+        };
+        values.push((name, text));
+    }
+    Ok(Some(values))
+}
+
+/// What `take` and `count` match: a matcher as mod files write them (an
+/// id, a `#tag`, a table, a list), or an id with property values `when`.
+fn matcher(lua: &Lua, first: Value, when: Value) -> mlua::Result<MatcherDef> {
+    let value = match when {
+        Value::Nil => first,
+        Value::Table(when) if matches!(first, Value::String(_)) => {
+            let table = lua.create_table()?;
+            table.raw_set("item", first)?;
+            table.raw_set("when", when)?;
+            Value::Table(table)
+        }
+        _ => {
+            return Err(mlua::Error::runtime(
+                "`when` goes with an item's id: `player:count(\"defaria:ingot\", { metal = ... })`",
+            ));
+        }
+    };
+    matcher_from_lua(value)
+}
+
+/// The item states in `inventory` that `matcher` matches, in the order
+/// of its entries, each once.
+fn held(
+    content: &Content,
+    inventory: &Inventory,
+    matcher: &MatcherDef,
+) -> mlua::Result<Vec<ItemState>> {
+    let mut states: Vec<ItemState> = Vec::new();
+    for stack in inventory.entries() {
+        if !states.contains(&stack.item)
+            && item_matches(matcher, "", content, stack.item).map_err(mlua::Error::runtime)?
+        {
+            states.push(stack.item);
+        }
+    }
+    Ok(states)
+}
+
+/// The states of item `id` whose property values include `when`'s (all
+/// of them, with no `when`).
+fn matching(
+    content: &Content,
+    id: &str,
+    when: Option<&Vec<(String, String)>>,
+) -> mlua::Result<Vec<ItemState>> {
+    let item = content
+        .item(id)
+        .ok_or_else(|| mlua::Error::runtime(format!("there's no item `{id}`")))?;
+    if let Some(when) = when {
+        for (name, _) in when {
+            if !item.properties.iter().any(|p| &p.name == name) {
+                return Err(mlua::Error::runtime(format!(
+                    "item `{id}` has no property `{name}`"
+                )));
+            }
+        }
+    }
+    Ok((item.first_state..item.first_state + item.state_count)
+        .map(ItemState)
+        .filter(|&state| {
+            let info = content.item_state(state);
+            when.is_none_or(|when| {
+                info.is_some_and(|info| when.iter().all(|pair| info.values.contains(pair)))
+            })
+        })
+        .collect())
+}
+
+/// Item `id` with the property values `values` sets (the rest its
+/// default's).
+fn item_state(
+    lua: &Lua,
+    content: &Content,
+    id: Value,
+    values: Option<&Vec<(String, String)>>,
+) -> mlua::Result<ItemState> {
+    let id: String = lua.unpack(id)?;
+    let item = content
+        .item(&id)
+        .ok_or_else(|| mlua::Error::runtime(format!("there's no item `{id}`")))?;
+    let Some(values) = values else {
+        return Ok(item.default_state());
+    };
+    let default = content
+        .item_state(item.default_state())
+        .map(|info| info.values.clone())
+        .unwrap_or_default();
+    let mut wanted = default;
+    for (name, value) in values {
+        let property = item
+            .properties
+            .iter()
+            .find(|p| &p.name == name)
+            .ok_or_else(|| mlua::Error::runtime(format!("item `{id}` has no property `{name}`")))?;
+        if !property.values.contains(value) {
+            return Err(mlua::Error::runtime(format!(
+                "item `{id}`'s `{name}` can't be `{value}`: it's one of {}",
+                property.values.join(", ")
+            )));
+        }
+        if let Some(slot) = wanted.iter_mut().find(|(n, _)| n == name) {
+            slot.1 = value.clone();
+        }
+    }
+    matching(content, &id, Some(&wanted))?
+        .first()
+        .copied()
+        .ok_or_else(|| mlua::Error::runtime(format!("item `{id}` has no such state")))
+}
+
+/// Does what scripts asked for players this frame: damage (a `Damage`),
+/// moving them (`put_player`) and telling them (a chat line).
+fn apply_player_actions(
+    mut actions: ResMut<PlayerActions>,
+    mut damage: MessageWriter<Damage>,
+    mut connections: Query<&mut Connection>,
+    players: Query<&Player>,
+    mut commands: Commands,
+) {
+    for (entity, action) in actions.0.drain(..) {
+        match action {
+            PlayerAction::Damage { amount, cause } => {
+                damage.write(Damage {
+                    target: entity,
+                    amount,
+                    cause: DamageCause::Script(cause),
+                });
+            }
+            PlayerAction::Teleport(feet) => {
+                let flying = players.get(entity).is_ok_and(|player| player.flying);
+                commands
+                    .entity(entity)
+                    .queue_silenced(move |mut entity: EntityWorldMut| {
+                        put_player(&mut entity, feet, flying, None);
+                    });
+            }
+            PlayerAction::Tell(text) => {
+                if let Ok(mut connection) = connections.get_mut(entity) {
+                    connection.send(ServerMessage::Chat(ChatLine {
+                        kind: ChatKind::Notice,
+                        from: None,
+                        text,
+                    }));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

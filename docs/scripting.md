@@ -163,6 +163,7 @@ variable and using it in a later call is an error.
 | `world.item_def(id)` | What an item is: `{ id, name, block, script, tags }`, `block` the id of the block it places and `tags` a list (a block's item has its block's tags too), or nil if there's no such item. |
 | `world.item_is(item, matcher)` | Whether an item (a table as hooks are given, `{ id, state }`, or an id for its default state) is one a matcher matches, written as in mod files ("Matching blocks and items" in `docs/modding.md`), as a Lua string or table: `world.item_is(item, "#fuel")`, `world.item_is(item, { item = "defaria:planks", when = { wood = "defaria:oak" } })`. Ids name their mod. `not` is a Lua keyword, so it's written `{ ["not"] = ... }`. A tag or id no mod has doesn't match (it's no error), so a script can ask about other mods' content; a malformed matcher is an error. |
 | `world.material_def(id)` | What a material is: `{ id, name, tags, stats }`, `tags` a list and `stats` its stats by name (`hardness`, `weight` and its own), or nil if there's no such material. |
+| `world.players()` | Every player playing, as [player](#players-and-items) tables, in order of their ids. On a client, nil. |
 | `world.time()` | The world's time: `{ ticks, day, time, daylight }`. `ticks` count 20 a second of play (they stop while the game is paused, and only go forward), `day` is which day it is from 1, `time` the time of day from 0 up to 1 (0 midnight, 0.5 noon), and `daylight` how bright the sky's light is then, 0 to 1 (the luminance of the planet's sky light colour; see "Days and the sky" in `docs/modding.md`). Something that runs on sunlight goes by `daylight` as well as its sky light level, which is the same by night as by day: `light.sky / 15 * world.time().daylight`. |
 | `world.faces` | The six faces' names: `up`, `down`, `north`, `south`, `east`, `west`. |
 
@@ -176,6 +177,26 @@ key; see `docs/world-format.md`), so a script can keep it, and which
 block they look at (a handle, or nil; always nil in `on_message`), with
 `face`, the face of it they look at, and `data`, what the mod keeps for
 them ([Data](#data)). `item` is `{ id, name, state }`.
+
+On the server, a hook can act on any player it's handed, or finds with
+`world.players()`:
+
+| | |
+|---|---|
+| `player.stats` | Their stats by id, each `{ value, max }`: `player.stats.health.value`, and a mod's (`stats/`) by its id, `player.stats["defaria:hunger"]`. Read-only. |
+| `player:give(id, count, properties?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
+| `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. Returns whether it did. |
+| `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches. |
+| `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
+| `player:teleport(pos)` | Puts their feet at `pos`, a vector. |
+| `player:tell(text)` | Shows them a line in chat (at most 256 characters). |
+
+The inventory changes at once. Damage, moving and telling happen as the
+frame ends, in the order they were asked for, if the player is still
+there. Unlike `data`, what a hook does to players stands even if the
+hook fails afterwards, as a message it sent does. A player who's left can't be acted on: their methods are an error,
+and `stats` and `count` are nil.
+
 
 ### Data
 

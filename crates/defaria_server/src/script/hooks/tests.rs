@@ -16,7 +16,8 @@ use crate::{
 use defaria_core::{
     block_entity::Value,
     content::load::{ModFiles, order},
-    inventory::ItemStack,
+    game_mode::GameMode,
+    inventory::{Inventory, ItemStack},
     script::{ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods},
     world::{Chunk, ChunkCoord, Voxels},
