@@ -55,6 +55,8 @@ pub struct UiTheme {
     pub energy: Color,
     /// A bar of how far along something is.
     pub progress: Color,
+    /// The player's health bar, and the flash when they're hurt.
+    pub health: Color,
 }
 
 impl Default for UiTheme {
@@ -94,6 +96,7 @@ impl Default for UiTheme {
             field_focused: Color::srgb(0.95, 0.85, 0.35),
             energy: Color::srgb(0.95, 0.78, 0.2),
             progress: Color::srgb(0.85, 0.85, 0.85),
+            health: Color::srgb(0.82, 0.2, 0.2),
         }
     }
 }

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use defaria_core::{
-    player::{EYE_HEIGHT, Look, START_POSITION, START_TARGET, feet_below, local_player},
+    player::{local_player, start_pose},
     streaming::StreamingStatus,
     world::ChunkMap,
 };
@@ -51,11 +51,10 @@ pub struct WorldsFolder(pub PathBuf);
 
 /// The local player, where new players start, looking at where they look.
 fn spawn_the_local_player(mut commands: Commands) {
-    let eyes = Transform::from_translation(START_POSITION).looking_at(START_TARGET, Vec3::Y);
-    let feet = feet_below(START_POSITION.as_dvec3(), EYE_HEIGHT);
+    let (feet, look) = start_pose();
     commands.spawn((
         Name::new("Player"),
-        local_player(feet, Look::from_rotation(eyes.rotation)),
+        local_player(feet, look),
         DespawnOnExit(GameState::Playing),
     ));
 }

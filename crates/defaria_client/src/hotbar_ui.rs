@@ -131,13 +131,31 @@ struct ActiveItemName(f32);
 pub const BOTTOM: f32 = 12.0;
 const NAME_GAP: f32 = 8.0;
 
-/// How much of the bottom of the window the hotbar and its item name take
-/// up, in logical pixels, so screens can leave it uncovered.
+/// The height of the row just above the hotbar that the HUD puts the
+/// player's stats in ([`AboveHotbar`]), in logical pixels.
+pub const ABOVE_HOTBAR_HEIGHT: f32 = 22.0;
+
+/// How much of the bottom of the window the hotbar, the row above it and
+/// its item name take up, in logical pixels, so screens can leave it
+/// uncovered.
 pub fn hotbar_height(theme: &UiTheme) -> f32 {
     // A line of text is about 1.2 times its font size.
     let name = theme.title_font_size * 1.2;
-    BOTTOM + theme.slot_size + 2.0 * theme.slot_gap + NAME_GAP + name
+    BOTTOM + theme.slot_size + 2.0 * theme.slot_gap + 2.0 * NAME_GAP + ABOVE_HOTBAR_HEIGHT + name
 }
+
+/// How wide the hotbar is, in logical pixels.
+pub fn hotbar_width(theme: &UiTheme) -> f32 {
+    let slots = HOTBAR_SLOTS as f32;
+    slots * theme.slot_size + (slots - 1.0) * theme.slot_gap + 2.0 * theme.slot_gap
+}
+
+/// The row just above the hotbar, as wide as it and
+/// [`ABOVE_HOTBAR_HEIGHT`] tall, below the item name: where the HUD shows
+/// the player's stats (`stats_hud`), which spawns them in it and hides it
+/// when there are none to show. (Screens leave room for it either way.)
+#[derive(Component, Debug, Clone, Copy)]
+pub struct AboveHotbar;
 
 /// The hotbar's root node.
 #[derive(Component, Debug, Clone, Copy)]
@@ -179,6 +197,16 @@ fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
                 theme.title_font(),
                 TextColor(Color::NONE),
                 name_shadow(0.0),
+            ));
+            root.spawn((
+                AboveHotbar,
+                Node {
+                    width: px(hotbar_width(&theme)),
+                    height: px(ABOVE_HOTBAR_HEIGHT),
+                    column_gap: px(theme.slot_gap),
+                    ..default()
+                },
+                Pickable::IGNORE,
             ));
             root.spawn((
                 Node {

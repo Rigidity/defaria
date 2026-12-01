@@ -1,0 +1,150 @@
+//! Health through the whole game: falls hurt a survival player, the HUD
+//! shows it, a fall too far kills them, and Respawn brings them back.
+
+use bevy::prelude::*;
+use defaria_client::{
+    death::{DeathScreen, RespawnButton},
+    hotbar_ui::AboveHotbar,
+    stats_hud::StatBar,
+    ui::Bar,
+};
+use defaria_core::game_mode::GameMode;
+use defaria_core::{
+    physics::Body,
+    player::{LocalPlayer, Player, start_pose},
+    stats::{MAX_HEALTH, Stats},
+};
+use defaria_server::{inventory::player::NewPlayerMode, stats::Dead};
+
+use crate::headless::{Script, run_more, server, settle, test_game};
+
+/// The server's player's health, and whether it's dead.
+fn server_health(app: &mut App) -> (f32, bool) {
+    let world = server(app);
+    let mut players = world.query_filtered::<(&Stats, Has<Dead>), With<Player>>();
+    let (stats, dead) = players.single(world).unwrap();
+    (stats.health(), dead)
+}
+
+/// The local player's health, as the client was told.
+fn client_health(app: &mut App) -> f32 {
+    let mut players = app
+        .world_mut()
+        .query_filtered::<&Stats, With<LocalPlayer>>();
+    players.single(app.world()).unwrap().health()
+}
+
+/// The health bar's fill, and whether its row shows.
+fn health_bar(app: &mut App) -> (f32, bool) {
+    let world = app.world_mut();
+    let shown = world
+        .query_filtered::<&Node, With<AboveHotbar>>()
+        .single(world)
+        .unwrap()
+        .display
+        != Display::None;
+    let mut bars = world.query_filtered::<&Bar, With<StatBar>>();
+    (bars.single(world).unwrap().fraction, shown)
+}
+
+fn death_screens(app: &mut App) -> usize {
+    let mut screens = app.world_mut().query::<&DeathScreen>();
+    screens.iter(app.world()).count()
+}
+
+/// Drops the player from `height` blocks above a stone platform in the
+/// air (its top at y 101), in survival.
+fn drop_from(app: &mut App, height: f32) {
+    run_more(
+        app,
+        &format!(
+            "camera 41.5 {} 41.5 0 0\nwait 240",
+            101.0 + defaria_core::player::EYE_HEIGHT as f32 + height
+        ),
+    );
+}
+
+#[test]
+fn falls_hurt_and_a_long_one_kills() {
+    let mut app = test_game(Script::parse("camera 41.5 112.62 41.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 36 100 36 46 100 46 stone\nwait 2\nhold MouseLeft 1  # lock the cursor\nwait 1",
+    );
+    // No bar in creative (where `camera` leaves the player flying).
+    drop_from(&mut app, 30.0);
+    assert_eq!(server_health(&mut app), (MAX_HEALTH, false));
+    assert!(!health_bar(&mut app).1, "no bar in creative");
+
+    run_more(&mut app, "hold KeyC 1\nwait 2");
+    // Ten blocks: five past the five that are safe, three each.
+    drop_from(&mut app, 10.0);
+    assert_eq!(server_health(&mut app), (MAX_HEALTH - 15.0, false));
+    assert_eq!(client_health(&mut app), MAX_HEALTH - 15.0);
+    let (fraction, shown) = health_bar(&mut app);
+    assert!(shown);
+    assert!((fraction - 0.85).abs() < 1e-6, "{fraction}");
+    // Five is safe.
+    drop_from(&mut app, 5.0);
+    assert_eq!(server_health(&mut app).0, MAX_HEALTH - 15.0);
+
+    // Too far: dead, and shown it.
+    drop_from(&mut app, 40.0);
+    assert_eq!(server_health(&mut app), (0.0, true));
+    assert_eq!(death_screens(&mut app), 1);
+
+    // Respawn: on the ground where players start (far below where their
+    // eyes start), whole, and still whole once they've landed.
+    let at = {
+        let mut buttons = app
+            .world_mut()
+            .query_filtered::<&UiGlobalTransform, With<RespawnButton>>();
+        buttons.single(app.world()).unwrap().translation
+    };
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 1\nhold MouseLeft 1\nwait 300",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(death_screens(&mut app), 0);
+    assert_eq!(server_health(&mut app), (MAX_HEALTH, false));
+    assert_eq!(client_health(&mut app), MAX_HEALTH);
+    let (start, _) = start_pose();
+    let world = server(&mut app);
+    let mut bodies = world.query_filtered::<&Body, With<Player>>();
+    let body = bodies.single(world).unwrap();
+    assert!(body.on_ground, "landed");
+    assert!(
+        body.position.xz().distance(start.xz()) < 1.0,
+        "{} isn't where players start",
+        body.position
+    );
+    assert!(
+        body.position.y < start.y - 10.0,
+        "{} is on the ground, well below where the start's eyes are",
+        body.position
+    );
+}
+
+/// A new player in survival starts on the ground where players start,
+/// whole, not in the air above it.
+#[test]
+fn a_new_survival_player_starts_on_the_ground() {
+    let mut app = test_game(Script::parse("wait 300").unwrap());
+    // The integrated server takes it from the game as it starts.
+    app.insert_resource(NewPlayerMode(GameMode::Survival));
+    settle(&mut app);
+    run_more(&mut app, "wait 300");
+    assert_eq!(server_health(&mut app), (MAX_HEALTH, false));
+    let (start, _) = start_pose();
+    let world = server(&mut app);
+    let mut players = world.query_filtered::<(&Body, &GameMode), With<Player>>();
+    let (body, mode) = players.single(world).unwrap();
+    assert_eq!(*mode, GameMode::Survival);
+    assert!(body.on_ground, "landed");
+    assert!(body.position.xz().distance(start.xz()) < 1.0);
+    assert!(body.position.y < start.y - 10.0, "{}", body.position);
+}

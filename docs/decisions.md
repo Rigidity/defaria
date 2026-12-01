@@ -3,6 +3,62 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Health is the first stat; dying keeps everything (2026-11-30)
+
+**Context.** Survival had no way to fail: falls didn't hurt and nothing
+could kill a player. The design wants health, then hunger, temperature,
+radiation, air and the like ("Survival" in the design notes), each a
+hazard a planet brings and gear protects against.
+
+**Decision.** A player has `Stats` (`defaria_core::stats`): a value and
+a most for each `StatKind`, of which there is one, health (100). The
+server changes them (`defaria_server::stats`), sends them to the player's
+client when they change, and saves them in the player's file; the HUD
+draws a bar for each kind above the hotbar, two to a row, in survival.
+Damage is a `Damage` message anything can send; only falls and the
+`health` command do now. A fall past 5 blocks takes 3 a block, so about
+39 blocks kills, counted from the highest point since the player last
+stood, could fly (creative) or was in a fluid at least a quarter of its
+height deep. Health comes back by itself, 1 a second after 8 seconds
+unhurt. At no health a player dies: everyone is told how, their screen
+says so, and **Respawn** brings them back where new players start, full,
+with everything they carried. New and respawning players are put on the
+ground at the start once it loads (`defaria_server::spawn`): where
+their body comes to rest, dropped from the first place with room at or
+above the start, or on the top of a fluid on the way down; their falls
+don't count until then, and with no ground within reach they wait.
+
+**What's wrong with it.**
+- The numbers (most health, the safe fall, damage a block, regeneration)
+  are Rust constants, not data: a mod can't change them, a planet's
+  gravity doesn't change falls, and gear can't raise the most or soften
+  a landing.
+- Health comes back for free. With hunger it should cost food, as
+  Minecraft's does.
+- Dying costs nothing: what the player carried stays with them, since
+  there are no dropped items to leave behind. And they respawn where new
+  players start, not at a bed or a base.
+- The start is a fixed place, and its ground is whatever is under it:
+  the top of a tree or a pillar someone built, or the sea's top, where
+  the player then sinks (and in lava, once lava hurts, would die). A
+  world should pick a spawn point that suits a new player, and
+  remember it.
+- A player saved dead is told only that they died, not how: the cause
+  isn't saved.
+- Only falls hurt. Lava, drowning, creatures and the planets' hazards
+  will each send `Damage`, and scripts can't yet (no `player:damage`).
+- A stat is a value from nothing to a most. Temperature is a range with
+  harm at both ends; it'll need a least, or a stat that isn't a bar.
+
+**What should replace it.** Stats configured as data (their most and how
+they change, per planet where the planet decides, like its gravity),
+gear that changes them, health coming back from food once there's
+hunger, items dropped on death to go back for, respawn points, and a
+script hook to hurt or heal.
+
+**When to revisit.** When the second stat (hunger) arrives, or the first
+hazard other than falling (lava, a planet's heat).
+
 ## Recipes are tagged, and the player crafts the `hand` ones (2026-11-30)
 
 **Context.** Recipes had one `type`, which one kind of machine ran, and

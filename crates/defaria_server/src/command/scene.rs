@@ -14,8 +14,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, ItemStack},
     machine::{Slots, Tanks},
-    physics::Body,
-    player::{EYE_HEIGHT, Player, put_eyes},
+    player::{EYE_HEIGHT, Player, feet_below},
     world::{VoxelBlock, VoxelFluid, Voxels},
 };
 
@@ -279,26 +278,13 @@ pub(super) fn give_items(
 
 /// Puts `player`'s eyes at `eyes`, standing (and flying, so it stays
 /// there). Its client learns it from the next move it's told of.
-pub(super) fn teleport(
-    In((player, eyes)): In<(Entity, Vec3)>,
-    mut players: Query<(
-        &mut Body,
-        &mut Player,
-        &mut Transform,
-        Option<&mut crate::server::PlayerInputs>,
-    )>,
-) -> Result<(), String> {
-    let (mut body, mut state, mut transform, inputs) = players
-        .get_mut(player)
-        .map_err(|_| "tp: there's no player".to_string())?;
-    state.flying = true;
-    state.eye_height = EYE_HEIGHT;
-    state.previous_eye_height = EYE_HEIGHT;
-    state.drawn_eye_height = EYE_HEIGHT;
-    body.velocity = default();
-    put_eyes(eyes.as_dvec3(), EYE_HEIGHT, &mut body, &mut transform);
-    if let Some(mut inputs) = inputs {
-        inputs.moved_now();
-    }
+pub(super) fn teleport(world: &mut World, player: Entity, eyes: Vec3) -> Result<(), String> {
+    let mut entity = world
+        .get_entity_mut(player)
+        .ok()
+        .filter(|entity| entity.contains::<Player>())
+        .ok_or("tp: there's no player")?;
+    let feet = feet_below(eyes.as_dvec3(), EYE_HEIGHT);
+    crate::spawn::put_player(&mut entity, feet, true, None);
     Ok(())
 }

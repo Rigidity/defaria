@@ -302,10 +302,17 @@ fn execute(
         }
         ServerCommand::Teleport(eyes) => {
             let player = source.player("tp")?;
-            world
-                .run_system_cached_with(scene::teleport, (player, eyes))
-                .map_err(|error| error.to_string())??;
+            scene::teleport(world, player, eyes)?;
             format!("teleported to {} {} {}", eyes.x, eyes.y, eyes.z)
+        }
+        ServerCommand::Health(None) => {
+            let player = source.player("health")?;
+            crate::stats::report_health(world, player)?
+        }
+        ServerCommand::Health(Some(amount)) => {
+            let player = source.player("health")?;
+            let now = crate::stats::set_health(world, player, amount)?;
+            format!("health set to {now}")
         }
         ServerCommand::RandomTicks(per_chunk) => {
             world

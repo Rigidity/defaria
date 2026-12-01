@@ -5,10 +5,13 @@
 //!   placing one uses it up (and needs one to place), and what's carried is
 //!   capped by weight. A fluid's block (water, lava) isn't placed at all:
 //!   that would make fluid from nothing, so fluid comes only from
-//!   containers (a bucket, see `fluid_container`) and the terrain.
+//!   containers (a bucket, see `fluid_container`) and the terrain. Falls
+//!   and other damage take health, and a player with none dies (see
+//!   `stats`).
 //! - **Creative**: flying (double-tap Space), breaking gives nothing, placing uses nothing up (the
 //!   hotbar places its items whether you have any or not), there's no
-//!   weight limit, and the inventory screen has the catalog of every item.
+//!   weight limit, nothing hurts, and the inventory screen has the
+//!   catalog of every item.
 //!
 //! The mode is a component of the player ([`GameMode`]), saved with them;
 //! anything without one plays as in creative, the default. The rules for

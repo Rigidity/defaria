@@ -111,11 +111,12 @@ player and on any server.
 
 ```json5
 {
-  format: 4,          // this file's format
+  format: 5,          // this file's format
   name: "Player",     // what they were called, for people reading this
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
-  // a player who's never been anywhere.
+  // a player who's never been anywhere, or who left before they were put
+  // on the ground where players start.
   position: {
     feet: [64.5, 54.38, 92.5],
     flying: false,
@@ -133,6 +134,9 @@ player and on any server.
     // Two more, each holding 600 thousandths of a block of water.
     { item: "defaria:bucket", count: 2, fluid: { fluid: "defaria:water", amount: 600 } },
   ],
+  // Their stats, by kind: how much of each they have. A kind left out is
+  // full. At no health they're dead, and join dead.
+  stats: { health: 65 },
 }
 ```
 
@@ -154,8 +158,8 @@ whose properties changed comes back in its default state.
 Each player's is written when they leave, every 30 seconds while they
 play and when the server stops, to `<id>.json5.tmp` and then renamed over
 the old file; a player who joins gets what it says. A player without one
-(new to the world) starts as a new player, where new players start, in
-creative, with a new player's inventory and hotbar. A client keeps
+(new to the world) starts as a new player, on the ground where new
+players start, in survival (creative in headless runs and tests), with a new player's inventory and hotbar. A client keeps
 which way its player looks, so a player who joins is turned the way
 their file says by a message of its own. A player's file that can't be
 read (newer than the build, or damaged) is reported and left alone: that
@@ -166,7 +170,8 @@ name.
 Format 3 moved the file from the world's `player.json5` to
 `players/<id>.json5` and added `name` and `position`. Format 4 added
 `look` to the position; a format 3 file still reads, its player looking
-where new players do.
+where new players do. Format 5 added `stats`; an earlier file's player
+has every stat full.
 
 ## Identity: the data folder's own files
 

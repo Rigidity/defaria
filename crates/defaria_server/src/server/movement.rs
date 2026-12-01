@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, VecDeque};
 use bevy::prelude::*;
 
 use super::Connection;
+use crate::{spawn::PlaceOnGround, stats::fall::Fall};
 use defaria_core::{
     fluid::FluidView,
     net::{ClientMessage, Input, ServerMessage},
@@ -315,22 +316,37 @@ pub(super) fn take_inputs(time: Res<Time>, mut players: Query<(&Connection, &mut
 /// Steps each player once for each of its waiting inputs that's due, in
 /// order, as far as its budget allows.
 pub(super) fn move_by_inputs(
+    mut commands: Commands,
     time: Res<Time>,
     shapes: WorldShapes,
     fluids: FluidView,
     mut players: Query<(
+        Entity,
+        Has<PlaceOnGround>,
         &mut PlayerInputs,
         &mut Body,
         &mut Player,
         &mut Look,
         &mut player::Controls,
         &mut Transform,
+        Option<&mut Fall>,
     )>,
 ) {
     let dt = STEP.as_secs_f64();
     let now = time.elapsed_secs_f64();
     let elapsed = time.delta_secs_f64();
-    for (mut inputs, mut body, mut player, mut look, mut controls, mut transform) in &mut players {
+    for (
+        entity,
+        placing,
+        mut inputs,
+        mut body,
+        mut player,
+        mut look,
+        mut controls,
+        mut transform,
+        mut fall,
+    ) in &mut players
+    {
         let inputs = &mut *inputs;
         inputs.budget = (inputs.budget + elapsed * STEP_HZ as f64 * SLACK).min(BURST);
         inputs.playout.advance(now, elapsed);
@@ -349,6 +365,13 @@ pub(super) fn move_by_inputs(
             // client is put right.
             if let Some(teleport) = input.teleport.filter(Motion::is_sane) {
                 teleport.put(&mut body, &mut player);
+                if let Some(fall) = &mut fall {
+                    fall.reset();
+                }
+                // Put somewhere by its client: it stays there.
+                if placing {
+                    commands.entity(entity).remove::<PlaceOnGround>();
+                }
             }
             look.set_if_neq(input.look);
             *controls = input.controls;
@@ -362,6 +385,9 @@ pub(super) fn move_by_inputs(
                 &shapes,
                 &fluids,
             );
+            if let Some(fall) = &mut fall {
+                fall.after_step(&body, &player, &fluids);
+            }
             inputs.applied = input.tick;
             stepped = true;
         }
