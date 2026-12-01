@@ -23,7 +23,7 @@ use defaria_core::{
     net::{ClientLink, ClientMessage, PlayerState, ServerMessage},
     player::{EYE_HEIGHT, LocalPlayer, Look},
     streaming::{StreamingSettings, StreamingStatus},
-    use_action::UseAction,
+    use_action::{HoldingUse, UseAction},
     world::{AwaitingNeighbours, ChunkCoord, ChunkMap, spawn_chunk},
 };
 
@@ -322,6 +322,7 @@ fn send_intents(
     mut player: Query<
         (
             &mut UseAction,
+            &HoldingUse,
             Option<Ref<Mining>>,
             Option<Ref<Hotbar>>,
             Option<Ref<ActiveSlot>>,
@@ -329,8 +330,9 @@ fn send_intents(
         With<LocalPlayer>,
     >,
     mut last_holding: Local<bool>,
+    mut last_holding_use: Local<bool>,
 ) {
-    let (Some(connection), Ok((mut action, mining, hotbar, active))) =
+    let (Some(connection), Ok((mut action, holding_use, mining, hotbar, active))) =
         (&mut connection, player.single_mut())
     else {
         return;
@@ -347,6 +349,10 @@ fn send_intents(
     if holding != *last_holding {
         *last_holding = holding;
         connection.0.send(ClientMessage::Mining(holding));
+    }
+    if holding_use.0 != *last_holding_use {
+        *last_holding_use = holding_use.0;
+        connection.0.send(ClientMessage::HoldingUse(holding_use.0));
     }
     // The client's own once it's joined: changes it made go to the server.
     if joined.0 {

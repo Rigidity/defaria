@@ -1533,6 +1533,7 @@ The base game and the test mods have the same three: `slab` and
   action: "wrench",      // optional: what using it (right click) does
   script: "pickaxe",      // optional: its `on_use` runs when it's used
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
+  food: { feeds: { hunger: 30 }, time: 1.5 },  // optional: it's eaten
   tags: ["tool"],        // optional: groups it's in (see below)
 }
 ```
@@ -1564,6 +1565,17 @@ weight is what one of the item weighs, in kilograms. Left out, hardness
 and weight are those of the block state the item places, or 0 for an
 item that places none. An item has the stats of the block state it
 places as well as its own, its own winning where both have one.
+
+`food` makes it something to eat. Right click with it in hand, held for
+`time` seconds (default 1.5), eats one: it's taken from the inventory,
+and each [stat](#stats) in `feeds` comes back by its amount, kept within
+its most. `feeds` names stats as references (`hunger` is this mod's,
+`other:thirst` another's), or `health`; an amount may be negative, for
+food that's bad for you. Only a survival player eats, and only while
+some stat the food feeds isn't full; otherwise, or with Shift held, the
+click goes on (to place the item's block, if it has one). Letting go of
+the button, or putting the food out of hand, stops eating, and nothing
+is eaten; each one takes a click.
 
 `fluid_container` makes it hold some of one fluid, up to `capacity`
 blocks of it (a bucket holds 1). Right click with it in hand:

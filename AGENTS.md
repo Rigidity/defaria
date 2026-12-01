@@ -601,7 +601,7 @@ relative path.
   `Use`: the eyes, the crosshair's block, Shift), set by `input::using` and
   acted on in order of precedence by the steps of `UseStep` (the wrench,
   a fluid container, a block's script, a machine's screen, an item's
-  script, placing), each claiming the use when it's theirs. New things
+  script, eating food, placing), each claiming the use when it's theirs. New things
   that do something on right click add a step there, not another reader
   of the mouse.
 - `crates/defaria_core/src/block_edit.rs`: what the crosshair targets
@@ -699,6 +699,11 @@ relative path.
   (`StreamingSettings`) and whether it all is (`StreamingStatus`), which
   the client keeps too.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
+- Food: items with `food` (`content::Food`) are eaten while right
+  click is held (`use_action::HoldingUse`, which the client sends as it
+  changes): `crates/defaria_server/src/food.rs` starts it as a step of
+  a use (`UseStep::Food`) and eats one after its time, feeding the
+  stats it names.
 - Stats: `crates/defaria_core/src/stats.rs` is a player's `Stats` (a
   value and a most of health, the engine's own, and of each stat mods
   define in `stats/`, `content::StatKind`: hunger, temperature and the

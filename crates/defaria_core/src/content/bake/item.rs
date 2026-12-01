@@ -14,9 +14,10 @@ use super::{
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Item, ItemStateInfo, Property, State, check_name,
+    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Property, State, check_name,
     qualify,
     schema::{BlockDef, FluidContainerDef, ItemAction, ItemDef, TextureRef},
+    stat::bake_food,
 };
 
 /// Gives each block an item, unless it opts out, then adds the item files.
@@ -147,6 +148,10 @@ fn block_item(
         .map_err(|error| format!("`script`: {error}"))?;
     let action = file.and_then(|file| file.def.action);
     let fluid_capacity = fluid_capacity(file.and_then(|file| file.def.fluid_container))?;
+    let food = file
+        .and_then(|file| Some((file.def.food.as_ref()?, &file.namespace)))
+        .map(|(food, namespace)| bake_food(food, namespace, content))
+        .transpose()?;
     let file_tags = file.map_or(&[][..], |file| &file.def.tags[..]);
     let tags = item_tags(block_def.def.tags.iter().chain(file_tags))?;
     push_item(
@@ -157,6 +162,7 @@ fn block_item(
         category,
         script,
         fluid_capacity,
+        food,
         tags,
         states,
         content,
@@ -249,6 +255,9 @@ fn standalone_item(
         category,
         script,
         fluid_capacity(item_def.fluid_container)?,
+        (item_def.food.as_ref())
+            .map(|food| bake_food(food, &def.namespace, content))
+            .transpose()?,
         item_tags(&item_def.tags)?,
         states,
         content,
@@ -351,6 +360,7 @@ fn push_item(
     category: Option<usize>,
     script: Option<String>,
     fluid_capacity: Option<u64>,
+    food: Option<Food>,
     tags: Vec<String>,
     states: Vec<ItemStateInfo>,
     content: &mut Content,
@@ -366,6 +376,7 @@ fn push_item(
         action,
         script,
         fluid_capacity,
+        food,
         tags,
     });
     content.item_states.extend(states);

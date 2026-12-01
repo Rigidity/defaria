@@ -43,7 +43,7 @@ mod reaction;
 mod recipe;
 pub mod schema;
 mod sky;
-mod stat;
+pub(crate) mod stat;
 mod state_name;
 mod support;
 pub mod watch;
@@ -71,7 +71,7 @@ pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use sky::{MAX_DAY, Sky, SkyColors};
-pub use stat::{Activity, AtNone, StatKind};
+pub use stat::{Activity, AtNone, Food, StatKind};
 pub use state_name::StateName;
 pub use support::{Support, SupportBy, SupportSide};
 
@@ -788,6 +788,8 @@ pub struct Item {
     /// How much fluid one of it holds, in [`FULL_FLUID`] units, if it's a
     /// fluid container (a bucket; see `fluid_container`).
     pub fluid_capacity: Option<u64>,
+    /// What eating it does, if it's food.
+    pub food: Option<Food>,
     /// Groups it's in: its file's `tags`, and for a block's item its
     /// block's.
     pub tags: Vec<String>,

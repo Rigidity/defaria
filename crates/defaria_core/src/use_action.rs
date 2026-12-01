@@ -13,8 +13,11 @@
 //! ([`UseAction::claim`]) if it's the step's, so nothing after it acts on
 //! it too. In order, the wrench (an item's action, in
 //! hand), a fluid container in hand, a block's script's `on_use`, a
-//! machine's screen, an item's script's `on_use`, and last placing the
-//! block in hand.
+//! machine's screen, an item's script's `on_use`, eating the food in
+//! hand, and last placing the block in hand.
+//!
+//! Some uses last while right click is held (eating): [`HoldingUse`] is
+//! whether it is, which the client sends as it changes.
 
 use bevy::prelude::*;
 
@@ -24,22 +27,25 @@ pub struct UseActionPlugin;
 
 impl Plugin for UseActionPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<UseAction>().configure_sets(
-            Update,
-            // Each step after the input only while a use is unclaimed,
-            // checked as the step comes up, so none runs after a claim.
-            (
-                UseStep::Input,
-                UseStep::Wrench.run_if(pending),
-                UseStep::Container.run_if(pending),
-                UseStep::Block.run_if(pending),
-                UseStep::Screen.run_if(pending),
-                UseStep::Item.run_if(pending),
-                UseStep::Place.run_if(pending),
-            )
-                .chain_ignore_deferred()
-                .in_set(UseSystems),
-        );
+        app.register_type::<UseAction>()
+            .register_type::<HoldingUse>()
+            .configure_sets(
+                Update,
+                // Each step after the input only while a use is unclaimed,
+                // checked as the step comes up, so none runs after a claim.
+                (
+                    UseStep::Input,
+                    UseStep::Wrench.run_if(pending),
+                    UseStep::Container.run_if(pending),
+                    UseStep::Block.run_if(pending),
+                    UseStep::Screen.run_if(pending),
+                    UseStep::Item.run_if(pending),
+                    UseStep::Food.run_if(pending),
+                    UseStep::Place.run_if(pending),
+                )
+                    .chain_ignore_deferred()
+                    .in_set(UseSystems),
+            );
     }
 }
 
@@ -63,6 +69,9 @@ pub enum UseStep {
     Screen,
     /// An item whose script has `on_use` (`script::using`).
     Item,
+    /// Food in hand starts being eaten (`food`), while the player could
+    /// eat it.
+    Food,
     /// The block in hand is placed (`block_edit`). It claims every use,
     /// so none outlasts its frame.
     Place,
@@ -72,7 +81,15 @@ pub enum UseStep {
 /// until a [`UseStep`] claims it.
 #[derive(Component, Reflect, Debug, Default, Clone, Copy, PartialEq)]
 #[reflect(Component)]
+#[require(HoldingUse)]
 pub struct UseAction(pub Option<Use>);
+
+/// Whether the player holds the use button (right click), for uses that
+/// last while it's held: for the local player, pressed while playing
+/// with the cursor locked.
+#[derive(Component, Reflect, Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct HoldingUse(pub bool);
 
 impl UseAction {
     /// A use this frame that no step has claimed yet.

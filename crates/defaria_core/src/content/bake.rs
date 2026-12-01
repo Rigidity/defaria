@@ -288,6 +288,15 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     for problem in problems {
         report("halves", Err(problem));
     }
+    // Before items, whose food names them.
+    for def in &defs.stats {
+        match bake_stat(&def.id, &def.def) {
+            Ok(stat) => content.stats.push(stat),
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    // Stable: those of one order stay in load order.
+    content.stats.sort_by_key(|stat| stat.order);
     add_items(&defs, &mut content, &textures, &mut report);
     for def in &defs.recipes {
         match bake_recipe(&def.id, &def.namespace, &def.def, &content) {
@@ -332,14 +341,6 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             Err(error) => report(&def.file, Err(error)),
         }
     }
-    for def in &defs.stats {
-        match bake_stat(&def.id, &def.def) {
-            Ok(stat) => content.stats.push(stat),
-            Err(error) => report(&def.file, Err(error)),
-        }
-    }
-    // Stable: those of one order stay in load order.
-    content.stats.sort_by_key(|stat| stat.order);
     content
 }
 

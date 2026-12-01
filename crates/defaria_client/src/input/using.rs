@@ -12,7 +12,7 @@ use defaria_core::{
     block_edit::crosshair_target,
     content::Content,
     player::{Eyes, LocalPlayer},
-    use_action::{Use, UseAction, UseStep, UseSystems},
+    use_action::{HoldingUse, Use, UseAction, UseStep, UseSystems},
     world::Voxels,
 };
 
@@ -37,7 +37,7 @@ impl Plugin for UseInputPlugin {
 }
 
 /// Right click as the local player's use this frame, and no use without
-/// one.
+/// one; and whether it's held.
 fn read_use(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -45,11 +45,13 @@ fn read_use(
     cursor: Option<Single<&CursorOptions, With<PrimaryWindow>>>,
     content: Res<Content>,
     voxels: Voxels,
-    mut players: Query<(Eyes, &mut UseAction), With<LocalPlayer>>,
+    mut players: Query<(Eyes, &mut UseAction, &mut HoldingUse), With<LocalPlayer>>,
 ) {
     let locked = cursor.is_some_and(|cursor| cursor.grab_mode != CursorGrabMode::None);
     let clicked = locked && mouse.just_pressed(MouseButton::Right);
-    for (eyes, mut action) in &mut players {
+    let held = locked && mouse.pressed(MouseButton::Right);
+    for (eyes, mut action, mut holding) in &mut players {
+        holding.set_if_neq(HoldingUse(held));
         let using = clicked.then(|| {
             let eyes = eyes.transform();
             Use {
@@ -91,12 +93,13 @@ mod tests {
         }
     }
 
-    const STEPS: [UseStep; 6] = [
+    const STEPS: [UseStep; 7] = [
         UseStep::Wrench,
         UseStep::Container,
         UseStep::Block,
         UseStep::Screen,
         UseStep::Item,
+        UseStep::Food,
         UseStep::Place,
     ];
 

@@ -1,5 +1,6 @@
-//! Health through the whole game: falls hurt a survival player, the HUD
-//! shows it, a fall too far kills them, and Respawn brings them back.
+//! Stats through the whole game: falls hurt a survival player, the HUD
+//! shows it, a fall too far kills them, and Respawn brings them back;
+//! jumping makes them hungry, and food feeds them.
 
 use bevy::prelude::*;
 use defaria_client::{
@@ -8,7 +9,7 @@ use defaria_client::{
     stats_hud::StatBar,
     ui::Bar,
 };
-use defaria_core::game_mode::GameMode;
+use defaria_core::{content::Content, game_mode::GameMode, inventory::Inventory};
 use defaria_core::{
     physics::Body,
     player::{LocalPlayer, Player, start_pose},
@@ -189,4 +190,38 @@ fn jumping_makes_a_player_hungry() {
         .query_filtered::<&Stats, With<LocalPlayer>>();
     let told = players.single(app.world()).unwrap().get("fixture:hunger");
     assert_eq!(told.map(|stat| stat.value), Some(hunger(&mut app)));
+}
+
+/// Food through the whole game: holding right click with a ration in hand
+/// (the test mods') eats one after its time and feeds hunger; a quick
+/// click eats nothing.
+#[test]
+fn holding_right_click_eats() {
+    let mut app = test_game(Script::parse("camera 41.5 102.62 41.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 36 100 36 46 100 46 stone\nwait 2\nhold MouseLeft 1  # lock the cursor\n\
+         wait 1\nhold KeyC 1\nwait 60\ngive ration 3\nhotbar 2 ration\nstat hunger 50\nwait 2",
+    );
+    let fed = |app: &mut App| {
+        let world = server(app);
+        let mut players = world.query_filtered::<(&Stats, &Inventory), With<Player>>();
+        let (stats, inventory) = players.single(world).unwrap();
+        let content = world.resource::<Content>();
+        let ration = content.default_item("fixture:ration").unwrap();
+        let hunger = stats.get("fixture:hunger").unwrap().value;
+        (hunger, inventory.count(ration))
+    };
+    let (hunger, rations) = fed(&mut app);
+    assert!(hunger > 49.0, "{hunger}");
+    assert_eq!(rations, 3);
+    // A quick click: not eaten.
+    run_more(&mut app, "hold MouseRight 10\nwait 120");
+    assert_eq!(fed(&mut app).1, 3);
+    // Held past the ration's 1.5 seconds: one eaten, 30 back.
+    run_more(&mut app, "hold MouseRight 110\nwait 10");
+    let (now, rations) = fed(&mut app);
+    assert_eq!(rations, 2);
+    assert!((now - (hunger + 30.0)).abs() < 0.5, "{hunger} to {now}");
 }

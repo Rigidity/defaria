@@ -1339,6 +1339,22 @@ pub struct ActivityDef {
     pub mining: f32,
 }
 
+/// What eating an item does.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FoodDef {
+    /// How much each stat comes back, by stat: `health`, or a stat a mod
+    /// defines (`stats/`), as a reference (`hunger` is this mod's).
+    pub feeds: BTreeMap<String, f32>,
+    /// Seconds of holding right click it takes to eat. Default 1.5.
+    #[serde(default = "eating_time")]
+    pub time: f32,
+}
+
+fn eating_time() -> f32 {
+    1.5
+}
+
 /// What a stat at none does to the player.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -1512,6 +1528,10 @@ pub struct ItemDef {
     /// It holds fluid, as a bucket does (see `fluid_container`).
     #[serde(default)]
     pub fluid_container: Option<FluidContainerDef>,
+    /// It's eaten: holding right click with it in hand eats one, feeding
+    /// the player's stats.
+    #[serde(default)]
+    pub food: Option<FoodDef>,
     /// A name or icon for the states a condition matches, as a block's
     /// variants change its states.
     #[serde(default)]
