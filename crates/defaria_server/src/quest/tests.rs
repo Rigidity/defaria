@@ -149,21 +149,16 @@ fn the_quest_line_plays_through() {
     assert!(done(&app, ada, "fixture:tools"));
     let pickaxe = item("fixture:pickaxe[handle=fixture:oak,head=fixture:stone]");
     assert_eq!(app.world().get::<Inventory>(ada).unwrap().count(pickaxe), 1);
-    let told: Vec<String> = (client.receive().into_iter())
+    // The client was sent the log as it changed: the last it has is the
+    // player's.
+    let sent: Vec<QuestLog> = (client.receive().into_iter())
         .filter_map(|message| match message {
-            ServerMessage::Chat(ChatLine { text, .. }) => Some(text),
+            ServerMessage::Quests(log) => Some(log),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        told,
-        [
-            "Quest done: The Waystone",
-            "Quest done: Gathering",
-            "Quest done: Going Down",
-            "Quest done: Tools of the Trade"
-        ]
-    );
+    assert!(sent.len() > 1, "{sent:?}");
+    assert_eq!(sent.last(), Some(log(&app, ada)));
     assert!(log(&app, ada).progress.is_empty());
 }
 
@@ -231,7 +226,7 @@ fn commands_report_and_complete() {
     assert_eq!(
         report(&log, content),
         "Going Down (fixture:descend): Go below height 0 0/1; \
-         Gathering (fixture:gather): Have 2 ingots of any metal 0/2, Place Oak Planks ×4 0/4; \
+         Gathering (fixture:gather): Have 2 ingots of any metal 0/2, Place Oak Planks 0/4; \
          1 of 5 quests done"
     );
 }

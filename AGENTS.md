@@ -672,6 +672,13 @@ relative path.
   search queries and the search box any screen can have; `gesture.rs`
   the mouse on lists and the hotbar (clicks, drags, binding the hotbar);
   `screen.rs` the screen itself.
+- Quests: `crates/defaria_core/src/content/quest.rs` bakes `quests/`
+  in a mod; `crates/defaria_core/src/quest.rs` is a player's
+  `QuestLog` (done, and how far each open quest's goals are);
+  `crates/defaria_server/src/quest.rs` counts goals, finishes quests,
+  gives rewards and sends the log (`ServerMessage::Quests`);
+  `crates/defaria_client/src/quest_screen.rs` is the quest screen (J),
+  the tracked quest on the HUD and the notice when one is done.
   `crates/defaria_core/src/hotbar.rs`: the hotbar (`Hotbar`, nine slots
   naming kinds of item) and `ActiveSlot`;
   `crates/defaria_client/src/hotbar_ui.rs` shows it, with how many the

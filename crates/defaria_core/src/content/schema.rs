@@ -1770,7 +1770,7 @@ pub struct GoalDef {
     #[serde(default = "one")]
     pub count: u32,
     /// What it says on the quest screen. Default one made from the goal
-    /// (`Have Log ×4`), but a `script` goal, or one whose matcher matches
+    /// (`Have Log`; how many shows beside it), but a `script` goal, or one whose matcher matches
     /// things of more than one name, needs it.
     #[serde(default)]
     pub text: Option<String>,

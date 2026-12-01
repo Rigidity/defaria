@@ -282,10 +282,8 @@ fn bake_goal(def: &GoalDef, namespace: &str, content: &Content) -> Result<Goal, 
                             .into(),
                     );
                 };
-                match def.count {
-                    1 => format!("{verb} {name}"),
-                    count => format!("{verb} {name} ×{count}"),
-                }
+                // How many goes beside it, with how far it is.
+                format!("{verb} {name}")
             }
         },
     };

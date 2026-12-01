@@ -2612,7 +2612,8 @@ suggest what to do next, and may reward it.
 
   `count` (default 1) is only for `have`, `make` and `place`. `text` is
   what it says on the quest screen; by default it's made from the goal
-  (`Place Oak Planks ×4`, `Go below height 0`), which needs a matcher
+  (`Place Oak Planks`, `Go below height 0`; the screen shows how many
+  beside it), which needs a matcher
   whose blocks or items all have one name: any other, and a `script`
   goal, must give one.
 - `rewards`: the items it gives when it's done, each as a kit names one
@@ -2622,9 +2623,14 @@ Only an open quest's goals count: what a player carries, makes, places
 or where they go before then does nothing for it (but carrying counts
 as soon as it opens). A goal once met stays met, even if the items are
 put down again. A quest is done once every goal is met: its rewards go
-in the player's inventory, whatever their weight limit, they're told
-in chat, and mods' main scripts hear of it
-([`on_quest_done`](scripting.md#mod-wide-hooks)). Progress is per player, kept on the server and saved in their
+in the player's inventory, whatever their weight limit, a notice says
+so at the top of their screen, and mods' main scripts hear of it
+([`on_quest_done`](scripting.md#mod-wide-hooks)). Players see their
+quests on the quest screen (J): each line's quests, done, open or
+later, and the one picked with its goals, what it follows and what it
+gives. The HUD shows a quest's next goal at its side: the one the
+player tracks (**Track** on the screen) while it's open, or else the
+first open one. Progress is per player, kept on the server and saved in their
 file (`docs/world-format.md`). The `quests` command says a player's
 open quests and their goals; `quest <id>` meets every goal of an open
 one (for operators).

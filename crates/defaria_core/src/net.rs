@@ -245,6 +245,8 @@ pub enum ServerMessage {
     Crafting(Vec<CraftView>),
     /// The player's stats (`stats`): as it joins, and when they change.
     Stats(Stats),
+    /// The player's quests (`quest`): as it joins, and when they change.
+    Quests(crate::quest::QuestLog),
     /// The player died, and how: the client shows it, and asks to
     /// [`ClientMessage::Respawn`]. Sent again as a dead player joins.
     Died(String),
@@ -850,6 +852,10 @@ mod tests {
             ServerMessage::Planet("fixture:home".into()),
             ServerMessage::Stats(crate::stats::Stats::new(crate::content::fixture())),
             ServerMessage::Died("Ada hit the ground too hard".into()),
+            ServerMessage::Quests(crate::quest::QuestLog {
+                done: ["fixture:waystone".to_string()].into(),
+                progress: [("fixture:gather".to_string(), vec![1, 3])].into(),
+            }),
         ];
         for message in server {
             // Chat, command replies and the time must arrive (a time

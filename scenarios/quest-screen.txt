@@ -1,0 +1,45 @@
+# The quest screen and HUD with the test mods' quest line. The first
+# quest is finished by command: its notice shows at the top, and the HUD
+# at the right shows the next open quest and its goal. Then a plank is
+# placed (1/4 on the screen), and J opens the quest screen; a click on
+# "Gathering" shows it, Track puts it on the HUD, and J closes it.
+# Run: cargo headless scenarios/quest-screen.txt
+mods test-mods                                            # the engine's test content
+camera 28 50.5 38.5 0 -25
+settle
+wait 5
+fill 20 45 20 40 45 36 stone                              # a platform
+fill 21 46 20 39 52 36 air                                # cleared above it
+wait 2
+screenshot target/scenarios/quest-screen/0-start.png      # the waystone quest on the HUD
+wait 1
+quest fixture:waystone                                    # done: a notice
+wait 3
+screenshot target/scenarios/quest-screen/1-notice.png
+wait 1
+hold MouseLeft 1                                          # lock the cursor
+hotbar 1 planks
+camera 24.5 49.9 24.5 0 -90                               # over the platform
+wait 1
+hold MouseRight 1                                         # place a plank
+wait 3
+press KeyJ
+wait 3
+screenshot target/scenarios/quest-screen/2-screen.png     # Going Down picked: the HUD's
+release KeyJ
+cursor 420 256                                            # Gathering's row
+wait 1
+hold MouseLeft 1                                          # pick it
+wait 3
+screenshot target/scenarios/quest-screen/3-gathering.png
+wait 1
+cursor 598 432                                            # Track
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/quest-screen/4-tracked.png   # Gathering on the HUD
+wait 1
+press KeyJ                                                # closed
+wait 3
+release KeyJ
+screenshot target/scenarios/quest-screen/5-closed.png
