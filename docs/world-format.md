@@ -360,11 +360,11 @@ Chunks that aren't in the table have never been saved, and are generated when
 they're loaded. A region file that's damaged is renamed to `<name>.broken`
 (and logged), and the region starts over.
 
-### Chunk blob, format 8
+### Chunk blob, format 9
 
 | Bytes | Field |
 |---|---|
-| 1 | Format: `8` |
+| 1 | Format: `9` |
 | rest | The payload below, zlib-compressed |
 
 The payload uses unsigned LEB128 varints (seven bits a byte, lowest first, the
@@ -394,6 +394,8 @@ E ×     varint voxel index
         N ×  string key, varint version, value
 varint  S, the number of scheduled ticks
 S ×     varint voxel index, then varint the world tick it's due at
+varint  S, the number of entities saved with the chunk
+S ×     string kind (`item`), then value: its data
 ```
 
 Strings are a varint length in bytes, then UTF-8.
@@ -402,6 +404,16 @@ The **time** is what catching up on load goes by (#129): a chunk is saved
 when it unloads if it was edited or has never been saved, and also if
 it has block entities (machines), edited or not, so theirs is when they
 stopped. Format 8 added it; older chunks aren't read.
+
+The **entities** are those lying in the chunk when it was saved, each
+written and read by the feature of its kind. Format 9 added them. A
+dropped item (`item`) is a table: `pos`, a list of three floats (the
+middle of the bottom of its box), `item`, its saved item name (as in a
+player's file), `count`, `age` in seconds, and for a fluid container
+holding something, `fluid` (the fluid's block id) and `amount` (in
+thousandths of a block). One that can't be read, or whose item no mod
+defines, is dropped with a warning. Entities of a kind nothing reads
+are kept and saved again as they were.
 
 A **block entity** is data a voxel keeps beyond its block state (see
 `docs/modding.md`). Entries are in increasing index order. Each has

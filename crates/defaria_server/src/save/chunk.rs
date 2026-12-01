@@ -28,11 +28,13 @@ use crate::block_entity::{read_text, read_value, write_text, write_value};
 use defaria_core::{
     block_entity::{BlockEntityData, SavedPart},
     content::{BlockState, COMBINED, Content, Direction, FULL_FLUID, State, StateName, split_axis},
-    world::{CHUNK_VOLUME, Chunk, VoxelFluid},
+    world::{CHUNK_VOLUME, Chunk, SavedEntity, VoxelFluid},
 };
 
 /// The chunk format this build writes.
-pub const CHUNK_FORMAT: u8 = 8;
+pub const CHUNK_FORMAT: u8 = 9;
+/// The most entities a saved chunk may hold, against damaged data.
+const MAX_ENTITIES: usize = 1 << 16;
 /// How hard zlib tries: 0 (store) to 10. 6 is its usual default; it's
 /// nearly as small as the slowest levels on voxel data and much faster.
 const COMPRESSION_LEVEL: u8 = 6;
@@ -249,6 +251,12 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
         write_varint(&mut payload, index as u64);
         write_varint(&mut payload, due);
     }
+    // Entities saved with it (dropped items).
+    write_varint(&mut payload, chunk.entities().len() as u64);
+    for entity in chunk.entities() {
+        write_text(&mut payload, &entity.kind);
+        write_value(&mut payload, &entity.data);
+    }
 
     let mut blob = vec![CHUNK_FORMAT];
     blob.extend(miniz_oxide::deflate::compress_to_vec_zlib(
@@ -421,6 +429,12 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
         let due = reader.varint()?;
         chunk.set_scheduled_at(Chunk::position_of(index), due);
     }
+    let entities = reader.length(MAX_ENTITIES)?;
+    for _ in 0..entities {
+        let kind = read_text(&mut reader)?;
+        let data = read_value(&mut reader)?;
+        chunk.push_entity(SavedEntity { kind, data });
+    }
     if !reader.is_done() {
         return Err("chunk has trailing bytes".into());
     }
@@ -565,6 +579,16 @@ mod tests {
         // Scheduled ticks, one far off.
         sparse.set_scheduled_at(IVec3::new(3, 4, 5), 1234);
         sparse.set_scheduled_at(IVec3::new(15, 15, 15), 1 << 40);
+        // Entities saved with it.
+        for n in 0..2 {
+            sparse.push_entity(SavedEntity {
+                kind: "item".into(),
+                data: defaria_core::block_entity::Value::List(vec![
+                    defaria_core::block_entity::Value::Int(n),
+                    defaria_core::block_entity::Value::Float(0.5),
+                ]),
+            });
+        }
         // Water, some of it not full, and some of it in slabs; lava.
         let mut pond = Chunk::default();
         let water = |amount| VoxelFluid::of(block("water"), amount);
@@ -697,9 +721,9 @@ mod tests {
         write_varint(&mut payload, 0);
         write_varint(&mut payload, 1);
         write_text(&mut payload, "combined[axis=y]");
-        for _ in 0..5 {
+        for _ in 0..6 {
             // No halves, no fluid (and so no fluid bits), no partial
-            // amounts, no block entities, no scheduled ticks.
+            // amounts, no block entities, no scheduled ticks, no entities.
             write_varint(&mut payload, 0);
         }
         let mut blob = vec![CHUNK_FORMAT];
@@ -808,7 +832,8 @@ mod tests {
                 write_varint(&mut payload, index);
                 write_varint(&mut payload, amount);
             }
-            // No block entities, no scheduled ticks.
+            // No block entities, no scheduled ticks, nor entities.
+            write_varint(&mut payload, 0);
             write_varint(&mut payload, 0);
             write_varint(&mut payload, 0);
             let mut blob = vec![CHUNK_FORMAT];

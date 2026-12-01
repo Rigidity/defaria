@@ -13,6 +13,9 @@
 //!   **number keys** with the pointer over an entry.
 //! - **Dragging** a hotbar slot onto another swaps them; dropping it
 //!   anywhere else clears it.
+//! - **Dragging** an entry of the player's inventory out of the inventory
+//!   screen's panel throws them all (half with the right button) into
+//!   the world, as dropped items.
 //!
 //! Clicks and drags are picking's (`PointerClick`, `PointerDragStart`,
 //! `PointerDragDrop`, `PointerDragEnd`). A press that moves more than
@@ -22,8 +25,8 @@
 use bevy::{
     picking::{
         events::{PointerClick, PointerDragDrop, PointerDragEnd, PointerDragStart},
-        hover::Hovered,
-        pointer::PointerButton,
+        hover::{HoverMap, Hovered},
+        pointer::{PointerButton, PointerId},
     },
     prelude::*,
 };
@@ -75,8 +78,9 @@ impl Plugin for GesturePlugin {
 enum Dragging {
     #[default]
     Nothing,
-    /// An entry, and the button dragging it.
-    Entry(ListEntry, PointerButton),
+    /// An entry, the button dragging it, and whether it's been dropped
+    /// somewhere that took it.
+    Entry(ListEntry, PointerButton, bool),
     /// A hotbar slot, and whether it's been dropped somewhere that took it.
     HotbarSlot(usize, bool),
 }
@@ -168,7 +172,7 @@ fn start_drag(
     mut dragging: ResMut<Dragging>,
 ) {
     if let Ok(entry) = entries.get(drag.entity) {
-        *dragging = Dragging::Entry(entry.clone(), drag.button);
+        *dragging = Dragging::Entry(entry.clone(), drag.button, false);
     } else if let Ok(&HotbarSlot(index)) = slots.get(drag.entity)
         // Hotbar slots move with the left button only.
         && drag.button == PointerButton::Primary
@@ -211,13 +215,15 @@ fn drop_on(
         return;
     };
     match (&mut *dragging, target) {
-        (Dragging::Entry(entry, _), Ok(slot)) => {
+        (Dragging::Entry(entry, _, taken), Ok(slot)) => {
             if let Ok(mut hotbar) = players.single_mut() {
                 hotbar.assign(slot, Some(entry.stack.item));
             }
+            *taken = true;
         }
         // Onto any other list (not back onto its own).
-        (Dragging::Entry(entry, button), Err(list)) => {
+        (Dragging::Entry(entry, button, taken), Err(list)) => {
+            *taken = true;
             if list != entry.source {
                 let count = amount(entry, *button, *button == PointerButton::Primary);
                 move_items(&mut to_server, entry.source, list, &entry.stack, count);
@@ -233,14 +239,44 @@ fn drop_on(
     }
 }
 
+/// The panel of the inventory screen: an entry of the player's dragged
+/// out of it is thrown into the world.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct ThrowsOutside;
+
 /// The drag is over: a hotbar slot dropped anywhere but another hotbar slot
-/// is cleared.
+/// is cleared, and an entry of the player's inventory dropped outside the
+/// panel that [`ThrowsOutside`] is thrown.
 fn end_drag(
     _: On<PointerDragEnd>,
     travel: Res<PointerTravel>,
+    hovers: Res<HoverMap>,
+    panels: Query<Entity, With<ThrowsOutside>>,
+    parents: Query<&ChildOf>,
+    mut to_server: MessageWriter<ToServer>,
     mut dragging: ResMut<Dragging>,
     mut players: Query<&mut Hotbar, With<LocalPlayer>>,
 ) {
+    if let Dragging::Entry(entry, button, false) = &*dragging
+        && entry.source == ListSource::Inventory(Owner::LocalPlayer)
+        && !travel.is_click()
+        && !panels.is_empty()
+    {
+        let over_panel = hovers.get(&PointerId::Mouse).is_some_and(|hovered| {
+            hovered.keys().any(|&entity| {
+                std::iter::once(entity)
+                    .chain(parents.iter_ancestors(entity))
+                    .any(|entity| panels.contains(entity))
+            })
+        });
+        if !over_panel {
+            let count = amount(entry, *button, *button == PointerButton::Primary);
+            to_server.write(ToServer(ClientMessage::Drop(ItemStack {
+                count,
+                ..entry.stack.clone()
+            })));
+        }
+    }
     // Only a real drag: a click that moved a pixel as it was let go is
     // still a click (and picking may not have sent a drop onto the slot).
     if let Dragging::HotbarSlot(slot, false) = *dragging
@@ -306,7 +342,7 @@ fn show_drag_icon(
     mut icons: Query<(&mut Node, &mut ItemIcon, &mut Visibility), With<DragIcon>>,
 ) {
     let item: Option<ItemState> = match &*dragging {
-        Dragging::Entry(entry, _) => Some(entry.stack.item),
+        Dragging::Entry(entry, ..) => Some(entry.stack.item),
         Dragging::HotbarSlot(slot, _) => players.single().ok().and_then(|hotbar| hotbar.0[*slot]),
         Dragging::Nothing => None,
     };

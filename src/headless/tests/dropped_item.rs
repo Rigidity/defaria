@@ -1,0 +1,90 @@
+//! Dropped items through the whole game: Q throws one of the item in
+//! hand, and walking up to it picks it up again; the `drop` command puts
+//! one in the world for the client to draw.
+
+use bevy::prelude::*;
+use defaria_client::replication::Replica;
+use defaria_core::{content::fixture, inventory::Inventory, player::Player, replication::Kind};
+use defaria_server::dropped_item::DroppedItem;
+
+use crate::headless::{Script, run_more, server, settle, test_game};
+
+/// What the player carries of `item`, on the server.
+fn carried(app: &mut App, item: defaria_core::content::ItemState) -> u32 {
+    let world = server(app);
+    let mut players = world.query_filtered::<&Inventory, With<Player>>();
+    players.single(world).unwrap().count(item)
+}
+
+/// Every dropped item on the server: where it is, and how many.
+fn dropped(app: &mut App) -> Vec<(Vec3, u32)> {
+    let world = server(app);
+    world
+        .query::<(&Transform, &DroppedItem)>()
+        .iter(world)
+        .map(|(transform, item)| (transform.translation, item.stack.count))
+        .collect()
+}
+
+/// On a stone floor at y 45, the camera above it.
+const SETUP: &str = "\
+camera 8.5 47.62 8.5 0 0
+wait 2
+fill 0 45 0 16 45 16 stone
+fill 0 46 0 16 52 16 air
+wait 2
+";
+
+/// Q throws one lamp out in front; it lands a way off, and isn't picked
+/// up while the player stands back. Walking onto it picks it up.
+#[test]
+fn a_thrown_item_lands_and_is_picked_up_again() {
+    let lamp = fixture().default_item("fixture:lamp").unwrap();
+    let mut app = test_game(Script::parse(SETUP).unwrap());
+    settle(&mut app);
+    run_more(&mut app, "hotbar 1 lamp\nwait 2");
+    let had = carried(&mut app, lamp);
+    assert!(had > 0, "the kit has lamps");
+    run_more(&mut app, "hold KeyQ 1\nwait 120");
+    assert_eq!(carried(&mut app, lamp), had - 1);
+    let [(at, 1)] = dropped(&mut app)[..] else {
+        panic!("one lamp lying: {:?}", dropped(&mut app));
+    };
+    assert!((at.y - 46.0).abs() < 1e-3, "on the floor: {at}");
+    assert!(at.z < 8.0 - 1.5, "thrown north, out of reach: {at}");
+
+    // The client draws it.
+    let world = app.world_mut();
+    let replicas: Vec<Kind> = world
+        .query::<&Replica>()
+        .iter(world)
+        .map(|replica| replica.kind)
+        .collect();
+    assert!(replicas.contains(&Kind::Item(lamp)), "{replicas:?}");
+
+    run_more(
+        &mut app,
+        &format!("camera {} {} {} 0 0\nwait 10", at.x, at.y + 1.62, at.z),
+    );
+    assert_eq!(carried(&mut app, lamp), had, "picked up");
+    assert!(dropped(&mut app).is_empty());
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Replica>().iter(world).count(), 0, "gone");
+}
+
+/// Ctrl+Q throws the whole stack in hand.
+#[test]
+fn ctrl_q_throws_the_stack() {
+    let lamp = fixture().default_item("fixture:lamp").unwrap();
+    let mut app = test_game(Script::parse(SETUP).unwrap());
+    settle(&mut app);
+    run_more(&mut app, "hotbar 1 lamp\nwait 2");
+    let had = carried(&mut app, lamp);
+    run_more(
+        &mut app,
+        "press ControlLeft\nhold KeyQ 1\nrelease ControlLeft\nwait 5",
+    );
+    assert_eq!(carried(&mut app, lamp), 0);
+    let counts: Vec<u32> = dropped(&mut app).iter().map(|(_, count)| *count).collect();
+    assert_eq!(counts, [had]);
+}

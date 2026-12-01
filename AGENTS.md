@@ -151,7 +151,8 @@ changes.
    `put` (put items in a machine's slot group or fluid in its tank, as a
    tube or pipe would), `hotbar` (put an item, such as `wrench`, in a
    hotbar slot and in hand), `give` (put items in the player's
-   inventory, a fluid container filled if a fluid is named), `camera` (put the
+   inventory, a fluid container filled if a fluid is named), `drop` (put items in the
+   world as a dropped item), `camera` (put the
    camera, the player's eyes, at a position and angle; the player stops
    there, flying), `timing` (mean and worst wall-clock
    frame time since the last `timing`, for performance comparisons, and
@@ -178,7 +179,7 @@ changes.
    player's hand, apart from the item it holds, whose block's light
    the hand gives off too) and `light` (a dynamic light anywhere, to
    see its shadows from elsewhere) and `command <line>` (any server
-   command, a mod's own too). `fill`, `pour`, `put`, `hotbar`, `give`,
+   command, a mod's own too). `fill`, `pour`, `put`, `hotbar`, `give`, `drop`,
    `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `health`, `stat`, `quests` and `quest` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as
@@ -460,7 +461,7 @@ frame; the messages between them are `defaria_core::net`. So:
   what the server sends until the server answers the use; a refused one
   goes (`crates/defaria_client/src/edit_prediction.rs`).
 - Entities the server shows clients are marked `replication::Replicated`
-  (players now; mobs and dropped items should be too, rather than a
+  (players and dropped items now; mobs should be too, rather than a
   message of their own): each client is told of those in the chunks it
   has and sent snapshots of them, and draws them as `Replica`s a little
   behind, between snapshots
@@ -730,6 +731,14 @@ relative path.
   changes): `crates/defaria_server/src/food.rs` starts it as a step of
   a use (`UseStep::Food`) and eats one after its time, feeding the
   stats it names.
+- Dropped items: `crates/defaria_server/src/dropped_item.rs`, items
+  lying in the world as replicated entities with a `Body`: they fall,
+  merge with their kind nearby, are picked up by players near them, go
+  after `LIFETIME`, and are saved with their chunk (the chunk's
+  `SavedEntities`, written in `BeforeChunkSave`). Q throws one of the
+  item in hand (`crates/defaria_client/src/input/dropping.rs`), Ctrl+Q
+  the stack, and dragging an entry out of the inventory screen's panel
+  throws it (`ClientMessage::Drop`).
 - Stats: `crates/defaria_core/src/stats.rs` is a player's `Stats` (a
   value and a most of health, the engine's own, and of each stat mods
   define in `stats/`, `content::StatKind`: hunger, temperature and the

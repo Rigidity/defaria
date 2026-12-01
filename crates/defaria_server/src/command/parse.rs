@@ -46,6 +46,9 @@ pub enum ServerCommand {
         mod_id: String,
         name: String,
     },
+    /// Put items in the world as a dropped item, the middle of the bottom
+    /// of its box here.
+    Drop { at: Vec3, item: String, count: u32 },
     /// Put the player's eyes here.
     Teleport(Vec3),
     /// Keep the chunks within `radius` chunks (every way) of a place
@@ -116,6 +119,7 @@ put <x y z> <slot group or tank> <amount> <item or fluid>, \
 hotbar <slot 1-9> <item>, \
 give <item> <count> [<fluid> <amount>], \
 tp <x y z>, loader <x y z> <radius>, health [<amount>], stat <stat> [<amount>], quests, quest <quest>, \
+drop <x y z> <item> [<count>], \
 random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
 time [set <midnight|sunrise|noon|sunset|HH:MM|0-1>], \
@@ -130,6 +134,7 @@ pub const NAMES: &[&str] = &[
     "put",
     "hotbar",
     "give",
+    "drop",
     "tp",
     "loader",
     "health",
@@ -246,6 +251,37 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
                 item: args[0].to_string(),
                 count: parse_number(args[1])?,
                 fluid,
+            }
+        }
+        "drop" => {
+            if args.len() != 4 && args.len() != 5 {
+                return Err(format!(
+                    "`drop` takes a place, an item and maybe a count: {line}"
+                ));
+            }
+            let at = Vec3::new(
+                parse_number(args[0])?,
+                parse_number(args[1])?,
+                parse_number(args[2])?,
+            );
+            if !defaria_core::player::within_world(at.as_dvec3()) {
+                return Err(format!(
+                    "`drop` takes a place at most {} blocks from the middle of the world \
+                     on each axis: {line}",
+                    defaria_core::player::WORLD_LIMIT
+                ));
+            }
+            let count: u32 = match args.get(4) {
+                Some(count) => parse_number(count)?,
+                None => 1,
+            };
+            if count == 0 {
+                return Err(format!("`drop` drops at least one: {line}"));
+            }
+            ServerCommand::Drop {
+                at,
+                item: args[3].to_string(),
+                count,
             }
         }
         "tp" => {
@@ -511,6 +547,22 @@ mod tests {
                     name: "hut".into(),
                 },
             ),
+            (
+                "drop 1 2.5 -3 lamp",
+                ServerCommand::Drop {
+                    at: Vec3::new(1.0, 2.5, -3.0),
+                    item: "lamp".into(),
+                    count: 1,
+                },
+            ),
+            (
+                "drop 1 2 3 stone[ore=fixture:iron] 7",
+                ServerCommand::Drop {
+                    at: Vec3::new(1.0, 2.0, 3.0),
+                    item: "stone[ore=fixture:iron]".into(),
+                    count: 7,
+                },
+            ),
             ("health", ServerCommand::Health(None)),
             ("quests", ServerCommand::Quests),
             (
@@ -606,6 +658,10 @@ mod tests {
             "quests all",
             "quest",
             "quest a b",
+            "drop 1 2 3",
+            "drop 1 2 3 lamp 0",
+            "drop 1 2 3 lamp many",
+            "drop 1 2 1e30 lamp",
             "health -1",
             "health 1 2",
             "health lots",

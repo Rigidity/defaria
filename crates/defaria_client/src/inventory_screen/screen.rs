@@ -141,6 +141,7 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
                 },
                 BackgroundColor(theme.panel),
                 BorderColor::all(theme.panel_border),
+                super::gesture::ThrowsOutside,
             ))
             .with_children(|panel| {
                 panel.spawn((

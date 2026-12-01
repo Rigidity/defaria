@@ -51,10 +51,24 @@ pub struct Chunk {
     /// spawned. Not sent to clients.
     #[serde(skip)]
     scheduled: HashMap<u16, u64>,
+    /// The entities saved with it (dropped items), while it isn't
+    /// spawned: once it is they're entities of their own, written back
+    /// into a copy of it when it's saved. Not sent to clients.
+    #[serde(skip)]
+    entities: Vec<SavedEntity>,
     /// The two halves of each voxel holding two (see
     /// [`VoxelBlock::Halves`]), by voxel index. The voxel's own state is
     /// the engine's `combined` one for their axis.
     halves: HashMap<u16, [BlockState; 2]>,
+}
+
+/// An entity (a dropped item) as it's saved with the chunk it's in: what
+/// kind it is, which says who reads it (`item`), and its data, which
+/// that kind's feature writes and reads (with where it is).
+#[derive(Reflect, Debug, Clone, PartialEq, Eq)]
+pub struct SavedEntity {
+    pub kind: String,
+    pub data: crate::block_entity::Value,
 }
 
 /// The block in a voxel: one state, or two halves sharing it (a double
@@ -136,6 +150,7 @@ impl Chunk {
             fluid: ChunkArray::Uniform(NO_FLUID),
             block_entities: HashMap::new(),
             scheduled: HashMap::new(),
+            entities: Vec::new(),
             halves: HashMap::new(),
         })
     }
@@ -147,6 +162,7 @@ impl Chunk {
             fluid: ChunkArray::Uniform(NO_FLUID),
             block_entities: HashMap::new(),
             scheduled: HashMap::new(),
+            entities: Vec::new(),
             halves: HashMap::new(),
         }
     }
@@ -379,6 +395,21 @@ impl Chunk {
     /// Takes the scheduled ticks kept, leaving none, by voxel index.
     pub fn take_scheduled(&mut self) -> HashMap<u16, u64> {
         std::mem::take(&mut self.scheduled)
+    }
+
+    /// Keeps an entity saved with the chunk.
+    pub fn push_entity(&mut self, entity: SavedEntity) {
+        self.entities.push(entity);
+    }
+
+    /// The entities kept, while the chunk isn't spawned.
+    pub fn entities(&self) -> &[SavedEntity] {
+        &self.entities
+    }
+
+    /// Takes the entities kept, leaving none.
+    pub fn take_entities(&mut self) -> Vec<SavedEntity> {
+        std::mem::take(&mut self.entities)
     }
 
     /// Every voxel, in [`Chunk::index_of`] order.

@@ -706,3 +706,46 @@ fn weights_read_naturally() {
     assert_eq!(weight_text(2500.0, Some(10_000.0)), "2.5 t of 10 t");
     assert_eq!(weight_text(2500.0, None), "2.5 t");
 }
+
+/// Dragging an entry of the inventory out of the screen's panel throws
+/// them all into the world (half with the right button); dropped back on
+/// the panel, nothing is thrown.
+#[test]
+fn dragging_out_of_the_panel_throws_items() {
+    use defaria_server::dropped_item::DroppedItem;
+
+    let dropped = |app: &mut App| -> Vec<u32> {
+        let world = crate::headless::server(app);
+        world
+            .query::<&DroppedItem>()
+            .iter(world)
+            .map(|item| item.stack.count)
+            .collect()
+    };
+    let mut app = open_inventory();
+    let stone = item(&app, "fixture:stone");
+    let had = inventory(&mut app).count(stone);
+    assert!(had >= 2, "{had}");
+    let mine = mine_at(&mut app, stone);
+    let list = my_list_at(&mut app);
+    // On the panel: kept.
+    run_more(
+        &mut app,
+        &drag("MouseLeft", mine, list + Vec2::new(0.0, 4.0)),
+    );
+    assert_eq!(inventory(&mut app).count(stone), had);
+    // Off the panel, to the top left corner: half, then the rest.
+    let outside = Vec2::new(4.0, 4.0);
+    run_more(&mut app, &drag("MouseRight", mine, outside));
+    let half = had.div_ceil(2);
+    assert_eq!(inventory(&mut app).count(stone), had - half);
+    let mine = mine_at(&mut app, stone);
+    run_more(&mut app, &drag("MouseLeft", mine, outside));
+    assert_eq!(inventory(&mut app).count(stone), 0);
+    // Thrown one after the other, the two may land together and merge.
+    let mut counts = dropped(&mut app);
+    counts.sort();
+    let mut apart = vec![half, had - half];
+    apart.sort();
+    assert!(counts == [had] || counts == apart, "{counts:?}");
+}

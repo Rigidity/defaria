@@ -1,5 +1,5 @@
 //! The commands that set up a scene: `fill`, `pour`, `put`, `hotbar`,
-//! `give` and `tp`. Each is a system run with its arguments, failing
+//! `give`, `drop` and `tp`. Each is a system run with its arguments, failing
 //! with what was wrong.
 
 use bevy::prelude::*;
@@ -357,6 +357,19 @@ pub(super) fn save_structure(
         .and_then(|()| std::fs::write(&path, text))
         .map_err(|error| format!("structure: can't write {}: {error}", path.display()))?;
     Ok(path.display().to_string())
+}
+
+/// Puts `count` of an item in the world as a dropped item at `at` (the
+/// middle of the bottom of its box), to be picked up at once.
+pub(super) fn drop_items(
+    In((at, name, count)): In<(Vec3, String, u32)>,
+    content: Res<Content>,
+    mut commands: Commands,
+) -> Result<(), String> {
+    let item = item_state(&content, &name).map_err(|error| format!("drop: {error}"))?;
+    let stack = ItemStack::new(item, count);
+    crate::dropped_item::drop_item(&mut commands, stack, at.as_dvec3(), default(), 0.0);
+    Ok(())
 }
 
 /// Puts `player`'s eyes at `eyes`, standing (and flying, so it stays

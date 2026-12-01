@@ -6,6 +6,7 @@ mod chunk_loader;
 mod cracks;
 mod crafting;
 mod day;
+mod dropped_item;
 mod editing;
 mod fluid_container;
 mod game_mode;

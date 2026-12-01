@@ -1,0 +1,459 @@
+//! Dropped items: items lying in the world as entities of their own.
+//!
+//! A [`DroppedItem`] has a small [`Body`] that falls and comes to rest on
+//! blocks, as the player's does. Stacks of the same kind close together
+//! merge into one, and a player that comes near one picks up as much of
+//! it as they can carry (after a moment, for one they've just thrown, so
+//! it isn't picked up again at once). One left lying for
+//! [`LIFETIME`] seconds of loaded time is gone.
+//!
+//! The server owns them and shows them to clients as
+//! [`Replicated`] entities of [`Kind::Item`], which they draw as the
+//! item's icon, small and turning (`defaria_client::replication`).
+//!
+//! They're saved with the chunk they're in (`SavedEntities`, written in
+//! `BeforeChunkSave`), despawn when it unloads and come back when it
+//! loads. Players throw them with [`ClientMessage::Drop`] (the drop key,
+//! or dragging an item out of the inventory screen), and the `drop`
+//! command makes them for scenarios ([`drop_item`]).
+//!
+//! Breaking a block still puts it straight in the inventory (see
+//! `docs/decisions.md`).
+
+use bevy::{
+    math::DVec3,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
+use std::collections::BTreeMap;
+
+use crate::{
+    block_entity::BlockEntityChanged,
+    save::player::ItemNames,
+    server::Connection,
+    stats::Dead,
+    streaming::{BeforeChunkSave, ChunkUnloaded, ChunksSaving, SaveOnExit, SavedEntities},
+};
+use defaria_core::{
+    block_entity::Value,
+    content::Content,
+    fluid_container::saved_data,
+    game_mode::GameMode,
+    inventory::{
+        Inventory, ItemStack,
+        model::{ItemData, is_unique},
+    },
+    net::ClientMessage,
+    physics::{Aabb, Body, WorldShapes},
+    player::{Eyes, Player},
+    replication::{Kind, Replicated},
+    world::{Chunk, ChunkCoord, SavedEntity},
+};
+
+/// The kind dropped items are saved as with their chunk.
+pub const KIND: &str = "item";
+/// How wide and tall a dropped item's box is, in blocks.
+pub const SIZE: f64 = 0.25;
+/// How long one lies before it's gone, in seconds of loaded time.
+pub const LIFETIME: f32 = 300.0;
+/// How long after it's thrown before anyone can pick one up.
+pub const THROWN_DELAY: f32 = 1.5;
+/// How far apart (between their middles) two stacks of a kind can be and
+/// merge.
+pub const MERGE_DISTANCE: f64 = 1.0;
+/// How much further than its own box a player reaches for items: sideways
+/// and up and down.
+pub const PICKUP_REACH: DVec3 = DVec3::new(1.0, 0.5, 1.0);
+/// How fast one falls faster, in blocks a second each second.
+const GRAVITY: f64 = 32.0;
+/// The fastest one falls, in blocks a second.
+const TERMINAL_SPEED: f64 = 60.0;
+/// How quickly one sliding along the ground stops: the share of its
+/// sideways speed kept each second.
+const GROUND_FRICTION: f64 = 0.0005;
+/// The share of its sideways speed one in the air keeps each second.
+const AIR_DRAG: f64 = 0.3;
+/// How fast a player throws one, in blocks a second, forward and up.
+const THROW_SPEED: f64 = 6.0;
+const THROW_LIFT: f64 = 2.0;
+
+pub struct DroppedItemPlugin;
+
+impl Plugin for DroppedItemPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<DroppedItem>()
+            .add_observer(spawn_saved_items)
+            .add_systems(FixedUpdate, fall)
+            .add_systems(
+                Update,
+                (
+                    (throw, age, merge, pick_up).chain(),
+                    record_items.in_set(BeforeChunkSave),
+                    despawn_unloaded.after(crate::streaming::UnloadChunks),
+                ),
+            )
+            .add_systems(SaveOnExit, record_items.in_set(BeforeChunkSave));
+    }
+}
+
+/// An item lying in the world. Its place is its [`Body`]'s.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(Component)]
+pub struct DroppedItem {
+    pub stack: ItemStack,
+    /// Seconds it's lain, loaded.
+    pub age: f32,
+    /// Seconds until it can be picked up.
+    pub pickup_delay: f32,
+}
+
+/// Puts `stack` in the world as a dropped item, the middle of the bottom
+/// of its box at `at`, moving at `velocity`, to be picked up no sooner
+/// than `pickup_delay` seconds from now.
+pub fn drop_item(
+    commands: &mut Commands,
+    stack: ItemStack,
+    at: DVec3,
+    velocity: DVec3,
+    pickup_delay: f32,
+) -> Entity {
+    commands
+        .spawn(item_bundle(
+            DroppedItem {
+                stack,
+                age: 0.0,
+                pickup_delay,
+            },
+            at,
+            velocity,
+        ))
+        .id()
+}
+
+fn item_bundle(item: DroppedItem, at: DVec3, velocity: DVec3) -> impl Bundle {
+    let mut body = Body::new(at, DVec3::splat(SIZE), 0.0);
+    body.velocity = velocity;
+    (
+        Name::new("Dropped Item"),
+        Replicated(Kind::Item(item.stack.item)),
+        item,
+        body,
+        Transform::from_translation(at.as_vec3()),
+    )
+}
+
+/// Each step, items fall, slide to a stop on the ground and come to rest
+/// on what's under them.
+fn fall(
+    time: Res<Time>,
+    shapes: WorldShapes,
+    mut items: Query<(&mut Body, &mut Transform), With<DroppedItem>>,
+) {
+    let dt = time.delta_secs_f64();
+    if dt <= 0.0 {
+        return;
+    }
+    for (mut body, mut transform) in &mut items {
+        let mut velocity = body.velocity;
+        velocity.y = (velocity.y - GRAVITY * dt).max(-TERMINAL_SPEED);
+        let keep = if body.on_ground {
+            GROUND_FRICTION
+        } else {
+            AIR_DRAG
+        };
+        let keep = keep.powf(dt);
+        velocity.x *= keep;
+        velocity.z *= keep;
+        body.advance(velocity * dt, velocity, &shapes);
+        transform.translation = body.position.as_vec3();
+    }
+}
+
+/// Players throw what they ask to: from their inventory, or in creative
+/// from nowhere if they have none of it.
+fn throw(
+    mut commands: Commands,
+    content: Res<Content>,
+    mut players: Query<
+        (&Connection, &mut Inventory, Option<&GameMode>, Eyes),
+        (With<Player>, Without<Dead>),
+    >,
+) {
+    for (connection, mut inventory, mode, eyes) in &mut players {
+        for message in connection.inbox() {
+            let ClientMessage::Drop(stack) = message else {
+                continue;
+            };
+            if stack.count == 0 || content.item_state(stack.item).is_none() {
+                continue;
+            }
+            let creative = mode.copied().unwrap_or_default().is_creative();
+            let had = inventory.count_kind(stack);
+            let count = if had > 0 {
+                let count = stack.count.min(had);
+                inventory.remove_kind(stack, count);
+                count
+            } else if creative {
+                stack.count
+            } else {
+                continue;
+            };
+            let eyes = eyes.transform();
+            let forward = eyes.forward().as_dvec3();
+            // A little below the eyes and out in front, its middle there.
+            let at = eyes.translation.as_dvec3() + forward * 0.3 - DVec3::Y * (0.3 + SIZE / 2.0);
+            let velocity = forward * THROW_SPEED + DVec3::Y * THROW_LIFT;
+            let stack = ItemStack {
+                count,
+                ..stack.clone()
+            };
+            drop_item(&mut commands, stack, at, velocity, THROWN_DELAY);
+        }
+    }
+}
+
+/// Items age, and go once they've lain long enough.
+fn age(time: Res<Time>, mut commands: Commands, mut items: Query<(Entity, &mut DroppedItem)>) {
+    let dt = time.delta_secs();
+    for (entity, mut item) in &mut items {
+        item.age += dt;
+        item.pickup_delay = (item.pickup_delay - dt).max(0.0);
+        if item.age >= LIFETIME {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// Stacks of a kind close together become one: the bigger takes the
+/// smaller (the older of two the same size), keeping the younger age, so
+/// merging doesn't hurry either away. Unique items stay apart.
+fn merge(
+    content: Res<Content>,
+    mut commands: Commands,
+    mut items: Query<(Entity, &Body, &mut DroppedItem)>,
+) {
+    let mut gone: HashSet<Entity> = HashSet::new();
+    let all: Vec<(Entity, DVec3, ItemStack)> = items
+        .iter()
+        .filter(|(_, _, item)| !is_unique(&content, item.stack.item))
+        .map(|(entity, body, item)| (entity, body.position, item.stack.clone()))
+        .collect();
+    for (i, (a, at_a, stack_a)) in all.iter().enumerate() {
+        for (b, at_b, stack_b) in &all[i + 1..] {
+            if gone.contains(a) || gone.contains(b) || !stack_a.same_kind(stack_b) {
+                continue;
+            }
+            if at_a.distance(*at_b) > MERGE_DISTANCE {
+                continue;
+            }
+            let [Ok(first), Ok(second)] = [items.get(*a), items.get(*b)] else {
+                continue;
+            };
+            let (first, second) = (first.2.clone(), second.2.clone());
+            let Some(count) = first.stack.count.checked_add(second.stack.count) else {
+                continue;
+            };
+            let a_keeps = (first.stack.count, first.age) >= (second.stack.count, second.age);
+            let (keep, lose) = if a_keeps { (*a, *b) } else { (*b, *a) };
+            let Ok((_, _, mut kept)) = items.get_mut(keep) else {
+                continue;
+            };
+            kept.stack.count = count;
+            kept.age = first.age.min(second.age);
+            kept.pickup_delay = first.pickup_delay.max(second.pickup_delay);
+            gone.insert(lose);
+            commands.entity(lose).despawn();
+        }
+    }
+}
+
+/// Players near an item take as much of it as they can carry.
+fn pick_up(
+    content: Res<Content>,
+    mut commands: Commands,
+    mut players: Query<
+        (&Body, &mut Inventory),
+        (With<Player>, Without<Dead>, Without<DroppedItem>),
+    >,
+    mut items: Query<(Entity, &Body, &mut DroppedItem)>,
+) {
+    for (player, mut inventory) in &mut players {
+        let reach = player.aabb();
+        let reach = Aabb::new(reach.min - PICKUP_REACH, reach.max + PICKUP_REACH);
+        for (entity, body, mut item) in &mut items {
+            if item.pickup_delay > 0.0 || item.stack.count == 0 || !reach.intersects(&body.aabb()) {
+                continue;
+            }
+            match inventory.add(&content, item.stack.clone()) {
+                None => {
+                    item.stack.count = 0;
+                    commands.entity(entity).despawn();
+                }
+                Some(left) => item.stack.count = left.count,
+            }
+        }
+    }
+}
+
+/// Writes each chunk being saved's items into its [`SavedEntities`], and
+/// notes the chunks whose items changed since, so they're saved.
+fn record_items(
+    saving: Res<ChunksSaving>,
+    content: Res<Content>,
+    items: Query<(&Body, &DroppedItem)>,
+    mut chunks: Query<(&ChunkCoord, &mut SavedEntities)>,
+    mut changed: MessageWriter<BlockEntityChanged>,
+) {
+    if saving.unloading.is_empty() && !saving.loaded {
+        return;
+    }
+    let names = ItemNames::new(&content);
+    let mut by_chunk: HashMap<IVec3, Vec<SavedEntity>> = HashMap::new();
+    for (body, item) in &items {
+        if item.stack.count == 0 {
+            continue;
+        }
+        let Some(data) = save(&names, body.position, item) else {
+            continue;
+        };
+        let chunk = ChunkCoord::split(body.position.floor().as_ivec3()).0.0;
+        by_chunk.entry(chunk).or_default().push(SavedEntity {
+            kind: KIND.into(),
+            data,
+        });
+    }
+    let unloading: HashSet<IVec3> = saving.unloading.iter().copied().collect();
+    for (coord, mut saved) in &mut chunks {
+        if !saving.loaded && !unloading.contains(&coord.0) {
+            continue;
+        }
+        let ours = by_chunk.remove(&coord.0).unwrap_or_default();
+        let theirs = saved.0.iter().filter(|entity| entity.kind != KIND);
+        let now: Vec<SavedEntity> = theirs.cloned().chain(ours).collect();
+        if saved.0 != now {
+            saved.0 = now;
+            changed.write(BlockEntityChanged { pos: coord.0 * 16 });
+        }
+    }
+}
+
+/// An item's saved form: where it is, what it is and how old.
+fn save(names: &ItemNames, at: DVec3, item: &DroppedItem) -> Option<Value> {
+    let mut table = BTreeMap::new();
+    let pos = [at.x, at.y, at.z].map(Value::Float).to_vec();
+    table.insert("pos".into(), Value::List(pos));
+    table.insert(
+        "item".into(),
+        Value::Text(names.name(item.stack.item)?.to_owned()),
+    );
+    table.insert("count".into(), Value::Int(item.stack.count.into()));
+    table.insert("age".into(), Value::Float(item.age.into()));
+    if let Some(held) = &item.stack.data.fluid {
+        table.insert("fluid".into(), Value::Text(held.fluid.clone()));
+        table.insert("amount".into(), Value::Int(held.amount as i64));
+    }
+    Some(Value::Table(table))
+}
+
+/// An item from its saved form, and where it is; `None` (with a warning)
+/// for one that can't be read or whose item no mod defines.
+fn load(content: &Content, names: &ItemNames, data: &Value) -> Option<(DroppedItem, DVec3)> {
+    let Value::Table(table) = data else {
+        warn!("dropped a saved item that isn't a table");
+        return None;
+    };
+    let float = |value: &Value| match value {
+        Value::Float(x) => Some(*x),
+        Value::Int(x) => Some(*x as f64),
+        _ => None,
+    };
+    let pos = match table.get("pos") {
+        Some(Value::List(pos)) if pos.len() == 3 => {
+            let xyz: Option<Vec<f64>> = pos.iter().map(float).collect();
+            xyz.map(|xyz| DVec3::new(xyz[0], xyz[1], xyz[2]))
+        }
+        _ => None,
+    }
+    .filter(|pos| pos.is_finite());
+    let name = match table.get("item") {
+        Some(Value::Text(name)) => Some(name.as_str()),
+        _ => None,
+    };
+    let count = match table.get("count") {
+        Some(Value::Int(count)) => u32::try_from(*count).ok().filter(|&count| count > 0),
+        _ => None,
+    };
+    let (Some(pos), Some(name), Some(count)) = (pos, name, count) else {
+        warn!("dropped a saved item that's missing where it is, what it is or how many");
+        return None;
+    };
+    let Some(item) = names.item(name) else {
+        warn!("dropped a saved `{name}` item: no mod defines it");
+        return None;
+    };
+    let data = match (table.get("fluid"), table.get("amount")) {
+        (Some(Value::Text(fluid)), Some(Value::Int(amount))) => {
+            saved_data(content, item, fluid, (*amount).max(0) as u64).unwrap_or_else(|error| {
+                warn!("a saved `{name}` item held fluid, but {error}; it's lost");
+                ItemData::default()
+            })
+        }
+        _ => ItemData::default(),
+    };
+    let age = table.get("age").and_then(float).unwrap_or(0.0) as f32;
+    let item = DroppedItem {
+        stack: ItemStack { item, data, count },
+        age: if age.is_finite() { age.max(0.0) } else { 0.0 },
+        pickup_delay: 0.0,
+    };
+    Some((item, pos))
+}
+
+/// Spawns the items a chunk was loaded with, as it spawns, and keeps the
+/// rest of what it saved (other kinds) to save again.
+fn spawn_saved_items(
+    add: On<Add<Chunk>>,
+    mut chunks: Query<&mut Chunk>,
+    content: Res<Content>,
+    mut commands: Commands,
+) {
+    let Ok(mut chunk) = chunks.get_mut(add.entity) else {
+        return;
+    };
+    let saved = chunk.bypass_change_detection().take_entities();
+    let mut kept = Vec::new();
+    let names = (!saved.is_empty()).then(|| ItemNames::new(&content));
+    for entity in saved {
+        if entity.kind != KIND {
+            kept.push(entity);
+            continue;
+        }
+        let Some(names) = &names else { continue };
+        if let Some((item, at)) = load(&content, names, &entity.data) {
+            kept.push(entity);
+            commands.spawn(item_bundle(item, at, DVec3::ZERO));
+        }
+    }
+    commands.entity(add.entity).insert(SavedEntities(kept));
+}
+
+/// Items in chunks that unloaded go with them (saved first).
+fn despawn_unloaded(
+    mut unloaded: MessageReader<ChunkUnloaded>,
+    mut commands: Commands,
+    items: Query<(Entity, &Body), With<DroppedItem>>,
+) {
+    let gone: HashSet<IVec3> = unloaded.read().map(|unloaded| unloaded.0.0).collect();
+    if gone.is_empty() {
+        return;
+    }
+    for (entity, body) in &items {
+        let chunk = ChunkCoord::split(body.position.floor().as_ivec3()).0.0;
+        if gone.contains(&chunk) {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
