@@ -804,6 +804,10 @@ pub fn would_level(
 /// level (see [`CALM_STEPS`]).
 pub const CALM_BUSY: usize = 4;
 
+/// How far across the patch a big body's columns off its level may be in
+/// for it to be left alone longer (see [`CALM_DOUBLINGS`]).
+pub const STIRRED_PATCH: i32 = 16;
+
 /// How many steps after a body bigger than [`SMALL`] is found level or
 /// nearly (no more than [`CALM_BUSY`] of its columns more than an eighth of
 /// a block from it) it's levelled again, left alone between, for a fluid
@@ -824,9 +828,19 @@ pub fn calm_steps(share: f32) -> u32 {
 }
 
 /// The bodies found nearly level lately, by their stacks' floors, each with
-/// the step until which it's left alone.
+/// the step until which it's left alone and how many times its time left
+/// alone has doubled (see [`CALM_DOUBLINGS`]).
 #[derive(Debug, Default)]
-pub struct Calm(HashMap<IVec3, u32>);
+pub struct Calm(HashMap<IVec3, (u32, u32)>);
+
+/// How many times a big body's time left alone doubles, each time running
+/// it's found nearly level with what's off by even half as much (a
+/// sixteenth of a block, for water) all in one patch
+/// [`STIRRED_PATCH`] across, as when it only feeds a slow leak, or the sea
+/// takes in a stream: [`CALM_STEPS`] up to four times that. It starts over
+/// once it isn't, so a tilted body settling, whose columns off are along
+/// its sides, flattens as soon as before (#273).
+pub const CALM_DOUBLINGS: u32 = 2;
 
 /// What levelling a step's bodies does.
 #[derive(Debug, Default)]
@@ -962,7 +976,11 @@ impl LevelJob {
         if !self.started {
             self.started = true;
             if round.is_multiple_of(64) {
-                calm.0.retain(|_, until| *until > round);
+                // (Kept a while past: a body levelled again reads how
+                // long it's been calm.)
+                let keep = CALM_STEPS << (CALM_DOUBLINGS + 1);
+                calm.0
+                    .retain(|_, (until, _)| until.saturating_add(keep) > round);
             }
         }
         loop {
@@ -993,7 +1011,7 @@ impl LevelJob {
             if self.taken.contains(&start) {
                 continue;
             }
-            if calm.0.get(&start).is_some_and(|&until| until > round) {
+            if calm.0.get(&start).is_some_and(|&(until, _)| until > round) {
                 self.waiting.push(start);
                 continue;
             }
@@ -1108,10 +1126,37 @@ impl LevelJob {
             .iter()
             .filter(|m| (m.head - m.column.head).abs() as f32 > stirred)
             .count();
+        // (And whether those more than half that off all lie in one small
+        // patch: a body that's still but where something stirs it, as a
+        // fall or an outflow does, which is left alone longer. A tilted
+        // body's are spread along its sides.)
+        let astir = moved
+            .iter()
+            .filter(|m| (m.head - m.column.head).abs() as f32 > stirred / 2.0)
+            .map(|m| m.column.floor.xz());
+        // (None at all: as it was, neither stirred nor tilted. A body
+        // settling flat gets here having been tilted, and stays levelled
+        // as often; one under a stream had its mound levelled away.)
+        let stirred_in_one_place = match astir.clone().reduce(IVec2::min) {
+            None => None,
+            Some(min) => {
+                let max = astir.reduce(IVec2::max).expect("one at least");
+                Some((max - min).max_element() < STIRRED_PATCH)
+            }
+        };
         if found.cells > limits.small && busy <= CALM_BUSY {
-            let until = round.wrapping_add(calm_steps(share));
+            let before = (found.columns.iter())
+                .filter_map(|c| calm.0.get(&c.floor))
+                .map(|&(_, streak)| streak)
+                .max();
+            let streak = match (stirred_in_one_place, before) {
+                (Some(true), Some(streak)) => (streak + 1).min(CALM_DOUBLINGS),
+                (None, Some(streak)) => streak,
+                _ => 0,
+            };
+            let until = round.wrapping_add(calm_steps(share) << streak);
             let around = found.columns.iter().chain(&found.frontier);
-            calm.0.extend(around.map(|c| (c.floor, until)));
+            calm.0.extend(around.map(|c| (c.floor, (until, streak))));
         }
         // A stack of it, to level it on next step (its inside isn't woken):
         // the one it was found from, and its deepest (the first may be a
@@ -2060,6 +2105,95 @@ mod tests {
         assert!(!first.writes.is_empty());
         let again = calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 2);
         assert_eq!(again.waiting, [IVec3::ZERO], "{again:?}");
+    }
+
+    /// When a big body nearly level is levelled again, after it's been
+    /// left alone, at which round (of those up to `to`) it's levelled the
+    /// next time; the grid stays as it is, so it's found the same.
+    fn next_levelled(grid: &Grid, calm: &mut Calm, from: u32, to: u32) -> u32 {
+        (from + 1..=to)
+            .find(|&round| {
+                let done = calmly(grid, WATER, &water(), [IVec3::ZERO], None, calm, round);
+                done.waiting.is_empty()
+            })
+            .expect("levelled again")
+    }
+
+    /// A big lake stirred in one place, as a fall's mound or an outflow
+    /// stirs it, found so time after time, is left alone longer each time,
+    /// up to four times as long (#273).
+    #[test]
+    fn a_body_stirred_in_one_place_is_left_alone_longer() {
+        let mut grid = big_body(100);
+        for x in 0..100 {
+            for z in 0..100 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 500, FULL_FLUID));
+            }
+        }
+        // A mound a tenth of a block over the rest, three across.
+        for x in 4..7 {
+            for z in 4..7 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 600, FULL_FLUID));
+            }
+        }
+        let mut calm = Calm::default();
+        let first = calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        assert!(!first.writes.is_empty());
+        let mut round = 1;
+        let mut gaps = Vec::new();
+        for _ in 0..4 {
+            let next = next_levelled(&grid, &mut calm, round, round + 100);
+            gaps.push(next - round);
+            round = next;
+        }
+        assert_eq!(
+            gaps,
+            [CALM_STEPS, CALM_STEPS * 2, CALM_STEPS * 4, CALM_STEPS * 4]
+        );
+        // Found with nothing off (the mound levelled away), it stays left
+        // alone as long: a stream's mound comes and goes.
+        let mut flat = big_body(100);
+        for x in 0..100 {
+            for z in 0..100 {
+                flat.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 500, FULL_FLUID));
+            }
+        }
+        let next = next_levelled(&flat, &mut calm, round, round + 100);
+        assert_eq!(next - round, CALM_STEPS * 4);
+        round = next;
+        // Found off along a side, it starts over.
+        for z in 0..30 {
+            flat.set(IVec3::new(0, 0, z), Cell::Fluid(WATER, 600, FULL_FLUID));
+        }
+        let next = next_levelled(&flat, &mut calm, round, round + 100);
+        assert_eq!(next - round, CALM_STEPS * 4, "the last time left alone");
+        round = next;
+        let next = next_levelled(&flat, &mut calm, round, round + 100);
+        assert_eq!(next - round, CALM_STEPS, "started over");
+    }
+
+    /// One whose columns off its level are spread along a side, as a
+    /// tilted body's are, is left alone only as long as before.
+    #[test]
+    fn a_body_off_along_a_side_isnt_left_alone_longer() {
+        let mut grid = big_body(100);
+        for x in 0..100 {
+            for z in 0..100 {
+                grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 500, FULL_FLUID));
+            }
+        }
+        for z in 0..30 {
+            grid.set(IVec3::new(0, 0, z), Cell::Fluid(WATER, 600, FULL_FLUID));
+        }
+        let mut calm = Calm::default();
+        let first = calmly(&grid, WATER, &water(), [IVec3::ZERO], None, &mut calm, 1);
+        assert!(!first.writes.is_empty());
+        let mut round = 1;
+        for _ in 0..3 {
+            let next = next_levelled(&grid, &mut calm, round, round + 100);
+            assert_eq!(next - round, CALM_STEPS);
+            round = next;
+        }
     }
 
     /// A big body of a slow fluid a little tilted (under an eighth of a

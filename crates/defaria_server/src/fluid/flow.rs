@@ -3113,7 +3113,8 @@ pub mod tests {
         grid.open(from, to);
         let area = (size * size + 180) as f32;
         let level = depth as f32 * (size * size) as f32 / area;
-        let want = 0.9 * 180.0 * level;
+        let full: f32 = std::env::var("FULL").map_or(0.9, |s| s.parse().unwrap());
+        let want = full * 180.0 * level;
         // The lake at rest, the channel just dug: what that wakes.
         let mut sim = Simulation::default();
         for y in 0..=top {
@@ -3562,8 +3563,8 @@ mod tuning {
     }
 
     /// A channel 3 wide and 60 long opened off lakes of different sizes,
-    /// 2 deep: how long until it holds nine tenths of what it will, and
-    /// what flow cost. `LAKES=30,130` picks the sizes.
+    /// 2 deep: how long until it holds nine tenths (`FULL`) of what it
+    /// will, and what flow cost. `LAKES=30,130` picks the sizes.
     #[test]
     #[ignore]
     fn channel_off_lakes_of_any_size() {
@@ -3576,14 +3577,69 @@ mod tuning {
             let start = std::time::Instant::now();
             let (filled, visits) = channel_off_a_lake(size, depth);
             println!(
-                "lake {size}x{depth}: channel nine tenths full at {filled:?} s, {:.0} ms of flow, {visits} visits",
+                "lake {size}x{depth}: channel full (FULL, 0.9) at {filled:?} s, {:.0} ms of flow, {visits} visits",
                 start.elapsed().as_secs_f64() * 1000.0
             );
         }
     }
 
-    /// A lake `size` across and 2 deep draining through a hole 10 across in
-    /// its bed into a cave 40 by 40 by 4 below: flow's cost, the worst
+    /// A stream poured onto a lake `size` (200) across and 2 deep, a block
+    /// a second, from 6 above its middle, for `SECONDS` (40): flow's cost,
+    /// and how high the mound under it stands.
+    #[test]
+    #[ignore]
+    fn a_stream_onto_a_big_lake() {
+        let size: i32 = std::env::var("SIZE").map_or(200, |s| s.parse().unwrap());
+        let seconds: f32 = std::env::var("SECONDS").map_or(40.0, |s| s.parse().unwrap());
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(size - 1, 9, size - 1));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(size - 1, 1, size - 1));
+        let c = size / 2;
+        let spout = IVec3::new(c, 8, c);
+        let mut sim = Simulation::default();
+        let dt = 1.0 / 64.0;
+        let (mut time, mut worst, mut poured) = (0.0, 0.0f64, 0.0f32);
+        let (mut looked, mut stepped) = (0, 0);
+        let start = std::time::Instant::now();
+        let mut highest = 0.0f32;
+        while time < seconds {
+            highest = highest.max(
+                (0..3)
+                    .map(|y| grid.amount(IVec3::new(c, y, c)) as f32)
+                    .sum::<f32>()
+                    / FULL_FLUID as f32,
+            );
+            poured += dt * FULL_FLUID as f32;
+            if poured >= 100.0 && grid.amount(spout) == 0 {
+                grid.set(spout, Cell::Fluid(WATER, 100, FULL_FLUID));
+                sim.wake(&grid, spout);
+                poured -= 100.0;
+            }
+            let t = std::time::Instant::now();
+            let report = sim.tick(&mut grid, fluids, dt, 4096);
+            (looked, stepped) = (looked + report.looked, stepped + report.stepped);
+            worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
+            time += dt;
+        }
+        // The lake's surface, below where the stream falls through.
+        let height = |x: i32, z: i32| -> f32 {
+            (0..3)
+                .map(|y| grid.amount(IVec3::new(x, y, z)) as f32)
+                .sum::<f32>()
+                / FULL_FLUID as f32
+        };
+        println!(
+            "stream onto lake {size}: {:.0} ms of flow, worst tick {worst:.1} ms, {looked} columns levelling looked at, {stepped} cells stepped, under it {:.3} (at most {highest:.3}), 10 away {:.3}, at the edge {:.3}, {} active",
+            start.elapsed().as_secs_f64() * 1000.0,
+            height(c, c),
+            height(c + 10, c),
+            height(0, 0),
+            sim.active()
+        );
+    }
+
+    /// A lake `size` across and 2 deep draining through a hole `HOLE` (10)
+    /// across in its bed into a cave 40 by 40 by 4 below: flow's cost, the worst
     /// tick, and how full the cave is, over `SECONDS` (40).
     #[test]
     #[ignore]
@@ -3599,7 +3655,11 @@ mod tuning {
         );
         let c = size / 2;
         grid.open(IVec3::new(c - 20, 0, c - 20), IVec3::new(c + 19, 3, c + 19));
-        let hole = (IVec3::new(c - 5, 4, c - 5), IVec3::new(c + 4, 9, c + 4));
+        let w: i32 = std::env::var("HOLE").map_or(10, |s| s.parse().unwrap());
+        let hole = (
+            IVec3::new(c - w / 2, 4, c - w / 2),
+            IVec3::new(c - w / 2 + w - 1, 9, c - w / 2 + w - 1),
+        );
         grid.open(hole.0, hole.1);
         let mut sim = Simulation::default();
         for x in hole.0.x..=hole.1.x {
@@ -3608,11 +3668,12 @@ mod tuning {
             }
         }
         let dt = 1.0 / 64.0;
-        let (mut time, mut worst) = (0.0, 0.0f64);
+        let (mut time, mut worst, mut looked, mut stepped) = (0.0, 0.0f64, 0, 0);
         let start = std::time::Instant::now();
         while time < seconds {
             let t = std::time::Instant::now();
-            sim.tick(&mut grid, fluids, dt, 4096);
+            let report = sim.tick(&mut grid, fluids, dt, 4096);
+            (looked, stepped) = (looked + report.looked, stepped + report.stepped);
             worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
             time += dt;
         }
@@ -3622,7 +3683,7 @@ mod tuning {
             IVec3::new(c + 19, 3, c + 19),
         );
         println!(
-            "lake {size}: {:.0} ms of flow, worst tick {worst:.1} ms, cave {cave:.0} of 6400, {} active",
+            "lake {size}: {:.0} ms of flow, worst tick {worst:.1} ms, {looked} columns levelling looked at, {stepped} cells stepped, cave {cave:.0} of 6400, {} active",
             start.elapsed().as_secs_f64() * 1000.0,
             sim.active()
         );

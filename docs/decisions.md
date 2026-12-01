@@ -3001,7 +3001,26 @@ it half as fast); each eighth step it's levelled again, a frame of
 about 50 ms for a lake bigger than a region: a one-wide
 leak from a lake or the sea touched it every step, and levelling all of
 it each time cost as much as it's big (285 ms of flow a second for a
-lake 60 across, now 117; `main`: 25). A
+lake 60 across, now 117; `main`: 25). Found so again, with the columns
+more than half as far off all in a patch `STIRRED_PATCH` (16) across
+(a fall's mound, an outflow), the time it's left alone doubles, up to
+`CALM_DOUBLINGS` (2) times (32 steps for water, 1.6 s); found with none
+that far off, it keeps what it had (a stream's mound comes and goes); and
+found with them spread, it starts over (a tilted body settling, whose
+columns off are along its sides: doubling for any body found calm left a
+slow fluid's tilt five times as long) (#273). Grid tuning tests
+(`flow::tuning`), over 40 s, `main` then this: a lake 200 across draining
+through a one-wide hole, 6.3 then 2.7 million columns levelling looked
+at, 0.8 then 1.6 million cells stepped (the stacks round the hole step
+while the lake waits), its cave filling as fast; a stream of a block a
+second onto it, 3.7 then 1.3 million columns, 1.0 then 1.4 million cells,
+the mound under it at most 0.11 of a block over the lake against 0.08;
+through a hole ten wide, 7.2 then 5.4 million columns. Wall clock on a
+loaded machine fell from 53 to 4 s and 38 to 2.5 s for the first two.
+A channel off a lake fills exactly as fast, to nine tenths and to 99%.
+(Letting a big body be calm with up to one in 256 of its columns busy,
+as #273 suggested, slowed the last stretch of a channel off a lake 200
+across, 99% full at 10.3 s against 5.6, and saved little more.) A
 column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
 cells, and a column's room stops at fluid falling into it. A step spread over ticks whose cells change meanwhile (a film drying up)
 makes its change on top of theirs, keeping both, and is dropped only if
