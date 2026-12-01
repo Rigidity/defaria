@@ -251,6 +251,7 @@ fn app_with(content: Content, folder: Option<&Path>) -> App {
             radius: 2,
             above: 1,
             below: 1,
+            surface: 0,
             unload_margin: 0,
             ..default()
         })

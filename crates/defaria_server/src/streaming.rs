@@ -41,6 +41,8 @@
 //! systems in [`BeforeChunkSave`] can write into their block entities what
 //! they keep for them elsewhere, such as the fluid a network's pipes hold.
 
+mod bands;
+
 use std::sync::Arc;
 
 use bevy::{
@@ -63,6 +65,7 @@ use crate::{
     save::{WorldStore, region},
     worldgen::{Terrain, TerrainSettings},
 };
+use bands::Bands;
 use defaria_core::{
     content::Content,
     day::WorldTime,
@@ -248,18 +251,79 @@ struct Center {
 }
 
 impl Center {
-    fn key(&self) -> ([i32; 3], [i32; 3], bool) {
+    fn key(&self) -> ([i32; 3], [i32; 4], bool) {
         let Reach {
             radius,
             above,
             below,
+            surface,
         } = self.reach;
-        (self.chunk.to_array(), [radius, above, below], self.drawn)
+        (
+            self.chunk.to_array(),
+            [radius, above, below, surface],
+            self.drawn,
+        )
     }
 
-    fn reaches(&self, chunk: IVec3, extra: i32) -> bool {
-        self.reach.reaches(chunk - self.chunk, extra)
+    fn reaches(&self, chunk: IVec3, extra: i32, bands: &Bands) -> bool {
+        reaches(self.reach, self.chunk, chunk, extra, bands)
     }
+
+    /// The chunk columns whose land it loads.
+    fn surface_columns(&self, extra: i32) -> impl Iterator<Item = IVec2> + use<> {
+        surface_columns(self.reach, self.chunk, extra)
+    }
+}
+
+/// Whether `chunk` is within `reach` of a loader in chunk `center`,
+/// `extra` chunks further out than what's loaded: in its box, or in the
+/// land of a column within its surface's radius, as far as `bands` know.
+fn reaches(reach: Reach, center: IVec3, chunk: IVec3, extra: i32, bands: &Bands) -> bool {
+    if reach.reaches(chunk - center, extra) {
+        return true;
+    }
+    if reach.surface <= 0 || !within(chunk.xz() - center.xz(), reach.surface + extra) {
+        return false;
+    }
+    match bands.levels(chunk.xz()) {
+        Some(Some((low, high))) => (low - extra..=high + extra).contains(&chunk.y),
+        _ => false,
+    }
+}
+
+/// Whether `offset` is within a circle of `radius` chunks.
+fn within(offset: IVec2, radius: i32) -> bool {
+    // In i64: a long jump makes the offset too big to square in i32.
+    let (x, z, r) = (offset.x as i64, offset.y as i64, radius as i64);
+    x * x + z * z <= r * r
+}
+
+/// The chunk columns whose land a loader in chunk `center` with `reach`
+/// loads, `extra` further out, nearest first.
+fn surface_columns(reach: Reach, center: IVec3, extra: i32) -> impl Iterator<Item = IVec2> {
+    let radius = if reach.surface > 0 {
+        reach.surface + extra
+    } else {
+        -1
+    };
+    let mut columns: Vec<IVec2> = (-radius..=radius)
+        .flat_map(|x| (-radius..=radius).map(move |z| IVec2::new(x, z)))
+        .filter(|&offset| within(offset, radius))
+        .collect();
+    columns.sort_by_key(|offset| offset.length_squared());
+    columns.into_iter().map(move |offset| center.xz() + offset)
+}
+
+/// The chunks a loader in chunk `center` with `reach` loads, as far as
+/// `bands` know: its box and the land around it.
+fn window(reach: Reach, center: IVec3, bands: &Bands) -> Vec<IVec3> {
+    let mut chunks: Vec<IVec3> = reach.window(center).collect();
+    for column in surface_columns(reach, center, 0) {
+        if let Some(Some((low, high))) = bands.levels(column) {
+            chunks.extend((low..=high).map(|y| IVec3::new(column.x, y, column.y)));
+        }
+    }
+    chunks
 }
 
 /// Each player loads the world around its eyes (not its feet, so the
@@ -284,6 +348,8 @@ pub struct WorldSource {
     pub terrain: Option<Arc<Terrain>>,
     pub light: Arc<LightTable>,
     pub sky: Sky,
+    /// Where the land is, loaded or not: the same as `sky`.
+    pub surface: Arc<SurfaceTracker>,
     /// The world's folder, if it's saved: where `world.json5` goes.
     pub folder: Option<std::path::PathBuf>,
 }
@@ -299,6 +365,8 @@ pub struct Chunks {
     queue: Vec<IVec3>,
     /// The loaders when the queue was last worked out.
     centers: Vec<Center>,
+    /// Where the land is in the chunk columns around them.
+    bands: Bands,
     /// Chunks out of reach left to unload on later frames.
     waiting_to_unload: usize,
     /// Chunks were spawned this frame, so their light is still to settle:
@@ -338,6 +406,19 @@ impl Chunks {
         (self.centers.iter()).any(|c| c.drawn && c.chunk == center)
     }
 
+    /// Whether a player's loader in chunk `center` (with the settings'
+    /// `reach`) loads `chunk`, `extra` chunks further out than it does:
+    /// what the server sends its client.
+    pub fn player_reaches(&self, reach: Reach, center: IVec3, chunk: IVec3, extra: i32) -> bool {
+        reaches(reach, center, chunk, extra, &self.bands)
+    }
+
+    /// The chunks a player's loader in chunk `center` (with the settings'
+    /// `reach`) loads, as far as is known yet.
+    pub fn player_window(&self, reach: Reach, center: IVec3) -> Vec<IVec3> {
+        window(reach, center, &self.bands)
+    }
+
     /// Whether `chunk` is loaded, loading, or loaded and waiting to spawn.
     fn has(&self, chunk: IVec3) -> bool {
         self.loaded.contains_key(&chunk)
@@ -375,13 +456,15 @@ impl LoadedChunk {
 
 /// Whether `chunk` is within reach of one of `centers`, `extra` chunks
 /// further out than what's loaded.
-fn wanted(centers: &[Center], chunk: IVec3, extra: i32) -> bool {
-    centers.iter().any(|center| center.reaches(chunk, extra))
+fn wanted(centers: &[Center], bands: &Bands, chunk: IVec3, extra: i32) -> bool {
+    centers
+        .iter()
+        .any(|center| center.reaches(chunk, extra, bands))
 }
 
 /// Whether `chunk` is within reach of a loader that draws.
-fn drawn(centers: &[Center], chunk: IVec3) -> bool {
-    (centers.iter()).any(|center| center.drawn && center.reaches(chunk, 0))
+fn drawn(centers: &[Center], bands: &Bands, chunk: IVec3) -> bool {
+    (centers.iter()).any(|center| center.drawn && center.reaches(chunk, 0, bands))
 }
 
 /// How far a chunk is from the nearest of `centers`, for loading the
@@ -453,12 +536,13 @@ fn open_world(
     ));
     let sky = Sky(surface.clone());
     commands.insert_resource(sky.clone());
-    commands.insert_resource(Surface(surface));
+    commands.insert_resource(Surface(surface.clone()));
     commands.insert_resource(WorldSource {
         store,
         terrain,
         light,
         sky,
+        surface,
         folder,
     });
     commands.insert_resource(WorldTime {
@@ -494,10 +578,13 @@ fn mark_edited_chunks(
 }
 
 /// Works out which chunks to load, when a loader has moved to another
-/// chunk (or come, gone or changed its reach).
+/// chunk (or come, gone or changed its reach), or where the land is
+/// around one has come in, and asks where the land is in the columns
+/// around them that aren't known yet.
 fn plan_chunks(
     loaders: Query<(&GlobalTransform, &ChunkLoader)>,
     settings: Res<StreamingSettings>,
+    source: Option<Res<WorldSource>>,
     mut chunks: ResMut<Chunks>,
 ) {
     let mut centers: Vec<Center> = loaders
@@ -510,12 +597,35 @@ fn plan_chunks(
         .collect();
     centers.sort_by_key(Center::key);
     centers.dedup();
-    if centers == chunks.centers {
+    let chunks = &mut *chunks;
+    let banded = chunks.bands.collect();
+    let moved = centers != chunks.centers;
+    if moved {
+        chunks.centers = centers;
+        // What's far beyond every loader is asked again when it's wanted:
+        // it may have changed.
+        let centers = &chunks.centers;
+        let margin = settings.unload_margin + 2;
+        chunks.bands.forget(|column| {
+            centers.iter().any(|center| {
+                center.reach.surface > 0
+                    && within(column - center.chunk.xz(), center.reach.surface + margin)
+            })
+        });
+    }
+    // The columns of land around each loader, and the ones next to them
+    // (diagonally too, so two more out on the circle), nearest first.
+    if let Some(source) = &source {
+        let wanted: Vec<IVec2> = (chunks.centers.iter())
+            .flat_map(|center| center.surface_columns(2))
+            .collect();
+        chunks.bands.request(wanted, &source.surface);
+    }
+    if !moved && !banded {
         return;
     }
-    chunks.centers = centers;
     let mut queue: Vec<IVec3> = (chunks.centers.iter())
-        .flat_map(|center| center.reach.window(center.chunk))
+        .flat_map(|center| window(center.reach, center.chunk, &chunks.bands))
         .collect();
     queue.sort_by_key(|c| c.to_array());
     queue.dedup();
@@ -523,15 +633,19 @@ fn plan_chunks(
     // Furthest first, so the nearest pops off the end.
     queue.sort_by_key(|&c| std::cmp::Reverse(distance_squared(&chunks.centers, c)));
     chunks.queue = queue;
+    if !moved {
+        return;
+    }
     // Loads that aren't wanted any more are dropped, which cancels them.
     let Chunks {
         loading,
         ready,
         centers,
+        bands,
         ..
-    } = &mut *chunks;
-    loading.retain(|&c, _| wanted(centers, c, 0));
-    ready.retain(|(c, _)| wanted(centers, *c, 0));
+    } = chunks;
+    loading.retain(|&c, _| wanted(centers, bands, c, 0));
+    ready.retain(|(c, _)| wanted(centers, bands, *c, 0));
 }
 
 /// Works out which chunks are saved this frame: those gone out of reach,
@@ -547,7 +661,7 @@ pub(crate) fn plan_saves(
         .loaded
         .keys()
         .copied()
-        .filter(|&c| !wanted(&chunks.centers, c, settings.unload_margin))
+        .filter(|&c| !wanted(&chunks.centers, &chunks.bands, c, settings.unload_margin))
         .collect();
     // Furthest first, a frame's worth: crossing a chunk border leaves a
     // whole row out of reach at once, and taking its light away all on one
@@ -717,7 +831,7 @@ fn spawn_loaded_chunks(
         spawned.insert(coord);
     }
     // Only what's drawn holds up settling.
-    chunks.spawned_this_frame = spawned.iter().any(|&c| drawn(&chunks.centers, c));
+    chunks.spawned_this_frame = (spawned.iter()).any(|&c| drawn(&chunks.centers, &chunks.bands, c));
     let candidates: HashSet<IVec3> = spawned.iter().flat_map(|&c| around(c).chain([c])).collect();
     update_completeness(&mut commands, chunks, candidates);
 }
@@ -832,6 +946,7 @@ fn save_on_exit(
 /// machine is.
 #[cfg(any(test, feature = "test-support"))]
 pub fn finish_loads(world: &mut World) {
+    world.resource::<Chunks>().bands.finish();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let loads_done = world
@@ -862,7 +977,8 @@ fn update_status(
 ) {
     let centers = &chunks.centers;
     let all_drawn = centers.iter().all(|center| center.drawn);
-    let drawn = |chunk: IVec3| all_drawn || drawn(centers, chunk);
+    let bands = &chunks.bands;
+    let drawn = |chunk: IVec3| all_drawn || drawn(centers, bands, chunk);
     status.loaded_chunks = chunks.loaded.len();
     status.undrawn_chunks = match all_drawn {
         true => 0,
@@ -871,11 +987,19 @@ fn update_status(
     let pending = chunks.queue.iter().copied().any(drawn)
         || chunks.loading.keys().copied().any(drawn)
         || chunks.ready.iter().any(|(c, _)| drawn(*c));
+    // Nor until where the land is around them is known, so all of it is
+    // in the plan.
+    let banding = || {
+        bands.working()
+            || (centers.iter().filter(|center| center.drawn))
+                .any(|center| center.surface_columns(0).any(|column| !bands.known(column)))
+    };
     status.settled = !pending
         && chunks.waiting_to_unload == 0
         && !chunks.spawned_this_frame
         && light.is_none_or(|light| light.chunks().all(|c| !drawn(c)))
-        && centers.iter().any(|center| center.drawn);
+        && centers.iter().any(|center| center.drawn)
+        && !banding();
 }
 
 #[cfg(test)]
@@ -902,6 +1026,7 @@ mod tests {
             radius: 3,
             above: 2,
             below: 2,
+            surface: 0,
             ..default()
         }
     }
@@ -1428,6 +1553,81 @@ mod tests {
                 .sky();
             assert_eq!(sky, 0, "chunk {chunk}");
         }
+    }
+
+    /// The settings with the land loaded: a small box and the land three
+    /// columns out.
+    fn surface_settings() -> StreamingSettings {
+        StreamingSettings {
+            radius: 1,
+            above: 1,
+            below: 1,
+            surface: 3,
+            ..default()
+        }
+    }
+
+    fn surface_app(at: Vec3) -> App {
+        world_app(fixture().clone())
+            .resource(surface_settings())
+            .home(at)
+            .build()
+    }
+
+    /// The chunk holding the ground's top at the middle of chunk column
+    /// `column`.
+    fn ground_chunk(column: IVec2) -> IVec3 {
+        let planet = fixture().planets.first().unwrap();
+        let terrain = Terrain::new(TerrainSettings::default().seed, planet);
+        let middle = column * 16 + 8;
+        let top = terrain.height(middle.x, middle.y) - 1;
+        IVec3::new(column.x, top.div_euclid(16), column.y)
+    }
+
+    /// The land around a loader loads wherever the loader is, high above
+    /// it or deep under it, as well as the box around the loader; the sky
+    /// and the rock between aren't loaded.
+    #[test]
+    fn the_land_loads_wherever_the_loader_is() {
+        let columns = [
+            IVec2::ZERO,
+            IVec2::new(2, 1),
+            IVec2::new(-3, 0),
+            IVec2::new(0, -2),
+        ];
+        for height in [40.5, -30.5] {
+            let mut app = surface_app(Vec3::new(8.0, height * 16.0, 8.0));
+            let loaded = loaded(&app);
+            for column in columns {
+                let ground = ground_chunk(column);
+                for chunk in [ground, ground + IVec3::Y, ground - IVec3::Y] {
+                    assert!(loaded.contains(&chunk), "{chunk} from {height}");
+                }
+            }
+            let between = IVec3::new(0, (ground_chunk(IVec2::ZERO).y + height as i32) / 2, 0);
+            assert!(!loaded.contains(&between), "{between} from {height}");
+            let center = IVec3::new(0, height.floor() as i32, 0);
+            assert!(Reach::round(1).window(center).all(|c| loaded.contains(&c)));
+            // Columns beyond the land's radius aren't loaded at all.
+            let far = ground_chunk(IVec2::new(5, 0));
+            assert!(!loaded.contains(&far));
+            // Settled, it stays as it is.
+            let before = loaded.len();
+            settle(&mut app);
+            assert_eq!(super::tests::loaded(&app).len(), before);
+        }
+    }
+
+    /// The land the loader moves away from unloads, past the margin, and
+    /// the land it moves to loads.
+    #[test]
+    fn the_land_follows_the_loader() {
+        let mut app = surface_app(Vec3::new(8.0, 40.5 * 16.0, 8.0));
+        move_loader(&mut app, Vec3::new(8.0 + 20.0 * 16.0, 40.5 * 16.0, 8.0));
+        let loaded = loaded(&app);
+        assert!(!loaded.contains(&ground_chunk(IVec2::ZERO)));
+        assert!(loaded.contains(&ground_chunk(IVec2::new(20, 0))));
+        assert!(loaded.contains(&ground_chunk(IVec2::new(22, 1))));
     }
 
     /// The chunks a patch loader of reach 1 in chunk `center` loads: 5

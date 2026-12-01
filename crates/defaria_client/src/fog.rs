@@ -102,11 +102,24 @@ impl FogShape {
     /// `d` up to `radius - 1 - √2` chunks fits. The spare chunk keeps the
     /// chunks that start loading when the camera moves into the next chunk
     /// outside: they're at least a chunk nearer the edge than those were.
+    ///
+    /// With the land loaded around the player at any height
+    /// ([`StreamingSettings::surface`]), it reaches as far up and down as
+    /// sideways, out to the land's radius: what's loaded isn't cut off
+    /// above or below.
     pub fn new(settings: &StreamingSettings) -> Self {
         let size = CHUNK_SIZE as f32;
         let levels = settings.drawn_levels();
+        let sideways = (settings.view_radius() as f32 - 2.0 - SQRT_2).max(1.0) * size;
+        if settings.surface > 0 {
+            return Self {
+                sideways,
+                up: sideways,
+                down: sideways,
+            };
+        }
         Self {
-            sideways: (settings.radius as f32 - 2.0 - SQRT_2).max(1.0) * size,
+            sideways,
             // The camera's chunk is drawn up to its top, `above - 1` chunks
             // up, so `above - 1` chunks above the camera are always drawn,
             // less one to spare; likewise below.
@@ -322,6 +335,7 @@ mod tests {
             radius: 6,
             above: 4,
             below: 5,
+            surface: 0,
             ..default()
         }
     }

@@ -139,10 +139,7 @@ fn main() -> AppExit {
     }
 
     if let Some(radius) = cli.radius {
-        app.insert_resource(StreamingSettings {
-            radius,
-            ..default()
-        });
+        app.insert_resource(StreamingSettings::out_to(radius));
     }
 
     let exit = app.run();

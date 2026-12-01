@@ -545,6 +545,7 @@ fn open_machine_screens(
 /// gets its world, just slower. Changes to chunks it has always go.
 fn send_chunks(
     settings: Res<StreamingSettings>,
+    streamed: Res<crate::streaming::Chunks>,
     map: Res<ChunkMap>,
     chunks: Query<(&Chunk, &ChunkLight)>,
     changed: Query<
@@ -558,6 +559,7 @@ fn send_chunks(
 ) {
     let unloaded: Vec<IVec3> = unloaded.read().map(|unloaded| unloaded.0.0).collect();
     let added: Vec<IVec3> = added.iter().map(|coord| coord.0).collect();
+    let (reach, margin) = (settings.reach(), settings.unload_margin);
     for (transform, parent) in &loaders {
         let Ok(mut connection) = connections.get_mut(parent.parent()) else {
             continue;
@@ -579,7 +581,7 @@ fn send_chunks(
                     .sent
                     .iter()
                     .copied()
-                    .filter(|&coord| !settings.reaches(coord - center, settings.unload_margin)),
+                    .filter(|&coord| !streamed.player_reaches(reach, center, coord, margin)),
             );
         }
         for coord in dropped {
@@ -594,7 +596,7 @@ fn send_chunks(
         let backlog = connection.link.backlog().clone();
         let mut candidates: Vec<IVec3> = if moved {
             connection.waiting.clear();
-            settings.window(center).collect()
+            streamed.player_window(reach, center)
         } else {
             std::mem::take(&mut connection.waiting)
         };
@@ -602,7 +604,7 @@ fn send_chunks(
             added
                 .iter()
                 .copied()
-                .filter(|&coord| !moved && settings.reaches(coord - center, 0)),
+                .filter(|&coord| !moved && streamed.player_reaches(reach, center, coord, 0)),
         );
         // Held back, the nearest go first.
         if backlog.room() != usize::MAX && moved {
@@ -1082,7 +1084,10 @@ mod tests {
                 assert!(chunks.insert(coord.0), "{coord:?} sent twice");
             }
         }
-        let window: HashSet<IVec3> = settings.window(center).collect();
+        let streamed = app.world().resource::<crate::streaming::Chunks>();
+        let window: HashSet<IVec3> = (streamed.player_window(settings.reach(), center))
+            .into_iter()
+            .collect();
         assert_eq!(chunks, window);
         let state = sent.iter().find_map(|message| match message {
             ServerMessage::PlayerState(state) => Some(state),

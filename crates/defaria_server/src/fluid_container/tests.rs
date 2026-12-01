@@ -254,6 +254,7 @@ fn world_app() -> App {
             radius: 1,
             above: 1,
             below: 1,
+            surface: 0,
             unload_margin: 0,
             ..default()
         })

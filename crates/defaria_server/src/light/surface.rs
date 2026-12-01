@@ -408,6 +408,32 @@ impl SurfaceTracker {
         }
     }
 
+    /// Where the land is in the chunk column at `column`, as world heights
+    /// from the lowest of its columns' surfaces (the highest voxel that
+    /// stops the sky in each) to just over the top of what's on it, for
+    /// loading what can be seen (`streaming`): the generator's span, which
+    /// takes in the bottom of the sea and what stands on the ground, and
+    /// what the tracker knows of the save and the loaded chunks. `None`
+    /// where nothing is known to be (no terrain and nothing built).
+    pub fn band(&self, column: IVec2) -> Option<(i32, i32)> {
+        let found = self.column(column);
+        let found = found.lock().unwrap();
+        let known = found.top.iter().copied().filter(|&top| top != NOTHING);
+        let tops = known.fold(None, |band: Option<(i32, i32)>, top| {
+            Some(band.map_or((top, top + 1), |(low, high)| {
+                (low.min(top), high.max(top + 1))
+            }))
+        });
+        let generated = self
+            .terrain
+            .is_some()
+            .then_some((found.span.full_below, found.span.empty_above + 1));
+        match (tops, generated) {
+            (Some((low, high)), Some((g_low, g_high))) => Some((low.min(g_low), high.max(g_high))),
+            (band, None) | (None, band) => band,
+        }
+    }
+
     /// Records the leaf of a loaded chunk (spawned, or changed all over),
     /// and returns the columns whose top moved.
     pub fn set_leaf(&self, coord: IVec3, leaf: Leaf) -> Vec<TopMoved> {
@@ -615,6 +641,12 @@ mod tests {
             &tracker.table,
         );
         assert_eq!(tracker.leaf_of(IVec3::new(0, chunk, 0)), Some(generated));
+        // The land's band takes in the generated ground and the platform
+        // above it.
+        let band = tracker.band(IVec2::ZERO).unwrap();
+        assert_eq!(band, (span.full_below, high * SIZE + 1));
+        // A world of air with nothing built has no land anywhere.
+        assert_eq!(super::tests::tracker().band(IVec2::ONE), None);
         assert_eq!(
             tracker.leaf_of(IVec3::new(0, high, 0)).unwrap().get(2, 2),
             1

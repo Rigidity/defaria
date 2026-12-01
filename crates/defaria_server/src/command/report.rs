@@ -56,8 +56,12 @@ impl FluidRegion {
                     .or(loaders.first())
                     .map(|(center, _)| *center)
                     .unwrap_or_default();
-                let settings = world.resource::<StreamingSettings>();
-                (settings.window(center).collect(), None)
+                let reach = world.resource::<StreamingSettings>().reach();
+                let chunks = world.resource::<crate::streaming::Chunks>();
+                (
+                    chunks.player_window(reach, center).into_iter().collect(),
+                    None,
+                )
             }
         }
     }

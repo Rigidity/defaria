@@ -88,10 +88,7 @@ pub fn run(settings: DedicatedSettings) -> AppExit {
         }
     };
     if let Some(radius) = settings.radius {
-        app.insert_resource(StreamingSettings {
-            radius,
-            ..default()
-        });
+        app.insert_resource(StreamingSettings::out_to(radius));
     }
     crate::server::build_server(&mut app);
     // What clients are sent: every `both` mod. One that can't be sent

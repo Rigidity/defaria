@@ -29,10 +29,7 @@ pub fn test_game(script: Script) -> App {
             rendering: false,
         },
     ))
-    .insert_resource(defaria_core::streaming::StreamingSettings {
-        radius: 4,
-        ..default()
-    });
+    .insert_resource(defaria_core::streaming::StreamingSettings::out_to(4));
     app.finish();
     app.cleanup();
     app
@@ -223,10 +220,7 @@ pub fn test_client() -> App {
                 rendering: false,
             },
         ))
-        .insert_resource(defaria_core::streaming::StreamingSettings {
-            radius: 4,
-            ..default()
-        });
+        .insert_resource(defaria_core::streaming::StreamingSettings::out_to(4));
     client.finish();
     client.cleanup();
     client
@@ -260,10 +254,7 @@ pub fn test_server_with(
         .insert_resource(defaria_server::inventory::player::NewPlayerMode(
             defaria_core::game_mode::GameMode::Creative,
         ))
-        .insert_resource(defaria_core::streaming::StreamingSettings {
-            radius: 4,
-            ..default()
-        });
+        .insert_resource(defaria_core::streaming::StreamingSettings::out_to(4));
     if let Some(world) = world {
         server.insert_resource(defaria_core::save::WorldFolder(world));
     }

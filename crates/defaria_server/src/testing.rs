@@ -42,6 +42,7 @@ pub fn world_app(content: Content) -> WorldApp {
             radius: 2,
             above: 1,
             below: 1,
+            surface: 0,
             ..default()
         });
     WorldApp {

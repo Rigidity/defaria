@@ -67,10 +67,7 @@ fn joining() -> Multiplayer {
             default_plugins(false).disable::<bevy::log::LogPlugin>(),
             crate::GamePlugin,
         ))
-        .insert_resource(StreamingSettings {
-            radius: 4,
-            ..default()
-        });
+        .insert_resource(StreamingSettings::out_to(4));
     client.finish();
     client.cleanup();
     game.clients.push(client);
@@ -227,10 +224,7 @@ fn a_camera_jump_on_a_server_settles_where_it_went() {
                 rendering: false,
             },
         ))
-        .insert_resource(StreamingSettings {
-            radius: 4,
-            ..default()
-        });
+        .insert_resource(StreamingSettings::out_to(4));
     client.finish();
     client.cleanup();
     let started = Instant::now();
@@ -258,7 +252,9 @@ fn a_camera_jump_on_a_server_settles_where_it_went() {
     let there = ChunkCoord::split(IVec3::new(600, 80, 600)).0.0;
     let settings = world.resource::<StreamingSettings>().clone();
     let map = world.resource::<ChunkMap>();
-    let missing = (settings.window(there))
+    // The box around it, at least: the land beyond is the server's to
+    // say.
+    let missing = (settings.reach().window(there))
         .filter(|&coord| map.get(ChunkCoord(coord)).is_none())
         .count();
     assert_eq!(missing, 0, "chunks around where it went still missing");
