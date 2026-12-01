@@ -359,11 +359,29 @@ fn hide_covered_pieces(
         if timed_out.iter().any(|&(_, gone)| gone == entity) {
             continue;
         }
-        let covered: [bool; 8] = std::array::from_fn(|piece| match tile.tile.child(piece) {
-            Child::Chunk(coord) => map.get(coord).is_some_and(|chunk| drawn.contains(chunk)),
-            Child::Tile(child) => (tiles.0.get(&child))
-                .or(retiring.0.get(&child).map(|(entity, _)| entity))
-                .is_some_and(|e| meshed.contains(*e)),
+        // Drawn finer: by a drawn chunk, a meshed finer tile, or where
+        // there's no finer tile, by what's finer still under it all.
+        fn drawn_finer(
+            child: Child,
+            map: &ChunkMap,
+            drawn: &Query<(), With<Meshed>>,
+            tile_at: &impl Fn(Tile) -> Option<Entity>,
+            meshed: &Query<(), (With<FarPieces>, Without<FarWaiting>)>,
+        ) -> bool {
+            match child {
+                Child::Chunk(coord) => map.get(coord).is_some_and(|chunk| drawn.contains(chunk)),
+                Child::Tile(child) => match tile_at(child) {
+                    Some(entity) => meshed.contains(entity),
+                    None => (0..8)
+                        .all(|piece| drawn_finer(child.child(piece), map, drawn, tile_at, meshed)),
+                },
+            }
+        }
+        let tile_at = |tile: Tile| {
+            (tiles.0.get(&tile).copied()).or(retiring.0.get(&tile).map(|&(entity, _)| entity))
+        };
+        let covered: [bool; 8] = std::array::from_fn(|piece| {
+            drawn_finer(tile.tile.child(piece), &map, &drawn, &tile_at, &meshed)
         });
         // A dropped tile goes once covered.
         if retiring.0.contains_key(&tile.tile) && covered.iter().all(|&c| c) {
@@ -444,7 +462,7 @@ mod tests {
     use bevy::{ecs::system::RunSystemOnce, state::app::StatesPlugin};
     use defaria_core::{
         content::fixture,
-        world::{WorldPlugin, spawn_chunk},
+        world::{AwaitingNeighbours, WorldPlugin, spawn_chunk},
     };
     use defaria_server::worldgen::{Terrain, TerrainSettings};
 
@@ -649,7 +667,14 @@ mod tests {
         let loaded = app
             .world_mut()
             .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
-                spawn_chunk(&mut commands, &mut map, chunk, cells.clone(), ())
+                // Not meshed until the test says.
+                spawn_chunk(
+                    &mut commands,
+                    &mut map,
+                    chunk,
+                    cells.clone(),
+                    AwaitingNeighbours,
+                )
             })
             .unwrap();
         mesh(&mut app);
@@ -657,7 +682,10 @@ mod tests {
             !split(&app, fine) && visible(&app, fine, 0),
             "covered by an undrawn chunk"
         );
-        app.world_mut().entity_mut(loaded).insert(Meshed);
+        app.world_mut()
+            .entity_mut(loaded)
+            .remove::<AwaitingNeighbours>()
+            .insert(Meshed);
         mesh(&mut app);
         mesh(&mut app);
         assert!(split(&app, fine));
@@ -836,5 +864,45 @@ mod tests {
                 Visibility::Hidden
             );
         }
+    }
+
+    /// Where no finer tile is wanted (inside the loaded chunks), a coarse
+    /// tile's eighth is covered by the chunks under it all, drawn: after a
+    /// jump, old coarse land there doesn't draw over the real land.
+    #[test]
+    fn coverage_reaches_down_to_the_chunks() {
+        let mut app = app();
+        let terrain = terrain();
+        let coarse = Tile {
+            level: 2,
+            coord: IVec3::new(0, 0, 0),
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(coarse)]),
+        );
+        mesh(&mut app);
+        // Every chunk under its eighth 0 (a level 1 tile's eight), drawn.
+        let Child::Tile(fine) = coarse.child(0) else {
+            panic!("level 2's children are tiles");
+        };
+        let chunks: Vec<_> = (0..8)
+            .map(|piece| match fine.child(piece) {
+                Child::Chunk(chunk) => chunk,
+                Child::Tile(_) => panic!("level 1's children are chunks"),
+            })
+            .collect();
+        let cells: Vec<_> = chunks.iter().map(|&c| terrain.chunk(c)).collect();
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
+                for (&chunk, cells) in chunks.iter().zip(&cells) {
+                    spawn_chunk(&mut commands, &mut map, chunk, cells.clone(), Meshed);
+                }
+            })
+            .unwrap();
+        mesh(&mut app);
+        mesh(&mut app);
+        assert!(split(&app, coarse) && !visible(&app, coarse, 0));
+        assert!((1..8).all(|p| visible(&app, coarse, p)));
     }
 }
