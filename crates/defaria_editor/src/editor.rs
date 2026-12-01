@@ -442,6 +442,7 @@ impl Editor {
             }
             fs::write(&path, &script.text).map_err(|error| format!("{file}: {error}"))?;
             script.saved = script.text.clone();
+            self.project.restamp(file);
             self.status = Some(format!("Saved {file}"));
             return Ok(());
         }
