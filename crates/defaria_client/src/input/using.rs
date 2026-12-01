@@ -32,7 +32,18 @@ impl Plugin for UseInputPlugin {
                 .after(HotbarInput)
                 .before_ignore_deferred(FlyCameraSystems),
         )
-        .add_systems(Update, read_use.run_if(playing).in_set(UseStep::Input));
+        .add_systems(
+            Update,
+            (read_use.run_if(playing), let_go.run_if(not(playing))).in_set(UseStep::Input),
+        );
+    }
+}
+
+/// With a screen open the use button isn't held, whatever the mouse does,
+/// so eating stops.
+fn let_go(mut players: Query<&mut HoldingUse, With<LocalPlayer>>) {
+    for mut holding in &mut players {
+        holding.set_if_neq(HoldingUse(false));
     }
 }
 
@@ -198,5 +209,24 @@ mod tests {
             .unwrap()
             .grab_mode = CursorGrabMode::None;
         assert!(frame(&mut app, true, false).is_empty());
+    }
+
+    fn holding(app: &mut App) -> bool {
+        let world = app.world_mut();
+        world.query::<&HoldingUse>().single(world).unwrap().0
+    }
+
+    /// Holding right click is held while playing, and not with a screen
+    /// open, whatever the mouse does, so nothing is eaten behind it.
+    #[test]
+    fn holding_is_let_go_behind_a_screen() {
+        let mut app = app(None);
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(MouseButton::Right);
+        app.update();
+        assert!(holding(&mut app));
+        app.world_mut().spawn(crate::ui::UiScreen);
+        app.update();
+        assert!(!holding(&mut app));
     }
 }

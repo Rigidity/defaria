@@ -57,10 +57,7 @@ pub fn bake_food(def: &FoodDef, namespace: &str, content: &Content) -> Result<Fo
     if !(def.time.is_finite() && def.time >= 0.0) {
         return Err(format!("`food.time` must be 0 or more, not {}", def.time));
     }
-    if def.feeds.is_empty() {
-        return Err("`food.feeds` feeds nothing".into());
-    }
-    let feeds = (def.feeds.iter())
+    let feeds: Vec<(String, f32)> = (def.feeds.iter())
         .map(|(stat, &amount)| {
             let id = if stat == HEALTH {
                 HEALTH.to_string()
@@ -77,9 +74,19 @@ pub fn bake_food(def: &FoodDef, namespace: &str, content: &Content) -> Result<Fo
                     "`food.feeds.{stat}` must be a number but 0, not {amount}"
                 ));
             }
+            // What hurts goes through damage (a stat's `at_none`).
+            if id == HEALTH && amount < 0.0 {
+                return Err(format!(
+                    "`food.feeds.health` can't take health, as {amount} would"
+                ));
+            }
             Ok((id, amount))
         })
         .collect::<Result<_, String>>()?;
+    // It must feed something, or it could never be eaten.
+    if !feeds.iter().any(|(_, amount)| *amount > 0.0) {
+        return Err("`food.feeds` feeds nothing".into());
+    }
     Ok(Food {
         feeds,
         time: def.time,
@@ -228,6 +235,14 @@ mod tests {
                 "`food.feeds`: no stat `test:hunger`",
             ),
             (r#"{ food: { feeds: {} } }"#, "`food.feeds` feeds nothing"),
+            (
+                r#"{ food: { feeds: { "fixture:hunger": -5 } } }"#,
+                "`food.feeds` feeds nothing",
+            ),
+            (
+                r#"{ food: { feeds: { "fixture:hunger": 5, health: -1 } } }"#,
+                "`food.feeds.health` can't take health, as -1 would",
+            ),
             (
                 r#"{ food: { feeds: { health: 0 } } }"#,
                 "`food.feeds.health` must be a number but 0, not 0",

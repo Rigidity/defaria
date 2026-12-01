@@ -1570,8 +1570,9 @@ places as well as its own, its own winning where both have one.
 `time` seconds (default 1.5), eats one: it's taken from the inventory,
 and each [stat](#stats) in `feeds` comes back by its amount, kept within
 its most. `feeds` names stats as references (`hunger` is this mod's,
-`other:thirst` another's), or `health`; an amount may be negative, for
-food that's bad for you. Only a survival player eats, and only while
+`other:thirst` another's), or `health`. An amount may be negative, for
+food that costs a stat (not health: what hurts is a stat's `at_none`),
+but it must feed at least one. Only a survival player eats, and only while
 some stat the food feeds isn't full; otherwise, or with Shift held, the
 click goes on (to place the item's block, if it has one). Letting go of
 the button, or putting the food out of hand, stops eating, and nothing
