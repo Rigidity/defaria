@@ -274,7 +274,18 @@ fn queue_loaded_chunks(
             }
         }
         if prelit {
-            queue.lit_chunk_loaded(coord.0, chunk, light, &table, &**sky, neighbour);
+            // Its light has the sky it was lit with, which `cover` takes
+            // away if a chunk above is loaded, even where that's changed.
+            let snapshot = at_load.map(|SkyAtLoad(mask)| sky::Snapshot {
+                chunk: coord.0,
+                mask: *mask,
+                sky: &**sky,
+            });
+            let lit_with: &dyn sky::OutsideSky = match &snapshot {
+                Some(snapshot) => snapshot,
+                None => &**sky,
+            };
+            queue.lit_chunk_loaded(coord.0, chunk, light, &table, lit_with, neighbour);
         } else {
             queue.chunk_loaded(coord.0, chunk, &table, &**sky, neighbour);
         }
@@ -655,6 +666,72 @@ mod tests {
             "lit chunk's light unchanged"
         );
         assert_eq!(relit(&app, far), far_before, "far chunk's light changed");
+    }
+
+    /// The sky shining into nothing from outside the loaded chunks.
+    struct NoSky;
+
+    impl sky::OutsideSky for NoSky {
+        fn shines_into(&self, _: IVec3, _: i32, _: i32) -> bool {
+            false
+        }
+    }
+
+    /// A chunk lit on a task under open sky that spawns once the sky
+    /// above it has gone (built over while it waited) under a chunk
+    /// already loaded loses the sky it was lit with: the chunk above
+    /// covers what it recorded, not what the sky says now.
+    #[test]
+    fn a_chunk_lit_under_a_sky_since_gone_loses_it_under_a_loaded_chunk() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .add_plugins((ChunkMapPlugin, LightPlugin))
+            .add_message::<VoxelChanged>()
+            .add_message::<PropertiesUpdated>()
+            .add_message::<FluidChanged>()
+            .insert_resource(Sky(std::sync::Arc::new(NoSky)));
+        let table = LightTable::new(fixture());
+        let (below, above) = (IVec3::ZERO, IVec3::Y);
+        let spawn = |app: &mut App,
+                     coord: IVec3,
+                     chunk: Chunk,
+                     extra: Option<(ChunkLight, sky::SkyMask)>| {
+            app.world_mut()
+                .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
+                    let entity = defaria_core::world::spawn_chunk(
+                        &mut commands,
+                        &mut map,
+                        ChunkCoord(coord),
+                        chunk.clone(),
+                        (),
+                    );
+                    if let Some((light, mask)) = extra.clone() {
+                        commands
+                            .entity(entity)
+                            .insert((light, Prelit, SkyAtLoad(mask)));
+                    }
+                })
+                .unwrap();
+            app.update();
+            crate::testing::settle_light(app);
+        };
+        spawn(&mut app, above, Chunk::default(), None);
+        let open = sky::AssumeOpenSky;
+        let chunk = Chunk::default();
+        let light = light_alone(&[(below, &chunk)], &table, &open)
+            .pop()
+            .unwrap();
+        assert_eq!(light.at(IVec3::new(3, 15, 3)).sky(), MAX_LIGHT);
+        let mask = sky::SkyMask::of(&open, below);
+        spawn(&mut app, below, chunk, Some((light, mask)));
+        let entity = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(below))
+            .unwrap();
+        let light = app.world().get::<ChunkLight>(entity).unwrap();
+        assert_eq!(light.at(IVec3::new(3, 15, 3)).sky(), 0);
     }
 
     /// The fixture and a lamp lit in one state only.

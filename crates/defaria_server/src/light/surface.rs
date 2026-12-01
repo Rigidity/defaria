@@ -333,13 +333,13 @@ impl SurfaceTracker {
         start
     }
 
-    /// The leaf of chunk `y` of `column` as the save or the generator has
-    /// it.
-    fn unloaded_leaf(&self, column: &Column, coord: IVec3) -> Leaf {
+    /// The leaf of the chunk at `coord` as the save or the generator (its
+    /// chunk column's `span`) has it.
+    fn unloaded_leaf(&self, span: Span, coord: IVec3) -> Leaf {
         if let Some(leaf) = self.store.leaf(coord) {
             return leaf;
         }
-        let (origin, span) = (coord.y * SIZE, column.span);
+        let origin = coord.y * SIZE;
         if origin > span.empty_above {
             return Leaf::EMPTY;
         }
@@ -362,21 +362,31 @@ impl SurfaceTracker {
     /// sky, filling the chunk column in down to it as far as that needs.
     fn stopped_above(&self, chunk: IVec3, x: i32, z: i32) -> bool {
         let column = self.column(chunk.xz());
-        let mut column = column.lock().unwrap();
         let above = (chunk.y + 1).saturating_mul(SIZE);
         loop {
-            if column.top[index(x, z)] >= above {
-                return true;
-            }
-            if column.known_from <= chunk.y + 1 {
-                return false;
-            }
-            let y = column.known_from - 1;
-            if !column.leaves.contains_key(&y) {
-                let leaf = self.unloaded_leaf(&column, IVec3::new(chunk.x, y, chunk.z));
-                if !leaf.is_empty() {
-                    column.insert(y, leaf);
+            let (y, span, known) = {
+                let column = column.lock().unwrap();
+                if column.top[index(x, z)] >= above {
+                    return true;
                 }
+                if column.known_from <= chunk.y + 1 {
+                    return false;
+                }
+                let y = column.known_from - 1;
+                (y, column.span, column.leaves.contains_key(&y))
+            };
+            // Read or generated without the lock, so the main thread
+            // doesn't wait on the generator for this column.
+            let leaf = (!known).then(|| self.unloaded_leaf(span, IVec3::new(chunk.x, y, chunk.z)));
+            let mut column = column.lock().unwrap();
+            // Someone else filled it in meanwhile: look again.
+            if column.known_from != y + 1 {
+                continue;
+            }
+            if let Some(leaf) = leaf.filter(|leaf| !leaf.is_empty())
+                && !column.leaves.contains_key(&y)
+            {
+                column.insert(y, leaf);
             }
             column.known_from = y;
         }
