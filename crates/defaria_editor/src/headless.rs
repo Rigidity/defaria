@@ -19,6 +19,8 @@
 //! - `new <mod> <kind> <name>`: make a file (`new defaria blocks marble`;
 //!   the kind is its folder) and open it.
 //! - `delete <mod>/<path>`: delete a file.
+//! - `rename <name>`: rename the open file (`rename marble` for
+//!   `blocks/marble.json5`), and every reference to it.
 //! - `tab form` or `tab json5`: show the open file as a form or as text.
 //! - `search <text>`: filter the file list.
 //! - `cursor <x> <y>`: move the pointer to a point, in logical pixels.
@@ -74,6 +76,7 @@ pub enum Command {
     SaveAll,
     New(String, DefKind, String),
     Delete(FileRef),
+    Rename(String),
     Tab(Tab),
     Search(String),
     Cursor(f32, f32),
@@ -174,6 +177,7 @@ fn parse_command(line: &str) -> Result<Command, String> {
             Command::New(module.into(), kind, name.into())
         }
         "delete" => Command::Delete(file(rest)?),
+        "rename" => Command::Rename(rest.into()),
         "tab" => Command::Tab(match rest {
             "form" => Tab::Form,
             "json5" => Tab::Json5,
@@ -369,6 +373,10 @@ fn execute(
             editor.create(&module, kind, &name)?;
         }
         Command::Delete(file) => editor.delete(&file)?,
+        Command::Rename(name) => {
+            let file = editor.open.clone().ok_or("no file is open")?;
+            editor.rename(&file, &name)?;
+        }
         Command::Print => {
             let doc = editor.current().ok_or("no file is open")?;
             print!("{}", doc.text());

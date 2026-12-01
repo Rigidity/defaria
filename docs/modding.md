@@ -24,6 +24,9 @@ mod files with them.
 `cargo editor` opens the content editor: every mod's files listed by
 kind, each shown as a form made from its schema (what a field means is
 its label's hover text), checked by the game's loader as it's edited.
+A field that names another definition lists what it can name, opens
+it, and shows red if it names nothing; each file lists what uses it,
+and renaming one rewrites every reference to it.
 Saving writes the file in one style, without its comments.
 
 ## A mod folder

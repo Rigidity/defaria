@@ -13,6 +13,8 @@ use bevy_egui::egui::{
 };
 
 use crate::{
+    project::FileRef,
+    refs::{RefIndex, RefKind, Resolved},
     schema::{Node, Shape},
     value::{Json, Number, Step, path_text},
     write,
@@ -25,18 +27,45 @@ const TEXT_WIDTH: f32 = 260.0;
 /// The color of what's wrong.
 pub const ERROR: Color32 = Color32::from_rgb(230, 90, 80);
 
+/// What references in the form are resolved against.
+#[derive(Clone, Copy)]
+pub struct Refs<'a> {
+    pub index: &'a RefIndex,
+    /// The folder of the mod the file is in, whose own ids it names
+    /// without their mod.
+    pub module: &'a str,
+}
+
+/// What happened in a form this frame.
+#[derive(Default)]
+pub struct Output {
+    /// Whether the value changed.
+    pub changed: bool,
+    /// A file a reference's button asked to open.
+    pub open: Option<FileRef>,
+}
+
 /// Shows `value` as a form for `schema`, changing it as it's edited.
-/// Returns whether it changed.
-pub fn show(ui: &mut Ui, id: Id, schema: Node, value: &mut Json) -> bool {
-    show_with(ui, id, schema, value, false)
+pub fn show(ui: &mut Ui, id: Id, schema: Node, value: &mut Json, refs: Option<Refs>) -> Output {
+    show_with(ui, id, schema, value, refs, false)
 }
 
 /// [`show`], with every fold open at first if `open` (for tests).
-fn show_with(ui: &mut Ui, id: Id, schema: Node, value: &mut Json, open: bool) -> bool {
+fn show_with(
+    ui: &mut Ui,
+    id: Id,
+    schema: Node,
+    value: &mut Json,
+    refs: Option<Refs>,
+    open: bool,
+) -> Output {
     let mut form = Form {
         id,
         changed: false,
         open,
+        refs,
+        reference: None,
+        goto: None,
     };
     let mut path = Vec::new();
     match schema.shape() {
@@ -48,14 +77,22 @@ fn show_with(ui: &mut Ui, id: Id, schema: Node, value: &mut Json, open: bool) ->
         }
         _ => form.value(ui, schema, value, &mut path),
     }
-    form.changed
+    Output {
+        changed: form.changed,
+        open: form.goto,
+    }
 }
 
-struct Form {
+struct Form<'a> {
     id: Id,
     changed: bool,
     /// Whether folds start open, however deep.
     open: bool,
+    refs: Option<Refs<'a>>,
+    /// What the strings being drawn name, if the field (or the list or
+    /// map they're in) says.
+    reference: Option<RefKind>,
+    goto: Option<FileRef>,
 }
 
 /// What a field's row does after it's drawn.
@@ -66,7 +103,7 @@ enum RowAction {
     MoveDown,
 }
 
-impl Form {
+impl Form<'_> {
     fn id_of(&self, path: &[Step]) -> Id {
         self.id.with(path_text(path))
     }
@@ -97,10 +134,18 @@ impl Form {
                 value: field,
             });
             let is_required = required.contains(&key.as_str());
+            // As the reference index does: a field names what its own mark
+            // says, not what the object's field does, but for a matcher
+            // nested in a matcher.
+            let outer = self.reference;
+            if field.is_none_or(|field| !field.is_def("MatcherDef")) {
+                self.reference = None;
+            }
             let action = match field {
                 Some(field) => self.row(ui, key, is_required, field, member, path, !is_required),
                 None => self.unknown_row(ui, key, member, path),
             };
+            self.reference = outer;
             if matches!(action, RowAction::Remove) {
                 remove = Some(key.clone());
             }
@@ -225,7 +270,7 @@ impl Form {
             .body(|ui| match schema.shape() {
                 Shape::Variants(forms) => {
                     let picked = Node::pick(&forms, value);
-                    self.value(ui, forms[picked], value, path);
+                    self.marked(schema, |form| form.value(ui, forms[picked], value, path));
                 }
                 _ => self.value(ui, schema, value, path),
             });
@@ -305,6 +350,21 @@ impl Form {
 
     /// The value's own widget.
     fn value(&mut self, ui: &mut Ui, schema: Node, value: &mut Json, path: &mut Vec<Step>) {
+        self.marked(schema, |form| form.value_of(ui, schema, value, path));
+    }
+
+    /// Runs `draw` with what `schema`'s mark says its strings name, if it
+    /// has one (a form picked under it draws with its field's mark).
+    fn marked(&mut self, schema: Node, draw: impl FnOnce(&mut Self)) {
+        let outer = self.reference;
+        if let Some(kind) = schema.x_ref().and_then(RefKind::parse) {
+            self.reference = Some(kind);
+        }
+        draw(self);
+        self.reference = outer;
+    }
+
+    fn value_of(&mut self, ui: &mut Ui, schema: Node, value: &mut Json, path: &mut Vec<Step>) {
         let shape = schema.shape();
         if *value == Json::Null && !matches!(shape, Shape::Any) && schema.nullable() {
             // `null` where the schema allows it: none, which a button
@@ -329,7 +389,10 @@ impl Form {
             Shape::Integer { min, max } => self.number(ui, schema, value, min, max, true),
             Shape::Number { min, max } => self.number(ui, schema, value, min, max, false),
             Shape::String => match value {
-                Json::String(text) => self.text(ui, text),
+                Json::String(text) => match (self.reference, self.refs) {
+                    (Some(kind), Some(refs)) => self.reference(ui, kind, refs, text, path),
+                    _ => self.text(ui, text),
+                },
                 _ => self.wrong_type(ui, schema, value, "text"),
             },
             Shape::Choice(choices) => self.choice(ui, schema, value, &choices, path),
@@ -367,6 +430,94 @@ impl Form {
         self.changed |= ui
             .add(TextEdit::singleline(text).desired_width(TEXT_WIDTH))
             .changed();
+    }
+
+    /// A reference: its text, red if it names nothing, a list to pick
+    /// what it names from, and a button to open that.
+    fn reference(
+        &mut self,
+        ui: &mut Ui,
+        kind: RefKind,
+        refs: Refs,
+        text: &mut String,
+        path: &[Step],
+    ) {
+        let resolved = refs.index.resolve(kind, text, refs.module);
+        let mut edit = TextEdit::singleline(text).desired_width(TEXT_WIDTH - 52.0);
+        if matches!(resolved, Resolved::Missing(_)) {
+            edit = edit.text_color(ERROR);
+        }
+        let response = ui.add(edit);
+        self.changed |= response.changed();
+        match &resolved {
+            Resolved::Missing(id) => {
+                response.on_hover_text(format!("There's no {} `{id}`", kind.singular()));
+            }
+            Resolved::Found(file) => {
+                response.on_hover_text(format!("{} {file}", kind.singular()));
+            }
+            Resolved::Other => {}
+        }
+        let id = self.id_of(path).with("pick");
+        let mut picked = None;
+        let filter_id = id.with("filter");
+        let a = article(kind.singular());
+        // Clicks inside (in the search box) keep it open; picking closes it.
+        let popup = ComboBox::from_id_salt(id)
+            .selected_text("")
+            .width(16.0)
+            .height(320.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show_ui(ui, |ui| {
+                ui.set_min_width(220.0);
+                let (mut filter, focused) = ui
+                    .data_mut(|data| data.get_temp::<(String, bool)>(filter_id))
+                    .unwrap_or_default();
+                let response = ui.add(
+                    TextEdit::singleline(&mut filter)
+                        .desired_width(200.0)
+                        .hint_text(format!("Find {a} {}", kind.singular())),
+                );
+                // Typing goes to the search as soon as the list opens.
+                if !focused {
+                    response.request_focus();
+                }
+                let lower = filter.to_lowercase();
+                for choice in refs.index.choices(kind, refs.module) {
+                    if !lower.is_empty() && !choice.to_lowercase().contains(&lower) {
+                        continue;
+                    }
+                    if ui.selectable_label(*text == choice, &choice).clicked() {
+                        picked = Some(choice);
+                        ui.close();
+                    }
+                }
+                ui.data_mut(|data| data.insert_temp(filter_id, (filter, true)));
+            });
+        if popup.inner.is_none() {
+            // Closed: the next opening starts afresh.
+            ui.data_mut(|data| data.remove::<(String, bool)>(filter_id));
+        }
+        popup
+            .response
+            .on_hover_text(format!("Pick {a} {}", kind.singular()));
+        if let Some(choice) = picked
+            && *text != choice
+        {
+            *text = choice;
+            self.changed = true;
+        }
+        let target = match resolved {
+            Resolved::Found(file) => Some(file),
+            _ => None,
+        };
+        if ui
+            .add_enabled(target.is_some(), egui::Button::new("⮩").small())
+            .on_hover_text(format!("Open the {}", kind.singular()))
+            .clicked()
+        {
+            self.goto = target;
+        }
     }
 
     fn number(
@@ -589,7 +740,9 @@ impl Form {
                         .body(|ui| match values.shape() {
                             Shape::Variants(forms) => {
                                 let picked = Node::pick(&forms, member);
-                                self.value(ui, forms[picked], member, path);
+                                self.marked(values, |form| {
+                                    form.value(ui, forms[picked], member, path)
+                                });
                             }
                             _ => self.value(ui, values, member, path),
                         });
@@ -649,6 +802,14 @@ impl Form {
             *value = schema.new_value();
             self.changed = true;
         }
+    }
+}
+
+/// "a" or "an", before `word`.
+fn article(word: &str) -> &'static str {
+    match word.chars().next() {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
+        _ => "a",
     }
 }
 
@@ -778,7 +939,7 @@ mod tests {
             }
             let mut output = ctx.run_ui(input, |ui| {
                 let schema = Node::root(schema.as_value());
-                changed |= show(ui, Id::new("form"), schema, value);
+                changed |= show(ui, Id::new("form"), schema, value, None).changed;
             });
             output.textures_delta.clear();
             if target.is_none() {
@@ -815,11 +976,71 @@ mod tests {
         for _ in 0..2 {
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 let schema = Node::root(schema.as_value());
-                show_with(ui, Id::new("form"), schema, &mut value, true);
+                show_with(ui, Id::new("form"), schema, &mut value, None, true);
             });
             output.textures_delta.clear();
             assert!(!clashes(&output.shapes));
         }
+    }
+
+    /// Whether the first text shape reading `text` is drawn red.
+    fn red(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<bool> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<bool> {
+            match shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => Some(
+                    shape.override_text_color == Some(ERROR)
+                        || shape.fallback_color == ERROR
+                        || shape
+                            .galley
+                            .job
+                            .sections
+                            .iter()
+                            .any(|s| s.format.color == ERROR),
+                ),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, text)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|clipped| find(&clipped.shape, text))
+    }
+
+    /// References are marked in a matcher's lists, not in its `when`:
+    /// the form follows the same marks as the reference index.
+    #[test]
+    fn references_are_marked_where_the_index_follows_them() {
+        let project =
+            crate::project::Project::scan(&assets_dir().join(defaria_core::content::TEST_MODS_DIR));
+        let index = crate::refs::RefIndex::build(&project, &Default::default());
+        let schema = DefKind::Blocks.schema();
+        let mut value = Json::parse(
+            r#"{
+                model: "cube",
+                support: ["stone", "nothing_here"],
+                parts: [{
+                    model: "cube",
+                    next: { up: { block: "stone", when: { variant: "mossy" } }, down: { not: "nothing_either" } },
+                }],
+            }"#,
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let schema = Node::root(schema.as_value());
+                let refs = Refs {
+                    index: &index,
+                    module: "fixture",
+                };
+                show_with(ui, Id::new("form"), schema, &mut value, Some(refs), true);
+            });
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        assert_eq!(red(&shapes, "nothing_here"), Some(true));
+        assert_eq!(red(&shapes, "mossy"), Some(false));
+        // A matcher nested in a matcher names what the outer one does.
+        assert_eq!(red(&shapes, "nothing_either"), Some(true));
     }
 
     /// The middle of the first text shape reading `text`.
@@ -887,7 +1108,7 @@ mod tests {
         for _ in 0..3 {
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 let schema = Node::root(schema.as_value());
-                assert!(!show_with(ui, Id::new("form"), schema, &mut value, true));
+                assert!(!show_with(ui, Id::new("form"), schema, &mut value, None, true).changed);
             });
             output.textures_delta.clear();
         }
@@ -965,13 +1186,15 @@ mod tests {
     }
 
     /// Drawing the form of every definition under `assets/`, with
-    /// every fold open, leaves it as it was: showing a file never
+    /// every fold open and its references resolved, leaves it as it was: showing a file never
     /// changes it.
     #[test]
     fn showing_every_file_changes_nothing() {
         let ctx = egui::Context::default();
         let mut shown = 0;
         for mods in ["mods", "test-mods"] {
+            let project = crate::project::Project::scan(&assets_dir().join(mods));
+            let index = RefIndex::build(&project, &Default::default());
             for entry in fs::read_dir(assets_dir().join(mods))
                 .unwrap()
                 .filter_map(Result::ok)
@@ -993,7 +1216,13 @@ mod tests {
                                 let id = Id::new(file.path());
                                 // Every fold open, so every field is drawn.
                                 let schema = Node::root(schema.as_value());
-                                let changed = show_with(ui, id, schema, &mut value, true);
+                                let module = entry.file_name();
+                                let refs = Refs {
+                                    index: &index,
+                                    module: module.to_str().unwrap(),
+                                };
+                                let changed =
+                                    show_with(ui, id, schema, &mut value, Some(refs), true).changed;
                                 assert!(!changed, "{}", file.path().display());
                             });
                             output.textures_delta.clear();

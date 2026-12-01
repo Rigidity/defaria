@@ -388,6 +388,178 @@ impl Editor {
         Ok(())
     }
 
+    /// Renames `file` to `new_name` (its name in its kind's folder:
+    /// `marble` for `blocks/marble.json5`), rewriting every reference to it
+    /// in every file, and saving them. Files with unsaved changes it touches
+    /// are saved too. Returns the renamed file.
+    pub fn rename(&mut self, file: &FileRef, new_name: &str) -> Result<FileRef, String> {
+        use crate::refs::{RefIndex, RefKind};
+
+        check_name(new_name)?;
+        let (kind, _) =
+            RefKind::of_path(&file.path).ok_or_else(|| format!("{file} can't be renamed"))?;
+        if let RefKind::Def(def) = kind {
+            reserved(def, new_name)?;
+        }
+        let renamed = FileRef::new(&file.module, &kind.path_of(new_name));
+        if self.project.path_of(&renamed).exists() {
+            return Err(format!("{renamed} is already there"));
+        }
+        let index = RefIndex::build(&self.project, &self.docs);
+        let namespace = index
+            .namespaces
+            .get(&file.module)
+            .cloned()
+            .unwrap_or_else(|| file.module.clone());
+        let uses = index.uses.get(file).cloned().unwrap_or_default();
+        // Each file it rewrites must be one that can be saved: refused
+        // before anything changes, not halfway.
+        for touched in uses.iter().map(|u| &u.file).chain([file]) {
+            if let Some(doc) = self.docs.get(touched)
+                && (doc.draft.is_some() || doc.value.is_err())
+            {
+                return Err(format!(
+                    "{touched} doesn't read: fix it or revert it before renaming"
+                ));
+            }
+        }
+        // A key it renames (a food's stat) mustn't land on a key that's
+        // there already, which the rename would then fail on halfway.
+        for reference in uses.iter().filter(|u| u.key) {
+            let text = reference.renamed(new_name, &namespace);
+            let value = match self.docs.get(&reference.file) {
+                Some(doc) => doc.value.clone().ok(),
+                None => fs::read_to_string(self.project.path_of(&reference.file))
+                    .ok()
+                    .and_then(|text| Json::parse(&text).ok()),
+            };
+            let parent = &reference.path[..reference.path.len().saturating_sub(1)];
+            let taken = value
+                .as_ref()
+                .and_then(|value| value.at(parent))
+                .and_then(|parent| match parent {
+                    Json::Object(members) => Some(members.iter().any(|(k, _)| *k == text)),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            if taken {
+                return Err(format!(
+                    "{} already has `{text}` beside `{}`: rename that first",
+                    reference.file, reference.text
+                ));
+            }
+        }
+        // Other mods' patches of it move with it: each to its new name,
+        // which mustn't be taken.
+        let patch_moves: Vec<(FileRef, FileRef)> = uses
+            .iter()
+            .filter(|u| u.patch)
+            .filter_map(|u| {
+                let (target, kind, _) = crate::refs::patch_of(&u.file.path)?;
+                let to = format!("patches/{target}/{}/{new_name}.json5", kind.folder());
+                Some((u.file.clone(), FileRef::new(&u.file.module, &to)))
+            })
+            .collect();
+        for (_, to) in &patch_moves {
+            if self.project.path_of(to).exists() {
+                return Err(format!("{to} is already there: rename that patch first"));
+            }
+        }
+        // The file moves first, so a move that fails changes nothing.
+        let to = self.project.path_of(&renamed);
+        if let Some(folder) = to.parent() {
+            fs::create_dir_all(folder).map_err(|error| format!("{renamed}: {error}"))?;
+        }
+        fs::rename(self.project.path_of(file), &to).map_err(|error| format!("{file}: {error}"))?;
+        if let Some(mut doc) = self.docs.remove(file) {
+            doc.file = renamed.clone();
+            self.docs.insert(renamed.clone(), doc);
+        }
+        if self.open.as_ref() == Some(file) {
+            self.open = Some(renamed.clone());
+        }
+        let mut moved_patches = 0;
+        for (from, to) in &patch_moves {
+            let to_path = self.project.path_of(to);
+            if let Some(folder) = to_path.parent() {
+                fs::create_dir_all(folder).map_err(|error| format!("{to}: {error}"))?;
+            }
+            fs::rename(self.project.path_of(from), &to_path)
+                .map_err(|error| format!("{from}: {error}"))?;
+            if let Some(mut doc) = self.docs.remove(from) {
+                doc.file = to.clone();
+                self.docs.insert(to.clone(), doc);
+            }
+            if self.open.as_ref() == Some(from) {
+                self.open = Some(to.clone());
+            }
+            moved_patches += 1;
+        }
+        let mut touched = Vec::new();
+        for mut reference in uses.into_iter().filter(|u| !u.patch) {
+            if reference.file == *file {
+                reference.file = renamed.clone();
+            }
+            // A reference inside a patch that moved is in its new file.
+            if let Some((_, to)) = patch_moves.iter().find(|(from, _)| *from == reference.file) {
+                reference.file = to.clone();
+            }
+            if !self.docs.contains_key(&reference.file) {
+                let text = fs::read_to_string(self.project.path_of(&reference.file))
+                    .map_err(|error| format!("{}: {error}", reference.file))?;
+                self.docs.insert(
+                    reference.file.clone(),
+                    Document::read(reference.file.clone(), text),
+                );
+            }
+            let doc = self.docs.get_mut(&reference.file).unwrap();
+            let text = reference.renamed(new_name, &namespace);
+            if reference.key {
+                doc.edit(|value| value.rename(&reference.path, &text))?;
+            } else {
+                doc.edit(|value| value.set(&reference.path, Json::String(text)))?;
+            }
+            if !touched.contains(&reference.file) {
+                touched.push(reference.file.clone());
+            }
+        }
+        if self.docs.get(&renamed).is_some_and(Document::dirty) && !touched.contains(&renamed) {
+            touched.push(renamed.clone());
+        }
+        let saved: Result<(), String> = touched.iter().try_for_each(|touched| self.save(touched));
+        if let Err(problem) = saved {
+            self.rescan();
+            self.generation += 1;
+            return Err(problem);
+        }
+        self.rescan();
+        self.generation += 1;
+        let named = touched.iter().filter(|t| **t != renamed).count();
+        let files = |n: usize| {
+            if n == 1 {
+                "1 file".to_string()
+            } else {
+                format!("{n} files")
+            }
+        };
+        self.status = Some(match moved_patches {
+            0 => format!(
+                "Renamed {file} to {renamed}, and {} that name it",
+                files(named)
+            ),
+            patches => format!(
+                "Renamed {file} to {renamed}, {} that name it, and {} of it",
+                files(named),
+                if patches == 1 {
+                    "1 patch".to_string()
+                } else {
+                    format!("{patches} patches")
+                }
+            ),
+        });
+        Ok(renamed)
+    }
+
     /// Reads the mods folder's files again, and reloads the open files
     /// that changed on disk and have no changes of their own. Returns
     /// whether anything changed.
@@ -530,6 +702,167 @@ mod tests {
         assert!(!editor.project.contains(&file));
         assert_eq!(editor.open, None);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// A copy of the test mods, for tests that rename and save.
+    fn test_mods(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("defaria-editor-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mods = defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR);
+        crate::headless::copy_folder(&mods, &root).unwrap();
+        root
+    }
+
+    /// Renaming a definition renames its file and every reference to it,
+    /// and the mods still load.
+    #[test]
+    fn renaming_follows_references() {
+        let root = test_mods("rename");
+        let mut editor = Editor::new(Project::scan(&root));
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        editor.open(&cube).unwrap();
+        let renamed = editor.rename(&cube, "block").unwrap();
+        assert_eq!(renamed, FileRef::new("fixture", "models/block.json5"));
+        assert!(!root.join("fixture/models/cube.json5").exists());
+        assert_eq!(editor.open, Some(renamed));
+        let stone = fs::read_to_string(root.join("fixture/blocks/cobblestone.json5")).unwrap();
+        assert!(stone.contains("model: \"block\""), "{stone}");
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            editor
+                .rename(&FileRef::new("fixture", "models/block.json5"), "cross")
+                .is_err()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Renaming a block renames it in the ids of the blocks shapes make of
+    /// it (`slab(stone)`), and renaming a shape does too.
+    #[test]
+    fn renaming_follows_shaped_blocks() {
+        let root = test_mods("rename-shaped");
+        let mut editor = Editor::new(Project::scan(&root));
+        let stone = FileRef::new("fixture", "blocks/stone.json5");
+        editor.rename(&stone, "rock").unwrap();
+        let slab = FileRef::new("fixture", "shapes/slab.json5");
+        editor.rename(&slab, "half").unwrap();
+        let kit = fs::read_to_string(root.join("fixture/kits/kit.json5")).unwrap();
+        assert!(kit.contains("item: \"half(rock)\""), "{kit}");
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A rename that would rewrite a file with a draft is refused before
+    /// anything moves.
+    #[test]
+    fn renaming_waits_for_drafts() {
+        let root = test_mods("rename-draft");
+        let mut editor = Editor::new(Project::scan(&root));
+        let cobblestone = FileRef::new("fixture", "blocks/cobblestone.json5");
+        editor.open(&cobblestone).unwrap();
+        editor.docs.get_mut(&cobblestone).unwrap().draft = Some("{".into());
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(root.join("fixture/models/cube.json5").is_file());
+        assert!(!root.join("fixture/models/block.json5").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Renaming a stat renames it where a food feeds it, which names it
+    /// by a key, not a value.
+    #[test]
+    fn renaming_a_stat_renames_what_feeds_it() {
+        let root = test_mods("rename-stat");
+        let mut editor = Editor::new(Project::scan(&root));
+        let hunger = FileRef::new("fixture", "stats/hunger.json5");
+        let index = crate::refs::RefIndex::build(&editor.project, &editor.docs);
+        assert!(
+            index.uses[&hunger]
+                .iter()
+                .any(|u| u.file == FileRef::new("fixture", "items/ration.json5") && u.key),
+            "{:#?}",
+            index.uses.get(&hunger)
+        );
+        // Not to the engine's own stat, and not onto a key the food has;
+        // nor is a new stat made with its name.
+        assert!(editor.rename(&hunger, "health").is_err());
+        assert!(editor.create("fixture", DefKind::Stats, "health").is_err());
+        let ration_file = FileRef::new("fixture", "items/ration.json5");
+        editor.open(&ration_file).unwrap();
+        editor
+            .set(&parse_path(".food.feeds.thirst"), Json::parse("5").unwrap())
+            .unwrap();
+        editor.save(&ration_file).unwrap();
+        assert!(editor.rename(&hunger, "thirst").is_err());
+        assert!(root.join("fixture/stats/hunger.json5").is_file());
+        assert!(!root.join("fixture/stats/thirst.json5").exists());
+        editor.undo();
+        editor.save(&ration_file).unwrap();
+        editor.rename(&hunger, "appetite").unwrap();
+        let ration = fs::read_to_string(root.join("fixture/items/ration.json5")).unwrap();
+        assert!(ration.contains("appetite: 30"), "{ration}");
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Another mod's patch of a definition moves with it when it's
+    /// renamed, and references in patches are followed (bare ids the
+    /// patched mod's).
+    #[test]
+    fn renaming_follows_other_mods_patches() {
+        let root = test_mods("rename-patched");
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/fixture/blocks")).unwrap();
+        fs::write(
+            patcher.join("mod.json5"),
+            r#"{ id: "patcher", name: "Patcher", dependencies: ["fixture"] }"#,
+        )
+        .unwrap();
+        fs::write(
+            patcher.join("patches/fixture/blocks/stone.json5"),
+            r#"{ model: "cube", hardness: 9 }"#,
+        )
+        .unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        assert!(crate::check::check(&editor.project, &[]).is_empty());
+        editor
+            .rename(&FileRef::new("fixture", "blocks/stone.json5"), "rock")
+            .unwrap();
+        assert!(!patcher.join("patches/fixture/blocks/stone.json5").exists());
+        assert!(patcher.join("patches/fixture/blocks/rock.json5").is_file());
+        editor
+            .rename(&FileRef::new("fixture", "models/cube.json5"), "block")
+            .unwrap();
+        let patch = fs::read_to_string(patcher.join("patches/fixture/blocks/rock.json5")).unwrap();
+        assert!(patch.contains("model: \"block\""), "{patch}");
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Renaming into a folder that isn't there yet makes it; a rename
+    /// that can't move the file changes nothing else.
+    #[test]
+    fn renaming_into_a_folder() {
+        let root = test_mods("rename-folder");
+        let mut editor = Editor::new(Project::scan(&root));
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        editor.rename(&cube, "sub/block").unwrap();
+        assert!(root.join("fixture/models/sub/block.json5").is_file());
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        let before = fs::read_to_string(root.join("fixture/blocks/cobblestone.json5")).unwrap();
+        // A file where the folder would go.
+        fs::write(root.join("fixture/models/blocked"), "").unwrap();
+        let block = FileRef::new("fixture", "models/sub/block.json5");
+        assert!(editor.rename(&block, "blocked/block").is_err());
+        let after = fs::read_to_string(root.join("fixture/blocks/cobblestone.json5")).unwrap();
+        assert_eq!(before, after);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

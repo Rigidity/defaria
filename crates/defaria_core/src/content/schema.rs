@@ -11,6 +11,12 @@
 //! descriptions. Types read in several forms by hand (`Forms`) say
 //! their schema by hand as well (`schema_forms!`): keep it in step with
 //! what they read.
+//!
+//! A field that names other definitions says which kind with `x-ref` (the
+//! kind's folder, `blocks`, or `images` or `scripts`), on itself or the
+//! list or map of them; a map whose keys name them says so with
+//! `x-ref-keys` (a food's `feeds`). The content editor follows references
+//! by these. Mark new ones.
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData};
 
@@ -50,6 +56,7 @@ pub struct Manifest {
     /// mod-wide hooks on the server (`on_player_joined`, `on_chat`, ...;
     /// see `docs/scripting.md`).
     #[serde(default)]
+    #[schemars(extend("x-ref" = "scripts"))]
     pub main: Option<String>,
 }
 
@@ -59,6 +66,7 @@ pub struct Manifest {
 #[serde(deny_unknown_fields)]
 pub struct CracksDef {
     /// Image ids, from a hairline crack to one about to break.
+    #[schemars(extend("x-ref" = "images"))]
     pub images: Vec<String>,
 }
 
@@ -170,10 +178,12 @@ pub struct AnimationDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct LayerDef {
+    #[schemars(extend("x-ref" = "images"))]
     pub image: String,
     /// A material, a `$name` input, or `#tag`s: an input named after the
     /// first, taking materials with any of them.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
     pub material: Option<OneOrMany>,
     /// Which of the material's `palettes` to use, falling back to its main
     /// one.
@@ -194,9 +204,11 @@ pub enum TextureRef {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BoundTexture {
+    #[schemars(extend("x-ref" = "textures"))]
     pub texture: String,
     /// Input name to material. `{property}` works here as in the id.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
     pub materials: BTreeMap<String, String>,
 }
 
@@ -221,6 +233,7 @@ pub struct PropertySpec {
     /// Materials, each a material or `#tag` for every material with that
     /// tag, in order of id. A material listed again is skipped.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
     pub materials: Option<OneOrMany>,
     /// Adds the value `none` before the materials.
     #[serde(default)]
@@ -422,6 +435,7 @@ pub struct BlockDef {
     #[serde(default)]
     pub properties: BTreeMap<String, PropertyDef>,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "models"))]
     pub model: Option<String>,
     /// Slot to texture. Variants merge into this rather than replace it.
     #[serde(default)]
@@ -484,6 +498,7 @@ pub struct BlockDef {
     pub item: bool,
     /// The category its item is listed under in the inventory.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "categories"))]
     pub category: Option<String>,
     /// It's part of a network: a wire, pipe or tube.
     #[serde(default)]
@@ -505,12 +520,14 @@ pub struct BlockDef {
     /// `on_broken`, `on_neighbour_changed`, `on_random_tick`): a script id,
     /// `"name"` for this mod's `scripts/name.luau`. See `docs/scripting.md`.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "scripts"))]
     pub script: Option<String>,
     /// What it must rest on: a plant on the blocks listed, under it, or a
     /// block hung on a wall on any solid face on the side it's hung on. It
     /// can only be placed where that holds, and it breaks when it stops
     /// holding.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     pub support: Option<SupportsDef>,
     /// What breaking it gives: items, each by chance and in the states a
     /// `when` matches. Left out, its own item; `[]`, nothing.
@@ -546,11 +563,13 @@ pub struct BlockShapeDef {
     pub name: String,
     /// The blocks it's made from: ids, and `#tag` for every block with the
     /// tag.
+    #[schemars(extend("x-ref" = "blocks"))]
     pub blocks: OneOrMany,
     /// The shape's own properties, beside the block's: plain values only.
     #[serde(default)]
     pub properties: BTreeMap<String, PropertyDef>,
     /// `{property}` is replaced by its value.
+    #[schemars(extend("x-ref" = "models"))]
     pub model: String,
     #[serde(default)]
     pub rotate: Option<[i32; 3]>,
@@ -560,6 +579,7 @@ pub struct BlockShapeDef {
     pub variants: Vec<VariantDef>,
     /// The category its blocks are listed under, if not their block's.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "categories"))]
     pub category: Option<String>,
 }
 
@@ -570,6 +590,7 @@ pub struct BlockShapeDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct DropDef {
+    #[schemars(extend("x-ref" = "items"))]
     pub item: String,
     /// The item's property values; `"{property}"` is the broken block's
     /// value of a property (its wood, for a log's).
@@ -611,16 +632,20 @@ struct SupportMap {
     #[serde(default)]
     side: Option<String>,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     blocks: Option<MatcherDef>,
     #[serde(default)]
     solid: bool,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     block: Option<MatcherDef>,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
     item: Option<MatcherDef>,
     #[serde(default)]
     when: BTreeMap<String, Condition>,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
     materials: Option<OneOrMany>,
     #[serde(default)]
     not: Option<MatcherDef>,
@@ -722,12 +747,15 @@ pub struct MatchFields {
 #[serde(deny_unknown_fields)]
 pub struct MatcherMap {
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     pub block: Option<MatcherDef>,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
     pub item: Option<MatcherDef>,
     #[serde(default)]
     pub when: BTreeMap<String, Condition>,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
     pub materials: Option<OneOrMany>,
     #[serde(default)]
     pub not: Option<MatcherDef>,
@@ -875,6 +903,7 @@ pub struct RecipeDef {
     /// recipe is made once for each combination, with `{name}` in the
     /// inputs and outputs filled with the material's id.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
     pub materials: BTreeMap<String, OneOrMany>,
     pub inputs: Vec<RecipeInputDef>,
     #[serde(default)]
@@ -895,6 +924,7 @@ pub struct RecipeInputDef {
     /// a list and so on. With `when` and `materials` beside it, it's a
     /// matcher's object form, `{ item, when, materials }`.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
     pub item: Option<MatcherDef>,
     /// For an item, what its properties must be, as in a variant's `when`.
     /// Properties it leaves out can be anything.
@@ -903,11 +933,13 @@ pub struct RecipeInputDef {
     /// For an item, materials (ids or `#tags`) one of its material
     /// properties must be.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
     pub materials: Option<OneOrMany>,
     /// How many of the item. Default 1.
     #[serde(default)]
     pub count: Option<u32>,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     pub fluid: Option<String>,
     /// How much of the fluid, in blocks.
     #[serde(default)]
@@ -924,6 +956,7 @@ pub struct RecipeInputDef {
 #[serde(deny_unknown_fields)]
 pub struct RecipeOutputDef {
     #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
     pub item: Option<String>,
     /// For an item, its property values; the rest are its defaults.
     #[serde(default)]
@@ -937,6 +970,7 @@ pub struct RecipeOutputDef {
     #[serde(default)]
     pub chance: Option<f32>,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     pub fluid: Option<String>,
     /// How much of the fluid, in blocks.
     #[serde(default)]
@@ -956,6 +990,7 @@ pub struct PortDef {
     /// `left`, `right`).
     pub faces: Vec<PortFace>,
     /// The network kind, such as `"electric"`.
+    #[schemars(extend("x-ref" = "networks"))]
     pub network: String,
     /// What it does on the network.
     pub role: PortRole,
@@ -971,6 +1006,7 @@ pub struct PortDef {
     /// only these from the network, an output offers only these. Left
     /// out, any.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
     pub filter: Option<MatcherDef>,
 }
 
@@ -979,6 +1015,7 @@ pub struct PortDef {
 #[serde(deny_unknown_fields)]
 pub struct EmitsDef {
     /// The item's id, in its default state.
+    #[schemars(extend("x-ref" = "items"))]
     pub item: String,
     /// The slot group kept full of it. Left out, the machine's only group.
     #[serde(default)]
@@ -1101,6 +1138,7 @@ pub struct TankDef {
     pub capacity: Attribute,
     /// The fluids (blocks with `fluid`) it takes. Left out, any.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     pub accepts: Vec<String>,
 }
 
@@ -1128,6 +1166,7 @@ pub struct LoadsChunksDef {
 #[serde(deny_unknown_fields)]
 pub struct ConduitDef {
     /// The network kind, such as `"electric"` (`networks/electric.json5`).
+    #[schemars(extend("x-ref" = "networks"))]
     pub network: String,
     /// Conduits with a group join only conduits of the same group, and
     /// those without one only others without: coloured cables side by
@@ -1224,11 +1263,14 @@ pub struct ParticlesDef {
 #[serde(deny_unknown_fields)]
 pub struct ReactionDef {
     /// The fluid whose voxel is used up whole where they meet.
+    #[schemars(extend("x-ref" = "blocks"))]
     pub fluid: String,
     /// The fluid it meets.
+    #[schemars(extend("x-ref" = "blocks"))]
     pub with: String,
     /// The block `fluid`'s voxel turns into, if it holds at least
     /// `at_least`. With less, it's used up and leaves nothing.
+    #[schemars(extend("x-ref" = "blocks"))]
     pub makes: String,
     /// In blocks, from 0 to 1.
     pub at_least: f32,
@@ -1238,6 +1280,7 @@ pub struct ReactionDef {
     pub uses: f32,
     /// A particle effect (`particles/`) shown where they meet: steam, say.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "particles"))]
     pub particles: Option<String>,
 }
 
@@ -1246,6 +1289,7 @@ pub struct ReactionDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StateDef {
+    #[schemars(extend("x-ref" = "blocks"))]
     pub block: String,
     /// A material property's value is a material id, which a reference in
     /// the same mod can leave the mod out of.
@@ -1262,10 +1306,12 @@ pub struct PlanetDef {
     /// The kit a new player starts with here (`kits/`), by id. Left out,
     /// nothing.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "kits"))]
     pub kit: Option<String>,
     /// The cracks drawn on a block being mined here (`cracks/`), by id.
     /// Left out, none.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "cracks"))]
     pub cracks: Option<String>,
     pub sky: SkyDef,
     pub ground: GroundDef,
@@ -1283,6 +1329,7 @@ pub struct PlanetDef {
 pub struct PlacedFeatureDef {
     /// A feature's id (`features/`), or for a `cells` placement a list of
     /// features to choose among.
+    #[schemars(extend("x-ref" = "features"))]
     pub feature: FeatureChoiceDef,
     pub placement: PlacementDef,
 }
@@ -1525,6 +1572,7 @@ pub struct KindsDef {
 #[serde(deny_unknown_fields)]
 pub struct GrowDef {
     /// A tree feature.
+    #[schemars(extend("x-ref" = "features"))]
     pub feature: String,
     #[serde(default)]
     pub from: Option<f32>,
@@ -1549,6 +1597,7 @@ pub enum FeatureDef {
 #[serde(deny_unknown_fields)]
 pub struct StructureFeatureDef {
     /// The structure.
+    #[schemars(extend("x-ref" = "structures"))]
     pub structure: String,
     /// How many of its layers go below the ground: 0 stands it on top.
     #[serde(default)]
@@ -1674,6 +1723,7 @@ pub struct KitDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct KitItemDef {
+    #[schemars(extend("x-ref" = "items"))]
     pub item: String,
     /// Its property values; the rest are its defaults.
     #[serde(default)]
@@ -1753,6 +1803,7 @@ pub struct ActivityDef {
 pub struct FoodDef {
     /// How much each stat comes back, by stat: `health`, or a stat a mod
     /// defines (`stats/`), as a reference (`hunger` is this mod's).
+    #[schemars(extend("x-ref-keys" = "stats"))]
     pub feeds: BTreeMap<String, f32>,
     /// Seconds of holding right click it takes to eat. Default 1.5.
     #[serde(default = "eating_time")]
@@ -1795,6 +1846,7 @@ pub struct QuestDef {
     /// The quests it follows, as references: it opens once they're all
     /// done. Default none: it's open from the start.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "quests"))]
     pub after: Vec<String>,
     /// What finishes it, at least one: each must be done, in any order.
     pub goals: Vec<GoalDef>,
@@ -1810,12 +1862,15 @@ pub struct QuestDef {
 pub struct GoalDef {
     /// Carry `count` of the items this matcher matches at once.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
     pub have: Option<MatcherDef>,
     /// Make `count` of the items this matcher matches, by hand.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
     pub make: Option<MatcherDef>,
     /// Place `count` of the blocks this matcher matches.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     pub place: Option<MatcherDef>,
     /// Go somewhere.
     #[serde(default)]
@@ -1876,6 +1931,7 @@ pub struct VariantDef {
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
+    #[schemars(extend("x-ref" = "models"))]
     pub model: Option<String>,
     /// Slot to texture. Variants merge into this rather than replace it.
     #[serde(default)]
@@ -1900,6 +1956,7 @@ pub struct PartDef {
     #[serde(default)]
     pub when: BTreeMap<String, Condition>,
     /// `{property}` is replaced by its value.
+    #[schemars(extend("x-ref" = "models"))]
     pub model: String,
     /// Slot to texture, over the state's own textures for this part only.
     #[serde(default)]
@@ -1912,6 +1969,7 @@ pub struct PartDef {
     /// part to be there: drawn, bumped into and aimed at. A part with any
     /// covers no sides.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     pub next: BTreeMap<Direction, MatcherDef>,
 }
 
@@ -1969,6 +2027,7 @@ pub struct ItemDef {
     /// The block it places: its default state, with any properties it
     /// shares with the item set to the item's values.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     pub block: Option<String>,
     /// Every one of it is unique: copies never merge into one count in an
     /// inventory, as they carry their own data (`data`).
@@ -1993,6 +2052,7 @@ pub struct ItemDef {
     /// The category it's listed under in the inventory. Left out, a
     /// block's item is in the block's.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "categories"))]
     pub category: Option<String>,
     /// What using it (right click) does, besides placing its block.
     #[serde(default)]
@@ -2000,6 +2060,7 @@ pub struct ItemDef {
     /// The script whose `on_use` hook runs when it's used: a script id, as
     /// for a block's. A block's item doesn't take its block's script.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "scripts"))]
     pub script: Option<String>,
     /// It holds fluid, as a bucket does (see `fluid_container`).
     #[serde(default)]
@@ -2253,7 +2314,7 @@ macro_rules! schema_forms {
 
 schema_forms! {
     TextureRef => "A texture as blocks and items name it: its id, or its id with materials for its `$inputs`.":
-        |g| [g.subschema_for::<String>(), g.subschema_for::<BoundTexture>()];
+        |g| [schemars::json_schema!({ "type": "string", "x-ref": "textures" }), g.subschema_for::<BoundTexture>()];
     PropertyDef => "A block or item property: a list of values, or the materials it can be. Its default is `default`, or else its first value.":
         |g| [g.subschema_for::<Vec<String>>(), g.subschema_for::<PropertySpec>()];
     Condition => "What a variant's `when` asks of one property: a value, any of several, or none of them. A value may be `#tag`, matching every material with that tag.":

@@ -53,7 +53,7 @@ impl<'a> Node<'a> {
         Node { root, value: root }
     }
 
-    fn with(self, value: &'a Value) -> Node<'a> {
+    pub(crate) fn with(self, value: &'a Value) -> Node<'a> {
         Node {
             root: self.root,
             value,
@@ -62,6 +62,16 @@ impl<'a> Node<'a> {
 
     fn get(self, key: &str) -> Option<&'a Value> {
         self.value.get(key)
+    }
+
+    /// Whether it's the type `name` of the `$defs`, or that or `null`.
+    pub fn is_def(self, name: &str) -> bool {
+        let names = |node: Node| {
+            node.get("$ref")
+                .and_then(Value::as_str)
+                .is_some_and(|target| target.strip_prefix("#/$defs/") == Some(name))
+        };
+        names(self) || self.forms().into_iter().any(names)
     }
 
     /// The node its `$ref` points to (followed to the end), or itself.
@@ -80,6 +90,31 @@ impl<'a> Node<'a> {
             }
         }
         node
+    }
+
+    /// What kind of definition the strings in it name, if it says
+    /// (`x-ref`, on the field or the type it refers to).
+    /// What a map's keys name, if they're references (`x-ref-keys`).
+    pub fn x_ref_keys(self) -> Option<&'a str> {
+        self.get("x-ref-keys")
+            .or_else(|| self.resolve().get("x-ref-keys"))
+            .and_then(Value::as_str)
+    }
+
+    pub fn x_ref(self) -> Option<&'a str> {
+        self.get("x-ref")
+            .or_else(|| self.resolve().get("x-ref"))
+            .and_then(Value::as_str)
+    }
+
+    /// The schema of field `name`, if it's an object with one.
+    pub fn field(self, name: &str) -> Option<Node<'a>> {
+        match self.shape() {
+            Shape::Struct { properties, .. } => {
+                properties.get(name).map(|field| self.resolve().with(field))
+            }
+            _ => None,
+        }
     }
 
     /// The name of the type it's a `$ref` to, if it is one.

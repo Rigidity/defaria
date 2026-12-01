@@ -12,6 +12,7 @@ pub mod editor;
 pub mod form;
 pub mod headless;
 pub mod project;
+pub mod refs;
 pub mod schema;
 pub mod ui;
 pub mod value;

@@ -1,0 +1,36 @@
+# References between files in the content editor: a texture lists what
+# uses it, a block's model names nothing and shows red, and renaming a
+# model rewrites the blocks that use it.
+# Run: cargo editor --headless scenarios/editor/references.txt
+wait 3
+open defaria/textures/log_side.json5
+click 300 92   # Used by
+wait 2
+screenshot target/scenarios/editor/references/used-by.png
+wait 1
+open defaria/blocks/log.json5
+set .model "no_such_model"
+errors some
+screenshot target/scenarios/editor/references/broken.png
+wait 1
+undo
+open defaria/models/cube.json5
+rename block
+errors 0
+open defaria/blocks/log.json5
+print
+screenshot target/scenarios/editor/references/renamed.png
+wait 1
+# A reference picker: its search takes the typing at once, and picking
+# from what's left sets the field.
+open defaria/blocks/log.json5
+wait 3
+click 655 220   # the model's picker (the file, saved by the rename, has no comment line)
+wait 2
+type cr
+wait 2
+screenshot target/scenarios/editor/references/picker.png
+wait 1
+click 667 268   # cross
+wait 2
+print
