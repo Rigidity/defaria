@@ -342,8 +342,8 @@ pub struct Material {
     pub palettes: BTreeMap<String, Palette>,
     /// How hard it is to break; see [`State::hardness`].
     pub hardness: f32,
-    /// What a whole block of it weighs, in kilograms: its density in
-    /// kg/m³, a block being a metre on each side.
+    /// What a whole block of it weighs, on the game's weight scale (stone
+    /// 2; see "Weight" in `docs/modding.md`).
     pub weight: f32,
     /// Its other named numbers, such as `conductivity`. Not `hardness` or
     /// `weight`, which [`Material::stat`] reads from their fields.
@@ -634,7 +634,8 @@ pub struct State {
     /// How hard it is to break, unitless: dirt is about 0.5 and stone
     /// about 1.5. Air's is 0.
     pub hardness: f32,
-    /// What it weighs, in kilograms. A whole block of stone is about 2600.
+    /// What it weighs, on the game's weight scale. A whole block of stone
+    /// is 2.
     pub weight: f32,
     /// The block's `stats`, worked out for this state.
     pub stats: BTreeMap<String, f32>,
@@ -911,7 +912,8 @@ pub struct ItemStateInfo {
     /// How hard it is, on the same scale as [`State::hardness`]. A block's
     /// item has the hardness of the state it places.
     pub hardness: f32,
-    /// What one of it weighs, in kilograms. A block's item weighs what the
+    /// What one of it weighs, on the game's weight scale. A block's item
+    /// weighs what the
     /// state it places does.
     pub weight: f32,
     /// The item's `stats`, worked out for this state, over those of the

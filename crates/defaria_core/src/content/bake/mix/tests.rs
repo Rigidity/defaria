@@ -38,7 +38,7 @@ fn base_states_have_hardness_and_weight() {
     }
     let stone = content.block("fixture:stone").unwrap();
     let plain = content.state(stone.default_state());
-    assert_eq!((plain.hardness, plain.weight), (1.5, 2600.0));
+    assert_eq!((plain.hardness, plain.weight), (1.5, 2.0));
     // Rock counts three times as much as ore.
     let ore = content
         .state(stone.state(&[("ore", "fixture:iron")]).unwrap())
@@ -49,15 +49,15 @@ fn base_states_have_hardness_and_weight() {
             .default_state("fixture:slab(fixture:stone)")
             .unwrap(),
     );
-    assert_eq!((slab.hardness, slab.weight), (1.5, 1300.0));
+    assert_eq!((slab.hardness, slab.weight), (1.5, 1.0));
     let soil = content.block("fixture:soil").unwrap();
     let dirt = content.state(soil.default_state());
     assert_eq!(dirt.hardness, 0.5);
     // Soil counts three times as much as turf.
     let grass = content.state(soil.state(&[("turf", "fixture:grass")]).unwrap());
     assert_eq!(grass.hardness, (3.0 * 0.5 + 0.6) / 4.0);
-    assert_eq!(grass.weight, (3.0 * 1500.0 + 1400.0) / 4.0);
-    // An iron pickaxe on an oak handle weighs a kilogram or two.
+    assert_eq!(grass.weight, (3.0 * 1.5 + 1.5) / 4.0);
+    // An iron pickaxe on an oak handle weighs about a block of wood.
     let pickaxe = content.default_item_info("fixture:pickaxe").unwrap();
     assert!((1.0..3.0).contains(&pickaxe.weight), "{}", pickaxe.weight);
 }

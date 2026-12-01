@@ -6,7 +6,7 @@
   model: "cube",
   textures: { all: "mossy_stone" },
   hardness: 1.5,
-  weight: 2600,
+  weight: 2,
   category: "natural",
   script: "mossy_stone",
 }

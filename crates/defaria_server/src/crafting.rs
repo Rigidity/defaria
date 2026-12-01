@@ -322,7 +322,7 @@ fn take(items: &mut Items, taken: &Items) {
     items.retain(|&(_, count)| count > 0);
 }
 
-/// What `items` weigh together, in kilograms.
+/// What `items` weigh together.
 fn weight_of(content: &Content, items: &Items) -> f32 {
     items
         .iter()

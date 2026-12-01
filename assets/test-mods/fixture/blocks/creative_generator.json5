@@ -22,7 +22,7 @@
     { when: { facing: "west" }, textures: { north: "energy_port", west: "creative_generator_front" } },
   ],
   hardness: 2,
-  weight: 2500,
+  weight: 4,
   category: "machines",
   machine: {
     facing: "facing",

@@ -7,7 +7,7 @@
     ore: ["#5a3420", "#9a6040", "#c8946a", "#ecc8a4"],
   },
   hardness: 3,
-  weight: 7870,
+  weight: 3,
   // Conducts poorly, but takes the heat of lava.
   stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_speed: 6, tool_level: 2 },
 }

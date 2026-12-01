@@ -17,7 +17,7 @@
     },
   ],
   hardness: 2,
-  weight: 2000,
+  weight: 4,
   category: "machines",
   machine: {
     gauge: { level: "level", fluid: "fluid" },

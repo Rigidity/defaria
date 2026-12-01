@@ -4,7 +4,7 @@
   tags: ["rock"],
   palette: ["#33353d", "#52535a", "#6f6f74", "#95938f"],
   hardness: 1.5,
-  weight: 2600,
+  weight: 2,
   // As a tool's head.
   stats: { tool_speed: 4, tool_level: 1 },
 }

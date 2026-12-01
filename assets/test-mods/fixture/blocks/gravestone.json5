@@ -8,5 +8,5 @@
   item: false,
   // Never mined (it goes once emptied), but as heavy and hard as stone.
   hardness: 1.5,
-  weight: 2600,
+  weight: 2,
 }

@@ -20,7 +20,7 @@
     { when: { facing: "east" }, rotate: [0, 270, 0] },
   ],
   hardness: 2,
-  weight: 1500,
+  weight: 3,
   category: "machines",
   // Blocks of fluid a second.
   machine: {

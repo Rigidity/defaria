@@ -10,6 +10,6 @@
     heartwood: ["#7a5834", "#9e784a", "#bc9662", "#d2ae78"],
   },
   hardness: 1,
-  weight: 750,
+  weight: 1,
   stats: { throughput: 0.5, max_temperature: 570 },
 }

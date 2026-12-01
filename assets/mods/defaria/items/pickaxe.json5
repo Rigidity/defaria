@@ -10,8 +10,8 @@
   unique: true,
   // Mostly as hard as its head.
   hardness: { materials: { head: 3, handle: 1 } },
-  // 0.7 litres in all, head to handle 1 to 3 by volume.
-  weight: { base: 0.0007, materials: { head: 1, handle: 3 } },
+  // A tool weighs about as much as a block of its materials; head to handle 1 to 3.
+  weight: { base: 1, materials: { head: 1, handle: 3 } },
   // A pickaxe: it mines what needs one (stone), its head's `tool_speed`
   // times faster, at its head's `tool_level`. Heads without them (wood)
   // are twice as fast as a hand, at level 0.

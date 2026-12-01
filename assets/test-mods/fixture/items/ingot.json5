@@ -4,7 +4,7 @@
   properties: { metal: { materials: "#metal", default: "iron" } },
   texture: { texture: "ingot", materials: { metal: "{metal}" } },
   hardness: { materials: { metal: 1 } },
-  // A tenth of a litre of the metal.
-  weight: { base: 0.0001, materials: { metal: 1 } },
+  // A quarter of a block of the metal.
+  weight: { base: 0.25, materials: { metal: 1 } },
   category: "materials",
 }

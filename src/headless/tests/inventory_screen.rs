@@ -699,12 +699,12 @@ fn searching_narrows_the_lists() {
 
 #[test]
 fn weights_read_naturally() {
-    assert_eq!(format_weight(0.4), "0 kg");
-    assert_eq!(format_weight(950.0), "950 kg");
-    assert_eq!(format_weight(2500.0), "2.5 t");
-    assert_eq!(format_weight(10_000_000.0), "10000 t");
-    assert_eq!(weight_text(2500.0, Some(10_000.0)), "2.5 t of 10 t");
-    assert_eq!(weight_text(2500.0, None), "2.5 t");
+    assert_eq!(format_weight(0.04), "0");
+    assert_eq!(format_weight(0.24), "0.2");
+    assert_eq!(format_weight(9.96), "10");
+    assert_eq!(format_weight(312.4), "312");
+    assert_eq!(weight_text(2.0, Some(500.0)), "Weight 2 of 500");
+    assert_eq!(weight_text(2.5, None), "Weight 2.5");
 }
 
 /// Dragging an entry of the inventory out of the screen's panel throws

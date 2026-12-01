@@ -136,8 +136,8 @@ pub struct MaterialDef {
     pub palettes: BTreeMap<String, Vec<String>>,
     /// How hard it is to break, unitless: dirt is about 0.5, stone 1.5.
     pub hardness: f32,
-    /// What a whole block of it weighs, in kilograms (its density in
-    /// kg/m³).
+    /// What a whole block of it weighs, on the game's weight scale: earth
+    /// 1.5, stone 2, metal 3 or 4 (a player carries 500).
     pub weight: f32,
     /// Other named numbers, such as `conductivity`, which attributes read
     /// as they read `hardness` and `weight`.
@@ -478,7 +478,8 @@ pub struct BlockDef {
     /// How hard each state is to break. Left out, 0.
     #[serde(default)]
     pub hardness: Option<Attribute>,
-    /// What each state weighs, in kilograms. Left out, 0.
+    /// What each state weighs, on the game's weight scale (stone 2 a
+    /// block). Left out, 0.
     #[serde(default)]
     pub weight: Option<Attribute>,
     /// Named numbers for each state, for systems and scripts to read.
@@ -2141,7 +2142,8 @@ pub struct ItemDef {
     /// block's item, the state it places), or 0.
     #[serde(default)]
     pub hardness: Option<Attribute>,
-    /// What one of each state weighs, in kilograms. Left out, what the
+    /// What one of each state weighs, on the game's weight scale (stone 2
+    /// a block, a tool 1 or 2). Left out, what the
     /// block it places weighs, or 0.
     #[serde(default)]
     pub weight: Option<Attribute>,

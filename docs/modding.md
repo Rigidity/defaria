@@ -182,7 +182,7 @@ log, and a mod adding a wood gets its logs, planks and tool handles too.
     bark: ["#2e2014", "#483422", "#5e462e", "#74583a"],
   },
   hardness: 1,                     // required: how hard it is to break
-  weight: 750,                     // required: kg per block of it
+  weight: 1,                       // required: what a block of it weighs
   // Other named numbers, for blocks and items to read.
   stats: { throughput: 0.5, max_temperature: 570 },
 }
@@ -190,10 +190,10 @@ log, and a mod adding a wood gets its logs, planks and tool handles too.
 
 `hardness` and `weight` are what blocks and items made of the material
 count toward their own (see [Hardness, weight and stats](#hardness-weight-and-stats)).
-Hardness has no unit: dirt is about 0.5, stone 1.5 and iron 3. Weight is in
-kilograms for a whole block of the material, a cube a metre on each side,
-so it's the material's density in kg/m³: oak 750, stone 2600, iron 7870.
-Every material needs both.
+Hardness has no unit: dirt is about 0.5, stone 1.5 and iron 3. Weight is
+what a whole block of the material weighs, on the game's
+[weight scale](#weight): wood 1, earth 1.5, stone 2, metal 3 or 4. Every
+material needs both.
 
 `stats` are any other numbers a material has, by name, read the same way
 (blocks and items average them over their materials). A name is lowercase
@@ -693,11 +693,11 @@ takes counting as filled. A fluid can't have a `fluid_room`.
 ### Hardness, weight and stats
 
 Every block state and item state has a hardness (how long it takes to
-break; no unit, dirt about 0.5 and stone 1.5) and a weight in kilograms.
-Each is an attribute: a number,
+break; no unit, dirt about 0.5 and stone 1.5) and a weight, on the
+[weight scale](#weight). Each is an attribute: a number,
 
 ```json5
-{ name: "Lamp", model: "cube", textures: { all: "lamp" }, hardness: 0.3, weight: 500 }
+{ name: "Lamp", model: "cube", textures: { all: "lamp" }, hardness: 0.3, weight: 1 }
 ```
 
 or, for something made of materials, a `base` times the weighted average
@@ -733,9 +733,34 @@ stats: { capacity: { base: 500, stat: "conductivity", materials: { metal: 1 }, d
   is an error naming the material and the stat.
 - **`base`** multiplies the average; it defaults to 1. A material's weight
   is per whole block, so a half-height block's base is 0.5 (a
-  [shape](#shapes) works that out from its boxes), and a tool's is its
-  volume in cubic metres (a 0.7-litre pickaxe is `0.0007`).
+  [shape](#shapes) works that out from its boxes), and a tool's is how
+  many blocks of its materials it counts as (a pickaxe is `1`, a stick
+  `0.1`).
 - Left out, a block's hardness and weight are 0.
+
+#### Weight
+
+Weights are on a gameplay scale, not real masses: they're there to
+decide how much a player carries, so the range is squeezed (gold isn't
+eight times stone) and small things weigh more than their size would
+say. A player carries at most **500** (in survival; creative has no
+limit), a hard limit: what doesn't fit is refused. Gear and bags will
+raise it. Against that:
+
+| What | Weight |
+|---|---|
+| A block of stone | 2 |
+| A block of dirt, sand or soil | 1.5 |
+| A block of wood, or of water | 1 |
+| A block of metal | 3 or 4 |
+| A machine | 3 or 4 |
+| Leaves, a lamp | 0.2 to 1 |
+| A tool (pickaxe, axe) | about 1 to 2 |
+| A stick, a torch, a plant | 0.05 to 0.1 |
+
+So a player carries about 250 stone, or a few kinds of block and the
+tools to work them. Keep a mod's weights near these, so its items fit
+beside the base game's.
 
 A block can have other numbers too, by name, in `stats`, each an
 attribute:
@@ -1714,8 +1739,8 @@ The base game and the test mods have the same three: `slab` and
   block: "stone",        // optional: the block it places
   // As for blocks: a number, or a base times its materials' average.
   hardness: { materials: { head: 3, handle: 1 } },
-  // 0.7 litres, a quarter of it the head.
-  weight: { base: 0.0007, materials: { head: 1, handle: 3 } },
+  // About a block of its materials, head to handle 1 to 3.
+  weight: { base: 1, materials: { head: 1, handle: 3 } },
   stats: { reach: 4.5 },  // other numbers, by name
   action: "wrench",      // optional: what using it (right click) does
   script: "pickaxe",      // optional: its `on_use` runs when it's used
@@ -1755,7 +1780,7 @@ Scripts read them from `world.item_def(id).tags`.
 
 `hardness`, `weight` and `stats` work as they do for
 [blocks](#hardness-weight-and-stats), with the item's own properties;
-weight is what one of the item weighs, in kilograms. Left out, hardness
+weight is what one of the item weighs ([weight scale](#weight)). Left out, hardness
 and weight are those of the block state the item places, or 0 for an
 item that places none. An item has the stats of the block state it
 places as well as its own, its own winning where both have one.

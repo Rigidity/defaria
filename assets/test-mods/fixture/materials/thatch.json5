@@ -4,5 +4,5 @@
   name: "Thatch",
   palette: ["#6e5428", "#8c6e36", "#b0924c", "#ccb470"],
   hardness: 0.4,
-  weight: 250,
+  weight: 0.3,
 }

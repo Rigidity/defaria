@@ -2,5 +2,5 @@
 {
   palette: ["#5e7a7c", "#a6c4c4", "#d8ecea", "#f4fffe"],
   hardness: 0.3,
-  weight: 2500,
+  weight: 2,
 }

@@ -111,7 +111,7 @@ impl ItemData {
             .or_else(|| content.item_of(item).map(|item| &item.data))
     }
 
-    /// What this data adds to one item's weight, in kilograms: its fluid,
+    /// What this data adds to one item's weight: its fluid,
     /// at the fluid's block's weight per full block.
     pub fn weight(&self, content: &Content) -> f32 {
         self.fluid.as_ref().map_or(0.0, |held| {
@@ -146,12 +146,12 @@ impl ItemStack {
         Self::new(item, 1)
     }
 
-    /// What one of it weighs, in kilograms, with what it holds.
+    /// What one of it weighs, with what it holds.
     pub fn weight_each(&self, content: &Content) -> f32 {
         item_weight(content, self.item) + self.data.weight(content)
     }
 
-    /// What this many of it weigh, in kilograms.
+    /// What this many of it weigh.
     pub fn weight(&self, content: &Content) -> f32 {
         self.weight_each(content) * self.count as f32
     }
@@ -163,7 +163,7 @@ impl ItemStack {
     }
 }
 
-/// What one `item` weighs, in kilograms.
+/// What one `item` weighs.
 pub fn item_weight(content: &Content, item: ItemState) -> f32 {
     content.item_state(item).map_or(0.0, |info| info.weight)
 }
@@ -180,7 +180,7 @@ pub fn is_unique(content: &Content, item: ItemState) -> bool {
 #[reflect(Component)]
 pub struct Inventory {
     entries: Vec<ItemStack>,
-    /// The most its items may weigh together, in kilograms. `None` for no
+    /// The most its items may weigh together. `None` for no
     /// limit.
     pub max_weight: Option<f32>,
 }
@@ -205,7 +205,7 @@ impl Inventory {
         &self.entries
     }
 
-    /// What everything in it weighs, in kilograms.
+    /// What everything in it weighs.
     pub fn weight(&self, content: &Content) -> f32 {
         self.entries.iter().map(|stack| stack.weight(content)).sum()
     }
@@ -226,13 +226,15 @@ impl Inventory {
             .fold(0, |sum: u32, stack| sum.saturating_add(stack.count))
     }
 
-    /// How many more kilograms its weight limit lets in, with a little
-    /// slack so float error doesn't refuse something that fits exactly.
+    /// How much more weight its weight limit lets in, with a little
+    /// slack so float error doesn't refuse something that fits exactly:
+    /// a millionth of the limit, which summing weights like 0.2 and 0.05
+    /// up to it can be off by, and far less than anything weighs.
     /// `None` without a limit.
     pub fn spare_weight(&self, content: &Content) -> Option<f32> {
         let max = self.max_weight?;
         let spare = (max - self.weight(content)).max(0.0);
-        Some(spare + spare.max(1.0) * 1e-6)
+        Some(spare + max.max(1.0) * 1e-6)
     }
 
     /// How many more of `kind`'s item with its data its weight limit lets
@@ -423,6 +425,24 @@ mod tests {
         assert_eq!(inventory.count(pickaxe), 3);
         assert!(inventory.remove(pickaxe, 2));
         assert_eq!(inventory.entries().len(), 1);
+    }
+
+    /// Light things with weights a float can't hold exactly (0.2, 0.05)
+    /// fill a limit to the last one, one at a time.
+    #[test]
+    fn light_things_fill_the_limit_exactly() {
+        let content = fixture();
+        for (id, fits) in [("fixture:leaves", 2500), ("fixture:tuft", 10_000)] {
+            let light = item(id);
+            let each = item_weight(content, light);
+            let mut inventory = Inventory::new().with_max_weight(500.0);
+            let mut added = 0;
+            while inventory.add(content, ItemStack::one(light)).is_none() {
+                added += 1;
+                assert!(added <= fits, "{id}: more than fit");
+            }
+            assert_eq!(added, fits, "{id} weighs {each}");
+        }
     }
 
     #[test]

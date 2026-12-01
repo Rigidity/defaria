@@ -5,6 +5,6 @@
   textures: { all: "lamp" },
   light: [15, 14, 12],
   hardness: 0.3,
-  weight: 500,
+  weight: 1,
   category: "lighting",
 }

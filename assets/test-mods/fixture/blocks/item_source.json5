@@ -7,7 +7,7 @@
   model: "cube",
   textures: { side: "item_source_side", up: "machine_top", down: "item_port" },
   hardness: 2,
-  weight: 2000,
+  weight: 4,
   category: "machines",
   machine: {
     ports: [{ faces: ["down"], network: "item", role: "output" }],

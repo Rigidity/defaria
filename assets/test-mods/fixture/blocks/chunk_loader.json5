@@ -6,6 +6,6 @@
   textures: { all: "chunk_loader" },
   loads_chunks: { radius: 1 },
   hardness: 2,
-  weight: 2000,
+  weight: 4,
   category: "machines",
 }

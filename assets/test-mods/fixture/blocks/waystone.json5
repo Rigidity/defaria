@@ -5,7 +5,7 @@
   model: "cube",
   textures: { all: { texture: "stone_bricks", materials: { rock: "stone" } } },
   hardness: 1.5,
-  weight: 2000,
+  weight: 4,
   category: "building",
   script: "waystone",
 }

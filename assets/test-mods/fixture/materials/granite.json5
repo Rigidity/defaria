@@ -4,5 +4,5 @@
   tags: ["rock"],
   palette: ["#4e3632", "#74524a", "#946c60", "#b08a7a"],
   hardness: 1.8,
-  weight: 2700,
+  weight: 2,
 }
