@@ -368,6 +368,9 @@ fn save(names: &ItemNames, at: DVec3, item: &DroppedItem) -> Option<Value> {
         table.insert("fluid".into(), Value::Text(held.fluid.clone()));
         table.insert("amount".into(), Value::Int(held.amount as i64));
     }
+    if item.stack.data.wear > 0 {
+        table.insert("wear".into(), Value::Int(item.stack.data.wear.into()));
+    }
     Some(Value::Table(table))
 }
 
@@ -415,6 +418,17 @@ fn load(content: &Content, names: &ItemNames, data: &Value) -> Option<(DroppedIt
             })
         }
         _ => ItemData::default(),
+    };
+    let data = match table.get("wear") {
+        Some(Value::Int(wear)) => ItemData {
+            wear: defaria_core::durability::loaded_wear(
+                content,
+                item,
+                (*wear).clamp(0, u32::MAX.into()) as u32,
+            ),
+            ..data
+        },
+        _ => data,
     };
     let age = table.get("age").and_then(float).unwrap_or(0.0) as f32;
     let item = DroppedItem {

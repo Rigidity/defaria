@@ -501,7 +501,8 @@ dropped item (`item`) is a table: `pos`, a list of three floats (the
 middle of the bottom of its box), `item`, its saved item name (as in a
 player's file), `count`, `age` in seconds, and for a fluid container
 holding something, `fluid` (the fluid's block id) and `amount` (in
-thousandths of a block). One that can't be read, or whose item no mod
+thousandths of a block), and for a worn tool `wear` (as in a player's
+file). One that can't be read, or whose item no mod
 defines, is dropped with a warning. Entities of a kind nothing reads
 are kept and saved again as they were.
 
@@ -544,7 +545,7 @@ The parts the base game saves:
 | `data` | 1 | blocks with `block_entity: { data }`, and scripts | a table of plain values |
 | `energy` | 1 | machines with `energy` | the integer energy stored |
 | `tanks` | 1 | machines with `tanks` | a table by tank name of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block; an empty tank is left out |
-| `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, and `data` (a table) for a unique item whose data a script changed |
+| `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, `data` (a table) for a unique item whose data a script changed, and `wear` for a worn tool (as in players' files) |
 | `grave` | 1 | gravestones (blocks with `grave`) | a list of what it holds, a table per stack as a slot's: `{ item, count }`, with `fluid`, `amount` and `data` as in `slots` |
 | `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |

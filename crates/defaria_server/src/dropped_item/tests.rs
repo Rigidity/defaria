@@ -240,6 +240,8 @@ fn items_are_saved_with_their_chunk() {
     let away = Vec3::new(8.0, 40.0, 8.0 + 40.0 * 16.0);
     let mut fluid = ItemStack::new(fixture().default_item("fixture:bucket").unwrap(), 1);
     fluid.data = ItemData::holding("fixture:water", 500);
+    let mut worn = ItemStack::one(fixture().default_item("fixture:pickaxe").unwrap());
+    worn.data.wear = 12;
     {
         let mut app = app(Some(&folder));
         drop(
@@ -248,9 +250,10 @@ fn items_are_saved_with_their_chunk() {
             DVec3::new(4.5, 47.0, 4.5),
         );
         drop(&mut app, fluid.clone(), DVec3::new(10.5, 45.0, 10.5));
+        drop(&mut app, worn.clone(), DVec3::new(12.5, 45.0, 4.5));
         frames(&mut app, 30);
         let before = items(&mut app);
-        assert_eq!(before.len(), 2);
+        assert_eq!(before.len(), 3);
         move_loader(&mut app, away);
         assert!(items(&mut app).is_empty(), "gone with the chunk");
         move_loader(&mut app, HOME);
@@ -264,8 +267,12 @@ fn items_are_saved_with_their_chunk() {
         .folder(Some(&folder))
         .build();
     let after = items(&mut app);
-    assert_eq!(after.len(), 2, "after a restart");
+    assert_eq!(after.len(), 3, "after a restart");
     assert!(after.iter().any(|(_, stack)| *stack == fluid));
+    assert!(
+        after.iter().any(|(_, stack)| *stack == worn),
+        "its wear kept"
+    );
     assert!(
         after
             .iter()

@@ -211,9 +211,7 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
                 if is_unique(content, item) {
                     data.table = stack.data.clone();
                 }
-                // Within what it has now; none if it doesn't wear any more.
-                let durability = content.tool(item).and_then(|tool| tool.durability);
-                data.wear = durability.map_or(0, |most| stack.wear.min(most - 1));
+                data.wear = defaria_core::durability::loaded_wear(content, item, stack.wear);
                 inventory.add(content, ItemStack { item, data, count });
             }
             None => warn!(

@@ -21,7 +21,7 @@ use bevy::prelude::*;
 
 use crate::{
     content::{Content, HAND, ItemState, Recipe, RecipeInput},
-    inventory::{Inventory, model::ItemData},
+    inventory::{Inventory, ItemStack, model::ItemData},
 };
 
 /// How deep intermediate crafts go: a recipe whose ingredients' ingredients'
@@ -206,14 +206,19 @@ pub fn shown_item(inventory: &Inventory, recipe: &Recipe) -> Option<ItemState> {
         return Some(output.item);
     }
     let repair = recipe.repair.as_ref()?;
-    let worn = inventory
+    let worn = most_worn(inventory, recipe).map(|stack| stack.item);
+    worn.or_else(|| repair.items.first().copied())
+}
+
+/// The copy a repair recipe would mend now: the most worn in `inventory`
+/// of the tools it mends. `None` for another recipe, or with none worn.
+pub fn most_worn<'a>(inventory: &'a Inventory, recipe: &Recipe) -> Option<&'a ItemStack> {
+    let repair = recipe.repair.as_ref()?;
+    inventory
         .entries()
         .iter()
-        .filter(|stack| repair.items.contains(&stack.item))
+        .filter(|stack| repair.items.contains(&stack.item) && stack.data.wear > 0)
         .max_by_key(|stack| stack.data.wear)
-        .filter(|stack| stack.data.wear > 0)
-        .map(|stack| stack.item);
-    worn.or_else(|| repair.items.first().copied())
 }
 
 /// How many of a recipe's input `input` `have` holds: of any of the item

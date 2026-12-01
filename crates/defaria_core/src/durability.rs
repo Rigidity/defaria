@@ -51,6 +51,12 @@ pub fn durability(content: &Content, stack: &ItemStack) -> Option<Durability> {
     })
 }
 
+/// A saved `wear` of `item`, as it's read back: below its durability now
+/// (content may have changed it), or none if it doesn't wear any more.
+pub fn loaded_wear(content: &Content, item: ItemState, wear: u32) -> u32 {
+    most(content, item).map_or(0, |most| wear.min(most - 1))
+}
+
 /// What wearing a tool did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wore {

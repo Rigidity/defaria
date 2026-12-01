@@ -290,6 +290,10 @@ fn shown_recipes(
                 item: Some(item),
                 count,
                 faded: craftable == Craftable::No,
+                // A repair shows how worn what it mends is, which tells it
+                // from the recipe making a new one.
+                durability: crafting::most_worn(inventory, recipe)
+                    .and_then(|stack| defaria_core::durability::durability(content, stack)),
                 ..default()
             };
             (entry, slot)
@@ -1015,6 +1019,14 @@ mod tests {
         assert_eq!(repairs(&inventory), [(Some(pickaxe), true)]);
         inventory.add(content, ItemStack::new(stone, 2));
         assert_eq!(repairs(&inventory), [(Some(pickaxe), false)]);
+        // With the worn one's durability, to tell it from making one.
+        let have = craftable_items(&inventory);
+        let (_, slot) = shown_recipes(content, &ListFilter::default(), &inventory, &have)
+            .into_iter()
+            .find(|(entry, _)| entry.recipe.starts_with("fixture:repair_pickaxe"))
+            .unwrap();
+        let most = defaria_core::durability::most(content, pickaxe).unwrap();
+        assert_eq!(slot.durability.map(|d| d.left), Some(most - 40));
         let recipe = content
             .recipe("fixture:repair_pickaxe[rock=fixture:stone]")
             .unwrap();

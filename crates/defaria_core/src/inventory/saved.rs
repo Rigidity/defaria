@@ -3,8 +3,8 @@
 //!
 //! A stack is `{ item, count }`, the item by its saved name
 //! (`Content::saved_item_name`), with `fluid` and `amount` for a fluid
-//! container holding some, and `data` for a unique item whose data a
-//! script changed.
+//! container holding some, `data` for a unique item whose data a script
+//! changed, and `wear` for a worn tool.
 
 use std::collections::BTreeMap;
 
@@ -32,6 +32,9 @@ pub fn save_stack(content: &Content, stack: &ItemStack) -> Option<Value> {
     }
     if let Some(data) = &stack.data.table {
         table.insert("data".to_string(), Value::Table(data.clone()));
+    }
+    if stack.data.wear > 0 {
+        table.insert("wear".to_string(), Value::Int(stack.data.wear.into()));
     }
     Some(Value::Table(table))
 }
@@ -67,9 +70,42 @@ pub fn load_stack(content: &Content, value: &Value, what: &str) -> Option<Option
     {
         data.table = Some(table.clone());
     }
+    if let Some(wear) = saved.get("wear") {
+        let wear = u32::try_from(wear.as_int()?).ok()?;
+        data.wear = crate::durability::loaded_wear(content, state, wear);
+    }
     Some((count > 0).then_some(ItemStack {
         item: state,
         data,
         count,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::fixture;
+
+    /// A worn tool keeps its wear through its saved form, kept below its
+    /// durability on the way back.
+    #[test]
+    fn wear_round_trips() {
+        let content = fixture();
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
+        let most = crate::durability::most(content, pickaxe).unwrap();
+        let mut stack = ItemStack::one(pickaxe);
+        stack.data.wear = 17;
+        let saved = save_stack(content, &stack).unwrap();
+        assert_eq!(
+            load_stack(content, &saved, "here"),
+            Some(Some(stack.clone()))
+        );
+        stack.data.wear = most + 5;
+        let saved = save_stack(content, &stack).unwrap();
+        let back = load_stack(content, &saved, "here").unwrap().unwrap();
+        assert_eq!(back.data.wear, most - 1);
+        // New: no `wear` at all.
+        let saved = save_stack(content, &ItemStack::one(pickaxe)).unwrap();
+        assert!(!saved.as_table().unwrap().contains_key("wear"));
+    }
 }
