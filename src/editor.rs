@@ -198,10 +198,14 @@ mod tests {
         );
         assert_eq!(exit, AppExit::Success);
         // The lamp the script opened is meshed for its 3D preview, by the
-        // client's own meshing.
+        // client's own meshing, in the background: given time to.
         let mut meshed = app
             .world_mut()
             .query_filtered::<(), With<defaria_client::meshing::Meshed>>();
+        let start = std::time::Instant::now();
+        while meshed.iter(app.world()).count() == 0 && start.elapsed() < Duration::from_secs(30) {
+            app.update();
+        }
         assert_eq!(meshed.iter(app.world()).count(), 1);
         let saved = std::fs::read_to_string(copy.join("fixture/materials/coal.json5")).unwrap();
         assert!(saved.contains("hardness: 3.5,"), "{saved}");
