@@ -54,7 +54,7 @@ type PlayerParts = (
 /// The players hooks reach: by id, those playing.
 #[derive(SystemParam)]
 pub struct ScriptPlayers<'w, 's> {
-    players: Query<'w, 's, PlayerParts>,
+    players: Query<'w, 's, PlayerParts, Or<(With<PlayerId>, With<Inventory>)>>,
     /// Left out in apps without it, such as some tests: what it would
     /// hold is an error there.
     actions: Option<ResMut<'w, PlayerActions>>,
@@ -75,6 +75,10 @@ pub enum PlayerAction {
     Teleport(DVec3),
     Tell(String),
 }
+
+/// The most `give` puts in at once: a unique item is an entry per copy,
+/// so a bigger count could take all the server's memory.
+const MAX_GIVE: u32 = 1 << 16;
 
 /// The longest a damage's cause may be, in characters: it's part of the
 /// death message everyone's told.
@@ -169,6 +173,11 @@ impl ScriptPlayers<'_, '_> {
             "give" => {
                 let id = arg();
                 let count = count(lua, arg())?;
+                if count > MAX_GIVE {
+                    return Err(mlua::Error::runtime(format!(
+                        "`player:give` gives at most {MAX_GIVE} at once"
+                    )));
+                }
                 let item = item_state(lua, content, id, arg_values(lua, arg())?.as_ref())?;
                 let mut inventory = inventory.ok_or_else(no_inventory)?;
                 let refused = inventory.add(content, ItemStack::new(item, count));

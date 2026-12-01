@@ -33,7 +33,7 @@ function on_use(block, player)
     storage.all = player:count("fixture:ingot")
     -- Not 6 copper: nothing's taken.
     storage.too_many = player:take("fixture:ingot", 6, { metal = "fixture:copper" })
-    -- 4 of any: the latest first, the 3 iron and a copper.
+    -- 4 of any: by state, the 3 iron and a copper.
     storage.took = player:take("fixture:ingot", 4)
     -- Any matcher, as mod files write them.
     storage.listed = player:count({ "fixture:ingot", "fixture:stick" })
@@ -55,6 +55,12 @@ function on_use(block, player)
 end
 "#;
 
+const GREEDY: &str = r#"
+function on_use(block, player)
+    player:give("fixture:axe", 4294967295)
+end
+"#;
+
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, script: "SCRIPT" }"#;
     test_mods(&[
@@ -65,6 +71,8 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("blocks/bad.json5", &block.replace("SCRIPT", "bad")),
         ("scripts/rewarder.luau", REWARDER),
         ("scripts/bad.luau", BAD),
+        ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
+        ("scripts/greedy.luau", GREEDY),
     ])
 }
 
@@ -202,6 +210,20 @@ fn give_fits_the_weight_limit() {
 fn an_item_that_doesnt_exist_is_an_error() {
     let (mut app, ada, _client) = app();
     use_block(&mut app, "test:bad");
+    assert!(
+        app.world()
+            .resource::<ScriptRuntime>()
+            .is_disabled(Caller::Block(AT))
+    );
+    assert!(app.world().get::<Inventory>(ada).unwrap().is_empty());
+}
+
+#[test]
+fn give_is_capped_however_much_fits() {
+    let (mut app, ada, _client) = app();
+    // Creative: no weight limit.
+    *app.world_mut().get_mut::<GameMode>(ada).unwrap() = GameMode::Creative;
+    use_block(&mut app, "test:greedy");
     assert!(
         app.world()
             .resource::<ScriptRuntime>()
