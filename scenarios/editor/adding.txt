@@ -2,7 +2,7 @@
 # the file and open it; ⌘S saves everything unsaved.
 # Run: cargo editor --headless scenarios/editor/adding.txt
 wait 3
-click 116 455   # Scripts (0) +
+click 116 476   # Scripts (0) +
 wait 2
 screenshot target/scenarios/editor/adding/naming.png
 wait 1
@@ -24,7 +24,7 @@ screenshot target/scenarios/editor/adding/saved.png
 wait 1
 # Clicking away from a new file's name, before typing one, puts it away,
 # and what's typed next goes where it was clicked.
-click 116 455   # Scripts (1) +
+click 116 476   # Scripts (1) +
 wait 2
 click 130 34    # the search box
 type zz
@@ -35,7 +35,7 @@ search
 # With a name typed, clicking away keeps it, but the keyboard goes where
 # it was clicked: Enter there makes nothing.
 open defaria/materials/oak.json5
-click 116 455   # Scripts (1) +
+click 116 476   # Scripts (1) +
 wait 2
 type ab
 wait 1
