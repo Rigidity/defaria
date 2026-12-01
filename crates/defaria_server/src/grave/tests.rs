@@ -416,6 +416,45 @@ fn a_grave_cant_be_mined() {
 mod spot {
     use super::*;
 
+    /// Lava burns: a gravestone floats on its top rather than sinking to
+    /// the bottom, where nobody could reach it.
+    #[test]
+    fn on_top_of_a_fluid_that_hurts() {
+        let mut app = app(None);
+        let content = fixture().clone();
+        let lava = block("lava");
+        set(
+            &mut app,
+            &(FLOOR + 1..FLOOR + 6)
+                .map(|y| (IVec3::new(8, y, 8), lava))
+                .collect::<Vec<_>>(),
+        );
+        let top = IVec3::new(8, FLOOR + 6, 8);
+        for feet in [GRAVE, GRAVE + IVec3::Y * 3, top + IVec3::Y * 5] {
+            let content = content.clone();
+            let spot = app
+                .world_mut()
+                .run_system_once(move |voxels: Voxels| grave_spot(&content, &voxels, feet))
+                .unwrap();
+            assert_eq!(spot, Some(top), "died at {feet}");
+        }
+        // A film of it on the floor: on the floor, in the film.
+        let beside = IVec3::new(9, FLOOR, 8);
+        set(&mut app, &[(beside, block("stone"))]);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.pour(beside + IVec3::Y, lava, 100);
+            })
+            .unwrap();
+        let spot = app
+            .world_mut()
+            .run_system_once(move |voxels: Voxels| {
+                grave_spot(fixture(), &voxels, beside + IVec3::Y * 3)
+            })
+            .unwrap();
+        assert_eq!(spot, Some(beside + IVec3::Y));
+    }
+
     #[test]
     fn on_the_ground_below_through_air_and_fluid() {
         let mut app = app(None);

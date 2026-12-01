@@ -23,6 +23,7 @@ pub mod fluid_network;
 pub mod food;
 pub mod game_mode;
 pub mod grave;
+pub mod hazard;
 pub mod inventory;
 pub mod light;
 pub mod loader_block;

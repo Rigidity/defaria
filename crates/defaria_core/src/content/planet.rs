@@ -69,6 +69,9 @@ pub struct Planet {
     pub structures: Option<Structures>,
     /// Its `depth` placements, in the order it lists them.
     pub veins: Vec<Veins>,
+    /// How its air, temperature and the like change survival players'
+    /// stats, by where they are.
+    pub atmosphere: Vec<super::hazard::Atmosphere>,
 }
 
 /// Where a planet's veins of one kind are: in square columns of cells
@@ -436,7 +439,9 @@ pub fn bake_planet(
         .map(|cracks| qualify(cracks, namespace))
         .transpose()
         .map_err(|error| format!("`cracks`: {error}"))?;
+    let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
     Ok(Planet {
+        atmosphere,
         id: id.into(),
         kit,
         cracks,

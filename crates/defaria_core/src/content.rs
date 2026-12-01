@@ -33,6 +33,7 @@ mod combine;
 mod connect;
 mod drops;
 mod feature;
+pub mod hazard;
 mod kind;
 pub use kind::{DefKind, manifest_schema};
 mod kit;
@@ -560,6 +561,8 @@ pub struct Block {
     pub grave: bool,
     /// Whether using it sets the player's respawn point.
     pub respawn: bool,
+    /// What it does to a survival player in it or touching it.
+    pub contact: Option<hazard::Contact>,
     /// The id of the script whose hooks run for it.
     pub script: Option<String>,
     /// What it must rest on, and on which side, if it needs support (see
@@ -1299,6 +1302,12 @@ impl Content {
         (self.blocks.iter())
             .find(|block| block.grave)
             .map(Block::default_state)
+    }
+
+    /// What `state`'s block does to a survival player in it or touching
+    /// it, if anything.
+    pub fn contact(&self, state: BlockState) -> Option<&hazard::Contact> {
+        self.block_of(state).contact.as_ref()
     }
 
     /// Whether `state` is a gravestone's.

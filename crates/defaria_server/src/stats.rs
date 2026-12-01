@@ -13,7 +13,7 @@
 //!   `cost` of. With no such stat, it comes back for free.
 //! - **Mods' stats** (`stats/`, `content::StatKind`) change by their
 //!   `rate` once a second ([`STAT_TICK`]) for a survival player who's
-//!   alive, and by their `activity` for what it did meanwhile (sprinting,
+//!   alive, plus what hazards where they've been added ([`HazardChanges`]), and by their `activity` for what it did meanwhile (sprinting,
 //!   jumping, mining: [`exertion`]), and while one is at none it takes the health its `at_none`
 //!   says, a [`Damage`] like any other.
 //! - **At no health a player dies** ([`Dead`]): everyone is told how, and
@@ -67,6 +67,7 @@ impl Plugin for StatsPlugin {
             .register_type::<Hurt>()
             .register_type::<Fall>()
             .register_type::<Exertion>()
+            .register_type::<HazardChanges>()
             .add_message::<Damage>()
             .add_message::<PlayerDied>()
             .init_resource::<IncomingDamage>()
@@ -126,6 +127,31 @@ pub struct Damage {
     pub cause: DamageCause,
 }
 
+/// How much more each of a player's stats changes, beside its own
+/// `rate`, for the hazards where they've been (`hazard`): what they
+/// touched and their planet's atmosphere, added up as it happens, and
+/// taken as the stats next tick.
+#[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
+#[reflect(Component)]
+pub struct HazardChanges(pub Vec<(String, f32)>);
+
+impl HazardChanges {
+    /// Adds `amount` to stat `id`'s.
+    pub fn add(&mut self, id: &str, amount: f32) {
+        match self.0.iter_mut().find(|(there, _)| there == id) {
+            Some((_, there)) => *there += amount,
+            None => self.0.push((id.to_string(), amount)),
+        }
+    }
+
+    /// Stat `id`'s, and none left.
+    fn take(&mut self, id: &str) -> f32 {
+        (self.0.iter_mut())
+            .find(|(there, _)| there == id)
+            .map_or(0.0, |(_, amount)| std::mem::take(amount))
+    }
+}
+
 /// What took a player's health, which says how they died.
 #[derive(Reflect, Debug, Clone, PartialEq, Eq)]
 pub enum DamageCause {
@@ -139,16 +165,21 @@ pub enum DamageCause {
     /// A script (`player:damage`), which says how they died, after their
     /// name: `"fell into the spikes"`.
     Script(String),
+    /// A block or fluid they were in or touching (`hazard`): its
+    /// `contact.death`, with `{player}` for the player's name.
+    Contact(String),
 }
 
 impl DamageCause {
     /// What a script's `on_damage` is told it is: `"fall"`, `"command"`,
-    /// `"stat"` (a mod's stat at none, starving), or a script's own words.
+    /// `"stat"` (a mod's stat at none, starving), `"contact"` (lava), or a
+    /// script's own words.
     pub fn name(&self) -> &str {
         match self {
             DamageCause::Fall => "fall",
             DamageCause::Command => "command",
             DamageCause::Stat(_) => "stat",
+            DamageCause::Contact(_) => "contact",
             DamageCause::Script(how) => how,
         }
     }
@@ -158,7 +189,9 @@ impl DamageCause {
         match self {
             DamageCause::Fall => format!("{name} hit the ground too hard"),
             DamageCause::Command => format!("{name} died"),
-            DamageCause::Stat(death) => death.replace("{player}", name),
+            DamageCause::Stat(death) | DamageCause::Contact(death) => {
+                death.replace("{player}", name)
+            }
             DamageCause::Script(how) => format!("{name} {how}"),
         }
     }
@@ -218,7 +251,13 @@ fn tick_stats(
     content: Res<Content>,
     mut since: Local<f32>,
     mut players: Query<
-        (Entity, &mut Stats, Option<&mut Exertion>, Option<&GameMode>),
+        (
+            Entity,
+            &mut Stats,
+            Option<&mut Exertion>,
+            Option<&mut HazardChanges>,
+            Option<&GameMode>,
+        ),
         Without<Dead>,
     >,
     mut damage: MessageWriter<Damage>,
@@ -232,7 +271,7 @@ fn tick_stats(
     if ticks == 0 || content.stats.is_empty() {
         return;
     }
-    for (entity, mut stats, exertion, mode) in &mut players {
+    for (entity, mut stats, exertion, mut hazards, mode) in &mut players {
         let exertion = exertion
             .map(|mut exertion| exertion.take())
             .unwrap_or_default();
@@ -251,8 +290,13 @@ fn tick_stats(
                     + activity.jumping * exertion.jumps as f32
                     + activity.mining * exertion.mining,
             );
+            // What hazards changed it by since the last tick, with the
+            // first.
+            let mut owed = hazards
+                .as_mut()
+                .map_or(0.0, |hazards| hazards.take(&kind.id));
             for _ in 0..ticks {
-                stat.change(kind.rate * STAT_TICK);
+                stat.change(kind.rate * STAT_TICK + std::mem::take(&mut owed));
                 if stat.value <= 0.0 {
                     empty_ticks += 1;
                 }
@@ -423,7 +467,8 @@ pub fn respawn(
             exertion.take();
         }
         let mut player = commands.entity(entity);
-        player.remove::<Dead>();
+        // Where they died isn't where they are now.
+        player.remove::<(Dead, HazardChanges)>();
         match point {
             Some(&point) => {
                 player

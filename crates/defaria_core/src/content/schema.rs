@@ -559,6 +559,10 @@ pub struct BlockDef {
     /// A bed.
     #[serde(default)]
     pub respawn: bool,
+    /// What it does to a survival player in it or touching it: a fluid
+    /// they're in, a block they stand on or press against. Lava burns.
+    #[serde(default)]
+    pub contact: Option<ContactDef>,
     /// The script whose hooks run for it (`on_use`, `on_placed`,
     /// `on_broken`, `on_neighbour_changed`, `on_random_tick`): a script id,
     /// `"name"` for this mod's `scripts/name.luau`. See `docs/scripting.md`.
@@ -1409,6 +1413,70 @@ pub struct PlanetDef {
     /// ground, trees and the like, each a feature and its placement.
     #[serde(default)]
     pub features: Vec<PlacedFeatureDef>,
+    /// How the planet's air, temperature, radiation and the like change
+    /// survival players' stats: each a stat's change a second, while
+    /// where they are (how deep, how much sky they see, the time of day)
+    /// is as it says. Left out, nothing.
+    #[serde(default)]
+    pub atmosphere: Vec<AtmosphereDef>,
+}
+
+/// A block's or fluid's `contact`: what it does each second to a
+/// survival player in it or touching it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ContactDef {
+    /// Health it takes each second. Default 0.
+    #[serde(default)]
+    pub damage: f32,
+    /// What everyone is told if it kills them: `{player}` is their name.
+    /// Default `"{player} died"`.
+    #[serde(default)]
+    pub death: Option<String>,
+    /// How much each stat changes each second, by stat: a stat a mod
+    /// defines (`stats/`), as a reference (`hunger` is this mod's).
+    /// Negative drains it. Health is `damage`.
+    #[serde(default)]
+    #[schemars(extend("x-ref-keys" = "stats"))]
+    pub stats: BTreeMap<String, f32>,
+}
+
+/// One of a planet's `atmosphere`: a stat that changes while a survival
+/// player is where `when` says.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AtmosphereDef {
+    /// The stat it changes (`stats/`), as a reference (`air` is this
+    /// mod's). Not health: a stat hurts by its `at_none`.
+    #[schemars(extend("x-ref" = "stats"))]
+    pub stat: String,
+    /// How much it changes each second: negative drains it.
+    pub rate: f32,
+    /// Where it holds; left out, everywhere and always.
+    #[serde(default)]
+    pub when: AtmosphereWhenDef,
+}
+
+/// Where and when an atmosphere effect holds: every one given must.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct AtmosphereWhenDef {
+    /// With the player's feet at this height or above.
+    #[serde(default)]
+    pub above: Option<f64>,
+    /// With the player's feet below this height: how deep they are.
+    #[serde(default)]
+    pub below: Option<f64>,
+    /// With the sky light where their eyes are (how much of the sky
+    /// reaches them, 0 under cover to 15 in the open, whatever the time)
+    /// from the first to the second, both included.
+    #[serde(default)]
+    pub sky_light: Option<[u8; 2]>,
+    /// From the first time of day to the second (0 to 1, 0 midnight,
+    /// 0.5 noon); the second before the first runs through midnight:
+    /// `[0.75, 0.25]` is the night.
+    #[serde(default)]
+    pub time: Option<[f64; 2]>,
 }
 
 /// One of a planet's `features`: what it places and where.

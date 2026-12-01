@@ -157,6 +157,7 @@ pub(super) fn add_combined(content: &mut Content, errors: &mut Vec<String>) {
         loads_chunks: None,
         grave: false,
         respawn: false,
+        contact: None,
         script: None,
         support: None,
         next: Vec::new(),
