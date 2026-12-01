@@ -3212,8 +3212,8 @@ settles, and agrees with `might_move`.
   all level before any of its changes are made, so a busy area's
   levelling (a lake's region searched over a tick or two, a cave filling)
   still delays the rest. Separating that means levelling each area's
-  bodies in a step of its own; and the share is by cells, not by what
-  each area's links look at.
+  bodies apart (#383); and the share is by cells, not by what each
+  area's links look at.
 - **Spills spread thin.** Water on flat ground spreads until it's a
   `film` thick (a sixteenth of a block for water) and stops: a tank of
   400 blocks emptied onto a yard 61 across covers all of it, and a

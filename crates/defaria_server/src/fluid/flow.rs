@@ -3448,12 +3448,14 @@ pub mod tests {
                 }
             }
             if busy {
-                let (a, b) = (IVec3::new(200, 0, 200), IVec3::new(219, 60, 219));
+                // Below the pond, so it isn't the lowest cells that step
+                // first that keep the pond going.
+                let (a, b) = (IVec3::new(200, -80, 200), IVec3::new(219, -20, 219));
                 grid.open(a, b);
-                flood(&mut grid, a.with_y(40), b);
+                flood(&mut grid, a.with_y(-40), b);
                 for x in a.x..=b.x {
                     for z in a.z..=b.z {
-                        for y in 40..=60 {
+                        for y in -40..=-20 {
                             sim.wake(&grid, IVec3::new(x, y, z));
                         }
                     }
