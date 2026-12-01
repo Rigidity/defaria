@@ -20,6 +20,7 @@ world/
   world.json5          the world's seed and format version
   server.pem           a dedicated server's key (see "Identity" below)
   ops.json5            the players allowed to run server commands
+  storage.json5        what mods' scripts keep (`storage`), if any
   players/
     3f9a…c2.json5      each player's things and where they were, by id
   regions/
@@ -111,7 +112,7 @@ player and on any server.
 
 ```json5
 {
-  format: 5,          // this file's format
+  format: 6,          // this file's format
   name: "Player",     // what they were called, for people reading this
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
@@ -137,6 +138,9 @@ player and on any server.
   // Their stats, by kind: how much of each they have. A kind left out is
   // full. At no health they're dead, and join dead.
   stats: { health: 65 },
+  // What each mod's scripts keep for them (`player.data`), by mod id: a
+  // table of plain values each. Left out when there's none.
+  script_data: { quests: { found: 3, clues: ["well", "mill"] } },
 }
 ```
 
@@ -171,7 +175,29 @@ Format 3 moved the file from the world's `player.json5` to
 `players/<id>.json5` and added `name` and `position`. Format 4 added
 `look` to the position; a format 3 file still reads, its player looking
 where new players do. Format 5 added `stats`; an earlier file's player
-has every stat full.
+has every stat full. Format 6 added `script_data`.
+
+## `storage.json5`
+
+What each mod's scripts keep for the world, beyond blocks' `data`: the
+`storage` table of each mod (see `docs/scripting.md`), by mod id. Written
+with the chunks (every autosave, and when the server stops), when it's
+changed; a world whose mods have kept nothing has no file.
+
+```json5
+{
+  format: 1,
+  mods: {
+    quests: { started: true, bells_rung: 4 },
+  },
+}
+```
+
+Values are plain: numbers, strings, booleans, lists and tables of them
+(a whole number comes back as an integer). A file that can't be read
+(newer than the build, or damaged) is reported, the mods' storage starts
+empty, and nothing is saved over the file. The code is in
+`crates/defaria_server/src/script/storage.rs`.
 
 ## Identity: the data folder's own files
 

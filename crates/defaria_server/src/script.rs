@@ -23,6 +23,7 @@ pub mod machine;
 pub mod message;
 pub mod random_tick;
 pub mod schedule;
+pub mod storage;
 pub mod using;
 
 use bevy::prelude::*;
@@ -38,6 +39,7 @@ impl Plugin for ScriptPlugin {
         app.add_plugins(ScriptRuntimePlugin { side: Side::Server });
         hooks::plugin(app);
         schedule::plugin(app);
+        storage::plugin(app);
         using::plugin(app);
         message::plugin(app);
     }

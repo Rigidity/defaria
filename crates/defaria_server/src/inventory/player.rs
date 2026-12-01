@@ -26,6 +26,7 @@ use crate::{
         self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
         SavedStack,
     },
+    script::storage::PlayerScriptData,
     spawn::{PlaceOnGround, put_player},
     stats::Dead,
     streaming::SaveOnExit,
@@ -114,13 +115,20 @@ fn equip_new_player(
             ActiveSlot::default(),
             mode.0,
             PlaceOnGround,
+            PlayerScriptData::default(),
         ));
         return;
     };
     let (inventory, hotbar, active) = load(&saved, &content);
     let stats = Stats::with_values(&saved.stats);
     let mut player = commands.entity(entity);
-    player.insert_if_new((inventory, hotbar, active, saved.game_mode));
+    player.insert_if_new((
+        inventory,
+        hotbar,
+        active,
+        saved.game_mode,
+        PlayerScriptData(saved.script_data.clone()),
+    ));
     if stats.is_dead() {
         let name = ids.get(entity).ok().and_then(|(_, name)| name);
         player.insert(Dead::saved(name));
@@ -230,6 +238,7 @@ pub fn save(
         hotbar: hotbar.collect(),
         inventory: stacks.collect(),
         stats: default(),
+        script_data: default(),
     }
 }
 
@@ -245,11 +254,12 @@ type Saved<'a> = (
     Option<&'a CraftingQueue>,
     Option<&'a Stats>,
     Option<&'a PlaceOnGround>,
+    Option<&'a PlayerScriptData>,
 );
 
 /// A player's file, as they are now.
 fn saved_player(
-    (_, name, inventory, hotbar, active, mode, body, crafting, stats, placing): Saved,
+    (_, name, inventory, hotbar, active, mode, body, crafting, stats, placing, script_data): Saved,
     content: &Content,
 ) -> PlayerFile {
     // What's queued isn't saved: what it took is, as if it were cancelled.
@@ -270,6 +280,7 @@ fn saved_player(
                 look: Some((*look).into()),
             }),
         stats: stats.map(Stats::values).unwrap_or_default(),
+        script_data: script_data.map(|data| data.0.clone()).unwrap_or_default(),
         ..save(&inventory, hotbar, *active, *mode, content)
     }
 }
@@ -551,6 +562,7 @@ mod tests {
                 },
             ],
             stats: default(),
+            script_data: default(),
         };
         let (inventory, hotbar, active) = load(&saved, content);
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));

@@ -172,7 +172,8 @@ key; see `docs/world-format.md`), so a script can keep it, and which
 [`net.send`](#messages) sends to; `pos` (the eyes) and `look` (the way they look), vectors, `mode`,
 `"creative"` or `"survival"`, `sneaking`, a boolean, and `target`, the
 block they look at (a handle, or nil; always nil in `on_message`), with
-`face`, the face of it they look at. `item` is `{ id, name, state }`.
+`face`, the face of it they look at, and `data`, what the mod keeps for
+them ([Data](#data)). `item` is `{ id, name, state }`.
 
 ### Data
 
@@ -188,6 +189,30 @@ when the hook returns.
 Variables at a script's top level are shared by every block that uses
 the script and are lost when the scripts reload, so anything that
 belongs to one block goes in its data.
+
+Two more tables are kept the same way, for what doesn't belong to one
+block:
+
+| | |
+|---|---|
+| `storage` | The mod's own table, saved with the world (`storage.json5`): the state of a mod's world-wide things, a quest line's progress. Each mod has its own; every script of the mod shares it. |
+| `player.data` | The mod's table for that player, saved in the player's file: the clues they've found, what they've unlocked. Each mod has its own for each player. Nil for a player with no id. |
+
+Both start empty, follow `data`'s rules (plain values, 32 deep, 16 KiB
+saved each) and are kept only if the hook succeeds. They're read in
+hooks on the server: `storage` is nil as a script loads (its top level
+isn't a hook) and on a client, where `player.data` is nil too (a client
+script asks the server's for what it needs with a [message](#messages)).
+
+```lua
+-- scripts/bell.luau: the world counts its bells; each player, theirs.
+function on_use(block, player)
+	storage.rung = (storage.rung or 0) + 1
+	if player and player.data then
+		player.data.rung = (player.data.rung or 0) + 1
+	end
+end
+```
 
 ### Random ticks
 
@@ -601,7 +626,8 @@ a failure disables that script for that player, until it goes
 The server's blocks' and items' hooks are called in
 `defaria_server::script::hooks`, with `ScriptWorld::call`
 (`crates/defaria_server/src/script/api/`): a system parameter with the
-voxels, the content and blocks' data, which puts the world in reach of
+voxels, the content, blocks' data, mods' `storage` and players' `data`
+(`script::storage`), which puts the world in reach of
 the script for the call and saves the `data` it changed after. Its
 `origin` is the block the call may change around. Handles are made with
 `BlockRef::create(lua, pos)`. To hand a script engine state of your own

@@ -14,8 +14,8 @@ pub use block::{
     vector,
 };
 pub use value::{from_lua, table_to_lua, to_lua};
-pub(crate) use world::world_table;
 pub use world::{
-    ChunkReader, Op, WorldView, call_read_only, current_serial, read, state_table, with_world,
-    world_op,
+    ChunkReader, Op, ScriptMod, WorldView, call_read_only, current_serial, read, state_table,
+    with_world, world_op,
 };
+pub(crate) use world::{add_lazy_globals, world_table};
