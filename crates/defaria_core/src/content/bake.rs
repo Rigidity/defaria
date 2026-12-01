@@ -225,6 +225,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             loads_chunks: None,
             grave: false,
             respawn: false,
+            contact: None,
             script: None,
             support: None,
             next: Vec::new(),
@@ -377,6 +378,16 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     }
     // Stable: those of one order stay in load order.
     content.stats.sort_by_key(|stat| stat.order);
+    // Blocks' `contact`, now the stats it names are in.
+    for def in &defs.blocks {
+        if let Some(contact) = &def.def.contact
+            && let Some(&index) = content.block_index.get(&def.id)
+        {
+            let result = super::hazard::bake_contact(contact, &def.namespace, &content)
+                .map(|contact| content.blocks[index].contact = Some(contact));
+            report(&def.file, result);
+        }
+    }
     add_items(&defs, &mut content, &textures, &mut report);
     for def in &defs.blocks {
         if let Some(drops) = &def.def.drops

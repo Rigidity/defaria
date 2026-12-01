@@ -806,6 +806,9 @@ relative path.
   leaves what they carried in a gravestone (a block with `grave`,
   `GraveItems` in its block entity), which anyone takes back by using
   it and which goes once emptied.
+  `crates/defaria_server/src/hazard.rs`: blocks' and fluids'
+  `contact` and the planet's `atmosphere` (`content::hazard`) hurting
+  and changing the stats of survival players.
   `crates/defaria_server/src/respawn_point.rs`: a block with `respawn`
   (a bedroll) sets the user's `RespawnPoint`, saved with them, which
   they come back to while it stands.

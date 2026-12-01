@@ -139,16 +139,21 @@ pub enum DamageCause {
     /// A script (`player:damage`), which says how they died, after their
     /// name: `"fell into the spikes"`.
     Script(String),
+    /// A block or fluid they were in or touching (`hazard`): its
+    /// `contact.death`, with `{player}` for the player's name.
+    Contact(String),
 }
 
 impl DamageCause {
     /// What a script's `on_damage` is told it is: `"fall"`, `"command"`,
-    /// `"stat"` (a mod's stat at none, starving), or a script's own words.
+    /// `"stat"` (a mod's stat at none, starving), `"contact"` (lava), or a
+    /// script's own words.
     pub fn name(&self) -> &str {
         match self {
             DamageCause::Fall => "fall",
             DamageCause::Command => "command",
             DamageCause::Stat(_) => "stat",
+            DamageCause::Contact(_) => "contact",
             DamageCause::Script(how) => how,
         }
     }
@@ -158,7 +163,9 @@ impl DamageCause {
         match self {
             DamageCause::Fall => format!("{name} hit the ground too hard"),
             DamageCause::Command => format!("{name} died"),
-            DamageCause::Stat(death) => death.replace("{player}", name),
+            DamageCause::Stat(death) | DamageCause::Contact(death) => {
+                death.replace("{player}", name)
+            }
             DamageCause::Script(how) => format!("{name} {how}"),
         }
     }

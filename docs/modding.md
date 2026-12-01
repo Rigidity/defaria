@@ -2452,7 +2452,9 @@ A planet also picks, by id, what a new player starts with there
 being mined (**`cracks`**, from [`cracks/`](#cracks)). Left out, new
 players start with nothing, and mining shows no cracks. Naming one
 that isn't there is an error, and the planet doesn't load. A server
-tells the clients that join which planet its world is on.
+tells the clients that join which planet its world is on. Its
+**`atmosphere`** (air, temperature, radiation changing players' stats)
+is under [Hazards](#hazards).
 
 ```json5
 // planets/home.json5
@@ -2982,6 +2984,60 @@ with the player.
 A player's stats are saved by id; one a mod no longer defines is dropped,
 and a new one starts full.
 
+### Hazards
+
+What the world does to a survival player is data too: blocks and fluids
+that hurt (or change stats) on contact, and a planet's atmosphere
+changing stats by where the player is. Each acts every half second, a
+second's amounts at a time. Creative players aren't touched.
+
+A block's (or fluid's) **`contact`** is what it does each second to a
+survival player in it or touching it: in a fluid when their body reaches
+below its surface, touching a block when their body is against its
+collision boxes (standing on it, or pressed to its side), or in its
+voxel for one they walk through (a plant). Each kind counts once,
+however many voxels of it they touch.
+
+```json5
+// blocks/lava.json5
+{
+  // ...
+  contact: {
+    damage: 4,                          // health a second; default 0
+    death: "{player} tried to swim in lava",  // default "{player} died"
+    stats: { temperature: 20 },         // a second, by stat (`stats/`); default none
+  },
+}
+```
+
+A planet's **`atmosphere`** is a list of effects, each a stat (not
+health: a stat hurts by its own `at_none`) changing by `rate` a second
+while every condition in its `when` holds: `above` (feet at this height
+or higher), `below` (feet lower than this: how deep), `sky_light` (the
+sky light at their eyes, from the first to the second level, 0 under
+cover to 15 in the open, whatever the time) and `time` (from the first
+time of day to the second, 0 midnight and 0.5 noon; the second before
+the first runs through midnight). With no `when`, always.
+
+```json5
+// planets/barren.json5
+{
+  // ...
+  atmosphere: [
+    // Thin air: breath runs out everywhere, faster up high.
+    { stat: "air", rate: -0.5 },
+    { stat: "air", rate: -1, when: { above: 150 } },
+    // Cold at night in the open, warm under cover.
+    { stat: "temperature", rate: -2, when: { time: [0.75, 0.25], sky_light: [8, 15] } },
+    { stat: "temperature", rate: 1, when: { sky_light: [0, 7] } },
+    // Radiation in full sun by day.
+    { stat: "radiation", rate: 0.5, when: { time: [0.25, 0.75], sky_light: [15, 15] } },
+  ],
+}
+```
+
+What protects from a hazard (gear, worn or carried) isn't built yet.
+
 ## Patches
 
 A mod changes another mod's definitions with patches:
@@ -3171,6 +3227,9 @@ from, so it isn't reloaded. Playing on someone else's server, its mods
 are in use; your own reloaded content waits until you leave.
 
 ## Not yet
+
+- Nothing protects from hazards (`contact`, `atmosphere`) yet: how gear
+  is worn is still to be decided.
 
 - A dedicated server doesn't hot reload its mods, and a server's mods
   don't hot reload on its clients.
