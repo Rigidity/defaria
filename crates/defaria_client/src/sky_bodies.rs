@@ -44,8 +44,11 @@ pub const STAR_DISTANCE: f32 = 9_000.0;
 pub const MOON_STEP: f32 = 100.0;
 /// How far out the horizon's skirt is: nearer than the nearest moon.
 pub const HORIZON_DISTANCE: f32 = STAR_DISTANCE - MOON_STEP * (MAX_MOONS + 2) as f32;
-/// How many sides a disc, and the horizon, has.
+/// How many sides a disc, and the horizon, has round.
 const SIDES: u32 = 48;
+/// How many rings a disc, and the horizon, has from its middle out, so
+/// its faces keep close to the sphere it's on.
+const RINGS: u32 = 12;
 /// The stars are cut into patches by which way they are: each face of
 /// a cube around the middle in this many by this many.
 const PATCHES_ACROSS: usize = 3;
@@ -137,7 +140,6 @@ fn build_the_sky(
         )),
         _ => None,
     };
-    let disc = || Circle::new(1.0).mesh().resolution(SIDES).build();
     let mut hang = |kind: InTheSky, looks: Option<(Mesh3d, MeshMaterial3d<StandardMaterial>)>| {
         let mut entity = commands.spawn((Name::new("In The Sky"), kind, ChildOf(dome)));
         if let Some(looks) = looks {
@@ -145,21 +147,31 @@ fn build_the_sky(
         }
         entity.id()
     };
+    // Every way below eye level; its colour is the sky's, set as that
+    // changes.
     hang(
         InTheSky::Horizon,
-        // Its colour is the sky's, set as that changes.
-        looks(horizon_mesh(), unlit(Color::BLACK, AlphaMode::Opaque)),
+        looks(
+            sphere_cap(HORIZON_DISTANCE, std::f32::consts::FRAC_PI_2),
+            unlit(Color::BLACK, AlphaMode::Opaque),
+        ),
     );
     if let Some(star) = bodies.star {
         hang(
             InTheSky::Star,
-            looks(disc(), unlit(star.color, AlphaMode::Opaque)),
+            looks(
+                sphere_cap(STAR_DISTANCE, star.size / 2.0),
+                unlit(star.color, AlphaMode::Opaque),
+            ),
         );
     }
     for (i, moon) in bodies.moons.iter().enumerate() {
         hang(
             InTheSky::Moon(i),
-            looks(disc(), unlit(moon.body.color, AlphaMode::Opaque)),
+            looks(
+                sphere_cap(moon_distance(i), moon.body.size / 2.0),
+                unlit(moon.body.color, AlphaMode::Opaque),
+            ),
         );
     }
     let Some(stars) = bodies.stars else {
@@ -192,21 +204,42 @@ fn unlit(color: Color, alpha_mode: AlphaMode) -> StandardMaterial {
     }
 }
 
-/// The horizon's skirt: a cone, its rim [`HORIZON_DISTANCE`] out at eye
-/// level, its point as far below, covering every way below the horizon.
-fn horizon_mesh() -> Mesh {
-    let mut positions = vec![[0.0, -HORIZON_DISTANCE, 0.0]];
+/// The part of a sphere `radius` round the middle within `angle`
+/// (radians) of +Z: a disc in the sky that far out and `2 * angle`
+/// across, every point of it as far out, so what's nearer or further
+/// is in front or behind all over, however big it is. Its faces face
+/// the middle.
+fn sphere_cap(radius: f32, angle: f32) -> Mesh {
+    let mut positions = vec![[0.0, 0.0, radius]];
     let mut indices = Vec::new();
-    for side in 0..SIDES {
-        let angle = side as f32 / SIDES as f32 * std::f32::consts::TAU;
-        positions.push([
-            HORIZON_DISTANCE * angle.cos(),
-            0.0,
-            HORIZON_DISTANCE * angle.sin(),
-        ]);
-        indices.extend([0, side + 1, (side + 1) % SIDES + 1]);
+    for ring in 1..=RINGS {
+        let from_middle = angle * ring as f32 / RINGS as f32;
+        for side in 0..SIDES {
+            let around = side as f32 / SIDES as f32 * std::f32::consts::TAU;
+            let point = Vec3::new(
+                from_middle.sin() * around.cos(),
+                from_middle.sin() * around.sin(),
+                from_middle.cos(),
+            ) * radius;
+            positions.push(point.to_array());
+        }
+        // This ring's first vertex, the one before's (or the middle).
+        let this = 1 + (ring - 1) * SIDES;
+        for side in 0..SIDES {
+            let next = (side + 1) % SIDES;
+            if ring == 1 {
+                indices.extend([0, this + next, this + side]);
+            } else {
+                let before = this - SIDES;
+                indices.extend([before + side, this + next, this + side]);
+                indices.extend([before + side, before + next, this + next]);
+            }
+        }
     }
-    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    let normals: Vec<[f32; 3]> = positions
+        .iter()
+        .map(|p| (-Vec3::from(*p).normalize()).to_array())
+        .collect();
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
@@ -318,8 +351,8 @@ fn follow_the_player(
     }
 }
 
-/// Puts the star and moons where they are at the time, facing the
-/// middle, and turns the stars with the sky.
+/// Turns the star and moons to where they are at the time, the stars
+/// with the sky, and the horizon down.
 fn turn_the_sky(
     content: Res<Content>,
     clock: Res<SkyClock>,
@@ -332,21 +365,16 @@ fn turn_the_sky(
     let ticks = clock.ticks_on(sky);
     for (body, mut transform) in &mut bodies {
         let placed = match *body {
-            InTheSky::Star => sky
+            InTheSky::Star => sky.bodies.star.map(|_| towards(sky.star_direction(ticks))),
+            InTheSky::Moon(i) => sky
                 .bodies
-                .star
-                .map(|star| disc_at(sky.star_direction(ticks), STAR_DISTANCE, star.size)),
-            InTheSky::Moon(i) => sky.bodies.moons.get(i).map(|moon| {
-                disc_at(
-                    sky.moon_direction(moon, ticks),
-                    moon_distance(i),
-                    moon.body.size,
-                )
-            }),
+                .moons
+                .get(i)
+                .map(|moon| towards(sky.moon_direction(moon, ticks))),
             InTheSky::Stars => Some(Transform::from_rotation(
                 sky.turning(clock.time_of_day(sky)),
             )),
-            InTheSky::Horizon => None,
+            InTheSky::Horizon => Some(towards(Vec3::NEG_Y)),
         };
         if let Some(placed) = placed {
             transform.set_if_neq(placed);
@@ -360,14 +388,9 @@ fn moon_distance(i: usize) -> f32 {
     STAR_DISTANCE - MOON_STEP * (MAX_MOONS - i) as f32
 }
 
-/// A unit disc (facing +Z) moved `distance` out along `direction`,
-/// facing back along it, and as wide as `size` radians across looks.
-fn disc_at(direction: Vec3, distance: f32, size: f32) -> Transform {
-    Transform {
-        translation: direction * distance,
-        rotation: Quat::from_rotation_arc(Vec3::Z, -direction),
-        scale: Vec3::splat(distance * (size / 2.0).tan()),
-    }
+/// Turns a disc around +Z ([`sphere_cap`]) to `direction`.
+fn towards(direction: Vec3) -> Transform {
+    Transform::from_rotation(Quat::from_rotation_arc(Vec3::Z, direction))
 }
 
 /// Changes `handle`'s colour to `color` if it isn't already: changing a
@@ -549,7 +572,7 @@ mod tests {
     }
 
     fn direction(transform: &Transform) -> Vec3 {
-        transform.translation.normalize()
+        transform.rotation * Vec3::Z
     }
 
     fn close(a: Vec3, b: Vec3) -> bool {
@@ -621,27 +644,16 @@ mod tests {
         tell_the_time(&mut app, 2 * 2000 + 1000);
         let (star, ..) = body(&mut app, InTheSky::Star);
         assert!(close(direction(&star), Vec3::Y), "{star:?}");
-        assert!((star.translation.length() - STAR_DISTANCE).abs() < 0.5);
-        // 8 degrees across, seen from the middle.
-        let across = 2.0 * (star.scale.x / STAR_DISTANCE).atan();
-        assert!((across.to_degrees() - 8.0).abs() < 1e-3, "{across}");
-        // Facing the middle: the disc's face points back down at it.
-        assert!(close(star.rotation * Vec3::Z, -Vec3::Y));
         tell_the_time(&mut app, 2 * 2000 + 1500);
         let (star, ..) = body(&mut app, InTheSky::Star);
         assert!(close(direction(&star), -Vec3::X), "{star:?}");
 
         // The first moon goes round once a day from midnight's place,
         // so it's where the star is at the same time: setting. The
-        // second goes at its own pace, behind the first and in front of
-        // the star, and both in front of the horizon.
+        // second goes at its own pace.
         let (moon, ..) = body(&mut app, InTheSky::Moon(0));
         assert!(close(direction(&moon), -Vec3::X), "{moon:?}");
         let (second, ..) = body(&mut app, InTheSky::Moon(1));
-        let distance = |transform: &Transform| transform.translation.length();
-        assert!(HORIZON_DISTANCE < distance(&moon));
-        assert!(distance(&moon) < distance(&second));
-        assert!(distance(&second) < STAR_DISTANCE);
         let sky = &app.world().resource::<Content>().planet().unwrap().sky;
         let expected = sky.moon_direction(&sky.bodies.moons[1], 5500.0);
         assert!(close(direction(&second), expected), "{second:?}");
@@ -751,5 +763,46 @@ mod tests {
         let tilted = Vec3::new(1.0, 0.9, 0.0).normalize();
         assert_ne!(patch_of(Vec3::X), patch_of(tilted));
         assert!(patch_of(-Vec3::ONE.normalize()) < 6 * PATCHES_ACROSS * PATCHES_ACROSS);
+    }
+
+    /// From the nearest: the horizon, the moons in order, the star and
+    /// the stars.
+    #[test]
+    fn the_sky_is_layered() {
+        let mut out = vec![HORIZON_DISTANCE];
+        out.extend((0..MAX_MOONS).map(moon_distance));
+        out.extend([STAR_DISTANCE, STARS_DISTANCE]);
+        assert!(out.windows(2).all(|pair| pair[0] < pair[1]), "{out:?}");
+    }
+
+    /// A disc is a cap of a sphere: every corner as far out, its rim
+    /// `angle` from its middle, and its faces close to the sphere
+    /// (nearer by much less than a moon is from the next), facing in.
+    #[test]
+    fn discs_are_caps_of_a_sphere() {
+        let angle = 30_f32.to_radians();
+        let cap = sphere_cap(STAR_DISTANCE, angle);
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            cap.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("no positions");
+        };
+        let corners: Vec<Vec3> = positions.iter().map(|p| Vec3::from(*p)).collect();
+        for corner in &corners {
+            assert!((corner.length() - STAR_DISTANCE).abs() < 0.5);
+            assert!(corner.angle_between(Vec3::Z) <= angle + 1e-4);
+        }
+        let rim = corners.last().unwrap().angle_between(Vec3::Z);
+        assert!((rim - angle).abs() < 1e-4, "{rim}");
+        let Some(Indices::U32(indices)) = cap.indices() else {
+            panic!("no indices");
+        };
+        for triangle in indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| corners[triangle[i] as usize]);
+            let middle = (a + b + c) / 3.0;
+            assert!(STAR_DISTANCE - middle.length() < MOON_STEP / 4.0);
+            // Wound to face the middle of the sphere.
+            assert!((b - a).cross(c - a).dot(-middle) > 0.0);
+        }
     }
 }
