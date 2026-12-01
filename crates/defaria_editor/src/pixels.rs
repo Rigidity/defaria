@@ -69,6 +69,10 @@ pub struct PixelState {
     pub role: Option<String>,
     /// The image the material was picked for: another image picks again.
     material_for: Option<FileRef>,
+    /// Whether the material was picked by hand; if not, it follows the
+    /// textures that use the image (which a check can change, as after a
+    /// rename).
+    material_chosen: bool,
     /// Whether the canvas shows the colors rather than the grays.
     pub colored: bool,
     /// Where a drag began, and the last pixel it painted.
@@ -81,6 +85,7 @@ impl PixelState {
         self.material = Some(id);
         self.role = None;
         self.material_for = Some(image);
+        self.material_chosen = true;
     }
 }
 
@@ -95,6 +100,7 @@ impl Default for PixelState {
             material: None,
             role: None,
             material_for: None,
+            material_chosen: false,
             colored: false,
             drag: None,
         }
@@ -469,14 +475,18 @@ fn side(
         ui.spinner();
         return None;
     };
-    if state.material_for.as_ref() != Some(&image.file)
+    if state.material_for.as_ref() != Some(&image.file) {
+        state.material_for = Some(image.file.clone());
+        state.material_chosen = false;
+    }
+    if !state.material_chosen
         || state
             .material
             .as_ref()
             .is_none_or(|id| !content.materials.contains_key(id))
     {
         (state.material, state.role) = default_material(content, image_path);
-        state.material_for = Some(image.file.clone());
+        state.material_chosen = false;
     }
     ui.horizontal(|ui| {
         ui.label("Colored by");
@@ -490,6 +500,7 @@ fn side(
                     {
                         state.material = Some(id.clone());
                         state.role = None;
+                        state.material_chosen = true;
                     }
                 }
             });
@@ -503,9 +514,14 @@ fn side(
             ComboBox::from_id_salt("preview role")
                 .selected_text(state.role.clone().unwrap_or_else(|| "main".into()))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut state.role, None, "main");
+                    let mut picked = ui.selectable_value(&mut state.role, None, "main").clicked();
                     for role in roles {
-                        ui.selectable_value(&mut state.role, Some(role.clone()), role);
+                        picked |= ui
+                            .selectable_value(&mut state.role, Some(role.clone()), role)
+                            .clicked();
+                    }
+                    if picked {
+                        state.material_chosen = true;
                     }
                 });
         }

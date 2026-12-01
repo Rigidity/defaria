@@ -220,4 +220,31 @@ mod tests {
         assert_eq!(path, "mods/defaria/images/log_side.png");
         assert!(textures_using(&content, &path).len() >= 3);
     }
+
+    /// The textures using an image show it as it's painted, before it's
+    /// saved, and as it was once the painting is undone.
+    #[test]
+    fn previews_follow_unsaved_painting() {
+        use crate::image::Ink;
+
+        let mut editor = Editor::new(Project::scan(
+            &defaria_core::content::assets_dir().join(defaria_core::content::TEST_MODS_DIR),
+        ));
+        let content = crate::check::load(&editor.project, &[]);
+        let image = FileRef::new("fixture", "images/stone.png");
+        let path = Previews::asset_path(&editor, &image);
+        let texture = textures_using(&content, &path)[0];
+        let mut previews = Previews::default();
+        let before = previews.frames(&editor, texture);
+        editor.open(&image).unwrap();
+        let open = editor.current_image().unwrap();
+        open.checkpoint();
+        for (x, y) in [(0, 0), (5, 5), (9, 3)] {
+            open.paint(x, y, Ink::Clear);
+        }
+        let painted = previews.frames(&editor, texture);
+        assert_ne!(painted, before);
+        editor.current_image().unwrap().undo();
+        assert_eq!(previews.frames(&editor, texture), before);
+    }
 }

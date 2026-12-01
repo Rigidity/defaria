@@ -4,8 +4,8 @@
 # Run: cargo editor --headless scenarios/editor/pixels.txt
 wait 3
 open defaria/images/stone.png
-material defaria:stone
 settle
+material defaria:stone
 wait 2
 screenshot target/scenarios/editor/pixels/stone.png
 wait 1
