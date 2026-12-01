@@ -60,12 +60,16 @@ pub fn load_with(
         };
         if file.path == MANIFEST {
             module.manifest = text.clone();
+        } else if file.path.ends_with(".luau") {
+            module.scripts.insert(file.path.clone(), text.clone());
         } else {
             module.files.insert(file.path.clone(), text.clone());
         }
     }
+    let scripts = defaria_core::script::load_errors(mods.clone());
     let mut content = Content::from_mods(mods);
     errors.append(&mut content.errors);
+    errors.extend(scripts);
     content.errors = errors;
     content
 }
@@ -173,6 +177,24 @@ mod tests {
             .image_bytes("test-mods/fixture/images/stone.png")
             .expect("the image's bytes");
         assert_eq!(&**held, &bytes[..]);
+    }
+
+    #[test]
+    fn scripts_that_dont_load_are_errors_at_their_line() {
+        let project = Project::scan(&assets_dir().join(TEST_MODS_DIR));
+        let moss = FileRef::new("fixture", "scripts/moss.luau");
+        let errors = check(
+            &project,
+            &[(moss.clone(), "local x = \n\nlocal = 3\n".into())],
+        );
+        let error = errors
+            .iter()
+            .find(|e| project.file_of_error(e) == Some(moss.clone()))
+            .unwrap_or_else(|| panic!("{errors:#?}"));
+        assert!(
+            error.starts_with("test-mods/fixture/scripts/moss.luau:3:"),
+            "{error}"
+        );
     }
 
     #[test]

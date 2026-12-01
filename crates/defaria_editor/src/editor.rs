@@ -192,6 +192,94 @@ impl Document {
     }
 }
 
+/// A mod script open in the code editor.
+#[derive(Debug, Clone)]
+pub struct ScriptDoc {
+    pub file: FileRef,
+    pub text: String,
+    /// The text on disk, as last read or saved.
+    pub saved: String,
+    undo: Vec<String>,
+    redo: Vec<String>,
+    last_edit: Option<f64>,
+}
+
+impl ScriptDoc {
+    pub fn read(file: FileRef, text: String) -> ScriptDoc {
+        ScriptDoc {
+            file,
+            saved: text.clone(),
+            text,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+        }
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.text != self.saved
+    }
+
+    /// Records that its text changed from `before` at `now`, grouped with
+    /// the last change if it's close enough ([`UNDO_GROUP`]).
+    pub fn changed_from(&mut self, before: String, now: f64) {
+        if self.last_edit.is_none_or(|last| now - last >= UNDO_GROUP) {
+            self.undo.push(before);
+        }
+        self.redo.clear();
+        self.last_edit = Some(now);
+    }
+
+    /// Sets its text, as one undo step of its own.
+    pub fn set_text(&mut self, text: String) {
+        if text != self.text {
+            self.undo.push(std::mem::replace(&mut self.text, text));
+            self.redo.clear();
+            self.last_edit = None;
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(previous) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(std::mem::replace(&mut self.text, previous));
+        self.last_edit = None;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(std::mem::replace(&mut self.text, next));
+        self.last_edit = None;
+        true
+    }
+}
+
+/// What a new script starts as: an empty hook to fill in.
+pub fn script_template(name: &str) -> String {
+    format!(
+        "-- {name}: the hooks of the blocks and items whose `script` names it.\n\
+         -- Blocks have on_use, on_placed, on_broken, on_neighbour_changed,\n\
+         -- on_random_tick and on_scheduled; items on_use. See\n\
+         -- docs/scripting.md.\n\
+         \n\
+         -- A player used it: right click on it, or with it in hand.\n\
+         function on_use(block, player)\n\
+         end\n"
+    )
+}
+
 /// Refuses a name the engine keeps for itself: `health` is a stat the
 /// engine has, which `feeds` and the like name bare.
 pub fn reserved(kind: DefKind, name: &str) -> Result<(), String> {
@@ -208,6 +296,8 @@ pub struct Editor {
     pub docs: BTreeMap<FileRef, Document>,
     /// The images open in the pixel editor.
     pub images: BTreeMap<FileRef, ImageDoc>,
+    /// The scripts open in the code editor.
+    pub scripts: BTreeMap<FileRef, ScriptDoc>,
     /// The file shown.
     pub open: Option<FileRef>,
     /// Bumped by every change to what the files hold, saved or not, so the
@@ -223,6 +313,7 @@ impl Editor {
             project,
             docs: BTreeMap::new(),
             images: BTreeMap::new(),
+            scripts: BTreeMap::new(),
             open: None,
             generation: 0,
             status: None,
@@ -249,6 +340,12 @@ impl Editor {
             self.docs
                 .insert(file.clone(), Document::read(file.clone(), text));
         }
+        if file.kind() == FileKind::Script && !self.scripts.contains_key(file) {
+            let text = fs::read_to_string(self.project.path_of(file))
+                .map_err(|error| format!("{file}: {error}"))?;
+            self.scripts
+                .insert(file.clone(), ScriptDoc::read(file.clone(), text));
+        }
         if file.kind() == FileKind::Image && !self.images.contains_key(file) {
             let bytes =
                 fs::read(self.project.path_of(file)).map_err(|error| format!("{file}: {error}"))?;
@@ -268,6 +365,11 @@ impl Editor {
     /// change took itself), so the check and previews see it.
     pub fn image_changed(&mut self) {
         self.generation += 1;
+    }
+
+    /// The open script.
+    pub fn current_script(&mut self) -> Option<&mut ScriptDoc> {
+        self.scripts.get_mut(self.open.as_ref()?)
     }
 
     /// The open file's document.
@@ -300,16 +402,34 @@ impl Editor {
         })
     }
 
+    /// Whether the open file, of whatever kind, can undo and redo.
+    pub fn can_undo_redo(&self) -> (bool, bool) {
+        let Some(file) = &self.open else {
+            return (false, false);
+        };
+        if let Some(doc) = self.docs.get(file) {
+            (doc.can_undo(), doc.can_redo())
+        } else if let Some(image) = self.images.get(file) {
+            (image.can_undo(), image.can_redo())
+        } else if let Some(script) = self.scripts.get(file) {
+            (script.can_undo(), script.can_redo())
+        } else {
+            (false, false)
+        }
+    }
+
     pub fn undo(&mut self) -> bool {
         let undone = self.current().is_some_and(Document::undo)
-            || self.current_image().is_some_and(ImageDoc::undo);
+            || self.current_image().is_some_and(ImageDoc::undo)
+            || self.current_script().is_some_and(ScriptDoc::undo);
         self.generation += undone as u64;
         undone
     }
 
     pub fn redo(&mut self) -> bool {
         let redone = self.current().is_some_and(Document::redo)
-            || self.current_image().is_some_and(ImageDoc::redo);
+            || self.current_image().is_some_and(ImageDoc::redo)
+            || self.current_script().is_some_and(ScriptDoc::redo);
         self.generation += redone as u64;
         redone
     }
@@ -317,6 +437,16 @@ impl Editor {
     /// Saves `file`, if it's open and changed.
     pub fn save(&mut self, file: &FileRef) -> Result<(), String> {
         let path = self.project.path_of(file);
+        if let Some(script) = self.scripts.get_mut(file) {
+            if !script.dirty() {
+                return Ok(());
+            }
+            fs::write(&path, &script.text).map_err(|error| format!("{file}: {error}"))?;
+            script.saved = script.text.clone();
+            self.project.restamp(file);
+            self.status = Some(format!("Saved {file}"));
+            return Ok(());
+        }
         if let Some(image) = self.images.get_mut(file) {
             if !image.dirty() {
                 return Ok(());
@@ -387,13 +517,47 @@ impl Editor {
             .values()
             .filter(|image| image.dirty())
             .map(|image| &image.file);
-        docs.chain(images).cloned().collect()
+        let scripts = self
+            .scripts
+            .values()
+            .filter(|script| script.dirty())
+            .map(|script| &script.file);
+        docs.chain(images).chain(scripts).cloned().collect()
     }
 
     /// Whether `file` has changes that aren't saved.
     pub fn is_dirty(&self, file: &FileRef) -> bool {
         self.docs.get(file).is_some_and(Document::dirty)
             || self.images.get(file).is_some_and(ImageDoc::dirty)
+            || self.scripts.get(file).is_some_and(ScriptDoc::dirty)
+    }
+
+    /// Makes a new script, `name` in mod `module`'s `scripts/`, from a
+    /// template, saves it and opens it.
+    pub fn create_script(&mut self, module: &str, name: &str) -> Result<FileRef, String> {
+        check_name(name)?;
+        if self.project.module(module).is_none() {
+            return Err(format!("no mod {module}"));
+        }
+        let file = FileRef::new(module, &format!("scripts/{name}.luau"));
+        let path = self.project.path_of(&file);
+        if path.exists() {
+            return Err(format!("{file} is already there"));
+        }
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        }
+        let short = name
+            .rsplit('/')
+            .next()
+            .unwrap_or(name)
+            .replace(['-', '.'], "_");
+        fs::write(&path, script_template(&short)).map_err(|error| error.to_string())?;
+        self.rescan();
+        self.open(&file)?;
+        self.generation += 1;
+        self.status = Some(format!("Made {file}"));
+        Ok(file)
     }
 
     /// Makes a new clear image, `name` in mod `module`'s `images/`, of
@@ -462,6 +626,7 @@ impl Editor {
         fs::remove_file(self.project.path_of(file)).map_err(|error| format!("{file}: {error}"))?;
         self.docs.remove(file);
         self.images.remove(file);
+        self.scripts.remove(file);
         if self.open.as_ref() == Some(file) {
             self.open = None;
         }
@@ -561,6 +726,10 @@ impl Editor {
         if let Some(mut image) = self.images.remove(file) {
             image.file = renamed.clone();
             self.images.insert(renamed.clone(), image);
+        }
+        if let Some(mut script) = self.scripts.remove(file) {
+            script.file = renamed.clone();
+            self.scripts.insert(renamed.clone(), script);
         }
         if self.open.as_ref() == Some(file) {
             self.open = Some(renamed.clone());
@@ -688,10 +857,25 @@ impl Editor {
                 changed = true;
             }
         }
+        self.scripts
+            .retain(|file, script| project.contains(file) || script.dirty());
+        for script in self.scripts.values_mut() {
+            if script.dirty() {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(project.path_of(&script.file))
+                && text != script.saved
+            {
+                script.text = text.clone();
+                script.saved = text;
+                changed = true;
+            }
+        }
         if self.open.as_ref().is_some_and(|file| {
             !self.project.contains(file)
                 && !self.docs.contains_key(file)
                 && !self.images.contains_key(file)
+                && !self.scripts.contains_key(file)
         }) {
             self.open = None;
         }
@@ -702,11 +886,17 @@ impl Editor {
     /// The text of every open file with changes that aren't saved, which
     /// the loader's check reads in place of what's on disk.
     pub fn unsaved(&self) -> Vec<(FileRef, String)> {
-        self.docs
+        let docs = self
+            .docs
             .values()
             .filter(|doc| doc.dirty())
-            .map(|doc| (doc.file.clone(), doc.text()))
-            .collect()
+            .map(|doc| (doc.file.clone(), doc.text()));
+        let scripts = self
+            .scripts
+            .values()
+            .filter(|script| script.dirty())
+            .map(|script| (script.file.clone(), script.text.clone()));
+        docs.chain(scripts).collect()
     }
 }
 
@@ -1041,6 +1231,57 @@ mod tests {
     }
 
     #[test]
+    fn scripts_are_made_edited_saved_and_undone() {
+        let root = scratch("script");
+        let mut editor = Editor::new(Project::scan(&root));
+        let file = editor.create_script("demo", "lamp").unwrap();
+        assert_eq!(file, FileRef::new("demo", "scripts/lamp.luau"));
+        let script = editor.current_script().unwrap();
+        assert!(
+            script.text.contains("function on_use(block, player)"),
+            "{}",
+            script.text
+        );
+        let before = script.text.clone();
+        script.text.push_str("-- more\n");
+        script.changed_from(before, 0.0);
+        assert!(editor.any_dirty());
+        assert_eq!(editor.unsaved().len(), 1);
+        editor.save(&file).unwrap();
+        assert!(
+            fs::read_to_string(root.join("demo/scripts/lamp.luau"))
+                .unwrap()
+                .ends_with("-- more\n")
+        );
+        assert!(editor.undo());
+        assert!(editor.is_dirty(&file));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// A script changed elsewhere reloads unless it has changes of its
+    /// own; the editor's own save of it isn't a change made elsewhere.
+    #[test]
+    fn scripts_changed_on_disk_reload_unless_edited() {
+        let root = scratch("script-reload");
+        let mut editor = Editor::new(Project::scan(&root));
+        let file = editor.create_script("demo", "timer").unwrap();
+        assert!(!editor.rescan());
+        fs::write(editor.project.path_of(&file), "-- from elsewhere\n").unwrap();
+        assert!(editor.rescan());
+        assert_eq!(editor.scripts[&file].text, "-- from elsewhere\n");
+        editor
+            .current_script()
+            .unwrap()
+            .set_text("-- mine\n".into());
+        fs::write(editor.project.path_of(&file), "-- again\n").unwrap();
+        editor.rescan();
+        assert_eq!(editor.scripts[&file].text, "-- mine\n");
+        editor.save(&file).unwrap();
+        assert!(!editor.rescan());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn files_changed_on_disk_reload_unless_edited() {
         let root = scratch("reload");
         let mut editor = Editor::new(Project::scan(&root));
@@ -1216,5 +1457,21 @@ mod tests {
         assert!(editor.docs[&rock].dirty());
         assert_eq!(editor.open, Some(rock));
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// Typing close together in a script undoes as one step, as a form's
+    /// edits do.
+    #[test]
+    fn script_edits_close_together_undo_as_one() {
+        let mut script = ScriptDoc::read(FileRef::new("m", "scripts/s.luau"), String::new());
+        for (text, time) in [("a", 0.0), ("ab", 0.2), ("abc", 0.4), ("abcd", 2.0)] {
+            let before = std::mem::replace(&mut script.text, text.into());
+            script.changed_from(before, time);
+        }
+        assert!(script.undo());
+        assert_eq!(script.text, "abc");
+        assert!(script.undo());
+        assert_eq!(script.text, "");
+        assert!(!script.undo());
     }
 }

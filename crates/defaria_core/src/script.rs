@@ -108,6 +108,35 @@ pub struct ScriptsReloaded {
     pub generation: u64,
 }
 
+/// The errors loading `mods`' scripts gives, on either side, as the game
+/// would load them: each starts with its file and line
+/// (`mods/m/scripts/x.luau:3: ...`). `content-check` and the editor's
+/// check report them beside the content's.
+pub fn load_errors(mods: Vec<crate::content::load::ModFiles>) -> Vec<String> {
+    let ordered = crate::content::load::order(mods, &mut Vec::new());
+    let sources = ScriptSources::from_mods(&ordered);
+    let mut errors: Vec<String> = sources.errors.clone();
+    if sources.sources.is_empty() {
+        return errors;
+    }
+    for side in [Side::Server, Side::Client] {
+        // No time limit: whether a script loads mustn't depend on how busy
+        // the machine is; one that never finishes still runs out of steps.
+        let settings = ScriptSettings {
+            time_limit: Duration::MAX,
+            ..default()
+        };
+        let runtime = ScriptRuntime::new(side, sources.clone(), settings);
+        for error in runtime.load_errors() {
+            let text = error.to_string();
+            if !errors.contains(&text) {
+                errors.push(text);
+            }
+        }
+    }
+    errors
+}
+
 /// The runtime for one side: a [`ScriptRuntime`] for `side`, loaded from
 /// the mods the content loaded, reloaded when its [`ScriptSettings`]
 /// change (and in dev builds when a script file does). Each side's own

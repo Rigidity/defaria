@@ -8,6 +8,7 @@
 //! of its own. [`headless`] runs it without a window, from a script.
 
 pub mod check;
+pub mod code;
 pub mod editor;
 pub mod form;
 pub mod headless;

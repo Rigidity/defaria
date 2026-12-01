@@ -18,7 +18,7 @@ use std::{
     process::ExitCode,
 };
 
-use defaria_core::content::{self, Content, DefKind, MODS_DIR};
+use defaria_core::content::{self, Content, DefKind, MODS_DIR, assets_dir, load};
 
 /// Runs the tool `args` name (the subcommand first), if they name one.
 pub fn run(args: &[String]) -> Option<ExitCode> {
@@ -62,13 +62,17 @@ pub struct Report {
 /// Loads the mods in `folder` (of `assets/`, or absolute) as the game
 /// does, and reports what's wrong with them.
 pub fn check(folder: &str) -> Report {
-    let content = Content::load(folder);
+    let (files, mut found) = load::read_mods(&assets_dir().join(folder), folder);
+    let scripts = defaria_core::script::load_errors(files.clone());
+    let mut content = Content::from_mods(files);
+    found.append(&mut content.errors);
+    found.extend(scripts);
     let mut text = String::new();
-    for error in &content.errors {
+    for error in &found {
         text.push_str(&format!("error: {error}\n"));
     }
     let mods = content.mods.len();
-    let errors = content.errors.len();
+    let errors = found.len();
     text.push_str(&match errors {
         0 => format!("{folder}: {mods} mods, no errors\n"),
         1 => format!("{folder}: {mods} mods, 1 error\n"),
@@ -151,6 +155,24 @@ mod tests {
             "{}",
             report.text
         );
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A script that doesn't load is an error, as the editor shows it.
+    #[test]
+    fn a_broken_script_reports_its_line() {
+        let folder = tempfile_folder("script");
+        let mods = folder.join("mods");
+        fs::create_dir_all(mods.join("broken/scripts")).unwrap();
+        fs::write(
+            mods.join("broken/mod.json5"),
+            r#"{ id: "broken", name: "Broken" }"#,
+        )
+        .unwrap();
+        fs::write(mods.join("broken/scripts/bad.luau"), "local x = = 3\n").unwrap();
+        let report = check(mods.to_str().unwrap());
+        assert!(report.errors > 0, "{}", report.text);
+        assert!(report.text.contains("bad.luau:1"), "{}", report.text);
         fs::remove_dir_all(folder).unwrap();
     }
 

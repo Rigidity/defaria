@@ -32,6 +32,10 @@
 //! - `layout <alone|row|floor|column>`: how the 3D preview lays out the
 //!   block shown.
 //! - `turn <yaw> <pitch>`: turn the 3D preview's camera, in degrees.
+//! - `new-script <mod> <name>`: make a script from the template and open
+//!   it.
+//! - `append <text>`: add text to the end of the open script (`\n` is a
+//!   new line, `\t` a tab).
 //! - `tab form` or `tab json5`: show the open file as a form or as text.
 //! - `search <text>`: filter the file list.
 //! - `cursor <x> <y>`: move the pointer to a point, in logical pixels.
@@ -94,6 +98,8 @@ pub enum Command {
     Fill(i32, i32, Ink),
     Material(String),
     Layout(crate::preview3d::Layout),
+    NewScript(String, String),
+    Append(String),
     Turn(f32, f32),
     Tab(Tab),
     Search(String),
@@ -232,6 +238,13 @@ fn parse_command(line: &str) -> Result<Command, String> {
             }
         }
         "material" => Command::Material(rest.into()),
+        "new-script" => {
+            let (module, name) = rest
+                .split_once(char::is_whitespace)
+                .ok_or("new-script needs <mod> <name>")?;
+            Command::NewScript(module.into(), name.trim().into())
+        }
+        "append" => Command::Append(rest.replace("\\n", "\n").replace("\\t", "\t")),
         "layout" => {
             use crate::preview3d::Layout;
             Command::Layout(match rest {
@@ -473,6 +486,15 @@ fn execute(
             }
             ui_state.pixels.choose_material(id, image);
         }
+        Command::NewScript(module, name) => {
+            editor.create_script(&module, &name)?;
+        }
+        Command::Append(text) => {
+            let script = editor.current_script().ok_or("no script is open")?;
+            let new = script.text.clone() + &text;
+            script.set_text(new);
+            editor.generation += 1;
+        }
         Command::Layout(layout) => world.resource_mut::<EditorUi>().preview.layout = layout,
         Command::Turn(yaw, pitch) => {
             let mut ui_state = world.resource_mut::<EditorUi>();
@@ -482,6 +504,9 @@ fn execute(
         Command::Rename(name) => {
             let file = editor.open.clone().ok_or("no file is open")?;
             editor.rename(&file, &name)?;
+        }
+        Command::Print if editor.current_script().is_some() => {
+            print!("{}", editor.current_script().unwrap().text);
         }
         Command::Print => {
             let doc = editor.current().ok_or("no file is open")?;

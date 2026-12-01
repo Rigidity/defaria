@@ -1,0 +1,16 @@
+# The script editor: a new script from the template, its syntax colored,
+# and a line that doesn't load marked at its line.
+# Run: cargo editor --headless scenarios/editor/scripts.txt
+wait 3
+new-script defaria lamp_timer
+append \n-- Count how often it's used, in its data.\nfunction on_placed(block)\n\tblock.data.uses = 0\n\tprint("placed", block.id, 3)\nend\n
+errors 0
+print
+screenshot target/scenarios/editor/scripts/new.png
+wait 1
+append local = 3\n
+errors some
+screenshot target/scenarios/editor/scripts/broken.png
+wait 1
+undo
+errors 0
