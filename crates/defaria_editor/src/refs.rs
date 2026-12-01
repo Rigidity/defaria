@@ -83,6 +83,10 @@ pub struct Use {
     /// Whether it's a map's key (a food's stat), not a value: `path` is
     /// then the entry's.
     pub key: bool,
+    /// Whether it's a patch's file itself, which another mod's
+    /// definition names by its path (`patches/<mod>/<kind>/<name>.json5`):
+    /// renaming the definition moves the patch.
+    pub patch: bool,
 }
 
 impl Use {
@@ -147,12 +151,37 @@ impl RefIndex {
             }
             index.namespaces.insert(module.folder.clone(), namespace);
         }
-        let mut schemas = HashMap::new();
+        let mut schemas: HashMap<String, Option<schemars::Schema>> = HashMap::new();
         for file in project.files() {
-            let kind = file.kind();
-            if !kind.is_form() {
+            // A definition, read with its kind's schema; or another mod's
+            // patch of one, read with the patched kind's, its bare ids the
+            // patched mod's.
+            let (schema_key, resolve_in) = if file.kind().is_form() {
+                (format!("{:?}", file.kind()), file.module.clone())
+            } else if let Some((target, kind, name)) = patch_of(&file.path) {
+                let id = format!("{target}:{name}");
+                if let Resolved::Found(patched) =
+                    index.resolve(RefKind::Def(kind), &id, &file.module)
+                {
+                    index.uses.entry(patched).or_default().push(Use {
+                        file: file.clone(),
+                        path: Vec::new(),
+                        text: name.to_string(),
+                        kind: RefKind::Def(kind),
+                        span: None,
+                        key: false,
+                        patch: true,
+                    });
+                }
+                let resolve_in = index
+                    .namespaces
+                    .iter()
+                    .find(|(_, namespace)| **namespace == target)
+                    .map_or_else(|| file.module.clone(), |(folder, _)| folder.clone());
+                (kind.folder().to_string(), resolve_in)
+            } else {
                 continue;
-            }
+            };
             let value = match docs.get(&file) {
                 Some(doc) => doc.value.clone().ok(),
                 None => std::fs::read_to_string(project.path_of(&file))
@@ -161,8 +190,11 @@ impl RefIndex {
             };
             let Some(value) = value else { continue };
             let Some(schema) = schemas
-                .entry(kind)
-                .or_insert_with(|| Editor::schema_of(&file))
+                .entry(schema_key)
+                .or_insert_with(|| match patch_of(&file.path) {
+                    Some((_, kind, _)) => Some(kind.schema()),
+                    None => Editor::schema_of(&file),
+                })
                 .as_ref()
             else {
                 continue;
@@ -179,6 +211,7 @@ impl RefIndex {
                         kind,
                         span: None,
                         key,
+                        patch: false,
                     };
                     // A block a shape makes names the shape and a block.
                     let shaped = matches!(kind, RefKind::Def(DefKind::Blocks | DefKind::Items));
@@ -202,7 +235,7 @@ impl RefIndex {
                 },
             );
             for reference in found {
-                match index.resolve(reference.kind, reference.name(), &file.module) {
+                match index.resolve(reference.kind, reference.name(), &resolve_in) {
                     Resolved::Found(target) => {
                         index.uses.entry(target).or_default().push(reference)
                     }
@@ -338,6 +371,19 @@ fn walk(
         }
         _ => {}
     }
+}
+
+/// The mod, kind and name a patch file changes, if `path` (in a mod) is
+/// one: `patches/<mod>/<kind>/<name>.json5`.
+pub fn patch_of(path: &str) -> Option<(&str, DefKind, &str)> {
+    let rest = path.strip_prefix("patches/")?;
+    let (target, rest) = rest.split_once('/')?;
+    let (folder, name) = rest.split_once('/')?;
+    Some((
+        target,
+        DefKind::from_folder(folder)?,
+        name.strip_suffix(".json5")?,
+    ))
 }
 
 /// What a reference to `target` should say once it's renamed to

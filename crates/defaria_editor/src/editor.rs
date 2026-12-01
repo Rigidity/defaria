@@ -449,6 +449,22 @@ impl Editor {
                 ));
             }
         }
+        // Other mods' patches of it move with it: each to its new name,
+        // which mustn't be taken.
+        let patch_moves: Vec<(FileRef, FileRef)> = uses
+            .iter()
+            .filter(|u| u.patch)
+            .filter_map(|u| {
+                let (target, kind, _) = crate::refs::patch_of(&u.file.path)?;
+                let to = format!("patches/{target}/{}/{new_name}.json5", kind.folder());
+                Some((u.file.clone(), FileRef::new(&u.file.module, &to)))
+            })
+            .collect();
+        for (_, to) in &patch_moves {
+            if self.project.path_of(to).exists() {
+                return Err(format!("{to} is already there: rename that patch first"));
+            }
+        }
         // The file moves first, so a move that fails changes nothing.
         let to = self.project.path_of(&renamed);
         if let Some(folder) = to.parent() {
@@ -462,10 +478,31 @@ impl Editor {
         if self.open.as_ref() == Some(file) {
             self.open = Some(renamed.clone());
         }
+        let mut moved_patches = 0;
+        for (from, to) in &patch_moves {
+            let to_path = self.project.path_of(to);
+            if let Some(folder) = to_path.parent() {
+                fs::create_dir_all(folder).map_err(|error| format!("{to}: {error}"))?;
+            }
+            fs::rename(self.project.path_of(from), &to_path)
+                .map_err(|error| format!("{from}: {error}"))?;
+            if let Some(mut doc) = self.docs.remove(from) {
+                doc.file = to.clone();
+                self.docs.insert(to.clone(), doc);
+            }
+            if self.open.as_ref() == Some(from) {
+                self.open = Some(to.clone());
+            }
+            moved_patches += 1;
+        }
         let mut touched = Vec::new();
-        for mut reference in uses {
+        for mut reference in uses.into_iter().filter(|u| !u.patch) {
             if reference.file == *file {
                 reference.file = renamed.clone();
+            }
+            // A reference inside a patch that moved is in its new file.
+            if let Some((_, to)) = patch_moves.iter().find(|(from, _)| *from == reference.file) {
+                reference.file = to.clone();
             }
             if !self.docs.contains_key(&reference.file) {
                 let text = fs::read_to_string(self.project.path_of(&reference.file))
@@ -497,10 +534,29 @@ impl Editor {
         }
         self.rescan();
         self.generation += 1;
-        self.status = Some(format!(
-            "Renamed {file} to {renamed}, and {} files that name it",
-            touched.iter().filter(|t| **t != renamed).count()
-        ));
+        let named = touched.iter().filter(|t| **t != renamed).count();
+        let files = |n: usize| {
+            if n == 1 {
+                "1 file".to_string()
+            } else {
+                format!("{n} files")
+            }
+        };
+        self.status = Some(match moved_patches {
+            0 => format!(
+                "Renamed {file} to {renamed}, and {} that name it",
+                files(named)
+            ),
+            patches => format!(
+                "Renamed {file} to {renamed}, {} that name it, and {} of it",
+                files(named),
+                if patches == 1 {
+                    "1 patch".to_string()
+                } else {
+                    format!("{patches} patches")
+                }
+            ),
+        });
         Ok(renamed)
     }
 
@@ -748,6 +804,41 @@ mod tests {
         editor.rename(&hunger, "appetite").unwrap();
         let ration = fs::read_to_string(root.join("fixture/items/ration.json5")).unwrap();
         assert!(ration.contains("appetite: 30"), "{ration}");
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Another mod's patch of a definition moves with it when it's
+    /// renamed, and references in patches are followed (bare ids the
+    /// patched mod's).
+    #[test]
+    fn renaming_follows_other_mods_patches() {
+        let root = test_mods("rename-patched");
+        let patcher = root.join("patcher");
+        fs::create_dir_all(patcher.join("patches/fixture/blocks")).unwrap();
+        fs::write(
+            patcher.join("mod.json5"),
+            r#"{ id: "patcher", name: "Patcher", dependencies: ["fixture"] }"#,
+        )
+        .unwrap();
+        fs::write(
+            patcher.join("patches/fixture/blocks/stone.json5"),
+            r#"{ model: "cube", hardness: 9 }"#,
+        )
+        .unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        assert!(crate::check::check(&editor.project, &[]).is_empty());
+        editor
+            .rename(&FileRef::new("fixture", "blocks/stone.json5"), "rock")
+            .unwrap();
+        assert!(!patcher.join("patches/fixture/blocks/stone.json5").exists());
+        assert!(patcher.join("patches/fixture/blocks/rock.json5").is_file());
+        editor
+            .rename(&FileRef::new("fixture", "models/cube.json5"), "block")
+            .unwrap();
+        let patch = fs::read_to_string(patcher.join("patches/fixture/blocks/rock.json5")).unwrap();
+        assert!(patch.contains("model: \"block\""), "{patch}");
         let errors = crate::check::check(&editor.project, &[]);
         assert!(errors.is_empty(), "{errors:#?}");
         fs::remove_dir_all(root).unwrap();

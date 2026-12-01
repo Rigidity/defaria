@@ -638,6 +638,13 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
             ),
             _ => None,
         };
+        if matches!(file.kind(), FileKind::Def(_)) {
+            ui.label(
+                RichText::new("An id written in a script (`\"mod:name\"`) isn't renamed.")
+                    .weak()
+                    .small(),
+            );
+        }
         if let Some(note) = unfollowed {
             ui.label(
                 RichText::new(note)
