@@ -114,7 +114,7 @@ impl MachinePorts {
 
 /// Rebuilds [`MachinePorts`] when the networks or the block entities
 /// change, and writes each machine's networks into its [`Ports`].
-pub(super) fn index_ports(
+pub(crate) fn index_ports(
     networks: Res<Networks>,
     entities: Res<BlockEntities>,
     content: Res<Content>,

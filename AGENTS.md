@@ -826,6 +826,11 @@ relative path.
   `crates/defaria_core/src/machine/exchange.rs`: moving items between the player and a
   machine. Using a block (right click) is
   its step of a use (`use_action::UseStep::Screen`), before placing.
+- `crates/defaria_server/src/catch_up.rs`: machines catching up on the
+  time their chunk was unloaded (`SimulatedUntil`), capped at
+  `CatchUpSettings::max_seconds`: machines on no network replay the
+  missed ticks by their own rules (`run_alone`, `recipe::step`), and
+  scripted ones get `on_catch_up` instead (`script::machine`).
 - `crates/defaria_server/src/recipe.rs` (and `crates/defaria_server/src/recipe/`): recipe machines (a `machine` with
   `recipes`), in `FixedUpdate` on network ticks: start a recipe on what's
   in their input slots and tanks, draw its energy (or make a generator's)

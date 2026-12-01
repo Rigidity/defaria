@@ -8,6 +8,11 @@
 //!   `max_generate` share of the tick.
 //! - `on_recipe_finished(m, recipe)`: a recipe machine finished a recipe
 //!   (its outputs went in); `recipe` is `{ id, type, ticks, energy }`.
+//! - `on_catch_up(m, seconds)`: the machine's chunk loaded after missing
+//!   `seconds` of the world's time (capped), and it's on no network (see
+//!   `catch_up`). Without it, a scripted machine resumes where it was.
+//!   Called in `Update`, the frame after the chunk loads, with the usual
+//!   budget of a block hook.
 //!
 //! Both run in `FixedUpdate`, after the energy, fluid and item solvers and
 //! the recipe machines, so a script sees what this tick moved, and what
@@ -35,6 +40,7 @@ use super::{
 };
 use crate::{
     block_entity::{BlockEntities, BlockEntity},
+    catch_up::{CatchUpHooks, CatchUpSystems},
     fluid_network::FluidSystems,
     machine::Ports,
     network::{ItemSystems, NetworkClock, NetworkTick, Networks, TICK, on_network_tick},
@@ -45,7 +51,7 @@ use defaria_core::{
     machine::MachineActive,
     script::{
         Caller, ScriptRuntime,
-        hook::{ON_RECIPE_FINISHED, ON_TICK},
+        hook::{ON_CATCH_UP, ON_RECIPE_FINISHED, ON_TICK},
     },
 };
 
@@ -55,6 +61,8 @@ impl Plugin for MachineScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MachineTickPhase>()
             .init_resource::<PendingRecipeHooks>()
+            .init_resource::<CatchUpHooks>()
+            .add_systems(Update, run_catch_up_hooks.after(CatchUpSystems))
             .add_systems(
                 FixedUpdate,
                 (run_recipe_hooks.run_if(on_network_tick), run_machine_ticks)
@@ -290,6 +298,48 @@ fn run_recipe_hooks(
             },
         );
     }
+}
+
+/// Calls `on_catch_up(m, seconds)` on the scripted machines that missed
+/// time while their chunk was unloaded, if their script defines it, in
+/// the order their chunks loaded, until they've used a tick's pool of
+/// steps or of time, the size of block hooks' (the first always runs).
+/// The rest wait for the next frame.
+fn run_catch_up_hooks(
+    mut hooks: ResMut<CatchUpHooks>,
+    settings: Res<HookSettings>,
+    index: Res<ScriptIndex>,
+    mut runtime: ResMut<ScriptRuntime>,
+    mut world: ScriptWorld,
+) {
+    let start = runtime.steps_spent();
+    let started = Instant::now();
+    let mut called = false;
+    let mut done = 0;
+    for &(pos, seconds) in &hooks.0 {
+        if runtime.steps_spent().saturating_sub(start) >= settings.steps_per_tick
+            || (called && started.elapsed() >= settings.time_per_tick)
+        {
+            break;
+        }
+        done += 1;
+        let Some(state) = world.get(pos) else {
+            continue;
+        };
+        let Some(script) = index.block_hook(&world.content, state, ON_CATCH_UP) else {
+            continue;
+        };
+        called = true;
+        let _ = world.call::<_, ()>(
+            &mut runtime,
+            Caller::Block(pos),
+            script,
+            ON_CATCH_UP,
+            Some(pos),
+            |lua, _| Ok((MachineRef::create(lua, pos)?, seconds)),
+        );
+    }
+    hooks.0.drain(..done);
 }
 
 /// A recipe as a table: `{ id, tags, ticks, energy }`, `energy` what it

@@ -244,6 +244,7 @@ export type on_scheduled = (block: Block) -> ()
 -- Machines':
 export type on_tick = (m: Machine, dt: number) -> ()
 export type on_recipe_finished = (m: Machine, recipe: Recipe) -> ()
+export type on_catch_up = (m: Machine, seconds: number) -> ()
 -- A mod's main script's (server):
 export type on_player_joined = (player: Player) -> ()
 export type on_player_left = (player: Player) -> ()

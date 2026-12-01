@@ -21,7 +21,7 @@
 //! their roles, which the solvers (energy, fluid, items) iterate. Nothing
 //! moves here; the solvers fill and drain the parts.
 
-mod ports;
+pub(crate) mod ports;
 
 use bevy::prelude::*;
 use defaria_core::machine::{EnergyBuffer, MachineActive, Slots, Tanks};
