@@ -1326,14 +1326,17 @@ a voxel's drawn height moves (amounts inside a body bypass change
 detection); now, on the server, `Voxels` notes those chunks in
 `FlowRedraws` instead, and `fluid::redraw_flowed_chunks` marks them
 (remeshed and sent to clients) at most `redraws_per_frame` (16) a frame,
+those that have waited over `REDRAW_PATIENCE` (a second) and then the
 nearest a player first, each at most once every `redraw_interval` (0.1
-s); the rest wait. Fluid set by anything else (a bucket, `pour`, a block
+s of real time, so pausing doesn't hold one back); the rest wait. The
+remesh `fluid::quiet` gives a chunk once its flow is still goes through
+the same budget. Fluid set by anything else (a bucket, `pour`, a block
 placed) marks its chunks at once, as does flow on the client. Measured
 (headless, `inspect FluidStats`, which now counts `redrawn`,
 `most_redrawn`, `redraws_waiting` and `most_flowed_chunks`):
 
-- `scenarios/sea-breach.txt`: flow redraws at most 17 to 18 chunks in a
-  frame since #267 (the prototype's 72 doesn't happen: levelling writes
+- `scenarios/sea-breach.txt`: flow redraws about 17 to 18 chunks in a
+  frame at most (the set's growth, so roughly) since #267 (the prototype's 72 doesn't happen: levelling writes
   only voxels whose drawn height moves). Chunks marked for flow over the
   breach 1,238 before, 975 after; at most 18 in a frame before, 8 after;
   never more than one waiting.

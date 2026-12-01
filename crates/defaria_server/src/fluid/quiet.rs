@@ -41,6 +41,7 @@ fn remesh_settled(
     map: Res<ChunkMap>,
     mut chunks: Query<&mut Chunk>,
     mut unsettled: ResMut<Unsettled>,
+    mut redraws: Option<ResMut<defaria_core::world::FlowRedraws>>,
 ) {
     for change in changes.read().filter(|change| change.by_flow) {
         for coord in ChunkCoord::within(change.pos, defaria_core::world::MARGIN) {
@@ -53,7 +54,10 @@ fn remesh_settled(
         if *quiet < QUIET {
             return true;
         }
-        if let Some(mut chunk) = map
+        // Within flow's budget, where there is one (the server).
+        if let Some(redraws) = redraws.as_mut() {
+            redraws.0.insert(coord);
+        } else if let Some(mut chunk) = map
             .get(coord)
             .and_then(|entity| chunks.get_mut(entity).ok())
         {

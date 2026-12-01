@@ -330,20 +330,29 @@ pub fn run_flow(
     }
 }
 
-/// When each chunk was last marked changed for flow, by the clock's
-/// elapsed seconds (see [`redraw_flowed_chunks`]).
+/// When each chunk was last marked changed for flow, and since when each
+/// waiting has waited, by real time (see [`redraw_flowed_chunks`]).
 #[derive(Resource, Debug, Default)]
-pub struct RedrawTimes(bevy::platform::collections::HashMap<ChunkCoord, f32>);
+pub struct RedrawTimes {
+    marked: bevy::platform::collections::HashMap<ChunkCoord, std::time::Duration>,
+    waiting: bevy::platform::collections::HashMap<ChunkCoord, std::time::Duration>,
+}
+
+/// How long a chunk flow redrew may wait before it's marked ahead of
+/// nearer ones, so a busy flood near one player can't hold another's
+/// water still for as long as it runs.
+pub const REDRAW_PATIENCE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Marks changed (so remeshed and sent to clients) the chunks flow has
 /// drawn differently ([`FlowRedraws`](defaria_core::world::FlowRedraws)),
-/// at most [`FluidSettings::redraws_per_frame`] a frame, nearest a player
-/// first, each at most once every [`FluidSettings::redraw_interval`]; the
-/// rest wait for the frames after (#259). The voxels hold what flow left
+/// at most [`FluidSettings::redraws_per_frame`] a frame, those that have
+/// waited longer than [`REDRAW_PATIENCE`] and then the nearest a player
+/// first, each at most once every [`FluidSettings::redraw_interval`] of
+/// real time; the rest wait for the frames after (#259). The voxels hold what flow left
 /// in them all along, so everything that reads them (buckets, pumps,
 /// saving, `fluids`) reads it exactly; only drawing it waits.
 fn redraw_flowed_chunks(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     settings: Res<FluidSettings>,
     mut pending: ResMut<defaria_core::world::FlowRedraws>,
     mut times: ResMut<RedrawTimes>,
@@ -356,11 +365,17 @@ fn redraw_flowed_chunks(
     stats.most_flowed_chunks = stats
         .most_flowed_chunks
         .max(pending.0.len().saturating_sub(*left_before));
-    let now = time.elapsed_secs();
-    let interval = settings.redraw_interval;
-    times.0.retain(|_, &mut at| now - at < interval);
+    let now = time.elapsed();
+    let interval = std::time::Duration::from_secs_f32(settings.redraw_interval);
+    times
+        .marked
+        .retain(|_, &mut at| now.saturating_sub(at) < interval);
     // Gone since: nothing to show.
     pending.0.retain(|&coord| map.get(coord).is_some());
+    times.waiting.retain(|coord, _| pending.0.contains(coord));
+    for &coord in &pending.0 {
+        times.waiting.entry(coord).or_insert(now);
+    }
     let size = CHUNK_SIZE as f32;
     let distance = |coord: ChunkCoord| {
         let centre = (coord.0.as_vec3() + 0.5) * size;
@@ -369,16 +384,20 @@ fn redraw_flowed_chunks(
             .map(|player| player.translation.distance_squared(centre))
             .fold(f32::INFINITY, f32::min)
     };
-    let mut ready: Vec<(u32, [i32; 3])> = (pending.0.iter())
-        .filter(|&coord| !times.0.contains_key(coord))
-        .map(|&coord| (distance(coord).to_bits(), coord.0.to_array()))
+    let mut ready: Vec<(bool, u32, [i32; 3])> = (pending.0.iter())
+        .filter(|&coord| !times.marked.contains_key(coord))
+        .map(|&coord| {
+            let patient = now.saturating_sub(times.waiting[&coord]) < REDRAW_PATIENCE;
+            (patient, distance(coord).to_bits(), coord.0.to_array())
+        })
         .collect();
     ready.sort_unstable();
     let marked = ready.len().min(settings.redraws_per_frame);
-    for &(_, at) in &ready[..marked] {
+    for &(_, _, at) in &ready[..marked] {
         let coord = ChunkCoord(IVec3::from_array(at));
         pending.0.remove(&coord);
-        times.0.insert(coord, now);
+        times.waiting.remove(&coord);
+        times.marked.insert(coord, now);
         if let Some(mut chunk) = map.get(coord).and_then(|e| chunks.get_mut(e).ok()) {
             chunk.set_changed();
         }
@@ -1892,15 +1911,39 @@ mod tests {
         app.update();
         assert_eq!(changed(&mut app), [2, 3]);
         assert_eq!(app.world().resource::<FluidStats>().redraws_waiting, 0);
-        // Noted again at once: they wait out the interval.
+        // Noted again at once: they wait out the interval (20 ms a frame
+        // here, real time included).
         note(&mut app, &[0]);
         app.update();
         assert_eq!(changed(&mut app), Vec::<i32>::new());
-        for _ in 0..6 {
+        let mut frames = 1;
+        while changed(&mut app).is_empty() {
             app.update();
+            frames += 1;
+            assert!(frames < 20, "never marked again");
         }
+        assert_eq!(changed(&mut app), [0]);
+        assert!(frames >= 4, "{frames} frames");
         let stats = app.world().resource::<FluidStats>().clone();
         assert_eq!((stats.redrawn, stats.redraws_waiting), (5, 0));
+        // Nearer ones noted every frame don't keep a far one waiting longer
+        // than the patience.
+        app.world_mut()
+            .resource_mut::<FluidSettings>()
+            .redraw_interval = 0.0;
+        note(&mut app, &[3]);
+        let mut frames = 0;
+        loop {
+            note(&mut app, &[0, 1]);
+            app.update();
+            frames += 1;
+            if changed(&mut app).contains(&3) {
+                break;
+            }
+            assert!(frames < 60, "the far one starved");
+        }
+        // A second, at 20 ms a frame.
+        assert!(frames >= 49, "it waited its turn first: {frames} frames");
     }
 
     /// Reading through the chunks around one gives what reading by
