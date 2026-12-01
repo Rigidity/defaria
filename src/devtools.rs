@@ -101,6 +101,11 @@ pub struct Cli {
     /// instead of `mods`, such as `test-mods` (the engine's test content).
     /// A scenario's `mods` line does the same for a headless run.
     pub mods: Option<String>,
+    /// `--server-thread` (with `--headless`): run the server in the game's
+    /// own process on its own thread, in real time, as the windowed game
+    /// does, rather than a frame at a time with the client. Not
+    /// deterministic; for measuring frame times as a player would see them.
+    pub server_thread: bool,
 }
 
 impl Cli {
@@ -118,6 +123,7 @@ impl Cli {
         let mut connect = None;
         let mut data = None;
         let mut mods = None;
+        let mut server_thread = false;
         let mut args = args.into_iter().peekable();
         let server = args.next_if(|arg| arg == "server").is_some();
         while let Some(arg) = args.next() {
@@ -140,6 +146,7 @@ impl Cli {
                 }
                 "--no-render" => no_render = true,
                 "--no-vsync" => no_vsync = true,
+                "--server-thread" => server_thread = true,
                 "--world" => {
                     world = Some(PathBuf::from(args.next().expect("--world needs a folder")));
                 }
@@ -199,6 +206,10 @@ impl Cli {
             "--no-render only works with --headless"
         );
         assert!(
+            !server_thread || headless.is_some(),
+            "--server-thread only works with --headless (the windowed game always has one)"
+        );
+        assert!(
             size.is_none() || headless.is_some(),
             "--size only works with --headless"
         );
@@ -219,6 +230,7 @@ impl Cli {
             connect,
             data,
             mods,
+            server_thread,
         }
     }
 }

@@ -564,7 +564,8 @@ incremental builds stay cheap.
 
 - The integrated server is stepped on the client's thread, at the end of
   each client frame (after the client sends), with the client frame's
-  time, so headless runs stay deterministic. Its own thread comes later.
+  time, so headless runs stay deterministic. (Since #275 that's only
+  headless runs and tests; see below.)
 - Messages are Rust values over a link in memory (`net::link`); encoding,
   QUIC and a dedicated server are #51.
 - A changed chunk is sent whole: on a visible change to its blocks or
@@ -580,6 +581,29 @@ incremental builds stay cheap.
   own frame; predicting it is #214's.
 - Everything that isn't drawing, UI or input is still in `defaria_core`;
   carving out `defaria_server` is #222 (done: see below).
+
+*As built in #275*, the integrated server's own thread:
+
+- The windowed game runs the integrated server on a thread of its own
+  (`integrated::ServerThread`), built there and dropped there, at most
+  sixty frames a second in real time as a dedicated server is, so
+  simulation (a lake draining, terrain) no longer adds to the client's
+  frames. Leaving, exiting and reloading mods tell it to save and stop
+  and wait for it; a host's `/stop` ends the thread, and the client goes
+  to the menu when it sees that; a panic there goes on on the client's
+  thread.
+- Headless runs and tests keep it stepped at the end of each client
+  frame, so they stay deterministic, and so they can reach into the
+  server's world (`inspect`, `lookups`, `headless::server`), which a
+  server on its own thread doesn't allow. `cargo headless
+  --server-thread` runs it the windowed game's way, to measure frame
+  times as a player sees them (frames paced to 1/60 s, the sleep left out
+  of `timing`); such runs aren't deterministic. A windowed screenshot
+  (`cargo shot`) plays in step too.
+- A server frame longer than Bevy's 250 ms time clamp loses the rest of
+  its time, as a dedicated server's does: the world runs slower than the
+  client's clock until the client's sky clock is put right by the next
+  `Time` (once a second). Fine while such frames are rare.
 
 *As built in #51*, the network:
 
@@ -1036,9 +1060,9 @@ bandwidth for light or chunks shows up in the `net` report.
   to a step before it's sent).
 - The integrated server's own client (single player, `Joining::in_process`)
   has no playout: its inputs are stepped as they arrive, as before.
-  They arrive the frame they're made and nobody else watches the
-  player, so holding them would only delay its uses, mining and
-  `Moved`.
+  They arrive within a frame of being made (the frame they're made, in
+  step) and nobody else watches the player, so holding them would only
+  delay its uses, mining and `Moved`.
 - The hold is capped at 0.1 s (six steps) past the earliest arrival
   lately: inputs later than that are stepped at once (as many as the
   budget allows), so a long stall still ends in a burst. A client whose

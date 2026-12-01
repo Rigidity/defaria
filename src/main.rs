@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bevy::{app::ScheduleRunnerPlugin, prelude::*, window::PresentMode};
 use defaria::{
-    Cli, DevToolsPlugin, GamePlugin,
+    Cli, DevToolsPlugin, GamePlugin, ServerThread,
     connecting::ConnectOnStart,
     dedicated,
     headless::{self, HeadlessPlugin, Script},
@@ -64,6 +64,14 @@ fn main() -> AppExit {
             .insert_resource(DataFolder(data));
     }
 
+    // The windowed game runs its server on a thread of its own, so what
+    // the world simulates never holds up a frame; headless runs keep it in
+    // step with the client, so every run of a scenario plays the same,
+    // unless they're measuring frame times as a player would see them.
+    // (A windowed screenshot is of a world played in step, too.)
+    if cli.server_thread || (cli.headless.is_none() && cli.screenshot.is_none()) {
+        app.insert_resource(ServerThread);
+    }
     if let Some(path) = cli.headless {
         let script = match Script::load(&path) {
             Ok(script) => script,

@@ -11,7 +11,8 @@ use crate::ServerPlugin;
 pub fn build_server(app: &mut App) {
     app.add_plugins((
         // Sixty frames a second, run on its own (a dedicated server); the
-        // server in the game's own process is stepped by the client.
+        // server in the game's own process runs its own loop on a thread
+        // of its own, or is stepped by the client (`integrated`).
         MinimalPlugins.set(bevy::app::ScheduleRunnerPlugin::run_loop(
             std::time::Duration::from_secs_f64(1.0 / 60.0),
         )),

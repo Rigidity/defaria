@@ -399,8 +399,11 @@ simulation, scripts, saving, and every player's connection
 chunks the server sends (copies, in its own `ChunkMap`), the UI, and the
 local player, which the client moves and whose intents it sends
 (`defaria_client::net`). `IntegratedServerPlugin` (`src/integrated.rs`)
-starts the server app, holds it and steps it at the end of each client
-frame; the messages between them are `defaria_core::net`. So:
+starts the server app and runs it: on a thread of its own in the
+windowed game (`ServerThread`), or stepped at the end of each client
+frame in headless runs and tests, which keeps them deterministic
+(`cargo headless --server-thread` measures frame times the windowed
+game's way); the messages between them are `defaria_core::net`. So:
 
 - Game state changes on the server. A client feature that changes
   anything (moving items, the game mode) sends a request: write a

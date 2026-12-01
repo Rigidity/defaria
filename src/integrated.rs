@@ -2,9 +2,18 @@
 //! app ([`ServerPlugin`]), held by the client app and stepped once a
 //! client frame, connected to the client through a link in memory.
 //!
-//! The server's time follows the client's frames: it steps at the end of
-//! each, as long as it, so headless runs and tests stay deterministic, and
-//! what the player does reaches the server the frame it does it. Running it on its own thread instead is a later step.
+//! It runs one of two ways:
+//!
+//! - **On its own thread** ([`ServerThread`], which the windowed game
+//!   asks for): sixty frames a second in real time, as a dedicated server
+//!   does, so what it simulates (a lake draining, terrain generating)
+//!   never holds up the client's frames. The two only exchange messages
+//!   through the link.
+//! - **In step with the client** (headless runs and tests, so they stay
+//!   deterministic): stepped at the end of each client frame, as long as
+//!   it, so what the player does reaches the server the frame it does it.
+//!   Only this way can the client reach into the server's world
+//!   ([`with_server`], [`IntegratedServer::app`]).
 //!
 //! What the client app was set up with that the server needs (the world's
 //! folder, the render distance, terrain and script settings, the content
@@ -30,7 +39,11 @@
 //! remembered for its address (`servers.json5`,
 //! `defaria_core::server_list`), or remembered, the first time.
 
-use std::time::Duration;
+use std::{
+    sync::mpsc,
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
 
 use bevy::{
     app::MainScheduleOrder, ecs::schedule::ScheduleLabel, prelude::*, time::TimeUpdateStrategy,
@@ -88,10 +101,143 @@ pub struct StepServer;
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 struct StopServerOnExit;
 
+/// Run the server in the game's own process on its own thread, in real
+/// time, rather than in step with the client's frames. The windowed game
+/// has it; headless runs (but with `--server-thread`) and tests don't, so
+/// they stay deterministic.
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub struct ServerThread;
+
 /// The server app this client plays on.
-pub struct IntegratedServer {
-    pub app: App,
+pub struct IntegratedServer(Running);
+
+enum Running {
+    /// Stepped in step with the client.
+    InStep(Box<App>),
+    /// On its own thread.
+    Thread(Threaded),
 }
+
+impl IntegratedServer {
+    /// The server's app, when it runs in step with the client (not on its
+    /// own thread).
+    pub fn app(&self) -> Option<&App> {
+        match &self.0 {
+            Running::InStep(app) => Some(app),
+            Running::Thread(_) => None,
+        }
+    }
+
+    /// [`Self::app`], to change.
+    pub fn app_mut(&mut self) -> Option<&mut App> {
+        match &mut self.0 {
+            Running::InStep(app) => Some(app),
+            Running::Thread(_) => None,
+        }
+    }
+
+    /// Whether it runs on its own thread.
+    pub fn on_a_thread(&self) -> bool {
+        matches!(self.0, Running::Thread(_))
+    }
+
+    /// Saves the world and stops, waiting for it to.
+    fn stop(&mut self) {
+        match &mut self.0 {
+            Running::InStep(app) => {
+                app.world_mut().write_message(AppExit::Success);
+                app.update();
+            }
+            Running::Thread(thread) => thread.stop(),
+        }
+    }
+}
+
+/// How long a frame of the server on its own thread takes at least: sixty
+/// a second, as a dedicated server's.
+const THREAD_FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
+
+/// A server app running on its own thread, built there (an app holds
+/// what may only be used on the thread that made it).
+struct Threaded {
+    /// Dropping it tells the server to save and stop: a channel rather
+    /// than a flag, so the server's wait between frames ends at once.
+    stop: Option<mpsc::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Threaded {
+    fn spawn(setup: Setup) -> Self {
+        let (stop, stopping) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("integrated server".into())
+            .spawn(move || {
+                let mut app = App::new();
+                setup(&mut app);
+                app.insert_resource(TimeUpdateStrategy::Automatic);
+                run_until_stopped(&mut app, &stopping);
+            })
+            .expect("a thread for the server");
+        Self {
+            stop: Some(stop),
+            thread: Some(thread),
+        }
+    }
+
+    /// Whether the server has stopped on its own (the host's `/stop`), or
+    /// panicked.
+    fn finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Tells the server to save and stop, and waits for it; a panic on
+    /// its thread goes on here, as it would have with the server stepped
+    /// here.
+    fn stop(&mut self) {
+        self.stop = None;
+        if let Some(thread) = self.thread.take()
+            && let Err(panic) = thread.join()
+        {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
+impl Drop for Threaded {
+    /// Gone without being stopped (the client app dropped): the server
+    /// still saves before the game goes.
+    fn drop(&mut self) {
+        self.stop = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The server's frames, sixty a second at most, until it stops on its own
+/// or is told to (or its client goes), when it saves the world.
+fn run_until_stopped(app: &mut App, stopping: &mpsc::Receiver<()>) {
+    loop {
+        let start = Instant::now();
+        app.update();
+        if app.should_exit().is_some() {
+            return;
+        }
+        let rest = THREAD_FRAME.saturating_sub(start.elapsed());
+        match stopping.recv_timeout(rest) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                app.world_mut().write_message(AppExit::Success);
+                app.update();
+                return;
+            }
+        }
+    }
+}
+
+/// What builds the server app: the client's settings and content copied
+/// over, the plugins, and the player joining.
+type Setup = Box<dyn FnOnce(&mut App) + Send>;
 
 /// The client's own content, while it plays with a server's: put back
 /// when it leaves.
@@ -100,36 +246,49 @@ pub struct SinglePlayerContent(pub Content);
 
 /// Builds the server, connects to it, and lets its first frame run;
 /// unless the client is playing on a [`RemoteServer`], already connected.
+/// With [`ServerThread`], it's built and runs on a thread of its own.
 pub fn start_server(world: &mut World) {
     if world.contains_resource::<RemoteServer>() {
         return;
     }
     let local = local_identity(world);
-    let mut app = App::new();
-    forward::<Content>(world, &mut app);
-    forward::<WorldFolder>(world, &mut app);
-    forward::<StreamingSettings>(world, &mut app);
-    forward::<TerrainSettings>(world, &mut app);
-    forward::<ScriptSettings>(world, &mut app);
-    forward::<HookSettings>(world, &mut app);
-    forward::<RandomTicks>(world, &mut app);
-    forward::<FluidSettings>(world, &mut app);
-    forward::<NewPlayerMode>(world, &mut app);
-    crate::server::build_server(&mut app);
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
-    // In single player, pausing pauses the game, and the player may run
-    // commands.
-    app.insert_resource(PauseWithPlayers(true))
-        .insert_resource(Host(local.identity.id));
+    let mut forwarded: Vec<Setup> = Vec::new();
+    forward::<Content>(world, &mut forwarded);
+    forward::<WorldFolder>(world, &mut forwarded);
+    forward::<StreamingSettings>(world, &mut forwarded);
+    forward::<TerrainSettings>(world, &mut forwarded);
+    forward::<ScriptSettings>(world, &mut forwarded);
+    forward::<HookSettings>(world, &mut forwarded);
+    forward::<RandomTicks>(world, &mut forwarded);
+    forward::<FluidSettings>(world, &mut forwarded);
+    forward::<NewPlayerMode>(world, &mut forwarded);
     let (client, server) = link();
-    app.world_mut().resource_mut::<Incoming>().0.push(Joining {
-        id: local.identity.id,
-        name: local.name,
-        link: server,
-        in_process: true,
+    let setup: Setup = Box::new(move |app: &mut App| {
+        for forward in forwarded {
+            forward(app);
+        }
+        crate::server::build_server(app);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+        // In single player, pausing pauses the game, and the player may run
+        // commands.
+        app.insert_resource(PauseWithPlayers(true))
+            .insert_resource(Host(local.identity.id));
+        app.world_mut().resource_mut::<Incoming>().0.push(Joining {
+            id: local.identity.id,
+            name: local.name,
+            link: server,
+            in_process: true,
+        });
     });
+    let running = if world.contains_resource::<ServerThread>() {
+        Running::Thread(Threaded::spawn(setup))
+    } else {
+        let mut app = App::new();
+        setup(&mut app);
+        Running::InStep(Box::new(app))
+    };
     world.insert_resource(ServerConnection(client));
-    world.insert_non_send(IntegratedServer { app });
+    world.insert_non_send(IntegratedServer(running));
 }
 
 /// Connects to the server at `address` (normalized, as the server list
@@ -216,26 +375,41 @@ pub fn connect_remembering_with(
     Ok(connected)
 }
 
-/// Copies the client's `R`, if it has one, to the server app.
-fn forward<R: Resource + Clone>(client: &World, server: &mut App) {
+/// Copies the client's `R`, if it has one, to the server app, as it's
+/// built.
+fn forward<R: Resource + Clone>(client: &World, server: &mut Vec<Setup>) {
     if let Some(resource) = client.get_resource::<R>() {
-        server.insert_resource(resource.clone());
+        let resource = resource.clone();
+        server.push(Box::new(move |app: &mut App| {
+            app.insert_resource(resource);
+        }));
     }
 }
 
 /// Runs a server frame as long as the client's, at the end of the
 /// client's: it takes what the client sent this frame and sends what
-/// changed, which the client applies at the start of its next.
+/// changed, which the client applies at the start of its next. A server
+/// on its own thread runs by itself; this only sees whether it stopped.
 fn step_server(world: &mut World) {
     let delta = world.resource::<Time>().delta();
     let Some(mut server) = world.remove_non_send::<IntegratedServer>() else {
         return;
     };
-    server
-        .app
-        .insert_resource(TimeUpdateStrategy::ManualDuration(delta));
-    server.app.update();
-    let stopped = server.app.should_exit().is_some();
+    let stopped = match &mut server.0 {
+        Running::InStep(app) => {
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(delta));
+            app.update();
+            app.should_exit().is_some()
+        }
+        Running::Thread(thread) => {
+            let finished = thread.finished();
+            if finished {
+                // A panic there goes on here.
+                thread.stop();
+            }
+            finished
+        }
+    };
     world.insert_non_send(server);
     // Stopped (the host's `/stop`): back to the menu, which saves the
     // world as leaving does.
@@ -255,11 +429,8 @@ fn stop_server_on_exit(world: &mut World) {
     {
         return;
     }
-    with_server(world, |server| {
-        server.write_message(AppExit::Success);
-    });
     if let Some(mut server) = world.remove_non_send::<IntegratedServer>() {
-        server.app.update();
+        server.stop();
         world.insert_non_send(server);
     }
 }
@@ -268,8 +439,7 @@ fn stop_server_on_exit(world: &mut World) {
 /// exits) and goes, and so does the connection to it.
 fn stop_server(world: &mut World) {
     if let Some(mut server) = world.remove_non_send::<IntegratedServer>() {
-        server.app.world_mut().write_message(AppExit::Success);
-        server.app.update();
+        server.stop();
     }
     leave_the_server(world);
     world.remove_resource::<ServerConnection>();
@@ -300,10 +470,11 @@ fn pause_with_the_player(
     }
 }
 
-/// Runs `f` on the integrated server's world, if there is one.
+/// Runs `f` on the integrated server's world, if there is one running in
+/// step with the client (one on its own thread can't be reached).
 pub fn with_server<R>(world: &mut World, f: impl FnOnce(&mut World) -> R) -> Option<R> {
     let mut server = world.remove_non_send::<IntegratedServer>()?;
-    let result = f(server.app.world_mut());
+    let result = server.app_mut().map(|app| f(app.world_mut()));
     world.insert_non_send(server);
-    Some(result)
+    result
 }
