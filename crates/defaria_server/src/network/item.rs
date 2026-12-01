@@ -43,7 +43,6 @@ use defaria_core::{
     content::{BlockState, Content, ItemFilter, Machine, PortRole, Solver},
     inventory::ItemStack,
     machine::{SlotGroup, Slots},
-    world::{Chunk, ChunkCoord, ChunkMap},
 };
 
 /// The most items one network moves in one tick, however fast its tubes.
@@ -113,20 +112,10 @@ impl NetworkState for ItemRouting {
 pub struct ItemRates(pub HashMap<NetworkId, f32>);
 
 /// Works out the item networks' rates when the networks change.
-fn measure_rates(
-    networks: Res<Networks>,
-    content: Res<Content>,
-    map: Res<ChunkMap>,
-    chunks: Query<&Chunk>,
-    mut rates: ResMut<ItemRates>,
-) {
+fn measure_rates(networks: Res<Networks>, content: Res<Content>, mut rates: ResMut<ItemRates>) {
     if !networks.is_changed() {
         return;
     }
-    let world = |pos: IVec3| -> Option<BlockState> {
-        let (coord, local) = ChunkCoord::split(pos);
-        Some(chunks.get(map.get(coord)?).ok()?.at(local))
-    };
     rates.0.clear();
     for (id, network) in networks.iter() {
         if content.networks[network.kind()].solver != Solver::Item {
@@ -135,7 +124,7 @@ fn measure_rates(
         let rate = network
             .conduits()
             .iter()
-            .filter_map(|&pos| content.conduit(world(pos)?))
+            .filter_map(|&pos| content.conduit(networks.state(pos)?))
             .map(|conduit| conduit.throughput)
             .reduce(f32::min);
         if let Some(rate) = rate {

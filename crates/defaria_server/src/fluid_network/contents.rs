@@ -124,8 +124,8 @@ impl NetworkState for FluidNet {
     }
 
     /// Each part gets its share of each fluid by volume. The conduits it
-    /// lost get nothing: what a broken pipe held was spilled, and what an
-    /// unloading chunk's pipes held was saved in them, before the split.
+    /// lost get nothing: what a broken pipe held was spilled before the
+    /// split (and unloading chunks' pipes stay on their networks).
     fn split(self, parts: &[Share], _removed: Share) -> Vec<Self> {
         let mut states = vec![Self::default(); parts.len()];
         for held in self.held {

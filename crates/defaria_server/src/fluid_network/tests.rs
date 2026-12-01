@@ -10,7 +10,7 @@ use crate::{
     machine::MachinePlugin,
     network::{
         NetworkChanged, NetworkClock, NetworkCorePlugin, NetworkId, NetworkMap, NetworkState,
-        Networks, Share, energy::EnergyPlugin,
+        Networks, RememberedConduits, Share, energy::EnergyPlugin,
     },
     streaming::ChunkLoader,
     testing::{HOME, settle, world_app},
@@ -708,9 +708,9 @@ fn a_waiting_pipe_replaced_by_a_hose_counts_its_water() {
     assert_eq!(held_in_pipes(app.world_mut()).get(WATER), None);
 }
 
-/// What pipes hold goes with their chunk when it unloads, and comes back
-/// when it loads; on exit it's saved in them, and back in the network
-/// after a restart.
+/// What pipes hold stays with their network when their chunk unloads, as
+/// they stay on it, remembered; on exit it's saved with the networks, and
+/// back in the network after a restart.
 #[test]
 fn pipes_keep_their_fluid_through_unloading_and_restarts() {
     let folder = temp_folder("fluid-networks");
@@ -735,9 +735,9 @@ fn pipes_keep_their_fluid_through_unloading_and_restarts() {
             .unwrap()
             .translation = HOME - Vec3::new(0.0, 0.0, 200.0);
         settle(&mut app);
-        assert!(app.world().resource::<Networks>().at(line(10)).is_none());
+        assert!(app.world().resource::<RememberedConduits>().has(line(10)));
         let away = held_in_pipes(app.world_mut()).get(WATER).copied();
-        assert_eq!(away, None, "nothing left in the loaded networks");
+        assert_eq!(away, Some(5999), "the network keeps it all");
         app.world_mut()
             .get_mut::<Transform>(loader)
             .unwrap()
@@ -958,9 +958,9 @@ fn pipes_keep_their_fluid_when_the_game_exits_as_chunks_unload() {
 }
 
 /// A network whose pipes' chunk has just unloaded, before the networks
-/// see it, doesn't run: it counts the room of pipes that are gone.
+/// see it, runs on: it keeps its whole pool, the gone pipes' share too.
 #[test]
-fn a_network_waits_while_its_chunk_unloads() {
+fn a_network_runs_while_its_chunk_unloads() {
     let mut app = app(None);
     fill(
         &mut app,
@@ -1001,15 +1001,15 @@ fn a_network_waits_while_its_chunk_unloads() {
         .unwrap();
     let before = held(&mut app);
     step(&mut app);
-    assert_eq!(held(&mut app), before);
+    assert_ne!(held(&mut app), before);
     app.world_mut()
         .resource_mut::<defaria_core::world::ChunkMap>()
         .insert(west, entity);
 }
 
-/// A pipe broken just after part of its network's chunks unloaded (their
-/// pipes' shares gone with them, before the networks see it) spills its
-/// share of what the loaded pipes hold, not counting the gone ones.
+/// A pipe broken just after part of its network's chunks unloaded (before
+/// the networks see it) spills its share of what the network holds,
+/// counting the unloaded pipes, which keep theirs.
 #[test]
 fn a_pipe_broken_as_its_networks_chunk_unloads_spills_its_share() {
     let mut app = app(None);
@@ -1046,7 +1046,7 @@ fn a_pipe_broken_as_its_networks_chunk_unloads_spills_its_share() {
         .unwrap();
     app.world_mut().run_system_once(pipes::pour_spills).unwrap();
     let stats = app.world().resource::<FluidNetworkStats>();
-    assert_eq!((stats.spilled, stats.lost), (200, 0));
+    assert_eq!((stats.spilled, stats.lost), (100, 0));
 }
 
 /// A network's limits follow its pipes changing in place (another metal,

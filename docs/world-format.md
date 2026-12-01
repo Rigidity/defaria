@@ -21,6 +21,7 @@ world/
   server.pem           a dedicated server's key (see "Identity" below)
   ops.json5            the players allowed to run server commands
   loaders.json5        where the world's chunk loader blocks are
+  conduits.json5       every conduit of the world's networks, and their fluid
   storage.json5        what mods' scripts keep (`storage`), if any
   players/
     3f9a…c2.json5      each player's things and where they were, by id
@@ -135,6 +136,42 @@ dropped and the file written without it; if its block reaches otherwise
 now, the file takes the block's. A file the server can't read, or of a
 newer format, loads no loaders, and is written over once one is placed
 or broken. The code is in `crates/defaria_server/src/loader_block.rs`.
+
+## `conduits.json5`
+
+Every conduit (wire, pipe, tube) of the world's networks, loaded or
+not, and what each fluid network holds, so networks run through chunks
+nobody has loaded since the world opened: a power line between two
+chunk loaders' patches works before anyone goes near its middle. It's
+written (through `conduits.json5.tmp`) whenever the loaded chunks are
+saved (autosaves and stopping), and read as the world opens. There's
+no file until the world has a conduit.
+
+```json5
+{
+  format: 1,                       // this file's format
+  states: ["fixture:wire[...]"],   // block states, saved by name as chunks save them
+  conduits: [24, 40, 26, 0, ...],  // x, y, z and an index into `states`, for each conduit
+  joined: [5, 2, 1],               // chunks (x, y, z of each) with no conduits but a
+                                   // block a conduit is joined to (a machine)
+  fluid: [                         // what each fluid network held, at one of its conduits
+    { at: [24, 40, 26], held: [{ fluid: "fixture:water", amount: 9000 }] },
+  ],
+}
+```
+
+Every chunk it lists is remembered until it loads: its conduits are on
+their networks, and the networks see air elsewhere in it. When a chunk
+loads, what it really holds replaces what was remembered (a conduit
+that isn't there any more leaves its network, as if broken). A pipe's
+copy of its share in its block entity (`pipe`, below) is dropped as its
+chunk loads if the pipe is remembered, since its network has the
+fluid; a pipe the file doesn't list gives its copy to its network. A
+state that isn't there any more is read as its block's default, or left
+out if it's no longer a conduit. A file the server can't read, or of a
+newer format, is ignored (the networks are built from the chunks as
+they load, as if it weren't there) and written over at the next save.
+The code is in `crates/defaria_server/src/network/remembered.rs`.
 
 ## `players/<id>.json5`
 
@@ -490,11 +527,12 @@ The parts the base game saves:
 Every conduit (wire, pipe, tube) has a block entity, but a block entity
 with no parts to save (a wire or tube with every face open) gets no
 entry: it's made afresh when its chunk loads.
-A fluid network's fluid is kept for the network while it's loaded, not
-per pipe: just before a chunk is saved, each of its pipes gets its share
-of its network's fluid (divided by capacity) in `pipe`, and when the
-chunk loads, each pipe gives what it holds back to its network and is
-emptied. A machine's ports and whether it's working aren't saved: they're worked
+A fluid network's fluid is kept for the network, not per pipe, and
+saved with the networks in `conduits.json5`. Just before a chunk is
+saved, each of its pipes also gets a copy of its share of its network's
+fluid (divided by capacity) in `pipe`: when the chunk loads, a pipe
+`conduits.json5` lists drops its copy, and one it doesn't gives what it
+holds to its network; either way it's emptied. A machine's ports and whether it's working aren't saved: they're worked
 out from the voxel's state. A tank or slot group the block doesn't have
 any more is dropped, as are slots past a group's count and items that no
 longer exist. A running recipe that doesn't exist any more is dropped, and

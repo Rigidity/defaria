@@ -7,8 +7,9 @@
 //!   that side is `false`);
 //! - a link, where it's joined to a conduit of the same network kind and
 //!   group that's joined back;
-//! - open, where it's joined to a voxel in a chunk that isn't loaded, so
-//!   the network may go on there: the network is frozen;
+//! - open, where it's joined to a voxel in a chunk that isn't loaded and
+//!   whose conduits aren't remembered, so the network may go on there:
+//!   the network is frozen;
 //! - a port, where it's joined to any other block: a machine's face on
 //!   the network (#114).
 //!
@@ -172,8 +173,9 @@ impl Network {
     }
 }
 
-/// Every network of conduits in the loaded world. Built from the chunks as
-/// they load and kept up to date as voxels change; nothing of it is saved.
+/// Every network of conduits: in the loaded world, and in chunks that
+/// have unloaded, which are remembered (see `RememberedConduits`). Built
+/// from the chunks as they load and kept up to date as voxels change.
 #[derive(Resource, Debug, Default)]
 pub struct Networks {
     nodes: HashMap<IVec3, Node>,
@@ -221,6 +223,16 @@ impl Networks {
     /// Whether there's a conduit at `pos`.
     pub fn has(&self, pos: IVec3) -> bool {
         self.nodes.contains_key(&pos)
+    }
+
+    /// The state of the conduit at `pos`, loaded or remembered.
+    pub fn state(&self, pos: IVec3) -> Option<BlockState> {
+        self.nodes.get(&pos).map(|node| node.state)
+    }
+
+    /// Every conduit, loaded or remembered, and its state.
+    pub fn states(&self) -> impl Iterator<Item = (IVec3, BlockState)> + '_ {
+        self.nodes.iter().map(|(&pos, node)| (pos, node.state))
     }
 
     /// A number that changes whenever the networks do: a conduit joining,

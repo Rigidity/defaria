@@ -14,7 +14,7 @@ use crate::{
     network::{NetworkClock, NetworkCorePlugin},
 };
 use defaria_core::{
-    content::{block, fixture},
+    content::{BlockState, block, fixture},
     testing::{chunk_app, insert_chunk, unload_chunk},
     world::{Chunk, Voxels},
 };
@@ -438,9 +438,37 @@ fn a_split_leaves_one_half_unpowered() {
     assert!(lit(&app, v(9, 5, 4)) && lit(&app, v(11, 5, 4)));
 }
 
-/// A network reaching into a chunk that unloads is frozen: its battery
-/// keeps its charge, though its lamps could use it, until the chunk loads
-/// again.
+/// A network reaching into a chunk that unloads keeps running between its
+/// loaded parts: its battery goes on lighting the lamp beside it, though
+/// the far lamp, unloaded, takes no part.
+#[test]
+fn a_network_runs_on_while_part_of_it_is_unloaded() {
+    let mut app = app();
+    insert_chunk(&mut app, IVec3::X, Chunk::default());
+    app.update();
+    let mut voxels = vec![(BATTERY, block("battery"))];
+    voxels.extend(line(v(3, 4, 4), v(20, 4, 4), wire()));
+    voxels.extend([(v(6, 5, 4), lamp()), (v(18, 5, 4), lamp())]);
+    set(&mut app, &voxels);
+    charge(&mut app, BATTERY, 1000);
+    ticks(&mut app, 2);
+    unload_chunk(&mut app, IVec3::X);
+    ticks(&mut app, 2);
+    let before = buffer(&app, BATTERY).stored;
+    ticks(&mut app, 10);
+    assert!(!report(&app, v(5, 4, 4)).frozen);
+    assert!(lit(&app, v(6, 5, 4)));
+    assert!(report(&app, v(5, 4, 4)).consumed() > 0);
+    assert!(buffer(&app, BATTERY).stored < before);
+    // The far lamp's port isn't on the network while it's unloaded.
+    let id = app.world().resource::<Networks>().at(v(5, 4, 4)).unwrap();
+    let ports = app.world().resource::<crate::machine::MachinePorts>();
+    assert!(ports.on(id).iter().all(|port| port.pos.x < 16));
+}
+
+/// A network reaching into a chunk whose conduits aren't known is frozen:
+/// its battery keeps its charge, though its lamps could use it, until the
+/// chunk loads again.
 #[test]
 fn a_frozen_network_keeps_its_batterys_charge() {
     let mut app = app();
@@ -453,6 +481,8 @@ fn a_frozen_network_keeps_its_batterys_charge() {
     charge(&mut app, BATTERY, 1000);
     ticks(&mut app, 2);
     let saved = unload_chunk(&mut app, IVec3::X);
+    crate::network::remembered::forget_unloaded(app.world_mut(), IVec3::X);
+    app.update();
     let frozen = buffer(&app, BATTERY).stored;
     assert!(
         app.world()

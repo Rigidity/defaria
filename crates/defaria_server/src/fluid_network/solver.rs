@@ -27,7 +27,6 @@ use crate::{
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, PortRole, Solver},
     machine::Tanks,
-    world::{Chunk, ChunkCoord, ChunkMap},
 };
 
 /// What a fluid network's pipes allow: worked out from them when needed,
@@ -197,8 +196,7 @@ impl Step<'_> {
     }
 }
 
-/// Runs every fluid network that isn't frozen and has machine ports, and
-/// whose chunks are all still loaded.
+/// Runs every fluid network that isn't frozen and has machine ports.
 pub(super) fn run_networks(
     clock: Res<NetworkClock>,
     networks: Res<Networks>,
@@ -207,18 +205,12 @@ pub(super) fn run_networks(
     mut nets: ResMut<NetworkMap<FluidNet>>,
     mut limits: ResMut<FluidLimits>,
     mut machines: Query<&mut Tanks>,
-    map: Res<ChunkMap>,
-    chunks: Query<&Chunk>,
 ) {
     // A pipe placed, broken or changed in place (another metal) may have
     // changed a network's limits without changing its size.
     if networks.is_changed() {
         limits.0.clear();
     }
-    let world = |pos: IVec3| -> Option<BlockState> {
-        let (coord, local) = ChunkCoord::split(pos);
-        Some(chunks.get(map.get(coord)?).ok()?.at(local))
-    };
     let mut ids: Vec<(NetworkId, &[MachinePortRef])> = ports.iter().collect();
     ids.sort_by_key(|(id, _)| *id);
     for (id, on) in ids {
@@ -228,16 +220,7 @@ pub(super) fn run_networks(
         if network.is_frozen() || content.networks[network.kind()].solver != Solver::Fluid {
             continue;
         }
-        // Pipes whose chunk unloaded last frame are on it until the
-        // networks next update; their shares are saved in them already, so
-        // it holds less than it counts them for. It waits a tick.
-        if network
-            .chunks()
-            .any(|chunk| map.get(ChunkCoord(chunk)).is_none())
-        {
-            continue;
-        }
-        let limit = limits.of(id, network, &content, world);
+        let limit = limits.of(id, network, &content, |pos| networks.state(pos));
         let budget = units_this_tick(&clock, limit.throughput);
         if budget == 0 {
             continue;

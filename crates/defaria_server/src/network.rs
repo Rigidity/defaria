@@ -14,17 +14,20 @@
 //!   updated ([`PropertiesUpdated`]), and the six around it;
 //! - every conduit in a chunk that just loaded, and those on the faces of
 //!   the loaded chunks next to it;
-//! - every conduit in a chunk that unloaded, which leaves its networks.
+//! - every conduit remembered in a chunk that loaded, against what it
+//!   really holds.
 //!
-//! A network whose conduit is joined on a face into a chunk that isn't
-//! loaded is frozen ([`Network::is_frozen`]): it may go on out there, so
-//! its solver skips it, keeping what it holds, until the chunk loads.
-//! Networks are rebuilt from the chunks as they load; nothing extra is
-//! saved. See `docs/decisions.md`.
+//! A chunk that unloads changes nothing: its conduits stay on their
+//! networks, remembered ([`remembered`]), and are saved with the world.
+//! A network whose conduit is joined on a face into a chunk whose
+//! conduits aren't known is frozen ([`Network::is_frozen`]): it may go on
+//! out there, so its solver skips it, keeping what it holds, until the
+//! chunk loads. See `docs/decisions.md`.
 
 pub mod energy;
 mod graph;
 mod item;
+pub mod remembered;
 mod state;
 pub mod tick;
 
@@ -35,12 +38,16 @@ pub use item::{
     Cursor, Endpoint, ItemNetworkPlugin, ItemRates, ItemRouting, ItemSource, ItemSystems,
     MAX_MOVES_PER_TICK, route,
 };
+pub use remembered::{RememberedConduits, SavingFluid};
 pub use state::{
     NetworkAppExt, NetworkMap, NetworkState, NetworkStateSystems, divide, divide_by_share,
 };
 pub use tick::{NetworkClock, NetworkTick, TICK, on_network_tick, per_tick};
 
-use crate::connections::{ConnectionSystems, face_voxel};
+use crate::{
+    connections::{ConnectionSystems, face_voxel},
+    streaming::{BeforeChunkSave, SaveOnExit},
+};
 use defaria_core::{
     content::{BlockState, Content, Direction},
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, VoxelChanged},
@@ -69,7 +76,16 @@ impl Plugin for NetworkCorePlugin {
         app.add_plugins(tick::NetworkTickPlugin)
             .init_resource::<Networks>()
             .init_resource::<LoadedChunks>()
+            .init_resource::<RememberedConduits>()
+            .init_resource::<SavingFluid>()
             .add_observer(note_loaded_chunk)
+            // Once the world's opened (its folder is known).
+            .add_systems(PostStartup, remembered::open_conduits)
+            .add_systems(Update, remembered::save_conduits.in_set(BeforeChunkSave))
+            .add_systems(
+                SaveOnExit,
+                remembered::save_conduits.in_set(BeforeChunkSave),
+            )
             .add_message::<NetworkChanged>()
             .add_systems(
                 Update,
@@ -105,14 +121,10 @@ fn update_networks(
     map: Res<ChunkMap>,
     content: Res<Content>,
     mut networks: ResMut<Networks>,
+    mut remembered: ResMut<RememberedConduits>,
     mut changed: MessageWriter<NetworkChanged>,
 ) {
-    let world = |pos: IVec3| -> Option<BlockState> {
-        let (coord, local) = ChunkCoord::split(pos);
-        let chunk = chunks.get(map.get(coord)?).ok()?;
-        Some(chunk.at(local))
-    };
-    let mut dirty = Vec::new();
+    let mut dirty = std::mem::take(&mut remembered.pending);
     let around = |pos: IVec3, dirty: &mut Vec<IVec3>| {
         dirty.push(pos);
         dirty.extend(Direction::ALL.map(|side| pos + side.normal()));
@@ -123,24 +135,36 @@ fn update_networks(
     for update in updates.read() {
         around(update.pos, &mut dirty);
     }
-    // Chunks that unloaded: their conduits leave, and the links into them
-    // open.
-    let gone: Vec<IVec3> = networks
-        .chunks()
-        .filter(|&coord| map.get(ChunkCoord(coord)).is_none())
-        .collect();
+    // Chunks that unloaded: their conduits stay, remembered, and nothing
+    // about them changes.
+    let gone: Vec<IVec3> = if map.is_changed() {
+        (networks.chunks())
+            .filter(|&coord| map.get(ChunkCoord(coord)).is_none() && !remembered.knows(coord))
+            .collect()
+    } else {
+        Vec::new()
+    };
     for coord in gone {
-        dirty.extend(networks.in_chunk(coord));
+        let conduits = (networks.in_chunk(coord))
+            .filter_map(|pos| Some((pos, networks.state(pos)?)))
+            .collect();
+        remembered.remember(coord, conduits);
     }
-    // And a conduit joined to a block's port in a chunk that unloaded
-    // (a machine isn't a conduit, so its chunk may have none) opens.
+    // And a chunk with a block a conduit is joined to (a machine isn't a
+    // conduit, so its chunk may have none) is known, so the conduit stays
+    // joined.
     if map.is_changed() {
+        let mut joined = Vec::new();
         for (_, network) in networks.iter() {
             for port in network.ports() {
-                if map.get(ChunkCoord::split(port.pos).0).is_none() {
-                    dirty.push(port.pos + port.face.normal());
+                let coord = ChunkCoord::split(port.pos).0;
+                if map.get(coord).is_none() && !remembered.knows(coord.0) {
+                    joined.push(coord.0);
                 }
             }
+        }
+        for coord in joined {
+            remembered.remember(coord, default());
         }
     }
     // Chunks that loaded: their conduits join, and the faces open into
@@ -154,6 +178,9 @@ fn update_networks(
         let Some(chunk) = map.get(*coord).and_then(|entity| chunks.get(entity).ok()) else {
             continue;
         };
+        // What was remembered of it is evaluated again, against what it
+        // really holds.
+        dirty.extend(remembered.forget(coord.0));
         let origin = coord.origin();
         for (index, &state) in chunk.voxels().iter().enumerate() {
             if content.conduit(state).is_some() {
@@ -175,6 +202,13 @@ fn update_networks(
     if dirty.is_empty() {
         return;
     }
+    let world = |pos: IVec3| -> Option<BlockState> {
+        let (coord, local) = ChunkCoord::split(pos);
+        match map.get(coord) {
+            Some(entity) => Some(chunks.get(entity).ok()?.at(local)),
+            None => remembered.block(pos),
+        }
+    };
     // Most voxels that change aren't conduits, or leave them as they were:
     // only a real change marks the networks changed, for the indexes built
     // from them.
@@ -192,6 +226,7 @@ fn update_networks(
 /// `role` names what a port does on its network, if it's a machine's.
 pub fn describe(
     networks: &Networks,
+    remembered: &RememberedConduits,
     content: &Content,
     pos: IVec3,
     role: impl Fn(NetworkId, Port) -> Option<defaria_core::content::PortRole>,
@@ -203,8 +238,11 @@ pub fn describe(
     let network = networks.get(id).expect("a conduit's network exists");
     let kind = &content.networks[network.kind()];
     let chunks = network.chunks().count();
+    let away = (network.conduits().iter())
+        .filter(|&&pos| remembered.has(pos))
+        .count();
     let mut line = format!(
-        "network at {at}: #{} {} ({:?}), {} conduit{}, {} chunk{}, capacity {}",
+        "network at {at}: #{} {} ({:?}), {} conduit{}{}, {} chunk{}, capacity {}",
         id.0,
         kind.id,
         kind.solver,
@@ -213,6 +251,11 @@ pub fn describe(
             ""
         } else {
             "s"
+        },
+        if away > 0 {
+            format!(" ({away} remembered)")
+        } else {
+            String::new()
         },
         chunks,
         if chunks == 1 { "" } else { "s" },

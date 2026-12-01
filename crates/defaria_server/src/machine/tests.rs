@@ -329,7 +329,10 @@ fn networks_list_their_machine_ports() {
     let on: Vec<_> = ports.0.iter().map(|p| p.network).collect();
     assert_eq!(on, [Some(power), Some(fluid), None]);
     // Headless `network` names each port's role.
-    let line = crate::network::describe(networks, content(), back, |id, port| index.role(id, port));
+    let remembered = app.world().resource::<crate::network::RememberedConduits>();
+    let line = crate::network::describe(networks, remembered, content(), back, |id, port| {
+        index.role(id, port)
+    });
     assert!(line.ends_with("ports: 3 50 -5 south (consume)"), "{line}");
     // Breaking the wire takes the port off the network.
     set(&mut app, back, BlockState::AIR);

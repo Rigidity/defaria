@@ -664,8 +664,11 @@ relative path.
 - `crates/defaria_server/src/network.rs` (and `crates/defaria_server/src/network/`): networks of conduits (wires,
   pipes, tubes; blocks with a `conduit`): `Networks` keeps which conduits
   form which network, following the connection properties, merging and
-  splitting as blocks change and chunks load and unload, and freezing a
-  network that reaches into an unloaded chunk. Solvers keep what each
+  splitting as blocks change and chunks load. A chunk that unloads
+  leaves its conduits on their networks, remembered
+  (`network/remembered.rs`, `RememberedConduits`), and every conduit is
+  saved in the world's `conduits.json5`; a network freezes only where it
+  reaches into a chunk whose conduits aren't known. Solvers keep what each
   network holds in a `NetworkMap` (`NetworkState`), which merges and
   splits with it. Network kinds are data (`networks/` in a mod).
   `NetworkPlugin` adds the solvers too (energy, fluid, items);
@@ -843,9 +846,10 @@ relative path.
   between machines' tanks by role, on network ticks (20 Hz); pumps and
   outlets (`pump_rate`, `outlet_rate` stats) draw from and pour into the
   world; tanks with a `level` property show how full they are. A broken
-  pipe spills its share; an unloading or saved chunk's pipes keep theirs
-  in their block entity (`PipeFluid`), written in
-  `streaming::BeforeChunkSave`.
+  pipe spills its share; a network keeps its whole pool while its pipes'
+  chunks unload, and it's saved with the networks (`SavingFluid`), with
+  a copy of each pipe's share in its block entity (`PipeFluid`) for pipes
+  the networks' file doesn't list, written in `streaming::BeforeChunkSave`.
 - `crates/defaria_server/src/fluid_container.rs`: fluid containers (items with a
   `fluid_container`, the bucket): what one holds is its `ItemData::fluid`
   (a `FluidAmount`); right click takes from or pours into the world or a

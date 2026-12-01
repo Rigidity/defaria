@@ -1,0 +1,41 @@
+# Networks remember their conduits in unloaded chunks: a creative
+# generator by one chunk loader powers a lamp by another, 16 chunks east,
+# down a wire across chunks that nothing keeps loaded. Built a stretch at
+# a time, then the camera flies far away: `network` shows the line
+# running, with most of its wire remembered. Then it flies to the lamp
+# (its middle still unloaded at --radius 4) to see it lit.
+# Run: cargo headless scenarios/remembered-conduits.txt (CI: --radius 4)
+mods test-mods                                            # the engine's test content
+camera 24 50 34 0 -25
+settle
+wait 5
+fill 17 39 24 79 39 26 stone                              # a strip the line rests on
+fill 17 40 24 79 41 26 air
+fill 24 40 24 24 40 24 chunk_loader                       # the west loader, chunk (1, 2, 1)
+fill 18 40 26 18 40 26 creative_generator[facing=south]
+fill 19 40 26 79 40 26 wire
+camera 130 50 34 0 -25
+settle
+fill 80 39 24 179 39 26 stone
+fill 80 40 24 179 41 26 air
+fill 80 40 26 179 40 26 wire
+camera 230 50 34 0 -25
+settle
+fill 180 39 24 282 39 26 stone
+fill 180 40 24 282 42 26 air
+fill 180 40 26 280 40 26 wire
+fill 280 41 26 280 41 26 powered_lamp
+fill 280 40 24 280 40 24 chunk_loader                     # the east loader, chunk (17, 2, 1)
+wait 20
+camera 260 2000 34 0 -25                                  # far above: nothing of the line is the player's
+settle
+wait 60
+network 25 40 26                                          # running, most of it remembered
+wait 1
+camera 286 46 34 0 -35                                    # by the lamp: the middle stays unloaded at --radius 4
+settle
+wait 20
+network 279 40 26
+inspect MachineActive                                     # the lamp lit
+screenshot target/scenarios/remembered-conduits/lamp.png
+wait 1

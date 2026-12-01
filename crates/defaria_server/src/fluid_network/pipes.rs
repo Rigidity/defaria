@@ -1,15 +1,21 @@
 //! Keeping what pipes hold through everything that isn't the solver: a
-//! pipe broken spills its share into the world, and a pipe's share is
-//! written into its block entity ([`PipeFluid`]) just before its chunk is
-//! saved, and taken back into its network when its chunk loads.
+//! pipe broken spills its share into the world, and what networks hold is
+//! saved with them.
 //!
 //! A network's fluid lives in its [`FluidNet`], not in its pipes, so each
 //! pipe's share is worked out when it's needed: its network's fluid divided
-//! by volume, exactly (see [`FluidNet::take_shares`]). When a chunk
-//! unloads, its pipes' shares are taken out of their networks and saved in
-//! them; when the game exits or autosaves, every pipe gets a copy of its
-//! share, which the network keeps. A pipe loaded with fluid in it gives it
-//! to its network (and is emptied) as soon as the network is known.
+//! by volume, exactly (see [`FluidNet::take_shares`]). A network keeps its
+//! whole pool when some of its pipes' chunks unload, as they stay on it,
+//! remembered (see `network::remembered`). When the loaded chunks are
+//! saved, each network's pool is saved with the networks
+//! ([`SavingFluid`]), and comes back to it when the world opens.
+//!
+//! Pipes also get a copy of their share in their block entity
+//! ([`PipeFluid`]) as their chunk is saved: what a pipe whose network
+//! isn't remembered (the networks' file was lost, or the pipe was placed
+//! after it was last written) gives its network when its chunk loads. A
+//! remembered pipe's copy is dropped as it loads, since its network has
+//! it already.
 
 use bevy::{
     platform::collections::{HashMap, HashSet},
@@ -21,13 +27,13 @@ use defaria_core::fluid::FluidAmount;
 use super::{FluidNet, FluidNetworkStats};
 use crate::{
     block_entity::{BlockEntities, BlockEntity, BlockEntityChanged, SavedParts},
-    network::{NetworkChanged, NetworkId, NetworkMap, Networks},
+    network::{NetworkChanged, NetworkId, NetworkMap, Networks, RememberedConduits, SavingFluid},
     streaming::ChunksSaving,
 };
 use defaria_core::{
     block_entity::{BlockEntityPart, SavedPart, Value},
     content::{BlockState, Content, FULL_FLUID, Solver},
-    world::{Chunk, ChunkCoord, ChunkMap, VoxelChanged, Voxels},
+    world::{VoxelChanged, Voxels},
 };
 
 /// What a fluid pipe's block entity holds of its network's fluid: nothing
@@ -113,13 +119,24 @@ impl BlockEntityPart for PipeFluid {
 #[derive(Resource, Debug, Default)]
 pub struct Reclaim(pub(super) HashSet<Entity>);
 
-/// Notes a pipe that came with fluid in it.
+/// Notes a pipe that came with fluid in it, to give back to its network,
+/// unless the pipe is remembered on its network, which has its fluid
+/// already: then its copy is dropped.
 pub(super) fn note_loaded_pipe(
     add: On<Add<PipeFluid>>,
-    pipes: Query<&PipeFluid>,
+    mut pipes: Query<(&BlockEntity, &mut PipeFluid)>,
+    remembered: Res<RememberedConduits>,
     mut reclaim: ResMut<Reclaim>,
 ) {
-    if pipes.get(add.entity).is_ok_and(|pipe| !pipe.0.is_empty()) {
+    let Ok((block, mut pipe)) = pipes.get_mut(add.entity) else {
+        return;
+    };
+    if pipe.0.is_empty() {
+        return;
+    }
+    if remembered.has(block.pos) {
+        pipe.0.clear();
+    } else {
         reclaim.0.insert(add.entity);
     }
 }
@@ -154,12 +171,14 @@ fn write_pipe(
 /// networks are known, emptying the pipes.
 pub(super) fn reclaim(
     mut reclaim: ResMut<Reclaim>,
+    mut remembered: ResMut<RememberedConduits>,
     networks: Res<Networks>,
     mut nets: ResMut<NetworkMap<FluidNet>>,
     mut pipes: Query<(&BlockEntity, &mut PipeFluid, &mut SavedParts)>,
     content: Res<Content>,
     mut changes: MessageWriter<BlockEntityChanged>,
 ) {
+    give_back_saved(&mut remembered, &networks, &mut nets);
     reclaim_pending(
         &mut reclaim,
         &networks,
@@ -168,6 +187,28 @@ pub(super) fn reclaim(
         &content,
         &mut changes,
     );
+}
+
+/// Gives what networks held when the world was saved back to them, once
+/// they're known.
+fn give_back_saved(
+    remembered: &mut RememberedConduits,
+    networks: &Networks,
+    nets: &mut NetworkMap<FluidNet>,
+) {
+    if remembered.fluid.is_empty() {
+        return;
+    }
+    remembered.fluid.retain(|(pos, held)| {
+        let Some(id) = networks.at(*pos) else {
+            return true;
+        };
+        let net = nets.get_mut(id);
+        for amount in held {
+            net.add(&amount.fluid, amount.amount);
+        }
+        false
+    });
 }
 
 fn reclaim_pending(
@@ -202,23 +243,13 @@ fn reclaim_pending(
     }
 }
 
-/// Writes the share of each pipe in `pipes` (by network) into its block
-/// entity. With `take`, its chunk is unloading: the share comes out of the
-/// network. Without, the network keeps it and the pipe gets a copy, for a
-/// save of the loaded world.
-///
-/// The network's fluid is shared between its pipes that still hold some
-/// of it: those in loaded chunks, other than the chunks in `taken`, whose
-/// pipes' shares were taken out already this frame. A pipe whose chunk has
-/// gone (unloaded earlier in the frame, before the networks see it) or is
-/// in `taken` gets nothing and counts for nothing.
+/// Writes a copy of the share of each pipe in `pipes` (by network) into
+/// its block entity, where it has one loaded. The network keeps it all.
+/// Every pipe of a network holds its share, loaded or remembered.
 fn record_shares(
     pipes: HashMap<NetworkId, Vec<IVec3>>,
-    take: bool,
-    taken: &HashSet<IVec3>,
-    world: &impl Fn(IVec3) -> Option<BlockState>,
     networks: &Networks,
-    nets: &mut NetworkMap<FluidNet>,
+    nets: &NetworkMap<FluidNet>,
     entities: &BlockEntities,
     parts: &mut Query<(&BlockEntity, &mut PipeFluid, &mut SavedParts)>,
     content: &Content,
@@ -230,57 +261,35 @@ fn record_shares(
         let Some(network) = networks.get(id) else {
             continue;
         };
-        let holds = |pos: IVec3| {
-            let (chunk, _) = ChunkCoord::split(pos);
-            !taken.contains(&chunk.0) && world(pos).is_some()
-        };
-        let volume = |pos: IVec3| world(pos).map_or(0.0, |state| capacity(content, state));
-        let mut positions: Vec<IVec3> = pipes[&id].iter().copied().filter(|&p| holds(p)).collect();
+        let volume = |pos: IVec3| networks.state(pos).map_or(0.0, |s| capacity(content, s));
+        let mut positions: Vec<IVec3> = pipes[&id].clone();
         positions.sort_by_key(|pos| pos.to_array());
         let weights: Vec<f64> = positions.iter().map(|&pos| volume(pos)).collect();
         let ours: HashSet<IVec3> = positions.iter().copied().collect();
-        let others = network
-            .conduits()
-            .iter()
-            .copied()
-            .filter(|pos| !ours.contains(pos) && holds(*pos));
-        let rest = loaded_volume(others, world, content);
+        let others = (network.conduits().iter().copied()).filter(|pos| !ours.contains(pos));
+        let rest = network_volume(others, networks, content);
         let mut left = nets.get(id).cloned().unwrap_or_default();
         let shares = left.take_shares(&weights, rest);
         for (&pos, share) in positions.iter().zip(shares) {
             let found = entities
                 .get(pos)
                 .and_then(|entity| parts.get_mut(entity).ok());
-            match found {
-                Some((_, mut part, mut saved)) => {
-                    write_pipe(pos, share, &mut part, &mut saved, content, changes);
-                }
-                // No block entity to keep it yet (placed this frame): it
-                // stays in the network.
-                None if take => {
-                    for held in share {
-                        left.add(&held.fluid, held.amount);
-                    }
-                }
-                None => {}
+            if let Some((_, mut part, mut saved)) = found {
+                write_pipe(pos, share, &mut part, &mut saved, content, changes);
             }
-        }
-        if take {
-            *nets.get_mut(id) = left;
         }
     }
 }
 
-/// The volume of the conduits at `positions` that hold fluid: those in
-/// loaded chunks (`world` gives their state; a chunk that has unloaded
-/// took its pipes' shares with it), summed in the same order every time.
-fn loaded_volume(
+/// The volume of the conduits at `positions`, which all hold fluid, summed
+/// in the same order every time.
+fn network_volume(
     positions: impl Iterator<Item = IVec3>,
-    world: &impl Fn(IVec3) -> Option<BlockState>,
+    networks: &Networks,
     content: &Content,
 ) -> f64 {
     let mut found: Vec<(IVec3, f64)> = positions
-        .filter_map(|pos| Some((pos, capacity(content, world(pos)?))))
+        .filter_map(|pos| Some((pos, capacity(content, networks.state(pos)?))))
         .collect();
     found.sort_by_key(|(pos, _)| pos.to_array());
     found.iter().map(|(_, volume)| volume).sum()
@@ -320,30 +329,28 @@ fn fluid_pipes(
     pipes
 }
 
-/// Just before chunks are saved: the pipes of those unloading take their
-/// share out of their networks, and on an autosave or exit every pipe
-/// gets a copy of its share. Pipes waiting to give theirs back do first.
+/// Just before chunks are saved: the pipes of those unloading, and on an
+/// autosave or exit every loaded pipe, get a copy of their share, and on
+/// an autosave or exit what each network holds is saved with the
+/// networks ([`SavingFluid`]). Pipes waiting to give theirs back do first.
 pub(super) fn record_before_save(
     saving: Res<ChunksSaving>,
     mut reclaim_list: ResMut<Reclaim>,
+    mut remembered: ResMut<RememberedConduits>,
     networks: Res<Networks>,
     mut nets: ResMut<NetworkMap<FluidNet>>,
     entities: Res<BlockEntities>,
     mut parts: Query<(&BlockEntity, &mut PipeFluid, &mut SavedParts)>,
     content: Res<Content>,
-    map: Res<ChunkMap>,
-    chunks: Query<&Chunk>,
+    mut saving_fluid: ResMut<SavingFluid>,
     mut changes: MessageWriter<BlockEntityChanged>,
 ) {
     if saving.unloading.is_empty() && !saving.loaded {
         return;
     }
-    let world = |pos: IVec3| -> Option<BlockState> {
-        let (coord, local) = ChunkCoord::split(pos);
-        Some(chunks.get(map.get(coord)?).ok()?.at(local))
-    };
     // Pipes loaded with fluid whose networks are known give it back first,
     // so a share written now counts it.
+    give_back_saved(&mut remembered, &networks, &mut nets);
     reclaim_pending(
         &mut reclaim_list,
         &networks,
@@ -352,39 +359,68 @@ pub(super) fn record_before_save(
         &content,
         &mut changes,
     );
-    let unloading: HashSet<IVec3> = saving.unloading.iter().copied().collect();
-    if !saving.unloading.is_empty() {
-        let pipes = fluid_pipes(&networks, &content, Some(&saving.unloading));
-        record_shares(
-            pipes,
-            true,
-            &HashSet::new(),
-            &world,
-            &networks,
-            &mut nets,
-            &entities,
-            &mut parts,
-            &content,
-            &mut changes,
-        );
-    }
+    let pipes = if saving.loaded {
+        loaded_fluid_pipes(&networks, &content, &remembered)
+    } else {
+        fluid_pipes(&networks, &content, Some(&saving.unloading))
+    };
+    record_shares(
+        pipes,
+        &networks,
+        &nets,
+        &entities,
+        &mut parts,
+        &content,
+        &mut changes,
+    );
     if saving.loaded {
-        // The unloading pipes' shares are theirs already: the loaded ones
-        // share what's left.
-        let pipes = fluid_pipes(&networks, &content, None);
-        record_shares(
-            pipes,
-            false,
-            &unloading,
-            &world,
-            &networks,
-            &mut nets,
-            &entities,
-            &mut parts,
-            &content,
-            &mut changes,
-        );
+        saving_fluid.0 = saved_pools(&networks, &nets, &reclaim_list, &parts);
     }
+}
+
+/// The fluid conduits of every fluid network that are in loaded chunks,
+/// by network.
+fn loaded_fluid_pipes(
+    networks: &Networks,
+    content: &Content,
+    remembered: &RememberedConduits,
+) -> HashMap<NetworkId, Vec<IVec3>> {
+    let mut pipes = fluid_pipes(networks, content, None);
+    for positions in pipes.values_mut() {
+        positions.retain(|&pos| !remembered.has(pos));
+    }
+    pipes
+}
+
+/// What every fluid network holds, at its first conduit, and what loaded
+/// pipes still wait to give back, at theirs: what's saved with the
+/// networks.
+fn saved_pools(
+    networks: &Networks,
+    nets: &NetworkMap<FluidNet>,
+    reclaim: &Reclaim,
+    parts: &Query<(&BlockEntity, &mut PipeFluid, &mut SavedParts)>,
+) -> Vec<(IVec3, Vec<FluidAmount>)> {
+    let mut pools = Vec::new();
+    for (id, net) in nets.iter() {
+        let at = networks
+            .get(id)
+            .and_then(|network| network.conduits().iter().min_by_key(|pos| pos.to_array()));
+        if let Some(&at) = at
+            && !net.held.is_empty()
+        {
+            pools.push((at, net.held.clone()));
+        }
+    }
+    for &entity in &reclaim.0 {
+        if let Ok((block, pipe, _)) = parts.get(entity)
+            && !pipe.0.is_empty()
+        {
+            pools.push((block.pos, pipe.0.clone()));
+        }
+    }
+    pools.sort_by_key(|(pos, _)| pos.to_array());
+    pools
 }
 
 /// Shares of broken pipes, waiting to be poured where they were.
@@ -408,8 +444,6 @@ pub(super) fn spill_broken_pipes(
     index: Res<BlockEntities>,
     mut reclaim: ResMut<Reclaim>,
     loaded: Query<&PipeFluid>,
-    map: Res<ChunkMap>,
-    chunks: Query<&Chunk>,
 ) {
     let mut done = HashSet::new();
     let mut broken: Vec<(NetworkId, Vec<(IVec3, f64)>)> = Vec::new();
@@ -456,25 +490,20 @@ pub(super) fn spill_broken_pipes(
             None => broken.push((id, vec![pipe])),
         }
     }
-    let world = |pos: IVec3| -> Option<BlockState> {
-        let (coord, local) = ChunkCoord::split(pos);
-        Some(chunks.get(map.get(coord)?).ok()?.at(local))
-    };
     let mut shares: Vec<(IVec3, Vec<FluidAmount>)> = Vec::new();
     for (id, pipes) in broken {
         let Some(network) = networks.get(id) else {
             continue;
         };
         let weights: Vec<f64> = pipes.iter().map(|&(_, capacity)| capacity).collect();
-        // Shared with the network's other pipes that hold fluid (not those
-        // in a chunk that's unloaded and taken its share).
+        // Shared with the network's other pipes, loaded or remembered.
         let gone: HashSet<IVec3> = pipes.iter().map(|&(pos, _)| pos).collect();
         let others = network
             .conduits()
             .iter()
             .copied()
             .filter(|pos| !gone.contains(pos));
-        let rest = loaded_volume(others, &world, &content);
+        let rest = network_volume(others, &networks, &content);
         let taken = nets.get_mut(id).take_shares(&weights, rest);
         shares.extend(pipes.into_iter().map(|(pos, _)| pos).zip(taken));
     }
@@ -503,7 +532,7 @@ pub(super) fn spill_broken_pipes(
 
 /// Counts what a network held when it lost every conduit, as lost: its
 /// pipes were replaced by fluid conduits that didn't join it (a broken
-/// pipe's share was spilled, an unloading pipe's saved, before), and the
+/// pipe's share was spilled before), and the
 /// split that ends it has nowhere to put it.
 pub(super) fn count_ended_networks(
     mut changes: MessageReader<NetworkChanged>,
@@ -563,6 +592,15 @@ pub fn held_in_pipes_within(
             }
             for held in &net.held {
                 *totals.entry(held.fluid.clone()).or_default() += held.amount;
+            }
+        }
+    }
+    if let Some(remembered) = world.get_resource::<RememberedConduits>() {
+        for (pos, held) in &remembered.fluid {
+            if within(*pos) {
+                for amount in held {
+                    *totals.entry(amount.fluid.clone()).or_default() += amount.amount;
+                }
             }
         }
     }

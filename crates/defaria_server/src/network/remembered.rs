@@ -1,0 +1,329 @@
+//! Conduits in chunks that aren't loaded, which stay on their networks
+//! (#127): a power line or pipe between two loaded areas keeps running
+//! through the stretch between them that nobody is near.
+//!
+//! When a chunk with conduits unloads, they stay in [`Networks`]: their
+//! states are kept here, and the networks read them from here where the
+//! chunk would be. A chunk that only holds blocks the networks' conduits
+//! are joined to (a machine's port) is known too, with no conduits, so
+//! the conduit joined to it stays joined. What's in an unloaded chunk
+//! takes no part (its machines' ports are only on the networks while
+//! their block entities are loaded), and a network freezes only where a
+//! conduit is joined into a chunk that isn't known. When a known chunk
+//! loads, its conduits are evaluated again: the same conduits change
+//! nothing, others are edits.
+//!
+//! Every conduit, loaded or not, is saved with the world in
+//! `conduits.json5` (see `docs/world-format.md`) when the loaded chunks
+//! are saved (autosaves and exits), with what fluid networks hold, and
+//! read as the world opens, so a line between two loaders' patches works
+//! before anyone goes near its middle. The chunks it lists are known
+//! until they load.
+
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
+use serde::{Deserialize, Serialize};
+
+use defaria_core::{
+    content::{BlockState, Content},
+    fluid::FluidAmount,
+    save::write_atomically,
+    world::ChunkCoord,
+};
+
+use super::Networks;
+use crate::{
+    save::chunk::StateNames,
+    streaming::{ChunksSaving, WorldSource},
+};
+
+/// The file's name, in the world's folder.
+pub const CONDUITS_FILE: &str = "conduits.json5";
+/// The file format this build writes.
+pub const CONDUITS_FORMAT: u32 = 1;
+
+/// The conduits of the chunks that aren't loaded but are known, by chunk
+/// coordinate: each conduit's state, by world position.
+#[derive(Resource, Debug, Default)]
+pub struct RememberedConduits {
+    chunks: HashMap<IVec3, HashMap<IVec3, BlockState>>,
+    /// Remembered conduits not on a network yet: those read as the world
+    /// opened.
+    pub(super) pending: Vec<IVec3>,
+    /// What fluid networks held when the world was saved, each at one of
+    /// its conduits, to give back once the network there is known.
+    pub fluid: Vec<(IVec3, Vec<FluidAmount>)>,
+    /// Where the file goes; none for a world in memory.
+    folder: Option<PathBuf>,
+}
+
+impl RememberedConduits {
+    /// Whether the chunk at `coord` is known, though not loaded.
+    pub fn knows(&self, coord: IVec3) -> bool {
+        self.chunks.contains_key(&coord)
+    }
+
+    /// What the networks see at `pos` in an unloaded chunk: `None` if its
+    /// chunk isn't known; air where it's known and has no conduit.
+    pub fn block(&self, pos: IVec3) -> Option<BlockState> {
+        let conduits = self.chunks.get(&ChunkCoord::split(pos).0.0)?;
+        Some(conduits.get(&pos).copied().unwrap_or(BlockState::AIR))
+    }
+
+    /// Whether the conduit at `pos` is remembered: in a known chunk that
+    /// isn't loaded.
+    pub fn has(&self, pos: IVec3) -> bool {
+        (self.chunks.get(&ChunkCoord::split(pos).0.0)).is_some_and(|c| c.contains_key(&pos))
+    }
+
+    /// How many conduits are remembered.
+    pub fn len(&self) -> usize {
+        self.chunks.values().map(HashMap::len).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// How many chunks are known.
+    pub fn chunks(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Remembers the chunk at `coord` with these conduits.
+    pub(super) fn remember(&mut self, coord: IVec3, conduits: HashMap<IVec3, BlockState>) {
+        self.chunks.insert(coord, conduits);
+    }
+
+    /// Every remembered conduit's position.
+    pub fn positions(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.chunks
+            .values()
+            .flat_map(|conduits| conduits.keys().copied())
+    }
+
+    /// Forgets the chunk at `coord`, which has loaded: the conduits it
+    /// had.
+    pub(super) fn forget(&mut self, coord: IVec3) -> Vec<IVec3> {
+        (self.chunks.remove(&coord)).map_or_else(Vec::new, |c| c.into_keys().collect())
+    }
+}
+
+/// Forgets an unloaded chunk at `coord`, as if it had never been loaded:
+/// its conduits leave their networks on the next update, and a network
+/// joined into it freezes. For tests of frozen networks, which only a
+/// world whose networks' file is missing a chunk has otherwise.
+#[cfg(any(test, feature = "test-support"))]
+pub fn forget_unloaded(world: &mut World, coord: IVec3) {
+    let mut remembered = world.resource_mut::<RememberedConduits>();
+    let gone = remembered.forget(coord);
+    remembered.pending.extend(gone);
+}
+
+/// `conduits.json5`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConduitsFile {
+    format: u32,
+    /// The block states conduits are in, by name.
+    states: Vec<String>,
+    /// Every conduit: x, y and z, then its index in `states`, four
+    /// numbers each.
+    conduits: Vec<i64>,
+    /// Chunks with none, but blocks conduits are joined to: x, y and z of
+    /// each, in chunks.
+    #[serde(default)]
+    joined: Vec<i32>,
+    /// What each fluid network held, at one of its conduits.
+    #[serde(default)]
+    fluid: Vec<FluidEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FluidEntry {
+    at: [i32; 3],
+    held: Vec<FluidAmount>,
+}
+
+/// What a world's `conduits.json5` says.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SavedConduits {
+    pub conduits: Vec<(IVec3, BlockState)>,
+    /// Chunks with no conduits that conduits are joined to.
+    pub joined: Vec<IVec3>,
+    pub fluid: Vec<(IVec3, Vec<FluidAmount>)>,
+}
+
+/// Reads `conduits.json5` from `folder`: nothing if there's no file. A
+/// file that can't be read, or is newer than this build, is an error.
+/// States that aren't there any more are read as their block's default,
+/// or air (and then left out), as chunks are.
+pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
+    let path = folder.join(CONDUITS_FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(default()),
+        Err(error) => return Err(format!("can't read {}: {error}", path.display())),
+    };
+    let bad = |what: &str| format!("{}: {what}", path.display());
+    let file: ConduitsFile = json5::from_str(&text).map_err(|error| bad(&error.to_string()))?;
+    if file.format > CONDUITS_FORMAT {
+        return Err(bad(&format!(
+            "format {}, newer than this build's {CONDUITS_FORMAT}",
+            file.format
+        )));
+    }
+    if !file.conduits.len().is_multiple_of(4) || !file.joined.len().is_multiple_of(3) {
+        return Err(bad("`conduits` or `joined` isn't whole entries"));
+    }
+    let names = StateNames::new(content);
+    let states: Vec<BlockState> = file.states.iter().map(|name| names.state(name)).collect();
+    let coord = |n: i64| i32::try_from(n).map_err(|_| bad("a position is out of range"));
+    let mut saved = SavedConduits::default();
+    for [x, y, z, state] in file.conduits.as_chunks::<4>().0 {
+        let pos = IVec3::new(coord(*x)?, coord(*y)?, coord(*z)?);
+        let state = usize::try_from(*state)
+            .ok()
+            .and_then(|index| states.get(index))
+            .ok_or_else(|| bad("a conduit's state isn't in `states`"))?;
+        if content.conduit(*state).is_some() {
+            saved.conduits.push((pos, *state));
+        }
+    }
+    saved.joined = (file.joined.as_chunks::<3>().0.iter())
+        .map(|&c| IVec3::from_array(c))
+        .collect();
+    saved.fluid = (file.fluid.into_iter())
+        .map(|entry| (IVec3::from_array(entry.at), entry.held))
+        .collect();
+    Ok(saved)
+}
+
+/// Writes `saved` as the world in `folder`'s `conduits.json5`.
+pub fn write(folder: &Path, saved: &SavedConduits, content: &Content) -> Result<(), String> {
+    let path = folder.join(CONDUITS_FILE);
+    let names = StateNames::new(content);
+    let mut conduits = saved.conduits.clone();
+    conduits.sort_by_key(|(pos, _)| pos.to_array());
+    let mut index: HashMap<BlockState, i64> = HashMap::new();
+    let mut states = Vec::new();
+    let mut flat = Vec::with_capacity(conduits.len() * 4);
+    for (pos, state) in conduits {
+        let at = *index.entry(state).or_insert_with(|| {
+            states.push(names.name(state).to_string());
+            states.len() as i64 - 1
+        });
+        flat.extend([pos.x as i64, pos.y as i64, pos.z as i64, at]);
+    }
+    let mut joined = saved.joined.clone();
+    joined.sort_by_key(|coord| coord.to_array());
+    let file = ConduitsFile {
+        format: CONDUITS_FORMAT,
+        states,
+        conduits: flat,
+        joined: joined.iter().flat_map(|c| c.to_array()).collect(),
+        fluid: (saved.fluid.iter())
+            .map(|(pos, held)| FluidEntry {
+                at: pos.to_array(),
+                held: held.clone(),
+            })
+            .collect(),
+    };
+    let text = json5::to_string(&file).map_err(|error| format!("{}: {error}", path.display()))?;
+    let text = format!(
+        "// Every conduit of the world's networks, and what fluid networks hold; see docs/world-format.md.\n{text}\n"
+    );
+    std::fs::create_dir_all(folder)
+        .and_then(|()| write_atomically(&path, text.as_bytes()))
+        .map_err(|error| format!("can't write {}: {error}", path.display()))
+}
+
+/// What fluid networks hold, put in by the fluid solver just before the
+/// networks are saved ([`save_conduits`]), each at one of its conduits.
+#[derive(Resource, Debug, Default)]
+pub struct SavingFluid(pub Vec<(IVec3, Vec<FluidAmount>)>);
+
+/// Reads the world's remembered conduits as it opens: they join their
+/// networks on the first update.
+pub(super) fn open_conduits(
+    source: Option<Res<WorldSource>>,
+    content: Res<Content>,
+    mut remembered: ResMut<RememberedConduits>,
+) {
+    let folder = source.and_then(|source| source.folder.clone());
+    remembered.folder = folder.clone();
+    let Some(folder) = folder else {
+        return;
+    };
+    let saved = match read(&folder, &content) {
+        Ok(saved) => saved,
+        Err(error) => {
+            error!("{error}; networks start from the loaded chunks alone");
+            return;
+        }
+    };
+    let mut chunks: HashMap<IVec3, HashMap<IVec3, BlockState>> = HashMap::new();
+    for coord in saved.joined {
+        chunks.entry(coord).or_default();
+    }
+    for &(pos, state) in &saved.conduits {
+        let coord = ChunkCoord::split(pos).0.0;
+        chunks.entry(coord).or_default().insert(pos, state);
+    }
+    remembered.pending = saved.conduits.iter().map(|(pos, _)| *pos).collect();
+    for (coord, conduits) in chunks {
+        remembered.remember(coord, conduits);
+    }
+    remembered.fluid = saved.fluid;
+}
+
+/// When the loaded chunks are saved (an autosave, or the game exiting),
+/// writes every conduit, loaded or remembered, with what fluid networks
+/// hold.
+pub fn save_conduits(
+    saving: Option<Res<ChunksSaving>>,
+    networks: Res<Networks>,
+    remembered: Res<RememberedConduits>,
+    mut fluid: ResMut<SavingFluid>,
+    content: Res<Content>,
+) {
+    let fluid = std::mem::take(&mut fluid.0);
+    if !saving.is_some_and(|saving| saving.loaded) {
+        return;
+    }
+    let Some(folder) = &remembered.folder else {
+        return;
+    };
+    let conduits: Vec<(IVec3, BlockState)> = networks.states().collect();
+    let with_conduits: HashSet<IVec3> = networks.chunks().collect();
+    let mut joined: HashSet<IVec3> = HashSet::new();
+    for (_, network) in networks.iter() {
+        for port in network.ports() {
+            let coord = ChunkCoord::split(port.pos).0.0;
+            if !with_conduits.contains(&coord) {
+                joined.insert(coord);
+            }
+        }
+    }
+    let mut fluid_left = remembered.fluid.clone();
+    fluid_left.extend(fluid);
+    let saved = SavedConduits {
+        conduits,
+        joined: joined.into_iter().collect(),
+        fluid: fluid_left,
+    };
+    if let Err(error) = write(folder, &saved, &content) {
+        error!("{error}");
+    }
+}
+
+#[cfg(test)]
+mod tests;

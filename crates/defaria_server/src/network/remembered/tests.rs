@@ -1,0 +1,276 @@
+//! Remembered conduits: the file, and networks running between two
+//! chunk loaders' patches through chunks nobody has loaded, over a
+//! restart too.
+
+use std::time::Duration;
+
+use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy};
+
+use super::*;
+use crate::{
+    block_entity::{BlockEntities, BlockEntityPlugin},
+    connections::ConnectionsPlugin,
+    fluid::FluidPlugin,
+    fluid_network::{FluidNetworkPlugin, held_in_pipes},
+    loader_block::LoaderBlockPlugin,
+    machine::MachinePlugin,
+    network::{NetworkClock, NetworkCorePlugin, energy::EnergyPlugin},
+    streaming::finish_loads,
+    testing::{HOME, move_loader, world_app},
+};
+use defaria_core::{
+    content::{block, fixture},
+    machine::MachineActive,
+    streaming::SETTLE_TIMEOUT_FRAMES,
+    testing::temp_folder,
+    world::{ChunkMap, Voxels},
+};
+
+#[test]
+fn the_file_is_written_and_read_back() {
+    let folder = temp_folder("conduits-file");
+    let content = fixture();
+    assert_eq!(read(&folder, content), Ok(SavedConduits::default()));
+    let saved = SavedConduits {
+        conduits: vec![
+            (IVec3::new(-3, 40, 7), block("wire")),
+            (IVec3::new(0, -100, 1_000_000), block("pipe")),
+            (IVec3::new(1, 2, 3), block("wire")),
+        ],
+        joined: vec![IVec3::new(4, -1, 0)],
+        fluid: vec![(
+            IVec3::new(0, -100, 1_000_000),
+            vec![FluidAmount {
+                fluid: "fixture:water".into(),
+                amount: 1234,
+            }],
+        )],
+    };
+    write(&folder, &saved, content).unwrap();
+    let mut back = read(&folder, content).unwrap();
+    back.conduits.sort_by_key(|(pos, _)| pos.to_array());
+    let mut want = saved.clone();
+    want.conduits.sort_by_key(|(pos, _)| pos.to_array());
+    assert_eq!(back, want);
+    for bad in [
+        "{ format: 2, states: [], conduits: [] }",
+        "{ format: 1, states: [], conduits: [1, 2, 3] }",
+        "{ format: 1, states: [], conduits: [1, 2, 3, 0] }",
+        "{ format: 1, states: [\"fixture:wire\"], conduits: [1, 2, 3, 0], joined: [1] }",
+        "not json",
+    ] {
+        std::fs::write(folder.join(CONDUITS_FILE), bad).unwrap();
+        assert!(read(&folder, content).is_err(), "{bad}");
+    }
+    // A state that isn't a conduit any more is left out.
+    std::fs::write(
+        folder.join(CONDUITS_FILE),
+        "{ format: 1, states: [\"fixture:stone\"], conduits: [1, 2, 3, 0] }",
+    )
+    .unwrap();
+    assert_eq!(read(&folder, content), Ok(SavedConduits::default()));
+}
+
+/// The west loader block, in the player's world at [`HOME`].
+const WEST: IVec3 = IVec3::new(8, 40, 8);
+/// The east one, 8 chunks east: the five chunks between the two patches
+/// (each a chunk around its loader) are loaded by nothing.
+const EAST: IVec3 = IVec3::new(8 + 16 * 8, 40, 8);
+/// The line's z, beside the loaders.
+const Z: i32 = 10;
+/// Far away north, where the player goes so nothing of theirs reaches
+/// either patch.
+const FAR: Vec3 = Vec3::new(8.0, 40.0, -16.0 * 100.0);
+
+fn app(folder: Option<&Path>, home: Vec3) -> App {
+    let mut app = world_app(fixture().clone())
+        .plugins((
+            BlockEntityPlugin,
+            ConnectionsPlugin,
+            NetworkCorePlugin,
+            MachinePlugin,
+            EnergyPlugin,
+            FluidPlugin,
+            FluidNetworkPlugin,
+            LoaderBlockPlugin,
+        ))
+        .resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )))
+        .folder(folder)
+        .home(home)
+        .build();
+    app.update();
+    app
+}
+
+fn set(app: &mut App, voxels: &[(IVec3, BlockState)]) {
+    let voxels = voxels.to_vec();
+    app.world_mut()
+        .run_system_once(move |mut world: Voxels| {
+            for &(pos, state) in &voxels {
+                assert!(world.set(pos, state), "{pos} isn't loaded");
+            }
+        })
+        .unwrap();
+    app.update();
+    app.update();
+}
+
+/// Sets `voxels`, walking the player along so each is loaded when it's
+/// set.
+fn build(app: &mut App, voxels: &[(IVec3, BlockState)]) {
+    for chunk in voxels.chunk_by(|a, b| a.0.x.div_euclid(32) == b.0.x.div_euclid(32)) {
+        let at = chunk[0].0;
+        move_loader(app, Vec3::new(at.x as f32, 40.0, at.z as f32));
+        set(app, chunk);
+    }
+}
+
+fn loaded(app: &App, pos: IVec3) -> bool {
+    let map = app.world().resource::<ChunkMap>();
+    map.get(ChunkCoord::split(pos).0).is_some()
+}
+
+fn until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    for _ in 0..SETTLE_TIMEOUT_FRAMES {
+        if done(app) {
+            return;
+        }
+        finish_loads(app.world_mut());
+        app.update();
+    }
+    panic!("never {what}");
+}
+
+fn ticks(app: &mut App, n: u64) {
+    let until = app.world().resource::<NetworkClock>().ticks + n;
+    while app.world().resource::<NetworkClock>().ticks < until {
+        app.update();
+    }
+    app.update();
+}
+
+fn lit(app: &App, pos: IVec3) -> bool {
+    let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
+    app.world().get::<MachineActive>(entity).unwrap().0
+}
+
+/// The two loaders, a generator by the west one and a lamp by the east
+/// one, and a wire between them: the lamp's voxel.
+fn build_line(app: &mut App, conduit: BlockState) -> (IVec3, IVec3) {
+    let start = IVec3::new(WEST.x - 3, 40, Z);
+    let end = IVec3::new(EAST.x + 3, 40, Z);
+    let mut voxels = vec![(WEST, block("chunk_loader"))];
+    voxels.push((start - IVec3::X, block("creative_generator")));
+    for x in start.x..=end.x {
+        voxels.push((IVec3::new(x, 40, Z), conduit));
+    }
+    voxels.push((EAST, block("chunk_loader")));
+    let lamp = end + IVec3::Y;
+    voxels.push((lamp, block("powered_lamp")));
+    voxels.sort_by_key(|(pos, _)| pos.x);
+    build(app, &voxels);
+    (start, lamp)
+}
+
+fn remembered(app: &App) -> &RememberedConduits {
+    app.world().resource::<RememberedConduits>()
+}
+
+/// A generator in one loader's patch lights a lamp in another's, down a
+/// wire across chunks that nothing loads, and the same once the world
+/// restarts, before anyone has gone near the middle.
+#[test]
+fn a_wire_runs_between_two_patches_through_unloaded_chunks() {
+    let folder = temp_folder("remembered-wire");
+    let mut app = app(Some(&folder), HOME);
+    let (start, lamp) = build_line(&mut app, block("wire"));
+    move_loader(&mut app, FAR);
+    let middle = IVec3::new((WEST.x + EAST.x) / 2, 40, Z);
+    assert!(!loaded(&app, middle));
+    assert!(remembered(&app).has(middle));
+    let id = app.world().resource::<Networks>().at(start).unwrap();
+    assert_eq!(app.world().resource::<Networks>().at(middle), Some(id));
+    let network = app.world().resource::<Networks>().get(id).unwrap();
+    assert!(!network.is_frozen());
+    ticks(&mut app, 20);
+    assert!(lit(&app, lamp));
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+
+    let mut app = self::app(Some(&folder), FAR);
+    until(&mut app, "loaded both patches", |app| {
+        loaded(app, start) && loaded(app, lamp)
+    });
+    assert!(!loaded(&app, middle));
+    let networks = app.world().resource::<Networks>();
+    let id = networks.at(start).unwrap();
+    assert_eq!(networks.at(lamp - IVec3::Y), Some(id));
+    assert!(!networks.get(id).unwrap().is_frozen());
+    ticks(&mut app, 20);
+    assert!(lit(&app, lamp));
+}
+
+/// A pipe line between two patches keeps all its water while its middle
+/// is unloaded, when it loads again, and over a restart.
+#[test]
+fn a_pipe_line_keeps_its_volume_through_its_middle_unloading() {
+    let folder = temp_folder("remembered-pipe");
+    let mut app = app(Some(&folder), HOME);
+    let (start, _) = build_line(&mut app, block("pipe"));
+    let id = app.world().resource::<Networks>().at(start).unwrap();
+    app.world_mut()
+        .resource_mut::<crate::network::NetworkMap<crate::fluid_network::FluidNet>>()
+        .get_mut(id)
+        .add("fixture:water", 99_999);
+    let water = |app: &mut App| held_in_pipes(app.world_mut()).get("fixture:water").copied();
+    move_loader(&mut app, FAR);
+    let middle = IVec3::new((WEST.x + EAST.x) / 2, 40, Z);
+    assert!(!loaded(&app, middle));
+    ticks(&mut app, 10);
+    assert_eq!(water(&mut app), Some(99_999));
+    // Back by the middle: loaded again, the same network, the same water.
+    move_loader(&mut app, middle.as_vec3());
+    ticks(&mut app, 10);
+    assert_eq!(app.world().resource::<Networks>().at(middle), Some(id));
+    assert_eq!(water(&mut app), Some(99_999));
+    move_loader(&mut app, FAR);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+
+    let mut app = self::app(Some(&folder), FAR);
+    until(&mut app, "gave the water back", |app| {
+        app.world()
+            .resource::<RememberedConduits>()
+            .fluid
+            .is_empty()
+    });
+    ticks(&mut app, 10);
+    assert_eq!(water(&mut app), Some(99_999));
+    // And loading the middle doesn't add its pipes' copies again.
+    move_loader(&mut app, middle.as_vec3());
+    ticks(&mut app, 10);
+    assert_eq!(water(&mut app), Some(99_999));
+}
+
+/// Breaking a remembered stretch, once its chunk has loaded, splits the
+/// network: the lamp goes dark.
+#[test]
+fn breaking_a_remembered_stretch_splits_the_network() {
+    let mut app = app(None, HOME);
+    let (start, lamp) = build_line(&mut app, block("wire"));
+    move_loader(&mut app, FAR);
+    ticks(&mut app, 20);
+    assert!(lit(&app, lamp));
+    let middle = IVec3::new((WEST.x + EAST.x) / 2, 40, Z);
+    move_loader(&mut app, middle.as_vec3() + Vec3::Y * 2.0);
+    set(&mut app, &[(middle, BlockState::AIR)]);
+    move_loader(&mut app, FAR);
+    let networks = app.world().resource::<Networks>();
+    assert_ne!(networks.at(start), networks.at(lamp - IVec3::Y));
+    ticks(&mut app, 40);
+    assert!(!lit(&app, lamp));
+}
