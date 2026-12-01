@@ -63,12 +63,15 @@ use defaria_core::{
 pub use propagate::{ChunkStore, LightQueue, light_alone};
 use sky::Sky;
 
+use crate::streaming::ChunkLoader;
+
 pub struct LightPlugin;
 
 impl Plugin for LightPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LightTable>()
             .init_resource::<LightQueue>()
+            .init_resource::<UnsettledLight>()
             .init_resource::<SkyLight>()
             .init_resource::<Sky>()
             .add_observer(queue_unloaded_chunk)
@@ -193,33 +196,97 @@ impl ChunkStore for EcsChunks<'_, '_, '_> {
     }
 }
 
-/// Runs the flood fill for everything queued, then marks the chunks whose
-/// meshes show light that changed.
+/// About how many voxels the flood fill looks at in a frame (see
+/// [`LightQueue::run_for`]): a few milliseconds' work. A big edit (a
+/// `fill`, an explosion) is relit over the frames after it, nearest the
+/// players first, rather than all in its own frame.
+pub const LIGHT_STEPS_PER_FRAME: usize = 250_000;
+
+/// The chunks whose light changed but may change again, as work queued
+/// near them is still to be done; their clients are told once it's done.
+#[derive(Resource, Debug, Default)]
+pub struct UnsettledLight(HashSet<IVec3>);
+
+/// Runs the flood fill for a frame's share of what's queued
+/// ([`LIGHT_STEPS_PER_FRAME`], nearest the players first), then marks the
+/// chunks whose meshes show light that changed, once there's nothing left
+/// queued around them: a chunk whose light is half done (taken away and
+/// not spread back yet) isn't sent or remeshed, which would flicker.
 pub fn propagate_light(
     mut queue: ResMut<LightQueue>,
+    mut unsettled: ResMut<UnsettledLight>,
     table: Res<LightTable>,
     sky: Res<Sky>,
     map: Res<ChunkMap>,
+    loaders: Query<&GlobalTransform, With<ChunkLoader>>,
     mut chunks: Query<(&'static Chunk, &'static mut ChunkLight)>,
 ) {
-    if queue.is_empty() {
+    if queue.is_empty() && unsettled.0.is_empty() {
         return;
     }
-    let remesh: HashSet<IVec3> = queue.run(
+    let near: Vec<IVec3> = loaders
+        .iter()
+        .map(|transform| {
+            ChunkCoord::split(transform.translation().floor().as_ivec3())
+                .0
+                .0
+        })
+        .collect();
+    let remesh = queue.run_for(
         &mut EcsChunks {
             map: &map,
             chunks: &mut chunks,
         },
         &table,
         &**sky,
+        LIGHT_STEPS_PER_FRAME,
+        &near,
     );
-    for coord in remesh {
+    unsettled.0.extend(remesh);
+    for coord in settled(&unsettled.0, &queue.busy()) {
+        unsettled.0.remove(&coord);
         if let Some(entity) = map.get(ChunkCoord(coord))
             && let Ok((_, mut light)) = chunks.get_mut(entity)
         {
             light.set_changed();
         }
     }
+}
+
+/// The chunks of `unsettled` whose light is done: no work in `busy` is
+/// queued near them, nor near any unsettled chunk around them. A chunk's
+/// mesh reads the light across its borders, so a chunk goes with all those
+/// around it whose light changed, not before them: drawn against a
+/// neighbour's light that hasn't been sent yet, its edge would show a
+/// seam.
+fn settled(unsettled: &HashSet<IVec3>, busy: &HashSet<IVec3>) -> Vec<IVec3> {
+    let mut ready: HashSet<IVec3> = unsettled
+        .iter()
+        .copied()
+        .filter(|&coord| !propagate::work_near(busy, coord))
+        .collect();
+    loop {
+        let held: Vec<IVec3> = ready
+            .iter()
+            .copied()
+            .filter(|&coord| {
+                around(coord).any(|next| unsettled.contains(&next) && !ready.contains(&next))
+            })
+            .collect();
+        if held.is_empty() {
+            return ready.into_iter().collect();
+        }
+        for coord in held {
+            ready.remove(&coord);
+        }
+    }
+}
+
+/// The chunks around `coord` (and it).
+fn around(coord: IVec3) -> impl Iterator<Item = IVec3> {
+    (-1..=1).flat_map(move |x| {
+        (-1..=1).flat_map(move |y| (-1..=1).map(move |z| coord + IVec3::new(x, y, z)))
+    })
 }
 
 #[cfg(test)]
@@ -232,6 +299,28 @@ mod tests {
         testing::{ChunkMapPlugin, test_content},
         world::{CHUNK_SIZE, Voxels},
     };
+
+    /// A chunk whose light is done goes once no work is queued near it,
+    /// and not before the unsettled chunks around it go too, however far
+    /// that reaches; chunks apart from the work go at once.
+    #[test]
+    fn settled_chunks_go_with_their_unsettled_neighbours() {
+        let set = |coords: &[[i32; 3]]| -> HashSet<IVec3> {
+            coords.iter().map(|&c| IVec3::from_array(c)).collect()
+        };
+        let unsettled = set(&[[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0], [9, 0, 0]]);
+        // Work in chunk 4: chunk 3 is near it, so 2 waits for 3, and 1
+        // for 2, and 0 for 1. Chunk 9 is apart.
+        let mut ready = settled(&unsettled, &set(&[[4, 0, 0]]));
+        ready.sort_by_key(|c| c.to_array());
+        assert_eq!(ready, [IVec3::new(9, 0, 0)]);
+        // Done: they all go.
+        assert_eq!(settled(&unsettled, &HashSet::new()).len(), 5);
+        // Work two chunks from 3: only that far waits.
+        let unsettled = set(&[[0, 0, 0], [1, 0, 0]]);
+        let ready = settled(&unsettled, &set(&[[3, 0, 0]]));
+        assert_eq!(ready.len(), 2);
+    }
 
     /// The terrain and its light, with no rendering.
     fn app() -> App {
@@ -300,6 +389,7 @@ mod tests {
             .init_resource::<ChunkMap>()
             .init_resource::<Sky>()
             .init_resource::<LightQueue>()
+            .init_resource::<UnsettledLight>()
             .add_message::<VoxelChanged>()
             .add_message::<PropertiesUpdated>()
             .add_message::<FluidChanged>()
@@ -444,6 +534,7 @@ mod tests {
             .add_plugins(ChunkMapPlugin)
             .init_resource::<Sky>()
             .init_resource::<LightQueue>()
+            .init_resource::<UnsettledLight>()
             .add_message::<VoxelChanged>()
             .add_message::<PropertiesUpdated>()
             .add_message::<FluidChanged>()

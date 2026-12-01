@@ -1721,6 +1721,59 @@ itself, as light's flood fill does.
 **When to revisit.** `systems` shows `run_commands` or `run_flow` as a
 frame's largest share in normal play, or a common edit (an explosion)
 takes over a frame's budget in itself.
+
+## Big edits are relit from their border, a budget a frame (2026-12-01)
+
+**Context.** About 46% of a big edit's frame was light propagation
+(#71). The flood fill already took an edit's changed voxels in one
+removal pass per chunk, but each changed voxel queued its six
+neighbours to spread light back into it, through a hash map, even the
+neighbours that had changed too and so were cleared themselves. And the
+whole edit was relit in its own frame.
+
+**Decision (#319).**
+
+- A removal skips queuing changed neighbours (they're cleared and
+  spread from by their own removal), and queues its own chunk's spreads
+  once each, together: an edit is relit from its border.
+- `LightQueue::run_for` does about `LIGHT_STEPS_PER_FRAME` (250,000)
+  voxel steps a frame, the chunks nearest a `ChunkLoader` first, leaving
+  the rest for the next frame. Work left over can be out of date by
+  then, as edits come in between: light stepping into a chunk from the
+  next is worked out again from the voxel it comes from
+  (`retake_from_neighbours`, for additions marked `CARRIED`), and a
+  source's light from the block there now.
+- A chunk's changed light is sent (marked changed) only once no work is
+  queued near it, and only with every unsettled chunk around it, so a
+  mesh is never drawn against a neighbour's half-done light. That's
+  `UnsettledLight` and `settled` in `light.rs`.
+
+Measured with three big `fill`s from `scenarios/chunk-storage.txt`
+(CPU time from `systems`; the light of a frame at most, then over the
+31 frames after the edit), on a loaded machine:
+
+- The pit (76,773 voxels): at most 55 to 62 ms in a frame → 14 to 18
+  ms; over all, 55 to 62 → 29 to 35 ms.
+- The roof (16,384 voxels, taking the sky away from all below): at
+  most 121 to 133 → 20 to 29 ms; over all about the same, 120 to 175
+  ms, noisy.
+- The refill (344,064 voxels): at most 186 to 196 → 12 to 22 ms; over
+  all 186 to 196 → 74 to 116 ms.
+- The lamp edits of `scenarios/lighting-performance.txt` are small and
+  within a frame's budget: the same within the noise.
+
+**What's wrong with it.** A big edit's light arrives over a few frames
+after its blocks: the client draws the new blocks with the old light
+(an opened pit dark, a covered one bright) until it's settled, then
+remeshes once. A chunk sent while work is still queued near it (one
+streaming in during a big relight) goes with its light as it is, and
+is corrected when it settles. `nearest` scans the queue's chunks for
+each chunk it takes, which a very large backlog would make slow.
+
+**When to revisit.** The light visibly lags edits in play (an
+explosion leaving a dark crater for noticeable time), or `systems`
+shows `propagate_light` over its budget's few milliseconds a frame
+with a large queue.
 ## Fluids react from a table, once, where flow finds them touching (2026-11-26)
 
 **Context.** Different fluids that touched just stopped, as at a wall

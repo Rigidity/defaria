@@ -147,5 +147,22 @@ pub fn patch_app(content: Content) -> App {
         .add_plugins((WorldPlugin, LightPlugin));
     spawn_patch(app.world_mut());
     app.update();
+    settle_light(&mut app);
     app
+}
+
+/// Updates `app` until its light has been worked out: a frame does only
+/// so much of it (see [`crate::light::LIGHT_STEPS_PER_FRAME`]).
+pub fn settle_light(app: &mut App) {
+    for _ in 0..1000 {
+        if app
+            .world()
+            .resource::<crate::light::LightQueue>()
+            .is_empty()
+        {
+            return;
+        }
+        app.update();
+    }
+    panic!("the light never settled");
 }

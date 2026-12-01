@@ -123,10 +123,14 @@ const CHANGED: u8 = 4;
 /// before that chunk loaded, it's out of date (and the chunk loading took
 /// the outside sky away).
 const OUTSIDE: u8 = 8;
-/// An addition's top bits: 1 + the [`DIRECTIONS`] index it's travelling
-/// in, for light stepping in from a neighbour (or the sky outside), which
-/// the voxel's side facing back may stop. 0 for light that starts here.
+/// An addition's bits 4 to 6: 1 + the [`DIRECTIONS`] index it's
+/// travelling in, for light stepping in from a neighbour (or the sky
+/// outside), which the voxel's side facing back may stop. 0 for light that
+/// starts here.
 const HEADING_SHIFT: u8 = 4;
+/// An addition left over from an earlier [`LightQueue::run_for`], which
+/// edits since may have made out of date (see [`retake_from_neighbours`]).
+const CARRIED: u8 = 128;
 
 /// The flags for an addition heading in `DIRECTIONS[direction]`.
 const fn heading(direction: usize) -> u8 {
@@ -135,7 +139,9 @@ const fn heading(direction: usize) -> u8 {
 
 /// The direction an addition's flags say it's heading in, if any.
 fn heading_of(flags: u8) -> Option<usize> {
-    (flags >> HEADING_SHIFT).checked_sub(1).map(usize::from)
+    ((flags >> HEADING_SHIFT) & 7)
+        .checked_sub(1)
+        .map(usize::from)
 }
 
 /// Light work waiting to be done, per channel and chunk.
@@ -394,27 +400,162 @@ impl LightQueue {
         table: &LightTable,
         sky: &dyn OutsideSky,
     ) -> HashSet<IVec3> {
+        self.run_for(store, table, sky, usize::MAX, &[])
+    }
+
+    /// Does queued work until about `budget` steps of it are done (a step
+    /// is a voxel looked at), a chunk at a time, the chunks nearest `near`
+    /// first; the rest waits for the next call. Returns the chunks to
+    /// remesh, as [`LightQueue::run`] does, for the work done.
+    ///
+    /// Work left over keeps until the next call, with edits queued in
+    /// between: light stepping into a chunk from the one beside it is taken
+    /// again from the voxel it came from when it's spread, so light queued
+    /// before that voxel went dark doesn't come back.
+    pub fn run_for(
+        &mut self,
+        store: &mut impl ChunkStore,
+        table: &LightTable,
+        sky: &dyn OutsideSky,
+        budget: usize,
+        near: &[IVec3],
+    ) -> HashSet<IVec3> {
         let mut remesh = HashSet::new();
+        let mut spent = 0;
         for channel in 0..CHANNELS {
             let (removals, additions) = (&mut self.removals[channel], &mut self.additions[channel]);
-            while let Some(coord) = removals.keys().next().copied() {
+            while spent < budget
+                && let Some(coord) = nearest(removals, near)
+            {
                 let nodes = removals.remove(&coord).unwrap_or_default();
                 let mut fill = Fill::new(coord, channel, table, sky, removals, additions);
                 store.with_chunk(coord, |chunk, light| fill.remove(nodes, chunk, light));
                 fill.report(&mut remesh);
+                spent += fill.steps;
             }
-            while let Some(coord) = additions.keys().next().copied() {
+            while spent < budget
+                && let Some(coord) = nearest(additions, near)
+            {
                 let mut nodes = additions.remove(&coord).unwrap_or_default();
                 if store.is_loaded(coord + IVec3::Y) {
                     nodes.retain(|node| node.flags & OUTSIDE == 0);
                 }
+                retake_from_neighbours(&mut nodes, coord, channel, store, table);
                 let mut fill = Fill::new(coord, channel, table, sky, removals, additions);
                 store.with_chunk(coord, |chunk, light| fill.add(nodes, chunk, light));
                 fill.report(&mut remesh);
+                spent += fill.steps;
+            }
+        }
+        // What's left may be out of date by the next call.
+        for additions in &mut self.additions {
+            for node in additions.values_mut().flatten() {
+                node.flags |= CARRIED;
             }
         }
         remesh
     }
+
+    /// The chunks with work queued in them.
+    pub fn busy(&self) -> HashSet<IVec3> {
+        (self.removals.iter().chain(&self.additions))
+            .flat_map(|map| map.keys().copied())
+            .collect()
+    }
+
+    /// Whether any work is queued in the chunk at `coord` or those around
+    /// it, whose light might change its mesh.
+    #[cfg(test)]
+    pub fn has_work_near(&self, coord: IVec3) -> bool {
+        work_near(&self.busy(), coord)
+    }
+}
+
+/// Whether `busy` (from [`LightQueue::busy`]) has the chunk at `coord` or
+/// one around it.
+pub fn work_near(busy: &HashSet<IVec3>, coord: IVec3) -> bool {
+    !busy.is_empty()
+        && (-1..=1).any(|x| {
+            (-1..=1).any(|y| (-1..=1).any(|z| busy.contains(&(coord + IVec3::new(x, y, z)))))
+        })
+}
+
+/// The chunk with work in `queue` nearest any of `near`, or any one if
+/// `near` is empty.
+fn nearest(queue: &HashMap<IVec3, Vec<Node>>, near: &[IVec3]) -> Option<IVec3> {
+    if near.is_empty() || queue.len() == 1 {
+        return queue.keys().next().copied();
+    }
+    queue.keys().copied().min_by_key(|&coord| {
+        // In i64: chunks far apart (a long jump) overflow an i32's square.
+        near.iter()
+            .map(|&n| (coord.as_i64vec3() - n.as_i64vec3()).length_squared())
+            .min()
+            .unwrap_or(0)
+    })
+}
+
+/// Light stepping into the chunk at `coord` from the one beside it is
+/// worked out again from the voxel it comes from, as it is now: queued
+/// work can wait for another frame (see [`LightQueue::run_for`]), and the
+/// voxel it came from may have gone dark since. Light from a voxel that's
+/// unloaded since is dropped (unloading takes its light away).
+fn retake_from_neighbours(
+    nodes: &mut Vec<Node>,
+    coord: IVec3,
+    channel: usize,
+    store: &mut impl ChunkStore,
+    table: &LightTable,
+) {
+    let mut sources: Vec<(IVec3, usize)> = Vec::new();
+    for (i, node) in nodes.iter().enumerate() {
+        // Queued in this call, it's up to date: light only grows while it
+        // spreads.
+        if node.flags & (OUTSIDE | CARRIED) != CARRIED {
+            continue;
+        }
+        let Some(direction) = heading_of(node.flags) else {
+            continue;
+        };
+        let from = Chunk::position_of(node.index as usize) - DIRECTIONS[direction];
+        let (offset, _) = split(from);
+        if offset != IVec3::ZERO {
+            sources.push((coord + offset, i));
+        }
+    }
+    if sources.is_empty() {
+        return;
+    }
+    sources.sort_unstable_by_key(|&(source, _)| source.to_array());
+    let mut start = 0;
+    while start < sources.len() {
+        let source = sources[start].0;
+        let end = start + sources[start..].partition_point(|&(s, _)| s == source);
+        let group = &sources[start..end];
+        let loaded = store.with_chunk(source, |chunk, light| {
+            for &(_, i) in group {
+                let node = &mut nodes[i];
+                let direction = heading_of(node.flags).expect("a heading");
+                let pos = Chunk::position_of(node.index as usize) - DIRECTIONS[direction];
+                let (_, local) = split(pos);
+                let index = Chunk::index_of(local);
+                let state = Lit::at(chunk, index);
+                let level = light.get(index).get(channel);
+                let offered = table.offered(state, level, channel, direction);
+                node.level = table.leaving(state, direction, channel, offered);
+            }
+        });
+        if !loaded {
+            for &(_, i) in group {
+                nodes[i].level = 0;
+            }
+        }
+        start = end;
+    }
+    // Light with nothing left to give spreads nothing.
+    nodes.retain(|node| {
+        node.level > 0 || heading_of(node.flags).is_none() || node.flags & OUTSIDE != 0
+    });
 }
 
 /// The fill for one channel in one chunk, and where it queues work for
@@ -429,6 +570,8 @@ struct Fill<'a> {
     /// The chunks whose meshes show a voxel whose light changed, as a bit
     /// per offset from this chunk (see [`offset_bit`]).
     touched: u32,
+    /// How many voxels it looked at, for [`LightQueue::run_for`]'s budget.
+    steps: usize,
 }
 
 impl<'a> Fill<'a> {
@@ -448,13 +591,28 @@ impl<'a> Fill<'a> {
             removals,
             additions,
             touched: 0,
+            steps: 0,
         }
     }
 
     fn remove(&mut self, nodes: Vec<Node>, chunk: &Chunk, light: &mut ChunkLight) {
+        // The voxels that changed in this batch, a bit each: a changed
+        // voxel's neighbour that changed too is cleared and spread from by
+        // its own removal, so it isn't queued to spread back into it. A
+        // big edit is relit from its border, not from every voxel in it.
+        let mut changed_here = [0u64; CHUNK_VOLUME / 64];
+        for node in &nodes {
+            if node.flags & CHANGED != 0 {
+                changed_here[node.index as usize / 64] |= 1 << (node.index % 64);
+            }
+        }
+        let is_changed = |index: u16| changed_here[index as usize / 64] & (1 << (index % 64)) != 0;
         let mut queue = VecDeque::from(nodes);
+        // This chunk's voxels to spread back from once it's cleared, kept
+        // here rather than queued one by one.
         let mut spread = Vec::new();
         while let Some(node) = queue.pop_front() {
+            self.steps += 1;
             let index = node.index as usize;
             let level = light.get(index).get(self.channel);
             let changed = node.flags & CHANGED != 0;
@@ -481,9 +639,14 @@ impl<'a> Fill<'a> {
             self.offer_outside_sky(pos);
             for (i, direction) in DIRECTIONS.into_iter().enumerate() {
                 let (coord, neighbour) = self.step(pos + direction);
-                if changed {
+                let here = coord == self.coord;
+                if changed && !(here && is_changed(neighbour)) {
                     // Whatever is around a changed voxel may light it now.
-                    self.queue_addition(coord, neighbour, 0, 0);
+                    if here {
+                        spread.push(neighbour);
+                    } else {
+                        self.queue_addition(coord, neighbour, 0, 0);
+                    }
                 }
                 if emitted < level {
                     let node = Node {
@@ -491,7 +654,7 @@ impl<'a> Fill<'a> {
                         level,
                         flags: if i == DOWN { FROM_ABOVE } else { 0 },
                     };
-                    if coord == self.coord {
+                    if here {
                         queue.push_back(node);
                     } else {
                         self.removals.entry(coord).or_default().push(node);
@@ -499,8 +662,22 @@ impl<'a> Fill<'a> {
                 }
             }
         }
-        for index in spread {
-            self.queue_addition(self.coord, index, 0, 0);
+        if !spread.is_empty() {
+            // Each once: a voxel beside several changed ones is pushed by
+            // each.
+            let mut queued = [0u64; CHUNK_VOLUME / 64];
+            let additions = self.additions.entry(self.coord).or_default();
+            for index in spread {
+                let (word, bit) = (index as usize / 64, 1 << (index % 64));
+                if queued[word] & bit == 0 {
+                    queued[word] |= bit;
+                    additions.push(Node {
+                        index,
+                        level: 0,
+                        flags: 0,
+                    });
+                }
+            }
         }
     }
 
@@ -508,7 +685,13 @@ impl<'a> Fill<'a> {
         // One bucket per level, handled brightest first.
         let mut buckets: [Vec<Node>; MAX_LIGHT as usize + 1] = Default::default();
         for mut node in nodes {
-            if node.level == 0 {
+            if node.flags & SOURCE != 0 {
+                // As it shines now: it may have been taken away since it
+                // was queued (see `LightQueue::run_for`).
+                node.level = self
+                    .table
+                    .emits(Lit::at(chunk, node.index as usize), self.channel);
+            } else if node.level == 0 {
                 node.level = light.get(node.index as usize).get(self.channel);
             } else if heading_of(node.flags).is_some() {
                 // Light stepping in from another chunk, or the sky outside,
@@ -521,6 +704,7 @@ impl<'a> Fill<'a> {
         }
         for level in (1..=MAX_LIGHT).rev() {
             while let Some(node) = buckets[level as usize].pop() {
+                self.steps += 1;
                 let index = node.index as usize;
                 let current = light.get(index).get(self.channel);
                 if current > level {
