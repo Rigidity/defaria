@@ -393,3 +393,82 @@ fn a_kept_input_comes_back_when_the_job_is_done() {
     assert_eq!(inventory.count(items.planks), 0);
     assert_eq!(inventory.count(items.sticks), 6);
 }
+
+const REPAIR: &str = "fixture:repair_pickaxe[rock=fixture:stone]";
+
+/// A stone pickaxe worn by `wear`.
+fn worn(content: &Content, wear: u32) -> ItemStack {
+    let mut stack = ItemStack::one(items(content).pickaxe);
+    stack.data.wear = wear;
+    stack
+}
+
+/// The wear of each pickaxe the inventory holds, in order.
+fn wears(content: &Content, inventory: &Inventory) -> Vec<u32> {
+    let pickaxe = items(content).pickaxe;
+    (inventory.entries().iter())
+        .filter(|stack| stack.item == pickaxe)
+        .map(|stack| stack.data.wear)
+        .collect()
+}
+
+/// A repair takes its stone when it's queued and, when it's done, takes
+/// half the pickaxe's durability off its wear; it's made at most once for
+/// each worn pickaxe, and not at all with none worn.
+#[test]
+fn a_repair_mends_the_most_worn_tool() {
+    let content = fixture();
+    let items = items(content);
+    let most = defaria_core::durability::most(content, items.pickaxe).unwrap();
+    let half = (most as f32 * 0.5).round() as u32;
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    let mut rng = 1;
+    // Nothing worn: nothing to do.
+    inventory.add(content, ItemStack::one(items.pickaxe));
+    assert_eq!(
+        queue.request(content, &mut inventory, REPAIR, 1, &mut rng),
+        0
+    );
+    inventory.add(content, worn(content, most - 1));
+    inventory.add(content, worn(content, 5));
+    // Asked for five: two worn pickaxes, so two.
+    assert_eq!(
+        queue.request(content, &mut inventory, REPAIR, 5, &mut rng),
+        2
+    );
+    assert_eq!(inventory.count(items.stone), 8);
+    assert_eq!(queue.views()[0].item, items.pickaxe);
+    run(&mut queue, content, &mut inventory, 100);
+    // Each mends the most worn there is: the first takes the nearly broken
+    // one down by half, which leaves it still the most worn, and the
+    // second mends it the rest of the way (to new, not below).
+    assert!(most - 1 - half <= half, "two halves mend it fully");
+    assert_eq!(wears(content, &inventory), [0, 0, 5]);
+    assert_eq!(inventory.count(items.stone), 8);
+}
+
+/// A repair whose tool is gone by the time it's done (mended by an
+/// earlier one) gives back what it took.
+#[test]
+fn a_repair_with_nothing_left_to_mend_gives_back_its_stone() {
+    let content = fixture();
+    let items = items(content);
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    let mut rng = 1;
+    inventory.add(content, worn(content, 3));
+    // Two requests for the one worn pickaxe: the second finds it mended.
+    assert_eq!(
+        queue.request(content, &mut inventory, REPAIR, 1, &mut rng),
+        1
+    );
+    assert_eq!(
+        queue.request(content, &mut inventory, REPAIR, 1, &mut rng),
+        1
+    );
+    assert_eq!(inventory.count(items.stone), 8);
+    run(&mut queue, content, &mut inventory, 100);
+    assert_eq!(wears(content, &inventory), [0]);
+    assert_eq!(inventory.count(items.stone), 9);
+}

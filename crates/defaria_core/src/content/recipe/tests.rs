@@ -647,3 +647,62 @@ fn item_inputs_are_matchers() {
         "{errors}"
     );
 }
+
+/// A repair names the tools it mends, one recipe a combination, and needs
+/// no outputs; the fixture's mends rock-headed pickaxes of each rock.
+#[test]
+fn repairs_name_the_tools_they_mend() {
+    let content = fixture();
+    let id = "fixture:repair_pickaxe[rock=fixture:stone]";
+    let recipe = content.recipe(id).unwrap();
+    let repair = recipe.repair.as_ref().unwrap();
+    assert_eq!(repair.share, 0.5);
+    assert!(recipe.outputs.is_empty());
+    let stone_head = item(content, "fixture:pickaxe", &[("head", "fixture:stone")]);
+    let iron_head = item(content, "fixture:pickaxe", &[("head", "fixture:iron")]);
+    assert!(repair.items.contains(&stone_head));
+    assert!(!repair.items.contains(&iron_head));
+    assert!(content.hand_recipes().any(|r| r.id == id));
+}
+
+#[test]
+fn bad_repairs_are_errors() {
+    let pickaxe = r#"repair: { item: "fixture:pickaxe" }"#;
+    for (recipe, error) in [
+        (
+            format!(r#"{{ tags: "s", inputs: [{{ item: "fixture:stone" }}], {pickaxe}, time: 1 }}"#),
+            "only the player repairs",
+        ),
+        (
+            format!(
+                r#"{{ tags: ["hand", "s"], inputs: [{{ item: "fixture:stone" }}], {pickaxe}, time: 1 }}"#
+            ),
+            "only the player repairs",
+        ),
+        (
+            r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }], repair: { item: "fixture:axe" }, time: 1 }"#.into(),
+            "doesn't wear",
+        ),
+        (
+            r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }], repair: { item: "fixture:pickaxe", share: 1.5 }, time: 1 }"#.into(),
+            "`share` is 1.5",
+        ),
+        (
+            format!(
+                r#"{{ tags: "hand", inputs: [{{ item: "fixture:stone", keep: true }}], {pickaxe}, time: 1 }}"#
+            ),
+            "not as a kept input",
+        ),
+        (
+            r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }], time: 1 }"#.into(),
+            "or repairs something",
+        ),
+    ] {
+        let errors = errors(&recipe);
+        assert!(errors.contains(error), "{recipe}: {errors}");
+    }
+    // A good one loads.
+    let good =
+        format!(r#"{{ tags: "hand", inputs: [{{ item: "fixture:stone" }}], {pickaxe}, time: 1 }}"#);
+    assert_eq!(errors(&good), "");
+}

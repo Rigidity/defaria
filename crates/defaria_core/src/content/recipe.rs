@@ -20,7 +20,7 @@ use super::{
     matcher, qualify,
     schema::{
         Condition, MatchFields, MatcherDef, NotCondition, OneOrMany, RecipeDef, RecipeInputDef,
-        RecipeOutputDef,
+        RecipeOutputDef, RecipeRepairDef,
     },
 };
 use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
@@ -37,8 +37,19 @@ pub struct Recipe {
     pub tags: Vec<String>,
     pub inputs: Vec<RecipeInput>,
     pub outputs: Vec<RecipeOutput>,
+    /// The worn tool a `hand` recipe mends, if it's a repair.
+    pub repair: Option<Repair>,
     /// How long it takes, in network ticks (at least 1).
     pub ticks: u32,
+}
+
+/// What a repair recipe mends: the most worn copy of any of `items` the
+/// player carries, given back `share` of its durability (see
+/// `durability::repair`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Repair {
+    pub items: Vec<ItemState>,
+    pub share: f32,
 }
 
 /// The recipe tag the player makes recipes by hand with, from the
@@ -734,6 +745,12 @@ fn bake_one(
             .map_err(|miss| at("output", i, miss))?;
         outputs.push(output);
     }
+    let repair = def
+        .repair
+        .as_ref()
+        .map(|repair| bake_repair(repair, namespace, values, content))
+        .transpose()
+        .map_err(|miss| at("repair", 0, miss))?;
     let ticks = (def.time * TICKS_PER_SECOND as f32).round().max(1.0) as u32;
     let mut tags: Vec<String> = Vec::new();
     for tag in def.tags.values() {
@@ -746,12 +763,53 @@ fn bake_one(
         tags,
         inputs,
         outputs,
+        repair,
         ticks,
     };
+    if recipe.repair.is_some() && recipe.tags != [HAND] {
+        return Err(Miss::Fail(format!(
+            "only the player repairs, by hand: tag it `{HAND}`, and only that"
+        )));
+    }
     if recipe.has_tag(HAND) {
         check_hand(&recipe).map_err(Miss::Fail)?;
     }
     Ok(recipe)
+}
+
+/// What a recipe's `repair` mends: the tools its matcher matches, each of
+/// which must wear.
+fn bake_repair(
+    def: &RecipeRepairDef,
+    namespace: &str,
+    values: &[(String, String)],
+    content: &Content,
+) -> Result<Repair, Miss> {
+    let share = def.share.unwrap_or(1.0);
+    if !(share.is_finite() && share > 0.0 && share <= 1.0) {
+        return Err(Miss::Fail(format!(
+            "`share` is {share}; it must be over 0 and at most 1"
+        )));
+    }
+    let items = matched_states(
+        &def.item,
+        &def.when,
+        def.materials.as_ref(),
+        namespace,
+        values,
+        content,
+    )?;
+    if let Some(&item) = items.iter().find(|&&item| {
+        content
+            .tool(item)
+            .is_none_or(|tool| tool.durability.is_none())
+    }) {
+        return Err(Miss::Fail(format!(
+            "it repairs `{}`, which doesn't wear (no `tool.durability`)",
+            content.item_name(item).unwrap_or_default()
+        )));
+    }
+    Ok(Repair { items, share })
 }
 
 /// Why the player can't make `recipe` by hand, if they can't: hand recipes
@@ -770,8 +828,18 @@ fn check_hand(recipe: &Recipe) -> Result<(), String> {
             "a `{HAND}` recipe takes and gives only items, not fluids or energy"
         ));
     }
-    if recipe.item_outputs().next().is_none() {
-        return Err(format!("a `{HAND}` recipe gives at least one item"));
+    if recipe.item_outputs().next().is_none() && recipe.repair.is_none() {
+        return Err(format!(
+            "a `{HAND}` recipe gives at least one item, or repairs something"
+        ));
+    }
+    if recipe.repair.is_some()
+        && recipe
+            .inputs
+            .iter()
+            .any(|input| matches!(input, RecipeInput::Item { keep: true, .. }))
+    {
+        return Err("a repair takes its tool as `repair`, not as a kept input".into());
     }
     Ok(())
 }
@@ -897,14 +965,35 @@ fn item_states(
     let Some(item) = &def.item else {
         return Err(Miss::Fail("an item input needs an `item`".into()));
     };
-    let matcher = if def.when.is_empty() && def.materials.is_none() {
+    matched_states(
+        item,
+        &def.when,
+        def.materials.as_ref(),
+        namespace,
+        values,
+        content,
+    )
+}
+
+/// The item states a matcher's object form `{ item, when, materials }`
+/// matches, with the recipe's materials filled in. A matcher that matches
+/// nothing once a material is filled in skips the combination.
+fn matched_states(
+    item: &MatcherDef,
+    when: &BTreeMap<String, Condition>,
+    materials: Option<&OneOrMany>,
+    namespace: &str,
+    values: &[(String, String)],
+    content: &Content,
+) -> Result<Vec<ItemState>, Miss> {
+    let matcher = if when.is_empty() && materials.is_none() {
         item.clone()
     } else {
         MatcherDef::Fields(MatchFields {
             of: Some(Box::new(item.clone())),
             item: true,
-            when: def.when.clone(),
-            materials: def.materials.clone(),
+            when: when.clone(),
+            materials: materials.cloned(),
         })
     };
     let (matcher, filled) = fill_matcher(&matcher, values)?;

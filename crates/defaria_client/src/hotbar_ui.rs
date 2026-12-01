@@ -289,6 +289,10 @@ fn show_hotbar(
             dimmed: item.is_some() && count == 0 && !creative,
             faded: false,
             fluid: item.and_then(|item| hotbar_fluid(&content, &inventory, item)),
+            // The copy in hand's.
+            durability: item
+                .and_then(|item| inventory.in_hand(item))
+                .and_then(|stack| defaria_core::durability::durability(&content, stack)),
         });
     }
 }
@@ -491,6 +495,7 @@ mod tests {
                 dimmed: false,
                 faded: false,
                 fluid: None,
+                durability: None,
             }
         )));
         let stone = content.default_item("fixture:stone").unwrap();
@@ -503,6 +508,7 @@ mod tests {
                 dimmed: false,
                 faded: false,
                 fluid: None,
+                durability: None,
             }
         )));
         // Each kind is in one slot at most: slot 2 lost the dirt.
@@ -517,6 +523,7 @@ mod tests {
                 dimmed: true,
                 faded: false,
                 fluid: None,
+                durability: None,
             }
         )));
     }

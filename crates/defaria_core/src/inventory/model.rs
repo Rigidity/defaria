@@ -29,13 +29,17 @@ use crate::{
 };
 
 /// What sets one copy of an item apart from another of the same state:
-/// the fluid a container holds (see `fluid_container`), and a unique
-/// item's own table, which scripts read and write (`item.data`). Stacks
+/// the fluid a container holds (see `fluid_container`), how worn a tool
+/// is (see `durability`), and a unique item's own table, which scripts
+/// read and write (`item.data`). Stacks
 /// only merge when their data is equal (their [`ItemData::copy`] aside).
 #[derive(Reflect, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ItemData {
     /// What a fluid container holds; `None` empty (never an amount of 0).
     pub fluid: Option<FluidAmount>,
+    /// How many uses of its durability a tool has spent (see
+    /// `durability`): 0 for a new one.
+    pub wear: u32,
     /// A unique item's table, or `None` while it's still what its item
     /// starts with (`Item::data`, which [`ItemData::table`] reads).
     #[serde(with = "crate::net::flat_table")]
@@ -50,7 +54,7 @@ pub struct ItemData {
 
 impl PartialEq for ItemData {
     fn eq(&self, other: &Self) -> bool {
-        self.fluid == other.fluid && self.table == other.table
+        self.fluid == other.fluid && self.wear == other.wear && self.table == other.table
     }
 }
 
@@ -67,6 +71,7 @@ impl ItemData {
                 fluid: fluid.to_owned(),
                 amount,
             }),
+            wear: 0,
             table: None,
             copy: None,
         }
@@ -302,6 +307,30 @@ impl Inventory {
         self.entries
             .iter()
             .find(|stack| stack.data.copy == Some(copy))
+    }
+
+    /// The unique copy [`ItemData::copy`] names, to change in place
+    /// (where it is, and which copy it is, stay as they are). Only for
+    /// what doesn't change its weight, such as a tool's wear.
+    pub fn copy_mut(&mut self, copy: u64) -> Option<&mut ItemStack> {
+        self.entries
+            .iter_mut()
+            .find(|stack| stack.data.copy == Some(copy))
+    }
+
+    /// Takes the unique copy [`ItemData::copy`] names out. Returns whether
+    /// it was here.
+    pub fn remove_copy(&mut self, copy: u64) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|stack| stack.data.copy != Some(copy));
+        self.entries.len() != before
+    }
+
+    /// The copy of `item` that's in hand when the hotbar names it: the
+    /// latest of them (see [`Inventory::latest_copy`]). The same on the
+    /// client, which isn't told copies' numbers, as on the server.
+    pub fn in_hand(&self, item: ItemState) -> Option<&ItemStack> {
+        self.entries.iter().rev().find(|stack| stack.item == item)
     }
 
     /// Sets the table of unique copy `copy` (its data's; see

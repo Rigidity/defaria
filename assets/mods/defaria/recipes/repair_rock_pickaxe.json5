@@ -1,0 +1,9 @@
+// A worn rock-headed pickaxe mended by hand with a block of its head's
+// rock: half its durability back for a third of what a new head takes.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}" } }],
+  repair: { item: "pickaxe", when: { head: "{rock}" }, share: 0.5 },
+  time: 1,
+}

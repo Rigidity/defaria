@@ -4626,3 +4626,43 @@ past a few dozen a snapshot no longer fits a datagram and goes on the
 reliable stream. Snapshots should leave out entities that haven't moved
 (sending a pose when it changes), or be split, once items pile up in
 multiplayer.
+
+## Tools wear out and break, and are mended by hand recipes (2026-12-01)
+
+**Context.** The designer decided on #300: durability with repair. Tools
+wear with use and are repaired with their material, as a sink that makes
+tool production worth automating without making it a chore.
+
+**Decision.** A tool's `tool.durability` is an attribute of its
+materials' `tool_durability` (stone 130, iron 250; wood, which has none,
+60 by the pickaxe's `default`), so it's data like speed and level. What
+a copy has spent is its `ItemData::wear` (only `unique` tools can wear,
+so each copy is its own entry), saved in the player's file and sent
+with the inventory. Each block a survival player mines that takes any
+time to break wears the copy in hand by one (`defaria_server::durability`,
+on `BlockMined`); at its durability it breaks and is gone, rather than
+staying as an unusable tool. The copy in hand is the latest the player
+got (`Inventory::in_hand`), since the hotbar names kinds, not copies. A
+hand recipe with `repair` mends the most worn copy of the tools it
+matches by a `share` of its durability; the base game's take one block
+of a rock head's rock, or a stick of a wooden head's wood, for half. The
+tooltip says what's left, and a worn tool's slot shows a bar.
+
+**What's wrong with it.** Breaking loses the tool outright, where an
+unusable tool kept for repair would be gentler. The copy in hand being
+the latest means a new tool is used before an older worn one. Only
+mining wears a tool: a kept tool in a recipe (`keep`) doesn't, and a
+worn tool can't be used as one, since recipes only take items with no
+data of their own. Repairs are hand recipes only, so no machine mends
+tools yet, and a repair's cost doesn't scale with how worn the tool is.
+Nothing is shown or played when a tool breaks.
+
+**What should replace it.** If players find breaking too harsh, a
+broken state kept for repair. Hotbar slots naming one copy (also wanted
+for other unique items). Wear on kept recipe tools, and repairs in
+machines, when automation reaches tools. A notice or sound on breaking,
+with sounds.
+
+**When to revisit.** With weapons and combat (hits wearing weapons), with
+machines that make or mend tools, or when playtests say breaking is too
+harsh.

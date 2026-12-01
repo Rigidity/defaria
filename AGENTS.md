@@ -661,6 +661,10 @@ relative path.
   `support`) break when what's under them goes; `block_edit` places
   them only where they stand (`Content::supports`), and `mining` gives
   a survival player what breaks with the block mined.
+  `crates/defaria_core/src/durability.rs`: tools wearing out (a tool's
+  `durability`, a copy's `ItemData::wear`) and being mended (a hand
+  recipe's `repair`); `crates/defaria_server/src/durability.rs` wears
+  the tool in hand on each `BlockMined`, and breaks it.
 - `crates/defaria_server/src/connections.rs`: keeps blocks' connection properties (a pipe's
   joined sides) in step with their neighbours, after edits and on chunk
   load, through `Voxels::update`. Whether a neighbour takes a connection

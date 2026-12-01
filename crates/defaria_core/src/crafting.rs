@@ -188,6 +188,34 @@ pub fn craftable(content: &Content, have: &BTreeMap<ItemState, u32>, recipe: &Re
     }
 }
 
+/// How many times `recipe` can be made for what it mends, if it's a
+/// repair: once for each worn copy `inventory` holds of the tools it
+/// mends. Unlimited for any other recipe.
+pub fn repairs_left(content: &Content, inventory: &Inventory, recipe: &Recipe) -> u32 {
+    match &recipe.repair {
+        Some(repair) => crate::durability::repairable(content, inventory, &repair.items),
+        None => u32::MAX,
+    }
+}
+
+/// What a recipe is shown and queued as: its first item output, or for a
+/// repair the tool it mends (the most worn copy in `inventory`, or the
+/// first it could mend).
+pub fn shown_item(inventory: &Inventory, recipe: &Recipe) -> Option<ItemState> {
+    if let Some(output) = recipe.item_outputs().next() {
+        return Some(output.item);
+    }
+    let repair = recipe.repair.as_ref()?;
+    let worn = inventory
+        .entries()
+        .iter()
+        .filter(|stack| repair.items.contains(&stack.item))
+        .max_by_key(|stack| stack.data.wear)
+        .filter(|stack| stack.data.wear > 0)
+        .map(|stack| stack.item);
+    worn.or_else(|| repair.items.first().copied())
+}
+
 /// How many of a recipe's input `input` `have` holds: of any of the item
 /// states it takes.
 pub fn held(have: &BTreeMap<ItemState, u32>, input: &RecipeInput) -> u32 {

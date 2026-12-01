@@ -19,6 +19,9 @@
     kind: "pickaxe",
     speed: { materials: { head: 1 }, default: 2 },
     level: { materials: { head: 1 }, default: 0 },
+    // Its head's `tool_durability` blocks before it breaks; a wooden
+    // head (which has none) 60.
+    durability: { materials: { head: 1 }, default: 60 },
   },
   category: "tools",
 }

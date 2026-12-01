@@ -16,6 +16,7 @@ pub mod connections;
 pub mod crafting;
 pub mod day;
 pub mod dropped_item;
+pub mod durability;
 pub mod fluid;
 pub mod fluid_container;
 pub mod fluid_network;

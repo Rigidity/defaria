@@ -211,6 +211,9 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
                 if is_unique(content, item) {
                     data.table = stack.data.clone();
                 }
+                // Within what it has now; none if it doesn't wear any more.
+                let durability = content.tool(item).and_then(|tool| tool.durability);
+                data.wear = durability.map_or(0, |most| stack.wear.min(most - 1));
                 inventory.add(content, ItemStack { item, data, count });
             }
             None => warn!(
@@ -246,6 +249,7 @@ pub fn save(
                 amount: held.amount,
             }),
             data: stack.data.table.clone(),
+            wear: stack.data.wear,
         })
     });
     let hotbar = hotbar
@@ -641,12 +645,14 @@ mod tests {
                     count: 3,
                     fluid: None,
                     data: None,
+                    wear: 0,
                 },
                 SavedStack {
                     item: "fixture:lamp".into(),
                     count: 99_999,
                     fluid: None,
                     data: None,
+                    wear: 0,
                 },
             ],
             stats: default(),
@@ -676,6 +682,7 @@ mod tests {
                 count: 5,
                 fluid: None,
                 data: None,
+                wear: 0,
             }],
             ..save(
                 &Inventory::new(),

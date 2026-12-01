@@ -27,8 +27,8 @@ use defaria_core::{
 /// container (`fluid` on a stack); 3 moved the file to `players/<id>.json5`
 /// and added the name and position; 4 added which way they looked; 5
 /// added their stats; 6 what scripts keep for them; 7 a unique item's
-/// data; 8 their quests; 9 their respawn point.
-pub const PLAYER_FORMAT: u32 = 9;
+/// data; 8 their quests; 9 their respawn point; 10 a tool's wear.
+pub const PLAYER_FORMAT: u32 = 10;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -131,6 +131,13 @@ pub struct SavedStack {
     /// A unique item's data, once a script has changed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<std::collections::BTreeMap<String, defaria_core::block_entity::Value>>,
+    /// How many uses of its durability a tool has spent, once it's worn.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wear: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Some amount of one fluid, in a saved fluid container.
@@ -280,12 +287,14 @@ mod tests {
                     count: 12,
                     fluid: None,
                     data: None,
+                    wear: 0,
                 },
                 SavedStack {
                     item: "fixture:pickaxe".into(),
                     count: 1,
                     fluid: None,
                     data: Some([("worn".to_string(), Value::Float(0.25))].into()),
+                    wear: 7,
                 },
             ],
             stats: [
