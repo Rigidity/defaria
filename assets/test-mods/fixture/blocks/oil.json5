@@ -1,0 +1,23 @@
+// Oil: a fluid lighter than water that doesn't react with it, so it
+// floats on water and water sinks under it (see "Fluids" in
+// `docs/modding.md`). Its weight is its density. It flows a little more
+// slowly than water.
+{
+  name: "Oil",
+  render: "translucent",
+  double_sided: true,
+  light_filter: 3,
+  fluid: {
+    rate: 10,
+    speed: 8,
+    fall: 0.5,
+    film: 0.0625,
+    ripple: 0.005,
+    move_speed: 0.4,
+    view: { color: "#2b2410", distance: 4 },
+  },
+  textures: { all: "oil" },
+  weight: 850,
+  category: "natural",
+  stats: { temperature: 293 },
+}

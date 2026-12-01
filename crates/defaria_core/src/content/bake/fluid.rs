@@ -45,8 +45,8 @@ pub(super) fn fluid_room(def: &BlockDef) -> Result<u16, String> {
 }
 
 /// A block's `fluid`, with its amounts turned from blocks into
-/// [`FULL_FLUID`] units.
-pub(super) fn bake_fluid(def: &FluidDef) -> Result<Fluid, String> {
+/// [`FULL_FLUID`] units, and its density the block's `weight`.
+pub(super) fn bake_fluid(def: &FluidDef, weight: f32) -> Result<Fluid, String> {
     let units = |name: &str, blocks: f32| -> Result<u16, String> {
         if !(0.0..=1.0).contains(&blocks) {
             return Err(format!(
@@ -102,6 +102,7 @@ pub(super) fn bake_fluid(def: &FluidDef) -> Result<Fluid, String> {
         view_color: color.into(),
         view_distance: def.view.distance,
         evaporation: def.evaporation,
+        density: weight,
     })
 }
 

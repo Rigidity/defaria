@@ -521,7 +521,13 @@ fn wake_loaded_chunks(
             let plan = plans
                 .entry(kind)
                 .or_insert_with(|| flow::Plan::with_sea(sea));
-            if flow::might_move(&counted, fluid, pos, plan) {
+            if flow::might_move(
+                &counted,
+                |k| content.state(k).fluid.as_ref(),
+                fluid,
+                pos,
+                plan,
+            ) {
                 sim.sim.wake(&near, pos);
             }
         };

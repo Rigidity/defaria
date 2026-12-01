@@ -1,0 +1,5 @@
+// Oil: water's ripples, colored as coal.
+{
+  layers: [{ image: "water", material: "coal" }],
+  animation: { frame_time: 0.15, scroll: 1 },
+}

@@ -77,6 +77,7 @@ fn movers(grid: &Grid, sim: &Simulation) -> Vec<IVec3> {
             };
             might_move(
                 grid,
+                fluids,
                 fluids(kind).unwrap(),
                 pos,
                 plans.entry(kind).or_insert_with(|| {

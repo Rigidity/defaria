@@ -263,6 +263,33 @@ fn fall(
     })
 }
 
+/// Whether the fluid at `pos` sinks into the cell below, which holds a
+/// lighter fluid (`density` gives each fluid's) that it doesn't react
+/// with, in the same room: the two change places, whole, so neither is
+/// made or lost, and the lighter one rises a cell a step until it floats
+/// on the heavier one. The two cells as they'd be, if it does.
+fn sink(
+    cells: &impl CellView,
+    pos: IVec3,
+    density: impl Fn(BlockState) -> Option<f32>,
+) -> Option<[(IVec3, Cell); 2]> {
+    let Some(Cell::Fluid(kind, amount, room)) = cells.cell(pos) else {
+        return None;
+    };
+    let below = pos - IVec3::Y;
+    let Some(Cell::Fluid(other, there, other_room)) = cells.cell(below) else {
+        return None;
+    };
+    let sinks = other != kind
+        && other_room == room
+        && cells.reaction(kind, other).is_none()
+        && density(kind)? > density(other)?;
+    sinks.then_some([
+        (pos, Cell::Fluid(other, there, room)),
+        (below, Cell::Fluid(kind, amount, room)),
+    ])
+}
+
 /// Notes each side of the fluid at `pos` that holds a different fluid,
 /// for [`meet`].
 fn meet_sides(cells: &impl CellView, pos: IVec3, meetings: &mut Vec<(IVec3, IVec3)>) {
@@ -588,12 +615,20 @@ fn spent_on(cells: &impl CellView, kind: BlockState, below: Option<Cell>) -> boo
 /// rule, so waking only the fluid this says might move loses nothing.
 /// `plan` keeps the stacks worked out, for the next cells of `pos`'s
 /// fluid asked about while the world is as it is.
-pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3, plan: &mut Plan) -> bool {
+pub fn might_move<'a>(
+    cells: &impl CellView,
+    fluids: impl Fn(BlockState) -> Option<&'a Fluid>,
+    fluid: &Fluid,
+    pos: IVec3,
+    plan: &mut Plan,
+) -> bool {
     let Some(Cell::Fluid(kind, amount, room_here)) = cells.cell(pos) else {
         return false;
     };
     let mut meetings = Vec::new();
-    if fall(cells, fluid, pos, &mut meetings).is_some() {
+    if fall(cells, fluid, pos, &mut meetings).is_some()
+        || sink(cells, pos, |kind| fluids(kind).map(|f| f.density)).is_some()
+    {
         return true;
     }
     meet_sides(cells, pos, &mut meetings);
@@ -957,6 +992,12 @@ impl Simulation {
                     };
                     if let Some(falls) = fall(&layer, flow, pos, &mut step.meetings) {
                         apply(&*cells, &mut step.changes, falls);
+                    } else if let Some(swap) =
+                        sink(&layer, pos, |kind| fluid(kind).map(|f| f.density))
+                    {
+                        for (at, cell) in swap {
+                            change(&*cells, &mut step.changes, at, cell);
+                        }
                     }
                 } else {
                     let pos = step.cells[step.visited % count];
@@ -1311,6 +1352,7 @@ pub mod tests {
             view_color: Color::BLACK,
             view_distance: 10.0,
             evaporation: 0.0,
+            density: 1000.0,
         }
     }
 
@@ -1321,6 +1363,7 @@ pub mod tests {
             fall: 500,
             film: 250,
             ripple: 50,
+            density: 3100.0,
             ..water()
         }
     }
@@ -2408,7 +2451,7 @@ pub mod tests {
         grid.set(IVec3::ZERO, Cell::Fluid(WATER, 251, FULL_FLUID));
         grid.set(IVec3::X, Cell::Fluid(WATER, 249, FULL_FLUID));
         let mut plan = Plan::default();
-        assert!(might_move(&grid, &water(), IVec3::ZERO, &mut plan));
+        assert!(might_move(&grid, fluids, &water(), IVec3::ZERO, &mut plan));
         let mut sim = Simulation::default();
         sim.wake(&grid, IVec3::ZERO);
         settle(&mut grid, &mut sim, 100);
@@ -2416,6 +2459,96 @@ pub mod tests {
             [grid.amount(IVec3::ZERO), grid.amount(IVec3::X)],
             [250, 250]
         );
+    }
+
+    /// Lava (heavier) above water it doesn't react with sinks through it,
+    /// a cell a step, changing places, and ends under it; neither is made
+    /// or lost (#158).
+    #[test]
+    fn a_heavier_fluid_sinks_through_a_lighter_one() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(0, 5, 0));
+        for y in 0..3 {
+            grid.set(
+                IVec3::new(0, y, 0),
+                Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+            );
+        }
+        grid.set(
+            IVec3::new(0, 3, 0),
+            Cell::Fluid(LAVA, FULL_FLUID, FULL_FLUID),
+        );
+        let mut plan = Plan::default();
+        assert!(might_move(
+            &grid,
+            fluids,
+            &lava(),
+            IVec3::new(0, 3, 0),
+            &mut plan
+        ));
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::new(0, 3, 0));
+        settle(&mut grid, &mut sim, 2000);
+        let column: Vec<Option<Cell>> = (0..4).map(|y| grid.cell(IVec3::new(0, y, 0))).collect();
+        let (lava_cell, water_cell) = (
+            Some(Cell::Fluid(LAVA, FULL_FLUID, FULL_FLUID)),
+            Some(Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID)),
+        );
+        assert_eq!(column, [lava_cell, water_cell, water_cell, water_cell]);
+        // Settled: nothing would move.
+        assert!(!might_move(
+            &grid,
+            fluids,
+            &water(),
+            IVec3::new(0, 3, 0),
+            &mut Plan::default()
+        ));
+    }
+
+    /// Water (lighter) poured onto a pool of lava it doesn't react with
+    /// spreads over it, a layer on its surface, and lava poured into a
+    /// pool of water sinks to its bed and spreads there: none mixes, and
+    /// none is made or lost.
+    #[test]
+    fn a_lighter_fluid_floats_on_a_heavier_one() {
+        let pool = |bottom: BlockState| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(5, 4, 5));
+            for x in 0..6 {
+                for z in 0..6 {
+                    grid.set(
+                        IVec3::new(x, 0, z),
+                        Cell::Fluid(bottom, FULL_FLUID, FULL_FLUID),
+                    );
+                }
+            }
+            grid
+        };
+        // Water on lava.
+        let mut grid = pool(LAVA);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(2, 3, 2), WATER, FULL_FLUID);
+        settle(&mut grid, &mut sim, 4000);
+        assert_eq!(grid.total(WATER), FULL_FLUID as u64);
+        assert_eq!(grid.total(LAVA), 36 * FULL_FLUID as u64);
+        let water_on: usize = (0..6)
+            .flat_map(|x| (0..6).map(move |z| IVec3::new(x, 1, z)))
+            .filter(|&pos| matches!(grid.cell(pos), Some(Cell::Fluid(WATER, ..))))
+            .count();
+        assert!(water_on > 10, "spread over the lava: {water_on}");
+        // Lava into water.
+        let mut grid = pool(WATER);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(2, 3, 2), LAVA, FULL_FLUID);
+        settle(&mut grid, &mut sim, 8000);
+        assert_eq!(grid.total(WATER), 36 * FULL_FLUID as u64);
+        assert_eq!(grid.total(LAVA), FULL_FLUID as u64);
+        let above: u64 = (1..5)
+            .flat_map(|y| (0..6).flat_map(move |x| (0..6).map(move |z| IVec3::new(x, y, z))))
+            .filter(|&pos| matches!(grid.cell(pos), Some(Cell::Fluid(LAVA, ..))))
+            .map(|pos| grid.amount(pos) as u64)
+            .sum();
+        assert_eq!(above, 0, "the lava sank to the bed");
     }
 
     /// The surface of a still lake along the edge of what's loaded is
@@ -2433,7 +2566,7 @@ pub mod tests {
         let edge = IVec3::new(63, 3, 10);
         let counted = stack::Counted::new(&grid);
         let mut plan = Plan::default();
-        assert!(!might_move(&counted, &water(), edge, &mut plan));
+        assert!(!might_move(&counted, fluids, &water(), edge, &mut plan));
         assert!(
             counted.looked.get() < 30,
             "looked at {}",
@@ -2443,6 +2576,7 @@ pub mod tests {
         let counted = stack::Counted::new(&grid);
         assert!(!might_move(
             &counted,
+            fluids,
             &water(),
             IVec3::new(30, 3, 30),
             &mut plan
