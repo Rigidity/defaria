@@ -251,6 +251,8 @@ mod playing {
                 r#"{ files: ["ring"], volume: 0.5, pitch: 0.2 }"#,
             ),
             ("sounds/hush.json5", r#"{ files: [] }"#),
+            ("sounds/broken.ogg", "OggS but nothing after"),
+            ("sounds/broken.json5", r#"{ files: ["broken"] }"#),
         ]);
         let mut app = chunk_app(content, Duration::from_millis(50));
         app.add_plugins((StatesPlugin, AssetPlugin::default()))
@@ -258,7 +260,9 @@ mod playing {
             .init_resource::<GlobalVolume>()
             .init_state::<GameState>()
             .add_message::<FromServer>()
-            .add_plugins((SettingsPlugin, SoundPlugin));
+            .add_plugins((SettingsPlugin, SoundPlugin))
+            // There's no real audio here: what's said to be good is.
+            .insert_resource(DecodeCheck(|bytes| bytes == BYTES.as_bytes()));
         // The listener, at the origin.
         app.world_mut()
             .spawn((SpatialListener::new(0.3), GlobalTransform::IDENTITY));
@@ -325,6 +329,26 @@ mod playing {
         assert!(players(&mut app).is_empty());
         let log = app.world().resource::<SoundLog>();
         assert_eq!((log.count("test:hush"), log.count("test:ring")), (1, 1));
+    }
+
+    /// A file that doesn't decode never plays (Bevy's decoder would
+    /// panic on it), though the sound counts.
+    #[test]
+    fn a_file_that_doesnt_decode_never_plays() {
+        let mut app = app();
+        play(&mut app, "test:broken", Vec3::ZERO);
+        play(&mut app, "test:broken", Vec3::ZERO);
+        assert!(players(&mut app).is_empty());
+        assert_eq!(app.world().resource::<SoundLog>().count("test:broken"), 2);
+    }
+
+    /// The real check: bytes that start like Ogg but aren't audio don't
+    /// decode.
+    #[test]
+    fn garbage_doesnt_decode() {
+        assert!(!decodes(b""));
+        assert!(!decodes(b"OggS but nothing after"));
+        assert!(!decodes(&[0u8; 4096]));
     }
 
     /// Everything plays at the player's volume.

@@ -13,6 +13,10 @@ defaria_core = { workspace = true }
 mlua = { workspace = true }
 serde = { workspace = true }
 tracing = { workspace = true }
+# Checking a sound file decodes before Bevy's audio plays it (Bevy's
+# decoder panics on one that doesn't): the version and features Bevy
+# already builds, so nothing builds again.
+rodio = { version = "0.22", default-features = false, features = ["lewton"] }
 
 [dev-dependencies]
 defaria_core = { workspace = true, features = ["test-support"] }

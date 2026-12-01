@@ -2756,6 +2756,7 @@ dependencies = [
  "defaria_core",
  "defaria_server",
  "mlua",
+ "rodio",
  "serde",
  "tracing",
 ]

@@ -2523,7 +2523,9 @@ little, so a run of footsteps doesn't sound mechanical.
 
 A file named `"other:stone_1"` is another mod's. A file that isn't
 there is reported, and the sound plays the others; a sound with no
-`files` plays nothing. Sounds play where they happen, quieter farther
+`files` plays nothing. A file that isn't Ogg Vorbis (Opus in an Ogg
+file, say), or is cut short, is reported in the log as it loads and
+never plays. Sounds play where they happen, quieter farther
 off, at the volume the player sets on the pause menu. Headless runs and
 tests play nothing, but count what would have played (the headless
 `sounds` command).

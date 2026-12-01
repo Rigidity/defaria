@@ -10,6 +10,10 @@
 //! [`STRIDE`] blocks it walks on the ground, sounding like the block
 //! under its feet.
 //!
+//! Every sound file loads as the content does, and plays only once it's
+//! been checked to decode ([`decodes`]): Bevy's decoder panics on a file
+//! that doesn't, and a server's mods could send one.
+//!
 //! [`play_sounds`] picks one of the sound's variants at random and varies
 //! its pitch a little, and plays it at its place, heard from the camera
 //! ([`SpatialListener`]), fading with distance ([`SPATIAL_SCALE`]), at the
@@ -62,7 +66,8 @@ impl Plugin for SoundPlugin {
         app.register_type::<Strides>()
             .add_message::<PlaySound>()
             .init_resource::<SoundLog>()
-            .init_resource::<SoundHandles>()
+            .init_resource::<SoundFiles>()
+            .init_resource::<DecodeCheck>()
             .add_observer(listen_from_the_camera)
             .add_observer(stride_the_local_player)
             .add_observer(stride_other_players)
@@ -70,8 +75,14 @@ impl Plugin for SoundPlugin {
                 Update,
                 (
                     (sounds_of_block_effects, footsteps),
+                    // Only with Bevy's audio (not headless, nor in tests).
+                    (
+                        load_sound_files.run_if(resource_changed::<Content>),
+                        check_sound_files,
+                    )
+                        .chain()
+                        .run_if(resource_exists::<Assets<AudioSource>>),
                     play_sounds,
-                    forget_handles.run_if(resource_changed::<Content>),
                     follow_the_volume.run_if(resource_changed::<PlayerSettings>),
                 )
                     .chain(),
@@ -133,9 +144,41 @@ impl SoundLog {
     }
 }
 
-/// The audio of each sound file loaded so far, by asset path.
+/// Every sound file's audio, by asset path, loaded as the content comes,
+/// and whether it's been checked to decode: Bevy's decoder panics on a
+/// file that doesn't (not Ogg Vorbis, or cut short), so only those that
+/// do are played.
 #[derive(Resource, Debug, Default)]
-struct SoundHandles(HashMap<String, Handle<AudioSource>>);
+struct SoundFiles(HashMap<String, SoundFile>);
+
+#[derive(Debug)]
+struct SoundFile {
+    handle: Handle<AudioSource>,
+    /// Whether it decodes: `None` until it's loaded and checked.
+    decodes: Option<bool>,
+}
+
+/// Whether audio bytes decode, as Bevy's audio will decode them to play
+/// them. A resource, so tests (which have no real audio to play) can say.
+#[derive(Resource, Clone, Copy)]
+pub struct DecodeCheck(pub fn(&[u8]) -> bool);
+
+impl Default for DecodeCheck {
+    fn default() -> Self {
+        Self(decodes)
+    }
+}
+
+/// Whether `bytes` are audio that Bevy can play: the decoder it builds
+/// for them builds.
+pub fn decodes(bytes: &[u8]) -> bool {
+    let bytes: std::sync::Arc<[u8]> = bytes.into();
+    rodio::Decoder::builder()
+        .with_byte_len(bytes.len() as u64)
+        .with_data(std::io::Cursor::new(bytes))
+        .build()
+        .is_ok()
+}
 
 /// How far a player has walked since its last footstep, and where its
 /// feet were last frame.
@@ -283,16 +326,74 @@ pub fn ground_under(
     })
 }
 
+/// Loads every sound file of the content, from memory (a mod a server
+/// sent) or the asset server, to be checked before it plays.
+fn load_sound_files(
+    content: Res<Content>,
+    mut files: ResMut<SoundFiles>,
+    assets: Res<AssetServer>,
+    mut audio: ResMut<Assets<AudioSource>>,
+) {
+    files.0.clear();
+    for path in content.sounds.iter().flat_map(|sound| &sound.files) {
+        if files.0.contains_key(path) {
+            continue;
+        }
+        let handle = match content.sound_bytes(path) {
+            Some(bytes) => audio.add(AudioSource {
+                bytes: bytes.clone(),
+            }),
+            None => assets.load(path.clone()),
+        };
+        files.0.insert(
+            path.clone(),
+            SoundFile {
+                handle,
+                decodes: None,
+            },
+        );
+    }
+}
+
+/// Checks each sound file as it loads (or loads again, edited), and says
+/// which won't play.
+fn check_sound_files(
+    mut events: MessageReader<AssetEvent<AudioSource>>,
+    audio: Res<Assets<AudioSource>>,
+    check: Res<DecodeCheck>,
+    mut files: ResMut<SoundFiles>,
+) {
+    for event in events.read() {
+        let (AssetEvent::Added { id }
+        | AssetEvent::Modified { id }
+        | AssetEvent::LoadedWithDependencies { id }) = *event
+        else {
+            continue;
+        };
+        let Some(source) = audio.get(id) else {
+            continue;
+        };
+        let decodes = (check.0)(&source.bytes);
+        for (path, file) in &mut files.0 {
+            if file.handle.id() == id {
+                if !decodes && file.decodes != Some(false) {
+                    warn!("{path} isn't audio the game can play (Ogg Vorbis); it plays nothing");
+                }
+                file.decodes = Some(decodes);
+            }
+        }
+    }
+}
+
 /// Plays each [`PlaySound`]: one of its variants at random, its pitch
-/// varied, where it happens. Counted in the [`SoundLog`] whether or not
-/// there's anything to play it on.
+/// varied, where it happens, if that file has loaded and decodes.
+/// Counted in the [`SoundLog`] whether or not there's anything to play it
+/// on.
 fn play_sounds(
     mut requests: MessageReader<PlaySound>,
     content: Res<Content>,
     mut log: ResMut<SoundLog>,
-    mut handles: ResMut<SoundHandles>,
-    assets: Option<Res<AssetServer>>,
-    mut audio: Option<ResMut<Assets<AudioSource>>>,
+    files: Res<SoundFiles>,
     listeners: Query<&GlobalTransform, With<SpatialListener>>,
     mut dice: Local<Dice>,
     mut commands: Commands,
@@ -302,10 +403,6 @@ fn play_sounds(
             continue;
         };
         log.note(&sound.id);
-        // Without Bevy's audio (headless, tests), nothing plays.
-        let (Some(assets), Some(audio)) = (&assets, &mut audio) else {
-            continue;
-        };
         let far = listeners
             .iter()
             .all(|ear| ear.translation().distance(request.at) > HEARD_WITHIN);
@@ -313,21 +410,15 @@ fn play_sounds(
             continue;
         }
         let path = &sound.files[dice.index(sound.files.len())];
-        let handle = handles
-            .0
-            .entry(path.clone())
-            .or_insert_with(|| match content.sound_bytes(path) {
-                // A mod a server sent: its bytes are in memory.
-                Some(bytes) => audio.add(AudioSource {
-                    bytes: bytes.clone(),
-                }),
-                None => assets.load(path.clone()),
-            })
-            .clone();
+        // Not there without Bevy's audio (headless, tests), and not played
+        // until it's loaded and decodes.
+        let Some(file) = files.0.get(path).filter(|file| file.decodes == Some(true)) else {
+            continue;
+        };
         let pitch = 1.0 + dice.between(-sound.pitch, sound.pitch);
         commands.spawn((
             Name::new(format!("Sound {}", sound.id)),
-            AudioPlayer(handle),
+            AudioPlayer(file.handle.clone()),
             PlaybackSettings::DESPAWN
                 .with_spatial(true)
                 .with_spatial_scale(SpatialScale::new(SPATIAL_SCALE))
@@ -337,11 +428,6 @@ fn play_sounds(
             DespawnOnExit(GameState::Playing),
         ));
     }
-}
-
-/// Sounds load again from the new content's files.
-fn forget_handles(mut handles: ResMut<SoundHandles>) {
-    handles.0.clear();
 }
 
 /// Everything plays at the player's volume.
