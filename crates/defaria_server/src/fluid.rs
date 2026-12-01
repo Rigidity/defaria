@@ -162,9 +162,6 @@ pub struct FluidSim {
     /// Fluid that blocks were placed into, by where, which fluid and how
     /// much, waiting for [`fluid_displaced`].
     displaced: Vec<(IVec3, BlockState, u16)>,
-    /// Every voxel set to another block since they were last pushed, which
-    /// what's pushed up a stack goes through (see [`flow::push_aside`]).
-    edited: bevy::platform::collections::HashSet<IVec3>,
 }
 
 /// The loaded world as cells for flow.
@@ -345,12 +342,10 @@ fn note_displaced_fluid(
     mut fluid_changes: MessageReader<FluidChanged>,
     mut sim: ResMut<FluidSim>,
 ) {
-    let edits: Vec<(IVec3, Option<VoxelFluid>)> = changes
+    let edits = changes
         .read()
         .map(|change| (change.pos, change.displaced()))
-        .chain(updates.read().map(|update| (update.pos, update.displaced)))
-        .collect();
-    sim.edited.extend(edits.iter().map(|&(pos, _)| pos));
+        .chain(updates.read().map(|update| (update.pos, update.displaced)));
     let replaced = fluid_changes.read().map(|change| {
         let replaced = match (change.before, change.after) {
             (Some(before), Some(after)) if !change.by_flow && before.kind != after.kind => {
@@ -360,7 +355,7 @@ fn note_displaced_fluid(
         };
         (change.pos, replaced)
     });
-    for (pos, displaced) in edits.into_iter().chain(replaced) {
+    for (pos, displaced) in edits.chain(replaced) {
         if let Some(fluid) = displaced {
             sim.displaced.push((pos, fluid.kind, fluid.amount));
         }
@@ -371,16 +366,32 @@ fn note_displaced_fluid(
 /// (see [`fluid_displaced`]), the frame it's placed, before anything else
 /// is: a pillar built up through a pond pushes each block's water up past
 /// the blocks below it, never into one placed since. Blocks placed the
-/// same frame (a fill) are gone through, placed together.
+/// same frame into the same fluid (a fill) are gone through, placed
+/// together.
 fn push_displaced_fluid(
     mut sim: ResMut<FluidSim>,
     mut stats: ResMut<FluidStats>,
     mut cells: WorldCells,
 ) {
-    let placed = std::mem::take(&mut sim.edited);
     let displaced = std::mem::take(&mut sim.displaced);
+    // Each fluid's voxels blocks took the place of, together: what's
+    // pushed up a stack goes through them.
+    let mut placed: std::collections::HashMap<
+        BlockState,
+        bevy::platform::collections::HashSet<IVec3>,
+    > = default();
+    for &(pos, fluid, _) in &displaced {
+        placed.entry(fluid).or_default().insert(pos);
+    }
     for (pos, fluid, amount) in displaced {
-        let deleted = fluid_displaced(&mut cells, &mut sim.sim, pos, fluid, amount, &placed);
+        let deleted = fluid_displaced(
+            &mut cells,
+            &mut sim.sim,
+            pos,
+            fluid,
+            amount,
+            &placed[&fluid],
+        );
         stats.pushed_aside += (amount - deleted) as u64;
         stats.deleted += deleted as u64;
     }
@@ -1297,6 +1308,41 @@ mod tests {
             assert_eq!(total(&app, 8, 9), before, "none lost");
             let risen: u32 = (6..=9).map(|y| layer(&app, 8, y)).sum();
             assert_eq!(risen, 5000, "the pond rose by the pillar");
+        }
+    }
+
+    /// A block placed in a sealed, flooded room has nowhere for its water:
+    /// it's deleted, never pushed out through the roof, even with the roof
+    /// above it changed the same frame, or a column of blocks set at once
+    /// from the floor up through the roof.
+    #[test]
+    fn a_sealed_rooms_water_never_climbs_through_its_roof() {
+        let column = |top: i32| (1..=top).map(|y| IVec3::new(3, y, 3)).collect::<Vec<_>>();
+        for case in ["roof changed", "column through"] {
+            let mut app = app();
+            app.add_systems(Update, displacing().before(wake_around_edits));
+            // Flooded 4 deep, a roof at 5, open air over it.
+            let mut chunk = pond(6, 4, 0);
+            for x in 1..=6 {
+                for z in 1..=6 {
+                    for y in 6..=9 {
+                        chunk.set_at(IVec3::new(x, y, z), BlockState::AIR);
+                    }
+                }
+            }
+            insert_chunk(&mut app, IVec3::ZERO, chunk);
+            run(&mut app, 0.5);
+            if case == "roof changed" {
+                place(&mut app, vec![IVec3::new(3, 1, 3)], block("stone"));
+                place(&mut app, vec![IVec3::new(3, 5, 3)], block("cobblestone"));
+            } else {
+                place(&mut app, column(7), block("glass"));
+            }
+            run(&mut app, 4.0);
+            let above: u32 = (6..=9).map(|y| layer(&app, 6, y)).sum();
+            let stats = app.world().resource::<FluidStats>().clone();
+            assert_eq!(above, 0, "{case}: none above the roof");
+            assert_eq!(stats.pushed_aside, 0, "{case}");
         }
     }
 

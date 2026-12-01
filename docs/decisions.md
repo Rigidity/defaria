@@ -3276,14 +3276,18 @@ voxels beside the block were full):
    channel, and fewer across open water.
 2. Only what nothing within that reach has room for goes up the stack the
    block was placed in (#177): through the voxels of the fluid above it
-   (and blocks placed the same frame, as a pillar set at once, even out
-   of the water), at most `STACK_REACH` (64), to the stack's top, a stone
+   (and blocks placed into the same fluid the same frame, as a pillar
+   set at once), at most `STACK_REACH` (64), to the stack's top, a stone
    dropped in a full glass pushing the water over the rim. At the top it
    goes sideways first, as in 1, on the top's level, then into the open
    voxel over it and sideways from there, so what a pillar set at once
-   pushes up spreads rather than piling into one column. Never through a
-   wall: a capped shaft's water doesn't come out beside the cap. So a
-   block costs at most two sideways searches and a climb. Levelling then
+   pushes up spreads rather than piling into one column; a top capped by
+   a block (the pillar's own, out of the water) puts it in the open
+   voxels over the fluid beside it, reached through that fluid. Never
+   through a wall: a sealed room's water doesn't come out through its
+   roof, even one changed the same frame (climbing through every block
+   edited that frame let it). So a block costs a few searches of a
+   bounded size and a climb. Levelling then
    spreads it over the body: a block placed deep in a pond raises its
    surface by what it took. Then the voxel below.
 3. What none of those has room for (a full, sealed shaft, or a stack

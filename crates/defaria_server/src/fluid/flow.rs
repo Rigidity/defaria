@@ -297,9 +297,9 @@ pub const PUSH_REACH: usize = 64;
 /// the pond. Then into the cell below. It's outside any step, the one
 /// place flow loses fluid: returns what had nowhere to go (a full, sealed
 /// shaft), which is lost, and the cells it went into. `placed` are the
-/// blocks placed with this one, which it goes up through. At most two
-/// sideways searches and a climb, so a block costs the same however big
-/// the body.
+/// blocks placed into `kind` with this one, which it goes up through. A
+/// few searches of a bounded size and a climb, so a block costs the same
+/// however big the body.
 pub fn push_aside(
     cells: &mut impl Cells,
     pos: IVec3,
@@ -315,13 +315,16 @@ pub fn push_aside(
     push.sideways(cells, pos);
     // Up the stack the block was placed in, to its top: the stack keeps
     // its fluid and its surface rises, and levelling spreads that over
-    // the body it's part of. (Through the blocks placed with it, as a
-    // pillar set at once is.) At the top, what it has no room for goes
-    // sideways on its level, as above, then up into the open cell over it
-    // and sideways from there.
+    // the body it's part of. (Through the blocks placed with it into the
+    // same fluid, as a pillar set at once is.) At the top, what it has no
+    // room for goes sideways on its level, as above, then up into the open
+    // cell over it and sideways from there; or, if the top is capped (by a
+    // pillar's own blocks out of the water), up beside it, through the
+    // fluid on its level. Never through a wall.
     let through = |cells: &dyn CellView, at: IVec3| {
         matches!(cells.cell(at), Some(Cell::Fluid(k, ..)) if k == kind) || placed.contains(&at)
     };
+    let mut top = pos;
     for up in 1..=STACK_REACH as i32 {
         if push.left == 0 {
             break;
@@ -335,11 +338,13 @@ pub fn push_aside(
         if !through(cells, at) {
             break;
         }
+        top = at;
         if !through(cells, at + IVec3::Y) {
             // The stack's top, full, as a pond full to its brim is.
             push.sideways(cells, at);
         }
     }
+    push.up_beside(cells, top);
     push.give(cells, pos - IVec3::Y, push.left);
     (push.left, push.into)
 }
@@ -354,6 +359,17 @@ pub const STACK_REACH: usize = 64;
 /// with room but none of it ends the way), at most [`PUSH_REACH`] cells
 /// looked at; each ring with its room, least first.
 fn sideways(cells: &impl CellView, pos: IVec3, kind: BlockState) -> Vec<Vec<(u16, IVec3)>> {
+    reach(cells, pos, kind, IVec3::ZERO)
+}
+
+/// [`sideways`], but the cells with room looked for are `offset` from
+/// those reached on `pos`'s level (above them, for [`IVec3::Y`]).
+fn reach(
+    cells: &impl CellView,
+    pos: IVec3,
+    kind: BlockState,
+    offset: IVec3,
+) -> Vec<Vec<(u16, IVec3)>> {
     let mut seen = HashSet::from([pos]);
     let mut frontier = vec![pos];
     let mut looked = 0;
@@ -372,8 +388,16 @@ fn sideways(cells: &impl CellView, pos: IVec3, kind: BlockState) -> Vec<Vec<(u16
                 }
                 looked += 1;
                 let cell = cells.cell(cell_pos);
-                if let Some(room) = room(kind, cell) {
-                    ring.push((room, cell_pos));
+                let target = cell_pos + offset;
+                let room_there = if offset == IVec3::ZERO {
+                    room(kind, cell)
+                } else if matches!(cell, Some(Cell::Fluid(k, ..)) if k == kind) {
+                    room(kind, cells.cell(target))
+                } else {
+                    None
+                };
+                if let Some(room) = room_there {
+                    ring.push((room, target));
                 }
                 if matches!(cell, Some(Cell::Fluid(k, ..)) if k == kind) {
                     next.push(cell_pos);
@@ -397,6 +421,25 @@ struct Push {
 }
 
 impl Push {
+    /// Puts what's left in the cells with room just above those of `kind`
+    /// on `pos`'s level, reached from it through them, nearest first (see
+    /// [`sideways`]): over a stack's top capped by a block, the surface
+    /// beside it.
+    fn up_beside(&mut self, cells: &mut impl Cells, pos: IVec3) {
+        if self.left == 0 {
+            return;
+        }
+        for ring in reach(cells, pos, self.kind, IVec3::Y) {
+            for (i, &(_, at)) in ring.iter().enumerate() {
+                let share = self.left.div_ceil((ring.len() - i) as u16);
+                self.give(cells, at, share);
+            }
+            if self.left == 0 {
+                break;
+            }
+        }
+    }
+
     /// Puts what's left in the cells with room on `pos`'s level, nearest
     /// first, those the same distance sharing it (see [`sideways`]).
     fn sideways(&mut self, cells: &mut impl Cells, pos: IVec3) {
