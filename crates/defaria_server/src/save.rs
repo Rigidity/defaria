@@ -16,6 +16,11 @@
 //! in memory instead: edits
 //! survive their chunks unloading but not the game closing. Headless runs
 //! use one, so scenarios always start from the same world.
+//!
+//! Each saved chunk's surface leaf (where the sky stops in its columns,
+//! `light::surface`) is kept beside it, worked out when it's encoded, so
+//! the surface tracker reads a saved chunk's ([`WorldStore::leaf`])
+//! without decoding it.
 
 pub mod chunk;
 pub mod player;
@@ -27,11 +32,16 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use chunk::StateNames;
 use defaria_core::save::{REGIONS_DIR, write_atomically};
-use defaria_core::{content::Content, world::Chunk};
+use defaria_core::{content::Content, light::LightTable, world::Chunk};
+
+use crate::light::surface::Leaf;
 
 /// A chunk as the store holds it.
 #[derive(Debug, Clone)]
@@ -47,6 +57,9 @@ struct Region {
     /// Whether its file (if any) has been read into `chunks`.
     read: bool,
     chunks: HashMap<u16, Stored>,
+    /// The surface leaves of the chunks kept as blobs, but for those with
+    /// no stop.
+    leaves: HashMap<u16, Leaf>,
     /// Whether it holds saves its file doesn't have yet.
     dirty: bool,
     /// Whether its file mustn't be written: it couldn't be read, or holds
@@ -60,16 +73,63 @@ pub struct WorldStore {
     /// The `regions` folder, or `None` to keep everything in memory.
     regions_dir: Option<PathBuf>,
     names: StateNames,
+    /// What the surface leaves are worked out with.
+    table: LightTable,
     regions: Mutex<HashMap<IVec3, Arc<Mutex<Region>>>>,
+    /// The regions whose files were there when the store opened.
+    on_disk: HashSet<IVec3>,
 }
 
 impl WorldStore {
     /// A store for the world in `folder`, or in memory for `None`.
     pub fn new(folder: Option<&Path>, content: &Content) -> Self {
+        let regions_dir = folder.map(|folder| folder.join(REGIONS_DIR));
+        let on_disk = (regions_dir.as_deref())
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| region::parse_file_name(entry.ok()?.file_name().to_str()?))
+            .collect();
         Self {
-            regions_dir: folder.map(|folder| folder.join(REGIONS_DIR)),
+            regions_dir,
             names: StateNames::new(content),
+            table: LightTable::new(content),
             regions: default(),
+            on_disk,
+        }
+    }
+
+    /// The heights (region coordinates) of the regions saved in the
+    /// column of regions at `column` (`x` and `z`), on disk or since the
+    /// store opened, highest first.
+    pub fn saved_regions_in(&self, column: IVec2) -> Vec<i32> {
+        let held = self.regions.lock().unwrap();
+        let mut ys: Vec<i32> = (self.on_disk.iter())
+            .chain(held.keys())
+            .filter(|region| region.xz() == column)
+            .map(|region| region.y)
+            .collect();
+        ys.sort_unstable_by_key(|&y| std::cmp::Reverse(y));
+        ys.dedup();
+        ys
+    }
+
+    /// The surface leaf of the saved chunk at `coord`, or `None` if it's
+    /// never been saved (or its region can't be read).
+    pub fn leaf(&self, coord: IVec3) -> Option<Leaf> {
+        let (region, index) = region::split(coord);
+        if self.regions_dir.is_some()
+            && !self.on_disk.contains(&region)
+            && !self.regions.lock().unwrap().contains_key(&region)
+        {
+            // Nothing saved there: don't hold an empty region for it.
+            return None;
+        }
+        let region = self.region(region);
+        let region = region.lock().unwrap();
+        match region.chunks.get(&index)? {
+            Stored::Chunk(chunk, _) => Some(Leaf::of(chunk, &self.table)),
+            Stored::Blob(_) => Some(region.leaves.get(&index).cloned().unwrap_or(Leaf::EMPTY)),
         }
     }
 
@@ -86,15 +146,15 @@ impl WorldStore {
             let mut guard = region.lock().unwrap();
             if !guard.read {
                 guard.read = true;
-                (guard.chunks, guard.read_only) = self.read_region(coord);
+                (guard.chunks, guard.leaves, guard.read_only) = self.read_region(coord);
             }
         }
         region
     }
 
-    /// Reads a region's file: its chunks, and whether the file mustn't be
-    /// written.
-    fn read_region(&self, coord: IVec3) -> (HashMap<u16, Stored>, bool) {
+    /// Reads a region's file: its chunks and their leaves, and whether the
+    /// file mustn't be written.
+    fn read_region(&self, coord: IVec3) -> (HashMap<u16, Stored>, HashMap<u16, Leaf>, bool) {
         let Some(dir) = &self.regions_dir else {
             return default();
         };
@@ -109,7 +169,7 @@ impl WorldStore {
                     "can't read {} ({error}); this part of the world won't be saved",
                     path.display()
                 );
-                return (default(), true);
+                return (default(), default(), true);
             }
         };
         if region::is_newer(&data) {
@@ -118,10 +178,10 @@ impl WorldStore {
                  won't be saved, so it isn't lost",
                 path.display()
             );
-            return (default(), true);
+            return (default(), default(), true);
         }
         match region::decode(&data) {
-            Ok(chunks) => {
+            Ok((chunks, leaves)) => {
                 // Checked here, not as each chunk loads, so it holds every
                 // time the region is read.
                 let newer = chunks.values().any(|blob| chunk::is_newer(blob));
@@ -136,7 +196,7 @@ impl WorldStore {
                     .into_iter()
                     .map(|(index, blob)| (index, Stored::Blob(blob.into())))
                     .collect();
-                (chunks, newer)
+                (chunks, leaves, newer)
             }
             Err(error) => {
                 // Keep the broken file for whoever wants to rescue it,
@@ -160,7 +220,7 @@ impl WorldStore {
                 );
                 if let Err(error) = std::fs::rename(&path, &backup) {
                     error!("can't move it, so this part of the world won't be saved: {error}");
-                    return (default(), true);
+                    return (default(), default(), true);
                 }
                 default()
             }
@@ -197,6 +257,7 @@ impl WorldStore {
         region
             .chunks
             .insert(index, Stored::Chunk(Arc::new(chunk), ticks));
+        region.leaves.remove(&index);
         region.dirty = true;
     }
 
@@ -243,31 +304,36 @@ impl WorldStore {
         };
         // Encode without the lock, so saving and loading chunks in this
         // region (on the main thread, and loading tasks) don't wait.
-        let encoded: Vec<(u16, Arc<Chunk>, Arc<[u8]>)> = unencoded
+        let encoded: Vec<(u16, Arc<Chunk>, Arc<[u8]>, Leaf)> = unencoded
             .into_iter()
             .map(|(index, chunk, ticks)| {
                 let blob = chunk::encode(&chunk, ticks, &self.names).into();
-                (index, chunk, blob)
+                let leaf = Leaf::of(&chunk, &self.table);
+                (index, chunk, blob, leaf)
             })
             .collect();
         while_encoding();
-        let (path, blobs) = {
+        let (path, blobs, leaves) = {
             let mut region = region.lock().unwrap();
-            for (index, chunk, blob) in encoded {
+            let region = &mut *region;
+            for (index, chunk, blob, leaf) in encoded {
                 // Unless it was saved again while this was encoding.
                 if let Some(Stored::Chunk(current, _)) = region.chunks.get(&index)
                     && Arc::ptr_eq(current, &chunk)
                 {
                     region.chunks.insert(index, Stored::Blob(blob));
+                    region.leaves.insert(index, leaf);
                 }
             }
             // What was saved meanwhile (rarely anything) is encoded here;
             // the region is dirty again, so it's written again too.
-            for stored in region.chunks.values_mut() {
+            for (&index, stored) in region.chunks.iter_mut() {
                 if let Stored::Chunk(chunk, ticks) = stored {
+                    region.leaves.insert(index, Leaf::of(chunk, &self.table));
                     *stored = Stored::Blob(chunk::encode(chunk, *ticks, &self.names).into());
                 }
             }
+            region.leaves.retain(|_, leaf| !leaf.is_empty());
             let Some(dir) = &self.regions_dir else {
                 return false;
             };
@@ -279,12 +345,16 @@ impl WorldStore {
                     Stored::Chunk(..) => unreachable!("encoded above"),
                 })
                 .collect();
-            (dir.join(region::file_name(coord)), blobs)
+            (
+                dir.join(region::file_name(coord)),
+                blobs,
+                region.leaves.clone(),
+            )
         };
         // Write without holding the lock, so loads from this region don't
         // wait on the disk.
         let result = std::fs::create_dir_all(path.parent().unwrap())
-            .and_then(|()| write_atomically(&path, &region::encode(&blobs)));
+            .and_then(|()| write_atomically(&path, &region::encode(&blobs, &leaves)));
         match result {
             Ok(()) => true,
             Err(error) => {
@@ -472,7 +542,7 @@ mod tests {
         store.flush();
         let path = folder.join("regions/r.0.0.0.dfr");
         let mut newer = std::fs::read(&path).unwrap();
-        newer[4] = 2;
+        newer[4] = region::REGION_FORMAT as u8 + 1;
         std::fs::write(&path, &newer).unwrap();
 
         let store = WorldStore::new(Some(&folder), fixture());
@@ -528,9 +598,9 @@ mod tests {
         store.save(b, chunk_with(block("lamp")), 0);
         store.flush();
         let path = folder.join("regions/r.0.0.0.dfr");
-        let mut chunks = region::decode(&std::fs::read(&path).unwrap()).unwrap();
+        let (mut chunks, leaves) = region::decode(&std::fs::read(&path).unwrap()).unwrap();
         chunks.get_mut(&0).unwrap()[0] = chunk::CHUNK_FORMAT + 1;
-        let newer = region::encode(&chunks);
+        let newer = region::encode(&chunks, &leaves);
         std::fs::write(&path, &newer).unwrap();
 
         let store = WorldStore::new(Some(&folder), fixture());

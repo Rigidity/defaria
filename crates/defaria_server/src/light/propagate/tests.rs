@@ -51,7 +51,7 @@ impl TestWorld {
         Self::with_sky(AssumeOpenSky)
     }
 
-    fn with_sky(sky: impl OutsideSky) -> Self {
+    fn with_sky(sky: impl OutsideSky + 'static) -> Self {
         Self {
             chunks: default(),
             sky: Arc::new(sky),

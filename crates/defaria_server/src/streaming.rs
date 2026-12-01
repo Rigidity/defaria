@@ -5,10 +5,10 @@
 //! of chunks around each [`ChunkLoader`] (the local player has one, at its eyes): every
 //! chunk within [`StreamingSettings::radius`] chunks sideways and from
 //! [`StreamingSettings::below`] chunks below to
-//! [`StreamingSettings::above`] above. Both matter: what's below is the
-//! ground you look down at from the air, and what's above is all the sky
-//! light can see (see `light::sky`), so a cave reaching higher than that
-//! is lit as if open. Chunks are loaded nearest first, and chunks that end up
+//! [`StreamingSettings::above`] above. What's above what's loaded still
+//! shades it: the surface tracker (`light::surface`), which the world's
+//! [`Sky`] is, knows where the sky stops in every column, loaded or not.
+//! Chunks are loaded nearest first, and chunks that end up
 //! further out than that plus [`StreamingSettings::unload_margin`] are
 //! saved and unloaded, the furthest first and spread over frames (see
 //! [`StreamingSettings::unload_frames`]): taking away a chunk's light
@@ -55,7 +55,11 @@ use defaria_core::streaming::{Reach, StreamingSettings, StreamingStatus, Streami
 
 use crate::{
     block_entity::{BlockEntityChanged, BlockEntitySystems, ChunkSaver},
-    light::{LightQueue, Prelit, light_alone, sky::Sky},
+    light::{
+        LeafAtLoad, LightQueue, Prelit, Surface, light_alone,
+        sky::{Sky, SkyAtLoad, SkyMask, Snapshot},
+        surface::{Leaf, SurfaceTracker},
+    },
     save::{WorldStore, region},
     worldgen::{Terrain, TerrainSettings},
 };
@@ -319,6 +323,10 @@ struct LoadedChunk {
 struct NewChunk {
     chunk: Chunk,
     light: ChunkLight,
+    /// The outside sky's answers its light was worked out with.
+    sky: SkyMask,
+    /// Its surface leaf.
+    leaf: Leaf,
     /// If it came from the save, the world's time it was simulated until.
     simulated_until: Option<u64>,
 }
@@ -395,7 +403,6 @@ fn open_world(
     mut settings: ResMut<TerrainSettings>,
     mut content: ResMut<Content>,
     light: Res<LightTable>,
-    sky: Res<Sky>,
 ) {
     // Chunks generated without a planet would be saved as air for good,
     // so a world isn't saved unless one loaded. A new world is on the
@@ -435,11 +442,23 @@ fn open_world(
     });
     let planet = content.planet();
     let time = time.or(planet.map(|planet| planet.sky.start_ticks()));
+    let store = Arc::new(WorldStore::new(folder.as_deref(), &content));
+    let terrain = planet.map(|planet| Arc::new(Terrain::new(settings.seed, planet)));
+    let light = Arc::new(light.clone());
+    // Where the sky stops, loaded or not: the light's outside sky.
+    let surface = Arc::new(SurfaceTracker::new(
+        store.clone(),
+        terrain.clone(),
+        light.clone(),
+    ));
+    let sky = Sky(surface.clone());
+    commands.insert_resource(sky.clone());
+    commands.insert_resource(Surface(surface));
     commands.insert_resource(WorldSource {
-        store: Arc::new(WorldStore::new(folder.as_deref(), &content)),
-        terrain: planet.map(|planet| Arc::new(Terrain::new(settings.seed, planet))),
-        light: Arc::new(light.clone()),
-        sky: sky.clone(),
+        store,
+        terrain,
+        light,
+        sky,
         folder,
     });
     commands.insert_resource(WorldTime {
@@ -615,12 +634,23 @@ fn load_chunk(source: &WorldSource, coord: IVec3) -> NewChunk {
             (chunk, None)
         }
     };
-    let light = light_alone(&[(coord, &chunk)], &source.light, &*source.sky)
+    // The outside sky's answers are taken once, and the chunk lit by
+    // them, so the ones that change before it spawns are put right then.
+    let sky = SkyMask::of(&*source.sky, coord);
+    let snapshot = Snapshot {
+        chunk: coord,
+        mask: sky,
+        sky: &*source.sky,
+    };
+    let light = light_alone(&[(coord, &chunk)], &source.light, &snapshot)
         .pop()
         .expect("one chunk in, one light out");
+    let leaf = Leaf::of(&chunk, &source.light);
     NewChunk {
         chunk,
         light,
+        sky,
+        leaf,
         simulated_until,
     }
 }
@@ -661,7 +691,13 @@ fn spawn_loaded_chunks(
         if chunks.loaded.contains_key(&coord) {
             continue;
         }
-        let extra = (new.light, Prelit, AwaitingNeighbours);
+        let extra = (
+            new.light,
+            Prelit,
+            SkyAtLoad(new.sky),
+            LeafAtLoad(new.leaf),
+            AwaitingNeighbours,
+        );
         let entity = spawn_chunk(&mut commands, &mut map, ChunkCoord(coord), new.chunk, extra);
         if let Some(ticks) = new.simulated_until {
             // Never after now: after a crash, a chunk can have been
@@ -1252,23 +1288,19 @@ mod tests {
     }
 
     /// Streaming isn't settled until the light of the chunks it spawned
-    /// last has spread, the next frame: here a roof's chunk spawns on the
+    /// last has spread, the next frame: here a lamp's chunk spawns on the
     /// same frame as every other, the last, and the moment streaming says
-    /// it's settled the roof already shades what's under it. Loads are
+    /// it's settled the lamp already lights what's beside it. Loads are
     /// finished before each frame, so the last frame always spawns
     /// something, however fast the machine is.
     #[test]
     fn settled_includes_the_light_of_the_last_chunks_spawned() {
         let mut app = app(None, Vec3::new(8.0, 20.5 * 16.0, 8.0));
-        for x in 0..16 {
-            for z in 0..16 {
-                set(&mut app, IVec3::new(x, 22 * 16 + 8, z), block("stone"));
-            }
-        }
-        let (probe, local) = (IVec3::new(0, 18, 0), IVec3::new(8, 12, 8));
-        let sky = |app: &App| light(app, probe).at(local).sky();
+        set(&mut app, IVec3::new(8, 22 * 16 + 1, 8), block("red_lamp"));
+        let (probe, local) = (IVec3::new(0, 21, 0), IVec3::new(8, 14, 8));
+        let red = |app: &App| light(app, probe).at(local).block()[0];
         move_loader(&mut app, Vec3::new(8.0, 17.5 * 16.0, 8.0));
-        assert_eq!(sky(&app), MAX_LIGHT);
+        assert_eq!(red(&app), 0, "the lamp's chunk unloaded");
         app.world_mut()
             .resource_mut::<StreamingSettings>()
             .spawns_per_frame = 1000;
@@ -1288,34 +1320,108 @@ mod tests {
             frames += 1;
             assert!(frames < SETTLE_TIMEOUT_FRAMES, "never settled");
         }
-        assert!(sky(&app) < MAX_LIGHT, "the roof's light hadn't spread");
+        assert!(red(&app) > 0, "the lamp's light hadn't spread");
     }
 
-    /// Flying up and down moves where the sky comes in: a roof that's
-    /// loaded shades what's under it, and once it's out of reach what's
-    /// under it is lit again, since nothing is known above what's loaded.
-    /// See `docs/decisions.md`.
-    #[test]
-    fn the_sky_comes_in_above_whatever_is_loaded() {
-        // High in the air, with no terrain about.
-        let mut app = app(None, Vec3::new(8.0, 20.5 * 16.0, 8.0));
-        // A roof over the whole of chunk column (0, 0), in chunk 22.
+    /// A roof over the whole of chunk column (0, 0), in chunk 22, high in
+    /// the air with no terrain about.
+    fn build_roof(app: &mut App) {
         for x in 0..16 {
             for z in 0..16 {
-                set(&mut app, IVec3::new(x, 22 * 16 + 8, z), block("stone"));
+                set(app, IVec3::new(x, 22 * 16 + 8, z), block("stone"));
             }
         }
-        // Halfway between the roof's edges, in chunk 18.
-        let (probe, local) = (IVec3::new(0, 18, 0), IVec3::new(8, 12, 8));
-        let sky = |app: &App| light(app, probe).at(local).sky();
-        assert!(sky(&app) < MAX_LIGHT, "shaded: {}", sky(&app));
+    }
+
+    /// Halfway between the roof's edges, in chunk 18: its sky light.
+    fn under_roof(app: &App) -> u8 {
+        light(app, IVec3::new(0, 18, 0))
+            .at(IVec3::new(8, 12, 8))
+            .sky()
+    }
+
+    /// A roof shades what's under it whether it's loaded or not: the
+    /// surface tracker knows it's there. See `light::surface`.
+    #[test]
+    fn a_roof_shades_whats_under_it_unloaded() {
+        let mut app = app(None, Vec3::new(8.0, 20.5 * 16.0, 8.0));
+        build_roof(&mut app);
+        assert!(under_roof(&app) < MAX_LIGHT, "shaded: {}", under_roof(&app));
         // Down, so the roof unloads but the probe doesn't.
         move_loader(&mut app, Vec3::new(8.0, 17.5 * 16.0, 8.0));
         assert_eq!(get(&mut app, IVec3::new(8, 22 * 16 + 8, 8)), None);
-        assert_eq!(sky(&app), MAX_LIGHT);
-        // Back up: shaded again.
-        move_loader(&mut app, Vec3::new(8.0, 20.5 * 16.0, 8.0));
-        assert!(sky(&app) < MAX_LIGHT);
+        assert!(under_roof(&app) < MAX_LIGHT, "lit: {}", under_roof(&app));
+        // Away and back from somewhere else: still shaded, the roof
+        // having loaded from the save, not the tracker's memory.
+        move_loader(&mut app, Vec3::new(8.0 + 30.0 * 16.0, 17.5 * 16.0, 8.0));
+        move_loader(&mut app, Vec3::new(8.0, 17.5 * 16.0, 8.0));
+        assert!(under_roof(&app) < MAX_LIGHT);
+    }
+
+    /// The same after the game restarts: the roof never loads, and the
+    /// save's record of where the sky stops shades what's under it.
+    #[test]
+    fn a_saved_roof_shades_whats_under_it_after_a_restart() {
+        let folder = temp_folder("saved-roof");
+        let mut first = app(Some(&folder), Vec3::new(8.0, 20.5 * 16.0, 8.0));
+        build_roof(&mut first);
+        first.world_mut().write_message(AppExit::Success);
+        first.update();
+        drop(first);
+        let again = app(Some(&folder), Vec3::new(8.0, 17.5 * 16.0, 8.0));
+        assert!(
+            under_roof(&again) < MAX_LIGHT,
+            "lit: {}",
+            under_roof(&again)
+        );
+    }
+
+    /// A roof built by someone else, far above what's loaded around the
+    /// player, shades the chunks at the top of the player's area as it
+    /// goes up, and lights them again when it's taken down.
+    #[test]
+    fn building_above_whats_loaded_shades_it() {
+        let mut app = app(None, Vec3::new(8.0, 17.5 * 16.0, 8.0));
+        // The top of what's loaded, chunk 19.
+        let probe = |app: &App| {
+            light(app, IVec3::new(0, 19, 0))
+                .at(IVec3::new(8, 15, 8))
+                .sky()
+        };
+        assert_eq!(probe(&app), MAX_LIGHT);
+        let builder = spawn_patch(&mut app, IVec3::new(0, 40, 0));
+        load_all(&mut app, &patch(IVec3::new(0, 40, 0)));
+        let roof = |app: &mut App, state| {
+            for x in 0..16 {
+                for z in 0..16 {
+                    set(app, IVec3::new(x, 40 * 16 + 8, z), state);
+                }
+            }
+            crate::testing::settle_light(app);
+        };
+        roof(&mut app, block("stone"));
+        assert!(probe(&app) < MAX_LIGHT, "lit: {}", probe(&app));
+        roof(&mut app, BlockState::AIR);
+        assert_eq!(probe(&app), MAX_LIGHT);
+        app.world_mut().despawn(builder);
+    }
+
+    /// A shaft dug from deep underground up to the top of what's loaded
+    /// isn't lit by the sky: the rock above it, never loaded, stops it.
+    #[test]
+    fn a_shaft_to_the_top_of_whats_loaded_stays_dark() {
+        let mut app = app(None, Vec3::new(8.0, -30.5 * 16.0, 8.0));
+        // Chunks -33 to -29 are loaded.
+        for y in -33 * 16..-28 * 16 {
+            set(&mut app, IVec3::new(8, y, 8), BlockState::AIR);
+        }
+        crate::testing::settle_light(&mut app);
+        for chunk in -33..=-29 {
+            let sky = light(&app, IVec3::new(0, chunk, 0))
+                .at(IVec3::new(8, 15, 8))
+                .sky();
+            assert_eq!(sky, 0, "chunk {chunk}");
+        }
     }
 
     /// The chunks a patch loader of reach 1 in chunk `center` loads: 5

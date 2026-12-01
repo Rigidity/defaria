@@ -801,8 +801,10 @@ relative path.
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`
-  decides where sky light comes in above the loaded chunks; see
-  `docs/decisions.md`.
+  decides where sky light comes in above the loaded chunks, from the
+  surface tracker (`light/surface.rs`: where the sky stops in every
+  column, loaded or not, kept from the loaded chunks, the save's region
+  files and the generator); see `docs/decisions.md`.
 - `crates/defaria_server/src/block_entity.rs` (and `crates/defaria_server/src/block_entity/`): block entities, the
   data a voxel keeps beyond its state (`BlockEntity`, under the chunk's
   entity while it's loaded). Features add parts with

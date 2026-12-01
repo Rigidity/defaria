@@ -1,0 +1,31 @@
+# What's above the loaded chunks still shades them (the surface tracker,
+# light/surface.rs): a platform built high above the hills shades the
+# ground once it's gone out of reach, and a shaft dug from deep underground
+# up to the top of what's loaded stays dark under the rock above it.
+# Run: cargo headless scenarios/sky-shade.txt
+mods test-mods                     # the engine's test content
+wait 5
+camera 8.5 100 72.5 0 -30          # above the hills, looking north
+settle
+screenshot target/scenarios/sky-shade/0-open-sky.png
+wait 1
+
+camera 8.5 200 8.5 0 -90           # up high, where a platform at 320 loads
+settle
+fill -40 320 -40 56 320 56 stone   # 97 blocks across
+wait 2
+camera 8.5 100 72.5 0 -30          # back down: the platform is out of reach
+settle
+screenshot target/scenarios/sky-shade/1-platform-shade.png
+wait 1
+
+# Deep underground: a room with a lamp, and a shaft from it up to the top
+# of what's loaded (chunk -13 here, up to y -193). The rock above that
+# never loads, and stops the sky.
+camera 8.5 -398 8.5 0 60
+settle
+fill 3 -403 3 13 -396 13 air       # the room
+fill 7 -396 7 9 -190 9 air         # the shaft, past the top of what's loaded
+fill 3 -402 3 3 -402 3 lamp
+wait 5
+screenshot target/scenarios/sky-shade/2-shaft-from-below.png

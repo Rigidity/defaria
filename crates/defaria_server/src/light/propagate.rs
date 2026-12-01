@@ -286,6 +286,23 @@ impl LightQueue {
         }
     }
 
+    /// The sky from outside the loaded chunks started (`shines`) or
+    /// stopped shining into the top voxel of column `(x, z)` of the
+    /// chunk at `coord`, which has no chunk loaded above it: gives it the
+    /// sky, or takes it away and lets its neighbours spread back in.
+    pub fn outside_sky_changed(&mut self, coord: IVec3, x: i32, z: i32, shines: bool) {
+        let index = Chunk::index_of(IVec3::new(x, CHUNK_SIZE as i32 - 1, z));
+        if shines {
+            self.add(SKY, coord, index, MAX_LIGHT, OUTSIDE | heading(DOWN));
+        } else {
+            self.removals[SKY].entry(coord).or_default().push(Node {
+                index: index as u16,
+                level: 0,
+                flags: CHANGED,
+            });
+        }
+    }
+
     /// The chunk at `coord` has a chunk above it now, so the sky from
     /// outside no longer shines into its top layer: takes it away from
     /// every top voxel it shone into, except where the chunk above passes

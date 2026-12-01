@@ -226,64 +226,79 @@ impl Terrain {
         voxel
     }
 
-    /// Fills one chunk of the world.
-    pub fn chunk(&self, coord: ChunkCoord) -> Chunk {
-        let origin = coord.origin();
+    /// Lays out the chunk column `column` (chunk coordinates): its 16×16
+    /// columns of ground and the structures reaching into it. What every
+    /// chunk of it starts from, and [`Terrain::span`] too.
+    fn plan(&self, column: IVec2) -> Plan {
         let size = CHUNK_SIZE as i32;
+        let origin = column * size;
         // One noise lookup per column, not per voxel, with a column more on
         // each side for telling cliffs.
         let padded = size + 2;
         let surfaces: Vec<f32> = (0..padded * padded)
             .map(|i| {
                 self.shape
-                    .surface(origin.x + i % padded - 1, origin.z + i / padded - 1)
+                    .surface(origin.x + i % padded - 1, origin.y + i / padded - 1)
             })
             .collect();
-        let (min, max) = (origin.xz(), origin.xz() + IVec2::splat(size - 1));
-        let inside =
-            |x: i32, z: i32| IVec2::new(x, z).cmpge(min).all() && IVec2::new(x, z).cmple(max).all();
         let surface =
-            |x: i32, z: i32| surfaces[((z - origin.z + 1) * padded + x - origin.x + 1) as usize];
-        // The chunk's columns, `x` fastest; `index` finds one by world
-        // position.
-        let index = |x: i32, z: i32| ((z - origin.z) * size + x - origin.x) as usize;
+            |x: i32, z: i32| surfaces[((z - origin.y + 1) * padded + x - origin.x + 1) as usize];
         let columns: Vec<Column> = (0..size * size)
-            .map(|i| {
-                let (x, z) = (origin.x + i % size, origin.z + i / size);
-                self.column(x, z, surface)
-            })
+            .map(|i| self.column(origin.x + i % size, origin.y + i / size, surface))
             .collect();
         let lowest = columns.iter().map(|c| c.height).min().unwrap_or(0);
-        let sea = self.blocks.sea.level;
-        let top_height = |x: i32, z: i32| {
-            if inside(x, z) {
-                columns[index(x, z)].top_height(sea)
-            } else {
-                self.column_alone(x, z).top_height(sea)
-            }
+        let mut plan = Plan {
+            origin,
+            columns,
+            structures: Vec::new(),
+            lowest,
         };
-        // The structures reaching in, and how far down any goes.
-        let structures = self.settled(min, max, top_height);
-        let deepest = structures.iter().map(Placed::bottom).min();
+        // The structures reaching in.
+        plan.structures = self.settled(plan.min(), plan.max(), |x, z| plan.top_height(self, x, z));
+        plan
+    }
+
+    /// The trees reaching into a planned chunk column, with its columns
+    /// from the plan.
+    fn trees_in(&self, plan: &Plan) -> Vec<Tree> {
+        self.reaching(plan.min(), plan.max(), |x, z| plan.top_height(self, x, z))
+    }
+
+    /// Below the result's `full_below`, every chunk of the chunk column
+    /// `column` the terrain fills is all its rock (`rock`), and above
+    /// `empty_above` all air: what the surface tracker
+    /// (`light::surface`) asks to skip generating chunks it knows the
+    /// answer for.
+    pub fn span(&self, column: IVec2) -> Span {
+        let plan = self.plan(column);
+        let trees = self.trees_in(&plan);
+        Span {
+            full_below: plan.full_below(&self.blocks),
+            empty_above: plan.top(&trees).max(self.blocks.sea.level - 1),
+            rock: self.blocks.ground.rock,
+        }
+    }
+
+    /// Fills one chunk of the world.
+    pub fn chunk(&self, coord: ChunkCoord) -> Chunk {
+        let origin = coord.origin();
+        let size = CHUNK_SIZE as i32;
+        let plan = self.plan(origin.xz().div_euclid(IVec2::splat(size)));
+        let inside = |x: i32, z: i32| plan.inside(x, z);
+        let Plan {
+            columns,
+            structures,
+            ..
+        } = &plan;
         // Most chunks are all sky or all rock; skip the voxel loop. Trees
         // only fill air, so an all-rock chunk has none, unless a structure
         // sinks into it.
-        if origin.y + size <= lowest - 1 - self.blocks.ground.depth
-            && deepest.is_none_or(|deepest| origin.y + size <= deepest)
-        {
+        if origin.y + size <= plan.full_below(&self.blocks) {
             return Chunk::filled(self.blocks.ground.rock);
         }
         // The trees reaching in, with the columns inside from above.
-        let trees = self.reaching(min, max, top_height);
-        // The cover can stand on the highest column, at its height.
-        let top = columns
-            .iter()
-            .map(|c| c.height)
-            .chain(trees.iter().map(Tree::top))
-            .chain(structures.iter().map(Placed::top))
-            .max()
-            .unwrap_or(0);
-        if origin.y > top && origin.y >= self.blocks.sea.level {
+        let trees = self.trees_in(&plan);
+        if origin.y > plan.top(&trees) && origin.y >= self.blocks.sea.level {
             return Chunk::default();
         }
         let mut chunk = Chunk::default();
@@ -318,7 +333,7 @@ impl Terrain {
             let local = pos - origin;
             (inside(pos.x, pos.z) && (0..size).contains(&local.y)).then_some(local)
         };
-        for structure in &structures {
+        for structure in structures {
             if structure.top() < origin.y || structure.bottom() >= origin.y + size {
                 continue;
             }
@@ -335,6 +350,72 @@ impl Terrain {
             }
         }
         chunk
+    }
+}
+
+/// Where the terrain fills a chunk column from: see [`Terrain::span`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    /// Chunks wholly below this height are all `rock`.
+    pub full_below: i32,
+    /// Chunks wholly above this height are all air.
+    pub empty_above: i32,
+    pub rock: BlockState,
+}
+
+/// A chunk column laid out: see [`Terrain::plan`].
+struct Plan {
+    /// Its first column's world position, `x` and `z`.
+    origin: IVec2,
+    /// Its columns, `x` fastest.
+    columns: Vec<Column>,
+    /// The structures reaching in.
+    structures: Vec<Placed>,
+    /// The lowest of its columns' heights.
+    lowest: i32,
+}
+
+impl Plan {
+    fn min(&self) -> IVec2 {
+        self.origin
+    }
+
+    fn max(&self) -> IVec2 {
+        self.origin + IVec2::splat(CHUNK_SIZE as i32 - 1)
+    }
+
+    fn inside(&self, x: i32, z: i32) -> bool {
+        let at = IVec2::new(x, z);
+        at.cmpge(self.min()).all() && at.cmple(self.max()).all()
+    }
+
+    /// The height trees and structures stand on in the column at
+    /// `(x, z)`, from the plan inside and worked out alone outside.
+    fn top_height(&self, terrain: &Terrain, x: i32, z: i32) -> Option<i32> {
+        let sea = terrain.blocks.sea.level;
+        if self.inside(x, z) {
+            let i = (z - self.origin.y) * CHUNK_SIZE as i32 + x - self.origin.x;
+            self.columns[i as usize].top_height(sea)
+        } else {
+            terrain.column_alone(x, z).top_height(sea)
+        }
+    }
+
+    /// Chunks wholly below this are all rock: under the soil of the
+    /// lowest column, and of any structure sunk into them.
+    fn full_below(&self, blocks: &TerrainBlocks) -> i32 {
+        let deepest = self.structures.iter().map(Placed::bottom).min();
+        (self.lowest - 1 - blocks.ground.depth).min(deepest.unwrap_or(i32::MAX))
+    }
+
+    /// The highest anything stands with `trees`: the columns (the cover
+    /// can stand on the highest, at its height), trees and structures.
+    fn top(&self, trees: &[Tree]) -> i32 {
+        (self.columns.iter().map(|c| c.height))
+            .chain(trees.iter().map(Tree::top))
+            .chain(self.structures.iter().map(Placed::top))
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -625,6 +706,33 @@ mod tests {
                 let step = (terrain.height(nx, nz) - h).abs();
                 assert!(step <= 3, "cliff of {step} at ({x}, {z})");
             }
+        }
+    }
+
+    /// A chunk column's span says truly where its chunks are all rock and
+    /// all air, and isn't far off: the chunks between hold the surface.
+    #[test]
+    fn spans_bound_what_chunks_hold() {
+        let terrain = terrain();
+        let size = CHUNK_SIZE as i32;
+        for column in [IVec2::ZERO, IVec2::new(3, -2), IVec2::new(-40, 17)] {
+            let span = terrain.span(column);
+            assert!(span.full_below < span.empty_above);
+            let low = span.full_below.div_euclid(size) - 1;
+            let high = span.empty_above.div_euclid(size) + 1;
+            for y in low..=high {
+                let coord = ChunkCoord(IVec3::new(column.x, y, column.y));
+                let chunk = terrain.chunk(coord);
+                let origin = y * size;
+                if origin + size <= span.full_below {
+                    assert_eq!(chunk, Chunk::filled(span.rock), "{coord:?}");
+                } else if origin > span.empty_above {
+                    assert_eq!(chunk, Chunk::default(), "{coord:?}");
+                } else {
+                    assert_ne!(chunk, Chunk::filled(span.rock), "{coord:?} in between");
+                }
+            }
+            assert!(high - low < 30, "{span:?}");
         }
     }
 

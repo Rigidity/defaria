@@ -5,18 +5,22 @@
 //! A region file is a small header, a table with one entry per chunk that's
 //! been saved, and the chunks' blobs (from `chunk`) one after another.
 //! Chunks are stored as they are, already compressed, so the table can be
-//! read and a chunk found without touching the others.
+//! read and a chunk found without touching the others. After the blobs
+//! come the chunks' surface leaves (where the sky stops in each of their
+//! columns, see `light::surface`), so the surface tracker reads a saved
+//! chunk's without decoding it.
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::chunk::Reader;
+use crate::light::surface::Leaf;
 
 /// Chunks along each side of a region.
 pub const REGION_SIZE: i32 = 16;
 /// The first bytes of every region file.
 const MAGIC: &[u8; 4] = b"DFRG";
 /// The region file format this build writes.
-pub const REGION_FORMAT: u16 = 1;
+pub const REGION_FORMAT: u16 = 2;
 
 /// The region holding a chunk, and the chunk's index within it.
 pub fn split(chunk: IVec3) -> (IVec3, u16) {
@@ -38,8 +42,17 @@ pub fn file_name(region: IVec3) -> String {
     format!("r.{}.{}.{}.dfr", region.x, region.y, region.z)
 }
 
-/// Writes a region file holding `chunks` (their blobs), by index.
-pub fn encode(chunks: &HashMap<u16, impl AsRef<[u8]>>) -> Vec<u8> {
+/// The region a file in the `regions` folder named by [`file_name`] holds.
+pub fn parse_file_name(name: &str) -> Option<IVec3> {
+    let mut parts = name.strip_prefix("r.")?.strip_suffix(".dfr")?.split('.');
+    let mut next = || parts.next()?.parse().ok();
+    let region = IVec3::new(next()?, next()?, next()?);
+    parts.next().is_none().then_some(region)
+}
+
+/// Writes a region file holding `chunks` (their blobs) and their surface
+/// leaves (none for one with no stop), by index.
+pub fn encode(chunks: &HashMap<u16, impl AsRef<[u8]>>, leaves: &HashMap<u16, Leaf>) -> Vec<u8> {
     let mut indices: Vec<u16> = chunks.keys().copied().collect();
     indices.sort_unstable();
     let header = 4 + 2 + 2 + 4;
@@ -61,6 +74,16 @@ pub fn encode(chunks: &HashMap<u16, impl AsRef<[u8]>>) -> Vec<u8> {
     for &index in &indices {
         out.extend_from_slice(chunks[&index].as_ref());
     }
+    let mut stops: Vec<(&u16, &Leaf)> = leaves
+        .iter()
+        .filter(|&(index, leaf)| chunks.contains_key(index) && !leaf.is_empty())
+        .collect();
+    stops.sort_unstable_by_key(|(index, _)| **index);
+    out.extend_from_slice(&(stops.len() as u32).to_le_bytes());
+    for (index, leaf) in stops {
+        out.extend_from_slice(&index.to_le_bytes());
+        leaf.encode(&mut out);
+    }
     out
 }
 
@@ -70,9 +93,12 @@ pub fn is_newer(data: &[u8]) -> bool {
     data.len() >= 6 && &data[..4] == MAGIC && u16::from_le_bytes([data[4], data[5]]) > REGION_FORMAT
 }
 
-/// Reads a region file written by [`encode`]: each saved chunk's blob, by
-/// index.
-pub fn decode(data: &[u8]) -> Result<HashMap<u16, Vec<u8>>, String> {
+/// A region file's contents: each saved chunk's blob and surface leaf (none
+/// for one with no stop), by index.
+pub type Decoded = (HashMap<u16, Vec<u8>>, HashMap<u16, Leaf>);
+
+/// Reads a region file written by [`encode`].
+pub fn decode(data: &[u8]) -> Result<Decoded, String> {
     let mut reader = Reader::new(data);
     if reader.bytes(4)? != MAGIC {
         return Err("not a region file".into());
@@ -93,6 +119,7 @@ pub fn decode(data: &[u8]) -> Result<HashMap<u16, Vec<u8>>, String> {
         return Err(format!("region lists {count} chunks"));
     }
     let mut chunks = HashMap::with_capacity(count);
+    let mut end = 4 + 2 + 2 + 4 + count * 10;
     for _ in 0..count {
         let index = u16_at(&mut reader)?;
         let offset = u32_at(&mut reader)? as usize;
@@ -104,9 +131,23 @@ pub fn decode(data: &[u8]) -> Result<HashMap<u16, Vec<u8>>, String> {
             .checked_add(len)
             .and_then(|end| data.get(offset..end))
             .ok_or("a chunk runs past the end of the file")?;
+        end = end.max(offset + len);
         chunks.insert(index, blob.to_vec());
     }
-    Ok(chunks)
+    let mut reader = Reader::new(data.get(end..).ok_or("the leaves are missing")?);
+    let stops = u32_at(&mut reader)? as usize;
+    let mut leaves = HashMap::with_capacity(stops.min(capacity));
+    for _ in 0..stops {
+        let index = u16_at(&mut reader)?;
+        if !chunks.contains_key(&index) {
+            return Err(format!("a leaf for chunk {index}, which isn't saved"));
+        }
+        leaves.insert(index, Leaf::decode(&mut reader)?);
+    }
+    if !reader.is_done() {
+        return Err("bytes after the leaves".into());
+    }
+    Ok((chunks, leaves))
 }
 
 fn u16_at(reader: &mut Reader) -> Result<u16, String> {
@@ -136,6 +177,15 @@ mod tests {
             assert_eq!(join(region, index), chunk);
         }
         assert_eq!(file_name(IVec3::new(-1, 3, 0)), "r.-1.3.0.dfr");
+        assert_eq!(parse_file_name("r.-1.3.0.dfr"), Some(IVec3::new(-1, 3, 0)));
+        for name in [
+            "r.1.2.dfr",
+            "r.1.2.3.4.dfr",
+            "r.1.2.3.dfr.tmp",
+            "r.a.2.3.dfr",
+        ] {
+            assert_eq!(parse_file_name(name), None, "{name}");
+        }
     }
 
     #[test]
@@ -144,24 +194,39 @@ mod tests {
             [(0, vec![1, 2, 3]), (4095, vec![9; 300]), (77, vec![])]
                 .into_iter()
                 .collect();
-        let file = encode(&chunks);
-        assert_eq!(decode(&file).unwrap(), chunks);
+        let mut leaf = Leaf::Uniform(16);
+        leaf.set(2, 3, 4);
+        let leaves: HashMap<u16, Leaf> = [(0, Leaf::Uniform(16)), (77, leaf), (4095, Leaf::EMPTY)]
+            .into_iter()
+            .collect();
+        let file = encode(&chunks, &leaves);
+        let (read, read_leaves) = decode(&file).unwrap();
+        assert_eq!(read, chunks);
+        // Empty leaves aren't kept.
+        assert_eq!(read_leaves.len(), 2);
+        assert_eq!(read_leaves[&77], leaves[&77]);
         let empty: HashMap<u16, Vec<u8>> = HashMap::new();
-        assert_eq!(decode(&encode(&empty)).unwrap(), empty);
+        assert_eq!(decode(&encode(&empty, &HashMap::new())).unwrap().0, empty);
     }
 
     #[test]
     fn bad_regions_are_errors_not_panics() {
         let chunks: HashMap<u16, Vec<u8>> = [(5, vec![1, 2, 3])].into_iter().collect();
-        let file = encode(&chunks);
+        let leaves: HashMap<u16, Leaf> = [(5, Leaf::Uniform(3))].into_iter().collect();
+        let file = encode(&chunks, &leaves);
+        assert!(decode(&file[..file.len() - 1]).is_err(), "truncated leaf");
+        let mut extra = file.clone();
+        extra.push(0);
+        assert!(decode(&extra).is_err(), "bytes after the leaves");
         assert!(decode(b"").is_err());
         assert!(decode(b"NOPE\x01\x00\x10\x00\x00\x00\x00\x00").is_err());
-        assert!(decode(&file[..file.len() - 1]).is_err(), "truncated blob");
+        let blobs_only = file.len() - 4 - 2 - 2;
+        assert!(decode(&file[..blobs_only - 1]).is_err(), "truncated blob");
         assert!(decode(&file[..14]).is_err(), "truncated table");
         assert!(!is_newer(&file));
         let mut newer = file.clone();
-        newer[4] = 2;
-        assert!(decode(&newer).unwrap_err().contains("format 2"));
+        newer[4] = 3;
+        assert!(decode(&newer).unwrap_err().contains("format 3"));
         assert!(is_newer(&newer));
         assert!(!is_newer(b"garbage"));
     }

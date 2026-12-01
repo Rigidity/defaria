@@ -371,22 +371,32 @@ terrain generator changes. Edited chunks are also saved every 30 seconds. A
 region file is rewritten whole, to `<name>.tmp` and then renamed over the old
 file, so it's never left half written.
 
-### Region file (`.dfr`), format 1
+### Region file (`.dfr`), format 2
 
 All numbers little-endian.
 
 | Bytes | Field |
 |---|---|
 | 4 | Magic: `DFRG` |
-| 2 | Format: `1` |
+| 2 | Format: `2` |
 | 2 | Region size in chunks along each axis: `16` |
 | 4 | Number of chunks saved, `n` |
 | 10 × `n` | Table, sorted by index: `u16` index, `u32` offset of the chunk's blob from the start of the file, `u32` its length |
 | … | The chunk blobs |
+| 4 | Number of surface leaves, `m` |
+| … | `m` leaves, sorted by index: `u16` index of a saved chunk, then its leaf |
 
 Chunks that aren't in the table have never been saved, and are generated when
 they're loaded. A region file that's damaged is renamed to `<name>.broken`
 (and logged), and the region starts over.
+
+A chunk's **surface leaf** says where the sky stops in each of its 16×16
+columns, for the surface tracker (`crates/defaria_server/src/light/surface.rs`),
+which reads it without decoding the chunk: for each column 0 if nothing in it
+stops full sky light coming straight down, or 1 + the height in the chunk of
+the highest voxel that does. It's a byte `0` and one height for a chunk with
+the same height in every column, or a byte `1` and 256 heights, `x` fastest.
+Saved chunks with no leaf here stop the sky nowhere. Format 1 had no leaves.
 
 ### Chunk blob, format 9
 
