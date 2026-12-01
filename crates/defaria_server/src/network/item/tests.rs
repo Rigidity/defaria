@@ -99,6 +99,8 @@ fn end(group: usize, role: PortRole) -> Endpoint<'static> {
         role,
         filter: None,
         machine: None,
+        at: None,
+        room: None,
     }
 }
 
@@ -453,6 +455,31 @@ fn held(app: &App, at: &[IVec3], item: ItemState) -> u64 {
     count(&groups, item)
 }
 
+/// How many of `item` are in tubes, on their way.
+fn in_tubes(app: &mut App, item: ItemState) -> u64 {
+    app.world_mut()
+        .query::<&transit::Carried>()
+        .iter(app.world())
+        .filter(|carried| carried.stack.item == item)
+        .count() as u64
+}
+
+/// How many of `item` lie in the world, dropped.
+fn dropped(app: &mut App, item: ItemState) -> u64 {
+    app.world_mut()
+        .query::<&crate::dropped_item::DroppedItem>()
+        .iter(app.world())
+        .filter(|dropped| dropped.stack.item == item)
+        .map(|dropped| u64::from(dropped.stack.count))
+        .sum()
+}
+
+/// How many of `item` there are: in the crates at `at`, in tubes and
+/// dropped.
+fn total(app: &mut App, at: &[IVec3], item: ItemState) -> u64 {
+    held(app, at, item) + in_tubes(app, item) + dropped(app, item)
+}
+
 /// A source on a tube that runs to two crates fills both, evenly, at the
 /// tube's rate, exactly: iron tubes 4 items a second, gold ones 6.
 #[test]
@@ -503,11 +530,23 @@ fn fills_two_crates(frame: &str, rate: u64) {
         .unwrap()
         .credit;
     assert!(credit < 1000, "{frame}: {credit}");
-    let start = held(&app, &[a, b], planks());
+    // What's left the source, in the crates or on its way to them.
+    let sent = |app: &mut App| held(app, &[a, b], planks()) + in_tubes(app, planks());
+    let start = sent(&mut app);
     run_ticks(&mut app, 60);
     // Three seconds: three seconds' worth exactly, half to each.
-    let (in_a, in_b) = (held(&app, &[a], planks()), held(&app, &[b], planks()));
-    assert_eq!(in_a + in_b - start, 3 * rate, "{frame}: {in_a} {in_b}");
+    assert_eq!(sent(&mut app) - start, 3 * rate, "{frame}");
+    // Each crate's, with what's on its way to it.
+    let mut bound = |app: &mut App, to: IVec3| {
+        held(app, &[to], planks())
+            + app
+                .world_mut()
+                .query::<&transit::Carried>()
+                .iter(app.world())
+                .filter(|carried| carried.to.is_some_and(|d| d.machine == to))
+                .count() as u64
+    };
+    let (in_a, in_b) = (bound(&mut app, a), bound(&mut app, b));
     assert!(in_a.abs_diff(in_b) <= 1, "{frame}: {in_a} {in_b}");
     // The source is still full.
     assert_eq!(held(&app, &[source], planks()), 9 * 64);
@@ -538,8 +577,8 @@ fn items_are_kept_through_a_split() {
     fill(&mut app, from, ItemStack::new(log, 30));
     for _ in 0..40 {
         app.update();
-        assert_eq!(held(&app, &crates, planks()), 40);
-        assert_eq!(held(&app, &crates, log), 30);
+        assert_eq!(total(&mut app, &crates, planks()), 40);
+        assert_eq!(total(&mut app, &crates, log), 30);
     }
     let at_c = slots(&app, c).total();
     assert!(at_c > 0);
@@ -551,8 +590,8 @@ fn items_are_kept_through_a_split() {
     let at_c = slots(&app, c).total();
     for _ in 0..40 {
         app.update();
-        assert_eq!(held(&app, &crates, planks()), 40);
-        assert_eq!(held(&app, &crates, log), 30);
+        assert_eq!(total(&mut app, &crates, planks()), 40);
+        assert_eq!(total(&mut app, &crates, log), 30);
     }
     assert_eq!(slots(&app, c).total(), at_c);
     assert!(slots(&app, b).total() > at_c);
@@ -661,7 +700,7 @@ fn chained_furnaces_pass_on_what_the_second_cant_use() {
 }
 
 /// A furnace fed by a tube starts smelting on the tick the ore arrives:
-/// items move before recipe machines run.
+/// items move (and arrive) before recipe machines run.
 #[test]
 fn a_tube_fed_furnace_starts_on_the_tick_the_ore_arrives() {
     let mut app = app();
@@ -689,10 +728,10 @@ fn a_tube_fed_furnace_starts_on_the_tick_the_ore_arrives() {
         .resource::<BlockEntities>()
         .get(furnace)
         .unwrap();
-    for _ in 0..20 {
+    for _ in 0..40 {
         app.update();
-        if held(&app, &[ore_crate], ore) == 0 {
-            // The tick it left the crate, the furnace took it in.
+        if held(&app, &[ore_crate], ore) == 0 && in_tubes(&mut app, ore) == 0 {
+            // The tick it came out of the tube, the furnace took it in.
             let progress = app
                 .world()
                 .get::<defaria_core::recipe::RecipeProgress>(entity);

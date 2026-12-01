@@ -346,7 +346,7 @@ fn take_entities(
                         looks.of(*kind, meshes, materials, icons.as_deref())
                 {
                     // Each item its own, lit by where it lies.
-                    if matches!(kind, Kind::Item(_))
+                    if matches!(kind, Kind::Item(_) | Kind::Carried(_))
                         && let Some(own) = materials.get(&material).cloned()
                     {
                         material = materials.add(own);
@@ -422,7 +422,7 @@ impl Looks {
                     })
                     .clone(),
             ),
-            Kind::Item(item) => {
+            Kind::Item(item) | Kind::Carried(item) => {
                 let icon = icons?.get(item)?.clone();
                 let mesh = self
                     .item
@@ -467,7 +467,7 @@ fn light_items(
     };
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
     for (replica, transform, material) in &items {
-        if !matches!(replica.kind, Kind::Item(_)) {
+        if !matches!(replica.kind, Kind::Item(_) | Kind::Carried(_)) {
             continue;
         }
         let voxel = transform.translation.floor().as_ivec3();
@@ -488,6 +488,8 @@ fn light_items(
 
 /// How big a dropped item is drawn, in blocks.
 const ITEM_SIZE: f32 = 0.4;
+/// How big an item in a tube is drawn, against a dropped one.
+const CARRIED_SCALE: f32 = 0.7;
 /// How fast a dropped item turns, in radians a second.
 const ITEM_TURN: f64 = 1.5;
 /// How far a dropped item bobs up and down, in blocks, and how fast, in
@@ -530,7 +532,7 @@ fn play_back(
 /// Where a replica's figure is drawn at `time`: for a player, its body's
 /// middle, turned with its look and lowered as much as its eyes are while
 /// it sneaks; for a dropped item, a little above where it lies, bobbing
-/// and turning.
+/// and turning; for an item in a tube, where it is, smaller.
 fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
     match kind {
         Kind::Item(_) => {
@@ -541,6 +543,14 @@ fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
             let middle = pose.feet + bevy::math::DVec3::Y * (ITEM_SIZE as f64 / 2.0 + bob);
             Transform::from_translation(middle.as_vec3())
                 .with_rotation(Quat::from_rotation_y((time * ITEM_TURN) as f32))
+        }
+        Kind::Carried(_) => {
+            // At the middle of the tube, turning slowly, each its own way
+            // round.
+            let time = time + (id % 997) as f64 * 0.37;
+            Transform::from_translation(pose.feet.as_vec3())
+                .with_rotation(Quat::from_rotation_y((time * ITEM_TURN / 2.0) as f32))
+                .with_scale(Vec3::splat(CARRIED_SCALE))
         }
         Kind::Player => {
             let sink = if pose.crouched {

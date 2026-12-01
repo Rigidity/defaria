@@ -1,5 +1,5 @@
-//! Entities the server shows its clients as they move: players and
-//! dropped items now, mobs later, by one mechanism rather than one per kind.
+//! Entities the server shows its clients as they move: players,
+//! dropped items and items in tubes now, mobs later, by one mechanism rather than one per kind.
 //!
 //! An entity marked [`Replicated`] is sent to each client that has the
 //! chunk it's in: once, reliably, when it comes into the client's range
@@ -46,6 +46,9 @@ pub enum Kind {
     /// A dropped item, of this item state: drawn as its icon, small and
     /// turning.
     Item(crate::content::ItemState),
+    /// An item travelling through tubes, of this item state: drawn as its
+    /// icon, smaller, at the middle of the tube.
+    Carried(crate::content::ItemState),
 }
 
 /// Where a replicated entity is at a moment, and which way it looks.

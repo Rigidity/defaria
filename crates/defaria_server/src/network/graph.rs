@@ -230,6 +230,15 @@ impl Networks {
         self.nodes.get(&pos).map(|node| node.state)
     }
 
+    /// The conduits the one at `pos` is linked to: the next along its
+    /// network, each way it joins.
+    pub fn links(&self, pos: IVec3) -> impl Iterator<Item = IVec3> + '_ {
+        let node = self.nodes.get(&pos);
+        Direction::ALL.into_iter().filter_map(move |side| {
+            (node?.edges[side as usize] == Edge::Link).then(|| pos + side.normal())
+        })
+    }
+
     /// Every conduit, loaded or remembered, and its state.
     pub fn states(&self) -> impl Iterator<Item = (IVec3, BlockState)> + '_ {
         self.nodes.iter().map(|(&pos, node)| (pos, node.state))
