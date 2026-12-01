@@ -188,9 +188,12 @@ fn tanks_show_their_level() {
     let content = fixture();
     let empty = content.default_state("fixture:tank").unwrap();
     let mut held = tank(16000);
-    assert_eq!(gauge::showing(content, empty, &held), empty);
+    assert_eq!(
+        gauge::showing(content, empty, std::slice::from_ref(&held)),
+        empty
+    );
     held.fill(LAVA, 1);
-    let shown = gauge::showing(content, empty, &held);
+    let shown = gauge::showing(content, empty, std::slice::from_ref(&held));
     assert_eq!(
         shown,
         content
@@ -198,7 +201,7 @@ fn tanks_show_their_level() {
             .unwrap()
     );
     held.fill(LAVA, 16000);
-    let full = gauge::showing(content, shown, &held);
+    let full = gauge::showing(content, shown, std::slice::from_ref(&held));
     assert!(
         content
             .state(full)

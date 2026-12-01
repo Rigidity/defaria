@@ -34,6 +34,7 @@
   weight: 2500,
   category: "machines",
   machine: {
+    facing: "facing",
     ports: [
       { faces: ["back"], network: "electric", role: "produce" },
       { faces: ["up"], network: "item", role: "input" },

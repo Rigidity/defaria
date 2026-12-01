@@ -271,6 +271,7 @@ fn active_state_names_the_working_and_idle_states() {
                     facing: ["north", "south", "east", "west"],
                 },
                 machine: {
+                    facing: "facing",
                     ports: [{ faces: ["back"], network: "power", role: "consume" }],
                     energy: { capacity: 10, max_in: 1 },
                     active_state: { lit: "true" },
@@ -355,7 +356,7 @@ fn machine_mistakes_are_reported() {
         ),
         (
             r#"{ ports: [{ faces: ["front"], network: "power", role: "consume" }], energy: { capacity: 1 } }"#,
-            "need a `facing` property",
+            "need the machine's `facing`",
         ),
         (
             r#"{ ports: [{ faces: ["up", "up"], network: "power", role: "consume" }], energy: { capacity: 1 } }"#,
@@ -418,7 +419,7 @@ fn machine_mistakes_are_reported() {
         (
             "blocks/thing.json5",
             r#"{ model: "quad", textures: { all: "a" }, properties: { facing: ["in", "out"] },
-                 machine: { ports: [{ faces: ["front"], network: "power", role: "consume" }], energy: { capacity: 1 } } }"#,
+                 machine: { facing: "facing", ports: [{ faces: ["front"], network: "power", role: "consume" }], energy: { capacity: 1 } } }"#,
         ),
     ]);
     assert!(
@@ -451,4 +452,105 @@ fn roles_say_which_way_things_go() {
     }
     assert!(Store.fits(Solver::Energy) && Store.fits(Solver::Fluid) && Store.fits(Solver::Item));
     assert!(!Produce.fits(Solver::Item) && !Input.fits(Solver::Energy));
+}
+
+/// A pump, an outlet and a gauge are named on the machine, each with its
+/// tank; a property called `level` or `fluid`, or a stat called
+/// `pump_rate`, does nothing by itself.
+#[test]
+fn pumps_outlets_and_gauges_are_named() {
+    let content = test_mod(&[(
+        "blocks/well.json5",
+        r#"{ model: "quad", textures: { all: "a" },
+             properties: { way: ["north", "south"], fill: ["0", "1", "2"], level: ["0", "1"] },
+             stats: { pump_rate: 5 },
+             machine: {
+               facing: "way",
+               tanks: { a: { capacity: 1 }, b: { capacity: 2 } },
+               pump: { rate: 2, tank: "b" },
+               outlet: { rate: 0.5, tank: "a" },
+               gauge: { tank: "b", level: "fill" },
+             } }"#,
+    )]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let well = content.block("test:well").unwrap();
+    let south = well.state(&[("way", "south")]).unwrap();
+    let machine = content.machine(south).unwrap();
+    assert_eq!(machine.front, Some(Direction::South));
+    assert_eq!(machine.pump, Some(FluidMover { rate: 2.0, tank: 1 }));
+    assert_eq!(machine.outlet, Some(FluidMover { rate: 0.5, tank: 0 }));
+    let fill = well.properties.iter().position(|p| p.name == "fill");
+    assert_eq!(
+        machine.gauge,
+        Some(Gauge {
+            tank: 1,
+            level: fill,
+            fluid: None
+        })
+    );
+    // Its `level` property and `pump_rate` stat are only a property and a
+    // stat.
+    let plain = test_mod(&[(
+        "blocks/barrel.json5",
+        r#"{ model: "quad", textures: { all: "a" }, properties: { level: ["0", "1"], facing: ["north", "south"] },
+             stats: { pump_rate: 1 }, machine: { tanks: { a: { capacity: 1 } } } }"#,
+    )]);
+    let barrel = plain.default_state("test:barrel").unwrap();
+    let machine = plain.machine(barrel).unwrap();
+    assert_eq!(
+        (machine.pump, machine.gauge, machine.front),
+        (None, None, None)
+    );
+}
+
+/// Every mistake in a pump, an outlet, a gauge or `facing` is an error
+/// naming it.
+#[test]
+fn behaviour_mistakes_are_reported() {
+    for (machine, error) in [
+        (
+            r#"{ tanks: { a: { capacity: 1 } }, pump: { rate: 1 } }"#,
+            "needs its `facing`",
+        ),
+        (
+            r#"{ facing: "way", tanks: { a: { capacity: 1 } }, pump: { rate: 0 } }"#,
+            "`pump.rate` is 0",
+        ),
+        (
+            r#"{ facing: "way", tanks: { a: { capacity: 1 }, b: { capacity: 1 } }, outlet: { rate: 1 } }"#,
+            "machine `outlet`",
+        ),
+        (
+            r#"{ facing: "nowhere", tanks: { a: { capacity: 1 } } }"#,
+            "`facing` names `nowhere`",
+        ),
+        (
+            r#"{ facing: "fill", tanks: { a: { capacity: 1 } } }"#,
+            "isn't a side",
+        ),
+        (
+            r#"{ tanks: { a: { capacity: 1 } }, gauge: { level: "way" } }"#,
+            "isn't a number",
+        ),
+        (
+            r#"{ tanks: { a: { capacity: 1 } }, gauge: { fluid: "nothing" } }"#,
+            "`gauge.fluid` names `nothing`",
+        ),
+        (
+            r#"{ tanks: { a: { capacity: 1 } }, gauge: {} }"#,
+            "`gauge` sets nothing",
+        ),
+        (r#"{ gauge: { level: "fill" } }"#, "machine `gauge`"),
+    ] {
+        let block = format!(
+            r#"{{ model: "quad", textures: {{ all: "a" }},
+                 properties: {{ way: ["north", "south"], fill: ["0", "1"] }}, machine: {machine} }}"#
+        );
+        let content = test_mod(&[("blocks/thing.json5", &block)]);
+        assert!(
+            content.errors.iter().any(|e| e.contains(error)),
+            "{machine}: {:#?}",
+            content.errors
+        );
+    }
 }

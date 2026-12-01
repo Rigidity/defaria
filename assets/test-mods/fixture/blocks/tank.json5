@@ -20,6 +20,7 @@
   weight: 2000,
   category: "machines",
   machine: {
+    gauge: { level: "level", fluid: "fluid" },
     ports: [{ faces: ["up", "down"], network: "fluid", role: "store" }],
     tanks: { fluid: { capacity: 16, accepts: ["water", "lava"] } },
   },

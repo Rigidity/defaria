@@ -756,6 +756,49 @@ pub struct MachineDef {
     /// out of nothing, for item networks to carry.
     #[serde(default)]
     pub emits: Option<EmitsDef>,
+    /// The property, whose values are sides, that says which way it
+    /// faces: what relative port faces (`front`, `back`, `left`,
+    /// `right`) and a pump or outlet go by.
+    #[serde(default)]
+    pub facing: Option<String>,
+    /// It draws fluid from the world in front of it into a tank.
+    #[serde(default)]
+    pub pump: Option<FluidMoverDef>,
+    /// It pours fluid from a tank into the world in front of it.
+    #[serde(default)]
+    pub outlet: Option<FluidMoverDef>,
+    /// It shows how full a tank is, and what it holds, by properties it
+    /// sets.
+    #[serde(default)]
+    pub gauge: Option<GaugeDef>,
+}
+
+/// A machine's `pump` or `outlet`: how fast, and which tank.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct FluidMoverDef {
+    /// Blocks of fluid a second.
+    pub rate: f32,
+    /// The tank it fills or drains. Left out, the machine's only tank.
+    #[serde(default)]
+    pub tank: Option<String>,
+}
+
+/// A machine's `gauge`: the properties it sets from a tank.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct GaugeDef {
+    /// The tank it shows. Left out, the machine's only tank.
+    #[serde(default)]
+    pub tank: Option<String>,
+    /// A property with values `0` up to some number, set to how full the
+    /// tank is, rounded up so any fluid shows.
+    #[serde(default)]
+    pub level: Option<String>,
+    /// A property set to the fluid the tank holds (the fluid block's name
+    /// without its mod), where that's one of its values.
+    #[serde(default)]
+    pub fluid: Option<String>,
 }
 
 /// A machine's `recipes`: the tags of the recipes it runs (any recipe with
