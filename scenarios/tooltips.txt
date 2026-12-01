@@ -1,6 +1,6 @@
-# Tooltips: an item's tooltip has its name, each of its properties'
-# values (a pickaxe's head and handle, which tell its versions apart),
-# and its description.
+# Tooltips: an item's tooltip has its name, the values of the properties
+# its name doesn't give (a pickaxe's handle, which tells its versions
+# apart; the name gives the head), and its description.
 # Run: cargo headless scenarios/tooltips.txt
 mods test-mods                   # the engine's test content
 camera 41.5 102.62 41.5 0 -20

@@ -411,8 +411,10 @@ their faces:
 ```
 
 **`description`** says what it's for, under the name in its item's
-tooltip, with `{property}` filled in as in `name` (from the item's
-properties). The item's own `description`, if it has one, replaces it.
+tooltip, with `{property}` filled in as in `name`, but from the item's
+properties only (not a block property the item doesn't carry, like a
+log's `axis`), and its lines kept. The item's own `description`, if it
+has one, replaces it.
 
 `textures` fills the model's slots; each slot it leaves empty falls back as
 the model says. **`tags`** puts the block in groups, which [shapes](#shapes)
@@ -934,12 +936,14 @@ same way: `{ values: ["x", "y", "z"], default: "y" }`. The default comes
 first among the values; the others keep their order.
 
 An item's tooltip lists the values of its properties under its name, so
-the versions of a tool with different handles tell apart: `Head: Iron`,
-`Handle: Oak`. A material shows its name, a plain value its value in
-title case, and an optional material at `none` isn't listed. The long
-form's **`name`** is what the property is called there; left out, it's
-the property's own name in title case (`head` is "Head"):
-`head_part: { materials: "#metal", name: "Head" }`.
+the versions of a tool with different handles tell apart: "Iron
+Pickaxe", then `Handle: Oak`. A property the name already fills in
+(`{head} Pickaxe`) isn't listed again, a material shows its name, a
+plain value its value in title case, and an optional material at `none`
+isn't listed. The long form's **`name`** is what the property is called
+there; left out, it's the property's own name in title case (`head` is
+"Head"): `head_part: { materials: "#metal", name: "Head" }`. It only
+shows for properties the item has (a block's `item` ones).
 
 ### Placement
 

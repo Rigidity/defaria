@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use super::{
     Def,
     conduit::ConduitMix,
-    fill::{fill_name, in_state, title_case},
+    fill::{fill_name, in_state, template_props, title_case},
     fluid::fluid_box,
     look::look,
     mix::{Attributes, Numbers},
@@ -146,7 +146,9 @@ pub(super) fn add_block(
     let first_state = content.states.len() as u16;
     let mut states = Vec::with_capacity(count);
     for (value_index, values, look, parts) in &looks {
-        let name = match look.name.or(block.name.as_deref()) {
+        let template = look.name.or(block.name.as_deref());
+        let named = template.map(template_props).unwrap_or_default();
+        let name = match template {
             Some(name) => fill_name(name, &properties, value_index, content),
             None => Ok(title_case(&def.id)),
         };
@@ -169,6 +171,7 @@ pub(super) fn add_block(
                 )
             })
             .and_then(|mut state| {
+                state.named = named;
                 state.conduit = conduit
                     .as_ref()
                     .map(|conduit| conduit.value(&properties, value_index, values, content))

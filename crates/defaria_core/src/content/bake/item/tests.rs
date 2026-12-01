@@ -333,12 +333,13 @@ fn tools_and_the_blocks_they_suit() {
             errors(&bad)
         );
     }
+}
 
 /// Properties have display names (their `name`, or their own in title
 /// case), and blocks and items descriptions, filled in from property
-/// values; a block's item takes its block's unless it has its own. The
-/// tooltip is the name, each property's value (no material left out),
-/// then the description.
+/// values, line by line; a block's item takes its block's unless it has
+/// its own. The tooltip is the name, each value the name doesn't already
+/// give (no material left out), then the description.
 #[test]
 fn tooltips_have_properties_and_descriptions() {
     let content = content(&[
@@ -361,7 +362,7 @@ fn tooltips_have_properties_and_descriptions() {
         ),
         (
             "blocks/plank.json5",
-            r#"{ model: "quad", textures: { all: "a" }, description: "Flat." }"#,
+            r#"{ model: "quad", textures: { all: "a" }, description: "Flat.\nVery flat." }"#,
         ),
         (
             "blocks/sign.json5",
@@ -380,16 +381,39 @@ fn tooltips_have_properties_and_descriptions() {
         .unwrap();
     assert_eq!(
         content.item_tooltip(oak).unwrap(),
-        "Oak Tool\nFinish: Glossy coat\nHead part: Oak\nEdging: Oak\nHas a head of Oak."
+        "Oak Tool\nFinish: Glossy coat\nEdging: Oak\nHas a head of Oak.",
+        "the name gives the head"
     );
     let plain = tool.default_state();
     assert_eq!(
         content.item_tooltip(plain).unwrap(),
-        "Grey Tool\nFinish: Matte\nHead part: Grey\nHas a head of Grey.",
+        "Grey Tool\nFinish: Matte\nHas a head of Grey.",
         "no trim, no line"
     );
     let plank = content.default_item("test:plank").unwrap();
-    assert_eq!(content.item_tooltip(plank).unwrap(), "Plank\nFlat.");
+    assert_eq!(
+        content.item_tooltip(plank).unwrap(),
+        "Plank\nFlat.\nVery flat."
+    );
     let sign = content.default_item("test:sign").unwrap();
     assert_eq!(content.item_tooltip(sign).unwrap(), "Sign\nSays more.");
+    // A block's own name fills in its rock, so its item doesn't list it.
+    let stone = crate::content::fixture()
+        .default_item("fixture:stone")
+        .unwrap();
+    assert_eq!(
+        crate::content::fixture().item_tooltip(stone).unwrap(),
+        "Stone"
+    );
+    let bad = crate::content::test_mod(&[(
+        "items/bad.json5",
+        r#"{ texture: "a", description: "Runs along {axis}." }"#,
+    )]);
+    assert!(
+        bad.errors
+            .iter()
+            .any(|e| e.ends_with("which isn't a property the item has")),
+        "{}",
+        errors(&bad)
+    );
 }

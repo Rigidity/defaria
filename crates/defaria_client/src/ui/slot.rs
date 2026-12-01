@@ -395,11 +395,8 @@ mod tests {
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().item = stone;
         app.update();
         assert_eq!(app.world().get::<ItemIcon>(icon), Some(&ItemIcon(stone)));
-        // Its name, then its properties.
-        assert_eq!(
-            app.world().get::<Tooltip>(slot).unwrap().0,
-            "Stone\nRock: Stone"
-        );
+        // Its name, which already says its rock.
+        assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Stone");
         assert_eq!(tint(&app), Color::WHITE);
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().dimmed = true;
         app.update();
@@ -475,8 +472,8 @@ mod gauge_tests {
         assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Bucket");
     }
 
-    /// A tool's tooltip tells its versions apart: its name, the material of
-    /// each part, and its description.
+    /// A tool's tooltip tells its versions apart: its name (which gives
+    /// its head), the material of its other parts, and its description.
     #[test]
     fn a_tools_tooltip_lists_its_materials() {
         let mut app = App::new();
@@ -496,7 +493,7 @@ mod gauge_tests {
         app.update();
         assert_eq!(
             app.world().get::<Tooltip>(slot).unwrap().0,
-            "Stone Pickaxe\nHandle: Birch\nHead: Stone\nFor breaking rock."
+            "Stone Pickaxe\nHandle: Birch\nFor breaking rock."
         );
     }
 }

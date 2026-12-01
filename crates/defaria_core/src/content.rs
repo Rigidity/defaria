@@ -536,6 +536,9 @@ pub struct State {
     pub block: usize,
     /// What it's called, with its property values filled in.
     pub name: String,
+    /// The properties its name fills in (`{wood} Log`: `wood`), which its
+    /// item's tooltip doesn't list again.
+    pub named: Vec<String>,
     /// Property name and value, in the block's property order.
     pub values: Vec<(String, String)>,
     /// Every part's faces, in part order, but those of parts drawn by
@@ -877,6 +880,9 @@ pub struct ItemStateInfo {
     /// Property name and value, in the item's property order.
     pub values: Vec<(String, String)>,
     pub name: String,
+    /// The properties its name fills in, which its tooltip doesn't list
+    /// again.
+    pub named: Vec<String>,
     /// What it's for, shown under its name, with its property values
     /// filled in, if it says.
     pub description: Option<String>,
@@ -1225,14 +1231,18 @@ impl Content {
         self.item_state(state).map(|info| info.name.as_str())
     }
 
-    /// What an item's tooltip says: its name, then each of its property
-    /// values (`Head: Iron`), then its description.
+    /// What an item's tooltip says: its name, then the values of the
+    /// properties its name doesn't already give (`Handle: Oak`), then its
+    /// description.
     pub fn item_tooltip(&self, state: ItemState) -> Option<String> {
         let info = self.item_state(state)?;
         let item = &self.items[info.item];
         let mut lines = vec![info.name.clone()];
         for ((name, value), property) in info.values.iter().zip(&item.properties) {
             debug_assert_eq!(name, &property.name);
+            if info.named.contains(name) {
+                continue;
+            }
             if let Some(value) = property.display_value(value, self) {
                 lines.push(format!("{}: {value}", property.display_name()));
             }
