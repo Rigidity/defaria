@@ -2985,7 +2985,8 @@ into the heap under it, which piled seven high over its basin's rim. A narrow ru
 top (a wall's top) is a gap however long: what runs along it falls off
 it. A big
 body (over `SMALL`) found level or nearly, no more than `CALM_BUSY` (4)
-of its columns more than an eighth of a block (or half a `film`) from its level (as when it only
+of its columns, or one in `CALM_SHARE` (256) of a bigger one (#273),
+more than an eighth of a block (or half a `film`) from its level (as when it only
 feeds a leak, or a leak was just stopped, or a waterfall stirs the mound
 where it lands, tens of units a column; judged by how far each is, its
 move over the share, since judged by the move a slow fluid's body half a
@@ -3001,7 +3002,22 @@ it half as fast); each eighth step it's levelled again, a frame of
 about 50 ms for a lake bigger than a region: a one-wide
 leak from a lake or the sea touched it every step, and levelling all of
 it each time cost as much as it's big (285 ms of flow a second for a
-lake 60 across, now 117; `main`: 25). A
+lake 60 across, now 117; `main`: 25). Found so again, with the columns
+more than half as far off all in a patch `STIRRED_PATCH` (16) across
+(a fall's mound, an outflow) and none elsewhere, the time it's left
+alone doubles, up to `CALM_DOUBLINGS` (2) times, and starts over once
+they're spread (a tilted body settling, whose columns off are along its
+sides: doubling for any body found calm left a slow fluid's tilt five
+times as long). Grid tuning tests (#273), columns levelling looked at
+over 40 s: a lake 200 across draining through a one-wide hole 6.3
+million before, 2.4 million after, its cave filling as fast; a stream of
+a block a second onto it 3.7 million before, 1.3 million after, the
+mound under it a thirtieth of a block higher at most (0.11 of a block);
+through a hole ten wide, 7.2 million before, 5.1 after. A channel off a
+lake 200 across fills as fast (4.8 s against 5.1), though its levelling
+is spread over fewer ticks. (A share of a sixteenth slowed a channel's
+fill to half, above: a channel is hundreds of busy columns; one in 256
+of a region is 64.) A
 column rises at most `MOST_ROOM` (4) cells over its top in a step. Levelling writes only the column's own fluid and open
 cells, and a column's room stops at fluid falling into it. A step spread over ticks whose cells change meanwhile (a film drying up)
 makes its change on top of theirs, keeping both, and is dropped only if
