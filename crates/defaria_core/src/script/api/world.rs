@@ -191,6 +191,9 @@ pub(crate) fn add_lazy_globals(lua: &Lua, globals: &Table) -> mlua::Result<()> {
             world_op(lua, current_serial(lua), Op::Storage, IVec3::ZERO, ())
         })?,
     )?;
+    // Shared, so no script may change it.
+    meta.raw_set("__metatable", false)?;
+    meta.set_readonly(true);
     globals.set_metatable(Some(meta))
 }
 

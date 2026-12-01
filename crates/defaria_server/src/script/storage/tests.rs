@@ -188,3 +188,52 @@ fn hooks_keep_storage_and_player_data_when_they_succeed() {
     assert_eq!(stored(&app).unwrap()["uses"], Value::Int(2));
     assert_eq!(ada(&mut app).unwrap()["uses"], Value::Int(2));
 }
+
+/// The storage saved with the chunks, emptied included, and read when the
+/// world opens.
+#[test]
+fn storage_is_read_with_the_world_and_saved_when_it_changes() {
+    let folder = defaria_core::testing::temp_folder("storage-app");
+    let mods = BTreeMap::from([(
+        "test".to_string(),
+        Table::from([("stage".to_string(), Value::Int(3))]),
+    )]);
+    write(&folder, &mods).unwrap();
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(defaria_core::save::WorldFolder(folder.clone()))
+        .init_resource::<ChunksSaving>();
+    plugin(&mut app);
+    app.update();
+    assert_eq!(app.world().resource::<ScriptStorage>().0, mods);
+    // Emptied, and saved with the chunks: the file is empty too.
+    app.world_mut().resource_mut::<ScriptStorage>().0.clear();
+    app.update();
+    assert_eq!(read(&folder), Ok(mods.clone()), "not until the chunks save");
+    app.world_mut().resource_mut::<ChunksSaving>().loaded = true;
+    app.update();
+    assert_eq!(read(&folder), Ok(BTreeMap::new()));
+}
+
+/// A script can't take `storage` away from its mod's other scripts.
+#[test]
+fn the_shared_metatable_is_locked() {
+    let sources = ScriptSources::from_mods(&order(
+        test_mods(&[(
+            "scripts/meddler.luau",
+            "function on_meddle() setmetatable(_G, nil) end\n\
+             function on_peek() return getmetatable(_G) end",
+        )]),
+        &mut Vec::new(),
+    ));
+    let mut runtime = ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed());
+    assert!(
+        runtime
+            .call_with::<_, ()>(Caller::Other(1), "test:meddler", "on_meddle", ())
+            .is_err()
+    );
+    assert_eq!(
+        runtime.call_with::<_, bool>(Caller::Other(2), "test:meddler", "on_peek", ()),
+        Ok(Some(false))
+    );
+}

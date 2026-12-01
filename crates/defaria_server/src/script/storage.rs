@@ -28,6 +28,7 @@ pub const STORAGE_FORMAT: u32 = 1;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ScriptStorage>()
+        .init_resource::<LastSaved>()
         .register_type::<PlayerScriptData>()
         .add_systems(Startup, load_storage)
         .add_systems(Update, save_storage.after(BeforeChunkSave))
@@ -87,6 +88,11 @@ pub fn write(folder: &Path, mods: &BTreeMap<String, Table>) -> Result<(), String
         .map_err(|error| format!("can't write {}: {error}", path.display()))
 }
 
+/// What the storage file holds: what was read or last written (empty
+/// with no file), so it's written only when the storage differs.
+#[derive(Resource, Debug, Clone, Default)]
+struct LastSaved(BTreeMap<String, Table>);
+
 /// Whether the storage couldn't be read, so it isn't saved over (it may
 /// be from a newer build, and still hold what the mods kept).
 #[derive(Resource, Debug, Clone, Copy)]
@@ -95,13 +101,17 @@ struct KeepSavedStorage;
 fn load_storage(
     folder: Option<Res<WorldFolder>>,
     mut storage: ResMut<ScriptStorage>,
+    mut last: ResMut<LastSaved>,
     mut commands: Commands,
 ) {
     let Some(folder) = folder else {
         return;
     };
     match read(&folder.0) {
-        Ok(mods) => storage.0 = mods,
+        Ok(mods) => {
+            last.0 = mods.clone();
+            storage.0 = mods;
+        }
         Err(error) => {
             error!("{error}; the mods' storage starts empty, and isn't saved over it");
             commands.insert_resource(KeepSavedStorage);
@@ -110,14 +120,15 @@ fn load_storage(
 }
 
 /// Saves the storage with the chunks, when they're all saved (an
-/// autosave, or the game stopping), if it changed.
+/// autosave, or the game stopping), if it changed since it was read or
+/// last written.
 fn save_storage(
     // Left out in apps with no streaming, such as the hooks' tests.
     saving: Option<Res<ChunksSaving>>,
     folder: Option<Res<WorldFolder>>,
     storage: Res<ScriptStorage>,
     keep: Option<Res<KeepSavedStorage>>,
-    mut saved: Local<Option<ScriptStorage>>,
+    mut last: ResMut<LastSaved>,
 ) {
     if !saving.is_some_and(|saving| saving.loaded) || keep.is_some() {
         return;
@@ -125,11 +136,11 @@ fn save_storage(
     let Some(folder) = folder else {
         return;
     };
-    if saved.as_ref() == Some(&*storage) || (saved.is_none() && storage.0.is_empty()) {
+    if last.0 == storage.0 {
         return;
     }
     match write(&folder.0, &storage.0) {
-        Ok(()) => *saved = Some(storage.clone()),
+        Ok(()) => last.0 = storage.0.clone(),
         Err(error) => error!("{error}"),
     }
 }

@@ -72,6 +72,8 @@ pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
                 },
             )?,
         )?;
+        meta.raw_set("__metatable", false)?;
+        meta.set_readonly(true);
         table.set_metatable(Some(meta))?;
     }
     // 64 hex digits.
