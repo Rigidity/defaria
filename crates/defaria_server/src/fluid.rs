@@ -1283,14 +1283,26 @@ mod tests {
     /// once, raises the pond by every block: none of its water is deleted.
     #[test]
     fn a_pillar_up_from_a_ponds_floor_raises_it() {
-        // (A block a frame, or at once, up to the surface or out of it.)
-        for (at_once, top) in [(false, 5), (false, 7), (true, 5), (true, 7)] {
+        // (A block a frame, or at once, up to the surface or out of it,
+        // and three wide, whose inner column is walled in by the rest.)
+        for (at_once, top, wide) in [
+            (false, 5, 1),
+            (false, 7, 1),
+            (true, 5, 1),
+            (true, 7, 1),
+            (true, 7, 3),
+        ] {
             let mut app = app();
             app.add_systems(Update, displacing().before(wake_around_edits));
             insert_chunk(&mut app, IVec3::ZERO, pond(8, 5, 4));
             run(&mut app, 0.5);
             let before = total(&app, 8, 9);
-            let pillar: Vec<IVec3> = (1..=top).map(|y| IVec3::new(4, y, 4)).collect();
+            let pillar: Vec<IVec3> = (1..=top)
+                .flat_map(|y| {
+                    (0..wide)
+                        .flat_map(move |dx| (0..wide).map(move |dz| IVec3::new(3 + dx, y, 3 + dz)))
+                })
+                .collect();
             if at_once {
                 place(&mut app, pillar, block("stone"));
             } else {
@@ -1303,11 +1315,12 @@ mod tests {
             let stats = app.world().resource::<FluidStats>().clone();
             // (A block placed into the mound the last one raised, before
             // it spread, pushes that too.)
-            assert_eq!(stats.deleted, 0, "{at_once} {top}");
-            assert!(stats.pushed_aside >= 5000, "{at_once} {top}");
+            let took = 5000 * (wide * wide) as u32;
+            assert_eq!(stats.deleted, 0, "{at_once} {top} {wide}");
+            assert!(stats.pushed_aside >= took as u64, "{at_once} {top} {wide}");
             assert_eq!(total(&app, 8, 9), before, "none lost");
             let risen: u32 = (6..=9).map(|y| layer(&app, 8, y)).sum();
-            assert_eq!(risen, 5000, "the pond rose by the pillar");
+            assert_eq!(risen, took, "the pond rose by the pillar");
         }
     }
 

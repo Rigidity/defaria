@@ -3283,11 +3283,14 @@ voxels beside the block were full):
    voxel over it and sideways from there, so what a pillar set at once
    pushes up spreads rather than piling into one column; a top capped by
    a block (the pillar's own, out of the water) puts it in the open
-   voxels over the fluid beside it, reached through that fluid. Never
-   through a wall: a sealed room's water doesn't come out through its
-   roof, even one changed the same frame (climbing through every block
-   edited that frame let it). So a block costs a few searches of a
-   bounded size and a climb. Levelling then
+   voxels over the fluid beside it, reached through that fluid (and
+   through the pillar's blocks, so a wide pillar's inner columns reach
+   the pond around it). Never through a wall: a sealed room's water
+   doesn't come out through its roof, even one changed the same frame
+   (climbing through every block edited that frame let it), and none
+   goes up into a slab over a full stack (only into voxels with a whole
+   block's room). So a block costs a few searches of a bounded size and
+   a climb. Levelling then
    spreads it over the body: a block placed deep in a pond raises its
    surface by what it took. Then the voxel below.
 3. What none of those has room for (a full, sealed shaft, or a stack
