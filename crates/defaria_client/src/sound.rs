@@ -334,9 +334,17 @@ fn load_sound_files(
     assets: Res<AssetServer>,
     mut audio: ResMut<Assets<AudioSource>>,
 ) {
-    files.0.clear();
+    // What's on disk and already loaded is kept as it is: loading it
+    // again gives the same asset, with no event to check it by.
+    let mut old = std::mem::take(&mut files.0);
     for path in content.sounds.iter().flat_map(|sound| &sound.files) {
         if files.0.contains_key(path) {
+            continue;
+        }
+        if content.sound_bytes(path).is_none()
+            && let Some(kept) = old.remove(path)
+        {
+            files.0.insert(path.clone(), kept);
             continue;
         }
         let handle = match content.sound_bytes(path) {

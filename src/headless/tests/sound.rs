@@ -11,28 +11,28 @@ fn played(app: &App, id: &str) -> usize {
     app.world().resource::<SoundLog>().count(id)
 }
 
-/// Through the real game: mining a stone strikes it, each blow with the
-/// stone's sound, and breaking it sounds too; the server shows both to
-/// the client, which plays them.
+/// Through the real game: mining glass strikes it, each blow with
+/// stone's sound (glass's `all`), and breaking it sounds like glass; the
+/// server shows both to the client, which plays them.
 #[test]
 fn mining_a_block_sounds() {
-    // A stone in the air, the camera two blocks over it looking down.
+    // Glass in the air, the camera two blocks over it looking down.
     let script = Script::parse("camera 40.5 123 40.5 0 -90\nwait 2").unwrap();
     let mut app = test_game(script);
     settle(&mut app);
-    run_more(&mut app, "fill 40 120 40 40 120 40 stone\nwait 2");
+    run_more(&mut app, "fill 40 120 40 40 120 40 glass\nwait 2");
     run_more(&mut app, "hold MouseLeft 1  # lock the cursor\nwait 5");
     let before = played(&app, "fixture:stone");
     // Half a second of mining: a blow at the start and every quarter
     // second after.
     run_more(&mut app, "press MouseLeft\nwait 30");
-    let mining = played(&app, "fixture:stone") - before;
-    assert!((2..=3).contains(&mining), "{mining} blows");
-    // Held until it breaks.
+    let blows = played(&app, "fixture:stone") - before;
+    assert!((2..=3).contains(&blows), "{blows} blows");
+    assert_eq!(played(&app, "fixture:glass"), 0);
+    // Held until it breaks: the glass sound, once.
     run_more(&mut app, "wait 240\nrelease MouseLeft\nwait 2");
-    let broken = played(&app, "fixture:stone") - before;
-    assert!(broken > mining, "{broken} after {mining} blows");
-    // The client's copy: the stone's gone.
+    assert_eq!(played(&app, "fixture:glass"), 1);
+    // The client's copy: the glass is gone.
     let gone = app
         .world_mut()
         .run_system_cached_with(

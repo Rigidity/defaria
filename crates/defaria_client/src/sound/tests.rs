@@ -351,6 +351,68 @@ mod playing {
         assert!(!decodes(&[0u8; 4096]));
     }
 
+    /// A file from disk, checked once, still plays after the content is
+    /// loaded again (a mod edited), with no new event to check it by.
+    #[test]
+    fn disk_files_keep_playing_after_the_content_reloads() {
+        let folder = defaria_core::testing::temp_folder("sound-disk");
+        let mods = folder.join("mods");
+        std::fs::create_dir_all(mods.join("disk/sounds")).unwrap();
+        std::fs::write(
+            mods.join("disk/mod.json5"),
+            r#"{ id: "disk", name: "Disk" }"#,
+        )
+        .unwrap();
+        std::fs::write(mods.join("disk/sounds/bell.ogg"), BYTES).unwrap();
+        std::fs::write(
+            mods.join("disk/sounds/bell.json5"),
+            r#"{ files: ["bell"] }"#,
+        )
+        .unwrap();
+        let (mods, errors) = defaria_core::content::load::read_mods(&mods, "mods");
+        assert!(errors.is_empty(), "{errors:?}");
+        let content = Content::from_mods(mods);
+        assert!(content.errors.is_empty(), "{:?}", content.errors);
+        let mut app = chunk_app(content, Duration::from_millis(50));
+        app.add_plugins((
+            StatesPlugin,
+            AssetPlugin {
+                file_path: folder.to_string_lossy().into_owned(),
+                ..default()
+            },
+        ))
+        .init_asset::<AudioSource>()
+        .init_asset_loader::<bevy::audio::AudioLoader>()
+        .init_resource::<GlobalVolume>()
+        .init_state::<GameState>()
+        .add_message::<FromServer>()
+        .add_plugins((SettingsPlugin, SoundPlugin))
+        .insert_resource(DecodeCheck(|bytes| bytes == BYTES.as_bytes()));
+        app.world_mut()
+            .spawn((SpatialListener::new(0.3), GlobalTransform::IDENTITY));
+        // Until it's loaded from disk and checked.
+        for _ in 0..200 {
+            app.update();
+            std::thread::sleep(Duration::from_millis(5));
+            play(&mut app, "disk:bell", Vec3::ZERO);
+            if !players(&mut app).is_empty() {
+                break;
+            }
+        }
+        assert!(!players(&mut app).is_empty(), "never loaded");
+        let mut query = app
+            .world_mut()
+            .query_filtered::<Entity, With<AudioPlayer>>();
+        let playing: Vec<Entity> = query.iter(app.world()).collect();
+        for entity in playing {
+            app.world_mut().despawn(entity);
+        }
+        app.world_mut().resource_mut::<Content>().set_changed();
+        app.update();
+        play(&mut app, "disk:bell", Vec3::ZERO);
+        assert_eq!(players(&mut app).len(), 1);
+    }
+
     /// Everything plays at the player's volume.
     #[test]
     fn the_volume_setting_is_the_global_volume() {
