@@ -430,26 +430,19 @@ fn open_file(
     if file.kind() == FileKind::Image {
         return image_file(ui, editor, ui_state, &file, now);
     }
-    if previewed {
-        // The form needs about 560 points beside a preview of 240 or more.
-        if ui.available_width() < FOLD_PREVIEW_BELOW {
-            // Too narrow to share: the preview folds above the form, and
-            // draws nothing while it's folded.
-            let shown = egui::CollapsingHeader::new("3D preview")
-                .id_salt("preview fold")
-                .show(ui, |ui| preview_panel(ui, editor, ui_state, &file, now));
-            if shown.body_returned.is_none() {
-                ui_state.preview.state = None;
-            }
-        } else {
-            // Its width is kept in a range, so a long state's name can't
-            // widen it over the form.
-            egui::Panel::right("preview")
-                .resizable(true)
-                .default_size(330.0)
-                .size_range(240.0..=480.0)
-                .show(ui, |ui| preview_panel(ui, editor, ui_state, &file, now));
-        }
+    // The form needs about 560 points beside a preview of 240 or more:
+    // with less, the preview folds above the form, below the file's header.
+    let folded = previewed && ui.available_width() < FOLD_PREVIEW_BELOW;
+    if previewed && !folded {
+        // Its width is kept in a range, so a long state's name can't
+        // widen it over the form.
+        egui::Panel::right("preview")
+            .resizable(true)
+            .default_size(330.0)
+            .size_range(240.0..=480.0)
+            .show(ui, |ui| {
+                preview_panel(ui, editor, ui_state, &file, 400.0, now)
+            });
         // What's beside it keeps to what's left.
         let left = ui.available_rect_before_wrap();
         ui.set_clip_rect(ui.clip_rect().intersect(left));
@@ -518,6 +511,19 @@ fn open_file(
     used_by(ui, &file, ui_state.refs(editor), &mut goto);
     if file.kind() == FileKind::Def(DefKind::Textures) {
         texture_previews(ui, editor, ui_state, &file, now);
+    }
+    if folded {
+        // A share of the height, so the form stays in view below it; and
+        // nothing drawn while it's folded.
+        let largest = (ui.available_height() * 0.4).max(120.0);
+        let shown = egui::CollapsingHeader::new("3D preview")
+            .id_salt("preview fold")
+            .show(ui, |ui| {
+                preview_panel(ui, editor, ui_state, &file, largest, now)
+            });
+        if shown.body_returned.is_none() {
+            ui_state.preview.state = None;
+        }
     }
     let refs_index = ui_state.refs.take();
     let Some(doc) = editor.docs.get_mut(&file) else {
@@ -650,7 +656,15 @@ fn open_file(
 
 /// A block's 3D preview, with which of its states and how they're laid
 /// out; or an item's icon, and its block's preview if it places one.
-fn preview_panel(ui: &mut Ui, editor: &Editor, ui_state: &mut EditorUi, file: &FileRef, now: f64) {
+/// `largest` is the most the preview's image may take, across and down.
+fn preview_panel(
+    ui: &mut Ui,
+    editor: &Editor,
+    ui_state: &mut EditorUi,
+    file: &FileRef,
+    largest: f32,
+    now: f64,
+) {
     use crate::preview3d::Layout;
     use defaria_core::content::{BlockState, StateName};
 
@@ -755,7 +769,7 @@ fn preview_panel(ui: &mut Ui, editor: &Editor, ui_state: &mut EditorUi, file: &F
     let Some(texture) = ui_state.preview.texture else {
         return;
     };
-    let size = ui.available_width().min(400.0);
+    let size = ui.available_width().min(largest);
     let response = ui.add(
         egui::Image::new((texture, egui::vec2(size, size))).sense(egui::Sense::click_and_drag()),
     );
@@ -1324,21 +1338,66 @@ mod tests {
             0,
             std::sync::Arc::new(crate::check::load(&editor.project, &[])),
         ));
-        for (width, shown) in [(800.0, false), (1600.0, true)] {
-            let ctx = Context::default();
-            for _ in 0..3 {
-                let input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(width, 800.0),
-                    )),
-                    ..Default::default()
-                };
-                let mut output =
-                    ctx.run_ui(input, |ui| draw(ui.ctx(), &mut editor, &mut ui_state, 0.0));
-                output.textures_delta.clear();
-            }
-            assert_eq!(ui_state.preview.state.is_some(), shown, "{width}");
+        let screen = |width: f32| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 800.0),
+            )),
+            ..Default::default()
+        };
+        // Wide: beside the form.
+        let ctx = Context::default();
+        let mut frame = |input: egui::RawInput, editor: &mut Editor, ui_state: &mut EditorUi| {
+            let mut output = ctx.run_ui(input, |ui| draw(ui.ctx(), editor, ui_state, 0.0));
+            output.textures_delta.clear();
+            output.shapes
+        };
+        for _ in 0..3 {
+            frame(screen(1600.0), &mut editor, &mut ui_state);
         }
+        assert!(ui_state.preview.state.is_some());
+        // Narrow: folded, drawing nothing, until its header is clicked.
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = frame(screen(800.0), &mut editor, &mut ui_state);
+        }
+        assert!(ui_state.preview.state.is_none());
+        let header = shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "3D preview" => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .expect("the fold's header");
+        let events = [
+            vec![egui::Event::PointerMoved(header)],
+            vec![egui::Event::PointerButton {
+                pos: header,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            vec![egui::Event::PointerButton {
+                pos: header,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+            vec![],
+            vec![],
+        ];
+        for events in events {
+            frame(
+                egui::RawInput {
+                    events,
+                    ..screen(800.0)
+                },
+                &mut editor,
+                &mut ui_state,
+            );
+        }
+        assert!(ui_state.preview.state.is_some());
     }
 }

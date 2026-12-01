@@ -194,6 +194,9 @@ mod tests {
             click 80 119
             open fixture/blocks/lamp.json5
             settle
+            wait 10
+            set .model \"cross\"
+            settle
             wait 10",
         );
         assert_eq!(exit, AppExit::Success);
@@ -207,6 +210,15 @@ mod tests {
             app.update();
         }
         assert_eq!(meshed.iter(app.world()).count(), 1);
+        // And the preview draws it as edited (a cross, not a cube): its
+        // content is the check's of the edit, not the first.
+        let faces = |content: &defaria_core::content::Content| {
+            let lamp = content.block("fixture:lamp").unwrap();
+            content.state(lamp.default_state()).faces.len()
+        };
+        let before = defaria_core::content::Content::load(TEST_MODS_DIR);
+        let shown = app.world().resource::<defaria_core::content::Content>();
+        assert_ne!(faces(shown), faces(&before));
         let saved = std::fs::read_to_string(copy.join("fixture/materials/coal.json5")).unwrap();
         assert!(saved.contains("hardness: 3.5,"), "{saved}");
         std::fs::remove_dir_all(copy).unwrap();
