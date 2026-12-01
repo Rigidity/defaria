@@ -36,3 +36,22 @@ wait 1
 click 667 268   # cross
 wait 2
 expect .model "cross"
+# Renaming from its window: the name field takes the typing, and Enter
+# renames.
+open defaria/models/cross.json5
+wait 3
+click 471 64    # Rename…
+wait 2
+key Backspace
+key Backspace
+key Backspace
+key Backspace
+key Backspace
+wait 1
+type crossed
+wait 1
+screenshot target/scenarios/editor/references/rename-window.png
+wait 1
+key Enter
+wait 3
+expect-open defaria/models/crossed.json5

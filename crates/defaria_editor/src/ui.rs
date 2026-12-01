@@ -1110,7 +1110,7 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     let mut done = !editor.project.contains(file);
     let modal = egui::Modal::new(Id::new("rename")).show(ctx, |ui| {
         ui.label(format!("Rename {file}, and every reference to it, to:"));
-        let response = ui.add(TextEdit::singleline(name).id(Id::new("rename")));
+        let response = ui.add(TextEdit::singleline(name).id(Id::new("rename name")));
         response.request_focus();
         if let Some(error) = error {
             ui.label(RichText::new(error.as_str()).color(ERROR));
@@ -1147,7 +1147,8 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
             );
         }
         ui.horizontal(|ui| {
-            let enter = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            // Enter renames: the window is modal, so it's meant for this.
+            let enter = ui.input(|input| input.key_pressed(Key::Enter));
             if ui.button("Rename").clicked() || enter {
                 match editor.rename(file, name) {
                     Ok(_) => done = true,
