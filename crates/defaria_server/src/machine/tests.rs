@@ -515,3 +515,32 @@ fn parts_round_trip_through_their_saved_form() {
     const { assert!(!<Ports as BlockEntityPart>::SAVED) };
     const { assert!(!<MachineActive as BlockEntityPart>::SAVED) };
 }
+
+/// Breaking a machine spills what its slots held, as dropped items where
+/// it was: none are lost.
+#[test]
+fn a_broken_machine_spills_its_items() {
+    use crate::dropped_item::DroppedItem;
+    let mut app = app(None);
+    set(&mut app, POS, oven("north"));
+    let stone = item("fixture:stone");
+    edit::<Slots>(&mut app, POS, |slots| {
+        let input = slots.group_mut("input").unwrap();
+        assert!(input.insert(content(), ItemStack::new(stone, 70)).is_none());
+    });
+    set(&mut app, POS, BlockState::AIR);
+    let mut dropped: Vec<(ItemStack, IVec3)> = app
+        .world_mut()
+        .query::<(&DroppedItem, &Transform)>()
+        .iter(app.world())
+        .map(|(item, transform)| (item.stack.clone(), transform.translation.floor().as_ivec3()))
+        .collect();
+    dropped.sort_by_key(|(stack, _)| stack.count);
+    assert_eq!(
+        dropped,
+        [
+            (ItemStack::new(stone, 6), POS),
+            (ItemStack::new(stone, 64), POS)
+        ]
+    );
+}

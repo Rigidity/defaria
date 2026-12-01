@@ -1678,6 +1678,10 @@ Every field is optional; `machine: {}` is a machine with nothing.
 - **`burns`**: `{ slots, power }` burns fuel for energy, without a
   network: see [Burning fuel](#burning-fuel).
 
+A machine broken (or replaced by another block) drops what its slots
+held as dropped items where it was; what its tanks and energy buffer
+held is lost.
+
 A machine with slots, tanks or `recipes` has a **screen**,
 which opens when the player uses it (right click) and is laid out from
 these fields: its slot groups (a recipe machine's inputs, its progress,

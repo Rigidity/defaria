@@ -1,7 +1,7 @@
 // Charcoal, until it has art of its own: a log's cut end, burnt black.
 {
   layers: [
-    { image: "log_top", palette: ["#0c0b0b", "#181616", "#252220", "#38332f"] },
-    { image: "log_top_bark", palette: ["#060606", "#0e0d0d", "#161514", "#201e1c"] },
+    { image: "log_top", palette: ["#1a1817", "#2b2826", "#3d3936", "#57514b"] },
+    { image: "log_top_bark", palette: ["#100f0e", "#1c1a19", "#292624", "#3a3633"] },
   ],
 }
