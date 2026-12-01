@@ -452,7 +452,20 @@ impl<'a> Fill<'a> {
     }
 
     fn remove(&mut self, nodes: Vec<Node>, chunk: &Chunk, light: &mut ChunkLight) {
+        // The voxels that changed in this batch, a bit each: a changed
+        // voxel's neighbour that changed too is cleared and spread from by
+        // its own removal, so it isn't queued to spread back into it. A
+        // big edit is relit from its border, not from every voxel in it.
+        let mut changed_here = [0u64; CHUNK_VOLUME / 64];
+        for node in &nodes {
+            if node.flags & CHANGED != 0 {
+                changed_here[node.index as usize / 64] |= 1 << (node.index % 64);
+            }
+        }
+        let is_changed = |index: u16| changed_here[index as usize / 64] & (1 << (index % 64)) != 0;
         let mut queue = VecDeque::from(nodes);
+        // This chunk's voxels to spread back from once it's cleared, kept
+        // here rather than queued one by one.
         let mut spread = Vec::new();
         while let Some(node) = queue.pop_front() {
             let index = node.index as usize;
@@ -481,9 +494,14 @@ impl<'a> Fill<'a> {
             self.offer_outside_sky(pos);
             for (i, direction) in DIRECTIONS.into_iter().enumerate() {
                 let (coord, neighbour) = self.step(pos + direction);
-                if changed {
+                let here = coord == self.coord;
+                if changed && !(here && is_changed(neighbour)) {
                     // Whatever is around a changed voxel may light it now.
-                    self.queue_addition(coord, neighbour, 0, 0);
+                    if here {
+                        spread.push(neighbour);
+                    } else {
+                        self.queue_addition(coord, neighbour, 0, 0);
+                    }
                 }
                 if emitted < level {
                     let node = Node {
@@ -491,7 +509,7 @@ impl<'a> Fill<'a> {
                         level,
                         flags: if i == DOWN { FROM_ABOVE } else { 0 },
                     };
-                    if coord == self.coord {
+                    if here {
                         queue.push_back(node);
                     } else {
                         self.removals.entry(coord).or_default().push(node);
@@ -499,8 +517,22 @@ impl<'a> Fill<'a> {
                 }
             }
         }
-        for index in spread {
-            self.queue_addition(self.coord, index, 0, 0);
+        if !spread.is_empty() {
+            // Each once: a voxel beside several changed ones is pushed by
+            // each.
+            let mut queued = [0u64; CHUNK_VOLUME / 64];
+            let additions = self.additions.entry(self.coord).or_default();
+            for index in spread {
+                let (word, bit) = (index as usize / 64, 1 << (index % 64));
+                if queued[word] & bit == 0 {
+                    queued[word] |= bit;
+                    additions.push(Node {
+                        index,
+                        level: 0,
+                        flags: 0,
+                    });
+                }
+            }
         }
     }
 
