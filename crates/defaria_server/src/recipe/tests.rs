@@ -43,7 +43,7 @@ impl Held {
     /// Runs `n` ticks, returning how many it was running for.
     fn run(&mut self, n: u32) -> u32 {
         (0..n)
-            .filter(|_| step(fixture(), &mut self.progress, &mut self.holdings))
+            .filter(|_| step(fixture(), &mut self.progress, &mut self.holdings, &mut 0))
             .count() as u32
     }
 
@@ -118,7 +118,8 @@ fn a_furnace_smelts_an_ore_to_completion() {
     assert!(!step(
         fixture(),
         &mut furnace.progress,
-        &mut furnace.holdings
+        &mut furnace.holdings,
+        &mut 0
     ));
     assert_eq!(furnace.slot("output"), Some(ItemStack::new(ingot(IRON), 1)));
     assert_eq!(furnace.progress.status, RecipeStatus::Idle);
@@ -205,7 +206,8 @@ fn a_full_output_stops_the_furnace() {
     assert!(!step(
         fixture(),
         &mut furnace.progress,
-        &mut furnace.holdings
+        &mut furnace.holdings,
+        &mut 0
     ));
     assert_eq!(furnace.slot("output").unwrap().count, 64);
     assert_eq!(furnace.progress.status, RecipeStatus::Idle);
@@ -258,7 +260,7 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
         .group_mut("input")
         .unwrap()
         .insert(content, ItemStack::new(ore, 1));
-    assert!(!step(content, &mut progress, &mut holdings));
+    assert!(!step(content, &mut progress, &mut holdings, &mut 0));
     assert_eq!(progress.status, RecipeStatus::NoEnergy);
     // The iron recipe's first tick, 2 kJ over 80 ticks; not the planks'
     // 5 kJ.
@@ -272,11 +274,11 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
         content,
         ItemStack::new(glass, defaria_core::machine::SLOT_SIZE),
     );
-    assert!(!step(content, &mut progress, &mut holdings));
+    assert!(!step(content, &mut progress, &mut holdings, &mut 0));
     assert_eq!(progress.status, RecipeStatus::NoEnergy);
     assert_eq!(progress.energy_need(content), 50);
     holdings.energy.as_mut().unwrap().stored = 50;
-    assert!(step(content, &mut progress, &mut holdings));
+    assert!(step(content, &mut progress, &mut holdings, &mut 0));
     assert_eq!(progress.recipe.as_deref(), Some("test:spark"));
     assert_eq!(progress.energy_need(content), 50);
 }
@@ -618,4 +620,99 @@ fn an_emptied_furnace_goes_idle() {
     let before = changed(&app);
     ticks(&mut app, 5);
     assert_eq!(changed(&app), before);
+}
+
+/// Mod `test`'s press: a knife it keeps and a plank make 1 to 3 sticks,
+/// and a glass half the time.
+fn pressing() -> Content {
+    let content = test_content(&[
+        (
+            "blocks/press.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 machine: { slots: { input: 2, output: 2 }, recipes: "pressing" } }"#,
+        ),
+        (
+            "recipes/press.json5",
+            r#"{ tags: "pressing",
+                 inputs: [{ item: "fixture:knife", keep: true }, { item: "fixture:planks" }],
+                 outputs: [{ item: "fixture:stick", count: [1, 3] }, { item: "fixture:glass", chance: 0.5 }],
+                 time: 0.05 }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    content
+}
+
+/// A machine keeps what a recipe keeps in its input slots, and rolls
+/// outputs by chance as each recipe finishes.
+#[test]
+fn a_machine_keeps_what_it_keeps_and_rolls_its_outputs() {
+    let content = pressing();
+    let state = content.default_state("test:press").unwrap();
+    let mut progress = RecipeProgress::new(state, &content).unwrap();
+    let mut holdings = Holdings {
+        slots: Slots::new(state, &content),
+        ..default()
+    };
+    let knife = content.default_item("fixture:knife").unwrap();
+    let planks = content.default_item("fixture:planks").unwrap();
+    let stick = content.default_item("fixture:stick").unwrap();
+    let glass = content.default_item("fixture:glass").unwrap();
+    let input = holdings.slots.as_mut().unwrap().group_mut("input").unwrap();
+    assert!(input.insert(&content, ItemStack::new(knife, 1)).is_none());
+    assert!(input.insert(&content, ItemStack::new(planks, 40)).is_none());
+    let mut rng = 5;
+    let mut sticks = Vec::new();
+    let mut glasses = 0;
+    for _ in 0..40 {
+        // Empties the outputs, to count what each recipe gave.
+        step(&content, &mut progress, &mut holdings, &mut rng);
+        let output = holdings
+            .slots
+            .as_mut()
+            .unwrap()
+            .group_mut("output")
+            .unwrap();
+        let count = |item| -> u32 {
+            output
+                .slots
+                .iter()
+                .flatten()
+                .filter(|stack| stack.item == item)
+                .map(|stack| stack.count)
+                .sum()
+        };
+        if count(stick) > 0 || count(glass) > 0 {
+            sticks.push(count(stick));
+            glasses += count(glass);
+            output.slots.iter_mut().for_each(|slot| *slot = None);
+        }
+    }
+    let input = holdings.slots.as_ref().unwrap().group("input").unwrap();
+    let held = |item| -> u32 {
+        input
+            .slots
+            .iter()
+            .flatten()
+            .filter(|stack| stack.item == item)
+            .map(|stack| stack.count)
+            .sum()
+    };
+    assert_eq!(held(knife), 1, "the knife is kept");
+    assert!(sticks.len() >= 30, "{} recipes finished", sticks.len());
+    // A plank each, and maybe one more for a recipe under way.
+    let used = 40 - held(planks);
+    assert!(
+        (sticks.len() as u32..=sticks.len() as u32 + 1).contains(&used),
+        "{used} planks for {} recipes",
+        sticks.len()
+    );
+    assert!(sticks.iter().all(|&n| (1..=3).contains(&n)), "{sticks:?}");
+    assert!((1..=3).all(|n| sticks.contains(&n)), "{sticks:?}");
+    let share = glasses as f32 / sticks.len() as f32;
+    assert!(
+        (0.2..0.8).contains(&share),
+        "glass {glasses} of {}",
+        sticks.len()
+    );
 }

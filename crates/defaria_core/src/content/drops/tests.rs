@@ -51,7 +51,7 @@ fn drops_are_baked_per_state() {
     assert_eq!(drops.len(), 3);
     assert_eq!(
         drops[1],
-        Drop {
+        ItemOutput {
             item: stick,
             min: 1,
             max: 1,

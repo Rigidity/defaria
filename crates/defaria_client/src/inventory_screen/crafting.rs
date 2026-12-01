@@ -43,7 +43,7 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{Content, ItemState, Recipe, RecipeInput},
+    content::{Content, ItemOutput, ItemState, Recipe, RecipeInput},
     crafting::{self, CraftView, Craftable, MAX_REQUEST, craftable_items, input_name},
     inventory::{Inventory, model::is_unique},
     net::{ClientMessage, ServerMessage},
@@ -231,7 +231,11 @@ fn shown_recipes(
     // Each template's matching recipes, in load order.
     let mut groups: Vec<(&str, Vec<(usize, &Recipe, ItemState, u32, Craftable)>)> = Vec::new();
     for (order, recipe) in content.hand_recipes().enumerate() {
-        let Some((item, count)) = recipe.item_outputs().next() else {
+        let Some((item, count)) = recipe
+            .item_outputs()
+            .next()
+            .map(|output| (output.item, output.min.max(1)))
+        else {
             continue;
         };
         if !filter.0.matches(content, item) {
@@ -404,19 +408,12 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe) -> St
     let mut lines = Vec::new();
     let made: Vec<String> = recipe
         .item_outputs()
-        .map(|(item, count)| {
-            let name = content.item_name(item).unwrap_or_default();
-            if count > 1 {
-                format!("{count} {name}")
-            } else {
-                name.to_owned()
-            }
-        })
+        .map(|output| output_text(content, output))
         .collect();
     lines.push(format!("{} ({})", made.join(", "), seconds(recipe.ticks)));
     let most = most(content, &have, recipe);
     for input in &recipe.inputs {
-        let RecipeInput::Item { items, count } = input else {
+        let RecipeInput::Item { items, count, keep } = input else {
             continue;
         };
         let held = crafting::held(&have, input);
@@ -430,7 +427,8 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe) -> St
         } else {
             format!(", {} missing", count - held)
         };
-        lines.push(format!("  {count} {name} (have {held}{note})"));
+        let kept = if *keep { ", kept" } else { "" };
+        lines.push(format!("  {count} {name} (have {held}{note}{kept})"));
     }
     if most == 0 {
         lines.push("Can't be made from what you carry".to_owned());
@@ -450,6 +448,25 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe) -> St
         ));
     }
     lines.join("\n")
+}
+
+/// How a recipe's item output reads: "2 Sticks", "1-3 Sticks", "Stick
+/// (25%)".
+pub fn output_text(content: &Content, output: &ItemOutput) -> String {
+    let name = content.item_name(output.item).unwrap_or_default();
+    let count = if output.max > output.min {
+        format!("{}-{} ", output.min, output.max)
+    } else if output.min > 1 {
+        format!("{} ", output.min)
+    } else {
+        String::new()
+    };
+    let chance = if output.chance < 1.0 {
+        format!(" ({}%)", (output.chance * 100.0).round())
+    } else {
+        String::new()
+    };
+    format!("{count}{name}{chance}")
 }
 
 /// Keeps the hovered recipe's tooltip up to date.
@@ -490,7 +507,7 @@ fn unique_output(content: &Content, recipe: &Recipe) -> bool {
     recipe
         .item_outputs()
         .next()
-        .is_some_and(|(item, _)| is_unique(content, item))
+        .is_some_and(|output| is_unique(content, output.item))
 }
 
 /// How many a click on a recipe crafts.
@@ -840,6 +857,25 @@ mod tests {
             text.ends_with("Can't be made from what you carry"),
             "{text}"
         );
+    }
+
+    /// The tooltip says which inputs a recipe keeps, and each output's
+    /// count range and chance.
+    #[test]
+    fn a_recipe_says_what_it_keeps_and_its_chances() {
+        let content = defaria_core::testing::test_content(&[(
+            "recipes/carve.json5",
+            r#"{ tags: "hand",
+                 inputs: [{ item: "fixture:knife", keep: true }, { item: "fixture:planks", when: { wood: "fixture:oak" } }],
+                 outputs: [{ item: "fixture:stick", properties: { wood: "fixture:oak" }, count: [1, 3] },
+                           { item: "fixture:glass", chance: 0.25 }],
+                 time: 1 }"#,
+        )]);
+        let carve = content.recipe("test:carve").unwrap();
+        let text = describe(&content, &Inventory::new(), carve);
+        let first = text.lines().next().unwrap();
+        assert_eq!(first, "1-3 Oak Stick, Glass (25%) (1 s)");
+        assert!(text.contains("Knife (have 0, 1 missing, kept)"), "{text}");
     }
 
     /// Of a templated recipe's combinations, only those the player can

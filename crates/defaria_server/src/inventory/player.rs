@@ -497,7 +497,7 @@ mod tests {
         let had = inventory.count(log);
         let mut queue = crate::crafting::CraftingQueue::default();
         let planks = "fixture:planks[wood=fixture:oak]";
-        assert_eq!(queue.request(content, &mut inventory, planks, 3), 3);
+        assert_eq!(queue.request(content, &mut inventory, planks, 3, &mut 0), 3);
         assert_eq!(inventory.count(log), had - 3);
         world.entity_mut(first).insert((inventory, queue));
         world.despawn(first);

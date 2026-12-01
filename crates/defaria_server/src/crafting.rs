@@ -26,12 +26,13 @@ use std::collections::VecDeque;
 use bevy::prelude::*;
 
 use crate::{
+    block_edit::DropRng,
     network::{NetworkTick, on_network_tick},
     server::{Connection, ReceiveSystems},
 };
 use defaria_core::{
     content::{Content, HAND, ItemState},
-    crafting::{CraftStep, CraftView, Items, MAX_REQUEST, add, craftable_items, plan},
+    crafting::{CraftStep, CraftView, Items, MAX_REQUEST, add, craftable_items, plan_rolled},
     game_mode::{GameMode, GameModeSystems},
     inventory::{Inventory, ItemStack},
     net::{ClientMessage, ServerMessage},
@@ -49,6 +50,7 @@ pub struct CraftingPlugin;
 impl Plugin for CraftingPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<CraftingQueue>()
+            .init_resource::<DropRng>()
             .register_required_components::<Player, CraftingQueue>()
             .add_systems(PreUpdate, take_requests.after(ReceiveSystems))
             .add_systems(Update, cancel_in_creative.after(GameModeSystems))
@@ -78,10 +80,8 @@ pub struct CraftingQueue {
 #[derive(Reflect, Debug, Clone, PartialEq)]
 pub struct CraftJob {
     pub id: u32,
-    /// What it's for: the recipe's first item, and how many of it each
-    /// time.
+    /// What it's for: the recipe's first item.
     pub item: ItemState,
-    pub per_unit: u32,
     /// The steps still to run, the one running first.
     pub steps: VecDeque<CraftStep>,
     /// What its intermediate steps made that later ones haven't used yet.
@@ -105,6 +105,18 @@ impl CraftJob {
         items
     }
 
+    /// How many more of its item are to come: what the steps left of the
+    /// recipe asked for give of it, as rolled.
+    pub fn to_come(&self) -> u32 {
+        self.steps
+            .iter()
+            .filter(|step| step.last)
+            .flat_map(|step| &step.outputs)
+            .filter(|(item, _)| *item == self.item)
+            .map(|(_, count)| count)
+            .sum()
+    }
+
     /// How many more times the recipe asked for is made.
     pub fn units_left(&self) -> u32 {
         self.steps.iter().filter(|step| step.last).count() as u32
@@ -115,7 +127,7 @@ impl CraftJob {
         CraftView {
             id: self.id,
             item: self.item,
-            count: self.units_left() * self.per_unit,
+            count: self.to_come(),
             making: step
                 .and_then(|step| step.outputs.first())
                 .map_or(self.item, |&(item, _)| item),
@@ -162,21 +174,24 @@ impl CraftingQueue {
         inventory: &mut Inventory,
         recipe: &str,
         count: u32,
+        rng: &mut u64,
     ) -> u32 {
         let Some(recipe) = content.recipe(recipe).filter(|r| r.has_tag(HAND)) else {
             return 0;
         };
-        let Some(&(item, per_unit)) = recipe.item_outputs().collect::<Vec<_>>().first() else {
+        // What a job's listed as: its first item.
+        let Some(item) = recipe.item_outputs().next().map(|output| output.item) else {
             return 0;
         };
         if self.jobs.len() >= MAX_JOBS {
             return 0;
         }
-        let plan = plan(
+        let plan = plan_rolled(
             content,
             &craftable_items(inventory),
             recipe,
             count.clamp(1, MAX_REQUEST),
+            rng,
         );
         if plan.units == 0 || self.steps() + plan.steps.len() > MAX_STEPS {
             return 0;
@@ -188,7 +203,6 @@ impl CraftingQueue {
         self.jobs.push(CraftJob {
             id: self.next_id,
             item,
-            per_unit,
             steps: plan.steps.into(),
             made: Items::new(),
             ticks: 0,
@@ -251,7 +265,7 @@ impl CraftingQueue {
             if job.steps.len() == 1 {
                 let mut left = job.made.clone();
                 take(&mut left, &step.from_job);
-                weight += weight_of(content, &left);
+                weight += weight_of(content, &left) + weight_of(content, &step.kept);
             }
             if inventory
                 .spare_weight(content)
@@ -265,6 +279,9 @@ impl CraftingQueue {
         job.ticks = 0;
         let step = job.steps.pop_front().expect("checked");
         take(&mut job.made, &step.from_job);
+        for &(item, count) in &step.kept {
+            add(&mut job.made, item, count);
+        }
         let mut changed = false;
         if step.last {
             give_back(content, inventory, &step.outputs);
@@ -316,6 +333,7 @@ pub fn give_back(content: &Content, inventory: &mut Inventory, items: &Items) {
 /// Queues and cancels what players ask for.
 fn take_requests(
     content: Res<Content>,
+    mut rng: ResMut<DropRng>,
     mut players: Query<(
         &Connection,
         &mut Inventory,
@@ -329,7 +347,7 @@ fn take_requests(
         for message in connection.inbox() {
             match message {
                 ClientMessage::Craft { recipe, count } if !creative => {
-                    queue.request(&content, &mut inventory, recipe, *count);
+                    queue.request(&content, &mut inventory, recipe, *count, &mut rng.0);
                 }
                 ClientMessage::CancelCraft { job, all } => {
                     queue.cancel(&content, &mut inventory, *job, *all);

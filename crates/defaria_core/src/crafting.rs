@@ -56,8 +56,14 @@ pub struct CraftStep {
     pub from_player: Items,
     /// Taken from what earlier steps of the job made, as it finishes.
     pub from_job: Items,
-    /// What it gives, as it finishes.
+    /// What it gives, as it finishes: what its recipe surely gives, or,
+    /// planned on the server, what it gives this time (outputs by chance
+    /// rolled when it's queued).
     pub outputs: Items,
+    /// What it takes but doesn't use up (inputs with `keep`): given back
+    /// to its job as it finishes, for the steps after it, and to the
+    /// player once the job's done.
+    pub kept: Items,
 }
 
 /// What a plan makes: the steps, in order, and how many of the recipe
@@ -110,6 +116,29 @@ pub fn plan(
     recipe: &Recipe,
     times: u32,
 ) -> Plan {
+    plan_with(content, have, recipe, times, None)
+}
+
+/// [`plan`], with each step's outputs by chance rolled from `rng` (a
+/// SplitMix64 state): the plan the server queues. A plan never counts on
+/// what only comes by chance to make the next step's ingredients.
+pub fn plan_rolled(
+    content: &Content,
+    have: &BTreeMap<ItemState, u32>,
+    recipe: &Recipe,
+    times: u32,
+    rng: &mut u64,
+) -> Plan {
+    plan_with(content, have, recipe, times, Some(rng))
+}
+
+fn plan_with(
+    content: &Content,
+    have: &BTreeMap<ItemState, u32>,
+    recipe: &Recipe,
+    times: u32,
+    rng: Option<&mut u64>,
+) -> Plan {
     let mut planner = Planner {
         content,
         have: have.clone(),
@@ -118,6 +147,7 @@ pub fn plan(
         making: Vec::new(),
         budget: PLAN_BUDGET,
         unit: 0,
+        rng,
     };
     let mut units = 0;
     if recipe.has_tag(HAND) {
@@ -222,6 +252,8 @@ struct Planner<'a> {
     making: Vec<&'a str>,
     budget: u32,
     unit: u32,
+    /// Rolls outputs by chance, on the server.
+    rng: Option<&'a mut u64>,
 }
 
 /// A planner's state, to go back to when a way of making something fails.
@@ -265,8 +297,16 @@ impl<'a> Planner<'a> {
     fn take_inputs(&mut self, recipe: &'a Recipe, last: bool) -> bool {
         let mut from_player = Vec::new();
         let mut from_job = Vec::new();
-        for input in &recipe.inputs {
-            let RecipeInput::Item { items, count } = input else {
+        let mut kept = Vec::new();
+        // Inputs it uses up first, making what's missing, then those it
+        // keeps: a step making an ingredient that keeps the same tool
+        // gives it back to the job before this one looks for it.
+        let (keeps, uses): (Vec<&RecipeInput>, Vec<&RecipeInput>) = recipe
+            .inputs
+            .iter()
+            .partition(|input| matches!(input, RecipeInput::Item { keep: true, .. }));
+        for input in uses.into_iter().chain(keeps) {
+            let RecipeInput::Item { items, count, keep } = input else {
                 return false;
             };
             let there = held(&self.made, input).saturating_add(held(&self.have, input));
@@ -289,6 +329,9 @@ impl<'a> Planner<'a> {
                     *held -= taken;
                     need -= taken;
                     add(into, item, taken);
+                    if *keep {
+                        add(&mut kept, item, taken);
+                    }
                 }
                 from.retain(|_, count| *count > 0);
             }
@@ -296,12 +339,20 @@ impl<'a> Planner<'a> {
                 return false;
             }
         }
-        let outputs: Items = recipe.item_outputs().collect();
+        let sure: Items = recipe.sure_outputs().collect();
         if !last {
-            for &(item, count) in &outputs {
+            for &(item, count) in &sure {
                 *self.made.entry(item).or_insert(0) += count;
             }
         }
+        // What it keeps is the job's again once it's done.
+        for &(item, count) in &kept {
+            *self.made.entry(item).or_insert(0) += count;
+        }
+        let outputs = match self.rng.as_deref_mut() {
+            Some(rng) => recipe.roll_outputs(rng),
+            None => sure,
+        };
         self.steps.push(CraftStep {
             recipe: recipe.id.clone(),
             unit: self.unit,
@@ -310,6 +361,7 @@ impl<'a> Planner<'a> {
             from_player,
             from_job,
             outputs,
+            kept,
         });
         true
     }
@@ -320,7 +372,7 @@ impl<'a> Planner<'a> {
         let content = self.content;
         for recipe in content.hand_recipes() {
             let per: u32 = recipe
-                .item_outputs()
+                .sure_outputs()
                 .filter(|(item, _)| items.binary_search(item).is_ok())
                 .map(|(_, count)| count)
                 .sum();

@@ -1895,14 +1895,20 @@ in a furnace that it can't smelt.
     object form with `count` beside it: `{ item: "log" }` takes a log of
     any wood, `{ item: "#fuel" }` anything tagged `fuel`, and
     `{ item: "planks", when: { wood: "oak" }, count: 2 }` two oak
-    planks.
+    planks. **`keep: true`** makes it needed but not used up: a hammer
+    in a hand recipe, a mould in a machine, which stays in its input
+    slot.
   - `{ fluid, amount }`: `amount` blocks of a fluid (a block with
     `fluid`), as little as a thousandth.
   - `{ energy }`: joules drawn from the machine's buffer, evenly over the
     recipe's time.
 - **`outputs`** are each an item, a fluid or energy:
-  - `{ item, properties, count }`: `count` of an item, with these
-    property values and the rest at its defaults;
+  - `{ item, properties, count, chance }`: an item output, as a block's
+    [drops](#drops): `count` (a number, default 1, or `[min, max]`) of an
+    item, with these property values and the rest at its defaults,
+    `chance` of the time (over 0, at most 1, the default). A machine
+    rolls it as the recipe finishes, and needs room for the most it
+    could give to start one;
   - `{ fluid, amount }`;
   - `{ energy }`: joules made into the machine's buffer, evenly over the
     recipe's time. This is how a generator works: its recipes burn fuel
@@ -1983,6 +1989,14 @@ used goes to them at the end. Cancelling from the queue gives back what
 was taken, as does switching to creative, which has no crafting. The
 queue isn't saved: a player saved with one is saved with what it took
 given back.
+
+A kept input (`keep: true`) is taken with the job like any other, and
+given back to it as each recipe that keeps it finishes, so one hammer
+makes as many as there's wood for, and comes back to the player once
+the job's done. An output by chance is rolled when the request is
+queued; making missing ingredients counts only on what a recipe surely
+gives (outputs with no `chance`, at their least). Hovering a recipe
+says which inputs it keeps and each output's count and chance.
 
 ## Reactions
 
@@ -2420,8 +2434,8 @@ are in use; your own reloaded content waits until you leave.
 - Item ports can't be told apart by priority beyond inputs before stores.
 - A slot's size (64) is the same for every machine.
 - A recipe machine with too little power stops and starts rather than
-  running slower; recipes can't take a tool without using it up, or give
-  something only some of the time.
+  running slower.
+- A kept input isn't worn: with item data (#349) it could be.
 - A mod can only add definitions in its own namespace, not replace another
   mod's.
 - Drops can't ask for a tool yet (#299), and they go into the inventory
