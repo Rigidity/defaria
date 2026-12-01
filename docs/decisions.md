@@ -1589,9 +1589,8 @@ chunk storage now.
 
 **What should replace it.**
 
-- Looking a chunk up once per run of voxels: a cache of the last chunk
-  in `Voxels`, or a dense array of the loaded chunks around each loader,
-  starting with light propagation, which does the most lookups.
+- Looking a chunk up once per run of voxels: done (#317), see "Voxels
+  are found a run at a time" below.
 - A palette for dense chunks (4 or 8 bits a voxel): done (#320), see
   "Chunk storage: mixed chunks rest as a palette" below.
 - Chunk meshes kept in the render world only (`RENDER_WORLD`), if
@@ -1660,6 +1659,56 @@ chunk rather than per voxel.
 (`Palette::entry`) as a large share of a profile, or chunks edited
 continuously (flowing fluid over wide areas) keep many chunks dense.
 
+## Voxels are found a run at a time, but writers still query per voxel (2026-12-01)
+
+**Context.** Reading a voxel by world position (`Voxels::get`) hashed its
+chunk's coordinate in `ChunkMap` and ran `Query::get` on the entity,
+about 11 ns a voxel against 3 ns reading a chunk's array directly. Light
+propagation, which the entry above named first, turned out to read a
+chunk at a time already: its flood fill queues work per chunk and looks
+each chunk up once per turn (`ChunkStore::with_chunk`). The per-voxel
+lookups are in `Voxels` (every edit and the flow's writes), `FluidView`
+(waking fluid around edits), physics and light's queueing of changed
+voxels.
+
+**Decision (#317).** Two ways to look a chunk up once per run of voxels:
+
+- `ChunkReader` (`crates/defaria_core/src/world/reader.rs`) keeps the
+  last chunk it read, borrowed, so voxel after voxel in one chunk costs a
+  split and a compare. It borrows the chunks, so it's for reading:
+  `FluidView::reader` (waking fluid around edits and in loaded chunks)
+  and light's `queue_changed_voxels` use it.
+- `Voxels` and physics' `WorldShapes`, which write as they go or are
+  `SystemParam`s read through `&self`, keep the last chunk's entity in a
+  `Local` `ChunkCache`, checked against a count of `ChunkMap`'s changes.
+  That saves the hash but not the query.
+
+Measured (`lookups` and three big `fill`s, CPU time from `systems`,
+three runs each, interleaved, on a loaded machine):
+
+- `lookups`: by position 11 → 8.5 to 9.5 ns a voxel; through a reader 6
+  to 7 ns; a chunk at a time 2.7 to 3.3 ns.
+- The 76,773-voxel pit `fill` (`command::run_commands`): 69 to 87 → 48
+  to 59 ms; waking fluid around it 41 to 56 → 34 to 40 ms.
+- The 344,064-voxel refill: 95 to 104 → 68 to 83 ms; waking fluid 191
+  to 224 → 121 to 185 ms.
+- Light propagation: unchanged (55 to 63, 127 to 130 and 165 to 204 ms
+  for the three fills), as it already read a chunk at a time.
+
+**What's wrong with it.** A system that writes voxels (`Voxels::set`,
+fluid flow's `WorldCells`) still runs `Query::get` per voxel, which is
+most of what's left: 8.5 against 3 ns. And a single `Voxels::set`
+reads a dozen voxels around the one it sets (the fluid lying above and
+below, the chunks it touches), each a lookup.
+
+**What should replace it.** Edits applied a chunk at a time (a `fill`
+or an explosion setting a chunk's voxels together, then sending its
+messages), and fluid flow stepping a chunk's cells through the chunk
+itself, as light's flood fill does.
+
+**When to revisit.** `systems` shows `run_commands` or `run_flow` as a
+frame's largest share in normal play, or a common edit (an explosion)
+takes over a frame's budget in itself.
 ## Fluids react from a table, once, where flow finds them touching (2026-11-26)
 
 **Context.** Different fluids that touched just stopped, as at a wall

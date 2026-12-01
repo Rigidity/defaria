@@ -15,6 +15,7 @@ use crate::content::BlockState;
 mod chunk;
 mod chunk_array;
 mod fluid_top;
+mod reader;
 mod voxels;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -25,6 +26,7 @@ pub use chunk::{
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;
+pub use reader::ChunkReader;
 pub use voxels::{MARGIN, Voxels};
 
 /// Where changed chunks are relit and redrawn. Systems that edit chunks
@@ -177,31 +179,79 @@ pub struct PropertiesUpdated {
 }
 
 /// Every loaded chunk's entity, by its coordinate.
-#[derive(Resource, Debug, Default)]
-pub struct ChunkMap(HashMap<ChunkCoord, Entity>);
+#[derive(Resource, Debug)]
+pub struct ChunkMap {
+    chunks: HashMap<ChunkCoord, Entity>,
+    /// Which change to a map this is, so a chunk's entity remembered with
+    /// it is still its entity while it's the same (see [`ChunkCache`]).
+    /// Unique across every map, so a map put in place of another (leaving
+    /// a world) doesn't count back to what a cache remembers.
+    generation: u64,
+}
+
+/// The next [`ChunkMap::generation`].
+fn next_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for ChunkMap {
+    fn default() -> Self {
+        Self {
+            chunks: default(),
+            generation: next_generation(),
+        }
+    }
+}
 
 impl ChunkMap {
     pub fn get(&self, coord: ChunkCoord) -> Option<Entity> {
-        self.0.get(&coord).copied()
+        self.chunks.get(&coord).copied()
     }
 
     pub fn insert(&mut self, coord: ChunkCoord, chunk: Entity) {
-        self.0.insert(coord, chunk);
+        self.generation = next_generation();
+        self.chunks.insert(coord, chunk);
+    }
+
+    /// The entity of the chunk at `coord`, through `cache`: the last chunk
+    /// looked up through it, if that's the one and the map hasn't changed
+    /// since, without hashing `coord`.
+    #[inline]
+    pub fn get_cached(&self, coord: ChunkCoord, cache: &ChunkCache) -> Option<Entity> {
+        if let Some((generation, last, entity)) = cache.0.get()
+            && last == coord
+            && generation == self.generation
+        {
+            return Some(entity);
+        }
+        let entity = self.get(coord)?;
+        cache.0.set(Some((self.generation, coord, entity)));
+        Some(entity)
     }
 
     /// How many chunks are loaded.
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.chunks.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.chunks.is_empty()
     }
 
     pub fn remove(&mut self, coord: ChunkCoord) -> Option<Entity> {
-        self.0.remove(&coord)
+        self.generation = next_generation();
+        self.chunks.remove(&coord)
     }
 }
+
+/// The last chunk looked up by coordinate through [`ChunkMap::get_cached`],
+/// so reading voxel after voxel in one chunk hashes its coordinate once:
+/// the voxels a system reads by world position are mostly next to each
+/// other. Kept in a system's [`Local`] (as [`Voxels`] does), it's
+/// remembered between its runs, and checked against the map's changes.
+#[derive(Debug, Default)]
+pub struct ChunkCache(std::cell::Cell<Option<(u64, ChunkCoord, Entity)>>);
 
 /// Spawns a chunk entity at its place in the world and adds it to `map`.
 pub fn spawn_chunk(
@@ -230,6 +280,46 @@ pub fn spawn_chunk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cached lookup gives the map's entity, and is looked up again once
+    /// the map changes: a chunk unloaded and another loaded in its place
+    /// isn't read through the old entity.
+    #[test]
+    fn cached_lookups_follow_the_map() {
+        let mut map = ChunkMap::default();
+        let cache = ChunkCache::default();
+        let (here, there) = (ChunkCoord(IVec3::ZERO), ChunkCoord(IVec3::X));
+        let (a, b) = (
+            Entity::from_raw_u32(1).unwrap(),
+            Entity::from_raw_u32(2).unwrap(),
+        );
+        assert_eq!(map.get_cached(here, &cache), None);
+        map.insert(here, a);
+        assert_eq!(map.get_cached(here, &cache), Some(a));
+        assert_eq!(map.get_cached(here, &cache), Some(a));
+        assert_eq!(map.get_cached(there, &cache), None);
+        map.remove(here);
+        assert_eq!(map.get_cached(here, &cache), None);
+        map.insert(here, b);
+        assert_eq!(map.get_cached(here, &cache), Some(b));
+        map.insert(there, a);
+        assert_eq!(map.get_cached(there, &cache), Some(a));
+        assert_eq!(map.get_cached(here, &cache), Some(b));
+
+        // A new map in place of this one (leaving a world), filled as many
+        // times: the cache doesn't take it for the old one.
+        let changes = 5;
+        let mut map = ChunkMap::default();
+        let mut cached = ChunkMap::default();
+        for _ in 0..changes {
+            cached.insert(here, a);
+        }
+        assert_eq!(cached.get_cached(here, &cache), Some(a));
+        for _ in 0..changes {
+            map.insert(here, b);
+        }
+        assert_eq!(map.get_cached(here, &cache), Some(b));
+    }
 
     #[test]
     fn split_finds_the_chunk_and_local_position() {
