@@ -2622,8 +2622,9 @@ Only an open quest's goals count: what a player carries, makes, places
 or where they go before then does nothing for it (but carrying counts
 as soon as it opens). A goal once met stays met, even if the items are
 put down again. A quest is done once every goal is met: its rewards go
-in the player's inventory, whatever their weight limit, and they're told
-in chat. Progress is per player, kept on the server and saved in their
+in the player's inventory, whatever their weight limit, they're told
+in chat, and mods' main scripts hear of it
+([`on_quest_done`](scripting.md#mod-wide-hooks)). Progress is per player, kept on the server and saved in their
 file (`docs/world-format.md`). The `quests` command says a player's
 open quests and their goals; `quest <id>` meets every goal of an open
 one (for operators).

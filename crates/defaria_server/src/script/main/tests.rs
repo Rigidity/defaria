@@ -58,6 +58,11 @@ function on_block_mined(block, player, old)
     block:set("fixture:glass")
 end
 
+function on_quest_done(player, quest)
+    storage.quest = quest
+    storage.quester = player.id
+end
+
 -- No shouting; and "boom" breaks the script.
 function on_chat(player, text)
     if text == "boom" then
@@ -304,4 +309,19 @@ fn a_failing_main_script_is_disabled_whole() {
     // Its other hooks stop too.
     join(&mut app);
     assert_eq!(stored(&app, "joins"), Some(Value::Int(1)));
+}
+
+#[test]
+fn on_quest_done_hears_quests_finished() {
+    let mut app = app();
+    let (ada, _client) = join(&mut app);
+    let quest = content().quest_index("fixture:waystone").unwrap();
+    app.world_mut()
+        .write_message(QuestDone { player: ada, quest });
+    frames(&mut app, 3);
+    assert_eq!(
+        stored(&app, "quest"),
+        Some(Value::Text("fixture:waystone".into()))
+    );
+    assert_eq!(stored(&app, "quester"), Some(Value::Text(ADA.to_string())));
 }

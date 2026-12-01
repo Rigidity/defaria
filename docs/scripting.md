@@ -448,9 +448,10 @@ block or item names its scripts:
 | `on_block_mined(block, player, old)` | A player mined a block: `block` is the voxel now, `old` what was there (`{ id, name, state }`). It can change the block and the six next to it, as a block's hook can. Not called for what broke with it. |
 | `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none, such as hunger) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
 | `on_chat(player, text)` | A player said something. Return `false` to drop it; anything else lets it through. |
+| `on_quest_done(player, quest)` | A player finished a quest (its id, `"defaria:first_light"`; see "Quests" in [modding.md](modding.md)), after its rewards went in their inventory. |
 
 They act on players with the [player API](#players-and-items) and keep
-what they need in [`storage`](#data). The first four run with the
+what they need in [`storage`](#data). All but `on_damage` and `on_chat` run with the
 block hooks, within as many steps and as much time a tick again (they
 wait for the next tick past that, oldest first); `on_damage` and
 `on_chat` run as the damage is taken (only damage that will be: not to

@@ -3,7 +3,8 @@
 //! to one block or item.
 //!
 //! - `on_player_joined(player)`, `on_player_left(player)` and
-//!   `on_player_died(player)`, and `on_block_mined(block, player, old)`:
+//!   `on_player_died(player)`, `on_block_mined(block, player, old)` and
+//!   `on_quest_done(player, quest)`:
 //!   queued as they happen ([`PendingMain`]) and run in `FixedUpdate`
 //!   with the block hooks, within a budget of their own as big as theirs
 //!   ([`HookSettings`]), the rest waiting for the next tick, oldest first.
@@ -30,6 +31,7 @@ use super::{
 use crate::{
     chat::{ChatFilter, Said},
     mining::BlockMined,
+    quest::{QuestDone, QuestSystems},
     server::Connection,
     stats::{DamageFilter, Dead, IncomingDamage, PlayerDied, StatSystems},
 };
@@ -43,6 +45,7 @@ use defaria_core::{
         Caller, ScriptRuntime,
         hook::{
             ON_BLOCK_MINED, ON_CHAT, ON_DAMAGE, ON_PLAYER_DIED, ON_PLAYER_JOINED, ON_PLAYER_LEFT,
+            ON_QUEST_DONE,
         },
     },
 };
@@ -55,10 +58,12 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<Said>()
         .add_message::<BlockMined>()
         .add_message::<PlayerDied>()
+        .add_message::<QuestDone>()
         .add_observer(player_joined)
         .add_observer(player_left)
         .add_systems(Update, collect_mined.after(MiningSystems))
         .add_systems(Update, collect_deaths.after(StatSystems))
+        .add_systems(Update, collect_quests_done.after(QuestSystems))
         .add_systems(
             FixedUpdate,
             run_main_hooks
@@ -88,6 +93,11 @@ enum MainEvent {
         player: PlayerView,
         pos: IVec3,
         old: BlockState,
+    },
+    QuestDone {
+        player: PlayerView,
+        /// Its id.
+        quest: String,
     },
 }
 
@@ -174,6 +184,27 @@ fn collect_mined(
     }
 }
 
+fn collect_quests_done(
+    mut done: MessageReader<QuestDone>,
+    players: Query<Body>,
+    content: Res<defaria_core::content::Content>,
+    runtime: Option<Res<ScriptRuntime>>,
+    mut pending: ResMut<PendingMain>,
+) {
+    for done in done.read() {
+        let (Ok((id, body, mode)), Some(quest)) =
+            (players.get(done.player), content.quests.get(done.quest))
+        else {
+            continue;
+        };
+        let event = MainEvent::QuestDone {
+            player: PlayerView::of(id, body, mode),
+            quest: quest.id.clone(),
+        };
+        pending.push(event, runtime.as_deref(), ON_QUEST_DONE);
+    }
+}
+
 /// Calls the waiting mod-wide hooks, oldest first, until they've used
 /// [`HookSettings::steps_per_tick`] or [`HookSettings::time_per_tick`];
 /// the rest wait for the next tick.
@@ -199,18 +230,23 @@ fn run_main_hooks(
         };
         count += 1;
         let joined;
-        let (hook, player, mined) = match &event {
+        let (hook, player, mined, quest) = match &event {
             MainEvent::Joined(entity) => {
                 // Gone already: nothing to say.
                 let Ok((id, body, mode)) = players.get(*entity) else {
                     continue;
                 };
                 joined = PlayerView::of(id, body, mode);
-                (ON_PLAYER_JOINED, &joined, None)
+                (ON_PLAYER_JOINED, &joined, None, None)
             }
-            MainEvent::Left(player) => (ON_PLAYER_LEFT, player, None),
-            MainEvent::Died(player) => (ON_PLAYER_DIED, player, None),
-            MainEvent::Mined { player, pos, old } => (ON_BLOCK_MINED, player, Some((*pos, *old))),
+            MainEvent::Left(player) => (ON_PLAYER_LEFT, player, None, None),
+            MainEvent::Died(player) => (ON_PLAYER_DIED, player, None, None),
+            MainEvent::Mined { player, pos, old } => {
+                (ON_BLOCK_MINED, player, Some((*pos, *old)), None)
+            }
+            MainEvent::QuestDone { player, quest } => {
+                (ON_QUEST_DONE, player, None, Some(quest.as_str()))
+            }
         };
         let mains: Vec<String> = (runtime.mains_with_hook(hook).into_iter())
             .map(String::from)
@@ -224,7 +260,8 @@ fn run_main_hooks(
                 hook,
                 mined.map(|(pos, _)| pos),
                 |lua, content| {
-                    // `(player)`, or `(block, player, old)` for a block mined.
+                    // `(player)`, `(block, player, old)` for a block mined
+                    // or `(player, quest)` for a quest done.
                     let mut args = MultiValue::new();
                     if let Some((pos, _)) = mined {
                         args.push_back(Value::UserData(handle(lua, pos, false)?));
@@ -232,6 +269,9 @@ fn run_main_hooks(
                     args.push_back(Value::Table(player_table(lua, player)?));
                     if let Some((_, old)) = mined {
                         args.push_back(Value::Table(state_info(lua, content, old)?));
+                    }
+                    if let Some(quest) = quest {
+                        args.push_back(Value::String(lua.create_string(quest)?));
                     }
                     Ok(args)
                 },

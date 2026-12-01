@@ -4166,13 +4166,13 @@ or dropped, which no loader step does yet. Patches also go through JSON,
 so a patched definition can't hold `NaN` or `Infinity`. The content
 editor (#278) doesn't show patches yet; it edits each mod's own files.
 
-## Quests: scripts only complete goals, and rewards ignore the weight limit (2026-12-01)
+## Quests: scripts complete goals and hear quests done, but can't read progress (2026-12-01)
 
-A quest's only script trigger is `player:complete(quest, goal)`, which a
-block's or item's hook calls. There are no mod-wide server scripts yet,
-so nothing can react to a quest opening or finishing (an `on_quest_done`
-hook), and a goal's progress can't be read from a script. Add those
-hooks once mods have scripts of their own beyond blocks and items.
+Scripts reach quests two ways: `player:complete(quest, goal)` meets a
+`script` goal, and a main script's `on_quest_done(player, quest)` hears
+one finish. A script can't read a player's quests (what's open, how far
+a goal is), nor hear one open; add `player.quests` and `on_quest_opened`
+when a mod needs them.
 
 Rewards go straight into the inventory when a quest finishes, whatever
 the weight limit, as crafting's outputs do. A reward screen the player

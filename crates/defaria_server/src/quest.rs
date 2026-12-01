@@ -1,7 +1,8 @@
 //! Moving players' quests on (`defaria_core::quest`): each open quest's
 //! goals counted as the player carries, makes, places and goes, a quest
 //! done once all its goals are met, and its rewards given. Scripts
-//! complete `script` goals (`player:complete`, `script::api::player`);
+//! complete `script` goals (`player:complete`, `script::api::player`),
+//! and mods' main scripts hear of quests done (`on_quest_done`);
 //! the `quests` and `quest` commands report and complete them.
 //!
 //! Every player has a [`QuestLog`]; `inventory::player` gives them the
@@ -28,6 +29,7 @@ pub struct QuestPlugin;
 impl Plugin for QuestPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<QuestLog>()
+            .add_message::<QuestDone>()
             .register_required_components::<Player, QuestLog>()
             .add_systems(
                 Update,
@@ -40,6 +42,13 @@ impl Plugin for QuestPlugin {
                     .after(BlockEditSystems),
             );
     }
+}
+
+/// A player finished a quest: an index into `Content::quests`.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuestDone {
+    pub player: Entity,
+    pub quest: usize,
 }
 
 /// Where goals are counted and quests finished.
@@ -165,19 +174,22 @@ fn check_reach(content: Res<Content>, mut players: Query<(&Transform, &mut Quest
 }
 
 /// Finishes the quests whose goals are all met: gives their rewards,
-/// whatever the weight limit (as crafting does), and tells the player.
+/// whatever the weight limit (as crafting does), tells the player, and
+/// says so ([`QuestDone`], for main scripts' `on_quest_done`).
 fn finish_quests(
     content: Res<Content>,
     mut players: Query<
         (
+            Entity,
             &mut QuestLog,
             Option<&mut Inventory>,
             Option<&mut Connection>,
         ),
         Changed<QuestLog>,
     >,
+    mut done: MessageWriter<QuestDone>,
 ) {
-    for (mut log, mut inventory, mut connection) in &mut players {
+    for (player, mut log, mut inventory, mut connection) in &mut players {
         // Read first, so a log with nothing to finish isn't marked
         // changed again.
         if !log
@@ -198,6 +210,7 @@ fn finish_quests(
                     text: format!("Quest done: {}", quest.title),
                 }));
             }
+            done.write(QuestDone { player, quest: i });
         }
     }
 }
