@@ -4313,9 +4313,14 @@ has both. A tunnel's mouth is decided by its top voxel: trees don't
 grow over it, but a column whose top is carved deeper than that counts
 its top where the ground was (new players dropped there fall in).
 Deep caves are dark: nothing but a player's light lights them. The
-fog's darkening underground goes by the sky light at the eyes, so in
-a cave's mouth, still lit by the sky, the fog stays open and a long
-cave beyond can still show its end at the box's edge.
+fog's darkening underground goes by the sky light at the eyes (or, in
+water, anywhere up through it and just over it), so in a cave's mouth,
+still lit by the sky, the fog stays open and a long cave beyond can
+still show its end at the box's edge; and under a raft or dock more
+than about 9 blocks wide on the sea, where water dims the light coming
+in from the side to nothing, the open sea counts as underground and the
+sky past it darkens. Whether a place is under the land would be better
+told by the surface tracker than by light; the client doesn't have it.
 
 **What should replace it.** Aquifers, as in Minecraft: water levels
 picked per region of the underground, so caves flood by where they
