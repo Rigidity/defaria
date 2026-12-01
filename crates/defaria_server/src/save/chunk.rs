@@ -13,8 +13,14 @@
 //! `combined` state for their axis, and its halves, each an index into
 //! the palette, in a list of their own after the voxels.
 //!
+//! The payload starts with the world's time ([`WorldTime`] ticks) when the
+//! chunk was saved, which is as far as it was simulated: what catching up
+//! on load (#129) goes by.
+//!
 //! The blob starts with a format byte, so a future format can still read
 //! chunks saved by this one.
+//!
+//! [`WorldTime`]: defaria_core::day::WorldTime
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -26,7 +32,7 @@ use defaria_core::{
 };
 
 /// The chunk format this build writes.
-pub const CHUNK_FORMAT: u8 = 7;
+pub const CHUNK_FORMAT: u8 = 8;
 /// How hard zlib tries: 0 (store) to 10. 6 is its usual default; it's
 /// nearly as small as the slowest levels on voxel data and much faster.
 const COMPRESSION_LEVEL: u8 = 6;
@@ -142,8 +148,9 @@ impl StateNames {
     }
 }
 
-/// Encodes a chunk. See the module docs.
-pub fn encode(chunk: &Chunk, names: &StateNames) -> Vec<u8> {
+/// Encodes a chunk, simulated until `ticks` of the world's time. See the
+/// module docs.
+pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
     let mut palette: Vec<BlockState> = Vec::new();
     let mut palette_index: HashMap<BlockState, u32> = HashMap::new();
     let indices: Vec<u32> = chunk
@@ -174,6 +181,7 @@ pub fn encode(chunk: &Chunk, names: &StateNames) -> Vec<u8> {
         .collect();
 
     let mut payload = Vec::new();
+    write_varint(&mut payload, ticks);
     write_varint(&mut payload, palette.len() as u64);
     for &state in &palette {
         let name = names.name(state).as_bytes();
@@ -255,8 +263,9 @@ pub fn is_newer(blob: &[u8]) -> bool {
     blob.first().is_some_and(|&format| format > CHUNK_FORMAT)
 }
 
-/// Decodes a chunk saved by [`encode`].
-pub fn decode(blob: &[u8], names: &StateNames) -> Result<Chunk, String> {
+/// Decodes a chunk saved by [`encode`], and the world's time it was
+/// simulated until.
+pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
     let (&format, compressed) = blob.split_first().ok_or("empty chunk")?;
     if format != CHUNK_FORMAT {
         return Err(format!(
@@ -266,6 +275,7 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<Chunk, String> {
     let payload = miniz_oxide::inflate::decompress_to_vec_zlib(compressed)
         .map_err(|error| format!("chunk doesn't decompress: {error:?}"))?;
     let mut reader = Reader::new(&payload);
+    let ticks = reader.varint()?;
 
     // Each voxel's state, and the halves of each voxel of two.
     let palette_len = reader.length(3 * CHUNK_VOLUME)?;
@@ -414,7 +424,7 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<Chunk, String> {
     if !reader.is_done() {
         return Err("chunk has trailing bytes".into());
     }
-    Ok(chunk)
+    Ok((chunk, ticks))
 }
 
 /// Bits per voxel for a palette of `len` entries: 0 for one entry.
@@ -522,6 +532,11 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chunk alone.
+    fn decode_chunk(blob: &[u8], names: &StateNames) -> Result<Chunk, String> {
+        decode(blob, names).map(|(chunk, _)| chunk)
+    }
     use defaria_core::{
         content::{block, fixture, grass},
         world::VoxelBlock,
@@ -565,7 +580,7 @@ mod tests {
         let mut drained = Chunk::default();
         drained.fill_fluid_at(IVec3::ONE, block("water"));
         drained.set_fluid_at(IVec3::ONE, None, FULL_FLUID);
-        let decoded = decode(&encode(&drained, &names), &names).unwrap();
+        let decoded = decode_chunk(&encode(&drained, 0, &names), &names).unwrap();
         assert_eq!(decoded.fluids().count(), 0);
         assert_eq!(
             decoded.fluid_layer().heap_bytes(),
@@ -579,7 +594,10 @@ mod tests {
             Chunk::default(),
             Chunk::filled(block("stone")),
         ] {
-            assert_eq!(decode(&encode(&chunk, &names), &names).unwrap(), chunk);
+            assert_eq!(
+                decode_chunk(&encode(&chunk, 0, &names), &names).unwrap(),
+                chunk
+            );
         }
     }
 
@@ -595,7 +613,7 @@ mod tests {
         chunk.start_fluid_at(IVec3::new(3, 4, 3), VoxelFluid::of(water, 30), FULL_FLUID);
         chunk.start_fluid_at(IVec3::new(6, 3, 6), VoxelFluid::of(water, 900), FULL_FLUID);
         chunk.start_fluid_at(IVec3::new(6, 4, 6), VoxelFluid::of(water, 30), FULL_FLUID);
-        let decoded = decode(&encode(&chunk, &names), &names).unwrap();
+        let decoded = decode_chunk(&encode(&chunk, 0, &names), &names).unwrap();
         assert_eq!(decoded.fluid_step_at(IVec3::new(3, 4, 3)), 0, "on water");
         assert_eq!(decoded.fluid_step_at(IVec3::new(6, 4, 6)), 1, "on 900");
     }
@@ -637,8 +655,8 @@ mod tests {
                 top,
             ],
         );
-        let saved = encode(&chunk, &names);
-        assert_eq!(decode(&saved, &names).unwrap(), chunk);
+        let saved = encode(&chunk, 0, &names);
+        assert_eq!(decode_chunk(&saved, &names).unwrap(), chunk);
 
         // Loaded by content without the planks slab, or where the stone
         // slab's halves have swapped round, each voxel keeps what it can.
@@ -646,7 +664,7 @@ mod tests {
         let planks = content.state(top).block;
         changed.blocks[planks].id = "fixture:gone".into();
         let without = StateNames::new(&changed);
-        let loaded = decode(&saved, &without).unwrap();
+        let loaded = decode_chunk(&saved, &without).unwrap();
         assert_eq!(
             loaded.block_at(IVec3::new(1, 2, 3)),
             VoxelBlock::One(bottom)
@@ -655,7 +673,7 @@ mod tests {
         // Without the stone slab, the low half, the planks top stays.
         let mut changed = content.clone();
         changed.blocks[content.state(bottom).block].id = "fixture:gone".into();
-        let loaded = decode(&saved, &StateNames::new(&changed)).unwrap();
+        let loaded = decode_chunk(&saved, &StateNames::new(&changed)).unwrap();
         assert_eq!(loaded.block_at(IVec3::new(1, 2, 3)), VoxelBlock::One(top));
         let mut swapped = content.clone();
         for state in &mut swapped.states {
@@ -663,7 +681,7 @@ mod tests {
                 state.half = Some(Direction::Up);
             }
         }
-        let loaded = decode(&saved, &StateNames::new(&swapped)).unwrap();
+        let loaded = decode_chunk(&saved, &StateNames::new(&swapped)).unwrap();
         assert_eq!(
             loaded.block_at(IVec3::new(1, 2, 3)),
             VoxelBlock::One(bottom)
@@ -675,6 +693,8 @@ mod tests {
         );
         // A voxel of the engine's state with no halves listed is air.
         let mut payload = Vec::new();
+        // Simulated until tick 0.
+        write_varint(&mut payload, 0);
         write_varint(&mut payload, 1);
         write_text(&mut payload, "combined[axis=y]");
         for _ in 0..5 {
@@ -684,7 +704,7 @@ mod tests {
         }
         let mut blob = vec![CHUNK_FORMAT];
         blob.extend(miniz_oxide::deflate::compress_to_vec_zlib(&payload, 6));
-        assert_eq!(decode(&blob, &names).unwrap(), Chunk::default());
+        assert_eq!(decode_chunk(&blob, &names).unwrap(), Chunk::default());
     }
 
     /// A chunk of one block costs a few bytes, and terrain-like chunks
@@ -693,7 +713,7 @@ mod tests {
     fn chunks_are_small() {
         let names = names();
         for chunk in [Chunk::default(), Chunk::filled(block("stone"))] {
-            let blob = encode(&chunk, &names);
+            let blob = encode(&chunk, 0, &names);
             assert!(
                 blob.len() < 64,
                 "{} bytes for a one-block chunk",
@@ -712,7 +732,7 @@ mod tests {
             };
             ground.set_at(pos, state);
         }
-        let blob = encode(&ground, &names);
+        let blob = encode(&ground, 0, &names);
         assert!(blob.len() < 400, "{} bytes for a ground chunk", blob.len());
     }
 
@@ -749,18 +769,18 @@ mod tests {
         let names = names();
         let mut lamp = Chunk::default();
         lamp.set(1, 1, 1, block("lamp"));
-        let good = encode(&lamp, &names);
-        assert!(decode(&[], &names).is_err());
-        assert!(decode(&[CHUNK_FORMAT + 1], &names).is_err());
+        let good = encode(&lamp, 0, &names);
+        assert!(decode_chunk(&[], &names).is_err());
+        assert!(decode_chunk(&[CHUNK_FORMAT + 1], &names).is_err());
         assert!(is_newer(&[CHUNK_FORMAT + 1]));
         assert!(!is_newer(&good));
-        assert!(decode(&good[..good.len() - 2], &names).is_err());
+        assert!(decode_chunk(&good[..good.len() - 2], &names).is_err());
         // Valid zlib around a truncated payload.
         let mut payload = Vec::new();
         write_varint(&mut payload, 3);
         let mut blob = vec![CHUNK_FORMAT];
         blob.extend(miniz_oxide::deflate::compress_to_vec_zlib(&payload, 6));
-        assert!(decode(&blob, &names).is_err());
+        assert!(decode_chunk(&blob, &names).is_err());
     }
 
     /// A fluid amount out of range, for a voxel without fluid, or off the
@@ -771,6 +791,8 @@ mod tests {
         let names = names();
         let in_block = |block: &str, fluid: &str, at: usize, amounts: &[(u64, u64)]| {
             let mut payload = Vec::new();
+            // Simulated until tick 0.
+            write_varint(&mut payload, 0);
             write_varint(&mut payload, 1);
             write_text(&mut payload, block);
             // No voxels of two halves.
@@ -791,7 +813,7 @@ mod tests {
             write_varint(&mut payload, 0);
             let mut blob = vec![CHUNK_FORMAT];
             blob.extend(miniz_oxide::deflate::compress_to_vec_zlib(&payload, 6));
-            decode(&blob, &names)
+            decode_chunk(&blob, &names)
         };
         let chunk = |fluid: &str, at: usize, amounts: &[(u64, u64)]| {
             in_block(names.name(BlockState::AIR), fluid, at, amounts)

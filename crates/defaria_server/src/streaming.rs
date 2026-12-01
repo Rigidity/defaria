@@ -168,6 +168,16 @@ pub fn loader_chunk(transform: &GlobalTransform) -> IVec3 {
         .0
 }
 
+/// On a chunk loaded from the save: the world's time ([`WorldTime`]
+/// ticks) it was simulated until, when it was last saved (never after
+/// the world's time now). For a chunk
+/// with block entities that's when it last unloaded (or the game last
+/// stopped); others are saved again only when edited. What catching up
+/// on load goes by (#129, see `docs/decisions.md`).
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct SimulatedUntil(pub u64);
+
 /// A chunk was unloaded (saved first, if it needed to be).
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChunkUnloaded(pub ChunkCoord);
@@ -297,8 +307,8 @@ struct LoadedChunk {
 struct NewChunk {
     chunk: Chunk,
     light: ChunkLight,
-    /// Whether it came from the save.
-    from_save: bool,
+    /// If it came from the save, the world's time it was simulated until.
+    simulated_until: Option<u64>,
 }
 
 impl Chunks {
@@ -317,14 +327,26 @@ impl Chunks {
 }
 
 impl LoadedChunk {
-    /// Copies the chunk into the store if it has changes the store doesn't
-    /// have: edits, or (unless `edits_only`) never having been saved.
-    fn save(&mut self, coord: IVec3, store: &WorldStore, data: &ChunkSaver, edits_only: bool) {
-        if !self.edited && (self.saved || edits_only) {
+    /// Copies the chunk into the store, simulated until `ticks` of the
+    /// world's time, if it has changes the store doesn't have: edits, or
+    /// (unless `edits_only`, when it's unloading or the game is stopping)
+    /// never having been saved. Then too a chunk with block entities is
+    /// saved, edited or not, so the time it was simulated until is when it
+    /// stopped, for its machines to catch up from.
+    fn save(
+        &mut self,
+        coord: IVec3,
+        store: &WorldStore,
+        data: &ChunkSaver,
+        edits_only: bool,
+        ticks: u64,
+    ) {
+        let stopping = !edits_only && data.has_block_entities(self.entity);
+        if !self.edited && (self.saved || edits_only) && !stopping {
             return;
         }
         if let Some(chunk) = data.chunk(self.entity) {
-            store.save(coord, chunk);
+            store.save(coord, chunk, ticks);
         }
         self.edited = false;
         self.saved = true;
@@ -525,6 +547,7 @@ fn plan_saves(
 /// Saves and despawns the chunks that have gone out of reach.
 fn unload_chunks(
     mut commands: Commands,
+    time: Res<WorldTime>,
     mut unloaded: MessageWriter<ChunkUnloaded>,
     source: Res<WorldSource>,
     saving: Res<ChunksSaving>,
@@ -540,7 +563,7 @@ fn unload_chunks(
         let Some(mut loaded) = chunks.loaded.remove(&coord) else {
             continue;
         };
-        loaded.save(coord, &source.store, &data, false);
+        loaded.save(coord, &source.store, &data, false, time.ticks);
         map.remove(ChunkCoord(coord));
         commands.entity(loaded.entity).despawn();
         unloaded.write(ChunkUnloaded(ChunkCoord(coord)));
@@ -572,12 +595,12 @@ fn start_loads(
 /// Reads a chunk from the store, or generates it, and lights it. Runs on
 /// the task pool.
 fn load_chunk(source: &WorldSource, coord: IVec3) -> NewChunk {
-    let (chunk, from_save) = match source.store.load(coord) {
-        Some(chunk) => (chunk, true),
+    let (chunk, simulated_until) = match source.store.load(coord) {
+        Some((chunk, ticks)) => (chunk, Some(ticks)),
         None => {
             let chunk = (source.terrain.as_ref())
                 .map_or_else(Chunk::default, |terrain| terrain.chunk(ChunkCoord(coord)));
-            (chunk, false)
+            (chunk, None)
         }
     };
     let light = light_alone(&[(coord, &chunk)], &source.light, &*source.sky)
@@ -586,7 +609,7 @@ fn load_chunk(source: &WorldSource, coord: IVec3) -> NewChunk {
     NewChunk {
         chunk,
         light,
-        from_save,
+        simulated_until,
     }
 }
 
@@ -594,6 +617,7 @@ fn load_chunk(source: &WorldSource, coord: IVec3) -> NewChunk {
 /// [`AwaitingNeighbours`] mark off the chunks they complete.
 fn spawn_loaded_chunks(
     mut commands: Commands,
+    time: Res<WorldTime>,
     settings: Res<StreamingSettings>,
     mut chunks: ResMut<Chunks>,
     mut map: ResMut<ChunkMap>,
@@ -627,12 +651,18 @@ fn spawn_loaded_chunks(
         }
         let extra = (new.light, Prelit, AwaitingNeighbours);
         let entity = spawn_chunk(&mut commands, &mut map, ChunkCoord(coord), new.chunk, extra);
+        if let Some(ticks) = new.simulated_until {
+            // Never after now: after a crash, a chunk can have been
+            // written later than `world.json5`'s time.
+            let ticks = ticks.min(time.ticks);
+            commands.entity(entity).insert(SimulatedUntil(ticks));
+        }
         chunks.loaded.insert(
             coord,
             LoadedChunk {
                 entity,
                 edited: false,
-                saved: new.from_save,
+                saved: new.simulated_until.is_some(),
                 complete: false,
             },
         );
@@ -678,6 +708,7 @@ fn update_completeness(
 /// Every so often, saves the edited chunks and writes the store to disk.
 fn autosave(
     saving: Res<ChunksSaving>,
+    time: Res<WorldTime>,
     source: Res<WorldSource>,
     mut chunks: ResMut<Chunks>,
     data: ChunkSaver,
@@ -699,7 +730,7 @@ fn autosave(
         return;
     }
     for (&coord, loaded) in chunks.loaded.iter_mut() {
-        loaded.save(coord, &source.store, &data, true);
+        loaded.save(coord, &source.store, &data, true, time.ticks);
     }
     let store = source.store.clone();
     chunks.flush = Some(IoTaskPool::get().spawn(async move {
@@ -718,6 +749,7 @@ fn plan_exit_save(mut exits: MessageReader<AppExit>, mut saving: ResMut<ChunksSa
 /// Saves everything when the game exits, and waits for it to be written.
 fn save_on_exit(
     saving: Res<ChunksSaving>,
+    time: Res<WorldTime>,
     mut block_entity_changes: MessageReader<BlockEntityChanged>,
     source: Option<Res<WorldSource>>,
     mut chunks: ResMut<Chunks>,
@@ -740,7 +772,7 @@ fn save_on_exit(
         block_on(task);
     }
     for (&coord, loaded) in chunks.loaded.iter_mut() {
-        loaded.save(coord, &source.store, &data, false);
+        loaded.save(coord, &source.store, &data, false, time.ticks);
     }
     let written = source.store.flush();
     info!("saved the world ({written} regions written)");
@@ -1175,7 +1207,7 @@ mod tests {
         set(&mut app, pos, block("blue_lamp"));
         let on_disk = || {
             let (coord, local) = ChunkCoord::split(pos);
-            let saved = WorldStore::new(Some(&folder), fixture()).load(coord.0)?;
+            let (saved, _) = WorldStore::new(Some(&folder), fixture()).load(coord.0)?;
             Some(saved.at(local))
         };
         // The write is on the IO pool, which other tests share: wait for
