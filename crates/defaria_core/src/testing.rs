@@ -101,4 +101,4 @@ pub fn temp_folder(name: &str) -> std::path::PathBuf {
 
 /// How many of each item the fixture's kit (`kits/kit.json5` in the test
 /// mods) gives a new player.
-pub const KIT_COUNT: u32 = 64;
+pub const KIT_COUNT: u32 = 32;

@@ -2936,7 +2936,8 @@ and a full output stops a machine in an obvious way. Weight plays no
 part in a machine.
 
 **What's wrong with it.** Two ways of holding items: a crate holds 9×64
-of anything, so 576 gold blocks (11,000 tonnes) as easily as 576 pebbles,
+of anything, so 576 gold blocks (about 2,300 on the weight scale, four times what a
+player carries) as easily as 576 pebbles,
 while the player is limited by weight. One slot size for every machine
 and item.
 
@@ -3285,40 +3286,49 @@ instead of it.
 **When to revisit.** With the server split (#50), if mods' scripts show
 up in frame times, or if modders ask for another language.
 
-## Inventories count items, limited by a provisional weight (2026-11-25)
+## Inventories count items, limited by weight on a gameplay scale (2026-11-25, scale 2026-12-01)
 
 **Context.** The inventory (#28) is limited by weight rather than slots
 or stack sizes: there are no stacks to arrange, any number of an item fits
 as long as the total weight does, and screens sort and filter what's
-there.
+there. At first items weighed their real mass (a block of stone 2,600 kg)
+and the player carried a provisional 10,000 tonnes; #87 decided the scale.
 
 **Decision.** An `Inventory` (`crates/defaria_core/src/inventory/model.rs`) is a list of
-entries, each an item state, its `ItemData` (empty for now) and a count,
-with an optional weight limit. Equal entries merge; a `unique` item gets an
-entry per copy. It's a component, so it lives on an entity: the player's is
-on the player (with `LocalPlayer`). The hotbar (`Hotbar`) names kinds of
-items, persisting at 0 when they run out. The player can carry
-`PLAYER_MAX_WEIGHT`, 10,000 tonnes (`crates/defaria_core/src/inventory/player.rs`), in
-survival; creative has no limit. There are no dropped items yet, so in
-survival a block too heavy to carry doesn't break (`crates/defaria_core/src/game_mode.rs`).
+entries, each an item state, its `ItemData` and a count, with an
+optional weight limit. Equal entries merge; a `unique` item gets an
+entry per copy. It's a component, so it lives on an entity: the player's
+is on the player. The hotbar (`Hotbar`) names kinds of items, persisting
+at 0 when they run out.
 
-**What's wrong with it.** Blocks weigh what a cubic metre of their material
-does (stone 2,500 kg), so 10,000 tonnes is about 4,000 stone: a number picked
-so the system can be played with, not a design (#87). An entity has at most
-one inventory, so a machine with input, fuel and output would need child
-entities, and an item holding items (a bag in your inventory) has nowhere to
-keep them yet. A hotbar slot names an item state, so it can't pick out one
-particular unique item (one tool of several). Mining something you can't
-carry should drop it, not refuse to break it.
+Weights are on a gameplay scale, unitless, not real masses (the
+designer's call on #87): a block of wood or water 1, earth 1.5, stone 2,
+metal and machines 3 or 4, a tool about 1 to 2, a stick 0.1. The range is
+squeezed (gold isn't eight times stone) and small things weigh more than
+their size would say, so carrying is about how many kinds and how much,
+not about density. The player carries `PLAYER_MAX_WEIGHT`, 500
+(`crates/defaria_core/src/inventory/player.rs`), in survival: about 250
+stone, or a few kinds of block and their tools. Creative has no limit.
+The limit is hard: what doesn't fit is refused (a mined block that won't
+fit stays put; crafting's outputs and quest rewards go in whatever the
+limit, as made things always have). The scale's table is in "Weight" in
+`docs/modding.md`; the test mods follow it too.
 
-**What should replace it.** Weights and the limit decided against real
-content (#87). Inventories described by data (sections with rules: take
-only, one kind), so mods can define machines. `ItemData` carrying wear and
-contents, including a nested inventory, and hotbar slots that can name one
-unique item.
+**What's wrong with it.** The numbers (500, and each material's weight)
+are a first pass, picked so a few kinds of building block and the tools
+fit, not tuned against play. The limit is one engine constant, so mods
+can't change it and nothing raises it yet. An entity has at most one
+inventory, so an item holding items (a bag) has nowhere to keep them. A
+hotbar slot names an item state, so it can't pick out one particular
+unique item (one tool of several).
 
-**When to revisit.** With #87, with chests or machines, with dropped
-items, or with items that hold items or wear out.
+**What should replace it.** The limit as part of the player that gear
+and bags raise (with wearable gear, #361), and numbers tuned once there's
+a tier of content to play through. Hotbar slots that can name one unique
+item.
+
+**When to revisit.** With gear or bags, when playtests show carrying
+too much or too little, or when a mod's content needs a different scale.
 
 ## Fluid flows downhill by stacks, and bodies level as one (2026-11-29)
 

@@ -13,6 +13,6 @@
   // sideways: within a chunk of its own, every way.
   loads_chunks: { radius: 1 },
   hardness: 2,
-  weight: 2000,
+  weight: 4,
   category: "tools",
 }

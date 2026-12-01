@@ -5,6 +5,6 @@
   model: "cube",
   textures: { side: "machine_side", end: "machine_top" },
   hardness: 2,
-  weight: 2000,
+  weight: 4,
   category: "machines",
 }

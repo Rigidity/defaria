@@ -1,14 +1,15 @@
-// What a new player starts with: 64 of each of the hotbar's items.
+// What a new player starts with: 32 of each of the hotbar's items,
+// within what a survival player carries.
 {
   hotbar: [
-    { item: "stone", count: 64 },
-    { item: "soil", properties: { soil: "dirt" }, count: 64 },
-    { item: "soil", properties: { soil: "dirt", turf: "grass" }, count: 64 },
-    { item: "soil", properties: { soil: "sand" }, count: 64 },
-    { item: "slab(stone)", count: 64 },
-    { item: "log", count: 64 },
-    { item: "planks", count: 64 },
-    { item: "lamp", count: 64 },
-    { item: "red_lamp", count: 64 },
+    { item: "stone", count: 32 },
+    { item: "soil", properties: { soil: "dirt" }, count: 32 },
+    { item: "soil", properties: { soil: "dirt", turf: "grass" }, count: 32 },
+    { item: "soil", properties: { soil: "sand" }, count: 32 },
+    { item: "slab(stone)", count: 32 },
+    { item: "log", count: 32 },
+    { item: "planks", count: 32 },
+    { item: "lamp", count: 32 },
+    { item: "red_lamp", count: 32 },
   ],
 }

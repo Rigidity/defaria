@@ -195,22 +195,28 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
         });
 }
 
-/// A weight for people: kilograms, or tonnes from a thousand.
-pub fn format_weight(kilograms: f32) -> String {
-    if kilograms < 1000.0 {
-        // An empty sum is -0.0, which would read "-0 kg".
-        format!("{} kg", kilograms.round() + 0.0)
+/// A weight for people, on the game's scale (unitless: a block of stone
+/// weighs 2): a tenth under 10, whole numbers from there.
+pub fn format_weight(weight: f32) -> String {
+    // An empty sum is -0.0, which would read "-0".
+    let weight = weight.max(0.0);
+    if weight < 10.0 {
+        let text = format!("{weight:.1}");
+        text.trim_end_matches(".0").to_string()
     } else {
-        let tonnes = format!("{:.1}", kilograms / 1000.0);
-        format!("{} t", tonnes.trim_end_matches(".0"))
+        format!("{}", weight.round())
     }
 }
 
-/// What the weight line says for `carried` of `max` kilograms.
+/// What the weight line says for `carried` of `max`.
 pub fn weight_text(carried: f32, max: Option<f32>) -> String {
     match max {
-        Some(max) => format!("{} of {}", format_weight(carried), format_weight(max)),
-        None => format_weight(carried),
+        Some(max) => format!(
+            "Weight {} of {}",
+            format_weight(carried),
+            format_weight(max)
+        ),
+        None => format!("Weight {}", format_weight(carried)),
     }
 }
 
@@ -235,12 +241,12 @@ pub fn show_weight(
 mod tests {
     use super::*;
 
-    /// Nothing carried reads "0 kg", not "-0 kg" (an empty sum is -0.0).
+    /// Nothing carried reads "0", not "-0" (an empty sum is -0.0).
     #[test]
     fn weights_read_well() {
-        assert_eq!(format_weight(-0.0), "0 kg");
-        assert_eq!(format_weight(12.4), "12 kg");
-        assert_eq!(format_weight(2500.0), "2.5 t");
-        assert_eq!(weight_text(0.0, Some(10_000.0)), "0 kg of 10 t");
+        assert_eq!(format_weight(-0.0), "0");
+        assert_eq!(format_weight(2.5), "2.5");
+        assert_eq!(format_weight(12.4), "12");
+        assert_eq!(weight_text(0.0, Some(500.0)), "Weight 0 of 500");
     }
 }

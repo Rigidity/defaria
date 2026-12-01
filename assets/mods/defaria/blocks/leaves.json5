@@ -11,7 +11,7 @@
   light_filter: 1,
   textures: { all: { texture: "leaves", materials: { wood: "{wood}" } } },
   hardness: 0.2,
-  weight: 150,
+  weight: 0.2,
   category: "natural",
   // Themselves, and now and then a stick of their wood.
   drops: [

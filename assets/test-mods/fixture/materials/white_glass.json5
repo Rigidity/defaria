@@ -4,5 +4,5 @@
   tags: ["stained_glass"],
   palette: ["#8c9294", "#c4c8c8", "#e4e6e6", "#fafafa"],
   hardness: 0.3,
-  weight: 2500,
+  weight: 2,
 }

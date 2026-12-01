@@ -6,10 +6,12 @@
 use super::{Inventory, ItemStack};
 use crate::{content::Content, hotbar::Hotbar};
 
-/// The most the player carries, in kilograms: 10,000 tonnes. Provisional:
-/// blocks weigh what a cubic metre of their material does (stone 2,500
-/// kg), so this is about 4,000 stone. See `docs/decisions.md` and #87.
-pub const PLAYER_MAX_WEIGHT: f32 = 10_000_000.0;
+/// The most a player carries, on the game's weight scale (a block of
+/// stone weighs 2, a tool 1 or 2): about 250 stone, or a few kinds of
+/// block and the tools to work them. A hard limit: what doesn't fit is
+/// refused. Gear or bags will raise it. See "Weight" in
+/// `docs/modding.md` and `docs/decisions.md`.
+pub const PLAYER_MAX_WEIGHT: f32 = 500.0;
 
 /// What a new player starts with: the content's kit, its items in the
 /// hotbar from slot 1, and that many of each. Nothing without one.

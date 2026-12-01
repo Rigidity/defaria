@@ -28,7 +28,7 @@
     },
   ],
   hardness: 2,
-  weight: 2500,
+  weight: 4,
   category: "machines",
   machine: {
     facing: "facing",

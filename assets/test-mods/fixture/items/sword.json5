@@ -9,7 +9,7 @@
   unique: true,
   // Mostly as hard as its head.
   hardness: { materials: { head: 3, handle: 1 } },
-  // 0.2 litres in all, head to handle 3 to 1 by volume.
-  weight: { base: 0.0002, materials: { head: 3, handle: 1 } },
+  // A tool weighs about as much as a block of its materials; head to handle 3 to 1.
+  weight: { base: 1, materials: { head: 3, handle: 1 } },
   category: "tools",
 }

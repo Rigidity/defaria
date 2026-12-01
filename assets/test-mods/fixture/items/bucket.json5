@@ -7,7 +7,7 @@
   texture: "bucket",
   fluid_container: { capacity: 1 },
   hardness: 3,
-  // About a fifth of a litre of iron; the fluid in it adds its own weight.
-  weight: 1.5,
+  // As much as a block of wood; the fluid in it adds its own weight.
+  weight: 1,
   category: "tools",
 }

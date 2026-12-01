@@ -98,27 +98,24 @@ fn buckets_stack_only_with_the_same_fluid_and_amount() {
     assert_eq!(ItemData::holding(WATER, 0), ItemData::default());
 }
 
-/// The fluid adds its weight: a block of water a tonne, of lava 3.1.
+/// The fluid adds its weight: a block of water 1, of lava 3.
 #[test]
 fn the_fluid_counts_toward_the_weight() {
     let each = defaria_core::inventory::model::item_weight(fixture(), bucket());
     assert!(each > 0.0);
     assert_eq!(empty(2).weight(fixture()), 2.0 * each);
-    assert_eq!(buckets(1, WATER, FULL).weight(fixture()), each + 1000.0);
-    assert_eq!(
-        buckets(2, WATER, 500).weight(fixture()),
-        2.0 * (each + 500.0)
-    );
-    assert_eq!(buckets(1, LAVA, FULL).weight(fixture()), each + 3100.0);
+    assert_eq!(buckets(1, WATER, FULL).weight(fixture()), each + 1.0);
+    assert_eq!(buckets(2, WATER, 500).weight(fixture()), 2.0 * (each + 0.5));
+    assert_eq!(buckets(1, LAVA, FULL).weight(fixture()), each + 3.0);
     // A limit lets in only what it can carry.
-    let mut inventory = inventory(&[empty(1)]).with_max_weight(each + 1500.0);
+    let mut inventory = inventory(&[empty(1)]).with_max_weight(each + 2.5);
     assert_eq!(inventory.room_for(fixture(), &buckets(1, WATER, FULL)), 1);
-    assert_eq!(inventory.room_for(fixture(), &empty(1)), 1000);
-    assert_eq!(weight_room(fixture(), &inventory, WATER), 1500);
+    assert_eq!(inventory.room_for(fixture(), &empty(1)), 2);
+    assert_eq!(weight_room(fixture(), &inventory, WATER), 2500);
     assert_eq!(weight_room(fixture(), &Inventory::new(), WATER), u64::MAX);
     // Swapping the empty one for a full one goes over nothing.
-    assert!(inventory.replace_data(fixture(), &empty(1), ItemData::holding(WATER, 1500)));
-    assert_eq!(holding(&inventory, WATER, 1500), 1);
+    assert!(inventory.replace_data(fixture(), &empty(1), ItemData::holding(WATER, 2500)));
+    assert_eq!(holding(&inventory, WATER, 2500), 1);
     assert_eq!(weight_room(fixture(), &inventory, WATER), 0);
 }
 
@@ -506,8 +503,8 @@ fn taking_stops_at_the_weight_limit() {
     let water = block("water");
     put(&mut app, A, water, None);
     let each = defaria_core::inventory::model::item_weight(fixture(), bucket());
-    let mut inventory = inventory(&[empty(1), buckets(1, WATER, FULL)])
-        .with_max_weight(2.0 * each + 1000.0 + 400.0);
+    let mut inventory =
+        inventory(&[empty(1), buckets(1, WATER, FULL)]).with_max_weight(2.0 * each + 1.0 + 0.4);
     assert!(click(&mut app, &mut inventory, A, false));
     assert_eq!(at(&mut app, A), (water, Some(600)));
     assert_eq!(holding(&inventory, WATER, 400), 1);
@@ -525,7 +522,7 @@ fn taking_stops_at_the_weight_limit() {
         capacity: 4000,
         accepts: Vec::new(),
     }]);
-    let mut held = self::inventory(&[empty(1)]).with_max_weight(each + 250.0);
+    let mut held = self::inventory(&[empty(1)]).with_max_weight(each + 0.25);
     assert!(use_on_tanks(
         fixture(),
         &mut held,
