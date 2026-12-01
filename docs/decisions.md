@@ -1310,7 +1310,50 @@ cut the face count itself.
 matters again (a much larger view distance), when mods near the face
 table's limit, or when meshes merge faces.
 
+## Chunks flow redraws are marked within a budget, each at most ten times a second (2026-12-01)
+
+**Context.** #259 (part of the stacks redesign, #257) asked to bound what
+moving water remeshes and sends: in the stacks prototype a sea breach
+changed 8 million cells and up to 72 chunks in one step. It proposed
+keeping flow's amounts apart from the voxels and writing them back within
+a budget.
+
+**Decision.** The voxels stay the truth: flow writes its amounts into
+them as before, so buckets, pumps, evaporation, saving, swimming and the
+`fluids` report read them exactly, with nothing to write back first.
+What waits is showing them. Flow already marks a chunk changed only when
+a voxel's drawn height moves (amounts inside a body bypass change
+detection); now, on the server, `Voxels` notes those chunks in
+`FlowRedraws` instead, and `fluid::redraw_flowed_chunks` marks them
+(remeshed and sent to clients) at most `redraws_per_frame` (16) a frame,
+those that have waited over `REDRAW_PATIENCE` (a second) and then the
+nearest a player first, each at most once every `redraw_interval` (0.1
+s of real time, so pausing doesn't hold one back); the rest wait. The
+remesh `fluid::quiet` gives a chunk once its flow is still goes through
+the same budget. Fluid set by anything else (a bucket, `pour`, a block
+placed) marks its chunks at once, as does flow on the client. Measured
+(headless, `inspect FluidStats`, which now counts `redrawn`,
+`most_redrawn`, `redraws_waiting` and `most_flowed_chunks`):
+
+- `scenarios/sea-breach.txt`: flow redraws about 17 to 18 chunks in a
+  frame at most (the set's growth, so roughly) since #267 (the prototype's 72 doesn't happen: levelling writes
+  only voxels whose drawn height moves). Chunks marked for flow over the
+  breach 1,238 before, 975 after; at most 18 in a frame before, 8 after;
+  never more than one waiting.
+- `scenarios/pond-channel.txt`: 280 before, 152 after; at most 8 in a
+  frame before, 6 after; at most 6 waiting.
+
+Frame times didn't change measurably on this machine (noisy, loaded).
+
+**What's wrong with it.** The budget of 16 a frame hardly binds today;
+the interval does the work. A chunk shows flow's latest a tenth of a
+second late at most near a player, later far away when many wait. The
+client copy (swimming, prediction) lags the same.
+
 ## Chunks that fluid changes are remeshed at once, uncapped (2026-11-26)
+
+(Superseded for flow by the entry above: they're marked within a budget
+now.)
 
 **Context.** Moving fluid remeshes the chunks that show it on the frame
 it moves, with no cap of its own, while flow itself is budgeted per tick
