@@ -322,12 +322,9 @@ pub fn push_aside(
     // cell over it and sideways from there; or, if the top is capped (by a
     // pillar's own blocks out of the water), up beside it, through the
     // fluid on its level. Never through a wall.
-    // (Only through whole voxels, and into one with a whole voxel's room:
-    // a slab over a full stack caps it.)
-    let through = |cells: &dyn CellView, at: IVec3| {
-        matches!(cells.cell(at), Some(Cell::Fluid(k, _, FULL_FLUID)) if k == kind)
-            || placed.contains(&at)
-    };
+    // (Into a voxel only with a whole voxel's room: a slab over a full
+    // stack caps it.)
+    let through = |cells: &dyn CellView, at: IVec3| push_through(cells, kind, placed, at);
     let mut top = pos;
     for up in 1..=STACK_REACH as i32 {
         if push.left == 0 {
@@ -348,7 +345,7 @@ pub fn push_aside(
             push.sideways(cells, at);
         }
     }
-    push.up_beside(cells, top);
+    push.climb_beside(cells, top);
     push.give(cells, pos - IVec3::Y, push.left);
     (push.left, push.into)
 }
@@ -358,17 +355,49 @@ pub fn push_aside(
 /// its surface.
 pub const STACK_REACH: usize = 64;
 
-/// The cells with room for `kind` on `pos`'s level, by how many steps
-/// sideways they are from it, each step through a cell of `kind` (a cell
-/// with room but none of it ends the way), at most [`PUSH_REACH`] cells
-/// looked at; each ring with its room, least first.
-fn sideways(
+/// Whether what's pushed up a stack of `kind` goes through the voxel at
+/// `at`: it's full of `kind`, for its room (flow joins a full slab's
+/// water to the voxel under it), or one of the blocks `placed` into
+/// `kind` with this one.
+fn push_through(
+    cells: &(impl CellView + ?Sized),
+    kind: BlockState,
+    placed: &HashSet<IVec3>,
+    at: IVec3,
+) -> bool {
+    matches!(cells.cell(at), Some(Cell::Fluid(k, amount, room)) if k == kind && amount == room)
+        || placed.contains(&at)
+}
+
+/// The cells on `pos`'s level reached from it through `kind` and
+/// `placed`, nearest first, at most [`PUSH_REACH`] looked at.
+fn level_through(
     cells: &impl CellView,
     pos: IVec3,
     kind: BlockState,
     placed: &HashSet<IVec3>,
-) -> Vec<Vec<(u16, IVec3)>> {
-    reach(cells, pos, kind, IVec3::ZERO, placed)
+) -> Vec<IVec3> {
+    let mut seen = HashSet::from([pos]);
+    let mut queue = std::collections::VecDeque::from([pos]);
+    let mut found = Vec::new();
+    while let Some(at) = queue.pop_front() {
+        for side in SIDES {
+            if seen.len() > PUSH_REACH {
+                return found;
+            }
+            let next = at + side;
+            if !seen.insert(next) {
+                continue;
+            }
+            let ours = matches!(cells.cell(next), Some(Cell::Fluid(k, ..)) if k == kind)
+                || placed.contains(&next);
+            if ours {
+                found.push(next);
+                queue.push_back(next);
+            }
+        }
+    }
+    found
 }
 
 /// Whether `cell` has a whole voxel's room for `kind`, some of it free:
@@ -381,16 +410,15 @@ fn whole_room(kind: BlockState, cell: Option<Cell>) -> bool {
     }
 }
 
-/// [`sideways`], but the cells with room looked for are `offset` from
-/// those reached on `pos`'s level (above them, for [`IVec3::Y`], those
-/// with a whole voxel's room). Reached through cells of `kind`, and
-/// through `placed`, the blocks placed into it with this one (the inside
-/// of a wide pillar set at once).
-fn reach(
+/// The cells with room for `kind` on `pos`'s level, by how many steps
+/// sideways they are from it, each step through a cell of `kind` or a
+/// block `placed` into it with this one (a cell with room but none of it
+/// ends the way), at most [`PUSH_REACH`] cells looked at; each ring with
+/// its room, least first.
+fn sideways(
     cells: &impl CellView,
     pos: IVec3,
     kind: BlockState,
-    offset: IVec3,
     placed: &HashSet<IVec3>,
 ) -> Vec<Vec<(u16, IVec3)>> {
     let mut seen = HashSet::from([pos]);
@@ -411,18 +439,8 @@ fn reach(
                 }
                 looked += 1;
                 let cell = cells.cell(cell_pos);
-                let target = cell_pos + offset;
-                let room_there = if offset == IVec3::ZERO {
-                    room(kind, cell)
-                } else if matches!(cell, Some(Cell::Fluid(k, ..)) if k == kind)
-                    && whole_room(kind, cells.cell(target))
-                {
-                    room(kind, cells.cell(target))
-                } else {
-                    None
-                };
-                if let Some(room) = room_there {
-                    ring.push((room, target));
+                if let Some(room) = room(kind, cell) {
+                    ring.push((room, cell_pos));
                 }
                 if matches!(cell, Some(Cell::Fluid(k, ..)) if k == kind)
                     || placed.contains(&cell_pos)
@@ -450,21 +468,37 @@ struct Push<'a> {
 }
 
 impl Push<'_> {
-    /// Puts what's left in the cells with room just above those of `kind`
-    /// on `pos`'s level, reached from it through them, nearest first (see
-    /// [`sideways`]): over a stack's top capped by a block, the surface
-    /// beside it.
-    fn up_beside(&mut self, cells: &mut impl Cells, pos: IVec3) {
+    /// Puts what's left at the top of the stacks beside `pos`, reached
+    /// from it through `kind` (and the blocks placed with it) on its
+    /// level, nearest first, each climbed as [`push_aside`] climbs: over a
+    /// stack capped by a block (a pillar's own, out of the water, or a
+    /// ledge under water), the body's surface beside it. At most
+    /// [`STACK_REACH`] twice over climbed in all.
+    fn climb_beside(&mut self, cells: &mut impl Cells, pos: IVec3) {
         if self.left == 0 {
             return;
         }
-        for ring in reach(cells, pos, self.kind, IVec3::Y, self.placed) {
-            for (i, &(_, at)) in ring.iter().enumerate() {
-                let share = self.left.div_ceil((ring.len() - i) as u16);
-                self.give(cells, at, share);
+        let mut steps = 0;
+        for at in level_through(cells, pos, self.kind, self.placed) {
+            if !matches!(cells.cell(at), Some(Cell::Fluid(k, ..)) if k == self.kind) {
+                continue;
+            }
+            for up in 1.. {
+                steps += 1;
+                if steps > 2 * STACK_REACH {
+                    return;
+                }
+                let above = at + IVec3::Y * up;
+                if whole_room(self.kind, cells.cell(above)) {
+                    self.give(cells, above, self.left);
+                    break;
+                }
+                if !push_through(cells, self.kind, self.placed, above) {
+                    break;
+                }
             }
             if self.left == 0 {
-                break;
+                return;
             }
         }
     }
@@ -2687,6 +2721,24 @@ pub mod tests {
     /// beside it: through the same fluid on its level, to the nearest cells
     /// with room, and only up with what none within reach can take. Not
     /// through another fluid, nor past a cell with room and none of it.
+    /// A block placed under a ledge in an open pond (a stone above it, or
+    /// a slab full of water) pushes its water up the stacks beside the
+    /// ledge to the pond's surface, rather than deleting it.
+    #[test]
+    fn pushing_aside_climbs_beside_a_ledge() {
+        for ledge in [Cell::Closed, Cell::Fluid(WATER, 500, 500)] {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(4, 5, 4));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(4, 4, 4));
+            grid.cells.insert(IVec3::new(2, 2, 2), ledge);
+            let pos = IVec3::new(2, 1, 2);
+            grid.cells.insert(pos, Cell::Closed);
+            let (left, into) = push_aside(&mut grid, pos, WATER, 1000, &HashSet::new());
+            assert_eq!(left, 0, "{ledge:?}");
+            assert!(into.iter().all(|at| at.y == 5), "{ledge:?}: {into:?}");
+        }
+    }
+
     /// A full pond under a deck of slabs (cells with half a block's room)
     /// has no room above it: a block placed in it pushes none up through
     /// the slabs.

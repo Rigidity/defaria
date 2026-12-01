@@ -3281,11 +3281,14 @@ voxels beside the block were full):
    dropped in a full glass pushing the water over the rim. At the top it
    goes sideways first, as in 1, on the top's level, then into the open
    voxel over it and sideways from there, so what a pillar set at once
-   pushes up spreads rather than piling into one column; a top capped by
-   a block (the pillar's own, out of the water) puts it in the open
-   voxels over the fluid beside it, reached through that fluid (and
-   through the pillar's blocks, so a wide pillar's inner columns reach
-   the pond around it). Never through a wall: a sealed room's water
+   pushes up spreads rather than piling into one column; a stack capped
+   by a block (the pillar's own, out of the water, or a ledge under
+   water) climbs the stacks beside it instead, reached through the fluid
+   on its level (and through the pillar's blocks, so a wide pillar's
+   inner columns reach the pond around it), to the body's surface,
+   `STACK_REACH` twice over in all. A voxel full of the fluid for its
+   own room (a waterlogged slab) is climbed through, as flow joins it to
+   the voxel under it. Never through a wall: a sealed room's water
    doesn't come out through its roof, even one changed the same frame
    (climbing through every block edited that frame let it), and none
    goes up into a slab over a full stack (only into voxels with a whole
