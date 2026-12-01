@@ -354,6 +354,18 @@ mod tests {
             Json::parse("{ layers: [{ image: 'b' }], heaven: { day: 3 } }").unwrap()
         );
         assert!(value.rename(&parse_path("heaven"), "layers").is_err());
+        // Renamed to its own name: nothing changes.
+        value.rename(&parse_path("heaven"), "heaven").unwrap();
+        assert_eq!(
+            value.remove(&parse_path("heaven")),
+            Some(Json::parse("{ day: 3 }").unwrap())
+        );
+        assert_eq!(value.at(&parse_path("heaven")), None);
+        // A key written twice is the last of them, once.
+        assert_eq!(
+            Json::parse("{ a: 1, a: 2 }").unwrap(),
+            Json::parse("{ a: 2 }").unwrap()
+        );
         assert_eq!(
             path_text(&parse_path("layers[0].image")),
             ".layers[0].image"

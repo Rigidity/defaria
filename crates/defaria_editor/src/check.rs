@@ -124,4 +124,33 @@ mod tests {
             "{errors:#?}"
         );
     }
+
+    /// A check's result is of the edit it checked: one that finishes
+    /// after a further edit isn't taken for that edit's, which is checked
+    /// next.
+    #[test]
+    fn results_are_of_the_edit_they_checked() {
+        AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let project = Project::scan(&assets_dir().join(TEST_MODS_DIR));
+        let stone = FileRef::new("fixture", "blocks/stone.json5");
+        let broken = || vec![(stone.clone(), "{ modle: 1 }".to_string())];
+        let mut checker = Checker::default();
+        checker.update(1, &project, broken);
+        // Edited again (fixed) before the first check is done.
+        let start = std::time::Instant::now();
+        while !checker.update(2, &project, Vec::new) {
+            assert!(start.elapsed().as_secs() < 60, "no check finished");
+        }
+        assert!(!checker.is_current(2));
+        assert!(checker.is_current(1));
+        assert!(!checker.errors().is_empty());
+        while !checker.is_current(2) {
+            checker.update(2, &project, Vec::new);
+            assert!(
+                start.elapsed().as_secs() < 60,
+                "the second check never finished"
+            );
+        }
+        assert!(checker.errors().is_empty(), "{:#?}", checker.errors());
+    }
 }

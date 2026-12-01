@@ -205,6 +205,48 @@ mod tests {
         assert_eq!(Json::parse(&inline(&value)).unwrap(), value);
     }
 
+    /// Keys that aren't names, control characters and numbers that aren't
+    /// finite read back as they were written.
+    #[test]
+    fn awkward_values_read_back() {
+        let mut members = Vec::new();
+        for key in ["1x", "a-b", "", "with space", "ok"] {
+            members.push((
+                key.to_string(),
+                Json::String(format!("\u{1}{key}\u{2028}\t")),
+            ));
+        }
+        members.push(("inf".into(), Json::Number(Number::Float(f64::INFINITY))));
+        members.push(("neg".into(), Json::Number(Number::Float(f64::NEG_INFINITY))));
+        let value = Json::Object(members);
+        for written in [inline(&value), to_json5(&value)] {
+            assert_eq!(Json::parse(&written).unwrap(), value, "{written}");
+        }
+        let nan = to_json5(&Json::Number(Number::Float(f64::NAN)));
+        match Json::parse(&nan).unwrap() {
+            Json::Number(Number::Float(n)) => assert!(n.is_nan(), "{nan}"),
+            other => panic!("{nan} read as {other:?}"),
+        }
+    }
+
+    /// Lines stay within the width, nesting included.
+    #[test]
+    fn nested_values_keep_to_the_width() {
+        let leaf = |n: usize| Json::String("x".repeat(n));
+        let mut value = Json::Array((0..6).map(|i| leaf(10 + i)).collect());
+        for depth in 0..5 {
+            value = Json::Object(vec![
+                (format!("level{depth}"), value),
+                ("next".into(), leaf(20)),
+            ]);
+        }
+        let written = to_json5(&value);
+        for line in written.lines() {
+            assert!(line.chars().count() <= WIDTH, "{line:?} in\n{written}");
+        }
+        assert_eq!(Json::parse(&written).unwrap(), value);
+    }
+
     /// Every JSON5 file under `assets/` reads back as the same value once
     /// written, so saving a file changes only its comments and layout.
     #[test]
