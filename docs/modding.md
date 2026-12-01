@@ -31,6 +31,7 @@ assets/mods/<folder>/
   features/          things the terrain generator puts in the world: trees
   planets/           worlds: their ground, seas, land, trees and sky
   kits/              what a new player starts with
+  stats/             survival stats beside health
   scripts/           Luau scripts, see scripting.md
 ```
 
@@ -2175,6 +2176,42 @@ is the one they get; with none, they start with nothing.
 `hotbar` fills the hotbar from slot 1, at most nine items, and the player
 has `count` (default 1) of each. `properties` are the item's, as in a
 recipe's outputs.
+
+## Stats
+
+`stats/<name>.json5`: a survival stat every player has beside health,
+such as hunger. Health is the engine's own (dying reads it); each stat a
+mod defines is another bar above the hotbar, in survival, and is saved
+with the player.
+
+```json5
+// stats/hunger.json5
+{
+  name: "Hunger",
+  max: 100,
+  color: "#c8873a",
+  order: 1,
+  rate: -0.05,
+  at_none: { damage: 1, death: "{player} starved" },
+}
+```
+
+- `name`: what its bar is called.
+- `max`: the most a player has (more than 0), and what a new or
+  respawned player starts with.
+- `color`: its bar's colour, `#rrggbb`.
+- `order`: where its bar goes, after health's: lower first, then in load
+  order. Default 0.
+- `rate`: how much it changes a second on its own, in survival:
+  negative drains it, positive brings it back. Default 0. It changes
+  once a second, a second's worth at a time.
+- `at_none`: what happens while it's at none: `damage` is the health it
+  takes a second (which, like any hurt, stops health coming back for a
+  while), and `death` what everyone is told if that kills the player,
+  `{player}` their name (default `"{player} died"`). Default nothing.
+
+A player's stats are saved by id; one a mod no longer defines is dropped,
+and a new one starts full.
 
 ## Tests and the test mods
 

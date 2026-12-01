@@ -21,10 +21,11 @@ enum Kind {
     Features,
     Planets,
     Kits,
+    Stats,
 }
 
 impl Kind {
-    const ALL: [Kind; 13] = [
+    const ALL: [Kind; 14] = [
         Kind::Categories,
         Kind::Networks,
         Kind::Materials,
@@ -38,6 +39,7 @@ impl Kind {
         Kind::Features,
         Kind::Planets,
         Kind::Kits,
+        Kind::Stats,
     ];
 
     fn folder(self) -> &'static str {
@@ -55,6 +57,7 @@ impl Kind {
             Kind::Features => "features",
             Kind::Planets => "planets",
             Kind::Kits => "kits",
+            Kind::Stats => "stats",
         }
     }
 }
@@ -109,6 +112,7 @@ pub(super) fn parse_file(
         Kind::Features => defs.features.push(def(id, namespace, file, text)?),
         Kind::Planets => defs.planets.push(def(id, namespace, file, text)?),
         Kind::Kits => defs.kits.push(def(id, namespace, file, text)?),
+        Kind::Stats => defs.stats.push(def(id, namespace, file, text)?),
     }
     Ok(())
 }

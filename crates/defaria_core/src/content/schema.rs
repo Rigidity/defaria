@@ -1293,6 +1293,48 @@ fn one() -> u32 {
     1
 }
 
+/// `stats/<name>.json5`: a survival stat every player has beside health
+/// (hunger, say): its most, how it changes over time, what happens when
+/// it runs out, and its bar on the HUD.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StatDef {
+    /// What it's called, to show.
+    pub name: String,
+    /// The most a player has, and what a new (or respawned) one starts
+    /// with.
+    pub max: f32,
+    /// Its bar's colour on the HUD, as `#rrggbb`.
+    pub color: String,
+    /// Where its bar goes on the HUD, after health: lower first, then in
+    /// load order. Default 0.
+    #[serde(default)]
+    pub order: i32,
+    /// How much it changes each second on its own, in survival: negative
+    /// drains it, positive brings it back. Default 0.
+    #[serde(default)]
+    pub rate: f32,
+    /// What happens while it's at none. Default nothing.
+    #[serde(default)]
+    pub at_none: Option<AtNoneDef>,
+}
+
+/// What a stat at none does to the player.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AtNoneDef {
+    /// Health it takes each second.
+    pub damage: f32,
+    /// What everyone is told if it kills the player, with `{player}` for
+    /// their name. Default "{player} died".
+    #[serde(default = "died")]
+    pub death: String,
+}
+
+fn died() -> String {
+    "{player} died".into()
+}
+
 /// The view from inside a fluid.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
