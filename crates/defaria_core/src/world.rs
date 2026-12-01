@@ -179,13 +179,29 @@ pub struct PropertiesUpdated {
 }
 
 /// Every loaded chunk's entity, by its coordinate.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug)]
 pub struct ChunkMap {
     chunks: HashMap<ChunkCoord, Entity>,
-    /// Counts the changes to the map, so a chunk's entity remembered with
-    /// the count it had is still its entity while the count is the same
-    /// (see [`ChunkCache`]).
+    /// Which change to a map this is, so a chunk's entity remembered with
+    /// it is still its entity while it's the same (see [`ChunkCache`]).
+    /// Unique across every map, so a map put in place of another (leaving
+    /// a world) doesn't count back to what a cache remembers.
     generation: u64,
+}
+
+/// The next [`ChunkMap::generation`].
+fn next_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for ChunkMap {
+    fn default() -> Self {
+        Self {
+            chunks: default(),
+            generation: next_generation(),
+        }
+    }
 }
 
 impl ChunkMap {
@@ -194,7 +210,7 @@ impl ChunkMap {
     }
 
     pub fn insert(&mut self, coord: ChunkCoord, chunk: Entity) {
-        self.generation += 1;
+        self.generation = next_generation();
         self.chunks.insert(coord, chunk);
     }
 
@@ -224,7 +240,7 @@ impl ChunkMap {
     }
 
     pub fn remove(&mut self, coord: ChunkCoord) -> Option<Entity> {
-        self.generation += 1;
+        self.generation = next_generation();
         self.chunks.remove(&coord)
     }
 }
@@ -288,6 +304,20 @@ mod tests {
         assert_eq!(map.get_cached(here, &cache), Some(b));
         map.insert(there, a);
         assert_eq!(map.get_cached(there, &cache), Some(a));
+        assert_eq!(map.get_cached(here, &cache), Some(b));
+
+        // A new map in place of this one (leaving a world), filled as many
+        // times: the cache doesn't take it for the old one.
+        let changes = 5;
+        let mut map = ChunkMap::default();
+        let mut cached = ChunkMap::default();
+        for _ in 0..changes {
+            cached.insert(here, a);
+        }
+        assert_eq!(cached.get_cached(here, &cache), Some(a));
+        for _ in 0..changes {
+            map.insert(here, b);
+        }
         assert_eq!(map.get_cached(here, &cache), Some(b));
     }
 
