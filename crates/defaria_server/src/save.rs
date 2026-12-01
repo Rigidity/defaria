@@ -76,8 +76,9 @@ pub struct WorldStore {
     /// What the surface leaves are worked out with.
     table: LightTable,
     regions: Mutex<HashMap<IVec3, Arc<Mutex<Region>>>>,
-    /// The regions whose files were there when the store opened.
-    on_disk: HashSet<IVec3>,
+    /// The regions with files: there when the store opened, or written
+    /// since.
+    on_disk: Mutex<HashSet<IVec3>>,
 }
 
 impl WorldStore {
@@ -95,7 +96,7 @@ impl WorldStore {
             names: StateNames::new(content),
             table: LightTable::new(content),
             regions: default(),
-            on_disk,
+            on_disk: Mutex::new(on_disk),
         }
     }
 
@@ -104,7 +105,8 @@ impl WorldStore {
     /// store opened, highest first.
     pub fn saved_regions_in(&self, column: IVec2) -> Vec<i32> {
         let held = self.regions.lock().unwrap();
-        let mut ys: Vec<i32> = (self.on_disk.iter())
+        let on_disk = self.on_disk.lock().unwrap();
+        let mut ys: Vec<i32> = (on_disk.iter())
             .chain(held.keys())
             .filter(|region| region.xz() == column)
             .map(|region| region.y)
@@ -118,8 +120,7 @@ impl WorldStore {
     /// never been saved (or its region can't be read).
     pub fn leaf(&self, coord: IVec3) -> Option<Leaf> {
         let (region, index) = region::split(coord);
-        if self.regions_dir.is_some()
-            && !self.on_disk.contains(&region)
+        if !self.on_disk.lock().unwrap().contains(&region)
             && !self.regions.lock().unwrap().contains_key(&region)
         {
             // Nothing saved there: don't hold an empty region for it.
@@ -356,7 +357,10 @@ impl WorldStore {
         let result = std::fs::create_dir_all(path.parent().unwrap())
             .and_then(|()| write_atomically(&path, &region::encode(&blobs, &leaves)));
         match result {
-            Ok(()) => true,
+            Ok(()) => {
+                self.on_disk.lock().unwrap().insert(coord);
+                true
+            }
             Err(error) => {
                 error!("can't save {}: {error}", path.display());
                 region.lock().unwrap().dirty = true;
@@ -530,6 +534,34 @@ mod tests {
             reopened.load(coord).map(|(chunk, _)| chunk),
             Some(chunk_with(block("lamp")))
         );
+    }
+
+    /// A saved chunk's surface leaf is there before it's written, after
+    /// (from the region file, in a store opened again), and after its
+    /// region is forgotten; a chunk never saved has none, and asking holds
+    /// no region for it. Regions written count as saved in their column.
+    #[test]
+    fn saved_chunks_leaves_are_read_without_decoding() {
+        let folder = temp_folder("leaves");
+        let store = WorldStore::new(Some(&folder), fixture());
+        let (a, b) = (IVec3::new(0, 1, 0), IVec3::new(0, 40, 0));
+        let leaf = Leaf::of(&chunk_with(block("stone")), &store.table);
+        assert_eq!(leaf.get(1, 3), 3);
+        store.save(a, chunk_with(block("stone")), 0);
+        store.save(b, Chunk::filled(block("glass")), 0);
+        assert_eq!(store.leaf(a), Some(leaf.clone()));
+        assert_eq!(store.leaf(IVec3::new(5, 5, 5)), None);
+        store.flush();
+        store.evict(|_| false);
+        assert_eq!(store.leaf(a), Some(leaf.clone()));
+        assert_eq!(store.leaf(b), Some(Leaf::EMPTY));
+        assert_eq!(store.saved_regions_in(IVec2::ZERO), [2, 0]);
+        let store = WorldStore::new(Some(&folder), fixture());
+        assert_eq!(store.saved_regions_in(IVec2::ZERO), [2, 0]);
+        assert_eq!(store.leaf(a), Some(leaf));
+        assert_eq!(store.leaf(IVec3::new(0, 100, 0)), None);
+        assert_eq!(store.regions_held(), 1);
+        assert!(store.saved_regions_in(IVec2::ONE).is_empty());
     }
 
     /// A region saved by a newer version of the game is left alone: it's
