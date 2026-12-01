@@ -54,7 +54,7 @@ impl Default for StreamingSettings {
             radius: 4,
             above: 4,
             below: 4,
-            surface: 24,
+            surface: 16,
             unload_margin: 2,
             max_loading: 64,
             spawns_per_frame: 24,

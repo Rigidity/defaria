@@ -34,6 +34,10 @@ use defaria_core::{
     world::{CHUNK_SIZE, ChunkCoord, ChunkMap},
 };
 
+/// How far up and down the fog reaches, in blocks, when the land is loaded
+/// whatever its height: far enough never to be seen.
+pub const OPEN_VERTICALLY: f32 = 65_536.0;
+
 /// The fog starts this far out as a fraction of how far it reaches.
 pub const FOG_START: f32 = 0.7;
 /// The fog never shrinks below this fraction of its full size, so what's
@@ -104,9 +108,10 @@ impl FogShape {
     /// outside: they're at least a chunk nearer the edge than those were.
     ///
     /// With the land loaded around the player at any height
-    /// ([`StreamingSettings::surface`]), it reaches as far up and down as
-    /// sideways, out to the land's radius: what's loaded isn't cut off
-    /// above or below.
+    /// ([`StreamingSettings::surface`]), it doesn't close in up or down
+    /// ([`OPEN_VERTICALLY`]): the land below and above is there however
+    /// far it is, so from a summit the valleys show, and from high in the
+    /// air the ground.
     pub fn new(settings: &StreamingSettings) -> Self {
         let size = CHUNK_SIZE as f32;
         let levels = settings.drawn_levels();
@@ -114,8 +119,8 @@ impl FogShape {
         if settings.surface > 0 {
             return Self {
                 sideways,
-                up: sideways,
-                down: sideways,
+                up: OPEN_VERTICALLY,
+                down: OPEN_VERTICALLY,
             };
         }
         Self {
@@ -206,9 +211,15 @@ pub fn drawn_reach(
     let (center, _) = ChunkCoord::split(camera.floor().as_ivec3());
     let mut reach = 1.0f32;
     let radius = settings.radius;
+    // With the land loaded beyond the box around the camera, the fog
+    // reaches past the box, so only the box's chunks with every chunk
+    // around them in it count: those on its edge, or a chunk in from it
+    // on the diagonals, may have neighbours that are never loaded.
+    let inset = if settings.surface > 0 { 2 } else { 1 };
+    let counts = |offset: IVec3| settings.reaches(offset, -inset);
     for x in -radius..=radius {
         for z in -radius..=radius {
-            if !settings.drawn(IVec3::new(x, 0, z)) {
+            if !counts(IVec3::new(x, 0, z)) {
                 continue;
             }
             let column = center.0 + IVec3::new(x, 0, z);
@@ -217,6 +228,9 @@ pub fn drawn_reach(
                 continue;
             }
             for y in settings.drawn_levels() {
+                if !counts(IVec3::new(x, y, z)) {
+                    continue;
+                }
                 let chunk = column + IVec3::new(0, y, 0);
                 let offset = Vec3::new(sideways.x, gap(chunk.y, camera.y), sideways.y);
                 let depth = shape.depth(offset);

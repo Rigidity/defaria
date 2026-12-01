@@ -15,7 +15,10 @@
 //! taken on the way is dropped, which keeps the walk from going round
 //! behind walls). A chunk entered again through another face is walked on
 //! from that one too: every way in counts, not just the first. The walk
-//! runs over a grid of the loaded chunks, indexed directly. Chunks that
+//! runs over a grid of the box the loaded chunks are in, indexed
+//! directly, through the chunks in it that aren't loaded as if open: the
+//! sky between the camera and the land around it isn't loaded (see
+//! `StreamingSettings::surface`). Chunks that
 //! load or unload are walked again at most [`LOADS_WAIT_FRAMES`] later
 //! (one that loads is shown meanwhile), since streaming loads chunks
 //! most frames. A chunk the walk doesn't reach is hidden
@@ -311,8 +314,11 @@ impl Grid {
     }
 
     /// The chunks a walk from the chunk at `eye` reaches through open
-    /// faces (see the module docs). It doesn't enter chunks that aren't
-    /// loaded. The eye's own chunk is reached and open throughout, whatever
+    /// faces (see the module docs). Chunks in the grid that aren't loaded
+    /// count as open throughout: what's loaded is the land around the
+    /// player wherever it is, so the sky between the camera and distant
+    /// land isn't, nor the rock under it, and seeing through rock only
+    /// draws more. The eye's own chunk is reached and open throughout, whatever
     /// it holds, so the camera in a wall still sees out. A chunk reached
     /// again through another face is walked on from that face too, so
     /// every way into it counts, not just the first.
@@ -331,7 +337,7 @@ impl Grid {
                 Some(_) => self
                     .index(coord)
                     .and_then(|i| self.cells[i])
-                    .unwrap_or(ChunkOpenings::CLOSED),
+                    .unwrap_or(ChunkOpenings::OPEN),
             };
             for (face, step) in FACES.iter().enumerate() {
                 // Never back against a direction already taken.
@@ -348,10 +354,7 @@ impl Grid {
                     continue;
                 };
                 let into = opposite(face);
-                if self.cells[i].is_none()
-                    || entered[i] & (1 << into) != 0
-                    || entered[i] & (1 << 6) != 0
-                {
+                if entered[i] & (1 << into) != 0 || entered[i] & (1 << 6) != 0 {
                     continue;
                 }
                 entered[i] |= 1 << into;
@@ -391,6 +394,17 @@ mod tests {
 
     fn open(state: BlockState) -> bool {
         !fixture().state(state).is_opaque()
+    }
+
+    /// Chunks that aren't loaded between the camera and land further off
+    /// (the sky over a valley) don't hide it: the walk goes through them.
+    #[test]
+    fn the_walk_goes_through_what_isnt_loaded() {
+        let reached = reach(IVec3::ZERO, |c| {
+            (c.x < 2 || c.x > 4).then_some(ChunkOpenings::OPEN)
+        });
+        assert!(reached.contains(&IVec3::new(7, 0, 0)));
+        assert!(reached.contains(&IVec3::new(7, -2, 3)));
     }
 
     #[test]
