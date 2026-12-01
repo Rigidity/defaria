@@ -183,7 +183,7 @@ On the server, a hook can act on any player it's handed, or finds with
 
 | | |
 |---|---|
-| `player.stats` | Their stats, each `{ value, max }`: `player.stats.health.value`. Read-only. |
+| `player.stats` | Their stats by id, each `{ value, max }`: `player.stats.health.value`, and a mod's (`stats/`) by its id, `player.stats["defaria:hunger"]`. Read-only. |
 | `player:give(id, count, properties?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
 | `player:take(id, count, when?)` | Takes `count` of item `id` out, of any state, or only those whose properties are `when`'s: all of them, or none if they don't have that many. Returns whether it did. Of several states, the item's first states are taken first. |
 | `player:count(id, when?)` | How many of item `id` they have, of any state or `when`'s. |
