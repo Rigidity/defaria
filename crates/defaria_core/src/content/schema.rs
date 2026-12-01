@@ -1725,6 +1725,59 @@ pub struct LandDef {
     /// between them. None: none.
     #[serde(default)]
     pub cliffs: Option<CliffsDef>,
+    /// Caves under the surface: winding tunnels, and caverns deeper
+    /// down. None: none.
+    #[serde(default)]
+    pub caves: Option<CavesDef>,
+}
+
+/// A `land` shape's caves, carved from 3D noise under the surface. Above
+/// the sea's level they're dry; below it, flooded where they're under the
+/// sea and dry under land, never meeting.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CavesDef {
+    /// How far under the surface caves reach, in blocks.
+    pub depth: u32,
+    /// Winding tunnels, where two noises are both near 0. None: none.
+    #[serde(default)]
+    pub tunnels: Option<TunnelsDef>,
+    /// Large caverns, where a noise is high, deeper down. None: none.
+    #[serde(default)]
+    pub caverns: Option<CavernsDef>,
+}
+
+/// A `land` shape's tunnels: carved where two 3D noises of this size are
+/// both within `width` of 0.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TunnelsDef {
+    /// The size of the noises' largest features, in blocks sideways.
+    pub scale: f32,
+    /// How much smaller their features are upwards than sideways.
+    pub squash: f32,
+    /// The noises' layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// How near 0 both noises (-1 to 1) are where a tunnel is: wider
+    /// tunnels for more, 0 to 1.
+    pub width: f32,
+}
+
+/// A `land` shape's caverns: carved where a 3D noise (-1 to 1) is over
+/// `threshold`, from `below` blocks under the surface down.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CavernsDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// How much smaller its features are upwards than sideways.
+    pub squash: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// Over this the noise is a cavern: nearer 1 for fewer, -1 to 1.
+    pub threshold: f32,
+    /// How far under the surface caverns start, fading in over 16 blocks.
+    pub below: u32,
 }
 
 /// A `land` shape's overhangs: 3D noise moving the ground in or out by

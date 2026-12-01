@@ -28,6 +28,7 @@ use defaria_core::{
     world::{CHUNK_SIZE, Chunk, ChunkCoord},
 };
 
+mod caves;
 mod density;
 mod shape;
 mod spline;
@@ -35,6 +36,7 @@ pub mod structures;
 pub mod trees;
 pub mod veins;
 
+use caves::{Carver, CaveNoise};
 use density::{Band, Density, Lattice};
 use shape::{NEIGHBOURS, TerrainShape};
 use structures::{Placed, Settlements};
@@ -134,6 +136,9 @@ pub struct Terrain {
     seed: u64,
     blocks: TerrainBlocks,
     density: Density,
+    /// The caves, if the planet has them and the world's generator makes
+    /// them.
+    carver: Option<Carver>,
     /// Ground whose top is at this height or higher is bare rock.
     rock_line: i32,
     forests: Option<Forests>,
@@ -145,8 +150,23 @@ pub struct Terrain {
     plans: Cache<Plan>,
 }
 
+/// The first generator version with caves.
+const CAVES_SINCE: u32 = 2;
+
 impl Terrain {
+    /// The terrain of `planet` from `seed`, as this build's generator
+    /// ([`GENERATOR`]) makes it.
     pub fn new(seed: u64, planet: &Planet) -> Self {
+        Self::with_generator(seed, GENERATOR, planet)
+    }
+
+    /// The terrain of `planet` from `seed`, as version `generator` of the
+    /// generator made it: what's been added since is left out.
+    pub fn with_generator(seed: u64, generator: u32, planet: &Planet) -> Self {
+        let carver = (planet.shape.land())
+            .and_then(|land| land.caves)
+            .filter(|_| generator >= CAVES_SINCE)
+            .map(|caves| Carver::new(seed, caves));
         let (density, rock_line) = match &planet.shape {
             Shape::Land(land) => {
                 let shape = TerrainShape::new(seed, land);
@@ -163,6 +183,7 @@ impl Terrain {
                 .map(|structures| Settlements::new(seed, structures.clone())),
             lodes: Lodes::new(seed, planet.veins.clone()),
             density,
+            carver,
             rock_line,
             blocks: TerrainBlocks::new(planet),
             grounds: Cache::new(GROUNDS_KEPT),
@@ -245,16 +266,11 @@ impl Terrain {
     pub fn ground_voxel(&self, pos: IVec3) -> BlockState {
         let column = self.column_at(pos.x, pos.z);
         let (low, high) = (pos.y - 1, pos.y + 1 + self.blocks.ground.depth);
-        let lattice = self.lattice(&[column], pos.xz(), pos.xz(), low, high);
+        let fields = self.fields(&[column], pos.xz(), pos.xz(), low, high);
         let mut found = BlockState::AIR;
-        self.column_voxels(
-            &column,
-            pos.xz(),
-            pos.y,
-            pos.y + 1,
-            lattice.as_ref(),
-            |_, state| found = state,
-        );
+        self.column_voxels(&column, pos.xz(), pos.y, pos.y + 1, &fields, |_, state| {
+            found = state
+        });
         found
     }
 
@@ -318,12 +334,23 @@ impl Terrain {
                 let sample = |x: i32, z: i32| {
                     samples[((z - origin.y + 1) * padded + x - origin.x + 1) as usize]
                 };
+                let sea = self.blocks.sea.level;
+                let wet = |x: i32, z: i32| sample(x, z).0.round() as i32 <= sea;
                 (0..size * size)
                     .map(|i| {
                         let (x, z) = (origin.x + i % size, origin.y + i / size);
                         let (surface, rugged) = sample(x, z);
                         let height = surface.round() as i32;
+                        let caves = self.carver.as_ref().map(|_| ColumnCaves {
+                            surface: height,
+                            wet: wet(x, z),
+                            deep: NEIGHBOURS
+                                .iter()
+                                .all(|&(dx, dz)| wet(x + dx, z + dz) == wet(x, z)),
+                            open: false,
+                        });
                         Column {
+                            caves,
                             band: Band::Land {
                                 height,
                                 amount: self.density.amount(rugged),
@@ -345,6 +372,7 @@ impl Terrain {
                     steep: false,
                     cover: cover(origin.x + i % size, origin.y + i / size),
                     top: *ceiling,
+                    caves: None,
                 })
                 .collect(),
         };
@@ -364,7 +392,69 @@ impl Terrain {
                     + 1;
             }
         }
+        // Where a cave opens at the top, nothing grows.
+        let tops = columns.iter().map(|c| c.top - 1);
+        let (low, high) = (tops.clone().min().unwrap_or(0), tops.max().unwrap_or(0));
+        if let (Some(carver), Some(noise)) = (
+            &self.carver,
+            self.cave_noise(&columns, origin, max, low, high),
+        ) {
+            for (i, column) in columns.iter_mut().enumerate() {
+                let (x, z) = (origin.x + i as i32 % size, origin.y + i as i32 / size);
+                let at = IVec3::new(x, column.top - 1, z);
+                let carved = self.carved(carver, column, &noise, at);
+                if let Some(caves) = &mut column.caves {
+                    caves.open = carved;
+                }
+            }
+        }
         Ground { origin, columns }
+    }
+
+    /// All the noise the voxels of the columns from `min` to `max` of
+    /// `columns`, from `low` to `high` (both included), are worked out
+    /// from: the 3D density's and the caves'.
+    fn fields(&self, columns: &[Column], min: IVec2, max: IVec2, low: i32, high: i32) -> Fields {
+        Fields {
+            density: self.lattice(columns, min, max, low, high),
+            caves: self.cave_noise(columns, min, max, low, high),
+        }
+    }
+
+    /// The caves' noise over the columns from `min` to `max` of
+    /// `columns`, from `low` to `high`, where caves may be there.
+    fn cave_noise(
+        &self,
+        columns: &[Column],
+        min: IVec2,
+        max: IVec2,
+        low: i32,
+        high: i32,
+    ) -> Option<CaveNoise> {
+        let carver = self.carver.as_ref()?;
+        let surfaces = columns
+            .iter()
+            .filter_map(|c| c.caves.map(|caves| caves.surface));
+        let (lowest, highest) = (surfaces.clone().min()?, surfaces.max()?);
+        // From the caves' depth under the lowest surface to just under the
+        // highest.
+        let (low, high) = (low.max(lowest - carver.depth()), high.min(highest - 1));
+        (low <= high).then(|| {
+            carver.sample(
+                IVec3::new(min.x, low, min.y),
+                IVec3::new(max.x, high, max.y),
+            )
+        })
+    }
+
+    /// Whether the voxel at `pos` in `column` is carved out of the ground,
+    /// with `noise` over it.
+    fn carved(&self, carver: &Carver, column: &Column, noise: &CaveNoise, pos: IVec3) -> bool {
+        let Some(caves) = column.caves else {
+            return false;
+        };
+        (pos.y >= self.blocks.sea.level || caves.deep)
+            && carver.carved(noise, pos, caves.surface - pos.y)
     }
 
     /// The 3D noise over the columns from `min` to `max` of `columns`,
@@ -399,22 +489,29 @@ impl Terrain {
     /// layer is by how deep it is under the air above it: the top, then
     /// `depth` of soil (or the shore's, at and under the sea's edge), then
     /// rock, and rock to the top where it's bare (high up, or a cliff).
-    /// `lattice` holds the 3D noise from `y0 - 1` to `y1 + depth` where
-    /// the column is 3D.
+    /// Caves are carved out of it after, so their floors are rock: dry,
+    /// or the sea's fluid where it floods them. `fields` hold the noise
+    /// from `y0 - 1` to `y1 + depth`.
     fn column_voxels(
         &self,
         column: &Column,
         at: IVec2,
         y0: i32,
         y1: i32,
-        lattice: Option<&Lattice>,
+        fields: &Fields,
         mut out: impl FnMut(i32, BlockState),
     ) {
         let (ground, sea, blocks) = (&self.blocks.ground, self.blocks.sea.level, &self.blocks);
         let depth = ground.depth;
         let high = y1 + depth;
-        let is_solid =
-            |y: i32| (column.band).solid(&self.density, lattice, IVec3::new(at.x, y, at.y));
+        let pos = |y: i32| IVec3::new(at.x, y, at.y);
+        let lattice = fields.density.as_ref();
+        let is_solid = |y: i32| (column.band).solid(&self.density, lattice, pos(y));
+        let carved = |y: i32| match (&self.carver, &fields.caves) {
+            (Some(carver), Some(noise)) => self.carved(carver, column, noise, pos(y)),
+            _ => false,
+        };
+        let wet = column.caves.is_some_and(|caves| caves.wet);
         // The solid voxels right above, as many as matter: past `depth`
         // it's rock whatever's further up, so above `high` they're taken
         // to be that many.
@@ -422,7 +519,13 @@ impl Terrain {
         for y in (y0..=high).rev() {
             let here = is_solid(y);
             if y < y1 {
-                let state = if here {
+                let state = if here && carved(y) {
+                    if y < sea && wet {
+                        blocks.sea.fluid
+                    } else {
+                        BlockState::AIR
+                    }
+                } else if here {
                     // The top of the solid run this voxel is in.
                     let top = y + run;
                     if run > depth || column.bare(top + 1, self.rock_line) {
@@ -438,6 +541,7 @@ impl Terrain {
                     blocks.sea.fluid
                 } else if y > sea
                     && is_solid(y - 1)
+                    && !carved(y - 1)
                     && column.cover
                     && !column.bare(y, self.rock_line)
                 {
@@ -484,9 +588,17 @@ impl Terrain {
     /// (`light::surface`) asks to skip generating chunks it knows the
     /// answer for.
     pub fn span(&self, column: IVec2) -> Span {
-        let plan = self.plan(column);
+        self.span_of(&self.plan(column))
+    }
+
+    /// [`Self::span`] of a chunk column's plan.
+    fn span_of(&self, plan: &Plan) -> Span {
+        let surface_below = plan.surface_below(&self.blocks);
         Span {
-            full_below: plan.full_below(&self.blocks),
+            full_below: (self.carver.as_ref()).map_or(surface_below, |carver| {
+                surface_below.min(plan.caves_below(carver))
+            }),
+            surface_below,
             empty_above: plan.empty_above(&self.blocks),
             rock: self.blocks.ground.rock,
         }
@@ -501,7 +613,7 @@ impl Terrain {
         // Most chunks are all sky or all rock (but for veins); skip the
         // voxel loop. Trees only fill air, so an all-rock chunk has none,
         // unless a structure sinks into it.
-        if origin.y + size <= plan.full_below(&self.blocks) {
+        if origin.y + size <= self.span_of(&plan).full_below {
             let mut chunk = Chunk::filled(self.blocks.ground.rock);
             self.put_veins(&mut chunk, &plan.ground, origin);
             return chunk;
@@ -512,12 +624,12 @@ impl Terrain {
         let columns = &plan.ground.columns;
         let (y0, y1) = (origin.y, origin.y + size);
         let (min, max) = (plan.ground.min(), plan.ground.max());
-        let lattice = self.lattice(columns, min, max, y0 - 1, y1 + self.blocks.ground.depth);
+        let fields = self.fields(columns, min, max, y0 - 1, y1 + self.blocks.ground.depth);
         let mut chunk = Chunk::default();
         for (i, column) in columns.iter().enumerate() {
             let (x, z) = (i % CHUNK_SIZE, i / CHUNK_SIZE);
             let at = min + IVec2::new(x as i32, z as i32);
-            self.column_voxels(column, at, y0, y1, lattice.as_ref(), |y, voxel| {
+            self.column_voxels(column, at, y0, y1, &fields, |y, voxel| {
                 let y = (y - y0) as usize;
                 // The sea goes in the voxel's fluid, with air for its block.
                 if voxel == self.blocks.sea.fluid && !voxel.is_air() {
@@ -635,9 +747,20 @@ impl<T> Cache<T> {
 pub struct Span {
     /// Chunks wholly below this height are all `rock`, but for veins.
     pub full_below: i32,
+    /// Chunks wholly below this height are under the ground: all rock, or
+    /// caves closed over by the land above. At `full_below` or above it.
+    pub surface_below: i32,
     /// Chunks wholly above this height are all air.
     pub empty_above: i32,
     pub rock: BlockState,
+}
+
+/// The noise a box of voxels is worked out from: see [`Terrain::fields`].
+struct Fields {
+    /// The 3D density's, where it's 3D.
+    density: Option<Lattice>,
+    /// The caves', where there may be caves.
+    caves: Option<CaveNoise>,
 }
 
 /// A chunk column's ground: see [`Terrain::ground`].
@@ -676,7 +799,7 @@ impl Plan {
     /// Chunks wholly below this are all rock: under the soil of the
     /// lowest of its columns' floors, and of any structure sunk into
     /// them.
-    fn full_below(&self, blocks: &TerrainBlocks) -> i32 {
+    fn surface_below(&self, blocks: &TerrainBlocks) -> i32 {
         let floor = (self.ground.columns.iter())
             .map(|c| c.band.floor())
             .min()
@@ -684,6 +807,14 @@ impl Plan {
         let deepest = self.structures.iter().map(Placed::bottom).min();
         // Solid at the floor and below, so rock `depth` under it.
         (floor - blocks.ground.depth).min(deepest.unwrap_or(i32::MAX))
+    }
+
+    /// Chunks wholly below this have no caves.
+    fn caves_below(&self, carver: &Carver) -> i32 {
+        (self.ground.columns.iter())
+            .filter_map(|c| c.caves.map(|caves| caves.surface - carver.depth()))
+            .min()
+            .unwrap_or(i32::MAX)
     }
 
     /// Chunks wholly above this are all air: over the highest anything
@@ -712,8 +843,24 @@ struct Column {
     steep: bool,
     /// The cover grows on it, where it's the top.
     cover: bool,
-    /// Its highest solid voxel is at `top - 1`.
+    /// Its highest solid voxel is at `top - 1`, before caves.
     top: i32,
+    /// Where caves may be carved in it, if the planet has them.
+    caves: Option<ColumnCaves>,
+}
+
+/// Where caves may be carved in a column.
+#[derive(Debug, Clone, Copy)]
+struct ColumnCaves {
+    /// Its surface's height, which caves go by depth under.
+    surface: i32,
+    /// Under the sea: its caves below the sea's level are flooded.
+    wet: bool,
+    /// Caves may be carved below the sea's level: the columns next to it
+    /// are as wet as it is, so dry caves and the sea never meet.
+    deep: bool,
+    /// Its top voxel is carved out: a cave's mouth, where nothing grows.
+    open: bool,
 }
 
 impl Column {
@@ -727,7 +874,8 @@ impl Column {
     /// top block, not bare rock nor at the edge of a sea at `sea_level` or
     /// under it (the shore).
     fn top_height(&self, sea_level: i32, rock_line: i32) -> Option<i32> {
-        (!self.bare(self.top, rock_line) && self.top > sea_level).then_some(self.top)
+        let open = self.caves.is_some_and(|caves| caves.open);
+        (!open && !self.bare(self.top, rock_line) && self.top > sea_level).then_some(self.top)
     }
 }
 
@@ -1168,6 +1316,107 @@ mod tests {
                 "{id}: {lower_tops} lower tops, {undersides} undersides"
             );
         }
+    }
+
+    /// The fixture planet with the base game's caves.
+    fn caved() -> Planet {
+        let mut planet = planet().clone();
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let land = planet.shape.land_mut().unwrap();
+        land.caves = base.planet().unwrap().shape.land().unwrap().caves;
+        assert!(land.caves.is_some(), "the base game has caves");
+        planet
+    }
+
+    /// Caves are carved out of the ground under the surface: dry above the
+    /// sea's level, and below it flooded under the sea and dry under land,
+    /// with no water ever beside dry air (but the sea's own surface), so
+    /// nothing flows when they load. Their floors and walls are the ground
+    /// as it was (rock deep down), and nothing grows in them.
+    #[test]
+    fn caves_are_dry_above_the_sea_and_flooded_only_under_it() {
+        let planet = caved();
+        let (caves, plain) = (
+            Terrain::new(TerrainSettings::default().seed, &planet),
+            terrain(),
+        );
+        let (mut a, mut b) = (generated(&caves), generated(&plain));
+        let sea = sea_level();
+        let water = block("water");
+        let (min, max) = (IVec3::new(-64, -80, -64), IVec3::new(63, 40, 63));
+        let (mut dry, mut flooded, mut dry_below_sea) = (0, 0, 0);
+        for x in min.x..=max.x {
+            for z in min.z..=max.z {
+                let wet = plain.height(x, z) <= sea;
+                for y in min.y..=max.y {
+                    let pos = IVec3::new(x, y, z);
+                    let (now, was) = (a(pos), b(pos));
+                    if now == water {
+                        // Beside water, nothing but water or ground.
+                        for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y] {
+                            assert!(!a(pos + side).is_air(), "water beside air at {pos}");
+                        }
+                        assert!(y == sea - 1 || !a(pos + IVec3::Y).is_air(), "{pos}");
+                    }
+                    if now == was {
+                        continue;
+                    }
+                    // Trees and tufts that don't grow over a cave's mouth.
+                    if plain.blocks.rank(was) < 3 {
+                        assert!(y >= plain.height(x, z), "{was:?} gone at {pos}");
+                        continue;
+                    }
+                    // Carved: only out of the ground, only under the surface.
+                    assert_ne!(was, water, "the sea carved at {pos}");
+                    assert!(y < plain.height(x, z), "carved over the surface at {pos}");
+                    if y < sea && wet {
+                        assert_eq!(now, water, "a dry cave under the sea at {pos}");
+                        flooded += 1;
+                    } else {
+                        assert!(now.is_air(), "{now:?} in a cave at {pos}");
+                        dry += 1;
+                        dry_below_sea += (y < sea) as u32;
+                    }
+                }
+            }
+        }
+        assert!(
+            dry > 2000 && flooded > 0 && dry_below_sea > 500,
+            "{dry} dry, {flooded} flooded, {dry_below_sea} dry under the sea's level"
+        );
+    }
+
+    /// Caves are the same whichever chunk asks, their spans bound them,
+    /// and a world made by the generator before caves has none.
+    #[test]
+    fn caves_are_whole_and_only_from_their_version() {
+        let planet = caved();
+        let seed = TerrainSettings::default().seed;
+        let caves = Terrain::new(seed, &planet);
+        for coord in chunks_in(IVec3::new(0, -2, 0), IVec3::new(1, 1, 1)).step_by(2) {
+            let chunk = caves.chunk(coord);
+            for (x, y, z) in Chunk::positions() {
+                let local = IVec3::new(x as i32, y as i32, z as i32);
+                let voxel = split_fluid(fixture(), caves.voxel(coord.origin() + local));
+                assert_eq!(
+                    (chunk.at(local), chunk.fluid_at(local)),
+                    voxel,
+                    "{local} in {coord:?}"
+                );
+            }
+        }
+        let mut no_veins = planet.clone();
+        no_veins.veins.clear();
+        spans_bound_chunks(&Terrain::new(seed, &no_veins), false);
+        let span = caves.span(IVec2::ZERO);
+        assert!(span.full_below < span.surface_below, "{span:?}");
+        assert_eq!(span.surface_below, terrain().span(IVec2::ZERO).full_below);
+        let old = Terrain::with_generator(seed, 1, &planet);
+        let plain = terrain();
+        for coord in chunks_in(IVec3::new(0, -3, 0), IVec3::new(1, 1, 1)) {
+            assert_eq!(old.chunk(coord), plain.chunk(coord), "{coord:?}");
+        }
+        assert_eq!(old.span(IVec2::ZERO), plain.span(IVec2::ZERO));
     }
 
     /// The rugged planet's mountains have overhangs, solid ground over

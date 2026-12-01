@@ -14,8 +14,9 @@ use super::{
     feature::{Feature, StructureFeature, Tree, Vein},
     qualify,
     schema::{
-        CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef, LandDef, MassesDef,
-        PlacementDef, PlanetDef, RingDef, ShapeDef, StateDef, StructuresPlacementDef, SurfaceDef,
+        CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef, LandDef,
+        MassesDef, PlacementDef, PlanetDef, RingDef, ShapeDef, StateDef, StructuresPlacementDef,
+        SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
@@ -46,6 +47,8 @@ pub const MAX_STEP: f32 = 1024.0;
 /// The most blocks apart a `masses` shape's first and last knots may be:
 /// the generator looks down that far for the top of the land.
 pub const MAX_MASSES_SPAN: f32 = 4096.0;
+/// The deepest caves may reach under the surface, in blocks.
+pub const MAX_CAVE_DEPTH: u32 = 1024;
 /// The most a 3D noise may be squashed, or stretched (its inverse).
 pub const MAX_SQUASH: f32 = 64.0;
 
@@ -263,6 +266,27 @@ pub struct Land {
     pub calm: Option<Ring>,
     pub overhangs: Option<Overhangs>,
     pub cliffs: Option<Cliffs>,
+    pub caves: Option<Caves>,
+}
+
+/// Caves under `land`'s surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Caves {
+    /// How far under the surface they reach: 1 to [`MAX_CAVE_DEPTH`].
+    pub depth: i32,
+    /// Two noises of this, and how near 0 both are in a tunnel (0 to 1).
+    pub tunnels: Option<(Noise3, f32)>,
+    pub caverns: Option<Caverns>,
+}
+
+/// Caves' caverns.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Caverns {
+    pub noise: Noise3,
+    /// -1 to 1.
+    pub threshold: f32,
+    /// Blocks under the surface they start: 0 to the caves' depth.
+    pub below: i32,
 }
 
 /// Where a planet's trees grow, and which.
@@ -564,6 +588,7 @@ fn bake_land(s: &LandDef) -> Result<Land, String> {
             })
         })
         .transpose()?;
+    let caves = s.caves.as_ref().map(bake_caves).transpose()?;
     Ok(Land {
         height: height("shape.height", s.height)?,
         hills: noise("shape.hills", s.hills.scale, s.hills.octaves)?,
@@ -580,6 +605,54 @@ fn bake_land(s: &LandDef) -> Result<Land, String> {
         calm: s.calm.map(|calm| ring("shape.calm", calm)).transpose()?,
         overhangs,
         cliffs,
+        caves,
+    })
+}
+
+fn bake_caves(c: &CavesDef) -> Result<Caves, String> {
+    let field = "shape.caves";
+    if !(1..=MAX_CAVE_DEPTH).contains(&c.depth) {
+        return Err(format!(
+            "`{field}.depth` of {}: it's 1 to {MAX_CAVE_DEPTH}",
+            c.depth
+        ));
+    }
+    let tunnels = c
+        .tunnels
+        .as_ref()
+        .map(|t| {
+            let at = "shape.caves.tunnels";
+            if !(0.0..=1.0).contains(&t.width) {
+                return Err(format!("`{at}.width` of {}: it's 0 to 1", t.width));
+            }
+            Ok((noise3(at, t.scale, t.squash, t.octaves)?, t.width))
+        })
+        .transpose()?;
+    let caverns = c
+        .caverns
+        .as_ref()
+        .map(|v| {
+            let at = "shape.caves.caverns";
+            if !(-1.0..=1.0).contains(&v.threshold) {
+                return Err(format!("`{at}.threshold` of {}: it's -1 to 1", v.threshold));
+            }
+            if v.below > c.depth {
+                return Err(format!(
+                    "`{at}.below` of {}: it's 0 to the caves' `depth`, {}",
+                    v.below, c.depth
+                ));
+            }
+            Ok(Caverns {
+                noise: noise3(at, v.scale, v.squash, v.octaves)?,
+                threshold: v.threshold,
+                below: v.below as i32,
+            })
+        })
+        .transpose()?;
+    Ok(Caves {
+        depth: c.depth as i32,
+        tunnels,
+        caverns,
     })
 }
 
@@ -1037,6 +1110,9 @@ mod tests {
         assert_eq!(shape.overhangs.unwrap().depth, 20.0);
         assert_eq!(shape.overhangs.unwrap().noise.squash, 4.0);
         assert_eq!(shape.cliffs.unwrap().ledge, 0.8);
+        let base = Content::load(crate::content::MODS_DIR);
+        let caves = base.planet().unwrap().shape.land().unwrap().caves.unwrap();
+        assert!(caves.depth > 0 && caves.tunnels.is_some() && caves.caverns.is_some());
         let masses = "{ type: \"masses\", height: 30, noise: { scale: 72, squash: 1.6, octaves: 4 }, \
                       density: [[0, 1.5, 0], [60, 0, -0.01], [170, -1.2, 0]] }";
         let content = load(&planet_shaped(masses));
@@ -1064,6 +1140,23 @@ mod tests {
             (
                 land("cliffs: { step: 0.5, ledge: 0.5, scale: 160 },"),
                 "`shape.cliffs.step` of 0.5: it's 1 to 1024",
+            ),
+            (
+                land("caves: { depth: 0 },"),
+                "`shape.caves.depth` of 0: it's 1 to 1024",
+            ),
+            (
+                land(
+                    "caves: { depth: 50, tunnels: { scale: 40, squash: 1, octaves: 2, width: 2 } },",
+                ),
+                "`shape.caves.tunnels.width` of 2: it's 0 to 1",
+            ),
+            (
+                land(
+                    "caves: { depth: 50, caverns: { scale: 40, squash: 1, octaves: 2, threshold: 0.5, \
+                     below: 60 } },",
+                ),
+                "`shape.caves.caverns.below` of 60: it's 0 to the caves' `depth`, 50",
             ),
             (
                 planet_shaped(&masses.replace("[0, 1.5, 0]", "[0, 1, 0]")),

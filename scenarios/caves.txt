@@ -1,0 +1,24 @@
+# Caves on the base game's planet: a tunnel's mouth in a forest, the
+# tunnel under it lit by the sky through the shaft, and a cavern deep
+# down, dark but for a light in the player's hand.
+# Run: cargo headless scenarios/caves.txt
+camera -89 40 -65 180 -50          # over the forest, a shaft's mouth below
+settle
+timing                             # loading it all
+memory
+screenshot target/scenarios/caves/0-mouth.png
+wait 1
+camera -88.5 17 -76.5 0 0          # down the shaft, in the tunnel
+settle
+screenshot target/scenarios/caves/1-tunnel.png
+wait 1
+camera -88.5 17 -76.5 180 0        # the other way along it
+wait 10
+screenshot target/scenarios/caves/2-tunnel-back.png
+wait 1
+camera 72 -50 -208 120 -10         # a cavern, 70 blocks down
+settle
+player-light 15 13 10              # a light in hand
+wait 10
+memory
+screenshot target/scenarios/caves/3-cavern.png

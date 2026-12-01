@@ -77,8 +77,8 @@ use palette::Palette;
 pub use particles::ParticleEffect;
 pub use place::Placement;
 pub use planet::{
-    Cliffs, Cover, Ground, Grow, Knot, Land, MAX_HEIGHT, Masses, Noise, Noise3, Overhangs, Planet,
-    Ring, Sea, Shape, Structures, Trees, Veins,
+    Caverns, Caves, Cliffs, Cover, Ground, Grow, Knot, Land, MAX_HEIGHT, Masses, Noise, Noise3,
+    Overhangs, Planet, Ring, Sea, Shape, Structures, Trees, Veins,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
