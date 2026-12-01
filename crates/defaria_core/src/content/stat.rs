@@ -198,12 +198,12 @@ mod tests {
     /// Food feeds stats by reference: this mod's, another's, or health.
     #[test]
     fn food_names_the_stats_it_feeds() {
-        let content = content(&[(
+        let pie = content(&[(
             "items/pie.json5",
             r#"{ food: { feeds: { "fixture:hunger": 20, health: 5 } } }"#,
         )]);
-        assert!(content.errors.is_empty(), "{:#?}", content.errors);
-        let food = content.item("test:pie").unwrap().food.clone().unwrap();
+        assert!(pie.errors.is_empty(), "{:#?}", pie.errors);
+        let food = pie.item("test:pie").unwrap().food.clone().unwrap();
         assert_eq!(food.time, 1.5, "the default");
         assert_eq!(
             food.feeds,

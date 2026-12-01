@@ -6,4 +6,5 @@
   food: { feeds: { hunger: 30 }, time: 1.5 },
   hardness: 0.5,
   weight: 0.2,
+  category: "natural",
 }
