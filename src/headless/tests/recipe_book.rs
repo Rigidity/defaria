@@ -1,0 +1,123 @@
+//! The recipe book through the whole game: R opens it on the known
+//! recipes, and something new arriving adds one, marked new until the
+//! book's been opened since.
+
+use bevy::prelude::*;
+use defaria_client::recipe_book::{BookRow, RecipeBook};
+
+use crate::headless::{Script, run_more, settle, test_game};
+
+fn rows(app: &mut App) -> Vec<BookRow> {
+    let mut rows = app.world_mut().query::<&BookRow>();
+    rows.iter(app.world()).cloned().collect()
+}
+
+fn open(app: &mut App) -> bool {
+    let mut books = app.world_mut().query::<&RecipeBook>();
+    books.iter(app.world()).next().is_some()
+}
+
+#[test]
+fn the_book_shows_what_is_known() {
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    // Survival, with the kit; the book opened once and closed.
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 3\nhold KeyR 1\nwait 3",
+    );
+    assert!(open(&mut app));
+    let first = rows(&mut app);
+    assert!(
+        first
+            .iter()
+            .any(|row| row.recipe.starts_with("fixture:rock_pickaxe"))
+    );
+    assert!(
+        !first
+            .iter()
+            .any(|row| row.recipe.starts_with("fixture:wrench"))
+    );
+    run_more(&mut app, "hold KeyR 1\nwait 2");
+    assert!(!open(&mut app));
+    // Again: nothing's new.
+    run_more(&mut app, "hold KeyR 1\nwait 3");
+    assert!(rows(&mut app).iter().all(|row| !row.new));
+    run_more(
+        &mut app,
+        "hold KeyR 1\nwait 2\ngive stone[ore=copper] 1\nwait 3\nhold KeyR 1\nwait 3",
+    );
+    let after = rows(&mut app);
+    let wrench = after
+        .iter()
+        .find(|row| row.recipe.starts_with("fixture:wrench"));
+    assert!(wrench.is_some_and(|row| row.new), "{after:?}");
+    assert!(after.iter().filter(|row| row.new).count() < after.len());
+    // Opened again, it isn't new any more.
+    run_more(&mut app, "hold KeyR 1\nwait 2\nhold KeyR 1\nwait 3");
+    assert!(rows(&mut app).iter().all(|row| !row.new));
+}
+
+/// Opened in creative (every recipe shown) it marks nothing new, and
+/// doesn't count what isn't known as seen: what survival learns after is
+/// still new.
+#[test]
+fn creative_doesnt_spoil_whats_new() {
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold KeyR 1\nwait 3");
+    let all = rows(&mut app);
+    assert!(
+        all.iter()
+            .any(|row| row.recipe.starts_with("fixture:wrench")),
+        "creative shows all"
+    );
+    assert!(all.iter().all(|row| !row.new), "{all:?}");
+    run_more(
+        &mut app,
+        "hold KeyR 1\nwait 2\nhold KeyC 1\nwait 3\nhold KeyR 1\nwait 3\nhold KeyR 1\nwait 2\n\
+         give stone[ore=copper] 1\nwait 3\nhold KeyR 1\nwait 3",
+    );
+    let after = rows(&mut app);
+    let wrench = after
+        .iter()
+        .find(|row| row.recipe.starts_with("fixture:wrench"));
+    assert!(wrench.is_some_and(|row| row.new), "{after:?}");
+}
+
+/// The search box narrows the book, and typing an R in it doesn't close
+/// it.
+#[test]
+fn the_book_searches() {
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold KeyR 1\nwait 3");
+    let field = {
+        let mut fields = app.world_mut().query_filtered::<
+            &bevy::ui::UiGlobalTransform,
+            With<defaria_client::inventory_screen::search::SearchBox>,
+        >();
+        fields.single(app.world()).unwrap().translation
+    };
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 1\nhold MouseLeft 1\nwait 2\ntype stick\nwait 3",
+            field.x, field.y
+        ),
+    );
+    let shown = rows(&mut app);
+    assert!(
+        shown
+            .iter()
+            .any(|row| row.recipe.starts_with("fixture:rock_pickaxe"))
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|row| row.recipe.starts_with("fixture:smelt_sand")),
+        "{shown:?}"
+    );
+    run_more(&mut app, "type r\nwait 2");
+    assert!(open(&mut app));
+}

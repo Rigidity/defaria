@@ -871,6 +871,9 @@ relative path.
   uses only those); `crates/defaria_server/src/recipe_knowledge.rs`
   keeps it as their inventory changes and sends the client the ids
   (`ServerMessage::KnownRecipes`, kept in the client's `KnownByServer`).
+  `crates/defaria_client/src/recipe_book.rs` is the recipe book (R): the
+  known recipes by who makes them, searchable, with those learned since
+  it was last opened marked new.
 - Crafting by hand: `crates/defaria_core/src/crafting.rs` plans a
   request for a `hand` recipe from what the player carries, making
   missing ingredients with other hand recipes first (`plan`), and is

@@ -28,6 +28,7 @@ pub mod particles;
 pub mod pause;
 pub mod prediction;
 pub mod quest_screen;
+pub mod recipe_book;
 pub mod replication;
 pub mod script;
 pub mod session;

@@ -2329,7 +2329,10 @@ at some point, or that a recipe they know makes (fluid and energy inputs
 don't count). So a mod needs nothing to make its recipes discoverable:
 carrying a new ore opens what's made from it, and everything that
 follows from that. What a player has carried is saved with them, so
-throwing something away doesn't forget its recipes. Machines run every
+throwing something away doesn't forget its recipes. The recipe book (R)
+lists what they know, by hand and by machine tag (a tag's name, made a
+heading: `smelting` reads "Smelting"), and how many of all the recipe
+files that is. Machines run every
 recipe with their tags, known or not.
 
 Ingredients that are missing but that another hand recipe makes are made
