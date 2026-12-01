@@ -813,7 +813,7 @@ pub struct MachineDef {
 }
 
 /// A machine's `pump` or `outlet`: how fast, and which tank.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct FluidMoverDef {
     /// Blocks of fluid a second.
@@ -824,7 +824,7 @@ pub struct FluidMoverDef {
 }
 
 /// A machine's `gauge`: the properties it sets from a tank.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct GaugeDef {
     /// The tank it shows. Left out, the machine's only tank.
@@ -2068,7 +2068,7 @@ pub struct CategoryDef {
 }
 
 /// The tool a block wants (see [`BlockDef::tool`]).
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BlockToolDef {
     /// A kind of tool, as items name theirs: `pickaxe`, `axe`, ...
@@ -2080,7 +2080,7 @@ pub struct BlockToolDef {
 }
 
 /// What an item is as a tool (see [`ItemDef::tool`]).
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ItemToolDef {
     /// Its kind, which blocks' `tool.kind` name.
