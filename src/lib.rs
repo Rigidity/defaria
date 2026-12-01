@@ -22,7 +22,7 @@ pub mod quic;
 pub mod server;
 
 pub use devtools::{Cli, DevToolsPlugin, ScreenshotMode};
-pub use integrated::{IntegratedServer, IntegratedServerPlugin, StepServer};
+pub use integrated::{IntegratedServer, IntegratedServerPlugin, ServerThread, StepServer};
 
 use bevy::prelude::*;
 

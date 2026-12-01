@@ -60,8 +60,9 @@ pub(super) fn record_frame_time(
     mut runner: ResMut<ScriptRunner>,
 ) {
     let now = Instant::now();
+    let slept = std::mem::take(&mut runner.slept);
     if let Some(last) = last.replace(now) {
-        runner.frame_times.push(now - last);
+        runner.frame_times.push((now - last).saturating_sub(slept));
     }
 }
 

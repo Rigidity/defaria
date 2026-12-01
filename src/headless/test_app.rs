@@ -110,7 +110,8 @@ pub fn server(app: &mut App) -> &mut World {
     app.world_mut()
         .non_send_mut::<crate::IntegratedServer>()
         .into_inner()
-        .app
+        .app_mut()
+        .expect("a test's server runs in step with the client")
         .world_mut()
 }
 
@@ -118,7 +119,8 @@ pub fn server(app: &mut App) -> &mut World {
 pub fn server_world(app: &App) -> &World {
     app.world()
         .non_send::<crate::IntegratedServer>()
-        .app
+        .app()
+        .expect("a test's server runs in step with the client")
         .world()
 }
 

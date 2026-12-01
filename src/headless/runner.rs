@@ -140,7 +140,9 @@ fn time_server_systems(world: &mut World) {
     let Some(mut server) = world.remove_non_send::<crate::IntegratedServer>() else {
         return;
     };
-    super::system_timing::time_server_systems(world, &mut server.app);
+    if let Some(app) = server.app_mut() {
+        super::system_timing::time_server_systems(world, app);
+    }
     world.insert_non_send(server);
 }
 
@@ -183,6 +185,9 @@ pub(super) struct ScriptRunner {
     pub(super) system_reports: Vec<usize>,
     /// Wall-clock frame times since the last `timing`.
     pub(super) frame_times: Vec<Duration>,
+    /// How long the last frame slept to keep pace with a server running
+    /// in real time, which its time leaves out.
+    pub(super) slept: Duration,
     /// Captures requested but not yet delivered by the renderer.
     pub(super) pending_captures: usize,
     /// Frames since the last command ran, once there are none left.
@@ -555,18 +560,24 @@ fn exit_when_done(
     }
 }
 
-/// Playing on a server over the network (`--connect`), frames take at
-/// least [`FRAME_TIME`] of wall-clock time. That server steps players in
-/// real time, at most as fast as time passes, so a client running its
-/// frames back to back makes inputs faster than they're stepped; they
-/// pile up there, and those past what it keeps waiting are dropped,
-/// among them a `camera` teleport. A server in the game's own process
-/// steps with the client, so runs that play one go as fast as they can.
+/// Playing on a server over the network (`--connect`), or on one in the
+/// game's own process running on its own thread (`--server-thread`),
+/// frames take at least [`FRAME_TIME`] of wall-clock time. Those servers
+/// step players in real time, at most as fast as time passes, so a client
+/// running its frames back to back makes inputs faster than they're
+/// stepped; they pile up there, and those past what it keeps waiting are
+/// dropped, among them a `camera` teleport. A server in the game's own
+/// process stepped with the client keeps pace by itself, so runs that
+/// play one go as fast as they can. The time slept isn't counted in the
+/// frame's time (`timing`).
 pub(super) fn keep_pace_with_the_server(
     remote: Option<Res<crate::connecting::RemoteServer>>,
+    integrated: Option<NonSend<crate::IntegratedServer>>,
+    mut runner: ResMut<ScriptRunner>,
     mut last: Local<Option<std::time::Instant>>,
 ) {
-    if remote.is_none() {
+    let real_time = remote.is_some() || integrated.is_some_and(|server| server.on_a_thread());
+    if !real_time {
         *last = None;
         return;
     }
@@ -574,6 +585,7 @@ pub(super) fn keep_pace_with_the_server(
         let elapsed = last.elapsed();
         if elapsed < FRAME_TIME {
             std::thread::sleep(FRAME_TIME - elapsed);
+            runner.slept += FRAME_TIME - elapsed;
         }
     }
     *last = Some(std::time::Instant::now());

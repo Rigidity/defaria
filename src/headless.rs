@@ -9,6 +9,14 @@
 //! each frame also takes at least 1/60 s of wall-clock time (inputs made
 //! faster would pile up there and be dropped, a `camera` jump with them).
 //!
+//! The server in the game's own process is stepped with the client, a
+//! frame each, so its frames count in the client's. `--server-thread`
+//! runs it on its own thread in real time instead, as the windowed game
+//! does, to measure frame times as a player would see them: frames then
+//! take at least 1/60 s too (the time slept isn't counted in `timing`),
+//! runs aren't deterministic, and `inspect` and `lookups` can't reach
+//! the server's world, nor `systems` its systems.
+//!
 //! Frames are 1280×720 unless `--size <width>x<height>` says otherwise
 //! (blending costs per pixel, so a full-screen window can cost more).
 //! Add `--no-render` to run without a GPU at all: everything works except
