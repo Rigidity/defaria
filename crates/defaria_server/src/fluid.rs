@@ -453,10 +453,13 @@ fn wake_loaded_chunks(
             .map(|player| player.translation.distance_squared(centre))
             .fold(f32::INFINITY, f32::min)
     };
-    waiting.0.sort_by(|a, b| {
-        distance(b)
-            .total_cmp(&distance(a))
-            .then(b.0.to_array().cmp(&a.0.to_array()))
+    // (Distances are never negative, so their bits sort as they do.)
+    waiting.0.sort_by_cached_key(|coord| {
+        use std::cmp::Reverse;
+        (
+            Reverse(distance(coord).to_bits()),
+            Reverse(coord.0.to_array()),
+        )
     });
     waiting.0.dedup();
     // A plan for each fluid, shared by all its cells this frame, so each
@@ -1482,9 +1485,6 @@ mod tests {
         assert!(tunnel > 0, "nothing flowed into the tunnel");
     }
 
-    /// Loading a chunk wakes only the stacks in it that would flow: a
-    /// settled sea beside two small pockets that do stays asleep, though
-    /// the pockets are looked at first and their links flow.
     /// Chunks that load are woken as far as the budget goes a frame, at
     /// least one, nearest a player first; the rest the frames after.
     #[test]
@@ -1525,6 +1525,58 @@ mod tests {
         assert_eq!(woken(&app), [0, 1, 2]);
     }
 
+    /// A chunk unloaded while it waits to be woken is passed over, and
+    /// loaded again it's woken, once.
+    #[test]
+    fn a_chunk_reloaded_while_it_waits_is_woken() {
+        let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
+        app.insert_resource(FluidSettings {
+            wake_looks_per_frame: 1,
+            ..default()
+        })
+        .init_resource::<FluidSim>()
+        .init_resource::<SeaBalance>()
+        .init_resource::<LoadedToWake>()
+        .add_systems(Update, (note_loaded_chunks, wake_loaded_chunks).chain());
+        let falling = || {
+            let mut chunk = Chunk::filled(block("stone"));
+            chunk.set(5, 4, 5, BlockState::AIR);
+            chunk.set_to_fluid(IVec3::new(5, 5, 5), block("water"));
+            chunk
+        };
+        for x in 0..3 {
+            insert_chunk(&mut app, IVec3::new(x, 0, 0), falling());
+        }
+        app.update();
+        // One was woken; take one that waits away, and put it back.
+        let woken = app.world().resource::<FluidSim>().sim.active_cells();
+        assert_eq!(woken.len(), 1);
+        let gone = if ChunkCoord::split(woken[0]).0.0.x == 1 {
+            2
+        } else {
+            1
+        };
+        let coord = ChunkCoord(IVec3::new(gone, 0, 0));
+        let entity = app
+            .world_mut()
+            .resource_mut::<ChunkMap>()
+            .remove(coord)
+            .unwrap();
+        app.world_mut().despawn(entity);
+        app.update();
+        insert_chunk(&mut app, coord.0, falling());
+        for _ in 0..4 {
+            app.update();
+        }
+        let mut woken: Vec<i32> = (app.world().resource::<FluidSim>().sim.active_cells())
+            .iter()
+            .map(|&pos| ChunkCoord::split(pos).0.0.x)
+            .collect();
+        woken.sort();
+        assert_eq!(woken, [0, 1, 2]);
+        assert!(app.world().resource::<LoadedToWake>().0.is_empty());
+    }
+
     /// Reading through the chunks around one gives what reading by
     /// position does, near it (across each face, edge and corner) and
     /// past the chunks it keeps, loaded or not.
@@ -1561,6 +1613,9 @@ mod tests {
             .unwrap();
     }
 
+    /// Loading a chunk wakes only the stacks in it that would flow: a
+    /// settled sea beside two small pockets that do stays asleep, though
+    /// the pockets are looked at first and their links flow.
     #[test]
     fn only_the_flowing_stacks_of_a_loaded_chunk_wake() {
         let mut app = app();
