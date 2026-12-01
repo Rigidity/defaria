@@ -663,8 +663,10 @@ const LOOKS_PER_VISIT: usize = 8;
 /// frame. And [`Simulation::tick`] does at most a budget of work: a step
 /// that doesn't fit carries on in the next tick, so a big flood slows down
 /// rather than taking longer each frame. Its levelling too: a big body's
-/// search goes on over a few ticks ([`LEVEL_PER_VISIT`]), and a step that
-/// took longer than its interval moves its bodies that much further. If a cell a step changes is
+/// search goes on over a few ticks ([`LEVEL_PER_VISIT`]), apart from the
+/// step that started it ([`Carried`]), so the rest of the step doesn't
+/// wait for it, and a levelling that came later than a step's interval
+/// moves its bodies that much further. If a cell a step changes is
 /// changed by something else before the step is done, the step's change is
 /// made on top of that one; if it can't be (a block put there, another
 /// fluid, the cell unloaded), the step is dropped and its cells step again.
@@ -709,6 +711,30 @@ struct Queue {
     /// Seconds since its last step's bodies levelled: how far the next
     /// step's move (see `pool::LevelJob::run`).
     since: f32,
+    /// Bodies' levelling split off steps so the steps could finish
+    /// without them (see [`Carried`]).
+    carried: Vec<Carried>,
+}
+
+/// The levelling of one body (a big lake's region, a cave filling) split
+/// off the step that was looking for it when the tick's budget ran out, so
+/// the step's other areas didn't wait for it (#383). It looks on in later
+/// ticks, with what levelling budget the steps leave, and moves the body
+/// once it's found it, if the body is still as it found it.
+/// Meanwhile the cells of the areas it has looked through (see [`area`])
+/// wait, as the whole step used to, and other steps leave its body alone.
+#[derive(Debug)]
+struct Carried {
+    job: pool::LevelJob,
+    /// Seconds since its step's bodies last levelled before it.
+    since: f32,
+}
+
+/// The areas carried levellings have looked through.
+fn carried_areas(carried: &[Carried]) -> HashSet<[i32; 2]> {
+    (carried.iter())
+        .flat_map(|carried| carried.job.searched().map(area))
+        .collect()
 }
 
 /// A step under way.
@@ -718,8 +744,9 @@ struct Step {
     cells: Vec<IVec3>,
     /// Stacks of bodies it levels though none of their cells is in it.
     bodies: Vec<IVec3>,
-    /// Its levelling, once its cells are visited, which may take a few
-    /// ticks (see `pool::LevelJob`).
+    /// Its levelling, once its cells are visited: done in the tick it
+    /// begins, a body it's still looking for when the tick's budget runs
+    /// out carried on apart (see [`Carried`]).
     levelling: Option<pool::LevelJob>,
     /// Visits so far: each cell is visited twice, to fall and then to plan
     /// its spreading.
@@ -850,6 +877,7 @@ impl Simulation {
                         .step
                         .as_ref()
                         .map_or(0, |s| s.cells.len() + s.bodies.len())
+                    + queue.carried.len()
             })
             .sum()
     }
@@ -897,12 +925,17 @@ impl Simulation {
                     {
                         break;
                     }
-                    queue.clock -= interval;
+                    // (The areas a carried levelling is looking through
+                    // wait for it.)
+                    let waiting = carried_areas(&queue.carried);
                     // As many cells as the budget lets a step visit in its
                     // interval, at what its cells have cost lately.
                     let visits = budget as f32 * (interval / seconds).max(1.0);
                     let most = (visits / queue.cost_per_cell()) as usize;
-                    queue.start_step(most);
+                    if !queue.start_step(most, &waiting) {
+                        break;
+                    }
+                    queue.clock -= interval;
                     let step = queue.step.as_ref().expect("started");
                     let share = step.visits() as f32 * (seconds / interval).min(1.0);
                     queue.per_tick = (share.ceil() as usize).max(1);
@@ -915,6 +948,14 @@ impl Simulation {
                     let round = queue.rounds;
                     if step.levelling.is_none() {
                         begin_levelling(&*cells, kind, step, sea, limits, round);
+                        if !queue.carried.is_empty() {
+                            let areas = carried_areas(&queue.carried);
+                            let job = step.levelling.as_mut().expect("begun");
+                            for carried in &queue.carried {
+                                job.leave_out(carried.job.searched(), []);
+                            }
+                            job.leave_out([], areas);
+                        }
                     }
                     let Step {
                         changes, levelling, ..
@@ -929,11 +970,23 @@ impl Simulation {
                     // would have; at most a few, after a stall.)
                     let took = (queue.since / interval).clamp(1.0, 4.0);
                     let job = levelling.as_mut().expect("begun");
-                    let Some(levelled) =
-                        job.run(&layer, flow, took, &mut queue.calm, &mut level_left)
-                    else {
-                        break;
-                    };
+                    let levelled =
+                        match job.run(&layer, flow, took, &mut queue.calm, &mut level_left) {
+                            Some(levelled) => levelled,
+                            // Out of budget part way through a body: the
+                            // step finishes with the rest, and that body
+                            // levels on its own (#383).
+                            None => {
+                                let (levelled, rest) = job.split(&layer);
+                                queue.bodies.extend(rest);
+                                queue.carried.push(Carried {
+                                    job: levelling.take().expect("begun"),
+                                    // (This tick counts below.)
+                                    since: (queue.since - seconds).max(0.0),
+                                });
+                                levelled
+                            }
+                        };
                     queue.since = 0.0;
                     let step = queue.step.take().expect("started");
                     queue.note_cost(&step);
@@ -994,13 +1047,44 @@ impl Simulation {
                 left -= 1;
                 stepped += 1;
             }
+            // Bodies' levelling carried on their own, with what the steps
+            // left of the levelling budget, oldest first.
+            let mut i = 0;
+            while i < queue.carried.len() {
+                let carried = &mut queue.carried[i];
+                carried.since += seconds;
+                let took = (carried.since / interval).clamp(1.0, 4.0);
+                let Some(levelled) =
+                    carried
+                        .job
+                        .run(&*cells, flow, took, &mut queue.calm, &mut level_left)
+                else {
+                    i += 1;
+                    continue;
+                };
+                queue.carried.remove(i);
+                finish_step(
+                    cells,
+                    Step::default(),
+                    levelled,
+                    &mut queue.next,
+                    &mut queue.bodies,
+                    &mut changed,
+                    &mut steps,
+                );
+                reacted += steps.reacted;
+                steps.reacted = 0;
+            }
         }
         // Everything that might move because of what moved.
         for cell in changed.drain(..) {
             self.wake_around(cells, cell);
         }
         self.queues.retain(|_, queue| {
-            !queue.next.is_empty() || !queue.bodies.is_empty() || queue.step.is_some()
+            !queue.next.is_empty()
+                || !queue.bodies.is_empty()
+                || queue.step.is_some()
+                || !queue.carried.is_empty()
         });
         TickReport {
             stepped,
@@ -1027,29 +1111,45 @@ impl Queue {
         self.cost = Some(self.cost.map_or(cost, |was| (was + cost) / 2.0));
     }
 
-    /// Starts a step over every active cell, or if there are more than
-    /// `most`, a fair share of each area's (see [`fair_share`]).
-    fn start_step(&mut self, most: usize) -> &Step {
-        let mut cells: Vec<IVec3> = self.next.drain().collect();
+    /// Starts a step over every active cell but those in the areas
+    /// `waiting` (for a carried levelling, see [`Carried`]), or if there
+    /// are more than `most`, a fair share of each area's (see
+    /// [`fair_share`]). Returns whether it did: not if there's nothing to
+    /// step outside those areas.
+    fn start_step(&mut self, most: usize, waiting: &HashSet<[i32; 2]>) -> bool {
+        let (mut cells, held): (Vec<IVec3>, Vec<IVec3>) =
+            (self.next.drain()).partition(|&pos| !waiting.contains(&area(pos)));
+        self.next.extend(held);
+        let (mut bodies, held): (Vec<IVec3>, Vec<IVec3>) =
+            (self.bodies.drain()).partition(|&pos| !waiting.contains(&area(pos)));
+        self.bodies.extend(held);
+        if cells.is_empty() && bodies.is_empty() {
+            return false;
+        }
         if cells.len() > most {
             let (taken, rest) = fair_share(cells, most, self.rounds);
             cells = taken;
             self.next.extend(rest);
         }
         cells.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
-        let mut bodies: Vec<IVec3> = self.bodies.drain().collect();
         bodies.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
-        self.step.insert(Step {
+        self.step = Some(Step {
             cells,
             bodies,
             ..default()
-        })
+        });
+        true
     }
 }
 
 /// How many columns across, each way, an area is (see [`fair_share`]): two
 /// chunks.
 pub const AREA: i32 = 32;
+
+/// The area (see [`AREA`]) the column at `pos` is in.
+fn area(pos: IVec3) -> [i32; 2] {
+    [pos.x.div_euclid(AREA), pos.z.div_euclid(AREA)]
+}
 
 /// `most` of `cells`, active, to step now, and the rest, to wait for the
 /// next step: each area of [`AREA`] by [`AREA`] columns gets an even share
@@ -1062,8 +1162,7 @@ pub const AREA: i32 = 32;
 fn fair_share(cells: Vec<IVec3>, most: usize, round: u32) -> (Vec<IVec3>, Vec<IVec3>) {
     let mut areas: BTreeMap<[i32; 2], Vec<IVec3>> = BTreeMap::new();
     for pos in cells {
-        let area = [pos.x.div_euclid(AREA), pos.z.div_euclid(AREA)];
-        areas.entry(area).or_default().push(pos);
+        areas.entry(area(pos)).or_default().push(pos);
     }
     let mut areas: Vec<([i32; 2], Vec<IVec3>)> = areas.into_iter().collect();
     areas.sort_by_key(|(area, cells)| (cells.len(), *area));
@@ -1744,11 +1843,19 @@ pub mod tests {
         let mut seed = 0x0DEF_A41A_u64;
         let mut random =
             move |below: u32| (defaria_core::perlin::splitmix64(&mut seed) % below as u64) as u32;
-        for _ in 0..300 {
+        for scene in 0..300 {
             let mut grid = Grid::default();
-            for x in 0..8 {
+            // Every other scene across a corner of four areas, so a body's
+            // levelling carried on apart from its step meets the steps and
+            // searches of the areas beside it (#383).
+            let origin = if scene % 2 == 1 {
+                IVec3::new(AREA - 4, 0, AREA - 4)
+            } else {
+                IVec3::ZERO
+            };
+            for x in origin.x..origin.x + 8 {
                 for y in 0..6 {
-                    for z in 0..8 {
+                    for z in origin.z..origin.z + 8 {
                         // Some cells with room for only part of a
                         // block, as a slab or a tuft leaves.
                         let cell = match random(12) {
@@ -3501,11 +3608,9 @@ pub mod tests {
         let mut sim = Simulation::default();
         sim.wake(&grid, IVec3::new(9, 1, 10));
         let total = grid.total(WATER);
+        // (Carried on its own once its step finished.)
         let paused = |sim: &Simulation| {
-            sim.queues
-                .get(&WATER)
-                .and_then(|queue| queue.step.as_ref())
-                .is_some_and(|step| step.levelling.is_some())
+            (sim.queues.get(&WATER)).is_some_and(|queue| !queue.carried.is_empty())
         };
         let mut paused_ticks = 0;
         for _ in 0..4000 {
@@ -3714,6 +3819,63 @@ pub mod tests {
         assert!(
             busy <= alone * 1.6,
             "alone {alone} s, beside a busy area {busy} s"
+        );
+    }
+
+    /// A pond's channel fills nearly as fast beside a lake elsewhere
+    /// draining through its bed, whose levelling takes several ticks of a
+    /// small budget, as on its own (#383): before, every step waited for
+    /// the lake's search, the pond's with it.
+    #[test]
+    fn a_busy_lakes_levelling_doesnt_hold_up_a_pond_elsewhere() {
+        let fill = |busy: bool| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(11, 3, 11));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(11, 1, 11));
+            let mut sim = Simulation::default();
+            if busy {
+                // A lake 100 across, 2 deep, draining through a hole in
+                // its bed into a cave below.
+                let (a, b) = (IVec3::new(100, 0, 100), IVec3::new(199, 3, 199));
+                grid.open(a, b);
+                flood(&mut grid, a, b.with_y(1));
+                grid.open(IVec3::new(130, -12, 130), IVec3::new(169, -1, 169));
+                grid.open(IVec3::new(147, -1, 147), IVec3::new(152, -1, 152));
+                for x in 147..=152 {
+                    for z in 147..=152 {
+                        sim.wake_around(&grid, IVec3::new(x, -1, z));
+                    }
+                }
+                // Draining a second already.
+                for _ in 0..64 {
+                    sim.tick(&mut grid, fluids, 1.0 / 64.0, 512);
+                }
+            }
+            // The pond's channel, dug now.
+            let (from, to) = (IVec3::new(12, 0, 5), IVec3::new(31, 3, 6));
+            grid.open(from, to);
+            for y in 0..4 {
+                for z in 5..7 {
+                    sim.wake_around(&grid, IVec3::new(12, y, z));
+                }
+            }
+            let cells = 40.0;
+            let want = 0.9 * cells * 2.0 * 144.0 / (144.0 + cells);
+            let dt = 1.0 / 64.0;
+            let mut time = 0.0;
+            while blocks_in(&grid, from, to) < want {
+                sim.tick(&mut grid, fluids, dt, 512);
+                time += dt;
+                assert!(time < 30.0, "never filled (busy: {busy})");
+            }
+            time
+        };
+        // (Waiting for the lake's search, it filled in 3.4 s against 1.6;
+        // now 2.4: a body after the lake's in a step levels a step later.)
+        let (alone, busy) = (fill(false), fill(true));
+        assert!(
+            busy <= alone * 1.8,
+            "alone {alone} s, beside a busy lake {busy} s"
         );
     }
 
@@ -4018,20 +4180,34 @@ mod tuning {
             let want = 0.9 * cells * (level + drop as f32);
             let dt = 1.0 / 64.0;
             let (mut time, mut stepped, mut most, mut ticks) = (0.0, 0, 0, 0);
-            while time < 60.0 {
+            let mut filled = None;
+            // The cave under the busy lake, and what it holds 10 s after
+            // the channel was dug, to check the lake drains as fast.
+            let c = size / 2;
+            let deep: i32 = std::env::var("DEEP").map_or(0, |s| s.parse().unwrap());
+            let cave = (
+                IVec3::new(c - 30, -deep, c - 30),
+                IVec3::new(c + 29, 3 - deep, c + 29),
+            );
+            let mut in_cave = None;
+            while time < 60.0 && (filled.is_none() || (busy && in_cave.is_none())) {
                 let report = sim.tick(&mut grid, fluids, dt, 4096);
                 (stepped, most, ticks) =
                     (stepped + report.stepped, most.max(report.active), ticks + 1);
                 time += dt;
-                if blocks_in(&grid, from, to) >= want {
-                    break;
+                if filled.is_none() && blocks_in(&grid, from, to) >= want {
+                    filled = Some(time);
+                }
+                if busy && in_cave.is_none() && time >= 10.0 {
+                    in_cave = Some(blocks_in(&grid, cave.0, cave.1));
                 }
             }
             println!(
-                "  busy {busy}: {} cells stepped a tick, at most {most} active",
+                "  busy {busy}: {} cells stepped a tick, at most {most} active, \
+                 {in_cave:?} blocks in the cave at 10 s",
                 stepped / ticks
             );
-            (time < 60.0).then_some(time)
+            filled
         };
         println!(
             "channel off a pond: alone {:?} s, a lake draining elsewhere {:?} s",

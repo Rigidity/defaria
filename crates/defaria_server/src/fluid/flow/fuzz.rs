@@ -103,6 +103,14 @@ fn scene(rng: &mut Rng) -> (Grid, Vec<IVec3>) {
         2 + rng.below(6) as i32,
         1 + rng.below(7) as i32,
     );
+    // Half the scenes across a corner of four areas, so a body's levelling
+    // carried on apart from its step meets the steps and searches of the
+    // areas beside it (#383).
+    let origin = if rng.below(2) == 0 {
+        IVec3::ZERO
+    } else {
+        IVec3::new(super::AREA - 4, 0, super::AREA - 4)
+    };
     for x in 0..size.x {
         for y in 0..size.y {
             for z in 0..size.z {
@@ -113,7 +121,7 @@ fn scene(rng: &mut Rng) -> (Grid, Vec<IVec3>) {
                     5 => Cell::Open(200),
                     _ => Cell::OPEN,
                 };
-                grid.cells.insert(IVec3::new(x, y, z), cell);
+                grid.cells.insert(origin + IVec3::new(x, y, z), cell);
             }
         }
     }

@@ -931,6 +931,9 @@ pub struct LevelJob {
     /// Whether it has stopped for a later tick: the world may have changed.
     paused: bool,
     started: bool,
+    /// Areas (see `flow::area`) another job is levelling a body in: bodies
+    /// starting there wait for a later step.
+    elsewhere: HashSet<[i32; 2]>,
 }
 
 impl LevelJob {
@@ -957,6 +960,7 @@ impl LevelJob {
             search: None,
             paused: false,
             started: false,
+            elsewhere: HashSet::new(),
         }
     }
 
@@ -1011,6 +1015,10 @@ impl LevelJob {
             if self.taken.contains(&start) {
                 continue;
             }
+            if self.elsewhere.contains(&super::area(start)) {
+                self.waiting.push(start);
+                continue;
+            }
             if calm.0.get(&start).is_some_and(|&(until, _)| until > round) {
                 self.waiting.push(start);
                 continue;
@@ -1024,6 +1032,40 @@ impl LevelJob {
             }
         }
         Some(self.finish(cells))
+    }
+
+    /// The stacks the body it's looking for has so far (their floors).
+    pub fn searched(&self) -> impl Iterator<Item = IVec3> + '_ {
+        (self.search.iter()).flat_map(|(_, _, search)| search.index.keys().copied())
+    }
+
+    /// Leaves another job's body out: its stacks (`columns`, their
+    /// floors) as if levelled already, and bodies starting in its `areas`
+    /// to a later step.
+    pub fn leave_out(
+        &mut self,
+        columns: impl IntoIterator<Item = IVec3>,
+        areas: impl IntoIterator<Item = [i32; 2]>,
+    ) {
+        self.taken.extend(columns);
+        self.elsewhere.extend(areas);
+    }
+
+    /// Splits off what it's done, part way, so its step can finish without
+    /// waiting for the body it's looking for (#383): returns the moves of
+    /// the bodies it has levelled, what to step again, and the stacks it
+    /// was yet to start from, for a later step. Left, it looks on for that
+    /// one body, on its own (a later [`Self::run`] returns its moves),
+    /// checking before it moves it that the world hasn't changed under it
+    /// meanwhile, as when a job stops for a later tick.
+    pub fn split(&mut self, cells: &impl CellView) -> (Levelled, Vec<IVec3>) {
+        // (What it levelled was found on the world as it is now: this
+        // tick's, which is when a step's levelling starts.)
+        self.paused = false;
+        let done = self.finish(cells);
+        let rest = self.starts.drain(..).collect();
+        self.paused = true;
+        (done, rest)
     }
 
     /// Levels `found`, the body found from `start`.

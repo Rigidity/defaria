@@ -3416,12 +3416,31 @@ settles, and agrees with `might_move`.
   (`flow::tuning::a_busy_lake_elsewhere_and_a_ponds_channel`,
   `a_busy_area_doesnt_slow_a_pond_elsewhere`). The draining lake's cave
   fills as fast, and a sea breach (about 1,850 cells active) never
-  reaches the share. What's left, the 1.5 times or so: a step's bodies
-  all level before any of its changes are made, so a busy area's
+  reaches the share. What was left, the 1.5 times or so: a step's bodies
+  all levelled before any of its changes were made, so a busy area's
   levelling (a lake's region searched over a tick or two, a cave filling)
-  still delays the rest. Separating that means levelling each area's
-  bodies apart (#383); and the share is by cells, not by what each
-  area's links look at.
+  still delayed the rest (#383, next); and the share is by cells, not by
+  what each area's links look at.
+- **A big body's search goes on apart from its step** (#383). When a
+  tick's levelling budget runs out part way through looking for a body,
+  the step finishes with everything else it did (its cells' moves and
+  the bodies levelled so far), the bodies it was yet to start from wait
+  for the next step, and that one body's search is carried on its own
+  (`flow::Carried`), with the levelling budget the steps leave, moving
+  the body once it's found, if every column is still as found (as a
+  search stopped for a later tick checks). Meanwhile the cells and the
+  bodies starting in the areas it has looked through wait, as the whole
+  step used to, and other searches leave its columns alone. The pond's
+  channel beside the lake now fills in 3.6, 4.3 and 4.1 s (holes 10, 30
+  and 50 across, the cave 40 below; 3.2 alone), and the cave holds as
+  much or more at 10 s (1,403, 3,261 and 1,986 blocks, against 1,370,
+  1,956 and 1,112). Handing a body off as soon as it outgrew `SMALL`,
+  rather than when the budget ran out, filled the channel as fast as
+  alone but starved the cave (930, 956 and 225 blocks): so many lake
+  regions were carried that the hole's areas mostly waited. What's left
+  of the slowdown: a body after a big one in a step's order levels a step
+  later, and a search's columns changed at its areas' edges meanwhile
+  drop that levelling for a later one.
 - **Spills spread thin.** Water on flat ground spreads until it's a
   `film` thick (a sixteenth of a block for water) and stops: a tank of
   400 blocks emptied onto a yard 61 across covers all of it, and a
