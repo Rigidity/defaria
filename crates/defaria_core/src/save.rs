@@ -21,8 +21,15 @@ use serde::Deserialize;
 /// The `world.json5` format this build writes. 2 keeps players by id, in
 /// `players/` (a format 1 world's `player.json5` is left alone, unread);
 /// 3 keeps the world's time; 4 the sea's balance; 5 names the world's
-/// planet.
-pub const WORLD_FORMAT: u32 = 5;
+/// planet; 6 the terrain generator's version.
+pub const WORLD_FORMAT: u32 = 6;
+/// The version of the terrain generator (the server's `worldgen`) this
+/// build generates new worlds with. A world records the version that
+/// made it, and a world made by a newer one than this build knows is
+/// played without saving, as a newer format is. Bumped whenever a planet
+/// would generate differently: see "The generator's version" in
+/// `docs/decisions.md`.
+pub const GENERATOR: u32 = 1;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
 /// The folder of region files, in the world's.
@@ -56,6 +63,11 @@ pub fn data_dir() -> Option<PathBuf> {
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct DataFolder(pub PathBuf);
 
+/// The planet a new world is put on, by id, rather than the first
+/// loaded (a scenario's `planet`). A saved world stays on its own.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct NewWorldPlanet(pub String);
+
 /// The folder of the world to load and save. Without this resource the
 /// world is kept in memory only.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
@@ -83,6 +95,11 @@ pub struct WorldInfo {
     /// starts where its planet says.
     #[serde(default)]
     pub sea: Option<i64>,
+    /// The version of the generator that made it ([`GENERATOR`]): 1 for a
+    /// world saved before format 6, whose terrain was the heightmap that
+    /// version 1 still generates.
+    #[serde(default)]
+    pub generator: Option<u32>,
 }
 
 impl WorldInfo {
@@ -97,9 +114,12 @@ impl WorldInfo {
             // Ids are letters, digits and `_:-./()`: nothing to escape.
             format!("  planet: \"{planet}\",\n")
         });
+        let generator = self.generator.map_or(String::new(), |generator| {
+            format!("  generator: {generator},\n")
+        });
         format!(
             "// A Defaria world. Its chunks are in regions/; see docs/world-format.md.\n\
-             {{\n  format: {},\n  seed: {},\n{planet}{time}{sea}}}\n",
+             {{\n  format: {},\n  seed: {},\n{generator}{planet}{time}{sea}}}\n",
             self.format, self.seed
         )
     }
@@ -113,11 +133,12 @@ impl WorldInfo {
 }
 
 /// Writes the world's `world.json5`, as this build's format, keeping the
-/// world's `seed`, `planet`, `time` and `sea` balance (the server's, as it
-/// saves).
+/// world's `seed`, `generator`, `planet`, `time` and `sea` balance (the
+/// server's, as it saves).
 pub fn save_world_info(
     folder: &Path,
     seed: u64,
+    generator: u32,
     planet: &str,
     time: u64,
     sea: i64,
@@ -128,6 +149,7 @@ pub fn save_world_info(
         planet: Some(planet.into()),
         time: Some(time),
         sea: Some(sea),
+        generator: Some(generator),
     }
     .write(folder)
 }
@@ -148,12 +170,21 @@ pub fn open_world(folder: &Path, seed: u64, planet: &str) -> Result<WorldInfo, S
                     info.format
                 ));
             }
+            let generator = info.generator.unwrap_or(1);
+            if generator > GENERATOR {
+                return Err(format!(
+                    "{} was made by terrain generator {generator}, newer than this build's \
+                     {GENERATOR}",
+                    path.display()
+                ));
+            }
             // Written again, so when it was last written is when the world
             // was last played (see `list_worlds`), and as this build's
             // format, which it's now played as.
             let info = WorldInfo {
                 format: WORLD_FORMAT,
                 planet: info.planet.or_else(|| Some(planet.into())),
+                generator: Some(generator),
                 ..info
             };
             info.write(folder)?;
@@ -168,6 +199,7 @@ pub fn open_world(folder: &Path, seed: u64, planet: &str) -> Result<WorldInfo, S
                 planet: Some(planet.into()),
                 time: None,
                 sea: None,
+                generator: Some(GENERATOR),
             };
             info.write(folder)?;
             Ok(info)
@@ -383,7 +415,7 @@ mod tests {
         let folder = temp_folder("info-time");
         let info = open_world(&folder, 42, "a:home").unwrap();
         assert_eq!((info.time, info.sea), (None, None));
-        save_world_info(&folder, 42, "a:mars", 12_345, -6_789).unwrap();
+        save_world_info(&folder, 42, 1, "a:mars", 12_345, -6_789).unwrap();
         let info = open_world(&folder, 7, "a:home").unwrap();
         assert_eq!(
             (info.seed, info.time, info.sea),
@@ -393,6 +425,24 @@ mod tests {
         assert_eq!((info.time, info.sea), (Some(12_345), Some(-6_789)));
         // The planet it was saved on wins over the one asked for.
         assert_eq!(info.planet.as_deref(), Some("a:mars"));
+    }
+
+    /// A new world records this build's generator; one saved before
+    /// worlds recorded theirs was made by the first, and keeps it; one
+    /// made by a newer generator isn't played as it is.
+    #[test]
+    fn world_info_records_the_generator() {
+        let folder = temp_folder("info-generator");
+        let info = open_world(&folder, 1, "a:home").unwrap();
+        assert_eq!(info.generator, Some(GENERATOR));
+        std::fs::write(folder.join(WORLD_FILE), "{ format: 5, seed: 5 }").unwrap();
+        assert_eq!(open_world(&folder, 1, "a:home").unwrap().generator, Some(1));
+        let text = std::fs::read_to_string(folder.join(WORLD_FILE)).unwrap();
+        assert!(text.contains("generator: 1,"), "{text}");
+        let newer = format!("{{ format: 6, seed: 5, generator: {} }}", GENERATOR + 1);
+        std::fs::write(folder.join(WORLD_FILE), newer).unwrap();
+        let error = open_world(&folder, 1, "a:home").unwrap_err();
+        assert!(error.contains("generator"), "{error}");
     }
 
     /// A new world is on the planet asked for; one saved before worlds

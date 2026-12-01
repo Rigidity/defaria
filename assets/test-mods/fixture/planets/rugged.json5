@@ -1,0 +1,94 @@
+// The engine's `land` generator at its most rugged, to show it off:
+// the fixture's home with overhangs and sheer cliffs in its mountains, and
+// a calm start a lot smaller. See "The land's shape" in docs/modding.md.
+{
+  kit: "kit",
+  cracks: "mining",
+  // Days of 20 minutes, starting at noon: the old sky all day, and dark
+  // blue nights.
+  sky: {
+    day: 1200,
+    start: 0.5,
+    colors: [
+      { time: 0.2, color: "#0a0f24", light: "#505a78" },
+      { time: 0.3, color: "#87bff2", light: "#ffffff" },
+      { time: 0.7, color: "#87bff2", light: "#ffffff" },
+      { time: 0.8, color: "#0a0f24", light: "#505a78" },
+    ],
+  },
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
+    soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
+    depth: 3,
+    rock: { block: "stone" },
+    shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
+  },
+  sea: {
+    fluid: { block: "water" },
+    level: 12,
+    // The sea's extent, in columns, for how much what it gives and takes
+    // in moves its level: 4096 by 4096, so a block moved shifts it about
+    // a sixteen-millionth of a block.
+    area: 16777216,
+  },
+  // The fixture home's land, rugged. Each curve's knots are [x, y, slope].
+  shape: {
+    type: "land",
+    height: 22,
+    hills: { scale: 80, octaves: 3, height: 36 },
+    continents: {
+      scale: 900,
+      octaves: 4,
+      // Lowland basins, plains flat across the middle, and plateaus.
+      height: [[-1, -45, 0], [-0.5, -25, 40], [-0.15, 0, 0], [0.1, 0, 0], [0.4, 40, 120], [0.7, 85, 100], [1, 110, 0]],
+      // Mountainous almost everywhere.
+      mountains: [[-0.6, 0.6, 0], [0, 0.8, 0.4], [0.6, 1, 0]],
+    },
+    erosion: {
+      scale: 500,
+      octaves: 3,
+      // Never worn quite smooth.
+      ruggedness: [[-0.7, 1, 0], [0, 0.75, -0.4], [0.6, 0.45, 0]],
+    },
+    peaks: {
+      scale: 300,
+      octaves: 4,
+      // The crest is steep on both sides, so it comes to a point.
+      height: [[0, -35, 0], [0.4, -10, 50], [0.7, 30, 150], [1, 150, 350]],
+    },
+    rock_line: 170,
+    cliff: 4.5,
+    calm: { radius: 60, edge: 120 },
+    // Where it's rugged, ledges and overhangs up to 20 blocks deep, ...
+    overhangs: { scale: 40, squash: 4, octaves: 3, depth: 20 },
+    // ... and steps of a flat ledge and a sheer cliff, 14 blocks tall.
+    cliffs: { step: 14, ledge: 0.8, scale: 160 },
+  },
+  // What's placed on the land: tufts of grass on its top, and trees.
+  features: [
+    // Tufts of grass on one column of the top in about twelve.
+    { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
+    {
+      feature: [
+        { feature: "oak", from: -0.25, to: 0.3 },
+        { feature: "birch", to: -0.25 },
+        { feature: "spruce", from: 0.3 },
+      ],
+      placement: {
+        type: "cells",
+        cell: 6,
+        // Thick forests, a tree here and there between them.
+        forests: {
+          scale: 160,
+          octaves: 3,
+          chance: [[-0.45, 0, 0], [-0.25, 0.05, 0], [0.05, 0.05, 0], [0.35, 0.85, 0]],
+        },
+        // A meadow where players start.
+        clearing: { radius: 40, edge: 24 },
+        // Birch low down, oak in the middle, spruce up high.
+        kinds: { scale: 300, octaves: 2, altitude: 80 },
+        strays: 8,
+      },
+    },
+  ],
+}

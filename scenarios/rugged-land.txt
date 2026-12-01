@@ -1,0 +1,19 @@
+# The `land` generator at its most rugged: the test mods' rugged planet,
+# with ledges and sheer cliffs climbing its mountains, overhangs on them,
+# and grass on the ledges.
+# Run: cargo headless scenarios/rugged-land.txt
+mods test-mods
+planet fixture:rugged
+camera -400 220 200 300 -30        # over the foothills, looking at a terraced ridge
+settle
+timing                             # loading it all
+screenshot target/scenarios/rugged-land/0-ridge.png
+wait 1
+camera -384 230 192 0 -35          # over the ridge, cliffs falling away on the right
+settle
+screenshot target/scenarios/rugged-land/1-cliffs.png
+wait 1
+camera 1500 330 -500 135 -35       # the highest peaks: bare rock walls over grassy ledges
+settle
+timing
+screenshot target/scenarios/rugged-land/2-peaks.png

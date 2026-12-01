@@ -1570,11 +1570,26 @@ pub struct SeaDef {
     pub area: u64,
 }
 
-/// The shape of a planet's land: the height of the ground in each column,
-/// from noise mapped through splines.
+/// The shape of a planet's land, by the generator that makes it
+/// (`type`): where the ground is solid.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ShapeDef {
+    /// Land on a surface: the height of the ground in each column, from
+    /// noise mapped through splines, with overhangs and sheer cliffs
+    /// where it's rugged.
+    Land(LandDef),
+    /// Masses of land in three dimensions: solid where 3D noise and a
+    /// curve by height say so, thinning out upwards into floating masses
+    /// and arches.
+    Masses(MassesDef),
+}
+
+/// A `land` shape: the height of the ground in each column, from noise
+/// mapped through splines, and where it's rugged 3D noise around it.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct ShapeDef {
+pub struct LandDef {
     /// The ground's height where all the noise is 0.
     pub height: f32,
     /// Small rolling hills, everywhere.
@@ -1595,6 +1610,75 @@ pub struct ShapeDef {
     /// whole shape. None: shaped everywhere.
     #[serde(default)]
     pub calm: Option<RingDef>,
+    /// 3D noise around the surface where the land is rugged, which
+    /// carves overhangs and ledges. None: none.
+    #[serde(default)]
+    pub overhangs: Option<OverhangsDef>,
+    /// Steps in the land where it's rugged: flat ledges and sheer cliffs
+    /// between them. None: none.
+    #[serde(default)]
+    pub cliffs: Option<CliffsDef>,
+}
+
+/// A `land` shape's overhangs: 3D noise moving the ground in or out by
+/// up to `depth` blocks, as much as the land is rugged (its erosion's
+/// ruggedness times its continents' mountains).
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OverhangsDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// How much smaller the noise's features are upwards than sideways:
+    /// more than 1 lays them flat, into ledges and overhangs.
+    pub squash: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// The furthest the noise moves the ground in or out, in blocks, where
+    /// the land is at its most rugged.
+    pub depth: f32,
+}
+
+/// A `land` shape's cliffs: where it's rugged, its height climbs in steps
+/// `step` blocks tall, each a flat ledge then a cliff.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CliffsDef {
+    /// How tall each step is, in blocks.
+    pub step: f32,
+    /// The share of each step's climb that's ledge, 0 to under 1: the rest
+    /// is the cliff, so near 1 makes cliffs sheer.
+    pub ledge: f32,
+    /// The size of the noise that moves the steps up and down, in blocks
+    /// sideways, so they don't all line up at the same heights.
+    pub scale: f32,
+}
+
+/// A `masses` shape: solid where 3D noise (-1 to 1) plus a curve by height
+/// is above 0.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MassesDef {
+    /// The height trees' kinds are picked from (see a `cells`
+    /// placement's `kinds.altitude`).
+    pub height: f32,
+    pub noise: MassesNoiseDef,
+    /// Height to what's added to the noise: more than 1 is solid
+    /// whatever the noise, less than -1 air. The first knot's `y` is more
+    /// than 1 and the last's less than -1, each with a slope of 0 or less,
+    /// so the land is solid all the way down and air all the way up.
+    pub density: Vec<KnotDef>,
+}
+
+/// A `masses` shape's 3D noise.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MassesNoiseDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// How much smaller its features are upwards than sideways.
+    pub squash: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
 }
 
 /// A point a spline passes through: `[x, y, slope]`.

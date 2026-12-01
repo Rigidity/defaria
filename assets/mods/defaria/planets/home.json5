@@ -54,6 +54,7 @@
   // Plains, rolling hills everywhere, and away from the start, lowlands,
   // plateaus and mountains. Each curve's knots are [x, y, slope].
   shape: {
+    type: "land",
     height: 22,
     hills: { scale: 80, octaves: 3, height: 36 },
     continents: {

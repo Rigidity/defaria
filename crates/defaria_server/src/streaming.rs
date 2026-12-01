@@ -75,7 +75,7 @@ use defaria_core::{
     day::WorldTime,
     light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
-    save::WorldFolder,
+    save::{NewWorldPlanet, WorldFolder},
     world::{
         AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated,
         RemeshChunks, VoxelChanged, spawn_chunk,
@@ -499,14 +499,25 @@ fn distance_squared(centers: &[Center], chunk: IVec3) -> i64 {
 fn open_world(
     mut commands: Commands,
     folder: Option<Res<WorldFolder>>,
+    new_planet: Option<Res<NewWorldPlanet>>,
     mut settings: ResMut<TerrainSettings>,
     mut content: ResMut<Content>,
     light: Res<LightTable>,
 ) {
     // Chunks generated without a planet would be saved as air for good,
     // so a world isn't saved unless one loaded. A new world is on the
-    // first planet loaded.
-    let first = content.planets.first().map(|planet| planet.id.clone());
+    // first planet loaded, or the one asked for.
+    let asked = new_planet.and_then(|planet| {
+        let found = content.planets.iter().any(|p| p.id == planet.0);
+        if !found {
+            error!(
+                "there's no planet `{}`: a new world is on the first",
+                planet.0
+            );
+        }
+        found.then(|| planet.0.clone())
+    });
+    let first = asked.or_else(|| content.planets.first().map(|planet| planet.id.clone()));
     if first.is_none() {
         error!("no mod has a planet that loaded: the world is air, and won't be saved");
     }
@@ -529,6 +540,7 @@ fn open_world(
             Ok(info) => {
                 info!("playing the world in {}", folder.0.display());
                 settings.seed = info.seed;
+                settings.generator = info.generator.unwrap_or(1);
                 time = info.time;
                 sea = info.sea.unwrap_or(0);
                 Some(folder.0.clone())
@@ -1072,7 +1084,7 @@ mod tests {
     fn app_with_seed(folder: Option<&Path>, at: Vec3, seed: u64) -> App {
         world_app(fixture().clone())
             .resource(settings())
-            .resource(TerrainSettings { seed })
+            .resource(TerrainSettings { seed, ..default() })
             .folder(folder)
             .home(at)
             .build()

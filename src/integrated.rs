@@ -54,7 +54,7 @@ use defaria_client::{
 use defaria_core::{
     content::Content,
     net::link,
-    save::WorldFolder,
+    save::{NewWorldPlanet, WorldFolder},
     script::ScriptSettings,
     server_list::{Fingerprint, ServerList, normalize_address},
     streaming::StreamingSettings,
@@ -255,6 +255,7 @@ pub fn start_server(world: &mut World) {
     let mut forwarded: Vec<Setup> = Vec::new();
     forward::<Content>(world, &mut forwarded);
     forward::<WorldFolder>(world, &mut forwarded);
+    forward::<NewWorldPlanet>(world, &mut forwarded);
     forward::<StreamingSettings>(world, &mut forwarded);
     forward::<TerrainSettings>(world, &mut forwarded);
     forward::<ScriptSettings>(world, &mut forwarded);

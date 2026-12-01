@@ -16,8 +16,11 @@
 //! Fractal noise rarely strays far from 0, so each kind is stretched by
 //! [`STRETCH`] (and clamped to -1 to 1) to use the splines' whole range.
 //!
+//! Where the land is rugged, a planet's `cliffs` climb in steps: flat
+//! ledges, then sheer cliffs between them ([`TerrainShape::sample`]).
+//!
 //! The planet says each noise's size, the curves and the heights
-//! ([`Shape`]); this module says how they're put together. The land around
+//! ([`Land`]); this module says how they're put together. The land around
 //! the origin can be kept to the plain rolling hills the start and the
 //! scenarios were built on: the bigger shapes fade in over the planet's
 //! `calm` ring.
@@ -27,7 +30,7 @@ use std::f32::consts::SQRT_2;
 
 use crate::worldgen::spline::{Spline, knot};
 use defaria_core::{
-    content::{Knot, MAX_HEIGHT, Noise, Shape},
+    content::{Cliffs, Knot, Land, MAX_HEIGHT, Noise},
     perlin::Perlin,
 };
 
@@ -40,9 +43,10 @@ pub const NEIGHBOURS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 /// Works out the ground's height in any column.
 pub struct TerrainShape {
-    seed: u64,
-    shape: Shape,
+    shape: Land,
     hills: Perlin,
+    /// Moves the cliffs' steps up and down.
+    steps: Perlin,
     continents: Perlin,
     erosion: Perlin,
     peaks: Perlin,
@@ -73,19 +77,14 @@ pub(super) fn stretched(perlin: &Perlin, noise: Noise, x: f32, z: f32) -> f32 {
 }
 
 impl TerrainShape {
-    /// The world's seed.
-    pub fn seed(&self) -> u64 {
-        self.seed
-    }
-
-    pub fn new(seed: u64, shape: &Shape) -> Self {
+    pub fn new(seed: u64, shape: &Land) -> Self {
         Self {
-            seed,
             // The hills keep the world's own seed, so they're as they were.
             hills: Perlin::new(seed),
             continents: Perlin::new(seed ^ 0xC0A7_1E47),
             erosion: Perlin::new(seed ^ 0xE205_1011),
             peaks: Perlin::new(seed ^ 0x9EA6_5A11),
+            steps: Perlin::new(seed ^ 0x57E9_5000),
             continental_height: spline(&shape.continental_height),
             mountainous: spline(&shape.mountains),
             ruggedness: spline(&shape.ruggedness),
@@ -97,13 +96,23 @@ impl TerrainShape {
     /// The height of the ground in the column at `(x, z)`: its top solid
     /// voxel is at `y = height - 1`. Chunks round [`Self::surface`]
     /// themselves, since they also need it unrounded.
+    #[cfg(test)]
     pub fn height(&self, x: i32, z: i32) -> i32 {
         self.surface(x, z).round() as i32
     }
 
     /// The ground's height at `(x, z)` before it's rounded to whole blocks,
     /// for measuring slopes smoothly.
+    #[cfg(test)]
     pub fn surface(&self, x: i32, z: i32) -> f32 {
+        self.sample(x, z).0
+    }
+
+    /// The ground's height at `(x, z)` before it's rounded (see
+    /// [`Self::surface`]), and how rugged the land is there, 0 to 1: its
+    /// erosion's ruggedness times its continents' mountains, faded out
+    /// over the calm land around the start.
+    pub fn sample(&self, x: i32, z: i32) -> (f32, f32) {
         let s = &self.shape;
         // Sample at voxel centers so lattice points (where noise is 0) don't
         // line up with voxel edges.
@@ -121,21 +130,48 @@ impl TerrainShape {
         let calm = s.calm.map_or(1.0, |calm| {
             smoothstep(calm.radius, calm.radius + calm.edge, x.hypot(z))
         });
+        let mut height = s.height + calm * shaped + hills * s.hill_height;
+        let rugged = rugged * calm;
+        if let Some(cliffs) = s.cliffs {
+            let offset = self.steps.fbm(x / cliffs.scale, z / cliffs.scale, 2) * STRETCH;
+            height += (terraced(height, offset, cliffs) - height) * rugged;
+        }
         // A planet's numbers are bounded, but a curve carries on past its
         // knots, so keep the ground where adding a tree or a chunk to its
         // height can't overflow.
         let limit = 4.0 * MAX_HEIGHT;
-        (s.height + calm * shaped + hills * s.hill_height).clamp(-limit, limit)
+        (height.clamp(-limit, limit), rugged)
     }
 
     /// Whether a column `height` tall is bare rock: high up, or a cliff.
     /// `neighbours` are the unrounded heights ([`Self::surface`]) of the
     /// columns next to it, in [`NEIGHBOURS`] order.
+    #[cfg(test)]
     pub fn is_rock(&self, height: i32, neighbours: [f32; 4]) -> bool {
+        height >= self.rock_line() || self.is_steep(neighbours)
+    }
+
+    /// Ground whose top is at this height or higher is bare rock.
+    pub fn rock_line(&self) -> i32 {
+        self.shape.height as i32 + self.shape.rock_line
+    }
+
+    /// Whether a column is a cliff, bare rock: `neighbours` are the
+    /// unrounded heights ([`Self::surface`]) of the columns next to it, in
+    /// [`NEIGHBOURS`] order.
+    pub fn is_steep(&self, neighbours: [f32; 4]) -> bool {
         let [east, west, south, north] = neighbours;
         let slope = (east - west).hypot(south - north) / 2.0;
-        height >= self.shape.height as i32 + self.shape.rock_line || slope >= self.shape.cliff
+        slope >= self.shape.cliff
     }
+}
+
+/// `height` in `cliffs`' steps, moved up or down by `offset` of a step:
+/// flat for the `ledge` share of each, then climbing steeply to the next.
+fn terraced(height: f32, offset: f32, cliffs: Cliffs) -> f32 {
+    let at = height / cliffs.step + offset;
+    let step = at.floor();
+    (step + smoothstep(cliffs.ledge, 1.0, at - step) - offset) * cliffs.step
 }
 
 /// 0 up to `low`, 1 from `high`, and a smooth S between.
@@ -152,8 +188,8 @@ mod tests {
     use defaria_core::content::fixture;
 
     /// The fixture planet's shape.
-    fn planet() -> &'static Shape {
-        &fixture().planet().unwrap().shape
+    fn planet() -> &'static Land {
+        fixture().planet().unwrap().shape.land().unwrap()
     }
 
     fn seed() -> u64 {
@@ -276,6 +312,67 @@ mod tests {
             }
         }
         assert!(steepest <= 16, "a step of {steepest}");
+    }
+
+    /// Steps of ledge then cliff: flat across most of each, climbing a
+    /// whole step over the rest, the same height at a step's ends either
+    /// way, and moved by the offset.
+    #[test]
+    fn terraces_climb_in_steps() {
+        let cliffs = Cliffs {
+            step: 10.0,
+            ledge: 0.8,
+            scale: 100.0,
+        };
+        let at = |h: f32| terraced(h, 0.0, cliffs);
+        for step in -3..3 {
+            let base = step as f32 * 10.0;
+            assert!((at(base) - base).abs() < 1e-3, "{}", at(base));
+            assert!((at(base + 7.9) - base).abs() < 1e-3, "a ledge");
+            assert!(
+                (at(base + 9.0) - base - 5.0).abs() < 1e-3,
+                "the cliff's middle"
+            );
+        }
+        // Monotonic: never lower further up.
+        let mut last = at(-50.0);
+        for i in 0..1000 {
+            let h = at(-50.0 + i as f32 * 0.1);
+            assert!(h >= last - 1e-3);
+            last = h;
+        }
+        // Half a step up: ledges at -5, 5, ...
+        assert!((terraced(2.9, 0.5, cliffs) + 5.0).abs() < 1e-3);
+    }
+
+    /// With cliffs, rugged land has sheer faces: steps between
+    /// neighbouring columns a good deal steeper than without them.
+    #[test]
+    fn cliffs_make_sheer_faces() {
+        let mut land = planet().clone();
+        let plain = TerrainShape::new(seed(), &land);
+        land.cliffs = Some(Cliffs {
+            step: 16.0,
+            ledge: 0.8,
+            scale: 120.0,
+        });
+        let cliffy = TerrainShape::new(seed(), &land);
+        let steepest = |shape: &TerrainShape| {
+            let mut steepest = 0;
+            for (x, z) in sample(1500, -400, 600, 2) {
+                let h = shape.height(x, z);
+                for (nx, nz) in [(x + 1, z), (x, z + 1)] {
+                    steepest = steepest.max((shape.height(nx, nz) - h).abs());
+                }
+            }
+            steepest
+        };
+        let (before, after) = (steepest(&plain), steepest(&cliffy));
+        assert!(after >= 12 && after > before, "{before} then {after}");
+        // The calm start is as it was.
+        for (x, z) in sample(0, 0, 200, 9) {
+            assert_eq!(plain.height(x, z), cliffy.height(x, z));
+        }
     }
 
     #[test]

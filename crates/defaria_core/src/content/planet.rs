@@ -14,8 +14,8 @@ use super::{
     feature::{Feature, StructureFeature, Tree, Vein},
     qualify,
     schema::{
-        CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef, PlacementDef, PlanetDef,
-        RingDef, StateDef, StructuresPlacementDef, SurfaceDef,
+        CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef, LandDef, MassesDef,
+        PlacementDef, PlanetDef, RingDef, ShapeDef, StateDef, StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
@@ -39,6 +39,15 @@ pub const MAX_VEIN_DEPTH: i32 = 4096;
 pub const VEIN_CELL: (i32, i32) = (4, 256);
 /// The most veins a cell may have.
 pub const MAX_VEINS_PER_CELL: f32 = 64.0;
+/// The most blocks `land`'s overhangs may move the ground in or out.
+pub const MAX_OVERHANG: f32 = 256.0;
+/// The tallest a step of `land`'s cliffs may be, in blocks.
+pub const MAX_STEP: f32 = 1024.0;
+/// The most blocks apart a `masses` shape's first and last knots may be:
+/// the generator looks down that far for the top of the land.
+pub const MAX_MASSES_SPAN: f32 = 4096.0;
+/// The most a 3D noise may be squashed, or stretched (its inverse).
+pub const MAX_SQUASH: f32 = 64.0;
 
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
@@ -145,10 +154,88 @@ pub struct Ring {
     pub edge: f32,
 }
 
-/// The shape of a planet's land. Each curve is at least one knot, in
-/// order of `x`.
+/// The shape of a planet's land, by the generator that makes it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Shape {
+pub enum Shape {
+    Land(Land),
+    Masses(Masses),
+}
+
+impl Shape {
+    /// The height trees' kinds are picked from: the land's where all its
+    /// noise is 0.
+    pub fn height(&self) -> f32 {
+        match self {
+            Self::Land(land) => land.height,
+            Self::Masses(masses) => masses.height,
+        }
+    }
+
+    /// The land's shape, if it's `land`.
+    pub fn land(&self) -> Option<&Land> {
+        match self {
+            Self::Land(land) => Some(land),
+            Self::Masses(_) => None,
+        }
+    }
+
+    /// The land's shape to change, if it's `land`.
+    pub fn land_mut(&mut self) -> Option<&mut Land> {
+        match self {
+            Self::Land(land) => Some(land),
+            Self::Masses(_) => None,
+        }
+    }
+}
+
+/// A 3D noise's size and layers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Noise3 {
+    /// Of its largest features, in blocks sideways. More than 0.
+    pub scale: f32,
+    /// How much smaller its features are upwards than sideways. More
+    /// than 0.
+    pub squash: f32,
+    /// 1 to [`MAX_OCTAVES`].
+    pub octaves: u32,
+}
+
+/// Overhangs on `land`: 3D noise moving the ground in or out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Overhangs {
+    pub noise: Noise3,
+    /// The most, in blocks, where the land is at its most rugged: 0 to
+    /// [`MAX_OVERHANG`].
+    pub depth: f32,
+}
+
+/// Cliffs on `land`: steps of ledge and cliff where it's rugged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cliffs {
+    /// Each step's height, in blocks: 1 to [`MAX_STEP`].
+    pub step: f32,
+    /// The share of a step that's ledge: 0 to under 1.
+    pub ledge: f32,
+    /// The noise moving the steps up and down: its size sideways.
+    pub scale: f32,
+}
+
+/// The `masses` generator's shape: solid where 3D noise plus a curve by
+/// height is above 0.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Masses {
+    /// The height trees' kinds are picked from.
+    pub height: f32,
+    pub noise: Noise3,
+    /// Height to what's added to the noise. Above 1 below its first knot
+    /// and under -1 above its last, at most [`MAX_MASSES_SPAN`] apart.
+    pub density: Vec<Knot>,
+}
+
+/// The shape of `land`. Each curve is at least one knot, in order of
+/// `x`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Land {
     /// The ground's height where all the noise is 0.
     pub height: f32,
     pub hills: Noise,
@@ -171,6 +258,8 @@ pub struct Shape {
     pub cliff: f32,
     /// Around the origin, the hills alone.
     pub calm: Option<Ring>,
+    pub overhangs: Option<Overhangs>,
+    pub cliffs: Option<Cliffs>,
 }
 
 /// Where a planet's trees grow, and which.
@@ -279,22 +368,7 @@ pub fn bake_planet(
             content.block_of(fluid).id
         ));
     }
-    let s = &def.shape;
-    let shape = Shape {
-        height: height("shape.height", s.height)?,
-        hills: noise("shape.hills", s.hills.scale, s.hills.octaves)?,
-        hill_height: height("shape.hills.height", s.hills.height)?,
-        continents: noise("shape.continents", s.continents.scale, s.continents.octaves)?,
-        continental_height: curve("shape.continents.height", &s.continents.height)?,
-        mountains: curve("shape.continents.mountains", &s.continents.mountains)?,
-        erosion: noise("shape.erosion", s.erosion.scale, s.erosion.octaves)?,
-        ruggedness: curve("shape.erosion.ruggedness", &s.erosion.ruggedness)?,
-        peaks: noise("shape.peaks", s.peaks.scale, s.peaks.octaves)?,
-        peak_height: curve("shape.peaks.height", &s.peaks.height)?,
-        rock_line: level("shape.rock_line", s.rock_line)?,
-        cliff: height("shape.cliff", s.cliff)?,
-        calm: s.calm.map(|calm| ring("shape.calm", calm)).transpose()?,
-    };
+    let shape = bake_shape(&def.shape)?;
     let (mut cover, mut trees, mut structures) = (None, None, None);
     let mut veins = Vec::new();
     for (i, placed) in def.features.iter().enumerate() {
@@ -434,6 +508,103 @@ fn bake_veins(
         depth: (low, high),
         cell,
         count: (whole as u32, ((def.count - whole) * 1000.0).round() as u64),
+    })
+}
+
+/// A planet's `shape`.
+fn bake_shape(def: &ShapeDef) -> Result<Shape, String> {
+    match def {
+        ShapeDef::Land(s) => bake_land(s).map(Shape::Land),
+        ShapeDef::Masses(s) => bake_masses(s).map(Shape::Masses),
+    }
+}
+
+fn bake_land(s: &LandDef) -> Result<Land, String> {
+    let overhangs = s
+        .overhangs
+        .as_ref()
+        .map(|o| {
+            let field = "shape.overhangs";
+            if !(0.0..=MAX_OVERHANG).contains(&o.depth) {
+                return Err(format!(
+                    "`{field}.depth` of {}: it's 0 to {MAX_OVERHANG}",
+                    o.depth
+                ));
+            }
+            Ok(Overhangs {
+                noise: noise3(field, o.scale, o.squash, o.octaves)?,
+                depth: o.depth,
+            })
+        })
+        .transpose()?;
+    let cliffs = s
+        .cliffs
+        .as_ref()
+        .map(|c| {
+            let field = "shape.cliffs";
+            if !(1.0..=MAX_STEP).contains(&c.step) {
+                return Err(format!(
+                    "`{field}.step` of {}: it's 1 to {MAX_STEP}",
+                    c.step
+                ));
+            }
+            if !(0.0..1.0).contains(&c.ledge) {
+                return Err(format!("`{field}.ledge` of {}: it's 0 to under 1", c.ledge));
+            }
+            noise(field, c.scale, 1)?;
+            Ok(Cliffs {
+                step: c.step,
+                ledge: c.ledge,
+                scale: c.scale,
+            })
+        })
+        .transpose()?;
+    Ok(Land {
+        height: height("shape.height", s.height)?,
+        hills: noise("shape.hills", s.hills.scale, s.hills.octaves)?,
+        hill_height: height("shape.hills.height", s.hills.height)?,
+        continents: noise("shape.continents", s.continents.scale, s.continents.octaves)?,
+        continental_height: curve("shape.continents.height", &s.continents.height)?,
+        mountains: curve("shape.continents.mountains", &s.continents.mountains)?,
+        erosion: noise("shape.erosion", s.erosion.scale, s.erosion.octaves)?,
+        ruggedness: curve("shape.erosion.ruggedness", &s.erosion.ruggedness)?,
+        peaks: noise("shape.peaks", s.peaks.scale, s.peaks.octaves)?,
+        peak_height: curve("shape.peaks.height", &s.peaks.height)?,
+        rock_line: level("shape.rock_line", s.rock_line)?,
+        cliff: height("shape.cliff", s.cliff)?,
+        calm: s.calm.map(|calm| ring("shape.calm", calm)).transpose()?,
+        overhangs,
+        cliffs,
+    })
+}
+
+fn bake_masses(s: &MassesDef) -> Result<Masses, String> {
+    let field = "shape.density";
+    let density = curve(field, &s.density)?;
+    let (first, last) = (density[0], density[density.len() - 1]);
+    if density.len() < 2 || first.y <= 1.0 || first.slope > 0.0 {
+        return Err(format!(
+            "`{field}`: the first knot's `y` is more than 1 and its slope 0 or less, so the \
+             land is solid all the way down"
+        ));
+    }
+    if last.y >= -1.0 || last.slope > 0.0 {
+        return Err(format!(
+            "`{field}`: the last knot's `y` is less than -1 and its slope 0 or less, so the \
+             land is air all the way up"
+        ));
+    }
+    if last.x - first.x > MAX_MASSES_SPAN {
+        return Err(format!(
+            "`{field}`: the first and last knots are {} blocks apart: at most {MAX_MASSES_SPAN}",
+            last.x - first.x
+        ));
+    }
+    let n = &s.noise;
+    Ok(Masses {
+        height: height("shape.height", s.height)?,
+        noise: noise3("shape.noise", n.scale, n.squash, n.octaves)?,
+        density,
     })
 }
 
@@ -606,6 +777,20 @@ fn noise(field: &str, scale: f32, octaves: u32) -> Result<Noise, String> {
 
 /// A spline's knots, if there's one, their numbers are in range and
 /// they're in order.
+fn noise3(field: &str, scale: f32, squash: f32, octaves: u32) -> Result<Noise3, String> {
+    let Noise { scale, octaves } = noise(field, scale, octaves)?;
+    if !(1.0 / MAX_SQUASH..=MAX_SQUASH).contains(&squash) {
+        return Err(format!(
+            "`{field}.squash` of {squash}: it's 1/{MAX_SQUASH} to {MAX_SQUASH}"
+        ));
+    }
+    Ok(Noise3 {
+        scale,
+        squash,
+        octaves,
+    })
+}
+
 fn curve(field: &str, knots: &[KnotDef]) -> Result<Vec<Knot>, String> {
     if knots.is_empty() {
         return Err(format!("`{field}` has no knots"));
@@ -811,6 +996,94 @@ mod tests {
         }
     }
 
+    /// The fixture's planet with `shape` in place of its own.
+    fn planet_shaped(shape: &str) -> String {
+        let text = planet_with("    rock", r#"{ block: "fixture:stone" }"#);
+        let (start, end) = (
+            text.find("  shape: {").unwrap(),
+            text.find("  features:").unwrap(),
+        );
+        format!("{}  shape: {shape},\n{}", &text[..start], &text[end..])
+    }
+
+    /// Both generators' shapes load, with their overhangs, cliffs and
+    /// curves; numbers out of range are errors naming the field.
+    #[test]
+    fn shapes_are_checked() {
+        let land = |extra: &str| {
+            let text = planet_with("    rock", r#"{ block: "fixture:stone" }"#);
+            text.replacen(
+                "    cliff: 4.5,\n",
+                &format!("    cliff: 4.5,\n    {extra}\n"),
+                1,
+            )
+        };
+        let content = load(&land(
+            "overhangs: { scale: 40, squash: 4, octaves: 3, depth: 20 }, cliffs: { step: 14, \
+             ledge: 0.8, scale: 160 },",
+        ));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let mine = content
+            .planets
+            .iter()
+            .find(|p| p.id == "test:mine")
+            .unwrap();
+        let shape = mine.shape.land().unwrap();
+        assert_eq!(shape.overhangs.unwrap().depth, 20.0);
+        assert_eq!(shape.overhangs.unwrap().noise.squash, 4.0);
+        assert_eq!(shape.cliffs.unwrap().ledge, 0.8);
+        let masses = "{ type: \"masses\", height: 30, noise: { scale: 72, squash: 1.6, octaves: 4 }, \
+                      density: [[0, 1.5, 0], [60, 0, -0.01], [170, -1.2, 0]] }";
+        let content = load(&planet_shaped(masses));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let mine = content
+            .planets
+            .iter()
+            .find(|p| p.id == "test:mine")
+            .unwrap();
+        assert!(matches!(&mine.shape, Shape::Masses(m) if m.density.len() == 3));
+        assert_eq!(mine.shape.height(), 30.0);
+        for (text, error) in [
+            (
+                land("overhangs: { scale: 40, squash: 4, octaves: 3, depth: 300 },"),
+                "`shape.overhangs.depth` of 300: it's 0 to 256",
+            ),
+            (
+                land("overhangs: { scale: 40, squash: 0, octaves: 3, depth: 3 },"),
+                "`shape.overhangs.squash` of 0: it's 1/64 to 64",
+            ),
+            (
+                land("cliffs: { step: 14, ledge: 1, scale: 160 },"),
+                "`shape.cliffs.ledge` of 1: it's 0 to under 1",
+            ),
+            (
+                land("cliffs: { step: 0.5, ledge: 0.5, scale: 160 },"),
+                "`shape.cliffs.step` of 0.5: it's 1 to 1024",
+            ),
+            (
+                planet_shaped(&masses.replace("[0, 1.5, 0]", "[0, 1, 0]")),
+                "the first knot's `y` is more than 1 and its slope 0 or less, so the land is \
+                 solid all the way down",
+            ),
+            (
+                planet_shaped(&masses.replace("[170, -1.2, 0]", "[170, -1.2, 0.1]")),
+                "the last knot's `y` is less than -1 and its slope 0 or less, so the land is air \
+                 all the way up",
+            ),
+            (
+                planet_shaped(&masses.replace("[170, -1.2, 0]", "[9000, -1.2, 0]")),
+                "the first and last knots are 9000 blocks apart: at most 4096",
+            ),
+        ] {
+            let content = load(&text);
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{error}: {:#?}",
+                content.errors
+            );
+        }
+    }
+
     /// The world is on the planet it names, by id, whatever loads after:
     /// the first loaded until it says. A value with no mod is the
     /// planet's mod's.
@@ -818,7 +1091,7 @@ mod tests {
     fn a_world_names_its_planet() {
         let mut content = load(&planet_with("    rock", r#"{ block: "fixture:soil" }"#));
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
-        assert_eq!(content.planets.len(), 2);
+        assert_eq!(content.planets.len(), fixture().planets.len() + 1);
         assert_eq!(content.planet().unwrap().id, "fixture:home");
         content.set_planet("test:mine").unwrap();
         let planet = content.planet().unwrap();
@@ -940,7 +1213,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 73 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 74 column 35",
             ),
             (
                 "    { feature",

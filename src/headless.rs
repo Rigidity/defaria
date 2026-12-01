@@ -28,7 +28,9 @@
 //! first line is `mods <folder>`, naming another folder of `assets/` to load
 //! them from (or the run is given `--mods <folder>`). The engine's
 //! scenarios start with `mods test-mods`, the test mods (see "Tests and the
-//! test mods" in `docs/modding.md`). A block or item with no mod, in any
+//! test mods" in `docs/modding.md`). A `planet <id>` line before every
+//! command puts the world on that planet rather than the first loaded,
+//! as `planet fixture:masses` does. A block or item with no mod, in any
 //! command, is the first mod's that has one so named, and a material
 //! property's value with no mod is the block's own mod's
 //! (`soil[soil=dirt]`).

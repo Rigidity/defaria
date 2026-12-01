@@ -18,19 +18,24 @@
 
 use bevy::prelude::*;
 
+use std::sync::{Arc, Mutex};
+
+use bevy::platform::collections::HashMap;
 use defaria_core::{
-    content::{BlockState, Cover, Ground, Planet, Sea},
+    content::{self, BlockState, Cover, Planet, Sea, Shape, VEIN_REACH},
     perlin::splitmix64,
+    save::GENERATOR,
     world::{CHUNK_SIZE, Chunk, ChunkCoord},
 };
 
+mod density;
 mod shape;
 mod spline;
 pub mod structures;
 pub mod trees;
 pub mod veins;
 
-use defaria_core::content::VEIN_REACH;
+use density::{Band, Density, Lattice};
 use shape::{NEIGHBOURS, TerrainShape};
 use structures::{Placed, Settlements};
 use trees::{Forests, Part, Tree};
@@ -42,11 +47,17 @@ use veins::{Lodes, PlacedVein};
 #[reflect(Resource)]
 pub struct TerrainSettings {
     pub seed: u64,
+    /// The version of the generator that made the world (`GENERATOR`, in
+    /// `defaria_core::save`), which it keeps generating with.
+    pub generator: u32,
 }
 
 impl Default for TerrainSettings {
     fn default() -> Self {
-        Self { seed: 0x0DEF_A41A }
+        Self {
+            seed: 0x0DEF_A41A,
+            generator: GENERATOR,
+        }
     }
 }
 
@@ -54,7 +65,7 @@ impl Default for TerrainSettings {
 /// and its trees'.
 #[derive(Debug, Clone)]
 struct TerrainBlocks {
-    ground: Ground,
+    ground: content::Ground,
     sea: Sea,
     cover: Option<Cover>,
     /// The log and leaves of each of the planet's trees, in the order of
@@ -120,95 +131,127 @@ impl TerrainBlocks {
 /// Answers "what voxel is at this world position?" for the whole world.
 /// Shared with the tasks that generate chunks.
 pub struct Terrain {
+    seed: u64,
     blocks: TerrainBlocks,
-    shape: TerrainShape,
+    density: Density,
+    /// The land shape, for `land` planets: their columns' surfaces.
+    shape: Option<TerrainShape>,
+    /// Ground whose top is at this height or higher is bare rock.
+    rock_line: i32,
     forests: Option<Forests>,
     settlements: Option<Settlements>,
     lodes: Lodes,
+    /// Chunk columns' ground, worked out lately.
+    grounds: Cache<Ground>,
+    /// Chunk columns' plans, worked out lately.
+    plans: Cache<Plan>,
 }
 
 impl Terrain {
     pub fn new(seed: u64, planet: &Planet) -> Self {
+        let (density, shape, rock_line) = match &planet.shape {
+            Shape::Land(land) => {
+                let density = Density::land(seed, land.overhangs);
+                let shape = TerrainShape::new(seed, land);
+                let rock_line = shape.rock_line();
+                (density, Some(shape), rock_line)
+            }
+            Shape::Masses(masses) => (Density::masses(seed, masses), None, i32::MAX),
+        };
         Self {
+            seed,
             forests: (planet.trees.as_ref())
-                .map(|trees| Forests::new(seed, planet.shape.height, trees.clone())),
+                .map(|trees| Forests::new(seed, planet.shape.height(), trees.clone())),
             settlements: (planet.structures.as_ref())
                 .map(|structures| Settlements::new(seed, structures.clone())),
             lodes: Lodes::new(seed, planet.veins.clone()),
-            shape: TerrainShape::new(seed, &planet.shape),
+            density,
+            shape,
+            rock_line,
             blocks: TerrainBlocks::new(planet),
+            grounds: Cache::new(GROUNDS_KEPT),
+            plans: Cache::new(PLANS_KEPT),
         }
     }
 
     /// The structures reaching into the columns from `min` to `max`.
-    fn settled(
-        &self,
-        min: IVec2,
-        max: IVec2,
-        top: impl Fn(i32, i32) -> Option<i32>,
-    ) -> Vec<Placed> {
+    fn settled(&self, min: IVec2, max: IVec2) -> Vec<Placed> {
         self.settlements
             .as_ref()
-            .map_or_else(Vec::new, |settlements| settlements.reaching(min, max, top))
+            .map_or_else(Vec::new, |settlements| {
+                settlements.reaching(min, max, |x, z| self.top_height(x, z))
+            })
     }
 
     /// Every structure reaching into the columns from `min` to `max`,
     /// both included.
     #[cfg(any(test, feature = "test-support"))]
     pub fn structures(&self, min: IVec2, max: IVec2) -> Vec<Placed> {
-        let sea = self.blocks.sea.level;
-        self.settled(min, max, |x, z| self.column_alone(x, z).top_height(sea))
+        self.settled(min, max)
     }
 
     /// The trees reaching into the columns from `min` to `max`.
-    fn reaching(&self, min: IVec2, max: IVec2, top: impl Fn(i32, i32) -> Option<i32>) -> Vec<Tree> {
-        self.forests
-            .as_ref()
-            .map_or_else(Vec::new, |forests| forests.reaching(min, max, top))
+    fn reaching(&self, min: IVec2, max: IVec2) -> Vec<Tree> {
+        self.forests.as_ref().map_or_else(Vec::new, |forests| {
+            forests.reaching(min, max, |x, z| self.top_height(x, z))
+        })
     }
 
-    /// The column at `(x, z)`. `surface` gives the unrounded heights
-    /// ([`TerrainShape::surface`]) of it and the columns next to it.
-    fn column(&self, x: i32, z: i32, surface: impl Fn(i32, i32) -> f32) -> Column {
-        let height = surface(x, z).round() as i32;
-        let rock = self
-            .shape
-            .is_rock(height, NEIGHBOURS.map(|(dx, dz)| surface(x + dx, z + dz)));
-        let cover = self
-            .blocks
-            .cover
-            .is_some_and(|cover| hash(self.shape.seed(), x, z) % 1000 < cover.per_thousand);
-        Column {
-            height,
-            rock,
-            cover,
-        }
+    /// The height trees and structures stand on in the column at
+    /// `(x, z)`, if they can: see [`Column::top_height`].
+    fn top_height(&self, x: i32, z: i32) -> Option<i32> {
+        let sea = self.blocks.sea.level;
+        self.column_at(x, z).top_height(sea, self.rock_line)
     }
 
-    /// The column at `(x, z)`, worked out on its own.
-    fn column_alone(&self, x: i32, z: i32) -> Column {
-        self.column(x, z, |x, z| self.shape.surface(x, z))
+    /// The column at `(x, z)`, from its chunk column's ground.
+    fn column_at(&self, x: i32, z: i32) -> Column {
+        let size = CHUNK_SIZE as i32;
+        let at = IVec2::new(x, z);
+        let ground = self.ground(at.div_euclid(IVec2::splat(size)));
+        let local = at.rem_euclid(IVec2::splat(size));
+        ground.columns[(local.y * size + local.x) as usize]
     }
 
     /// Every tree reaching into the columns from `min` to `max`, both
     /// included, in the order they're placed.
     #[cfg(any(test, feature = "test-support"))]
     pub fn trees(&self, min: IVec2, max: IVec2) -> Vec<Tree> {
-        let sea = self.blocks.sea.level;
-        self.reaching(min, max, |x, z| self.column_alone(x, z).top_height(sea))
+        self.reaching(min, max)
     }
 
-    /// The height of the ground in the column at `(x, z)`: its top solid
-    /// voxel is at `y = height - 1`.
+    /// The height of the ground in the column at `(x, z)`: its highest
+    /// solid voxel is at `y = height - 1`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn height(&self, x: i32, z: i32) -> i32 {
-        self.shape.height(x, z)
+        self.column_at(x, z).top
     }
 
-    /// Whether the column at `(x, z)` is bare rock, without soil.
+    /// Whether the column at `(x, z)` is bare rock at its top, without
+    /// soil.
     #[cfg(any(test, feature = "test-support"))]
     pub fn is_rock(&self, x: i32, z: i32) -> bool {
-        self.column_alone(x, z).rock
+        let column = self.column_at(x, z);
+        column.bare(column.top, self.rock_line)
+    }
+
+    /// The ground's voxel at a world position, worked out on its own
+    /// (from a lattice of its own column), without trees or structures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ground_voxel(&self, pos: IVec3) -> BlockState {
+        let column = self.column_at(pos.x, pos.z);
+        let (low, high) = (pos.y - 1, pos.y + 1 + self.blocks.ground.depth);
+        let lattice = self.lattice(&[column], pos.xz(), pos.xz(), low, high);
+        let mut found = BlockState::AIR;
+        self.column_voxels(
+            &column,
+            pos.xz(),
+            pos.y,
+            pos.y + 1,
+            lattice.as_ref(),
+            |_, state| found = state,
+        );
+        found
     }
 
     /// Every vein that may reach into the columns from `min` to `max`,
@@ -216,14 +259,14 @@ impl Terrain {
     #[cfg(any(test, feature = "test-support"))]
     pub fn veins(&self, min: IVec2, max: IVec2) -> Vec<PlacedVein> {
         self.lodes
-            .reaching(min, max, |x, z| self.shape.height(x, z))
+            .reaching(min, max, |x, z| self.column_at(x, z).top)
     }
 
     /// The voxel at a world position, worked out on its own, trees,
     /// veins and all.
     #[cfg(any(test, feature = "test-support"))]
     pub fn voxel(&self, pos: IVec3) -> BlockState {
-        let mut voxel = self.column_alone(pos.x, pos.z).voxel(pos.y, &self.blocks);
+        let mut voxel = self.ground_voxel(pos);
         for vein in self.veins(pos.xz(), pos.xz()) {
             let veins = &self.lodes.veins()[vein.kind];
             if vein.blocks.contains(&pos) && veins.vein.replaces(voxel) {
@@ -246,53 +289,197 @@ impl Terrain {
         voxel
     }
 
-    /// Lays out the chunk column `column` (chunk coordinates): its 16×16
-    /// columns of ground and the structures reaching into it. What every
-    /// chunk of it starts from, and [`Terrain::span`] too.
-    fn plan(&self, column: IVec2) -> Plan {
-        let size = CHUNK_SIZE as i32;
-        let origin = column * size;
-        // One noise lookup per column, not per voxel, with a column more on
-        // each side for telling cliffs.
-        let padded = size + 2;
-        let surfaces: Vec<f32> = (0..padded * padded)
-            .map(|i| {
-                self.shape
-                    .surface(origin.x + i % padded - 1, origin.y + i / padded - 1)
-            })
-            .collect();
-        let surface =
-            |x: i32, z: i32| surfaces[((z - origin.y + 1) * padded + x - origin.x + 1) as usize];
-        let columns: Vec<Column> = (0..size * size)
-            .map(|i| self.column(origin.x + i % size, origin.y + i / size, surface))
-            .collect();
-        let lowest = columns.iter().map(|c| c.height).min().unwrap_or(0);
-        let mut plan = Plan {
-            origin,
-            columns,
-            structures: Vec::new(),
-            lowest,
-        };
-        // The structures reaching in.
-        plan.structures = self.settled(plan.min(), plan.max(), |x, z| plan.top_height(self, x, z));
-        plan
+    /// The ground of the chunk column `column` (chunk coordinates): its
+    /// 16×16 columns.
+    fn ground(&self, column: IVec2) -> Arc<Ground> {
+        self.grounds
+            .get_or_make(column, || self.make_ground(column))
     }
 
-    /// The veins that may reach into a planned chunk column, with its
-    /// columns' heights from the plan.
-    fn veins_in(&self, plan: &Plan) -> Vec<PlacedVein> {
-        if self.lodes.is_empty() {
-            return Vec::new();
+    fn make_ground(&self, column: IVec2) -> Ground {
+        let size = CHUNK_SIZE as i32;
+        let origin = column * size;
+        let cover = |x: i32, z: i32| {
+            self.blocks
+                .cover
+                .is_some_and(|cover| hash(self.seed, x, z) % 1000 < cover.per_thousand)
+        };
+        let mut columns: Vec<Column> = match (&self.shape, &self.density) {
+            (Some(shape), _) => {
+                // One noise lookup per column, not per voxel, with a column
+                // more on each side for telling cliffs.
+                let padded = size + 2;
+                let samples: Vec<(f32, f32)> = (0..padded * padded)
+                    .map(|i| shape.sample(origin.x + i % padded - 1, origin.y + i / padded - 1))
+                    .collect();
+                let sample = |x: i32, z: i32| {
+                    samples[((z - origin.y + 1) * padded + x - origin.x + 1) as usize]
+                };
+                (0..size * size)
+                    .map(|i| {
+                        let (x, z) = (origin.x + i % size, origin.y + i / size);
+                        let (surface, rugged) = sample(x, z);
+                        let height = surface.round() as i32;
+                        Column {
+                            band: Band::Land {
+                                height,
+                                amount: self.density.amount(rugged),
+                            },
+                            steep: shape
+                                .is_steep(NEIGHBOURS.map(|(dx, dz)| sample(x + dx, z + dz).0)),
+                            cover: cover(x, z),
+                            top: height,
+                        }
+                    })
+                    .collect()
+            }
+            (None, Density::Masses { floor, ceiling, .. }) => (0..size * size)
+                .map(|i| Column {
+                    band: Band::Masses {
+                        floor: *floor,
+                        ceiling: *ceiling,
+                    },
+                    steep: false,
+                    cover: cover(origin.x + i % size, origin.y + i / size),
+                    top: *ceiling,
+                })
+                .collect(),
+            (None, Density::Land { .. }) => unreachable!("land without its shape"),
+        };
+        // Where the ground is 3D, its top is the highest solid voxel.
+        let (low, high) = columns
+            .iter()
+            .filter(|c| c.band.is_3d())
+            .fold(None, |range: Option<(i32, i32)>, c| {
+                let (floor, ceiling) = (c.band.floor(), c.band.ceiling());
+                Some(range.map_or((floor, ceiling), |(l, h)| (l.min(floor), h.max(ceiling))))
+            })
+            .unwrap_or((0, -1));
+        let max = origin + IVec2::splat(size - 1);
+        if let Some(lattice) = self.lattice(&columns, origin, max, low, high) {
+            for (i, column) in columns.iter_mut().enumerate() {
+                if !column.band.is_3d() {
+                    continue;
+                }
+                let (x, z) = (origin.x + i as i32 % size, origin.y + i as i32 / size);
+                let band = column.band;
+                column.top = (band.floor()..band.ceiling())
+                    .rev()
+                    .find(|&y| band.solid(&self.density, Some(&lattice), IVec3::new(x, y, z)))
+                    .unwrap_or(band.floor())
+                    + 1;
+            }
         }
-        self.lodes.reaching(plan.min(), plan.max(), |x, z| {
-            plan.height(x, z).unwrap_or_else(|| self.shape.height(x, z))
+        Ground { origin, columns }
+    }
+
+    /// The 3D noise over the columns from `min` to `max` of `columns`,
+    /// for heights `low` to `high` (both included), where any of them is
+    /// 3D there: None where none is.
+    fn lattice(
+        &self,
+        columns: &[Column],
+        min: IVec2,
+        max: IVec2,
+        low: i32,
+        high: i32,
+    ) -> Option<Lattice> {
+        let field = self.density.field()?;
+        let (floor, ceiling) = (columns.iter().filter(|c| c.band.is_3d()))
+            .map(|c| (c.band.floor(), c.band.ceiling()))
+            .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))?;
+        // Only between a floor and a ceiling is anything 3D.
+        let (low, high) = (low.max(floor + 1), high.min(ceiling - 1));
+        (low <= high).then(|| {
+            Lattice::new(
+                field,
+                IVec3::new(min.x, low, min.y),
+                IVec3::new(max.x, high, max.y),
+            )
         })
     }
 
-    /// The trees reaching into a planned chunk column, with its columns
-    /// from the plan.
-    fn trees_in(&self, plan: &Plan) -> Vec<Tree> {
-        self.reaching(plan.min(), plan.max(), |x, z| plan.top_height(self, x, z))
+    /// Classifies the voxels of `column`, at `at`, from height `y0` to
+    /// `y1` (excluded), giving each to `out` from the top down: the sea's
+    /// fluid, the cover, the ground's layers or air. Each solid voxel's
+    /// layer is by how deep it is under the air above it: the top, then
+    /// `depth` of soil (or the shore's, at and under the sea's edge), then
+    /// rock, and rock to the top where it's bare (high up, or a cliff).
+    /// `lattice` holds the 3D noise from `y0 - 1` to `y1 + depth` where
+    /// the column is 3D.
+    fn column_voxels(
+        &self,
+        column: &Column,
+        at: IVec2,
+        y0: i32,
+        y1: i32,
+        lattice: Option<&Lattice>,
+        mut out: impl FnMut(i32, BlockState),
+    ) {
+        let (ground, sea, blocks) = (&self.blocks.ground, self.blocks.sea.level, &self.blocks);
+        let depth = ground.depth;
+        let high = y1 + depth;
+        let is_solid =
+            |y: i32| (column.band).solid(&self.density, lattice, IVec3::new(at.x, y, at.y));
+        // The solid voxels right above, as many as matter: past `depth`
+        // it's rock whatever's further up, so above `high` they're taken
+        // to be that many.
+        let mut run = depth + 1;
+        for y in (y0..=high).rev() {
+            let here = is_solid(y);
+            if y < y1 {
+                let state = if here {
+                    // The top of the solid run this voxel is in.
+                    let top = y + run;
+                    if run > depth || column.bare(top + 1, self.rock_line) {
+                        ground.rock
+                    } else if top < sea {
+                        ground.shore
+                    } else if run == 0 {
+                        ground.top
+                    } else {
+                        ground.soil
+                    }
+                } else if y < sea {
+                    blocks.sea.fluid
+                } else if y > sea
+                    && is_solid(y - 1)
+                    && column.cover
+                    && !column.bare(y, self.rock_line)
+                {
+                    blocks.cover.map_or(BlockState::AIR, |cover| cover.block)
+                } else {
+                    BlockState::AIR
+                };
+                out(y, state);
+            }
+            run = if here { (run + 1).min(depth + 1) } else { 0 };
+        }
+    }
+
+    /// Lays out the chunk column `column` (chunk coordinates): its ground,
+    /// and the trees and structures reaching into it. What every chunk of
+    /// it starts from, and [`Terrain::span`] too.
+    fn plan(&self, column: IVec2) -> Arc<Plan> {
+        self.plans.get_or_make(column, || {
+            let ground = self.ground(column);
+            let (min, max) = (ground.min(), ground.max());
+            Plan {
+                structures: self.settled(min, max),
+                trees: self.reaching(min, max),
+                ground,
+            }
+        })
+    }
+
+    /// The veins that may reach into a chunk column, by how deep they are
+    /// under its columns' tops.
+    fn veins_in(&self, ground: &Ground) -> Vec<PlacedVein> {
+        if self.lodes.is_empty() {
+            return Vec::new();
+        }
+        self.lodes
+            .reaching(ground.min(), ground.max(), |x, z| self.column_at(x, z).top)
     }
 
     /// Below the result's `full_below`, every chunk of the chunk column
@@ -304,10 +491,9 @@ impl Terrain {
     /// answer for.
     pub fn span(&self, column: IVec2) -> Span {
         let plan = self.plan(column);
-        let trees = self.trees_in(&plan);
         Span {
             full_below: plan.full_below(&self.blocks),
-            empty_above: plan.empty_above(&trees, &self.blocks),
+            empty_above: plan.empty_above(&self.blocks),
             rock: self.blocks.ground.rock,
         }
     }
@@ -317,30 +503,28 @@ impl Terrain {
         let origin = coord.origin();
         let size = CHUNK_SIZE as i32;
         let plan = self.plan(origin.xz().div_euclid(IVec2::splat(size)));
-        let inside = |x: i32, z: i32| plan.inside(x, z);
-        let Plan {
-            columns,
-            structures,
-            ..
-        } = &plan;
+        let inside = |x: i32, z: i32| plan.ground.inside(x, z);
         // Most chunks are all sky or all rock (but for veins); skip the
         // voxel loop. Trees only fill air, so an all-rock chunk has none,
         // unless a structure sinks into it.
         if origin.y + size <= plan.full_below(&self.blocks) {
             let mut chunk = Chunk::filled(self.blocks.ground.rock);
-            self.put_veins(&mut chunk, &plan, &self.veins_in(&plan), origin);
+            self.put_veins(&mut chunk, &plan.ground, origin);
             return chunk;
         }
-        // The trees reaching in, with the columns inside from above.
-        let trees = self.trees_in(&plan);
-        if origin.y > plan.empty_above(&trees, &self.blocks) {
+        if origin.y > plan.empty_above(&self.blocks) {
             return Chunk::default();
         }
+        let columns = &plan.ground.columns;
+        let (y0, y1) = (origin.y, origin.y + size);
+        let (min, max) = (plan.ground.min(), plan.ground.max());
+        let lattice = self.lattice(columns, min, max, y0 - 1, y1 + self.blocks.ground.depth);
         let mut chunk = Chunk::default();
         for (i, column) in columns.iter().enumerate() {
             let (x, z) = (i % CHUNK_SIZE, i / CHUNK_SIZE);
-            for y in 0..CHUNK_SIZE {
-                let voxel = column.voxel(origin.y + y as i32, &self.blocks);
+            let at = min + IVec2::new(x as i32, z as i32);
+            self.column_voxels(column, at, y0, y1, lattice.as_ref(), |y, voxel| {
+                let y = (y - y0) as usize;
                 // The sea goes in the voxel's fluid, with air for its block.
                 if voxel == self.blocks.sea.fluid && !voxel.is_air() {
                     let pos = IVec3::new(x as i32, y as i32, z as i32);
@@ -348,12 +532,12 @@ impl Terrain {
                 } else {
                     chunk.set(x, y, z, voxel);
                 }
-            }
+            });
         }
         // Veins in what they replace, before the trees, which never go
         // into the ground anyway.
-        self.put_veins(&mut chunk, &plan, &self.veins_in(&plan), origin);
-        for tree in &trees {
+        self.put_veins(&mut chunk, &plan.ground, origin);
+        for tree in &plan.trees {
             for &(pos, part) in &tree.parts {
                 let local = pos - origin;
                 // Not into the sea, which is a voxel's fluid, in air.
@@ -371,7 +555,7 @@ impl Terrain {
             let local = pos - origin;
             (inside(pos.x, pos.z) && (0..size).contains(&local.y)).then_some(local)
         };
-        for structure in structures {
+        for structure in &plan.structures {
             if structure.top() < origin.y || structure.bottom() >= origin.y + size {
                 continue;
             }
@@ -389,19 +573,21 @@ impl Terrain {
         }
         chunk
     }
+}
 
-    /// Puts `veins`, reaching into the chunk at `origin` of the chunk
-    /// column `plan`, in the blocks they replace there.
-    fn put_veins(&self, chunk: &mut Chunk, plan: &Plan, veins: &[PlacedVein], origin: IVec3) {
+impl Terrain {
+    /// Puts the veins reaching into the chunk at `origin` of the chunk
+    /// column `ground` in the blocks they replace there.
+    fn put_veins(&self, chunk: &mut Chunk, ground: &Ground, origin: IVec3) {
         let size = CHUNK_SIZE as i32;
-        for vein in veins {
+        for vein in self.veins_in(ground) {
             if (vein.start.y - origin.y).abs() > size + VEIN_REACH {
                 continue;
             }
             let kind = &self.lodes.veins()[vein.kind].vein;
             for &pos in &vein.blocks {
                 let local = pos - origin;
-                if plan.inside(pos.x, pos.z)
+                if ground.inside(pos.x, pos.z)
                     && (0..size).contains(&local.y)
                     && chunk.fluid_at(local).is_none()
                     && kind.replaces(chunk.at(local))
@@ -410,6 +596,43 @@ impl Terrain {
                 }
             }
         }
+    }
+}
+
+/// Chunk columns' worked-out ground or plans, kept a while, since every
+/// chunk of a column and the trees and structures of the columns around
+/// it ask again. It keeps up to its `size`, then starts again.
+struct Cache<T> {
+    kept: Mutex<HashMap<IVec2, Arc<T>>>,
+    size: usize,
+}
+
+/// How many chunk columns' ground a [`Terrain`] keeps: about 6 KiB each.
+const GROUNDS_KEPT: usize = 2048;
+/// How many chunk columns' plans a [`Terrain`] keeps: the trees in them
+/// make them up to tens of KiB each.
+const PLANS_KEPT: usize = 512;
+
+impl<T> Cache<T> {
+    fn new(size: usize) -> Self {
+        Self {
+            kept: default(),
+            size,
+        }
+    }
+
+    /// What's kept for `column`, or `make` made and kept. Made without
+    /// the lock held, so other tasks needn't wait.
+    fn get_or_make(&self, column: IVec2, make: impl FnOnce() -> T) -> Arc<T> {
+        if let Some(found) = self.kept.lock().unwrap().get(&column) {
+            return found.clone();
+        }
+        let made = Arc::new(make());
+        let mut kept = self.kept.lock().unwrap();
+        if kept.len() >= self.size {
+            kept.clear();
+        }
+        kept.entry(column).or_insert(made).clone()
     }
 }
 
@@ -423,19 +646,15 @@ pub struct Span {
     pub rock: BlockState,
 }
 
-/// A chunk column laid out: see [`Terrain::plan`].
-struct Plan {
+/// A chunk column's ground: see [`Terrain::ground`].
+struct Ground {
     /// Its first column's world position, `x` and `z`.
     origin: IVec2,
     /// Its columns, `x` fastest.
     columns: Vec<Column>,
-    /// The structures reaching in.
-    structures: Vec<Placed>,
-    /// The lowest of its columns' heights.
-    lowest: i32,
 }
 
-impl Plan {
+impl Ground {
     fn min(&self) -> IVec2 {
         self.origin
     }
@@ -448,46 +667,42 @@ impl Plan {
         let at = IVec2::new(x, z);
         at.cmpge(self.min()).all() && at.cmple(self.max()).all()
     }
+}
 
-    /// The ground's height in the column at `(x, z)`, if it's inside.
-    fn height(&self, x: i32, z: i32) -> Option<i32> {
-        self.inside(x, z).then(|| {
-            let i = (z - self.origin.y) * CHUNK_SIZE as i32 + x - self.origin.x;
-            self.columns[i as usize].height
-        })
-    }
+/// A chunk column laid out: see [`Terrain::plan`].
+struct Plan {
+    ground: Arc<Ground>,
+    /// The structures reaching in.
+    structures: Vec<Placed>,
+    /// The trees reaching in.
+    trees: Vec<Tree>,
+}
 
-    /// The height trees and structures stand on in the column at
-    /// `(x, z)`, from the plan inside and worked out alone outside.
-    fn top_height(&self, terrain: &Terrain, x: i32, z: i32) -> Option<i32> {
-        let sea = terrain.blocks.sea.level;
-        if self.inside(x, z) {
-            let i = (z - self.origin.y) * CHUNK_SIZE as i32 + x - self.origin.x;
-            self.columns[i as usize].top_height(sea)
-        } else {
-            terrain.column_alone(x, z).top_height(sea)
-        }
-    }
-
-    /// Chunks wholly below this are all rock, but for the veins in it:
-    /// under the soil of the lowest column, and of any structure sunk
-    /// into them.
+impl Plan {
+    /// Chunks wholly below this are all rock: under the soil of the
+    /// lowest of its columns' floors, and of any structure sunk into
+    /// them.
     fn full_below(&self, blocks: &TerrainBlocks) -> i32 {
+        let floor = (self.ground.columns.iter())
+            .map(|c| c.band.floor())
+            .min()
+            .unwrap_or(0);
         let deepest = self.structures.iter().map(Placed::bottom).min();
-        (self.lowest - 1 - blocks.ground.depth).min(deepest.unwrap_or(i32::MAX))
+        // Solid at the floor and below, so rock `depth` under it.
+        (floor - blocks.ground.depth).min(deepest.unwrap_or(i32::MAX))
     }
 
-    /// Chunks wholly above this, with `trees`, are all air: over the
-    /// highest anything stands and the sea.
-    fn empty_above(&self, trees: &[Tree], blocks: &TerrainBlocks) -> i32 {
-        self.top(trees).max(blocks.sea.level - 1)
+    /// Chunks wholly above this are all air: over the highest anything
+    /// stands and the sea.
+    fn empty_above(&self, blocks: &TerrainBlocks) -> i32 {
+        self.top().max(blocks.sea.level - 1)
     }
 
-    /// The highest anything stands with `trees`: the columns (the cover
-    /// can stand on the highest, at its height), trees and structures.
-    fn top(&self, trees: &[Tree]) -> i32 {
-        (self.columns.iter().map(|c| c.height))
-            .chain(trees.iter().map(Tree::top))
+    /// The highest anything stands: the columns (the cover can stand on
+    /// the highest, at its top), trees and structures.
+    fn top(&self) -> i32 {
+        (self.ground.columns.iter().map(|c| c.top))
+            .chain(self.trees.iter().map(Tree::top))
             .chain(self.structures.iter().map(Placed::top))
             .max()
             .unwrap_or(0)
@@ -495,41 +710,30 @@ impl Plan {
 }
 
 /// One column of the terrain.
+#[derive(Debug, Clone, Copy)]
 struct Column {
-    /// Its top solid voxel is at `height - 1`.
-    height: i32,
-    /// Bare rock, without soil.
-    rock: bool,
-    /// The cover grows on it, if it's the top.
+    /// Where it's solid.
+    band: Band,
+    /// A cliff: bare rock, without soil.
+    steep: bool,
+    /// The cover grows on it, where it's the top.
     cover: bool,
+    /// Its highest solid voxel is at `top - 1`.
+    top: i32,
 }
 
 impl Column {
-    /// The ground's height if it's the top, which is what trees grow on:
-    /// not bare rock, and not at the edge of a sea at `sea_level` or under
-    /// it (the shore).
-    fn top_height(&self, sea_level: i32) -> Option<i32> {
-        (!self.rock && self.height > sea_level).then_some(self.height)
+    /// Whether ground whose top is at `top - 1` is bare rock: on a cliff,
+    /// or at `rock_line` or higher.
+    fn bare(&self, top: i32, rock_line: i32) -> bool {
+        self.steep || top >= rock_line
     }
 
-    /// The voxel at height `y`.
-    fn voxel(&self, y: i32, blocks: &TerrainBlocks) -> BlockState {
-        let (height, sea, ground) = (self.height, blocks.sea.level, &blocks.ground);
-        // The top at the sea's edge or under the sea.
-        let shore = height <= sea;
-        let depth = ground.depth;
-        match y {
-            y if y >= height && y < sea => blocks.sea.fluid,
-            y if y == height && self.cover && self.top_height(sea).is_some() => {
-                blocks.cover.map_or(BlockState::AIR, |cover| cover.block)
-            }
-            y if y >= height => BlockState::AIR,
-            _ if self.rock => ground.rock,
-            y if y >= height - 1 - depth && shore => ground.shore,
-            y if y == height - 1 => ground.top,
-            y if y >= height - 1 - depth => ground.soil,
-            _ => ground.rock,
-        }
+    /// The height of its top, which is what trees grow on: where it's the
+    /// top block, not bare rock nor at the edge of a sea at `sea_level` or
+    /// under it (the shore).
+    fn top_height(&self, sea_level: i32, rock_line: i32) -> Option<i32> {
+        (!self.bare(self.top, rock_line) && self.top > sea_level).then_some(self.top)
     }
 }
 
@@ -798,14 +1002,28 @@ mod tests {
 
     /// A chunk column's span says truly where its chunks are all rock and
     /// all air, and isn't far off: the chunks between hold the surface.
-    /// Without the veins, which `deep_chunks_hold_their_veins` checks.
     #[test]
     fn spans_bound_what_chunks_hold() {
+        // Without the veins, which `deep_chunks_hold_their_veins` checks.
         let mut planet = planet().clone();
         planet.veins.clear();
         let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        spans_bound_chunks(&terrain, true);
+        // Overhangs and masses can leave a chunk between all rock.
+        spans_bound_chunks(&showcase("fixture:rugged"), false);
+        spans_bound_chunks(&showcase("fixture:masses"), false);
+    }
+
+    /// Checks `terrain`'s spans, and with `tight` that every chunk between
+    /// holds more than rock.
+    fn spans_bound_chunks(terrain: &Terrain, tight: bool) {
         let size = CHUNK_SIZE as i32;
-        for column in [IVec2::ZERO, IVec2::new(3, -2), IVec2::new(-40, 17)] {
+        for column in [
+            IVec2::ZERO,
+            IVec2::new(3, -2),
+            IVec2::new(-40, 17),
+            IVec2::new(-25, 12),
+        ] {
             let span = terrain.span(column);
             assert!(span.full_below < span.empty_above);
             let low = span.full_below.div_euclid(size) - 1;
@@ -818,12 +1036,141 @@ mod tests {
                     assert_eq!(chunk, Chunk::filled(span.rock), "{coord:?}");
                 } else if origin > span.empty_above {
                     assert_eq!(chunk, Chunk::default(), "{coord:?}");
-                } else {
+                } else if tight {
                     assert_ne!(chunk, Chunk::filled(span.rock), "{coord:?} in between");
                 }
             }
             assert!(high - low < 30, "{span:?}");
         }
+    }
+
+    /// The terrain of the test mods' planet `id`, from the default seed.
+    fn showcase(id: &str) -> Terrain {
+        let planet = fixture().planets.iter().find(|p| p.id == id).unwrap();
+        Terrain::new(TerrainSettings::default().seed, planet)
+    }
+
+    /// The chunks from `min` to `max` (chunk coordinates, both included).
+    fn chunks_in(min: IVec3, max: IVec3) -> impl Iterator<Item = ChunkCoord> {
+        (min.x..=max.x).flat_map(move |x| {
+            (min.y..=max.y)
+                .flat_map(move |y| (min.z..=max.z).map(move |z| ChunkCoord(IVec3::new(x, y, z))))
+        })
+    }
+
+    /// The same seed always gives the same chunks, whichever order
+    /// they're generated in and whatever's been generated before, and
+    /// each chunk is what its voxels are worked out alone, column by
+    /// column: the 3D noise is the same whichever chunk asks.
+    #[test]
+    fn the_same_seed_gives_the_same_chunks() {
+        for id in ["fixture:rugged", "fixture:masses"] {
+            let (a, b) = (showcase(id), showcase(id));
+            let coords: Vec<_> =
+                chunks_in(IVec3::new(-26, 0, 11), IVec3::new(-25, 4, 12)).collect();
+            let forwards: Vec<Chunk> = coords.iter().map(|&c| a.chunk(c)).collect();
+            let backwards: Vec<Chunk> = coords.iter().rev().map(|&c| b.chunk(c)).collect();
+            assert!(forwards.iter().eq(backwards.iter().rev()), "{id}");
+            assert!(
+                forwards.iter().any(|c| *c != Chunk::default()),
+                "{id}: all air"
+            );
+            for (&coord, chunk) in coords.iter().zip(&forwards).step_by(3) {
+                for (x, y, z) in Chunk::positions() {
+                    let local = IVec3::new(x as i32, y as i32, z as i32);
+                    let voxel = split_fluid(fixture(), a.voxel(coord.origin() + local));
+                    assert_eq!(
+                        (chunk.at(local), chunk.fluid_at(local)),
+                        voxel,
+                        "{id}: {local} in {coord:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// What the chunks from `min` to `max` hold: for each height from
+    /// `min.y`'s, how many voxels are solid, and how many of those are
+    /// over air (an overhang's or floating mass's underside, or a ledge).
+    fn solid_by_height(terrain: &Terrain, min: IVec3, max: IVec3) -> Vec<(u32, u32)> {
+        let size = CHUNK_SIZE as i32;
+        let mut by_height = vec![(0, 0); ((max.y - min.y + 1) * size) as usize];
+        for coord in chunks_in(min, max) {
+            let chunk = terrain.chunk(coord);
+            for (x, y, z) in Chunk::positions() {
+                let local = IVec3::new(x as i32, y as i32, z as i32);
+                let solid = |at: IVec3| {
+                    let state = chunk.at(at);
+                    !state.is_air() && terrain.blocks.rank(state) == 3
+                };
+                let row = &mut by_height[((coord.0.y - min.y) * size + local.y) as usize];
+                if solid(local) {
+                    row.0 += 1;
+                    row.1 += (local.y > 0 && !solid(local - IVec3::Y)) as u32;
+                }
+            }
+        }
+        by_height
+    }
+
+    /// The rugged planet's mountains have overhangs, solid ground over
+    /// air over more ground, and sheer cliffs, many blocks between
+    /// neighbouring columns, with grass on their ledges.
+    #[test]
+    fn rugged_land_has_overhangs_and_sheer_cliffs() {
+        let terrain = showcase("fixture:rugged");
+        let (mut overhangs, mut cliffs, mut ledges) = (0, 0, 0);
+        let (min, max) = (IVec2::new(-448, 128), IVec2::new(-321, 255));
+        for x in min.x..=max.x {
+            for z in min.y..=max.y {
+                let top = terrain.height(x, z);
+                let east = terrain.height(x + 1, z);
+                if (top - east).abs() >= 8 {
+                    cliffs += 1;
+                    let higher = if top > east { x } else { x + 1 };
+                    let ledge = terrain.voxel(IVec3::new(higher, top.max(east) - 1, z));
+                    ledges += (ledge == grass()) as u32;
+                }
+            }
+        }
+        let heights = solid_by_height(&terrain, IVec3::new(-28, 2, 8), IVec3::new(-21, 12, 15));
+        for (y, &(solid, over_air)) in heights.iter().enumerate() {
+            if solid > 0 && solid < 128 * 128 {
+                overhangs += over_air;
+                let _ = y;
+            }
+        }
+        assert!(
+            overhangs >= 200 && cliffs >= 100 && ledges >= 20,
+            "{overhangs} overhanging voxels, {cliffs} cliffs, {ledges} grassy ledges"
+        );
+    }
+
+    /// The masses planet is solid deep down, has masses and arches in the
+    /// middle, thinning out upwards (less solid, and more of it over air),
+    /// and nothing at all above its last knot.
+    #[test]
+    fn masses_thin_out_into_floating_land() {
+        let terrain = showcase("fixture:masses");
+        let (low, high) = (-1, 11);
+        let heights = solid_by_height(&terrain, IVec3::new(-4, low, -4), IVec3::new(3, high, 3));
+        let all = 128 * 128;
+        let at = |y: i32| heights[(y - low * 16) as usize];
+        assert_eq!(at(-16).0, all, "solid deep down");
+        assert_eq!(at(0).0, all, "solid at the first knot");
+        assert_eq!(at(171).0, 0, "air above the last knot");
+        let band =
+            |from: i32, to: i32| (from..to).fold((0, 0), |(s, o), y| (s + at(y).0, o + at(y).1));
+        let (middle, upper) = (band(40, 80), band(100, 140));
+        assert!(
+            middle.0 > upper.0 && upper.0 > 0,
+            "{middle:?} then {upper:?}"
+        );
+        // Undersides: masses floating, and arches.
+        assert!(
+            upper.1 * 20 > upper.0 / 10 && middle.1 > 500,
+            "{middle:?} then {upper:?}"
+        );
     }
 
     #[test]
@@ -902,7 +1249,10 @@ mod tests {
     #[test]
     fn different_seeds_make_different_terrain() {
         let a = terrain();
-        let b = terrain_with(TerrainSettings { seed: 1 });
+        let b = terrain_with(TerrainSettings {
+            seed: 1,
+            ..default()
+        });
         assert!(columns().any(|(x, z)| a.height(x, z) != b.height(x, z)));
     }
 
@@ -1011,9 +1361,7 @@ mod tests {
             for &pos in &vein.blocks {
                 let there = at(pos);
                 assert_eq!(there, terrain.voxel(pos), "{pos} of {vein:?}");
-                let ground = terrain
-                    .column_alone(pos.x, pos.z)
-                    .voxel(pos.y, &terrain.blocks);
+                let ground = terrain.ground_voxel(pos);
                 if ground == block("stone") {
                     // This vein's ore, or one placed before it.
                     assert!(
@@ -1051,9 +1399,7 @@ mod tests {
         let (mut in_soil, mut left) = (0, 0);
         for vein in terrain.veins(IVec2::splat(-32), IVec2::splat(31)) {
             for &pos in &vein.blocks {
-                let ground = terrain
-                    .column_alone(pos.x, pos.z)
-                    .voxel(pos.y, &terrain.blocks);
+                let ground = terrain.ground_voxel(pos);
                 let there = at(pos);
                 if ground == block("soil") {
                     assert_eq!(there, ore, "{pos}");
@@ -1108,7 +1454,7 @@ mod tests {
     #[test]
     fn veins_come_from_the_seed() {
         let (min, max) = (IVec2::splat(-32), IVec2::splat(31));
-        let veins = |seed| terrain_with(TerrainSettings { seed }).veins(min, max);
+        let veins = |seed| terrain_with(TerrainSettings { seed, ..default() }).veins(min, max);
         assert_eq!(veins(7), veins(7));
         assert_ne!(veins(7), veins(8));
         assert!(!veins(7).is_empty());
@@ -1144,7 +1490,7 @@ mod tests {
         let trees = terrain.trees(FOREST.0, FOREST.1);
         let (mut split, mut own_leaves, mut leaves_by_ground, mut on_tufts) = (0, 0, 0, 0);
         for tree in &trees {
-            let root = terrain.column_alone(tree.root.x, tree.root.z);
+            let root = terrain.column_at(tree.root.x, tree.root.z);
             on_tufts += root.cover as u32;
             let chunks: HashSet<_> = tree
                 .parts
@@ -1158,9 +1504,8 @@ mod tests {
                 if part == Part::Log {
                     assert_eq!(there, blocks.tree_part(tree.kind, part), "{pos}");
                 }
-                let column = terrain.column_alone(pos.x, pos.z);
-                let ground = column.voxel(pos.y, &blocks);
-                if pos.y < column.height {
+                let ground = terrain.ground_voxel(pos);
+                if pos.y < terrain.height(pos.x, pos.z) {
                     leaves_by_ground += 1;
                     assert_eq!(there, ground, "leaves in the ground at {pos}");
                 } else if blocks.rank(ground) == 0 {
@@ -1194,14 +1539,15 @@ mod tests {
         let (mut sand, mut rock, mut grassy) = (0, 0, 0);
         for (min, max) in [FOREST, (IVec2::new(1500, -400), IVec2::new(1900, 100))] {
             // Every tree that would sprout if the ground didn't matter.
-            let sprouts =
-                terrain.reaching(min, max, |x, z| Some(terrain.column_alone(x, z).height));
+            let forests = terrain.forests.as_ref().unwrap();
+            let sprouts = forests.reaching(min, max, |x, z| Some(terrain.height(x, z)));
             let mut expected = Vec::new();
             for sprout in &sprouts {
-                let column = terrain.column_alone(sprout.root.x, sprout.root.z);
-                sand += (column.height <= sea_level()) as u32;
-                rock += column.rock as u32;
-                if !column.rock && column.height > sea_level() {
+                let (x, z) = (sprout.root.x, sprout.root.z);
+                let (height, bare) = (terrain.height(x, z), terrain.is_rock(x, z));
+                sand += (height <= sea_level()) as u32;
+                rock += bare as u32;
+                if !bare && height > sea_level() {
                     grassy += 1;
                     expected.push(sprout.root);
                 }
@@ -1266,7 +1612,8 @@ mod tests {
         let counts: Vec<usize> = (0..12)
             .flat_map(|i| (0..12).map(move |j| IVec2::new(i * 64 - 2000, j * 64 + 700)))
             .map(|corner| {
-                let trees = terrain.reaching(corner, corner + 47, |_, _| Some(30));
+                let forests = terrain.forests.as_ref().unwrap();
+                let trees = forests.reaching(corner, corner + 47, |_, _| Some(30));
                 trees.len()
             })
             .collect();
@@ -1399,7 +1746,7 @@ mod tests {
     /// were the generator's constants (checked then against that
     /// generator): the start, the mountains east of it and a forest. A
     /// change to how planets are generated changes these; update them only
-    /// when that's meant. Without the veins, which came later.
+    /// when that's meant.
     #[test]
     fn the_fixture_planet_generates_as_it_always_has() {
         let mut planet = planet().clone();
@@ -1423,7 +1770,7 @@ mod tests {
     fn a_planet_can_leave_out_trees_cover_and_calm() {
         let mut planet = planet().clone();
         planet.cover = None;
-        planet.shape.calm = None;
+        planet.shape.land_mut().unwrap().calm = None;
         let mut picky = planet.clone();
         planet.trees = None;
         let trees = picky.trees.as_mut().unwrap();
@@ -1454,8 +1801,9 @@ mod tests {
         use defaria_core::content::{Knot, MAX_HEIGHT};
         let mut planet = planet().clone();
         let knot = |x, slope| Knot { x, y: 0.0, slope };
-        planet.shape.calm = None;
-        planet.shape.continental_height =
+        let land = planet.shape.land_mut().unwrap();
+        land.calm = None;
+        land.continental_height =
             vec![knot(-MAX_HEIGHT, MAX_HEIGHT), knot(MAX_HEIGHT, -MAX_HEIGHT)];
         let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
         let limit = (4.0 * MAX_HEIGHT) as i32;
