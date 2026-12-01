@@ -107,6 +107,10 @@ impl EditorUi {
     }
 }
 
+/// Narrower than this, the central area shows the 3D preview folded above
+/// the form rather than beside it.
+const FOLD_PREVIEW_BELOW: f32 = 800.0;
+
 /// Draws the editor for a frame, at `now` seconds.
 pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f64) {
     shortcuts(ctx, editor);
@@ -427,7 +431,8 @@ fn open_file(
         return image_file(ui, editor, ui_state, &file, now);
     }
     if previewed {
-        if ui.available_width() < 640.0 {
+        // The form needs about 560 points beside a preview of 240 or more.
+        if ui.available_width() < FOLD_PREVIEW_BELOW {
             // Too narrow to share: the preview folds above the form, and
             // draws nothing while it's folded.
             let shown = egui::CollapsingHeader::new("3D preview")
@@ -1303,5 +1308,37 @@ mod tests {
         }
         assert_eq!(ui_state.deleting, None);
         assert!(editor.project.contains(&stone));
+    }
+
+    /// In a narrow window the preview folds above the form, and draws
+    /// nothing while folded; in a wide one it's beside the form.
+    #[test]
+    fn the_preview_folds_in_a_narrow_window() {
+        let mut editor = Editor::new(Project::scan(&mods_dir()));
+        let mut ui_state = EditorUi::default();
+        editor
+            .open(&FileRef::new("defaria", "blocks/stone.json5"))
+            .unwrap();
+        // The content the preview shows comes from the loader's check.
+        ui_state.checker.result = Some((
+            0,
+            std::sync::Arc::new(crate::check::load(&editor.project, &[])),
+        ));
+        for (width, shown) in [(800.0, false), (1600.0, true)] {
+            let ctx = Context::default();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 800.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut output =
+                    ctx.run_ui(input, |ui| draw(ui.ctx(), &mut editor, &mut ui_state, 0.0));
+                output.textures_delta.clear();
+            }
+            assert_eq!(ui_state.preview.state.is_some(), shown, "{width}");
+        }
     }
 }
