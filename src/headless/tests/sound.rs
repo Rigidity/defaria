@@ -23,15 +23,16 @@ fn mining_a_block_sounds() {
     run_more(&mut app, "fill 40 120 40 40 120 40 glass\nwait 2");
     run_more(&mut app, "hold MouseLeft 1  # lock the cursor\nwait 5");
     let before = played(&app, "fixture:stone");
-    // Half a second of mining: a blow at the start and every quarter
-    // second after.
-    run_more(&mut app, "press MouseLeft\nwait 30");
-    let blows = played(&app, "fixture:stone") - before;
-    assert!((2..=3).contains(&blows), "{blows} blows");
+    // A sixth of a second of mining (glass breaks in under a quarter):
+    // the first blow.
+    run_more(&mut app, "press MouseLeft\nwait 10");
+    assert_eq!(played(&app, "fixture:stone") - before, 1);
     assert_eq!(played(&app, "fixture:glass"), 0);
-    // Held until it breaks: the glass sound, once.
-    run_more(&mut app, "wait 240\nrelease MouseLeft\nwait 2");
+    // Held until it breaks: the glass sound, once, and no more blows with
+    // nothing left to strike.
+    run_more(&mut app, "wait 60\nrelease MouseLeft\nwait 2");
     assert_eq!(played(&app, "fixture:glass"), 1);
+    assert_eq!(played(&app, "fixture:stone") - before, 1);
     // The client's copy: the glass is gone.
     let gone = app
         .world_mut()
