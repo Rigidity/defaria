@@ -94,6 +94,13 @@ impl<'a> Node<'a> {
 
     /// What kind of definition the strings in it name, if it says
     /// (`x-ref`, on the field or the type it refers to).
+    /// What a map's keys name, if they're references (`x-ref-keys`).
+    pub fn x_ref_keys(self) -> Option<&'a str> {
+        self.get("x-ref-keys")
+            .or_else(|| self.resolve().get("x-ref-keys"))
+            .and_then(Value::as_str)
+    }
+
     pub fn x_ref(self) -> Option<&'a str> {
         self.get("x-ref")
             .or_else(|| self.resolve().get("x-ref"))

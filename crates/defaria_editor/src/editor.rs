@@ -448,7 +448,11 @@ impl Editor {
             }
             let doc = self.docs.get_mut(&reference.file).unwrap();
             let text = reference.renamed(new_name, &namespace);
-            doc.edit(|value| value.set(&reference.path, Json::String(text)))?;
+            if reference.key {
+                doc.edit(|value| value.rename(&reference.path, &text))?;
+            } else {
+                doc.edit(|value| value.set(&reference.path, Json::String(text)))?;
+            }
             if !touched.contains(&reference.file) {
                 touched.push(reference.file.clone());
             }
@@ -679,6 +683,29 @@ mod tests {
         assert!(editor.rename(&cube, "block").is_err());
         assert!(root.join("fixture/models/cube.json5").is_file());
         assert!(!root.join("fixture/models/block.json5").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Renaming a stat renames it where a food feeds it, which names it
+    /// by a key, not a value.
+    #[test]
+    fn renaming_a_stat_renames_what_feeds_it() {
+        let root = test_mods("rename-stat");
+        let mut editor = Editor::new(Project::scan(&root));
+        let hunger = FileRef::new("fixture", "stats/hunger.json5");
+        let index = crate::refs::RefIndex::build(&editor.project, &editor.docs);
+        assert!(
+            index.uses[&hunger]
+                .iter()
+                .any(|u| u.file == FileRef::new("fixture", "items/ration.json5") && u.key),
+            "{:#?}",
+            index.uses.get(&hunger)
+        );
+        editor.rename(&hunger, "appetite").unwrap();
+        let ration = fs::read_to_string(root.join("fixture/items/ration.json5")).unwrap();
+        assert!(ration.contains("appetite: 30"), "{ration}");
+        let errors = crate::check::check(&editor.project, &[]);
+        assert!(errors.is_empty(), "{errors:#?}");
         fs::remove_dir_all(root).unwrap();
     }
 

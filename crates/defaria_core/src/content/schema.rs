@@ -1799,6 +1799,7 @@ pub struct ActivityDef {
 pub struct FoodDef {
     /// How much each stat comes back, by stat: `health`, or a stat a mod
     /// defines (`stats/`), as a reference (`hunger` is this mod's).
+    #[schemars(extend("x-ref-keys" = "stats"))]
     pub feeds: BTreeMap<String, f32>,
     /// Seconds of holding right click it takes to eat. Default 1.5.
     #[serde(default = "eating_time")]

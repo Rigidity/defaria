@@ -80,6 +80,9 @@ pub struct Use {
     /// Where in `text` the name is, when it's only part of it: the block
     /// or the shape of a block a shape makes (`stairs(stone)`).
     pub span: Option<(usize, usize)>,
+    /// Whether it's a map's key (a food's stat), not a value: `path` is
+    /// then the entry's.
+    pub key: bool,
 }
 
 impl Use {
@@ -168,13 +171,14 @@ impl RefIndex {
             references(
                 Node::root(schema.as_value()),
                 &value,
-                &mut |kind, path, text| {
+                &mut |kind, path, text, key| {
                     let mut reference = Use {
                         file: file.clone(),
                         path: path.to_vec(),
                         text: text.to_string(),
                         kind,
                         span: None,
+                        key,
                     };
                     // A block a shape makes names the shape and a block.
                     let shaped = matches!(kind, RefKind::Def(DefKind::Blocks | DefKind::Items));
@@ -212,6 +216,10 @@ impl RefIndex {
 
     /// What `text`, a reference to a `kind` in mod folder `module`, names.
     pub fn resolve(&self, kind: RefKind, text: &str, module: &str) -> Resolved {
+        // Health is the engine's, not a file's.
+        if kind == RefKind::Def(DefKind::Stats) && text == "health" {
+            return Resolved::Other;
+        }
         if text.is_empty()
             || text.starts_with('#')
             || text.starts_with('$')
@@ -268,8 +276,13 @@ impl RefIndex {
 }
 
 /// Calls `found` with each reference in `value` (written to `schema`): its
-/// kind, where it is and what it says.
-pub fn references(schema: Node, value: &Json, found: &mut impl FnMut(RefKind, &[Step], &str)) {
+/// kind, where it is, what it says, and whether it's a map's key (a field
+/// marked `x-ref-keys`) rather than a value.
+pub fn references(
+    schema: Node,
+    value: &Json,
+    found: &mut impl FnMut(RefKind, &[Step], &str, bool),
+) {
     walk(schema, value, None, &mut Vec::new(), found);
 }
 
@@ -278,7 +291,7 @@ fn walk(
     value: &Json,
     inherited: Option<RefKind>,
     path: &mut Vec<Step>,
-    found: &mut impl FnMut(RefKind, &[Step], &str),
+    found: &mut impl FnMut(RefKind, &[Step], &str, bool),
 ) {
     let kind = schema.x_ref().and_then(RefKind::parse).or(inherited);
     match (schema.shape(), value) {
@@ -301,8 +314,12 @@ fn walk(
             }
         }
         (Shape::Map(values), Json::Object(members)) => {
+            let key_kind = schema.x_ref_keys().and_then(RefKind::parse);
             for (key, member) in members {
                 path.push(Step::Key(key.clone()));
+                if let Some(key_kind) = key_kind {
+                    found(key_kind, path, key, true);
+                }
                 walk(values, member, kind, path, found);
                 path.pop();
             }
@@ -316,7 +333,7 @@ fn walk(
         }
         (_, Json::String(text)) => {
             if let Some(kind) = kind {
-                found(kind, path, text);
+                found(kind, path, text, false);
             }
         }
         _ => {}
@@ -437,10 +454,12 @@ mod tests {
         fn check(value: &serde_json::Value, seen: &mut usize) {
             match value {
                 serde_json::Value::Object(members) => {
-                    if let Some(target) = members.get("x-ref") {
-                        let target = target.as_str().unwrap_or_default();
-                        assert!(RefKind::parse(target).is_some(), "x-ref {target}");
-                        *seen += 1;
+                    for mark in ["x-ref", "x-ref-keys"] {
+                        if let Some(target) = members.get(mark) {
+                            let target = target.as_str().unwrap_or_default();
+                            assert!(RefKind::parse(target).is_some(), "{mark} {target}");
+                            *seen += 1;
+                        }
                     }
                     members.values().for_each(|member| check(member, seen));
                 }
