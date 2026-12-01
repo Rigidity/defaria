@@ -13,9 +13,9 @@
 //!
 //! Nothing is made or lost (only fluid poured into a voxel that a block
 //! then takes, as in the world): a broken pipe spills its share where it
-//! was, and the share of a pipe whose chunk unloads, or is saved, goes in
-//! its block entity ([`PipeFluid`]) and comes back to its network when it
-//! loads ([`pipes`]). See "Fluid networks" in `docs/modding.md` and
+//! was, a network keeps its whole pool while some of its pipes' chunks
+//! are unloaded (they're remembered on it), and what it holds is saved
+//! with the networks ([`pipes`]). See "Fluid networks" in `docs/modding.md` and
 //! `docs/decisions.md`.
 
 mod contents;
@@ -34,6 +34,7 @@ use crate::{
     connections::ConnectionSystems,
     network::{
         NetworkAppExt, NetworkStateSystems, NetworkSystems,
+        remembered::save_conduits,
         tick::{NetworkTick, on_network_tick},
     },
     streaming::{BeforeChunkSave, SaveOnExit},
@@ -67,7 +68,8 @@ impl Plugin for FluidNetworkPlugin {
                         .before(NetworkStateSystems),
                     pipes::record_before_save
                         .in_set(BeforeChunkSave)
-                        .after(NetworkStateSystems),
+                        .after(NetworkStateSystems)
+                        .before(save_conduits),
                     gauge::show_levels.before(ConnectionSystems),
                 ),
             )
@@ -88,7 +90,9 @@ impl Plugin for FluidNetworkPlugin {
             )
             .add_systems(
                 SaveOnExit,
-                pipes::record_before_save.in_set(BeforeChunkSave),
+                pipes::record_before_save
+                    .in_set(BeforeChunkSave)
+                    .before(save_conduits),
             );
     }
 }

@@ -644,8 +644,8 @@ fn a_machine_reads_the_light_and_sets_itself_active() {
     assert!(active.0);
 }
 
-/// A machine whose network reaches into a chunk that isn't loaded doesn't
-/// tick until it loads.
+/// A machine whose network reaches into a chunk whose conduits aren't
+/// known doesn't tick until it loads.
 #[test]
 fn a_machine_on_a_frozen_network_doesnt_tick() {
     let mut app = app();
@@ -657,6 +657,8 @@ fn a_machine_on_a_frozen_network_doesnt_tick() {
     set(&mut app, &voxels);
     ticks(&mut app, 2);
     let saved = unload_chunk(&mut app, IVec3::X);
+    crate::network::remembered::forget_unloaded(app.world_mut(), IVec3::X);
+    app.update();
     let frozen = int(&app, at, "ticks");
     ticks(&mut app, 10);
     assert_eq!(int(&app, at, "ticks"), frozen);

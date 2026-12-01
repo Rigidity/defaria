@@ -1216,10 +1216,12 @@ network, and the conduits joined to each other form a network.
 A network follows the connection properties: two conduits are on the same
 network when their sides facing each other are both joined. A conduit's
 joined side facing any other block is a port on the network (a machine's
-face). A network with a joined side facing a chunk that isn't loaded is
-frozen, as it may go on out there: its solver skips it until the chunk
-loads. Networks are worked out from the world as chunks load; nothing
-about them is saved but what pipes hold (see [Fluid networks](#fluid-networks)). A conduit joins a block that isn't a conduit only
+face). Conduits in a chunk that unloads stay on their networks,
+remembered, and are saved with the world, so a line between two loaded
+places keeps running through what isn't loaded; machines in an unloaded
+chunk take no part. A network with a joined side facing a chunk whose
+conduits aren't known (never loaded) is frozen, as it may go on out
+there: its solver skips it until the chunk loads. A conduit joins a block that isn't a conduit only
 on a face where that block has a [port](#machines) of its kind.
 
 Every conduit has a [block entity](#block-entities), which keeps which of
@@ -1904,8 +1906,8 @@ stats: { max_temperature: { materials: { metal: 1 } } },
 ```
 
 A broken pipe pours its share of its network (by volume) into its voxel,
-for flow to spread. A network's fluid is kept with its pipes in their
-block entities while their chunk isn't loaded.
+for flow to spread. A network keeps all its fluid while some of its
+pipes' chunks are unloaded, and it's saved with the world's networks.
 
 Machines meet the world's fluid through a **`pump`** or an **`outlet`**,
 each `{ rate, tank }`: blocks of fluid a second, and the tank it fills

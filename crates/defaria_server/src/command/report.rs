@@ -184,10 +184,13 @@ pub fn fluid_report(world: &mut World, region: FluidRegion) -> String {
 pub fn network_report(world: &World, pos: IVec3) -> String {
     let ports = world.resource::<crate::machine::MachinePorts>();
     let networks = world.resource::<crate::network::Networks>();
-    let mut line =
-        crate::network::describe(networks, world.resource::<Content>(), pos, |id, port| {
-            ports.role(id, port)
-        });
+    let mut line = crate::network::describe(
+        networks,
+        world.resource::<crate::network::RememberedConduits>(),
+        world.resource::<Content>(),
+        pos,
+        |id, port| ports.role(id, port),
+    );
     let energy = networks.at(pos).and_then(|id| {
         let kind = networks.get(id)?.kind();
         let report = world.get_resource::<crate::network::energy::EnergyReport>()?;

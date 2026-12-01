@@ -3,6 +3,88 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Networks remember their conduits in unloaded chunks, saved in one file (2026-12-01)
+
+**Context.** Chunk loaders (#125, #126) keep compact bases running, but
+a power line or pipe between two loaded areas froze wherever a stretch
+of it was unloaded. #123 chose to keep a network's topology beyond the
+loaded area, not its machines; #127 does, and had to decide where the
+remembered conduits are saved.
+
+**Decision.**
+
+- *Remembered in place.* When a chunk with conduits unloads, they stay
+  in `Networks`, unchanged: no merge or split, nothing to the solvers.
+  `RememberedConduits` keeps their states by chunk, and the networks
+  read a known unloaded chunk from it (a conduit's state, or air)
+  instead of seeing nothing there. A chunk with only blocks the
+  conduits are joined to (a machine's ports) is known too, with no
+  conduits, so the conduit stays joined to it. Its machines take no
+  part: a port is on the solvers' index only while its block entity is
+  loaded. A network freezes only where a conduit is joined into a chunk
+  that isn't known, which now only a world whose networks' file is
+  missing a chunk has. A known chunk that loads is evaluated again
+  against what it holds: the same conduits change nothing, others are
+  edits (a split, say).
+- *Saved in one file, `conduits.json5`* (format 1, in
+  `docs/world-format.md`), rather than an index per region written as
+  its chunks are saved. It's written whenever the loaded chunks are
+  saved (autosaves and exits), whole: every conduit, loaded or not,
+  each as four numbers into a table of state names, the chunks known
+  for their ports alone, and what each fluid network holds. It's read
+  as the world opens, and every conduit it lists is remembered until
+  its chunk loads, so a line between two loaders' patches runs before
+  anyone goes near its middle. One file is simplest to keep in step
+  with `Networks`, which is already whole in memory.
+- *Fluid keeps its whole pool.* An unloading pipe's share no longer
+  leaves its network. Pipes still get a copy of their share in their
+  block entity as their chunk is saved; a remembered pipe's copy is
+  dropped as its chunk loads (its network has it), and only a pipe the
+  file doesn't list (placed since it was written, or the file lost)
+  gives its copy back. Each fluid network's pool is saved in the file
+  at its first conduit and given back once the network there is known.
+- *Solvers read conduits from `Networks`* (`Networks::state`), so
+  throughputs and rates count the remembered ones.
+- *`network`* says how many of a network's conduits are remembered.
+
+**Cost.** Measured (`network::tests::measure_remembering_a_chunk_of_pipes`,
+dev build, Apple M3 Max): unloading a chunk of 4,096 pipes takes about
+0.25 ms (the frame, with remembering), and loading it again about 3 ms
+(every conduit evaluated against the chunk). A remembered conduit costs
+about 19 bytes in the store, on top of what `Networks` keeps for every
+conduit, loaded or not (its node, and its place in its network's and
+its chunk's sets: about 70 bytes more), so about 90 bytes. In the file
+it's four numbers, about 20 bytes of text.
+
+**What's wrong with it.** A network runs between two loaded ends
+through a stretch nobody has seen for days, which is the point, but
+breaking a wire there (once its chunk loads) is the only way to cut it.
+Every conduit the world has ever unloaded stays in memory and in the
+file, and the whole file is rewritten on every autosave, so a world
+with hundreds of thousands of conduits pays for it in memory, in every
+autosave and in rebuilding the networks as it opens. A crash between
+autosaves leaves the file older than the chunks unloaded since, which
+fixes itself as they load (as edits) but can lose what fluid moved
+meanwhile. Fluid moves between a network's pipes as its chunks unload
+and load (it's shared out by volume), as it did.
+
+The fluid networks' pools are saved through the networks' own file
+(`SavingFluid`, `RememberedConduits::fluid`), so the generic network
+core carries the fluid solver's state; energy or items in transit would
+each add another handoff.
+
+**What should replace it.** A conduit index per region, written with
+its chunks, if the file grows large; networks with no loaded ports
+dropped from the solvers' passes; an abstract network kept as a graph
+of stretches rather than every conduit, if memory shows; and each
+solver saving its own per-network state through a small registry of
+savers (or its own file), leaving `conduits.json5` the topology alone,
+once a second solver needs to save something.
+
+**When to revisit.** When a world's `conduits.json5` reaches megabytes,
+or opening a world spends noticeable time rebuilding networks; with the
+server split (#50).
+
 ## The content editor: egui in its own window, saving rewrites files (2026-11-30)
 
 **Context.** Mods are JSON5 files written by hand, against a format of
@@ -2530,9 +2612,10 @@ every fluid pipe loaded (only changed ones are rewritten). A pipe broken
 where a block takes its place, or holding a second fluid, loses that
 fluid (counted in `FluidNetworkStats::lost`).
 
-**What should replace it.** Networks that remember their conduits in
-unloaded chunks (#127, as #123 decided) keep their whole pool and need
-this only for saving. Energy
+**What should replace it.** Done for unloading by #127: networks
+remember their conduits in unloaded chunks and keep their whole pool,
+and the copies in block entities are only a fallback for pipes the
+networks' file doesn't list. Energy
 and items in transit (#112, #120) can use `BeforeChunkSave` the same
 way.
 
@@ -2886,9 +2969,10 @@ changed), so each refresh redoes only those.
 **What should replace it.** If searches get slow, keep a spanning
 forest (a dynamic connectivity structure) so most breaks are found
 without a search, or spread a search over frames with the network frozen
-meanwhile. Unloading should hand the unloaded share to block entities
-and loading take it back, or networks should remember their conduits
-in unloaded chunks (#127, as #123 decided). Ports get roles and rates from machine definitions (#114).
+meanwhile. Networks now remember their conduits in unloaded chunks
+(#127): an unloading chunk changes nothing, and the open face (and a
+frozen network) is only where a conduit joins a chunk that isn't
+known. Ports get roles and rates from machine definitions (#114).
 
 **When to revisit.** When the solvers land (#112, #113, #120), if a
 break or a chunk load shows in frame times, and with #123.

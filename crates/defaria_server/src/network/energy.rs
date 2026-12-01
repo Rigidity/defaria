@@ -39,10 +39,9 @@ use super::{
 };
 use crate::machine::MachinePorts;
 use defaria_core::{
-    content::{BlockState, Content, Solver},
+    content::{Content, Solver},
     machine::{EnergyBuffer, MachineActive},
     network::TICKS_PER_SECOND,
-    world::{Chunk, ChunkCoord, ChunkMap},
 };
 
 pub struct EnergyPlugin;
@@ -73,20 +72,10 @@ pub struct EnergySystems;
 pub struct EnergyLimits(pub HashMap<NetworkId, u64>);
 
 /// Works out [`EnergyLimits`] again when the networks change.
-fn find_limits(
-    networks: Res<Networks>,
-    content: Res<Content>,
-    map: Res<ChunkMap>,
-    chunks: Query<&Chunk>,
-    mut limits: ResMut<EnergyLimits>,
-) {
+fn find_limits(networks: Res<Networks>, content: Res<Content>, mut limits: ResMut<EnergyLimits>) {
     if !networks.is_changed() {
         return;
     }
-    let world = |pos: IVec3| -> Option<BlockState> {
-        let (coord, local) = ChunkCoord::split(pos);
-        Some(chunks.get(map.get(coord)?).ok()?.at(local))
-    };
     limits.0.clear();
     for (id, network) in networks.iter() {
         if content.networks[network.kind()].solver != Solver::Energy {
@@ -95,7 +84,7 @@ fn find_limits(
         let weakest = network
             .conduits()
             .iter()
-            .filter_map(|&pos| content.conduit(world(pos)?))
+            .filter_map(|&pos| content.conduit(networks.state(pos)?))
             .map(|conduit| conduit.throughput)
             .fold(f32::INFINITY, f32::min);
         let limit = if weakest.is_finite() {

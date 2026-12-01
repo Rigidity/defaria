@@ -374,45 +374,89 @@ fn groups_keep_cables_apart() {
     assert_eq!(network(&app, v(3, 4, 4)).conduits().len(), 6);
 }
 
-/// A network reaching into a chunk that unloads is frozen; it thaws, whole
-/// again, when the chunk loads.
+/// A network reaching into a chunk that unloads keeps the conduits there,
+/// remembered: it's whole, holding all it held, and running. When the
+/// chunk loads again, the same conduits change nothing.
 #[test]
-fn a_network_freezes_across_an_unloaded_chunk_and_thaws() {
+fn a_network_remembers_an_unloaded_chunks_conduits() {
     let mut app = app();
     insert_chunk(&mut app, IVec3::X, Chunk::default());
     app.update();
     // A line across the border at x = 16.
     set(&mut app, &line(v(12, 4, 4), v(19, 4, 4), pipe()));
-    assert_eq!(count(&app), 1);
-    let whole = network(&app, v(12, 4, 4));
-    assert_eq!(whole.conduits().len(), 8);
-    assert_eq!(whole.chunks().count(), 2);
-    assert!(!whole.is_frozen());
+    let id = at(&app, v(12, 4, 4)).unwrap();
     give(&mut app, v(12, 4, 4), 800);
 
-    // Save the chunk's voxels as streaming would, and unload it.
-    let saved = {
-        let world = app.world();
-        let entity = world
-            .resource::<ChunkMap>()
-            .get(ChunkCoord(IVec3::X))
-            .unwrap();
-        world.get::<Chunk>(entity).unwrap().clone()
-    };
-    unload_chunk(&mut app, IVec3::X);
+    let saved = unload_chunk(&mut app, IVec3::X);
+    app.update();
+    let whole = network(&app, v(12, 4, 4));
+    assert_eq!(whole.conduits().len(), 8);
+    assert!(!whole.is_frozen());
+    assert_eq!(at(&app, v(16, 4, 4)), Some(id));
+    assert_eq!(app.world().resource::<RememberedConduits>().len(), 4);
+    assert_eq!(units(&app, v(12, 4, 4)), 800);
+    // It still grows where it's loaded.
+    set(&mut app, &[(v(11, 4, 4), pipe())]);
+    assert_eq!(network(&app, v(11, 4, 4)).conduits().len(), 9);
+
+    // It loads again: the same network, nothing remembered.
+    let revision = app.world().resource::<Networks>().revision();
+    insert_chunk(&mut app, IVec3::X, saved);
+    app.update();
+    assert_eq!(at(&app, v(19, 4, 4)), Some(id));
+    assert_eq!(count(&app), 1);
+    assert_eq!(units(&app, v(12, 4, 4)), 800);
+    assert_eq!(app.world().resource::<Networks>().revision(), revision);
+    assert!(app.world().resource::<RememberedConduits>().is_empty());
+}
+
+/// A chunk that loads with other conduits than were remembered changes
+/// its networks as edits would: a remembered pipe that's gone splits the
+/// line.
+#[test]
+fn a_chunk_loading_with_other_conduits_is_an_edit() {
+    let mut app = app();
+    insert_chunk(&mut app, IVec3::X, Chunk::default());
+    insert_chunk(&mut app, IVec3::X * 2, Chunk::default());
+    app.update();
+    set(&mut app, &line(v(12, 4, 4), v(35, 4, 4), pipe()));
+    give(&mut app, v(12, 4, 4), 2400);
+    let mut saved = unload_chunk(&mut app, IVec3::X);
+    app.update();
+    assert_eq!(count(&app), 1);
+    // The chunk comes back without the pipe in its middle.
+    saved.set_at(v(8, 4, 4), BlockState::AIR);
+    insert_chunk(&mut app, IVec3::X, saved);
+    app.update();
+    assert_eq!(count(&app), 2);
+    assert_ne!(at(&app, v(12, 4, 4)), at(&app, v(35, 4, 4)));
+    assert_eq!(network(&app, v(12, 4, 4)).conduits().len(), 12);
+    assert_eq!(total(&app), 2400);
+}
+
+/// A network joined into a chunk whose conduits aren't known (its chunk
+/// was never loaded, or the world's file of them lost it) is frozen; it
+/// thaws, whole again, when the chunk loads.
+#[test]
+fn a_network_freezes_across_an_unknown_chunk_and_thaws() {
+    let mut app = app();
+    insert_chunk(&mut app, IVec3::X, Chunk::default());
+    app.update();
+    set(&mut app, &line(v(12, 4, 4), v(19, 4, 4), pipe()));
+    give(&mut app, v(12, 4, 4), 800);
+    let saved = unload_chunk(&mut app, IVec3::X);
+    app.update();
+    remembered::forget_unloaded(app.world_mut(), IVec3::X);
+    app.update();
     let half = network(&app, v(12, 4, 4));
     assert_eq!(half.conduits().len(), 4);
     assert!(half.is_frozen());
     assert_eq!(half.open_faces(), 1);
     assert_eq!(at(&app, v(16, 4, 4)), None);
-    // The half left holds its share.
-    assert_eq!(units(&app, v(12, 4, 4)), 400);
-    assert_eq!(total(&app), 800);
     // A frozen network still grows, and stays frozen.
     set(&mut app, &[(v(11, 4, 4), pipe())]);
     assert!(network(&app, v(11, 4, 4)).is_frozen());
 
-    // It loads again: whole, and running.
     insert_chunk(&mut app, IVec3::X, saved);
     app.update();
     let whole = network(&app, v(12, 4, 4));
@@ -452,9 +496,11 @@ fn networks_are_rebuilt_from_chunks_as_they_load() {
     app.update();
     assert_eq!(count(&app), 2);
     assert_eq!(network(&app, v(0, 2, 2)).conduits().len(), 5);
-    // Unloading every chunk leaves no networks.
+    // Unloading every chunk leaves them, remembered.
     unload_chunk(&mut app, IVec3::ZERO);
-    assert_eq!(count(&app), 0);
+    app.update();
+    assert_eq!(count(&app), 2);
+    assert_eq!(app.world().resource::<RememberedConduits>().len(), 6);
 }
 
 /// A long line broken in the middle splits into its two halves, and
@@ -484,9 +530,13 @@ fn describe_says_what_the_network_is() {
     set(&mut app, &line(v(14, 4, 4), v(17, 4, 4), pipe()));
     let content = fixture();
     let line = |app: &App, pos| {
-        describe(app.world().resource::<Networks>(), content, pos, |_, _| {
-            None
-        })
+        describe(
+            app.world().resource::<Networks>(),
+            app.world().resource::<RememberedConduits>(),
+            content,
+            pos,
+            |_, _| None,
+        )
     };
     let text = line(&app, v(14, 4, 4));
     assert!(text.starts_with("network at 14 4 4: #"), "{text}");
@@ -497,6 +547,14 @@ fn describe_says_what_the_network_is() {
         "{text}"
     );
     unload_chunk(&mut app, IVec3::X);
+    app.update();
+    let text = line(&app, v(14, 4, 4));
+    assert!(
+        text.ends_with("4 conduits (2 remembered), 2 chunks, capacity 2, running, no ports"),
+        "{text}"
+    );
+    remembered::forget_unloaded(app.world_mut(), IVec3::X);
+    app.update();
     let text = line(&app, v(14, 4, 4));
     assert!(
         text.ends_with("2 conduits, 1 chunk, capacity 1, frozen (1 open face), no ports"),
@@ -532,11 +590,12 @@ fn partition(networks: &Networks) -> Vec<(Vec<[i32; 3]>, u32, Vec<([i32; 3], u8)
     out
 }
 
-/// A wire joined to a machine across a chunk border is frozen when the
-/// machine's chunk unloads, as one rebuilt without that chunk would be,
-/// and joined to it again when it loads.
+/// A wire joined to a machine across a chunk border stays joined when the
+/// machine's chunk unloads (the chunk is known), so it isn't frozen; and
+/// once the chunk is forgotten, it's frozen, as one rebuilt without that
+/// chunk would be, and joined to it again when it loads.
 #[test]
-fn a_port_across_a_chunk_border_opens_when_its_chunk_unloads() {
+fn a_port_across_a_chunk_border_stays_joined_when_its_chunk_unloads() {
     let mut app = app();
     insert_chunk(&mut app, IVec3::X, Chunk::default());
     app.update();
@@ -551,13 +610,16 @@ fn a_port_across_a_chunk_border_opens_when_its_chunk_unloads() {
     assert_eq!(wire.ports().len(), 1);
     assert!(!wire.is_frozen());
 
-    let entity = app
-        .world()
-        .resource::<ChunkMap>()
-        .get(ChunkCoord(IVec3::X))
-        .unwrap();
-    let saved = app.world().get::<Chunk>(entity).cloned().unwrap();
-    unload_chunk(&mut app, IVec3::X);
+    let saved = unload_chunk(&mut app, IVec3::X);
+    app.update();
+    let wire = network(&app, v(15, 4, 4));
+    assert_eq!(wire.ports().len(), 1);
+    assert!(!wire.is_frozen());
+    assert!(app.world().resource::<RememberedConduits>().knows(IVec3::X));
+
+    remembered::forget_unloaded(app.world_mut(), IVec3::X);
+    // Something nearby changes, so the wire is looked at again.
+    set(&mut app, &[(v(15, 5, 4), block("stone"))]);
     let wire = network(&app, v(15, 4, 4));
     assert!(wire.ports().is_empty());
     assert!(wire.is_frozen());
@@ -663,12 +725,13 @@ fn incremental_networks_match_a_rebuild() {
         for (coord, chunk) in world.query::<(&ChunkCoord, &Chunk)>().iter(world) {
             loaded.push((coord.0, chunk.clone()));
         }
+        let remembered = world.resource::<RememberedConduits>();
         let lookup = |pos: IVec3| {
             let (coord, local) = ChunkCoord::split(pos);
-            loaded
-                .iter()
-                .find(|(c, _)| *c == coord.0)
-                .map(|(_, chunk)| chunk.at(local))
+            match loaded.iter().find(|(c, _)| *c == coord.0) {
+                Some((_, chunk)) => Some(chunk.at(local)),
+                None => remembered.block(pos),
+            }
         };
         let everything: Vec<IVec3> = loaded
             .iter()
@@ -676,6 +739,7 @@ fn incremental_networks_match_a_rebuild() {
                 let origin = ChunkCoord(*coord).origin();
                 (0..chunk.voxels().len()).map(move |i| origin + Chunk::position_of(i))
             })
+            .chain(remembered.positions())
             .collect();
         fresh.update(everything, content, lookup);
         assert_eq!(
@@ -813,4 +877,45 @@ fn only_real_changes_mark_the_networks_changed() {
     // Another pipe on the end.
     set(&mut app, &[(v(5, 4, 4), pipe())]);
     assert!(changed(&app));
+}
+
+/// How long unloading and loading a chunk full of pipes takes, and what
+/// its remembered conduits cost: the numbers in `docs/decisions.md`. Run
+/// it by name, with `--ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_remembering_a_chunk_of_pipes() {
+    let mut app = app_with(fixture().clone());
+    let mut chunk = Chunk::default();
+    for i in 0..CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE {
+        chunk.set_at(Chunk::position_of(i), pipe());
+    }
+    insert_chunk(&mut app, IVec3::ZERO, chunk);
+    app.update();
+    // Joined to each other now: the properties set, the networks follow.
+    app.update();
+    let conduits = app.world().resource::<Networks>().states().count();
+    let saved = {
+        let entity = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO));
+        app.world().get::<Chunk>(entity.unwrap()).unwrap().clone()
+    };
+    let started = std::time::Instant::now();
+    unload_chunk(&mut app, IVec3::ZERO);
+    let unloaded = started.elapsed();
+    let remembered = app.world().resource::<RememberedConduits>().len();
+    let started = std::time::Instant::now();
+    insert_chunk(&mut app, IVec3::ZERO, saved);
+    app.update();
+    let loaded = started.elapsed();
+    // What the store keeps a conduit in: its position and state, in a
+    // hash map (a control byte and the load factor's spare room).
+    let entry = std::mem::size_of::<(IVec3, BlockState)>() + 1;
+    println!(
+        "{conduits} conduits; unload {unloaded:?}, load {loaded:?}; {remembered} remembered, \
+         about {} bytes each in the store",
+        entry * 8 / 7
+    );
 }
