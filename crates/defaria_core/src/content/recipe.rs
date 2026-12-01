@@ -806,7 +806,7 @@ fn bake_input(
         (None, Some(name), None) => {
             if def.count.is_some() || !def.when.is_empty() || def.materials.is_some() {
                 return Err(Miss::Fail(
-                    "a fluid has an `amount`, not a `count` or `when`".into(),
+                    "a fluid has an `amount`, not a `count`, `when` or `materials`".into(),
                 ));
             }
             let (fluid, amount) = fluid(name, def.amount, namespace, values, content)?;
@@ -848,27 +848,17 @@ fn item_states(
     let Some(item) = &def.item else {
         return Err(Miss::Fail("an item input needs an `item`".into()));
     };
-    let (of, mut filled) = fill_matcher(item, values)?;
-    let (when, filled_when) = fill_when(&def.when, values)?;
-    filled |= filled_when;
-    let materials = match &def.materials {
-        Some(materials) => {
-            let (out, any) = fill_all(materials.values(), values)?;
-            filled |= any;
-            Some(OneOrMany::Many(out))
-        }
-        None => None,
-    };
-    let matcher = if when.is_empty() && materials.is_none() {
-        of
+    let matcher = if def.when.is_empty() && def.materials.is_none() {
+        item.clone()
     } else {
         MatcherDef::Fields(MatchFields {
-            of: Some(Box::new(of)),
+            of: Some(Box::new(item.clone())),
             item: true,
-            when,
-            materials,
+            when: def.when.clone(),
+            materials: def.materials.clone(),
         })
     };
+    let (matcher, filled) = fill_matcher(&matcher, values)?;
     matcher::item_states(&matcher, namespace, content).map_err(|why| {
         if filled {
             Miss::Skip(why)

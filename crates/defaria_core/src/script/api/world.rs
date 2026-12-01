@@ -20,7 +20,7 @@ use super::block::BlockRef;
 use crate::{
     content::{
         BlockState, Content, Direction, ItemState,
-        matcher::{block_states, item_states},
+        matcher::{block_matches, item_matches},
     },
     day::WorldTime,
     light::{ChunkLight, Light},
@@ -318,8 +318,8 @@ pub fn read(
     if op == Op::ItemIs {
         let item = item_from_lua(lua, content, arg())?;
         let matcher = super::matcher::from_lua(arg())?;
-        let items = item_states(&matcher, "", content).map_err(mlua::Error::runtime)?;
-        return Ok(Value::Boolean(items.binary_search(&item).is_ok()));
+        let matches = item_matches(&matcher, "", content, item).map_err(mlua::Error::runtime)?;
+        return Ok(Value::Boolean(matches));
     }
     if let Op::BlockDef | Op::ItemDef | Op::MaterialDef = op {
         let id: String = lua.unpack(arg())?;
@@ -357,8 +357,9 @@ pub fn read(
         },
         Op::Is => {
             let matcher = super::matcher::from_lua(arg())?;
-            let states = block_states(&matcher, "", content).map_err(mlua::Error::runtime)?;
-            Value::Boolean(states.binary_search(&state).is_ok())
+            let matches =
+                block_matches(&matcher, "", content, state).map_err(mlua::Error::runtime)?;
+            Value::Boolean(matches)
         }
         Op::Fluid => match view.fluid(pos) {
             Some(fluid) => {

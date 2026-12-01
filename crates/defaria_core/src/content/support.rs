@@ -4,7 +4,11 @@
 //! is in, as it names other blocks, into a [`Support`] on the block
 //! ([`Block::support`](super::Block::support)).
 
-use super::{BlockState, Content, Direction, index_of, matcher::block_states, schema::SupportsDef};
+use super::{
+    BlockState, Content, Direction, index_of,
+    matcher::block_states,
+    schema::{MatcherDef, SupportsDef},
+};
 
 /// What a block must rest on: which side, and what holds it there.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,6 +32,10 @@ pub enum SupportSide {
 pub enum SupportBy {
     /// These states, sorted.
     States(Vec<BlockState>),
+    /// Any state but these, sorted: a `{ not }` matcher's, kept as what it
+    /// doesn't match, so it's small and covers blocks added later (the
+    /// halves of a double slab).
+    NotStates(Vec<BlockState>),
     /// Any block whose face toward it is solid: covers that side.
     Solid,
 }
@@ -53,6 +61,9 @@ pub(super) fn bake(
         (None, false) => return Err("`support` names no blocks".into()),
         (Some(_), true) => return Err("`support` names blocks and says `solid`: give one".into()),
         (None, true) => SupportBy::Solid,
+        (Some(MatcherDef::Not(not)), false) => SupportBy::NotStates(
+            block_states(not, namespace, content).map_err(|error| format!("`support`: {error}"))?,
+        ),
         (Some(blocks), false) => SupportBy::States(
             block_states(blocks, namespace, content)
                 .map_err(|error| format!("`support`: {error}"))?,
@@ -119,6 +130,7 @@ impl Content {
         };
         match &support.by {
             SupportBy::States(states) => states.binary_search(&on).is_ok(),
+            SupportBy::NotStates(states) => states.binary_search(&on).is_err(),
             SupportBy::Solid => self
                 .support_side(block)
                 .is_some_and(|side| self.state(on).occludes(side.opposite())),
@@ -128,7 +140,52 @@ impl Content {
 
 #[cfg(test)]
 mod tests {
-    use crate::content::{block, block_with, fixture, test_mod};
+    use crate::content::{Direction, block, block_with, fixture, test_mod};
+
+    /// `support` is any matcher: an id, a `#tag`, one object, `{ not }`;
+    /// or a rule with `blocks`, whose `side` defaults to down.
+    #[test]
+    fn support_takes_any_matcher() {
+        for (support, on_rock, on_ground) in [
+            (r#""rock""#, true, false),
+            (r##""#hard""##, true, false),
+            (r#"{ block: "ground", when: { wet: "true" } }"#, false, true),
+            (r#"{ not: "rock" }"#, false, true),
+            (r#"{ blocks: ["rock", "ground"] }"#, true, true),
+        ] {
+            let content = test_mod(&[
+                (
+                    "blocks/ground.json5",
+                    r#"{ properties: { wet: ["true"] }, model: "quad", textures: { all: "a" } }"#,
+                ),
+                (
+                    "blocks/rock.json5",
+                    r#"{ model: "quad", textures: { all: "a" }, tags: ["hard"] }"#,
+                ),
+                (
+                    "blocks/reed.json5",
+                    &format!(
+                        r#"{{ model: "quad", textures: {{ all: "a" }}, support: {support} }}"#
+                    ),
+                ),
+            ]);
+            assert!(content.errors.is_empty(), "{support}: {:?}", content.errors);
+            let reed = content.default_state("test:reed").unwrap();
+            let rock = content.default_state("test:rock").unwrap();
+            let ground = content.default_state("test:ground").unwrap();
+            assert_eq!(
+                content.support_side(reed),
+                Some(Direction::Down),
+                "{support}"
+            );
+            assert_eq!(content.supports(reed, rock), on_rock, "{support} on rock");
+            assert_eq!(
+                content.supports(reed, ground),
+                on_ground,
+                "{support} on ground"
+            );
+        }
+    }
 
     #[test]
     fn plants_stand_on_what_their_support_lists() {
@@ -292,6 +349,11 @@ mod tests {
                 r#"[{ block: "rock", when: { wet: "true" } }]"#,
                 "no property `wet`",
             ),
+            (
+                r#"{ side: "down", block: "rock" }"#,
+                "names its blocks in `blocks`",
+            ),
+            (r#"{ item: "rock" }"#, "names them with `block`, not `item`"),
         ] {
             let content = test_mod(&[
                 (

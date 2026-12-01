@@ -66,7 +66,7 @@ pub use fill::title_case;
 pub(super) use mix::Mix;
 pub(super) use model::rotation;
 pub use shape::{shaped_id, shaped_parts};
-pub(super) use when::When;
+pub(super) use when::pattern_matches;
 
 /// A parsed definition and where it came from.
 struct Def<T> {

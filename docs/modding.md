@@ -1203,15 +1203,18 @@ inputs), it writes a **matcher**, the same way everywhere:
   `when` (see [Conditions](#conditions)). `block` can be any matcher,
   and left out it's every block: `{ when: { wood: "oak" } }` is anything
   of oak. A block or item `block` matches that lacks a property `when`
-  names, or a value it asks for, is passed by.
-- `materials: "#metal"` beside `block` or `when` (a material, a tag or
-  a list of them): only states with a material property that's one of
-  them, whatever it's called.
+  names, or all the values it asks for, is passed by, and values in a
+  list or a `not` that one hasn't got are left out for it; a value none
+  of them has is an error.
+- `materials: "#metal"`, on its own or beside `block` and `when` (a
+  material, a tag or a list of them): only states with a material
+  property that's one of them, whatever it's called.
 
 A matcher that matches nothing, or names a block, item, tag or material
 that isn't there, is an error naming it. Scripts match blocks and items
 the same way, with `block:is(matcher)` and `world.item_is(item,
-matcher)` (see `docs/scripting.md`).
+matcher)` (see `docs/scripting.md`); there, a block, item or tag no mod
+has just doesn't match, so a script can ask about another mod's.
 
 ### Support
 
@@ -1236,7 +1239,9 @@ support: [
 ],
 ```
 
-A rule rests a block on another side, or on anything solid there:
+An object with `side`, `blocks` or `solid` is a rule; any other object
+is a matcher. A rule rests a block on another side, or on anything solid
+there:
 
 ```json5
 // A block hung on the face it was placed against (its `on`, set from
@@ -1245,14 +1250,14 @@ support: { side: "{on}", solid: true },
 ```
 
 - **`side`**: the side it rests on: `"down"` (the default, and what a
-  list means), another direction, or `"{property}"` for a property
+  matcher on its own means), another direction, or `"{property}"` for a property
   whose values are all directions.
 - **`blocks`**: the blocks that hold it there, a matcher, or
   **`solid: true`** for any block that covers its face toward it
   (stone, planks, a slab's full side; not air, a plant, a wire or a
   pipe). Give one or the other.
 
-For a list or a rule:
+For a matcher or a rule:
 
 - A player can place it only against what holds it; anywhere else the
   click does nothing, and uses nothing up. Placed into a plant from the

@@ -462,10 +462,6 @@ impl Block {
         self.block_entity.is_some()
     }
 
-    pub fn has_tag(&self, tag: &str) -> bool {
-        self.tags.iter().any(|t| t == tag)
-    }
-
     /// Whether it's a conduit: it connects by its `conduit`.
     pub fn is_conduit(&self) -> bool {
         self.connections

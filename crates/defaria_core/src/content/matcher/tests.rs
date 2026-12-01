@@ -103,7 +103,7 @@ fn mistakes_are_errors() {
         ),
         (
             r#"{ block: "soil", when: { soil: "cheese" } }"#,
-            "has no value `cheese`",
+            "`fixture:soil` has no `soil` of `cheese`",
         ),
         (
             r#"{ item: "planks" }"#,
@@ -125,4 +125,61 @@ fn mistakes_are_errors() {
         let found = json5::from_str::<MatcherDef>(text).unwrap_err().to_string();
         assert!(found.contains(error), "{text}: {found}");
     }
+}
+
+/// With several blocks to look at, a `when` value one of them hasn't got
+/// passes that one by, in a list or a `not`; a value none has is an error.
+#[test]
+fn when_is_lenient_across_blocks() {
+    let content = Content::from_mods(crate::testing::test_mods(&[
+        (
+            "blocks/sprout.json5",
+            r#"{ properties: { age: ["0", "1", "2", "3"] }, model: "fixture:cube",
+                 textures: { all: "fixture:crate_side" }, tags: ["crop"] }"#,
+        ),
+        (
+            "blocks/wheat.json5",
+            r#"{ properties: { age: ["0", "1", "2", "3", "4", "5", "6", "7"] },
+                 model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["crop"] }"#,
+        ),
+    ]));
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let at = |id: &str, age: &str| content.block(id).unwrap().state(&[("age", age)]).unwrap();
+    let crops = |text: &str| block_states(&parse(text), "test", &content);
+    let some = crops(r##"{ block: "#crop", when: { age: ["2", "7"] } }"##).unwrap();
+    assert_eq!(
+        some,
+        [
+            at("test:sprout", "2"),
+            at("test:wheat", "2"),
+            at("test:wheat", "7")
+        ]
+    );
+    let young = crops(r##"{ block: "#crop", when: { age: { not: "7" } } }"##).unwrap();
+    assert!(young.contains(&at("test:sprout", "3")));
+    assert!(!young.contains(&at("test:wheat", "7")));
+    let error = crops(r##"{ block: "#crop", when: { age: ["2", "9"] } }"##).unwrap_err();
+    assert!(error.contains("has a `age` of `9`"), "{error}");
+    // One state at a time, as scripts ask, gives the same.
+    for state in [
+        at("test:sprout", "2"),
+        at("test:wheat", "7"),
+        at("test:sprout", "1"),
+    ] {
+        let def = parse(r##"{ block: "#crop", when: { age: ["2", "7"] } }"##);
+        assert_eq!(
+            block_matches(&def, "test", &content, state).unwrap(),
+            some.contains(&state)
+        );
+    }
+    // A tag no block has matches nothing, one state at a time.
+    assert!(
+        !block_matches(
+            &parse(r##""#nothing""##),
+            "test",
+            &content,
+            at("test:wheat", "1")
+        )
+        .unwrap()
+    );
 }

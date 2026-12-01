@@ -14,11 +14,18 @@ use crate::content::schema::{Condition, MatcherDef, MatcherMap, NotCondition, On
 pub fn from_lua(value: Value) -> mlua::Result<MatcherDef> {
     match value {
         Value::String(text) => id(text.to_str()?.to_owned()).map(MatcherDef::Id),
-        Value::Table(table) if table.raw_len() > 0 => table
-            .sequence_values::<Value>()
-            .map(|value| from_lua(value?))
-            .collect::<mlua::Result<_>>()
-            .map(MatcherDef::Any),
+        Value::Table(table) if table.raw_len() > 0 => {
+            if table.pairs::<Value, Value>().count() != table.raw_len() {
+                return Err(mlua::Error::runtime(
+                    "a matcher is a list or a table of `block`, `when`, ..., not both",
+                ));
+            }
+            table
+                .sequence_values::<Value>()
+                .map(|value| from_lua(value?))
+                .collect::<mlua::Result<_>>()
+                .map(MatcherDef::Any)
+        }
         Value::Table(table) => {
             let mut map = MatcherMap::default();
             for pair in table.pairs::<String, Value>() {

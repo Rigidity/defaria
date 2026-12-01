@@ -127,6 +127,12 @@ function on_tick(m)
     m.data.oak = world.item_is("fixture:planks", birch)
     m.data.tagged = world.item_is("fixture:planks", "#cuttable")
     m.data.unqualified = not pcall(function() return m:is("meter") end)
+    m.data.no_tag = m:is("#nothing_has_this")
+    m.data.mixed = not pcall(function() return m:is({ "test:meter", when = {} }) end)
+    m.data.number = not pcall(function() return m:is(5) end)
+    m.data.wrong_key = not pcall(function() return m:is({ item = "fixture:planks" }) end)
+    m.data.unknown_key = not pcall(function() return m:is({ blok = "test:meter" }) end)
+    m.data.no_item = not pcall(function() return world.item_is("fixture:cheese", "#cuttable") end)
 end
 "##;
 
@@ -622,6 +628,12 @@ fn a_machine_reads_the_light_and_sets_itself_active() {
         ("oak", false),
         ("tagged", true),
         ("unqualified", true),
+        ("no_tag", false),
+        ("mixed", true),
+        ("number", true),
+        ("wrong_key", true),
+        ("unknown_key", true),
+        ("no_item", true),
     ] {
         assert_eq!(data[key], Value::Bool(expected), "{key}");
     }
