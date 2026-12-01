@@ -33,6 +33,7 @@ fn content() -> &'static Content {
                 textures: { all: "fixture:machine_side" },
                 variants: [{ when: { lit: "true" }, light: [10, 6, 2] }],
                 machine: {
+                    facing: "facing",
                     ports: [
                         { faces: ["back"], network: "fixture:electric", role: "consume" },
                         { faces: ["left"], network: "fixture:fluid", role: "input" },

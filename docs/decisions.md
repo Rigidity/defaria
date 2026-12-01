@@ -2201,13 +2201,14 @@ them react, a mixed network could react the same way. **Temperature**: a
 fluid block's `temperature` stat and a pipe's `max_temperature` stat (from
 its metal, #106), in kelvin; a network takes in no fluid hotter than its
 coolest pipe, but keeps what it holds if a cooler pipe joins it later.
-**Pumps and outlets** are machines with a `pump_rate` or `outlet_rate`
-stat, working on their first tank and the voxel their `facing` names. A
+**Pumps and outlets** are machines with a `pump` or `outlet`, each
+naming its rate and tank, working on the voxel their `facing` property
+names. A
 pump reaches through the fluid and air in front of it (64 voxels, 8
 blocks, not upward), so it drains the film a pond leaves on its bed,
 which flow never brings to it. **Tanks** show how full they are through
-a `level` property (and `fluid`), which the engine sets from the first
-tank, so the block draws it with ordinary variants and textures.
+a machine's `gauge`, which names the tank and the `level` (and `fluid`)
+properties the engine sets from it, so the block draws it with ordinary variants and textures.
 
 **What's wrong with it.** Throughput ignores distance: a long thin pipe
 carries as much as a short one, and fluid crosses a network in a tick.

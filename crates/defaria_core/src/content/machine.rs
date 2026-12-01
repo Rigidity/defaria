@@ -13,7 +13,7 @@ use super::{
     check_namespace,
     matcher::item_states,
     offset_of, qualify,
-    schema::{Attribute, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
+    schema::{Attribute, FluidMoverDef, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
 };
 use crate::content::ItemState;
 
@@ -43,6 +43,35 @@ pub struct Machine {
     pub emits: Option<Emits>,
     /// The recipes it runs, if it's a recipe machine.
     pub recipes: Option<MachineRecipes>,
+    /// The side it faces, in this state: its `facing` property's value.
+    pub front: Option<Direction>,
+    /// It draws fluid from the world in front of it.
+    pub pump: Option<FluidMover>,
+    /// It pours fluid into the world in front of it.
+    pub outlet: Option<FluidMover>,
+    /// It shows a tank by its properties.
+    pub gauge: Option<Gauge>,
+}
+
+/// A pump's or an outlet's rate and tank.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FluidMover {
+    /// Blocks of fluid a second.
+    pub rate: f32,
+    /// An index into [`Machine::tanks`].
+    pub tank: usize,
+}
+
+/// A machine's `gauge`: the tank it shows, and the properties (indices
+/// into its block's properties) it sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gauge {
+    /// An index into [`Machine::tanks`].
+    pub tank: usize,
+    /// A property whose values are `0` up to some number.
+    pub level: Option<usize>,
+    /// A property whose values are fluids' names.
+    pub fluid: Option<usize>,
 }
 
 /// What a recipe machine runs, and where it takes inputs from and puts
@@ -201,9 +230,6 @@ fn relative(face: PortFace) -> bool {
     )
 }
 
-/// The property relative faces are resolved from.
-pub const FACING: &str = "facing";
-
 /// A block's `machine`, checked against its properties, to bake per
 /// state.
 pub(super) struct MachineMix {
@@ -213,11 +239,14 @@ pub(super) struct MachineMix {
     slots: Vec<SlotGroupSpec>,
     /// Property index and value index of each `active_state` value.
     active: Vec<(usize, usize)>,
-    /// The `facing` property's index, if a port needs it.
+    /// The `facing` property's index, if it names one.
     facing: Option<usize>,
     recipes: Option<MachineRecipes>,
     filters: Vec<ItemFilter>,
     emits: Option<Emits>,
+    pump: Option<FluidMover>,
+    outlet: Option<FluidMover>,
+    gauge: Option<Gauge>,
 }
 
 struct PortMix {
@@ -352,32 +381,105 @@ impl MachineMix {
             });
         }
 
-        let facing = if def
-            .ports
-            .iter()
-            .any(|port| port.faces.iter().any(|&f| relative(f)))
-        {
-            let p = properties
-                .iter()
-                .position(|property| property.name == FACING)
-                .ok_or_else(|| {
-                    "machine ports with `front`, `back`, `left` or `right` need a `facing` \
-                     property"
-                        .to_string()
-                })?;
-            if let Some(value) = properties[p]
-                .values
-                .iter()
-                .find(|value| direction(value).is_none())
-            {
-                return Err(format!(
-                    "`facing` has value `{value}`, which isn't a side (`up`, `north`, ...)"
-                ));
+        let facing = match &def.facing {
+            Some(name) => {
+                let p = properties
+                    .iter()
+                    .position(|property| &property.name == name)
+                    .ok_or_else(|| {
+                        format!("machine `facing` names `{name}`, which isn't a property")
+                    })?;
+                if let Some(value) = properties[p]
+                    .values
+                    .iter()
+                    .find(|value| direction(value).is_none())
+                {
+                    return Err(format!(
+                        "machine `facing`: `{name}` has value `{value}`, which isn't a side \
+                         (`up`, `north`, ...)"
+                    ));
+                }
+                Some(p)
             }
-            Some(p)
-        } else {
-            None
+            None => None,
         };
+        if facing.is_none() {
+            if def
+                .ports
+                .iter()
+                .any(|port| port.faces.iter().any(|&f| relative(f)))
+            {
+                return Err(
+                    "machine ports with `front`, `back`, `left` or `right` need the \
+                            machine's `facing`: the property it faces by"
+                        .into(),
+                );
+            }
+            if def.pump.is_some() || def.outlet.is_some() {
+                return Err(
+                    "a machine's `pump` or `outlet` needs its `facing`: the property it faces by"
+                        .into(),
+                );
+            }
+        }
+        let tank_names: Vec<&str> = tanks.iter().map(|(name, ..)| name.as_str()).collect();
+        let mover = |what: &str, def: &Option<FluidMoverDef>| {
+            def.as_ref()
+                .map(|mover| {
+                    if !(mover.rate.is_finite() && mover.rate > 0.0) {
+                        return Err(format!(
+                            "machine `{what}.rate` is {}; it must be over 0",
+                            mover.rate
+                        ));
+                    }
+                    let tank = pick("tank", "tanks", mover.tank.as_deref(), &tank_names)
+                        .map_err(|error| format!("machine `{what}` {error}"))?;
+                    Ok(FluidMover {
+                        rate: mover.rate,
+                        tank,
+                    })
+                })
+                .transpose()
+        };
+        let pump = mover("pump", &def.pump)?;
+        let outlet = mover("outlet", &def.outlet)?;
+        let gauge = def
+            .gauge
+            .as_ref()
+            .map(|gauge| {
+                let tank = pick("tank", "tanks", gauge.tank.as_deref(), &tank_names)
+                    .map_err(|error| format!("machine `gauge` {error}"))?;
+                let property = |field: &str, name: &Option<String>| {
+                    name.as_ref()
+                        .map(|name| {
+                            properties
+                                .iter()
+                                .position(|property| &property.name == name)
+                                .ok_or_else(|| {
+                                    format!("machine `gauge.{field}` names `{name}`, which isn't a property")
+                                })
+                        })
+                        .transpose()
+                };
+                let level = property("level", &gauge.level)?;
+                let fluid = property("fluid", &gauge.fluid)?;
+                if let Some(p) = level
+                    && let Some(value) = properties[p]
+                        .values
+                        .iter()
+                        .find(|value| value.parse::<u64>().is_err())
+                {
+                    return Err(format!(
+                        "machine `gauge.level`: `{}` has value `{value}`, which isn't a number",
+                        properties[p].name
+                    ));
+                }
+                if level.is_none() && fluid.is_none() {
+                    return Err("machine `gauge` sets nothing: give it `level` or `fluid`".into());
+                }
+                Ok(Gauge { tank, level, fluid })
+            })
+            .transpose()?;
 
         let mut active = Vec::new();
         for (name, value) in &def.active_state {
@@ -435,6 +537,9 @@ impl MachineMix {
             recipes,
             filters,
             emits,
+            pump,
+            outlet,
+            gauge,
         })
     }
 
@@ -525,6 +630,10 @@ impl MachineMix {
             recipes: self.recipes.clone(),
             filters: self.filters.clone(),
             emits: self.emits.clone(),
+            front: facing,
+            pump: self.pump,
+            outlet: self.outlet,
+            gauge: self.gauge,
         })
     }
 }

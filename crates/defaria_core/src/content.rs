@@ -61,8 +61,8 @@ pub use drops::ItemOutput;
 pub use feature::{Crown, Feature, Top, Tree, TreeForm};
 pub use kit::Kit;
 pub use machine::{
-    Emits, EnergySpec, FACING, ItemFilter, MAX_SLOTS, Machine, MachinePort, MachineRecipes,
-    SlotGroupSpec, TankSpec, resolve_face,
+    Emits, EnergySpec, FluidMover, Gauge, ItemFilter, MAX_SLOTS, Machine, MachinePort,
+    MachineRecipes, SlotGroupSpec, TankSpec, resolve_face,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use next::vines;

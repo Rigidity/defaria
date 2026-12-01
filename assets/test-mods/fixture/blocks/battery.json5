@@ -31,6 +31,7 @@
   weight: 2500,
   category: "machines",
   machine: {
+    facing: "facing",
     ports: [{ faces: ["front", "back"], network: "electric", role: "store" }],
     // Joules, and watts; see docs/decisions.md.
     energy: { capacity: 100000, max_in: 1000, max_out: 1000 },

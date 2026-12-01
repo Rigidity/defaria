@@ -23,8 +23,9 @@
   weight: 1500,
   category: "machines",
   // Blocks of fluid a second.
-  stats: { outlet_rate: 1 },
   machine: {
+    facing: "facing",
+    outlet: { rate: 1 },
     ports: [
       { faces: ["back", "left", "right", "up", "down"], network: "fluid", role: "input" },
     ],

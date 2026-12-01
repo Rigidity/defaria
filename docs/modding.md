@@ -1415,6 +1415,7 @@ machine does with what it holds.
   },
   // ...model and textures as for any block
   machine: {
+    facing: "facing",              // the property its front goes by
     ports: [
       { faces: ["back"], network: "electric", role: "consume" },
       { faces: ["up"], network: "item", role: "input", slots: "input" },
@@ -1440,12 +1441,13 @@ Every field is optional; `machine: {}` is a machine with nothing.
 - **`ports`**: each is one or more **`faces`** on one **`network`** kind
   (a [network kind](#networks) reference), with a **`role`**. Faces are
   sides (`up`, `down`, `north`, `south`, `east`, `west`), which turn with
-  the state's `rotate`, or sides relative to the block's `facing`
-  property (`front`, `back`, `left`, `right`): `front` is the side
-  `facing` names, and `left` and `right` are the machine's own, looking
-  out of its front (a machine facing up or down has west on its left).
-  A port with relative faces needs a `facing` property whose values are
-  all sides. A face has at most one port of each network kind, and
+  the state's `rotate`, or sides relative to the way the machine faces
+  (`front`, `back`, `left`, `right`): `front` is the side its
+  **`facing`** property names, and `left` and `right` are the machine's
+  own, looking out of its front (a machine facing up or down has west on
+  its left). A port with relative faces needs the machine's `facing`:
+  the name of a property whose values are all sides,
+  `machine: { facing: "facing", ... }`. A face has at most one port of each network kind, and
   conduits of that kind join the machine on it, and only there.
 - **Roles** say what a port does, and each solver takes its own (how
   items move is under [Networks](#networks)):
@@ -1817,22 +1819,32 @@ A broken pipe pours its share of its network (by volume) into its voxel,
 for flow to spread. A network's fluid is kept with its pipes in their
 block entities while their chunk isn't loaded.
 
-Machines meet the world's fluid through stats:
+Machines meet the world's fluid through a **`pump`** or an **`outlet`**,
+each `{ rate, tank }`: blocks of fluid a second, and the tank it fills
+or drains (left out, the machine's only tank). Both need the machine's
+`facing`: what's in front of it is the side that property names.
 
-- **`pump_rate`**: a pump. Each second it draws that many blocks of fluid
-  into its first tank, from the voxel in front of it (the side its
-  `facing` property names) and the fluid reached from there through
+- **`pump`**: each second it draws `rate` blocks of fluid into its tank,
+  from the voxel in front of it and the fluid reached from there through
   fluid and air, no higher than that voxel, up to 64 voxels and 8 blocks
   away: so it drains a pond's bed, not just the voxel in front.
-- **`outlet_rate`**: an outlet. Each second it pours that many blocks of
-  fluid from its first tank into the voxel in front of it, if that's air
-  or the same fluid, as much as fits, and flow spreads it.
+- **`outlet`**: each second it pours `rate` blocks of fluid from its
+  tank into the voxel in front of it, if that's air or the same fluid,
+  as much as fits, and flow spreads it.
 
-A machine with a `level` property, whose values are numbers from `0`,
-has it set to how full its first tank is (rounded up, so any fluid
-shows), and one with a `fluid` property to the fluid it holds, where the
-fluid's name (without its mod) is one of its values. The test mods'
-tank draws its sight glass from them:
+```json5
+// blocks/pump.json5 (in part)
+machine: { facing: "facing", pump: { rate: 1 }, tanks: { fluid: { capacity: 1 } }, ... },
+```
+
+A **`gauge`** shows a tank on the block: `{ tank, level, fluid }`
+names the tank (left out, the only one) and the properties it sets.
+`level`, whose values are numbers from `0`, is set to how full the tank
+is (rounded up, so any fluid shows); `fluid` to the fluid it holds,
+where the fluid's name (without its mod) is one of its values. Give
+either or both. A property called `level` or `fluid` on a machine
+without a gauge is only a property. The test mods' tank draws its sight
+glass from them:
 
 ```json5
 // blocks/tank.json5
@@ -1846,6 +1858,7 @@ variants: [
     textures: { side: { texture: "tank_level_{level}", materials: { fluid: "{fluid}" } } },
   },
 ],
+machine: { gauge: { level: "level", fluid: "fluid" }, ... },
 ```
 
 ## Networks
@@ -2462,8 +2475,8 @@ are in use; your own reloaded content waits until you leave.
 - A wire carrying more than it can doesn't burn out; it caps what the
   network moves. Wires lose nothing over distance, and there are no
   voltages.
-- A pump or outlet reaches only the world in front of it, and a tank
-  shows its first tank only.
+- A pump or outlet reaches only the world in front of it, and a machine
+  has at most one pump, one outlet and one gauge.
 - Items don't visibly travel along tubes; they jump from machine to
   machine.
 - Item ports can't be told apart by priority beyond inputs before stores.

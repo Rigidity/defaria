@@ -3,9 +3,9 @@
 //! them. Both go through [`Voxels`], so flow wakes around what they change,
 //! and nothing is made or lost.
 //!
-//! A machine is a pump if its block has a `pump_rate` stat, and an outlet
-//! if it has an `outlet_rate`, in blocks of fluid a second. Its front is
-//! its `facing` property, and it fills or drains its first tank.
+//! A machine is a pump if it has a `pump`, and an outlet if it has an
+//! `outlet`, each a rate in blocks of fluid a second and the tank it
+//! fills or drains. Its front is the side its `facing` property names.
 
 use std::collections::VecDeque;
 
@@ -27,16 +27,6 @@ pub const PUMP_REACH: usize = 64;
 /// How far (along the axes, added up) from the voxel in front of it a pump
 /// reaches.
 pub const PUMP_DISTANCE: i32 = 8;
-
-/// The side the block state's `facing` property names.
-pub fn front(content: &Content, state: BlockState) -> Option<Direction> {
-    let (_, value) = content
-        .state(state)
-        .values
-        .iter()
-        .find(|(name, _)| name == "facing")?;
-    Direction::from_name(value)
-}
 
 /// Draws up to `want` of fluid from the world into `tank`: from the voxel
 /// at `pos` (in front of the pump), and from the fluid reached from it
@@ -172,29 +162,33 @@ pub(super) fn run_pumps_and_outlets(
         let Some(state) = voxels.get(block.pos) else {
             continue;
         };
-        let info = content.state(state);
-        let (pump, outlet) = (info.stat("pump_rate"), info.stat("outlet_rate"));
-        if pump.is_none() && outlet.is_none() {
+        let Some(machine) = content.state(state).machine.as_deref() else {
+            continue;
+        };
+        if machine.pump.is_none() && machine.outlet.is_none() {
             continue;
         }
-        let Some(side) = front(&content, state) else {
+        let Some(side) = machine.front else {
             continue;
         };
-        let Some(tank) = tanks.0.first() else {
-            continue;
-        };
-        let mut tank = tank.clone();
         let target = block.pos + side.normal();
-        if let Some(rate) = pump {
-            let want = units_this_tick(&clock, rate as f64);
-            draw(&mut voxels, &content, target, want, &mut tank);
-        }
-        if let Some(rate) = outlet {
-            let want = units_this_tick(&clock, rate as f64);
-            pour(&mut voxels, &content, target, want, &mut tank);
-        }
-        if tanks.0[0] != tank {
-            tanks.0[0] = tank;
+        for (mover, pumps) in [(machine.pump, true), (machine.outlet, false)] {
+            let Some(mover) = mover else {
+                continue;
+            };
+            let Some(tank) = tanks.0.get(mover.tank) else {
+                continue;
+            };
+            let mut tank = tank.clone();
+            let want = units_this_tick(&clock, mover.rate as f64);
+            if pumps {
+                draw(&mut voxels, &content, target, want, &mut tank);
+            } else {
+                pour(&mut voxels, &content, target, want, &mut tank);
+            }
+            if tanks.0[mover.tank] != tank {
+                tanks.0[mover.tank] = tank;
+            }
         }
     }
 }
