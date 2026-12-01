@@ -247,10 +247,20 @@ fn cull_hidden_chunks(
     };
 }
 
-/// The loaded chunks' openings in a box around them, indexed directly.
+/// The loaded chunks' openings in a box around them, indexed directly by
+/// `x`, layer and `z`. Each height with a chunk loaded is a layer, and each
+/// run of heights between with none is one layer too, all open: the land
+/// is loaded under a player however high it flies, and the sky between
+/// shouldn't make the grid as tall.
 pub struct Grid {
+    /// The lowest `x` and `z`; `y` unused.
     min: IVec3,
+    /// Columns along `x`, layers, and columns along `z`.
     size: IVec3,
+    /// The lowest height of each layer, from the bottom up.
+    layers: Vec<i32>,
+    /// The highest height.
+    top: i32,
     /// Each chunk's openings, or `None` where none is loaded.
     cells: Vec<Option<ChunkOpenings>>,
 }
@@ -282,20 +292,37 @@ impl Grid {
     /// The grid of `chunks`, each a coordinate and its openings.
     pub fn of(chunks: impl Iterator<Item = (IVec3, ChunkOpenings)> + Clone) -> Self {
         let (mut min, mut max) = (IVec3::MAX, IVec3::MIN);
+        let mut heights = std::collections::BTreeSet::new();
         for (coord, _) in chunks.clone() {
             (min, max) = (min.min(coord), max.max(coord));
+            heights.insert(coord.y);
         }
         if min.x > max.x {
             return Self {
                 min: IVec3::ZERO,
                 size: IVec3::ZERO,
+                layers: Vec::new(),
+                top: 0,
                 cells: Vec::new(),
             };
         }
-        let size = max - min + IVec3::ONE;
+        // A layer at each height with chunks, and one starting just over
+        // each where the next isn't loaded.
+        let mut layers = Vec::new();
+        for &y in &heights {
+            if layers.last() != Some(&y) {
+                layers.push(y);
+            }
+            if y < max.y && !heights.contains(&(y + 1)) {
+                layers.push(y + 1);
+            }
+        }
+        let size = IVec3::new(max.x - min.x + 1, layers.len() as i32, max.z - min.z + 1);
         let mut grid = Self {
             min,
             size,
+            layers,
+            top: max.y,
             cells: vec![None; size.element_product() as usize],
         };
         for (coord, openings) in chunks {
@@ -305,8 +332,23 @@ impl Grid {
         grid
     }
 
+    /// The layer holding height `y`, if it's in the grid.
+    fn layer(&self, y: i32) -> Option<i32> {
+        let first = *self.layers.first()?;
+        if y < first || y > self.top {
+            return None;
+        }
+        Some(self.layers.partition_point(|&low| low <= y) as i32 - 1)
+    }
+
+    /// The index of the chunk at `coord`, by its layer.
     fn index(&self, coord: IVec3) -> Option<usize> {
-        let at = coord - self.min;
+        self.index_at(IVec3::new(coord.x, self.layer(coord.y)?, coord.z))
+    }
+
+    /// The index of the cell at `x`, layer and `z`.
+    fn index_at(&self, at: IVec3) -> Option<usize> {
+        let at = at - IVec3::new(self.min.x, 0, self.min.z);
         if at.cmplt(IVec3::ZERO).any() || at.cmpge(self.size).any() {
             return None;
         }
@@ -325,7 +367,15 @@ impl Grid {
     pub fn reach(&self, eye: IVec3) -> Reached<'_> {
         let mut entered = vec![0u8; self.cells.len()];
         let mut queue = VecDeque::new();
-        if let Some(i) = self.index(eye) {
+        // Walked by `x`, layer and `z`.
+        let Some(layer) = self.layer(eye.y) else {
+            return Reached {
+                grid: self,
+                entered,
+            };
+        };
+        let eye = IVec3::new(eye.x, layer, eye.z);
+        if let Some(i) = self.index_at(eye) {
             entered[i] = 1 << 6;
         }
         // Each step: the chunk, the face it was entered by (none for the
@@ -335,7 +385,7 @@ impl Grid {
             let open = match by {
                 None => ChunkOpenings::OPEN,
                 Some(_) => self
-                    .index(coord)
+                    .index_at(coord)
                     .and_then(|i| self.cells[i])
                     .unwrap_or(ChunkOpenings::OPEN),
             };
@@ -350,7 +400,7 @@ impl Grid {
                     continue;
                 }
                 let next = coord + *step;
-                let Some(i) = self.index(next) else {
+                let Some(i) = self.index_at(next) else {
                     continue;
                 };
                 let into = opposite(face);
@@ -405,6 +455,24 @@ mod tests {
         });
         assert!(reached.contains(&IVec3::new(7, 0, 0)));
         assert!(reached.contains(&IVec3::new(7, -2, 3)));
+    }
+
+    /// Land far below the camera, with nothing loaded between, is
+    /// reached through the gap, and the gap is one layer of the grid, not
+    /// a layer a height.
+    #[test]
+    fn a_gap_of_sky_is_one_layer() {
+        let land = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+        let camera = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 1000, z)));
+        let chunks: Vec<(IVec3, ChunkOpenings)> = land
+            .chain(camera)
+            .map(|c| (c, ChunkOpenings::OPEN))
+            .collect();
+        let grid = Grid::of(chunks.iter().copied());
+        assert_eq!(grid.size.y, 3, "land, the gap and the camera's");
+        let reached = grid.reach(IVec3::new(0, 1000, 0));
+        assert!(reached.get(IVec3::new(2, 0, -2)));
+        assert!(reached.get(IVec3::new(0, 0, 0)));
     }
 
     #[test]

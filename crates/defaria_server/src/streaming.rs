@@ -371,6 +371,10 @@ pub struct Chunks {
     centers: Vec<Center>,
     /// Where the land is in the chunk columns around them.
     bands: Bands,
+    /// Bands came in this frame, so the players' windows grew.
+    banded: bool,
+    /// The bands around every loader that draws are known.
+    bands_complete: bool,
     /// Chunks out of reach left to unload on later frames.
     waiting_to_unload: usize,
     /// Chunks were spawned this frame, so their light is still to settle:
@@ -415,6 +419,13 @@ impl Chunks {
     /// what the server sends its client.
     pub fn player_reaches(&self, reach: Reach, center: IVec3, chunk: IVec3, extra: i32) -> bool {
         reaches(reach, center, chunk, extra, &self.bands)
+    }
+
+    /// Whether where the land is came in this frame, so what players'
+    /// loaders load grew where they are: chunks already loaded (for
+    /// another loader) may be in their windows now.
+    pub fn banded(&self) -> bool {
+        self.banded
     }
 
     /// The chunks a player's loader in chunk `center` (with the settings'
@@ -617,9 +628,14 @@ fn plan_chunks(
             })
         });
     }
+    chunks.banded = banded;
     // The columns of land around each loader, and the ones next to them
-    // (diagonally too, so two more out on the circle), nearest first.
-    if let Some(source) = &source {
+    // (diagonally too, so two more out on the circle), nearest first:
+    // until they're all known, not every frame.
+    if let Some(source) = source
+        .as_ref()
+        .filter(|_| moved || banded || !chunks.bands_complete)
+    {
         let wanted: Vec<IVec2> = (chunks.centers.iter())
             .flat_map(|center| center.surface_columns(2))
             .collect();
@@ -628,6 +644,10 @@ fn plan_chunks(
     if !moved && !banded {
         return;
     }
+    let bands = &chunks.bands;
+    chunks.bands_complete = !bands.working()
+        && (chunks.centers.iter().filter(|center| center.drawn))
+            .all(|center| center.surface_columns(0).all(|column| bands.known(column)));
     let mut queue: Vec<IVec3> = (chunks.centers.iter())
         .flat_map(|center| window(center.reach, center.chunk, &chunks.bands))
         .collect();
@@ -993,11 +1013,7 @@ fn update_status(
         || chunks.ready.iter().any(|(c, _)| drawn(*c));
     // Nor until where the land is around them is known, so all of it is
     // in the plan.
-    let banding = || {
-        bands.working()
-            || (centers.iter().filter(|center| center.drawn))
-                .any(|center| center.surface_columns(0).any(|column| !bands.known(column)))
-    };
+    let banding = || !chunks.bands_complete;
     status.settled = !pending
         && chunks.waiting_to_unload == 0
         && !chunks.spawned_this_frame

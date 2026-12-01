@@ -600,6 +600,11 @@ fn send_chunks(
         } else {
             std::mem::take(&mut connection.waiting)
         };
+        // Where the land is came in: its chunks loaded already (for
+        // another loader) are this player's now too.
+        if !moved && streamed.banded() {
+            candidates.extend(streamed.player_window(reach, center));
+        }
         candidates.extend(
             added
                 .iter()
@@ -965,6 +970,68 @@ mod tests {
             matches!(message, ServerMessage::Settled(Some(_)))
         });
         (app, client, sent)
+    }
+
+    /// Chunks loaded already for another loader (a patch's) that are in
+    /// the land a player loads are sent to its client, though where the
+    /// land is was only known after it came: every chunk of the player's
+    /// window that's loaded has been sent once it's settled.
+    #[test]
+    fn land_loaded_already_is_sent_when_its_band_comes() {
+        use crate::streaming::{ChunkLoader, Chunks};
+        use defaria_core::streaming::{Reach, StreamingSettings};
+        let settings = StreamingSettings {
+            radius: 1,
+            above: 1,
+            below: 1,
+            surface: 4,
+            ..default()
+        };
+        let center = ChunkCoord::split(START_POSITION.floor().as_ivec3()).0.0;
+        let mut app = world_app(fixture().clone())
+            .plugins((
+                ServerNetPlugin,
+                BlockEntityPlugin,
+                InventoryPlugin,
+                HotbarPlugin,
+                GameModePlugin,
+                MiningPlugin,
+                UseActionPlugin,
+            ))
+            .resource(settings.clone())
+            .build();
+        // A patch beside where the player starts, over the land below.
+        for y in -4..=0 {
+            let at = ((center + IVec3::new(3, y * 2, 0)) * 16 + 8).as_vec3();
+            app.world_mut().spawn((
+                ChunkLoader::patch(Reach::round(1)),
+                Transform::from_translation(at),
+                GlobalTransform::from_translation(at),
+            ));
+        }
+        crate::testing::settle(&mut app);
+        let (mut client, server) = link();
+        app.world_mut().resource_mut::<Incoming>().0.push(Joining {
+            id: PlayerId([1; 32]),
+            name: "Tester".into(),
+            link: server,
+            in_process: false,
+        });
+        let sent = until(&mut app, &mut client, |message| {
+            matches!(message, ServerMessage::Settled(Some(_)))
+        });
+        let sent: HashSet<IVec3> = (sent.iter())
+            .filter_map(|message| match message {
+                ServerMessage::Chunk { coord, .. } => Some(coord.0),
+                _ => None,
+            })
+            .collect();
+        let map = app.world().resource::<ChunkMap>();
+        let window = (app.world().resource::<Chunks>()).player_window(settings.reach(), center);
+        let missing: Vec<IVec3> = (window.into_iter())
+            .filter(|&c| map.get(ChunkCoord(c)).is_some() && !sent.contains(&c))
+            .collect();
+        assert!(missing.is_empty(), "never sent: {missing:?}");
     }
 
     /// Updates the app until the client is sent a message `done` says is
