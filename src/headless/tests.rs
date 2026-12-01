@@ -222,7 +222,7 @@ fn timing_starts_over_after_each_report() {
 /// `memory` measures the loaded world: its chunks, their light and
 /// their meshes, which stay in the main world. A chunk filled with
 /// stone and dug back out to air through the game's edits is kept as
-/// one value again.
+/// one value again, once it's been left alone for a second.
 #[test]
 fn memory_measures_the_loaded_world() {
     let (mut app, exit) = run_game(
@@ -232,7 +232,7 @@ fn memory_measures_the_loaded_world() {
          fill 64 64 80 79 79 95 stone\n\
          wait 1\n\
          fill 64 64 80 79 79 95 air\n\
-         wait 2\n",
+         wait 62\n",
     );
     assert_eq!(exit, AppExit::Success);
     assert!(!app.world().resource::<ScriptRunner>().memory_report);
@@ -240,13 +240,14 @@ fn memory_measures_the_loaded_world() {
     assert!(memory.chunks > 100, "{memory}");
     // Chunks of one block or light throughout hold none.
     assert!(memory.air + memory.solid > 0, "{memory}");
-    let dense_blocks = memory.chunks - memory.air - memory.solid;
-    assert_eq!(memory.blocks, dense_blocks * 8192, "{memory}");
-    assert_eq!(
-        memory.light,
-        (memory.chunks - memory.even_light) * 8192,
-        "{memory}"
-    );
+    // The rest are a palette, left alone since they were lit: a quarter
+    // or less of the 8 KiB a dense chunk holds.
+    let mixed_blocks = memory.chunks - memory.air - memory.solid;
+    assert!(memory.blocks > 0, "{memory}");
+    assert!(memory.blocks * 4 <= mixed_blocks * 8192, "{memory}");
+    let mixed_light = memory.chunks - memory.even_light;
+    assert!(memory.light > 0, "{memory}");
+    assert!(memory.light * 4 <= mixed_light * 8192, "{memory}");
     assert_eq!(memory.uniform_dense, 0, "{memory}");
     assert_eq!(memory.uniform_dense_chunks, 0, "{memory}");
     assert!(memory.meshes > 0 && memory.mesh_bytes > 0, "{memory}");

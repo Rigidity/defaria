@@ -33,7 +33,7 @@ use super::{CHUNK_VOLUME, Chunk};
 use crate::light::ChunkLight;
 
 /// [`CHUNK_VOLUME`] values in [`Chunk::index_of`] order.
-#[derive(Reflect, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Reflect, Debug, Clone, serde::Serialize)]
 pub enum ChunkArray<T> {
     /// Every voxel has this value; nothing else is kept.
     Uniform(T),
@@ -50,7 +50,7 @@ const MOST_VALUES: usize = 256;
 
 /// Up to 256 values, and an index into them per voxel, packed `bits` (1,
 /// 2, 4 or 8) to a voxel in words, so none straddles two.
-#[derive(Reflect, Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Reflect, Debug, Clone, PartialEq)]
 pub struct Palette<T> {
     values: Vec<T>,
     bits: u8,
@@ -165,29 +165,74 @@ impl<T: Copy + PartialEq> Palette<T> {
     }
 }
 
+/// A palette as it's sent: its words as bytes, little-endian, so each
+/// takes the bytes it's kept in (postcard would write a `u64` as up to
+/// ten).
+#[derive(serde::Deserialize)]
+struct RawPalette<T> {
+    values: Vec<T>,
+    bits: u8,
+    #[serde(deserialize_with = "serde_bytes_vec::deserialize")]
+    words: Vec<u8>,
+}
+
+/// A `Vec<u8>` as one run of bytes rather than a sequence of them.
+mod serde_bytes_vec {
+    pub struct Bytes<'a>(pub &'a [u8]);
+
+    impl serde::Serialize for Bytes<'_> {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.serialize_bytes(self.0)
+        }
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("bytes")
+            }
+            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<Vec<u8>, E> {
+                Ok(v.to_vec())
+            }
+            fn visit_byte_buf<E: serde::de::Error>(self, v: Vec<u8>) -> Result<Vec<u8>, E> {
+                Ok(v)
+            }
+        }
+        d.deserialize_bytes(Visitor)
+    }
+}
+
+impl<T: serde::Serialize> serde::Serialize for Palette<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let words: Vec<u8> = self.words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let mut raw = serializer.serialize_struct("RawPalette", 3)?;
+        raw.serialize_field("values", &self.values)?;
+        raw.serialize_field("bits", &self.bits)?;
+        raw.serialize_field("words", &serde_bytes_vec::Bytes(&words))?;
+        raw.end()
+    }
+}
+
 /// Checked as it's read, since a chunk sent over the network is: a width
 /// that isn't 1, 2, 4 or 8, too few or too many words, too many values or
 /// an index past them would panic reading it.
 impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Palette<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de::Error;
-        #[derive(serde::Deserialize)]
-        struct Raw<T> {
-            values: Vec<T>,
-            bits: u8,
-            words: Vec<u64>,
-        }
-        let Raw {
+        let RawPalette {
             values,
             bits,
             words,
-        } = Raw::deserialize(deserializer)?;
+        } = RawPalette::deserialize(deserializer)?;
         if ![1, 2, 4, 8].contains(&bits) {
             return Err(D::Error::custom(format!(
                 "a palette of {bits} bits a voxel"
             )));
         }
-        if words.len() != Self::word_count(bits) {
+        if words.len() != Self::word_count(bits) * 8 {
             return Err(D::Error::custom("a palette with the wrong number of words"));
         }
         if values.is_empty() || values.len() > 1 << bits {
@@ -196,6 +241,9 @@ impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Palette<T> {
                 values.len()
             )));
         }
+        let words = (words.as_chunks::<8>().0.iter())
+            .map(|&bytes| u64::from_le_bytes(bytes))
+            .collect();
         let palette = Self {
             values,
             bits,
@@ -205,6 +253,32 @@ impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Palette<T> {
             return Err(D::Error::custom("a palette index past its values"));
         }
         Ok(palette)
+    }
+}
+
+/// Checked as it's read, as [`Palette`] is: a dense array of other than
+/// [`CHUNK_VOLUME`] values would panic reading it.
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for ChunkArray<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// [`ChunkArray`] as it's sent.
+        #[derive(serde::Deserialize)]
+        #[serde(rename = "ChunkArray")]
+        enum Raw<T> {
+            Uniform(T),
+            Palette(Palette<T>),
+            Dense(Vec<T>),
+        }
+        Ok(match Raw::deserialize(deserializer)? {
+            Raw::Uniform(value) => Self::Uniform(value),
+            Raw::Palette(palette) => Self::Palette(palette),
+            Raw::Dense(values) if values.len() == CHUNK_VOLUME => Self::Dense(values),
+            Raw::Dense(values) => {
+                return Err(serde::de::Error::custom(format!(
+                    "a chunk of {} values",
+                    values.len()
+                )));
+            }
+        })
     }
 }
 
@@ -232,8 +306,8 @@ impl<T: Copy + PartialEq> ChunkArray<T> {
     }
 
     /// Sets the value at an index, making the array dense if it was
-    /// uniform with another value or a palette without it (see the module
-    /// docs).
+    /// uniform or a palette, with a value other than the one there (see
+    /// the module docs).
     #[inline]
     pub fn set(&mut self, index: usize, value: T) {
         match self {
@@ -586,6 +660,15 @@ mod tests {
         assert!(broken(&|p| p.values.truncate(5)));
         assert!(broken(&|p| p.values.clear()));
         assert!(broken(&|p| p.values.extend([BlockState(99); 7])));
+        // Dense arrays need a chunk's worth.
+        let short = ChunkArray::Dense(vec![BlockState(1); 10]);
+        let decoded = crate::net::decode::<ChunkArray<BlockState>>(&crate::net::encode(&short));
+        assert!(decoded.is_err());
+        let full = ChunkArray::Dense(vec![BlockState(1); CHUNK_VOLUME]);
+        let decoded = crate::net::decode::<ChunkArray<BlockState>>(&crate::net::encode(&full));
+        assert_eq!(decoded, Ok(full));
+        // A palette is sent in about the bytes it's kept in.
+        assert!(bytes.len() <= array.heap_bytes() + 16, "{}", bytes.len());
     }
 
     #[test]

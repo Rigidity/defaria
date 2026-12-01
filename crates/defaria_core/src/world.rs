@@ -62,7 +62,8 @@ impl Plugin for WorldPlugin {
 /// Where the chunks left alone for a while since they changed are
 /// compacted (see [`ChunkArray::compact`] and
 /// [`chunk_array::QUIET_FRAMES`]), in [`Last`]. Systems that measure chunk
-/// storage go after it, to see this frame's edits compacted.
+/// storage go after it, to see the chunks that settled this frame
+/// compacted.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChunkCompaction;
 
