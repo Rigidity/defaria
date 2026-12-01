@@ -19,6 +19,8 @@ pub const MAX_TRUNK: i32 = 64;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Feature {
     Tree(Tree),
+    /// One block state, placed on the ground.
+    Block(BlockState),
 }
 
 /// A tree feature: what it's made of and the forms it grows in.
@@ -99,6 +101,9 @@ pub fn bake_feature(
 ) -> Result<Feature, String> {
     match def {
         FeatureDef::Tree(tree) => bake_tree(id, tree, namespace, content).map(Feature::Tree),
+        FeatureDef::Block(state) => {
+            block_state(&state.block, &state.properties, namespace, content).map(Feature::Block)
+        }
     }
 }
 

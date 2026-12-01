@@ -13,7 +13,10 @@ use super::{
     BlockState, Content, block_state,
     feature::{Feature, Tree},
     qualify,
-    schema::{KnotDef, PlanetDef, RingDef, StateDef, TreesDef},
+    schema::{
+        CellsDef, FeatureChoiceDef, GrowDef, KnotDef, PlacementDef, PlanetDef, RingDef, StateDef,
+        SurfaceDef,
+    },
     sky::{Sky, bake_sky},
 };
 
@@ -238,20 +241,6 @@ pub fn bake_planet(
             content.block_of(fluid).id
         ));
     }
-    let cover = def
-        .cover
-        .as_ref()
-        .map(|cover| {
-            if !(0.0..=1.0).contains(&cover.chance) {
-                return Err(format!("`cover.chance` of {}: it's 0 to 1", cover.chance));
-            }
-            Ok(Cover {
-                block: block_state(&cover.block, &cover.properties, namespace, content)
-                    .map_err(|error| format!("`cover.block`: {error}"))?,
-                per_thousand: (cover.chance * 1000.0).round() as u64,
-            })
-        })
-        .transpose()?;
     let s = &def.shape;
     let shape = Shape {
         height: height("shape.height", s.height)?,
@@ -268,11 +257,35 @@ pub fn bake_planet(
         cliff: height("shape.cliff", s.cliff)?,
         calm: s.calm.map(|calm| ring("shape.calm", calm)).transpose()?,
     };
-    let trees = def
-        .trees
-        .as_ref()
-        .map(|trees| bake_trees(trees, namespace, content))
-        .transpose()?;
+    let (mut cover, mut trees) = (None, None);
+    for (i, placed) in def.features.iter().enumerate() {
+        let at = |error: String| format!("`features` {}: {error}", i + 1);
+        match &placed.placement {
+            PlacementDef::Surface(surface) => {
+                if cover.is_some() {
+                    return Err(at(
+                        "the generator places one `surface` feature for now".into()
+                    ));
+                }
+                cover = Some(bake_cover(&placed.feature, surface, namespace, content).map_err(at)?);
+            }
+            PlacementDef::Cells(cells) => {
+                if trees.is_some() {
+                    return Err(at(
+                        "the generator places one `cells` placement for now".into()
+                    ));
+                }
+                let FeatureChoiceDef::Choices(grow) = &placed.feature else {
+                    return Err(at(
+                        "a `cells` placement chooses among features: give `feature` as a list of \
+                         `{ feature, from, to }`"
+                            .into(),
+                    ));
+                };
+                trees = Some(bake_trees(cells, grow, namespace, content).map_err(at)?);
+            }
+        }
+    }
     let kit = def
         .kit
         .as_ref()
@@ -305,29 +318,64 @@ pub fn bake_planet(
     })
 }
 
-fn bake_trees(def: &TreesDef, namespace: &str, content: &Content) -> Result<Trees, String> {
+/// A `surface` placement of a `block` feature: the cover.
+fn bake_cover(
+    feature: &FeatureChoiceDef,
+    def: &SurfaceDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<Cover, String> {
+    let FeatureChoiceDef::One(feature) = feature else {
+        return Err("a `surface` placement places one feature".into());
+    };
+    if !(0.0..=1.0).contains(&def.chance) {
+        return Err(format!("`placement.chance` of {}: it's 0 to 1", def.chance));
+    }
+    let id = qualify(feature, namespace)?;
+    let block = match content.feature(&id) {
+        Some(Feature::Block(block)) => *block,
+        Some(_) => {
+            return Err(format!(
+                "`{id}` isn't a `block` feature, which a `surface` placement places"
+            ));
+        }
+        None => return Err(format!("no feature `{id}`")),
+    };
+    Ok(Cover {
+        block,
+        per_thousand: (def.chance * 1000.0).round() as u64,
+    })
+}
+
+fn bake_trees(
+    def: &CellsDef,
+    grow: &[GrowDef],
+    namespace: &str,
+    content: &Content,
+) -> Result<Trees, String> {
     let cell = def.cell.min(MAX_CELL as u32 + 1) as i32;
     if !(2..=MAX_CELL).contains(&cell) {
         return Err(format!(
-            "`trees.cell` of {}: it's 2 to {MAX_CELL}",
+            "`placement.cell` of {}: it's 2 to {MAX_CELL}",
             def.cell
         ));
     }
-    if def.grow.is_empty() {
-        return Err("`trees.grow` is empty: name a tree to grow".into());
+    if grow.is_empty() {
+        return Err("`feature` is empty: name a tree to grow".into());
     }
     if !def.kinds.altitude.is_finite() || def.kinds.altitude <= 0.0 {
         return Err(format!(
-            "`trees.kinds.altitude` of {}: it's more than 0",
+            "`placement.kinds.altitude` of {}: it's more than 0",
             def.kinds.altitude
         ));
     }
-    let grow = (def.grow.iter().enumerate())
+    let grow = (grow.iter().enumerate())
         .map(|(i, grow)| {
-            let at = |error: String| format!("`trees.grow` {}: {error}", i + 1);
+            let at = |error: String| format!("`feature` {}: {error}", i + 1);
             let id = qualify(&grow.feature, namespace).map_err(at)?;
             let tree = match content.feature(&id) {
                 Some(Feature::Tree(tree)) => tree.clone(),
+                Some(_) => return Err(at(format!("`{id}` isn't a tree"))),
                 None => return Err(at(format!("no feature `{id}`"))),
             };
             for (name, bound) in [("from", grow.from), ("to", grow.to)] {
@@ -347,13 +395,13 @@ fn bake_trees(def: &TreesDef, namespace: &str, content: &Content) -> Result<Tree
         .collect::<Result<_, String>>()?;
     Ok(Trees {
         cell,
-        forests: noise("trees.forests", def.forests.scale, def.forests.octaves)?,
-        chance: curve("trees.forests.chance", &def.forests.chance)?,
+        forests: noise("placement.forests", def.forests.scale, def.forests.octaves)?,
+        chance: curve("placement.forests.chance", &def.forests.chance)?,
         clearing: def
             .clearing
-            .map(|clearing| ring("trees.clearing", clearing))
+            .map(|clearing| ring("placement.clearing", clearing))
             .transpose()?,
-        kinds: noise("trees.kinds", def.kinds.scale, def.kinds.octaves)?,
+        kinds: noise("placement.kinds", def.kinds.scale, def.kinds.octaves)?,
         altitude: def.kinds.altitude,
         strays: def.strays.into(),
         grow,
@@ -527,24 +575,26 @@ mod tests {
         }
     }
 
-    /// A planet growing no tree fails, and one leaving trees out loads.
+    /// A `cells` placement choosing among no trees fails, and a planet
+    /// with none loads, with no trees.
     #[test]
-    fn trees_name_a_tree_or_are_left_out() {
+    fn cells_choose_a_tree_or_are_left_out() {
         let text = planet_with("    cell", "6");
-        let start = text.find("    grow: [").unwrap();
-        let end = start + text[start..].find("    ],").unwrap() + "    ],".len();
-        let empty = format!("{}    grow: [],{}", &text[..start], &text[end..]);
+        let start = text.find("      feature: [").unwrap();
+        let end = start + text[start..].find("      ],").unwrap() + "      ],".len();
+        let empty = format!("{}      feature: [],{}", &text[..start], &text[end..]);
         let content = load(&empty);
         assert!(
             content
                 .errors
                 .iter()
-                .any(|e| e.ends_with("`trees.grow` is empty: name a tree to grow")),
+                .any(|e| e.ends_with("`feature` is empty: name a tree to grow")),
             "{:#?}",
             content.errors
         );
-        let start = text.find("  trees: {").unwrap();
-        let none = format!("{}}}\n", &text[..start]);
+        // Only the tufts: no `cells` placement, so no trees.
+        let start = text.find("    {\n      feature: [").unwrap();
+        let none = format!("{}  ],\n}}\n", &text[..start]);
         let mut content = load(&none);
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         content.set_planet("test:mine").unwrap();
@@ -575,21 +625,21 @@ mod tests {
                 "`sky.colors` 1: `color`: `blue` isn't a hex color",
             ),
             ("    day", "0", "`sky.day` of 0: it's 1 to 10000000 seconds"),
-            ("    cell", "1", "`trees.cell` of 1: it's 2 to 64"),
+            ("    cell", "1", "`placement.cell` of 1: it's 2 to 64"),
             (
                 "      { feature",
                 r#""fixture:nothing" }"#,
-                "`trees.grow` 1: no feature `fixture:nothing`",
+                "`features` 2: `feature` 1: no feature `fixture:nothing`",
             ),
             (
                 "      chance",
                 "[[NaN, 0, 0]]",
-                "`trees.forests.chance`: a knot's `x` of NaN: it's a number from -1048576 to 1048576",
+                "`placement.forests.chance`: a knot's `x` of NaN: it's a number from -1048576 to 1048576",
             ),
             (
                 "      chance",
                 "[[0, Infinity, 0]]",
-                "`trees.forests.chance`: a knot's `y` of inf: it's a number from -1048576 to 1048576",
+                "`placement.forests.chance`: a knot's `y` of inf: it's a number from -1048576 to 1048576",
             ),
             (
                 "    rock_line",
@@ -607,9 +657,24 @@ mod tests {
                 "`ground.depth` of 5000: it's 0 to 1024",
             ),
             (
-                "  cover",
-                r#"{ block: "fixture:tuft", chance: 1.5 }"#,
-                "`cover.chance` of 1.5: it's 0 to 1",
+                "    { feature",
+                r#""fixture:tuft", placement: { type: "surface", chance: 1.5 } }"#,
+                "`features` 1: `placement.chance` of 1.5: it's 0 to 1",
+            ),
+            (
+                "    { feature",
+                r#""fixture:tuft", placement: { type: "surface", chance: 0.5 } }, { feature: "fixture:tuft", placement: { type: "surface", chance: 0.5 } }"#,
+                "`features` 2: the generator places one `surface` feature for now",
+            ),
+            (
+                "        { feature",
+                r#""fixture:oak", form: 0.3 }"#,
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 68 column 35",
+            ),
+            (
+                "    { feature",
+                r#""fixture:tuft", placement: { type: "cells", cell: 6, forests: { scale: 1, octaves: 1, chance: [] }, kinds: { scale: 1, octaves: 1, altitude: 1 } } }"#,
+                "a `cells` placement chooses among features: give `feature` as a list of `{ feature, from, to }`",
             ),
             (
                 "    calm",
@@ -619,32 +684,32 @@ mod tests {
             (
                 "    clearing",
                 "{ radius: NaN, edge: 24 }",
-                "`trees.clearing`: `radius` is 0 or more, and `edge` more than 0",
+                "`placement.clearing`: `radius` is 0 or more, and `edge` more than 0",
             ),
             (
                 "    kinds",
                 "{ scale: 300, octaves: 2, altitude: 0 }",
-                "`trees.kinds.altitude` of 0: it's more than 0",
+                "`placement.kinds.altitude` of 0: it's more than 0",
             ),
             (
                 "    kinds",
                 "{ scale: 300, octaves: 0, altitude: 80 }",
-                "`trees.kinds.octaves` of 0: it's 1 to 8",
+                "`placement.kinds.octaves` of 0: it's 1 to 8",
             ),
             (
                 "      { feature",
                 r#""fixture:oak", from: 0.5, to: 0.2 }"#,
-                "`trees.grow` 1: `from` 0.5 isn't below `to` 0.2",
+                "`features` 2: `feature` 1: `from` 0.5 isn't below `to` 0.2",
             ),
             (
                 "      { feature",
                 r#""fixture:oak", from: NaN }"#,
-                "`trees.grow` 1: `from` isn't a number",
+                "`features` 2: `feature` 1: `from` isn't a number",
             ),
             (
                 "    kinds",
                 "{ scale: 0.5, octaves: 2, altitude: 80 }",
-                "`trees.kinds.scale` of 0.5: it's 1 to 1048576",
+                "`placement.kinds.scale` of 0.5: it's 1 to 1048576",
             ),
             (
                 "    hills",

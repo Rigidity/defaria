@@ -28,8 +28,8 @@ assets/mods/<folder>/
   networks/          kinds of network conduits form
   recipes/           what recipes take and make, and who makes them
   reactions/         what fluids do where they meet
-  features/          things the terrain generator puts in the world: trees
-  planets/           worlds: their ground, seas, land, trees and sky
+  features/          things the terrain generator puts in the world: blocks and trees
+  planets/           worlds: their ground, seas, land, sky, and the features they place
   kits/              what a new player starts with
   stats/             survival stats beside health
   scripts/           Luau scripts, see scripting.md
@@ -2136,9 +2136,11 @@ tells the clients that join which planet its world is on.
     shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
   },
   sea: { fluid: { block: "water" }, level: 12, area: 16777216 },
-  cover: { block: "tuft", chance: 0.08 },  // optional
   shape: { ... },                   // below
-  trees: { ... },                   // optional, below
+  features: [                       // optional: what's placed on the land, below
+    { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
+    { feature: [{ feature: "oak" }], placement: { type: "cells", ... } },
+  ],
 }
 ```
 
@@ -2159,9 +2161,24 @@ a block of water moves it a sixteen-millionth of a block). Fluid below
 where the sea stands, anywhere from its level now to `sea.level`, rises
 to it, and fluid above falls to it, so the sea in voxels stays where it
 was generated however its level moves, and a cut breached from it fills
-to its level now. The
-`cover` grows on a share of the `top`'s columns (`chance`, 0 to 1, to a
-thousandth), standing in the voxel above it.
+to its level now.
+
+### Placing features
+
+A planet's **`features`** list what the generator places on the land,
+each a `feature` (from [`features/`](#features)) and a `placement`
+saying where, by its `type`:
+
+- **`surface`**: a `block` feature, on a share of the `top`'s columns
+  (`chance`, 0 to 1, to a thousandth), standing in the voxel above it:
+  the tufts of grass on the base game's plains.
+- **`cells`**: trees, one to a cell of a grid where noise says so (see
+  [Trees](#trees)). Its `feature` is a list of trees to choose among,
+  each `{ feature, from, to }`.
+
+For now the generator places one `surface` feature and one `cells`
+placement on a planet; more of either is an error. Ore veins (#306)
+will add a placement by depth.
 
 ### Days and the sky
 
@@ -2255,42 +2272,54 @@ alone; the rest fades in over the next `edge` blocks. A ring like this
 
 ### Trees
 
-The world is split into square cells, each growing at most one tree,
-somewhere inside it. Everything about a tree comes from the world's seed
-and its cell, so trees cross chunk borders whole.
+A `cells` placement splits the world into square cells, each growing at
+most one tree, somewhere inside it. Everything about a tree comes from
+the world's seed and its cell, so trees cross chunk borders whole.
 
 ```json5
-trees: {
-  cell: 6,                          // 2 to 64 blocks
-  forests: {
-    scale: 160, octaves: 3,
-    // The noise to the chance a cell grows a tree.
-    chance: [[-0.45, 0, 0], [-0.25, 0.05, 0], [0.05, 0.05, 0], [0.35, 0.85, 0]],
-  },
-  clearing: { radius: 40, edge: 24 },  // optional: none where players start
-  kinds: { scale: 300, octaves: 2, altitude: 80 },
-  strays: 8,                        // optional: one in 8 is any of `grow` (0, the default: none)
-  grow: [
+{
+  feature: [
     { feature: "oak", from: -0.25, to: 0.3 },
     { feature: "birch", to: -0.25 },
     { feature: "spruce", from: 0.3 },
   ],
+  placement: {
+    type: "cells",
+    cell: 6,                        // 2 to 64 blocks
+    forests: {
+      scale: 160, octaves: 3,
+      // The noise to the chance a cell grows a tree.
+      chance: [[-0.45, 0, 0], [-0.25, 0.05, 0], [0.05, 0.05, 0], [0.35, 0.85, 0]],
+    },
+    clearing: { radius: 40, edge: 24 },  // optional: none where players start
+    kinds: { scale: 300, octaves: 2, altitude: 80 },
+    strays: 8,                      // optional: one in 8 is any of the trees (0, the default: none)
+  },
 }
 ```
 
 Trees grow only on the `top`. Which one grows is picked by the `kinds`
 noise (-1 to 1) plus 1 for every `altitude` blocks (more than 0) the
-ground is above `shape.height`: the first in `grow` whose range holds
+ground is above `shape.height`: the first in `feature` whose range holds
 the pick (`from` included, `to` not; either can be left out) grows,
 and where none does, no tree grows. Each is a tree feature (below).
 Where two trees meet, a trunk goes through leaves and the first tree
-keeps a voxel they both want; leaves fill only air and the `cover`, and
+keeps a voxel they both want; leaves fill only air and the `surface`
+feature, and
 nothing goes into the ground or the sea.
 
 ## Features
 
 `features/<name>.json5`: something the terrain generator puts in the
-world, which a planet names. Trees, for now:
+world, which a planet places (see [Placing features](#placing-features)),
+by its `type`: a `block`, or a `tree`.
+
+```json5
+// features/tuft.json5: a block state, as a planet's ground names them
+{ type: "block", block: "tuft" }
+```
+
+A tree:
 
 ```json5
 // features/oak.json5
