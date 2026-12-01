@@ -6,6 +6,7 @@ click 70 140   # Materials (8)
 wait 2
 click 70 161   # the first material, birch
 wait 2
+expect-open defaria/materials/birch.json5
 screenshot target/scenarios/editor/click/material.png
 wait 1
 print
