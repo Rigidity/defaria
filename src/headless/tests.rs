@@ -24,6 +24,7 @@ mod multiplayer;
 mod player_save;
 mod prediction;
 mod quests;
+mod respawn_point;
 mod script;
 mod script_channel;
 mod server_list;

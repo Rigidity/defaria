@@ -1,0 +1,205 @@
+use std::time::Duration;
+
+use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy};
+
+use defaria_core::{
+    block_edit::Hit,
+    content::{BlockState, block, fixture},
+    game_mode::GameMode,
+    net::{ClientLink, ClientMessage, link},
+    physics::Body,
+    player::player,
+    use_action::{Use, UseActionPlugin},
+};
+
+use super::*;
+use crate::{
+    server::PlayerInputs,
+    spawn::SpawnPlugin,
+    stats::{Dead, StatsPlugin, set_health},
+    testing::world_app,
+};
+
+/// Where the tests' respawn block stands, on a stone floor.
+const POINT: IVec3 = IVec3::new(8, 31, 8);
+
+fn app() -> App {
+    let mut app = world_app(fixture().clone())
+        .plugins((
+            UseActionPlugin,
+            StatsPlugin,
+            SpawnPlugin,
+            RespawnPointPlugin,
+        ))
+        .resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )))
+        .build();
+    let mut voxels = vec![];
+    for y in POINT.y - 1..POINT.y + 10 {
+        for x in 6..11 {
+            for z in 6..11 {
+                let state = if y == POINT.y - 1 {
+                    block("stone")
+                } else {
+                    BlockState::AIR
+                };
+                voxels.push((IVec3::new(x, y, z), state));
+            }
+        }
+    }
+    voxels.push((POINT, block("bedroll")));
+    set(&mut app, &voxels);
+    app
+}
+
+fn set(app: &mut App, voxels: &[(IVec3, BlockState)]) {
+    let voxels = voxels.to_vec();
+    app.world_mut()
+        .run_system_once(move |mut world: Voxels| {
+            for &(pos, state) in &voxels {
+                assert!(world.set(pos, state), "{pos} isn't loaded");
+            }
+        })
+        .unwrap();
+    app.update();
+}
+
+fn spawn_player(app: &mut App) -> (Entity, ClientLink) {
+    let (client, server) = link();
+    let feet = POINT.as_dvec3() + DVec3::new(1.5, 0.0, 0.5);
+    let player = app
+        .world_mut()
+        .spawn((
+            Name::new("Ada"),
+            player(feet, Look::default()),
+            GameMode::Survival,
+            Connection::new(server),
+            PlayerInputs::new(true),
+        ))
+        .id();
+    app.update();
+    (player, client)
+}
+
+fn use_block(app: &mut App, player: Entity, pos: IVec3, sneak: bool) {
+    app.world_mut()
+        .entity_mut(player)
+        .insert(UseAction(Some(Use {
+            eyes: Transform::default(),
+            target: Some(Hit {
+                block: pos,
+                normal: IVec3::Y,
+                shape_box: 0,
+                at: Vec3::new(0.5, 1.0, 0.5),
+            }),
+            sneak,
+        })));
+    app.update();
+}
+
+fn told(client: &mut ClientLink, text: &str) -> bool {
+    (client.receive().iter())
+        .any(|message| matches!(message, ServerMessage::Chat(line) if line.text.contains(text)))
+}
+
+/// Kills the player and has them ask to respawn, then steps a while.
+fn die_and_respawn(app: &mut App, player: Entity) {
+    set_health(app.world_mut(), player, 0.0).unwrap();
+    app.update();
+    assert!(app.world().get::<Dead>(player).is_some());
+    app.world_mut()
+        .get_mut::<Connection>(player)
+        .unwrap()
+        .set_inbox(vec![ClientMessage::Respawn]);
+    app.update();
+    app.world_mut()
+        .get_mut::<Connection>(player)
+        .unwrap()
+        .set_inbox(vec![]);
+    for _ in 0..10 {
+        app.update();
+    }
+}
+
+#[test]
+fn using_the_block_sets_the_respawn_point_and_respawning_comes_back_to_it() {
+    let mut app = app();
+    let (player, mut client) = spawn_player(&mut app);
+    use_block(&mut app, player, POINT, false);
+    assert_eq!(
+        app.world().get::<RespawnPoint>(player),
+        Some(&RespawnPoint(POINT))
+    );
+    assert!(
+        app.world().get::<UseAction>(player).unwrap().0.is_none(),
+        "claimed"
+    );
+    assert!(told(&mut client, "Respawn point set"));
+    use_block(&mut app, player, POINT, false);
+    assert!(told(&mut client, "already"));
+
+    die_and_respawn(&mut app, player);
+    let world = app.world();
+    assert!(world.get::<Dead>(player).is_none());
+    assert!(
+        world.get::<CheckingRespawnPoint>(player).is_none(),
+        "checked"
+    );
+    assert!(
+        world.get::<PlaceOnGround>(player).is_none(),
+        "on the ground"
+    );
+    let feet = world.get::<Body>(player).unwrap().position;
+    // On the bedroll, 3/16 high.
+    assert_eq!(
+        feet,
+        POINT.as_dvec3() + DVec3::new(0.5, 0.1875, 0.5),
+        "on top of it"
+    );
+    assert_eq!(
+        world.get::<RespawnPoint>(player),
+        Some(&RespawnPoint(POINT))
+    );
+}
+
+#[test]
+fn sneaking_or_other_blocks_dont_set_it() {
+    let mut app = app();
+    let (player, _client) = spawn_player(&mut app);
+    use_block(&mut app, player, POINT, true);
+    assert!(app.world().get::<RespawnPoint>(player).is_none());
+    use_block(&mut app, player, POINT - IVec3::Y, false);
+    assert!(app.world().get::<RespawnPoint>(player).is_none());
+    assert!(
+        app.world().get::<UseAction>(player).unwrap().0.is_some(),
+        "left for placing"
+    );
+}
+
+#[test]
+fn a_point_whose_block_is_gone_is_forgotten_for_the_start() {
+    let mut app = app();
+    let (player, mut client) = spawn_player(&mut app);
+    use_block(&mut app, player, POINT, false);
+    set(&mut app, &[(POINT, BlockState::AIR)]);
+    client.receive();
+    die_and_respawn(&mut app, player);
+    let world = app.world();
+    assert!(world.get::<RespawnPoint>(player).is_none(), "forgotten");
+    assert!(world.get::<CheckingRespawnPoint>(player).is_none());
+    let (start, _) = start_pose();
+    let feet = world.get::<Body>(player).unwrap().position;
+    assert_eq!(feet.xz(), start.xz(), "where players start");
+    assert!(told(&mut client, "respawn point is gone"));
+}
+
+#[test]
+fn a_player_with_no_point_respawns_at_the_start() {
+    let mut app = app();
+    let (player, _client) = spawn_player(&mut app);
+    die_and_respawn(&mut app, player);
+    let (start, _) = start_pose();
+    let feet = app.world().get::<Body>(player).unwrap().position;
+    assert_eq!(feet.xz(), start.xz());
+}

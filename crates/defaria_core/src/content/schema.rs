@@ -554,6 +554,11 @@ pub struct BlockDef {
     /// which keeps the items.
     #[serde(default)]
     pub grave: bool,
+    /// Using it (right click, without Shift) makes it the player's respawn
+    /// point: they come back on top of it when they die, while it stands.
+    /// A bed.
+    #[serde(default)]
+    pub respawn: bool,
     /// The script whose hooks run for it (`on_use`, `on_placed`,
     /// `on_broken`, `on_neighbour_changed`, `on_random_tick`): a script id,
     /// `"name"` for this mod's `scripts/name.luau`. See `docs/scripting.md`.

@@ -1,0 +1,13 @@
+// A bedroll: using it (right click) makes it where you come back when you
+// die, while it stands. Placeholder look, from the log's side in a
+// woollen red, until it has art of its own.
+{
+  name: "Bedroll",
+  description: "Sets where you come back when you die",
+  model: "bedroll",
+  textures: { all: "bedroll" },
+  respawn: true,
+  hardness: 0.5,
+  weight: 3000,
+  category: "tools",
+}

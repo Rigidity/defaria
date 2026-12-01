@@ -1545,6 +1545,25 @@ everything.
 It gets a block entity, which keeps what it holds. A shape can't be
 made of it.
 
+### Respawn points
+
+A block with `respawn: true` is a bed: using it (right click, without
+Shift) makes it the player's respawn point, saved with the player. When
+they die, they come back on top of it, as long as it's still there
+(checked once its chunk has loaded); if it's gone, they come back where
+new players start, and forget it.
+
+```json5
+{
+  name: "Bedroll",
+  model: "bedroll",
+  textures: { all: "bedroll" },
+  respawn: true,
+}
+```
+
+A shape can't be made of it.
+
 ### Scripts
 
 `script` names a [Luau script](scripting.md) whose hooks run for the

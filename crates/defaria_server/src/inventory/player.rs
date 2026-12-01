@@ -22,6 +22,7 @@ use defaria_core::inventory::{
 
 use crate::{
     crafting::{CraftingQueue, give_back},
+    respawn_point::RespawnPoint,
     save::player::{
         self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
         SavedStack,
@@ -132,6 +133,9 @@ fn equip_new_player(
     ));
     // Over the empty log every player is given (`quest`).
     player.insert(saved.quests.clone());
+    if let Some(point) = saved.respawn {
+        player.insert(RespawnPoint(IVec3::from_array(point)));
+    }
     if stats.is_dead() {
         let name = ids.get(entity).ok().and_then(|(_, name)| name);
         player.insert(Dead::saved(name));
@@ -247,6 +251,7 @@ pub fn save(
         stats: default(),
         script_data: default(),
         quests: default(),
+        respawn: None,
     }
 }
 
@@ -264,11 +269,26 @@ type Saved<'a> = (
     Option<&'a PlaceOnGround>,
     Option<&'a PlayerScriptData>,
     Option<&'a QuestLog>,
+    Option<&'a RespawnPoint>,
 );
 
 /// A player's file, as they are now.
 fn saved_player(
-    (_, name, inventory, hotbar, active, mode, body, crafting, stats, placing, script_data, quests): Saved,
+    (
+        _,
+        name,
+        inventory,
+        hotbar,
+        active,
+        mode,
+        body,
+        crafting,
+        stats,
+        placing,
+        script_data,
+        quests,
+        respawn,
+    ): Saved,
     content: &Content,
 ) -> PlayerFile {
     // What's queued isn't saved: what it took is, as if it were cancelled.
@@ -291,6 +311,7 @@ fn saved_player(
         stats: stats.map(Stats::values).unwrap_or_default(),
         script_data: script_data.map(|data| data.0.clone()).unwrap_or_default(),
         quests: quests.cloned().unwrap_or_default(),
+        respawn: respawn.map(|point| point.0.to_array()),
         ..save(&inventory, hotbar, *active, *mode, content)
     }
 }
@@ -578,6 +599,7 @@ mod tests {
             stats: default(),
             script_data: default(),
             quests: default(),
+            respawn: None,
         };
         let (inventory, hotbar, active) = load(&saved, content);
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));

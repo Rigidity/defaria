@@ -1,0 +1,7 @@
+// The bedroll, until it has art of its own: the log side's grain in a
+// woollen red.
+{
+  layers: [
+    { image: "log_side", palette: ["#4a1a1c", "#6b2427", "#8c3033", "#a8403f", "#bd5650", "#cf6d64"] },
+  ],
+}

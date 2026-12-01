@@ -27,8 +27,8 @@ use defaria_core::{
 /// container (`fluid` on a stack); 3 moved the file to `players/<id>.json5`
 /// and added the name and position; 4 added which way they looked; 5
 /// added their stats; 6 what scripts keep for them; 7 a unique item's
-/// data; 8 their quests.
-pub const PLAYER_FORMAT: u32 = 8;
+/// data; 8 their quests; 9 their respawn point.
+pub const PLAYER_FORMAT: u32 = 9;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -71,6 +71,10 @@ pub struct PlayerFile {
     /// The quests they've done, and how far the goals of those open are.
     #[serde(default, skip_serializing_if = "QuestLog::is_empty")]
     pub quests: QuestLog,
+    /// The block they come back to when they die, while it stands, if
+    /// they've set one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub respawn: Option<[i32; 3]>,
 }
 
 /// Where a saved player was: their feet, whether they were flying and
@@ -306,6 +310,7 @@ mod tests {
                 done: ["fixture:waystone".to_string()].into(),
                 progress: [("fixture:gather".to_string(), vec![1, 3])].into(),
             },
+            respawn: Some([4, -70, 1_000_000]),
         };
         write(&folder, id, &file).unwrap();
         assert_eq!(read(&folder, id), Ok(Some(file)));

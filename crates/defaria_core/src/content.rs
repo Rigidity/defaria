@@ -558,6 +558,8 @@ pub struct Block {
     pub loads_chunks: Option<crate::streaming::Reach>,
     /// Whether it's a gravestone (see [`Content::grave`]).
     pub grave: bool,
+    /// Whether using it sets the player's respawn point.
+    pub respawn: bool,
     /// The id of the script whose hooks run for it.
     pub script: Option<String>,
     /// What it must rest on, and on which side, if it needs support (see
@@ -1299,12 +1301,20 @@ impl Content {
         self.block_of(state).grave
     }
 
+    /// Whether using `state` sets the player's respawn point.
+    pub fn is_respawn(&self, state: BlockState) -> bool {
+        self.block_of(state).respawn
+    }
+
     /// Whether using `state` (right click, without Shift) is the block's,
-    /// before what's in hand: a machine with a screen opens it, and a
-    /// gravestone gives back what it holds. (A scripted block's `on_use`
-    /// is the scripts'.)
+    /// before what's in hand: a machine with a screen opens it, a
+    /// gravestone gives back what it holds, and a respawn block sets the
+    /// player's respawn point. (A scripted block's `on_use` is the
+    /// scripts'.)
     pub fn opens_on_use(&self, state: BlockState) -> bool {
-        self.machine(state).is_some_and(crate::machine::has_screen) || self.is_grave(state)
+        self.machine(state).is_some_and(crate::machine::has_screen)
+            || self.is_grave(state)
+            || self.is_respawn(state)
     }
 
     /// The block `state` is a state of.
