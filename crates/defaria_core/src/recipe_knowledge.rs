@@ -209,7 +209,8 @@ mod tests {
         assert!(!back.carry(content, &inventory), "already carried");
         // A log of a wood no mod has stands for nothing, not the default.
         let mut gone = RecipeKnowledge::default();
-        gone.carried.insert("fixture:log[wood=fixture:nowhere]".to_owned());
+        gone.carried
+            .insert("fixture:log[wood=fixture:nowhere]".to_owned());
         assert!(!gone.known(content).contains(OAK_STICKS));
         assert!(gone.carry(content, &inventory), "a real oak log is new");
     }
