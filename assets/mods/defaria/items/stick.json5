@@ -1,5 +1,5 @@
-// A stick of any wood. It does nothing yet; it will be a part to make
-// things from.
+// A stick of any wood: a part to make things from, and kindling for a
+// furnace.
 {
   name: "{wood} Stick",
   properties: { wood: { materials: "#wood", default: "oak" } },
@@ -8,4 +8,6 @@
   // A tenth of a block of the wood.
   weight: { base: 0.1, materials: { wood: 1 } },
   category: "materials",
+  // Seconds it burns in a furnace.
+  stats: { fuel: 2.5 },
 }

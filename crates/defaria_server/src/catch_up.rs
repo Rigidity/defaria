@@ -5,8 +5,8 @@
 //! what they hold alone make up the network ticks they missed in one go,
 //! by the same rules they run by while loaded, a tick at a time: recipe
 //! machines run their recipes on their inputs, tanks and own energy
-//! buffer, generators fill their buffer and machines that use energy pay
-//! from it. So a far furnace without a chunk loader has its ingots when
+//! buffer, generators fill their buffer (burning their fuel, if they burn
+//! it) and machines that use energy pay from it. So a far furnace without a chunk loader has its ingots when
 //! the player comes back. What the time made up is capped
 //! ([`CatchUpSettings::max_seconds`]), so a chunk loaded after weeks
 //! doesn't stall a frame.
@@ -39,9 +39,9 @@ use bevy::prelude::*;
 
 use defaria_core::{
     block_entity::{BlockEntityPart, SavedPart},
-    content::Content,
+    content::{Burns, Content},
     day::WorldTime,
-    machine::{EnergyBuffer, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, Slots, Tanks},
     network::TICKS_PER_SECOND,
     recipe::{RecipeProgress, RecipeStatus},
     script::hook::{ON_CATCH_UP, ON_RECIPE_FINISHED, ON_TICK},
@@ -51,6 +51,7 @@ use defaria_core::{
 use crate::{
     block_edit::DropRng,
     block_entity::{BlockEntity, BlockEntityChanged, BlockEntitySystems, SavedParts},
+    burner::{burn, wants_energy, would_burn},
     machine::Ports,
     network::{NetworkSystems, per_tick},
     recipe::{Holdings, step},
@@ -144,6 +145,7 @@ type MachineParts<'a> = (
     Option<&'a mut Slots>,
     Option<&'a mut Tanks>,
     Option<&'a mut EnergyBuffer>,
+    Option<&'a mut Burning>,
     Option<&'a Ports>,
     &'a mut SavedParts,
 );
@@ -170,7 +172,7 @@ fn catch_up(
             continue;
         };
         for &child in children.into_iter().flatten() {
-            let Ok((block, progress, slots, tanks, energy, ports, mut saved)) =
+            let Ok((block, progress, slots, tanks, energy, burning, ports, mut saved)) =
                 machines.get_mut(child)
             else {
                 continue;
@@ -202,14 +204,19 @@ fn catch_up(
             if machine.pump.is_some() || machine.outlet.is_some() || machine.emits.is_some() {
                 continue;
             }
-            let (mut progress, mut slots, mut tanks, mut energy) = (progress, slots, tanks, energy);
+            let (mut progress, mut slots, mut tanks, mut energy, mut burning) =
+                (progress, slots, tanks, energy, burning);
+            let burner = machine.burns.zip(burning.as_deref_mut());
             run_alone(
                 &content,
                 missed,
-                progress.as_deref_mut(),
-                slots.as_deref_mut(),
-                tanks.as_deref_mut(),
-                energy.as_deref_mut(),
+                Alone {
+                    progress: progress.as_deref_mut(),
+                    slots: slots.as_deref_mut(),
+                    tanks: tanks.as_deref_mut(),
+                    energy: energy.as_deref_mut(),
+                    burner,
+                },
                 &mut rng.0,
             );
             // After this frame's changes were noted, and maybe just before
@@ -219,6 +226,7 @@ fn catch_up(
             resave(saved, slots.as_deref(), &content);
             resave(saved, tanks.as_deref(), &content);
             resave(saved, energy.as_deref(), &content);
+            resave(saved, burning.as_deref(), &content);
             changed.write(BlockEntityChanged { pos: block.pos });
         }
     }
@@ -244,21 +252,32 @@ fn resave<P: BlockEntityPart>(
     }
 }
 
+/// A machine's parts, for [`run_alone`]: each it has.
+#[derive(Default)]
+pub struct Alone<'a> {
+    pub progress: Option<&'a mut RecipeProgress>,
+    pub slots: Option<&'a mut Slots>,
+    pub tanks: Option<&'a mut Tanks>,
+    pub energy: Option<&'a mut EnergyBuffer>,
+    /// What it burns, and what's burning, if it burns fuel.
+    pub burner: Option<(Burns, &'a mut Burning)>,
+}
+
 /// Runs a machine alone for `ticks` network ticks, as it would have run
-/// loaded: each tick, a generator fills its buffer, a machine that uses
-/// energy pays for the tick, and a recipe machine runs its recipe
-/// ([`step`]). A recipe that can't go on is tried again only once its
-/// energy has changed, the one thing that could let it, so a machine
-/// that's run out of inputs costs little however long it missed.
-pub fn run_alone(
-    content: &Content,
-    ticks: u64,
-    progress: Option<&mut RecipeProgress>,
-    slots: Option<&mut Slots>,
-    tanks: Option<&mut Tanks>,
-    energy: Option<&mut EnergyBuffer>,
-    rng: &mut u64,
-) {
+/// loaded: each tick, a generator fills its buffer, a machine that burns
+/// fuel burns it ([`burn`]), a machine that uses energy pays for the
+/// tick, and a recipe machine runs its recipe ([`step`]). A recipe that
+/// can't go on is tried again only once its energy has changed, the one
+/// thing that could let it, so a machine that's run out of inputs costs
+/// little however long it missed.
+pub fn run_alone(content: &Content, ticks: u64, parts: Alone, rng: &mut u64) {
+    let Alone {
+        progress,
+        slots,
+        tanks,
+        energy,
+        burner,
+    } = parts;
     let mut holdings = Holdings {
         slots: slots.as_deref().cloned(),
         tanks: tanks.as_deref().cloned(),
@@ -266,9 +285,22 @@ pub fn run_alone(
         ..default()
     };
     let mut recipe = progress.as_deref().cloned();
+    let (burns, mut burning) = match burner {
+        Some((burns, burning)) => (Some(burns), Some(burning)),
+        None => (None, None),
+    };
     // The energy a stuck recipe was last tried with.
     let mut stuck: Option<u64> = None;
     for tick in 0..ticks {
+        if let (Some(burns), Some(burning), Some(slots), Some(buffer)) = (
+            burns,
+            burning.as_deref_mut(),
+            &mut holdings.slots,
+            &mut holdings.energy,
+        ) {
+            let wants = wants_energy(content, recipe.as_ref());
+            burn(content, burns, burning, slots, buffer, wants);
+        }
         if let Some(buffer) = &mut holdings.energy {
             if buffer.generate > 0 && buffer.room() > 0 {
                 buffer.fill(per_tick(buffer.generate, tick));
@@ -280,6 +312,15 @@ pub fn run_alone(
                 }
             }
         }
+        // Fuel that would burn on the next tick, which goes on with
+        // nothing else happening.
+        let burning_on = match (burns, burning.as_deref(), &holdings.slots, &holdings.energy) {
+            (Some(burns), Some(burning), Some(slots), Some(buffer)) => {
+                let wants = wants_energy(content, recipe.as_ref());
+                would_burn(content, burns, burning, slots, buffer, wants)
+            }
+            _ => false,
+        };
         let stored = holdings.energy.map_or(0, |buffer| buffer.stored);
         if let Some(progress) = &mut recipe
             && stuck != Some(stored)
@@ -297,7 +338,7 @@ pub fn run_alone(
                     .energy
                     .is_some_and(|b| b.generate > 0 && b.room() > 0);
                 let using = holdings.energy.is_some_and(|b| b.uses > 0);
-                if !generating && !using {
+                if !generating && !using && !burning_on {
                     break;
                 }
             }
@@ -305,7 +346,7 @@ pub fn run_alone(
             let busy = holdings
                 .energy
                 .is_some_and(|b| (b.generate > 0 && b.room() > 0) || (b.uses > 0 && b.stored > 0));
-            if !busy {
+            if !busy && !burning_on {
                 break;
             }
         }

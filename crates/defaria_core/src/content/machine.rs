@@ -51,6 +51,21 @@ pub struct Machine {
     pub outlet: Option<FluidMover>,
     /// It shows a tank by its properties.
     pub gauge: Option<Gauge>,
+    /// It burns fuel for energy.
+    pub burns: Option<Burns>,
+}
+
+/// The stat of an item (or the block it places) that says it burns, and
+/// for how many seconds: its fuel.
+pub const FUEL_STAT: &str = "fuel";
+
+/// A machine's `burns`: its fuel's slot group, and what it makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Burns {
+    /// An index into [`Machine::slots`].
+    pub slots: usize,
+    /// Watts while it burns.
+    pub power: u64,
 }
 
 /// A pump's or an outlet's rate and tank.
@@ -247,6 +262,7 @@ pub(super) struct MachineMix {
     pump: Option<FluidMover>,
     outlet: Option<FluidMover>,
     gauge: Option<Gauge>,
+    burns: Option<Burns>,
 }
 
 struct PortMix {
@@ -527,6 +543,47 @@ impl MachineMix {
             })
             .transpose()?;
 
+        let burns = def
+            .burns
+            .as_ref()
+            .map(|burns| {
+                if energy.is_none() {
+                    return Err(
+                        "a machine's `burns` needs its `energy`: the buffer it burns into".into(),
+                    );
+                }
+                // At least a watt a network tick, so every tick of it makes
+                // some.
+                let least = crate::network::TICKS_PER_SECOND;
+                if burns.power < least {
+                    return Err(format!(
+                        "machine `burns.power` is {}; it must be at least {least}",
+                        burns.power
+                    ));
+                }
+                let names: Vec<&str> = slots.iter().map(|group| group.name.as_str()).collect();
+                let group = burns.slots.as_deref().unwrap_or("fuel");
+                let slots = names.iter().position(|name| *name == group).ok_or_else(|| {
+                    format!("machine `burns` burns from slot group `{group}`, which the machine doesn't have")
+                })?;
+                Ok(Burns {
+                    slots,
+                    power: burns.power.into(),
+                })
+            })
+            .transpose()?;
+
+        if let (Some(burns), Some(recipes)) = (burns, &recipes)
+            && (recipes.input_slots.contains(&burns.slots)
+                || recipes.output_slots.contains(&burns.slots))
+        {
+            return Err(format!(
+                "machine `burns` burns from slot group `{}`, which its recipes take from or \
+                 put in: give the fuel a group of its own",
+                slots[burns.slots].name
+            ));
+        }
+
         Ok(MachineMix {
             ports,
             energy,
@@ -540,6 +597,7 @@ impl MachineMix {
             pump,
             outlet,
             gauge,
+            burns,
         })
     }
 
@@ -620,6 +678,18 @@ impl MachineMix {
             // A property's default is its first value.
             idle[p] = 0;
         }
+        if let (Some(burns), Some(energy)) = (self.burns, &energy) {
+            let tick = burns
+                .power
+                .div_ceil(crate::network::TICKS_PER_SECOND.into());
+            if energy.capacity < tick {
+                return Err(format!(
+                    "machine `energy.capacity` of {} holds less than a network tick of its \
+                     `burns.power` ({tick})",
+                    energy.capacity
+                ));
+            }
+        }
         Ok(Machine {
             ports,
             energy,
@@ -634,6 +704,7 @@ impl MachineMix {
             pump: self.pump,
             outlet: self.outlet,
             gauge: self.gauge,
+            burns: self.burns,
         })
     }
 }

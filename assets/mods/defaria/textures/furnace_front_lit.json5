@@ -1,0 +1,9 @@
+// The furnace's front while it burns, until it has art of its own: the
+// cold front with the torch's flame in it, and the ring glowing.
+{
+  layers: [
+    { image: "stone", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
+    { image: "log_top_bark", palette: ["#5a1c06", "#9a3a0c", "#d0661c", "#f8a03a"] },
+    { image: "torch_flame", palette: ["#9a2e08", "#d8661c", "#f8aa3a", "#fff0a0"] },
+  ],
+}

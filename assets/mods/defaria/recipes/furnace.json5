@@ -1,0 +1,7 @@
+// A furnace from eight stones of any rock, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "stone", count: 8 }],
+  outputs: [{ item: "furnace" }],
+  time: 2,
+}

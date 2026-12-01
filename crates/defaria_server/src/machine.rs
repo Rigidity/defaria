@@ -17,6 +17,9 @@
 //! items between a machine and the player (the screen using a machine
 //! opens is `machine_screen`).
 //!
+//! A machine broken (or replaced by another block) spills what its slots
+//! held as dropped items where it was ([`spill_broken_machines`]).
+//!
 //! It also keeps [`MachinePorts`]: for each network, its machine ports and
 //! their roles, which the solvers (energy, fluid, items) iterate. Nothing
 //! moves here; the solvers fill and drain the parts.
@@ -53,6 +56,10 @@ impl Plugin for MachinePlugin {
                 (
                     apply_active.before(ConnectionSystems),
                     follow_states.in_set(BlockEntitySystems),
+                    // While the broken machine's block entity is there.
+                    spill_broken_machines
+                        .in_set(BlockEntitySystems)
+                        .before(crate::block_entity::follow_block_changes),
                     ports::index_ports
                         .after(NetworkSystems)
                         .after(BlockEntitySystems),
@@ -131,3 +138,45 @@ fn follow_states(
 
 #[cfg(test)]
 mod tests;
+
+/// Drops what the slots of each machine replaced by another block held,
+/// as dropped items in its voxel, so breaking a furnace doesn't lose its
+/// logs.
+pub fn spill_broken_machines(
+    mut changes: MessageReader<VoxelChanged>,
+    content: Res<Content>,
+    index: Res<BlockEntities>,
+    machines: Query<&Slots>,
+    mut commands: Commands,
+) {
+    // A voxel changed twice in a frame spills once: its block entity is
+    // gone after the first.
+    let mut spilled = bevy::platform::collections::HashSet::new();
+    for change in changes.read() {
+        if content.state(change.before).block == content.state(change.after).block
+            || !spilled.insert(change.pos)
+        {
+            continue;
+        }
+        let Some(slots) = index
+            .get(change.pos)
+            .and_then(|entity| machines.get(entity).ok())
+        else {
+            continue;
+        };
+        let at = change.pos.as_dvec3() + bevy::math::DVec3::new(0.5, 0.25, 0.5);
+        for stack in slots
+            .0
+            .iter()
+            .flat_map(|group| group.slots.iter().flatten())
+        {
+            crate::dropped_item::drop_item(
+                &mut commands,
+                stack.clone(),
+                at,
+                bevy::math::DVec3::ZERO,
+                0.0,
+            );
+        }
+    }
+}

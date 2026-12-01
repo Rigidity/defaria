@@ -1,0 +1,8 @@
+// A log of any wood smelts into charcoal: ten seconds of a furnace's
+// burning (500 W).
+{
+  tags: ["smelting"],
+  inputs: [{ item: "log" }, { energy: 5000 }],
+  outputs: [{ item: "charcoal" }],
+  time: 10,
+}

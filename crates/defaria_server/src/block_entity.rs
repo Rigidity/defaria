@@ -392,7 +392,7 @@ fn spawn_chunk_block_entities(
 
 /// Removes the block entities of voxels set to a different block, and
 /// gives the new block's its defaults.
-fn follow_block_changes(
+pub(crate) fn follow_block_changes(
     mut changes: MessageReader<VoxelChanged>,
     content: Res<Content>,
     parts: Res<BlockEntityParts>,

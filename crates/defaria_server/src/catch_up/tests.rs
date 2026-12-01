@@ -302,10 +302,12 @@ fn an_idle_machine_catches_up_quickly() {
     run_alone(
         content,
         3600 * u64::from(TICKS_PER_SECOND),
-        Some(&mut progress),
-        Some(&mut slots),
-        None,
-        Some(&mut energy),
+        Alone {
+            progress: Some(&mut progress),
+            slots: Some(&mut slots),
+            energy: Some(&mut energy),
+            ..default()
+        },
         &mut 0,
     );
     assert!(started.elapsed() < Duration::from_millis(50));

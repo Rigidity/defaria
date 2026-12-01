@@ -2398,7 +2398,8 @@ marks its chunk edited every tick. A machine's script can't make fluid
 or items at all, even for a creative or test machine. `set_active` is
 overwritten each tick on recipe machines and those with `use`. `on_broken`
 still runs after the block entity is gone, so a broken machine's script
-can't see (or drop) what it held. A machine whose tick is skipped,
+can't see what it held (the engine drops what its slots held as dropped
+items; what its tanks and energy buffer held is lost). A machine whose tick is skipped,
 when the pool runs out, misses it: a script that makes energy by the
 tick makes none that tick. Since the pool is time as well as steps,
 which machines miss out on a busy tick depends on the computer's speed.

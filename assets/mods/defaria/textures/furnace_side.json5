@@ -1,0 +1,6 @@
+// The furnace's sides, until it has art of its own: darker stone.
+{
+  layers: [
+    { image: "stone", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
+  ],
+}

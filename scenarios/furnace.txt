@@ -1,0 +1,33 @@
+# The base game's furnace burning wood: four logs to smelt into charcoal,
+# and two logs to burn. Each burning log's fifteen seconds smelts one and
+# a half, so three come out as charcoal and the fourth waits for more
+# fuel ("Needs energy"). Its screen shows its input, fuel
+# and output slots, the fuel burning, its progress and its energy.
+# Run: cargo headless scenarios/furnace.txt
+camera 48.5 82.5 47.5 0 -15         # in front of it, looking north
+settle
+wait 5
+fill 40 80 40 56 80 56 stone        # a floor in the air
+fill 40 81 40 56 87 56 air
+fill 48 81 44 48 81 44 furnace[facing=south]
+wait 2
+put 48 81 44 input 4 log
+put 48 81 44 fuel 2 log
+wait 240                            # four seconds in: the first log under way
+screenshot target/scenarios/furnace/0-lit.png
+wait 1
+hold MouseLeft 1                    # lock the cursor
+wait 1
+hold MouseRight 1                   # use the furnace
+wait 3
+inspect Burning
+screenshot target/scenarios/furnace/1-screen.png
+wait 1
+press Escape
+wait 1
+release Escape
+wait 2100                           # thirty-five seconds more: out of fuel
+inspect Slots
+inspect Burning
+inspect RecipeProgress
+screenshot target/scenarios/furnace/2-out.png

@@ -1,0 +1,8 @@
+// The furnace's front, cold, until it has art of its own: darker stone
+// framed by the log end's bark ring in soot.
+{
+  layers: [
+    { image: "stone", palette: ["#24252b", "#3b3c42", "#55555b", "#706f6c"] },
+    { image: "log_top_bark", palette: ["#0e0e10", "#18181b", "#222226", "#2e2e33"] },
+  ],
+}

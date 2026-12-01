@@ -554,3 +554,67 @@ fn behaviour_mistakes_are_reported() {
         );
     }
 }
+
+/// A machine's `burns` names its fuel's slot group (`fuel` unless it
+/// says), and needs an energy buffer holding at least a network tick of
+/// its power.
+#[test]
+fn a_burning_machine_names_its_fuel_and_power() {
+    let block = |machine: &str| {
+        format!(r#"{{ model: "quad", textures: {{ all: "a" }}, machine: {machine} }}"#)
+    };
+    let content = test_mod(&[(
+        "blocks/hearth.json5",
+        &block(
+            r#"{ slots: { coal: 2, fuel: 1 }, energy: { capacity: 100 }, burns: { power: 2000 } }"#,
+        ),
+    )]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let machine = content
+        .machine(content.default_state("test:hearth").unwrap())
+        .unwrap();
+    assert_eq!(
+        machine.burns,
+        Some(Burns {
+            slots: 1,
+            power: 2000
+        })
+    );
+    for (machine, error) in [
+        (
+            r#"{ slots: { fuel: 1 }, burns: { power: 10 } }"#,
+            "`burns` needs its `energy`",
+        ),
+        (
+            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { power: 0 } }"#,
+            "`burns.power` is 0; it must be at least 20",
+        ),
+        (
+            r#"{ slots: { coal: 1 }, energy: { capacity: 100 }, burns: { power: 20 } }"#,
+            "burns from slot group `fuel`, which the machine doesn't have",
+        ),
+        (
+            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { slots: "coal", power: 20 } }"#,
+            "burns from slot group `coal`",
+        ),
+        (
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "input", power: 20 }, recipes: "smelting" }"#,
+            "which its recipes take from or put in",
+        ),
+        (
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "output", power: 20 }, recipes: "smelting" }"#,
+            "which its recipes take from or put in",
+        ),
+        (
+            r#"{ slots: { fuel: 1 }, energy: { capacity: 99 }, burns: { power: 1981 } }"#,
+            "holds less than a network tick of its `burns.power` (100)",
+        ),
+    ] {
+        let content = test_mod(&[("blocks/thing.json5", &block(machine))]);
+        assert!(
+            content.errors.iter().any(|e| e.contains(error)),
+            "{machine}: {:#?}",
+            content.errors
+        );
+    }
+}

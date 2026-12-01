@@ -1,0 +1,473 @@
+//! Burning fuel: [`burn`] on a generator and a furnace held by hand, the
+//! furnace running in an app, catching up, and the base game's furnace
+//! turning logs into charcoal.
+
+use std::{sync::OnceLock, time::Duration};
+
+use bevy::ecs::system::RunSystemOnce;
+
+use super::*;
+use crate::{
+    block_entity::{BlockEntities, BlockEntityPlugin},
+    catch_up::{Alone, run_alone},
+    connections::ConnectionsPlugin,
+    machine::MachinePlugin,
+    network::{NetworkClock, NetworkCorePlugin, energy::EnergyPlugin},
+    recipe::{Holdings, RecipePlugin, step},
+};
+use defaria_core::{
+    block_entity::BlockEntityPart,
+    content::{BlockState, ItemState},
+    inventory::ItemStack,
+    recipe::RecipeStatus,
+    testing::{chunk_app, insert_chunk, test_content},
+    world::Chunk,
+};
+
+/// The test mods, with a hearth (a furnace that burns fuel at 500 W, as
+/// the fixture's electric furnace uses, so a second of kindling smelts
+/// a quarter of an ore), a stove (a generator burning at 100 W into a
+/// buffer of 150 J) and kindling, which burns for a second.
+fn content() -> &'static Content {
+    static CONTENT: OnceLock<Content> = OnceLock::new();
+    CONTENT.get_or_init(|| {
+        test_content(&[
+            (
+                "blocks/hearth.json5",
+                r#"{
+                    properties: { lit: ["false", "true"] },
+                    model: "fixture:cube",
+                    textures: { all: "fixture:machine_side" },
+                    machine: {
+                        slots: { input: 1, fuel: 2, output: 1 },
+                        energy: { capacity: 100 },
+                        burns: { power: 500 },
+                        recipes: "smelting",
+                        active_state: { lit: "true" },
+                    },
+                }"#,
+            ),
+            (
+                "blocks/stove.json5",
+                r#"{
+                    properties: { lit: ["false", "true"] },
+                    model: "fixture:cube",
+                    textures: { all: "fixture:machine_side" },
+                    machine: {
+                        slots: { fuel: 1 },
+                        energy: { capacity: 150 },
+                        burns: { power: 100 },
+                        active_state: { lit: "true" },
+                    },
+                }"#,
+            ),
+            (
+                "items/peat.json5",
+                r#"{ name: "Peat", texture: "fixture:glass", stats: { fuel: 1 } }"#,
+            ),
+            (
+                "recipes/peat.json5",
+                r#"{ tags: ["smelting"], inputs: [{ item: "peat" }, { energy: 100 }], outputs: [{ item: "fixture:ingot" }], time: 1 }"#,
+            ),
+            (
+                "blocks/kiln.json5",
+                r#"{
+                    model: "fixture:cube",
+                    textures: { all: "fixture:machine_side" },
+                    machine: { slots: { fuel: 1 }, energy: { capacity: 102 }, burns: { power: 100 } },
+                }"#,
+            ),
+            (
+                "items/kindling.json5",
+                r#"{ name: "Kindling", texture: "fixture:glass", stats: { fuel: 1 } }"#,
+            ),
+        ])
+    })
+}
+
+fn state(name: &str) -> BlockState {
+    content().default_state(&format!("test:{name}")).unwrap()
+}
+
+fn kindling() -> ItemState {
+    content().item("test:kindling").unwrap().default_state()
+}
+
+fn ore() -> ItemState {
+    (content().item("fixture:stone").unwrap())
+        .state(&[("ore", "fixture:iron")])
+        .unwrap()
+}
+
+fn ingot() -> ItemState {
+    (content().item("fixture:ingot").unwrap())
+        .state(&[("metal", "fixture:iron")])
+        .unwrap()
+}
+
+/// A burning machine as its block entity starts, held by hand.
+struct Held {
+    burns: Burns,
+    burning: Burning,
+    slots: Slots,
+    energy: EnergyBuffer,
+}
+
+impl Held {
+    fn new(name: &str) -> Self {
+        let state = state(name);
+        Self {
+            burns: content().machine(state).unwrap().burns.unwrap(),
+            burning: Burning::new(state, content()).unwrap(),
+            slots: Slots::new(state, content()).unwrap(),
+            energy: EnergyBuffer::new(state, content()).unwrap(),
+        }
+    }
+
+    fn put(&mut self, group: &str, item: ItemState, count: u32) {
+        let group = self.slots.group_mut(group).unwrap();
+        assert!(
+            group
+                .insert(content(), ItemStack::new(item, count))
+                .is_none()
+        );
+    }
+
+    fn fuel(&self) -> u64 {
+        self.slots.group("fuel").unwrap().total()
+    }
+
+    /// Burns `n` ticks, wanting energy or not, and returns what it made.
+    fn burn(&mut self, n: u32, wants: bool) -> u64 {
+        (0..n)
+            .map(|_| {
+                burn(
+                    content(),
+                    self.burns,
+                    &mut self.burning,
+                    &mut self.slots,
+                    &mut self.energy,
+                    wants,
+                )
+            })
+            .sum()
+    }
+}
+
+#[test]
+fn only_fuel_burns() {
+    assert_eq!(content().fuel(kindling()), Some(1.0));
+    assert_eq!(content().fuel(ore()), None);
+    // The fuel group takes only fuel, the input only what it smelts.
+    let hearth = content().machine(state("hearth")).unwrap();
+    let fuel = hearth.slot_group("fuel").unwrap();
+    let input = hearth.slot_group("input").unwrap();
+    assert!(content().slot_group_takes(hearth, fuel, kindling()));
+    assert!(!content().slot_group_takes(hearth, fuel, ore()));
+    assert!(content().slot_group_takes(hearth, input, ore()));
+    // A player's items go into the input, then the fuel.
+    assert_eq!(
+        defaria_core::machine::exchange::input_groups(hearth),
+        [input, fuel]
+    );
+}
+
+/// A stove burns each kindling for a second at 100 W: 100 J each, a
+/// tick's share at a time, taking the next as one burns out.
+#[test]
+fn fuel_burns_for_its_seconds_at_the_machines_power() {
+    let mut stove = Held::new("stove");
+    stove.put("fuel", kindling(), 3);
+    assert_eq!(stove.burn(1, true), 5);
+    assert_eq!(stove.fuel(), 2);
+    assert_eq!(
+        stove.burning,
+        Burning {
+            left: 19,
+            total: 20
+        }
+    );
+    assert_eq!(stove.burn(19, true), 95);
+    assert!(!stove.burning.is_lit());
+    assert_eq!(stove.energy.stored, 100);
+    assert_eq!(stove.fuel(), 2, "the next is lit only when it's needed");
+}
+
+/// Fuel waits, keeping what's left, while the buffer has no room for a
+/// tick's share, and goes on as the buffer's drained: every joule of it
+/// is made, none lost.
+#[test]
+fn a_full_buffer_waits_without_losing_fuel() {
+    let mut stove = Held::new("stove");
+    stove.put("fuel", kindling(), 2);
+    let made = stove.burn(100, true);
+    assert_eq!((made, stove.energy.stored), (150, 150));
+    assert!(stove.burning.is_lit());
+    assert_eq!(stove.burning.left, 10);
+    assert_eq!(stove.fuel(), 0);
+    // Nothing more while full.
+    assert_eq!(stove.burn(50, true), 0);
+    stove.energy.drain(150);
+    assert_eq!(stove.burn(100, true), 50);
+    assert!(!stove.burning.is_lit());
+    // Two kindling, 200 J in all.
+}
+
+/// No fuel is lit while nothing wants the energy, and none with no room,
+/// but what's burning goes on.
+#[test]
+fn fuel_is_lit_only_when_wanted() {
+    let mut stove = Held::new("stove");
+    stove.put("fuel", kindling(), 1);
+    assert_eq!(stove.burn(40, false), 0);
+    assert_eq!(stove.fuel(), 1);
+    stove.burn(1, true);
+    assert_eq!(stove.burn(40, false), 95, "it burns out");
+    // An item that isn't fuel is never burnt.
+    let mut stove = Held::new("stove");
+    stove.put("fuel", ore(), 1);
+    assert_eq!(stove.burn(40, true), 0);
+    assert_eq!(stove.fuel(), 1);
+}
+
+/// A hearth burns only while it smelts: four kindling smelt an ore (2 kJ
+/// at 500 W), and with two ores and five kindling, one comes out, the
+/// next starts and stops for want of fuel, keeping its progress.
+#[test]
+fn a_hearth_burns_while_it_smelts() {
+    let mut hearth = Held::new("hearth");
+    let mut progress = RecipeProgress::new(state("hearth"), content()).unwrap();
+    // Nothing to smelt: the fuel stays.
+    hearth.put("fuel", kindling(), 5);
+    let mut holdings = Holdings::default();
+    for _ in 0..200 {
+        let wants = wants_energy(content(), Some(&progress));
+        hearth.burn(1, wants);
+        holdings.slots = Some(hearth.slots.clone());
+        holdings.energy = Some(hearth.energy);
+        step(content(), &mut progress, &mut holdings, &mut 0);
+        hearth.slots = holdings.slots.clone().unwrap();
+        hearth.energy = holdings.energy.unwrap();
+    }
+    assert_eq!(hearth.fuel(), 5);
+    hearth.put("input", ore(), 2);
+    for _ in 0..400 {
+        let wants = wants_energy(content(), Some(&progress));
+        hearth.burn(1, wants);
+        holdings.slots = Some(hearth.slots.clone());
+        holdings.energy = Some(hearth.energy);
+        step(content(), &mut progress, &mut holdings, &mut 0);
+        hearth.slots = holdings.slots.clone().unwrap();
+        hearth.energy = holdings.energy.unwrap();
+    }
+    let output = hearth.slots.group("output").unwrap().slots[0].clone();
+    assert_eq!(output, Some(ItemStack::new(ingot(), 1)));
+    assert_eq!(hearth.fuel(), 0);
+    assert!(!hearth.burning.is_lit());
+    // The second ore is a quarter done (a kindling's 500 J of 2 kJ),
+    // waiting for fuel.
+    assert_eq!(progress.status, RecipeStatus::NoEnergy);
+    assert_eq!((progress.ticks, progress.total), (20, 80));
+    assert_eq!(hearth.energy.stored, 0);
+}
+
+/// Catching up, a hearth burns and smelts as it would loaded.
+#[test]
+fn a_hearth_catches_up() {
+    let mut hearth = Held::new("hearth");
+    let mut progress = RecipeProgress::new(state("hearth"), content()).unwrap();
+    hearth.put("input", ore(), 2);
+    hearth.put("fuel", kindling(), 8);
+    run_alone(
+        content(),
+        10_000,
+        Alone {
+            progress: Some(&mut progress),
+            slots: Some(&mut hearth.slots),
+            energy: Some(&mut hearth.energy),
+            burner: Some((hearth.burns, &mut hearth.burning)),
+            ..default()
+        },
+        &mut 0,
+    );
+    let output = hearth.slots.group("output").unwrap().slots[0].clone();
+    assert_eq!(output, Some(ItemStack::new(ingot(), 2)));
+    assert_eq!(hearth.fuel(), 0);
+    assert_eq!(progress.status, RecipeStatus::Idle);
+}
+
+/// A stove catching up burns its fuel into its buffer, and stops when
+/// it's full, keeping what's left.
+#[test]
+fn a_stove_catches_up_until_it_is_full() {
+    let mut stove = Held::new("stove");
+    stove.put("fuel", kindling(), 1);
+    run_alone(
+        content(),
+        10_000,
+        Alone {
+            slots: Some(&mut stove.slots),
+            energy: Some(&mut stove.energy),
+            burner: Some((stove.burns, &mut stove.burning)),
+            ..default()
+        },
+        &mut 0,
+    );
+    assert_eq!(stove.energy.stored, 100);
+    assert!(!stove.burning.is_lit());
+}
+
+#[test]
+fn burning_is_saved() {
+    let state = state("stove");
+    let burning = Burning { left: 7, total: 20 };
+    let saved = burning.save(content());
+    assert_eq!(
+        Burning::load(&saved, 1, state, content()),
+        Some(burning),
+        "{saved:?}"
+    );
+    let out = Burning::default().save(content());
+    assert_eq!(
+        Burning::load(&out, 1, state, content()),
+        Some(Burning::default())
+    );
+}
+
+fn app() -> App {
+    let mut app = chunk_app(content().clone(), Duration::from_millis(10));
+    app.add_plugins((
+        ConnectionsPlugin,
+        NetworkCorePlugin,
+        BlockEntityPlugin,
+        MachinePlugin,
+        EnergyPlugin,
+        RecipePlugin,
+        BurnerPlugin,
+    ));
+    insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
+    app.update();
+    app
+}
+
+/// Runs frames until `n` more network ticks have run.
+fn ticks(app: &mut App, n: u64) {
+    let until = app.world().resource::<NetworkClock>().ticks + n;
+    while app.world().resource::<NetworkClock>().ticks < until {
+        app.update();
+    }
+    app.update();
+}
+
+/// In the world, a hearth lights up while it smelts on burning fuel, and
+/// a stove while it burns, and both go dark after.
+#[test]
+fn burning_machines_light_up_in_the_world() {
+    let mut app = app();
+    let (hearth, stove) = (IVec3::new(2, 2, 2), IVec3::new(5, 2, 2));
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            assert!(voxels.set(hearth, state("hearth")));
+            assert!(voxels.set(stove, state("stove")));
+        })
+        .unwrap();
+    app.update();
+    app.update();
+    let entity = |app: &App, pos| app.world().resource::<BlockEntities>().get(pos).unwrap();
+    let (h, s) = (entity(&app, hearth), entity(&app, stove));
+    {
+        let world = app.world_mut();
+        let mut slots = world.get_mut::<Slots>(h).unwrap();
+        let group = slots.group_mut("input").unwrap();
+        assert!(group.insert(content(), ItemStack::new(ore(), 1)).is_none());
+        let group = slots.group_mut("fuel").unwrap();
+        assert!(
+            group
+                .insert(content(), ItemStack::new(kindling(), 8))
+                .is_none()
+        );
+        let mut slots = world.get_mut::<Slots>(s).unwrap();
+        let group = slots.group_mut("fuel").unwrap();
+        assert!(
+            group
+                .insert(content(), ItemStack::new(kindling(), 2))
+                .is_none()
+        );
+    }
+    ticks(&mut app, 10);
+    let lit = |app: &App, entity| app.world().get::<MachineActive>(entity).unwrap().0;
+    assert!(lit(&app, h) && lit(&app, s));
+    assert!(app.world().get::<Burning>(s).unwrap().is_lit());
+    ticks(&mut app, 100);
+    // The stove's fuel waits on its full buffer, unlit.
+    assert!(app.world().get::<Burning>(s).unwrap().is_lit());
+    assert!(!lit(&app, h) && !lit(&app, s));
+    let slots = app.world().get::<Slots>(h).unwrap();
+    let output = slots.group("output").unwrap().slots[0].clone();
+    assert_eq!(output, Some(ItemStack::new(ingot(), 1)));
+    assert_eq!(
+        slots.group("fuel").unwrap().total(),
+        4,
+        "four kindling burnt"
+    );
+    assert_eq!(app.world().get::<EnergyBuffer>(s).unwrap().stored, 150);
+}
+
+/// Fuel a recipe takes goes into the fuel slot only when it's put there:
+/// what doesn't fit the input stays with the player rather than being
+/// burnt. Fuel nothing smelts goes into the fuel slot.
+#[test]
+fn smeltable_fuel_goes_in_the_fuel_slot_only_when_put_there() {
+    use defaria_core::{inventory::Inventory, machine::exchange::into_machine_from};
+    let hearth = content().machine(state("hearth")).unwrap();
+    let peat = content().item("test:peat").unwrap().default_state();
+    let fuel = hearth.slot_group("fuel").unwrap();
+    let mut slots = Slots::new(state("hearth"), content()).unwrap();
+    let mut inventory = Inventory::default();
+    inventory.add(content(), ItemStack::new(peat, 100));
+    inventory.add(content(), ItemStack::new(kindling(), 10));
+    let moved = |slots: &mut Slots, inventory: &mut Inventory, item, first| {
+        into_machine_from(
+            content(),
+            inventory,
+            slots,
+            hearth,
+            &ItemStack::one(item),
+            100,
+            first,
+        )
+    };
+    assert_eq!(moved(&mut slots, &mut inventory, peat, None), 64);
+    assert_eq!(slots.group("fuel").unwrap().total(), 0);
+    assert_eq!(moved(&mut slots, &mut inventory, peat, Some(fuel)), 36);
+    assert_eq!(slots.group("fuel").unwrap().total(), 36);
+    let mut slots = Slots::new(state("hearth"), content()).unwrap();
+    assert_eq!(moved(&mut slots, &mut inventory, kindling(), None), 10);
+    assert_eq!(slots.group("fuel").unwrap().total(), 10);
+}
+
+/// A burning machine whose buffer has room for less than a tick's share
+/// neither lights fuel nor burns, and catching up an hour of it stops
+/// at once.
+#[test]
+fn too_little_room_burns_nothing_and_catches_up_quickly() {
+    let mut kiln = Held::new("kiln");
+    kiln.put("fuel", kindling(), 1);
+    kiln.energy.stored = 100;
+    assert_eq!(kiln.burn(10, true), 0);
+    assert_eq!(kiln.fuel(), 1);
+    let started = std::time::Instant::now();
+    run_alone(
+        content(),
+        3600 * u64::from(TICKS_PER_SECOND),
+        Alone {
+            slots: Some(&mut kiln.slots),
+            energy: Some(&mut kiln.energy),
+            burner: Some((kiln.burns, &mut kiln.burning)),
+            ..default()
+        },
+        &mut 0,
+    );
+    assert!(started.elapsed() < Duration::from_millis(50));
+    assert_eq!(kiln.fuel(), 1);
+}

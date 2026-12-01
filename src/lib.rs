@@ -132,7 +132,7 @@ impl Plugin for ServerPlugin {
                 machine::MachinePlugin,
             ))
             .add_plugins((
-                recipe::RecipePlugin,
+                (recipe::RecipePlugin, defaria_server::burner::BurnerPlugin),
                 script::ScriptPlugin,
                 script::machine::MachineScriptPlugin,
                 wrench::WrenchPlugin,

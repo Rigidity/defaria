@@ -861,6 +861,11 @@ pub struct MachineDef {
     /// out of nothing, for item networks to carry.
     #[serde(default)]
     pub emits: Option<EmitsDef>,
+    /// It burns fuel for energy: items with a `fuel` stat, one at a time
+    /// from a slot group, each making `power` watts into its energy
+    /// buffer for as many seconds as its `fuel` says.
+    #[serde(default)]
+    pub burns: Option<BurnsDef>,
     /// The property, whose values are sides, that says which way it
     /// faces: what relative port faces (`front`, `back`, `left`,
     /// `right`) and a pump or outlet go by.
@@ -1058,6 +1063,19 @@ pub struct EmitsDef {
     /// The slot group kept full of it. Left out, the machine's only group.
     #[serde(default)]
     pub slots: Option<String>,
+}
+
+/// A machine's `burns`: where its fuel is, and how much it makes.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct BurnsDef {
+    /// The slot group it burns fuel from. Left out, the one called
+    /// `fuel`.
+    #[serde(default)]
+    pub slots: Option<String>,
+    /// The watts it makes while it burns, at least 20. Its energy
+    /// buffer holds at least a network tick's worth (a twentieth).
+    pub power: u32,
 }
 
 /// A machine face as a port names it.
