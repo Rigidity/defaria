@@ -806,7 +806,7 @@ mod tests {
                 filled: Some((8, 1200)),
             }),
             ServerMessage::Time(86_400),
-            ServerMessage::Stats(crate::stats::Stats::default()),
+            ServerMessage::Stats(crate::stats::Stats::new(crate::content::fixture())),
             ServerMessage::Died("Ada hit the ground too hard".into()),
         ];
         for message in server {

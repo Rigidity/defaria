@@ -185,25 +185,26 @@ fn tick_stats(
             let Some(stat) = stats.bypass_change_detection().get_mut(&kind.id) else {
                 continue;
             };
-            let mut hurt = 0.0;
+            let mut empty_ticks = 0;
             let before = *stat;
             for _ in 0..ticks {
                 stat.change(kind.rate * STAT_TICK);
-                if stat.value <= 0.0
-                    && let Some(at_none) = &kind.at_none
-                {
-                    hurt += at_none.damage * STAT_TICK;
+                if stat.value <= 0.0 {
+                    empty_ticks += 1;
                 }
             }
             let changed = *stat != before;
             if changed {
                 stats.set_changed();
             }
-            if hurt > 0.0 {
+            if let Some(at_none) = &kind.at_none
+                && empty_ticks > 0
+                && at_none.damage > 0.0
+            {
                 damage.write(Damage {
                     target: entity,
-                    amount: hurt,
-                    cause: DamageCause::Stat(kind.at_none.as_ref().unwrap().death.clone()),
+                    amount: at_none.damage * STAT_TICK * empty_ticks as f32,
+                    cause: DamageCause::Stat(at_none.death.clone()),
                 });
             }
         }

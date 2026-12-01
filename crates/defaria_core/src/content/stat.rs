@@ -31,15 +31,8 @@ pub struct AtNone {
     /// Health it takes each second.
     pub damage: f32,
     /// What everyone is told if it kills the player: `{player}` is their
-    /// name.
+    /// name (`DamageCause::death_message` on the server).
     pub death: String,
-}
-
-impl AtNone {
-    /// What everyone is told when it kills `player`.
-    pub fn death_message(&self, player: &str) -> String {
-        self.death.replace("{player}", player)
-    }
 }
 
 /// Bakes stat `id`.
@@ -121,7 +114,7 @@ mod tests {
         assert_eq!((thirst.max, thirst.rate, thirst.order), (50.0, -0.5, 2));
         let at_none = thirst.at_none.as_ref().unwrap();
         assert_eq!(at_none.damage, 2.0);
-        assert_eq!(at_none.death_message("Ada"), "Ada dried up");
+        assert_eq!(at_none.death, "{player} dried up");
         let warmth = content.stat("test:warmth").unwrap();
         assert_eq!(
             (warmth.rate, warmth.order, &warmth.at_none),

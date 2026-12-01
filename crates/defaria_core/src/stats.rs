@@ -77,16 +77,6 @@ pub struct Stats {
     others: BTreeMap<String, Stat>,
 }
 
-impl Default for Stats {
-    /// Full health, and no other stats.
-    fn default() -> Self {
-        Self {
-            health: Stat::full(MAX_HEALTH),
-            others: BTreeMap::new(),
-        }
-    }
-}
-
 impl Stats {
     /// Full health, and each stat `content` defines, full.
     pub fn new(content: &Content) -> Self {
