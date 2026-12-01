@@ -127,6 +127,12 @@ pub(super) fn observe(world: &mut World) {
     if std::mem::take(&mut world.resource_mut::<ScriptRunner>().memory_report) {
         println!("[frame {frame}] {}", memory::ChunkMemory::measure(world));
     }
+    if std::mem::take(&mut world.resource_mut::<ScriptRunner>().sounds_report) {
+        let line = world
+            .get_resource_mut::<defaria_client::sound::SoundLog>()
+            .map_or_else(|| "no sound log".into(), |mut log| log.report());
+        println!("[frame {frame}] sounds: {line}");
+    }
     for count in std::mem::take(&mut world.resource_mut::<ScriptRunner>().system_reports) {
         for line in system_timing::report(world, count) {
             println!("[frame {frame}] {line}");

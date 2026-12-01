@@ -2,7 +2,7 @@
 //! (a screen, so the cursor's free); Escape again or **Resume** closes it,
 //! and **Main menu** leaves the world (the server saves it) for the main
 //! menu, or on a server **Disconnect** leaves it for the Multiplayer
-//! screen.
+//! screen. It has the volume too (`settings`).
 //!
 //! While it's open the player is [`Paused`], which the server is told: a
 //! server in the game's own process pauses the game while every player
@@ -18,6 +18,7 @@ use crate::{
     connecting::ConnectStatus,
     net::ToServer,
     session::GameState,
+    settings::{PlayerSettings, volume_row},
     ui::{UiScreen, UiTheme, button, playing, screen::CloseOnEscapeSystems, typing},
 };
 
@@ -60,15 +61,18 @@ fn open_pause_menu(
     mut commands: Commands,
     theme: Res<UiTheme>,
     status: Option<Res<ConnectStatus>>,
+    settings: Option<Res<PlayerSettings>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
         let on_a_server = status.is_some_and(|status| status.is_on_a_server());
-        spawn_pause_menu(&mut commands, &theme, on_a_server);
+        let volume = settings.map_or(PlayerSettings::default().0.volume, |s| s.0.volume);
+        spawn_pause_menu(&mut commands, &theme, on_a_server, volume);
     }
 }
 
-/// Spawns the pause menu: leaving says **Disconnect** `on_a_server`.
-pub fn spawn_pause_menu(commands: &mut Commands, theme: &UiTheme, on_a_server: bool) {
+/// Spawns the pause menu: leaving says **Disconnect** `on_a_server`, and
+/// the volume shows `volume`.
+pub fn spawn_pause_menu(commands: &mut Commands, theme: &UiTheme, on_a_server: bool, volume: f32) {
     let leave_label = if on_a_server {
         "Disconnect"
     } else {
@@ -116,6 +120,7 @@ pub fn spawn_pause_menu(commands: &mut Commands, theme: &UiTheme, on_a_server: b
                 panel
                     .spawn((Name::new("Resume"), button(theme, "Resume")))
                     .observe(resume);
+                volume_row(panel, theme, volume);
                 panel
                     .spawn((Name::new(leave_label), button(theme, leave_label)))
                     .observe(leave);

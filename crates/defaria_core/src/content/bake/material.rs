@@ -52,6 +52,7 @@ pub(super) fn material(def: &Def<MaterialDef>) -> Result<Material, String> {
         hardness: material.hardness,
         weight: material.weight,
         stats: material.stats.clone(),
+        sounds: Default::default(),
     })
 }
 

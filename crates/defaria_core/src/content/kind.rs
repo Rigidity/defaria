@@ -15,6 +15,7 @@ use super::schema::*;
 pub enum DefKind {
     Categories,
     Networks,
+    Sounds,
     Materials,
     Textures,
     Models,
@@ -35,9 +36,10 @@ pub enum DefKind {
 
 impl DefKind {
     /// Every kind, in the order the loader parses them.
-    pub const ALL: [DefKind; 18] = [
+    pub const ALL: [DefKind; 19] = [
         DefKind::Categories,
         DefKind::Networks,
+        DefKind::Sounds,
         DefKind::Materials,
         DefKind::Textures,
         DefKind::Models,
@@ -61,6 +63,7 @@ impl DefKind {
         match self {
             DefKind::Categories => "categories",
             DefKind::Networks => "networks",
+            DefKind::Sounds => "sounds",
             DefKind::Materials => "materials",
             DefKind::Textures => "textures",
             DefKind::Models => "models",
@@ -99,6 +102,7 @@ impl DefKind {
         match self {
             DefKind::Categories => "category",
             DefKind::Networks => "network",
+            DefKind::Sounds => "sound",
             DefKind::Materials => "material",
             DefKind::Textures => "texture",
             DefKind::Models => "model",
@@ -123,6 +127,7 @@ impl DefKind {
         match self {
             DefKind::Categories => schema_of::<CategoryDef>(),
             DefKind::Networks => schema_of::<NetworkDef>(),
+            DefKind::Sounds => schema_of::<SoundDef>(),
             DefKind::Materials => schema_of::<MaterialDef>(),
             DefKind::Textures => schema_of::<TextureDef>(),
             DefKind::Models => schema_of::<ModelDef>(),

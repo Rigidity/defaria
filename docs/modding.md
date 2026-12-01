@@ -58,6 +58,7 @@ assets/mods/<folder>/
   recipes/           what recipes take and make, and who makes them
   reactions/         what fluids do where they meet
   particles/         bursts of particles other files name: steam
+  sounds/            sound effects, and their .ogg files
   features/          things the terrain generator puts in the world: blocks, trees and structures
   planets/           worlds: their ground, seas, land, sky, and the features they place
   structures/        saved boxes of blocks that structure features place
@@ -1427,6 +1428,25 @@ nothing (a creative player mines it at its usual pace). With no `level`, a hand 
 usual pace. A block without `tool` takes the same time whatever's in
 hand. Slabs and stairs cut from a block want the same tool.
 
+### Sounds
+
+`sounds` says what a block sounds like when it's broken, placed, struck
+while it's mined (every quarter second) and walked on, each a
+[sound](#sounds-1). `all` is any it doesn't name:
+
+```json5
+// blocks/glass.json5: rings as it breaks, otherwise sounds like stone.
+sounds: { all: "stone", break: "glass" },
+```
+
+A material can have `sounds` too, in the same shape: a block takes
+what it leaves out from its materials, in the order of its material
+properties (the first that has one), so every log, plank and stair of a
+wood sounds like the wood. A block with neither is silent. Everyone in
+range hears what happens to a block, whoever did it, from where it
+happened; each player's footsteps sound like what they walk on, every
+1.8 blocks, and not while they fly.
+
 ### The block's item
 
 Every block gets an item with the same id. The item has the block's
@@ -2484,6 +2504,30 @@ its life. Players see a burst when it happens in their range.
 
 `spread`, `speed`, `lift` and `gravity` are 0 if left out.
 
+## Sounds
+
+`sounds/<name>.json5`: a sound effect, which blocks and materials name
+(see [Sounds](#sounds) under blocks). Its files are Ogg Vorbis
+(`.ogg`) files in the mod's `sounds/` folder beside it; each time it
+plays, one of them is picked at random, and its pitch is varied a
+little, so a run of footsteps doesn't sound mechanical.
+
+```json5
+// sounds/stone.json5
+{
+  files: ["stone_1", "stone_2", "stone_3"],  // sounds/stone_1.ogg, ...
+  volume: 0.8,   // how loud, 0 to 1 (default 1)
+  pitch: 0.1,    // its pitch varies by up to this share each way, 0 to 0.5 (default 0.1)
+}
+```
+
+A file named `"other:stone_1"` is another mod's. A file that isn't
+there is reported, and the sound plays the others; a sound with no
+`files` plays nothing. Sounds play where they happen, quieter farther
+off, at the volume the player sets on the pause menu. Headless runs and
+tests play nothing, but count what would have played (the headless
+`sounds` command).
+
 ## Planets
 
 `planets/<name>.json5`: a world the engine's terrain generator builds,
@@ -3249,9 +3293,9 @@ server, the client has its own mods again.
 
 What's sent, and what's taken:
 
-- Only the manifest, definitions (`.json5`), images (`.png`) and scripts
-  (`.luau`). Nothing else in a mod folder ever leaves it (notes, sources,
-  art files).
+- Only the manifest, definitions (`.json5`), images (`.png`), sounds
+  (`.ogg`, which must be Ogg files) and scripts (`.luau`). Nothing else
+  in a mod folder ever leaves it (notes, sources, art files).
 - A file at most 1 MiB, a mod at most 16 MiB and 4,096 files, a server at
   most 256 mods and 64 MiB of them in all, and a mod's `version` at most
   64 printable characters (its id is checked as any mod's). A server
@@ -3338,6 +3382,8 @@ are in use; your own reloaded content waits until you leave.
 - Fluids that don't react don't float on each other (a lighter one
   spreading over a heavier one), and reactions show no steam.
 - Models are block-only so far: no bones or animation for entities.
+- Sounds are blocks' only: no music, machines' running sounds or items'
+  sounds yet, and walls don't muffle them.
 - A wire carrying more than it can doesn't burn out; it caps what the
   network moves. Wires lose nothing over distance, and there are no
   voltages.

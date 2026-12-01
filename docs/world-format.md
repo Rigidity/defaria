@@ -316,6 +316,7 @@ empty, and nothing is saved over the file. The code is in
   identity.pem         this install's key pair
   profile.json5        the player's name
   servers.json5        the saved servers, and their keys
+  settings.json5       the player's settings
   mod-cache/           mods fetched from servers, by hash (see below)
   worlds/              the saved worlds
   server-world/        a dedicated server's world, unless given --world
@@ -343,6 +344,18 @@ player), until it's fixed.
 {
   format: 1,
   name: "Player",     // shown to others: at most 32 characters, trimmed
+}
+```
+
+`settings.json5`: the player's settings, read as the game starts and
+written whenever they change (the pause menu's volume). Left out, a
+setting is its default; a file that doesn't parse is reported, and the
+defaults are used (and written over it at the next change). It has no
+format version: settings are added with defaults.
+
+```json5
+{
+  volume: 0.8,        // how loud everything is, 0 (silent) to 1
 }
 ```
 

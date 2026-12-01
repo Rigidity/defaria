@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 
-use defaria_core::effect::{BlockEffect, BlockEffectKind};
+use defaria_core::effect::{BlockEffect, BlockEffectKind, struck};
 use defaria_core::mining::{BREAK_DELAY, Mining, MiningSystems, mining_rule};
 
 use crate::{
@@ -108,6 +108,15 @@ fn mine(
                 pos,
                 state: old,
                 kind: BlockEffectKind::Broken,
+            });
+        } else if let Some((pos, state)) = mining.target
+            && mining.progress < 1.0
+            && struck(mining.elapsed.as_secs_f32(), time.delta_secs())
+        {
+            effects.write(BlockEffect {
+                pos,
+                state,
+                kind: BlockEffectKind::Hit,
             });
         }
     }

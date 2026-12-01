@@ -192,6 +192,7 @@ pub(super) fn parse_file(
     match kind {
         Kind::Categories => push!(categories),
         Kind::Networks => push!(networks),
+        Kind::Sounds => push!(sounds),
         Kind::Materials => push!(materials),
         Kind::Textures => push!(textures),
         Kind::Models => push!(models),

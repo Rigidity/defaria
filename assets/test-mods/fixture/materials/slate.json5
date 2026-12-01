@@ -5,4 +5,5 @@
   palette: ["#1e2228", "#30363e", "#424a54", "#56606a"],
   hardness: 1.3,
   weight: 2,
+  sounds: { all: "stone" },
 }

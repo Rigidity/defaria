@@ -134,6 +134,7 @@ struct Def<T> {
 struct Defs {
     categories: Vec<Def<CategoryDef>>,
     networks: Vec<Def<NetworkDef>>,
+    sounds: Vec<Def<SoundDef>>,
     materials: Vec<Def<MaterialDef>>,
     textures: Vec<Def<TextureDef>>,
     models: Vec<Def<ModelDef>>,
@@ -156,10 +157,18 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     let mut defs = Defs::default();
     // Every image, by asset path, and each mod's folder by namespace.
     let mut images = BTreeSet::new();
+    let mut sound_files = BTreeSet::new();
     let mut dirs = HashMap::new();
     for loaded in &mods {
         let dir = &loaded.files.dir;
         dirs.insert(loaded.manifest.id.clone(), dir.clone());
+        sound_files.extend(
+            loaded
+                .files
+                .sounds
+                .iter()
+                .map(|path| format!("{dir}/{path}")),
+        );
         images.extend(
             loaded
                 .files
@@ -247,9 +256,18 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                 .map(move |(path, bytes)| (format!("{dir}/{path}"), bytes.clone()))
         })
         .collect();
+    let sound_bytes = mods
+        .iter()
+        .flat_map(|loaded| {
+            let dir = &loaded.files.dir;
+            (loaded.files.sound_bytes.iter())
+                .map(move |(path, bytes)| (format!("{dir}/{path}"), bytes.clone()))
+        })
+        .collect();
     let mut content = Content {
         sources,
         image_bytes,
+        sound_bytes,
         mods: mods
             .into_iter()
             .map(|loaded| ModInfo {
@@ -297,6 +315,8 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         reactions: Vec::new(),
         particles: Vec::new(),
         particle_index: HashMap::new(),
+        sounds: Vec::new(),
+        sound_index: HashMap::new(),
         features: BTreeMap::new(),
         structures: BTreeMap::new(),
         planets: Vec::new(),
@@ -328,9 +348,26 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     };
     add_categories(&defs.categories, &mut content);
     add_networks(&defs.networks, &mut content);
+    // Before materials and blocks, which name them.
+    for def in &defs.sounds {
+        match super::sound::bake_sound(&def.id, &def.def, &def.namespace, &dirs, &sound_files) {
+            Ok((sound, problems)) => {
+                for problem in problems {
+                    report(&def.file, Err(problem));
+                }
+                (content.sound_index).insert(def.id.clone(), content.sounds.len() as u32);
+                content.sounds.push(sound);
+            }
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
     for def in &defs.materials {
-        let result = material(def).map(|material| {
+        let result = material(def).and_then(|mut material| {
+            if let Some(sounds) = &def.def.sounds {
+                material.sounds = super::sound::block_sounds(sounds, &def.namespace, &content)?;
+            }
             content.materials.insert(def.id.clone(), material);
+            Ok(())
         });
         report(&def.file, result);
     }

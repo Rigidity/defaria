@@ -1,0 +1,31 @@
+# Sounds: mining a stone strikes it with stone's sound and breaks it,
+# and walking on a wooden floor sounds like wood. Headless runs
+# play nothing, so `sounds` prints what would have played.
+# Run: cargo headless scenarios/sounds.txt
+mods test-mods                                            # the engine's test content
+camera 40.5 123 40.5 0 -90                                # over where it goes, looking down
+settle                                                    # so it's loaded, whatever the radius
+wait 5
+fill 40 120 40 40 120 40 stone                            # a stone to mine
+wait 2
+hold MouseLeft 1                                          # lock the cursor
+wait 5
+sounds                                                    # what loading made: none
+hold MouseLeft 300                                        # mine it until it breaks
+wait 2
+sounds                                                    # its blows and its breaking
+fill 30 119 30 50 119 50 planks[wood=fixture:oak]         # a wooden floor
+camera 40.5 122 40.5 0 0
+wait 2
+press Space                                               # twice: stop flying
+wait 1
+release Space
+wait 1
+press Space
+wait 1
+release Space
+wait 30
+sounds
+hold KeyW 90                                              # a second and a half of walking
+wait 2
+sounds                                                    # footsteps on oak

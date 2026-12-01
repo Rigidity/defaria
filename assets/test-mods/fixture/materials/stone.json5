@@ -7,4 +7,5 @@
   weight: 2,
   // As a tool's head.
   stats: { tool_speed: 4, tool_level: 1, tool_durability: 130 },
+  sounds: { all: "stone" },
 }

@@ -5,4 +5,5 @@
   palette: ["#33231a", "#45311f", "#58402b", "#6c4f37"],
   hardness: 0.5,
   weight: 1.5,
+  sounds: { all: "soil" },
 }

@@ -54,6 +54,8 @@ pub enum Command {
     /// How long a server has to answer, in seconds.
     ConnectTimeout(f32),
     Memory,
+    /// Print the sounds played since the last `sounds`.
+    Sounds,
     Lookups {
         min: IVec3,
         max: IVec3,
@@ -261,6 +263,10 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
             expect(0)?;
             commands.push(Command::Memory);
         }
+        "sounds" => {
+            expect(0)?;
+            commands.push(Command::Sounds);
+        }
         "reload-mods" => {
             expect(0)?;
             commands.push(Command::ReloadMods);
@@ -424,6 +430,7 @@ mod tests {
              evaporation 20\n\
              time set noon\n\
              memory\n\
+             sounds\n\
              reload-mods\n\
              player-light 15 14 12\n\
              player-light off\n\
@@ -471,6 +478,7 @@ mod tests {
                 server("evaporation 20"),
                 server("time set noon"),
                 Command::Memory,
+                Command::Sounds,
                 Command::ReloadMods,
                 Command::PlayerLight(Some(Vec3::new(15.0, 14.0, 12.0))),
                 Command::PlayerLight(None),

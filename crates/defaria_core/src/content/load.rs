@@ -34,6 +34,11 @@ pub struct ModFiles {
     /// mod a server sent, or one made in memory), by path in the folder.
     /// The others load from [`ModFiles::folder`] through the asset server.
     pub image_bytes: BTreeMap<String, Arc<[u8]>>,
+    /// Every `.ogg` file's path in the folder: sound effects' variants.
+    pub sounds: BTreeSet<String>,
+    /// The bytes of the sound files in memory rather than on disk, as
+    /// [`ModFiles::image_bytes`].
+    pub sound_bytes: BTreeMap<String, Arc<[u8]>>,
     /// Every `.luau` file, by its path in the folder, with its text. They're
     /// mod scripts (`src/script.rs`, `docs/scripting.md`).
     pub scripts: BTreeMap<String, String>,
@@ -43,7 +48,8 @@ pub struct ModFiles {
 
 impl ModFiles {
     /// An in-memory mod with `files` (path, text). `.png` paths become
-    /// images, their text ignored, and `.luau` paths scripts.
+    /// images and `.ogg` paths sounds, their text their bytes, and
+    /// `.luau` paths scripts.
     #[cfg(any(test, feature = "test-support"))]
     pub fn new(dir: &str, manifest: &str, files: &[(&str, &str)]) -> Self {
         let mut mod_files = Self {
@@ -56,6 +62,11 @@ impl ModFiles {
                 mod_files.images.insert(path.into());
                 mod_files
                     .image_bytes
+                    .insert(path.into(), Arc::from(text.as_bytes()));
+            } else if path.ends_with(".ogg") {
+                mod_files.sounds.insert(path.into());
+                mod_files
+                    .sound_bytes
                     .insert(path.into(), Arc::from(text.as_bytes()));
             } else if path.ends_with(".luau") {
                 mod_files.scripts.insert(path.into(), text.into());
@@ -110,7 +121,7 @@ fn read_mod(folder: &Path, dir: String) -> Result<ModFiles, String> {
     Ok(mod_files)
 }
 
-/// Collects the definition files, images and scripts under `folder`, which is at
+/// Collects the definition files, images, sounds and scripts under `folder`, which is at
 /// `prefix` within the mod.
 fn walk(folder: &Path, prefix: &str, mod_files: &mut ModFiles) -> Result<(), String> {
     let entries = fs::read_dir(folder).map_err(|error| format!("{prefix}: {error}"))?;
@@ -127,6 +138,8 @@ fn walk(folder: &Path, prefix: &str, mod_files: &mut ModFiles) -> Result<(), Str
             mod_files.files.insert(relative, text);
         } else if name.ends_with(".png") {
             mod_files.images.insert(relative);
+        } else if name.ends_with(".ogg") {
+            mod_files.sounds.insert(relative);
         } else if name.ends_with(".luau") {
             let text = fs::read_to_string(&path).map_err(|error| format!("{relative}: {error}"))?;
             mod_files.scripts.insert(relative, text);
@@ -334,7 +347,9 @@ pub fn check_side(manifest: &Manifest, files: &ModFiles) -> Result<(), String> {
     if manifest.side == ModSide::Both {
         return Ok(());
     }
-    let defined = files.files.keys().chain(&files.images).next();
+    let defined = (files.files.keys().chain(&files.images))
+        .chain(&files.sounds)
+        .next();
     match defined {
         Some(path) => Err(format!(
             "a `{}` mod holds only scripts, but it has {path}: what a mod defines must \

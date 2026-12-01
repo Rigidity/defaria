@@ -155,6 +155,10 @@ pub(super) fn add_block(
     }
     let index = content.blocks.len();
     let first_state = content.states.len() as u16;
+    let own_sounds = (block.sounds.as_ref())
+        .map(|sounds| crate::content::sound::block_sounds(sounds, &def.namespace, content))
+        .transpose()?
+        .unwrap_or_default();
     let mut states = Vec::with_capacity(count);
     for (value_index, values, look, parts) in &looks {
         let template = look.name.or(block.name.as_deref());
@@ -183,6 +187,12 @@ pub(super) fn add_block(
             })
             .and_then(|mut state| {
                 state.named = named;
+                // What the block leaves out, its materials', in the order
+                // of its properties.
+                state.sounds = values
+                    .iter()
+                    .filter_map(|(_, value)| content.materials.get(value))
+                    .fold(own_sounds, |sounds, material| sounds.or(material.sounds));
                 state.conduit = conduit
                     .as_ref()
                     .map(|conduit| conduit.value(&properties, value_index, values, content))

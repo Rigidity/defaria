@@ -177,6 +177,8 @@ pub(super) struct ScriptRunner {
     pub(super) timing: bool,
     /// Whether a `memory` report is due at the end of this frame.
     pub(super) memory_report: bool,
+    /// Print the sounds played since the last report this frame.
+    pub(super) sounds_report: bool,
     /// Waiting for joining a server to finish, since when.
     pub(super) joining: Option<Instant>,
     /// When the current settle began.
@@ -217,6 +219,7 @@ impl ScriptRunner {
             && self.awaiting.is_empty()
             && !self.timing
             && !self.memory_report
+            && !self.sounds_report
             && self.system_reports.is_empty()
     }
 }
@@ -420,6 +423,7 @@ fn run_script(
             | Command::Light(_) => runner.world_commands.push(command),
             Command::Server { line, command } => runner.to_send.push((line, command)),
             Command::Memory => runner.memory_report = true,
+            Command::Sounds => runner.sounds_report = true,
             Command::Type(text) => {
                 for character in text.chars() {
                     let key_code = key_for(character);
