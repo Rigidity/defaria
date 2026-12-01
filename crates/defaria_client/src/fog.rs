@@ -626,6 +626,39 @@ mod tests {
         assert!(fog.target < 1.0, "{fog:?}");
     }
 
+    /// With the land loaded wherever it is, the fog reaches out to the
+    /// land's radius sideways and doesn't close in up or down; and it
+    /// waits only for the chunks of the box around the camera with all
+    /// their neighbours in it, not those on its edge or above or below it,
+    /// which may never be drawn.
+    #[test]
+    fn with_the_land_the_fog_opens_up_and_down() {
+        let settings = StreamingSettings {
+            radius: 4,
+            above: 4,
+            below: 4,
+            surface: 16,
+            ..default()
+        };
+        let shape = FogShape::new(&settings);
+        assert_eq!(shape.up, OPEN_VERTICALLY);
+        assert_eq!(shape.down, OPEN_VERTICALLY);
+        assert_eq!(shape.sideways, (16.0 - 2.0 - SQRT_2) * CHUNK_SIZE as f32);
+        let camera = Vec3::splat(8.0);
+        let reach =
+            |undrawn: IVec3| drawn_reach(camera, &shape, &settings, |chunk| chunk != undrawn);
+        // On the box's edge, a chunk in on its diagonal, and over it.
+        for undrawn in [
+            IVec3::new(4, 0, 0),
+            IVec3::new(3, 0, 1),
+            IVec3::new(0, 3, 0),
+        ] {
+            assert_eq!(reach(undrawn), 1.0, "{undrawn}");
+        }
+        assert!(reach(IVec3::new(2, 0, 0)) < 1.0);
+        assert!(reach(IVec3::new(0, 2, 0)) < 1.0);
+    }
+
     /// Loading further sends the fog further, once that's drawn.
     #[test]
     fn the_fog_follows_the_settings() {

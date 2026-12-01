@@ -4265,9 +4265,10 @@ isn't loaded). The server sends each client its player's box and land
   wasn't loaded this session isn't known, so from afar its bottom isn't
   loaded; a glass tower over the top of what's generated isn't either,
   since glass doesn't stop the sky.
-- Bands are kept while their columns stay near a player, and asked again
-  only once a player has moved well away: building up or digging down
-  far from the player doesn't widen a band until then.
+- A band is asked again whenever the highest stop of a column in it
+  moves (`light::SurfaceMoved`), so a tower built up or a pit dug down
+  stays loaded as the player walks off; but only what stops the sky moves
+  it (see above).
 - Underground, the land far above is loaded and drawn, hidden by the
   rock; culling sees through what isn't loaded, so it doesn't hide it.
 

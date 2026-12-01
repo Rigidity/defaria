@@ -62,7 +62,7 @@ use defaria_core::streaming::{Reach, StreamingSettings, StreamingStatus, Streami
 use crate::{
     block_entity::{BlockEntityChanged, BlockEntitySystems, ChunkSaver},
     light::{
-        LeafAtLoad, LightQueue, Prelit, Surface, light_alone,
+        LeafAtLoad, LightQueue, Prelit, Surface, SurfaceMoved, light_alone,
         sky::{Sky, SkyAtLoad, SkyMask, Snapshot},
         surface::{Leaf, SurfaceTracker},
     },
@@ -95,6 +95,7 @@ impl Plugin for StreamingPlugin {
             .add_message::<BlockEntityChanged>()
             .add_message::<ChunkEdited>()
             .add_message::<ChunkUnloaded>()
+            .add_message::<SurfaceMoved>()
             .add_observer(load_around_the_player)
             .add_systems(Startup, open_world)
             .add_systems(
@@ -600,6 +601,7 @@ fn plan_chunks(
     loaders: Query<(&GlobalTransform, &ChunkLoader)>,
     settings: Res<StreamingSettings>,
     source: Option<Res<WorldSource>>,
+    mut surface_moved: MessageReader<SurfaceMoved>,
     mut chunks: ResMut<Chunks>,
 ) {
     let mut centers: Vec<Center> = loaders
@@ -613,6 +615,12 @@ fn plan_chunks(
     centers.sort_by_key(Center::key);
     centers.dedup();
     let chunks = &mut *chunks;
+    // Where the land moved (built up or dug down), its bands are asked
+    // again.
+    if let Some(source) = &source {
+        let moved = surface_moved.read().map(|moved| moved.0);
+        chunks.bands.refresh(moved, &source.surface);
+    }
     let banded = chunks.bands.collect();
     let moved = centers != chunks.centers;
     if moved {
@@ -641,13 +649,17 @@ fn plan_chunks(
             .collect();
         chunks.bands.request(wanted, &source.surface);
     }
+    if moved || banded || !chunks.bands_complete {
+        // Bands asked again where the land moved don't count: what's
+        // known of them is in the plan already.
+        let bands = &chunks.bands;
+        chunks.bands_complete = (chunks.centers.iter().filter(|center| center.drawn))
+            .all(|center| center.surface_columns(0).all(|column| bands.known(column)))
+            && !bands.requesting();
+    }
     if !moved && !banded {
         return;
     }
-    let bands = &chunks.bands;
-    chunks.bands_complete = !bands.working()
-        && (chunks.centers.iter().filter(|center| center.drawn))
-            .all(|center| center.surface_columns(0).all(|column| bands.known(column)));
     let mut queue: Vec<IVec3> = (chunks.centers.iter())
         .flat_map(|center| window(center.reach, center.chunk, &chunks.bands))
         .collect();
@@ -1636,6 +1648,54 @@ mod tests {
             settle(&mut app);
             assert_eq!(super::tests::loaded(&app).len(), before);
         }
+    }
+
+    /// A tower built up from the land stays loaded once the player walks
+    /// off a little: its column's band is asked again as it goes up.
+    #[test]
+    fn a_tower_built_on_the_land_stays_loaded() {
+        let ground = ground_chunk(IVec2::ZERO);
+        let mut app = surface_app(((ground + IVec3::Y) * 16 + 8).as_vec3());
+        // Loaded up there by a patch while it's built.
+        let builder = spawn_patch(&mut app, ground + IVec3::Y * 4);
+        load_all(&mut app, &patch(ground + IVec3::Y * 4));
+        let (bottom, top) = (ground.y * 16 + 15, (ground.y + 5) * 16 + 8);
+        for y in bottom..=top {
+            set(&mut app, IVec3::new(8, y, 8), block("stone"));
+        }
+        app.world_mut().despawn(builder);
+        move_loader(
+            &mut app,
+            Vec3::new(2.5 * 16.0, (ground.y as f32 + 1.5) * 16.0, 8.0),
+        );
+        settle(&mut app);
+        let tower_top = IVec3::new(0, ground.y + 5, 0);
+        assert!(
+            loaded(&app).contains(&tower_top),
+            "the tower's top unloaded"
+        );
+    }
+
+    /// Streaming isn't settled while where the land is around a loader
+    /// that draws isn't all known, though nothing is left to load.
+    #[test]
+    fn settling_waits_for_where_the_land_is() {
+        let mut app = App::new();
+        app.init_resource::<StreamingStatus>()
+            .insert_resource(Chunks {
+                centers: vec![Center {
+                    chunk: IVec3::ZERO,
+                    reach: surface_settings().reach(),
+                    drawn: true,
+                }],
+                ..default()
+            })
+            .add_systems(Update, update_status);
+        app.update();
+        assert!(!app.world().resource::<StreamingStatus>().settled);
+        app.world_mut().resource_mut::<Chunks>().bands_complete = true;
+        app.update();
+        assert!(app.world().resource::<StreamingStatus>().settled);
     }
 
     /// The land the loader moves away from unloads, past the margin, and

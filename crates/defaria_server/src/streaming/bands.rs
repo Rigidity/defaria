@@ -77,8 +77,27 @@ impl Bands {
         }
     }
 
-    /// Takes in the bands worked out since, and says whether there were
-    /// any.
+    /// Works the bands of `columns` that are known out again (where the
+    /// land in them may have changed), keeping what's known until the new
+    /// ones come, so nothing they load goes meanwhile.
+    pub fn refresh(
+        &mut self,
+        columns: impl IntoIterator<Item = IVec2>,
+        surface: &Arc<SurfaceTracker>,
+    ) {
+        let pool = AsyncComputeTaskPool::get();
+        for column in columns {
+            if !self.known.contains_key(&column) {
+                continue;
+            }
+            let surface = surface.clone();
+            let task = pool.spawn(async move { surface.band(column) });
+            self.tasks.insert(column, task);
+        }
+    }
+
+    /// Takes in the bands worked out since, and says whether any is new
+    /// or changed.
     pub fn collect(&mut self) -> bool {
         let mut done = Vec::new();
         self.tasks.retain(|&column, task| match check_ready(task) {
@@ -88,14 +107,21 @@ impl Bands {
             }
             None => true,
         });
-        let any = !done.is_empty();
-        self.known.extend(done);
+        let mut any = false;
+        for (column, band) in done {
+            // A band worked out again that came out the same changes
+            // nothing.
+            any |= self.known.insert(column, band) != Some(band);
+        }
         any
     }
 
-    /// Whether bands are still being worked out.
-    pub fn working(&self) -> bool {
-        !self.tasks.is_empty()
+    /// Whether bands not known yet are being worked out (not those asked
+    /// again, which are known meanwhile).
+    pub fn requesting(&self) -> bool {
+        self.tasks
+            .keys()
+            .any(|column| !self.known.contains_key(column))
     }
 
     /// Forgets the bands (and drops the work) of the columns `keep` says

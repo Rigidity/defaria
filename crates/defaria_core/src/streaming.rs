@@ -206,3 +206,21 @@ pub const SETTLE_TIMEOUT_FRAMES: u32 = 12_000;
 /// Where [`StreamingStatus`] is worked out, in `PostUpdate`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StreamingStatusSystems;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `--radius` sets how far the land loads, and keeps the box around
+    /// the player no wider than that.
+    #[test]
+    fn out_to_sets_the_lands_radius() {
+        let wide = StreamingSettings::out_to(16);
+        assert_eq!((wide.radius, wide.surface), (4, 16));
+        assert_eq!(wide.view_radius(), 16);
+        let narrow = StreamingSettings::out_to(2);
+        assert_eq!((narrow.radius, narrow.surface), (2, 2));
+        let none = Reach::round(3);
+        assert_eq!(none.surface, 0);
+    }
+}
