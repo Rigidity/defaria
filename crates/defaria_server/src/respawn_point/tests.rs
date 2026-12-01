@@ -219,3 +219,20 @@ fn a_low_ceiling_still_respawns_them_on_it() {
     let feet = app.world().get::<Body>(player).unwrap().position;
     assert_eq!(feet, POINT.as_dvec3() + DVec3::new(0.5, 0.1875, 0.5));
 }
+
+/// A player put somewhere else while their point is checked (a `tp`)
+/// stays there.
+#[test]
+fn a_player_moved_meanwhile_stays_where_they_were_put() {
+    let mut app = app();
+    let (player, _client) = spawn_player(&mut app);
+    use_block(&mut app, player, POINT, false);
+    let elsewhere = POINT.as_dvec3() + DVec3::new(2.5, 3.0, 0.5);
+    let mut entity = app.world_mut().entity_mut(player);
+    entity.insert(CheckingRespawnPoint);
+    put_player(&mut entity, elsewhere, true, None);
+    app.update();
+    let world = app.world();
+    assert!(world.get::<CheckingRespawnPoint>(player).is_none());
+    assert_eq!(world.get::<Body>(player).unwrap().position, elsewhere);
+}

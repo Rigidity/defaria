@@ -42,6 +42,7 @@ impl Plugin for RespawnPointPlugin {
                 // ground there.
                 check_respawn_points
                     .after(ReceiveSystems)
+                    .after(crate::stats::respawn)
                     .before(SpawnSystems),
             );
     }
@@ -123,12 +124,18 @@ fn check_respawn_points(
     shapes: WorldShapes,
     mut commands: Commands,
     mut players: Query<
-        (Entity, Option<&RespawnPoint>, Option<&mut Connection>),
+        (
+            Entity,
+            Option<&RespawnPoint>,
+            Has<PlaceOnGround>,
+            Option<&mut Connection>,
+        ),
         With<CheckingRespawnPoint>,
     >,
 ) {
-    for (entity, point, connection) in &mut players {
-        let Some(&RespawnPoint(pos)) = point else {
+    for (entity, point, waiting, connection) in &mut players {
+        // Put somewhere else meanwhile (a `tp`): they stay there.
+        let (Some(&RespawnPoint(pos)), true) = (point, waiting) else {
             commands.entity(entity).remove::<CheckingRespawnPoint>();
             continue;
         };

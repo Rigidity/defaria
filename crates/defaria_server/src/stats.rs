@@ -399,7 +399,7 @@ fn show_death(mut players: Query<(&mut Connection, &Dead), Added<Dead>>) {
 /// A dead player who asks to respawn comes back, with every stat full,
 /// on the ground at their respawn point if they have one (checked once
 /// it's loaded: `respawn_point`), or where players start.
-fn respawn(
+pub fn respawn(
     mut commands: Commands,
     mut players: Query<
         (
