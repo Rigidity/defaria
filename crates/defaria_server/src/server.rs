@@ -788,7 +788,8 @@ fn send_block_effects(
 const PARTICLES_PER_FRAME: usize = 16;
 
 /// Shows each client the particle effects in the chunks it has, one per
-/// voxel and effect a frame, and at most [`PARTICLES_PER_FRAME`].
+/// voxel and effect a frame, and at most [`PARTICLES_PER_FRAME`], the
+/// nearest its player first.
 fn send_particles(
     mut effects: MessageReader<ParticlesAt>,
     mut connections: Query<&mut Connection>,
@@ -803,13 +804,16 @@ fn send_particles(
         return;
     }
     for mut connection in &mut connections {
-        let mut sent = 0;
-        for effect in &effects {
-            let chunk = ChunkCoord::split(effect.at.floor().as_ivec3()).0.0;
-            if sent < PARTICLES_PER_FRAME && connection.sent.contains(&chunk) {
-                connection.send(ServerMessage::Particles(*effect));
-                sent += 1;
-            }
+        let chunk_of = |effect: &ParticlesAt| ChunkCoord::split(effect.at.floor().as_ivec3()).0.0;
+        let mut shown: Vec<&ParticlesAt> = (effects.iter())
+            .filter(|effect| connection.sent.contains(&chunk_of(effect)))
+            .collect();
+        // The nearest to the player's chunk, if there are too many.
+        if let Some(center) = connection.center {
+            shown.sort_by_key(|effect| (chunk_of(effect) - center).length_squared());
+        }
+        for effect in shown.into_iter().take(PARTICLES_PER_FRAME) {
+            connection.send(ServerMessage::Particles(*effect));
         }
     }
 }
@@ -843,6 +847,45 @@ mod tests {
     use bevy::{ecs::system::RunSystemOnce, math::DVec3};
 
     use super::*;
+
+    /// Particle effects go to the clients that have their chunk, once per
+    /// voxel and effect, and at most [`PARTICLES_PER_FRAME`], the nearest
+    /// first.
+    #[test]
+    fn particle_effects_go_nearest_first_up_to_the_limit() {
+        use defaria_core::effect::ParticlesAt;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<ParticlesAt>()
+            .add_systems(Update, send_particles);
+        let (mut client, server) = link();
+        let mut connection = Connection::new(server);
+        connection.center = Some(IVec3::ZERO);
+        for x in 0..30 {
+            connection.sent.insert(IVec3::new(x, 0, 0));
+        }
+        app.world_mut().spawn(connection);
+        let at = |chunk: i32| ParticlesAt {
+            at: Vec3::new(chunk as f32 * 16.0 + 0.5, 0.5, 0.5),
+            effect: 0,
+        };
+        // Far to near, a repeat, and one in a chunk it doesn't have.
+        for chunk in (0..25).rev() {
+            app.world_mut().write_message(at(chunk));
+        }
+        app.world_mut().write_message(at(3));
+        app.world_mut().write_message(at(-1));
+        app.update();
+        let got: Vec<i32> = client
+            .receive()
+            .into_iter()
+            .filter_map(|message| match message {
+                ServerMessage::Particles(effect) => Some((effect.at.x / 16.0).floor() as i32),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(got, (0..PARTICLES_PER_FRAME as i32).collect::<Vec<_>>());
+    }
 
     /// A block effect goes to the clients that have its chunk, and only
     /// them.

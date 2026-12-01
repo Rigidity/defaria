@@ -220,5 +220,7 @@ fn a_mods_effect_shows_as_its_file_says() {
             at,
             effect: 9999,
         })));
+    let before = particles(&mut app).len();
     app.update();
+    assert!(particles(&mut app).len() <= before, "nothing new");
 }
