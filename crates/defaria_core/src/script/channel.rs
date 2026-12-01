@@ -595,4 +595,96 @@ mod tests {
         assert!(check(&message(&"c".repeat(65), 1)).is_err());
         assert!(check(&message("hello", 5000)).is_err());
     }
+
+    /// The members `docs/defaria.d.luau` declares for class or type
+    /// `name`: each name, and whether it may be nil.
+    fn declared(name: &str) -> Vec<(String, bool)> {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/defaria.d.luau");
+        let types = std::fs::read_to_string(path).unwrap();
+        let start = types
+            .find(&format!("declare class {name}\n"))
+            .or_else(|| types.find(&format!("export type {name} = {{")))
+            .unwrap_or_else(|| panic!("`{name}` isn't declared"));
+        let body = &types[start..];
+        let body = &body[body.find('\n').unwrap() + 1..];
+        let end = body
+            .find("\nend\n")
+            .into_iter()
+            .chain(body.find("\n}"))
+            .min()
+            .unwrap();
+        body[..end]
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("--"))
+            .map(|line| match line.strip_prefix("function ") {
+                Some(method) => (method[..method.find('(').unwrap()].to_owned(), false),
+                None => {
+                    let (field, ty) = line.split_once(':').unwrap();
+                    (field.to_owned(), ty.trim_end_matches(',').ends_with('?'))
+                }
+            })
+            .collect()
+    }
+
+    /// What a client's script reads (a block handle, `world`'s tables)
+    /// is what `docs/defaria.d.luau` says, both ways: every member it
+    /// declares that isn't optional is there, and everything there is
+    /// declared.
+    #[test]
+    fn what_scripts_read_is_what_the_type_definitions_say() {
+        let mut runtime = runtime(
+            Side::Client,
+            "function on_check(names)\n\
+             \tlocal b = world.block(0, 0, 0)\n\
+             \tlocal missing = {}\n\
+             \tfor _, name in names do\n\
+             \t\tif b[name] == nil then table.insert(missing, name) end\n\
+             \tend\n\
+             \tlocal function keys(t)\n\
+             \t\tlocal out = {}\n\
+             \t\tfor k in t do table.insert(out, k) end\n\
+             \t\treturn out\n\
+             \tend\n\
+             \treturn missing, {\n\
+             \t\tBlockDef = keys(world.block_def(\"fixture:stone\")),\n\
+             \t\tItemDef = keys(world.item_def(\"fixture:pickaxe\")),\n\
+             \t\tMaterialDef = keys(world.material_def(\"fixture:iron\")),\n\
+             \t\tWorldTime = keys(world.time()),\n\
+             \t\tLight = keys(b.light),\n\
+             \t}\n\
+             end",
+        );
+        let required: Vec<String> = (declared("Block").into_iter())
+            .filter(|(_, optional)| !optional)
+            .map(|(name, _)| name)
+            .collect();
+        let view = Stone(fixture().clone(), 0);
+        let (missing, tables) = call_read_only::<
+            _,
+            (Vec<String>, std::collections::BTreeMap<String, Vec<String>>),
+        >(&mut runtime, CALLER, "m:s", "on_check", &view, |_| {
+            Ok(required.clone())
+        })
+        .unwrap()
+        .unwrap();
+        assert!(missing.is_empty(), "a block handle has no {missing:?}");
+        assert_eq!(tables.len(), 5);
+        for (name, keys) in tables {
+            let members = declared(&name);
+            for key in &keys {
+                assert!(
+                    members.iter().any(|(member, _)| member == key),
+                    "`{name}.{key}` isn't declared"
+                );
+            }
+            for (member, optional) in members {
+                assert!(
+                    optional || keys.contains(&member),
+                    "`{name}` has no `{member}`"
+                );
+            }
+        }
+    }
 }

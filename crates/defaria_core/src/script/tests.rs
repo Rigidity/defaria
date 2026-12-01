@@ -567,3 +567,61 @@ fn commands_are_registered_only_as_scripts_load_with_good_names_once() {
     );
     assert!(error.message.contains("as a script loads"), "{error}");
 }
+
+/// `docs/defaria.d.luau`, the API's types for modders' editors, names
+/// every hook the engine calls and everything in the shared globals'
+/// tables a script can reach (on the server, which has the most).
+#[test]
+fn the_type_definitions_name_the_whole_api() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/defaria.d.luau");
+    let types = std::fs::read_to_string(&path).unwrap();
+    for hook in hook::ALL {
+        assert!(
+            types.contains(&format!("type {hook} =")),
+            "`{hook}` has no type"
+        );
+    }
+    for global in [
+        "world", "net", "log", "commands", "side", "storage", "require",
+    ] {
+        assert!(
+            types.contains(&format!("declare {global}:"))
+                || types.contains(&format!("declare function {global}(")),
+            "`{global}` isn't declared"
+        );
+    }
+    let sources = ScriptSources::from_mods(&crate::content::load::order(
+        vec![crate::content::load::ModFiles::new(
+            "mods/m",
+            "{ id: \"m\", name: \"M\" }",
+            &[(
+                "scripts/keys.luau",
+                "function on_keys()\n\
+                 local keys = {}\n\
+                 for _, global in { \"world\", \"net\", \"log\", \"commands\" } do\n\
+                     for key in _G[global] do\n\
+                         table.insert(keys, global .. \".\" .. key)\n\
+                     end\n\
+                 end\n\
+                 return keys\n\
+                 end",
+            )],
+        )],
+        &mut Vec::new(),
+    ));
+    let mut runtime = ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed());
+    let keys = runtime
+        .call_with::<_, Vec<String>>(CALLER, "m:keys", "on_keys", ())
+        .unwrap()
+        .unwrap();
+    assert!(keys.len() > 15, "{keys:?}");
+    for key in keys {
+        let (global, name) = key.split_once('.').unwrap();
+        let start = types.find(&format!("declare {global}:")).unwrap();
+        let end = start + types[start..].find("\n}").unwrap();
+        assert!(
+            types[start..end].contains(&format!("\t{name}:")),
+            "`{key}` isn't in the type definitions"
+        );
+    }
+}
