@@ -223,9 +223,10 @@ On the server, a hook can act on any player it's handed, or finds with
 | `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
 | `player:teleport(pos)` | Puts their feet at `pos`, a vector. |
 | `player:tell(text)` | Shows them a line in chat (at most 256 characters). |
+| `player:complete(quest, goal)` | Completes the `script` goal named `goal` of quest `quest` (an id: `"defaria:first_light"`), for what a quest's data can't say (see "Quests" in `modding.md`). Naming a quest or a goal that isn't there is an error; completing a goal of a quest that isn't open for them yet does nothing. |
 
-The inventory changes at once. Damage, moving and telling happen as the
-frame ends, in the order they were asked for, if the player is still
+The inventory changes at once. Damage, moving, telling and completing
+goals happen as the frame ends, in the order they were asked for, if the player is still
 there. Unlike `data`, what a hook does to players stands even if the
 hook fails afterwards, as a message it sent does. A player who's left can't be acted on: their methods are an error,
 and `stats` and `count` are nil.

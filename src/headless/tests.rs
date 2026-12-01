@@ -21,6 +21,7 @@ mod mod_transfer;
 mod multiplayer;
 mod player_save;
 mod prediction;
+mod quests;
 mod script;
 mod script_channel;
 mod server_list;

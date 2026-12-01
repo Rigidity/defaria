@@ -117,7 +117,7 @@ player and on any server.
 
 ```json5
 {
-  format: 7,          // this file's format
+  format: 8,          // this file's format
   name: "Player",     // what they were called, for people reading this
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
@@ -149,6 +149,13 @@ player and on any server.
   // What each mod's scripts keep for them (`player.data`), by mod id: a
   // table of plain values each. Left out when there's none.
   script_data: { quests: { found: 3, clues: ["well", "mill"] } },
+  // Their quests (`quests/` in a mod), by id: those done, and how far
+  // each goal of those open is, in the quest's order. Left out when
+  // they've none of either.
+  quests: {
+    done: ["defaria:first_light"],
+    progress: { "defaria:gathering": [2, 0] },
+  },
 }
 ```
 
@@ -183,8 +190,10 @@ Format 3 moved the file from the world's `player.json5` to
 `players/<id>.json5` and added `name` and `position`. Format 4 added
 `look` to the position; a format 3 file still reads, its player looking
 where new players do. Format 5 added `stats`; an earlier file's player
-has every stat full. Format 6 added `script_data`, and format 7 a unique
-item's `data`.
+has every stat full. Format 6 added `script_data`, format 7 a unique
+item's `data`, and format 8 `quests`. A quest no mod defines any more
+is kept, unseen, and comes back if the mod does; a goal's count past
+what the quest asks for now counts as all of it.
 
 ## `storage.json5`
 

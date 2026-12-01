@@ -52,6 +52,7 @@ impl Plugin for CraftingPlugin {
         app.register_type::<CraftingQueue>()
             .init_resource::<DropRng>()
             .register_required_components::<Player, CraftingQueue>()
+            .add_message::<Crafted>()
             .add_systems(PreUpdate, take_requests.after(ReceiveSystems))
             .add_systems(Update, cancel_in_creative.after(GameModeSystems))
             .add_systems(
@@ -62,6 +63,15 @@ impl Plugin for CraftingPlugin {
             )
             .add_systems(Last, send_crafting);
     }
+}
+
+/// A player made something by hand: the outputs of a recipe they asked
+/// for, as they're given (not those made on the way to it).
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Crafted {
+    pub player: Entity,
+    pub item: ItemState,
+    pub count: u32,
 }
 
 /// A player's crafting queue: the jobs they asked for, first first.
@@ -244,9 +254,10 @@ impl CraftingQueue {
         true
     }
 
-    /// Runs the first job for a network tick. Returns whether it changed
-    /// the inventory.
-    pub fn tick(&mut self, content: &Content, inventory: &mut Inventory) -> bool {
+    /// Runs the first job for a network tick, adding to `made` the
+    /// outputs of the recipe asked for it gives. Returns whether it
+    /// changed the inventory.
+    pub fn tick(&mut self, content: &Content, inventory: &mut Inventory, made: &mut Items) -> bool {
         let Some(job) = self.jobs.first_mut() else {
             return false;
         };
@@ -285,6 +296,7 @@ impl CraftingQueue {
         let mut changed = false;
         if step.last {
             give_back(content, inventory, &step.outputs);
+            made.extend_from_slice(&step.outputs);
             changed = true;
         } else {
             for &(item, count) in &step.outputs {
@@ -359,15 +371,27 @@ fn take_requests(
 }
 
 /// Runs each player's queue for a network tick.
-fn run_crafting(content: Res<Content>, mut players: Query<(&mut Inventory, &mut CraftingQueue)>) {
-    for (mut inventory, mut queue) in &mut players {
+fn run_crafting(
+    content: Res<Content>,
+    mut players: Query<(Entity, &mut Inventory, &mut CraftingQueue)>,
+    mut crafted: MessageWriter<Crafted>,
+) {
+    let mut made = Items::new();
+    for (player, mut inventory, mut queue) in &mut players {
         if queue.jobs.is_empty() {
             continue;
         }
         // Only marked changed when it is, so the player's state isn't
         // sent again every tick.
-        if queue.tick(&content, inventory.bypass_change_detection()) {
+        if queue.tick(&content, inventory.bypass_change_detection(), &mut made) {
             inventory.set_changed();
+        }
+        for (item, count) in made.drain(..) {
+            crafted.write(Crafted {
+                player,
+                item,
+                count,
+            });
         }
     }
 }

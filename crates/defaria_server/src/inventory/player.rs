@@ -1,5 +1,5 @@
 //! Players' saved state: what they carry, their hotbar and the slot in
-//! hand, their game mode, their stats and where they were, kept by their id
+//! hand, their game mode, their stats, their quests and where they were, kept by their id
 //! (`PlayerId`) in the world's `players/<id>.json5`.
 //!
 //! A player who joins gets what they had when they were last saved: from
@@ -39,6 +39,7 @@ use defaria_core::{
     identity::PlayerId,
     physics::Body,
     player::{Look, Player},
+    quest::QuestLog,
     save::WorldFolder,
     stats::Stats,
     streaming::StreamingSettings,
@@ -129,6 +130,8 @@ fn equip_new_player(
         saved.game_mode,
         PlayerScriptData(saved.script_data.clone()),
     ));
+    // Over the empty log every player is given (`quest`).
+    player.insert(saved.quests.clone());
     if stats.is_dead() {
         let name = ids.get(entity).ok().and_then(|(_, name)| name);
         player.insert(Dead::saved(name));
@@ -243,6 +246,7 @@ pub fn save(
         inventory: stacks.collect(),
         stats: default(),
         script_data: default(),
+        quests: default(),
     }
 }
 
@@ -259,11 +263,12 @@ type Saved<'a> = (
     Option<&'a Stats>,
     Option<&'a PlaceOnGround>,
     Option<&'a PlayerScriptData>,
+    Option<&'a QuestLog>,
 );
 
 /// A player's file, as they are now.
 fn saved_player(
-    (_, name, inventory, hotbar, active, mode, body, crafting, stats, placing, script_data): Saved,
+    (_, name, inventory, hotbar, active, mode, body, crafting, stats, placing, script_data, quests): Saved,
     content: &Content,
 ) -> PlayerFile {
     // What's queued isn't saved: what it took is, as if it were cancelled.
@@ -285,6 +290,7 @@ fn saved_player(
             }),
         stats: stats.map(Stats::values).unwrap_or_default(),
         script_data: script_data.map(|data| data.0.clone()).unwrap_or_default(),
+        quests: quests.cloned().unwrap_or_default(),
         ..save(&inventory, hotbar, *active, *mode, content)
     }
 }
@@ -571,6 +577,7 @@ mod tests {
             ],
             stats: default(),
             script_data: default(),
+            quests: default(),
         };
         let (inventory, hotbar, active) = load(&saved, content);
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));

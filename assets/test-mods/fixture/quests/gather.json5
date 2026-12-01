@@ -1,0 +1,13 @@
+// A `have` goal whose matcher matches things of many names, so it says
+// what it wants, and a `place` goal.
+{
+  title: "Gathering",
+  text: "Metal and wood are what everything is made of.",
+  line: "First Steps",
+  after: ["waystone"],
+  goals: [
+    { have: "ingot", count: 2, text: "Have 2 ingots of any metal" },
+    { place: { block: "planks", when: { wood: "oak" } }, count: 4 },
+  ],
+  rewards: [{ item: "stick", count: 4 }],
+}

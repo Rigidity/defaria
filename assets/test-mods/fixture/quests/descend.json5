@@ -1,0 +1,8 @@
+// A `reach` goal, beside `gather`: both follow the waystone.
+{
+  title: "Going Down",
+  text: "There's more under the ground than on it.",
+  line: "First Steps",
+  after: ["waystone"],
+  goals: [{ reach: { below: 0 } }],
+}

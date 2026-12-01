@@ -357,6 +357,14 @@ fn execute(
             let (id, now) = crate::stats::set_stat(world, player, &stat, amount)?;
             format!("{id} set to {now}")
         }
+        ServerCommand::Quests => {
+            let player = source.player("quests")?;
+            crate::quest::report_player(world, player)?
+        }
+        ServerCommand::Quest(quest) => {
+            let player = source.player("quest")?;
+            crate::quest::complete_player(world, player, &quest)?
+        }
         ServerCommand::RandomTicks(per_chunk) => {
             world
                 .get_resource_mut::<RandomTicks>()

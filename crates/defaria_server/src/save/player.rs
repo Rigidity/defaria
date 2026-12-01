@@ -1,7 +1,7 @@
 //! Players' files, `players/<id>.json5`: one per player who has played
 //! in the world, named by their id (`defaria_core::identity::PlayerId`),
-//! with what they carry, their hotbar, game mode, stats and where they
-//! were. See
+//! with what they carry, their hotbar, game mode, stats, quests and
+//! where they were. See
 //! `docs/world-format.md`.
 //!
 //! Items are saved by name (`defaria:stone`,
@@ -20,13 +20,15 @@ use defaria_core::{
     game_mode::GameMode,
     identity::PlayerId,
     player::{Look, MAX_PITCH},
+    quest::QuestLog,
 };
 
 /// The player file format this build writes. 2 added the fluid in a
 /// container (`fluid` on a stack); 3 moved the file to `players/<id>.json5`
 /// and added the name and position; 4 added which way they looked; 5
-/// added their stats.
-pub const PLAYER_FORMAT: u32 = 7;
+/// added their stats; 6 what scripts keep for them; 7 a unique item's
+/// data; 8 their quests.
+pub const PLAYER_FORMAT: u32 = 8;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -66,6 +68,9 @@ pub struct PlayerFile {
     /// What mods' scripts keep for them (`player.data`), by mod id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub script_data: std::collections::BTreeMap<String, crate::script::storage::Table>,
+    /// The quests they've done, and how far the goals of those open are.
+    #[serde(default, skip_serializing_if = "QuestLog::is_empty")]
+    pub quests: QuestLog,
 }
 
 /// Where a saved player was: their feet, whether they were flying and
@@ -297,6 +302,10 @@ mod tests {
                 .into(),
             )]
             .into(),
+            quests: QuestLog {
+                done: ["fixture:waystone".to_string()].into(),
+                progress: [("fixture:gather".to_string(), vec![1, 3])].into(),
+            },
         };
         write(&folder, id, &file).unwrap();
         assert_eq!(read(&folder, id), Ok(Some(file)));

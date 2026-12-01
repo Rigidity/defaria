@@ -102,7 +102,8 @@ pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
                     "stats" => {
                         world_op(lua, serial, Op::Player, IVec3::ZERO, (id.as_str(), "stats"))
                     }
-                    "give" | "take" | "count" | "items" | "damage" | "teleport" | "tell" => {
+                    "give" | "take" | "count" | "items" | "damage" | "teleport" | "tell"
+                    | "complete" => {
                         let id = id.clone();
                         let method = lua.create_function(
                             move |lua, (_, args): (mlua::Value, MultiValue)| {

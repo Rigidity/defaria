@@ -4165,3 +4165,19 @@ Removing would need every reference to the removed definition reported
 or dropped, which no loader step does yet. Patches also go through JSON,
 so a patched definition can't hold `NaN` or `Infinity`. The content
 editor (#278) doesn't show patches yet; it edits each mod's own files.
+
+## Quests: scripts only complete goals, and rewards ignore the weight limit (2026-12-01)
+
+A quest's only script trigger is `player:complete(quest, goal)`, which a
+block's or item's hook calls. There are no mod-wide server scripts yet,
+so nothing can react to a quest opening or finishing (an `on_quest_done`
+hook), and a goal's progress can't be read from a script. Add those
+hooks once mods have scripts of their own beyond blocks and items.
+
+Rewards go straight into the inventory when a quest finishes, whatever
+the weight limit, as crafting's outputs do. A reward screen the player
+claims from (and could leave until there's room) is the alternative.
+
+Goals only count while their quest is open, and a met goal stays met,
+so a `have` goal isn't undone by putting the items down. `make` counts
+only what's crafted by hand: machines' outputs have no player to credit.

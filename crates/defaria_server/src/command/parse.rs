@@ -56,6 +56,11 @@ pub enum ServerCommand {
     /// Say one of the player's stats (`health`, or a mod's, such as
     /// `hunger`), or set it.
     Stat { stat: String, value: Option<f32> },
+    /// Say the player's open quests and how far their goals are.
+    Quests,
+    /// Meet every goal of one of the player's open quests (by id), so
+    /// it's done.
+    Quest(String),
     /// Voxels picked for random ticks in each chunk each tick.
     RandomTicks(u32),
     /// How many times faster than their rate films evaporate.
@@ -110,7 +115,7 @@ pour <x y z> <fluid> <amount>, \
 put <x y z> <slot group or tank> <amount> <item or fluid>, \
 hotbar <slot 1-9> <item>, \
 give <item> <count> [<fluid> <amount>], \
-tp <x y z>, loader <x y z> <radius>, health [<amount>], stat <stat> [<amount>], \
+tp <x y z>, loader <x y z> <radius>, health [<amount>], stat <stat> [<amount>], quests, quest <quest>, \
 random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
 time [set <midnight|sunrise|noon|sunset|HH:MM|0-1>], \
@@ -129,6 +134,8 @@ pub const NAMES: &[&str] = &[
     "loader",
     "health",
     "stat",
+    "quests",
+    "quest",
     "random-ticks",
     "evaporation",
     "fluids",
@@ -144,8 +151,8 @@ pub const NAMES: &[&str] = &[
 ];
 
 impl ServerCommand {
-    /// Whether anyone may run it: only `list`, `help`, and `time`,
-    /// `health` and `stat` without setting them, which change nothing and tell
+    /// Whether anyone may run it: only `list`, `help`, `quests`, and
+    /// `time`, `health` and `stat` without setting them, which change nothing and tell
     /// nothing secret. The rest are for those allowed (see `ops`).
     pub fn open_to_all(&self) -> bool {
         matches!(
@@ -155,6 +162,7 @@ impl ServerCommand {
                 | ServerCommand::Time(None)
                 | ServerCommand::Health(None)
                 | ServerCommand::Stat { value: None, .. }
+                | ServerCommand::Quests
         )
     }
 }
@@ -305,6 +313,14 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
                 stat: stat.to_string(),
                 value,
             }
+        }
+        "quests" => {
+            expect(0)?;
+            ServerCommand::Quests
+        }
+        "quest" => {
+            expect(1)?;
+            ServerCommand::Quest(args[0].to_string())
         }
         "random-ticks" => {
             expect(1)?;
@@ -496,6 +512,11 @@ mod tests {
                 },
             ),
             ("health", ServerCommand::Health(None)),
+            ("quests", ServerCommand::Quests),
+            (
+                "quest fixture:gather",
+                ServerCommand::Quest("fixture:gather".into()),
+            ),
             ("health 42.5", ServerCommand::Health(Some(42.5))),
             (
                 "stat hunger",
@@ -582,6 +603,9 @@ mod tests {
             "loader 1 2 1e30 2",
             "structure 1 2 3 4 5 6 fixture",
             "structure 0 0 0 2000000000 0 0 fixture hut",
+            "quests all",
+            "quest",
+            "quest a b",
             "health -1",
             "health 1 2",
             "health lots",

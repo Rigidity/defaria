@@ -1,0 +1,11 @@
+// Where the quests start: using it (right click) completes the first
+// quest's script goal (scripts/waystone.luau, quests/waystone.json5).
+{
+  name: "Waystone",
+  model: "cube",
+  textures: { all: { texture: "stone_bricks", materials: { rock: "stone" } } },
+  hardness: 1.5,
+  weight: 2000,
+  category: "building",
+  script: "waystone",
+}
