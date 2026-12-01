@@ -40,7 +40,6 @@ use crate::{
     content::{Around, BlockBox, BlockState, Content, Direction, ItemState, Target},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
-    machine::has_screen,
     physics::Aabb,
     use_action::Use,
     world::{FLUID_STEPS, VoxelBlock, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
@@ -349,8 +348,7 @@ pub fn claimed_before_placing(
         return false;
     };
     let scripted = content.blocks[content.state(target).block].script.is_some();
-    // A gravestone is used like a machine's screen.
-    let screen = content.machine(target).is_some_and(has_screen) || content.is_grave(target);
+    let screen = content.opens_on_use(target);
     (scripted && !(using.sneak && item.is_some())) || (screen && !using.sneak)
 }
 

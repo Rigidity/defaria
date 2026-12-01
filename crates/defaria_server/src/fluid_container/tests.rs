@@ -488,7 +488,7 @@ fn click(app: &mut App, inventory: &mut Inventory, pos: IVec3, pour_only: bool) 
                 FULL,
                 hit,
                 pour_only,
-                |state| content.machine(state).is_some_and(has_screen),
+                |state| content.opens_on_use(state),
             );
             (taken, std::mem::take(&mut held))
         })
@@ -632,4 +632,11 @@ fn a_usable_block_gets_the_click() {
     let mut inventory = self::inventory(&[buckets(1, WATER, FULL)]);
     assert!(click(&mut app, &mut inventory, battery, false));
     assert_eq!(at(&mut app, battery + IVec3::Y), (block("water"), None));
+    // A gravestone is used, to take back what it holds.
+    let grave = IVec3::new(6, Y, 6);
+    put(&mut app, grave, block("gravestone"), None);
+    put(&mut app, grave + IVec3::Y, BlockState::AIR, None);
+    let mut inventory = self::inventory(&[buckets(1, WATER, FULL)]);
+    assert!(!click(&mut app, &mut inventory, grave, false));
+    assert_eq!(holding(&inventory, WATER, FULL), 1);
 }

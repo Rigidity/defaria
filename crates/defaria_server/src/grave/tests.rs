@@ -393,6 +393,19 @@ fn a_grave_cant_be_mined() {
     entity.insert((GameMode::Creative, look));
     entity.get_mut::<Body>().unwrap().teleport(feet);
     entity.get_mut::<Mining>().unwrap().holding = true;
+    app.update();
+    // Aiming at it, so it's the gravestone that isn't mined.
+    let content = fixture().clone();
+    let target = app
+        .world_mut()
+        .run_system_once(
+            move |players: Query<defaria_core::player::Eyes>, voxels: Voxels| {
+                let eyes = players.get(miner).unwrap().transform();
+                defaria_core::block_edit::crosshair_target(&eyes, &content, &voxels)
+            },
+        )
+        .unwrap();
+    assert_eq!(target.map(|hit| hit.block), Some(GRAVE));
     for _ in 0..200 {
         app.update();
     }

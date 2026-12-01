@@ -1220,6 +1220,14 @@ impl Content {
         self.block_of(state).grave
     }
 
+    /// Whether using `state` (right click, without Shift) is the block's,
+    /// before what's in hand: a machine with a screen opens it, and a
+    /// gravestone gives back what it holds. (A scripted block's `on_use`
+    /// is the scripts'.)
+    pub fn opens_on_use(&self, state: BlockState) -> bool {
+        self.machine(state).is_some_and(crate::machine::has_screen) || self.is_grave(state)
+    }
+
     /// The block `state` is a state of.
     pub fn block_of(&self, state: BlockState) -> &Block {
         &self.blocks[self.state(state).block]

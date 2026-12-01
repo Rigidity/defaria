@@ -41,10 +41,6 @@ use defaria_core::{
     world::Voxels,
 };
 
-/// How far below where a player died a gravestone looks for ground,
-/// in blocks. With none that near (a fall into the void), it's put where
-/// they died.
-pub const MAX_DROP: i32 = 64;
 /// How far above where a player died a gravestone looks for room, if
 /// they died inside blocks.
 pub const MAX_RISE: i32 = 8;
@@ -118,8 +114,8 @@ pub struct NewGraves(HashMap<IVec3, Inventory>);
 /// Where a gravestone goes for a player who died with their feet in the
 /// voxel `feet`: the free voxel (one a block placed there replaces: air,
 /// fluid or a plant) on the ground below it, sinking through air and
-/// fluid, up to [`MAX_DROP`] blocks; or, with no ground that near (or
-/// only unloaded chunks), `feet` itself. Died inside blocks, the first
+/// fluid; or, with no ground above the bottom of the loaded world (a
+/// fall into the void), `feet` itself. Died inside blocks, the first
 /// free voxel above, up to [`MAX_RISE`]. `None` if there's no free voxel
 /// to be found.
 pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVec3> {
@@ -131,8 +127,9 @@ pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVe
     let start = (0..=MAX_RISE)
         .map(|up| feet + IVec3::Y * up)
         .find(|&pos| free(pos))?;
+    // The loaded world has a bottom, so this ends.
     let mut pos = start;
-    for _ in 0..MAX_DROP {
+    loop {
         let below = pos - IVec3::Y;
         match voxels.get(below) {
             // Ground.
@@ -142,7 +139,6 @@ pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVe
             None => return Some(start),
         }
     }
-    Some(start)
 }
 
 /// Puts a gravestone, holding what they carried, where each survival
@@ -196,7 +192,7 @@ fn make_graves(
                 kind: ChatKind::Notice,
                 from: None,
                 text: format!(
-                    "What you carried is in a gravestone at {} {} {}",
+                    "What you carried is in a gravestone at {} {} {}: use it to take it back",
                     pos.x, pos.y, pos.z
                 ),
             }));
