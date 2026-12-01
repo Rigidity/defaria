@@ -93,6 +93,7 @@ impl Plugin for ClientPlugin {
             defaria_client::death::DeathPlugin,
             defaria_client::particles::ParticlePlugin,
             defaria_client::culling::ChunkCullingPlugin,
+            defaria_client::quest_screen::QuestScreenPlugin,
         ));
     }
 }

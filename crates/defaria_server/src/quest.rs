@@ -16,7 +16,6 @@ use crate::{
     server::Connection,
 };
 use defaria_core::{
-    chat::{ChatKind, ChatLine},
     content::{Content, GoalKind, Quest},
     inventory::Inventory,
     net::ServerMessage,
@@ -40,7 +39,8 @@ impl Plugin for QuestPlugin {
                     .chain()
                     .in_set(QuestSystems)
                     .after(BlockEditSystems),
-            );
+            )
+            .add_systems(Last, send_quests);
     }
 }
 
@@ -174,22 +174,15 @@ fn check_reach(content: Res<Content>, mut players: Query<(&Transform, &mut Quest
 }
 
 /// Finishes the quests whose goals are all met: gives their rewards,
-/// whatever the weight limit (as crafting does), tells the player, and
-/// says so ([`QuestDone`], for main scripts' `on_quest_done`).
+/// whatever the weight limit (as crafting does), and says so
+/// ([`QuestDone`], for main scripts' `on_quest_done`). The player's
+/// client sees it in their log, and shows a notice.
 fn finish_quests(
     content: Res<Content>,
-    mut players: Query<
-        (
-            Entity,
-            &mut QuestLog,
-            Option<&mut Inventory>,
-            Option<&mut Connection>,
-        ),
-        Changed<QuestLog>,
-    >,
+    mut players: Query<(Entity, &mut QuestLog, Option<&mut Inventory>), Changed<QuestLog>>,
     mut done: MessageWriter<QuestDone>,
 ) {
-    for (player, mut log, mut inventory, mut connection) in &mut players {
+    for (player, mut log, mut inventory) in &mut players {
         // Read first, so a log with nothing to finish isn't marked
         // changed again.
         if !log.open(&content).any(|i| log.all_met(&content.quests[i])) {
@@ -200,14 +193,17 @@ fn finish_quests(
             if let Some(inventory) = inventory.as_deref_mut() {
                 give_back(&content, inventory, &quest.rewards);
             }
-            if let Some(connection) = connection.as_deref_mut() {
-                connection.send(ServerMessage::Chat(ChatLine {
-                    kind: ChatKind::Notice,
-                    from: None,
-                    text: format!("Quest done: {}", quest.title),
-                }));
-            }
             done.write(QuestDone { player, quest: i });
+        }
+    }
+}
+
+/// Sends each player's log to their client as it joins, and when it
+/// changes.
+fn send_quests(mut players: Query<(&mut Connection, Ref<QuestLog>)>) {
+    for (mut connection, log) in &mut players {
+        if log.is_changed() {
+            connection.send(ServerMessage::Quests((*log).clone()));
         }
     }
 }

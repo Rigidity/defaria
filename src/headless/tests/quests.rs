@@ -1,6 +1,7 @@
 //! Quests through the whole game: a waystone's script completes the
 //! first quest's goal, which opens the next; placing and going below
-//! height 0 count towards those, on the server.
+//! height 0 count towards those, on the server, and the client is sent
+//! the log.
 
 use bevy::prelude::*;
 use defaria_core::{content::Content, player::Player, quest::QuestLog};
@@ -28,4 +29,10 @@ fn the_quests_scenario_plays_through() {
     let gather = content.quest("fixture:gather").unwrap();
     assert_eq!(log.progress(gather, 1), 1, "one plank placed: {log:?}");
     assert_eq!(log.progress(gather, 0), 0);
+    // The client has what the server has, and its HUD shows the first
+    // open quest.
+    let client = app
+        .world()
+        .resource::<defaria_client::quest_screen::Quests>();
+    assert_eq!(client.0.as_ref(), Some(&log));
 }

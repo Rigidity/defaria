@@ -35,7 +35,7 @@ fn the_fixture_quests_load() {
     assert_eq!(tools.line, "First Steps");
     let gather = content.quest("fixture:gather").unwrap();
     assert_eq!(gather.goals[0].text, "Have 2 ingots of any metal");
-    assert_eq!(gather.goals[1].text, "Place Oak Planks ×4");
+    assert_eq!(gather.goals[1].text, "Place Oak Planks");
     assert_eq!(gather.goals[1].count, 4);
     let stick = content.default_item("fixture:stick").unwrap();
     assert_eq!(gather.rewards, [(stick, 4)]);
