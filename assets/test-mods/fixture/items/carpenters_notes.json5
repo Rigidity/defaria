@@ -1,0 +1,11 @@
+// Notes found in ruins: analysing them (right click) teaches splitting
+// planks. Drawn with the moss image until it has art of its own.
+{
+  name: "Carpenter's Notes",
+  texture: "moss",
+  description: "Someone's notes on working wood.",
+  teaches: ["split_planks"],
+  hardness: 0.1,
+  weight: 0.1,
+  category: "materials",
+}

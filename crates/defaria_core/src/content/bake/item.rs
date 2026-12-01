@@ -472,6 +472,8 @@ fn push_item(
         food,
         tool,
         tags,
+        // Filled once recipes are baked (`teaches`).
+        teaches: Vec::new(),
     });
     content.item_states.extend(states);
 }

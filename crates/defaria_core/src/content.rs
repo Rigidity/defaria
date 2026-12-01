@@ -958,6 +958,9 @@ pub struct Item {
     /// Groups it's in: its file's `tags`, and for a block's item its
     /// block's.
     pub tags: Vec<String>,
+    /// The recipes analysing it teaches, by id: every combination of the
+    /// recipe files its `teaches` names.
+    pub teaches: Vec<String>,
 }
 
 impl Item {

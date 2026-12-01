@@ -964,6 +964,11 @@ pub struct RecipeDef {
     /// outputs. Its inputs are what mending it takes.
     #[serde(default)]
     pub repair: Option<RecipeRepairDef>,
+    /// Only learned by analysing an item that `teaches` it, never from its
+    /// ingredients: an extra or shortcut recipe found in ruins. Default
+    /// false.
+    #[serde(default)]
+    pub hidden: bool,
     /// How long it takes, in seconds.
     pub time: f32,
 }
@@ -2410,6 +2415,11 @@ pub struct ItemDef {
     /// kind suits, and its level.
     #[serde(default)]
     pub tool: Option<ItemToolDef>,
+    /// Recipe files (ids, every combination of their materials) that
+    /// analysing it teaches: using it (right click) learns them.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "recipes"))]
+    pub teaches: Vec<String>,
     /// A name or icon for the states a condition matches, as a block's
     /// variants change its states.
     #[serde(default)]

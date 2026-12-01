@@ -1,0 +1,11 @@
+// A shortcut found in ruins: a log split along its grain gives six
+// planks rather than four. Hidden: only analysing the Carpenter's Notes
+// teaches it.
+{
+  tags: ["hand"],
+  hidden: true,
+  materials: { wood: "#wood" },
+  inputs: [{ item: "log", when: { wood: "{wood}" } }],
+  outputs: [{ item: "planks", properties: { wood: "{wood}" }, count: 6 }],
+  time: 1,
+}

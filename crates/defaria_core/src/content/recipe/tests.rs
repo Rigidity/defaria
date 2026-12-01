@@ -706,3 +706,51 @@ fn bad_repairs_are_errors() {
         format!(r#"{{ tags: "hand", inputs: [{{ item: "fixture:stone" }}], {pickaxe}, time: 1 }}"#);
     assert_eq!(errors(&good), "");
 }
+
+/// A hidden recipe is taught by the items naming its file in `teaches`,
+/// every combination of it; naming something that isn't a recipe is an
+/// error, and a hidden recipe nothing teaches a warning.
+#[test]
+fn items_teach_hidden_recipes() {
+    let content = fixture();
+    let split = content
+        .recipe("fixture:split_planks[wood=fixture:oak]")
+        .unwrap();
+    assert!(split.hidden);
+    let notes = content.item("fixture:carpenters_notes").unwrap();
+    assert!(notes.teaches.contains(&split.id));
+    assert!(
+        notes
+            .teaches
+            .iter()
+            .all(|id| id.starts_with("fixture:split_planks["))
+    );
+    assert!(notes.teaches.len() > 1, "every wood");
+    let errors = with(&[(
+        "items/t.json5",
+        r#"{ name: "T", texture: "fixture:moss", teaches: ["nowhere"] }"#,
+    )])
+    .errors
+    .join("\n");
+    assert!(
+        errors.contains("`teaches` names `test:nowhere`, which isn't a recipe"),
+        "{errors}"
+    );
+    // Using it analyses it, so it does nothing else on use.
+    let errors = with(&[(
+        "items/t.json5",
+        r#"{ name: "T", texture: "fixture:moss", teaches: ["fixture:planks"], food: { feeds: { health: 1 } } }"#,
+    )])
+    .errors
+    .join("\n");
+    assert!(errors.contains("also is food"), "{errors}");
+    let content = with(&[(
+        "recipes/r.json5",
+        r#"{ tags: "hand", hidden: true, inputs: [{ item: "fixture:stone" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+    )]);
+    let (_, warnings) = check_recipe_machines(&content);
+    assert!(
+        warnings.iter().any(|w| w.contains("`test:r` is hidden")),
+        "{warnings:?}"
+    );
+}
