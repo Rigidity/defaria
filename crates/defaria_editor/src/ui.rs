@@ -451,6 +451,13 @@ fn open_file(
             let stale = match (&ui_state.raw, &written) {
                 // Text that doesn't read is only shown while it's the
                 // draft: a revert or undo that drops it shows the file.
+                // A draft not shown (redo brought it back) is shown.
+                (Some((raw_file, _, text)), _)
+                    if raw_file == &file
+                        && doc.draft.as_ref().is_some_and(|draft| draft != text) =>
+                {
+                    true
+                }
                 // With no draft, the text shown is the file's: a revert or
                 // undo that drops a draft shows the file again.
                 (Some((raw_file, _, text)), _)
@@ -779,6 +786,42 @@ mod tests {
             let shown = Json::parse(&ui_state.raw.as_ref().unwrap().2).unwrap();
             assert_eq!(Some(&shown), editor.docs[&rock].value.as_ref().ok());
         }
+        // Redo brings the undone draft back into view.
+        ui_state.raw.as_mut().unwrap().2 = "XYZZY".into();
+        editor.current().unwrap().set_draft("XYZZY".into());
+        frame(&mut editor, &mut ui_state);
+        assert!(editor.undo());
+        frame(&mut editor, &mut ui_state);
+        assert!(editor.redo());
+        frame(&mut editor, &mut ui_state);
+        assert_eq!(ui_state.raw.as_ref().unwrap().2, "XYZZY");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Escape closes the delete window, and deletes nothing.
+    #[test]
+    fn escape_cancels_deleting() {
+        let ctx = Context::default();
+        let mut editor = Editor::new(Project::scan(&mods_dir()));
+        let mut ui_state = EditorUi::default();
+        let stone = FileRef::new("defaria", "blocks/stone.json5");
+        ui_state.deleting = Some(stone.clone());
+        for escape in [false, true, false] {
+            let mut input = egui::RawInput::default();
+            if escape {
+                input.events.push(egui::Event::Key {
+                    key: Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                });
+            }
+            let mut output =
+                ctx.run_ui(input, |ui| draw(ui.ctx(), &mut editor, &mut ui_state, 0.0));
+            output.textures_delta.clear();
+        }
+        assert_eq!(ui_state.deleting, None);
+        assert!(editor.project.contains(&stone));
     }
 }

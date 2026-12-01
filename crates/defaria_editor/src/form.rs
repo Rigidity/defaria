@@ -545,13 +545,15 @@ impl Form {
         };
         let mut remove = None;
         let mut rename = None;
+        let keys: Vec<String> = members.iter().map(|(k, _)| k.clone()).collect();
+        let map_id = self.id_of(path);
         ui.vertical(|ui| {
-            for (key, member) in members.iter_mut() {
+            for (i, (key, member)) in members.iter_mut().enumerate() {
                 path.push(Step::Key(key.clone()));
-                let id = self.id_of(path).with("key");
+                let id = map_id.with(("key", i));
                 if self.is_inline(values, member) {
                     ui.horizontal(|ui| {
-                        if let Some(new) = key_field(ui, id, key) {
+                        if let Some(new) = key_field(ui, id, key, &keys) {
                             rename = Some((key.clone(), new));
                         }
                         self.value(ui, values, member, path);
@@ -568,7 +570,7 @@ impl Form {
                     let open = state.is_open();
                     state
                         .show_header(ui, |ui| {
-                            if let Some(new) = key_field(ui, id, key) {
+                            if let Some(new) = key_field(ui, id, key, &keys) {
                                 rename = Some((key.clone(), new));
                             }
                             if let Shape::Variants(forms) = values.shape() {
@@ -649,26 +651,32 @@ fn field_label(ui: &mut Ui, label: egui::Label) -> egui::Response {
     .inner
 }
 
-/// A map's key, edited in place and taken on Enter or leaving the field.
-/// Returns the new key once it's taken.
-fn key_field(ui: &mut Ui, id: Id, key: &str) -> Option<String> {
-    let mut text = ui
-        .data_mut(|data| data.get_temp::<String>(id))
-        .unwrap_or_else(|| key.to_string());
-    let response = ui.add_sized(
-        [LABEL_WIDTH, ui.spacing().interact_size.y],
-        TextEdit::singleline(&mut text),
-    );
-    if response.lost_focus() {
-        ui.data_mut(|data| data.remove::<String>(id));
-        return (!text.is_empty() && text != key).then_some(text);
+/// A map's key, renamed as it's typed, as a value is: the entry takes each
+/// name typed that it can. An empty name, or one another entry has, is
+/// shown in red until it's one it can take, or the field lets go of the
+/// keyboard. `id` stays the same through renames (it's the entry's
+/// place), so the field keeps the keyboard.
+fn key_field(ui: &mut Ui, id: Id, key: &str, taken: &[String]) -> Option<String> {
+    // Text that can't be the key yet, from the frame before: only while
+    // the field is drawn every frame, so nothing stale comes back.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let held = ui
+        .data_mut(|data| data.get_temp::<(String, u64)>(id))
+        .filter(|(_, at)| at + 1 >= pass);
+    let mut text = held
+        .as_ref()
+        .map_or_else(|| key.to_string(), |(text, _)| text.clone());
+    let fits = |text: &str| text == key || (!text.is_empty() && !taken.iter().any(|k| k == text));
+    let mut edit = TextEdit::singleline(&mut text).id(id.with("text"));
+    if held.is_some() {
+        edit = edit.text_color(ERROR);
     }
-    // What's typed is kept until the field lets go of the keyboard, when
-    // it renames the entry; text typed on a frame focus isn't reported
-    // counts too.
-    if response.has_focus() || response.changed() {
-        ui.data_mut(|data| data.insert_temp(id, text));
+    let response = ui.add_sized([LABEL_WIDTH, ui.spacing().interact_size.y], edit);
+    if fits(&text) || response.lost_focus() {
+        ui.data_mut(|data| data.remove::<(String, u64)>(id));
+        return (fits(&text) && text != key).then_some(text);
     }
+    ui.data_mut(|data| data.insert_temp(id, (text, pass)));
     None
 }
 
@@ -728,7 +736,12 @@ mod tests {
         let mut changed = false;
         let mut target = None;
         for frame in 0..6 + then.len() {
-            let mut input = egui::RawInput::default();
+            // As the editor's window says when it renders headless: not
+            // focused, which egui reports focus differently under.
+            let mut input = egui::RawInput {
+                focused: false,
+                ..Default::default()
+            };
             if let Some(pos) = target {
                 match frame {
                     2 => input.events.push(egui::Event::PointerMoved(pos)),
@@ -827,35 +840,59 @@ mod tests {
         assert_eq!(value, original);
     }
 
-    /// A map's key renames its entry once typed in and Enter pressed.
-    #[test]
-    fn a_key_typed_renames_its_entry() {
-        let mut value = Json::parse(
-            r##"{ name: "Oak", palette: ["#000000"], palettes: { leaves: ["#000000"] }, hardness: 1, weight: 1 }"##,
+    fn palettes() -> Json {
+        Json::parse(
+            r##"{ name: "Oak", palette: ["#000000"], palettes: { leaves: ["#000000"], bark: ["#111111"] }, hardness: 1, weight: 1 }"##,
         )
-        .unwrap();
-        let key = |key: egui::Key| egui::Event::Key {
+        .unwrap()
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
             key,
             physical_key: None,
             pressed: true,
             repeat: false,
             modifiers: Default::default(),
-        };
-        let changed = click_then(
-            DefKind::Materials,
-            &mut value,
-            "leaves",
-            &[
-                key(egui::Key::End),
-                egui::Event::Text("x".into()),
-                egui::Event::Text("y".into()),
-                key(egui::Key::Enter),
-            ],
-        );
-        assert!(changed);
+        }
+    }
+
+    /// A map's key renames its entry as it's typed, with no Enter: what's
+    /// shown is what's in the file, to save.
+    #[test]
+    fn a_key_typed_renames_its_entry() {
+        let mut value = palettes();
+        let typed = [
+            key(egui::Key::End),
+            egui::Event::Text("x".into()),
+            egui::Event::Text("y".into()),
+        ];
+        assert!(click_then(DefKind::Materials, &mut value, "leaves", &typed));
         assert!(
             value.at(&parse_path(".palettes.leavesxy")).is_some(),
             "{value:?}"
+        );
+        assert!(value.at(&parse_path(".palettes.leaves")).is_none());
+    }
+
+    /// A key another entry has, or none, isn't taken: the entry keeps the
+    /// last name typed that it could.
+    #[test]
+    fn a_key_taken_or_empty_is_not() {
+        let mut value = palettes();
+        let mut typed = vec![key(egui::Key::End)];
+        typed.extend(std::iter::repeat_n(key(egui::Key::Backspace), 4));
+        typed.push(egui::Event::Text("leaves".into()));
+        click_then(DefKind::Materials, &mut value, "bark", &typed);
+        let Some(Json::Object(palettes)) = value.at(&parse_path(".palettes")) else {
+            panic!("{value:?}");
+        };
+        let keys: Vec<&str> = palettes.iter().map(|(k, _)| k.as_str()).collect();
+        // Erased to `b` (empty never), then `leaves` is taken.
+        assert_eq!(keys, ["leaves", "b"]);
+        assert_eq!(
+            value.at(&parse_path(".palettes.leaves[0]")),
+            Some(&Json::String("#000000".into()))
         );
     }
 
