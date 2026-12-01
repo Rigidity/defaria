@@ -51,21 +51,23 @@ mod tests {
         Content::from_mods(test_mods(&[("kits/mine.json5", text)]))
     }
 
-    /// A kit loaded later replaces the earlier one; `count` is 1 unless
-    /// given.
+    /// Kits are kept by id, and the world's planet picks one; `count` is
+    /// 1 unless given.
     #[test]
-    fn the_last_kit_loaded_is_the_one() {
+    fn the_planet_picks_its_kit() {
         let content =
             kit(r#"{ hotbar: [{ item: "fixture:lamp" }, { item: "fixture:glass", count: 5 }] }"#);
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         let lamp = content.default_item("fixture:lamp").unwrap();
         let glass = content.default_item("fixture:glass").unwrap();
-        assert_eq!(content.kit.unwrap().hotbar, [(lamp, 1), (glass, 5)]);
-        assert_eq!(fixture().kit.as_ref().unwrap().hotbar.len(), 9);
+        assert_eq!(content.kits["test:mine"].hotbar, [(lamp, 1), (glass, 5)]);
+        // The fixture's home names the fixture's kit, whatever loads after.
+        assert_eq!(content.kit(), fixture().kit());
+        assert_eq!(fixture().kit().unwrap().hotbar.len(), 9);
     }
 
     #[test]
-    fn a_bad_kit_fails_and_leaves_the_last_one() {
+    fn a_bad_kit_fails() {
         let ten = [r#"{ item: "fixture:lamp" }"#; 10].join(", ");
         for (text, error) in [
             (
@@ -91,7 +93,7 @@ mod tests {
                 "{text}: {:#?}",
                 content.errors
             );
-            assert_eq!(content.kit, fixture().kit);
+            assert!(!content.kits.contains_key("test:mine"));
         }
     }
 }

@@ -2,6 +2,8 @@
 // tufts on the grass, forests of three trees, and days and nights. See
 // "Planets" in docs/modding.md.
 {
+  // Mining shows the cracks in cracks/mining.json5.
+  cracks: "mining",
   // A day and its night take 24 minutes: an hour of the clock a minute.
   // A new world starts in the morning. Long nights, lit dimly blue, and
   // short warm sunrises and sunsets between them and the day.

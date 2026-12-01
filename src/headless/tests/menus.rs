@@ -164,7 +164,8 @@ fn worlds_are_created_left_and_played_again() {
 fn the_menus_stay_usable() {
     let (mut app, worlds) = game("menus-usable");
     for n in 0..15 {
-        defaria_core::save::create_world(&worlds, &format!("World {n}"), n).unwrap();
+        defaria_core::save::create_world(&worlds, &format!("World {n}"), n, "fixture:home")
+            .unwrap();
     }
     run_more(&mut app, "hold Escape 1\nwait 2");
     let main_menu = at(&mut app, "Main menu");

@@ -949,15 +949,21 @@ pub struct Content {
     pub reactions: Vec<Reaction>,
     /// Terrain features, by id, which planets name.
     pub features: BTreeMap<String, Feature>,
-    /// The planets, in load order. The world is on the last
-    /// ([`Self::planet`]).
+    /// The planets, in load order. The world is on the one its
+    /// `world.json5` names ([`Self::planet`], [`Self::set_planet`]).
     pub planets: Vec<Planet>,
-    /// The crack images drawn on a block being mined, as asset paths, from
-    /// the first mod loaded with any; none if no mod has them.
+    /// Which of [`Self::planets`] the world is on: the first, until a
+    /// world says.
+    world_planet: usize,
+    /// Sets of crack images drawn on a block being mined, as asset paths,
+    /// by id; a planet picks one.
+    pub crack_sets: BTreeMap<String, Vec<String>>,
+    /// The crack images drawn on a block being mined: the set the world's
+    /// planet names, or none.
     pub cracks: Vec<String>,
-    /// What a new player starts with: the last kit loaded. None if no mod
-    /// has one, and then they start with nothing.
-    pub kit: Option<Kit>,
+    /// What a new player starts with, by id; a planet picks one
+    /// ([`Self::kit`]).
+    pub kits: BTreeMap<String, Kit>,
     /// The stats players have beside health (`stats/`), in the order the
     /// HUD shows them.
     pub stats: Vec<StatKind>,
@@ -1630,7 +1636,7 @@ mod tests {
         assert_eq!(content.planet().unwrap().id, "defaria:home");
         assert_eq!(content.cracks.len(), 10);
         assert_eq!(content.cracks[0], "mods/defaria/images/cracks/stage_0.png");
-        assert!(content.kit.is_none());
+        assert!(content.kit().is_none());
     }
 
     /// The test mods load with no errors and have what the tests expect.

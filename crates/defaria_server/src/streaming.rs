@@ -298,35 +298,48 @@ fn open_world(
     mut commands: Commands,
     folder: Option<Res<WorldFolder>>,
     mut settings: ResMut<TerrainSettings>,
-    content: Res<Content>,
+    mut content: ResMut<Content>,
     light: Res<LightTable>,
     sky: Res<Sky>,
 ) {
     // Chunks generated without a planet would be saved as air for good,
-    // so a world isn't saved unless one loaded.
-    let planet = content.planet();
-    let mut time = planet.map(|planet| planet.sky.start_ticks());
-    let mut sea = 0;
-    if planet.is_none() {
+    // so a world isn't saved unless one loaded. A new world is on the
+    // first planet loaded.
+    let first = content.planets.first().map(|planet| planet.id.clone());
+    if first.is_none() {
         error!("no mod has a planet that loaded: the world is air, and won't be saved");
     }
-    let folder = folder.filter(|_| planet.is_some());
-    let folder =
-        folder.and_then(
-            |folder| match defaria_core::save::open_world(&folder.0, settings.seed) {
-                Ok(info) => {
-                    info!("playing the world in {}", folder.0.display());
-                    settings.seed = info.seed;
-                    time = info.time.or(time);
-                    sea = info.sea.unwrap_or(0);
-                    Some(folder.0.clone())
-                }
-                Err(error) => {
-                    error!("{error}; playing a world that won't be saved");
-                    None
-                }
-            },
-        );
+    // The content may come from a client that played on another planet:
+    // a world that names none (one in memory) is on the first.
+    if let Some(first) = &first {
+        let _ = content.bypass_change_detection().set_planet(first);
+    }
+    let mut time = None;
+    let mut sea = 0;
+    let folder = folder.zip(first).and_then(|(folder, first)| {
+        let opened =
+            defaria_core::save::open_world(&folder.0, settings.seed, &first).and_then(|info| {
+                // A world is on its own planet, or isn't played as it is.
+                let planet = info.planet.as_deref().unwrap_or(&first);
+                content.bypass_change_detection().set_planet(planet)?;
+                Ok(info)
+            });
+        match opened {
+            Ok(info) => {
+                info!("playing the world in {}", folder.0.display());
+                settings.seed = info.seed;
+                time = info.time;
+                sea = info.sea.unwrap_or(0);
+                Some(folder.0.clone())
+            }
+            Err(error) => {
+                error!("{error}; playing a world that won't be saved");
+                None
+            }
+        }
+    });
+    let planet = content.planet();
+    let time = time.or(planet.map(|planet| planet.sky.start_ticks()));
     commands.insert_resource(WorldSource {
         store: Arc::new(WorldStore::new(folder.as_deref(), &content)),
         terrain: planet.map(|planet| Arc::new(Terrain::new(settings.seed, planet))),

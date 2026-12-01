@@ -29,7 +29,7 @@ impl Plugin for DayPlugin {
         app.add_systems(FixedUpdate, advance_time)
             .add_systems(Update, save_time.after(BeforeChunkSave))
             .add_systems(SaveOnExit, save_time.after(BeforeChunkSave))
-            .add_systems(Last, send_time);
+            .add_systems(Last, (send_time, send_planet));
     }
 }
 
@@ -65,6 +65,16 @@ fn send_time(
     }
 }
 
+/// Tells each client that joins which planet the world is on.
+fn send_planet(content: Res<Content>, mut connections: Query<&mut Connection, Added<Connection>>) {
+    let Some(planet) = content.planet() else {
+        return;
+    };
+    for mut connection in &mut connections {
+        connection.send(ServerMessage::Planet(planet.id.clone()));
+    }
+}
+
 /// Writes the time (and the sea's balance, `fluid::SeaBalance`) to
 /// `world.json5` whenever the chunks are saved (an autosave, the `save`
 /// command, or the game stopping).
@@ -74,6 +84,7 @@ fn save_time(
     settings: Res<TerrainSettings>,
     world_time: Res<WorldTime>,
     sea: Option<Res<SeaBalance>>,
+    content: Res<Content>,
 ) {
     if !saving.loaded {
         return;
@@ -82,9 +93,16 @@ fn save_time(
         return;
     };
     let sea = sea.map_or(0, |sea| sea.0);
-    if let Err(error) =
-        defaria_core::save::save_world_info(folder, settings.seed, world_time.ticks, sea)
-    {
+    let Some(planet) = content.planet() else {
+        return;
+    };
+    if let Err(error) = defaria_core::save::save_world_info(
+        folder,
+        settings.seed,
+        &planet.id,
+        world_time.ticks,
+        sea,
+    ) {
         error!("{error}");
     }
 }
@@ -283,7 +301,7 @@ mod tests {
         app.world_mut().resource_mut::<SeaBalance>().0 = -777;
         app.world_mut().write_message(AppExit::Success);
         app.update();
-        let info = defaria_core::save::open_world(&folder, 0).unwrap();
+        let info = defaria_core::save::open_world(&folder, 0, "fixture:home").unwrap();
         let saved = info.time.unwrap();
         assert_eq!((saved, info.sea), (12_345, Some(-777)));
         // And it opens with it.
@@ -294,5 +312,32 @@ mod tests {
             .build();
         assert_eq!(app.world().resource::<WorldTime>().ticks, saved);
         assert_eq!(*app.world().resource::<SeaBalance>(), SeaBalance(-777));
+    }
+
+    /// A world opens on the planet its `world.json5` names, which the
+    /// server's content is then on, and saves it again; clients are told.
+    #[test]
+    fn a_world_opens_on_its_planet() {
+        let mut content = fixture().clone();
+        let mut far = content.planets[0].clone();
+        far.id = "test:far".into();
+        far.sky.start = 0.25;
+        content.planets.push(far);
+        let folder = defaria_core::testing::temp_folder("world-planet");
+        defaria_core::save::open_world(&folder, 3, "test:far").unwrap();
+        let app = crate::testing::world_app(content)
+            .plugins(DayPlugin)
+            .resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
+            .folder(Some(&folder))
+            .build();
+        let content = app.world().resource::<Content>();
+        assert_eq!(content.planet().unwrap().id, "test:far");
+        // A new world starts at its own planet's start.
+        assert_eq!(
+            app.world().resource::<WorldTime>().ticks,
+            content.planet().unwrap().sky.start_ticks()
+        );
+        let info = defaria_core::save::open_world(&folder, 0, "fixture:home").unwrap();
+        assert_eq!(info.planet.as_deref(), Some("test:far"));
     }
 }

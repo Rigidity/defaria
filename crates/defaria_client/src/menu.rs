@@ -20,7 +20,10 @@ use bevy::{
     picking::{events::PointerClick, pointer::PointerButton},
     prelude::*,
 };
-use defaria_core::save::{self, SavedWorld, WorldFolder};
+use defaria_core::{
+    content::Content,
+    save::{self, SavedWorld, WorldFolder},
+};
 
 use crate::{
     connecting::ConnectStatus,
@@ -356,6 +359,7 @@ fn create_world(
     seeds: Query<&TextField, With<SeedField>>,
     mut errors: Query<&mut Text, With<MenuError>>,
     mut next: ResMut<NextState<GameState>>,
+    content: Res<Content>,
 ) {
     if !menu.counts(&click) {
         return;
@@ -363,7 +367,12 @@ fn create_world(
     let name = names.iter().next().map_or("", |field| field.value.as_str());
     let seed = save::seed_from_text(seeds.iter().next().map_or("", |field| field.value.as_str()));
     let created = match folder {
-        Some(folder) => save::create_world(&folder.0, name, seed),
+        // The first planet loaded, the base game's: the screen doesn't
+        // offer others yet.
+        Some(folder) => match content.planets.first() {
+            Some(planet) => save::create_world(&folder.0, name, seed, &planet.id),
+            None => Err("no mod has a planet to put a world on".into()),
+        },
         None => Err("there's nowhere to save worlds".into()),
     };
     match created {

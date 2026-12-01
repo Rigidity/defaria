@@ -1,6 +1,8 @@
 // The planet the terrain generator builds: the base game's when tests
 // stopped using it. See "Planets" in docs/modding.md.
 {
+  kit: "kit",
+  cracks: "mining",
   // Days of 20 minutes, starting at noon: the old sky all day, and dark
   // blue nights.
   sky: {

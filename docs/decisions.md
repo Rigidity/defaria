@@ -3937,3 +3937,12 @@ the top of a `support` or a `next` side is kept as what it doesn't
 match, so it covers double slabs; one nested in a list or a `block`
 doesn't. Baking matchers lazily, or adding the combined states before
 matchers without depending on supports, would fix it.
+
+## New worlds go on the first planet loaded
+
+A world names its planet in `world.json5` (#354), but the new world
+screen doesn't offer a choice yet: a new world, one in memory, and one
+saved before worlds named their planet all go on the first planet
+loaded, the base game's. A planet picker on the new world screen (and a
+`--planet` flag for headless runs and dedicated servers) replaces this
+once there's a second planet to pick.

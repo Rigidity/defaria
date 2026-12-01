@@ -78,7 +78,6 @@ of them too, picking what has any of them.
   authors: ["Someone"],
   dependencies: ["defaria"],      // these load first
   side: "both",                   // "both" (the default), "server" or "client"
-  cracks: ["cracks/stage_0", "cracks/stage_1"],  // see below
   main: "rules",                  // optional: the mod's main script, see below
 }
 ```
@@ -103,16 +102,6 @@ what happens across the world: players joining, leaving, dying, being
 hurt, mining and chatting (see "Mod-wide hooks" in
 [scripting.md](scripting.md#mod-wide-hooks)). A `main` that isn't one of
 the mod's scripts is reported, and the mod has none.
-
-`cracks` are the images drawn over a block being mined, 16×16 images in
-the mod's `images/` (or another mod's, as `mod:name`), from a hairline crack to
-one about to break: the mining time is split evenly between them. They
-multiply the block under them: transparent where there's no crack, and
-a gray level is how much of the block's colour is left (they're read as
-linear values, so level 1 keeps 1/7 and level 5 keeps 5/7). The first
-mod loaded that names any is the one whose show; with none, mining
-shows no cracks. A crack image that isn't there is an error, and that
-mod's cracks are left out.
 
 A `server` or `client` mod holds only `scripts/` (and its manifest): a
 definition or an image in one is an error, and the mod isn't loaded.
@@ -2118,15 +2107,26 @@ blocks placed into fluid delete, having nowhere to push it; the headless
 `planets/<name>.json5`: a world the engine's terrain generator builds,
 and how it looks. The planet decides what the ground and seas are made
 of, the numbers and curves that shape the land, and where trees grow and
-which; the generator decides how those are put together. There's one
-world for now, on the last planet loaded, so a mod's replaces the base
-game's. With none, the world is air and isn't saved. A planet (or a
-feature) with a mistake in it is reported, naming the field, and left
-out, so the planet loaded before it stays the world's.
+which; the generator decides how those are put together. A world names
+its planet by id in its `world.json5` (see `docs/world-format.md`),
+picked when it's made: for now always the first planet loaded, the base
+game's, as the new world screen doesn't offer others yet. A mod adding a
+planet doesn't move existing worlds onto it. With no planet, the world
+is air and isn't saved. A planet (or a feature) with a mistake in it is
+reported, naming the field, and left out.
+
+A planet also picks, by id, what a new player starts with there
+(**`kit`**, from [`kits/`](#kits)) and the cracks drawn on a block
+being mined (**`cracks`**, from [`cracks/`](#cracks)). Left out, new
+players start with nothing, and mining shows no cracks. Naming one
+that isn't there is an error, and the planet doesn't load. A server
+tells the clients that join which planet its world is on.
 
 ```json5
 // planets/home.json5
 {
+  kit: "kit",                       // what new players start with (kits/)
+  cracks: "mining",                 // the cracks drawn as blocks are mined (cracks/)
   sky: { ... },                     // its days and colours, below
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
@@ -2326,8 +2326,8 @@ it). The trunk takes the place of leaves in its way.
 
 ## Kits
 
-`kits/<name>.json5`: what a new player starts with. The last kit loaded
-is the one they get; with none, they start with nothing.
+`kits/<name>.json5`: what a new player starts with, on a planet that
+names it in its `kit`.
 
 ```json5
 // kits/kit.json5
@@ -2342,6 +2342,24 @@ is the one they get; with none, they start with nothing.
 `hotbar` fills the hotbar from slot 1, at most nine items, and the player
 has `count` (default 1) of each. `properties` are the item's, as in a
 recipe's outputs.
+
+## Cracks
+
+`cracks/<name>.json5`: the images drawn over a block being mined, on a
+planet that names them in its `cracks`.
+
+```json5
+// cracks/mining.json5
+{ images: ["cracks/stage_0", "cracks/stage_1", "cracks/stage_2"] }
+```
+
+`images` are 16×16 images in the mod's `images/` (or another mod's, as
+`mod:name`), from a hairline crack to one about to break: the mining
+time is split evenly between them. They multiply the block under them:
+transparent where there's no crack, and a gray level is how much of the
+block's colour is left (they're read as linear values, so level 1 keeps
+1/7 and level 5 keeps 5/7). An image that isn't there, or none, is an
+error.
 
 ## Stats
 

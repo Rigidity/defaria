@@ -38,16 +38,20 @@ pub struct Manifest {
     /// Which side of a game the mod is for.
     #[serde(default)]
     pub side: ModSide,
-    /// The images of the cracks on a block being mined, in the mod's
-    /// `images/`, from a hairline crack to one about to break. The first
-    /// mod loaded with any is the one whose show.
-    #[serde(default)]
-    pub cracks: Vec<String>,
     /// The mod's main script, in its `scripts/`: the one that gets the
     /// mod-wide hooks on the server (`on_player_joined`, `on_chat`, ...;
     /// see `docs/scripting.md`).
     #[serde(default)]
     pub main: Option<String>,
+}
+
+/// `cracks/<name>.json5`: the images drawn on a block being mined, which
+/// a planet picks by id.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct CracksDef {
+    /// Image ids, from a hairline crack to one about to break.
+    pub images: Vec<String>,
 }
 
 /// Which side of a game a mod is for (`side` in `mod.json5`). A server
@@ -1197,6 +1201,14 @@ pub struct StateDef {
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
+    /// The kit a new player starts with here (`kits/`), by id. Left out,
+    /// nothing.
+    #[serde(default)]
+    pub kit: Option<String>,
+    /// The cracks drawn on a block being mined here (`cracks/`), by id.
+    /// Left out, none.
+    #[serde(default)]
+    pub cracks: Option<String>,
     pub sky: SkyDef,
     pub ground: GroundDef,
     pub sea: SeaDef,

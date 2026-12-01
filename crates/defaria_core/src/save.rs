@@ -20,8 +20,9 @@ use serde::Deserialize;
 
 /// The `world.json5` format this build writes. 2 keeps players by id, in
 /// `players/` (a format 1 world's `player.json5` is left alone, unread);
-/// 3 keeps the world's time; 4 the sea's balance.
-pub const WORLD_FORMAT: u32 = 4;
+/// 3 keeps the world's time; 4 the sea's balance; 5 names the world's
+/// planet.
+pub const WORLD_FORMAT: u32 = 5;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
 /// The folder of region files, in the world's.
@@ -66,6 +67,11 @@ pub struct WorldFolder(pub PathBuf);
 pub struct WorldInfo {
     pub format: u32,
     pub seed: u64,
+    /// The planet the world is on, by id, picked when it's made. A world
+    /// saved before format 5 has none, and is put on the first planet
+    /// loaded when it's next played.
+    #[serde(default)]
+    pub planet: Option<String>,
     /// The world's time (`day::WorldTime`), once it's been played: a world
     /// not yet played, or saved before format 3, starts at its planet's
     /// `start`.
@@ -87,9 +93,13 @@ impl WorldInfo {
         let sea = self
             .sea
             .map_or(String::new(), |sea| format!("  sea: {sea},\n"));
+        let planet = self.planet.as_ref().map_or(String::new(), |planet| {
+            // Ids are letters, digits and `_:-./()`: nothing to escape.
+            format!("  planet: \"{planet}\",\n")
+        });
         format!(
             "// A Defaria world. Its chunks are in regions/; see docs/world-format.md.\n\
-             {{\n  format: {},\n  seed: {},\n{time}{sea}}}\n",
+             {{\n  format: {},\n  seed: {},\n{planet}{time}{sea}}}\n",
             self.format, self.seed
         )
     }
@@ -103,11 +113,19 @@ impl WorldInfo {
 }
 
 /// Writes the world's `world.json5`, as this build's format, keeping the
-/// world's `seed`, `time` and `sea` balance (the server's, as it saves).
-pub fn save_world_info(folder: &Path, seed: u64, time: u64, sea: i64) -> Result<(), String> {
+/// world's `seed`, `planet`, `time` and `sea` balance (the server's, as it
+/// saves).
+pub fn save_world_info(
+    folder: &Path,
+    seed: u64,
+    planet: &str,
+    time: u64,
+    sea: i64,
+) -> Result<(), String> {
     WorldInfo {
         format: WORLD_FORMAT,
         seed,
+        planet: Some(planet.into()),
         time: Some(time),
         sea: Some(sea),
     }
@@ -115,8 +133,9 @@ pub fn save_world_info(folder: &Path, seed: u64, time: u64, sea: i64) -> Result<
 }
 
 /// Reads the world's `world.json5`, or writes a new one with `seed` for a
-/// new world. Returns what it says.
-pub fn open_world(folder: &Path, seed: u64) -> Result<WorldInfo, String> {
+/// new world. A world that names no planet is put on `planet`. Returns
+/// what it says.
+pub fn open_world(folder: &Path, seed: u64, planet: &str) -> Result<WorldInfo, String> {
     let path = folder.join(WORLD_FILE);
     match std::fs::read_to_string(&path) {
         Ok(text) => {
@@ -134,6 +153,7 @@ pub fn open_world(folder: &Path, seed: u64) -> Result<WorldInfo, String> {
             // format, which it's now played as.
             let info = WorldInfo {
                 format: WORLD_FORMAT,
+                planet: info.planet.or_else(|| Some(planet.into())),
                 ..info
             };
             info.write(folder)?;
@@ -145,6 +165,7 @@ pub fn open_world(folder: &Path, seed: u64) -> Result<WorldInfo, String> {
             let info = WorldInfo {
                 format: WORLD_FORMAT,
                 seed,
+                planet: Some(planet.into()),
                 time: None,
                 sea: None,
             };
@@ -202,11 +223,12 @@ pub fn list_worlds(worlds: &Path) -> Vec<SavedWorld> {
     found
 }
 
-/// Creates a new world named `name` in `worlds`, with `seed`, and returns
+/// Creates a new world named `name` in `worlds`, with `seed`, on `planet`,
+/// and returns
 /// its folder. The folder is the name with characters folder names can't
 /// have left out, and a number after it if one of that name is there
 /// already.
-pub fn create_world(worlds: &Path, name: &str, seed: u64) -> Result<PathBuf, String> {
+pub fn create_world(worlds: &Path, name: &str, seed: u64, planet: &str) -> Result<PathBuf, String> {
     let clean: String = name
         .chars()
         .filter(|c| {
@@ -222,7 +244,7 @@ pub fn create_world(worlds: &Path, name: &str, seed: u64) -> Result<PathBuf, Str
         })
         .find(|folder| !folder.exists())
         .expect("some number is free");
-    open_world(&folder, seed)?;
+    open_world(&folder, seed, planet)?;
     Ok(folder)
 }
 
@@ -334,16 +356,24 @@ mod tests {
     #[test]
     fn world_info_keeps_the_first_seed() {
         let folder = temp_folder("info");
-        assert_eq!(seed(open_world(&folder, 42)), Ok(42));
-        assert_eq!(seed(open_world(&folder, 7)), Ok(42), "the saved seed wins");
+        assert_eq!(seed(open_world(&folder, 42, "a:home")), Ok(42));
+        assert_eq!(
+            seed(open_world(&folder, 7, "a:home")),
+            Ok(42),
+            "the saved seed wins"
+        );
         // An older world is played, and written back as this build's.
         std::fs::write(folder.join(WORLD_FILE), "{ format: 1, seed: 5 }").unwrap();
-        assert_eq!(seed(open_world(&folder, 7)), Ok(5));
+        assert_eq!(seed(open_world(&folder, 7, "a:home")), Ok(5));
         let text = std::fs::read_to_string(folder.join(WORLD_FILE)).unwrap();
         let info: WorldInfo = json5::from_str(&text).unwrap();
         assert_eq!(info.format, WORLD_FORMAT);
         std::fs::write(folder.join(WORLD_FILE), "{ format: 99, seed: 1 }").unwrap();
-        assert!(open_world(&folder, 7).unwrap_err().contains("newer"));
+        assert!(
+            open_world(&folder, 7, "a:home")
+                .unwrap_err()
+                .contains("newer")
+        );
     }
 
     /// A world not yet played has no time and no sea balance; once saved
@@ -351,16 +381,32 @@ mod tests {
     #[test]
     fn world_info_keeps_the_time_and_the_sea() {
         let folder = temp_folder("info-time");
-        let info = open_world(&folder, 42).unwrap();
+        let info = open_world(&folder, 42, "a:home").unwrap();
         assert_eq!((info.time, info.sea), (None, None));
-        save_world_info(&folder, 42, 12_345, -6_789).unwrap();
-        let info = open_world(&folder, 7).unwrap();
+        save_world_info(&folder, 42, "a:mars", 12_345, -6_789).unwrap();
+        let info = open_world(&folder, 7, "a:home").unwrap();
         assert_eq!(
             (info.seed, info.time, info.sea),
             (42, Some(12_345), Some(-6_789))
         );
-        let info = open_world(&folder, 7).unwrap();
+        let info = open_world(&folder, 7, "a:home").unwrap();
         assert_eq!((info.time, info.sea), (Some(12_345), Some(-6_789)));
+        // The planet it was saved on wins over the one asked for.
+        assert_eq!(info.planet.as_deref(), Some("a:mars"));
+    }
+
+    /// A new world is on the planet asked for; one saved before worlds
+    /// named theirs is put on it too, and keeps it.
+    #[test]
+    fn world_info_names_the_planet() {
+        let folder = temp_folder("info-planet");
+        let info = open_world(&folder, 1, "a:home").unwrap();
+        assert_eq!(info.planet.as_deref(), Some("a:home"));
+        std::fs::write(folder.join(WORLD_FILE), "{ format: 4, seed: 5 }").unwrap();
+        let info = open_world(&folder, 1, "b:moon").unwrap();
+        assert_eq!(info.planet.as_deref(), Some("b:moon"));
+        let info = open_world(&folder, 1, "a:home").unwrap();
+        assert_eq!(info.planet.as_deref(), Some("b:moon"));
     }
 
     #[test]
@@ -378,10 +424,10 @@ mod tests {
     #[test]
     fn worlds_are_created_and_listed() {
         let worlds = temp_folder("world-list");
-        let first = create_world(&worlds, "My World", 7).unwrap();
-        let second = create_world(&worlds, "My World", 8).unwrap();
-        let odd = create_world(&worlds, "  a/b:c  ", 9).unwrap();
-        let unnamed = create_world(&worlds, "", 10).unwrap();
+        let first = create_world(&worlds, "My World", 7, "a:home").unwrap();
+        let second = create_world(&worlds, "My World", 8, "a:home").unwrap();
+        let odd = create_world(&worlds, "  a/b:c  ", 9, "a:home").unwrap();
+        let unnamed = create_world(&worlds, "", 10, "a:home").unwrap();
         assert_eq!(first, worlds.join("My World"));
         assert_eq!(second, worlds.join("My World (2)"));
         assert_eq!(odd, worlds.join("abc"));
@@ -406,7 +452,7 @@ mod tests {
         assert_eq!(names, ["My World (2)", "New World", "My World", "abc"]);
         assert_eq!(listed[0].seed, 8);
         // Opening one makes it the most recent.
-        assert_eq!(seed(open_world(&first, 0)), Ok(7));
+        assert_eq!(seed(open_world(&first, 0, "a:home")), Ok(7));
         assert_eq!(list_worlds(&worlds)[0].name, "My World");
         assert!(list_worlds(&worlds.join("missing")).is_empty());
     }

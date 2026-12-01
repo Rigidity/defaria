@@ -17,7 +17,7 @@ pub fn new_player(content: &Content) -> (Inventory, Hotbar) {
     // The weight limit comes with the game mode (`game_mode`).
     let mut inventory = Inventory::new();
     let mut hotbar = Hotbar::default();
-    let kit = content.kit.as_ref().map(|kit| kit.hotbar.as_slice());
+    let kit = content.kit().map(|kit| kit.hotbar.as_slice());
     for (slot, &(item, count)) in kit.unwrap_or_default().iter().enumerate() {
         hotbar.0[slot] = Some(item);
         inventory.add(content, ItemStack::new(item, count));

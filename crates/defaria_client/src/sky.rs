@@ -47,6 +47,7 @@ impl Plugin for SkyPlugin {
                 PreUpdate,
                 (
                     hear_the_time.after(ReceiveSystems),
+                    hear_the_planet.after(ReceiveSystems),
                     share_the_time,
                     color_the_sky,
                 )
@@ -73,6 +74,21 @@ impl SkyClock {
         match self.heard {
             Some(_) => sky.time_of_day(self.ticks),
             None => sky.start,
+        }
+    }
+}
+
+/// Puts the client's content on the planet the server says the world is
+/// on, for its sky, kit and cracks. Changing it, which redraws what
+/// depends on the content, happens only when it differs, as the client
+/// joins.
+fn hear_the_planet(mut messages: MessageReader<FromServer>, mut content: ResMut<Content>) {
+    for message in messages.read() {
+        if let ServerMessage::Planet(id) = &message.0
+            && content.planet().is_none_or(|planet| &planet.id != id)
+            && let Err(error) = content.set_planet(id)
+        {
+            warn!("the server's world is on a planet this client hasn't got: {error}");
         }
     }
 }
@@ -209,6 +225,28 @@ mod tests {
         app.insert_resource(other);
         app.update();
         assert_eq!(colors(&app).0, [255, 0, 0]);
+    }
+
+    /// The sky is the planet's the server says the world is on.
+    #[test]
+    fn the_sky_is_the_servers_planets() {
+        let mut content = fixture().clone();
+        let mut red = content.planets[0].clone();
+        red.id = "test:red".into();
+        for key in &mut red.sky.colors {
+            key.color = Color::srgb(1.0, 0.0, 0.0);
+        }
+        content.planets.push(red);
+        let mut app = app(content);
+        app.update();
+        assert_ne!(colors(&app).0, [255, 0, 0]);
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::Planet("test:red".into())));
+        app.update();
+        app.update();
+        assert_eq!(colors(&app).0, [255, 0, 0]);
+        let content = app.world().resource::<Content>();
+        assert_eq!(content.planet().unwrap().id, "test:red");
     }
 
     /// A planet whose days last 100 seconds, black at midnight and white
