@@ -247,6 +247,9 @@ pub enum ServerMessage {
     /// The world's planet, by id: sent as the client joins, which plays
     /// with that planet's sky, kit and cracks (`Content::set_planet`).
     Planet(String),
+    /// How hard it's raining (`weather::Weather::rain`, 0 for not at
+    /// all): sent as the client joins and whenever it changes.
+    Weather(f32),
     /// The player's crafting queue, first job first, when it changes
     /// (every network tick, while it's making something).
     Crafting(Vec<CraftView>),

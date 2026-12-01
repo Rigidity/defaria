@@ -48,4 +48,5 @@ pub mod streaming;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod use_action;
+pub mod weather;
 pub mod world;

@@ -5,6 +5,7 @@
 # Run: cargo headless scenarios/torches.txt
 camera 48.5 84 50.5 0 -15          # over the floor, looking north at the wall
 settle
+weather clear 100000               # dry, whatever the weather would be
 time set midnight
 fill 40 80 40 56 80 56 stone       # the floor
 fill 40 81 40 56 87 40 stone       # the wall, facing south

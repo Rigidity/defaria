@@ -528,6 +528,7 @@ fn open_world(
     }
     let mut time = None;
     let mut sea = 0;
+    let mut weather = None;
     let folder = folder.zip(first).and_then(|(folder, first)| {
         let opened =
             defaria_core::save::open_world(&folder.0, settings.seed, &first).and_then(|info| {
@@ -543,6 +544,7 @@ fn open_world(
                 settings.generator = info.generator.unwrap_or(1);
                 time = info.time;
                 sea = info.sea.unwrap_or(0);
+                weather = info.weather;
                 Some(folder.0.clone())
             }
             Err(error) => {
@@ -583,6 +585,7 @@ fn open_world(
         ticks: time.unwrap_or(0),
     });
     commands.insert_resource(crate::fluid::SeaBalance(sea));
+    commands.insert_resource(weather.unwrap_or_default());
 }
 
 /// Marks the chunks of edited voxels for saving, including those whose

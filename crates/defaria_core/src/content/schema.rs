@@ -1474,6 +1474,9 @@ pub struct PlanetDef {
     #[schemars(extend("x-ref" = "cracks"))]
     pub cracks: Option<String>,
     pub sky: SkyDef,
+    /// How it rains here. Left out, it never does.
+    #[serde(default)]
+    pub weather: Option<WeatherDef>,
     pub ground: GroundDef,
     pub sea: SeaDef,
     pub shape: ShapeDef,
@@ -1706,6 +1709,32 @@ pub struct SkyColorDef {
     /// Sky light's color at full strength, as `#rrggbb`: white lights
     /// the world as its textures are, darker colors dim it.
     pub light: String,
+}
+
+/// A planet's weather: dry spells and rain, one after the other, each as
+/// long as a time picked between its two, and rain as hard as a strength
+/// picked between `strength`'s two.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WeatherDef {
+    /// The fluid block rain is.
+    pub fluid: StateDef,
+    /// How much of it lands on each column under open sky in the
+    /// heaviest rain (strength 1), in blocks a second, more than 0 and
+    /// at most 0.1.
+    pub rate: f64,
+    /// How long a dry spell lasts, in seconds: from the first to the
+    /// second, each at least 1.
+    pub dry: [f64; 2],
+    /// How long a rain lasts, in seconds, likewise.
+    pub wet: [f64; 2],
+    /// How hard a rain falls, from the first to the second, each more
+    /// than 0 and at most 1.
+    pub strength: [f64; 2],
+    /// How much the heaviest rain darkens and greys the sky and its
+    /// light, 0 (not at all) to 1.
+    #[serde(default)]
+    pub gloom: f64,
 }
 
 /// What a planet's ground is made of, from the top down.

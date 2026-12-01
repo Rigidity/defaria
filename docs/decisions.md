@@ -4796,3 +4796,44 @@ and time (and energy), with `teaches` unchanged.
 
 **When to revisit.** With the first ruins content, or a research
 machine.
+
+## Rain is drops near players, not a water cycle (2026-12-01)
+
+**Decision.** Rain (#99) falls only within 48 blocks of each player
+(`RainSettings`), as drops of a twentieth of a block on columns picked at
+random, at most 64 drops a tick for every player together
+(`fluid::rain::MAX_DROPS_PER_TICK`). A drop lands on whatever's highest
+in its column under open sky (full sky light above the first thing in
+it): the ground, a roof, a puddle, falling through leaves and anything
+nothing collides with (torches, flowers). It's written as flow writes,
+so what it redraws waits for flow's redraw budget, and it wakes flow
+only when it makes the voxel deeper than its fluid's `film`, or lands
+on more of itself; a thinner film can't move anyway. Rain on the sea's
+surface is let go, neither made nor counted. What rain makes is counted
+(`FluidStats::rained`), as evaporation counts what it takes; the two
+aren't linked (evaporation doesn't make clouds), but evaporation slows
+as hard as it rains, stopping in the heaviest, so light rain still
+gathers. The weather is one state for the whole world (dry, or raining
+at a strength), its spells picked from the world's seed and the time
+each was due (a jump in the time, `time set`, changes it once, from
+where it lands). The client eases the sky's grey in and out over 8
+seconds and draws up to 700 streaks around the camera. Gameplay
+daylight (`day::daylight`, solar panels) doesn't dim in the rain; only
+how the sky looks does.
+
+**What's wrong with it.** Rain falls only near players, so a pond far
+from everyone doesn't fill. Films don't move, so rain on a slope stays
+where it lands until there's enough to spread (a creep toward drops,
+#97, would carry it downhill sooner), and every film is drawn as a
+voxel of water, so the ground looks patchy with them in heavy rain.
+Water collects on roofs as films, and glass counts as a roof. Heavy
+rain over flat ground makes a sheet that wakes a lot of flow, and
+remeshes chunks as it spreads and dries, for a while after the rain
+too: a few milliseconds a frame more with the base game's heaviest
+rain, held there by the flow budget (`FluidSettings`) and the redraw
+budget. One weather for the whole world: no fronts, no biomes, no snow.
+
+**What should replace it.** Weather by region (fronts that move, a
+biome's own climate) when biomes arrive; a water cycle (evaporation
+feeding clouds) if it's ever worth it; rain over chunks loaded by chunk
+loaders too, if ponds there should fill.

@@ -21,8 +21,8 @@ use serde::Deserialize;
 /// The `world.json5` format this build writes. 2 keeps players by id, in
 /// `players/` (a format 1 world's `player.json5` is left alone, unread);
 /// 3 keeps the world's time; 4 the sea's balance; 5 names the world's
-/// planet; 6 the terrain generator's version.
-pub const WORLD_FORMAT: u32 = 6;
+/// planet; 6 the terrain generator's version; 7 keeps the weather.
+pub const WORLD_FORMAT: u32 = 7;
 /// The version of the terrain generator (the server's `worldgen`) this
 /// build generates new worlds with. A world records the version that
 /// made it, and a world made by a newer one than this build knows is
@@ -74,7 +74,7 @@ pub struct NewWorldPlanet(pub String);
 pub struct WorldFolder(pub PathBuf);
 
 /// `world.json5`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorldInfo {
     pub format: u32,
@@ -100,6 +100,10 @@ pub struct WorldInfo {
     /// version 1 still generates.
     #[serde(default)]
     pub generator: Option<u32>,
+    /// The weather (`weather::Weather`), once it's been played: a world
+    /// not yet played, or saved before format 7, starts dry.
+    #[serde(default)]
+    pub weather: Option<crate::weather::Weather>,
 }
 
 impl WorldInfo {
@@ -117,9 +121,15 @@ impl WorldInfo {
         let generator = self.generator.map_or(String::new(), |generator| {
             format!("  generator: {generator},\n")
         });
+        let weather = self.weather.map_or(String::new(), |weather| {
+            let until = weather
+                .until
+                .map_or(String::new(), |until| format!(", until: {until}"));
+            format!("  weather: {{ rain: {}{until} }},\n", weather.rain)
+        });
         format!(
             "// A Defaria world. Its chunks are in regions/; see docs/world-format.md.\n\
-             {{\n  format: {},\n  seed: {},\n{generator}{planet}{time}{sea}}}\n",
+             {{\n  format: {},\n  seed: {},\n{generator}{planet}{time}{sea}{weather}}}\n",
             self.format, self.seed
         )
     }
@@ -133,8 +143,8 @@ impl WorldInfo {
 }
 
 /// Writes the world's `world.json5`, as this build's format, keeping the
-/// world's `seed`, `generator`, `planet`, `time` and `sea` balance (the
-/// server's, as it saves).
+/// world's `seed`, `generator`, `planet`, `time`, `sea` balance and
+/// `weather` (the server's, as it saves).
 pub fn save_world_info(
     folder: &Path,
     seed: u64,
@@ -142,6 +152,7 @@ pub fn save_world_info(
     planet: &str,
     time: u64,
     sea: i64,
+    weather: crate::weather::Weather,
 ) -> Result<(), String> {
     WorldInfo {
         format: WORLD_FORMAT,
@@ -150,6 +161,7 @@ pub fn save_world_info(
         time: Some(time),
         sea: Some(sea),
         generator: Some(generator),
+        weather: Some(weather),
     }
     .write(folder)
 }
@@ -200,6 +212,7 @@ pub fn open_world(folder: &Path, seed: u64, planet: &str) -> Result<WorldInfo, S
                 time: None,
                 sea: None,
                 generator: Some(GENERATOR),
+                weather: None,
             };
             info.write(folder)?;
             Ok(info)
@@ -408,23 +421,33 @@ mod tests {
         );
     }
 
-    /// A world not yet played has no time and no sea balance; once saved
-    /// with them, it opens with them, and keeps its seed.
+    /// A world not yet played has no time, sea balance or weather; once
+    /// saved with them, it opens with them, and keeps its seed.
     #[test]
-    fn world_info_keeps_the_time_and_the_sea() {
+    fn world_info_keeps_the_time_the_sea_and_the_weather() {
         let folder = temp_folder("info-time");
         let info = open_world(&folder, 42, "a:home").unwrap();
         assert_eq!((info.time, info.sea), (None, None));
-        save_world_info(&folder, 42, 1, "a:mars", 12_345, -6_789).unwrap();
+        assert_eq!(info.weather, None);
+        let rain = crate::weather::Weather {
+            rain: 0.75,
+            until: Some(20_000),
+        };
+        save_world_info(&folder, 42, 1, "a:mars", 12_345, -6_789, rain).unwrap();
         let info = open_world(&folder, 7, "a:home").unwrap();
         assert_eq!(
             (info.seed, info.time, info.sea),
             (42, Some(12_345), Some(-6_789))
         );
+        assert_eq!(info.weather, Some(rain));
         let info = open_world(&folder, 7, "a:home").unwrap();
         assert_eq!((info.time, info.sea), (Some(12_345), Some(-6_789)));
         // The planet it was saved on wins over the one asked for.
         assert_eq!(info.planet.as_deref(), Some("a:mars"));
+        // Undecided weather is kept as such.
+        let dry = crate::weather::Weather::default();
+        save_world_info(&folder, 42, 1, "a:mars", 12_345, 0, dry).unwrap();
+        assert_eq!(open_world(&folder, 7, "a:home").unwrap().weather, Some(dry));
     }
 
     /// A new world records this build's generator; one saved before

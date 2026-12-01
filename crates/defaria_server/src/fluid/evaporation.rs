@@ -17,7 +17,9 @@
 //! Open sky means the voxel above the film has full sky light: sky light
 //! only stays at full strength straight down from the sky, through
 //! nothing that dims it. Films dry as much slower at night as the
-//! planet's daylight is dimmer (`day::daylight`).
+//! planet's daylight is dimmer (`day::daylight`), and as much slower
+//! in the rain as it's raining hard (`weather::Weather`): not at all in
+//! the heaviest.
 
 use std::collections::VecDeque;
 
@@ -31,6 +33,7 @@ use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, Fluid, MAX_LIGHT},
     day::WorldTime,
     light::{ChunkLight, SKY},
+    weather::Weather,
     world::{Chunk, ChunkCoord, ChunkMap, FluidChanged, VoxelChanged, VoxelFluid},
 };
 
@@ -172,6 +175,7 @@ pub(super) fn evaporate(
     time: Res<Time>,
     speed: Res<EvaporationSpeed>,
     world_time: Res<WorldTime>,
+    weather: Option<Res<Weather>>,
     mut films: ResMut<Films>,
     mut stats: ResMut<FluidStats>,
     mut cells: WorldCells,
@@ -184,8 +188,12 @@ pub(super) fn evaporate(
             .and_then(|entity| lights.get(entity).ok())
             .is_some_and(|light| light.at(local).get(SKY) == MAX_LIGHT)
     };
-    // By night, as much less as the sky's light is dimmer.
-    let speed = speed.0 * defaria_core::day::daylight(&cells.content, world_time.ticks);
+    // By night, as much less as the sky's light is dimmer; in the rain,
+    // as much less as it's raining hard.
+    let rain = weather.map_or(0.0, |weather| weather.rain);
+    let speed = speed.0
+        * defaria_core::day::daylight(&cells.content, world_time.ticks)
+        * (1.0 - rain).max(0.0);
     for pos in films.take_due(time.delta_secs()) {
         let Some((kind, amount, fluid)) = film(&cells, &cells.content, pos) else {
             continue;

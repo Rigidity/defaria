@@ -4,6 +4,7 @@
 # Run: cargo headless scenarios/day-night.txt
 camera 64 56 92 -60 -20            # from the start, looking east toward the spruces
 settle
+weather clear 100000               # dry, whatever the weather would be
 time
 time set noon
 wait 2

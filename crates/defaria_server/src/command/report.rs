@@ -179,6 +179,10 @@ pub fn fluid_report(world: &mut World, region: FluidRegion) -> String {
     if !lost.is_empty() {
         line += &format!("; lost: {}", lost.join(", "));
     }
+    // And what rain made.
+    if stats.rained > 0 {
+        line += &format!("; made: rained {}", stats.rained);
+    }
     line
 }
 
