@@ -10,10 +10,19 @@ use crate::{
 };
 
 /// The slot groups a player's items go into: a recipe machine's input
-/// groups, or every group of any other machine. Indices into [`Slots`].
+/// groups, then the one it burns fuel from, or every group of any other
+/// machine. Indices into [`Slots`].
 pub fn input_groups(machine: &Machine) -> Vec<usize> {
     match &machine.recipes {
-        Some(recipes) => recipes.input_slots.clone(),
+        Some(recipes) => {
+            let mut groups = recipes.input_slots.clone();
+            if let Some(burns) = machine.burns
+                && !groups.contains(&burns.slots)
+            {
+                groups.push(burns.slots);
+            }
+            groups
+        }
         None => (0..machine.slots.len()).collect(),
     }
 }

@@ -19,5 +19,7 @@
   ],
   hardness: { materials: { wood: 1 } },
   weight: { materials: { wood: 1 } },
+  // Seconds it burns in a furnace.
+  stats: { fuel: 15 },
   category: "natural",
 }

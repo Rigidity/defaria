@@ -57,7 +57,7 @@ use crate::{
 use defaria_core::{
     content::{BlockState, Content},
     game_mode::item_for_block,
-    machine::{EnergyBuffer, MachineActive, Slots, Tanks, exchange::input_groups},
+    machine::{Burning, EnergyBuffer, MachineActive, Slots, Tanks, exchange::input_groups},
     net::{ClientMessage, MachineContents, ServerMessage, Transfer},
     recipe::{RecipeProgress, RecipeStatus},
 };
@@ -85,6 +85,7 @@ impl Plugin for MachineScreenPlugin {
             .register_type::<TankBar>()
             .register_type::<EnergyBar>()
             .register_type::<ProgressBar>()
+            .register_type::<BurnBar>()
             .add_observer(click_machine_slot)
             .add_observer(click_player_entry)
             .add_observer(drop_on_machine)
@@ -95,7 +96,13 @@ impl Plugin for MachineScreenPlugin {
                     // The view a screen opens with is there for its contents.
                     (open_machine_screen, show_machine_contents, close_on_server).chain(),
                     close_machine_screen.run_if(not(typing)),
-                    (show_slots, show_tanks, show_energy, show_progress),
+                    (
+                        show_slots,
+                        show_tanks,
+                        show_energy,
+                        show_progress,
+                        show_burning,
+                    ),
                 )
                     .chain(),
             );
@@ -139,6 +146,18 @@ pub struct EnergyBar;
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
 pub struct ProgressBar;
+
+/// The bar of the fuel a machine is burning: how much is left.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct BurnBar;
+
+/// The numbers under the fuel's bar: the seconds left.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct BurnText;
+
+/// The fuel's bar's colour: a flame's.
+pub const FLAME: Color = Color::srgb(0.95, 0.55, 0.15);
 
 /// The numbers under a tank's bar: what it holds, of how much.
 #[derive(Component, Debug, Clone, Copy)]
@@ -212,6 +231,7 @@ pub fn show_machine_contents(
             energy,
             progress,
             active,
+            burning,
         } = contents.clone();
         for view in &views {
             let mut view = commands.entity(view);
@@ -234,6 +254,10 @@ pub fn show_machine_contents(
             match active {
                 Some(active) => view.insert(active),
                 None => view.remove::<MachineActive>(),
+            };
+            match burning {
+                Some(burning) => view.insert(burning),
+                None => view.remove::<Burning>(),
             };
         }
     }
@@ -502,6 +526,12 @@ pub fn spawn_machine_screen(
                         for &index in &inputs {
                             group(row, index);
                         }
+                        if machine.burns.is_some() {
+                            section(row, theme, "Burning", |section| {
+                                section.spawn((BurnBar, level_bar(theme, FLAME)));
+                                section.spawn((BurnText, numbers_text(theme)));
+                            });
+                        }
                         if machine.recipes.is_some() {
                             progress_section(row, theme);
                         }
@@ -738,6 +768,46 @@ pub fn show_energy(
         }
     }
     let text = level_numbers(format_energy(energy.stored), format_energy(energy.capacity));
+    for mut line in &mut numbers {
+        if line.0 != text {
+            line.0.clone_from(&text);
+        }
+    }
+}
+
+/// What the fuel's numbers say: the seconds left of what's burning, or
+/// that nothing is.
+pub fn burning_text(burning: &Burning) -> String {
+    if burning.is_lit() {
+        let seconds = burning
+            .left
+            .div_ceil(defaria_core::network::TICKS_PER_SECOND);
+        format!("{seconds} s\nleft")
+    } else {
+        "Out".to_owned()
+    }
+}
+
+pub fn show_burning(
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&Burning>,
+    mut bars: Query<(&mut Bar, &mut Tooltip), With<BurnBar>>,
+    mut numbers: Query<&mut Text, With<BurnText>>,
+) {
+    let Some(burning) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
+        return;
+    };
+    let text = burning_text(burning);
+    for (mut bar, mut tooltip) in &mut bars {
+        let wanted = burning.fraction();
+        if bar.fraction != wanted {
+            bar.fraction = wanted;
+        }
+        let tip = format!("Burning\n{}", text.replace('\n', " "));
+        if tooltip.0 != tip {
+            tooltip.0 = tip;
+        }
+    }
     for mut line in &mut numbers {
         if line.0 != text {
             line.0.clone_from(&text);

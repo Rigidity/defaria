@@ -1,0 +1,40 @@
+// A furnace: burns wood fuel (logs, sticks, charcoal) from its fuel slot
+// to smelt what's in its input (`smelting` recipes): a log into charcoal.
+// It burns only while it has something to smelt, and glows while it
+// works. Its front faces you as you place it. Placeholder look, from the
+// stone and torch images, until it has art of its own.
+{
+  name: "Furnace",
+  description: "Burns wood fuel to smelt",
+  properties: {
+    lit: ["false", "true"],
+    // Facing you: the opposite of the way you look.
+    facing: {
+      values: ["north", "south", "east", "west"],
+      place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
+    },
+  },
+  model: "cube",
+  // The cube's north face is the front; it turns to face `facing`.
+  textures: { all: "furnace_side", north: "furnace_front" },
+  variants: [
+    { when: { lit: "true" }, textures: { north: "furnace_front_lit" }, light: [13, 9, 5] },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+  ],
+  hardness: 2,
+  weight: 1500,
+  category: "tools",
+  tool: { kind: "pickaxe", level: 0 },
+  machine: {
+    facing: "facing",
+    slots: { input: 1, fuel: 1, output: 1 },
+    // Joules: a second of its burning.
+    energy: { capacity: 500 },
+    // Watts while fuel burns: a log's 15 seconds make 7.5 kJ.
+    burns: { power: 500 },
+    recipes: "smelting",
+    active_state: { lit: "true" },
+  },
+}

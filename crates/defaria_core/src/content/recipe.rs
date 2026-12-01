@@ -198,6 +198,13 @@ impl Content {
             .map(|&i| &self.recipes[i])
     }
 
+    /// How many seconds `item` burns for, if it's fuel: its `fuel` stat
+    /// (or its block's), when that's more than 0.
+    pub fn fuel(&self, item: ItemState) -> Option<f32> {
+        let seconds = self.item_state(item)?.stat(super::FUEL_STAT)?;
+        (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+    }
+
     /// Whether some recipe with one of `tags` takes `item`.
     pub fn recipes_take(&self, tags: &[String], item: ItemState) -> bool {
         tags.iter().any(|tag| {
@@ -209,9 +216,13 @@ impl Content {
 
     /// Whether slot group `group` of `machine` takes `item`: a recipe
     /// machine's input groups take only what one of its type's recipes
-    /// takes, so nothing goes in that would sit there for good; every
-    /// other group takes anything.
+    /// takes, so nothing goes in that would sit there for good, and the
+    /// group a machine burns fuel from only fuel; every other group takes
+    /// anything.
     pub fn slot_group_takes(&self, machine: &Machine, group: usize, item: ItemState) -> bool {
+        if machine.burns.is_some_and(|burns| burns.slots == group) {
+            return self.fuel(item).is_some();
+        }
         match &machine.recipes {
             Some(spec) if spec.input_slots.contains(&group) => self.recipes_take(&spec.tags, item),
             _ => true,
@@ -418,7 +429,8 @@ fn cannot_run(
         return Some(why);
     }
     // Energy it uses has to get into its buffer: through a port that
-    // takes it from a network, or made by the machine itself.
+    // takes it from a network, or made by the machine itself (burning
+    // fuel, say).
     if recipe.uses() > 0
         && let Some(energy) = machine.energy
     {
@@ -426,10 +438,10 @@ fn cannot_run(
             && machine.ports.iter().any(|port| {
                 port.role.takes() && content.networks[port.network].solver == Solver::Energy
             });
-        if !fed && energy.generate == 0 && energy.max_generate == 0 {
+        if !fed && energy.generate == 0 && energy.max_generate == 0 && machine.burns.is_none() {
             return Some(
                 "uses energy, and nothing can fill the machine's buffer (no port taking it \
-                 with a `max_in`, and no `generate` or `max_generate`)"
+                 with a `max_in`, no `generate` or `max_generate`, and no `burns`)"
                     .into(),
             );
         }

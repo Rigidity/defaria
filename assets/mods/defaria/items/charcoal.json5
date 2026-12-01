@@ -1,0 +1,10 @@
+// A lump of charcoal, smelted out of a log: a fuel that burns longer
+// than the log did, and makes torches.
+{
+  name: "Charcoal",
+  description: "Burns for 40 seconds",
+  texture: "charcoal",
+  weight: 0.2,
+  category: "materials",
+  stats: { fuel: 40 },
+}

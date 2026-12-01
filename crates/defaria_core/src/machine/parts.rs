@@ -161,6 +161,79 @@ impl BlockEntityPart for EnergyBuffer {
     }
 }
 
+/// The fuel a machine that burns (a `burns` machine) is burning: how many
+/// network ticks of it are left, of how many it burns in all. Saved, so
+/// a half-burnt log goes on burning after a reload.
+#[derive(
+    Component,
+    Reflect,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[reflect(Component)]
+pub struct Burning {
+    pub left: u32,
+    pub total: u32,
+}
+
+impl Burning {
+    /// Whether it has fuel burning.
+    pub fn is_lit(&self) -> bool {
+        self.left > 0
+    }
+
+    /// How much of its fuel is left, from 0 to 1.
+    pub fn fraction(&self) -> f32 {
+        if self.total == 0 {
+            0.0
+        } else {
+            self.left as f32 / self.total as f32
+        }
+    }
+}
+
+impl BlockEntityPart for Burning {
+    const KEY: &'static str = "burning";
+
+    fn new(state: BlockState, content: &Content) -> Option<Self> {
+        content.machine(state)?.burns.map(|_| Self::default())
+    }
+
+    /// `{ left, total }` while it burns, `{}` otherwise.
+    fn save(&self, _: &Content) -> Value {
+        let mut table = BTreeMap::new();
+        if self.is_lit() {
+            table.insert("left".to_string(), Value::Int(self.left.into()));
+            table.insert("total".to_string(), Value::Int(self.total.into()));
+        }
+        Value::Table(table)
+    }
+
+    fn load(value: &Value, version: u32, state: BlockState, content: &Content) -> Option<Self> {
+        if version != 1 {
+            return None;
+        }
+        let new = Self::new(state, content)?;
+        let table = value.as_table()?;
+        let number = |key: &str| {
+            table
+                .get(key)
+                .and_then(Value::as_int)
+                .and_then(|n| u32::try_from(n).ok())
+        };
+        Some(match (number("left"), number("total")) {
+            (Some(left), Some(total)) if left <= total => Self { left, total },
+            _ => new,
+        })
+    }
+}
+
 /// A machine's fluid tanks, in order of name.
 #[derive(
     Component, Reflect, Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize,

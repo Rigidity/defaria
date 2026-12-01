@@ -1675,6 +1675,8 @@ Every field is optional; `machine: {}` is a machine with nothing.
   the slot group `slots` (left out, the only one) full of `item`, in its
   default state, out of nothing, so tubes can take it away. The base
   game's Creative Item Source emits planks.
+- **`burns`**: `{ slots, power }` burns fuel for energy, without a
+  network: see [Burning fuel](#burning-fuel).
 
 A machine with slots, tanks or `recipes` has a **screen**,
 which opens when the player uses it (right click) and is laid out from
@@ -1691,8 +1693,45 @@ any slot. Dropped on a slot, they go into that slot's group first (any
 group but a recipe machine's outputs), so a group no recipe names, which
 a script reads, can be filled by hand.
 
-Every number (capacities and rates) is an
-[attribute](#hardness-weight-and-stats), so a machine of better metal
+#### Burning fuel
+
+A machine with **`burns`** makes its own energy by burning fuel: items
+whose `fuel` [stat](#hardness-weight-and-stats) (or their block's) is
+more than 0, the seconds one burns.
+
+```json5
+machine: {
+  slots: { input: 1, fuel: 1, output: 1 },
+  energy: { capacity: 500 },  // holds at least a network tick's share of `power`
+  burns: { power: 500 },      // watts while fuel burns; `slots` (left out, `fuel`) names its group
+  recipes: "smelting",
+}
+// and on what burns, `blocks/log.json5` or `items/charcoal.json5`:
+stats: { fuel: 15 },
+```
+
+It takes fuel from the slot group one item at a time, and each, as it
+burns, puts `power` watts into the machine's energy buffer for its
+`fuel` seconds: a log of 15 seconds in a 500 W furnace makes 7.5 kJ.
+From the buffer, its recipes use it, or its energy ports give it to a
+network, as any machine's. It lights the next item only when it has a
+use for the energy: a machine without `recipes` (a generator) while its
+buffer has room, a recipe machine while its recipe needs energy, so a
+furnace with nothing to smelt keeps its fuel. What's burning burns on
+until it's out, but waits, keeping what's left, while the buffer hasn't
+room for a tick's share, so nothing is made and lost. The fuel group
+takes only fuel, and a player's items go into it after a recipe
+machine's inputs. The screen shows a bar of what's left of the fuel
+burning. A machine without `recipes` is in its `active_state` while it
+burns; a recipe machine while it runs a recipe. What's burning is saved
+with the machine, and a machine off any network burns its fuel as it
+catches up on time its chunk was unloaded.
+
+`burns` needs the machine's `energy`, a `power` over 0 and the slot
+group to be there; any of them missing is an error.
+
+Every number (capacities and rates, but `burns.power`, a plain number)
+is an [attribute](#hardness-weight-and-stats), so a machine of better metal
 can hold more. Names of tanks and slot groups are lowercase letters,
 digits and `_`. A port naming a network kind, tank or slot group that
 doesn't exist, a role the network's solver doesn't take, two ports on

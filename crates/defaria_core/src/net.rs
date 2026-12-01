@@ -30,7 +30,7 @@ use crate::{
     hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, ItemStack},
     light::ChunkLight,
-    machine::{EnergyBuffer, MachineActive, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, MachineActive, Slots, Tanks},
     player::{Controls, Look, Motion},
     recipe::RecipeProgress,
     replication::{EntityPose, Kind, Pose},
@@ -342,6 +342,7 @@ pub struct MachineContents {
     pub energy: Option<EnergyBuffer>,
     pub progress: Option<RecipeProgress>,
     pub active: Option<MachineActive>,
+    pub burning: Option<Burning>,
 }
 
 /// A message from a mod's scripts on one side to the same mod's on the
