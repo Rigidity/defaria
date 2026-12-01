@@ -120,7 +120,13 @@ pub fn load_errors(mods: Vec<crate::content::load::ModFiles>) -> Vec<String> {
         return errors;
     }
     for side in [Side::Server, Side::Client] {
-        let runtime = ScriptRuntime::new(side, sources.clone(), ScriptSettings::default());
+        // No time limit: whether a script loads mustn't depend on how busy
+        // the machine is; one that never finishes still runs out of steps.
+        let settings = ScriptSettings {
+            time_limit: Duration::MAX,
+            ..default()
+        };
+        let runtime = ScriptRuntime::new(side, sources.clone(), settings);
         for error in runtime.load_errors() {
             let text = error.to_string();
             if !errors.contains(&text) {
