@@ -1879,6 +1879,12 @@ to keep more running are, in order:
    the server's loaded set is the union of every player's area and every
    loader's, and "drawn" becomes "sent to a client", so a loader is one
    more source of wanted chunks and needs no rethinking for #49.
+   Built in #125: `ChunkLoader` has an optional `Reach` (none: the
+   settings', as a player's) and a `drawn` flag. Since the split, "never
+   meshed" needs no marker: the server meshes nothing, and sends a
+   client only the chunks in its player's range, so a patch is drawn
+   exactly while a player is near. `drawn` only decides what
+   `StreamingStatus::settled` waits for.
 2. **Next: networks that remember their conduits in unloaded chunks**
    (#127). Loaders keep compact bases running, but a power line or pipe
    between two loaded areas still freezes at the gap. Rather than run

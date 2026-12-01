@@ -40,6 +40,9 @@ pub enum ServerCommand {
     },
     /// Put the player's eyes here.
     Teleport(Vec3),
+    /// Keep the chunks within `radius` chunks (every way) of a place
+    /// loaded and running, undrawn, for as long as the server runs.
+    Loader { at: Vec3, radius: i32 },
     /// Say the player's health, or set it (at none, they die).
     Health(Option<f32>),
     /// Say one of the player's stats (`health`, or a mod's, such as
@@ -72,6 +75,8 @@ pub enum ServerCommand {
     Deop(String),
 }
 
+/// The furthest a `loader` reaches, in chunks.
+pub const MAX_LOADER_RADIUS: i32 = 8;
 /// The most voxels a box (`fill`'s, `fluids`') may hold: 256 a side.
 pub const MAX_BOX: u64 = 256 * 256 * 256;
 /// The fastest `evaporation` may make films dry up, times their rate.
@@ -93,7 +98,7 @@ pour <x y z> <fluid> <amount>, \
 put <x y z> <slot group or tank> <amount> <item or fluid>, \
 hotbar <slot 1-9> <item>, \
 give <item> <count> [<fluid> <amount>], \
-tp <x y z>, health [<amount>], stat <stat> [<amount>], \
+tp <x y z>, loader <x y z> <radius>, health [<amount>], stat <stat> [<amount>], \
 random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
 time [set <midnight|sunrise|noon|sunset|HH:MM|0-1>], \
@@ -108,6 +113,7 @@ pub const NAMES: &[&str] = &[
     "hotbar",
     "give",
     "tp",
+    "loader",
     "health",
     "stat",
     "random-ticks",
@@ -226,6 +232,28 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
                 ));
             }
             ServerCommand::Teleport(at)
+        }
+        "loader" => {
+            expect(4)?;
+            let at = Vec3::new(
+                parse_number(args[0])?,
+                parse_number(args[1])?,
+                parse_number(args[2])?,
+            );
+            if !defaria_core::player::within_world(at.as_dvec3()) {
+                return Err(format!(
+                    "`loader` takes a place at most {} blocks from the middle of the world \
+                     on each axis: {line}",
+                    defaria_core::player::WORLD_LIMIT
+                ));
+            }
+            let radius: i32 = parse_number(args[3])?;
+            if !(0..=MAX_LOADER_RADIUS).contains(&radius) {
+                return Err(format!(
+                    "`loader` reaches 0 to {MAX_LOADER_RADIUS} chunks: {line}"
+                ));
+            }
+            ServerCommand::Loader { at, radius }
         }
         "health" => ServerCommand::Health(match args {
             [] => None,
@@ -425,6 +453,13 @@ mod tests {
                 "tp 1 2.5 -3",
                 ServerCommand::Teleport(Vec3::new(1.0, 2.5, -3.0)),
             ),
+            (
+                "loader 100 20.5 -40 2",
+                ServerCommand::Loader {
+                    at: Vec3::new(100.0, 20.5, -40.0),
+                    radius: 2,
+                },
+            ),
             ("health", ServerCommand::Health(None)),
             ("health 42.5", ServerCommand::Health(Some(42.5))),
             (
@@ -507,6 +542,10 @@ mod tests {
             "give bucket 1 water",
             "give bucket lots",
             "tp 1 2",
+            "loader 1 2 3",
+            "loader 1 2 3 -1",
+            "loader 1 2 3 9",
+            "loader 1 2 1e30 2",
             "health -1",
             "health 1 2",
             "health lots",

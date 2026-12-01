@@ -43,9 +43,10 @@ impl FluidRegion {
             }
             Self::Window(player) => {
                 let loaders: Vec<(IVec3, Option<Entity>)> = world
-                    .query_filtered::<(&GlobalTransform, Option<&ChildOf>), With<ChunkLoader>>()
+                    .query::<(&GlobalTransform, Option<&ChildOf>, &ChunkLoader)>()
                     .iter(world)
-                    .map(|(transform, parent)| {
+                    .filter(|(_, _, loader)| loader.reach.is_none())
+                    .map(|(transform, parent, _)| {
                         (loader_chunk(transform), parent.map(ChildOf::parent))
                     })
                     .collect();

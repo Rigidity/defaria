@@ -2,6 +2,7 @@
 //! of a feature that need the whole game are in a module for it here.
 
 mod chat;
+mod chunk_loader;
 mod cracks;
 mod crafting;
 mod day;

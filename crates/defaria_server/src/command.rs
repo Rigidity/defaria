@@ -305,6 +305,19 @@ fn execute(
             scene::teleport(world, player, eyes)?;
             format!("teleported to {} {} {}", eyes.x, eyes.y, eyes.z)
         }
+        ServerCommand::Loader { at, radius } => {
+            world.spawn((
+                Name::new("Chunk Loader (command)"),
+                crate::streaming::ChunkLoader::patch(defaria_core::streaming::Reach::round(radius)),
+                Transform::from_translation(at),
+                // Or it plans around the origin for a frame.
+                GlobalTransform::from_translation(at),
+            ));
+            format!(
+                "loading {radius} chunks around {} {} {}, undrawn",
+                at.x, at.y, at.z
+            )
+        }
         ServerCommand::Health(None) => {
             let player = source.player("health")?;
             crate::stats::report_health(world, player)?
