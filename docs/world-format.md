@@ -188,7 +188,7 @@ player and on any server.
 
 ```json5
 {
-  format: 9,          // this file's format
+  format: 10,         // this file's format
   name: "Player",     // what they were called, for people reading this
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
@@ -206,7 +206,8 @@ player and on any server.
   inventory: [        // what the inventory holds, how many of each
     { item: "defaria:dirt", count: 1250 },
     { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1 },
-    { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1 },
+    // A worn one: 37 of its durability used.
+    { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1, wear: 37 },
     { item: "defaria:bucket", count: 2 },
     // Two more, each holding 600 thousandths of a block of water.
     { item: "defaria:bucket", count: 2, fluid: { fluid: "defaria:water", amount: 600 } },
@@ -240,7 +241,10 @@ fluid container holding fluid has `fluid`: the fluid's block id and how much,
 in thousandths of a block, as chunks count fluid; containers holding
 different amounts are listed apart. Fluid an item can't hold any more (it
 isn't a container now, the fluid is gone, or it's more than it holds) is
-dropped with a warning, the container kept. The
+dropped with a warning, the container kept. A worn tool has `wear`: how
+many of its durability's uses it has spent (left out for a new one); read
+back, it's kept below the tool's durability, and dropped for an item that
+no longer wears. The
 hotbar names kinds of items rather than holding them, so a slot can name
 something the inventory has none of.
 
@@ -268,7 +272,8 @@ where new players do. Format 5 added `stats`; an earlier file's player
 has every stat full. Format 6 added `script_data`, format 7 a unique
 item's `data`, format 8 `quests` and format 9 `respawn`. A quest no mod defines any more
 is kept, unseen, and comes back if the mod does; a goal's count past
-what the quest asks for now counts as all of it.
+what the quest asks for now counts as all of it. Format 10 added a tool's
+`wear`.
 
 ## `storage.json5`
 
@@ -496,7 +501,8 @@ dropped item (`item`) is a table: `pos`, a list of three floats (the
 middle of the bottom of its box), `item`, its saved item name (as in a
 player's file), `count`, `age` in seconds, and for a fluid container
 holding something, `fluid` (the fluid's block id) and `amount` (in
-thousandths of a block). One that can't be read, or whose item no mod
+thousandths of a block), and for a worn tool `wear` (as in a player's
+file). One that can't be read, or whose item no mod
 defines, is dropped with a warning. Entities of a kind nothing reads
 are kept and saved again as they were.
 
@@ -539,8 +545,8 @@ The parts the base game saves:
 | `data` | 1 | blocks with `block_entity: { data }`, and scripts | a table of plain values |
 | `energy` | 1 | machines with `energy` | the integer energy stored |
 | `tanks` | 1 | machines with `tanks` | a table by tank name of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block; an empty tank is left out |
-| `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, and `data` (a table) for a unique item whose data a script changed |
-| `grave` | 1 | gravestones (blocks with `grave`) | a list of what it holds, a table per stack as a slot's: `{ item, count }`, with `fluid`, `amount` and `data` as in `slots` |
+| `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, `data` (a table) for a unique item whose data a script changed, and `wear` for a worn tool (as in players' files) |
+| `grave` | 1 | gravestones (blocks with `grave`) | a list of what it holds, a table per stack as a slot's: `{ item, count }`, with `fluid`, `amount`, `data` and `wear` as in `slots` |
 | `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |
 | `blocked_faces` | 1 | conduits with a face blocked with a wrench | an int, a bit for each side, `1 << side` with up 0, down 1, north 2, south 3, east 4, west 5; only while some face is blocked: a conduit with every face open has none |

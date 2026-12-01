@@ -1,0 +1,9 @@
+// A worn wooden-headed pickaxe mended by hand with a stick of its head's
+// wood: half its durability back.
+{
+  tags: ["hand"],
+  materials: { wood: "#wood" },
+  inputs: [{ item: "stick", when: { wood: "{wood}" } }],
+  repair: { item: "pickaxe", when: { head: "{wood}" }, share: 0.5 },
+  time: 1,
+}

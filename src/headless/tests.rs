@@ -7,6 +7,7 @@ mod cracks;
 mod crafting;
 mod day;
 mod dropped_item;
+mod durability;
 mod editing;
 mod fluid_container;
 mod game_mode;

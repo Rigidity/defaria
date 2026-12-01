@@ -21,7 +21,7 @@ use bevy::prelude::*;
 
 use crate::{
     content::{Content, HAND, ItemState, Recipe, RecipeInput},
-    inventory::{Inventory, model::ItemData},
+    inventory::{Inventory, ItemStack, model::ItemData},
 };
 
 /// How deep intermediate crafts go: a recipe whose ingredients' ingredients'
@@ -186,6 +186,39 @@ pub fn craftable(content: &Content, have: &BTreeMap<ItemState, u32>, recipe: &Re
         (_, true) => Craftable::WithIntermediates,
         (_, false) => Craftable::Now,
     }
+}
+
+/// How many times `recipe` can be made for what it mends, if it's a
+/// repair: once for each worn copy `inventory` holds of the tools it
+/// mends. Unlimited for any other recipe.
+pub fn repairs_left(content: &Content, inventory: &Inventory, recipe: &Recipe) -> u32 {
+    match &recipe.repair {
+        Some(repair) => crate::durability::repairable(content, inventory, &repair.items),
+        None => u32::MAX,
+    }
+}
+
+/// What a recipe is shown and queued as: its first item output, or for a
+/// repair the tool it mends (the most worn copy in `inventory`, or the
+/// first it could mend).
+pub fn shown_item(content: &Content, inventory: &Inventory, recipe: &Recipe) -> Option<ItemState> {
+    if let Some(output) = recipe.item_outputs().next() {
+        return Some(output.item);
+    }
+    let repair = recipe.repair.as_ref()?;
+    let worn = most_worn(content, inventory, recipe).map(|stack| stack.item);
+    worn.or_else(|| repair.items.first().copied())
+}
+
+/// The copy a repair recipe would mend now: the most worn in `inventory`
+/// of the tools it mends (`durability::most_worn`). `None` for another
+/// recipe, or with none worn.
+pub fn most_worn<'a>(
+    content: &Content,
+    inventory: &'a Inventory,
+    recipe: &Recipe,
+) -> Option<&'a ItemStack> {
+    crate::durability::most_worn(content, inventory, &recipe.repair.as_ref()?.items)
 }
 
 /// How many of a recipe's input `input` `have` holds: of any of the item
@@ -416,6 +449,9 @@ pub struct CraftView {
     /// Whether the step is done but what it makes doesn't fit in the
     /// inventory, so it waits.
     pub blocked: bool,
+    /// Whether it's a repair (a recipe with `repair`), which makes nothing
+    /// new: `item` is what it mends.
+    pub repair: bool,
 }
 
 #[cfg(test)]

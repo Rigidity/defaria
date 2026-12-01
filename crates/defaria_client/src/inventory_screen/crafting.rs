@@ -219,6 +219,7 @@ pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
 }
 
 /// What the grid shows, in order: a slot for each hand recipe that makes
+/// (or, while a tool it mends is worn, repairs)
 /// an item the filter matches, by the item's category, then the item, then
 /// load order. Of a templated recipe's combinations (a pickaxe of each
 /// rock and wood), only those the player can make show, or, if they can
@@ -226,22 +227,28 @@ pub fn crafting_section(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
 fn shown_recipes(
     content: &Content,
     filter: &ListFilter,
+    inventory: &Inventory,
     have: &BTreeMap<ItemState, u32>,
 ) -> Vec<(RecipeEntry, ItemSlot)> {
     // Each template's matching recipes, in load order.
     let mut groups: Vec<(&str, Vec<(usize, &Recipe, ItemState, u32, Craftable)>)> = Vec::new();
     for (order, recipe) in content.hand_recipes().enumerate() {
-        let Some((item, count)) = recipe
-            .item_outputs()
-            .next()
-            .map(|output| (output.item, output.min.max(1)))
-        else {
+        // A repair shows the tool it mends, and only while there's a worn
+        // one to mend, so the grid isn't full of repairs.
+        if recipe.repair.is_some() && crafting::repairs_left(content, inventory, recipe) == 0 {
+            continue;
+        }
+        let Some(item) = crafting::shown_item(content, inventory, recipe) else {
             continue;
         };
+        let count = recipe
+            .item_outputs()
+            .next()
+            .map_or(1, |output| output.min.max(1));
         if !filter.0.matches(content, item) {
             continue;
         }
-        let craftable = crafting::craftable(content, have, recipe);
+        let craftable = status(content, inventory, have, recipe);
         let shown = (order, recipe, item, count, craftable);
         match groups
             .iter_mut()
@@ -283,11 +290,29 @@ fn shown_recipes(
                 item: Some(item),
                 count,
                 faded: craftable == Craftable::No,
+                // A repair shows how worn what it mends is, which tells it
+                // from the recipe making a new one.
+                durability: crafting::most_worn(content, inventory, recipe)
+                    .and_then(|stack| defaria_core::durability::durability(content, stack)),
                 ..default()
             };
             (entry, slot)
         })
         .collect()
+}
+
+/// Whether the player can make `recipe`: as [`crafting::craftable`], and
+/// for a repair, only with a worn tool for it to mend.
+fn status(
+    content: &Content,
+    inventory: &Inventory,
+    have: &BTreeMap<ItemState, u32>,
+    recipe: &Recipe,
+) -> Craftable {
+    if crafting::repairs_left(content, inventory, recipe) == 0 {
+        return Craftable::No;
+    }
+    crafting::craftable(content, have, recipe)
 }
 
 /// Fills new grids, and keeps them in step with what the player carries
@@ -322,7 +347,7 @@ fn refresh_recipes(
             continue;
         }
         let have = craftable_items(&inventory);
-        let wanted = shown_recipes(&content, &filter, &have);
+        let wanted = shown_recipes(&content, &filter, &inventory, &have);
         let same = children.len() == wanted.len()
             && children.iter().zip(&wanted).all(|(&child, (entry, _))| {
                 entries
@@ -347,7 +372,7 @@ fn refresh_recipes(
                     continue;
                 };
                 let faded = content.recipe(&entry.recipe).is_none_or(|recipe| {
-                    crafting::craftable(&content, &have, recipe) == Craftable::No
+                    status(&content, &inventory, &have, recipe) == Craftable::No
                 });
                 if slot.faded != faded {
                     slot.faded = faded;
@@ -396,9 +421,18 @@ fn seconds(ticks: u32) -> String {
 }
 
 /// How many of `recipe` the player can make, with what's made first, up to
-/// [`MAX_REQUEST`].
-fn most(content: &Content, have: &BTreeMap<ItemState, u32>, recipe: &Recipe) -> u32 {
-    crafting::plan(content, have, recipe, MAX_REQUEST).units
+/// [`MAX_REQUEST`]; a repair, at most once for each worn tool it mends.
+fn most(
+    content: &Content,
+    inventory: &Inventory,
+    have: &BTreeMap<ItemState, u32>,
+    recipe: &Recipe,
+) -> u32 {
+    let repairs = crafting::repairs_left(content, inventory, recipe);
+    if repairs == 0 {
+        return 0;
+    }
+    crafting::plan(content, have, recipe, MAX_REQUEST.min(repairs)).units
 }
 
 /// What hovering a recipe says: what it makes and in how long, each
@@ -406,12 +440,15 @@ fn most(content: &Content, have: &BTreeMap<ItemState, u32>, recipe: &Recipe) -> 
 pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe) -> String {
     let have = craftable_items(inventory);
     let mut lines = Vec::new();
-    let made: Vec<String> = recipe
+    let mut made: Vec<String> = recipe
         .item_outputs()
         .map(|output| output_text(content, output))
         .collect();
+    if let Some(repair) = &recipe.repair {
+        made.push(repair_text(content, inventory, recipe, repair.share));
+    }
     lines.push(format!("{} ({})", made.join(", "), seconds(recipe.ticks)));
-    let most = most(content, &have, recipe);
+    let most = most(content, inventory, &have, recipe);
     for input in &recipe.inputs {
         let RecipeInput::Item { items, count, keep } = input else {
             continue;
@@ -430,7 +467,9 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe) -> St
         let kept = if *keep { ", kept" } else { "" };
         lines.push(format!("  {count} {name} (have {held}{note}{kept})"));
     }
-    if most == 0 {
+    if most == 0 && crafting::repairs_left(content, inventory, recipe) == 0 {
+        lines.push("Nothing of yours to repair".to_owned());
+    } else if most == 0 {
         lines.push("Can't be made from what you carry".to_owned());
     } else {
         let more = if most >= MAX_REQUEST {
@@ -450,10 +489,24 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe) -> St
     lines.join("\n")
 }
 
+/// How a repair reads: what it mends (the most worn copy carried, or the
+/// first it could mend), and by how much.
+fn repair_text(content: &Content, inventory: &Inventory, recipe: &Recipe, share: f32) -> String {
+    let name = crafting::shown_item(content, inventory, recipe)
+        .and_then(|item| content.item_full_name(item))
+        .unwrap_or_default();
+    if share >= 1.0 {
+        format!("Repairs {name} fully")
+    } else {
+        format!("Repairs {name} by {}%", (share * 100.0).round())
+    }
+}
+
 /// How a recipe's item output reads: "2 Sticks", "1-3 Sticks", "Stick
-/// (25%)".
+/// (25%)", with the property values its name doesn't give ("Stone
+/// Pickaxe (Handle: Birch)").
 pub fn output_text(content: &Content, output: &ItemOutput) -> String {
-    let name = content.item_name(output.item).unwrap_or_default();
+    let name = content.item_full_name(output.item).unwrap_or_default();
     let count = if output.max > output.min {
         format!("{}-{} ", output.min, output.max)
     } else if output.min > 1 {
@@ -504,10 +557,11 @@ fn describe_recipes(
 /// inventory, so Shift makes at most [`UNIQUE_BATCH`] rather than flooding
 /// it.
 fn unique_output(content: &Content, recipe: &Recipe) -> bool {
-    recipe
-        .item_outputs()
-        .next()
-        .is_some_and(|output| is_unique(content, output.item))
+    recipe.repair.is_some()
+        || recipe
+            .item_outputs()
+            .next()
+            .is_some_and(|output| is_unique(content, output.item))
 }
 
 /// How many a click on a recipe crafts.
@@ -566,8 +620,13 @@ fn click_queue(
 
 /// What a queued job's slot says when hovered.
 fn describe_job(content: &Content, view: &CraftView, first: bool) -> String {
-    let name = |item| content.item_name(item).unwrap_or_default();
-    let mut lines = vec![format!("{} {} to come", view.count, name(view.item))];
+    let name = |item| content.item_full_name(item).unwrap_or_default();
+    // A repair gives nothing new: it says what it mends.
+    let mut lines = vec![if view.repair {
+        format!("Repairing {}", name(view.item))
+    } else {
+        format!("{} {} to come", view.count, name(view.item))
+    }];
     if first {
         if view.blocked {
             lines.push("Waiting for room in your inventory".to_owned());
@@ -846,7 +905,7 @@ mod tests {
         let text = describe(content, &inventory, pickaxe);
         assert_eq!(
             text,
-            "Stone Pickaxe (1 s)\n  \
+            "Stone Pickaxe (Handle: Oak) (1 s)\n  \
              3 Stone (have 7)\n  \
              2 Oak Stick (have 0, made first)\n\
              Can make 2: click 1, right click 5, Shift 10"
@@ -892,8 +951,8 @@ mod tests {
         };
         let stone = content.default_item("fixture:stone").unwrap();
         let pickaxes = |have: &[(ItemState, u32)]| -> Vec<(String, bool)> {
-            let have = have.iter().copied().collect();
-            shown_recipes(content, &ListFilter::default(), &have)
+            let have: BTreeMap<ItemState, u32> = have.iter().copied().collect();
+            shown_recipes(content, &ListFilter::default(), &Inventory::new(), &have)
                 .into_iter()
                 .filter(|(entry, _)| entry.recipe.starts_with("fixture:rock_pickaxe"))
                 .map(|(entry, slot)| (entry.recipe, slot.faded))
@@ -922,13 +981,62 @@ mod tests {
         assert!(both.iter().all(|(_, faded)| !faded));
         // Searching for sticks shows only sticks.
         let filter = ListFilter(crate::inventory_screen::search::ItemQuery::parse("stick"));
-        let shown = shown_recipes(content, &filter, &Default::default());
+        let shown = shown_recipes(content, &filter, &Inventory::new(), &Default::default());
         assert!(!shown.is_empty());
         assert!(
             shown
                 .iter()
                 .all(|(entry, _)| entry.recipe.starts_with("fixture:sticks"))
         );
+    }
+
+    /// A repair shows only while there's a worn tool for it, as the tool
+    /// it mends, and says what it does.
+    #[test]
+    fn repairs_show_for_worn_tools() {
+        let content = fixture();
+        let pickaxe = content
+            .item("fixture:pickaxe")
+            .unwrap()
+            .state(&[("head", "fixture:stone"), ("handle", "fixture:birch")])
+            .unwrap();
+        let stone = content.default_item("fixture:stone").unwrap();
+        let repairs = |inventory: &Inventory| -> Vec<(Option<ItemState>, bool)> {
+            let have = craftable_items(inventory);
+            shown_recipes(content, &ListFilter::default(), inventory, &have)
+                .into_iter()
+                .filter(|(entry, _)| entry.recipe.starts_with("fixture:repair_pickaxe"))
+                .map(|(_, slot)| (slot.item, slot.faded))
+                .collect()
+        };
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::one(pickaxe));
+        assert_eq!(repairs(&inventory), []);
+        let mut worn = ItemStack::one(pickaxe);
+        worn.data.wear = 40;
+        inventory.add(content, worn);
+        // Worn, but no stone: shown, faded.
+        assert_eq!(repairs(&inventory), [(Some(pickaxe), true)]);
+        inventory.add(content, ItemStack::new(stone, 2));
+        assert_eq!(repairs(&inventory), [(Some(pickaxe), false)]);
+        // With the worn one's durability, to tell it from making one.
+        let have = craftable_items(&inventory);
+        let (_, slot) = shown_recipes(content, &ListFilter::default(), &inventory, &have)
+            .into_iter()
+            .find(|(entry, _)| entry.recipe.starts_with("fixture:repair_pickaxe"))
+            .unwrap();
+        let most = defaria_core::durability::most(content, pickaxe).unwrap();
+        assert_eq!(slot.durability.map(|d| d.left), Some(most - 40));
+        let recipe = content
+            .recipe("fixture:repair_pickaxe[rock=fixture:stone]")
+            .unwrap();
+        let text = describe(content, &inventory, recipe);
+        assert!(
+            text.starts_with("Repairs Stone Pickaxe (Handle: Birch) by 50% (1 s)\n"),
+            "{text}"
+        );
+        // Once for the one worn pickaxe.
+        assert!(text.contains("Can make 1:"), "{text}");
     }
 
     /// The grid's recipes, in order, and which are faded.
@@ -1011,6 +1119,7 @@ mod tests {
             total: 10,
             ticks_left: 25,
             blocked,
+            repair: false,
         }
     }
 

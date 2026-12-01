@@ -5,6 +5,7 @@
   palette: ["#33353d", "#52535a", "#6f6f74", "#95938f"],
   hardness: 1.5,
   weight: 2,
-  // As a tool's head: four times as fast as a hand, level 1.
-  stats: { tool_speed: 4, tool_level: 1 },
+  // As a tool's head: four times as fast as a hand, level 1, and 130
+  // blocks before it breaks.
+  stats: { tool_speed: 4, tool_level: 1, tool_durability: 130 },
 }

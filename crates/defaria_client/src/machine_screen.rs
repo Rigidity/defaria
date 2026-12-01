@@ -690,6 +690,8 @@ pub fn show_slots(
             item: stack.map(|stack| stack.item),
             count: stack.map_or(0, |stack| stack.count),
             fluid: stack.and_then(|stack| slot_fluid(&content, stack)),
+            durability: stack
+                .and_then(|stack| defaria_core::durability::durability(&content, stack)),
             ..default()
         });
     }

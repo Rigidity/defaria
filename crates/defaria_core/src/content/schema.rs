@@ -956,8 +956,35 @@ pub struct RecipeDef {
     pub inputs: Vec<RecipeInputDef>,
     #[serde(default)]
     pub outputs: Vec<RecipeOutputDef>,
+    /// For a `hand` recipe: the worn tool it mends, which needs no
+    /// outputs. Its inputs are what mending it takes.
+    #[serde(default)]
+    pub repair: Option<RecipeRepairDef>,
     /// How long it takes, in seconds.
     pub time: f32,
+}
+
+/// The tool a recipe mends (see [`RecipeDef::repair`]): the most worn
+/// copy the player carries of the items it matches.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeRepairDef {
+    /// The tools it mends, a matcher, as an item input's `item`; each must
+    /// wear (have a `tool.durability`).
+    #[schemars(extend("x-ref" = "items"))]
+    pub item: MatcherDef,
+    /// What their properties must be, as in an item input's `when`.
+    #[serde(default)]
+    pub when: BTreeMap<String, Condition>,
+    /// Materials (ids or `#tags`) one of their material properties must
+    /// be, as in an item input's `materials`.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
+    pub materials: Option<OneOrMany>,
+    /// How much of its durability one repair gives back, over 0 and at
+    /// most 1 (the default, as good as new).
+    #[serde(default)]
+    pub share: Option<f32>,
 }
 
 /// One of a recipe's inputs: some of an item, an amount of a fluid, or
@@ -2393,6 +2420,11 @@ pub struct ItemToolDef {
     /// materials' stat is `tool_level`. Default 0.
     #[serde(default)]
     pub level: Option<Attribute>,
+    /// How many blocks it mines before it breaks: an attribute, whose
+    /// materials' stat is `tool_durability`. Left out, it never wears.
+    /// Only a `unique` item can have one, as each copy wears on its own.
+    #[serde(default)]
+    pub durability: Option<Attribute>,
 }
 
 /// A number a block or item works out per state, such as its hardness or

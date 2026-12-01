@@ -209,8 +209,10 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 | `max_temperature` | The hottest it holds, in kelvin | iron 1811, copper 1358, gold 1337, woods 570 |
 | `tool_speed` | As a tool's head, how many times faster than a hand it mines (see [tools](#tools)) | iron 6, stone 4 |
 | `tool_level` | As a tool's head, its level | iron 2, stone 1 |
+| `tool_durability` | As a tool's head, how many blocks it mines before it breaks | iron 250, stone 130 |
 
-The base game's stone has `tool_speed` 4 and `tool_level` 1 too.
+The base game's stone has `tool_speed` 4, `tool_level` 1 and
+`tool_durability` 130 too.
 
 Each palette is 2 to 8 hex colors, darkest first: `#rrggbb`, or
 `#rrggbbaa` with an alpha, for see-through materials like water. They're
@@ -1925,6 +1927,28 @@ head: `speed: { materials: { head: 1 }, default: 2 }` averages the head
 material's `tool_speed`, 2 for one without it. Only an item of its own
 can be a tool, not a block's.
 
+A tool with `durability` (an attribute too, kept as the stat
+`tool_durability`) wears out: each block a survival player mines with
+it in hand that takes any time to break (not a flower, whose hardness
+is 0) uses one, and once it's used them all it breaks and is gone. Only
+a `unique` item can have one, since each copy wears on its own; what it
+has spent is saved with it. With several copies, the one in hand is the
+latest the player got. Its tooltip says how much is left (`Durability:
+42 of 130`), and once it's worn its slot shows a bar along its bottom,
+green to red. A tool without `durability` never wears.
+
+```json5
+// items/pickaxe.json5: its head's `tool_durability`, 60 for wood.
+tool: {
+  kind: "pickaxe",
+  speed: { materials: { head: 1 }, default: 2 },
+  durability: { materials: { head: 1 }, default: 60 },
+},
+```
+
+A worn tool is mended by a hand recipe with `repair` (see
+[Repairing](#repairing)).
+
 `fluid_container` makes it hold some of one fluid, up to `capacity`
 blocks of it (a bucket holds 1). Right click with it in hand:
 
@@ -2303,6 +2327,35 @@ the job's done. An output by chance is rolled when the request is
 queued; making missing ingredients counts only on what a recipe surely
 gives (outputs with no `chance`, at their least). Hovering a recipe
 says which inputs it keeps and each output's count and chance.
+
+### Repairing
+
+A hand recipe with `repair` mends a worn tool rather than making
+something: its inputs are what mending takes, it needs no outputs, and
+when it's done the most worn copy the player carries of the tools
+`repair` matches gets `share` of its durability back (over 0, at most 1,
+the default, as good as new). `item`, `when` and `materials` match tools
+as an item input's do, `{name}` filled in by the recipe's `materials`;
+each tool must have a [`durability`](#items).
+
+```json5
+// recipes/repair_rock_pickaxe.json5: half back for a block of its rock.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}" } }],
+  repair: { item: "pickaxe", when: { head: "{rock}" }, share: 0.5 },
+  time: 1,
+}
+```
+
+It shows among the recipes only while the player carries a worn tool it
+mends, as that tool with its wear bar, and one request makes it at most
+once for each worn one. If
+there's nothing left to mend when it's done (an earlier repair mended
+it, or it was thrown away), what it took is given back. Only the player
+repairs: a recipe with `repair` must be tagged `hand` and nothing else,
+and can't keep an input (`keep`).
 
 ## Reactions
 

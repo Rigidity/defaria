@@ -14,8 +14,8 @@ use super::{
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Property, State, TOOL_LEVEL,
-    TOOL_SPEED, check_name, qualify,
+    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Property, State,
+    TOOL_DURABILITY, TOOL_LEVEL, TOOL_SPEED, check_name, qualify,
     schema::{Attribute, BlockDef, FluidContainerDef, ItemAction, ItemDef, TextureRef},
     stat::bake_food,
 };
@@ -217,12 +217,13 @@ fn standalone_item(
         None,
         content,
     )
-    // A tool's speed and level are worked out as stats, but written in
+    // A tool's speed, level and durability are worked out as stats, but written in
     // `tool`.
     .map_err(|error| {
         error
             .replace(&format!("stats.{TOOL_SPEED}"), "tool.speed")
             .replace(&format!("stats.{TOOL_LEVEL}"), "tool.level")
+            .replace(&format!("stats.{TOOL_DURABILITY}"), "tool.durability")
     })?;
     let item = content.items.len();
     let mut states = Vec::with_capacity(count);
@@ -409,7 +410,7 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
         return Ok(stats);
     };
     check_name(&tool.kind).map_err(|error| format!("`tool.kind` {error}"))?;
-    for name in [TOOL_SPEED, TOOL_LEVEL] {
+    for name in [TOOL_SPEED, TOOL_LEVEL, TOOL_DURABILITY] {
         if stats.contains_key(name) {
             return Err(format!("`stats.{name}` is the tool's: set it in `tool`"));
         }
@@ -419,6 +420,12 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
         TOOL_LEVEL.into(),
         tool.level.clone().unwrap_or(Attribute::Fixed(0.0)),
     );
+    if let Some(durability) = &tool.durability {
+        if !def.unique.unwrap_or(false) {
+            return Err("`tool.durability` is for unique items: each copy wears on its own".into());
+        }
+        stats.insert(TOOL_DURABILITY.into(), durability.clone());
+    }
     Ok(stats)
 }
 

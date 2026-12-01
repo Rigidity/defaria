@@ -1,0 +1,264 @@
+//! Tools wearing out, and being repaired.
+//!
+//! - A tool with a `durability` (its `tool.durability`, worked out from
+//!   its materials' `tool_durability`; see [`ToolStats::durability`])
+//!   mines that many blocks before it breaks. What it has spent is its
+//!   [`ItemData::wear`], so each copy (tools are unique) wears on its own.
+//! - Mining a block that takes any time to break, in survival, wears the
+//!   copy in hand ([`Inventory::in_hand`], the latest) by one; at its
+//!   durability it breaks, and is gone (`defaria_server::durability`).
+//! - A recipe with `repair` (by hand) takes back wear from the most worn
+//!   copy it names: a share of its durability ([`repair`]).
+//!
+//! [`ToolStats::durability`]: crate::content::ToolStats::durability
+
+use crate::{
+    content::{Content, ItemState},
+    inventory::{Inventory, ItemStack},
+};
+
+/// How much of a tool is left: uses before it breaks, of how many it had
+/// new.
+#[derive(bevy::prelude::Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Durability {
+    pub left: u32,
+    pub most: u32,
+}
+
+impl Durability {
+    /// From 0 (about to break) to 1 (new).
+    pub fn fraction(self) -> f32 {
+        self.left as f32 / self.most.max(1) as f32
+    }
+
+    /// Whether it has been used at all.
+    pub fn is_worn(self) -> bool {
+        self.left < self.most
+    }
+}
+
+/// How many uses `item` has new, if it wears.
+pub fn most(content: &Content, item: ItemState) -> Option<u32> {
+    content.tool(item)?.durability
+}
+
+/// How much of `stack` is left, if it's a tool that wears.
+pub fn durability(content: &Content, stack: &ItemStack) -> Option<Durability> {
+    let most = most(content, stack.item)?;
+    Some(Durability {
+        left: most.saturating_sub(stack.data.wear),
+        most,
+    })
+}
+
+/// A saved `wear` of `item`, as it's read back: below its durability now
+/// (content may have changed it), or none if it doesn't wear any more.
+pub fn loaded_wear(content: &Content, item: ItemState, wear: u32) -> u32 {
+    most(content, item).map_or(0, |most| wear.min(most - 1))
+}
+
+/// What wearing a tool did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wore {
+    /// It's worn, and still there.
+    Worn,
+    /// It reached its durability and is gone.
+    Broke,
+}
+
+/// Wears the copy of `item` in hand by `uses`, breaking it (taking it out
+/// of `inventory`) at its durability. `None` if it doesn't wear or there's
+/// no copy (on the server: copies are numbered there).
+pub fn wear(
+    content: &Content,
+    inventory: &mut Inventory,
+    item: ItemState,
+    uses: u32,
+) -> Option<Wore> {
+    let most = most(content, item)?;
+    let copy = inventory.latest_copy(item)?;
+    let stack = inventory.copy_mut(copy)?;
+    stack.data.wear = stack.data.wear.saturating_add(uses);
+    if stack.data.wear < most {
+        return Some(Wore::Worn);
+    }
+    inventory.remove_copy(copy);
+    Some(Wore::Broke)
+}
+
+/// The most worn copy in `inventory` of any of `items`, among those that
+/// wear: the first such, of equals. What a repair of them mends.
+pub fn most_worn<'a>(
+    content: &Content,
+    inventory: &'a Inventory,
+    items: &[ItemState],
+) -> Option<&'a ItemStack> {
+    inventory
+        .entries()
+        .iter()
+        .filter(|stack| items.contains(&stack.item) && stack.data.wear > 0)
+        .filter(|stack| most(content, stack.item).is_some())
+        .fold(None, |best: Option<&ItemStack>, stack| match best {
+            Some(best) if best.data.wear >= stack.data.wear => Some(best),
+            _ => Some(stack),
+        })
+}
+
+/// How many worn copies of any of `items` `inventory` holds: how many
+/// times a repair of them could be made.
+pub fn repairable(content: &Content, inventory: &Inventory, items: &[ItemState]) -> u32 {
+    inventory
+        .entries()
+        .iter()
+        .filter(|stack| items.contains(&stack.item) && stack.data.wear > 0)
+        .filter(|stack| most(content, stack.item).is_some())
+        .count() as u32
+}
+
+/// Takes `share` of its durability (at least one use) off the wear of the
+/// most worn copy of any of `items`, in place. Returns the copy's item, or
+/// `None` if none is worn.
+pub fn repair(
+    content: &Content,
+    inventory: &mut Inventory,
+    items: &[ItemState],
+    share: f32,
+) -> Option<ItemState> {
+    let worn = most_worn(content, inventory, items)?;
+    let (item, copy) = (worn.item, worn.data.copy?);
+    let most = most(content, item)?;
+    let back = ((most as f32 * share).round() as u32).max(1);
+    let stack = inventory.copy_mut(copy)?;
+    stack.data.wear = stack.data.wear.saturating_sub(back);
+    Some(item)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::fixture;
+
+    fn pickaxe(head: &str) -> ItemState {
+        let item = fixture().item("fixture:pickaxe").unwrap();
+        item.state(&[("head", &format!("fixture:{head}"))]).unwrap()
+    }
+
+    fn worn(item: ItemState, wear: u32) -> ItemStack {
+        let mut stack = ItemStack::one(item);
+        stack.data.wear = wear;
+        stack
+    }
+
+    /// Durability comes from the head's material, and only tools that
+    /// name one wear.
+    #[test]
+    fn durability_is_the_heads() {
+        let content = fixture();
+        let iron = most(content, pickaxe("iron")).unwrap();
+        let stone = most(content, pickaxe("stone")).unwrap();
+        assert!(iron > stone, "iron {iron}, stone {stone}");
+        let stick = content.default_item("fixture:stick").unwrap();
+        assert_eq!(most(content, stick), None);
+    }
+
+    /// Each use wears the copy in hand, the latest; at its durability it
+    /// breaks and is gone, and the others are left alone.
+    #[test]
+    fn the_tool_in_hand_wears_and_breaks() {
+        let content = fixture();
+        let item = pickaxe("stone");
+        let most = most(content, item).unwrap();
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::one(item));
+        inventory.add(content, ItemStack::one(item));
+        for used in 1..most {
+            assert_eq!(wear(content, &mut inventory, item, 1), Some(Wore::Worn));
+            assert_eq!(inventory.in_hand(item).unwrap().data.wear, used);
+        }
+        // The first copy is new.
+        assert_eq!(inventory.entries()[0].data.wear, 0);
+        let left = durability(content, inventory.in_hand(item).unwrap()).unwrap();
+        assert_eq!((left.left, left.most), (1, most));
+        assert_eq!(wear(content, &mut inventory, item, 1), Some(Wore::Broke));
+        assert_eq!(inventory.count(item), 1);
+        assert_eq!(inventory.in_hand(item).unwrap().data.wear, 0);
+        // Something that doesn't wear isn't touched.
+        let stone = content.default_item("fixture:stone").unwrap();
+        inventory.add(content, ItemStack::new(stone, 3));
+        assert_eq!(wear(content, &mut inventory, stone, 1), None);
+        assert_eq!(inventory.count(stone), 3);
+    }
+
+    /// Repair takes its share off the most worn copy, never below new, and
+    /// needs a worn one.
+    #[test]
+    fn repair_mends_the_most_worn() {
+        let content = fixture();
+        let item = pickaxe("stone");
+        let most = most(content, item).unwrap();
+        let mut inventory = Inventory::new();
+        assert_eq!(repair(content, &mut inventory, &[item], 0.5), None);
+        inventory.add(content, ItemStack::one(item));
+        assert_eq!(repairable(content, &inventory, &[item]), 0);
+        inventory.add(content, worn(item, most - 2));
+        inventory.add(content, worn(item, 3));
+        assert_eq!(repairable(content, &inventory, &[item]), 2);
+        assert_eq!(repair(content, &mut inventory, &[item], 0.5), Some(item));
+        let wears: Vec<u32> = inventory.entries().iter().map(|s| s.data.wear).collect();
+        let half = (most as f32 * 0.5).round() as u32;
+        assert!(wears.contains(&(most - 2 - half)), "{wears:?}");
+        assert!(wears.contains(&3) && wears.contains(&0), "{wears:?}");
+        // Twice more: the 3 goes to 0, not below.
+        repair(content, &mut inventory, &[item], 0.5);
+        repair(content, &mut inventory, &[item], 0.5);
+        assert_eq!(repairable(content, &inventory, &[item]), 0);
+        // Of two as worn, the first.
+        let birch = fixture()
+            .item("fixture:pickaxe")
+            .unwrap()
+            .state(&[("head", "fixture:stone"), ("handle", "fixture:birch")])
+            .unwrap();
+        let mut tied = Inventory::new();
+        tied.add(content, worn(birch, 9));
+        tied.add(content, worn(item, 9));
+        assert_eq!(
+            most_worn(content, &tied, &[item, birch]).unwrap().item,
+            birch
+        );
+        assert_eq!(repair(content, &mut tied, &[item, birch], 1.0), Some(birch));
+        // Other items aren't touched.
+        let iron = pickaxe("iron");
+        inventory.add(content, worn(iron, 5));
+        assert_eq!(repair(content, &mut inventory, &[item], 1.0), None);
+        assert_eq!(repairable(content, &inventory, &[iron]), 1);
+    }
+
+    /// Only a unique tool can wear: copies of anything else count
+    /// together.
+    #[test]
+    fn durability_is_for_unique_tools() {
+        let tool = |unique: bool| {
+            format!(
+                r#"{{ name: "T", texture: "fixture:moss", unique: {unique},
+                     tool: {{ kind: "pickaxe", speed: 2, durability: 10 }} }}"#
+            )
+        };
+        let load = |text: String| {
+            crate::content::Content::from_mods(crate::testing::test_mods(&[(
+                "items/t.json5",
+                &text,
+            )]))
+        };
+        let errors = load(tool(false)).errors.join("\n");
+        assert!(
+            errors.contains("`tool.durability` is for unique items"),
+            "{errors}"
+        );
+        let content = load(tool(true));
+        assert!(content.errors.is_empty(), "{:?}", content.errors);
+        assert_eq!(
+            most(&content, content.default_item("test:t").unwrap()),
+            Some(10)
+        );
+    }
+}

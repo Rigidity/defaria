@@ -1,7 +1,9 @@
 //! The item slot widget: a framed square showing an item's icon and, for
 //! more than one, how many in its corner. A fluid container's slot also
 //! shows how full it is, in a gauge down its left edge in the fluid's
-//! color, and says what it holds in its tooltip. The pointer can hover it (a
+//! color, and says what it holds in its tooltip. A tool that wears says how
+//! much is left in its tooltip, and once worn shows it in a bar along its
+//! bottom, green to red. The pointer can hover it (a
 //! lighter frame, and the item's name as a tooltip) and click it. A
 //! selected slot has a gold frame.
 //!
@@ -15,6 +17,7 @@ use super::fluid::{fluid_color, fluid_name, format_fluid};
 use super::{ItemIcon, Tooltip, UiTheme, UiWidgetSystems, icon::show_icons};
 use defaria_core::{
     content::{BlockState, Content, ItemState},
+    durability::Durability,
     fluid_container,
     inventory::{Inventory, ItemStack},
 };
@@ -51,6 +54,8 @@ pub struct ItemSlot {
     pub faded: bool,
     /// For a fluid container, what it holds.
     pub fluid: Option<SlotFluid>,
+    /// For a tool that wears, how much is left.
+    pub durability: Option<Durability>,
 }
 
 /// What a fluid container in a slot holds, to show.
@@ -121,6 +126,25 @@ struct SlotCount;
 /// The empty part of a fluid gauge: dark, so any fluid's color shows on
 /// it, over the sky or the ground.
 const GAUGE_TRACK: Color = Color::srgba(0.0, 0.0, 0.0, 0.6);
+
+/// The durability bar along a worn tool's [`ItemSlot`]'s bottom.
+#[derive(Component, Debug, Clone, Copy)]
+struct SlotWear;
+
+/// How much of a [`SlotWear`] is filled: what's left.
+#[derive(Component, Debug, Clone, Copy)]
+struct SlotWearFill;
+
+/// A durability bar's color: green when new, through yellow, to red.
+pub fn wear_color(durability: Durability) -> Color {
+    let hue = durability.fraction().clamp(0.0, 1.0) * 120.0;
+    Color::hsl(hue, 0.8, 0.45)
+}
+
+/// The tooltip's line for a tool that wears.
+pub fn durability_text(durability: Durability) -> String {
+    format!("Durability: {} of {}", durability.left, durability.most)
+}
 
 /// The fluid gauge down an [`ItemSlot`]'s left edge, shown for a fluid
 /// container.
@@ -219,19 +243,64 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
                     BackgroundColor(Color::NONE),
                     Pickable::IGNORE,
                 )],
+            ),
+            (
+                SlotWear,
+                Node {
+                    display: Display::None,
+                    position_type: PositionType::Absolute,
+                    left: px(4),
+                    right: px(4),
+                    bottom: px(2),
+                    height: px(3),
+                    ..default()
+                },
+                BackgroundColor(GAUGE_TRACK),
+                Pickable::IGNORE,
+                children![(
+                    SlotWearFill,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(0),
+                        top: px(0),
+                        bottom: px(0),
+                        width: percent(100),
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                    Pickable::IGNORE,
+                )],
             )
         ],
     )
 }
 
-/// Passes each changed slot's item to its icon, count, gauge and tooltip.
+/// Passes each changed slot's item to its icon, count, gauge, durability
+/// bar and tooltip.
 fn show_slot_items(
     content: Res<Content>,
     mut slots: Query<(&ItemSlot, &Children, &mut Tooltip, Has<OwnTooltip>), Changed<ItemSlot>>,
     mut icons: Query<&mut ItemIcon, With<SlotIcon>>,
     mut counts: Query<&mut Text, With<SlotCount>>,
-    mut gauges: Query<(&mut Node, &Children), (With<SlotGauge>, Without<SlotGaugeFill>)>,
-    mut fills: Query<(&mut Node, &mut BackgroundColor), With<SlotGaugeFill>>,
+    mut gauges: Query<
+        (&mut Node, &Children),
+        (
+            With<SlotGauge>,
+            Without<SlotGaugeFill>,
+            Without<SlotWear>,
+            Without<SlotWearFill>,
+        ),
+    >,
+    mut fills: Query<
+        (&mut Node, &mut BackgroundColor),
+        (
+            With<SlotGaugeFill>,
+            Without<SlotWear>,
+            Without<SlotWearFill>,
+        ),
+    >,
+    mut wears: Query<(&mut Node, &Children), (With<SlotWear>, Without<SlotWearFill>)>,
+    mut wear_fills: Query<(&mut Node, &mut BackgroundColor), With<SlotWearFill>>,
 ) {
     for (slot, children, mut tooltip, own) in &mut slots {
         // Its name, property values and description.
@@ -240,6 +309,10 @@ fn show_slot_items(
             .unwrap_or_default();
         if let Some(fluid) = slot.fluid.filter(|_| slot.item.is_some()) {
             text = format!("{text}\n{}", fluid.describe(&content));
+        }
+        let durability = slot.durability.filter(|_| slot.item.is_some());
+        if let Some(durability) = durability {
+            text = format!("{text}\n{}", durability_text(durability));
         }
         if !own && tooltip.0 != text {
             tooltip.0 = text;
@@ -259,6 +332,26 @@ fn show_slot_items(
                     if let (Some(fluid), Ok((mut node, mut color))) = (fluid, fills.get_mut(fill)) {
                         node.height = percent(fluid.fraction() * 100.0);
                         color.set_if_neq(BackgroundColor(fluid.color(&content)));
+                    }
+                }
+            }
+            if let Ok((mut node, bar)) = wears.get_mut(child) {
+                // Only once it's worn, as a new tool needs no bar.
+                let worn = durability.filter(|durability| durability.is_worn());
+                let display = if worn.is_some() {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+                if node.display != display {
+                    node.display = display;
+                }
+                for &fill in bar {
+                    if let (Some(worn), Ok((mut node, mut color))) =
+                        (worn, wear_fills.get_mut(fill))
+                    {
+                        node.width = percent(worn.fraction() * 100.0);
+                        color.set_if_neq(BackgroundColor(wear_color(worn)));
                     }
                 }
             }
@@ -495,5 +588,60 @@ mod gauge_tests {
             app.world().get::<Tooltip>(slot).unwrap().0,
             "Stone Pickaxe\nHandle: Birch\nFor breaking rock."
         );
+    }
+
+    /// A tool that wears says how much is left, and once worn shows a bar
+    /// of it along its bottom, shorter and redder as it wears.
+    #[test]
+    fn a_tools_slot_shows_its_durability() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .add_plugins(SlotPlugin);
+        let theme = UiTheme::default();
+        let pickaxe = fixture().default_item("fixture:pickaxe").unwrap();
+        let slot = app
+            .world_mut()
+            .spawn(item_slot(&theme, ItemSlot::item(pickaxe)))
+            .id();
+        let bar = app.world().get::<Children>(slot).unwrap()[3];
+        let fill = app.world().get::<Children>(bar).unwrap()[0];
+        let shown = |app: &App| app.world().get::<Node>(bar).unwrap().display;
+        let tooltip = |app: &App| app.world().get::<Tooltip>(slot).unwrap().0.clone();
+        let set = |app: &mut App, left| {
+            app.world_mut()
+                .get_mut::<ItemSlot>(slot)
+                .unwrap()
+                .durability = Some(Durability { left, most: 200 });
+            app.update();
+        };
+        // New: said, but no bar.
+        set(&mut app, 200);
+        assert_eq!(shown(&app), Display::None);
+        assert!(
+            tooltip(&app).ends_with("\nDurability: 200 of 200"),
+            "{}",
+            tooltip(&app)
+        );
+        set(&mut app, 150);
+        assert_eq!(shown(&app), Display::Flex);
+        assert_eq!(app.world().get::<Node>(fill).unwrap().width, percent(75));
+        let healthy = app.world().get::<BackgroundColor>(fill).unwrap().0;
+        set(&mut app, 10);
+        assert_eq!(app.world().get::<Node>(fill).unwrap().width, percent(5));
+        let worn = app.world().get::<BackgroundColor>(fill).unwrap().0;
+        // Greener when healthy, redder when worn.
+        let (healthy, worn) = (healthy.to_srgba(), worn.to_srgba());
+        assert!(healthy.green > worn.green && worn.red > healthy.red);
+        assert!(tooltip(&app).ends_with("\nDurability: 10 of 200"));
+        // Not a tool any more: no bar, no line.
+        app.world_mut()
+            .get_mut::<ItemSlot>(slot)
+            .unwrap()
+            .durability = None;
+        app.update();
+        assert_eq!(shown(&app), Display::None);
+        assert!(!tooltip(&app).contains("Durability"));
     }
 }

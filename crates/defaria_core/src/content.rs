@@ -589,11 +589,15 @@ pub struct ToolStats<'a> {
     /// How many times faster it mines the blocks its kind suits.
     pub speed: f32,
     pub level: f32,
+    /// How many blocks it mines before it breaks; `None` if it never
+    /// wears (see `durability`).
+    pub durability: Option<u32>,
 }
 
-/// The item stats a tool's `speed` and `level` are kept as.
+/// The item stats a tool's `speed`, `level` and `durability` are kept as.
 pub const TOOL_SPEED: &str = "tool_speed";
 pub const TOOL_LEVEL: &str = "tool_level";
+pub const TOOL_DURABILITY: &str = "tool_durability";
 
 impl Block {
     /// Whether each voxel of the block has a block entity: if it asks
@@ -944,8 +948,9 @@ pub struct Item {
     pub fluid_capacity: Option<u64>,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
-    /// Its kind of tool, if it's one; each state's speed and level are its
-    /// stats [`TOOL_SPEED`] and [`TOOL_LEVEL`].
+    /// Its kind of tool, if it's one; each state's speed, level and
+    /// durability are its stats [`TOOL_SPEED`], [`TOOL_LEVEL`] and
+    /// [`TOOL_DURABILITY`].
     pub tool: Option<String>,
     /// Groups it's in: its file's `tags`, and for a block's item its
     /// block's.
@@ -1357,6 +1362,9 @@ impl Content {
             kind,
             speed: stats.get(TOOL_SPEED).copied().unwrap_or(1.0),
             level: stats.get(TOOL_LEVEL).copied().unwrap_or(0.0),
+            durability: stats
+                .get(TOOL_DURABILITY)
+                .map(|&uses| uses.round().max(1.0) as u32),
         })
     }
 
@@ -1394,6 +1402,28 @@ impl Content {
     /// The display name of an [`ItemState`].
     pub fn item_name(&self, state: ItemState) -> Option<&str> {
         self.item_state(state).map(|info| info.name.as_str())
+    }
+
+    /// An item's name with the values of the properties its name doesn't
+    /// already give, to tell its states apart in one line: `Stone Pickaxe
+    /// (Handle: Birch)`.
+    pub fn item_full_name(&self, state: ItemState) -> Option<String> {
+        let info = self.item_state(state)?;
+        let item = &self.items[info.item];
+        let mut values = Vec::new();
+        for ((name, value), property) in info.values.iter().zip(&item.properties) {
+            if info.named.contains(name) {
+                continue;
+            }
+            if let Some(value) = property.display_value(value, self) {
+                values.push(format!("{}: {value}", property.display_name()));
+            }
+        }
+        Some(if values.is_empty() {
+            info.name.clone()
+        } else {
+            format!("{} ({})", info.name, values.join(", "))
+        })
     }
 
     /// What an item's tooltip says: its name, then the values of the

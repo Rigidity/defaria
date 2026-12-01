@@ -32,7 +32,11 @@ use crate::{
 };
 use defaria_core::{
     content::{Content, HAND, ItemState},
-    crafting::{CraftStep, CraftView, Items, MAX_REQUEST, add, craftable_items, plan_rolled},
+    crafting::{
+        CraftStep, CraftView, Items, MAX_REQUEST, add, craftable_items, plan_rolled, repairs_left,
+        shown_item,
+    },
+    durability,
     game_mode::{GameMode, GameModeSystems},
     inventory::{Inventory, ItemStack},
     net::{ClientMessage, ServerMessage},
@@ -100,6 +104,8 @@ pub struct CraftJob {
     pub ticks: u32,
     /// Whether the first step is done and waits for room for its items.
     pub blocked: bool,
+    /// Whether it's a repair, mending `item` rather than making it.
+    pub repair: bool,
 }
 
 impl CraftJob {
@@ -150,6 +156,7 @@ impl CraftJob {
                 .sum::<u32>()
                 .saturating_sub(self.ticks),
             blocked: self.blocked,
+            repair: self.repair,
         }
     }
 }
@@ -189,20 +196,18 @@ impl CraftingQueue {
         let Some(recipe) = content.recipe(recipe).filter(|r| r.has_tag(HAND)) else {
             return 0;
         };
-        // What a job's listed as: its first item.
-        let Some(item) = recipe.item_outputs().next().map(|output| output.item) else {
+        // What a job's listed as: its first item, or what it mends.
+        let Some(item) = shown_item(content, inventory, recipe) else {
             return 0;
         };
-        if self.jobs.len() >= MAX_JOBS {
+        // A repair, once for each worn tool it can mend.
+        let count = count
+            .clamp(1, MAX_REQUEST)
+            .min(repairs_left(content, inventory, recipe));
+        if self.jobs.len() >= MAX_JOBS || count == 0 {
             return 0;
         }
-        let plan = plan_rolled(
-            content,
-            &craftable_items(inventory),
-            recipe,
-            count.clamp(1, MAX_REQUEST),
-            rng,
-        );
+        let plan = plan_rolled(content, &craftable_items(inventory), recipe, count, rng);
         if plan.units == 0 || self.steps() + plan.steps.len() > MAX_STEPS {
             return 0;
         }
@@ -217,6 +222,7 @@ impl CraftingQueue {
             made: Items::new(),
             ticks: 0,
             blocked: false,
+            repair: recipe.repair.is_some(),
         });
         self.next_id = self.next_id.wrapping_add(1);
         plan.units
@@ -298,6 +304,16 @@ impl CraftingQueue {
             give_back(content, inventory, &step.outputs);
             made.extend_from_slice(&step.outputs);
             changed = true;
+            // A repair mends the most worn tool it can, or, with none left
+            // worn (mended by an earlier job, or thrown away), gives back
+            // what it took.
+            let repair = content.recipe(&step.recipe).and_then(|r| r.repair.as_ref());
+            if let Some(repair) = repair
+                && durability::repair(content, inventory, &repair.items, repair.share).is_none()
+            {
+                give_back(content, inventory, &step.from_player);
+                give_back(content, inventory, &step.from_job);
+            }
         } else {
             for &(item, count) in &step.outputs {
                 add(&mut job.made, item, count);
