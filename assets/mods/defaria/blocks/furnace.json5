@@ -24,7 +24,7 @@
     { when: { facing: "west" }, rotate: [0, 90, 0] },
   ],
   hardness: 2,
-  weight: 1500,
+  weight: 3,
   category: "tools",
   tool: { kind: "pickaxe", level: 0 },
   machine: {
