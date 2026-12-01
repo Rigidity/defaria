@@ -870,7 +870,9 @@ relative path.
   them; a recipe is known once its ingredients can be made, and crafting
   uses only those); `crates/defaria_server/src/recipe_knowledge.rs`
   keeps it as their inventory changes and sends the client the ids
-  (`ServerMessage::KnownRecipes`, kept in the client's `KnownByServer`).
+  (`ServerMessage::KnownRecipes`, kept in the client's `KnownByServer`),
+  and analyses items: using one whose item `teaches` recipes learns them
+  (`hidden` recipes are only learned so).
   `crates/defaria_client/src/recipe_book.rs` is the recipe book (R): the
   known recipes by who makes them, searchable, with those learned since
   it was last opened marked new.

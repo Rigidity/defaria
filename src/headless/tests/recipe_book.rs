@@ -121,3 +121,81 @@ fn the_book_searches() {
     run_more(&mut app, "type r\nwait 2");
     assert!(open(&mut app));
 }
+
+/// Using the Carpenter's Notes in hand teaches splitting planks (which
+/// carrying logs doesn't), which joins the book marked new; using them
+/// again says there's nothing new, and they're kept. In creative it
+/// teaches nothing.
+#[test]
+fn analysing_notes_teaches_their_recipes() {
+    use defaria_client::{chat::ChatLog, inventory_screen::crafting::KnownByServer};
+    let mut app = test_game(
+        Script::parse(
+            "camera 40.5 122.62 41.5 0 -65.8\nsettle\nfill 40 120 41 40 120 41 stone\nwait 2",
+        )
+        .unwrap(),
+    );
+    settle(&mut app);
+    let split = "fixture:split_planks[wood=fixture:oak]";
+    let known = |app: &App| {
+        app.world()
+            .resource::<KnownByServer>()
+            .0
+            .clone()
+            .unwrap_or_default()
+    };
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 3\n\
+         give carpenters_notes 1\nhotbar 1 carpenters_notes\nwait 3",
+    );
+    // The kit has logs: planks are known, splitting them isn't.
+    assert!(known(&app).contains("fixture:planks[wood=fixture:oak]"));
+    assert!(!known(&app).contains(split), "hidden: logs don't teach it");
+    // In creative, nothing.
+    run_more(
+        &mut app,
+        "hold KeyC 1\nwait 2\nhold MouseRight 1\nwait 4\nhold KeyC 1\nwait 3",
+    );
+    assert!(!known(&app).contains(split));
+    run_more(&mut app, "hold MouseRight 1\nwait 4");
+    assert!(known(&app).contains(split), "{:?}", known(&app));
+    let said = |app: &App| -> Vec<String> {
+        let log = app.world().resource::<ChatLog>();
+        log.lines
+            .iter()
+            .map(|(line, _)| line.text.clone())
+            .collect()
+    };
+    assert!(
+        said(&app).iter().any(|line| {
+            line.starts_with("Analysing the Carpenter's Notes taught you: ")
+                && line.ends_with("Planks (and 2 more like it)")
+        }),
+        "{:?}",
+        said(&app)
+    );
+    run_more(&mut app, "hold MouseRight 1\nwait 4");
+    assert!(
+        said(&app)
+            .iter()
+            .any(|line| line == "Nothing new to learn from the Carpenter's Notes")
+    );
+    // Kept, and the book has it, new.
+    let notes = defaria_core::content::fixture()
+        .default_item("fixture:carpenters_notes")
+        .unwrap();
+    let kept = {
+        let server = crate::headless::server(&mut app);
+        let mut players =
+            server.query_filtered::<&defaria_core::inventory::Inventory, With<defaria_core::player::Player>>();
+        players.single(server).unwrap().count(notes)
+    };
+    assert_eq!(kept, 1);
+    run_more(&mut app, "hold KeyR 1\nwait 3");
+    let book = rows(&mut app);
+    let row = book
+        .iter()
+        .find(|row| row.recipe.starts_with("fixture:split_planks"));
+    assert!(row.is_some_and(|row| row.new), "{book:?}");
+}

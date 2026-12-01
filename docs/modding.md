@@ -2357,7 +2357,14 @@ combination of their materials):
 Naming something in `teaches` that isn't a recipe is an error, as is
 `teaches` on an item that does something else when used (places a
 block, is food, or has a `script` or `action`); a hidden recipe no item
-teaches is a warning, since it can't be learned. Machines run every
+teaches is a warning, since it can't be learned.
+
+**Analysing** an item that teaches recipes is using it: right click with
+it in hand, in survival, learns them all, and chat says what was
+learned, or that there's nothing new. The item is kept, and the recipes
+join the book, marked new. Analysing comes after every use of the block
+aimed at (a machine's screen opens first). In creative, which knows
+every recipe, it teaches nothing to keep. Machines run every
 recipe with their tags, known or not.
 
 Ingredients that are missing but that another hand recipe makes are made
