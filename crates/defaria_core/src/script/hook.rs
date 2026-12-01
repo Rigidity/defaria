@@ -43,13 +43,19 @@ pub fn is_hook(name: &str) -> bool {
     ALL.contains(&name)
 }
 
+/// The most edits a name may be from a hook's for a warning to suggest
+/// that hook: further off, it's more likely a helper than a misspelling.
+const NEAR: usize = 3;
+
 /// The hook whose name is nearest `name` (by edits: letters added,
-/// removed or changed), for a warning about a misspelt one.
-pub fn nearest(name: &str) -> &'static str {
+/// removed or changed), if one is near enough to be what was meant, for
+/// a warning about a misspelt one.
+pub fn nearest(name: &str) -> Option<&'static str> {
     ALL.iter()
-        .copied()
-        .min_by_key(|hook| edits(name, hook))
-        .unwrap_or(ON_USE)
+        .map(|&hook| (edits(name, hook), hook))
+        .min()
+        .filter(|&(edits, _)| edits <= NEAR)
+        .map(|(_, hook)| hook)
 }
 
 /// The Levenshtein distance between `a` and `b`, by characters.
@@ -85,11 +91,13 @@ mod tests {
 
     #[test]
     fn finds_the_nearest_hook() {
-        assert_eq!(nearest("on_used"), ON_USE);
-        assert_eq!(nearest("on_tik"), ON_TICK);
-        assert_eq!(nearest("on_place"), ON_PLACED);
-        assert_eq!(nearest("on_neighbor_changed"), ON_NEIGHBOUR_CHANGED);
-        assert_eq!(nearest("on_mesage"), ON_MESSAGE);
+        assert_eq!(nearest("on_used"), Some(ON_USE));
+        assert_eq!(nearest("on_tik"), Some(ON_TICK));
+        assert_eq!(nearest("on_place"), Some(ON_PLACED));
+        assert_eq!(nearest("on_neighbor_changed"), Some(ON_NEIGHBOUR_CHANGED));
+        assert_eq!(nearest("on_mesage"), Some(ON_MESSAGE));
+        // Nothing like a hook: a helper, not a misspelling.
+        assert_eq!(nearest("on_ground"), None);
     }
 
     #[test]

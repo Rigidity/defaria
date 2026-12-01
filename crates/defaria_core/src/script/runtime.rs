@@ -161,7 +161,7 @@ impl ScriptRuntime {
                 match &hooks {
                     Ok(hooks) => {
                         let file = sources.get(id).map_or(id.as_str(), |s| s.file.as_str());
-                        for warning in unknown_hooks(file, id, hooks) {
+                        for warning in unknown_hooks(file, id, shared.side, hooks) {
                             warn!("{warning}");
                             runtime.load_warnings.push(warning);
                         }
@@ -443,7 +443,12 @@ fn hooks_of(env: mlua::Table) -> mlua::Result<HashMap<String, Function>> {
 
 /// A warning for each of a script's `on_*` functions that isn't a hook,
 /// naming the nearest hook, in name order.
-fn unknown_hooks(file: &str, id: &str, hooks: &HashMap<String, Function>) -> Vec<String> {
+fn unknown_hooks(
+    file: &str,
+    id: &str,
+    side: Side,
+    hooks: &HashMap<String, Function>,
+) -> Vec<String> {
     let mut names: Vec<&str> = (hooks.keys())
         .map(String::as_str)
         .filter(|name| !hook::is_hook(name))
@@ -452,9 +457,13 @@ fn unknown_hooks(file: &str, id: &str, hooks: &HashMap<String, Function>) -> Vec
     names
         .into_iter()
         .map(|name| {
+            let hint = match hook::nearest(name) {
+                Some(hook) => format!("did you mean `{hook}`?"),
+                None => "name helpers without `on_`, or make them `local`".into(),
+            };
             format!(
-                "{file}: `{name}` isn't a hook, so nothing calls it; did you mean `{}`? (`{id}`)",
-                hook::nearest(name)
+                "{file}: `{name}` isn't a hook, so nothing calls it; {hint} (`{id}`, on the {})",
+                side.name()
             )
         })
         .collect()

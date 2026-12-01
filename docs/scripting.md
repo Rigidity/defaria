@@ -28,16 +28,6 @@ A script implements **hooks**: global functions whose names start with
 every frame, only when a hook is called; a script that doesn't define a
 hook costs nothing for it.
 
-A global function whose name starts with `on_` but isn't one of the
-engine's hooks is never called, so loading warns about it, naming the
-hook it's nearest to:
-
-```text
-WARN mods/mymod/scripts/lamp.luau: `on_used` isn't a hook, so nothing calls it; did you mean `on_use`? (`mymod:lamp`)
-```
-
-Name helper functions without the `on_` prefix, or make them `local`.
-
 ```lua
 -- scripts/counter.luau, a machine's script
 local count = 0
@@ -53,6 +43,17 @@ once, defining its hooks (and anything else it keeps). Variables at a
 script's top level keep their values between calls, but they're shared by
 everything that uses the script and they're lost when the scripts reload,
 so state that belongs to one block goes in its saved data ([Data](#data)).
+
+A global function whose name starts with `on_` but isn't one of the
+engine's hooks is never called, so loading warns about it, naming the
+hook it's nearest to, if one is near (a `both` mod's scripts load on
+the server and the client, so each warns):
+
+```text
+WARN mods/mymod/scripts/lamp.luau: `on_used` isn't a hook, so nothing calls it; did you mean `on_use`? (`mymod:lamp`, on the server)
+```
+
+Name helper functions without the `on_` prefix, or make them `local`.
 
 The hooks themselves and what they're passed are below, for
 [blocks and items](#block-and-item-hooks), for
