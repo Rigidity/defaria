@@ -97,6 +97,7 @@ impl Plugin for ClientPlugin {
             defaria_client::particles::ParticlePlugin,
             defaria_client::culling::ChunkCullingPlugin,
             defaria_client::quest_screen::QuestScreenPlugin,
+            defaria_client::recipe_book::RecipeBookPlugin,
         ));
     }
 }
