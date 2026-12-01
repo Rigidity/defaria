@@ -17,22 +17,42 @@
 # Needs the `project` scope: gh auth refresh -h github.com -s project
 set -eu
 
+# The project's REST API (`users/<owner>/projectsV2/<number>`), not GraphQL:
+# GitHub's secondary limits often refuse GraphQL writes after a burst of
+# issues is filed, while REST keeps working.
 owner=Rigidity
-number=3
-project=PVT_kwHOAhvc6s4BtNmp
-order_field=PVTF_lAHOAhvc6s4BtNmpzhrYIVs
-status_field=PVTSSF_lAHOAhvc6s4BtNmpzhrYIRQ
+repo=$owner/defaria
+project=users/$owner/projectsV2/3
+order_field=450371931
+status_field=450371860
 
 usage() {
     sed -n 's/^#   /  /p' "$0" >&2
     exit 1
 }
 
+# Every item of the project, as a JSON list of
+# { id, type, number, title, order, status }.
+items() {
+    gh api --paginate --slurp \
+        "$project/items?per_page=100&fields=$order_field,$status_field" |
+        jq --argjson order "$order_field" --argjson status "$status_field" '
+            add | map({
+                id,
+                type: .content_type,
+                number: .content.number,
+                title: .content.title,
+                order: ([.fields[]? | select(.id == $order) | .value]
+                    | first),
+                status: ([.fields[]? | select(.id == $status)
+                    | .value.name.raw] | first)
+            })'
+}
+
 # The project item for issue $1 of this repository.
 item() {
-    id=$(gh project item-list "$number" --owner "$owner" --limit 1000 \
-        --format json \
-        --jq ".items[] | select(.content.number == $1) | .id")
+    id=$(items | jq -r --argjson n "$1" \
+        '.[] | select(.type == "Issue" and .number == $n) | .id')
     if [ -z "$id" ]; then
         echo "issue #$1 isn't in the project; add it first" >&2
         exit 1
@@ -40,64 +60,71 @@ item() {
     echo "$id"
 }
 
-set_order() {
-    gh project item-edit --id "$1" --project-id "$project" \
-        --field-id "$order_field" --number "$2" >/dev/null
+# Sets field $2 of item $1 to the JSON value $3.
+set_field() {
+    printf '{"fields":[{"id":%s,"value":%s}]}' "$2" "$3" |
+        gh api -X PATCH "$project/items/$1" --input - >/dev/null
 }
 
 [ $# -ge 1 ] || usage
 case "$1" in
 list)
-    gh project item-list "$number" --owner "$owner" --limit 1000 \
-        --format json \
-        --jq '.items | sort_by(.order) | .[]
-            | "\(.order)\t#\(.content.number)\t\(.status)\t\(.content.title)"'
+    items | jq -r 'sort_by(.order) | .[]
+        | "\(.order)\t#\(.number)\t\(.status)\t\(.title)"'
     ;;
 add)
     [ $# -eq 3 ] || usage
-    url=$(gh issue view "$2" --json url --jq .url)
-    id=$(gh project item-add "$number" --owner "$owner" --url "$url" \
-        --format json --jq .id)
-    set_order "$id" "$3"
+    issue=$(gh api "repos/$repo/issues/$2" --jq .id)
+    # Adding an issue that's already there (the project's auto-add
+    # workflow may have) only sets its Order.
+    if ! id=$(gh api -X POST "$project/items" -f type=Issue \
+        -F id="$issue" --jq .id 2>&1); then
+        case "$id" in
+        *"already exists"*) id=$(item "$2") ;;
+        *) echo "$id" >&2; exit 1 ;;
+        esac
+    fi
+    set_field "$id" "$order_field" "$3"
     ;;
 order)
     [ $# -eq 3 ] || usage
     id=$(item "$2")
-    set_order "$id" "$3"
+    set_field "$id" "$order_field" "$3"
     ;;
 check)
     # Open issues that aren't epics belong in the project, each with an
     # Order; epics stay out.
-    items=$(gh project item-list "$number" --owner "$owner" --limit 1000 \
-        --format json)
-    issues=$(gh issue list --state open --limit 1000 \
-        --json number,title,labels)
+    items=$(items)
+    issues=$(gh api --paginate --slurp \
+        "repos/$repo/issues?state=open&per_page=100" |
+        jq 'add | map(select(has("pull_request") | not)
+            | { number, title, labels: [.labels[].name] })')
     problems=$(jq -rn --argjson items "$items" --argjson issues "$issues" '
-        ($items.items | map(select(.content.type == "Issue"))) as $items
-        | ($items | map(.content.number)) as $in
-        | ($issues | map(select(any(.labels[]; .name == "epic")))
-            | map(.number)) as $epics
+        ($items | map(select(.type == "Issue"))) as $items
+        | ($items | map(.number)) as $in
+        | ($issues | map(select(.labels | index("epic"))) | map(.number))
+            as $epics
         | ($issues[]
             | select((.number | IN($epics[])) | not)
             | select((.number | IN($in[])) | not)
             | "#\(.number) isn'"'"'t in the project: \(.title)"),
           ($items[] | select(.order == null)
-            | "#\(.content.number) has no Order: \(.content.title)"),
-          ($items[] | select(.content.number | IN($epics[]))
-            | "#\(.content.number) is an epic; epics stay out: \(.content.title)"),
+            | "#\(.number) has no Order: \(.title)"),
+          ($items[] | select(.number | IN($epics[]))
+            | "#\(.number) is an epic; epics stay out: \(.title)"),
           ($items | map(select(.order != null)) | group_by(.order)[]
             | select(length > 1)
             | "Order \(.[0].order) is shared by "
-                + (map("#\(.content.number)") | join(", ")))
+                + (map("#\(.number)") | join(", ")))
     ')
     # Open epics whose work is all done should be closed; the
     # close-finished-epics workflow normally does it.
     for epic in $(printf '%s' "$issues" |
-        jq -r '.[] | select(any(.labels[]; .name == "epic")) | .number'); do
+        jq -r '.[] | select(.labels | index("epic")) | .number'); do
         open=$(gh api --paginate \
-            "repos/$owner/defaria/issues/$epic/sub_issues?per_page=100" \
+            "repos/$repo/issues/$epic/sub_issues?per_page=100" \
             --jq '.[] | select(.state == "open") | .number' | wc -l)
-        total=$(gh api "repos/$owner/defaria/issues/$epic" \
+        total=$(gh api "repos/$repo/issues/$epic" \
             --jq .sub_issues_summary.total)
         if [ "$open" -eq 0 ] && [ "$total" -gt 0 ]; then
             problems="$problems${problems:+
@@ -119,9 +146,7 @@ status)
     *) usage ;;
     esac
     id=$(item "$2")
-    gh project item-edit --id "$id" --project-id "$project" \
-        --field-id "$status_field" --single-select-option-id "$option" \
-        >/dev/null
+    set_field "$id" "$status_field" "\"$option\""
     ;;
 *)
     usage
