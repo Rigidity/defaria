@@ -1328,6 +1328,7 @@ pub struct PlanetDef {
 pub struct PlacedFeatureDef {
     /// A feature's id (`features/`), or for a `cells` placement a list of
     /// features to choose among.
+    #[schemars(extend("x-ref" = "features"))]
     pub feature: FeatureChoiceDef,
     pub placement: PlacementDef,
 }
