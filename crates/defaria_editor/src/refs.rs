@@ -399,6 +399,23 @@ mod tests {
                 .contains(&"cube".to_string())
         );
         assert_eq!(index.id_of(&stone).as_deref(), Some("fixture:stone"));
+        // An item's picker offers blocks, which name their items.
+        assert!(
+            index
+                .choices(RefKind::Def(DefKind::Items), "fixture")
+                .contains(&"stone".to_string())
+        );
+        // A reference in a list whose field is marked: a property's
+        // materials.
+        let red = FileRef::new("fixture", "materials/petals/red.json5");
+        assert!(
+            index.uses[&red]
+                .iter()
+                .any(|u| u.file == FileRef::new("fixture", "blocks/tulip.json5")
+                    && path_text(&u.path) == ".properties.petals.materials[0]"),
+            "{:#?}",
+            index.uses.get(&red)
+        );
         // The log block's textures name the log_side texture, which names
         // an image.
         let log_side = FileRef::new("fixture", "textures/log_side.json5");
