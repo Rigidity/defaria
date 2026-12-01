@@ -14,7 +14,7 @@ wait 30
 screenshot target/scenarios/particles/mining.png
 wait 1
 inspect Mining
-wait 15
+wait 40
 screenshot target/scenarios/particles/broken-1.png
 wait 4
 screenshot target/scenarios/particles/broken-2.png
