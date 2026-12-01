@@ -65,6 +65,7 @@ impl Plugin for StatsPlugin {
             .register_type::<Fall>()
             .register_type::<Exertion>()
             .add_message::<Damage>()
+            .add_message::<PlayerDied>()
             .init_resource::<IncomingDamage>()
             .add_observer(give_stats)
             .configure_sets(
@@ -347,11 +348,19 @@ fn regenerate(
     }
 }
 
+/// A player's health ran out just now (not sent for one who joins
+/// dead).
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerDied {
+    pub player: Entity,
+}
+
 /// A player whose health ran out dies, and everyone is told how.
 fn die(
     mut commands: Commands,
     players: Query<(Entity, &Stats, &Hurt, Option<&Name>), Without<Dead>>,
     mut connections: Query<&mut Connection>,
+    mut died: MessageWriter<PlayerDied>,
 ) {
     for (entity, stats, hurt, name) in &players {
         if !stats.is_dead() {
@@ -373,6 +382,7 @@ fn die(
             connection.send(ServerMessage::Chat(line.clone()));
         }
         commands.entity(entity).insert(Dead(text));
+        died.write(PlayerDied { player: entity });
     }
 }
 

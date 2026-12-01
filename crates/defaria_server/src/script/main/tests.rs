@@ -32,6 +32,8 @@ use defaria_core::{
 const RULES: &str = r#"
 function on_player_joined(player)
     storage.joined = player.id
+    storage.mode = player.mode
+    storage.joins = (storage.joins or 0) + 1
 end
 
 function on_player_left(player)
@@ -56,8 +58,11 @@ function on_block_mined(block, player, old)
     block:set("fixture:glass")
 end
 
--- No shouting.
+-- No shouting; and "boom" breaks the script.
 function on_chat(player, text)
+    if text == "boom" then
+        error("boom")
+    end
     return string.upper(text) ~= text
 end
 "#;
@@ -104,6 +109,8 @@ fn app() -> App {
     app
 }
 
+/// Ada joins, in survival: as a real join does, her game mode comes
+/// after she does (from her file).
 fn join(app: &mut App) -> (Entity, ClientLink) {
     let (client, server) = link();
     let ada = app
@@ -112,10 +119,10 @@ fn join(app: &mut App) -> (Entity, ClientLink) {
             Name::new("Ada"),
             ADA,
             player(DVec3::new(0.5, 50.0, 0.5), Look::default()),
-            GameMode::Survival,
             Connection::new(server),
             PlayerInputs::new(true),
         ))
+        .insert(GameMode::Survival)
         .id();
     frames(app, 3);
     (ada, client)
@@ -240,4 +247,61 @@ fn a_main_that_isnt_a_script_is_reported() {
         sources.errors
     );
     assert_eq!(sources.mods.last().unwrap().main, None);
+}
+
+#[test]
+fn a_joining_player_is_seen_as_they_were_saved() {
+    let mut app = app();
+    join(&mut app);
+    assert_eq!(stored(&app, "mode"), Some(Value::Text("survival".into())));
+}
+
+#[test]
+fn joining_dead_isnt_dying() {
+    let mut app = app();
+    let (client, server) = link();
+    app.world_mut().spawn((
+        Name::new("Ada"),
+        ADA,
+        player(DVec3::new(0.5, 50.0, 0.5), Look::default()),
+        GameMode::Survival,
+        Connection::new(server),
+        PlayerInputs::new(true),
+        Dead::saved(None),
+    ));
+    frames(&mut app, 3);
+    drop(client);
+    assert_eq!(stored(&app, "joined"), Some(Value::Text(ADA.to_string())));
+    assert_eq!(stored(&app, "died"), None);
+}
+
+#[test]
+fn damage_that_isnt_taken_isnt_asked_about() {
+    let mut app = app();
+    let (ada, _client) = join(&mut app);
+    *app.world_mut().get_mut::<GameMode>(ada).unwrap() = GameMode::Creative;
+    app.world_mut().write_message(Damage {
+        target: ada,
+        amount: 30.0,
+        cause: DamageCause::Fall,
+    });
+    frames(&mut app, 2);
+    assert_eq!(stored(&app, "cause"), None);
+}
+
+#[test]
+fn a_failing_main_script_is_disabled_whole() {
+    let mut app = app();
+    let (ada, _client) = join(&mut app);
+    assert_eq!(stored(&app, "joins"), Some(Value::Int(1)));
+    let line = ChatLine {
+        kind: ChatKind::Said,
+        from: Some("Ada".into()),
+        text: "boom".into(),
+    };
+    app.world_mut().resource_mut::<Said>().0.push((ada, line));
+    frames(&mut app, 2);
+    // Its other hooks stop too.
+    join(&mut app);
+    assert_eq!(stored(&app, "joins"), Some(Value::Int(1)));
 }

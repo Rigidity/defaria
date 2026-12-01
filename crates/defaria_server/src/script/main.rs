@@ -31,7 +31,7 @@ use crate::{
     chat::{ChatFilter, Said},
     mining::BlockMined,
     server::Connection,
-    stats::{DamageFilter, Dead, IncomingDamage},
+    stats::{DamageFilter, Dead, IncomingDamage, PlayerDied, StatSystems},
 };
 use defaria_core::{
     content::BlockState,
@@ -54,10 +54,11 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<IncomingDamage>()
         .init_resource::<Said>()
         .add_message::<BlockMined>()
+        .add_message::<PlayerDied>()
         .add_observer(player_joined)
         .add_observer(player_left)
-        .add_observer(player_died)
         .add_systems(Update, collect_mined.after(MiningSystems))
+        .add_systems(Update, collect_deaths.after(StatSystems))
         .add_systems(
             FixedUpdate,
             run_main_hooks
@@ -78,7 +79,9 @@ type Body = (
 /// A mod-wide hook waiting to be called.
 #[derive(Debug, Clone, PartialEq)]
 enum MainEvent {
-    Joined(PlayerView),
+    /// Their table is made when the hook runs, once what they were saved
+    /// with (their game mode, where they were) is theirs.
+    Joined(Entity),
     Left(PlayerView),
     Died(PlayerView),
     Mined {
@@ -116,18 +119,14 @@ impl PendingMain {
 
 fn player_joined(
     add: On<Add<Connection>>,
-    players: Query<Body>,
     runtime: Option<Res<ScriptRuntime>>,
     mut pending: ResMut<PendingMain>,
 ) {
-    if let Ok((id, body, mode)) = players.get(add.entity) {
-        let view = PlayerView::of(id, body, mode);
-        pending.push(
-            MainEvent::Joined(view),
-            runtime.as_deref(),
-            ON_PLAYER_JOINED,
-        );
-    }
+    pending.push(
+        MainEvent::Joined(add.entity),
+        runtime.as_deref(),
+        ON_PLAYER_JOINED,
+    );
 }
 
 fn player_left(
@@ -142,15 +141,17 @@ fn player_left(
     }
 }
 
-fn player_died(
-    add: On<Add<Dead>>,
+fn collect_deaths(
+    mut died: MessageReader<PlayerDied>,
     players: Query<Body>,
     runtime: Option<Res<ScriptRuntime>>,
     mut pending: ResMut<PendingMain>,
 ) {
-    if let Ok((id, body, mode)) = players.get(add.entity) {
-        let view = PlayerView::of(id, body, mode);
-        pending.push(MainEvent::Died(view), runtime.as_deref(), ON_PLAYER_DIED);
+    for died in died.read() {
+        if let Ok((id, body, mode)) = players.get(died.player) {
+            let view = PlayerView::of(id, body, mode);
+            pending.push(MainEvent::Died(view), runtime.as_deref(), ON_PLAYER_DIED);
+        }
     }
 }
 
@@ -180,6 +181,7 @@ fn run_main_hooks(
     mut pending: ResMut<PendingMain>,
     settings: Res<HookSettings>,
     runtime: Option<ResMut<ScriptRuntime>>,
+    players: Query<Body>,
     mut world: ScriptWorld,
 ) {
     let Some(mut runtime) = runtime else {
@@ -196,8 +198,16 @@ fn run_main_hooks(
             break;
         };
         count += 1;
+        let joined;
         let (hook, player, mined) = match &event {
-            MainEvent::Joined(player) => (ON_PLAYER_JOINED, player, None),
+            MainEvent::Joined(entity) => {
+                // Gone already: nothing to say.
+                let Ok((id, body, mode)) = players.get(*entity) else {
+                    continue;
+                };
+                joined = PlayerView::of(id, body, mode);
+                (ON_PLAYER_JOINED, &joined, None)
+            }
             MainEvent::Left(player) => (ON_PLAYER_LEFT, player, None),
             MainEvent::Died(player) => (ON_PLAYER_DIED, player, None),
             MainEvent::Mined { player, pos, old } => (ON_BLOCK_MINED, player, Some((*pos, *old))),
@@ -234,7 +244,7 @@ fn run_main_hooks(
 /// each `on_damage` gets what the last one said, and 0 or less drops it.
 fn filter_damage(
     mut incoming: ResMut<IncomingDamage>,
-    players: Query<Body>,
+    players: Query<(Body, Has<Dead>)>,
     runtime: Option<ResMut<ScriptRuntime>>,
     mut world: ScriptWorld,
 ) {
@@ -248,9 +258,13 @@ fn filter_damage(
         return;
     }
     incoming.0.retain_mut(|damage| {
-        let Ok((id, body, mode)) = players.get(damage.target) else {
+        let Ok(((id, body, mode), dead)) = players.get(damage.target) else {
             return true;
         };
+        // What isn't taken (by the dead, or in creative) isn't asked about.
+        if dead || mode.is_none_or(|mode| mode.is_creative()) {
+            return true;
+        }
         let view = PlayerView::of(id, body, mode);
         for main in &mains {
             let result = world.call::<_, Option<f64>>(
