@@ -1311,7 +1311,7 @@ pub enum PlacementDef {
 
 /// A `structures` placement: the world is split into square cells, each
 /// with at most one structure, wholly inside it.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructuresPlacementDef {
     /// The cells' size, in blocks: at least the widest structure.
@@ -1545,7 +1545,7 @@ pub enum FeatureDef {
 
 /// A feature that places a structure (`structures/`), standing on the
 /// ground.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructureFeatureDef {
     /// The structure.
@@ -1565,7 +1565,7 @@ fn yes() -> bool {
 /// `structures/<name>.json5`: a box of blocks, as layers of rows of
 /// characters, each naming a block by `key`, with its block entities'
 /// data. The `structure` command saves one from the world.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructureDef {
     /// What each character means: a block state, named as in a save
@@ -1581,7 +1581,7 @@ pub struct StructureDef {
 }
 
 /// A block entity's data in a structure.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructureBlockEntityDef {
     pub at: [i32; 3],
@@ -1590,7 +1590,7 @@ pub struct StructureBlockEntityDef {
 }
 
 /// A block entity part's saved form: what version of it, and its value.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructurePartDef {
     pub version: u32,
