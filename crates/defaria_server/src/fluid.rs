@@ -96,7 +96,9 @@ impl Plugin for FluidPlugin {
 #[reflect(Resource)]
 pub struct FluidSettings {
     /// The most voxels that step in one fixed tick. Past it, flow slows
-    /// down rather than taking longer each frame.
+    /// down rather than taking longer each frame: the busiest areas first,
+    /// which step a share of their voxels at a time, so quiet ones
+    /// elsewhere flow on as fast (see `flow::fair_share`).
     pub cells_per_tick: usize,
     /// About how many cells waking the fluid of chunks that have loaded
     /// may look at a frame (see [`wake_loaded_chunks`]): past it, the
