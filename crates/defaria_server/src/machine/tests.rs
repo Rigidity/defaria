@@ -479,6 +479,10 @@ fn parts_round_trip_through_their_saved_form() {
         .group_mut("output")
         .unwrap()
         .insert(content, ItemStack::new(item("fixture:planks"), 3));
+    // A unique item's data a script changed comes back too.
+    let mut pickaxe = ItemStack::one(item("fixture:pickaxe"));
+    pickaxe.data.table = Some([("worn".to_string(), Value::Float(0.5))].into());
+    slots.group_mut("output").unwrap().insert(content, pickaxe);
     let saved = slots.save(content);
     assert_eq!(
         Slots::load(&saved, Slots::VERSION, state, content),

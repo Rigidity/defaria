@@ -639,19 +639,18 @@ pub(super) fn run_item_hooks(
             continue;
         };
         let origin = used.view.target.map(|(pos, _)| pos);
-        let result = world.call::<_, Option<bool>>(
-            &mut runtime,
-            Caller::Item(kind),
-            script,
-            ON_USE,
-            origin,
-            |lua, content| {
-                Ok((
-                    item_table(lua, content, used.item)?,
-                    player_table(lua, &used.view)?,
-                ))
-            },
-        );
+        // A unique item's copy (the latest) has its `data` in its table,
+        // kept when the hook returns, as a block's is.
+        let call = world.begin(origin);
+        let result = runtime.call_scoped(Caller::Item(kind), script, ON_USE, |lua, scope, hook| {
+            call.run::<_, Option<bool>>(lua, scope, hook, |lua, content| {
+                let item = item_table(lua, content, used.item)?;
+                if let Some(data) = call.copy_table(lua, used.player, used.item)? {
+                    item.raw_set("data", data)?;
+                }
+                Ok((item, player_table(lua, &used.view)?))
+            })
+        });
         if let Ok(Some(Some(true))) = result {
             world.players.use_up(used.player, used.item);
         }

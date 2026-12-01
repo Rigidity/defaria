@@ -203,6 +203,36 @@ impl WorldCall<'_, '_, '_> {
         self
     }
 
+    /// `player`'s latest copy of unique `item`'s `data`, as a hook it's
+    /// used in gets it (`item.data`): the same table `player:items()`
+    /// hands out in the call, kept when the hook returns as a block's is.
+    /// `None` for an item that isn't unique, or a player without one.
+    /// Call it in [`WorldCall::run`]'s `args`.
+    pub fn copy_table(
+        &self,
+        lua: &Lua,
+        player: Entity,
+        item: defaria_core::content::ItemState,
+    ) -> mlua::Result<Option<Table>> {
+        let mut call = self.0.borrow_mut();
+        let content = call.content;
+        let Some((copy, data)) = call.players.copy_data(content, player, item) else {
+            // None carried (the hotbar names a kind of item, not a copy):
+            // what it starts with, kept nowhere.
+            return match content.item_of(item) {
+                Some(def) if def.unique => Ok(Some(table_to_lua(lua, &def.data)?)),
+                _ => Ok(None),
+            };
+        };
+        let kept = Kept::Item(player, copy);
+        if let Some(table) = call.kept(&kept) {
+            return Ok(Some(table));
+        }
+        let table = table_to_lua(lua, &data)?;
+        call.tables.push((kept, table.clone()));
+        Ok(Some(table))
+    }
+
     /// Calls `hook` with the arguments `args` makes, with the world
     /// reachable while it runs, then saves the `data` it changed. Call it
     /// in [`ScriptRuntime::call_scoped`]'s closure, with what that gets.
@@ -238,6 +268,9 @@ enum Kept {
     Storage(String),
     /// A player's `data` for a mod.
     Player(PlayerId, String),
+    /// The `data` of a unique item's copy (`ItemData::copy`) in a
+    /// player's inventory.
+    Item(Entity, u64),
 }
 
 /// One call's view of the world.
@@ -276,7 +309,15 @@ impl Call<'_, '_, '_> {
         }
         match op {
             Op::Storage => return self.storage_table(lua),
-            Op::Player => return self.players.op(lua, self.content, args),
+            Op::Player => {
+                let what = args
+                    .get(1)
+                    .and_then(|what| what.as_string()?.to_str().ok().map(|s| s.to_string()));
+                if what.as_deref() == Some("items") {
+                    return self.items(lua, args);
+                }
+                return self.players.op(lua, self.content, args);
+            }
             Op::Players => return self.players.list(lua),
             Op::PlayerData => {
                 let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
@@ -430,6 +471,43 @@ impl Call<'_, '_, '_> {
             .map(|(_, table)| table.clone())
     }
 
+    /// `player:items(what?, when?)`: what they carry, as item tables with
+    /// `count`, and for a unique copy its `data`, kept when the hook
+    /// returns, as a block's is.
+    fn items(&mut self, lua: &Lua, args: MultiValue) -> mlua::Result<Value> {
+        let mut args = args.into_iter();
+        let id: String = lua.unpack(args.next().unwrap_or(Value::Nil))?;
+        args.next();
+        let what = args.next().unwrap_or(Value::Nil);
+        let when = args.next().unwrap_or(Value::Nil);
+        let Some((player, entries)) = self.players.entries(lua, self.content, &id, what, when)?
+        else {
+            return Ok(Value::Nil);
+        };
+        let list = lua.create_table()?;
+        for stack in entries {
+            let item = super::item_table(lua, self.content, stack.item)?;
+            item.raw_set("count", stack.count)?;
+            if let Some(data) = stack.data.table(self.content, stack.item)
+                && let Some(copy) = stack.data.copy
+                && defaria_core::inventory::model::is_unique(self.content, stack.item)
+            {
+                let kept = Kept::Item(player, copy);
+                let table = match self.kept(&kept) {
+                    Some(table) => table,
+                    None => {
+                        let table = table_to_lua(lua, data)?;
+                        self.tables.push((kept, table.clone()));
+                        table
+                    }
+                };
+                item.raw_set("data", table)?;
+            }
+            list.raw_push(item)?;
+        }
+        Ok(Value::Table(list))
+    }
+
     /// The running mod's `storage`, the same table each time in a call,
     /// or nil in a world without any.
     fn storage_table(&mut self, lua: &Lua) -> mlua::Result<Value> {
@@ -492,6 +570,7 @@ impl Call<'_, '_, '_> {
                     Kept::Block(_) => "data",
                     Kept::Storage(_) => "storage",
                     Kept::Player(..) => "player.data",
+                    Kept::Item(..) => "item.data",
                 };
                 Ok((kept, table_from_lua(&table, what)?))
             })
@@ -519,6 +598,9 @@ impl Call<'_, '_, '_> {
                     if let Some(mut data) = self.players.script_data(id) {
                         keep(&mut data.0, mod_id, entries);
                     }
+                }
+                Kept::Item(player, copy) => {
+                    (self.players).set_copy_data(self.content, player, copy, entries);
                 }
             }
         }

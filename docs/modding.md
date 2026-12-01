@@ -1627,6 +1627,7 @@ The base game and the test mods have the same three: `slab` and
   texture: { texture: "pickaxe", materials: { head: "{head}", handle: "{handle}" } },
   variants: [],          // optional: other names and icons (see below)
   unique: true,          // each one its own entry; default false
+  data: { uses: 0 },     // optional, unique items only: what each copy starts with (see below)
   block: "stone",        // optional: the block it places
   // As for blocks: a number, or a base times its materials' average.
   hardness: { materials: { head: 3, handle: 1 } },
@@ -1739,8 +1740,18 @@ placing its block. The test mods' Moss turns bare stone mossy.
 
 Inventories count items, limited only by weight, so any number of an
 item fits in one entry. A `unique` item is the exception: every copy is
-its own entry, never counted with the others, since it will carry data of
-its own (such as wear). Tools are unique.
+its own entry, never counted with the others, since it carries data of
+its own. Tools are unique.
+
+A unique item's `data` is a table of plain values (numbers, strings,
+booleans, lists and tables of them) each copy starts with, as a block's
+`block_entity.data`: scripts read and change each copy's own (`item.data`
+in its `on_use`, and through the player API; see
+[scripting.md](scripting.md#players-and-items)), and it's saved with the
+inventory or machine slot holding the copy. Any other item can't have
+`data`, since its copies count together. A copy whose data a script has made
+different from its item's isn't used up by crafting by hand, as a
+filled bucket isn't.
 
 Items have properties as blocks do, plain or material, and every
 combination is a separate item state: an item carries its property values

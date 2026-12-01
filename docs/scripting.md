@@ -102,7 +102,18 @@ on (a block whose script defines `on_use`, a machine's screen, a wrench
 on a conduit). Returning `true` uses one of it up, in survival. A
 script that both a block and an item name gets both uses in its one
 `on_use`: its first argument is a block handle for the block's and an
-item table (`{ id, name, state }`) for the item's.
+item table (`{ id, name, state }`) for the item's. A unique item's table
+has `data` too: the copy in use's own (the latest of them the player
+has), which starts as the item's `data` and is changed as a block's
+`data` is, kept if the hook succeeds:
+
+```lua
+-- scripts/journal.luau: a unique item counting the pages written in it.
+function on_use(item, player)
+	item.data.pages += 1
+	player:tell("page " .. item.data.pages)
+end
+```
 
 ```lua
 -- scripts/switch_lamp.luau: using it turns it on and off.
@@ -184,8 +195,9 @@ On the server, a hook can act on any player it's handed, or finds with
 | | |
 |---|---|
 | `player.stats` | Their stats by id, each `{ value, max }`: `player.stats.health.value`, and a mod's (`stats/`) by its id, `player.stats["defaria:hunger"]`. Read-only. |
-| `player:give(id, count, properties?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
+| `player:give(id, count, properties?, data?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`; each copy of a unique item with `data`, if given, rather than the item's own) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
 | `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. Returns whether it did. |
+| `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }`: `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). |
 | `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches. |
 | `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
 | `player:teleport(pos)` | Puts their feet at `pos`, a vector. |

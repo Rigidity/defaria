@@ -443,6 +443,35 @@ mod flat {
     }
 }
 
+/// A table of plain values ([`ItemData`]'s), sent as [`flat`]'s tokens:
+/// the network's codec can't read `Value`'s own form.
+///
+/// [`ItemData`]: crate::inventory::model::ItemData
+pub(crate) mod flat_table {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserializer, Serializer, de::Error};
+
+    use crate::block_entity::Value;
+
+    pub fn serialize<S: Serializer>(
+        table: &Option<BTreeMap<String, Value>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        super::flat::serialize(&table.clone().map(Value::Table), serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<BTreeMap<String, Value>>, D::Error> {
+        match super::flat::deserialize(deserializer)? {
+            None => Ok(None),
+            Some(Value::Table(table)) => Ok(Some(table)),
+            Some(_) => Err(D::Error::custom("an item's data is a table")),
+        }
+    }
+}
+
 /// A message as bytes, for the network.
 pub fn encode<T: serde::Serialize>(message: &T) -> Vec<u8> {
     postcard::to_allocvec(message).expect("messages always encode")

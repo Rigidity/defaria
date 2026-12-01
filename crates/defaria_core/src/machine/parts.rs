@@ -438,8 +438,9 @@ impl Slots {
 
 impl BlockEntityPart for Slots {
     const KEY: &'static str = "slots";
-    /// 2 added the fluid a container in a slot holds.
-    const VERSION: u32 = 2;
+    /// 2 added the fluid a container in a slot holds; 3 a unique item's
+    /// data.
+    const VERSION: u32 = 3;
 
     fn new(state: BlockState, content: &Content) -> Option<Self> {
         let machine = content.machine(state)?;
@@ -448,7 +449,8 @@ impl BlockEntityPart for Slots {
 
     /// Each group by name: a list of its slots, each `{}` when empty or
     /// `{ item, count }`, the item by its saved name, with `fluid` and
-    /// `amount` for a fluid container holding some.
+    /// `amount` for a fluid container holding some, and `data` for a
+    /// unique item whose data a script changed.
     fn save(&self, content: &Content) -> Value {
         let slot = |slot: &Option<ItemStack>| {
             let mut table = BTreeMap::new();
@@ -460,6 +462,9 @@ impl BlockEntityPart for Slots {
                 if let Some(held) = &stack.data.fluid {
                     table.insert("fluid".to_string(), Value::Text(held.fluid.clone()));
                     table.insert("amount".to_string(), Value::Int(held.amount as i64));
+                }
+                if let Some(data) = &stack.data.table {
+                    table.insert("data".to_string(), Value::Table(data.clone()));
                 }
             }
             Value::Table(table)
@@ -498,7 +503,7 @@ impl BlockEntityPart for Slots {
                     warn!("a machine's slot held `{item}`, which isn't there any more");
                     continue;
                 };
-                let data = match saved.get("fluid") {
+                let mut data = match saved.get("fluid") {
                     None => ItemData::default(),
                     Some(Value::Text(fluid)) => {
                         let amount = u64::try_from(saved.get("amount")?.as_int()?).ok()?;
@@ -511,6 +516,11 @@ impl BlockEntityPart for Slots {
                     }
                     Some(_) => return None,
                 };
+                if let Some(Value::Table(table)) = saved.get("data")
+                    && is_unique(content, state)
+                {
+                    data.table = Some(table.clone());
+                }
                 if count > 0 {
                     *slot = Some(ItemStack {
                         item: state,

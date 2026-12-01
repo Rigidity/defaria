@@ -153,6 +153,7 @@ fn block_item(
         states.push(info);
     }
     let unique = file.and_then(|file| file.def.unique).unwrap_or(false);
+    let data = item_data(unique, file.and_then(|file| file.def.data.clone()))?;
     let script = file
         .and_then(|file| Some((file.def.script.as_ref()?, &file.namespace)))
         .map(|(script, namespace)| qualify(script, namespace))
@@ -170,6 +171,7 @@ fn block_item(
         id,
         properties,
         unique,
+        data,
         action,
         category,
         script,
@@ -284,6 +286,7 @@ fn standalone_item(
         ));
     }
     let unique = item_def.unique.unwrap_or(false);
+    let data = item_data(unique, item_def.data.clone())?;
     let script = item_def
         .script
         .as_ref()
@@ -294,6 +297,7 @@ fn standalone_item(
         &def.id,
         properties,
         unique,
+        data,
         item_def.action,
         category,
         script,
@@ -418,10 +422,24 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
     Ok(stats)
 }
 
+/// A unique item's starting data; any other item may not have any.
+fn item_data(
+    unique: bool,
+    data: Option<std::collections::BTreeMap<String, crate::block_entity::Value>>,
+) -> Result<std::collections::BTreeMap<String, crate::block_entity::Value>, String> {
+    match data {
+        Some(_) if !unique => {
+            Err("`data` is for unique items: copies of others count together".into())
+        }
+        data => Ok(data.unwrap_or_default()),
+    }
+}
+
 fn push_item(
     id: &str,
     properties: Vec<Property>,
     unique: bool,
+    data: std::collections::BTreeMap<String, crate::block_entity::Value>,
     action: Option<ItemAction>,
     category: Option<usize>,
     script: Option<String>,
@@ -439,6 +457,7 @@ fn push_item(
         first_state: content.item_states.len() as u32,
         state_count: states.len() as u32,
         unique,
+        data,
         category,
         action,
         script,
