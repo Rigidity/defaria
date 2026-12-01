@@ -32,6 +32,7 @@ pub mod replication;
 pub mod script;
 pub mod session;
 pub mod sky;
+pub mod sky_bodies;
 pub mod stats_hud;
 pub mod ui;
 pub mod view_bob;

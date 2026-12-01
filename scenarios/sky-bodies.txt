@@ -1,0 +1,29 @@
+# The sun, moons and stars on the base game's planet: the star rising in
+# the east, high in the south at noon, setting in the west, and the
+# moons and stars at night, overhead.
+# Run: cargo headless scenarios/sky-bodies.txt
+camera 64 70 92 -90 8              # from above the start, looking east
+settle
+time set 06:20                     # just after sunrise
+wait 2
+screenshot target/scenarios/sky-bodies/0-sunrise.png
+wait 1
+time set noon
+camera 64 70 92 180 55             # up toward the south
+wait 2
+screenshot target/scenarios/sky-bodies/1-noon.png
+wait 1
+time set 17:40                     # just before sunset
+camera 64 70 92 90 8               # looking west
+wait 2
+screenshot target/scenarios/sky-bodies/2-sunset.png
+wait 1
+time set 18:40                     # dusk: the first stars
+wait 2
+screenshot target/scenarios/sky-bodies/3-dusk.png
+wait 1
+time set midnight
+camera 64 70 92 180 60             # up toward the south
+wait 2
+screenshot target/scenarios/sky-bodies/4-midnight.png
+time

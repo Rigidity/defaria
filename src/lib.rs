@@ -91,6 +91,7 @@ impl Plugin for ClientPlugin {
         ))
         .add_plugins((
             defaria_client::sky::SkyPlugin,
+            defaria_client::sky_bodies::SkyBodiesPlugin,
             defaria_client::stats_hud::StatsHudPlugin,
             defaria_client::death::DeathPlugin,
             defaria_client::particles::ParticlePlugin,

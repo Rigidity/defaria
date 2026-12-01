@@ -1416,6 +1416,64 @@ pub struct SkyDef {
     /// The sky's colors through the day, blended between, in order of
     /// `time`.
     pub colors: Vec<SkyColorDef>,
+    /// The planet's star, crossing the sky with the time of day: rising
+    /// in the east (+X) at 0.25, highest at noon and setting in the west
+    /// at 0.75. None: no star is drawn.
+    #[serde(default)]
+    pub star: Option<SkyBodyDef>,
+    /// The planet's moons, each going round the sky at its own pace.
+    #[serde(default)]
+    pub moons: Vec<MoonDef>,
+    /// Stars, turning with the sky and showing as it darkens. None: no
+    /// stars.
+    #[serde(default)]
+    pub stars: Option<StarsDef>,
+    /// How far south (+Z) of overhead the star, moons and stars pass at
+    /// their highest, in degrees, 0 to 80.
+    #[serde(default)]
+    pub tilt: f64,
+}
+
+/// Something round in the sky: a star or a moon, drawn as a disc.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SkyBodyDef {
+    /// Its color, as `#rrggbb`.
+    pub color: String,
+    /// How wide it looks, in degrees across, more than 0 and at most 60.
+    pub size: f64,
+}
+
+/// A moon in the sky.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MoonDef {
+    /// Its color, as `#rrggbb`.
+    pub color: String,
+    /// How wide it looks, in degrees across, more than 0 and at most 60.
+    pub size: f64,
+    /// How many of the planet's days it takes to go round the sky once,
+    /// at least 0.1: a little more than 1 falls behind the star day by
+    /// day. With no `day`, the moon stays where `phase` puts it.
+    pub period: f64,
+    /// Where it is on its way round when the world's time is 0, as a
+    /// time of day would put the star (0.5 highest), 0 to 1.
+    #[serde(default)]
+    pub phase: f64,
+}
+
+/// The stars in the night sky: points scattered over it the same way
+/// every time, turning with it once a day.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StarsDef {
+    /// How many, 1 to 10000.
+    pub count: u32,
+    /// Their color at their brightest, as `#rrggbb`.
+    pub color: String,
+    /// How wide the biggest look, in degrees across, more than 0 and at
+    /// most 2; the rest are as small as half that.
+    pub size: f64,
 }
 
 /// The sky at one time of day.

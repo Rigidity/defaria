@@ -24,6 +24,17 @@
       { time: 0.775, color: "#2a2048", light: "#6a6494" },
       { time: 0.8, color: "#070b1c", light: "#5a6a94" },
     ],
+    // A pale gold star, crossing a little south of overhead.
+    tilt: 20,
+    star: { color: "#fff1c2", size: 8 },
+    // A large grey moon that falls behind the star by about an hour a
+    // day, and a small, faint violet one that runs ahead of it: the sky
+    // is nearly home's, but not quite.
+    moons: [
+      { color: "#d9dbe6", size: 5, period: 1.04, phase: 0.8 },
+      { color: "#9c8fbf", size: 1.8, period: 0.71, phase: 0.35 },
+    ],
+    stars: { count: 900, color: "#e6ebff", size: 0.35 },
   },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },

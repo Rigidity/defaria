@@ -6,14 +6,27 @@
 
 use bevy::prelude::*;
 
-use super::schema::SkyDef;
+use super::schema::{MoonDef, SkyDef, StarsDef};
 use crate::network::TICKS_PER_SECOND;
 
 /// The longest a day may be, in seconds: about four months.
 pub const MAX_DAY: f64 = 10_000_000.0;
 
+/// The sky's luminance (linear) at and below which the stars show
+/// fully: a night sky's.
+pub const STARS_FULL: f32 = 0.01;
+/// The sky's luminance at and above which no stars show: about a
+/// sunset's deep blue, well short of the day's.
+pub const STARS_GONE: f32 = 0.06;
+
+/// The most moons a sky may have.
+pub const MAX_MOONS: usize = 16;
+
+/// The most stars a sky may have.
+pub const MAX_STARS: u32 = 10_000;
+
 /// A planet's sky, baked.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sky {
     /// Ticks ([`TICKS_PER_SECOND`] a second) from one midnight to the
     /// next; none if the time of day never changes.
@@ -23,6 +36,46 @@ pub struct Sky {
     pub start: f64,
     /// The sky at times through the day, in order of time, at least one.
     pub colors: Vec<SkyColors>,
+    /// What's drawn in it: the star, moons and stars.
+    pub bodies: SkyBodies,
+}
+
+/// The star, moons and stars in a planet's sky.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SkyBodies {
+    pub star: Option<SkyBody>,
+    pub moons: Vec<Moon>,
+    pub stars: Option<Stars>,
+    /// How far south (+Z) of overhead their paths pass at their highest,
+    /// in radians.
+    pub tilt: f32,
+}
+
+/// A disc in the sky.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkyBody {
+    pub color: Color,
+    /// How wide it looks, in radians across.
+    pub size: f32,
+}
+
+/// A moon: a disc going round the sky once every `period` days.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Moon {
+    pub body: SkyBody,
+    /// Days a trip round the sky takes.
+    pub period: f64,
+    /// Where it is at the world's time 0, as a time of day.
+    pub phase: f64,
+}
+
+/// The stars at night.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stars {
+    pub count: u32,
+    pub color: Color,
+    /// How wide the biggest look, in radians across.
+    pub size: f32,
 }
 
 /// The sky's colors at a time of day.
@@ -77,6 +130,45 @@ impl Sky {
     pub fn daylight(&self, time: f64) -> f32 {
         let light = self.at(time).light.to_linear();
         (0.2126 * light.red + 0.7152 * light.green + 0.0722 * light.blue).clamp(0.0, 1.0)
+    }
+
+    /// How the sky has turned at `turn`, a time of day (0 to 1): the
+    /// rotation taking +X (east, where the star rises at 0.25) to where
+    /// something at that point of its way round the sky is. Its path
+    /// runs east, up and over (leaning `tilt` south) and down in the
+    /// west, then round under the ground. The stars turn by it too.
+    pub fn turning(&self, turn: f64) -> Quat {
+        let angle = std::f64::consts::TAU * (turn - 0.25).rem_euclid(1.0);
+        Quat::from_rotation_x(self.bodies.tilt) * Quat::from_rotation_z(angle as f32)
+    }
+
+    /// Which way the star is at the world's time `ticks`, a unit vector.
+    pub fn star_direction(&self, ticks: f64) -> Vec3 {
+        self.turning(self.time_of_day(ticks)) * Vec3::X
+    }
+
+    /// How far round its way `moon` is at the world's time `ticks`, as a
+    /// time of day: at its `phase` and `period` days a trip, or at its
+    /// `phase` for good with no days.
+    pub fn moon_turn(&self, moon: &Moon, ticks: f64) -> f64 {
+        let trips = self
+            .day
+            .map_or(0.0, |day| ticks.max(0.0) / (moon.period * day as f64));
+        (moon.phase + trips).rem_euclid(1.0)
+    }
+
+    /// Which way `moon` is at the world's time `ticks`, a unit vector.
+    pub fn moon_direction(&self, moon: &Moon, ticks: f64) -> Vec3 {
+        self.turning(self.moon_turn(moon, ticks)) * Vec3::X
+    }
+
+    /// How brightly the stars show at time of day `time`, 0 to 1: fully
+    /// while the sky's color is as dark as [`STARS_FULL`], fading out as
+    /// it lightens to [`STARS_GONE`] (luminances).
+    pub fn starlight(&self, time: f64) -> f32 {
+        let sky = self.at(time).color.to_linear();
+        let luminance = 0.2126 * sky.red + 0.7152 * sky.green + 0.0722 * sky.blue;
+        ((STARS_GONE - luminance) / (STARS_GONE - STARS_FULL)).clamp(0.0, 1.0)
     }
 
     /// The sky's colors at time of day `time` (0 to 1): those at the
@@ -155,13 +247,101 @@ pub fn bake_sky(def: &SkyDef) -> Result<Sky, String> {
         day,
         start: def.start,
         colors,
+        bodies: bake_bodies(def)?,
+    })
+}
+
+/// Bakes a sky's star, moons and stars.
+fn bake_bodies(def: &SkyDef) -> Result<SkyBodies, String> {
+    if !(0.0..=80.0).contains(&def.tilt) {
+        return Err(format!("`sky.tilt` of {}: it's 0 to 80 degrees", def.tilt));
+    }
+    if def.moons.len() > MAX_MOONS {
+        return Err(format!(
+            "`sky.moons` has {}: a sky has at most {MAX_MOONS}",
+            def.moons.len()
+        ));
+    }
+    let star = def
+        .star
+        .as_ref()
+        .map(|star| body(&star.color, star.size).map_err(|error| format!("`sky.star`: {error}")))
+        .transpose()?;
+    let moons = def
+        .moons
+        .iter()
+        .enumerate()
+        .map(|(i, moon)| bake_moon(moon).map_err(|error| format!("`sky.moons` {}: {error}", i + 1)))
+        .collect::<Result<_, _>>()?;
+    let stars = def
+        .stars
+        .as_ref()
+        .map(|stars| bake_stars(stars).map_err(|error| format!("`sky.stars`: {error}")))
+        .transpose()?;
+    Ok(SkyBodies {
+        star,
+        moons,
+        stars,
+        tilt: (def.tilt as f32).to_radians(),
+    })
+}
+
+fn hex_color(text: &str) -> Result<Color, String> {
+    Srgba::hex(text)
+        .map(Color::from)
+        .map_err(|_| format!("`color`: `{text}` isn't a hex color"))
+}
+
+fn body(color: &str, size: f64) -> Result<SkyBody, String> {
+    if !(size > 0.0 && size <= 60.0) {
+        return Err(format!(
+            "`size` of {size}: it's more than 0 and at most 60 degrees"
+        ));
+    }
+    Ok(SkyBody {
+        color: hex_color(color)?,
+        size: (size as f32).to_radians(),
+    })
+}
+
+fn bake_moon(def: &MoonDef) -> Result<Moon, String> {
+    if !(def.period >= 0.1 && def.period.is_finite()) {
+        return Err(format!(
+            "`period` of {}: it's at least 0.1 days",
+            def.period
+        ));
+    }
+    if !(0.0..=1.0).contains(&def.phase) {
+        return Err(format!("`phase` of {}: it's 0 to 1", def.phase));
+    }
+    Ok(Moon {
+        body: body(&def.color, def.size)?,
+        period: def.period,
+        phase: def.phase,
+    })
+}
+
+fn bake_stars(def: &StarsDef) -> Result<Stars, String> {
+    if !(1..=MAX_STARS).contains(&def.count) {
+        return Err(format!("`count` of {}: it's 1 to {MAX_STARS}", def.count));
+    }
+    if !(def.size > 0.0 && def.size <= 2.0) {
+        return Err(format!(
+            "`size` of {}: it's more than 0 and at most 2 degrees",
+            def.size
+        ));
+    }
+    Ok(Stars {
+        count: def.count,
+        color: hex_color(&def.color)?,
+        size: (def.size as f32).to_radians(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::schema::SkyColorDef;
+    use crate::content::schema::{SkyBodyDef, SkyColorDef};
 
     fn key(time: f64, color: &str, light: &str) -> SkyColorDef {
         SkyColorDef {
@@ -172,7 +352,15 @@ mod tests {
     }
 
     fn sky(day: Option<f64>, start: f64, colors: Vec<SkyColorDef>) -> Result<Sky, String> {
-        bake_sky(&SkyDef { day, start, colors })
+        bake_sky(&SkyDef {
+            day,
+            start,
+            colors,
+            star: None,
+            moons: vec![],
+            stars: None,
+            tilt: 0.0,
+        })
     }
 
     fn srgb(color: Color) -> [u8; 3] {
@@ -293,5 +481,146 @@ mod tests {
         ] {
             assert_eq!(result.unwrap_err(), error);
         }
+    }
+
+    fn close(a: Vec3, b: Vec3) -> bool {
+        a.distance(b) < 1e-4
+    }
+
+    fn bodies(tilt: f64, moons: Vec<MoonDef>) -> Result<Sky, String> {
+        bake_sky(&SkyDef {
+            day: Some(100.0),
+            start: 0.5,
+            colors: vec![
+                key(0.0, "#000000", "#000000"),
+                key(0.5, "#87bff2", "#ffffff"),
+            ],
+            star: Some(SkyBodyDef {
+                color: "#fff0c0".into(),
+                size: 8.0,
+            }),
+            moons,
+            stars: Some(StarsDef {
+                count: 100,
+                color: "#ffffff".into(),
+                size: 0.3,
+            }),
+            tilt,
+        })
+    }
+
+    fn moon(period: f64, phase: f64) -> MoonDef {
+        MoonDef {
+            color: "#c0c0d0".into(),
+            size: 4.0,
+            period,
+            phase,
+        }
+    }
+
+    /// The star rises in the east (+X) at 0.25, is overhead at noon,
+    /// sets in the west at 0.75 and is under the ground at midnight.
+    #[test]
+    fn the_star_crosses_the_sky_through_the_day() {
+        let sky = bodies(0.0, vec![]).unwrap();
+        let day = 2000.0;
+        assert!(close(sky.star_direction(0.25 * day), Vec3::X));
+        assert!(close(sky.star_direction(0.5 * day), Vec3::Y));
+        assert!(close(sky.star_direction(0.75 * day), -Vec3::X));
+        assert!(close(sky.star_direction(day), -Vec3::Y));
+        // The next day, the same again.
+        assert!(close(sky.star_direction(1.5 * day), Vec3::Y));
+    }
+
+    /// A tilt leans the path south (+Z): at noon the star is `tilt` from
+    /// overhead, and it still rises due east.
+    #[test]
+    fn a_tilted_path_leans_south() {
+        let sky = bodies(30.0, vec![]).unwrap();
+        let noon = sky.star_direction(1000.0);
+        assert!(noon.z > 0.0 && noon.x.abs() < 1e-5, "{noon}");
+        assert!((noon.angle_between(Vec3::Y).to_degrees() - 30.0).abs() < 1e-3);
+        assert!(close(sky.star_direction(500.0), Vec3::X));
+    }
+
+    /// A moon goes round once every `period` days from its `phase`: one
+    /// of a day exactly keeps its place against the star, a slower one
+    /// falls behind it.
+    #[test]
+    fn moons_go_round_at_their_own_pace() {
+        let sky = bodies(0.0, vec![moon(1.0, 0.5), moon(2.0, 0.0)]).unwrap();
+        let (steady, slow) = (&sky.bodies.moons[0], &sky.bodies.moons[1]);
+        assert!(close(sky.moon_direction(steady, 0.0), Vec3::Y));
+        assert!(close(sky.moon_direction(steady, 2000.0 * 7.0), Vec3::Y));
+        assert!(close(sky.moon_direction(steady, 500.0), -Vec3::X));
+        // Half a trip in a day: from midnight's place to noon's.
+        assert!(close(sky.moon_direction(slow, 0.0), -Vec3::Y));
+        assert!(close(sky.moon_direction(slow, 2000.0), Vec3::Y));
+        // With no days, a moon stays at its phase.
+        let mut still = sky.clone();
+        still.day = None;
+        assert!(close(still.moon_direction(slow, 12345.0), -Vec3::Y));
+    }
+
+    /// Stars show fully in a black sky and not at all in a blue one.
+    #[test]
+    fn stars_show_as_the_sky_darkens() {
+        let sky = bodies(0.0, vec![]).unwrap();
+        assert_eq!(sky.starlight(0.0), 1.0);
+        assert_eq!(sky.starlight(0.5), 0.0);
+        let dusk = sky.starlight(0.2);
+        assert!(dusk > 0.0 && dusk < 1.0, "{dusk}");
+    }
+
+    #[test]
+    fn sky_bodies_with_a_mistake_say_which() {
+        assert_eq!(
+            bodies(90.0, vec![]).unwrap_err(),
+            "`sky.tilt` of 90: it's 0 to 80 degrees"
+        );
+        assert_eq!(
+            bodies(0.0, vec![moon(0.0, 0.0)]).unwrap_err(),
+            "`sky.moons` 1: `period` of 0: it's at least 0.1 days"
+        );
+        assert_eq!(
+            bodies(0.0, vec![moon(1.0, 0.0), moon(1.0, 2.0)]).unwrap_err(),
+            "`sky.moons` 2: `phase` of 2: it's 0 to 1"
+        );
+        assert_eq!(
+            bodies(0.0, vec![moon(1.0, 0.0); MAX_MOONS + 1]).unwrap_err(),
+            "`sky.moons` has 17: a sky has at most 16"
+        );
+        let mut big = moon(1.0, 0.0);
+        big.size = 0.0;
+        assert_eq!(
+            bodies(0.0, vec![big]).unwrap_err(),
+            "`sky.moons` 1: `size` of 0: it's more than 0 and at most 60 degrees"
+        );
+        let mut def = SkyDef {
+            day: None,
+            start: 0.0,
+            colors: vec![key(0.0, "#000000", "#000000")],
+            star: Some(SkyBodyDef {
+                color: "gold".into(),
+                size: 5.0,
+            }),
+            moons: vec![],
+            stars: None,
+            tilt: 0.0,
+        };
+        assert_eq!(
+            bake_sky(&def).unwrap_err(),
+            "`sky.star`: `color`: `gold` isn't a hex color"
+        );
+        def.star = None;
+        def.stars = Some(StarsDef {
+            count: 0,
+            color: "#ffffff".into(),
+            size: 1.0,
+        });
+        assert_eq!(
+            bake_sky(&def).unwrap_err(),
+            "`sky.stars`: `count` of 0: it's 1 to 10000"
+        );
     }
 }

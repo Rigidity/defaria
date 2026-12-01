@@ -2353,8 +2353,36 @@ by night as by day: films of fluid evaporate as much slower, and scripts
 read it as `world.time().daylight` (see `docs/scripting.md`), as the
 test mods' solar panel does.
 
-Nothing in the sky moves yet: there's no sun, moon or stars, only the
-colours.
+The sky can also hold the planet's star, its moons and stars, all
+optional, drawn as plain discs and points far beyond the land:
+
+```json5
+sky: {
+  // ...
+  tilt: 20,                         // optional: how far south (+Z) of overhead their paths pass at their highest, 0 to 80 degrees
+  star: { color: "#fff1c2", size: 8 },  // the planet's star: its colour, and how wide it looks, more than 0 to 60 degrees
+  moons: [                          // optional, any number
+    { color: "#d9dbe6", size: 5, period: 1.04, phase: 0.8 },
+  ],
+  stars: { count: 900, color: "#e6ebff", size: 0.35 },  // 1 to 10000 of them; the biggest's size, more than 0 to 2 degrees
+}
+```
+
+The star follows the time of day: it rises in the east (+X) at 0.25,
+is highest at noon (overhead, or `tilt` south of it), sets in the west
+at 0.75 and is under the ground at midnight. A moon goes the same way
+round, once every `period` of the planet's days (at least 0.1): a
+period of 1 keeps its place against the star, a little more falls
+behind it day by day. Its `phase` (0 to 1, default 0) is where it is
+when the world's time is 0, as a time of day would put the star: 0.5
+is highest. With no `day`, the moons stay where their phases put them.
+A sky has at most 16 moons. A moon is drawn in front of the star and
+of the moons after it in the list. The stars are scattered over the whole sky the same way every
+time, each its own size (half `size` to `size`) and brightness, and
+turn with it once a day; they show as the sky's colour darkens, fully
+in a night's near-black and not at all once it's as light as a
+sunset's deep blue. Everything in the sky sets behind the horizon, at
+eye level, whether or not there's land drawn there to hide it.
 
 ### The land's shape
 

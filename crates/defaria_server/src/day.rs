@@ -163,6 +163,7 @@ mod tests {
                 color: Color::BLACK,
                 light: Color::WHITE,
             }],
+            ..default()
         };
         content
     }
