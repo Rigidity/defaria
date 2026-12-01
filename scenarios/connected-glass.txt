@@ -1,0 +1,31 @@
+# Connected textures: a wall of glass five wide and four high, with a
+# hole in it and a block standing out of it, next to a single glass
+# block, and a wall of two colors of stained glass. The wall's faces join
+# into one sheet, framed only round its edge, the hole and where the
+# block stands out; the single block keeps its frame all round; each
+# color joins only its own.
+# Run: cargo headless scenarios/connected-glass.txt
+mods test-mods                                            # the engine's test content
+wait 5
+fill 10 45 20 40 45 40 soil[turf=fixture:grass]
+fill 18 46 30 22 49 30 glass                              # the wall
+fill 20 47 30 20 47 30 air                                # a hole in it
+fill 21 48 31 21 48 31 glass                              # a block standing out of it
+fill 25 46 30 25 46 30 glass                              # a single block
+fill 28 46 30 30 48 30 stained_glass[color=fixture:blue_glass]
+fill 31 46 30 32 48 30 stained_glass[color=fixture:red_glass]
+camera 23 48 38 0 -6                                      # in front of the glass
+wait 2
+screenshot target/scenarios/connected-glass/0-front.png
+wait 1
+camera 21.5 48 34 0 -8                                    # close on the wall
+wait 2
+screenshot target/scenarios/connected-glass/1-close.png
+wait 1
+camera 30 48.5 34 0 -6                                    # the stained glass
+wait 2
+screenshot target/scenarios/connected-glass/2-colors.png
+wait 1
+camera 14 52 36 -35 -25                                   # from above at an angle
+wait 2
+screenshot target/scenarios/connected-glass/3-angle.png

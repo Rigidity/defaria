@@ -14,6 +14,7 @@
 //! storage-capable format, which sRGB RGBA8 isn't, and these mips only need
 //! building when a layer changes.)
 
+pub mod connect;
 pub mod layer;
 
 use bevy::{
@@ -57,8 +58,21 @@ pub struct Built {
 /// An animated texture whose frames don't fit in the array (it holds at
 /// most [`MAX_TILES`] layers) shows only its first frame, and is reported.
 pub fn build<'a>(textures: &[Texture], image: impl Fn(&str) -> Option<&'a Image>) -> Built {
-    let (frames, mut errors) = frames(textures, image);
-    let animations = Animations::lay_out(textures, &frames, MAX_TILES, &mut errors);
+    let (frames, mut errors) = frames(textures, &image);
+    let pieces: Vec<Option<Vec<Vec<u8>>>> = textures
+        .iter()
+        .zip(&frames)
+        .map(
+            |(texture, frames)| match connect::pieces(texture, &frames[0], &image)? {
+                Ok(pieces) => Some(pieces),
+                Err(error) => {
+                    errors.push(format!("{}: {error}; it doesn't connect", texture.id));
+                    None
+                }
+            },
+        )
+        .collect();
+    let animations = Animations::lay_out(textures, &frames, &pieces, MAX_TILES, &mut errors);
     let cutout = |i: usize| textures.get(i).is_some_and(|t| t.cutout);
     // Each texture's first frame at its own index, then the rest in order.
     let mut layers: Vec<(&[u8], bool)> = frames
@@ -66,9 +80,16 @@ pub fn build<'a>(textures: &[Texture], image: impl Fn(&str) -> Option<&'a Image>
         .enumerate()
         .map(|(i, frames)| (&frames[0][..], cutout(i)))
         .collect();
+    // In the order `Animations::lay_out` placed them: each texture's other
+    // frames, then its other pieces.
     for (i, frames) in frames.iter().enumerate() {
         if animations.frames(i) > 1 {
             layers.extend(frames[1..].iter().map(|frame| (&frame[..], cutout(i))));
+        }
+        if let Some(pieces) = &pieces[i]
+            && animations.connects(i)
+        {
+            layers.extend(pieces.iter().map(|piece| (&piece[..], cutout(i))));
         }
     }
     let image = array_texture(&layers);
@@ -192,6 +213,10 @@ pub struct Animated {
     /// The array layer of its second frame; the rest follow it. (Its first
     /// is at its own index.)
     pub rest: u32,
+    /// For a connected texture, the array layer of the first of its other
+    /// pieces (see [`connect`]), the rest following it; 0 for one that
+    /// doesn't connect, since layer 0 is always the first texture's own.
+    pub pieces: u32,
     /// How it moves, if it does.
     pub animation: Option<Animation>,
 }
@@ -208,16 +233,18 @@ pub struct Frame {
 
 /// 32-bit words per [`Animated`] in the shader's table. Must match the
 /// `Animation` struct in `assets/shaders/voxel.wesl`.
-pub const ANIMATION_WORDS: usize = 5;
+pub const ANIMATION_WORDS: usize = 6;
 
 impl Animations {
-    /// Places every texture's frames after all the first frames, in
-    /// texture order, while they fit in `room` array layers. A texture
-    /// whose frames don't fit stays on its first frame, with a message in
-    /// `errors`.
+    /// Places every texture's frames, then its other pieces if it connects
+    /// (`pieces`), after all the first frames, in texture order, while they
+    /// fit in `room` array layers. A texture whose frames don't fit stays
+    /// on its first frame, and one whose pieces don't fit doesn't connect,
+    /// each with a message in `errors`.
     pub fn lay_out(
         textures: &[Texture],
         frames: &[Vec<Vec<u8>>],
+        pieces: &[Option<Vec<Vec<u8>>>],
         room: usize,
         errors: &mut Vec<String>,
     ) -> Self {
@@ -225,7 +252,8 @@ impl Animations {
         let entries = textures
             .iter()
             .zip(frames)
-            .map(|(texture, frames)| {
+            .enumerate()
+            .map(|(i, (texture, frames))| {
                 let mut count = frames.len();
                 if next + count - 1 > room {
                     errors.push(format!(
@@ -236,14 +264,32 @@ impl Animations {
                 }
                 let rest = next as u32;
                 next += count - 1;
+                let mut first_piece = 0;
+                if pieces.get(i).is_some_and(Option::is_some) {
+                    if next + connect::OTHER_PIECES > room {
+                        errors.push(format!(
+                            "{}: its pieces don't fit in the block texture's {room} layers; it doesn't connect",
+                            texture.id
+                        ));
+                    } else {
+                        first_piece = next as u32;
+                        next += connect::OTHER_PIECES;
+                    }
+                }
                 Animated {
                     frames: count as u32,
                     rest,
+                    pieces: first_piece,
                     animation: texture.animation,
                 }
             })
             .collect();
         Self(entries)
+    }
+
+    /// Whether texture `texture` connects, with its pieces in the array.
+    pub fn connects(&self, texture: usize) -> bool {
+        self.0.get(texture).is_some_and(|a| a.pieces != 0)
     }
 
     /// How many frames texture `texture` steps through.
@@ -297,8 +343,8 @@ impl Animations {
 
     /// The table the shader reads, [`ANIMATION_WORDS`] words per texture:
     /// frames, the layer of the second frame, seconds a frame, scroll
-    /// speed (both `f32` bits) and whether it blends. Never empty, since a
-    /// storage buffer can't be.
+    /// speed (both `f32` bits), whether it blends and the layer of its
+    /// first other piece. Never empty, since a storage buffer can't be.
     pub fn words(&self) -> Vec<u32> {
         let still = [Animated {
             frames: 1,
@@ -323,6 +369,7 @@ impl Animations {
                     animation.frame_time.unwrap_or(0.0).to_bits(),
                     animation.scroll.to_bits(),
                     animation.blend as u32,
+                    a.pieces,
                 ]
             })
             .collect()
@@ -611,7 +658,8 @@ mod tests {
 
     /// The real layer images decode the way the game loads them, are
     /// 16×16 (or strips of 16×16 frames), use only the gray levels, and
-    /// build, one array layer per texture and one per extra frame.
+    /// build, one array layer per texture, one per extra frame and four
+    /// per connected texture.
     #[test]
     fn layers_on_disk_build() {
         let built = build(&fixture().textures, |path| {
@@ -619,8 +667,12 @@ mod tests {
         });
         assert!(built.errors.is_empty(), "{:?}", built.errors);
         let extra: u32 = (0..fixture().textures.len())
-            .map(|i| built.animations.frames(i) - 1)
+            .map(|i| {
+                built.animations.frames(i) - 1
+                    + connect::OTHER_PIECES as u32 * built.animations.connects(i) as u32
+            })
             .sum();
+        assert!(built.animations.connects(tile("glass") as usize));
         assert_eq!(
             built.image.texture_descriptor.size.depth_or_array_layers,
             fixture().textures.len() as u32 + extra
@@ -1052,6 +1104,7 @@ mod tests {
                 .collect(),
             cutout: false,
             animation,
+            connect: None,
         }
     }
 
@@ -1101,14 +1154,61 @@ mod tests {
         let c = built.animations.get(2).unwrap();
         assert_eq!((c.frames, c.rest), (2, 5));
         assert_eq!(c.animation, animation(1.0, true));
-        // The shader's table: five words a texture.
+        // The shader's table: six words a texture.
         let words = built.animations.words();
         assert_eq!(words.len(), 3 * ANIMATION_WORDS);
         assert_eq!(
             words[..ANIMATION_WORDS],
-            [3, 3, 0.25f32.to_bits(), 0.5f32.to_bits(), 0]
+            [3, 3, 0.25f32.to_bits(), 0.5f32.to_bits(), 0, 0]
         );
         assert_eq!(words[2 * ANIMATION_WORDS + 4], 1);
+    }
+
+    /// A connected texture's tile is its own look, at its own index (what
+    /// item icons show); its four other pieces come after the first
+    /// frames, after any frames before them, and the table says where.
+    /// Pieces that don't fit leave it unconnected.
+    #[test]
+    fn connected_pieces_go_after_the_first_frames() {
+        use defaria_core::content::{Connect, ConnectPieces};
+        let images: HashMap<String, Image> = [
+            ("still".to_string(), flat_gray(2)),
+            ("two".to_string(), layer::test_images::strip(&[3, 5])),
+            (
+                "pieces".to_string(),
+                layer::test_images::strip(&[0, 1, 6, 7]),
+            ),
+        ]
+        .into();
+        let mut joined = texture("joined", &["still"], None);
+        joined.connect = Some(Connect {
+            pieces: ConnectPieces::Layers(texture("p", &["pieces"], None).layers),
+            with: Vec::new(),
+        });
+        let textures = [texture("a", &["two"], animation(1.0, false)), joined];
+        let built = build(&textures, |path| images.get(path));
+        assert!(built.errors.is_empty(), "{:?}", built.errors);
+        let image = &built.image;
+        // 2 first frames, a's second, then the 4 pieces.
+        assert_eq!(image.texture_descriptor.size.depth_or_array_layers, 7);
+        for (layer, level) in [(0, 3), (1, 2), (2, 5), (3, 0), (4, 1), (5, 6), (6, 7)] {
+            assert_eq!(tile_pixels(image, layer), flat_tile(level), "layer {layer}");
+        }
+        assert_eq!(built.tiles[1], flat_tile(2));
+        assert!(!built.animations.connects(0));
+        assert!(built.animations.connects(1));
+        let words = built.animations.words();
+        assert_eq!(words[ANIMATION_WORDS + 5], 3);
+        assert_eq!(words[5], 0);
+
+        // Room for the two first frames, a's second and three more.
+        let (frames, _) = frames(&textures, |path| images.get(path));
+        let pieces = [None, Some(vec![flat_tile(0); 4])];
+        let mut errors = Vec::new();
+        let animations = Animations::lay_out(&textures, &frames, &pieces, 6, &mut errors);
+        assert!(!animations.connects(1));
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].starts_with("joined:"), "{errors:?}");
     }
 
     /// Picking the frame for a time: each frame for its frame time, round
@@ -1236,7 +1336,7 @@ mod tests {
         ];
         let mut errors = Vec::new();
         // Room for the two first frames and a's other two.
-        let animations = Animations::lay_out(&textures, &frames, 4, &mut errors);
+        let animations = Animations::lay_out(&textures, &frames, &[], 4, &mut errors);
         assert_eq!(animations.frames(0), 3);
         assert_eq!(animations.frames(1), 1);
         assert_eq!(errors.len(), 1);

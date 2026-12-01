@@ -82,6 +82,9 @@ struct Animation {
     scroll: f32,
     // 1 if each frame fades into the next.
     blend: u32,
+    // A connected texture's first other piece's array layer, the rest
+    // following it; 0 if it doesn't connect.
+    pieces: u32,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<storage, read> animations: array<Animation>;
@@ -129,6 +132,7 @@ const WRAPPED: vec3<u32> = vec3<u32>(2u, 30u, 1u);
 const LIT_FROM_FRONT: vec3<u32> = vec3<u32>(2u, 31u, 1u);
 const FACE: vec3<u32> = vec3<u32>(3u, 0u, 16u);
 const HEIGHT: vec3<u32> = vec3<u32>(3u, 16u, 16u);
+const PIECES: vec3<u32> = vec3<u32>(3u, 16u, 12u);
 // A block's height in HEIGHT's steps.
 const HEIGHT_STEPS: f32 = 49152.0;
 
@@ -159,6 +163,8 @@ const BACK_DEPTH_BIAS: f32 = 2e-5;
 // every block, and a flowing one's move.
 const WRAPS: u32 = 1u;
 const FLOWS: u32 = 2u;
+// Where a connected face's pieces start in its flags: 3 bits a quarter.
+const PIECES_SHIFT: u32 = 2u;
 // Seconds each of the flow map's two phases takes to push its sample along
 // and start again.
 const FLOW_CYCLE: f32 = 1.0;
@@ -185,7 +191,7 @@ struct VertexOutput {
     // Ambient occlusion, 0 (fully occluded) to 3 (open), the same way.
     @location(6) occlusion: f32,
     @location(7) @interpolate(flat) occlusion_twist: f32,
-    // The texture, then WRAPS and FLOWS.
+    // The texture, then WRAPS, FLOWS and a connected face's pieces.
     @location(8) @interpolate(flat) face: vec2<u32>,
     @location(9) flow: vec2<f32>,
     // The voxel the face is lit from, in the world.
@@ -251,7 +257,9 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     ) / 255.0 * MAX_LIGHT;
     out.occlusion = f32(field(words, AO));
     out.occlusion_twist = signed_field(words, AO_TWIST);
-    let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u);
+    // HEIGHT's bits hold the pieces on every face but a fluid's.
+    let pieces = select(field(words, PIECES), 0u, wrapped);
+    let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u) | (pieces << PIECES_SHIFT);
     out.face = vec2<u32>(faces[face].texture, flags);
     let front = select(vec3<f32>(0.0), round(normal), field(words, LIT_FROM_FRONT) != 0u);
     let lit = mesh_position_local_to_world(world_from_local, vec4<f32>(voxel + 0.5 + front, 1.0));
@@ -400,6 +408,20 @@ fn animated_frame(texture: u32, animation: Animation, time: f32) -> Frame {
     return out;
 }
 
+// The frame a quarter of a connected face shows: the same quarter of the
+// piece the mesher chose for it (see crates/defaria_client/src/meshing/connect.rs),
+// or the texture's own look. Quarters as `quarter_at` there.
+fn connected_frame(frame: Frame, animation: Animation, pieces: u32, uv: vec2<f32>) -> Frame {
+    var out = frame;
+    let quarter = select(0u, 1u, uv.x >= 0.5) + select(0u, 2u, uv.y >= 0.5);
+    let piece = (pieces >> (3u * quarter)) & 7u;
+    if piece != 0u && animation.pieces != 0u {
+        out.layer = animation.pieces + piece - 1u;
+        out.next = out.layer;
+    }
+    return out;
+}
+
 // Samples `frame` at `uv`, faded into the next frame if it blends. Explicit
 // gradients (the unshifted UV's, so mip level and anisotropy follow how
 // the face is seen), so sampling needn't be in uniform control flow, and
@@ -463,7 +485,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let texels_per_pixel = clamp(fwidth(in.uv * size), vec2<f32>(1e-5), vec2<f32>(1.0));
     let ddx = dpdx(in.uv);
     let ddy = dpdy(in.uv);
-    let frame = animated_frame(texture, animation, time);
+    let frame = connected_frame(animated_frame(texture, animation, time), animation, in.face.y >> PIECES_SHIFT, in.uv);
     var texel: vec4<f32>;
     if (in.face.y & FLOWS) != 0u {
         // The flow map: two samples pushed along the flow, half a cycle

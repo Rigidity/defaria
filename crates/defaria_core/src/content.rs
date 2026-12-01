@@ -257,6 +257,74 @@ pub struct Texture {
     /// How it moves. Its images' frames (see `block_texture`) only show
     /// with one.
     pub animation: Option<Animation>,
+    /// Whether faces showing it join their neighbours, and the pieces they
+    /// join with.
+    pub connect: Option<Connect>,
+}
+
+/// How a connected [`Texture`]'s faces join their neighbours: each
+/// quarter of a face shows the quarter of one of five pieces, by whether
+/// it joins the neighbours beside it (see [`Piece`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connect {
+    pub pieces: ConnectPieces,
+    /// Block states its faces join besides those showing the same
+    /// texture on that side, sorted.
+    pub with: Vec<BlockState>,
+}
+
+impl Connect {
+    /// Whether a face joins `block` beyond its `with`.
+    pub fn with(&self, block: BlockState) -> bool {
+        self.with.binary_search(&block).is_ok()
+    }
+}
+
+/// Where a connected texture's four other pieces come from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConnectPieces {
+    /// Layers whose images are strips of the four, in [`Piece`] order
+    /// from [`Piece::Horizontal`], or single images the same in each.
+    Layers(Vec<TextureLayer>),
+    /// Made from the texture: its frame this many pixels wide is covered
+    /// by the pixels inside it where the face joins.
+    Border(u32),
+}
+
+/// The pieces a quarter of a connected face can show, by which of its
+/// neighbours it joins: the one beside it across its vertical edge
+/// (left or right), across its horizontal edge (above or below), and
+/// across its corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Piece {
+    /// Joins neither edge's neighbour: the texture's own look.
+    Outer = 0,
+    /// Joins the neighbour to its left or right only.
+    Horizontal = 1,
+    /// Joins the neighbour above or below only.
+    Vertical = 2,
+    /// Joins both, but not the one across the corner.
+    Inner = 3,
+    /// Joins all three.
+    Middle = 4,
+}
+
+impl Piece {
+    /// The widest a [`ConnectPieces::Border`] can be: under half a tile.
+    pub const MAX_BORDER: u32 = 7;
+
+    /// The piece a quarter shows, by whether it joins the neighbour across
+    /// its vertical edge, its horizontal edge and its corner.
+    pub fn of(across: bool, above: bool, corner: bool) -> Self {
+        match (across, above) {
+            (false, false) => Piece::Outer,
+            (true, false) => Piece::Horizontal,
+            (false, true) => Piece::Vertical,
+            (true, true) if corner => Piece::Middle,
+            (true, true) => Piece::Inner,
+        }
+    }
 }
 
 /// How a [`Texture`] moves: it steps through the frames its images hold,

@@ -355,6 +355,13 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             );
         }
     }
+    // Connected textures' `with`, now the blocks it matches are in.
+    for def in &defs.textures {
+        report(
+            &def.file,
+            textures.resolve_with(&def.id, &def.namespace, &mut content),
+        );
+    }
     let mut problems = Vec::new();
     combine::add_combined(&mut content, &mut problems);
     for problem in problems {

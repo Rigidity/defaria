@@ -51,6 +51,7 @@ use bevy::{
 };
 
 use crate::meshing::{
+    connect,
     model_faces::FaceIndex,
     packed::{self, ATTRIBUTE_FLOW, ATTRIBUTE_PACKED},
     scroll,
@@ -58,7 +59,7 @@ use crate::meshing::{
 use defaria_core::{
     content::{
         Around, BakedFace, BlockState, Content, Direction, FULL_FLUID, Fluid, MAX_LIGHT, Render,
-        Vertex,
+        SideTexture, Vertex,
     },
     light::{CHANNELS, ChunkLight, Light, part_full_dim},
     world::{CHUNK_SIZE, Chunk, FLUID_STEPS, FluidTop, VoxelFluid, axis_of, fluid_surface},
@@ -430,7 +431,7 @@ impl Neighborhood {
                 .into_iter()
                 .take(1 + state.double_sided as usize)
             {
-                builder.push(pos, id, &face, &shading, back, Some(&surface));
+                builder.push(pos, id, &face, &shading, back, Some(&surface), 0);
             }
         }
     }
@@ -458,7 +459,8 @@ impl Neighborhood {
                     continue;
                 };
                 let shading = self.shade_face(content, pos, face, false, opaque);
-                builder.push(pos, id, face, &shading, false, None);
+                let pieces = self.pieces(content, pos, face);
+                builder.push(pos, id, face, &shading, false, None, pieces);
             }
         }
     }
@@ -520,11 +522,12 @@ impl Neighborhood {
                     continue;
                 };
                 let shading = self.shade_face(content, pos, face, glows, &opaque_at);
+                let pieces = self.pieces(content, pos, face);
                 for back in [false, true]
                     .into_iter()
                     .take(1 + state.double_sided as usize)
                 {
-                    builder.push(pos, id, face, &shading, back, None);
+                    builder.push(pos, id, face, &shading, back, None, pieces);
                 }
             }
         }
@@ -561,6 +564,38 @@ impl Neighborhood {
     #[cfg(test)]
     pub fn mesh(&self, content: &Content) -> Mesh {
         self.meshes(content).opaque
+    }
+
+    /// Which piece each quarter of `face` (of the block at `pos`) shows,
+    /// packed for the vertex (see [`connect`]): 0, its own look all over,
+    /// unless its texture connects and it's on a side of its block. It
+    /// joins a neighbour in its plane, along its texture, whose face on
+    /// the same side shows the same texture, or which the texture's
+    /// `with` matches, unless that neighbour's face is hidden by what's in
+    /// front of it (a block sticking out of a wall keeps the frame where
+    /// it meets the wall).
+    fn pieces(&self, content: &Content, pos: IVec3, face: &BakedFace) -> u16 {
+        let Some(connect) = content
+            .textures
+            .get(face.layer as usize)
+            .and_then(|texture| texture.connect.as_ref())
+        else {
+            return 0;
+        };
+        let Some(side) = face.cull else {
+            return 0;
+        };
+        let Some((right, down)) = connect::texture_axes(face) else {
+            return 0;
+        };
+        let normal = side.normal();
+        connect::pieces(|offset| {
+            let at = pos + right * offset.x + down * offset.y;
+            let block = self.block(at);
+            (content.state(block).side_texture(side) == SideTexture::One(face.layer)
+                || connect.with(block))
+                && !self.hides(content, block, at + normal, side)
+        })
     }
 
     /// The light and ambient occlusion at a face's corners, packed for the
@@ -812,6 +847,7 @@ impl MeshBuilder {
         shading: &FaceShading,
         back: bool,
         surface: Option<&FluidSurface>,
+        pieces: u16,
     ) {
         let base = self.vertices.len() as u32;
         let count = face.vertices.len();
@@ -849,6 +885,7 @@ impl MeshBuilder {
                 wrapped: surface.is_some(),
                 lit_from_front: shading.lit_from_front,
                 height: surface.map_or(0.0, |surface| surface.heights[index]),
+                pieces,
                 light: light[index],
                 light_twist,
                 ao: occlusion[index],
@@ -939,6 +976,8 @@ impl CornerShading {
     }
 }
 
+#[cfg(test)]
+mod connect_tests;
 #[cfg(test)]
 mod decoded;
 #[cfg(test)]
