@@ -54,7 +54,10 @@ pub(super) fn fill_description(
         .map(|line| fill_name(line, properties, index, content))
         .collect::<Result<Vec<_>, _>>()
         .map(|lines| lines.join("\n"))
-        .map_err(|error| format!("`description`: {error} the item has"))
+        .map_err(|error| {
+            let error = error.replace("isn't a property", "isn't a property the item has");
+            format!("`description`: {error}")
+        })
 }
 
 /// Fills `{property}` in a reference with the state's value of that

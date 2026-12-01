@@ -369,6 +369,12 @@ fn tooltips_have_properties_and_descriptions() {
             r#"{ model: "quad", textures: { all: "a" }, description: "Says things." }"#,
         ),
         ("items/sign.json5", r#"{ description: "Says more." }"#),
+        (
+            "blocks/log.json5",
+            r#"{ name: "{wood} Log", model: "quad", textures: { all: "a" },
+                 properties: { wood: { materials: ["oak"] } } }"#,
+        ),
+        ("items/log.json5", r#"{ name: "Firewood" }"#),
     ]);
     assert!(content.errors.is_empty(), "{}", errors(&content));
     let tool = content.item("test:tool").unwrap();
@@ -397,6 +403,9 @@ fn tooltips_have_properties_and_descriptions() {
     );
     let sign = content.default_item("test:sign").unwrap();
     assert_eq!(content.item_tooltip(sign).unwrap(), "Sign\nSays more.");
+    // The item's own name doesn't give the wood, as the block's would.
+    let log = content.default_item("test:log").unwrap();
+    assert_eq!(content.item_tooltip(log).unwrap(), "Firewood\nWood: Oak");
     // A block's own name fills in its rock, so its item doesn't list it.
     let stone = crate::content::fixture()
         .default_item("fixture:stone")
@@ -413,6 +422,17 @@ fn tooltips_have_properties_and_descriptions() {
         bad.errors
             .iter()
             .any(|e| e.ends_with("which isn't a property the item has")),
+        "{}",
+        errors(&bad)
+    );
+    let bad = crate::content::test_mod(&[(
+        "items/bad.json5",
+        r#"{ texture: "a", description: "Runs {axis" }"#,
+    )]);
+    assert!(
+        bad.errors
+            .iter()
+            .any(|e| e.ends_with("`description`: `Runs {axis` has a `{` with no `}`")),
         "{}",
         errors(&bad)
     );
