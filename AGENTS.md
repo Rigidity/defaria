@@ -566,9 +566,10 @@ relative path.
   world position, and the messages edits send (`VoxelChanged`,
   `FluidChanged`, `PropertiesUpdated`). `world/chunk_array.rs`:
   `ChunkArray`, a value per voxel of a chunk, kept as a single value
-  while the chunk is one value throughout; what `Chunk` keeps its block
-  states in and `ChunkLight` its light. Changed chunks are compacted once
-  a frame. A voxel of two halves (a double slab) keeps them in its chunk
+  while the chunk is one value throughout, or as a palette of its few
+  values and a few bits a voxel; what `Chunk` keeps its block
+  states in and `ChunkLight` its light. Writing makes it dense; chunks
+  left alone for a second since they changed are compacted. A voxel of two halves (a double slab) keeps them in its chunk
   beside its state, the engine's `combined` one for their axis
   (`VoxelBlock`, `Chunk::halves_at`, `Voxels::set_block`; see
   `content/combine.rs`).
