@@ -3,6 +3,7 @@
 use std::{
     fmt, fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use defaria_core::content::{DefKind, load::MANIFEST};
@@ -91,6 +92,9 @@ pub struct ModEntry {
     pub name: Option<String>,
     /// Every file in it, by path, sorted.
     pub files: Vec<String>,
+    /// Each file's size and when it last changed, in the order of
+    /// `files`: so a scan after a file changes elsewhere differs.
+    pub stamps: Vec<(u64, Option<SystemTime>)>,
 }
 
 /// The mods folder.
@@ -122,6 +126,16 @@ impl Project {
             let mut files = Vec::new();
             walk(&folder, "", &mut files);
             files.sort();
+            let stamps = files
+                .iter()
+                .map(|file| {
+                    let meta = fs::metadata(folder.join(file)).ok();
+                    (
+                        meta.as_ref().map_or(0, |meta| meta.len()),
+                        meta.and_then(|meta| meta.modified().ok()),
+                    )
+                })
+                .collect();
             let manifest = fs::read_to_string(folder.join(MANIFEST))
                 .ok()
                 .and_then(|text| Json::parse(&text).ok());
@@ -137,6 +151,7 @@ impl Project {
                 id: field("id"),
                 name: field("name"),
                 files,
+                stamps,
             });
         }
         Project {

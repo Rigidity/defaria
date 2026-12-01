@@ -29,6 +29,9 @@ pub struct Document {
     pub value: Result<Json, String>,
     /// What it held when last read or saved.
     pub saved: Option<Json>,
+    /// Text typed in the JSON5 tab that doesn't read (yet): kept, and
+    /// checked, in place of `value` until it reads or is thrown away.
+    pub draft: Option<String>,
     undo: Vec<Json>,
     redo: Vec<Json>,
     /// When it was last edited, to group edits for undo.
@@ -42,6 +45,7 @@ impl Document {
             file,
             saved: value.as_ref().ok().cloned(),
             value,
+            draft: None,
             disk_text: text,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -51,7 +55,7 @@ impl Document {
 
     /// Whether it has changes that aren't saved.
     pub fn dirty(&self) -> bool {
-        self.value.as_ref().ok() != self.saved.as_ref()
+        self.draft.is_some() || self.value.as_ref().ok() != self.saved.as_ref()
     }
 
     /// Whether the file on disk has comments, which saving drops.
@@ -96,6 +100,7 @@ impl Document {
     }
 
     pub fn undo(&mut self) -> bool {
+        self.draft = None;
         let (Some(previous), Ok(value)) = (self.undo.pop(), self.value.as_mut()) else {
             return false;
         };
@@ -105,6 +110,7 @@ impl Document {
     }
 
     pub fn redo(&mut self) -> bool {
+        self.draft = None;
         let (Some(next), Ok(value)) = (self.redo.pop(), self.value.as_mut()) else {
             return false;
         };
@@ -113,9 +119,12 @@ impl Document {
         true
     }
 
-    /// Its text as it would be saved, or the text on disk if it doesn't
-    /// read.
+    /// Its text as it would be saved: the draft if there is one, or the
+    /// text on disk if it doesn't read.
     pub fn text(&self) -> String {
+        if let Some(draft) = &self.draft {
+            return draft.clone();
+        }
         match &self.value {
             Ok(value) => write::to_json5(value),
             Err(_) => self.disk_text.clone(),
@@ -220,7 +229,7 @@ impl Editor {
         let Some(doc) = self.docs.get_mut(file) else {
             return Ok(());
         };
-        let Ok(value) = &doc.value else {
+        let (Ok(value), None) = (&doc.value, &doc.draft) else {
             return Err(format!("{file} doesn't read, so it can't be saved"));
         };
         if !doc.dirty() {
@@ -475,6 +484,45 @@ mod tests {
         .unwrap();
         editor.rescan();
         assert_eq!(name(&mut editor), Some(Json::String("Mine".into())));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// A file that isn't open changing on disk is a change too, so the
+    /// check runs again.
+    #[test]
+    fn files_not_open_changing_on_disk_are_noticed() {
+        let root = scratch("closed");
+        let mut editor = Editor::new(Project::scan(&root));
+        assert!(!editor.rescan());
+        let generation = editor.generation;
+        fs::write(root.join("demo/materials/rock.json5"), "{ modle: 1 }").unwrap();
+        assert!(editor.rescan());
+        assert!(editor.generation > generation);
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// JSON5 typed that doesn't read is kept as a draft: unsaved, checked
+    /// in place of the file, not saved, and gone on undo.
+    #[test]
+    fn a_draft_that_doesnt_read_is_kept_until_fixed() {
+        let root = scratch("draft");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Stone".into()))
+            .unwrap();
+        let doc = editor.docs.get_mut(&rock).unwrap();
+        doc.draft = Some("{ name: ".into());
+        assert!(doc.dirty());
+        assert_eq!(
+            editor.unsaved(),
+            vec![(rock.clone(), "{ name: ".to_string())]
+        );
+        assert!(editor.save(&rock).is_err());
+        assert!(editor.undo());
+        let doc = &editor.docs[&rock];
+        assert_eq!(doc.draft, None);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 }

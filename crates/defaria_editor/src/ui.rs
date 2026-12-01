@@ -425,6 +425,10 @@ fn open_file(
     let mut changed = false;
     match ui_state.tab {
         Tab::Form => match &mut doc.value {
+            Ok(_) if doc.draft.is_some() => {
+                ui.label(RichText::new("The JSON5 typed in this file doesn't read.").color(ERROR));
+                ui.label("Fix it in the JSON5 tab, or Revert.");
+            }
             Ok(value) => {
                 let before = value.clone();
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -468,17 +472,30 @@ fn open_file(
                         .desired_width(f32::INFINITY)
                         .desired_rows(30),
                 );
-                if response.changed()
-                    && let Ok(value) = Json::parse(text)
-                    && doc.value.as_ref().ok() != Some(&value)
-                {
-                    let before = doc.value.as_ref().ok().cloned();
-                    doc.value = Ok(value.clone());
-                    *was = value;
-                    if let Some(before) = before {
-                        doc.changed_from(before, now);
+                if !response.changed() {
+                    return;
+                }
+                match Json::parse(text) {
+                    Ok(value) => {
+                        if doc.draft.take().is_some() {
+                            changed = true;
+                        }
+                        if doc.value.as_ref().ok() != Some(&value) {
+                            let before = doc.value.as_ref().ok().cloned();
+                            doc.value = Ok(value.clone());
+                            *was = value;
+                            if let Some(before) = before {
+                                doc.changed_from(before, now);
+                            }
+                            changed = true;
+                        }
                     }
-                    changed = true;
+                    // Kept as a draft, so it isn't lost and the check
+                    // shows where it goes wrong.
+                    Err(_) => {
+                        doc.draft = Some(text.clone());
+                        changed = true;
+                    }
                 }
             });
         }
@@ -490,6 +507,7 @@ fn open_file(
         Some("save") => report(editor, |editor| editor.save(&file)),
         Some("revert") => {
             if let Some(doc) = editor.docs.get_mut(&file) {
+                doc.draft = None;
                 doc.value = Json::parse(&doc.disk_text);
                 doc.saved = doc.value.as_ref().ok().cloned();
             }

@@ -302,7 +302,22 @@ impl Form {
 
     /// The value's own widget.
     fn value(&mut self, ui: &mut Ui, schema: Node, value: &mut Json, path: &mut Vec<Step>) {
-        match schema.shape() {
+        let shape = schema.shape();
+        if *value == Json::Null && !matches!(shape, Shape::Any) && schema.nullable() {
+            // `null` where the schema allows it: none, which a button
+            // replaces with a value.
+            ui.weak("none");
+            if ui
+                .small_button("Set")
+                .on_hover_text("Give it a value")
+                .clicked()
+            {
+                *value = schema.new_value();
+                self.changed = true;
+            }
+            return;
+        }
+        match shape {
             Shape::Any => self.any(ui, value, path),
             Shape::Bool => match value {
                 Json::Bool(b) => self.changed |= ui.checkbox(b, "").changed(),
@@ -681,6 +696,8 @@ mod tests {
 
     use defaria_core::content::{DefKind, assets_dir};
 
+    use crate::value::parse_path;
+
     use super::*;
 
     #[test]
@@ -689,6 +706,91 @@ mod tests {
         assert_eq!(parse_color("#fff"), Some([255, 255, 255]));
         assert_eq!(parse_color("stone"), None);
         assert_eq!(parse_color("#12345"), None);
+    }
+
+    /// Draws `value`'s form for a few frames, clicking the first button
+    /// whose text is `button`, and says whether the form changed it.
+    fn click(kind: DefKind, value: &mut Json, button: &str) -> bool {
+        let ctx = egui::Context::default();
+        let schema = kind.schema();
+        let mut changed = false;
+        let mut target = None;
+        for frame in 0..5 {
+            let mut input = egui::RawInput::default();
+            if let Some(pos) = target {
+                input.events.push(match frame {
+                    2 => egui::Event::PointerMoved(pos),
+                    _ => egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: frame == 3,
+                        modifiers: Default::default(),
+                    },
+                });
+            }
+            let mut output = ctx.run_ui(input, |ui| {
+                let schema = Node::root(schema.as_value());
+                changed |= show(ui, Id::new("form"), schema, value);
+            });
+            output.textures_delta.clear();
+            if target.is_none() {
+                target = find_text(&output.shapes, button);
+                assert!(target.is_some(), "no `{button}` button");
+            }
+        }
+        changed
+    }
+
+    /// The middle of the first text shape reading `text`.
+    fn find_text(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<egui::Pos2> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.galley.rect.translate(shape.pos.to_vec2()).center())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, text)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|clipped| find(&clipped.shape, text))
+    }
+
+    fn coal() -> Json {
+        Json::parse(
+            r##"{ name: "Coal", palette: ["#000000", "#ffffff"], hardness: 1, weight: 1 }"##,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn buttons_add_to_and_reorder_a_list() {
+        let mut value = coal();
+        assert!(click(DefKind::Materials, &mut value, "+ Add"));
+        assert_eq!(
+            value.at(&parse_path(".palette")).map(|p| match p {
+                Json::Array(list) => list.len(),
+                _ => 0,
+            }),
+            Some(3)
+        );
+        let mut value = coal();
+        assert!(click(DefKind::Materials, &mut value, "⏷"));
+        assert_eq!(
+            value.at(&parse_path(".palette[0]")),
+            Some(&Json::String("#ffffff".into()))
+        );
+    }
+
+    /// A `null` the schema allows is none, not an error, and Set gives it
+    /// a value of the right type.
+    #[test]
+    fn an_allowed_null_is_set_from_its_button() {
+        let mut value = Json::parse(r#"{ parts: [], slots: { all: null } }"#).unwrap();
+        assert!(click(DefKind::Models, &mut value, "Set"));
+        assert_eq!(
+            value.at(&parse_path(".slots.all")),
+            Some(&Json::String(String::new()))
+        );
     }
 
     /// Drawing the form of every definition under `assets/`, with

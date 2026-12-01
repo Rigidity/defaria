@@ -12,7 +12,7 @@ screenshot target/scenarios/editor/form/edited.png
 wait 1
 # A broken reference shows as a problem, with what it breaks.
 set .model "no_such_model"
-settle
+errors some
 screenshot target/scenarios/editor/form/broken.png
 wait 1
 undo

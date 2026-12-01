@@ -64,8 +64,12 @@ pub fn run(args: &[String]) -> AppExit {
                     return AppExit::error();
                 }
             };
+            // Always a folder of our own in the temporary folder, whatever
+            // `--mods` names (an absolute path would replace it in a join).
             let copy = std::env::temp_dir().join(format!("defaria-editor-{}", std::process::id()));
-            if let Err(error) = copy_folder(&folder, &copy.join(&mods)) {
+            let _ = std::fs::remove_dir_all(&copy);
+            let mods_copy = copy.join("mods");
+            if let Err(error) = copy_folder(&folder, &mods_copy) {
                 eprintln!("error: can't copy the mods: {error}");
                 return AppExit::error();
             }
@@ -77,9 +81,7 @@ pub fn run(args: &[String]) -> AppExit {
             app.add_plugins((
                 headless::sized_plugins(rendering, size),
                 ScheduleRunnerPlugin::run_loop(Duration::ZERO),
-                EditorPlugin {
-                    mods: copy.join(&mods),
-                },
+                EditorPlugin { mods: mods_copy },
                 EditorScriptPlugin { script, rendering },
             ));
             let exit = app.run();
@@ -131,31 +133,24 @@ mod tests {
         assert!(parsed > 0);
     }
 
-    /// The editor, with no GPU, playing a script on a copy of the test
-    /// mods: an edit checks clean, a broken one doesn't, and a save writes
-    /// the file.
-    #[test]
-    fn a_script_edits_checks_and_saves() {
-        let copy = std::env::temp_dir().join(format!("defaria-editor-test-{}", std::process::id()));
+    /// A copy of the test mods in the temporary folder, named for `test`.
+    fn test_mods_copy(test: &str) -> PathBuf {
+        let copy =
+            std::env::temp_dir().join(format!("defaria-editor-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&copy);
         copy_folder(&assets_dir().join(TEST_MODS_DIR), &copy).unwrap();
-        let script = EditorScript::parse(
-            "wait 2
-            open fixture/materials/coal.json5
-            errors 0
-            set .hardness 3.5
-            save
-            set .palette \"not a list\"
-            settle
-            undo
-            errors 0
-            click 80 119
-            wait 2",
-        )
-        .unwrap();
+        copy
+    }
+
+    /// Plays `script` in the editor, with no GPU, on the mods in `mods`.
+    fn play(mods: &std::path::Path, script: &str) -> AppExit {
+        let script = EditorScript::parse(script).unwrap();
         let mut app = App::new();
         app.add_plugins((
             headless::default_plugins(false),
-            EditorPlugin { mods: copy.clone() },
+            EditorPlugin {
+                mods: mods.to_path_buf(),
+            },
             EditorScriptPlugin {
                 script,
                 rendering: false,
@@ -164,17 +159,73 @@ mod tests {
         app.finish();
         app.cleanup();
         let mut frames = 0;
-        let exit = loop {
+        loop {
             app.update();
             if let Some(exit) = app.should_exit() {
-                break exit;
+                return exit;
             }
             frames += 1;
             assert!(frames < 2000, "the script never ended");
-        };
+        }
+    }
+
+    /// An edit checks clean, a broken one doesn't, and a save writes the
+    /// file.
+    #[test]
+    fn a_script_edits_checks_and_saves() {
+        let copy = test_mods_copy("saves");
+        let exit = play(
+            &copy,
+            "wait 2
+            open fixture/materials/coal.json5
+            errors 0
+            set .hardness 3.5
+            save
+            set .palette \"not a list\"
+            errors some
+            undo
+            errors 0
+            click 80 119
+            wait 2",
+        );
         assert_eq!(exit, AppExit::Success);
         let saved = std::fs::read_to_string(copy.join("fixture/materials/coal.json5")).unwrap();
         assert!(saved.contains("hardness: 3.5,"), "{saved}");
         std::fs::remove_dir_all(copy).unwrap();
+    }
+
+    /// The commands scenarios check with fail the run when they don't hold.
+    #[test]
+    fn failed_checks_fail_the_script() {
+        let copy = test_mods_copy("fails");
+        for script in [
+            "open fixture/materials/coal.json5\nerrors 1",
+            "open fixture/materials/coal.json5\nerrors some",
+            "open fixture/materials/no_such_file.json5",
+        ] {
+            assert_eq!(play(&copy, script), AppExit::error(), "{script}");
+        }
+        std::fs::remove_dir_all(copy).unwrap();
+    }
+
+    /// A headless run given a mods folder by its absolute path edits a
+    /// copy, leaving the folder as it was.
+    #[test]
+    fn an_absolute_mods_folder_is_copied_not_emptied() {
+        let copy = test_mods_copy("absolute");
+        let script = copy.with_extension("txt");
+        std::fs::write(&script, "wait 2\n").unwrap();
+        let args = [
+            "--mods",
+            copy.to_str().unwrap(),
+            "--headless",
+            script.to_str().unwrap(),
+            "--no-render",
+        ]
+        .map(String::from);
+        assert_eq!(run(&args), AppExit::Success);
+        assert!(copy.join("fixture/materials/coal.json5").is_file());
+        std::fs::remove_dir_all(copy).unwrap();
+        std::fs::remove_file(script).unwrap();
     }
 }

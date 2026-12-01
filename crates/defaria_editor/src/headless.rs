@@ -26,7 +26,7 @@
 //!   lets go, a frame each.
 //! - `type <text>`: type text into whatever has the keyboard.
 //! - `errors <count>`: settle, then fail unless the loader finds that many
-//!   errors.
+//!   errors; `errors some` fails unless it finds at least one.
 //! - `print`: print the open file as it would be saved.
 //! - `screenshot <path>`: save the frame as a PNG (skipped with
 //!   `--no-render`).
@@ -80,9 +80,29 @@ pub enum Command {
     Cursor(f32, f32),
     Click(f32, f32),
     Type(String),
-    Errors(usize),
+    Errors(ErrorCount),
     Print,
     Screenshot(PathBuf),
+}
+
+/// How many errors a check should find.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ErrorCount {
+    /// Any number: `settle`.
+    Any,
+    /// At least one: `errors some`.
+    Some,
+    Exactly(usize),
+}
+
+impl ErrorCount {
+    fn holds(self, count: usize) -> bool {
+        match self {
+            ErrorCount::Any => true,
+            ErrorCount::Some => count > 0,
+            ErrorCount::Exactly(expected) => count == expected,
+        }
+    }
 }
 
 impl EditorScript {
@@ -170,7 +190,14 @@ fn parse_command(line: &str) -> Result<Command, String> {
             Command::Click(x, y)
         }
         "type" => Command::Type(rest.into()),
-        "errors" => Command::Errors(rest.parse().map_err(|_| "errors needs a count")?),
+        "errors" => Command::Errors(match rest {
+            "some" => ErrorCount::Some,
+            count => ErrorCount::Exactly(
+                count
+                    .parse()
+                    .map_err(|_| "errors needs a count, or `some`")?,
+            ),
+        }),
         "print" => Command::Print,
         "screenshot" => Command::Screenshot(PathBuf::from(rest)),
         _ => return Err(format!("no command `{name}`")),
@@ -207,7 +234,7 @@ struct Runner {
     /// Frames left to wait.
     waiting: u32,
     /// Waiting for the check of the files as they are.
-    settling: Option<usize>,
+    settling: Option<ErrorCount>,
     /// Input to send on the frames to come, one list a frame (a click is
     /// the pointer moving there, then its button pressed, then let go: egui
     /// clicks only what was under the pointer the frame before).
@@ -273,11 +300,11 @@ fn run(world: &mut World) {
             }
             runner.settling = None;
             let errors = ui_state.checker.errors();
-            if expected != usize::MAX && errors.len() != expected {
+            if !expected.holds(errors.len()) {
                 fail(
                     &mut runner,
                     &format!(
-                        "expected {expected} errors, found {}: {errors:#?}",
+                        "expected {expected:?} errors, found {}: {errors:#?}",
                         errors.len()
                     ),
                 );
@@ -323,7 +350,7 @@ fn execute(
     let mut editor = world.resource_mut::<Editor>();
     match command {
         Command::Wait(frames) => runner.waiting = frames,
-        Command::Settle => runner.settling = Some(usize::MAX),
+        Command::Settle => runner.settling = Some(ErrorCount::Any),
         Command::Errors(count) => runner.settling = Some(count),
         Command::Open(file) => editor.open(&file)?,
         Command::Set(path, value) => editor.set(&path, value)?,
@@ -402,7 +429,13 @@ fn execute(
 /// Copies the folder `from` into `to` (made fresh), for a headless run to
 /// edit a copy of the mods.
 pub fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
-    let _ = fs::remove_dir_all(to);
+    if to.starts_with(from) {
+        return Err(std::io::Error::other(format!(
+            "{} is inside {}",
+            to.display(),
+            from.display()
+        )));
+    }
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -423,7 +456,7 @@ mod tests {
     #[test]
     fn scripts_parse() {
         let script = EditorScript::parse(
-            "# a comment\nopen defaria/blocks/stone.json5\nset .hardness 2.5 # inline\nset .palette[0] \"#fff\"\nnew defaria blocks marble\nclick 10 20\nerrors 0\n",
+            "# a comment\nopen defaria/blocks/stone.json5\nset .hardness 2.5 # inline\nset .palette[0] \"#fff\"\nnew defaria blocks marble\nclick 10 20\nerrors 0\nerrors some\n",
         )
         .unwrap();
         assert_eq!(
@@ -446,7 +479,8 @@ mod tests {
                     Command::New("defaria".into(), DefKind::Blocks, "marble".into())
                 ),
                 (6, Command::Click(10.0, 20.0)),
-                (7, Command::Errors(0)),
+                (7, Command::Errors(ErrorCount::Exactly(0))),
+                (8, Command::Errors(ErrorCount::Some)),
             ]
         );
         assert!(EditorScript::parse("frobnicate").is_err());
