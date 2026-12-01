@@ -1257,6 +1257,29 @@ mod tests {
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
+    /// A script changed elsewhere reloads unless it has changes of its
+    /// own; the editor's own save of it isn't a change made elsewhere.
+    #[test]
+    fn scripts_changed_on_disk_reload_unless_edited() {
+        let root = scratch("script-reload");
+        let mut editor = Editor::new(Project::scan(&root));
+        let file = editor.create_script("demo", "timer").unwrap();
+        assert!(!editor.rescan());
+        fs::write(editor.project.path_of(&file), "-- from elsewhere\n").unwrap();
+        assert!(editor.rescan());
+        assert_eq!(editor.scripts[&file].text, "-- from elsewhere\n");
+        editor
+            .current_script()
+            .unwrap()
+            .set_text("-- mine\n".into());
+        fs::write(editor.project.path_of(&file), "-- again\n").unwrap();
+        editor.rescan();
+        assert_eq!(editor.scripts[&file].text, "-- mine\n");
+        editor.save(&file).unwrap();
+        assert!(!editor.rescan());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn files_changed_on_disk_reload_unless_edited() {
         let root = scratch("reload");
