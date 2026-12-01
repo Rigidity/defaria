@@ -85,5 +85,8 @@
         strays: 8,
       },
     },
+    // Ore in the rock: coal from just under the soil, iron deeper.
+    { feature: "coal_ore", placement: { type: "depth", depth: [6, 40], cell: 16, count: 3 } },
+    { feature: "iron_ore", placement: { type: "depth", depth: [12, 64], cell: 16, count: 2.5 } },
   ],
 }

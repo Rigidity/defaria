@@ -2277,11 +2277,13 @@ saying where, by its `type`:
   each `{ feature, from, to }`.
 - **`structures`**: `structure` features, at most one to a cell of a
   grid, standing on the ground (see [Structures](#structures)).
+- **`depth`**: a `vein` feature, a number to a cell of a grid, within a
+  range of depths under the ground (see [Veins](#veins)).
 
 For now the generator places one `surface` feature, one `cells`
 placement and one `structures` placement on a planet; more of any is
-an error. Ore veins (#306)
-will add a placement by depth.
+an error. It places any number of `depth` placements, in the order
+they're listed.
 
 ### Days and the sky
 
@@ -2415,7 +2417,8 @@ nothing goes into the ground or the sea.
 
 `features/<name>.json5`: something the terrain generator puts in the
 world, which a planet places (see [Placing features](#placing-features)),
-by its `type`: a `block`, a `tree`, or a `structure` (see [Structures](#structures)).
+by its `type`: a `block`, a `tree`, a `structure` (see [Structures](#structures))
+or a `vein` (see [Veins](#veins)).
 
 ```json5
 // features/tuft.json5: a block state, as a planet's ground names them
@@ -2455,6 +2458,47 @@ Each tree grows in one of its `forms`, picked by `weight` (1 or more,
 `top` is what's on top of the trunk: `none` (the default), `cross`
 (five leaves level with the top) or `spire` (the cross and a leaf on
 it). The trunk takes the place of leaves in its way.
+
+### Veins
+
+A `vein` feature is a cluster of one block in the ground, in place of
+what it's made of: ore in rock.
+
+```json5
+// features/iron_ore.json5
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "iron" } },
+  size: [4, 10],                                         // blocks in each, 1 to 64
+  replaces: { block: "stone", when: { ore: "none" } },   // a matcher of blocks
+}
+```
+
+A planet places them with a `depth` placement in its `features`:
+
+```json5
+{
+  feature: "iron_ore",
+  placement: {
+    type: "depth",
+    depth: [12, 64], // under the top of the ground: 0 is the top's own voxel; at most 4096
+    cell: 16,        // the world is split into columns of cells this many blocks across, 4 to 256
+    count: 2.5,      // veins in each cell, 0 to 64: here 2 in every cell, and a 3rd in half of them
+  },
+}
+```
+
+Each vein starts at a column of its cell picked from the world's seed
+(the same seed puts the same veins in the same places), `depth[0]` to
+`depth[1]` blocks under the top of the ground there, and grows a block
+at a time to its size, `size[0]` to `size[1]` blocks, each touching
+one before it and none more than 3 blocks from where it started. Its
+blocks go only where the ground is one `replaces` matches (see
+[Matching blocks and items](#matching-blocks-and-items)): never into
+air, the sea or anything else, nor into another vein's ore unless it
+matches that too. Where veins overlap, those of a placement listed
+earlier are placed first, so a later one goes into its ore only if it
+replaces that. Trees and structures go over them.
 
 ### Structures
 

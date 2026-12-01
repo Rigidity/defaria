@@ -1,0 +1,19 @@
+# Veins of ore in the rock (the test mods' planet's `depth` placements):
+# a pit dug down from the meadow at the start, open to the sky, its
+# walls cut through coal (dark) and iron (rusty) veins.
+# Run: cargo headless scenarios/ore-veins.txt
+mods test-mods                                            # the engine's test content
+wait 5
+fill -12 -30 -12 12 45 12 air       # the pit, 50 blocks deep
+camera 0.5 20 11.5 0 -45            # over the south edge, looking north and down
+settle
+wait 3
+screenshot target/scenarios/ore-veins/north.png
+wait 1
+camera 0.5 20 -10.5 180 -45         # over the north edge, looking south
+wait 3
+screenshot target/scenarios/ore-veins/south.png
+wait 1
+camera -10.5 -5 0.5 -90 -30         # deep down by the west wall, looking east
+wait 3
+screenshot target/scenarios/ore-veins/east.png

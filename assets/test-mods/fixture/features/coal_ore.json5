@@ -1,0 +1,7 @@
+// Coal ore in the rock: big clusters, nearer the top than iron.
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "coal" } },
+  size: [8, 16],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

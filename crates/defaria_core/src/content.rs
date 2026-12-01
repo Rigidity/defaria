@@ -63,7 +63,7 @@ pub use bake::MAX_TILES;
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
 pub use drops::ItemOutput;
-pub use feature::{Crown, Feature, StructureFeature, Top, Tree, TreeForm};
+pub use feature::{Crown, Feature, StructureFeature, Top, Tree, TreeForm, VEIN_REACH, Vein};
 pub use kit::Kit;
 pub use machine::{
     Emits, EnergySpec, FluidMover, Gauge, ItemFilter, MAX_SLOTS, Machine, MachinePort,
@@ -77,6 +77,7 @@ pub use particles::ParticleEffect;
 pub use place::Placement;
 pub use planet::{
     Cover, Ground, Grow, Knot, MAX_HEIGHT, Noise, Planet, Ring, Sea, Shape, Structures, Trees,
+    Veins,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;

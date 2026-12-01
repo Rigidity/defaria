@@ -97,7 +97,6 @@ impl TerrainShape {
     /// The height of the ground in the column at `(x, z)`: its top solid
     /// voxel is at `y = height - 1`. Chunks round [`Self::surface`]
     /// themselves, since they also need it unrounded.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn height(&self, x: i32, z: i32) -> i32 {
         self.surface(x, z).round() as i32
     }
