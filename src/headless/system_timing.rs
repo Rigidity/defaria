@@ -19,8 +19,9 @@
 //! The integrated server is an app of its own, stepped by the client's
 //! `step_server` at the end of each client frame; its systems are wrapped
 //! too when it starts, before its first frame, and reported as
-//! `server: ...` beside the client's (so `step_server`'s own time is
-//! little more than stepping it). A server started again (`reload-mods`)
+//! `server: ...` beside the client's. `step_server`'s CPU time is little
+//! more than stepping it, but its wall-clock time is the whole server
+//! frame: its systems run on other threads, which it waits for. A server started again (`reload-mods`)
 //! is wrapped again, into the same clocks.
 //!
 //! What this leaves out: work a system hands to other threads (a

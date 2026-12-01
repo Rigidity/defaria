@@ -69,6 +69,28 @@ fn systems_reports_the_games_systems() {
             .any(|l| l.contains("  server: ") && l.contains("streaming")),
         "{lines:?}"
     );
+    // A frame's systems run within it, the server's included: none took
+    // longer than the frame it's listed in, even one with a big edit.
+    let (mut app, _) = run_game(
+        "wait 3\nsystems 3\nfill 0 20 0 63 40 63 air\nwait 3\nfill 0 20 0 63 40 63 stone\nwait 3\n",
+    );
+    let lines = super::system_timing::report(app.world_mut(), usize::MAX);
+    let mut took = None;
+    for line in &lines {
+        if let Some((_, rest)) = line.split_once(" took ") {
+            took = rest.split(' ').next().and_then(|n| n.parse::<f64>().ok());
+            continue;
+        }
+        let columns: Vec<f64> = (line.split_whitespace().take(4))
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        if let (Some(took), &[_, _, _, wall]) = (took, &columns[..]) {
+            assert!(
+                wall <= took + 0.01,
+                "{line} in a frame of {took} ms: {lines:?}"
+            );
+        }
+    }
     // Without `systems` in the script, nothing is timed.
     let (mut app, _) = run_game("wait 3\n");
     assert_eq!(

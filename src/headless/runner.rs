@@ -104,6 +104,9 @@ impl Plugin for HeadlessPlugin {
                     keep_pace_with_the_server,
                 )
                     .chain()
+                    // The server's frame counts in this one: its time and its
+                    // systems'.
+                    .after(crate::StepServer)
                     .after(defaria_core::world::ChunkCompaction),
             );
         if self.rendering {
