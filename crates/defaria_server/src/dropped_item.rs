@@ -345,7 +345,9 @@ fn record_items(
         }
         let ours = by_chunk.remove(&coord.0).unwrap_or_default();
         let theirs = saved.0.iter().filter(|entity| entity.kind != KIND);
-        let now: Vec<SavedEntity> = theirs.cloned().chain(ours).collect();
+        let mut now: Vec<SavedEntity> = theirs.cloned().chain(ours).collect();
+        // By kind, so the other kinds' writers leave it as it is.
+        now.sort_by(|a, b| a.kind.cmp(&b.kind));
         if saved.0 != now {
             saved.0 = now;
             changed.write(BlockEntityChanged { pos: coord.0 * 16 });

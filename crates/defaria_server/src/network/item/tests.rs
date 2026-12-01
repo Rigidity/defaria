@@ -1009,3 +1009,32 @@ fn items_wait_at_the_edge_of_the_loaded_world() {
     assert_eq!(held(&app, &[line.to], planks()), 30);
     assert!(carried(&mut app).is_empty());
 }
+
+/// Items going opposite ways along one line pass each other: with a
+/// chute at each end and holds under both ends and the middle, every
+/// item gets to a hold, and the line never locks up.
+#[test]
+fn items_pass_each_other_both_ways() {
+    let mut app = app();
+    let y = 50;
+    let (west, east) = (IVec3::new(0, y, -5), IVec3::new(12, y, -5));
+    set(&mut app, west, state("test:chute"));
+    for x in 1..12 {
+        set(&mut app, IVec3::new(x, y, -5), state("fixture:tube"));
+    }
+    set(&mut app, east, state("test:chute"));
+    let holds = [1, 6, 11].map(|x| IVec3::new(x, y - 1, -5));
+    for hold in holds {
+        set(&mut app, hold, state("test:hold"));
+    }
+    fill(&mut app, west, ItemStack::new(planks(), 20));
+    fill(&mut app, east, ItemStack::new(planks(), 20));
+    let mut all = holds.to_vec();
+    all.extend([west, east]);
+    for _ in 0..40 {
+        run_ticks(&mut app, 10);
+        assert_eq!(total(&mut app, &all, planks()), 40);
+    }
+    assert_eq!(held(&app, &holds, planks()), 40);
+    assert!(carried(&mut app).is_empty());
+}

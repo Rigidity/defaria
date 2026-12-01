@@ -12,6 +12,8 @@
 //! - **Room:** a tube holds at most its `capacity` of items at once. One
 //!   whose next tube is full waits at the end of its own, so a busy line
 //!   backs up, and an item leaves a machine only into a tube with room.
+//!   Two items waiting for each other's tubes, going opposite ways, pass
+//!   each other, so a tube carries items both ways.
 //!   What's on its way to a slot group counts against the group's room
 //!   when the solver sends more ([`route_into`](super::route_into)).
 //! - **Arriving:** at the end of its last tube it goes into its taker's
@@ -313,7 +315,15 @@ pub(super) fn move_carried(
         .map(|(entity, item, _)| (entity, item.ahead.len(), item.along))
         .collect();
     order.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
+    // Items at the end of a tube, waiting for the next: by their tube,
+    // with the tube they want. Two waiting for each other's tubes swap.
+    let mut waiting: HashMap<IVec3, (Entity, IVec3)> = carried
+        .iter()
+        .filter(|(_, item, _)| item.along >= 1.0)
+        .filter_map(|(entity, item, _)| Some((item.tube, (entity, *item.ahead.first()?))))
+        .collect();
     for (entity, ..) in order {
+        let mut swap = None;
         let Ok((_, mut item, mut transform)) = carried.get_mut(entity) else {
             continue;
         };
@@ -352,18 +362,27 @@ pub(super) fn move_carried(
             match (item.ahead.first().copied(), item.to) {
                 (Some(next), _) => {
                     if !tubes.has_room(next) {
+                        // One coming the other way, waiting for this
+                        // tube: they pass each other.
+                        match waiting.get(&next) {
+                            Some(&(other, wants)) if wants == item.tube && other != entity => {
+                                swap = Some(other);
+                            }
+                            _ => {
+                                waiting.insert(item.tube, (entity, next));
+                            }
+                        }
                         break;
                     }
+                    waiting.remove(&item.tube);
                     tubes.leave(item.tube);
                     tubes.enter(next);
                     freed.0.insert(item.tube, left);
-                    item.behind = item.tube;
-                    item.tube = next;
-                    item.ahead.remove(0);
-                    item.along = 0.0;
+                    pass_on(&mut item);
                 }
                 (None, Some(to)) => {
                     if deliver(&content, &index, &mut slots, to, &item.stack) {
+                        waiting.remove(&item.tube);
                         tubes.leave(item.tube);
                         freed.0.insert(item.tube, left);
                         commands.entity(entity).despawn();
@@ -376,11 +395,29 @@ pub(super) fn move_carried(
                 (None, None) => break,
             }
         }
+        if swap.is_some() {
+            pass_on(&mut item);
+        }
         let at = item.position().as_vec3();
         if transform.translation != at {
             transform.translation = at;
         }
+        if let Some(other) = swap
+            && let Ok((_, mut other, mut transform)) = carried.get_mut(other)
+        {
+            waiting.remove(&other.tube);
+            pass_on(&mut other);
+            waiting.remove(&other.tube);
+            transform.translation = other.position().as_vec3();
+        }
     }
+}
+
+/// Moves an item at the end of its tube into the next on its path.
+fn pass_on(item: &mut Carried) {
+    item.behind = item.tube;
+    item.tube = item.ahead.remove(0);
+    item.along = 0.0;
 }
 
 /// Puts an item into its destination's slot group, if it's still there
@@ -525,7 +562,9 @@ pub(super) fn record_carried(
         }
         let ours = by_chunk.remove(&coord.0).unwrap_or_default();
         let theirs = saved.0.iter().filter(|entity| entity.kind != KIND);
-        let now: Vec<SavedEntity> = theirs.cloned().chain(ours).collect();
+        let mut now: Vec<SavedEntity> = theirs.cloned().chain(ours).collect();
+        // By kind, so the other kinds' writers leave it as it is.
+        now.sort_by(|a, b| a.kind.cmp(&b.kind));
         if saved.0 != now {
             saved.0 = now;
             changed.write(BlockEntityChanged { pos: coord.0 * 16 });
