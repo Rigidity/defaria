@@ -12,7 +12,17 @@
 //! reset. A `systems` report covers the frames since the last one (or the
 //! start): for the busiest of them, the one whose systems used the most
 //! CPU time, the systems that used the most in it, with their mean and
-//! worst over all the frames, and its wall-clock time.
+//! worst over all the frames, and its wall-clock time; then the same for
+//! the slowest frame by wall-clock time, its systems ordered by their
+//! wall-clock time in it, when that's another frame.
+//!
+//! The integrated server is an app of its own, stepped by the client's
+//! `step_server` at the end of each client frame; its systems are wrapped
+//! too when it starts, before its first frame, and reported as
+//! `server: ...` beside the client's. `step_server`'s CPU time is little
+//! more than stepping it, but its wall-clock time is the whole server
+//! frame: its systems run on other threads, which it waits for. A server started again (`reload-mods`)
+//! is wrapped again, into the same clocks.
 //!
 //! What this leaves out: work a system hands to other threads (a
 //! `par_iter`'s, the async pools') counts only in wall-clock time, and
@@ -224,6 +234,24 @@ pub(crate) fn time_systems(app: &mut App) {
     app.insert_resource(clocks).init_resource::<SystemTimes>();
 }
 
+/// Marks a server app whose systems are timed, so they're wrapped once.
+#[derive(Resource)]
+struct ServerTimed;
+
+/// Wraps the systems of `server`, an app that hasn't run yet, into the
+/// clocks in `client`, named `server: ...`, if `client` times its systems
+/// and `server`'s aren't already.
+pub(crate) fn time_server_systems(client: &mut World, server: &mut App) {
+    if server.world().contains_resource::<ServerTimed>() {
+        return;
+    }
+    let Some(mut clocks) = client.get_resource_mut::<SystemClocks>() else {
+        return;
+    };
+    wrap_schedules(server.world_mut(), &mut clocks, "server: ");
+    server.insert_resource(ServerTimed);
+}
+
 /// What the systems took over the frames since the last report.
 #[derive(Resource, Default, Debug)]
 pub(crate) struct SystemTimes {
@@ -234,6 +262,8 @@ pub(crate) struct SystemTimes {
     worst: Vec<u64>,
     /// The busiest frame: its number, wall-clock time and each clock's.
     busiest: Option<(u32, Duration, Vec<Spent>)>,
+    /// The slowest frame by wall-clock time, likewise.
+    slowest: Option<(u32, Duration, Vec<Spent>)>,
 }
 
 impl SystemTimes {
@@ -248,6 +278,13 @@ impl SystemTimes {
         }
         let cpu = |spent: &[Spent]| spent.iter().map(|s| s.cpu).sum::<u64>();
         if self
+            .slowest
+            .as_ref()
+            .is_none_or(|(_, slowest, _)| took > *slowest)
+        {
+            self.slowest = Some((frame, took, spent.clone()));
+        }
+        if self
             .busiest
             .as_ref()
             .is_none_or(|(_, _, busiest)| cpu(&spent) > cpu(busiest))
@@ -258,15 +295,17 @@ impl SystemTimes {
 
     /// The report: the busiest frame, and the `count` systems that used the
     /// most CPU time in it, each with its CPU time there, its mean and
-    /// worst over every frame, and its wall-clock time there. Starts over.
+    /// worst over every frame, and its wall-clock time there; then the
+    /// slowest frame by wall-clock time and the `count` systems that took
+    /// the most wall-clock time in it, if it's another frame. Starts over.
     pub(crate) fn report(&mut self, names: &[&str], count: usize) -> Vec<String> {
         let times = std::mem::take(self);
-        let Some((frame, took, spent)) = times.busiest else {
+        let (Some((frame, took, spent)), Some((slow_frame, slow_took, slow_spent))) =
+            (&times.busiest, &times.slowest)
+        else {
             return vec!["systems: no frames yet".into()];
         };
         let ms = |nanos: u64| nanos as f64 / 1e6;
-        let mut order: Vec<usize> = (0..spent.len()).collect();
-        order.sort_by_key(|&index| std::cmp::Reverse(spent[index].cpu));
         let mut lines = vec![format!(
             "systems over {} frames; the busiest, frame {frame}, used {:.2} ms of CPU in \
              its systems and took {:.2} ms (CPU in it / mean / worst, wall in it, in ms):",
@@ -274,17 +313,44 @@ impl SystemTimes {
             ms(spent.iter().map(|s| s.cpu).sum()),
             took.as_secs_f64() * 1000.0
         )];
+        times.breakdown(&mut lines, names, spent, count, |s| s.cpu);
+        if slow_frame == frame {
+            lines.push("the slowest frame by wall-clock time is the busiest".into());
+        } else {
+            lines.push(format!(
+                "the slowest, frame {slow_frame}, took {:.2} ms, its systems using {:.2} ms \
+                 of CPU (by wall-clock time in it; same columns):",
+                slow_took.as_secs_f64() * 1000.0,
+                ms(slow_spent.iter().map(|s| s.cpu).sum()),
+            ));
+            times.breakdown(&mut lines, names, slow_spent, count, |s| s.wall);
+        }
+        lines
+    }
+
+    /// A line for each of the `count` systems that spent the most in a
+    /// frame, by `key`.
+    fn breakdown(
+        &self,
+        lines: &mut Vec<String>,
+        names: &[&str],
+        spent: &[Spent],
+        count: usize,
+        key: impl Fn(&Spent) -> u64,
+    ) {
+        let ms = |nanos: u64| nanos as f64 / 1e6;
+        let mut order: Vec<usize> = (0..spent.len()).collect();
+        order.sort_by_key(|&index| std::cmp::Reverse(key(&spent[index])));
         for index in order.into_iter().take(count) {
             lines.push(format!(
                 "  {:7.2} {:7.2} {:7.2} {:7.2}  {}",
                 ms(spent[index].cpu),
-                ms(times.total[index]) / times.frames as f64,
-                ms(times.worst[index]),
+                ms(self.total[index]) / self.frames as f64,
+                ms(self.worst[index]),
                 ms(spent[index].wall),
                 names.get(index).copied().unwrap_or("?"),
             ));
         }
-        lines
     }
 }
 
@@ -426,7 +492,22 @@ mod tests {
                  systems and took 20.00 ms (CPU in it / mean / worst, wall in it, in ms):",
                 "     8.00    2.67    8.00   16.00  b",
                 "     2.00    2.33    4.00    4.00  a",
+                "the slowest, frame 1, took 30.00 ms, its systems using 1.00 ms of CPU (by \
+                 wall-clock time in it; same columns):",
+                "     1.00    2.33    4.00    2.00  a",
+                "     0.00    2.67    8.00    0.00  b",
             ]
+        );
+        // When the busiest is the slowest, it isn't repeated.
+        let mut times = SystemTimes::default();
+        times.add(1, Duration::from_millis(30), spent(5_000_000, 0));
+        times.add(2, Duration::from_millis(20), spent(2_000_000, 0));
+        let lines = times.report(&["a", "b"], 1);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].contains("the busiest, frame 1,"), "{lines:?}");
+        assert_eq!(
+            lines[2],
+            "the slowest frame by wall-clock time is the busiest"
         );
     }
 }

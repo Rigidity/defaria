@@ -69,7 +69,7 @@ impl Plugin for IntegratedServerPlugin {
         app.add_systems(OnEnter(GameState::Playing), start_server)
             .add_systems(OnExit(GameState::Playing), stop_server)
             .add_systems(Update, pause_with_the_player)
-            .add_systems(Last, step_server)
+            .add_systems(Last, step_server.in_set(StepServer))
             .init_schedule(StopServerOnExit)
             .add_systems(StopServerOnExit, stop_server_on_exit);
         app.world_mut()
@@ -77,6 +77,11 @@ impl Plugin for IntegratedServerPlugin {
             .insert_after(Last, StopServerOnExit);
     }
 }
+
+/// Where the server app's frame runs, in [`Last`]: what measures a whole
+/// frame goes after it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StepServer;
 
 /// Runs after [`Last`], so it sees an [`AppExit`] sent anywhere in the
 /// frame (it's the frame's end: the app stops after it).

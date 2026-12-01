@@ -157,7 +157,9 @@ changes.
    frame time since the last `timing`, for performance comparisons, and
    how many voxels the `fill`s since then changed and how long they took),
    `systems` (the busiest frame since the last `systems`, broken down by
-   the CPU time of each system in it, render world's too) and
+   the CPU time of each system in it, render world's and the integrated
+   server's too, then the slowest frame by wall-clock time, broken down
+   by each system's wall-clock time) and
    `settle` (wait for the world around the camera to load and clear of fog,
    after a `camera` jump somewhere new, and print how many frames and
    seconds that took) and `reload-mods` (load the mods folder again and
