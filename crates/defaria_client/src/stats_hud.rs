@@ -1,9 +1,11 @@
 //! The player's stats on the HUD (see `defaria_core::stats`): a bar for
 //! each, in the row above the hotbar (`hotbar_ui::AboveHotbar`), with
-//! how much of it the player has. Two fit side by side, health on the
-//! left (a third needs the row to grow). They show in survival only,
-//! since creative players aren't hurt; in creative the row takes no
-//! room.
+//! how much of it the player has: health first, on the left, then the
+//! mods' stats in their `order`, in their colours. The row is shared
+//! out between them, at most half of it each. They show in survival
+//! only, since creative players aren't hurt; in creative the row takes
+//! no room. The bars are built again when the content changes (joining
+//! a server with other mods).
 //!
 //! The server sends the player's stats when they change
 //! (`ServerMessage::Stats`), which this puts on the local player; losing
@@ -17,10 +19,11 @@ use crate::{
     ui::{Bar, UiTheme, bar},
 };
 use defaria_core::{
+    content::Content,
     game_mode::GameMode,
     net::ServerMessage,
     player::LocalPlayer,
-    stats::{StatKind, Stats},
+    stats::{HEALTH, Stats},
 };
 
 /// How long the screen flashes red when the player is hurt, in seconds.
@@ -35,31 +38,34 @@ impl Plugin for StatsHudPlugin {
         app.register_type::<Stats>()
             .register_type::<StatBar>()
             .register_type::<HurtFlash>()
-            .add_observer(spawn_stat_bars)
             .add_systems(Startup, spawn_flash)
-            .add_systems(Update, (take_stats, (show_stats, fade_flash)).chain());
+            .add_systems(
+                Update,
+                (take_stats, build_stat_bars, (show_stats, fade_flash)).chain(),
+            );
     }
 }
 
 /// The bar of one of the local player's stats.
-#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
 #[reflect(Component)]
-pub struct StatBar(pub StatKind);
+pub struct StatBar(pub String);
 
 /// The numbers on a [`StatBar`].
-#[derive(Component, Debug, Clone, Copy)]
-struct StatLabel(StatKind);
+#[derive(Component, Debug, Clone)]
+struct StatLabel(String);
 
 /// The red over the screen when the player is hurt: seconds left of it.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct HurtFlash(pub f32);
 
-/// The colour of a stat's bar.
-pub fn stat_color(theme: &UiTheme, kind: StatKind) -> Color {
-    match kind {
-        StatKind::Health => theme.health,
-    }
+/// The stats with a bar, in order, as their id, name and colour: health,
+/// then each the content defines.
+fn stat_bars(theme: &UiTheme, content: &Content) -> Vec<(String, String, Color)> {
+    std::iter::once((HEALTH.to_string(), "Health".to_string(), theme.health))
+        .chain((content.stats.iter()).map(|kind| (kind.id.clone(), kind.name.clone(), kind.color)))
+        .collect()
 }
 
 /// What a stat's bar says: how much, of how much. Shown in whole
@@ -68,48 +74,75 @@ pub fn stat_text(value: f32, max: f32) -> String {
     format!("{} / {}", value.ceil(), max.ceil())
 }
 
-/// A bar for each kind of stat, in the row above the hotbar, hidden until
-/// there's something to show.
-fn spawn_stat_bars(add: On<Add<AboveHotbar>>, mut commands: Commands, theme: Res<UiTheme>) {
-    let width = (hotbar_width(&theme) - theme.slot_gap) / 2.0;
-    commands.entity(add.entity).with_children(|row| {
-        for kind in StatKind::ALL {
-            let shown = Bar {
-                fraction: 1.0,
-                color: stat_color(&theme, kind),
-                vertical: false,
-            };
-            row.spawn((
-                Name::new(kind.name()),
-                StatBar(kind),
-                bar(&theme, shown, width, ABOVE_HOTBAR_HEIGHT),
-                Pickable::IGNORE,
-            ))
-            .with_child((
-                // Centred over the bar.
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                Pickable::IGNORE,
-                children![(
-                    StatLabel(kind),
-                    Text::default(),
-                    theme.text_font(),
-                    TextColor(theme.text),
-                    TextShadow {
-                        offset: Vec2::splat(1.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                )],
-            ));
+/// A bar for each stat, in the row above the hotbar, as it's spawned and
+/// again when the content changes.
+fn build_stat_bars(
+    mut commands: Commands,
+    theme: Res<UiTheme>,
+    content: Res<Content>,
+    rows: Query<(Entity, Ref<AboveHotbar>)>,
+    bars: Query<Entity, With<StatBar>>,
+) {
+    for (row, added) in &rows {
+        if !(added.is_added() || content.is_changed()) {
+            continue;
         }
-    });
+        for bar in &bars {
+            commands.entity(bar).despawn();
+        }
+        let stats = stat_bars(&theme, &content);
+        let columns = stats.len().max(2) as f32;
+        let width = (hotbar_width(&theme) - (columns - 1.0) * theme.slot_gap) / columns;
+        commands.entity(row).with_children(|row| {
+            for (id, name, color) in stats {
+                spawn_stat_bar(row, &theme, id, name, color, width);
+            }
+        });
+    }
+}
+
+fn spawn_stat_bar(
+    row: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    id: String,
+    name: String,
+    color: Color,
+    width: f32,
+) {
+    let shown = Bar {
+        fraction: 1.0,
+        color,
+        vertical: false,
+    };
+    row.spawn((
+        Name::new(name),
+        StatBar(id.clone()),
+        bar(theme, shown, width, ABOVE_HOTBAR_HEIGHT),
+        Pickable::IGNORE,
+    ))
+    .with_child((
+        // Centred over the bar.
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![(
+            StatLabel(id),
+            Text::default(),
+            theme.text_font(),
+            TextColor(theme.text),
+            TextShadow {
+                offset: Vec2::splat(1.0),
+                ..default()
+            },
+            Pickable::IGNORE,
+        )],
+    ));
 }
 
 /// Puts the stats the server sent on the local player, flashing the
@@ -161,14 +194,19 @@ fn show_stats(
     let Some(stats) = stats else {
         return;
     };
-    for (&StatBar(kind), mut bar) in &mut bars {
-        let fraction = stats.get(kind).fraction();
+    for (StatBar(id), mut bar) in &mut bars {
+        let Some(stat) = stats.get(id) else {
+            continue;
+        };
+        let fraction = stat.fraction();
         if bar.fraction != fraction {
             bar.fraction = fraction;
         }
     }
-    for (&StatLabel(kind), mut text) in &mut labels {
-        let stat = stats.get(kind);
+    for (StatLabel(id), mut text) in &mut labels {
+        let Some(stat) = stats.get(id) else {
+            continue;
+        };
         let wanted = stat_text(stat.value, stat.max);
         if text.0 != wanted {
             text.0 = wanted;
@@ -214,7 +252,6 @@ mod tests {
 
     use super::*;
     use crate::{hotbar_ui::AboveHotbar, net::FromServer};
-    use defaria_core::stats::StatKind;
 
     fn app() -> (App, Entity) {
         let mut app = App::new();
@@ -223,6 +260,7 @@ mod tests {
                 100,
             )))
             .init_resource::<UiTheme>()
+            .insert_resource(defaria_core::content::fixture().clone())
             .add_message::<FromServer>()
             .add_plugins((crate::ui::bar::BarPlugin, StatsHudPlugin));
         app.world_mut().spawn((AboveHotbar, Node::default()));
@@ -241,7 +279,8 @@ mod tests {
     }
 
     fn with_health(health: f32) -> Stats {
-        Stats::with_values(&[(StatKind::Health, health)].into())
+        let content = defaria_core::content::fixture();
+        Stats::with_values(&[(HEALTH.to_string(), health)].into(), content)
     }
 
     /// The health bar, whether its row shows, and what it says.
@@ -254,9 +293,10 @@ mod tests {
             .display
             != Display::None;
         let (entity, bar) = world
-            .query::<(Entity, &Bar)>()
-            .single(world)
-            .map(|(entity, bar)| (entity, *bar))
+            .query::<(Entity, &Bar, &StatBar)>()
+            .iter(world)
+            .find(|(_, _, stat)| stat.0 == HEALTH)
+            .map(|(entity, bar, _)| (entity, *bar))
             .unwrap();
         let label = world.get::<Children>(entity).unwrap()[1];
         let label = world.get::<Children>(label).unwrap()[0];
@@ -293,6 +333,44 @@ mod tests {
         *app.world_mut().get_mut::<GameMode>(player).unwrap() = GameMode::Creative;
         app.update();
         assert!(!health_bar(&mut app).1);
+    }
+
+    /// Health's bar, then each of the content's stats', in its colour,
+    /// sharing the row; built again for other content.
+    #[test]
+    fn a_bar_for_each_stat() {
+        let (mut app, _) = app();
+        let bars = |app: &mut App| {
+            let world = app.world_mut();
+            let row = world
+                .query_filtered::<&Children, With<AboveHotbar>>()
+                .single(world)
+                .unwrap()
+                .to_vec();
+            (row.iter())
+                .map(|&bar| {
+                    let world = app.world();
+                    let id = world.get::<StatBar>(bar).unwrap().0.clone();
+                    (id, world.get::<Bar>(bar).unwrap().color)
+                })
+                .collect::<Vec<_>>()
+        };
+        let theme = UiTheme::default();
+        let hunger = defaria_core::content::fixture()
+            .stat("fixture:hunger")
+            .unwrap();
+        assert_eq!(
+            bars(&mut app),
+            [
+                (HEALTH.into(), theme.health),
+                (hunger.id.clone(), hunger.color)
+            ]
+        );
+        let mut content = defaria_core::content::fixture().clone();
+        content.stats.clear();
+        app.insert_resource(content);
+        app.update();
+        assert_eq!(bars(&mut app), [(HEALTH.into(), theme.health)]);
     }
 
     #[test]

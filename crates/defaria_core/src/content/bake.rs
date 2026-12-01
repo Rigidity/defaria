@@ -1,7 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
-//! models, blocks (the shapes' with them), items, recipes, reactions, features, planets and
-//! kits.
+//! models, blocks (the shapes' with them), items, recipes, reactions, features, planets,
+//! kits and stats.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -49,6 +49,7 @@ use super::{
     reaction::bake_reaction,
     recipe::bake_recipe,
     schema::*,
+    stat::bake_stat,
     support,
 };
 use block::add_block;
@@ -92,6 +93,7 @@ struct Defs {
     features: Vec<Def<FeatureDef>>,
     planets: Vec<Def<PlanetDef>>,
     kits: Vec<Def<KitDef>>,
+    stats: Vec<Def<StatDef>>,
 }
 
 pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
@@ -179,6 +181,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         planets: Vec::new(),
         cracks,
         kit: None,
+        stats: Vec::new(),
         errors: Vec::new(),
         category_index: HashMap::new(),
         network_index: HashMap::new(),
@@ -329,6 +332,14 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             Err(error) => report(&def.file, Err(error)),
         }
     }
+    for def in &defs.stats {
+        match bake_stat(&def.id, &def.def) {
+            Ok(stat) => content.stats.push(stat),
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    // Stable: those of one order stay in load order.
+    content.stats.sort_by_key(|stat| stat.order);
     content
 }
 

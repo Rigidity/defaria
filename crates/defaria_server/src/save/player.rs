@@ -20,7 +20,6 @@ use defaria_core::{
     game_mode::GameMode,
     identity::PlayerId,
     player::{Look, MAX_PITCH},
-    stats::StatKind,
 };
 
 /// The player file format this build writes. 2 added the fluid in a
@@ -59,10 +58,11 @@ pub struct PlayerFile {
     pub hotbar: Vec<Option<String>>,
     /// What the inventory holds.
     pub inventory: Vec<SavedStack>,
-    /// Their stats (`health`, ...), by kind; a kind not saved is full.
+    /// Their stats (`health`, and mods' by id), by id; one not saved is
+    /// full.
     /// At no health they're dead, and join dead.
     #[serde(default)]
-    pub stats: std::collections::BTreeMap<StatKind, f32>,
+    pub stats: std::collections::BTreeMap<String, f32>,
     /// What mods' scripts keep for them (`player.data`), by mod id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub script_data: std::collections::BTreeMap<String, crate::script::storage::Table>,
@@ -267,7 +267,11 @@ mod tests {
                 count: 12,
                 fluid: None,
             }],
-            stats: [(StatKind::Health, 42.5)].into(),
+            stats: [
+                ("health".to_string(), 42.5),
+                ("fixture:hunger".to_string(), 3.0),
+            ]
+            .into(),
             script_data: [(
                 "quests".to_string(),
                 [

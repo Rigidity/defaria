@@ -120,7 +120,7 @@ fn equip_new_player(
         return;
     };
     let (inventory, hotbar, active) = load(&saved, &content);
-    let stats = Stats::with_values(&saved.stats);
+    let stats = Stats::with_values(&saved.stats, &content);
     let mut player = commands.entity(entity);
     player.insert_if_new((
         inventory,
@@ -408,7 +408,8 @@ mod tests {
             // back to wait again, with no position saved).
             world.entity_mut(first).remove::<PlaceOnGround>();
             world.entity_mut(first).insert(Stats::with_values(
-                &[(defaria_core::stats::StatKind::Health, 37.0)].into(),
+                &[(defaria_core::stats::HEALTH.to_string(), 37.0)].into(),
+                defaria_core::content::fixture(),
             ));
             let had = world.get::<Inventory>(first).unwrap().count(lamp);
             world.despawn(first);
@@ -468,7 +469,8 @@ mod tests {
         let first = join(&mut app, Some(id));
         let world = app.world_mut();
         world.entity_mut(first).insert(Stats::with_values(
-            &[(defaria_core::stats::StatKind::Health, 0.0)].into(),
+            &[(defaria_core::stats::HEALTH.to_string(), 0.0)].into(),
+            defaria_core::content::fixture(),
         ));
         world.despawn(first);
         let again = join(&mut app, Some(id));

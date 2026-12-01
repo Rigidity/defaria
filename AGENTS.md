@@ -700,10 +700,12 @@ relative path.
   the client keeps too.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
 - Stats: `crates/defaria_core/src/stats.rs` is a player's `Stats` (a
-  value and a most of each `StatKind`: health now; hunger, temperature
-  and the like are each a new kind). `crates/defaria_server/src/stats.rs`
+  value and a most of health, the engine's own, and of each stat mods
+  define in `stats/`, `content::StatKind`: hunger, temperature and the
+  like are data). `crates/defaria_server/src/stats.rs`
   changes them: `Damage` messages take health in survival, health comes
-  back, a player at none is `Dead` until they respawn
+  back, mods' stats change at their rate and hurt at none, a player at
+  none is `Dead` until they respawn
   (`ClientMessage::Respawn`); `stats/fall.rs` follows each player's fall
   after every physics step and hurts them on landing. Their client is
   sent them as they change (`ServerMessage::Stats`), and they're saved

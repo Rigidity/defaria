@@ -1,0 +1,158 @@
+//! Survival stats as content: `stats/<name>.json5` (see "Stats" in
+//! `docs/modding.md`). Every player has each beside health
+//! (`crate::stats::Stats`); the server changes them
+//! (`defaria_server::stats`) and the HUD shows a bar of each.
+
+use bevy::color::{Color, Srgba};
+
+use super::schema::StatDef;
+
+/// A stat players have, baked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatKind {
+    /// `<mod>:<name>`: what players' [`Stats`](crate::stats::Stats) and
+    /// saves know it by.
+    pub id: String,
+    pub name: String,
+    pub max: f32,
+    /// Its bar's colour.
+    pub color: Color,
+    /// Where its bar goes on the HUD, after health.
+    pub order: i32,
+    /// How much it changes each second on its own, in survival.
+    pub rate: f32,
+    /// What happens while it's at none.
+    pub at_none: Option<AtNone>,
+}
+
+/// What a stat at none does to the player.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtNone {
+    /// Health it takes each second.
+    pub damage: f32,
+    /// What everyone is told if it kills the player: `{player}` is their
+    /// name.
+    pub death: String,
+}
+
+impl AtNone {
+    /// What everyone is told when it kills `player`.
+    pub fn death_message(&self, player: &str) -> String {
+        self.death.replace("{player}", player)
+    }
+}
+
+/// Bakes stat `id`.
+pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
+    if !(def.max.is_finite() && def.max > 0.0) {
+        return Err(format!("`max` must be more than 0, not {}", def.max));
+    }
+    if !def.rate.is_finite() {
+        return Err(format!("`rate` must be a number, not {}", def.rate));
+    }
+    let color = Srgba::hex(&def.color)
+        .map_err(|_| format!("`color`: `{}` isn't a hex color", def.color))?;
+    let at_none = match &def.at_none {
+        Some(at_none) => {
+            if !(at_none.damage.is_finite() && at_none.damage >= 0.0) {
+                return Err(format!(
+                    "`at_none.damage` must be 0 or more, not {}",
+                    at_none.damage
+                ));
+            }
+            Some(AtNone {
+                damage: at_none.damage,
+                death: at_none.death.clone(),
+            })
+        }
+        None => None,
+    };
+    Ok(StatKind {
+        id: id.into(),
+        name: def.name.clone(),
+        max: def.max,
+        color: color.into(),
+        order: def.order,
+        rate: def.rate,
+        at_none,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{content::Content, testing::test_mods};
+
+    use super::*;
+
+    fn content(files: &[(&str, &str)]) -> Content {
+        Content::from_mods(test_mods(files))
+    }
+
+    /// Stats load with their defaults, sorted by `order` and then in load
+    /// order.
+    #[test]
+    fn stats_load_in_order() {
+        let content = content(&[
+            (
+                "stats/thirst.json5",
+                r##"{ name: "Thirst", max: 50, color: "#2040ff", order: 2, rate: -0.5,
+                      at_none: { damage: 2, death: "{player} dried up" } }"##,
+            ),
+            (
+                "stats/warmth.json5",
+                r##"{ name: "Warmth", max: 10, color: "#ff8000" }"##,
+            ),
+        ]);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let ids: Vec<&str> = content.stats.iter().map(|stat| stat.id.as_str()).collect();
+        let fixture: Vec<&str> = (crate::content::fixture().stats.iter())
+            .map(|stat| stat.id.as_str())
+            .collect();
+        // The fixture's are order 1.
+        assert_eq!(
+            ids,
+            ["test:warmth"]
+                .into_iter()
+                .chain(fixture)
+                .chain(["test:thirst"])
+                .collect::<Vec<_>>()
+        );
+        let thirst = content.stat("test:thirst").unwrap();
+        assert_eq!((thirst.max, thirst.rate, thirst.order), (50.0, -0.5, 2));
+        let at_none = thirst.at_none.as_ref().unwrap();
+        assert_eq!(at_none.damage, 2.0);
+        assert_eq!(at_none.death_message("Ada"), "Ada dried up");
+        let warmth = content.stat("test:warmth").unwrap();
+        assert_eq!(
+            (warmth.rate, warmth.order, &warmth.at_none),
+            (0.0, 0, &None)
+        );
+        assert_eq!(warmth.color, Srgba::hex("#ff8000").unwrap().into());
+    }
+
+    #[test]
+    fn a_bad_stat_is_reported_and_left_out() {
+        for (text, error) in [
+            (
+                r##"{ name: "X", max: 0, color: "#000000" }"##,
+                "`max` must be more than 0, not 0",
+            ),
+            (
+                r##"{ name: "X", max: 1, color: "red" }"##,
+                "`color`: `red` isn't a hex color",
+            ),
+            (
+                r##"{ name: "X", max: 1, color: "#000000", at_none: { damage: -1 } }"##,
+                "`at_none.damage` must be 0 or more, not -1",
+            ),
+        ] {
+            let content = content(&[("stats/x.json5", text)]);
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{text}: {:#?}",
+                content.errors
+            );
+            assert!(content.stat("test:x").is_none());
+        }
+    }
+}

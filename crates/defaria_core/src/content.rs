@@ -43,6 +43,7 @@ mod reaction;
 mod recipe;
 pub mod schema;
 mod sky;
+mod stat;
 mod state_name;
 mod support;
 pub mod watch;
@@ -70,6 +71,7 @@ pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use sky::{MAX_DAY, Sky, SkyColors};
+pub use stat::{AtNone, StatKind};
 pub use state_name::StateName;
 pub use support::{Support, SupportBy, SupportSide};
 
@@ -889,6 +891,9 @@ pub struct Content {
     /// What a new player starts with: the last kit loaded. None if no mod
     /// has one, and then they start with nothing.
     pub kit: Option<Kit>,
+    /// The stats players have beside health (`stats/`), in the order the
+    /// HUD shows them.
+    pub stats: Vec<StatKind>,
     /// What went wrong while loading, one message per problem.
     pub errors: Vec<String>,
     category_index: HashMap<String, usize>,
@@ -1105,6 +1110,11 @@ impl Content {
     #[cfg(any(test, feature = "test-support"))]
     pub fn forget_block(&mut self, id: &str) -> bool {
         self.block_index.remove(id).is_some()
+    }
+
+    /// The stat (`stats/`) with this id.
+    pub fn stat(&self, id: &str) -> Option<&StatKind> {
+        self.stats.iter().find(|stat| stat.id == id)
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {

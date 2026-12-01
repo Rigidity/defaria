@@ -43,8 +43,11 @@ fn health_bar(app: &mut App) -> (f32, bool) {
         .unwrap()
         .display
         != Display::None;
-    let mut bars = world.query_filtered::<&Bar, With<StatBar>>();
-    (bars.single(world).unwrap().fraction, shown)
+    let mut bars = world.query::<(&Bar, &StatBar)>();
+    let (bar, _) = (bars.iter(world))
+        .find(|(_, stat)| stat.0 == defaria_core::stats::HEALTH)
+        .unwrap();
+    (bar.fraction, shown)
 }
 
 fn death_screens(app: &mut App) -> usize {

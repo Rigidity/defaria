@@ -135,9 +135,10 @@ player and on any server.
     // Two more, each holding 600 thousandths of a block of water.
     { item: "defaria:bucket", count: 2, fluid: { fluid: "defaria:water", amount: 600 } },
   ],
-  // Their stats, by kind: how much of each they have. A kind left out is
-  // full. At no health they're dead, and join dead.
-  stats: { health: 65 },
+  // Their stats, by id: how much of each they have: `health`, and those
+  // mods define (`stats/`) by their ids. One left out is full; one no mod
+  // defines any more is dropped. At no health they're dead, and join dead.
+  stats: { health: 65, "defaria:hunger": 40 },
   // What each mod's scripts keep for them (`player.data`), by mod id: a
   // table of plain values each. Left out when there's none.
   script_data: { quests: { found: 3, clues: ["well", "mill"] } },

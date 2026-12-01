@@ -9,6 +9,10 @@
 //! - **Health comes back** on its own, [`REGEN_AMOUNT`] every
 //!   [`REGEN_INTERVAL`] seconds once a survival player hasn't been hurt
 //!   for [`REGEN_DELAY`]. (When there's hunger, it should come from food.)
+//! - **Mods' stats** (`stats/`, `content::StatKind`) change by their
+//!   `rate` once a second ([`STAT_TICK`]) for a survival player who's
+//!   alive, and while one is at none it takes the health its `at_none`
+//!   says, a [`Damage`] like any other.
 //! - **At no health a player dies** ([`Dead`]): everyone is told how, and
 //!   their client shows it until they ask to respawn
 //!   (`ClientMessage::Respawn`). They come back on the ground where
@@ -26,10 +30,11 @@ use crate::{
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine},
+    content::Content,
     game_mode::GameMode,
     net::{ClientMessage, ServerMessage},
     player::{Look, Player, start_pose},
-    stats::{StatKind, Stats},
+    stats::Stats,
 };
 use fall::Fall;
 
@@ -40,6 +45,10 @@ pub const REGEN_INTERVAL: f32 = 1.0;
 /// Health that comes back each [`REGEN_INTERVAL`]: from nothing to full
 /// in under two minutes.
 pub const REGEN_AMOUNT: f32 = 1.0;
+/// Seconds between each change of the mods' stats: each changes by its
+/// `rate` (a second's worth) at once, so a client is sent them at most
+/// this often.
+pub const STAT_TICK: f32 = 1.0;
 
 pub struct StatsPlugin;
 
@@ -61,7 +70,9 @@ impl Plugin for StatsPlugin {
             )
             .add_systems(
                 Update,
-                (take_damage, regenerate, die).chain().in_set(StatSystems),
+                (tick_stats, take_damage, regenerate, die)
+                    .chain()
+                    .in_set(StatSystems),
             )
             .add_systems(Last, (show_death, send_stats));
     }
@@ -72,7 +83,7 @@ impl Plugin for StatsPlugin {
 pub struct StatSystems;
 
 /// Something hurt a player: take `amount` of its health.
-#[derive(Message, Debug, Clone, Copy, PartialEq)]
+#[derive(Message, Debug, Clone, PartialEq)]
 pub struct Damage {
     pub target: Entity,
     pub amount: f32,
@@ -80,20 +91,24 @@ pub struct Damage {
 }
 
 /// What took a player's health, which says how they died.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Reflect, Debug, Clone, PartialEq, Eq)]
 pub enum DamageCause {
     /// Landing too hard.
     Fall,
     /// A server command (`health`).
     Command,
+    /// A mod's stat at none: its `at_none.death`, with `{player}` for the
+    /// player's name.
+    Stat(String),
 }
 
 impl DamageCause {
     /// How someone called `name` died of it, to tell everyone.
-    pub fn death_message(self, name: &str) -> String {
+    pub fn death_message(&self, name: &str) -> String {
         match self {
             DamageCause::Fall => format!("{name} hit the ground too hard"),
             DamageCause::Command => format!("{name} died"),
+            DamageCause::Stat(death) => death.replace("{player}", name),
         }
     }
 }
@@ -112,7 +127,7 @@ impl Dead {
 }
 
 /// When a player was last hurt, and by what.
-#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[derive(Component, Reflect, Debug, Clone, Default)]
 #[reflect(Component)]
 pub struct Hurt {
     /// Seconds since they were last hurt (or since they joined).
@@ -136,10 +151,63 @@ impl Hurt {
 
 /// Every player has stats (full, unless `inventory::player` gives them
 /// what they were saved with), and a fall and a hurt to keep track of.
-fn give_stats(add: On<Add<Player>>, mut commands: Commands) {
-    commands
-        .entity(add.entity)
-        .insert_if_new((Stats::default(), Fall::default(), Hurt::default()));
+fn give_stats(add: On<Add<Player>>, mut commands: Commands, content: Res<Content>) {
+    commands.entity(add.entity).insert_if_new((
+        Stats::new(&content),
+        Fall::default(),
+        Hurt::default(),
+    ));
+}
+
+/// Once each [`STAT_TICK`], each survival player's mod stats change by
+/// their rate, and those at none hurt them as they say.
+fn tick_stats(
+    time: Res<Time>,
+    content: Res<Content>,
+    mut since: Local<f32>,
+    mut players: Query<(Entity, &mut Stats, Option<&GameMode>), Without<Dead>>,
+    mut damage: MessageWriter<Damage>,
+) {
+    *since += time.delta_secs();
+    let mut ticks = 0;
+    while *since >= STAT_TICK {
+        *since -= STAT_TICK;
+        ticks += 1;
+    }
+    if ticks == 0 || content.stats.is_empty() {
+        return;
+    }
+    for (entity, mut stats, mode) in &mut players {
+        if mode.is_none_or(|mode| mode.is_creative()) {
+            continue;
+        }
+        for kind in &content.stats {
+            let Some(stat) = stats.bypass_change_detection().get_mut(&kind.id) else {
+                continue;
+            };
+            let mut hurt = 0.0;
+            let before = *stat;
+            for _ in 0..ticks {
+                stat.change(kind.rate * STAT_TICK);
+                if stat.value <= 0.0
+                    && let Some(at_none) = &kind.at_none
+                {
+                    hurt += at_none.damage * STAT_TICK;
+                }
+            }
+            let changed = *stat != before;
+            if changed {
+                stats.set_changed();
+            }
+            if hurt > 0.0 {
+                damage.write(Damage {
+                    target: entity,
+                    amount: hurt,
+                    cause: DamageCause::Stat(kind.at_none.as_ref().unwrap().death.clone()),
+                });
+            }
+        }
+    }
 }
 
 /// Takes the health damage says from survival players who are alive.
@@ -147,12 +215,13 @@ fn take_damage(
     mut damage: MessageReader<Damage>,
     mut players: Query<(&mut Stats, &mut Hurt, Option<&GameMode>), Without<Dead>>,
 ) {
-    for &Damage {
+    for Damage {
         target,
         amount,
         cause,
     } in damage.read()
     {
+        let (target, amount) = (*target, *amount);
         let Ok((mut stats, mut hurt, mode)) = players.get_mut(target) else {
             continue;
         };
@@ -160,8 +229,8 @@ fn take_damage(
         if mode.is_none_or(|mode| mode.is_creative()) || amount <= 0.0 {
             continue;
         }
-        stats.get_mut(StatKind::Health).change(-amount);
-        *hurt = Hurt::by(cause);
+        stats.health_mut().change(-amount);
+        *hurt = Hurt::by(cause.clone());
     }
 }
 
@@ -174,7 +243,7 @@ fn regenerate(
     let dt = time.delta_secs();
     for (mut stats, mut hurt, mode) in &mut players {
         hurt.since += dt;
-        let health = stats.get(StatKind::Health);
+        let health = stats.health_stat();
         let healing = mode.is_some_and(|mode| !mode.is_creative())
             && hurt.since >= REGEN_DELAY
             && health.value < health.max;
@@ -189,7 +258,7 @@ fn regenerate(
             gained += REGEN_AMOUNT;
         }
         if gained > 0.0 {
-            stats.get_mut(StatKind::Health).change(gained);
+            stats.health_mut().change(gained);
         }
     }
 }
@@ -207,7 +276,8 @@ fn die(
         let name = name.map_or("A player", Name::as_str);
         let text = hurt
             .cause
-            .unwrap_or(DamageCause::Command)
+            .as_ref()
+            .unwrap_or(&DamageCause::Command)
             .death_message(name);
         info!("{text}");
         let line = ChatLine {
@@ -278,7 +348,7 @@ pub fn set_health(world: &mut World, player: Entity, value: f32) -> Result<f32, 
     let mut stats = entity
         .get_mut::<Stats>()
         .ok_or("health: the player has no stats")?;
-    let health = stats.get_mut(StatKind::Health);
+    let health = stats.health_mut();
     let before = health.value;
     health.change(value - before);
     let now = health.value;
@@ -298,7 +368,7 @@ pub fn report_health(world: &World, player: Entity) -> Result<String, String> {
     let health = entity
         .get::<Stats>()
         .ok_or("health: the player has no stats")?
-        .get(StatKind::Health);
+        .health_stat();
     let dead = if entity.contains::<Dead>() {
         " (dead)"
     } else {
@@ -329,6 +399,7 @@ mod tests {
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 100,
             )))
+            .insert_resource(defaria_core::content::fixture().clone())
             .add_plugins(StatsPlugin);
         let (client, server) = link();
         let player = app
@@ -453,8 +524,8 @@ mod tests {
     fn a_player_who_joins_dead_is_shown_it() {
         let (mut app, player, mut client) = app();
         client.receive();
-        let mut stats = Stats::default();
-        stats.get_mut(StatKind::Health).value = 0.0;
+        let mut stats = Stats::new(defaria_core::content::fixture());
+        stats.health_mut().value = 0.0;
         let world = app.world_mut();
         world
             .entity_mut(player)
@@ -466,6 +537,61 @@ mod tests {
             !(sent.iter()).any(|message| matches!(message, ServerMessage::Chat(_))),
             "{sent:?}"
         );
+    }
+
+    fn hunger(app: &App, player: Entity) -> f32 {
+        let stats = app.world().get::<Stats>(player).unwrap();
+        stats.get("fixture:hunger").unwrap().value
+    }
+
+    /// A mod's stat (the fixture's hunger: 100, -0.05 a second, at none
+    /// 1 health a second) changes by its rate once a second, in survival
+    /// only; at none it hurts, and can kill, saying how.
+    #[test]
+    fn a_mods_stat_changes_at_its_rate_and_hurts_at_none() {
+        let (mut app, player, mut client) = app();
+        client.receive();
+        for _ in 0..9 {
+            app.update();
+        }
+        assert_eq!(hunger(&app, player), 100.0, "not a second yet");
+        let sent = |client: &mut ClientLink| {
+            (client.receive().iter())
+                .filter(|message| matches!(message, ServerMessage::Stats(_)))
+                .count()
+        };
+        assert_eq!(sent(&mut client), 0, "nothing changed, nothing sent");
+        for _ in 0..20 {
+            app.update();
+        }
+        assert!((hunger(&app, player) - 99.9).abs() < 1e-4);
+        assert_eq!(sent(&mut client), 2, "once a second");
+
+        *app.world_mut().get_mut::<GameMode>(player).unwrap() = GameMode::Creative;
+        for _ in 0..20 {
+            app.update();
+        }
+        assert!(
+            (hunger(&app, player) - 99.9).abs() < 1e-4,
+            "not in creative"
+        );
+        *app.world_mut().get_mut::<GameMode>(player).unwrap() = GameMode::Survival;
+
+        let mut stats = app.world_mut().get_mut::<Stats>(player).unwrap();
+        stats.get_mut("fixture:hunger").unwrap().value = 0.0;
+        stats.health_mut().value = 2.5;
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(health(&app, player), 0.5, "1 a second at none");
+        assert!(app.world().get::<Dead>(player).is_none());
+        client.receive();
+        for _ in 0..10 {
+            app.update();
+        }
+        assert!(app.world().get::<Dead>(player).is_some());
+        let died = ServerMessage::Died("Ada starved".into());
+        assert!(client.receive().contains(&died));
     }
 
     #[test]

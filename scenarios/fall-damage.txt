@@ -2,7 +2,8 @@
 # takes 15 of 100 health (three a block past the five that are safe),
 # which the bar above the hotbar shows, with a red flash. A fall of
 # forty kills: the death screen says how, and Respawn brings the player
-# back on the ground where players start, whole.
+# back on the ground where players start, whole. The test mods' hunger
+# (a stat from `stats/`) has its bar beside health.
 # Run: cargo headless scenarios/fall-damage.txt
 mods test-mods                   # the engine's test content
 camera 41.5 102.62 41.5 0 -20    # where the platform will be
