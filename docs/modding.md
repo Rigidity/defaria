@@ -1392,6 +1392,7 @@ machine does with what it holds.
   },
   // ...model and textures as for any block
   machine: {
+    facing: "facing",              // the property its front goes by
     ports: [
       { faces: ["back"], network: "electric", role: "consume" },
       { faces: ["up"], network: "item", role: "input", slots: "input" },

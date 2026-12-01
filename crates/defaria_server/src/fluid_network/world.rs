@@ -28,11 +28,6 @@ pub const PUMP_REACH: usize = 64;
 /// reaches.
 pub const PUMP_DISTANCE: i32 = 8;
 
-/// The side a machine state faces, by the property its `facing` names.
-pub fn front(content: &Content, state: BlockState) -> Option<Direction> {
-    content.state(state).machine.as_ref()?.front
-}
-
 /// Draws up to `want` of fluid from the world into `tank`: from the voxel
 /// at `pos` (in front of the pump), and from the fluid reached from it
 /// through fluid and air, no higher than it, up to [`PUMP_REACH`] voxels

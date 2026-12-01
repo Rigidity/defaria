@@ -366,7 +366,10 @@ fn pond_and_pump(app: &mut App) -> (IVec3, IVec3) {
     );
     let pump = IVec3::new(0, Y, 2);
     let east = state("fixture:pump", &[("facing", "east")]);
-    assert_eq!(world::front(fixture(), east), Some(Direction::East));
+    assert_eq!(
+        fixture().machine(east).unwrap().front,
+        Some(Direction::East)
+    );
     let tank = IVec3::new(-1, Y + 2, 2);
     set(
         app,
@@ -1351,4 +1354,30 @@ fn random_edits_unloads_saves_and_restarts_keep_every_drop() {
         run(&mut app, 0.1);
         check(&mut app, lost_before, step, what);
     }
+}
+
+/// A gauge shows the tank it names, not the machine's first.
+#[test]
+fn a_gauge_shows_the_tank_it_names() {
+    let content = defaria_core::testing::test_content(&[(
+        "blocks/vat.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+             properties: { fill: ["0", "1", "2"] },
+             machine: { tanks: { a: { capacity: 4 }, b: { capacity: 4 } }, gauge: { tank: "b", level: "fill" } } }"#,
+    )]);
+    let empty = content.default_state("test:vat").unwrap();
+    let mut first = tank(4000);
+    first.fill(LAVA, 4000);
+    let mut second = tank(4000);
+    // The first tank full shows nothing: the gauge is on the second.
+    assert_eq!(
+        gauge::showing(&content, empty, &[first.clone(), second.clone()]),
+        empty
+    );
+    second.fill(LAVA, 1000);
+    let shown = gauge::showing(&content, empty, &[first, second]);
+    assert_eq!(
+        shown,
+        content.block_state("test:vat", &[("fill", "1")]).unwrap()
+    );
 }
