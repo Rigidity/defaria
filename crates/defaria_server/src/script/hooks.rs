@@ -333,8 +333,12 @@ pub(super) enum Hook {
         face: Direction,
     },
     RandomTick(IVec3),
-    /// Its scheduled tick came due (see [`schedule`](super::schedule)).
-    Scheduled(IVec3),
+    /// Its scheduled tick, due at world tick `due`, came due (see
+    /// [`schedule`](super::schedule)).
+    Scheduled {
+        pos: IVec3,
+        due: u64,
+    },
 }
 
 /// The most block hooks that wait at once. Past that, new ones are
@@ -549,20 +553,29 @@ pub(super) fn run_block_hook(
         Hook::Broken { pos, before } => (pos, ON_BROKEN, Some(before)),
         Hook::NeighbourChanged { pos, .. } => (pos, ON_NEIGHBOUR_CHANGED, None),
         Hook::RandomTick(pos) => (pos, ON_RANDOM_TICK, None),
-        Hook::Scheduled(pos) => (pos, ON_SCHEDULED, None),
+        Hook::Scheduled { pos, .. } => (pos, ON_SCHEDULED, None),
     };
     let Some(state) = state.or_else(|| world.get(pos)) else {
         return true;
     };
-    let Some(script) = index.block_hook(&world.content, state, name) else {
-        return true;
-    };
-    if name != ON_BROKEN
+    let script = index.block_hook(&world.content, state, name);
+    if script.is_some()
+        && name != ON_BROKEN
         && world.content.block_of(state).has_block_entity()
         && !world.has_block_entity(pos)
     {
         return false;
     }
+    // A scheduled tick runs once, and only while it's still the voxel's:
+    // not if the voxel became another block or asked for another since.
+    if let Hook::Scheduled { due, .. } = hook
+        && !world.take_scheduled(pos, due)
+    {
+        return true;
+    }
+    let Some(script) = script else {
+        return true;
+    };
     // A machine's hooks get its machine handle; a broken one's, the
     // block that's there now.
     let machine = name != ON_BROKEN && world.content.machine(state).is_some();
@@ -586,7 +599,7 @@ pub(super) fn run_block_hook(
                 Ok((block(lua)?, face.name()))
             })
         }
-        Hook::Placed(_) | Hook::RandomTick(_) | Hook::Scheduled(_) => {
+        Hook::Placed(_) | Hook::RandomTick(_) | Hook::Scheduled { .. } => {
             world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, _| {
                 block(lua)
             })

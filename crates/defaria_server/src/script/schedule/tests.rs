@@ -48,6 +48,8 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     test_mods(&[
         ("blocks/timer.json5", &lamp.replace("SCRIPT", "timer")),
         ("blocks/bad.json5", &lamp.replace("SCRIPT", "bad")),
+        ("blocks/swapper.json5", &lamp.replace("SCRIPT", "swapper")),
+        ("scripts/swapper.luau", SWAPPER),
         ("scripts/timer.luau", TIMER),
         ("scripts/bad.luau", BAD),
     ])
@@ -244,4 +246,44 @@ fn app_with_bad_use() -> App {
         .resource_mut::<ScriptRuntime>()
         .enable(Caller::Block(AT));
     app
+}
+
+const SWAPPER: &str = r#"
+-- Asks for a tick, then becomes a timer in the same hook: the tick was
+-- the swapper's, so the timer doesn't get it.
+function on_use(block)
+    block:schedule(7)
+    block:set("test:timer")
+end
+"#;
+
+#[test]
+fn a_tick_asked_for_before_the_block_changes_is_dropped() {
+    let mut app = app();
+    set(&mut app, AT, state("test:swapper", &[]));
+    frames(&mut app, 3);
+    app.world_mut().write_message(BlockUsed {
+        pos: AT,
+        player: None,
+    });
+    frames(&mut app, 3);
+    // The timer placed asked for its own, from its `on_placed`.
+    assert_eq!(get(&mut app, AT), state("test:timer", &[]));
+    assert_eq!(scheduled(&mut app), [(AT, 105)]);
+}
+
+#[test]
+fn a_tick_waiting_for_its_hook_is_still_saved() {
+    let mut app = app();
+    set(&mut app, AT, state("test:timer", &[]));
+    frames(&mut app, 3);
+    // No hooks run at all: the due tick waits.
+    app.world_mut().resource_mut::<HookSettings>().max_per_tick = 0;
+    at_tick(&mut app, 105);
+    assert_eq!(get(&mut app, AT), state("test:timer", &[]));
+    assert_eq!(scheduled(&mut app), [(AT, 105)]);
+    app.world_mut().resource_mut::<HookSettings>().max_per_tick = 1024;
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, AT), lit());
+    assert!(scheduled(&mut app).is_empty());
 }

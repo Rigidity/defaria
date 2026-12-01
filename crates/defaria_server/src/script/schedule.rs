@@ -11,11 +11,14 @@
 //! `docs/world-format.md`). [`ScheduleQueue`] orders them by when
 //! they're due, across the loaded chunks.
 //!
-//! What a hook asks for waits in [`ScheduleRequests`] until the next
-//! tick's [`HookSystems::Collect`], which first drops the ticks of voxels
-//! that became other blocks, then adds the requests, then queues the
-//! hooks of those that are due, which run with the other block hooks,
-//! within their budget. A tick that came due while its chunk was
+//! `block:schedule` puts a tick in its chunk's [`ScheduledTicks`] at
+//! once, for the block in the voxel then (`ScriptWorld`). Each tick's
+//! [`HookSystems::Collect`] first drops the ticks of voxels that became
+//! other blocks since, then queues the hooks of those that are due, which
+//! run with the other block hooks, within their budget; a tick stays in
+//! its chunk, saved with it, until its hook runs and takes it
+//! (`ScriptWorld::take_scheduled`), so none is lost to a chunk unloading
+//! or the game saving while it waits. A tick that came due while its chunk was
 //! unloaded runs once the chunk loads, with no catch-up of the time it
 //! missed (see "Scheduled ticks" in `docs/decisions.md`).
 
@@ -38,13 +41,12 @@ pub const MAX_TICKS: u64 = 1 << 31;
 
 pub(super) fn plugin(app: &mut App) {
     app.register_type::<ScheduledTicks>()
-        .init_resource::<ScheduleRequests>()
         .init_resource::<ScheduleQueue>()
         .add_message::<ChunkEdited>()
         .add_observer(load_scheduled)
         .add_systems(
             FixedUpdate,
-            (drop_replaced, add_requests, queue_due)
+            (drop_replaced, queue_due)
                 .chain()
                 // After the edits, uses and random ticks, so the queue's
                 // order is fixed.
@@ -75,16 +77,22 @@ pub struct ScheduledTicks(pub HashMap<u16, Scheduled>);
 #[derive(Resource, Debug, Default)]
 pub struct ScheduleQueue(BTreeSet<(u64, [i32; 3])>);
 
-/// What hooks asked for since the last tick, in order: each a voxel, the
-/// world tick it's due at and the block it's for.
-#[derive(Resource, Debug, Default)]
-pub struct ScheduleRequests(Vec<(IVec3, Scheduled)>);
+impl ScheduledTicks {
+    /// Puts `tick` in the voxel at `pos` (`local` in this chunk),
+    /// replacing its last, and queues it.
+    pub fn put(&mut self, queue: &mut ScheduleQueue, pos: IVec3, local: IVec3, tick: Scheduled) {
+        self.0.insert(Chunk::index_of(local) as u16, tick);
+        queue.0.insert((tick.due, pos.to_array()));
+    }
 
-impl ScheduleRequests {
-    /// Asks for the block `block` at `pos` to get its `on_scheduled` at
-    /// world tick `due`.
-    pub fn push(&mut self, pos: IVec3, due: u64, block: usize) {
-        self.0.push((pos, Scheduled { due, block }));
+    /// Takes the voxel's tick at `local` if it's the one due at `due`.
+    pub fn take(&mut self, local: IVec3, due: u64) -> bool {
+        let index = Chunk::index_of(local) as u16;
+        let taken = self.0.get(&index).is_some_and(|tick| tick.due == due);
+        if taken {
+            self.0.remove(&index);
+        }
+        taken
     }
 }
 
@@ -143,33 +151,15 @@ fn drop_replaced(
     }
 }
 
-/// Adds the ticks hooks asked for, each replacing the voxel's last.
-fn add_requests(
-    mut requests: ResMut<ScheduleRequests>,
-    map: Res<ChunkMap>,
-    mut chunks: Query<&mut ScheduledTicks>,
-    mut queue: ResMut<ScheduleQueue>,
-    mut edited: MessageWriter<ChunkEdited>,
-) {
-    for (pos, tick) in requests.0.drain(..) {
-        let Some((mut ticks, index)) = entry(&map, &mut chunks, pos) else {
-            continue;
-        };
-        ticks.0.insert(index, tick);
-        queue.0.insert((tick.due, pos.to_array()));
-        edited.write(ChunkEdited { pos });
-    }
-}
-
-/// Queues the hooks of the ticks that are due, earliest first, and
-/// forgets them: a block that wants another asks again.
+/// Queues the hooks of the ticks that are due, earliest first. Each
+/// stays in its chunk (and is saved with it) until its hook runs, which
+/// takes it: a block that wants another asks again.
 fn queue_due(
     time: Res<WorldTime>,
     map: Res<ChunkMap>,
-    mut chunks: Query<&mut ScheduledTicks>,
+    chunks: Query<&ScheduledTicks>,
     mut queue: ResMut<ScheduleQueue>,
     mut pending: ResMut<PendingHooks>,
-    mut edited: MessageWriter<ChunkEdited>,
 ) {
     while let Some(&(due, pos)) = queue.0.first() {
         if due > time.ticks {
@@ -177,16 +167,16 @@ fn queue_due(
         }
         queue.0.pop_first();
         let pos = IVec3::from_array(pos);
-        let Some((mut ticks, index)) = entry(&map, &mut chunks, pos) else {
+        let (coord, local) = ChunkCoord::split(pos);
+        let Some(ticks) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
             // Unloaded: queued again if it loads.
             continue;
         };
+        let index = Chunk::index_of(local) as u16;
         if ticks.0.get(&index).is_none_or(|tick| tick.due != due) {
             continue;
         }
-        ticks.0.remove(&index);
-        edited.write(ChunkEdited { pos });
-        pending.push(Hook::Scheduled(pos));
+        pending.push(Hook::Scheduled { pos, due });
     }
 }
 

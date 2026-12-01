@@ -10,11 +10,14 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Scope, Table, Value};
 
 use super::value::table_from_lua;
-use crate::script::schedule::{MAX_TICKS, ScheduleRequests};
 use crate::{
     block_entity::{BlockData, BlockEntities},
     machine::Ports,
     network::{Networks, energy::EnergyReport},
+};
+use crate::{
+    script::schedule::{MAX_TICKS, ScheduleQueue, Scheduled, ScheduledTicks},
+    streaming::ChunkEdited,
 };
 use defaria_core::{
     content::{BlockState, Content},
@@ -56,9 +59,13 @@ pub struct ScriptWorld<'w, 's> {
     machines: Query<'w, 's, MachineParts>,
     networks: Option<Res<'w, Networks>>,
     report: Option<ResMut<'w, EnergyReport>>,
+    /// Loaded chunks' scheduled ticks, which `block:schedule` adds to and
+    /// running one takes from.
+    schedules: Query<'w, 's, &'static mut ScheduledTicks>,
     /// Left out in apps with no scheduled ticks, such as some tests:
     /// `block:schedule` is an error there.
-    schedule: Option<ResMut<'w, ScheduleRequests>>,
+    schedule_queue: Option<ResMut<'w, ScheduleQueue>>,
+    edited: Option<ResMut<'w, Messages<ChunkEdited>>>,
 }
 
 impl<'w, 's> ScriptWorld<'w, 's> {
@@ -117,7 +124,9 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             machines,
             networks,
             report,
-            schedule,
+            schedules,
+            schedule_queue,
+            edited,
         } = self;
         WorldCall(RefCell::new(Call {
             content,
@@ -130,7 +139,9 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             machines,
             networks: networks.as_deref(),
             report: report.as_deref_mut(),
-            schedule: schedule.as_deref_mut(),
+            schedules,
+            schedule_queue: schedule_queue.as_deref_mut(),
+            edited: edited.as_deref_mut(),
             origin,
             tables: Vec::new(),
             generate: 0,
@@ -140,6 +151,23 @@ impl<'w, 's> ScriptWorld<'w, 's> {
     /// The block state at `pos`, if it's loaded.
     pub fn get(&self, pos: IVec3) -> Option<BlockState> {
         self.voxels.get(pos)
+    }
+
+    /// Takes the scheduled tick of the voxel at `pos` that's due at
+    /// `due`, for its hook to run: false if it's gone (the voxel became
+    /// another block) or been replaced, so the hook shouldn't.
+    pub fn take_scheduled(&mut self, pos: IVec3, due: u64) -> bool {
+        let (coord, local) = ChunkCoord::split(pos);
+        let Some(mut ticks) =
+            (self.map.get(coord)).and_then(|chunk| self.schedules.get_mut(chunk).ok())
+        else {
+            return false;
+        };
+        let taken = ticks.take(local, due);
+        if taken && let Some(edited) = self.edited.as_deref_mut() {
+            edited.write(ChunkEdited { pos });
+        }
+        taken
     }
 
     /// Whether the voxel at `pos` has its block entity yet. One placed
@@ -201,7 +229,9 @@ pub(super) struct Call<'a, 'w, 's> {
     pub(super) machines: &'a mut Query<'w, 's, MachineParts>,
     pub(super) networks: Option<&'a Networks>,
     pub(super) report: Option<&'a mut EnergyReport>,
-    schedule: Option<&'a mut ScheduleRequests>,
+    schedules: &'a mut Query<'w, 's, &'static mut ScheduledTicks>,
+    schedule_queue: Option<&'a mut ScheduleQueue>,
+    edited: Option<&'a mut Messages<ChunkEdited>>,
     pub(super) origin: Option<IVec3>,
     /// The `data` tables handed out, to save when the hook returns.
     tables: Vec<(IVec3, Table)>,
@@ -305,11 +335,21 @@ impl Call<'_, '_, '_> {
                         "`schedule` takes a whole number of ticks, 1 to {MAX_TICKS}"
                     ))
                 })?;
-                let requests = self
-                    .schedule
-                    .as_deref_mut()
-                    .ok_or_else(|| mlua::Error::runtime("this world has no scheduled ticks"))?;
-                requests.push(pos, self.time + ticks as u64, info.block);
+                let tick = Scheduled {
+                    due: self.time + ticks as u64,
+                    block: info.block,
+                };
+                let (coord, local) = ChunkCoord::split(pos);
+                let (Some(queue), Some(mut ticks)) = (
+                    self.schedule_queue.as_deref_mut(),
+                    (self.map.get(coord)).and_then(|chunk| self.schedules.get_mut(chunk).ok()),
+                ) else {
+                    return Err(mlua::Error::runtime("this world has no scheduled ticks"));
+                };
+                ticks.put(queue, pos, local, tick);
+                if let Some(edited) = self.edited.as_deref_mut() {
+                    edited.write(ChunkEdited { pos });
+                }
                 Value::Boolean(true)
             }
             _ => unreachable!("{op:?} is a read or a machine's"),
