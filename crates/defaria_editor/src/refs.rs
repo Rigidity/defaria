@@ -208,41 +208,7 @@ impl RefIndex {
             else {
                 continue;
             };
-            let mut found = Vec::new();
-            references(
-                Node::root(schema.as_value()),
-                &value,
-                &mut |kind, path, text, key| {
-                    let mut reference = Use {
-                        file: file.clone(),
-                        path: path.to_vec(),
-                        text: text.to_string(),
-                        kind,
-                        span: None,
-                        key,
-                        patch: false,
-                    };
-                    // A block a shape makes names the shape and a block.
-                    let shaped = matches!(kind, RefKind::Def(DefKind::Blocks | DefKind::Items));
-                    match shaped_parts(text).filter(|_| shaped) {
-                        Some((shape, block)) => {
-                            let span = |part: &str| {
-                                let start = part.as_ptr() as usize - text.as_ptr() as usize;
-                                Some((start, start + part.len()))
-                            };
-                            found.push(Use {
-                                kind: RefKind::Def(DefKind::Shapes),
-                                span: span(shape),
-                                ..reference.clone()
-                            });
-                            reference.kind = RefKind::Def(DefKind::Blocks);
-                            reference.span = span(block);
-                            found.push(reference);
-                        }
-                        None => found.push(reference),
-                    }
-                },
-            );
+            let found = uses_in(&file, Node::root(schema.as_value()), &value);
             for reference in found {
                 match index.resolve(reference.kind, reference.name(), &resolve_in) {
                     Resolved::Found(target) => {
@@ -315,6 +281,43 @@ impl RefIndex {
         let (_, name) = RefKind::of_path(&file.path)?;
         Some(format!("{}:{name}", self.namespaces.get(&file.module)?))
     }
+}
+
+/// Every reference in `value`, the contents of `file` (written to
+/// `schema`): a block a shape makes (`stairs(stone)`) is a use of its
+/// shape and of its block, each of its part of the text.
+pub fn uses_in(file: &FileRef, schema: Node, value: &Json) -> Vec<Use> {
+    let mut found = Vec::new();
+    references(schema, value, &mut |kind, path, text, key| {
+        let mut reference = Use {
+            file: file.clone(),
+            path: path.to_vec(),
+            text: text.to_string(),
+            kind,
+            span: None,
+            key,
+            patch: false,
+        };
+        let shaped = matches!(kind, RefKind::Def(DefKind::Blocks | DefKind::Items));
+        match shaped_parts(text).filter(|_| shaped) {
+            Some((shape, block)) => {
+                let span = |part: &str| {
+                    let start = part.as_ptr() as usize - text.as_ptr() as usize;
+                    Some((start, start + part.len()))
+                };
+                found.push(Use {
+                    kind: RefKind::Def(DefKind::Shapes),
+                    span: span(shape),
+                    ..reference.clone()
+                });
+                reference.kind = RefKind::Def(DefKind::Blocks);
+                reference.span = span(block);
+                found.push(reference);
+            }
+            None => found.push(reference),
+        }
+    });
+    found
 }
 
 /// Calls `found` with each reference in `value` (written to `schema`): its

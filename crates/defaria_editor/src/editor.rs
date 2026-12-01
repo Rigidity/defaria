@@ -777,13 +777,31 @@ impl Editor {
             } else {
                 doc.edit(|value| value.set(&reference.path, Json::String(text)))?;
             }
-            // Its history names what isn't there any more: undoing any of
-            // it would break the reference again (a rename isn't undone
-            // file by file), so it starts afresh.
-            doc.undo.clear();
-            doc.redo.clear();
             if !touched.contains(&reference.file) {
                 touched.push(reference.file.clone());
+            }
+        }
+        // Every open file's history is renamed too, so undo or redo never
+        // brings the old name back, though the file names it no more.
+        for (doc_file, doc) in self.docs.iter_mut() {
+            let Some(schema) = Editor::schema_of(doc_file) else {
+                continue;
+            };
+            for snapshot in doc.undo.iter_mut().chain(doc.redo.iter_mut()) {
+                let found = crate::refs::uses_in(doc_file, Node::root(schema.as_value()), snapshot);
+                for reference in found.iter().rev() {
+                    let names_it = reference.kind == kind
+                        && index.resolve(reference.kind, reference.name(), &doc_file.module)
+                            == crate::refs::Resolved::Found(file.clone());
+                    if names_it {
+                        let text = reference.renamed(new_name, &namespace);
+                        let _ = if reference.key {
+                            snapshot.rename(&reference.path, &text)
+                        } else {
+                            snapshot.set(&reference.path, Json::String(text))
+                        };
+                    }
+                }
             }
         }
         if self.is_dirty(&renamed) && !touched.contains(&renamed) {
@@ -1102,10 +1120,37 @@ mod tests {
         assert!(!root.join("fixture/stats/thirst.json5").exists());
         editor.undo();
         editor.save(&ration_file).unwrap();
+        // A file whose history names it, though it no longer does: its
+        // undo comes back renamed too.
+        let tuft = FileRef::new("fixture", "items/tuft.json5");
+        editor.open(&tuft).unwrap();
+        editor
+            .set(
+                &parse_path(".food"),
+                Json::parse("{ feeds: { hunger: 2 } }").unwrap(),
+            )
+            .unwrap();
+        editor.remove(&parse_path(".food")).unwrap();
+        editor.save(&tuft).unwrap();
         editor.rename(&hunger, "appetite").unwrap();
-        // The ration's history named hunger: it's gone, so undo can't
-        // bring the old name back.
-        assert!(!editor.docs[&ration_file].can_undo());
+        editor.open(&tuft).unwrap();
+        assert!(editor.undo());
+        let fed = editor.docs[&tuft]
+            .value
+            .as_ref()
+            .unwrap()
+            .at(&parse_path(".food.feeds.appetite"));
+        assert!(fed.is_some(), "{:?}", editor.docs[&tuft].value);
+        // The ration's own history (the rename's rewrite, and before it)
+        // names appetite as well.
+        editor.open(&ration_file).unwrap();
+        while editor.undo() {
+            let value = editor.docs[&ration_file].value.clone().unwrap();
+            assert!(
+                value.at(&parse_path(".food.feeds.hunger")).is_none(),
+                "{value:?}"
+            );
+        }
         let ration = fs::read_to_string(root.join("fixture/items/ration.json5")).unwrap();
         assert!(ration.contains("appetite: 30"), "{ration}");
         let errors = crate::check::check(&editor.project, &[]);
