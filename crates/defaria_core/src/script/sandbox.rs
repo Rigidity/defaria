@@ -270,6 +270,8 @@ pub(super) fn new_state(
             require(lua, &sources, &id)
         })?,
     )?;
+    super::api::add_lazy_globals(&lua, &globals)?;
+    lua.set_app_data(super::api::ScriptMod(scripts.id.clone()));
     // The same random numbers every run, so headless runs repeat.
     lua.load("math.randomseed(0)").exec()?;
     lua.set_named_registry_value(ENVS, lua.create_table()?)?;

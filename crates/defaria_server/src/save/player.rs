@@ -27,7 +27,7 @@ use defaria_core::{
 /// container (`fluid` on a stack); 3 moved the file to `players/<id>.json5`
 /// and added the name and position; 4 added which way they looked; 5
 /// added their stats.
-pub const PLAYER_FORMAT: u32 = 5;
+pub const PLAYER_FORMAT: u32 = 6;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -63,6 +63,9 @@ pub struct PlayerFile {
     /// At no health they're dead, and join dead.
     #[serde(default)]
     pub stats: std::collections::BTreeMap<StatKind, f32>,
+    /// What mods' scripts keep for them (`player.data`), by mod id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub script_data: std::collections::BTreeMap<String, crate::script::storage::Table>,
 }
 
 /// Where a saved player was: their feet, whether they were flying and
@@ -221,6 +224,7 @@ impl ItemNames {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use defaria_core::block_entity::Value;
     use defaria_core::{content::fixture, testing::temp_folder};
 
     #[test]
@@ -264,6 +268,19 @@ mod tests {
                 fluid: None,
             }],
             stats: [(StatKind::Health, 42.5)].into(),
+            script_data: [(
+                "quests".to_string(),
+                [
+                    ("found".to_string(), Value::Int(2)),
+                    ("ratio".to_string(), Value::Float(0.5)),
+                    (
+                        "clues".to_string(),
+                        Value::List(vec![Value::Text("x".into())]),
+                    ),
+                ]
+                .into(),
+            )]
+            .into(),
         };
         write(&folder, id, &file).unwrap();
         assert_eq!(read(&folder, id), Ok(Some(file)));

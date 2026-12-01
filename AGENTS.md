@@ -798,7 +798,9 @@ relative path.
   `on_neighbour_changed`; the names of every hook are
   `defaria_core::script::hook`) and `random_tick.rs` gives
   blocks random ticks, `schedule.rs` the ticks they ask for
-  (`block:schedule`, saved with the chunk); `using.rs` is the steps of a use (see
+  (`block:schedule`, saved with the chunk), `storage.rs` what
+  scripts keep beyond blocks' `data` (each mod's `storage`, in the
+  world's `storage.json5`, and `player.data`, in the player's file); `using.rs` is the steps of a use (see
   `use_action`) for scripted blocks and items (after every block use);
   `message.rs` runs `on_message` for what clients send and sends what
   the server's scripts send. `crates/defaria_client/src/script.rs`: the

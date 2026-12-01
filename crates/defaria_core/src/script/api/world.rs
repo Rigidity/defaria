@@ -55,6 +55,8 @@ pub enum Op {
     Fluid,
     Time,
     Schedule,
+    Storage,
+    PlayerData,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
@@ -76,7 +78,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 31] = [
+    const ALL: [Op; 33] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -92,6 +94,8 @@ impl Op {
         Op::Fluid,
         Op::Time,
         Op::Schedule,
+        Op::Storage,
+        Op::PlayerData,
         Op::Active,
         Op::SetActive,
         Op::Ports,
@@ -117,7 +121,11 @@ impl Op {
 
     /// Whether [`read`] answers it: what every side can do.
     pub fn is_read(self) -> bool {
-        !self.is_machine() && !matches!(self, Op::SetState | Op::Set | Op::Data | Op::Schedule)
+        !self.is_machine()
+            && !matches!(
+                self,
+                Op::SetState | Op::Set | Op::Data | Op::Schedule | Op::Storage | Op::PlayerData
+            )
     }
 
     /// What a script calls it, for errors.
@@ -127,6 +135,8 @@ impl Op {
             Op::Set => "block:set",
             Op::Data => "block.data",
             Op::Schedule => "block:schedule",
+            Op::Storage => "storage",
+            Op::PlayerData => "player.data",
             _ => "a machine's handle",
         }
     }
@@ -158,6 +168,30 @@ pub fn world_op(
         }
     };
     function.call((serial, op as u8, pos.x, pos.y, pos.z, args))
+}
+
+/// The id of the mod whose scripts a Lua state runs, as its app data:
+/// whose `storage` and `player.data` a call reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptMod(pub String);
+
+/// Makes `storage` a global of `globals`: the running call's mod's
+/// saved table (see [`Op::Storage`]), looked up when it's read, and nil
+/// outside a hook (as a script loads). Only a missing global reaches it,
+/// so the others cost nothing more.
+pub(crate) fn add_lazy_globals(lua: &Lua, globals: &Table) -> mlua::Result<()> {
+    let meta = lua.create_table()?;
+    meta.raw_set(
+        "__index",
+        lua.create_function(|lua, (_, key): (Value, Value)| {
+            let is_storage = matches!(&key, Value::String(key) if key.as_bytes() == b"storage");
+            if !is_storage || lua.app_data_ref::<CallWorld>().is_none() {
+                return Ok(Value::Nil);
+            }
+            world_op(lua, current_serial(lua), Op::Storage, IVec3::ZERO, ())
+        })?,
+    )?;
+    globals.set_metatable(Some(meta))
 }
 
 /// The serial of the call running in `lua`, for a new handle.
@@ -343,7 +377,8 @@ where
         let dispatch = |lua: &Lua, op: Op, pos: IVec3, args: MultiValue| {
             if op.is_read() {
                 read(lua, view, op, pos, args)
-            } else if op == Op::Data {
+            } else if matches!(op, Op::Data | Op::Storage | Op::PlayerData) {
+                // Kept on the server.
                 Ok(Value::Nil)
             } else {
                 Err(mlua::Error::runtime(format!(

@@ -20,7 +20,7 @@ use defaria_core::{
     content::{Content, Direction, ItemState},
     game_mode::GameMode,
     identity::PlayerId,
-    script::api::BlockRef,
+    script::api::{BlockRef, Op, current_serial, world_op},
 };
 
 /// The handle a hook on the block at `pos` gets: a [`MachineRef`] for a
@@ -53,9 +53,27 @@ pub struct PlayerView {
 /// `player` as a table: `id` (what `net.send` sends to), `pos` and
 /// `look` (vectors), `mode` (`"creative"` or `"survival"`), `sneaking`,
 /// and `target` (the block they look at, a handle, or nil) with `face`,
-/// the face of it they look at.
+/// the face of it they look at. Its `data`, their saved table for the
+/// running mod, is looked up when it's read, through the call's world.
 pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
     let table = lua.create_table()?;
+    if let Some(id) = player.id {
+        let serial = current_serial(lua);
+        let id = id.to_string();
+        let meta = lua.create_table()?;
+        meta.raw_set(
+            "__index",
+            lua.create_function(
+                move |lua, (_, key): (mlua::Value, mlua::Value)| match &key {
+                    mlua::Value::String(key) if key.as_bytes() == b"data" => {
+                        world_op(lua, serial, Op::PlayerData, IVec3::ZERO, id.as_str())
+                    }
+                    _ => Ok(mlua::Value::Nil),
+                },
+            )?,
+        )?;
+        table.set_metatable(Some(meta))?;
+    }
     // 64 hex digits.
     table.raw_set("id", player.id.map(|id| id.to_string()))?;
     let v = |v: Vec3| mlua::Vector::new(v.x, v.y, v.z);

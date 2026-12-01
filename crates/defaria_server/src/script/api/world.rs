@@ -16,9 +16,13 @@ use crate::{
     network::{Networks, energy::EnergyReport},
 };
 use crate::{
-    script::schedule::{MAX_TICKS, ScheduleQueue, Scheduled, ScheduledTicks},
+    script::{
+        schedule::{MAX_TICKS, ScheduleQueue, Scheduled, ScheduledTicks},
+        storage::{PlayerScriptData, ScriptStorage},
+    },
     streaming::ChunkEdited,
 };
+use defaria_core::identity::PlayerId;
 use defaria_core::{
     content::{BlockState, Content},
     day::WorldTime,
@@ -26,7 +30,7 @@ use defaria_core::{
     machine::{EnergyBuffer, MachineActive, Slots, Tanks},
     script::{
         CallError, Caller, ScriptRuntime,
-        api::{Op, WorldView, read, table_to_lua, with_world},
+        api::{Op, ScriptMod, WorldView, read, table_to_lua, with_world},
     },
     world::{ChunkCoord, ChunkMap, VoxelFluid, Voxels},
 };
@@ -66,6 +70,11 @@ pub struct ScriptWorld<'w, 's> {
     /// `block:schedule` is an error there.
     schedule_queue: Option<ResMut<'w, ScheduleQueue>>,
     edited: Option<ResMut<'w, Messages<ChunkEdited>>>,
+    /// Each mod's `storage`; left out in apps with none, such as some
+    /// tests, where `storage` is nil.
+    storage: Option<ResMut<'w, ScriptStorage>>,
+    /// Players' `player.data`.
+    players: Query<'w, 's, (&'static PlayerId, &'static mut PlayerScriptData)>,
 }
 
 impl<'w, 's> ScriptWorld<'w, 's> {
@@ -127,6 +136,8 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             schedules,
             schedule_queue,
             edited,
+            storage,
+            players,
         } = self;
         WorldCall(RefCell::new(Call {
             content,
@@ -142,6 +153,8 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             schedules,
             schedule_queue: schedule_queue.as_deref_mut(),
             edited: edited.as_deref_mut(),
+            storage: storage.as_deref_mut(),
+            players,
             origin,
             tables: Vec::new(),
             generate: 0,
@@ -216,6 +229,17 @@ impl WorldCall<'_, '_, '_> {
     }
 }
 
+/// Where a table a call handed out is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kept {
+    /// The `data` of the block entity at a position.
+    Block(IVec3),
+    /// A mod's `storage`.
+    Storage(String),
+    /// A player's `data` for a mod.
+    Player(PlayerId, String),
+}
+
 /// One call's view of the world.
 pub(super) struct Call<'a, 'w, 's> {
     pub(super) content: &'a Content,
@@ -232,9 +256,12 @@ pub(super) struct Call<'a, 'w, 's> {
     schedules: &'a mut Query<'w, 's, &'static mut ScheduledTicks>,
     schedule_queue: Option<&'a mut ScheduleQueue>,
     edited: Option<&'a mut Messages<ChunkEdited>>,
+    storage: Option<&'a mut ScriptStorage>,
+    players: &'a mut Query<'w, 's, (&'static PlayerId, &'static mut PlayerScriptData)>,
     pub(super) origin: Option<IVec3>,
-    /// The `data` tables handed out, to save when the hook returns.
-    tables: Vec<(IVec3, Table)>,
+    /// The tables handed out to keep (blocks' `data`, `storage`,
+    /// `player.data`), to save when the hook returns.
+    tables: Vec<(Kept, Table)>,
     /// What the origin's machine may still make in this call.
     pub(super) generate: u64,
 }
@@ -246,6 +273,14 @@ impl Call<'_, '_, '_> {
         }
         if op.is_read() {
             return read(lua, self, op, pos, args);
+        }
+        match op {
+            Op::Storage => return self.storage_table(lua),
+            Op::PlayerData => {
+                let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
+                return self.player_table(lua, &id);
+            }
+            _ => {}
         }
         let mut args = args.into_iter();
         let mut arg = move || args.next().unwrap_or(Value::Nil);
@@ -317,7 +352,7 @@ impl Call<'_, '_, '_> {
                         content.block_of(state).id
                     )));
                 } else {
-                    self.tables.retain(|(at, _)| *at != pos);
+                    self.tables.retain(|(at, _)| *at != Kept::Block(pos));
                     Value::Boolean(self.voxels.set(pos, after) && after != state)
                 }
             }
@@ -365,8 +400,8 @@ impl Call<'_, '_, '_> {
     /// The `data` table of the block entity at `pos`, the same one each
     /// time in a call. `None` if it has no [`BlockData`].
     fn data_table(&mut self, lua: &Lua, pos: IVec3) -> mlua::Result<Option<Table>> {
-        if let Some((_, table)) = self.tables.iter().find(|(at, _)| *at == pos) {
-            return Ok(Some(table.clone()));
+        if let Some(table) = self.kept(&Kept::Block(pos)) {
+            return Ok(Some(table));
         }
         let Some(data) = self
             .block_entities
@@ -382,8 +417,56 @@ impl Call<'_, '_, '_> {
             Self::set_readonly_deep(&table)?;
             return Ok(Some(table));
         }
-        self.tables.push((pos, table.clone()));
+        self.tables.push((Kept::Block(pos), table.clone()));
         Ok(Some(table))
+    }
+
+    /// The table handed out for `kept` already in this call, if any.
+    fn kept(&self, kept: &Kept) -> Option<Table> {
+        (self.tables.iter())
+            .find(|(at, _)| at == kept)
+            .map(|(_, table)| table.clone())
+    }
+
+    /// The running mod's `storage`, the same table each time in a call,
+    /// or nil in a world without any.
+    fn storage_table(&mut self, lua: &Lua) -> mlua::Result<Value> {
+        let Some(mod_id) = lua.app_data_ref::<ScriptMod>().map(|m| m.0.clone()) else {
+            return Ok(Value::Nil);
+        };
+        let kept = Kept::Storage(mod_id.clone());
+        if let Some(table) = self.kept(&kept) {
+            return Ok(Value::Table(table));
+        }
+        let Some(storage) = self.storage.as_deref() else {
+            return Ok(Value::Nil);
+        };
+        let empty = default();
+        let table = table_to_lua(lua, storage.0.get(&mod_id).unwrap_or(&empty))?;
+        self.tables.push((kept, table.clone()));
+        Ok(Value::Table(table))
+    }
+
+    /// Player `id`'s `data` for the running mod, the same table each time
+    /// in a call, or nil if they aren't playing.
+    fn player_table(&mut self, lua: &Lua, id: &str) -> mlua::Result<Value> {
+        let Some(mod_id) = lua.app_data_ref::<ScriptMod>().map(|m| m.0.clone()) else {
+            return Ok(Value::Nil);
+        };
+        let Ok(id) = id.parse::<PlayerId>() else {
+            return Ok(Value::Nil);
+        };
+        let kept = Kept::Player(id, mod_id.clone());
+        if let Some(table) = self.kept(&kept) {
+            return Ok(Value::Table(table));
+        }
+        let Some((_, data)) = self.players.iter().find(|(player, _)| **player == id) else {
+            return Ok(Value::Nil);
+        };
+        let empty = default();
+        let table = table_to_lua(lua, data.0.get(&mod_id).unwrap_or(&empty))?;
+        self.tables.push((kept, table.clone()));
+        Ok(Value::Table(table))
     }
 
     /// The tables in a `data` table, and it, made read-only.
@@ -402,21 +485,57 @@ impl Call<'_, '_, '_> {
     fn save_data(&mut self) -> mlua::Result<()> {
         let saved = std::mem::take(&mut self.tables)
             .into_iter()
-            .map(|(pos, table)| Ok((pos, table_from_lua(&table)?)))
+            .map(|(kept, table)| {
+                let what = match kept {
+                    Kept::Block(_) => "data",
+                    Kept::Storage(_) => "storage",
+                    Kept::Player(..) => "player.data",
+                };
+                Ok((kept, table_from_lua(&table, what)?))
+            })
             .collect::<mlua::Result<Vec<_>>>()?;
-        for (pos, entries) in saved {
-            let Some(mut data) = self
-                .block_entities
-                .get(pos)
-                .and_then(|entity| self.data.get_mut(entity).ok())
-            else {
-                continue;
-            };
-            if data.0 != entries {
-                data.0 = entries;
+        for (kept, entries) in saved {
+            match kept {
+                Kept::Block(pos) => {
+                    let Some(mut data) = self
+                        .block_entities
+                        .get(pos)
+                        .and_then(|entity| self.data.get_mut(entity).ok())
+                    else {
+                        continue;
+                    };
+                    if data.0 != entries {
+                        data.0 = entries;
+                    }
+                }
+                Kept::Storage(mod_id) => {
+                    if let Some(storage) = self.storage.as_deref_mut() {
+                        keep(&mut storage.0, mod_id, entries);
+                    }
+                }
+                Kept::Player(id, mod_id) => {
+                    let player = self.players.iter_mut().find(|(player, _)| **player == id);
+                    if let Some((_, mut data)) = player {
+                        keep(&mut data.0, mod_id, entries);
+                    }
+                }
             }
         }
         Ok(())
+    }
+}
+
+/// Keeps `entries` as `mod_id`'s, where it changed; an empty table is no
+/// entry.
+fn keep(
+    tables: &mut std::collections::BTreeMap<String, crate::script::storage::Table>,
+    mod_id: String,
+    entries: crate::script::storage::Table,
+) {
+    if entries.is_empty() {
+        tables.remove(&mod_id);
+    } else if tables.get(&mod_id) != Some(&entries) {
+        tables.insert(mod_id, entries);
     }
 }
 

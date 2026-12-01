@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// How deep lists and tables can nest in a plain value: a saved one
 /// deeper is an error when it's read, so damaged data can't overflow the
@@ -19,7 +19,11 @@ pub const MAX_DEPTH: usize = 32;
 
 /// A plain value. In mod files it's written as JSON5: `true`, `3`, `0.5`,
 /// `"text"`, `[...]` or `{ key: ... }`.
-#[derive(Reflect, Deserialize, Debug, Clone)]
+///
+/// Saved as JSON5 (a script's `storage` and `player.data`), a float with
+/// no fraction comes back an integer; a script's numbers are made so
+/// anyway (`script::api::from_lua`).
+#[derive(Reflect, Serialize, Deserialize, Debug, Clone)]
 #[serde(untagged)]
 pub enum Value {
     Bool(bool),
