@@ -38,6 +38,14 @@ pub enum ServerCommand {
         count: u32,
         fluid: Option<(String, f32)>,
     },
+    /// Save a box of the world (its corners, min and max) as a structure
+    /// of a mod, by name.
+    Structure {
+        min: IVec3,
+        max: IVec3,
+        mod_id: String,
+        name: String,
+    },
     /// Put the player's eyes here.
     Teleport(Vec3),
     /// Keep the chunks within `radius` chunks (every way) of a place
@@ -97,6 +105,7 @@ pub fn box_volume(min: IVec3, max: IVec3) -> u64 {
 /// What `help` says.
 pub const HELP: &str = "commands: \
 fill <x0 y0 z0 x1 y1 z1> <block>, \
+structure <x0 y0 z0 x1 y1 z1> <mod> <name>, \
 pour <x y z> <fluid> <amount>, \
 put <x y z> <slot group or tank> <amount> <item or fluid>, \
 hotbar <slot 1-9> <item>, \
@@ -111,6 +120,7 @@ save, stop, list, say <text>, op <player>, deop <player>, help";
 /// own lines from these.
 pub const NAMES: &[&str] = &[
     "fill",
+    "structure",
     "pour",
     "put",
     "hotbar",
@@ -174,6 +184,16 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
                 min,
                 max,
                 block: args[6].to_string(),
+            }
+        }
+        "structure" => {
+            expect(8)?;
+            let (min, max) = parse_sized_box(&args[..6])?;
+            ServerCommand::Structure {
+                min,
+                max,
+                mod_id: args[6].to_string(),
+                name: args[7].to_string(),
             }
         }
         "pour" => {
@@ -466,6 +486,15 @@ mod tests {
                     radius: 2,
                 },
             ),
+            (
+                "structure 5 6 7 1 2 3 fixture hut",
+                ServerCommand::Structure {
+                    min: IVec3::new(1, 2, 3),
+                    max: IVec3::new(5, 6, 7),
+                    mod_id: "fixture".into(),
+                    name: "hut".into(),
+                },
+            ),
             ("health", ServerCommand::Health(None)),
             ("health 42.5", ServerCommand::Health(Some(42.5))),
             (
@@ -551,6 +580,8 @@ mod tests {
             "loader 1 2 3 -1",
             "loader 1 2 3 9",
             "loader 1 2 1e30 2",
+            "structure 1 2 3 4 5 6 fixture",
+            "structure 0 0 0 2000000000 0 0 fixture hut",
             "health -1",
             "health 1 2",
             "health lots",

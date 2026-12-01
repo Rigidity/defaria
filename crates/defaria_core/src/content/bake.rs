@@ -90,6 +90,7 @@ struct Defs {
     items: Vec<Def<ItemDef>>,
     recipes: Vec<Def<RecipeDef>>,
     reactions: Vec<Def<ReactionDef>>,
+    structures: Vec<Def<StructureDef>>,
     features: Vec<Def<FeatureDef>>,
     planets: Vec<Def<PlanetDef>>,
     kits: Vec<Def<KitDef>>,
@@ -237,6 +238,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         recipes: Vec::new(),
         reactions: Vec::new(),
         features: BTreeMap::new(),
+        structures: BTreeMap::new(),
         planets: Vec::new(),
         world_planet: 0,
         crack_sets,
@@ -389,6 +391,14 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         let result = bake_reaction(&def.id, &def.namespace, &def.def, &content)
             .and_then(|reaction| content.add_reaction(reaction));
         report(&def.file, result);
+    }
+    for def in &defs.structures {
+        match super::structure::bake_structure(&def.id, &def.def, &def.namespace, &content) {
+            Ok(structure) => {
+                content.structures.insert(def.id.clone(), structure);
+            }
+            Err(error) => report(&def.file, Err(error)),
+        }
     }
     for def in &defs.features {
         match bake_feature(&def.id, &def.def, &def.namespace, &content) {

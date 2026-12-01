@@ -11,11 +11,11 @@ use bevy::prelude::*;
 
 use super::{
     BlockState, Content, block_state,
-    feature::{Feature, Tree},
+    feature::{Feature, StructureFeature, Tree},
     qualify,
     schema::{
         CellsDef, FeatureChoiceDef, GrowDef, KnotDef, PlacementDef, PlanetDef, RingDef, StateDef,
-        SurfaceDef,
+        StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
@@ -30,6 +30,8 @@ pub const MAX_HEIGHT: f32 = 1_048_576.0;
 pub const MAX_DEPTH: u32 = 1024;
 /// The largest a cell trees grow in may be, in blocks.
 pub const MAX_CELL: i32 = 64;
+/// The largest a cell structures stand in may be, in blocks.
+pub const MAX_STRUCTURE_CELL: i32 = 1024;
 
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +50,19 @@ pub struct Planet {
     pub cover: Option<Cover>,
     pub shape: Shape,
     pub trees: Option<Trees>,
+    pub structures: Option<Structures>,
+}
+
+/// Where a planet's structures stand: in square cells `cell` blocks
+/// across, at most one a cell, with a chance, picked by weight (all 1
+/// for now).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Structures {
+    pub cell: i32,
+    /// In thousandths.
+    pub per_thousand: u64,
+    /// At least one, each with a weight of at least 1.
+    pub place: Vec<(StructureFeature, u64)>,
 }
 
 /// What a planet's ground is made of, from the top down.
@@ -257,7 +272,7 @@ pub fn bake_planet(
         cliff: height("shape.cliff", s.cliff)?,
         calm: s.calm.map(|calm| ring("shape.calm", calm)).transpose()?,
     };
-    let (mut cover, mut trees) = (None, None);
+    let (mut cover, mut trees, mut structures) = (None, None, None);
     for (i, placed) in def.features.iter().enumerate() {
         let at = |error: String| format!("`features` {}: {error}", i + 1);
         match &placed.placement {
@@ -283,6 +298,28 @@ pub fn bake_planet(
                     ));
                 };
                 trees = Some(bake_trees(cells, grow, namespace, content).map_err(at)?);
+            }
+            PlacementDef::Structures(placement) => {
+                if structures.is_some() {
+                    return Err(at(
+                        "the generator places one `structures` placement for now".into(),
+                    ));
+                }
+                let ids: Vec<&str> = match &placed.feature {
+                    FeatureChoiceDef::One(id) => vec![id.as_str()],
+                    FeatureChoiceDef::Choices(choices) => {
+                        if choices.iter().any(|c| c.from.is_some() || c.to.is_some()) {
+                            return Err(at(
+                                "a `structures` placement picks among its features evenly: \
+                                 leave out `from` and `to`"
+                                    .into(),
+                            ));
+                        }
+                        choices.iter().map(|c| c.feature.as_str()).collect()
+                    }
+                };
+                structures =
+                    Some(bake_structures(placement, &ids, namespace, content).map_err(at)?);
             }
         }
     }
@@ -315,6 +352,50 @@ pub fn bake_planet(
         cover,
         shape,
         trees,
+        structures,
+    })
+}
+
+/// A `structures` placement of `structure` features `ids`, picked evenly.
+fn bake_structures(
+    def: &StructuresPlacementDef,
+    ids: &[&str],
+    namespace: &str,
+    content: &Content,
+) -> Result<Structures, String> {
+    if !(0.0..=1.0).contains(&def.chance) {
+        return Err(format!("`chance` of {}: it's 0 to 1", def.chance));
+    }
+    if ids.is_empty() {
+        return Err("`feature` is an empty list".into());
+    }
+    let place = (ids.iter().enumerate())
+        .map(|(i, feature)| {
+            let at = |error: String| format!("`feature` {}: {error}", i + 1);
+            let id = qualify(feature, namespace).map_err(at)?;
+            let feature = match content.feature(&id) {
+                Some(Feature::Structure(feature)) => feature.clone(),
+                Some(_) => return Err(at(format!("`{id}` isn't a structure feature"))),
+                None => return Err(at(format!("no feature `{id}`"))),
+            };
+            Ok((feature, 1))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let widest = (place.iter())
+        .map(|(feature, _)| feature.structure.size.x.max(feature.structure.size.z))
+        .max()
+        .unwrap_or(0);
+    let cell = def.cell as i32;
+    if cell < widest || cell > MAX_STRUCTURE_CELL {
+        return Err(format!(
+            "`cell` of {cell}: it's from the widest structure ({widest}) to \
+             {MAX_STRUCTURE_CELL}"
+        ));
+    }
+    Ok(Structures {
+        cell,
+        per_thousand: (def.chance * 1000.0).round() as u64,
+        place,
     })
 }
 
@@ -730,6 +811,44 @@ mod tests {
             );
             // The fixture's still stands.
             assert_eq!(content.planet().unwrap().id, "fixture:home");
+        }
+    }
+
+    /// A `structures` placement places its structure features, picked
+    /// evenly; a feature that isn't a structure, a cell narrower than the
+    /// widest structure, or picks by noise are errors.
+    #[test]
+    fn a_structures_placement_places_structure_features() {
+        // The fixture's planet, a `structures` placement added to its own.
+        let structures = |feature: &str, cell: u32| {
+            planet_with("    rock", r#"{ block: "fixture:stone" }"#).replacen(
+                "  features: [\n",
+                &format!(
+                    "  features: [\n    {{ feature: {feature}, placement: {{ type: \"structures\", \
+                     cell: {cell}, chance: 0.5 }} }},\n"
+                ),
+                1,
+            )
+        };
+        let mut content = load(&structures(r#""fixture:hut""#, 64));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content.set_planet("test:mine").unwrap();
+        let placed = content.planet().unwrap().structures.as_ref().unwrap();
+        assert_eq!((placed.cell, placed.per_thousand), (64, 500));
+        assert_eq!(placed.place[0].0.id, "fixture:hut");
+        for (bad, says) in [
+            (
+                structures(r#""fixture:oak""#, 64),
+                "isn't a structure feature",
+            ),
+            (structures(r#""fixture:hut""#, 3), "the widest structure"),
+            (
+                structures(r#"[{ feature: "fixture:hut", to: 0.5 }]"#, 64),
+                "evenly",
+            ),
+        ] {
+            let errors = load(&bad).errors.join("\n");
+            assert!(errors.contains(says), "{errors}");
         }
     }
 }

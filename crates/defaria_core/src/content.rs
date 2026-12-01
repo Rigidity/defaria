@@ -47,6 +47,7 @@ pub mod schema;
 mod sky;
 pub(crate) mod stat;
 mod state_name;
+pub mod structure;
 mod support;
 pub mod watch;
 
@@ -58,7 +59,7 @@ pub use bake::MAX_TILES;
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
 pub use drops::ItemOutput;
-pub use feature::{Crown, Feature, Top, Tree, TreeForm};
+pub use feature::{Crown, Feature, StructureFeature, Top, Tree, TreeForm};
 pub use kit::Kit;
 pub use machine::{
     Emits, EnergySpec, FluidMover, Gauge, ItemFilter, MAX_SLOTS, Machine, MachinePort,
@@ -69,13 +70,16 @@ pub use next::vines;
 pub use next::{Around, NextPart, NextRule, Target};
 use palette::Palette;
 pub use place::Placement;
-pub use planet::{Cover, Ground, Grow, Knot, MAX_HEIGHT, Noise, Planet, Ring, Sea, Shape, Trees};
+pub use planet::{
+    Cover, Ground, Grow, Knot, MAX_HEIGHT, Noise, Planet, Ring, Sea, Shape, Structures, Trees,
+};
 pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use sky::{MAX_DAY, Sky, SkyColors};
 pub use stat::{Activity, AtNone, Food, Heals, StatKind};
 pub use state_name::StateName;
+pub use structure::Structure;
 pub use support::{Support, SupportBy, SupportSide};
 
 /// The mods folder, relative to `assets/`.
@@ -952,6 +956,8 @@ pub struct Content {
     pub reactions: Vec<Reaction>,
     /// Terrain features, by id, which planets name.
     pub features: BTreeMap<String, Feature>,
+    /// Saved boxes of blocks, by id, which structure features place.
+    pub structures: BTreeMap<String, Structure>,
     /// The planets, in load order. The world is on the one its
     /// `world.json5` names ([`Self::planet`], [`Self::set_planet`]).
     pub planets: Vec<Planet>,
@@ -1326,7 +1332,7 @@ pub fn check_namespace(id: &str) -> Result<(), String> {
 
 /// Checks the name part of an id: like a mod id, plus `-`, `.` and `/`
 /// between path segments.
-pub(crate) fn check_name(name: &str) -> Result<(), String> {
+pub fn check_name(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name.split('/').all(|segment| {
             !segment.is_empty()

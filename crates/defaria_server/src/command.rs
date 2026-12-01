@@ -307,6 +307,17 @@ fn execute(
                 format!("gave {count} of {item}")
             }
         }
+        ServerCommand::Structure {
+            min,
+            max,
+            mod_id,
+            name,
+        } => {
+            let path = world
+                .run_system_cached_with(scene::save_structure, (min, max, mod_id, name))
+                .map_err(|error| error.to_string())??;
+            format!("saved the structure to {path}")
+        }
         ServerCommand::Teleport(eyes) => {
             let player = source.player("tp")?;
             scene::teleport(world, player, eyes)?;

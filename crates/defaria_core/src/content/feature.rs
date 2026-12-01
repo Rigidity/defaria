@@ -1,7 +1,8 @@
 //! Terrain features as content: `features/<name>.json5`, things the
 //! terrain generator puts in a planet's world, which its planet file names
-//! (see "Features" in `docs/modding.md`). Trees, for now; the server's
-//! `worldgen::trees` grows them.
+//! (see "Features" in `docs/modding.md`): trees, which the server's
+//! `worldgen::trees` grows, and structures, which `worldgen::structures`
+//! places.
 
 use super::{
     BlockState, Content, block_state,
@@ -21,6 +22,17 @@ pub enum Feature {
     Tree(Tree),
     /// One block state, placed on the ground.
     Block(BlockState),
+    Structure(StructureFeature),
+}
+
+/// A structure feature: which structure, how far into the ground and
+/// whether it's turned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructureFeature {
+    pub id: String,
+    pub structure: std::sync::Arc<super::Structure>,
+    pub sink: i32,
+    pub turn: bool,
 }
 
 /// A tree feature: what it's made of and the forms it grows in.
@@ -103,6 +115,25 @@ pub fn bake_feature(
         FeatureDef::Tree(tree) => bake_tree(id, tree, namespace, content).map(Feature::Tree),
         FeatureDef::Block(state) => {
             block_state(&state.block, &state.properties, namespace, content).map(Feature::Block)
+        }
+        FeatureDef::Structure(def) => {
+            let structure_id = super::qualify(&def.structure, namespace)?;
+            let structure = content
+                .structure(&structure_id)
+                .ok_or_else(|| format!("`structure`: no structure `{structure_id}`"))?;
+            let sink = i32::try_from(def.sink).unwrap_or(i32::MAX);
+            if sink >= structure.size.y {
+                return Err(format!(
+                    "`sink` of {sink}: the structure is only {} tall",
+                    structure.size.y
+                ));
+            }
+            Ok(Feature::Structure(StructureFeature {
+                id: id.into(),
+                structure: std::sync::Arc::new(structure.clone()),
+                sink,
+                turn: def.turn,
+            }))
         }
     }
 }

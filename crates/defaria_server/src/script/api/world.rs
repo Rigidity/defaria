@@ -480,6 +480,11 @@ impl Call<'_, '_, '_> {
                 (blocks, Some(tree.log))
             }
             defaria_core::content::Feature::Block(state) => (vec![(pos, *state)], None),
+            defaria_core::content::Feature::Structure(_) => {
+                return Err(mlua::Error::runtime(format!(
+                    "`{id}` is a structure, which scripts can't place yet"
+                )));
+            }
         };
         charge_steps(lua, blocks.len() as u64)?;
         if let Some((_, state)) =

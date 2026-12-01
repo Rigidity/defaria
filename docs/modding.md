@@ -28,8 +28,9 @@ assets/mods/<folder>/
   networks/          kinds of network conduits form
   recipes/           what recipes take and make, and who makes them
   reactions/         what fluids do where they meet
-  features/          things the terrain generator puts in the world: blocks and trees
+  features/          things the terrain generator puts in the world: blocks, trees and structures
   planets/           worlds: their ground, seas, land, sky, and the features they place
+  structures/        saved boxes of blocks that structure features place
   kits/              what a new player starts with
   cracks/            the cracks drawn on a block being mined
   stats/             survival stats beside health
@@ -2188,9 +2189,12 @@ saying where, by its `type`:
 - **`cells`**: trees, one to a cell of a grid where noise says so (see
   [Trees](#trees)). Its `feature` is a list of trees to choose among,
   each `{ feature, from, to }`.
+- **`structures`**: `structure` features, at most one to a cell of a
+  grid, standing on the ground (see [Structures](#structures)).
 
-For now the generator places one `surface` feature and one `cells`
-placement on a planet; more of either is an error. Ore veins (#306)
+For now the generator places one `surface` feature, one `cells`
+placement and one `structures` placement on a planet; more of any is
+an error. Ore veins (#306)
 will add a placement by depth.
 
 ### Days and the sky
@@ -2325,7 +2329,7 @@ nothing goes into the ground or the sea.
 
 `features/<name>.json5`: something the terrain generator puts in the
 world, which a planet places (see [Placing features](#placing-features)),
-by its `type`: a `block`, or a `tree`.
+by its `type`: a `block`, a `tree`, or a `structure` (see [Structures](#structures)).
 
 ```json5
 // features/tuft.json5: a block state, as a planet's ground names them
@@ -2365,6 +2369,85 @@ Each tree grows in one of its `forms`, picked by `weight` (1 or more,
 `top` is what's on top of the trunk: `none` (the default), `cross`
 (five leaves level with the top) or `spire` (the cross and a leaf on
 it). The trunk takes the place of leaves in its way.
+
+### Structures
+
+A `structure` feature places a structure (`structures/`, below),
+standing on the ground:
+
+```json5
+// features/hut.json5
+{
+  type: "structure",
+  structure: "hut",
+  sink: 1,      // layers that go below the ground; 0 (the default) stands it on top
+  turn: true,   // turned a random number of quarter turns (the default)
+}
+```
+
+A planet places them with a `structures` placement in its `features`:
+
+```json5
+{
+  feature: [{ feature: "hut" }, { feature: "ruin" }],  // or one: feature: "hut"
+  placement: {
+    type: "structures",
+    cell: 128,    // the world is split into cells this many blocks across
+    chance: 0.25, // the chance a cell has one, 0 to 1
+  },
+}
+```
+
+Each cell has at most one structure, wholly inside it (so `cell` is at
+least the widest structure, and at most 1024), picked evenly among
+`feature`'s and placed from the world's seed: the same seed puts the
+same structures in the same places. It stands on the ground at its
+middle column, `sink` layers into it, but only where the ground is the
+top: not on bare rock, the shore or under the sea. Its blocks replace
+whatever was there, the sea's water too. Turning it turns its blocks
+with it: an `axis` of `x` or `z` swaps, and any property whose value is
+a side (`north`, `east`, `south`, `west`: a `facing`, a vertical slab's
+`half`) moves round.
+
+`structures/<name>.json5` is a box of blocks, as layers of characters,
+each character naming a block state in `key`:
+
+```json5
+// structures/hut.json5
+{
+  key: {
+    ".": "air",
+    p: "planks[wood=oak]",
+    l: "log[axis=y,wood=oak]",
+    c: "crate",
+  },
+  // Bottom up; each layer's rows run north to south, and each row's
+  // characters west to east.
+  layers: [
+    ["ppp", "ppp", "ppp"],
+    ["lpl", "pcp", "l.l"],
+  ],
+  // Optional: block entities' data, by where in the box.
+  block_entities: [
+    { at: [1, 1, 1], parts: { data: { version: 1, value: { owner: "nobody" } } } },
+  ],
+}
+```
+
+Block states are named as in a save (`log[axis=y,wood=oak]`; ids and
+material values without a mod are the structure's mod's), and `air`
+is air. A space leaves the voxel as it was (the ground, say); every
+other character must be in `key`. Each side is 1 to 48 blocks. A
+block entity's `parts` are as a chunk saves them (each part's `version`
+and `value`); a block with a block entity but none here gets a new one,
+with its block's defaults, when its chunk loads.
+
+To make one in game, build it and save it with the `structure` server
+command: `/structure <x0 y0 z0 x1 y1 z1> <mod> <name>` writes the box
+(both corners included, at most 48 a side) to
+`structures/<name>.json5` in that mod's folder, air as `.`, with the
+block entities' data. A voxel of two halves (a double slab) can't be
+saved in a structure yet.
 
 ## Kits
 

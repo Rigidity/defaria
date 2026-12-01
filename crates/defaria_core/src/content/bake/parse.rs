@@ -23,6 +23,7 @@ enum Kind {
     Items,
     Recipes,
     Reactions,
+    Structures,
     Features,
     Planets,
     Kits,
@@ -31,7 +32,7 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 15] = [
+    const ALL: [Kind; 16] = [
         Kind::Categories,
         Kind::Networks,
         Kind::Materials,
@@ -42,6 +43,7 @@ impl Kind {
         Kind::Items,
         Kind::Recipes,
         Kind::Reactions,
+        Kind::Structures,
         Kind::Features,
         Kind::Planets,
         Kind::Kits,
@@ -61,6 +63,7 @@ impl Kind {
             Kind::Items => "items",
             Kind::Recipes => "recipes",
             Kind::Reactions => "reactions",
+            Kind::Structures => "structures",
             Kind::Features => "features",
             Kind::Planets => "planets",
             Kind::Kits => "kits",
@@ -260,6 +263,7 @@ pub(super) fn parse_file(
         Kind::Items => push!(items),
         Kind::Recipes => push!(recipes),
         Kind::Reactions => push!(reactions),
+        Kind::Structures => push!(structures),
         Kind::Features => push!(features),
         Kind::Planets => push!(planets),
         Kind::Kits => push!(kits),
