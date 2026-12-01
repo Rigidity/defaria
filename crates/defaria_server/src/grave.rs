@@ -44,6 +44,9 @@ use defaria_core::{
 /// How far above where a player died a gravestone looks for room, if
 /// they died inside blocks.
 pub const MAX_RISE: i32 = 8;
+/// How far up out of a fluid that hurts (lava) a gravestone looks for
+/// its top, in blocks.
+pub const MAX_SURFACE: i32 = 64;
 
 pub struct GravePlugin;
 
@@ -116,24 +119,39 @@ pub struct NewGraves(HashMap<IVec3, Inventory>);
 /// fluid or a plant) on the ground below it, sinking through air and
 /// fluid; or, with no ground above the bottom of the loaded world (a
 /// fall into the void), `feet` itself. Died inside blocks, the first
-/// free voxel above, up to [`MAX_RISE`]. `None` if there's no free voxel
-/// to be found.
+/// free voxel above, up to [`MAX_RISE`]. A fluid that hurts (with a
+/// `contact`: lava) counts as ground, so it floats on its top where it
+/// can be reached, rising out of it, up to [`MAX_SURFACE`]. `None` if
+/// there's no free voxel to be found.
 pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVec3> {
     let free = |pos: IVec3| {
         voxels
             .get(pos)
             .is_some_and(|state| content.state(state).replaceable)
     };
-    let start = (0..=MAX_RISE)
+    let hurts = |pos: IVec3| {
+        (voxels.get_with_fluid(pos))
+            .and_then(|(_, fluid)| fluid)
+            .is_some_and(|fluid| content.contact(fluid.kind).is_some())
+    };
+    let mut start = (0..=MAX_RISE)
         .map(|up| feet + IVec3::Y * up)
         .find(|&pos| free(pos))?;
+    // Up out of a fluid that hurts, while there's room.
+    for _ in 0..MAX_SURFACE {
+        let above = start + IVec3::Y;
+        if !hurts(start) || !free(above) {
+            break;
+        }
+        start = above;
+    }
     // The loaded world has a bottom, so this ends.
     let mut pos = start;
     loop {
         let below = pos - IVec3::Y;
         match voxels.get(below) {
             // Ground.
-            Some(state) if !content.state(state).replaceable => return Some(pos),
+            Some(state) if !content.state(state).replaceable || hurts(below) => return Some(pos),
             Some(_) => pos = below,
             // The world below isn't loaded: no ground to be sure of.
             None => return Some(start),

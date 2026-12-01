@@ -14,22 +14,23 @@
 //!   their feet are, the sky light at their eyes, the time of day. A stat
 //!   hurts them by its own `at_none` (`stats`).
 //!
-//! Both act every [`HAZARD_TICK`], amounts being a second's, on survival
-//! players who are alive. What protects from them (gear) is still to
+//! Both are looked at every [`HAZARD_TICK`], for survival players who
+//! are alive: damage is taken then, a share of a second's, and the stats'
+//! changes are the player's [`HazardRates`], which `stats` adds to the
+//! stats' own rates as they tick. What protects from them (gear) is still to
 //! come.
 
 use bevy::{math::DVec3, prelude::*};
 
-use crate::stats::{Damage, DamageCause, Dead, StatSystems};
+use crate::stats::{Damage, DamageCause, Dead, HazardRates, StatSystems};
 use defaria_core::{
-    content::{BlockBox, Content, hazard::Contact},
+    content::{Around, BlockBox, Content, hazard::Contact},
     day::WorldTime,
     fluid::FluidView,
     game_mode::GameMode,
     light::ChunkLight,
     physics::{Aabb, Body, Shapes, WorldShapes},
     player::Player,
-    stats::Stats,
     world::{ChunkCoord, ChunkMap},
 };
 
@@ -70,26 +71,45 @@ pub fn contacts<'c>(
             found.push((block, contact));
         }
     };
+    // Whether a block of `boxes` (its collision boxes) at `pos` is
+    // touched: against its boxes, or in its voxel if it has none.
+    let touched = |pos: IVec3, boxes: &[BlockBox]| {
+        if boxes.is_empty() {
+            Aabb::of_block(pos, &BlockBox::FULL).intersects(&body)
+        } else {
+            (boxes.iter()).any(|b| Aabb::of_block(pos, b).intersects(&near))
+        }
+    };
     for x in min.x..=max.x {
         for y in min.y..=max.y {
             for z in min.z..=max.z {
                 let pos = IVec3::new(x, y, z);
-                let Some((state, fluid)) = fluids.get_with_fluid(pos) else {
+                let (coord, local) = ChunkCoord::split(pos);
+                let Some(chunk) = (fluids.map.get(coord)).and_then(|e| fluids.chunks.get(e).ok())
+                else {
                     continue;
                 };
-                let block = content.state(state).block;
-                if content.blocks[block].contact.is_some() {
-                    let boxes = shapes.shape(pos).unwrap_or_default();
-                    let touched = if boxes.is_empty() {
-                        Aabb::of_block(pos, &BlockBox::FULL).intersects(&body)
-                    } else {
-                        (boxes.iter()).any(|b| Aabb::of_block(pos, b).intersects(&near))
-                    };
-                    if touched {
-                        add(block);
+                match chunk.halves_at(local) {
+                    // Two halves: each its own, by its own box.
+                    Some(halves) => {
+                        for half in halves {
+                            if content.contact(half).is_some()
+                                && touched(pos, &content.collision(half, &Around::AIR))
+                            {
+                                add(content.state(half).block);
+                            }
+                        }
+                    }
+                    None => {
+                        let state = chunk.at(local);
+                        if content.contact(state).is_some()
+                            && touched(pos, &shapes.shape(pos).unwrap_or_default())
+                        {
+                            add(content.state(state).block);
+                        }
                     }
                 }
-                if let Some(fluid) = fluid
+                if let Some(fluid) = chunk.fluid_at(local)
                     && content.contact(fluid.kind).is_some()
                     && let Some((_, height)) = fluids.voxel(pos)
                 {
@@ -124,8 +144,18 @@ fn apply_hazards(
     fluids: FluidView,
     lights: Query<&ChunkLight>,
     mut since: Local<f32>,
-    mut players: Query<(Entity, &Body, &Player, &mut Stats, Option<&GameMode>), Without<Dead>>,
+    mut players: Query<
+        (
+            Entity,
+            &Body,
+            &Player,
+            Option<&mut HazardRates>,
+            Option<&GameMode>,
+        ),
+        Without<Dead>,
+    >,
     mut damage: MessageWriter<Damage>,
+    mut commands: Commands,
 ) {
     *since += time.delta_secs();
     let mut ticks = 0;
@@ -143,11 +173,14 @@ fn apply_hazards(
         let ticks = world_time.as_ref().map_or(0, |time| time.ticks);
         planet.sky.time_of_day(ticks as f64)
     });
-    for (entity, body, player, mut stats, mode) in &mut players {
+    for (entity, body, player, there, mode) in &mut players {
         if mode.is_none_or(|mode| mode.is_creative()) {
+            if let Some(mut there) = there {
+                there.set_if_neq(HazardRates::default());
+            }
             continue;
         }
-        let mut changes: Vec<(&str, f32)> = Vec::new();
+        let mut rates = HazardRates::default();
         for (_, contact) in contacts(&content, &shapes, &fluids, body.aabb()) {
             if contact.damage > 0.0 {
                 damage.write(Damage {
@@ -156,7 +189,9 @@ fn apply_hazards(
                     cause: DamageCause::Contact(contact.death.clone()),
                 });
             }
-            changes.extend(contact.stats.iter().map(|(id, rate)| (id.as_str(), *rate)));
+            for (id, rate) in &contact.stats {
+                rates.add(id, *rate);
+            }
         }
         if !atmosphere.is_empty() {
             let at = (body.position + DVec3::Y * player.eye_height)
@@ -165,22 +200,16 @@ fn apply_hazards(
             let light = sky_light(&fluids.map, &lights, at);
             for effect in atmosphere {
                 if effect.when.holds(body.position.y, light, time_of_day) {
-                    changes.push((&effect.stat, effect.rate));
+                    rates.add(&effect.stat, effect.rate);
                 }
             }
         }
-        if changes.is_empty() {
-            continue;
-        }
-        // Marked changed (and sent) only if one did.
-        let mut changed = false;
-        for (id, rate) in changes {
-            if let Some(stat) = stats.bypass_change_detection().get_mut(id) {
-                changed |= stat.change(rate * seconds) != 0.0;
-            }
-        }
-        if changed {
-            stats.set_changed();
+        // `stats` changes the stats by them, with their own rates, so one
+        // a hazard drains reaches none (and hurts) whatever its own rate.
+        if let Some(mut there) = there {
+            there.set_if_neq(rates);
+        } else if !rates.0.is_empty() {
+            commands.entity(entity).insert(rates);
         }
     }
 }

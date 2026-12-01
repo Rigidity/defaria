@@ -3,10 +3,17 @@ use std::time::Duration;
 use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy};
 
 use defaria_core::{
-    content::{BlockState, block, fixture, hazard::Atmosphere},
+    content::{
+        BlockState, block, fixture,
+        hazard::{Atmosphere, AtmosphereWhen},
+        slab,
+    },
+    day::WorldTime,
     net::{ClientLink, link},
     player::{Look, player},
     stats::MAX_HEALTH,
+    stats::Stats,
+    world::VoxelBlock,
     world::Voxels,
 };
 
@@ -58,8 +65,11 @@ fn set(app: &mut App, voxels: &[(IVec3, BlockState)]) {
 
 /// A survival player standing on the floor.
 fn spawn_player(app: &mut App, mode: GameMode) -> (Entity, ClientLink) {
+    spawn_at(app, mode, FEET.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
+}
+
+fn spawn_at(app: &mut App, mode: GameMode, feet: DVec3) -> (Entity, ClientLink) {
     let (client, server) = link();
-    let feet = FEET.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
     let player = app
         .world_mut()
         .spawn((
@@ -126,8 +136,7 @@ fn lava_burns_a_survival_player_in_it() {
     )));
 }
 
-/// Fluid below the body doesn't count: lava under a slab of floor, or a
-/// film too thin to reach.
+/// Lava the body doesn't reach doesn't count: a block away beside it.
 #[test]
 fn only_what_the_body_reaches_counts() {
     let content = fixture().clone();
@@ -209,4 +218,160 @@ fn the_atmosphere_changes_stats_where_it_holds() {
     // Ten a second, and hunger's own drain; not the effect high up.
     assert!((15.0..=25.0).contains(&drained), "{drained}");
     assert_eq!(stat(&app, creative, "fixture:hunger"), before);
+}
+
+/// How many kinds of contact a player at `feet` touches.
+fn touching(app: &mut App, feet: DVec3) -> usize {
+    app.world_mut()
+        .run_system_once(move |shapes: WorldShapes, fluids: FluidView| {
+            let body = Body::new(feet, defaria_core::player::SIZE, 0.0).aabb();
+            contacts(&fluids.content, &shapes, &fluids, body).len()
+        })
+        .unwrap()
+}
+
+/// Content whose `blocks` burn.
+fn burning(blocks: &[BlockState]) -> Content {
+    let mut content = fixture().clone();
+    for &state in blocks {
+        let block = content.state(state).block;
+        content.blocks[block].contact = Some(Contact {
+            damage: 2.0,
+            death: "{player} was burned".into(),
+            stats: vec![],
+        });
+    }
+    content
+}
+
+/// What counts as touching: a plant the body is in, a wall it's pressed
+/// against (not one a little way off), the halves of a voxel by their
+/// own boxes, but nothing below the floor.
+#[test]
+fn what_the_body_touches() {
+    let bottom = slab("slab(cobblestone)", "bottom");
+    let top = slab("slab(cobblestone)", "top");
+    let mut app = app(burning(&[
+        block("daisy"),
+        block("cobblestone"),
+        top,
+        block("lava"),
+    ]));
+    let on_floor = FEET.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+    // Lava under the floor: no.
+    set(&mut app, &[(FEET - IVec3::Y * 2, block("lava"))]);
+    assert_eq!(touching(&mut app, on_floor), 0);
+    // A daisy where they stand: in it.
+    set(&mut app, &[(FEET, block("daisy"))]);
+    assert_eq!(touching(&mut app, on_floor), 1);
+    set(&mut app, &[(FEET, BlockState::AIR)]);
+    // A wall to the east: pressed against it, or a little way off.
+    set(&mut app, &[(FEET + IVec3::X, block("cobblestone"))]);
+    let half_width = defaria_core::player::SIZE.x / 2.0;
+    let against = DVec3::new(f64::from(FEET.x + 1) - half_width, on_floor.y, on_floor.z);
+    assert_eq!(touching(&mut app, against), 1);
+    assert_eq!(touching(&mut app, against - DVec3::X * 0.1), 0);
+    set(&mut app, &[(FEET + IVec3::X, BlockState::AIR)]);
+    // A double slab to stand on, of a bottom that doesn't burn and a top
+    // that does: the top's.
+    let floor = FEET - IVec3::Y;
+    app.world_mut()
+        .run_system_once(move |mut world: Voxels| {
+            assert!(world.set_block(floor, VoxelBlock::Halves([bottom, top])));
+        })
+        .unwrap();
+    app.update();
+    assert_eq!(touching(&mut app, on_floor), 1);
+}
+
+/// A stat a hazard drains reaches none, and hurts, even one whose own
+/// rate brings it back: its rate and the hazard's go together.
+#[test]
+fn a_drained_stat_hurts_at_none_whatever_its_own_rate() {
+    let mut content = fixture().clone();
+    let hunger = content
+        .stats
+        .iter_mut()
+        .find(|stat| stat.id == "fixture:hunger")
+        .unwrap();
+    hunger.rate = 1.0;
+    content.planets[0].atmosphere = vec![Atmosphere {
+        stat: "fixture:hunger".into(),
+        rate: -3.0,
+        when: AtmosphereWhen::default(),
+    }];
+    let mut app = app(content);
+    let (player, _) = spawn_player(&mut app, GameMode::Survival);
+    app.world_mut()
+        .get_mut::<Stats>(player)
+        .unwrap()
+        .get_mut("fixture:hunger")
+        .unwrap()
+        .value = 3.0;
+    seconds(&mut app, 6.0);
+    assert_eq!(stat(&app, player, "fixture:hunger"), 0.0);
+    assert!(stat(&app, player, "health") < MAX_HEALTH, "starving");
+}
+
+/// Atmosphere effects by the sky light at the eyes and the time of day.
+#[test]
+fn the_atmosphere_goes_by_sky_light_and_time() {
+    let mut content = fixture().clone();
+    content.planets[0].atmosphere = vec![
+        Atmosphere {
+            stat: "fixture:hunger".into(),
+            rate: -10.0,
+            when: AtmosphereWhen {
+                sky_light: Some([0, 3]),
+                ..default()
+            },
+        },
+        Atmosphere {
+            stat: "fixture:hunger".into(),
+            rate: -100.0,
+            when: AtmosphereWhen {
+                time: Some([0.4, 0.6]),
+                ..default()
+            },
+        },
+    ];
+    let day = content.planets[0].sky.day.unwrap();
+    let mut app = app(content);
+    // Midnight: not the time the second says.
+    app.insert_resource(WorldTime { ticks: 0 });
+    let (player, _) = spawn_player(&mut app, GameMode::Survival);
+    let drained = |app: &mut App| {
+        let before = stat(app, player, "fixture:hunger");
+        seconds(app, 2.0);
+        before - stat(app, player, "fixture:hunger")
+    };
+    // In the open: neither.
+    assert!(drained(&mut app) < 1.0);
+    // Shut in: dark, the first.
+    let mut shell = vec![];
+    for x in 4..13 {
+        for y in FEET.y - 1..FEET.y + 4 {
+            for z in 4..13 {
+                let inside = (5..12).contains(&x) && (5..12).contains(&z) && y < FEET.y + 3;
+                if !inside {
+                    shell.push((IVec3::new(x, y, z), block("stone")));
+                }
+            }
+        }
+    }
+    set(&mut app, &shell);
+    for _ in 0..20 {
+        app.update();
+    }
+    let roofed = drained(&mut app);
+    assert!((15.0..=25.0).contains(&roofed), "{roofed}");
+    // Noon: the second too.
+    app.insert_resource(WorldTime { ticks: day / 2 });
+    app.world_mut()
+        .get_mut::<Stats>(player)
+        .unwrap()
+        .get_mut("fixture:hunger")
+        .unwrap()
+        .value = 100.0;
+    assert!(drained(&mut app) > 50.0);
 }
