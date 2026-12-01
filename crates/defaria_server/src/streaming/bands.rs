@@ -67,14 +67,16 @@ impl Bands {
         surface: &Arc<SurfaceTracker>,
     ) {
         let pool = AsyncComputeTaskPool::get();
+        // Bands asked again don't hold up new ones.
+        let mut unknown = self.unknown_tasks();
         for column in columns {
-            // Bands asked again don't hold up new ones.
-            if self.unknown_tasks() >= BAND_TASKS {
-                return;
-            }
             if self.known.contains_key(&column) || self.tasks.contains_key(&column) {
                 continue;
             }
+            if unknown >= BAND_TASKS {
+                return;
+            }
+            unknown += 1;
             let surface = surface.clone();
             let task = pool.spawn(async move { surface.band(column) });
             self.tasks.insert(column, task);
@@ -92,13 +94,14 @@ impl Bands {
         let pool = AsyncComputeTaskPool::get();
         let dirty: Vec<IVec2> = self.dirty.drain().collect();
         for column in columns.into_iter().chain(dirty) {
-            if !self.known.contains_key(&column) {
-                continue;
-            }
             // One at a time: a column whose land moves every frame (water
-            // flowing over it) is asked again once its last answer's in.
+            // flowing over it), or while its first answer's being worked
+            // out, is asked again once its last answer's in.
             if self.tasks.contains_key(&column) {
                 self.dirty.insert(column);
+                continue;
+            }
+            if !self.known.contains_key(&column) {
                 continue;
             }
             let surface = surface.clone();
