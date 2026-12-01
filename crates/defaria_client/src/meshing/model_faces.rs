@@ -108,12 +108,34 @@ impl FaceIndex {
     /// Where `vertex` is in its chunk, as the shader works it out: its
     /// corner of its model face in its voxel, a fluid's at its height.
     pub fn position(&self, vertex: &Vertex) -> Vec3 {
-        let mut pos = self.face(vertex.face).positions[vertex.corner as usize];
+        let face = self.face(vertex.face);
+        let mut pos = face.positions[vertex.corner as usize];
         if vertex.wrapped {
             pos.y *= vertex.height;
         }
+        let [s, t] = merged_offset(vertex);
+        pos += (face.positions[1] - face.positions[0]) * s
+            + (face.positions[3] - face.positions[0]) * t;
         vertex.voxel.as_vec3() + pos
     }
+
+    /// A vertex's texture coordinates, which run on past 1 across a merged
+    /// face (the shader wraps them).
+    pub fn uv(&self, vertex: &Vertex) -> Vec2 {
+        let face = self.face(vertex.face);
+        let [s, t] = merged_offset(vertex);
+        face.uvs[vertex.corner as usize]
+            + (face.uvs[1] - face.uvs[0]) * s
+            + (face.uvs[3] - face.uvs[0]) * t
+    }
+}
+
+/// How far a vertex of a merged face is moved along its face's first and
+/// second edges, in voxels: by the face's size there, at the far corners
+/// (see `packed`, "Merged faces"). As the shader's `vertex`.
+fn merged_offset(vertex: &Vertex) -> [f32; 2] {
+    let at = super::packed::corner_position(vertex.corner);
+    [at.x * vertex.size[0] as f32, at.y * vertex.size[1] as f32]
 }
 
 /// The model face table built from the [`Content`] now in place: the

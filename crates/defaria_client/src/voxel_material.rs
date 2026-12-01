@@ -486,7 +486,16 @@ mod tests {
                 field.word, field.offset, field.bits
             )
         });
-        for constant in constants {
+        let alternates = packed::SIZE
+            .iter()
+            .zip(["SIZE_S", "SIZE_T"])
+            .map(|(field, name)| {
+                format!(
+                    "const {name}: vec3<u32> = vec3<u32>({}u, {}u, {}u);",
+                    field.word, field.offset, field.bits
+                )
+            });
+        for constant in constants.chain(alternates) {
             assert!(
                 shader.contains(&constant),
                 "the shader doesn't declare {constant}"
@@ -532,7 +541,9 @@ mod tests {
             "local.y = local.y * f32(field(words, HEIGHT)) / HEIGHT_STEPS;",
             "let position = voxel + local;",
             "out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);",
-            "out.uv = select(vec2<f32>(model.w, faces[face].v[corner]), uv_at(normal, position), wrapped);",
+            "out.uv = select(model_uv, uv_at(normal, position), wrapped);",
+            "let model_uv = vec2<f32>(model.w, v[corner])",
+            "local += (corners[1].xyz - corners[0].xyz) * at.x * size.x + (corners[3].xyz - corners[0].xyz) * at.y * size.y;",
             "out.light = unpack4x8unorm(field(words, LIGHT)) * MAX_LIGHT;",
             ") / 255.0 * MAX_LIGHT;",
             "let model = faces[face].corners[corner];",

@@ -164,10 +164,12 @@ fn mesh(app: &App, chunk: Entity) -> Option<AssetId<Mesh>> {
     app.world().get::<Mesh3d>(chunk).map(|mesh| mesh.id())
 }
 
+/// How many voxel faces the chunk's mesh draws (merged ones a voxel at
+/// a time), four vertices each.
 fn vertices(app: &App, chunk: Entity) -> usize {
     let id = mesh(app, chunk).expect("chunk has a mesh");
     let meshes = app.world().resource::<Assets<Mesh>>();
-    meshes.get(id).unwrap().count_vertices()
+    crate::meshing::testing::voxel_faces(meshes.get(id).unwrap()) * 4
 }
 
 fn look_at(app: &mut App, from: Vec3, dir: Vec3) {

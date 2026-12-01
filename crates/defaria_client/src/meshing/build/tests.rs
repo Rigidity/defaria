@@ -50,8 +50,15 @@ fn mesh(chunk: &Chunk, outside: impl Fn(IVec3) -> BlockState) -> Mesh {
     chunk_mesh(chunk, fixture(), outside)
 }
 
+/// How many voxel faces the mesh draws, merged ones each counted once a
+/// voxel (see [`quads`] for how many quads).
 fn faces(mesh: &Mesh) -> usize {
-    assert_eq!(mesh.indices().unwrap().len(), mesh.count_vertices() / 4 * 6);
+    assert_eq!(mesh.indices().unwrap().len(), quads(mesh) * 6);
+    crate::meshing::testing::voxel_faces(mesh)
+}
+
+/// How many quads the mesh has.
+fn quads(mesh: &Mesh) -> usize {
     mesh.count_vertices() / 4
 }
 
@@ -1666,5 +1673,263 @@ fn faces_say_which_voxel_lights_them() {
     for (quad, front) in quads {
         let slab_top = quad.iter().all(|p| p.y == 5.5);
         assert_eq!(front, !slab_top, "{quad:?}");
+    }
+}
+
+/// Each quad of `mesh` facing `normal`: its corners' positions and texture
+/// coordinates, and its four corners' light.
+fn quads_facing(mesh: &Mesh, normal: IVec3) -> Vec<([Vec3; 4], [Vec2; 4], [u32; 4])> {
+    let positions = vec3s(mesh, Mesh::ATTRIBUTE_POSITION);
+    let normals = vec3s(mesh, Mesh::ATTRIBUTE_NORMAL);
+    let uvs = vec2s(mesh, Mesh::ATTRIBUTE_UV_0);
+    let Some(VertexAttributeValues::Uint32x4(lights)) = mesh.attribute(ATTRIBUTE_LIGHT) else {
+        panic!("no light attribute");
+    };
+    (0..positions.len())
+        .step_by(4)
+        .filter(|&i| normals[i] == normal.as_vec3())
+        .map(|i| {
+            (
+                std::array::from_fn(|c| positions[i + c]),
+                std::array::from_fn(|c| uvs[i + c]),
+                lights[i],
+            )
+        })
+        .collect()
+}
+
+/// A floor of stone from `min` to `max` (both included), one voxel high.
+fn floor(min: IVec3, max: IVec3) -> Vec<(IVec3, BlockState)> {
+    let mut blocks = Vec::new();
+    for x in min.x..=max.x {
+        for z in min.z..=max.z {
+            blocks.push((IVec3::new(x, min.y, z), block("stone")));
+        }
+    }
+    let _ = max.y;
+    blocks
+}
+
+/// The smallest and largest corner of a quad.
+fn extent(corners: [Vec3; 4]) -> (Vec3, Vec3) {
+    let min = corners.iter().copied().reduce(Vec3::min).unwrap();
+    let max = corners.iter().copied().reduce(Vec3::max).unwrap();
+    (min, max)
+}
+
+/// Faces of one block, lit alike all over, are merged into one quad for
+/// the top and one for the bottom, which covers them all and runs its
+/// texture on across them (the shader wraps it every voxel); the voxel
+/// faces drawn are the same. Sides stay a face a voxel, for now.
+#[test]
+fn merged_faces_cover_the_faces_they_replace() {
+    let blocks = floor(IVec3::new(2, 5, 3), IVec3::new(5, 5, 6));
+    let mesh = neighborhood(&blocks, |_| OPEN_SKY).mesh(fixture());
+    // 16 tops, 16 bottoms and four sides of four.
+    assert_eq!(faces(&mesh), 16 + 16 + 4 * 4);
+    assert_eq!(quads(&mesh), 2 + 4 * 4);
+    let tops = quads_facing(&mesh, IVec3::Y);
+    assert_eq!(tops.len(), 1);
+    let (corners, uvs, light) = tops[0];
+    assert_eq!(
+        extent(corners),
+        (Vec3::new(2.0, 6.0, 3.0), Vec3::new(6.0, 6.0, 7.0))
+    );
+    // The texture runs four times across each way.
+    let (low, high) = (
+        uvs.iter().copied().reduce(Vec2::min).unwrap(),
+        uvs.iter().copied().reduce(Vec2::max).unwrap(),
+    );
+    assert_eq!(high - low, Vec2::splat(4.0));
+    assert!(light.iter().all(|&l| l == light[0]));
+    let bottoms = quads_facing(&mesh, IVec3::NEG_Y);
+    assert_eq!(bottoms.len(), 1);
+    assert_eq!(
+        extent(bottoms[0].0),
+        (Vec3::new(2.0, 5.0, 3.0), Vec3::new(6.0, 5.0, 7.0))
+    );
+    assert_eq!(quads_facing(&mesh, IVec3::X).len(), 4);
+}
+
+/// Faces whose corners are lit differently stay apart, so smooth lighting
+/// and ambient occlusion look as they did: a dimmer voxel over the middle
+/// of a floor, and a block standing on it, leave quads of one face around
+/// them, and every quad still covering more than one face is lit evenly.
+#[test]
+fn faces_lit_differently_stay_apart() {
+    let mut blocks = floor(IVec3::new(0, 5, 0), IVec3::new(9, 5, 9));
+    blocks.push((IVec3::new(7, 6, 7), block("stone")));
+    let dim = IVec3::new(3, 6, 3);
+    let light = move |pos: IVec3| {
+        if pos == dim {
+            Light::new(6, [0; 3])
+        } else {
+            OPEN_SKY
+        }
+    };
+    let mesh = neighborhood(&blocks, light).mesh(fixture());
+    let tops = quads_facing(&mesh, IVec3::Y);
+    // Every voxel's top is drawn but the one the block stands on, and
+    // the block's own.
+    let covered: f32 = tops
+        .iter()
+        .map(|(corners, ..)| {
+            let (min, max) = extent(*corners);
+            (max - min).x * (max - min).z
+        })
+        .sum();
+    assert_eq!(covered, 100.0 - 1.0 + 1.0);
+    assert!(tops.len() > 4, "{} quads", tops.len());
+    for (corners, _, light) in &tops {
+        let (min, max) = extent(*corners);
+        if (max - min).x > 1.0 || (max - min).z > 1.0 {
+            assert!(
+                light.iter().all(|&l| l == light[0]),
+                "{corners:?}: {light:?}"
+            );
+        }
+    }
+    // The faces beside the dim voxel, whose corners it darkens, each stay
+    // a voxel wide.
+    for (corners, ..) in &tops {
+        let (min, max) = extent(*corners);
+        let touches = min.x <= 4.0 && max.x >= 3.0 && min.z <= 4.0 && max.z >= 3.0;
+        if touches && min.y == 6.0 {
+            assert_eq!(max - min, Vec3::new(1.0, 0.0, 1.0), "{corners:?}");
+        }
+    }
+}
+
+/// A chunk merges only its own faces: a floor running on into the next
+/// chunk is merged up to the border, and the face against the next
+/// chunk's block is still left out.
+#[test]
+fn merged_faces_stop_at_the_chunk_border() {
+    let mut chunk = Chunk::default();
+    for x in 10..16 {
+        for z in 0..4 {
+            chunk.set(x, 5, z, block("stone"));
+        }
+    }
+    let outside = |pos: IVec3| {
+        if pos.y == 5 && (16..20).contains(&pos.x) && (0..4).contains(&pos.z) {
+            block("stone")
+        } else {
+            BlockState::AIR
+        }
+    };
+    let mesh = mesh(&chunk, outside);
+    let tops = quads_facing(&mesh, IVec3::Y);
+    assert_eq!(tops.len(), 1);
+    assert_eq!(
+        extent(tops[0].0),
+        (Vec3::new(10.0, 6.0, 0.0), Vec3::new(16.0, 6.0, 4.0))
+    );
+    assert!(
+        quads_facing(&mesh, IVec3::X).is_empty(),
+        "culled across the border"
+    );
+    assert_eq!(faces(&mesh), 24 + 24 + 4 + 6 + 6);
+}
+
+/// A mesh's faces a voxel at a time, sorted: each quad cut into the voxel
+/// faces it covers, as its normal, its texture, its voxel square's two
+/// corners, its texture coordinates at them (wrapped to the voxel's tile)
+/// and its corners' light. A merged mesh and the same voxels unmerged
+/// give the same.
+fn voxel_faces_of(mesh: &Mesh) -> Vec<String> {
+    let positions = vec3s(mesh, Mesh::ATTRIBUTE_POSITION);
+    let normals = vec3s(mesh, Mesh::ATTRIBUTE_NORMAL);
+    let uvs = vec2s(mesh, Mesh::ATTRIBUTE_UV_0);
+    let faces = faces_of(mesh);
+    let Some(VertexAttributeValues::Uint32x4(lights)) = mesh.attribute(ATTRIBUTE_LIGHT) else {
+        panic!("no light attribute");
+    };
+    let mut out = Vec::new();
+    for i in (0..positions.len()).step_by(4) {
+        let (p0, p1, p3) = (positions[i], positions[i + 1], positions[i + 3]);
+        let (uv0, uv1, uv3) = (uvs[i], uvs[i + 1], uvs[i + 3]);
+        let (s_len, t_len) = (
+            (p1 - p0).length().round() as i32,
+            (p3 - p0).length().round() as i32,
+        );
+        let (s, t) = ((p1 - p0) / s_len as f32, (p3 - p0) / t_len as f32);
+        let (us, ut) = ((uv1 - uv0) / s_len as f32, (uv3 - uv0) / t_len as f32);
+        for a in 0..s_len {
+            for b in 0..t_len {
+                let corner = p0 + s * a as f32 + t * b as f32;
+                let far = corner + s + t;
+                let uv = uv0 + us * a as f32 + ut * b as f32;
+                let tile = |uv: Vec2| uv - (uv0 + us * a as f32 + ut * b as f32).floor();
+                out.push(format!(
+                    "{:?} {} {:?}-{:?} {:?} {:?} {:?}",
+                    normals[i],
+                    faces[i][0],
+                    corner.min(far),
+                    corner.max(far),
+                    tile(uv),
+                    tile(uv + us + ut),
+                    lights[i],
+                ));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Random chunks of stone, soil, grass and sand, with holes, light that
+/// varies and blocks standing on blocks, look the same merged as they did
+/// a face at a time: the same voxel faces, each where it was, with its
+/// texture laid the same way and lit the same, for faces of every side.
+#[test]
+fn merging_draws_the_same_faces_as_before() {
+    for seed in 1..6u32 {
+        let hash = move |pos: IVec3, salt: u32| {
+            let mut h = (pos.x as u32).wrapping_mul(73_856_093)
+                ^ (pos.y as u32).wrapping_mul(19_349_663)
+                ^ (pos.z as u32).wrapping_mul(83_492_791)
+                ^ seed.wrapping_mul(2_654_435_761)
+                ^ salt;
+            h ^= h >> 13;
+            h = h.wrapping_mul(0x5bd1_e995);
+            h ^ (h >> 15)
+        };
+        let blocks: Vec<(IVec3, BlockState)> = Chunk::positions()
+            .map(|(x, y, z)| IVec3::new(x as i32, y as i32, z as i32))
+            .filter_map(|pos| {
+                let ground = 6 + (hash(IVec3::new(pos.x / 4, 0, pos.z / 4), 1) % 4) as i32;
+                let block = match pos.y {
+                    y if y > ground => return None,
+                    y if y == ground => grass(),
+                    y if y > ground - 3 => block("soil"),
+                    _ if hash(pos, 2) % 9 == 0 => return None,
+                    _ if hash(pos, 3) % 5 == 0 => sand(),
+                    _ => block("stone"),
+                };
+                Some((pos, block))
+            })
+            .collect();
+        let light = move |pos: IVec3| {
+            if hash(pos, 4) % 7 == 0 {
+                Light::new((hash(pos, 5) % 16) as u8, [(hash(pos, 6) % 16) as u8, 0, 3])
+            } else {
+                OPEN_SKY
+            }
+        };
+        let neighborhood = neighborhood(&blocks, light);
+        let merged = neighborhood.mesh(fixture());
+        let unmerged = neighborhood.unmerged_mesh(fixture());
+        assert!(
+            quads(&merged) < quads(&unmerged),
+            "seed {seed}: {} quads merged, {} not",
+            quads(&merged),
+            quads(&unmerged)
+        );
+        assert_eq!(
+            voxel_faces_of(&merged),
+            voxel_faces_of(&unmerged),
+            "seed {seed}"
+        );
     }
 }

@@ -62,7 +62,7 @@ fn no_faces_hidden_between_chunks() {
     let total: usize = ids
         .values()
         .flatten()
-        .map(|&id| assets.get(id).unwrap().count_vertices() / 4)
+        .map(|&id| super::testing::voxel_faces(assets.get(id).unwrap()))
         .sum();
 
     // Count the exposed faces of the opaque blocks (the ground and tree

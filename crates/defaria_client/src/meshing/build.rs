@@ -8,7 +8,21 @@
 //! their neighbours (a part's `next`) where the blocks around match. It reads a [`Neighborhood`]: a copy of the
 //! chunk's blocks and light plus the one-voxel layer around it from the
 //! neighbouring chunks, so meshing never looks anything up in other chunks.
-//! Greedy meshing is the next step if vertex counts become a problem.
+//!
+//! # Merged faces
+//!
+//! Opaque full-block faces that look the same are merged into larger quads
+//! (greedy meshing): in each layer of the chunk facing each way, faces of
+//! one model face (so one texture, turned the same way) whose four corners
+//! all have the same light and ambient occlusion, the same as each other's,
+//! are joined in rows, then the rows into rectangles ([`Merger`]), for
+//! now only faces looking up or down (see `docs/decisions.md`). A face
+//! lit unevenly (a shadow's edge, a corner's occlusion) stays on its own,
+//! so smooth lighting looks as it did. The quad names its first voxel's
+//! face and its size, and the shader tiles the texture across it (see
+//! `packed`, "Merged faces"). Cut-out and translucent faces, fluids,
+//! faces that aren't a whole side of their block and double-sided ones
+//! are drawn a voxel at a time, as before.
 //!
 //! # Lighting in the mesh
 //!
@@ -469,6 +483,12 @@ impl Neighborhood {
     /// [`Content::hides`]), with ambient occlusion and light at every
     /// corner. `faces` is the model face table built from `content`.
     pub fn build(&self, content: &Content, faces: &FaceIndex) -> ChunkMeshes {
+        self.build_merging(content, faces, true)
+    }
+
+    /// [`Neighborhood::build`], merging faces that look the same (see
+    /// "Merged faces") or, for tests to compare against, not.
+    fn build_merging(&self, content: &Content, faces: &FaceIndex, merging: bool) -> ChunkMeshes {
         let opaque: Vec<bool> = self
             .blocks
             .iter()
@@ -481,6 +501,7 @@ impl Neighborhood {
         let opaque_at = |pos: IVec3| opaque[Self::index(pos)];
 
         let mut builders: [MeshBuilder; 3] = Default::default();
+        let mut merger = Merger::default();
         let mut flows = None;
         // Only translucent faces are sorted.
         builders[Render::Translucent as usize].sorted = true;
@@ -520,6 +541,13 @@ impl Neighborhood {
                     continue;
                 };
                 let shading = self.shade_face(content, pos, face, glows, &opaque_at);
+                if merging
+                    && state.render == Render::Opaque
+                    && !state.double_sided
+                    && merger.take(pos, id, face, &shading)
+                {
+                    continue;
+                }
                 for back in [false, true]
                     .into_iter()
                     .take(1 + state.double_sided as usize)
@@ -528,6 +556,7 @@ impl Neighborhood {
                 }
             }
         }
+        merger.merge(&mut builders[Render::Opaque as usize]);
         let [opaque, cutout, mut translucent] = builders;
         let faces = TranslucentFaces::new(
             std::mem::take(&mut translucent.sort_faces),
@@ -561,6 +590,15 @@ impl Neighborhood {
     #[cfg(test)]
     pub fn mesh(&self, content: &Content) -> Mesh {
         self.meshes(content).opaque
+    }
+
+    /// The opaque mesh built a face a voxel, with none merged, decoded as
+    /// [`Neighborhood::meshes`] does.
+    #[cfg(test)]
+    pub fn unmerged_mesh(&self, content: &Content) -> Mesh {
+        let faces = super::model_faces::ModelFaces::new(content);
+        let built = self.build_merging(content, &faces.index, false);
+        decoded::with_attributes(built.opaque, &faces.index)
     }
 
     /// The light and ambient occlusion at a face's corners, packed for the
@@ -813,7 +851,26 @@ impl MeshBuilder {
         back: bool,
         surface: Option<&FluidSurface>,
     ) {
+        self.push_sized(voxel, id, face, shading, back, surface, [0; 2]);
+    }
+
+    /// [`MeshBuilder::push`], for a face that runs on `size` voxels past
+    /// its own along its first and second edges (a merged face).
+    fn push_sized(
+        &mut self,
+        voxel: IVec3,
+        id: u16,
+        face: &BakedFace,
+        shading: &FaceShading,
+        back: bool,
+        surface: Option<&FluidSurface>,
+        size: [u8; 2],
+    ) {
         let base = self.vertices.len() as u32;
+        let (first, second) = (
+            face.vertices[1].pos - face.vertices[0].pos,
+            face.vertices[face.vertices.len() - 1].pos - face.vertices[0].pos,
+        );
         let count = face.vertices.len();
         let triangle = count == 3;
         let light: [[u8; 4]; 4] = shading.light.map(u32::to_le_bytes);
@@ -834,7 +891,11 @@ impl MeshBuilder {
             // The back runs the other way round: the first vertex, then the
             // rest in reverse.
             let index = if back && i > 0 { count - i } else { i };
-            let pos = origin + face.vertices[index].pos;
+            let at = packed::corner_position(index as u8);
+            let pos = origin
+                + face.vertices[index].pos
+                + first * at.x * size[0] as f32
+                + second * at.y * size[1] as f32;
             center += pos;
             self.bounds = Some(match self.bounds {
                 Some((min, max)) => (min.min(pos), max.max(pos)),
@@ -849,6 +910,7 @@ impl MeshBuilder {
                 wrapped: surface.is_some(),
                 lit_from_front: shading.lit_from_front,
                 height: surface.map_or(0.0, |surface| surface.heights[index]),
+                size,
                 light: light[index],
                 light_twist,
                 ao: occlusion[index],
@@ -881,6 +943,32 @@ impl MeshBuilder {
         }
     }
 
+    /// Adds faces merged into one (see "Merged faces"): `face` (model face
+    /// `key.id`) of every voxel from `min` to `min + extent`, lit as
+    /// `key` says.
+    fn push_merged(&mut self, min: IVec3, extent: IVec3, key: MergeKey, face: &BakedFace) {
+        let edges = [
+            face.vertices[1].pos - face.vertices[0].pos,
+            face.vertices[3].pos - face.vertices[0].pos,
+        ];
+        // The quad starts at its first corner's voxel, and runs on along
+        // each edge by the extent along that edge's axis.
+        let mut voxel = min;
+        let size = edges.map(|edge| {
+            let along = axis_of(edge.as_ivec3());
+            if edge[along] < 0.0 {
+                voxel[along] += extent[along];
+            }
+            extent[along] as u8
+        });
+        let shading = FaceShading {
+            light: [key.light; 4],
+            occlusion: u32::from_le_bytes([key.occlusion; 4]),
+            lit_from_front: key.lit_from_front,
+        };
+        self.push_sized(voxel, key.id, face, &shading, false, None, size);
+    }
+
     fn build(self) -> Mesh {
         let vertices = self.vertices.len();
         let mut mesh = Mesh::new(
@@ -893,6 +981,144 @@ impl MeshBuilder {
         mesh.final_aabb = self.bounds.map(|(min, max)| Aabb3d::from_min_max(min, max));
         mesh
     }
+}
+
+/// A face waiting to be merged (see "Merged faces"): what must match for
+/// two to be drawn as one.
+#[derive(Clone, Copy, PartialEq)]
+struct MergeKey {
+    id: u16,
+    light: u32,
+    occlusion: u8,
+    lit_from_front: bool,
+}
+
+/// The opaque faces that can be merged, by the way they face and their
+/// layer, in a 16 × 16 grid of each layer, waiting to be merged into
+/// rectangles once the chunk's faces are all found.
+#[derive(Default)]
+struct Merger {
+    layers: HashMap<(Direction, i32), Box<[Option<MergeKey>; 256]>>,
+    /// Each model face taken, by its id.
+    faces: HashMap<u16, BakedFace>,
+}
+
+/// The sizes of a chunk's sides.
+const SIDE: i32 = CHUNK_SIZE as i32;
+
+impl Merger {
+    /// Takes the face to merge later, if it can be: a whole side of its
+    /// block, its texture laid square on it and lit evenly. Returns
+    /// whether it took it.
+    fn take(&mut self, pos: IVec3, id: u16, face: &BakedFace, shading: &FaceShading) -> bool {
+        // Tops and bottoms only, for now: merged sides draw specks of
+        // what's behind them from far off (see `docs/decisions.md`).
+        let Some(side @ (Direction::Up | Direction::Down)) = face.cull else {
+            return false;
+        };
+        if !whole_side(face, side) {
+            return false;
+        }
+        let light = shading.light[0];
+        let occlusion = shading.occlusion.to_le_bytes();
+        if shading.light.iter().any(|&l| l != light) || occlusion.iter().any(|&o| o != occlusion[0])
+        {
+            return false;
+        }
+        let normal = side.normal();
+        let axis = axis_of(normal);
+        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        let (layer, cell) = ((side, pos[axis]), (pos[a] + pos[b] * SIDE) as usize);
+        let grid = self
+            .layers
+            .entry(layer)
+            .or_insert_with(|| Box::new([None; 256]));
+        let key = MergeKey {
+            id,
+            light,
+            occlusion: occlusion[0],
+            lit_from_front: shading.lit_from_front,
+        };
+        grid[cell] = Some(key);
+        self.faces.entry(id).or_insert_with(|| face.clone());
+        true
+    }
+
+    /// Merges the faces taken into rectangles, rows first, and adds them to
+    /// `builder`.
+    fn merge(self, builder: &mut MeshBuilder) {
+        let mut layers: Vec<_> = self.layers.into_iter().collect();
+        // In a fixed order, so the same chunk always meshes the same.
+        layers.sort_unstable_by_key(|&(layer, _)| layer);
+        for ((side, layer), mut grid) in layers {
+            let axis = axis_of(side.normal());
+            let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+            let key_at = |grid: &[Option<MergeKey>; 256], cell: i32| grid[cell as usize];
+            for start in 0..256 {
+                let Some(key) = grid[start] else {
+                    continue;
+                };
+                let (u0, v0) = (start as i32 % SIDE, start as i32 / SIDE);
+                let mut width = 1;
+                while u0 + width < SIDE && key_at(&grid, u0 + width + v0 * SIDE) == Some(key) {
+                    width += 1;
+                }
+                let mut height = 1;
+                'rows: while v0 + height < SIDE {
+                    for u in u0..u0 + width {
+                        if key_at(&grid, u + (v0 + height) * SIDE) != Some(key) {
+                            break 'rows;
+                        }
+                    }
+                    height += 1;
+                }
+                for v in v0..v0 + height {
+                    for u in u0..u0 + width {
+                        grid[(u + v * SIDE) as usize] = None;
+                    }
+                }
+                let mut min = IVec3::ZERO;
+                min[axis] = layer;
+                min[a] = u0;
+                min[b] = v0;
+                let mut extent = IVec3::ZERO;
+                extent[a] = width - 1;
+                extent[b] = height - 1;
+                builder.push_merged(min, extent, key, &self.faces[&key.id]);
+            }
+        }
+    }
+}
+
+/// Whether `face` covers the whole of its block's `side`, with its texture
+/// laid square on it: its corners the side's four corners, its first and
+/// second edges along the side's axes, and its texture coordinates the
+/// texture's corners, its edges along the texture's.
+fn whole_side(face: &BakedFace, side: Direction) -> bool {
+    let [v0, v1, v2, v3] = match &face.vertices[..] {
+        [v0, v1, v2, v3] => [v0, v1, v2, v3],
+        _ => return false,
+    };
+    let normal = side.normal();
+    let axis = axis_of(normal);
+    let plane = if normal[axis] > 0 { 1.0 } else { 0.0 };
+    let unit = |v: Vec3| v.abs().element_sum() == 1.0 && v.abs().max_element() == 1.0;
+    let unit_uv = |v: Vec2| v.abs().element_sum() == 1.0 && v.abs().max_element() == 1.0;
+    let on_grid = |v: Vec3| v.to_array().iter().all(|&c| c == 0.0 || c == 1.0);
+    let uv_on_grid = |v: Vec2| v.to_array().iter().all(|&c| c == 0.0 || c == 1.0);
+    let (first, second) = (v1.pos - v0.pos, v3.pos - v0.pos);
+    [v0, v1, v2, v3]
+        .iter()
+        .all(|v| v.pos[axis] == plane && on_grid(v.pos) && uv_on_grid(v.uv))
+        && unit(first)
+        && unit(second)
+        && first[axis] == 0.0
+        && second[axis] == 0.0
+        && first.dot(second) == 0.0
+        && v2.pos == v0.pos + first + second
+        && unit_uv(v1.uv - v0.uv)
+        && unit_uv(v3.uv - v0.uv)
+        && v2.uv == v0.uv + (v1.uv - v0.uv) + (v3.uv - v0.uv)
 }
 
 /// How far into its block a back face sorts from, in blocks (see

@@ -435,6 +435,22 @@ fn unsettle_while_meshing(
 pub mod testing {
     use super::*;
 
+    /// How many voxel faces `mesh` draws: one a face, but a merged face
+    /// (see `build`, "Merged faces") one for each voxel it covers.
+    pub fn voxel_faces(mesh: &Mesh) -> usize {
+        let Some(bevy::mesh::VertexAttributeValues::Uint32x4(words)) =
+            mesh.attribute(packed::ATTRIBUTE_PACKED)
+        else {
+            return 0;
+        };
+        words
+            .iter()
+            .map(|&words| packed::Vertex::unpack(words))
+            .filter(|vertex| vertex.corner == 0)
+            .map(|vertex| (vertex.size[0] as usize + 1) * (vertex.size[1] as usize + 1))
+            .sum()
+    }
+
     /// Blocks until every mesh build started so far has finished, so the
     /// next update picks them all up.
     pub fn finish_mesh_tasks(world: &mut World) {

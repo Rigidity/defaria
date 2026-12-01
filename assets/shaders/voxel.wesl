@@ -129,6 +129,10 @@ const WRAPPED: vec3<u32> = vec3<u32>(2u, 30u, 1u);
 const LIT_FROM_FRONT: vec3<u32> = vec3<u32>(2u, 31u, 1u);
 const FACE: vec3<u32> = vec3<u32>(3u, 0u, 16u);
 const HEIGHT: vec3<u32> = vec3<u32>(3u, 16u, 16u);
+// In HEIGHT's place on faces that aren't WRAPPED: how many voxels a merged
+// face runs on past its own along its first and second edges.
+const SIZE_S: vec3<u32> = vec3<u32>(3u, 16u, 4u);
+const SIZE_T: vec3<u32> = vec3<u32>(3u, 20u, 4u);
 // A block's height in HEIGHT's steps.
 const HEIGHT_STEPS: f32 = 49152.0;
 
@@ -156,9 +160,13 @@ const OCCLUDED: f32 = 0.3;
 // flickering with it.
 const BACK_DEPTH_BIAS: f32 = 2e-5;
 // The fragment stage's flags: a fluid face's texture coordinates wrap
-// every block, and a flowing one's move.
+// every block, and a flowing one's move. A merged face's wrap every voxel
+// too, and it finds the voxel it's lit from where the fragment is
+// (LIT_FRONT: in front of it).
 const WRAPS: u32 = 1u;
 const FLOWS: u32 = 2u;
+const MERGED: u32 = 4u;
+const LIT_FRONT: u32 = 8u;
 // Seconds each of the flow map's two phases takes to push its sample along
 // and start again.
 const FLOW_CYCLE: f32 = 1.0;
@@ -228,6 +236,17 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         // A fluid's surface, at the height its neighbours set.
         local.y = local.y * f32(field(words, HEIGHT)) / HEIGHT_STEPS;
     }
+    // A merged face's far corners, moved out along its edges by its size,
+    // and their texture coordinates with them (see `packed`).
+    let size = select(vec2<f32>(f32(field(words, SIZE_S)), f32(field(words, SIZE_T))), vec2<f32>(0.0), wrapped);
+    let at = corner_position(corner);
+    let corners = faces[face].corners;
+    let v = faces[face].v;
+    local += (corners[1].xyz - corners[0].xyz) * at.x * size.x + (corners[3].xyz - corners[0].xyz) * at.y * size.y;
+    let model_uv = vec2<f32>(model.w, v[corner])
+        + (vec2<f32>(corners[1].w, v[1]) - vec2<f32>(corners[0].w, v[0])) * at.x * size.x
+        + (vec2<f32>(corners[3].w, v[3]) - vec2<f32>(corners[0].w, v[0])) * at.y * size.y;
+    let merged = size.x + size.y > 0.0;
     let position = voxel + local;
     let back = field(words, BACK) != 0u;
 
@@ -240,8 +259,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     }
     out.world_position = world_position.xyz;
     out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);
-    out.uv = select(vec2<f32>(model.w, faces[face].v[corner]), uv_at(normal, position), wrapped);
-    out.corner = corner_position(corner);
+    out.uv = select(model_uv, uv_at(normal, position), wrapped);
+    out.corner = at;
     out.light = unpack4x8unorm(field(words, LIGHT)) * MAX_LIGHT;
     out.light_twist = vec4<f32>(
         signed_field(words, LIGHT_TWIST_SKY),
@@ -251,9 +270,11 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     ) / 255.0 * MAX_LIGHT;
     out.occlusion = f32(field(words, AO));
     out.occlusion_twist = signed_field(words, AO_TWIST);
-    let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u);
+    let lit_front = field(words, LIT_FROM_FRONT) != 0u;
+    let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u)
+        | select(0u, MERGED, merged) | select(0u, LIT_FRONT, lit_front);
     out.face = vec2<u32>(faces[face].texture, flags);
-    let front = select(vec3<f32>(0.0), round(normal), field(words, LIT_FROM_FRONT) != 0u);
+    let front = select(vec3<f32>(0.0), round(normal), lit_front);
     let lit = mesh_position_local_to_world(world_from_local, vec4<f32>(voxel + 0.5 + front, 1.0));
     out.lit_voxel = vec3<i32>(floor(lit.xyz));
     out.flow = vertex.flow;
@@ -478,8 +499,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         texel = mix(a, b, abs(1.0 - 2.0 * phase));
     } else {
         // Still: one sample, where the face is. A fluid face's coordinates
-        // run on past its block, so they wrap.
-        let snapped = pixel_art_uv(in.uv, size, texels_per_pixel);
+        // run on past its block, so they wrap. So do a merged face's, but
+        // by voxel, before snapping to texels, as each of its voxels' own
+        // face would be drawn: its edge texels go to its edge, rather than
+        // blending into the next voxel's.
+        let merged = (in.face.y & MERGED) != 0u;
+        let snapped = pixel_art_uv(select(in.uv, fract(in.uv), merged), size, texels_per_pixel);
         let wrapped = (in.face.y & WRAPS) != 0u;
         texel = sample_frame(select(snapped, fract(snapped), wrapped), frame, ddx, ddy);
     }
@@ -488,7 +513,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let normal = normalize(in.world_normal);
     // Block and dynamic light combine like two block lights: the brighter
     // wins, per channel. Then the brighter of that and the sky.
-    let block = max(baked.yzw, dynamic_light(in.world_position, normal, in.lit_voxel));
+    // A merged face is lit from the voxel the fragment is on (or the one
+    // in front of it), not the first voxel's.
+    var lit_voxel = in.lit_voxel;
+    if (in.face.y & MERGED) != 0u {
+        let half = select(-0.5, 0.5, (in.face.y & LIT_FRONT) != 0u);
+        lit_voxel = vec3<i32>(floor(in.world_position + round(normal) * half));
+    }
+    let block = max(baked.yzw, dynamic_light(in.world_position, normal, lit_voxel));
     let sky = lighting.sky.rgb * brightness(vec3<f32>(baked.x));
     let light = max(max(sky, brightness(block)), vec3<f32>(AMBIENT));
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;

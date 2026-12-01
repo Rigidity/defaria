@@ -65,13 +65,14 @@ pub fn with_attributes(mut mesh: Mesh, faces: &FaceIndex) -> Mesh {
         };
         for vertex in group {
             let same = |v: &Vertex| {
-                (v.face, v.voxel, v.back, v.flowing, v.wrapped)
+                (v.face, v.voxel, v.back, v.flowing, v.wrapped, v.size)
                     == (
                         first.face,
                         first.voxel,
                         first.back,
                         first.flowing,
                         first.wrapped,
+                        first.size,
                     )
             };
             assert!(same(vertex), "a face's vertices disagree: {group:?}");
@@ -91,7 +92,7 @@ pub fn with_attributes(mut mesh: Mesh, faces: &FaceIndex) -> Mesh {
             let uv = if vertex.wrapped {
                 scroll::uv_at(face.normal, position)
             } else {
-                face.uvs[vertex.corner as usize]
+                faces.uv(vertex)
             };
             uvs.push(uv.to_array());
             corners.push(corner_position(vertex.corner).to_array());

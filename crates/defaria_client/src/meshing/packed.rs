@@ -15,7 +15,8 @@
 //! | 2 | 2 | which corner of the model face it is |
 //! | 2 | 1, 1, 1, 1 | flags: [`BACK`], [`FLOWING`], [`WRAPPED`], [`LIT_FROM_FRONT`] |
 //! | 3 | 16 | the model face's index in the table |
-//! | 3 | 16 | a fluid face's height at this corner, in [`HEIGHT_STEPS`] a block (0 elsewhere) |
+//! | 3 | 16 | a fluid face's height at this corner, in [`HEIGHT_STEPS`] a block ([`WRAPPED`] faces) |
+//! | 3 | 4, 4 | or, on other faces, how many voxels a merged face runs on past its own, along its first and second edges ([`SIZE`]) |
 //! | flow | 2 × 16 | a fluid face's flow here, `Snorm16x2` ([`ATTRIBUTE_FLOW`]) |
 //!
 //! The voxel position needs no more than 4 bits an axis: everything in a
@@ -29,6 +30,16 @@
 //! steps (see `FluidTop`) of a voxel all fluid can fill, and within a
 //! 100,000th of a block otherwise. A fluid face's texture coordinates come from where
 //! it is, which the shader works out from the position, as the mesher did.
+//!
+//! # Merged faces
+//!
+//! Neighbouring full-block faces that look the same, lit the same at all
+//! their corners, are drawn as one larger quad (greedy meshing, see
+//! `build`): the vertex names the face of its first voxel, and [`SIZE`]
+//! says how many voxels the quad runs on past it along the face's first
+//! edge (corner 0 to 1) and its second (0 to 3). The shader moves the far
+//! corners out by that much, and their texture coordinates with them,
+//! wrapping the texture once a voxel, so it tiles rather than stretches.
 //!
 //! # The twist
 //!
@@ -154,6 +165,10 @@ pub const WRAPPED: Field = Field::new(2, 30, 1);
 pub const LIT_FROM_FRONT: Field = Field::new(2, 31, 1);
 pub const FACE: Field = Field::new(3, 0, FACE_BITS);
 pub const HEIGHT: Field = Field::new(3, 16, 16);
+/// In place of [`HEIGHT`] on faces that aren't [`WRAPPED`]: how many
+/// voxels a merged face runs on past its own along its first and second
+/// edges (see "Merged faces").
+pub const SIZE: [Field; 2] = [Field::new(3, 16, 4), Field::new(3, 20, 4)];
 /// A block's height in [`HEIGHT`]'s steps: 3 × 2¹⁴, so thirds and
 /// powers of two divide it.
 pub const HEIGHT_STEPS: u32 = 3 << 14;
@@ -218,6 +233,9 @@ pub struct Vertex {
     pub lit_from_front: bool,
     /// A fluid face's height at this corner, from 0 to 1.
     pub height: f32,
+    /// How many voxels the face runs on past its own along its first and
+    /// second edges: 0 but on merged faces, which aren't `wrapped`.
+    pub size: [u8; 2],
     /// Its corner's sky, red, green and blue light, 255 at level 15.
     pub light: [u8; 4],
     /// The face's light twist, per channel.
@@ -245,21 +263,37 @@ impl Vertex {
         WRAPPED.put(&mut words, self.wrapped as u32);
         LIT_FROM_FRONT.put(&mut words, self.lit_from_front as u32);
         FACE.put(&mut words, self.face as u32);
-        HEIGHT.put(&mut words, height_steps(self.height));
+        if self.wrapped {
+            HEIGHT.put(&mut words, height_steps(self.height));
+        } else {
+            for (field, size) in SIZE.iter().zip(self.size) {
+                field.put(&mut words, size as u32);
+            }
+        }
         words
     }
 
     /// As the shader unpacks it.
     pub fn unpack(words: [u32; 4]) -> Self {
+        let wrapped = WRAPPED.get(&words) != 0;
         Self {
             voxel: UVec3::from_array(VOXEL.map(|field| field.get(&words))),
             corner: CORNER.get(&words) as u8,
             face: FACE.get(&words) as u16,
             back: BACK.get(&words) != 0,
             flowing: FLOWING.get(&words) != 0,
-            wrapped: WRAPPED.get(&words) != 0,
+            wrapped,
             lit_from_front: LIT_FROM_FRONT.get(&words) != 0,
-            height: HEIGHT.get(&words) as f32 / HEIGHT_STEPS as f32,
+            height: if wrapped {
+                HEIGHT.get(&words) as f32 / HEIGHT_STEPS as f32
+            } else {
+                0.0
+            },
+            size: if wrapped {
+                [0; 2]
+            } else {
+                SIZE.map(|field| field.get(&words) as u8)
+            },
             light: LIGHT.get(&words).to_le_bytes(),
             light_twist: LIGHT_TWIST.map(|field| field.get_signed(&words) as i16),
             ao: AO.get(&words) as u8,
@@ -313,6 +347,7 @@ mod tests {
                 wrapped: true,
                 lit_from_front: true,
                 height: 1.0,
+                size: [0; 2],
                 light: [255, 0, 17, 254],
                 light_twist: [-510, 510, 0, -1],
                 ao: 3,
@@ -328,6 +363,19 @@ mod tests {
                 ao_twist: 6,
                 ..default()
             },
+            // A merged face, as large as a chunk's side.
+            Vertex {
+                voxel: UVec3::new(0, 4, 0),
+                corner: 2,
+                face: 77,
+                size: [15, 15],
+                ..default()
+            },
+            Vertex {
+                corner: 3,
+                size: [3, 0],
+                ..default()
+            },
         ];
         for vertex in vertices {
             assert_eq!(Vertex::unpack(vertex.pack()), vertex);
@@ -337,12 +385,14 @@ mod tests {
         for height in (0..=192).map(|i| i as f32 / 192.0).chain([1.0 / 3.0, 0.75]) {
             let vertex = Vertex {
                 height,
+                wrapped: true,
                 ..default()
             };
             assert_eq!(Vertex::unpack(vertex.pack()).height, height);
         }
         let odd = Vertex {
             height: 0.437,
+            wrapped: true,
             ..default()
         };
         let error = (Vertex::unpack(odd.pack()).height - 0.437).abs();
