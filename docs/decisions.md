@@ -3199,16 +3199,20 @@ settles, and agrees with `might_move`.
   (`flow::AREA`) steps an even share of them, an area with fewer all of
   its own, and a busy area's other cells wait for the next step (which
   of them goes turns over). Before, every step took them all, so one
-  busy area made every step longer and slowed every body of that fluid:
-  a pond's channel took 5.3 s to fill beside a lake 200 across draining
-  through a hole 50 wide into a cave (20,000 cells active) against 3.2 s
-  alone, now 2.4 s; beside water falling down a shaft 20 across, on a
-  budget of 512, 23 s against 1.6, now 2.2 (`flow::tuning`,
+  busy area made every step longer and slowed every body of that fluid.
+  A pond's channel (3 wide, 40 long) fills to nine tenths in 3.2 s
+  alone; beside a lake 200 across draining into a cave through a hole
+  10, 30 or 50 wide (8,000 to 30,000 cells active), it took 4.8, 8.3
+  and 11.3 s, and now 4.6, 5.5 and 5.3 s; beside water falling down a
+  shaft 20 across, on a budget of 512, 23 s against 1.6, now 2.2
+  (`flow::tuning::a_busy_lake_elsewhere_and_a_ponds_channel`,
   `a_busy_area_doesnt_slow_a_pond_elsewhere`). The draining lake's cave
   fills as fast, and a sea breach (about 1,850 cells active) never
-  reaches the share. What's left: a busy area's bodies still level in
-  the same step as everyone's, so its levelling, a region's search at a
-  time, still delays the rest; and the share is by cells, not by what
+  reaches the share. What's left, the 1.5 times or so: a step's bodies
+  all level before any of its changes are made, so a busy area's
+  levelling (a lake's region searched over a tick or two, a cave filling)
+  still delays the rest. Separating that means levelling each area's
+  bodies in a step of its own; and the share is by cells, not by what
   each area's links look at.
 - **Spills spread thin.** Water on flat ground spreads until it's a
   `film` thick (a sixteenth of a block for water) and stops: a tank of

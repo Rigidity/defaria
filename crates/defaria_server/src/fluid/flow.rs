@@ -3730,24 +3730,10 @@ mod tuning {
         let hole: i32 = std::env::var("HOLE").map_or(10, |s| s.parse().unwrap());
         let fill = |busy: bool| {
             let mut grid = Grid::default();
-            // The pond, its channel dug.
+            let mut sim = Simulation::default();
             let pond = IVec3::new(-300, 10, 0);
             grid.open(pond, pond + IVec3::new(23, 3, 23));
             flood(&mut grid, pond, pond + IVec3::new(23, 1, 23));
-            // Its floor `DROP` (0) below the pond's bed, `WIDE` (3) wide.
-            let drop: i32 = std::env::var("DROP").map_or(0, |s| s.parse().unwrap());
-            let wide: i32 = std::env::var("WIDE").map_or(3, |s| s.parse().unwrap());
-            let (from, to) = (
-                pond + IVec3::new(24, -drop, 11),
-                pond + IVec3::new(63, 3, 10 + wide),
-            );
-            grid.open(from, to);
-            let mut sim = Simulation::default();
-            for y in 0..4 {
-                for dz in 11..11 + wide {
-                    sim.wake_around(&grid, pond + IVec3::new(24, y - drop, dz));
-                }
-            }
             if busy {
                 grid.open(IVec3::new(0, 10, 0), IVec3::new(size - 1, 13, size - 1));
                 flood(
@@ -3774,6 +3760,19 @@ mod tuning {
                 // Draining a few seconds already.
                 for _ in 0..3 * 64 {
                     sim.tick(&mut grid, fluids, 1.0 / 64.0, 4096);
+                }
+            }
+            // The channel, dug now: its floor `DROP` (0) below the pond's bed, `WIDE` (3) wide.
+            let drop: i32 = std::env::var("DROP").map_or(0, |s| s.parse().unwrap());
+            let wide: i32 = std::env::var("WIDE").map_or(3, |s| s.parse().unwrap());
+            let (from, to) = (
+                pond + IVec3::new(24, -drop, 11),
+                pond + IVec3::new(63, 3, 10 + wide),
+            );
+            grid.open(from, to);
+            for y in 0..4 {
+                for dz in 11..11 + wide {
+                    sim.wake_around(&grid, pond + IVec3::new(24, y - drop, dz));
                 }
             }
             let cells = (40 * wide) as f32;
