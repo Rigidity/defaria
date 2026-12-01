@@ -235,6 +235,9 @@ mod tests {
             "open fixture/materials/coal.json5\nexpect-open fixture/materials/iron.json5",
             "open fixture/materials/coal.json5\nset .hardness 2\nunsaved 0",
             "open fixture/materials/no_such_file.json5",
+            // A draft typed in the JSON5 tab: what the file holds isn't
+            // known until it reads.
+            "open fixture/materials/coal.json5\ntab json5\nwait 2\nclick 600 300\ntype {\nwait 2\nunsaved 1\nexpect .hardness 1.2",
         ] {
             assert_eq!(play(&copy, script).0, AppExit::error(), "{script}");
         }

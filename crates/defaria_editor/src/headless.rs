@@ -78,6 +78,7 @@ use crate::{
     project::FileRef,
     ui::{EditorUi, Tab},
     value::{Json, Step, parse_path},
+    write,
 };
 
 /// A script's commands, with the line each is on.
