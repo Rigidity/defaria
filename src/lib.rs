@@ -92,6 +92,7 @@ impl Plugin for ClientPlugin {
             defaria_client::stats_hud::StatsHudPlugin,
             defaria_client::death::DeathPlugin,
             defaria_client::particles::ParticlePlugin,
+            defaria_client::culling::ChunkCullingPlugin,
         ));
     }
 }

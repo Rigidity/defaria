@@ -9,6 +9,7 @@ pub mod connecting;
 pub mod content_swap;
 pub mod cracks;
 pub mod crosshair;
+pub mod culling;
 pub mod death;
 pub mod dynamic_light;
 pub mod edit_prediction;

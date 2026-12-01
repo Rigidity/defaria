@@ -1,0 +1,41 @@
+# Chunks hidden behind terrain aren't drawn (`culling`): in a valley, in a
+# cave, down a shaft into it and up it from inside, and in the open for
+# comparison. `memory` says how
+# many chunks were drawn and how many are hidden; the screenshots show
+# nothing that should be seen is missing. `systems` shows the render
+# world's time.
+# Run: cargo headless scenarios/culling.txt
+camera 64 30 92 0 -20              # low over the valley's terraces
+settle
+wait 10
+memory
+screenshot target/scenarios/culling/valley.png
+wait 1
+camera 64 56 92 0 -37.9            # up over the start, in the open
+settle
+wait 10
+memory
+screenshot target/scenarios/culling/open.png
+wait 1
+fill 40 -30 88 100 -26 96 air      # a cave deep in the rock, running east
+fill 60 -30 80 64 -26 104 air      # crossed by one running north-south
+camera 44 -28 92 270 -5            # in the cave, looking along it
+settle
+wait 10
+memory
+screenshot target/scenarios/culling/cave.png
+wait 1
+fill 66 -30 88 69 60 91 air         # a shaft from the surface down into it
+camera 67.5 60 89.5 0 -85          # above the shaft, looking down it into the cave
+settle
+wait 10
+memory
+screenshot target/scenarios/culling/shaft-down.png
+wait 1
+camera 50 -28 92 300 40            # in the cave, looking up the shaft at the sky
+settle
+wait 10
+memory
+screenshot target/scenarios/culling/shaft-up.png
+wait 1
+systems 12

@@ -1618,6 +1618,41 @@ chunk storage now.
   server keeping several players' areas): the palette;
 - the meshes' main-world copy is already due, and tracked in #161.
 
+## Chunks hidden behind terrain are culled on the CPU, not by Bevy's occlusion culling (2026-12-01)
+
+**Context.** Every loaded chunk in the view frustum was drawn, including
+those hidden behind hills or under the ground (#325).
+
+**Decision.** Minecraft's "advanced culling", on the CPU
+(`crates/defaria_client/src/culling.rs`): each chunk's openings (which
+of its faces see each other through open voxels, worked out when its
+blocks change), and a walk from the camera's chunk through them that
+never steps back against a direction it's taken; chunks it doesn't
+reach are hidden. Bevy's GPU occlusion culling was not tried: it culls
+against a depth prepass, and the chunk material has none (Bevy's
+prepass shader can't read the packed vertices, so it would need a
+prepass shader of our own), and it saves only the GPU's drawing, not
+the CPU's work per chunk.
+
+Measured with `scenarios/culling.txt` (`memory`, drawn chunks and
+vertices, without culling → with): the valley 378 chunks, 878,692
+vertices → 370, 865,796; the open start view unchanged (403); in a cave
+415, 1,321,680 → 12, 8,472; looking up a shaft from the cave 504,
+1,436,156 → 286, 812,152. Every screenshot the same either way. In the
+cave, the render world's busiest system (submitting command buffers)
+went from 1.5 to 1.9 ms to 1.1 to 1.3 ms.
+
+**What's wrong with it.** It culls only by chunk, so it does little in
+open terrain (a hill hides a chunk only if the chunk is shut off from
+the camera's side through solid chunks), and the walk's rule against
+stepping back can in principle hide a chunk seen along a path that
+winds back; Minecraft lives with that. Underground it's most of what's
+loaded.
+
+**When to revisit.** Drawing open terrain at a much larger radius,
+where a depth-based occlusion test (Bevy's, with a prepass shader for
+the packed vertices) would hide chunks behind hills too.
+
 ## Chunk storage: mixed chunks rest as a palette, and are written dense (2026-12-01)
 
 **Context.** After uniform chunks (above), the mixed ones were the rest

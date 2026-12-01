@@ -64,6 +64,12 @@ pub struct ChunkMemory {
     pub gpu: MeshSize,
     /// Bytes of the model face table the meshes' vertices name faces in.
     pub face_table: usize,
+    /// Of the meshed chunks, those drawn last frame (in view, and not
+    /// hidden behind terrain), and their meshes' vertices.
+    pub drawn_chunks: usize,
+    pub drawn_vertices: usize,
+    /// Loaded chunks hidden behind terrain (see `culling`).
+    pub culled: usize,
 }
 
 impl ChunkMemory {
@@ -75,10 +81,17 @@ impl ChunkMemory {
             chunk_entities.insert(entity);
             memory.add_chunk(chunk, light);
         }
-        let mut meshes = world.query::<(Entity, &Mesh3d, Option<&MeshSize>, Option<&ChildOf>)>();
+        let mut meshes = world.query::<(
+            Entity,
+            &Mesh3d,
+            Option<&MeshSize>,
+            Option<&ChildOf>,
+            Option<&ViewVisibility>,
+        )>();
         let assets = world.resource::<Assets<Mesh>>();
         let mut meshed = HashSet::new();
-        for (entity, mesh, size, parent) in meshes.iter(world) {
+        let mut drawn = HashSet::new();
+        for (entity, mesh, size, parent, view) in meshes.iter(world) {
             let chunk = if chunk_entities.contains(&entity) {
                 entity
             } else {
@@ -95,8 +108,16 @@ impl ChunkMemory {
                 memory.gpu.vertex_bytes += size.vertex_bytes;
                 memory.gpu.index_bytes += size.index_bytes;
             }
+            if view.is_some_and(|view| view.get()) {
+                drawn.insert(chunk);
+                memory.drawn_vertices += size.map_or(0, |size| size.vertices);
+            }
         }
         memory.meshed_chunks = meshed.len();
+        memory.drawn_chunks = drawn.len();
+        memory.culled = world
+            .get_resource::<defaria_client::culling::CullingStats>()
+            .map_or(0, |stats| stats.hidden);
         memory.face_table = world
             .get_resource::<ModelFaces>()
             .map_or(0, ModelFaces::bytes);
@@ -151,7 +172,8 @@ impl fmt::Display for ChunkMemory {
              voxels): {:.1} MiB of chunk storage, {} KiB of it in {} chunks of one value \
              kept dense; {} meshes holding {:.1} MiB; on the GPU, {} vertices of {} chunks \
              in {:.1} MiB ({:.1} MiB of vertices, {:.1} MiB of indices): {:.1} bytes a face \
-             of four vertices, {:.1} KiB a meshed chunk, and a {} KiB model face table",
+             of four vertices, {:.1} KiB a meshed chunk, and a {} KiB model face table; \
+             drawn last frame, {} chunks of {} vertices; {} chunks hidden behind terrain",
             self.chunks,
             self.air,
             self.solid,
@@ -175,6 +197,9 @@ impl fmt::Display for ChunkMemory {
                 / 1024.0
                 / self.meshed_chunks.max(1) as f64,
             self.face_table / 1024,
+            self.drawn_chunks,
+            self.drawn_vertices,
+            self.culled,
         )
     }
 }
