@@ -18,7 +18,9 @@ use defaria_core::{
 
 /// The fixture, and mod `test` with filtered bins: `wood_bin` takes
 /// only items made of wood, `planks_bin` only planks, `metal_out` offers
-/// only metal items, and `bad_*` are definitions that must fail.
+/// only metal items, `fuel_bin` takes only items tagged `fuel` (`peat`,
+/// a block's item, and `charcoal`), and `bad_*` are definitions that must
+/// fail.
 fn content() -> &'static Content {
     static CONTENT: OnceLock<Content> = OnceLock::new();
     CONTENT.get_or_init(|| {
@@ -47,6 +49,12 @@ fn content() -> &'static Content {
                 "blocks/metal_out.json5",
                 bin(r##"{ materials: ["#metal"] }"##, "output"),
             ),
+            ("blocks/fuel_bin.json5", bin(r#"{ tags: ["fuel"] }"#, "input")),
+            (
+                "blocks/peat.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#.into(),
+            ),
+            ("items/charcoal.json5", r#"{ tags: ["fuel"] }"#.into()),
         ];
         let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
         test_content(&files)
@@ -245,6 +253,18 @@ fn filters_pick_what_passes() {
     assert_eq!(count(&groups[1..], pick), 1);
 }
 
+/// A filter's `tags` pass items with one of them: a block's item has its
+/// block's tags.
+#[test]
+fn filters_pass_items_by_tag() {
+    let content = content();
+    let fuel = filter("test:fuel_bin");
+    assert!(fuel.passes(content, item("test:peat", &[])));
+    assert!(fuel.passes(content, item("test:charcoal", &[])));
+    assert!(!fuel.passes(content, planks()));
+    assert!(!fuel.passes(content, item("fixture:pickaxe", &[])));
+}
+
 /// However items are routed, every item is somewhere, as many as before.
 #[test]
 fn routing_never_makes_or_loses_items() {
@@ -324,6 +344,14 @@ fn filter_mistakes_are_reported() {
         (
             r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { materials: ["#nope"] } }], slots: { a: 1 } }"##,
             "no material has tag `nope`",
+        ),
+        (
+            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { tags: ["nope"] } }], slots: { a: 1 } }"#,
+            "no item has tag `nope`",
+        ),
+        (
+            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { tags: ["No!"] } }], slots: { a: 1 } }"#,
+            "`filter.tags`",
         ),
         (
             r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { materials: ["fixture:cheese"] } }], slots: { a: 1 } }"#,

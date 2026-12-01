@@ -388,8 +388,8 @@ fn block_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
     Ok(Value::Table(table))
 }
 
-/// `world.item_def(id)`: an item's id, name and the block it places, or
-/// nil.
+/// `world.item_def(id)`: an item's id, name, the block it places and its
+/// tags, or nil.
 fn item_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
     let Some(item) = content.item(id) else {
         return Ok(Value::Nil);
@@ -403,6 +403,10 @@ fn item_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
         info.block.map(|state| content.block_of(state).id.as_str()),
     )?;
     table.raw_set("script", item.script.as_deref())?;
+    table.raw_set(
+        "tags",
+        lua.create_sequence_from(item.tags.iter().map(String::as_str))?,
+    )?;
     Ok(Value::Table(table))
 }
 

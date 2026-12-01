@@ -14,7 +14,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    BlockState, Content, FULL_FLUID, ItemState, Machine, MachineRecipes, NONE, Solver, StateName,
+    BlockState, Content, FULL_FLUID, Item, ItemState, Machine, MachineRecipes, NONE, Solver,
+    StateName,
     bake::{When, pattern_matches},
     check_namespace, index_of, qualify,
     schema::{Condition, OneOrMany, RecipeDef, RecipeInputDef, RecipeOutputDef},
@@ -832,6 +833,9 @@ fn bake_input(
 
 /// The states of item `item` whose properties match `when`, filled with
 /// the recipe's materials, in order.
+/// The item states an item input takes: those of item `item`, or of
+/// every item with tag `#tag`, whose properties match `when`. With a tag,
+/// an item lacking a property `when` names isn't taken.
 fn item_states(
     item: &str,
     when: &BTreeMap<String, Condition>,
@@ -839,11 +843,58 @@ fn item_states(
     values: &[(String, String)],
     content: &Content,
 ) -> Result<Vec<ItemState>, Miss> {
-    let (item, _) = fill(item, values)?;
-    let id = qualify(&item, namespace)?;
-    let item = content
-        .item(&id)
-        .ok_or_else(|| Miss::Fail(format!("no item `{id}`")))?;
+    let (item, filled) = fill(item, values)?;
+    let Some(tag) = item.strip_prefix('#') else {
+        let id = qualify(&item, namespace)?;
+        let item = content
+            .item(&id)
+            .ok_or_else(|| Miss::Fail(format!("no item `{id}`")))?;
+        return states_of(item, when, namespace, values, content);
+    };
+    let mut states = Vec::new();
+    let mut missed = None;
+    for item in content.items.iter().filter(|item| item.has_tag(tag)) {
+        if when
+            .keys()
+            .any(|name| !item.properties.iter().any(|p| &p.name == name))
+        {
+            continue;
+        }
+        match states_of(item, when, namespace, values, content) {
+            Ok(found) => states.extend(found),
+            Err(Miss::Skip(why)) => {
+                missed.get_or_insert(why);
+            }
+            Err(miss) => return Err(miss),
+        }
+    }
+    if states.is_empty() {
+        let skip = filled || missed.is_some();
+        let why = match missed {
+            Some(why) => format!("no item with tag `{tag}` matches: {why}"),
+            None if when.is_empty() => format!("no item has tag `{tag}`"),
+            None => format!("no item with tag `{tag}` has every property `when` names"),
+        };
+        return Err(if skip {
+            Miss::Skip(why)
+        } else {
+            Miss::Fail(why)
+        });
+    }
+    states.sort_unstable();
+    states.dedup();
+    Ok(states)
+}
+
+/// The states of `item` whose properties match `when`.
+fn states_of(
+    item: &Item,
+    when: &BTreeMap<String, Condition>,
+    namespace: &str,
+    values: &[(String, String)],
+    content: &Content,
+) -> Result<Vec<ItemState>, Miss> {
+    let id = &item.id;
     let mut filled_when = BTreeMap::new();
     for (name, condition) in when {
         let property = item

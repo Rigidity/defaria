@@ -508,3 +508,74 @@ fn recipe_machines_that_cant_run_are_errors() {
         "{warnings}"
     );
 }
+
+/// Tagged blocks and items for the item tag tests: `peat` a block whose
+/// item has its block's tag and one its item file adds, `charcoal` an
+/// item, and `ember` an item with a property.
+const TAGGED: [(&str, &str); 4] = [
+    (
+        "blocks/peat.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#,
+    ),
+    ("items/peat.json5", r#"{ tags: ["soft", "fuel"] }"#),
+    ("items/charcoal.json5", r#"{ tags: ["fuel"] }"#),
+    (
+        "items/ember.json5",
+        r#"{ tags: ["fuel"], properties: { hot: { values: ["false", "true"] } } }"#,
+    ),
+];
+
+/// A `#tag` input takes every state of every item with the tag, and a
+/// block's item has its block's tags and its own.
+#[test]
+fn a_tag_input_takes_every_item_with_the_tag() {
+    let mut files = TAGGED.to_vec();
+    files.push((
+        "recipes/burn.json5",
+        r##"{ tags: "hand", inputs: [{ item: "#fuel" }], outputs: [{ item: "fixture:glass" }], time: 1 }"##,
+    ));
+    files.push((
+        "recipes/hot.json5",
+        r##"{ tags: "hand", inputs: [{ item: "#fuel", when: { hot: "true" } }], outputs: [{ item: "fixture:glass" }], time: 1 }"##,
+    ));
+    let content = with(&files);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    assert_eq!(content.item("test:peat").unwrap().tags, ["fuel", "soft"]);
+    let burn = content.recipe("test:burn").unwrap();
+    let ember = |hot: &str| item(&content, "test:ember", &[("hot", hot)]);
+    for taken in [
+        item(&content, "test:peat", &[]),
+        item(&content, "test:charcoal", &[]),
+        ember("false"),
+        ember("true"),
+    ] {
+        assert!(burn.inputs[0].takes(taken));
+    }
+    assert!(!burn.inputs[0].takes(item(&content, "fixture:glass", &[])));
+    // `when` picks among the tagged items that have its properties.
+    let hot = content.recipe("test:hot").unwrap();
+    let RecipeInput::Item { items, .. } = &hot.inputs[0] else {
+        panic!()
+    };
+    assert_eq!(items, &[ember("true")]);
+}
+
+/// A tag no item has, or none with what `when` asks, is an error.
+#[test]
+fn a_tag_input_must_take_something() {
+    let mut files = TAGGED.to_vec();
+    files.push((
+        "recipes/none.json5",
+        r##"{ tags: "hand", inputs: [{ item: "#nothing" }], outputs: [{ item: "fixture:glass" }], time: 1 }"##,
+    ));
+    files.push((
+        "recipes/cold.json5",
+        r##"{ tags: "hand", inputs: [{ item: "#fuel", when: { wet: "true" } }], outputs: [{ item: "fixture:glass" }], time: 1 }"##,
+    ));
+    let errors = with(&files).errors.join("\n");
+    assert!(errors.contains("no item has tag `nothing`"), "{errors}");
+    assert!(
+        errors.contains("no item with tag `fuel` has every property `when` names"),
+        "{errors}"
+    );
+}

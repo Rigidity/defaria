@@ -143,7 +143,7 @@ variable and using it in a later call is an error.
 |---|---|
 | `world.block(pos)` | A handle on the block at `pos` (a vector, or `x, y, z`), or nil if it isn't loaded. |
 | `world.block_def(id)` | What a block is: `{ id, name, properties, script }`, with `properties` each property's values (`properties.lit == { "false", "true" }`), or nil if there's no such block. |
-| `world.item_def(id)` | What an item is: `{ id, name, block, script }`, `block` the id of the block it places, or nil if there's no such item. |
+| `world.item_def(id)` | What an item is: `{ id, name, block, script, tags }`, `block` the id of the block it places and `tags` a list (a block's item has its block's tags too), or nil if there's no such item. |
 | `world.material_def(id)` | What a material is: `{ id, name, tags, stats }`, `tags` a list and `stats` its stats by name (`hardness`, `weight` and its own), or nil if there's no such material. |
 | `world.time()` | The world's time: `{ ticks, day, time, daylight }`. `ticks` count 20 a second of play (they stop while the game is paused, and only go forward), `day` is which day it is from 1, `time` the time of day from 0 up to 1 (0 midnight, 0.5 noon), and `daylight` how bright the sky's light is then, 0 to 1 (the luminance of the planet's sky light colour; see "Days and the sky" in `docs/modding.md`). Something that runs on sunlight goes by `daylight` as well as its sky light level, which is the same by night as by day: `light.sky / 15 * world.time().daylight`. |
 | `world.faces` | The six faces' names: `up`, `down`, `north`, `south`, `east`, `west`. |

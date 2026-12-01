@@ -14,7 +14,8 @@ use super::{
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Item, ItemStateInfo, Property, State, qualify,
+    Block, BlockState, Content, FULL_FLUID, Item, ItemStateInfo, Property, State, check_namespace,
+    qualify,
     schema::{BlockDef, FluidContainerDef, ItemAction, ItemDef, TextureRef},
 };
 
@@ -146,6 +147,8 @@ fn block_item(
         .map_err(|error| format!("`script`: {error}"))?;
     let action = file.and_then(|file| file.def.action);
     let fluid_capacity = fluid_capacity(file.and_then(|file| file.def.fluid_container))?;
+    let file_tags = file.map_or(&[][..], |file| &file.def.tags[..]);
+    let tags = item_tags(block_def.def.tags.iter().chain(file_tags))?;
     push_item(
         id,
         properties,
@@ -154,6 +157,7 @@ fn block_item(
         category,
         script,
         fluid_capacity,
+        tags,
         states,
         content,
     );
@@ -245,6 +249,7 @@ fn standalone_item(
         category,
         script,
         fluid_capacity(item_def.fluid_container)?,
+        item_tags(&item_def.tags)?,
         states,
         content,
     );
@@ -326,6 +331,18 @@ fn fluid_capacity(def: Option<FluidContainerDef>) -> Result<Option<u64>, String>
     Ok(Some(units as u64))
 }
 
+/// An item's tags, each once, checked to be names.
+fn item_tags<'a>(tags: impl IntoIterator<Item = &'a String>) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        check_namespace(tag).map_err(|error| format!("tag {error}"))?;
+        if !out.contains(tag) {
+            out.push(tag.clone());
+        }
+    }
+    Ok(out)
+}
+
 fn push_item(
     id: &str,
     properties: Vec<Property>,
@@ -334,6 +351,7 @@ fn push_item(
     category: Option<usize>,
     script: Option<String>,
     fluid_capacity: Option<u64>,
+    tags: Vec<String>,
     states: Vec<ItemStateInfo>,
     content: &mut Content,
 ) {
@@ -348,6 +366,7 @@ fn push_item(
         action,
         script,
         fluid_capacity,
+        tags,
     });
     content.item_states.extend(states);
 }
