@@ -351,11 +351,11 @@ Chunks that aren't in the table have never been saved, and are generated when
 they're loaded. A region file that's damaged is renamed to `<name>.broken`
 (and logged), and the region starts over.
 
-### Chunk blob, format 7
+### Chunk blob, format 8
 
 | Bytes | Field |
 |---|---|
-| 1 | Format: `7` |
+| 1 | Format: `8` |
 | rest | The payload below, zlib-compressed |
 
 The payload uses unsigned LEB128 varints (seven bits a byte, lowest first, the
@@ -392,7 +392,7 @@ Strings are a varint length in bytes, then UTF-8.
 The **time** is what catching up on load goes by (#129): a chunk is saved
 when it unloads if it was edited or has never been saved, and also if
 it has block entities (machines), edited or not, so theirs is when they
-stopped. Format 7 added it; older chunks aren't read.
+stopped. Format 8 added it; older chunks aren't read.
 
 A **block entity** is data a voxel keeps beyond its block state (see
 `docs/modding.md`). Entries are in increasing index order. Each has

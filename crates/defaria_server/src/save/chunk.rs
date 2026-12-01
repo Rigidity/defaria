@@ -32,7 +32,7 @@ use defaria_core::{
 };
 
 /// The chunk format this build writes.
-pub const CHUNK_FORMAT: u8 = 7;
+pub const CHUNK_FORMAT: u8 = 8;
 /// How hard zlib tries: 0 (store) to 10. 6 is its usual default; it's
 /// nearly as small as the slowest levels on voxel data and much faster.
 const COMPRESSION_LEVEL: u8 = 6;
