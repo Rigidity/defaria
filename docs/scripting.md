@@ -11,6 +11,25 @@ Blocks and items name a script with `script` (see
 them. A machine is a block, so it names its script the same way, and has
 hooks and an API of its own besides ([Machines](#machines)).
 
+## Types for your editor
+
+[`docs/defaria.d.luau`](defaria.d.luau) describes the whole API in
+Luau's types: block and machine handles, `world`, `net`, `log`,
+`commands`, `storage`, players, items and every hook's signature. Point
+[luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) at it
+(`luau-lsp.types.definitionFiles` in VS Code's settings, or
+`--definitions=docs/defaria.d.luau` on the command line), with its
+platform set to standard Luau (`luau-lsp.platform.type: "standard"`)
+rather than Roblox, whose own `Player` and `Light` would clash, for
+completion and type checking in your mod's scripts. Hooks' types are
+named after them (`on_tick`), to see what each is handed; annotate a
+hook's arguments to check it: `function on_tick(m: Machine, dt: number)`
+(a hook is a global function, so it can't be given the type itself).
+
+`cargo quick-test` checks that it names every hook and everything in the
+shared globals, and that a block handle and what `world` hands back have
+just what it declares; when the API changes, change it too.
+
 ## Where scripts go
 
 Each mod's scripts are `.luau` files in its `scripts/` folder. A script's

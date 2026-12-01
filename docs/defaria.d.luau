@@ -1,0 +1,255 @@
+--!strict
+-- Type definitions for Defaria's script API, for luau-lsp (and editors
+-- that use it): completion and type checking in mods' scripts. Point
+-- luau-lsp at this file (`luau-lsp.types.definitionFiles`). What every
+-- name does is in docs/scripting.md; `cargo quick-test` checks this file
+-- names every hook and global the engine has.
+
+-- Plain values: what blocks' `data`, `storage`, `player.data`, item data
+-- and messages keep.
+export type Plain = nil | boolean | number | string | { [any]: Plain }
+
+-- A table of saved plain values, as scripts read and change it (`data`,
+-- `storage`): any, so arithmetic on what's in it type-checks.
+export type Data = { [string]: any }
+
+-- A face of a block.
+export type Face = "up" | "down" | "north" | "south" | "east" | "west"
+
+-- A matcher, as mod files write them: an id, a `#tag`, a table, a list.
+export type Matcher = string | { [any]: any }
+
+export type Light = {
+	sky: number,
+	red: number,
+	green: number,
+	blue: number,
+}
+
+export type VoxelFluid = {
+	id: string,
+	amount: number,
+}
+
+-- A handle on a block by position, for as long as the hook lasts.
+declare class Block
+	pos: vector
+	id: string
+	name: string
+	state: { [string]: boolean | string }
+	data: Data?
+	light: Light?
+	fluid: VoxelFluid?
+	function stat(self, name: string): number?
+	function neighbour(self, face: Face): Block?
+	function set_state(self, values: { [string]: boolean | string | number }): boolean
+	function set(self, id: string, values: { [string]: boolean | string | number }?): boolean
+	function schedule(self, ticks: number): boolean
+	function is(self, matcher: Matcher): boolean
+end
+
+declare class Energy
+	stored: number
+	capacity: number
+	room: number
+	max_in: number
+	max_out: number
+	max_generate: number
+	function take(self, n: number): number
+	function generate(self, n: number): number
+end
+
+declare class Tank
+	name: string
+	fluid: string?
+	amount: number
+	capacity: number
+	room: number
+	function move_to(self, other: Tank | string, n: number?): number
+	function pour(self, target: Face | Block | vector, n: number?): number
+	function draw(self, target: Face | Block | vector, n: number?): number
+end
+
+export type SlotItem = {
+	id: string,
+	name: string,
+	state: { [string]: string },
+	count: number,
+}
+
+declare class Slots
+	name: string
+	function get(self, i: number): SlotItem?
+	function count(self, id: string?): number
+	function move(self, i: number, to: Slots | string, n: number?): number
+	function __len(self): number
+end
+
+export type Port = {
+	face: Face,
+	kind: string,
+	role: string,
+	network: number?,
+	frozen: boolean,
+}
+
+-- A machine's own handle, in its own hooks: a block handle and more.
+declare class Machine extends Block
+	energy: Energy?
+	tanks: { [string]: Tank }
+	slots: { [string]: Slots }
+	ports: { Port }
+	active: boolean
+	function set_active(self, on: boolean): boolean
+end
+
+export type Item = {
+	id: string,
+	name: string,
+	state: { [string]: string },
+	-- A unique item's copy's own data.
+	data: Data?,
+}
+
+export type CarriedItem = Item & {
+	count: number,
+}
+
+export type Stat = {
+	value: number,
+	max: number,
+}
+
+-- A player, as hooks are handed them.
+declare class Player
+	id: string?
+	pos: vector
+	look: vector
+	mode: "creative" | "survival"
+	sneaking: boolean
+	target: Block?
+	face: Face?
+	-- What the mod keeps for them (server only).
+	data: Data?
+	stats: { [string]: Stat }?
+	function give(self, id: string, count: number, properties: { [string]: any }?, data: { [string]: Plain }?): number
+	function take(self, what: Matcher, count: number, when: { [string]: any }?): boolean
+	function count(self, what: Matcher, when: { [string]: any }?): number
+	function items(self, what: Matcher?, when: { [string]: any }?): { CarriedItem }
+	function damage(self, amount: number, cause: string?): ()
+	function teleport(self, pos: vector): ()
+	function tell(self, text: string): ()
+end
+
+export type OldState = {
+	id: string,
+	name: string,
+	state: { [string]: boolean | string },
+}
+
+export type Recipe = {
+	id: string,
+	tags: { string },
+	ticks: number,
+	energy: number,
+}
+
+export type BlockDef = {
+	id: string,
+	name: string,
+	properties: { [string]: { string } },
+	script: string?,
+}
+
+export type ItemDef = {
+	id: string,
+	name: string,
+	block: string?,
+	script: string?,
+	tags: { string },
+}
+
+export type MaterialDef = {
+	id: string,
+	name: string,
+	tags: { string },
+	stats: { [string]: number },
+}
+
+export type WorldTime = {
+	ticks: number,
+	day: number,
+	time: number,
+	daylight: number,
+}
+
+declare world: {
+	block: ((pos: vector) -> Block?) & ((x: number, y: number, z: number) -> Block?),
+	block_def: (id: string) -> BlockDef?,
+	item_def: (id: string) -> ItemDef?,
+	material_def: (id: string) -> MaterialDef?,
+	item_is: (item: { id: string, state: { [string]: any }? } | string, matcher: Matcher) -> boolean,
+	time: () -> WorldTime,
+	players: () -> { Player }?,
+	find: (pos: vector, radius: number, matcher: Matcher) -> { Block },
+	place_feature: (id: string, pos: vector) -> number,
+	faces: { Face },
+}
+
+declare net: {
+	-- On a client: `send(channel, value?)`; on the server:
+	-- `send(player, channel, value?)`.
+	send: ((channel: string, value: Plain?) -> boolean)
+		& ((player: Player | string, channel: string, value: Plain?) -> boolean),
+	broadcast: (channel: string, value: Plain?) -> boolean,
+}
+
+declare log: {
+	debug: (...any) -> (),
+	info: (...any) -> (),
+	warn: (...any) -> (),
+	error: (...any) -> (),
+}
+
+declare commands: {
+	register: (
+		name: string,
+		usage: string,
+		run: (player: Player?, args: { string }) -> (string | boolean | nil, string?),
+		options: { ops: boolean? }?
+	) -> (),
+}
+
+-- `"server"` or `"client"`.
+declare side: "server" | "client"
+
+-- The mod's own saved table, in a hook on the server. Nil as a script
+-- loads and on a client: typed as there, for ease in server hooks.
+declare storage: Data
+
+-- Ids (`"util"`, `"library:maths"`) aren't file paths, so what a module
+-- returns is `any`.
+declare function require(name: string): any
+
+-- Hooks: global functions a script defines, which the engine calls.
+-- Blocks' (and machines'):
+export type on_use = (block: Block | Item, player: Player?) -> boolean?
+export type on_placed = (block: Block) -> ()
+export type on_broken = (block: Block, old: OldState) -> ()
+export type on_neighbour_changed = (block: Block, face: Face) -> ()
+export type on_random_tick = (block: Block) -> ()
+export type on_scheduled = (block: Block) -> ()
+-- Machines':
+export type on_tick = (m: Machine, dt: number) -> ()
+export type on_recipe_finished = (m: Machine, recipe: Recipe) -> ()
+-- A mod's main script's (server):
+export type on_player_joined = (player: Player) -> ()
+export type on_player_left = (player: Player) -> ()
+export type on_player_died = (player: Player) -> ()
+export type on_damage = (player: Player, amount: number, cause: string) -> number?
+export type on_block_mined = (block: Block, player: Player, old: OldState) -> ()
+export type on_chat = (player: Player, text: string) -> boolean?
+-- A client's:
+export type on_join = () -> ()
+-- Both sides':
+export type on_message = (channel: string, value: Plain, player: Player?) -> ()
