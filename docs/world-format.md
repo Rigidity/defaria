@@ -117,7 +117,7 @@ player and on any server.
 
 ```json5
 {
-  format: 6,          // this file's format
+  format: 7,          // this file's format
   name: "Player",     // what they were called, for people reading this
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
@@ -139,6 +139,8 @@ player and on any server.
     { item: "defaria:bucket", count: 2 },
     // Two more, each holding 600 thousandths of a block of water.
     { item: "defaria:bucket", count: 2, fluid: { fluid: "defaria:water", amount: 600 } },
+    // A unique item whose data a script changed (`item.data`).
+    { item: "defaria:journal", count: 1, data: { pages: 3 } },
   ],
   // Their stats, by id: how much of each they have: `health`, and those
   // mods define (`stats/`) by their ids. One left out is full; one no mod
@@ -181,7 +183,8 @@ Format 3 moved the file from the world's `player.json5` to
 `players/<id>.json5` and added `name` and `position`. Format 4 added
 `look` to the position; a format 3 file still reads, its player looking
 where new players do. Format 5 added `stats`; an earlier file's player
-has every stat full. Format 6 added `script_data`.
+has every stat full. Format 6 added `script_data`, and format 7 a unique
+item's `data`.
 
 ## `storage.json5`
 
@@ -423,7 +426,7 @@ The parts the base game saves:
 | `data` | 1 | blocks with `block_entity: { data }`, and scripts | a table of plain values |
 | `energy` | 1 | machines with `energy` | the integer energy stored |
 | `tanks` | 1 | machines with `tanks` | a table by tank name of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block; an empty tank is left out |
-| `slots` | 2 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some |
+| `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, and `data` (a table) for a unique item whose data a script changed |
 | `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |
 | `blocked_faces` | 1 | conduits with a face blocked with a wrench | an int, a bit for each side, `1 << side` with up 0, down 1, north 2, south 3, east 4, west 5; only while some face is blocked: a conduit with every face open has none |

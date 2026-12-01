@@ -29,16 +29,35 @@ use crate::{
 };
 
 /// What sets one copy of an item apart from another of the same state:
-/// the fluid a container holds (see `fluid_container`). Wear, names and
-/// contents (a bag's) will go here too. Stacks only merge when their data
-/// is equal.
-#[derive(
-    Reflect, Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-)]
+/// the fluid a container holds (see `fluid_container`), and a unique
+/// item's own table, which scripts read and write (`item.data`). Stacks
+/// only merge when their data is equal (their [`ItemData::copy`] aside).
+#[derive(Reflect, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ItemData {
     /// What a fluid container holds; `None` empty (never an amount of 0).
     pub fluid: Option<FluidAmount>,
+    /// A unique item's table, or `None` while it's still what its item
+    /// starts with (`Item::data`, which [`ItemData::table`] reads).
+    #[serde(with = "crate::net::flat_table")]
+    pub table: Option<std::collections::BTreeMap<String, crate::block_entity::Value>>,
+    /// Which copy of a unique item it is, while it's in an inventory
+    /// (given as it goes in, [`Inventory::add`]): what a script's handle
+    /// on it holds to, however the inventory changes around it. Never
+    /// saved or sent, and not part of what it's equal to.
+    #[serde(skip)]
+    pub copy: Option<u64>,
 }
+
+impl PartialEq for ItemData {
+    fn eq(&self, other: &Self) -> bool {
+        self.fluid == other.fluid && self.table == other.table
+    }
+}
+
+impl Eq for ItemData {}
+
+/// The next [`ItemData::copy`].
+static NEXT_COPY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl ItemData {
     /// Data holding `amount` of `fluid`, or nothing for none.
@@ -48,7 +67,48 @@ impl ItemData {
                 fluid: fluid.to_owned(),
                 amount,
             }),
+            table: None,
+            copy: None,
         }
+    }
+
+    /// Sets a unique `item`'s table: none of its own if it's what its item
+    /// starts with, so a copy only has one when it differs.
+    pub fn set_table(
+        &mut self,
+        content: &Content,
+        item: ItemState,
+        table: std::collections::BTreeMap<String, crate::block_entity::Value>,
+    ) {
+        let own = content
+            .item_of(item)
+            .is_none_or(|def| def.data != table)
+            .then_some(table);
+        if self.table != own {
+            self.table = own;
+        }
+    }
+
+    /// Whether setting `table` (as [`ItemData::set_table`] would) changes
+    /// anything.
+    pub fn table_differs(
+        &self,
+        content: &Content,
+        item: ItemState,
+        table: &std::collections::BTreeMap<String, crate::block_entity::Value>,
+    ) -> bool {
+        self.table(content, item) != Some(table)
+    }
+
+    /// A unique `item`'s table: its own, or what its item starts with.
+    pub fn table<'a>(
+        &'a self,
+        content: &'a Content,
+        item: ItemState,
+    ) -> Option<&'a std::collections::BTreeMap<String, crate::block_entity::Value>> {
+        self.table
+            .as_ref()
+            .or_else(|| content.item_of(item).map(|item| &item.data))
     }
 
     /// What this data adds to one item's weight, in kilograms: its fluid,
@@ -199,12 +259,18 @@ impl Inventory {
         let refused = stack.count - allowed;
         if allowed > 0 {
             if unique {
-                let one = ItemStack {
-                    count: 1,
-                    ..stack.clone()
-                };
-                self.entries
-                    .extend(std::iter::repeat_n(one, allowed as usize));
+                for _ in 0..allowed {
+                    let mut one = ItemStack {
+                        count: 1,
+                        ..stack.clone()
+                    };
+                    // Each copy its own, the first keeping one it had.
+                    if one.data.copy.is_none() || self.copy(one.data.copy.unwrap()).is_some() {
+                        one.data.copy =
+                            Some(NEXT_COPY.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+                    }
+                    self.entries.push(one);
+                }
             } else if let Some(existing) = self
                 .entries
                 .iter_mut()
@@ -220,6 +286,37 @@ impl Inventory {
         }
         stack.count = refused;
         (refused > 0).then_some(stack)
+    }
+
+    /// The latest copy of unique `item` it holds (the one a use of `item`
+    /// is about, and the one taking one takes): its [`ItemData::copy`].
+    pub fn latest_copy(&self, item: ItemState) -> Option<u64> {
+        let stack = self.entries.iter().rev().find(|stack| stack.item == item)?;
+        stack.data.copy
+    }
+
+    /// The unique copy [`ItemData::copy`] names, if it's still here.
+    pub fn copy(&self, copy: u64) -> Option<&ItemStack> {
+        self.entries
+            .iter()
+            .find(|stack| stack.data.copy == Some(copy))
+    }
+
+    /// Sets the table of unique copy `copy` (its data's; see
+    /// [`ItemData::table`]): none of its own if it's what its item starts
+    /// with. Returns whether the copy is still here.
+    pub fn set_table(
+        &mut self,
+        content: &Content,
+        copy: u64,
+        table: std::collections::BTreeMap<String, crate::block_entity::Value>,
+    ) -> bool {
+        let Some(stack) = (self.entries.iter_mut()).find(|stack| stack.data.copy == Some(copy))
+        else {
+            return false;
+        };
+        stack.data.set_table(content, stack.item, table);
+        true
     }
 
     /// Whether all of `stack` would fit.

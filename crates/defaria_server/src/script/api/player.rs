@@ -105,6 +105,85 @@ impl ScriptPlayers<'_, '_> {
         let mode = mode.copied().unwrap_or_default();
         use_up(mode, inventory.map(Mut::into_inner), item)
     }
+    /// `player`'s latest copy of unique `item` (see `ItemData::copy`),
+    /// and its table (what the item starts with, if no script has changed
+    /// it).
+    pub fn copy_data(
+        &self,
+        content: &Content,
+        player: Entity,
+        item: ItemState,
+    ) -> Option<(u64, crate::script::storage::Table)> {
+        if !defaria_core::inventory::model::is_unique(content, item) {
+            return None;
+        }
+        let (_, _, inventory, ..) = self.players.get(player).ok()?;
+        let inventory = inventory?;
+        let copy = inventory.latest_copy(item)?;
+        let table = (inventory.copy(copy)?.data).table(content, item)?.clone();
+        Some((copy, table))
+    }
+
+    /// Keeps `table` as the data of `player`'s unique copy `copy`, if they
+    /// still have it.
+    pub fn set_copy_data(
+        &mut self,
+        content: &Content,
+        player: Entity,
+        copy: u64,
+        table: crate::script::storage::Table,
+    ) {
+        // Looked at first, so a table handed out and left alone doesn't
+        // mark the inventory changed (and send it again).
+        let differs = self
+            .players
+            .get(player)
+            .ok()
+            .and_then(|(_, _, inventory, ..)| {
+                let stack = inventory?.copy(copy)?;
+                Some(stack.data.table_differs(content, stack.item, &table))
+            });
+        if differs == Some(true)
+            && let Ok((_, _, Some(mut inventory), ..)) = self.players.get_mut(player)
+        {
+            inventory.set_table(content, copy, table);
+        }
+    }
+
+    /// What player `id` carries that `what` (and `when`) match, or all of
+    /// it; `None` if they aren't playing.
+    pub(super) fn entries(
+        &self,
+        lua: &Lua,
+        content: &Content,
+        id: &str,
+        what: Value,
+        when: Value,
+    ) -> mlua::Result<Option<(Entity, Vec<ItemStack>)>> {
+        let Some(entity) = self.find(id) else {
+            return Ok(None);
+        };
+        let matcher = match what {
+            Value::Nil => None,
+            what => Some(matcher(lua, what, when)?),
+        };
+        let Ok((_, _, Some(inventory), ..)) = self.players.get(entity) else {
+            return Ok(Some((entity, Vec::new())));
+        };
+        let mut entries = Vec::new();
+        for stack in inventory.entries() {
+            let matches = match &matcher {
+                Some(matcher) => {
+                    item_matches(matcher, "", content, stack.item).map_err(mlua::Error::runtime)?
+                }
+                None => true,
+            };
+            if matches {
+                entries.push(stack.clone());
+            }
+        }
+        Ok(Some((entity, entries)))
+    }
 
     /// `world.players()`: a table for every player playing, in id order.
     pub(super) fn list(&self, lua: &Lua) -> mlua::Result<Value> {
@@ -169,14 +248,26 @@ impl ScriptPlayers<'_, '_> {
             "give" => {
                 let id = arg();
                 let count = count(lua, arg())?;
+                let properties = arg();
+                let data: Option<mlua::Table> = lua.unpack(arg())?;
                 if count > MAX_GIVE {
                     return Err(mlua::Error::runtime(format!(
                         "`player:give` gives at most {MAX_GIVE} at once"
                     )));
                 }
-                let item = item_state(lua, content, id, arg_values(lua, arg())?.as_ref())?;
+                let item = item_state(lua, content, id, arg_values(lua, properties)?.as_ref())?;
+                let mut stack = ItemStack::new(item, count);
+                if let Some(data) = data {
+                    if !defaria_core::inventory::model::is_unique(content, item) {
+                        return Err(mlua::Error::runtime(
+                            "`player:give`: only a unique item has `data`",
+                        ));
+                    }
+                    let table = super::table_from_lua(&data, "item.data")?;
+                    stack.data.set_table(content, item, table);
+                }
                 let mut inventory = inventory.ok_or_else(no_inventory)?;
-                let refused = inventory.add(content, ItemStack::new(item, count));
+                let refused = inventory.add(content, stack);
                 Value::Integer((count - refused.map_or(0, |stack| stack.count)) as i64)
             }
             "take" => {

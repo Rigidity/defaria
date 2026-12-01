@@ -835,6 +835,9 @@ pub struct Item {
     /// Every one of it is its own entry in an inventory, never counted
     /// together with others.
     pub unique: bool,
+    /// What a copy's data starts as (a unique item's `data`), empty for
+    /// none.
+    pub data: std::collections::BTreeMap<String, crate::block_entity::Value>,
     /// Index into [`Content::categories`]; `None` for an item in none.
     pub category: Option<usize>,
     /// What using it does, besides placing its block.

@@ -26,7 +26,7 @@ use defaria_core::{
 /// container (`fluid` on a stack); 3 moved the file to `players/<id>.json5`
 /// and added the name and position; 4 added which way they looked; 5
 /// added their stats.
-pub const PLAYER_FORMAT: u32 = 6;
+pub const PLAYER_FORMAT: u32 = 7;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -119,6 +119,9 @@ pub struct SavedStack {
     /// What each of them holds, for a fluid container that isn't empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fluid: Option<SavedFluid>,
+    /// A unique item's data, once a script has changed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<std::collections::BTreeMap<String, defaria_core::block_entity::Value>>,
 }
 
 /// Some amount of one fluid, in a saved fluid container.
@@ -262,11 +265,20 @@ mod tests {
             game_mode: GameMode::Survival,
             active_slot: 3,
             hotbar: vec![Some("fixture:lamp".into()), None],
-            inventory: vec![SavedStack {
-                item: "fixture:stone".into(),
-                count: 12,
-                fluid: None,
-            }],
+            inventory: vec![
+                SavedStack {
+                    item: "fixture:stone".into(),
+                    count: 12,
+                    fluid: None,
+                    data: None,
+                },
+                SavedStack {
+                    item: "fixture:pickaxe".into(),
+                    count: 1,
+                    fluid: None,
+                    data: Some([("worn".to_string(), Value::Float(0.25))].into()),
+                },
+            ],
             stats: [
                 ("health".to_string(), 42.5),
                 ("fixture:hunger".to_string(), 3.0),

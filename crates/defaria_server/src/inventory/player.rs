@@ -178,7 +178,7 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
                 } else {
                     stack.count
                 };
-                let data = match &stack.fluid {
+                let mut data = match &stack.fluid {
                     Some(saved) => saved_data(content, item, &saved.fluid, saved.amount)
                         .unwrap_or_else(|error| {
                             warn!(
@@ -189,6 +189,9 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
                         }),
                     None => ItemData::default(),
                 };
+                if is_unique(content, item) {
+                    data.table = stack.data.clone();
+                }
                 inventory.add(content, ItemStack { item, data, count });
             }
             None => warn!(
@@ -223,6 +226,7 @@ pub fn save(
                 fluid: held.fluid.clone(),
                 amount: held.amount,
             }),
+            data: stack.data.table.clone(),
         })
     });
     let hotbar = hotbar
@@ -556,11 +560,13 @@ mod tests {
                     item: "gone:thing".into(),
                     count: 3,
                     fluid: None,
+                    data: None,
                 },
                 SavedStack {
                     item: "fixture:lamp".into(),
                     count: 99_999,
                     fluid: None,
+                    data: None,
                 },
             ],
             stats: default(),
@@ -587,6 +593,7 @@ mod tests {
                     .to_owned(),
                 count: 5,
                 fluid: None,
+                data: None,
             }],
             ..save(
                 &Inventory::new(),

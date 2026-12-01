@@ -1770,9 +1770,13 @@ pub struct ItemDef {
     #[serde(default)]
     pub block: Option<String>,
     /// Every one of it is unique: copies never merge into one count in an
-    /// inventory, as they will carry their own data (such as wear).
+    /// inventory, as they carry their own data (`data`).
     #[serde(default)]
     pub unique: Option<bool>,
+    /// What each copy of a unique item starts with in its data, which
+    /// scripts read and change (`item.data`): a table of plain values.
+    #[serde(default)]
+    pub data: Option<BTreeMap<String, crate::block_entity::Value>>,
     /// How hard each state is. Left out, the block it places' (for a
     /// block's item, the state it places), or 0.
     #[serde(default)]

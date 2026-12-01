@@ -55,6 +55,36 @@ function on_use(block, player)
 end
 "#;
 
+const JOURNAL: &str = r#"
+-- Writing in it takes ink, if there's any, and counts its pages; the
+-- third fails, and isn't kept. Touching it through `player:items()`
+-- touches the same table.
+function on_use(item, player)
+    player:take("fixture:stick", 1)
+    item.data.pages += 1
+    for _, journal in player:items("test:journal") do
+        if journal.data == item.data then
+            storage.same = true
+        end
+    end
+    if item.data.pages == 3 then
+        error("full")
+    end
+end
+"#;
+
+const SCRIBE: &str = r#"
+function on_use(block, player)
+    -- A new journal, already written in.
+    player:give("test:journal", 1, nil, { pages = 7, title = "Notes" })
+    local journals = player:items("test:journal")
+    storage.journals = #journals
+    storage.pages = journals[#journals].data.pages
+    -- Changed through the list, and kept.
+    journals[1].data.title = "First"
+end
+"#;
+
 const GREEDY: &str = r#"
 function on_use(block, player)
     player:give("fixture:axe", 4294967295)
@@ -72,6 +102,18 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("scripts/rewarder.luau", REWARDER),
         ("scripts/bad.luau", BAD),
         ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
+        ("blocks/scribe.json5", &block.replace("SCRIPT", "scribe")),
+        ("blocks/lister.json5", &block.replace("SCRIPT", "lister")),
+        (
+            "scripts/lister.luau",
+            "function on_use(block, player) storage.listed = #player:items() end",
+        ),
+        ("scripts/scribe.luau", SCRIBE),
+        (
+            "items/journal.json5",
+            r#"{ texture: { texture: "fixture:ingot", materials: { metal: "fixture:iron" } }, unique: true, script: "journal", data: { pages: 0, title: "" } }"#,
+        ),
+        ("scripts/journal.luau", JOURNAL),
         ("scripts/greedy.luau", GREEDY),
     ])
 }
@@ -230,4 +272,150 @@ fn give_is_capped_however_much_fits() {
             .is_disabled(Caller::Block(AT))
     );
     assert!(app.world().get::<Inventory>(ada).unwrap().is_empty());
+}
+
+fn journal() -> ItemState {
+    content().default_item("test:journal").unwrap()
+}
+
+fn journals(app: &App, ada: Entity) -> Vec<Option<crate::script::storage::Table>> {
+    let inventory = app.world().get::<Inventory>(ada).unwrap();
+    (inventory.entries().iter())
+        .filter(|stack| stack.item == journal())
+        .map(|stack| stack.data.table.clone())
+        .collect()
+}
+
+fn use_journal(app: &mut App, ada: Entity) {
+    app.world_mut().write_message(crate::script::ItemUsed {
+        player: ada,
+        item: journal(),
+        view: PlayerView {
+            id: Some(ADA),
+            pos: Vec3::ZERO,
+            look: Vec3::NEG_Z,
+            mode: GameMode::Survival,
+            sneaking: false,
+            target: None,
+        },
+    });
+    for _ in 0..3 {
+        app.update();
+    }
+}
+
+#[test]
+fn an_items_on_use_keeps_what_it_writes_in_its_copys_data() {
+    let (mut app, ada, _client) = app();
+    let mut inventory = app.world_mut().get_mut::<Inventory>(ada).unwrap();
+    inventory.add(content(), ItemStack::one(journal()));
+    inventory.add(content(), ItemStack::one(journal()));
+    // Not written in yet: the item's own data, kept as none.
+    assert_eq!(journals(&app, ada), [None, None]);
+    use_journal(&mut app, ada);
+    use_journal(&mut app, ada);
+    // The latest copy's.
+    let pages = |table: &Option<crate::script::storage::Table>| {
+        table.as_ref().map(|table| table["pages"].clone())
+    };
+    let now = journals(&app, ada);
+    assert_eq!(now[0], None);
+    assert_eq!(pages(&now[1]), Some(Plain::Int(2)));
+    // The third fails: kept as it was.
+    use_journal(&mut app, ada);
+    assert_eq!(pages(&journals(&app, ada)[1]), Some(Plain::Int(2)));
+}
+
+/// The copy a hook changes is the one it was handed, however the
+/// inventory moves around it in the hook: here the ink before it runs
+/// out, which moves every entry after it.
+#[test]
+fn a_copy_keeps_its_data_when_the_inventory_moves() {
+    let (mut app, ada, _client) = app();
+    let mut inventory = app.world_mut().get_mut::<Inventory>(ada).unwrap();
+    inventory.add(
+        content(),
+        ItemStack::one(content().default_item("fixture:stick").unwrap()),
+    );
+    inventory.add(content(), ItemStack::one(journal()));
+    use_journal(&mut app, ada);
+    let now = journals(&app, ada);
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].as_ref().unwrap()["pages"], Plain::Int(1));
+    assert_eq!(stored(&app, "same"), Plain::Bool(true));
+}
+
+/// A copy whose data is what its item starts with keeps none of its own.
+#[test]
+fn data_as_the_item_starts_isnt_kept_apart() {
+    let (mut app, ada, _client) = app();
+    app.world_mut()
+        .get_mut::<Inventory>(ada)
+        .unwrap()
+        .add(content(), ItemStack::one(journal()));
+    use_block(&mut app, "test:lister");
+    assert_eq!(journals(&app, ada), [None]);
+}
+
+#[test]
+fn item_data_crosses_the_network() {
+    let mut stack = ItemStack::one(journal());
+    stack.data.table = Some([("pages".to_string(), Plain::Int(3))].into());
+    let mut inventory = Inventory::new();
+    inventory.add(content(), stack);
+    let bytes = defaria_core::net::encode(&inventory);
+    let back: Inventory = defaria_core::net::decode(&bytes).unwrap();
+    assert_eq!(back, inventory);
+    assert_eq!(
+        back.entries()[0].data.table.as_ref().unwrap()["pages"],
+        Plain::Int(3)
+    );
+}
+
+#[test]
+fn the_player_api_gives_and_lists_items_with_data() {
+    let (mut app, ada, _client) = app();
+    app.world_mut()
+        .get_mut::<Inventory>(ada)
+        .unwrap()
+        .add(content(), ItemStack::one(journal()));
+    use_block(&mut app, "test:scribe");
+    assert_eq!(stored(&app, "journals"), Plain::Int(2));
+    assert_eq!(stored(&app, "pages"), Plain::Int(7));
+    let now = journals(&app, ada);
+    assert_eq!(
+        now[0].as_ref().unwrap()["title"],
+        Plain::Text("First".into())
+    );
+    assert_eq!(
+        now[1].as_ref().unwrap()["title"],
+        Plain::Text("Notes".into())
+    );
+}
+
+/// A journal the player doesn't carry (the hotbar names it) still has
+/// `data`: what the item starts with, kept nowhere.
+#[test]
+fn using_an_item_not_carried_gets_its_starting_data() {
+    let (mut app, ada, _client) = app();
+    use_journal(&mut app, ada);
+    assert!(
+        !app.world()
+            .resource::<ScriptRuntime>()
+            .is_disabled(Caller::Item(content().item_state(journal()).unwrap().item))
+    );
+    assert!(journals(&app, ada).is_empty());
+}
+
+/// Data given as the item starts is none of the copy's own.
+#[test]
+fn starting_data_given_is_none_of_the_copys_own() {
+    let mut data = defaria_core::inventory::model::ItemData::default();
+    let starts = content().item("test:journal").unwrap().data.clone();
+    data.set_table(content(), journal(), starts.clone());
+    assert_eq!(data.table, None);
+    let mut other = starts;
+    other.insert("pages".into(), Plain::Int(9));
+    data.set_table(content(), journal(), other.clone());
+    assert_eq!(data.table, Some(other));
 }

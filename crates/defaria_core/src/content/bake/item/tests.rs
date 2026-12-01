@@ -437,3 +437,28 @@ fn tooltips_have_properties_and_descriptions() {
         errors(&bad)
     );
 }
+
+/// A unique item's copies start with its `data`; any other item's can't
+/// have any.
+#[test]
+fn only_unique_items_have_data() {
+    let content = content(&[
+        (
+            "items/journal.json5",
+            r#"{ texture: "a", unique: true, data: { pages: 2, title: "Notes" } }"#,
+        ),
+        (
+            "items/pebble.json5",
+            r#"{ texture: "a", data: { pages: 2 } }"#,
+        ),
+    ]);
+    let all = errors(&content);
+    assert!(all.contains("`data` is for unique items"), "{all}");
+    let journal = content.item("test:journal").unwrap();
+    assert_eq!(
+        journal.data["pages"],
+        crate::block_entity::Value::Int(2),
+        "{:?}",
+        journal.data
+    );
+}
