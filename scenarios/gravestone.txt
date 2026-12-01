@@ -1,0 +1,30 @@
+# Dying in survival leaves a gravestone holding what the player carried:
+# on a stone floor, the player switches to survival, is given some
+# stone, and dies (`health 0`); the camera then looks at the gravestone,
+# which right click empties and removes.
+# Run: cargo headless scenarios/gravestone.txt (CI: --radius 4)
+camera 24.5 42.62 24.5 0 -89                              # over the floor
+settle
+wait 5
+fill 18 40 18 30 46 30 air                                # a clearing
+fill 18 39 18 30 39 30 stone                              # on a stone floor
+wait 2
+hold MouseLeft 1                                          # lock the cursor
+wait 1
+hold KeyC 1                                               # survival: the player falls to the floor
+wait 60
+give stone 10
+wait 2
+health 0                                                  # dies, leaving a gravestone at 24 40 24
+wait 10
+screenshot target/scenarios/gravestone/0-dead.png
+cursor 640 390                                            # the death screen's Respawn
+wait 1
+hold MouseLeft 1
+wait 60
+camera 24.5 41.62 22.2 180 -30                            # back, standing north of it, looking at it
+wait 30
+screenshot target/scenarios/gravestone/1-gravestone.png
+hold MouseRight 1                                         # take it all back: it goes
+wait 10
+screenshot target/scenarios/gravestone/2-taken.png

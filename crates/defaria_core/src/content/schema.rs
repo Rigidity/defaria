@@ -516,6 +516,12 @@ pub struct BlockDef {
     /// where it is, so its chunks load when the world starts.
     #[serde(default)]
     pub loads_chunks: Option<LoadsChunksDef>,
+    /// It's a gravestone: where a survival player dies, the first block
+    /// (in load order) with `grave` is put, holding everything they
+    /// carried, until someone takes it all back. It has a block entity,
+    /// which keeps the items.
+    #[serde(default)]
+    pub grave: bool,
     /// The script whose hooks run for it (`on_use`, `on_placed`,
     /// `on_broken`, `on_neighbour_changed`, `on_random_tick`): a script id,
     /// `"name"` for this mod's `scripts/name.luau`. See `docs/scripting.md`.

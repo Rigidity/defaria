@@ -793,6 +793,10 @@ relative path.
   bar of each above the hotbar (`hotbar_ui::AboveHotbar`), and
   `crates/defaria_client/src/death.rs` is the death screen. Something
   new that hurts a player writes a `Damage`.
+  `crates/defaria_server/src/grave.rs`: a survival player who dies
+  leaves what they carried in a gravestone (a block with `grave`,
+  `GraveItems` in its block entity), which anyone takes back by using
+  it and which goes once emptied.
   `crates/defaria_server/src/spawn.rs` puts new and respawning players
   on the ground at the start (`PlaceOnGround`), and is how the server
   moves a player at once (`put_player`: body, eyes, fall, and the

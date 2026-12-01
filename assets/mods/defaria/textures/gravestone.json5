@@ -1,0 +1,7 @@
+// The gravestone, until it has art of its own: the stone image, pale and
+// gray.
+{
+  layers: [
+    { image: "stone", palette: ["#5d5f66", "#7a7c82", "#96979b", "#b4b3b0"] },
+  ],
+}

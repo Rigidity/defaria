@@ -479,6 +479,8 @@ pub struct Block {
     pub block_entity: Option<schema::BlockEntityDef>,
     /// What it keeps loaded around its chunk, if it's a chunk loader.
     pub loads_chunks: Option<crate::streaming::Reach>,
+    /// Whether it's a gravestone (see [`Content::grave`]).
+    pub grave: bool,
     /// The id of the script whose hooks run for it.
     pub script: Option<String>,
     /// What it must rest on, and on which side, if it needs support (see
@@ -1202,6 +1204,20 @@ impl Content {
     /// chunk loader.
     pub fn loads_chunks(&self, state: BlockState) -> Option<crate::streaming::Reach> {
         self.block_of(state).loads_chunks
+    }
+
+    /// The block put where a survival player dies, holding what they
+    /// carried: the first with `grave`, in its default state. `None` if
+    /// no mod has one, and dying keeps everything.
+    pub fn grave(&self) -> Option<BlockState> {
+        (self.blocks.iter())
+            .find(|block| block.grave)
+            .map(Block::default_state)
+    }
+
+    /// Whether `state` is a gravestone's.
+    pub fn is_grave(&self, state: BlockState) -> bool {
+        self.block_of(state).grave
     }
 
     /// The block `state` is a state of.

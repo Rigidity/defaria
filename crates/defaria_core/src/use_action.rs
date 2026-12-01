@@ -65,7 +65,8 @@ pub enum UseStep {
     Container,
     /// A block whose script has `on_use` (`script::using`).
     Block,
-    /// A machine's screen opens (`machine::screen`).
+    /// A machine's screen opens (`machine::screen`), or a gravestone
+    /// gives back what it holds (`grave`).
     Screen,
     /// An item whose script has `on_use` (`script::using`).
     Item,

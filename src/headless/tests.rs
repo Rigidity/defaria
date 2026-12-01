@@ -10,6 +10,7 @@ mod dropped_item;
 mod editing;
 mod fluid_container;
 mod game_mode;
+mod grave;
 mod identity;
 mod inventory_screen;
 mod joining;

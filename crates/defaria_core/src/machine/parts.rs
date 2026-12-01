@@ -11,10 +11,10 @@ use bevy::prelude::*;
 use crate::{
     block_entity::{BlockEntityPart, Value},
     content::{BlockState, Content, EnergySpec, SlotGroupSpec, TankSpec},
-    fluid_container::saved_data,
     inventory::{
         ItemStack,
-        model::{ItemData, is_unique},
+        model::is_unique,
+        saved::{load_stack, save_stack},
     },
 };
 
@@ -453,21 +453,9 @@ impl BlockEntityPart for Slots {
     /// unique item whose data a script changed.
     fn save(&self, content: &Content) -> Value {
         let slot = |slot: &Option<ItemStack>| {
-            let mut table = BTreeMap::new();
-            if let Some(stack) = slot
-                && let Some(name) = content.saved_item_name(stack.item)
-            {
-                table.insert("item".to_string(), Value::Text(name));
-                table.insert("count".to_string(), Value::Int(stack.count as i64));
-                if let Some(held) = &stack.data.fluid {
-                    table.insert("fluid".to_string(), Value::Text(held.fluid.clone()));
-                    table.insert("amount".to_string(), Value::Int(held.amount as i64));
-                }
-                if let Some(data) = &stack.data.table {
-                    table.insert("data".to_string(), Value::Table(data.clone()));
-                }
-            }
-            Value::Table(table)
+            (slot.as_ref())
+                .and_then(|stack| save_stack(content, stack))
+                .unwrap_or_else(|| Value::Table(BTreeMap::new()))
         };
         Value::Table(
             self.0
@@ -494,40 +482,7 @@ impl BlockEntityPart for Slots {
                 continue;
             };
             for (slot, saved) in group.slots.iter_mut().zip(saved) {
-                let saved = saved.as_table()?;
-                let Some(Value::Text(item)) = saved.get("item") else {
-                    continue;
-                };
-                let count = u32::try_from(saved.get("count")?.as_int()?).ok()?;
-                let Some(state) = content.saved_item(item) else {
-                    warn!("a machine's slot held `{item}`, which isn't there any more");
-                    continue;
-                };
-                let mut data = match saved.get("fluid") {
-                    None => ItemData::default(),
-                    Some(Value::Text(fluid)) => {
-                        let amount = u64::try_from(saved.get("amount")?.as_int()?).ok()?;
-                        saved_data(content, state, fluid, amount).unwrap_or_else(|error| {
-                            warn!(
-                                "a machine's slot held `{item}` with fluid, but {error}; it's lost"
-                            );
-                            ItemData::default()
-                        })
-                    }
-                    Some(_) => return None,
-                };
-                if let Some(Value::Table(table)) = saved.get("data")
-                    && is_unique(content, state)
-                {
-                    data.table = Some(table.clone());
-                }
-                if count > 0 {
-                    *slot = Some(ItemStack {
-                        item: state,
-                        data,
-                        count,
-                    });
-                }
+                *slot = load_stack(content, saved, "a machine's slot")?;
             }
             if saved.len() > group.slots.len() {
                 warn!("a machine's slot group `{name}` has fewer slots now; the rest are lost");

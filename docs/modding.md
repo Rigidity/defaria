@@ -1443,6 +1443,31 @@ It gets a block entity, and the world remembers where it is (see
 world starts. A world has at most 16 that load; one placed past that is
 placed, but doesn't load. A shape can't be made of it.
 
+### Gravestones
+
+A block with `grave: true` is a gravestone. Where a survival player
+dies, the engine puts the first gravestone block (in load order) on the
+ground nearest the spot, holding everything they carried: their
+inventory, with what their crafting queue had taken, fluid containers'
+fluid and unique items' data. Anyone can use it (right click, without
+Shift) to take back as much as they can carry; once it's empty, it's
+gone. It can't be mined. With no gravestone in any mod, dying keeps
+everything.
+
+```json5
+{
+  name: "Gravestone",
+  model: "gravestone",
+  textures: { all: "gravestone" },
+  grave: true,
+  // Only dying makes one.
+  item: false,
+}
+```
+
+It gets a block entity, which keeps what it holds. A shape can't be
+made of it.
+
 ### Scripts
 
 `script` names a [Luau script](scripting.md) whose hooks run for the

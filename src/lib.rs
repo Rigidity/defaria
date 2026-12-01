@@ -150,6 +150,7 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::quest::QuestPlugin)
             .add_plugins(defaria_server::dropped_item::DroppedItemPlugin)
             .add_plugins(defaria_server::loader_block::LoaderBlockPlugin)
+            .add_plugins(defaria_server::grave::GravePlugin)
             .add_plugins(defaria_server::catch_up::CatchUpPlugin);
     }
 }

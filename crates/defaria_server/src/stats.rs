@@ -19,7 +19,8 @@
 //! - **At no health a player dies** ([`Dead`]): everyone is told how, and
 //!   their client shows it until they ask to respawn
 //!   (`ClientMessage::Respawn`). They come back on the ground where
-//!   players start (`spawn`), with every stat full and what they carried.
+//!   players start (`spawn`), with every stat full. A survival player
+//!   leaves what they carried in a gravestone where they died (`grave`).
 //!   A player saved dead (who left from the death screen) is dead again
 //!   as they join (`inventory::player`).
 
