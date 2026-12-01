@@ -1,0 +1,35 @@
+# Items travel visibly through tubes: a creative item source sends planks
+# along glass tubes to two crates six blocks away on either side, one
+# plank to each crate in turn, four a second (iron tubes), each through
+# a tube a quarter of a second, a tube holding one at a time. Then a tube
+# with a plank in it is broken: that plank falls out as a dropped item,
+# and the line to that crate stops.
+# Run: cargo headless scenarios/items-in-tubes.txt
+mods test-mods                                            # the engine's test content
+camera 30.5 51 37 0 -25                                   # south of it, looking north
+settle                                                    # so it's loaded, whatever the radius
+wait 5
+fill 22 45 26 38 45 34 stone                              # the platform
+fill 22 46 26 38 52 34 air                                # and clear air above it
+fill 30 49 30 30 49 30 item_source                        # gives out of its bottom
+fill 24 48 30 36 48 30 tube                               # under it, both ways
+fill 24 47 30 24 47 30 crate                              # each takes in through its top
+fill 36 47 30 36 47 30 crate
+wait 120                                                  # two seconds: the line full of planks
+screenshot target/scenarios/items-in-tubes/0-moving.png
+wait 1
+wait 4                                                    # a moment later: each a little further on
+screenshot target/scenarios/items-in-tubes/1-a-moment-later.png
+wait 1
+camera 33 49.2 32.5 0 -10                                 # close up on the east run
+wait 3
+screenshot target/scenarios/items-in-tubes/2-close-up.png
+wait 1
+fill 34 48 30 34 48 30 air                                # break a tube on the east run
+wait 1
+inspect DroppedItem                                       # the plank that was in it
+wait 60
+camera 30.5 51 37 0 -25
+wait 3
+screenshot target/scenarios/items-in-tubes/3-broken.png
+inspect Slots

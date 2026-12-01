@@ -1,11 +1,12 @@
 //! The item solver: tubes carry items from machines' slots to other
 //! machines' slots, on networks whose kind has `solver: "item"`.
 //!
-//! Items move instantly (see `docs/decisions.md`): a network moves up to
-//! its rate in items a second, the throughput of its slowest tube, and
-//! nothing is ever in a tube. Each network tick (20 a second,
-//! [`NetworkClock`], after the energy solver) it gets its share of that
-//! rate as credit, and moves one item for each whole one:
+//! Items travel through the tubes ([`transit`]; see `docs/decisions.md`):
+//! a network sends up to its rate in items a second, the throughput of
+//! its slowest tube, each into the tube at its giver's port, on its way
+//! to its taker. Each network tick (20 a second, [`NetworkClock`], after
+//! the energy solver) it gets its share of that rate as credit, and sends
+//! one item for each whole one:
 //!
 //! - from a port that gives ([`PortRole::gives`]: `output` and `store`)
 //!   to one that takes (`input` and `store`), never between two `store`s
@@ -22,8 +23,9 @@
 //!   glass. An item nothing takes stays where it is, and the next one is
 //!   tried.
 //!
-//! A frozen network moves nothing. Items are only ever taken out of one
-//! slot and put in another in the same step, so none are made or lost.
+//! A frozen network sends nothing. An item is taken out of its giver's
+//! slot as it's sent and put in its taker's as it arrives (or dropped,
+//! if its tube is broken), so none are made or lost.
 //!
 //! Creative machines with `emits` ([`ItemSource`]) keep a slot group full
 //! of an item, out of nothing, for networks to carry away.
@@ -34,16 +36,21 @@ use super::{
     NetworkAppExt, NetworkId, NetworkMap, NetworkState, NetworkSystems, Networks, Share,
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
+pub mod transit;
+
 use crate::{
-    block_entity::RegisterBlockEntityPart,
+    block_entity::{BlockEntities, RegisterBlockEntityPart},
     machine::{MachinePortRef, MachinePorts},
+    streaming::{BeforeChunkSave, SaveOnExit, UnloadChunks},
 };
 use defaria_core::{
     block_entity::{BlockEntityPart, Value},
-    content::{BlockState, Content, ItemFilter, Machine, PortRole, Solver},
+    content::{BlockState, Content, Direction, ItemFilter, Machine, PortRole, Solver},
     inventory::ItemStack,
     machine::{SlotGroup, Slots},
+    world::ChunkMap,
 };
+use transit::{Carried, Destination, Tubes, occupancy, path, spawn_carried};
 
 /// The most items one network moves in one tick, however fast its tubes.
 pub const MAX_MOVES_PER_TICK: u32 = 64;
@@ -55,10 +62,23 @@ impl Plugin for ItemNetworkPlugin {
         app.add_network_state::<ItemRouting>()
             .init_resource::<ItemRates>()
             .register_block_entity_part::<ItemSource>()
-            .add_systems(Update, measure_rates.after(NetworkSystems))
+            .register_type::<transit::Carried>()
+            .init_resource::<transit::Freed>()
+            .add_observer(transit::spawn_saved_carried)
+            .add_systems(
+                Update,
+                (
+                    measure_rates.after(NetworkSystems),
+                    // While the broken tube's still on its network.
+                    transit::spill_broken_tubes.before(NetworkSystems),
+                    transit::record_carried.in_set(BeforeChunkSave),
+                    transit::despawn_unloaded_carried.after(UnloadChunks),
+                ),
+            )
+            .add_systems(SaveOnExit, transit::record_carried.in_set(BeforeChunkSave))
             .add_systems(
                 FixedUpdate,
-                (move_items, emit_items)
+                (transit::move_carried, move_items, emit_items)
                     .chain()
                     // So items that arrive in a machine are there for its
                     // recipe on the same tick: recipes run in
@@ -182,17 +202,31 @@ fn emit_items(content: Res<Content>, mut sources: Query<(&ItemSource, &mut Slots
     }
 }
 
-/// Moves items along every running item network, as far as its credit
-/// goes.
+/// Sends items along every running item network, as far as its credit
+/// goes: each into the tube at its giver's port, on its way to its taker
+/// (see [`transit`]).
 fn move_items(
     content: Res<Content>,
     clock: Res<NetworkClock>,
     networks: Res<Networks>,
     ports: Res<MachinePorts>,
     rates: Res<ItemRates>,
+    index: Res<BlockEntities>,
     mut routing: ResMut<NetworkMap<ItemRouting>>,
     mut slots: Query<&mut Slots>,
+    carried: Query<&Carried>,
+    freed: Res<transit::Freed>,
+    map: Res<ChunkMap>,
+    mut commands: Commands,
 ) {
+    let mut tubes = Tubes {
+        content: &content,
+        networks: &networks,
+        map: &map,
+        counts: occupancy(carried.iter()),
+        jammed: transit::jammed(carried.iter()),
+    };
+    let incoming = transit::incoming(&index, carried.iter());
     let mut ids: Vec<NetworkId> = ports.iter().map(|(id, _)| id).collect();
     ids.sort();
     for id in ids {
@@ -214,12 +248,66 @@ fn move_items(
         if budget == 0 {
             continue;
         }
-        let (keys, mut groups, endpoints) = gather(&content, ports.on(id), &slots);
-        let moved = route(&content, &mut groups, &endpoints, &mut state.cursor, budget);
-        state.credit -= moved as u64 * 1000;
-        if moved == 0 {
-            continue;
+        let (keys, mut groups, mut endpoints) = gather(&content, ports.on(id), &slots);
+        // A port sends only into the room its tube has.
+        for endpoint in &mut endpoints {
+            if let Some(at) = endpoint.at {
+                endpoint.room = Some(tubes.room(at.tube()));
+            }
         }
+        // Room counts what's on its way.
+        let mut rooms = groups.clone();
+        for (key, room) in keys.iter().zip(&mut rooms) {
+            for stack in incoming.get(key).into_iter().flatten() {
+                room.insert(&content, stack.clone());
+            }
+        }
+        let moves = route_into(
+            &content,
+            &mut groups,
+            &mut rooms,
+            &endpoints,
+            &mut state.cursor,
+            budget,
+        );
+        let mut sent = 0;
+        for moved in moves {
+            let (giver, taker) = (&endpoints[moved.giver], &endpoints[moved.taker]);
+            let (Some(from), Some(to)) = (giver.at, taker.at) else {
+                continue;
+            };
+            let first = from.tube();
+            let to = Destination {
+                machine: to.machine,
+                face: to.face,
+                group: to.group,
+            };
+            let way = tubes
+                .has_room(first)
+                .then(|| path(&networks, first, to.tube(), |pos| tubes.clear(pos)))
+                .flatten();
+            let Some(way) = way else {
+                // No room to leave, or no way there: it stays.
+                let left = groups[giver.group].insert(&content, moved.stack);
+                debug_assert!(left.is_none(), "it was just taken out");
+                continue;
+            };
+            *tubes.counts.entry(first).or_default() += 1;
+            spawn_carried(
+                &mut commands,
+                Carried {
+                    stack: moved.stack,
+                    tube: first,
+                    behind: from.machine,
+                    // As far as it got since the one before it left.
+                    along: freed.0.get(&first).copied().unwrap_or(0.0).min(0.999),
+                    to: Some(to),
+                    ahead: way[1..].to_vec(),
+                },
+            );
+            sent += 1;
+        }
+        state.credit -= sent * 1000;
         for ((entity, index), group) in keys.into_iter().zip(groups) {
             if let Ok(mut slots) = slots.get_mut(entity)
                 && slots.0[index] != group
@@ -241,6 +329,38 @@ pub struct Endpoint<'a> {
     /// takes ([`Content::slot_group_takes`]: a recipe machine's input
     /// groups take only what one of its recipes takes).
     pub machine: Option<(&'a Machine, usize)>,
+    /// Where it is in the world: its machine, the face its tube is on,
+    /// its block entity and the slot group's index in it. `None` in tests
+    /// of routing alone.
+    pub at: Option<PortAt>,
+    /// How many items it can send this tick: the room in the tube at its
+    /// port. `None`, as many as the budget.
+    pub room: Option<u32>,
+}
+
+/// Where a port is, for items sent through tubes from or to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortAt {
+    pub machine: IVec3,
+    pub face: Direction,
+    pub entity: Entity,
+    pub group: usize,
+}
+
+impl PortAt {
+    /// The tube joined to it.
+    pub fn tube(&self) -> IVec3 {
+        self.machine + self.face.normal()
+    }
+}
+
+/// An item [`route_into`] sends: one, from the giver endpoint to the
+/// taker endpoint (indices into the endpoints).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Move {
+    pub giver: usize,
+    pub taker: usize,
+    pub stack: ItemStack,
 }
 
 /// Copies the slot groups a network's ports use (each once, however many
@@ -277,6 +397,13 @@ fn gather<'a>(
             role: port.role,
             filter,
             machine: machine.map(|machine| (machine, index)),
+            at: Some(PortAt {
+                machine: port.pos,
+                face: port.face,
+                entity,
+                group: index,
+            }),
+            room: None,
         });
     }
     (keys, groups, endpoints)
@@ -284,7 +411,8 @@ fn gather<'a>(
 
 /// Moves up to `budget` items, one at a time, between `groups` through
 /// `endpoints` (see the module's docs for which way), and returns how many
-/// it moved: fewer when nothing more can go anywhere.
+/// it moved: fewer when nothing more can go anywhere. Each goes straight
+/// into its taker's group: routing alone, as [`route_into`] does it.
 pub fn route(
     content: &Content,
     groups: &mut [SlotGroup],
@@ -292,25 +420,52 @@ pub fn route(
     cursor: &mut Cursor,
     budget: u32,
 ) -> u32 {
+    let mut rooms = groups.to_vec();
+    let moves = route_into(content, groups, &mut rooms, endpoints, cursor, budget);
+    for moved in &moves {
+        let left = groups[endpoints[moved.taker].group].insert(content, moved.stack.clone());
+        debug_assert!(left.is_none(), "it had room");
+    }
+    moves.len() as u32
+}
+
+/// Picks up to `budget` items to send, one at a time, from `groups`
+/// through `endpoints` (see the module's docs for which way), taking each
+/// out of its giver's group. Room is looked for in `rooms`, copies of the
+/// groups with what's already on its way to them in, and each item sent
+/// goes into its taker's copy there, so nothing is sent where there won't
+/// be room when it arrives.
+pub fn route_into(
+    content: &Content,
+    groups: &mut [SlotGroup],
+    rooms: &mut [SlotGroup],
+    endpoints: &[Endpoint],
+    cursor: &mut Cursor,
+    budget: u32,
+) -> Vec<Move> {
     let givers: Vec<usize> = (0..endpoints.len())
         .filter(|&i| endpoints[i].role.gives())
         .collect();
     let takers: Vec<usize> = (0..endpoints.len())
         .filter(|&i| endpoints[i].role.takes())
         .collect();
+    let mut moves = Vec::new();
     if givers.is_empty() || takers.is_empty() {
-        return 0;
+        return moves;
     }
+    let mut room: Vec<Option<u32>> = endpoints.iter().map(|endpoint| endpoint.room).collect();
     let passes = |endpoint: &Endpoint, stack: &ItemStack| {
         endpoint
             .filter
             .is_none_or(|filter| filter.passes(stack.item))
     };
-    let mut moved = 0;
-    'moves: while moved < budget {
+    'moves: while (moves.len() as u32) < budget {
         for g in 0..givers.len() {
             let g = (cursor.giver + g) % givers.len();
             let giver = &endpoints[givers[g]];
+            if room[givers[g]] == Some(0) {
+                continue;
+            }
             for slot in 0..groups[giver.group].slots.len() {
                 let Some(stack) = &groups[giver.group].slots[slot] else {
                     continue;
@@ -334,14 +489,21 @@ pub fn route(
                             || taker.machine.is_some_and(|(machine, index)| {
                                 !content.slot_group_takes(machine, index, one.item)
                             })
-                            || groups[taker.group].room_for(content, &one) == 0
+                            || rooms[taker.group].room_for(content, &one) == 0
                         {
                             continue;
                         }
                         let taken = groups[giver.group].take(slot, 1).expect("the slot has one");
-                        let left = groups[taker.group].insert(content, taken);
+                        let left = rooms[taker.group].insert(content, taken.clone());
                         debug_assert!(left.is_none(), "it had room");
-                        moved += 1;
+                        if let Some(room) = &mut room[givers[g]] {
+                            *room -= 1;
+                        }
+                        moves.push(Move {
+                            giver: givers[g],
+                            taker: takers[t],
+                            stack: taken,
+                        });
                         cursor.giver = (g + 1) % givers.len();
                         cursor.taker = (t + 1) % takers.len();
                         continue 'moves;
@@ -351,7 +513,7 @@ pub fn route(
         }
         break;
     }
-    moved
+    moves
 }
 
 #[cfg(test)]

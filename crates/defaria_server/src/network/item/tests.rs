@@ -36,6 +36,17 @@ fn content() -> &'static Content {
                      }} }}"#
             )
         };
+        // Gives (or takes) on every side: the ends of a line of tubes.
+        let ends = |role: &str| {
+            format!(
+                r#"{{ model: "fixture:cube", textures: {{ all: "fixture:crate_side" }},
+                     machine: {{
+                       ports: [{{ faces: ["up", "down", "north", "south", "east", "west"],
+                                  network: "fixture:item", role: "{role}" }}],
+                       slots: {{ items: 9 }},
+                     }} }}"#
+            )
+        };
         let files = [
             (
                 "blocks/wood_bin.json5",
@@ -55,6 +66,8 @@ fn content() -> &'static Content {
                 r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#.into(),
             ),
             ("items/charcoal.json5", r#"{ tags: ["fuel"] }"#.into()),
+            ("blocks/chute.json5", ends("output")),
+            ("blocks/hold.json5", ends("input")),
         ];
         let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
         test_content(&files)
@@ -99,6 +112,8 @@ fn end(group: usize, role: PortRole) -> Endpoint<'static> {
         role,
         filter: None,
         machine: None,
+        at: None,
+        room: None,
     }
 }
 
@@ -391,6 +406,11 @@ fn the_item_source_emits_planks() {
 // near the loaded world's middle.
 
 fn app() -> App {
+    app_in(None)
+}
+
+/// [`app`], saving its world in `folder`.
+fn app_in(folder: Option<&std::path::Path>) -> App {
     let mut app = world_app(content().clone())
         .plugins((
             BlockEntityPlugin,
@@ -400,7 +420,9 @@ fn app() -> App {
             crate::network::energy::EnergyPlugin,
             ItemNetworkPlugin,
             crate::recipe::RecipePlugin,
+            crate::dropped_item::DroppedItemPlugin,
         ))
+        .folder(folder)
         .build();
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
         50,
@@ -453,6 +475,31 @@ fn held(app: &App, at: &[IVec3], item: ItemState) -> u64 {
     count(&groups, item)
 }
 
+/// How many of `item` are in tubes, on their way.
+fn in_tubes(app: &mut App, item: ItemState) -> u64 {
+    app.world_mut()
+        .query::<&transit::Carried>()
+        .iter(app.world())
+        .filter(|carried| carried.stack.item == item)
+        .count() as u64
+}
+
+/// How many of `item` lie in the world, dropped.
+fn dropped(app: &mut App, item: ItemState) -> u64 {
+    app.world_mut()
+        .query::<&crate::dropped_item::DroppedItem>()
+        .iter(app.world())
+        .filter(|dropped| dropped.stack.item == item)
+        .map(|dropped| u64::from(dropped.stack.count))
+        .sum()
+}
+
+/// How many of `item` there are: in the crates at `at`, in tubes and
+/// dropped.
+fn total(app: &mut App, at: &[IVec3], item: ItemState) -> u64 {
+    held(app, at, item) + in_tubes(app, item) + dropped(app, item)
+}
+
 /// A source on a tube that runs to two crates fills both, evenly, at the
 /// tube's rate, exactly: iron tubes 4 items a second, gold ones 6.
 #[test]
@@ -503,11 +550,23 @@ fn fills_two_crates(frame: &str, rate: u64) {
         .unwrap()
         .credit;
     assert!(credit < 1000, "{frame}: {credit}");
-    let start = held(&app, &[a, b], planks());
+    // What's left the source, in the crates or on its way to them.
+    let sent = |app: &mut App| held(app, &[a, b], planks()) + in_tubes(app, planks());
+    let start = sent(&mut app);
     run_ticks(&mut app, 60);
     // Three seconds: three seconds' worth exactly, half to each.
-    let (in_a, in_b) = (held(&app, &[a], planks()), held(&app, &[b], planks()));
-    assert_eq!(in_a + in_b - start, 3 * rate, "{frame}: {in_a} {in_b}");
+    assert_eq!(sent(&mut app) - start, 3 * rate, "{frame}");
+    // Each crate's, with what's on its way to it.
+    let bound = |app: &mut App, to: IVec3| {
+        held(app, &[to], planks())
+            + app
+                .world_mut()
+                .query::<&transit::Carried>()
+                .iter(app.world())
+                .filter(|carried| carried.to.is_some_and(|d| d.machine == to))
+                .count() as u64
+    };
+    let (in_a, in_b) = (bound(&mut app, a), bound(&mut app, b));
     assert!(in_a.abs_diff(in_b) <= 1, "{frame}: {in_a} {in_b}");
     // The source is still full.
     assert_eq!(held(&app, &[source], planks()), 9 * 64);
@@ -538,8 +597,8 @@ fn items_are_kept_through_a_split() {
     fill(&mut app, from, ItemStack::new(log, 30));
     for _ in 0..40 {
         app.update();
-        assert_eq!(held(&app, &crates, planks()), 40);
-        assert_eq!(held(&app, &crates, log), 30);
+        assert_eq!(total(&mut app, &crates, planks()), 40);
+        assert_eq!(total(&mut app, &crates, log), 30);
     }
     let at_c = slots(&app, c).total();
     assert!(at_c > 0);
@@ -551,8 +610,8 @@ fn items_are_kept_through_a_split() {
     let at_c = slots(&app, c).total();
     for _ in 0..40 {
         app.update();
-        assert_eq!(held(&app, &crates, planks()), 40);
-        assert_eq!(held(&app, &crates, log), 30);
+        assert_eq!(total(&mut app, &crates, planks()), 40);
+        assert_eq!(total(&mut app, &crates, log), 30);
     }
     assert_eq!(slots(&app, c).total(), at_c);
     assert!(slots(&app, b).total() > at_c);
@@ -661,7 +720,7 @@ fn chained_furnaces_pass_on_what_the_second_cant_use() {
 }
 
 /// A furnace fed by a tube starts smelting on the tick the ore arrives:
-/// items move before recipe machines run.
+/// items move (and arrive) before recipe machines run.
 #[test]
 fn a_tube_fed_furnace_starts_on_the_tick_the_ore_arrives() {
     let mut app = app();
@@ -689,10 +748,10 @@ fn a_tube_fed_furnace_starts_on_the_tick_the_ore_arrives() {
         .resource::<BlockEntities>()
         .get(furnace)
         .unwrap();
-    for _ in 0..20 {
+    for _ in 0..40 {
         app.update();
-        if held(&app, &[ore_crate], ore) == 0 {
-            // The tick it left the crate, the furnace took it in.
+        if held(&app, &[ore_crate], ore) == 0 && in_tubes(&mut app, ore) == 0 {
+            // The tick it came out of the tube, the furnace took it in.
             let progress = app
                 .world()
                 .get::<defaria_core::recipe::RecipeProgress>(entity);
@@ -702,4 +761,354 @@ fn a_tube_fed_furnace_starts_on_the_tick_the_ore_arrives() {
         }
     }
     panic!("the ore never left the crate");
+}
+
+// Items in tubes.
+
+/// A chute (giving on every side) and a hold (taking on every side)
+/// joined by a straight line of tubes.
+struct Line {
+    from: IVec3,
+    to: IVec3,
+    tubes: Vec<IVec3>,
+}
+
+/// A chute at `start` and a hold `len` tubes east of it.
+fn line(app: &mut App, start: IVec3, len: i32) -> Line {
+    let from = start;
+    let tubes: Vec<IVec3> = (1..=len).map(|i| start + IVec3::X * i).collect();
+    let to = start + IVec3::X * (len + 1);
+    set(app, from, state("test:chute"));
+    for &tube in &tubes {
+        set(app, tube, state("fixture:tube"));
+    }
+    set(app, to, state("test:hold"));
+    Line { from, to, tubes }
+}
+
+fn carried(app: &mut App) -> Vec<transit::Carried> {
+    app.world_mut()
+        .query::<&transit::Carried>()
+        .iter(app.world())
+        .cloned()
+        .collect()
+}
+
+/// Items go from crate to crate through each tube in turn, a tube holding
+/// no more than its capacity (one), at the tubes' speed: an iron tube a
+/// quarter of a second (four blocks a second), so across six tubes in a
+/// second and a half. Where each is drawn moves on with it.
+#[test]
+fn items_travel_through_the_tubes_in_turn() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    fill(&mut app, line.from, ItemStack::new(planks(), 3));
+    run_ticks(&mut app, 1);
+    let first = carried(&mut app);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0].tube, line.tubes[0]);
+    assert_eq!(first[0].ahead, line.tubes[1..]);
+    let mut last_x = f32::MIN;
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..30 {
+        run_ticks(&mut app, 1);
+        let now = carried(&mut app);
+        for item in &now {
+            seen.insert(item.tube);
+        }
+        let counts = transit::occupancy(now.iter());
+        assert!(counts.values().all(|&n| n <= 1), "{counts:?}");
+        // The one furthest along, as drawn.
+        let x = app
+            .world_mut()
+            .query::<(&transit::Carried, &Transform)>()
+            .iter(app.world())
+            .map(|(_, t)| t.translation.x)
+            .fold(f32::MIN, f32::max);
+        if !now.is_empty() && held(&app, &[line.to], planks()) == 0 {
+            assert!(x >= last_x, "{x} after {last_x}");
+            last_x = x;
+        }
+        assert_eq!(total(&mut app, &[line.from, line.to], planks()), 3);
+    }
+    assert_eq!(seen.len(), 6, "through every tube");
+    // Six tubes at four a second: the first arrives in a second and a half.
+    assert!(held(&app, &[line.to], planks()) >= 1);
+    run_ticks(&mut app, 40);
+    assert_eq!(held(&app, &[line.to], planks()), 3);
+    assert!(carried(&mut app).is_empty());
+}
+
+/// A destination that fills up while items are on their way holds them
+/// at the end of the line, which backs up a tube at a time; once it has
+/// room again they go in. None are made or lost.
+#[test]
+fn a_full_destination_backs_up_the_line() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 4);
+    fill(&mut app, line.from, ItemStack::new(planks(), 6));
+    run_ticks(&mut app, 6);
+    // Fill the destination by hand, with something else.
+    let stone = item("fixture:stone", &[]);
+    let entity = app
+        .world()
+        .resource::<BlockEntities>()
+        .get(line.to)
+        .unwrap();
+    let mut slots_to = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    let left = slots_to.0[0].insert(content(), ItemStack::new(stone, 64 * 9));
+    assert!(left.is_none());
+    run_ticks(&mut app, 60);
+    let now = carried(&mut app);
+    assert!(now.len() >= 2, "{now:?}");
+    // Waiting, one a tube, from the end back.
+    let mut tubes: Vec<IVec3> = now.iter().map(|item| item.tube).collect();
+    tubes.sort_by_key(|pos| -pos.x);
+    assert_eq!(
+        tubes,
+        line.tubes[line.tubes.len() - now.len()..]
+            .iter()
+            .rev()
+            .copied()
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(total(&mut app, &[line.from, line.to], planks()), 6);
+    // Room again.
+    let mut slots_to = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    slots_to.0[0].take(0, 64).unwrap();
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[line.to], planks()), 6);
+    assert!(carried(&mut app).is_empty());
+}
+
+/// Breaking a tube with an item in it drops the item there, as a dropped
+/// item; those behind it, cut off, wait in their tubes; none are lost.
+#[test]
+fn a_broken_tube_drops_what_is_in_it() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    fill(&mut app, line.from, ItemStack::new(planks(), 8));
+    // Until there's an item in the fourth tube.
+    let fourth = line.tubes[3];
+    for _ in 0..100 {
+        run_ticks(&mut app, 1);
+        if carried(&mut app).iter().any(|item| item.tube == fourth) {
+            break;
+        }
+    }
+    let before = carried(&mut app).len() as u64;
+    assert!(before >= 2);
+    set(&mut app, fourth, BlockState::AIR);
+    app.update();
+    let drops: Vec<(ItemStack, IVec3)> = app
+        .world_mut()
+        .query::<(&crate::dropped_item::DroppedItem, &Transform)>()
+        .iter(app.world())
+        .map(|(item, t)| (item.stack.clone(), t.translation.floor().as_ivec3()))
+        .collect();
+    assert_eq!(drops, [(ItemStack::new(planks(), 1), fourth)]);
+    for _ in 0..60 {
+        run_ticks(&mut app, 1);
+        assert_eq!(total(&mut app, &[line.from, line.to], planks()), 8);
+        let now = carried(&mut app);
+        // Nothing goes past the break, or into it.
+        assert!(now.iter().all(|item| item.tube.x != fourth.x));
+        assert!(now.iter().filter(|item| item.tube.x > fourth.x).count() <= 2);
+    }
+}
+
+/// An item whose way is cut goes on to another crate that takes it, from
+/// where it is; with none it waits, and once its way is mended it goes
+/// on. None are made or lost.
+#[test]
+fn items_find_another_way() {
+    let mut app = app();
+    // A line west to east, with a second crate off its third tube.
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    let side_tube = line.tubes[2] + IVec3::Z;
+    let side = side_tube + IVec3::Z;
+    let crates = [line.from, line.to, side];
+    fill(&mut app, line.from, ItemStack::new(planks(), 4));
+    // Until something's on its way to the far crate, past the side one.
+    let going_far = |app: &mut App| {
+        carried(app).iter().any(|item| {
+            item.to.is_some_and(|to| to.machine == line.to) && item.tube.x <= line.tubes[1].x
+        })
+    };
+    for _ in 0..40 {
+        run_ticks(&mut app, 1);
+        if going_far(&mut app) {
+            break;
+        }
+    }
+    assert!(going_far(&mut app));
+    // Cut the way to the far crate, and give the side its crate.
+    set(&mut app, line.tubes[4], BlockState::AIR);
+    set(&mut app, side_tube, state("fixture:tube"));
+    set(&mut app, side, state("test:hold"));
+    run_ticks(&mut app, 80);
+    assert_eq!(total(&mut app, &crates, planks()), 4);
+    assert!(held(&app, &[side], planks()) >= 1, "it went to the side");
+    assert_eq!(held(&app, &[line.to], planks()), 0);
+}
+
+/// Items in tubes are saved with their chunk and come back with it, and
+/// go on to where they were going; a network reaching into the chunk
+/// that's gone holds its items where they are.
+#[test]
+fn items_in_tubes_are_saved_and_come_back() {
+    let folder = defaria_core::testing::temp_folder("items-in-tubes");
+    let mut app = app_in(Some(&folder));
+    let line = line(&mut app, IVec3::new(0, 50, -5), 10);
+    fill(&mut app, line.from, ItemStack::new(planks(), 5));
+    run_ticks(&mut app, 15);
+    let before = carried(&mut app);
+    assert!(before.len() >= 2, "{before:?}");
+    crate::testing::move_loader(&mut app, Vec3::new(8.0, 40.0, -16.0 * 100.0));
+    assert!(carried(&mut app).is_empty());
+    crate::testing::move_loader(&mut app, crate::testing::HOME);
+    for _ in 0..3 {
+        app.update();
+    }
+    // Back where they were (some went on before the chunk unloaded),
+    // none made or lost.
+    assert!(!carried(&mut app).is_empty());
+    assert!(
+        carried(&mut app)
+            .iter()
+            .all(|item| item.to.is_some_and(|to| to.machine == line.to))
+    );
+    assert_eq!(total(&mut app, &[line.from, line.to], planks()), 5);
+    run_ticks(&mut app, 100);
+    assert_eq!(held(&app, &[line.to], planks()), 5);
+    assert!(carried(&mut app).is_empty());
+}
+
+/// Items don't go into tubes in chunks that aren't loaded (where they
+/// couldn't be saved): with the far end of a line unloaded, they wait at
+/// the edge of the loaded world, and go on once it's back. None are made
+/// or lost.
+#[test]
+fn items_wait_at_the_edge_of_the_loaded_world() {
+    let mut app = app();
+    // From chunk 1 into chunk 2, east of the loader.
+    let line = line(&mut app, IVec3::new(17, 50, 8), 20);
+    fill(&mut app, line.from, ItemStack::new(planks(), 30));
+    run_ticks(&mut app, 15);
+    // Far west: chunk 2 unloads, chunk 1 stays (loaded chunks unload a
+    // little further out than they load).
+    crate::testing::move_loader(&mut app, Vec3::new(-40.0, 40.0, 8.0));
+    run_ticks(&mut app, 120);
+    let waiting = carried(&mut app);
+    assert!(!waiting.is_empty());
+    assert!(waiting.iter().all(|item| item.tube.x < 32), "{waiting:?}");
+    // Up against the edge.
+    assert!(waiting.iter().any(|item| item.tube.x == 31));
+    crate::testing::move_loader(&mut app, crate::testing::HOME);
+    run_ticks(&mut app, 400);
+    assert_eq!(held(&app, &[line.to], planks()), 30);
+    assert!(carried(&mut app).is_empty());
+}
+
+/// Items going opposite ways along one line pass each other: with a
+/// chute at each end and holds under both ends and the middle, every
+/// item gets to a hold, and the line never locks up.
+#[test]
+fn items_pass_each_other_both_ways() {
+    let mut app = app();
+    let y = 50;
+    let (west, east) = (IVec3::new(0, y, -5), IVec3::new(12, y, -5));
+    set(&mut app, west, state("test:chute"));
+    for x in 1..12 {
+        set(&mut app, IVec3::new(x, y, -5), state("fixture:tube"));
+    }
+    set(&mut app, east, state("test:chute"));
+    let holds = [1, 6, 11].map(|x| IVec3::new(x, y - 1, -5));
+    for hold in holds {
+        set(&mut app, hold, state("test:hold"));
+    }
+    fill(&mut app, west, ItemStack::new(planks(), 20));
+    fill(&mut app, east, ItemStack::new(planks(), 20));
+    let mut all = holds.to_vec();
+    all.extend([west, east]);
+    for _ in 0..40 {
+        run_ticks(&mut app, 10);
+        assert_eq!(total(&mut app, &all, planks()), 40);
+    }
+    assert_eq!(held(&app, &holds, planks()), 40);
+    assert!(carried(&mut app).is_empty());
+}
+
+/// A busy line keeps to its shortest path: items don't go round a longer
+/// loop beside it just because the tubes ahead are full for a moment.
+#[test]
+fn a_busy_line_keeps_to_the_short_way() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 5);
+    let mut detour = vec![IVec3::new(1, 50, -6), IVec3::new(1, 50, -7)];
+    detour.extend((2..=4).map(|x| IVec3::new(x, 50, -7)));
+    detour.extend([IVec3::new(5, 50, -7), IVec3::new(5, 50, -6)]);
+    for &tube in &detour {
+        set(&mut app, tube, state("fixture:tube"));
+    }
+    fill(&mut app, line.from, ItemStack::new(planks(), 30));
+    for _ in 0..100 {
+        run_ticks(&mut app, 2);
+        let now = carried(&mut app);
+        assert!(
+            now.iter().all(|item| !detour.contains(&item.tube)),
+            "{now:?}"
+        );
+    }
+    assert_eq!(held(&app, &[line.to], planks()), 30);
+}
+
+/// An item waiting for an oncoming one that's lost its way (its taker
+/// broken) doesn't swap with it: the other stays where it is, and nothing
+/// panics or is lost.
+#[test]
+fn a_swap_with_an_item_gone_astray_waits() {
+    use transit::{Carried, Destination};
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 2);
+    let [t1, t2] = [line.tubes[0], line.tubes[1]];
+    let east = Destination {
+        machine: line.to,
+        face: defaria_core::content::Direction::West,
+        group: 0,
+    };
+    let west = Destination {
+        machine: line.from,
+        face: defaria_core::content::Direction::East,
+        group: 0,
+    };
+    let spawn = |app: &mut App, carried: Carried| {
+        app.world_mut().spawn((carried, Transform::default())).id()
+    };
+    // B waits at the end of t2 for t1, going west, to nowhere that takes
+    // it (the chute only gives); A comes the other way.
+    spawn(
+        &mut app,
+        Carried {
+            stack: ItemStack::one(planks()),
+            tube: t2,
+            behind: line.to,
+            along: 1.0,
+            to: Some(west),
+            ahead: vec![t1],
+        },
+    );
+    spawn(
+        &mut app,
+        Carried {
+            stack: ItemStack::one(planks()),
+            tube: t1,
+            behind: line.from,
+            along: 0.9,
+            to: Some(east),
+            ahead: vec![t2],
+        },
+    );
+    run_ticks(&mut app, 40);
+    assert_eq!(total(&mut app, &[line.from, line.to], planks()), 2);
 }

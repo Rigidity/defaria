@@ -2572,54 +2572,70 @@ overlay, which would also give the face a box to aim at. Saving block
 entities per voxel, only while they hold something, would remove the
 entity a bare wire or tube has.
 
-## Items move instantly along tubes, round-robin, inputs first (2026-11-26)
+## Items travel through tubes as entities, routed on leaving (2026-12-01)
 
-**Context.** The item solver (#120) needs to decide how items get from a
-machine's output to another's input: whether they travel visibly through
-the tubes or jump, which input gets each, and what's in a tube that's
-broken or a network that freezes.
+**Context.** The item solver (#120) moved items instantly; #124 makes
+them travel visibly through the tubes. It has to decide how they're
+drawn, how they find their way, what a tube's `capacity` means, and
+what happens to those in a broken tube or a frozen network.
 
-**Decision.** Items move instantly, from one machine's slot group straight
-into another's, in `FixedUpdate` on network ticks (20 Hz, as energy and
-fluid). A network moves as many items a second as the `throughput` of
-its slowest tube (worked out when the networks change, in `ItemRates`),
-as credit it saves up a tick at a time (in thousandths of an item,
-handed out per tick as energy is, so a rate holds exactly over each
-second; at most a tick's worth and one item, so an idle network doesn't
-burst), and at
-most 64 in one tick. Each item goes from a giver (`output`, `store`) to a
-taker (`input`, `store`), never `store` to `store` nor into its own slot
-group; inputs before stores; round-robin between givers and between
-takers, with a cursor per network kept in `NetworkMap<ItemRouting>`,
-which merging keeps one network's of and splitting resets (it holds no
-items). Item ports can have a `filter` by item id or material (and
-material tag). A recipe machine's input groups take only what one of its
-type's recipes takes, as they do by hand (#119): an item no taker takes
-stays where it is and the giver's next item is tried, so a furnace whose
-output tube also runs past a second furnace sends its glass on to a
-crate rather than jamming the second with it (provisional, for the user,
-with #119's rule). With instant transport, nothing is ever in a tube, so
-nothing is dropped, returned or held when one is broken or the network
-freezes: a frozen network just moves nothing. A tube's `capacity` (1)
-is unused. The creative item source is a machine with `emits`, a slot
-group kept full out of nothing; it's the only thing that makes items
-until recipes (#115).
+**Decision.** The solver still decides, each network tick (20 Hz), what
+moves where, by the rules #120 set: a network sends as many items a
+second as the `throughput` of its slowest tube (credit saved up a tick
+at a time, at most a tick's worth and one item, and at most 64 a tick);
+from givers (`output`, `store`) to takers (`input`, `store`), never
+`store` to `store` nor into its own group; inputs before stores;
+round-robin, with the cursor in `NetworkMap<ItemRouting>`; through
+ports' filters; into a recipe machine's inputs only what one of its
+recipes takes. But instead of going straight into the taker's slots,
+each item leaves into the tube at its giver's port as an entity of its
+own (`network::item::transit::Carried`), replicated to clients as
+`Kind::Carried` and drawn as a small copy of its icon. It goes along
+the shortest path of tubes (breadth first, round tubes backed up with
+an item waiting at their end if there's such a path; not round every
+full one, as on a busy line most are for a moment) at each tube's `throughput` in blocks a second.
+A tube holds at most its `capacity` (rounded, at least 1) of items; an
+item whose next tube is full waits at the end of its own, and a port
+sends only into the room its tube has. What's on its way to a slot group
+counts against its room when the solver sends more. At the end it goes
+into its taker's group; if it doesn't fit, or its path no longer holds
+(checked each tick, against the networks and the machines' ports), it's
+routed again from where it is, to its taker or the first other one that
+takes it and has room, or waits. An item that leaves a tube carries how
+far it got into the tick over to the next, and to the item that next
+leaves into the tube it freed, so a line keeps its tubes' rate exactly.
+Designer's decisions: an item in a broken tube falls out as a dropped
+item there; a frozen network holds its items in place. Since conduits
+in unloaded chunks stay on their networks (#421), items don't go into
+a tube whose chunk isn't loaded: they wait at the edge, so every item is
+in a loaded chunk, saved with it as a chunk entity (kind `carried`:
+item, tube, where it came from, how far along and where it's going; its
+path is worked out again) and despawned when it unloads. The network
+state holds no items: rerouting covers merges and splits, and the items
+are entities wherever their network goes. A machine broken drops what
+its slots held (#307's change), so nothing is lost there either.
 
-**What's wrong with it.** You can't see items move, and a long tube is as
-fast as a short one: distance means nothing. The rate is the slowest
-tube's, not the narrowest path's between the two machines, so one iron
-tube anywhere on a gold network slows all of it. Round-robin is per item,
-not per stack, which is fine at a few items a second and fair, but
-moves at most 64 a tick. Routing is greedy: a giver's first slot that
-some taker accepts goes first, and there are no priorities beyond inputs
-before stores. Items aren't tagged, so filters go by item id and
-material only.
+**What's wrong with it.** An entity per item, replicated as snapshots,
+is fine at the numbers we expect (a tube holds one), but a big factory
+with thousands of items moving would want instanced meshes and items
+sent as positions along tube segments, not poses. Items never pass
+through an unloaded stretch between two loaded areas: they wait at the
+edge. Paths are by tube count, not time (a fast tube counts as a slow
+one), and an item rerouted picks the first taker that takes it, not the
+nearest. A taker's room is counted by item, as if each item on its way
+were already there, so a slot group with room for a stack of what's
+coming and none of anything else is right but a mixed one may turn away
+an item a slot could still take. The speed of a tube is its
+`throughput`, so a tube's rate and speed can't be set apart. Two items
+waiting for each other's tubes pass, but three or more waiting round a
+loop of tubes, each for the next's, jam: a saturated ring can lock up
+(it took a contrived setup to fill one).
 
-**What should replace it.** Items travelling through tubes at a speed,
-as entities or instanced meshes, with a tube's capacity limiting how many
-are in it at once, and then deciding what happens to those in a broken
-tube (#124). Port priorities, and path-based rates, if networks
-grow large. Item tags, for filters, once items have them.
+**What should replace it.** Rotating a whole cycle of waiting items at
+once, as the pair swap does two; instanced drawing and segment-based
+sync if item counts grow; paths weighed by time and queueing; items passing
+through unloaded stretches as a count kept on the network, with the
+chunks' saved items.
 
 ## Fluid networks are one shared tank of one fluid, and pumps are stats (2026-11-26)
 

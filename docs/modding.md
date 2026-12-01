@@ -2179,15 +2179,31 @@ them, a steam network on the `fluid` solver say, and conduits on it join
 only each other. The test mods' kinds are `electric`, `fluid` and
 `item`, with wires, pipes and tubes.
 
-On an `item` network, items move straight from one machine's slots to
-another's, none in the tubes between: a network moves as many items a
-second as its slowest tube's `throughput`. Each goes from a port that
-gives (`output` or `store`) to one that takes (`input` or `store`), but
-never from a `store` to a `store`, nor back into the slot group it came
-from. Inputs are filled before stores, so machines are fed first and
-storage takes the rest, and items go round-robin between the ports that
-take them, so two crates on one tube fill evenly. A full slot group
-takes no more, and the items wait where they are.
+On an `item` network, items travel through the tubes from one
+machine's slots to another's, one at a time, and you see them go: a
+network sends as many items a second as its slowest tube's
+`throughput`. Each goes from a port that gives (`output` or `store`) to
+one that takes (`input` or `store`), but never from a `store` to a
+`store`, nor back into the slot group it came from. Inputs are filled
+before stores, so machines are fed first and storage takes the rest, and
+items go round-robin between the ports that take them, so two crates on
+one tube fill evenly. A full slot group takes no more (counting what's
+already on its way to it), and the items wait where they are.
+
+On its way, an item takes the shortest path of tubes to its taker
+(round tubes that are backed up, with an item waiting at the end, if
+there's such a path), and goes through each
+tube at its `throughput` in blocks a second. A tube holds at most its
+`capacity` of items at once: one whose next tube is full waits at the
+end of its own, so a busy line backs up, and an item leaves a machine
+only into a tube with room. An item that gets to its taker and doesn't
+fit, or whose way is cut (a tube broken, or the network changed), goes
+on to its taker or another that takes it from where it is, or waits
+there until one does. An item in a tube that's broken falls out as a
+dropped item. A frozen network holds its items where they are, and
+items don't go into tubes in chunks that aren't loaded: they wait at
+the edge of the loaded world. Items in tubes are saved with the chunk
+their tube is in.
 
 ## Recipes
 

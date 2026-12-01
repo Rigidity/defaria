@@ -1265,9 +1265,11 @@ pub struct ConduitDef {
     /// side. `{property}` is filled per state.
     #[serde(default)]
     pub group: Option<String>,
-    /// What one of it holds, in the solver's units.
+    /// What one of it holds, in the solver's units: for a tube, how many
+    /// items are in it at once.
     pub capacity: Attribute,
-    /// What it passes on a second, in the solver's units.
+    /// What it passes on a second, in the solver's units: for a tube,
+    /// items, which go through it at as many blocks a second.
     pub throughput: Attribute,
 }
 
