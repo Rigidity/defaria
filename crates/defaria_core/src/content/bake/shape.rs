@@ -247,14 +247,14 @@ fn shape_property(name: &str, def: &PropertyDef, namespace: &str) -> Result<Prop
              those"
         ));
     }
-    let mut spec: PropertySpec = spec.clone();
+    let mut spec: PropertySpec = (**spec).clone();
     if let Some(ConnectionsDef::Rule(rule)) = &mut spec.connections {
         *rule = qualify(rule, namespace)?;
     }
     if let Some(corners) = &mut spec.corners {
         corners.rule = qualify(&corners.rule, namespace)?;
     }
-    Ok(PropertyDef::Full(spec))
+    Ok(PropertyDef::Full(Box::new(spec)))
 }
 
 #[cfg(test)]

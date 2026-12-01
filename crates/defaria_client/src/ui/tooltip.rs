@@ -28,6 +28,9 @@ pub struct Tooltip(pub String);
 #[derive(Component, Debug, Clone, Copy)]
 pub struct TooltipBox;
 
+/// The widest a tooltip gets, in logical pixels.
+const MAX_WIDTH: f32 = 360.0;
+
 /// From the pointer to the tooltip's top left corner, in logical pixels.
 const OFFSET: Vec2 = Vec2::new(14.0, 14.0);
 
@@ -38,6 +41,8 @@ fn spawn_tooltip(mut commands: Commands, theme: Res<UiTheme>) {
         Node {
             position_type: PositionType::Absolute,
             padding: UiRect::axes(px(8), px(4)),
+            // Long descriptions wrap.
+            max_width: px(MAX_WIDTH),
             border: UiRect::all(px(1)),
             ..default()
         },

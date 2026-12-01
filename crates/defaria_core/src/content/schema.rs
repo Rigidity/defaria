@@ -186,12 +186,16 @@ pub struct BoundTexture {
 #[derive(Debug, Clone)]
 pub enum PropertyDef {
     Values(Vec<String>),
-    Full(PropertySpec),
+    Full(Box<PropertySpec>),
 }
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct PropertySpec {
+    /// What it's called in tooltips (`Head: Iron`). Left out, its name in
+    /// title case.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Plain values, as in the short form.
     #[serde(default)]
     pub values: Option<Vec<String>>,
@@ -389,6 +393,10 @@ pub struct BlockDef {
     /// `{property}` is replaced by its value, or its material's name.
     #[serde(default)]
     pub name: Option<String>,
+    /// What it's for, shown in its item's tooltip under the name, with
+    /// `{property}` filled in as in `name` (the item's properties).
+    #[serde(default)]
+    pub description: Option<String>,
     /// Each property's values and default.
     #[serde(default)]
     pub properties: BTreeMap<String, PropertyDef>,
@@ -1706,6 +1714,11 @@ pub struct ItemDef {
     /// `{property}` is replaced by its value, or its material's name.
     #[serde(default)]
     pub name: Option<String>,
+    /// What it's for, shown in its tooltip under the name, with
+    /// `{property}` filled in as in `name`. A block's item takes its
+    /// block's unless it has its own.
+    #[serde(default)]
+    pub description: Option<String>,
     /// Each property's values and default. Not for a block's own item,
     /// which has the block's.
     #[serde(default)]

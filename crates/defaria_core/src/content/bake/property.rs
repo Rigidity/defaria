@@ -32,7 +32,12 @@ pub(super) fn properties(
             PropertyDef::Full(spec) if spec.corners.is_some() => {
                 corner_property(name, spec, for_block).map(|p| vec![p])
             }
-            _ => property(name, def, namespace, content, for_block).map(|p| vec![p]),
+            _ => property(name, def, namespace, content, for_block).map(|mut p| {
+                if let PropertyDef::Full(spec) = def {
+                    p.label.clone_from(&spec.name);
+                }
+                vec![p]
+            }),
         };
         out.extend(made.map_err(|error| format!("property `{name}`: {error}"))?);
     }
@@ -83,6 +88,7 @@ fn corner_property(name: &str, spec: &PropertySpec, for_block: bool) -> Result<P
         materials: false,
         item: false,
         place: None,
+        label: None,
     })
 }
 
@@ -287,6 +293,7 @@ fn listed_property(
                 materials: true,
                 item: spec.item.unwrap_or(true),
                 place: None,
+                label: None,
             })
         }
         _ => Err("give either `values` or `materials`".into()),
@@ -309,6 +316,7 @@ fn plain_property(name: &str, values: &[String], item: bool) -> Result<Property,
         materials: false,
         item,
         place: None,
+        label: None,
     })
 }
 

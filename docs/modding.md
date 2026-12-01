@@ -404,10 +404,17 @@ their faces:
 ```json5
 {
   name: "Stone",                    // defaults to the id, e.g. "Stone"
+  description: "Hard, grey and everywhere.",  // optional: shown under the name
   model: "cube",
   textures: { all: "stone" },       // slot → texture
 }
 ```
+
+**`description`** says what it's for, under the name in its item's
+tooltip, with `{property}` filled in as in `name`, but from the item's
+properties only (not a block property the item doesn't carry, like a
+log's `axis`), and its lines kept. The item's own `description`, if it
+has one, replaces it.
 
 `textures` fills the model's slots; each slot it leaves empty falls back as
 the model says. **`tags`** puts the block in groups, which [shapes](#shapes)
@@ -927,6 +934,16 @@ A mod adds a soil, say `clay`, with a material tagged `soil` and an image
 The long form works for plain values too, and can name the default the
 same way: `{ values: ["x", "y", "z"], default: "y" }`. The default comes
 first among the values; the others keep their order.
+
+An item's tooltip lists the values of its properties under its name, so
+the versions of a tool with different handles tell apart: "Iron
+Pickaxe", then `Handle: Oak`. A property the name already fills in
+(`{head} Pickaxe`) isn't listed again, a material shows its name, a
+plain value its value in title case, and an optional material at `none`
+isn't listed. The long form's **`name`** is what the property is called
+there; left out, it's the property's own name in title case (`head` is
+"Head"): `head_part: { materials: "#metal", name: "Head" }`. It only
+shows for properties the item has (a block's `item` ones).
 
 ### Placement
 
@@ -1602,6 +1619,7 @@ The base game and the test mods have the same three: `slab` and
 ```json5
 {
   name: "{head} Pickaxe",   // defaults to the id, e.g. "Pickaxe"
+  description: "Breaks rock.",  // optional: shown under the name
   properties: {
     head: { materials: "#metal", default: "iron" },
     handle: { materials: "#wood", default: "oak" },
@@ -1625,6 +1643,10 @@ The base game and the test mods have the same three: `slab` and
   tags: ["tool"],        // optional: groups it's in (see below)
 }
 ```
+
+`description` says what it's for, under the name in its tooltip (and
+under its property values), with `{property}` filled in as in `name`.
+A block's item has its block's description unless it has its own.
 
 `tags` put the item in groups, which [recipe](#recipes) inputs
 (`{ item: "#fuel" }`) and item ports' [filters](#machines)

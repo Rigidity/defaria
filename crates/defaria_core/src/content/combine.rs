@@ -147,6 +147,7 @@ pub(super) fn add_combined(content: &mut Content, errors: &mut Vec<String>) {
             materials: false,
             item: false,
             place: None,
+            label: None,
         }],
         first_state: first as u16,
         state_count: AXES.len() as u16,

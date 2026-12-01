@@ -234,8 +234,10 @@ fn show_slot_items(
     mut fills: Query<(&mut Node, &mut BackgroundColor), With<SlotGaugeFill>>,
 ) {
     for (slot, children, mut tooltip, own) in &mut slots {
-        let name = slot.item.and_then(|item| content.item_name(item));
-        let mut text = name.unwrap_or_default().to_owned();
+        // Its name, property values and description.
+        let mut text = (slot.item)
+            .and_then(|item| content.item_tooltip(item))
+            .unwrap_or_default();
         if let Some(fluid) = slot.fluid.filter(|_| slot.item.is_some()) {
             text = format!("{text}\n{}", fluid.describe(&content));
         }
@@ -393,6 +395,7 @@ mod tests {
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().item = stone;
         app.update();
         assert_eq!(app.world().get::<ItemIcon>(icon), Some(&ItemIcon(stone)));
+        // Its name, which already says its rock.
         assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Stone");
         assert_eq!(tint(&app), Color::WHITE);
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().dimmed = true;
@@ -467,5 +470,30 @@ mod gauge_tests {
         app.update();
         assert_eq!(shown(&app), Display::None);
         assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Bucket");
+    }
+
+    /// A tool's tooltip tells its versions apart: its name (which gives
+    /// its head), the material of its other parts, and its description.
+    #[test]
+    fn a_tools_tooltip_lists_its_materials() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .add_plugins(SlotPlugin);
+        let theme = UiTheme::default();
+        let pickaxe = fixture().item("fixture:pickaxe").unwrap();
+        let birch_handle = pickaxe
+            .state(&[("head", "fixture:stone"), ("handle", "fixture:birch")])
+            .unwrap();
+        let slot = app
+            .world_mut()
+            .spawn(item_slot(&theme, ItemSlot::item(birch_handle)))
+            .id();
+        app.update();
+        assert_eq!(
+            app.world().get::<Tooltip>(slot).unwrap().0,
+            "Stone Pickaxe\nHandle: Birch\nFor breaking rock."
+        );
     }
 }

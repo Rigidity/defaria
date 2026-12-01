@@ -7,7 +7,7 @@ use bevy::platform::collections::HashMap;
 use super::{
     Def, Defs,
     categories::category,
-    fill::{fill_name, in_state, title_case},
+    fill::{fill_description, fill_name, in_state, template_props, title_case},
     mix::{Attributes, Numbers},
     property::{check_count, combinations, properties},
     texture::Textures,
@@ -112,6 +112,10 @@ fn block_item(
         None => Vec::new(),
     };
     let item = content.items.len();
+    // An item file's, or else its block's.
+    let description = file
+        .and_then(|file| file.def.description.as_ref())
+        .or(block_def.def.description.as_ref());
     let mut states = Vec::with_capacity(count);
     for (index, values) in combinations(&properties) {
         let info = (|| {
@@ -122,6 +126,10 @@ fn block_item(
                 item,
                 values: values.clone(),
                 name: placed.name.clone(),
+                named: placed.named.clone(),
+                description: description
+                    .map(|text| fill_description(text, &properties, &index, content))
+                    .transpose()?,
                 texture: None,
                 block: Some(state),
                 hardness: numbers.hardness,
@@ -132,6 +140,7 @@ fn block_item(
                 let (name, texture) = item_look(&file.def, &whens, &index);
                 if let Some(name) = name {
                     info.name = fill_name(name, &properties, &index, content)?;
+                    info.named = template_props(name);
                 }
                 if let Some(texture) = texture {
                     info.texture =
@@ -218,6 +227,7 @@ fn standalone_item(
     for (index, values) in combinations(&properties) {
         let info = (|| {
             let (name, texture) = item_look(item_def, &whens, &index);
+            let template = name;
             let name = match name {
                 Some(name) => fill_name(name, &properties, &index, content)?,
                 None => title_case(&def.id),
@@ -238,10 +248,17 @@ fn standalone_item(
                 placed_numbers(content.state(state))
             });
             let numbers = attributes.values(&fallback, &properties, &index, content);
+            let description = (item_def.description.as_ref())
+                .map(|text| fill_description(text, &properties, &index, content))
+                .transpose()?;
             Ok::<_, String>(ItemStateInfo {
                 item,
                 values: values.clone(),
+                named: template
+                    .map(|name| template_props(name))
+                    .unwrap_or_default(),
                 name,
+                description,
                 texture,
                 block,
                 hardness: numbers.hardness,

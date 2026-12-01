@@ -25,6 +25,41 @@ pub(super) fn fill_with(
     Ok(out)
 }
 
+/// The properties `text` fills in (`{head} Pickaxe`: `head`), each once.
+pub(super) fn template_props(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        let Some(end) = rest[start..].find('}') else {
+            break;
+        };
+        let name = rest[start + 1..start + end].to_string();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+        rest = &rest[start + end + 1..];
+    }
+    names
+}
+
+/// Fills `{property}` in a description as in a name, keeping the lines
+/// it's written in.
+pub(super) fn fill_description(
+    text: &str,
+    properties: &[Property],
+    index: &[usize],
+    content: &Content,
+) -> Result<String, String> {
+    (text.lines())
+        .map(|line| fill_name(line, properties, index, content))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|lines| lines.join("\n"))
+        .map_err(|error| {
+            let error = error.replace("isn't a property", "isn't a property the item has");
+            format!("`description`: {error}")
+        })
+}
+
 /// Fills `{property}` in a reference with the state's value of that
 /// property: for a material, its id.
 pub(super) fn fill(text: &str, values: &[(String, String)]) -> Result<String, String> {
