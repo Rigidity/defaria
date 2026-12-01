@@ -33,11 +33,12 @@ hold MouseLeft 1                                          # pick it
 wait 3
 screenshot target/scenarios/quest-screen/3-gathering.png
 wait 1
-cursor 603 432                                            # Track
+cursor 598 432                                            # Track
 wait 1
 hold MouseLeft 1
 wait 3
 screenshot target/scenarios/quest-screen/4-tracked.png   # Gathering on the HUD
+wait 1
 press KeyJ                                                # closed
 wait 3
 release KeyJ

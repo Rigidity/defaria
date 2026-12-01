@@ -106,6 +106,7 @@ fn app() -> App {
         .init_resource::<Quests>()
         .init_resource::<TrackedQuest>()
         .init_resource::<PickedQuest>()
+        .init_resource::<NoticeQueue>()
         .init_resource::<ButtonInput<KeyCode>>()
         .add_message::<FromServer>()
         .add_systems(Startup, (spawn_hud, spawn_notices))
@@ -114,7 +115,7 @@ fn app() -> App {
             (
                 take_quests,
                 toggle_quest_screen,
-                (show_rows, show_details, show_hud, fade_notices),
+                (show_rows, show_details, show_hud, show_notices),
             )
                 .chain(),
         );
@@ -170,16 +171,23 @@ fn a_quest_done_shows_a_notice() {
         "the notice names it"
     );
     assert_eq!(hud(&mut app).1[0], "Gathering");
-    // Not quite gone a little before its time...
-    for _ in 0..(NOTICE_TIME * 10.0) as usize - 5 {
+    // At most two at once; the rest (three more done) wait their turn.
+    let all: Vec<&str> = fixture().quests.iter().map(|q| q.id.as_str()).collect();
+    send(&mut app, log(&all));
+    assert_eq!(notices(&mut app), MAX_NOTICES);
+    assert_eq!(app.world().resource::<NoticeQueue>().0.len(), 2);
+    assert_eq!(hud(&mut app).0, Display::None, "nothing open");
+    // Each shows its time, two at a time: four take two turns.
+    let mut frames = 0;
+    while notices(&mut app) > 0 {
+        assert!(notices(&mut app) <= MAX_NOTICES);
         app.update();
+        frames += 1;
+        assert!(frames < 200, "the notices never went");
     }
-    assert_eq!(notices(&mut app), 1);
-    // ...but gone after.
-    for _ in 0..10 {
-        app.update();
-    }
-    assert_eq!(notices(&mut app), 0);
+    let turns = frames as f32 / 10.0 / NOTICE_TIME;
+    assert!((1.5..=2.5).contains(&turns), "{frames} frames");
+    assert!(app.world().resource::<NoticeQueue>().0.is_empty());
 }
 
 fn press_j(app: &mut App) {
@@ -268,3 +276,23 @@ fn j_waits_for_other_screens() {
     press_j(&mut app);
     assert_eq!(screens(&mut app), 0);
 }
+
+/// Leaving a world forgets its quests: the HUD hides, and notices go.
+#[test]
+fn leaving_forgets_the_quests() {
+    let mut app = app();
+    app.add_systems(PostUpdate, forget_quests.run_if(resource_exists::<Leave>));
+    send(&mut app, log(&["fixture:waystone"]));
+    send(&mut app, log(&["fixture:waystone", "fixture:descend"]));
+    assert_eq!(notices(&mut app), 1);
+    app.world_mut().insert_resource(Leave);
+    app.update();
+    app.world_mut().remove_resource::<Leave>();
+    app.update();
+    assert_eq!(notices(&mut app), 0);
+    assert_eq!(hud(&mut app).0, Display::None);
+    assert_eq!(app.world().resource::<Quests>().0, None);
+}
+
+#[derive(Resource)]
+struct Leave;

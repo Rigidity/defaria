@@ -35,6 +35,8 @@ use defaria_core::{
 
 /// How long a quest's notice shows, in seconds.
 pub const NOTICE_TIME: f32 = 4.0;
+/// The most notices shown at once; the rest wait their turn.
+pub const MAX_NOTICES: usize = 2;
 /// How wide the list of quests is, in logical pixels.
 const LIST_WIDTH: f32 = 260.0;
 /// How wide the quest picked is shown, in logical pixels.
@@ -56,13 +58,16 @@ impl Plugin for QuestScreenPlugin {
             .register_type::<QuestHud>()
             .register_type::<QuestNotice>()
             .add_systems(Startup, (spawn_hud, spawn_notices))
+            .init_resource::<NoticeQueue>()
+            // Left, and again on entering: a world joined has its own.
             .add_systems(OnEnter(GameState::Playing), forget_quests)
+            .add_systems(OnExit(GameState::Playing), forget_quests)
             .add_systems(
                 Update,
                 (
                     take_quests,
                     toggle_quest_screen.run_if(not(typing)),
-                    (show_rows, show_details, show_hud, fade_notices),
+                    (show_rows, show_details, show_hud, show_notices),
                 )
                     .chain(),
             );
@@ -116,6 +121,11 @@ enum HudText {
 /// Where the notices go, at the top of the screen.
 #[derive(Component, Debug, Clone, Copy)]
 struct Notices;
+
+/// The titles of the quests done whose notices wait for room, first
+/// first.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoticeQueue(pub std::collections::VecDeque<String>);
 
 /// A notice that a quest is done: the seconds it has left.
 #[derive(Component, Reflect, Debug, Clone, Copy)]
@@ -189,12 +199,10 @@ pub fn newly_done<'a>(
 /// since the last one. (The first log a world sends is what the player
 /// had: nothing in it is news.)
 fn take_quests(
-    mut commands: Commands,
     mut from_server: MessageReader<FromServer>,
     mut quests: ResMut<Quests>,
     content: Res<Content>,
-    theme: Res<UiTheme>,
-    notices: Query<Entity, With<Notices>>,
+    mut queue: ResMut<NoticeQueue>,
 ) {
     for FromServer(message) in from_server.read() {
         let ServerMessage::Quests(log) = message else {
@@ -202,11 +210,7 @@ fn take_quests(
         };
         if let Some(before) = &quests.0 {
             for quest in newly_done(before, log, &content) {
-                for notices in &notices {
-                    commands
-                        .entity(notices)
-                        .with_child(notice(&theme, &quest.title));
-                }
+                queue.0.push_back(quest.title.clone());
             }
         }
         quests.0 = Some(log.clone());
@@ -215,10 +219,17 @@ fn take_quests(
 
 /// A new world has no quests until its server says.
 fn forget_quests(
+    mut commands: Commands,
     mut quests: ResMut<Quests>,
     mut tracked: ResMut<TrackedQuest>,
     mut picked: ResMut<PickedQuest>,
+    mut queue: ResMut<NoticeQueue>,
+    notices: Query<Entity, With<QuestNotice>>,
 ) {
+    queue.0.clear();
+    for notice in &notices {
+        commands.entity(notice).despawn();
+    }
     quests.set_if_neq(Quests::default());
     tracked.set_if_neq(TrackedQuest::default());
     picked.set_if_neq(PickedQuest::default());
@@ -274,17 +285,33 @@ fn notice(theme: &UiTheme, title: &str) -> impl Bundle {
     )
 }
 
-/// Counts each notice down, and takes it away when it's up.
-fn fade_notices(
+/// Counts each notice down, takes it away when it's up, and shows those
+/// waiting as there's room, [`MAX_NOTICES`] at most.
+fn show_notices(
     mut commands: Commands,
     time: Res<Time>,
+    theme: Res<UiTheme>,
+    mut queue: ResMut<NoticeQueue>,
     mut notices: Query<(Entity, &mut QuestNotice)>,
+    roots: Query<Entity, With<Notices>>,
 ) {
+    let mut shown = 0;
     for (entity, mut notice) in &mut notices {
         notice.0 -= time.delta_secs();
         if notice.0 <= 0.0 {
             commands.entity(entity).despawn();
+        } else {
+            shown += 1;
         }
+    }
+    let Ok(root) = roots.single() else {
+        return;
+    };
+    while shown < MAX_NOTICES
+        && let Some(title) = queue.0.pop_front()
+    {
+        commands.entity(root).with_child(notice(&theme, &title));
+        shown += 1;
     }
 }
 
@@ -319,7 +346,7 @@ fn spawn_hud(mut commands: Commands, theme: Res<UiTheme>) {
         Pickable::IGNORE,
         children![
             text(HudText::Title, theme.title_font(), theme.text),
-            text(HudText::Goal, theme.text_font(), theme.text_dim),
+            text(HudText::Goal, theme.text_font(), theme.text),
         ],
     ));
 }
@@ -501,15 +528,21 @@ pub fn spawn_quest_screen(commands: &mut Commands, theme: &UiTheme, content: &Co
                         }
                     },
                 );
-                panel.spawn((
-                    QuestDetails,
+                // Scrolling, for a quest with much to say.
+                scroll_panel(
+                    panel,
+                    theme,
                     Node {
                         width: px(DETAILS_WIDTH),
+                        height: px(PANEL_HEIGHT - 2.0 * theme.panel_padding),
                         flex_direction: FlexDirection::Column,
                         row_gap: px(8),
                         ..default()
                     },
-                ));
+                    theme.font_size * 2.0,
+                    QuestDetails,
+                    |_| {},
+                );
             });
         });
 }
@@ -587,10 +620,13 @@ fn show_rows(
         &mut BorderColor,
         &mut BackgroundColor,
     )>,
-    mut statuses: Query<&mut Text, With<RowStatus>>,
+    mut statuses: Query<(&mut Text, &mut TextColor), With<RowStatus>>,
     mut titles: Query<&mut TextColor, (With<RowTitle>, Without<RowStatus>)>,
 ) {
     let changed = quests.is_changed() || picked.is_changed();
+    if !changed && !rows.iter().any(|(row, ..)| row.is_added()) {
+        return;
+    }
     let log = quests.0.clone().unwrap_or_default();
     for (row, children, mut border, mut background) in &mut rows {
         if !(changed || row.is_added()) {
@@ -608,13 +644,20 @@ fn show_rows(
         });
         background.0 = if is_picked { theme.slot } else { Color::NONE };
         for &child in children {
-            if let Ok(mut text) = statuses.get_mut(child) {
+            if let Ok((mut text, mut color)) = statuses.get_mut(child) {
                 text.0 = status.label().into();
+                // Done in the colour of progress made.
+                color.0 = match status {
+                    Status::Done => theme.progress,
+                    Status::Open => theme.text,
+                    Status::Later => theme.text_dim,
+                };
             }
+            // Only the open ones stand out.
             if let Ok(mut color) = titles.get_mut(child) {
                 color.0 = match status {
-                    Status::Later => theme.text_dim,
-                    _ => theme.text,
+                    Status::Open => theme.text,
+                    Status::Done | Status::Later => theme.text_dim,
                 };
             }
         }
@@ -712,6 +755,8 @@ fn quest_details(
         details
             .spawn(Node {
                 column_gap: px(theme.slot_gap),
+                row_gap: px(theme.slot_gap),
+                flex_wrap: FlexWrap::Wrap,
                 ..default()
             })
             .with_children(|row| {
