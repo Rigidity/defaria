@@ -73,6 +73,9 @@ pub enum ServerCommand {
     Op(String),
     /// Stop letting them.
     Deop(String),
+    /// A command no engine command is called: one a mod's script
+    /// registered (`commands.register`), if any did, with its words.
+    Mod { name: String, args: Vec<String> },
 }
 
 /// The furthest a `loader` reaches, in chunks.
@@ -359,7 +362,10 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
                 ServerCommand::Deop(who)
             }
         }
-        other => return Err(format!("unknown command `{other}`; `help` lists them")),
+        other => ServerCommand::Mod {
+            name: other.to_owned(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+        },
     })
 }
 
@@ -530,7 +536,6 @@ mod tests {
         for bad in [
             "",
             "/",
-            "jump",
             "fill 1 2 3 4 5 6",
             "fill 1 2 3 4 5 x stone",
             "pour 1 2 3 water",
@@ -578,5 +583,14 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+        // A name the engine hasn't is a mod's, if one registered it: the
+        // server says when it runs.
+        assert_eq!(
+            parse("jump high"),
+            Ok(ServerCommand::Mod {
+                name: "jump".into(),
+                args: vec!["high".into()]
+            })
+        );
     }
 }

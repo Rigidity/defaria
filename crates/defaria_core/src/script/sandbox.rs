@@ -53,6 +53,12 @@ const REMOVED: [&str; 7] = [
 /// table, or `false` while it's loading), and what each returned.
 const ENVS: &str = "defaria.envs";
 const RESULTS: &str = "defaria.results";
+/// Registry table: the commands the mod's scripts registered, by name,
+/// each `{ usage, run, ops }`.
+const COMMANDS: &str = "defaria.commands";
+
+/// The longest a registered command's name may be.
+const MAX_COMMAND_NAME: usize = 32;
 
 /// How often (in steps) [`Meter`] looks at the clock.
 const CLOCK_EVERY: u64 = 16;
@@ -276,6 +282,8 @@ pub(super) fn new_state(
     lua.load("math.randomseed(0)").exec()?;
     lua.set_named_registry_value(ENVS, lua.create_table()?)?;
     lua.set_named_registry_value(RESULTS, lua.create_table()?)?;
+    lua.set_named_registry_value(COMMANDS, lua.create_table()?)?;
+    globals.raw_set("commands", commands_table(&lua, shared.side)?)?;
     // Globals and the libraries become read-only, and every script gets a
     // globals table of its own (see `load`).
     lua.sandbox(true)?;
@@ -423,4 +431,82 @@ fn log_message(values: &[Value]) -> mlua::Result<String> {
         message.push_str(&format!("…({total} bytes)"));
     }
     Ok(message)
+}
+
+/// The `commands` global: `commands.register(name, usage, run, options?)`
+/// adds a server command, run as `run(player, args)` (see
+/// `docs/scripting.md`). Only as a script loads; on a client it does
+/// nothing, as a client has no commands.
+fn commands_table(lua: &Lua, side: Side) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.raw_set(
+        "register",
+        lua.create_function(
+            move |lua, (name, usage, run, options): (String, String, mlua::Function, Option<Table>)| {
+                if super::api::in_call(lua) {
+                    return Err(mlua::Error::runtime(
+                        "`commands.register` registers a command as a script loads, not in a hook",
+                    ));
+                }
+                if side == Side::Client {
+                    return Ok(());
+                }
+                let valid = !name.is_empty()
+                    && name.len() <= MAX_COMMAND_NAME
+                    && (name.bytes()).all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+                if !valid {
+                    return Err(mlua::Error::runtime(format!(
+                        "a command's name is 1 to {MAX_COMMAND_NAME} lowercase letters, digits \
+                         and `-`, not `{name}`"
+                    )));
+                }
+                let ops = match &options {
+                    Some(options) => options.get::<Option<bool>>("ops")?.unwrap_or(true),
+                    None => true,
+                };
+                let commands: Table = lua.named_registry_value(COMMANDS)?;
+                if commands.contains_key(name.as_str())? {
+                    return Err(mlua::Error::runtime(format!(
+                        "the command `{name}` is registered already"
+                    )));
+                }
+                let entry = lua.create_table()?;
+                entry.raw_set("usage", usage)?;
+                entry.raw_set("run", run)?;
+                entry.raw_set("ops", ops)?;
+                commands.raw_set(name, entry)
+            },
+        )?,
+    )?;
+    table.set_readonly(true);
+    Ok(table)
+}
+
+/// The commands a mod's scripts registered, by name.
+pub(super) fn registered_commands(
+    lua: &Lua,
+    mod_id: &str,
+) -> mlua::Result<Vec<super::ScriptCommand>> {
+    let commands: Table = lua.named_registry_value(COMMANDS)?;
+    let mut list = Vec::new();
+    for pair in commands.pairs::<String, Table>() {
+        let (name, entry) = pair?;
+        list.push(super::ScriptCommand {
+            mod_id: mod_id.to_owned(),
+            name,
+            usage: entry.raw_get("usage")?,
+            ops: entry.raw_get("ops")?,
+        });
+    }
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(list)
+}
+
+/// The function a mod's command `name` runs, if it registered one.
+pub(super) fn command_function(lua: &Lua, name: &str) -> mlua::Result<Option<mlua::Function>> {
+    let commands: Table = lua.named_registry_value(COMMANDS)?;
+    let Some(entry): Option<Table> = commands.raw_get(name)? else {
+        return Ok(None);
+    };
+    entry.raw_get("run")
 }

@@ -525,3 +525,45 @@ fn loading_warns_about_on_functions_that_arent_hooks() {
     assert!(runtime.is_loaded("m:lamp"));
     assert!(runtime.has_hook("m:lamp", "on_use"));
 }
+
+#[test]
+fn commands_are_registered_only_as_scripts_load_with_good_names_once() {
+    let sources = |text: &str| {
+        ScriptSources::from_mods(&crate::content::load::order(
+            vec![crate::content::load::ModFiles::new(
+                "mods/m",
+                "{ id: \"m\", name: \"M\" }",
+                &[("scripts/s.luau", text)],
+            )],
+            &mut Vec::new(),
+        ))
+    };
+    let load =
+        |text: &str| ScriptRuntime::new(Side::Server, sources(text), ScriptSettings::untimed());
+    let ok = load("commands.register(\"good-1\", \"\", function() end)");
+    assert!(ok.load_errors().is_empty(), "{:?}", ok.load_errors());
+    assert_eq!(ok.commands()[0].name, "good-1");
+    assert!(ok.commands()[0].ops);
+    for bad in [
+        "commands.register(\"Bad\", \"\", function() end)",
+        "commands.register(\"\", \"\", function() end)",
+        "commands.register(string.rep(\"x\", 33), \"\", function() end)",
+        "commands.register(\"twice\", \"\", function() end)\ncommands.register(\"twice\", \"\", function() end)",
+    ] {
+        let runtime = load(bad);
+        assert_eq!(runtime.load_errors().len(), 1, "{bad}");
+    }
+    // Not in a hook.
+    let mut late = load("function on_late() commands.register(\"late\", \"\", function() end) end");
+    let error = failure(
+        late.call_scoped(CALLER, "m:s", "on_late", |lua, scope, hook| {
+            crate::script::api::with_world(
+                lua,
+                scope,
+                |_, _, _, _| Ok(mlua::Value::Nil),
+                || hook.call::<()>(()),
+            )
+        }),
+    );
+    assert!(error.message.contains("as a script loads"), "{error}");
+}

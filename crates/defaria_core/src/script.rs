@@ -36,7 +36,7 @@ use bevy::prelude::*;
 
 use crate::content::Content;
 pub use error::{CallError, ErrorKind, ScriptError};
-pub use runtime::{Caller, ScriptRuntime};
+pub use runtime::{Caller, ScriptCommand, ScriptRuntime};
 pub use sandbox::{LogLevel, LogLine};
 pub use source::ScriptSources;
 

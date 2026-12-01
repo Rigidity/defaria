@@ -129,6 +129,18 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
         return Ok(());
     }
     match words[0] {
+        // Any server command, a mod's too (`commands.register`), whose
+        // names the parser can't know before the scripts load.
+        "command" => {
+            let rest = line.trim_start()["command".len()..].trim();
+            if rest.is_empty() {
+                return Err(format!("`command` takes a server command: {line}"));
+            }
+            commands.push(Command::Server {
+                line: rest.to_string(),
+                command: defaria_server::command::parse(rest)?,
+            });
+        }
         "type" => {
             let text = line.trim_start()["type".len()..].trim();
             if text.is_empty() {
@@ -463,6 +475,18 @@ mod tests {
         assert!(Script::parse("hotbar 10 wrench").is_err());
         assert!(Script::parse("hotbar 1").is_err());
         assert!(Script::parse("fill 1 2 3 4 5 6").is_err());
+        // Any line, a mod's command's too, after `command`.
+        assert_eq!(
+            Script::parse("command greet Ada").unwrap().commands,
+            [server("greet Ada")]
+        );
+        assert_eq!(
+            Script::parse("command fill 1 2 3 4 5 6 stone")
+                .unwrap()
+                .commands,
+            [server("fill 1 2 3 4 5 6 stone")]
+        );
+        assert!(Script::parse("command").is_err());
         assert!(Script::parse("fill 1 2 3 4 5 x stone").is_err());
         assert!(Script::parse("camera 1 2 3 4").is_err());
         assert!(Script::parse("timing now").is_err());

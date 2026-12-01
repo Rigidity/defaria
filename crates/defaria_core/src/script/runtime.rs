@@ -53,6 +53,17 @@ impl Caller {
     }
 }
 
+/// A server command a mod's script registered (`commands.register`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptCommand {
+    pub mod_id: String,
+    pub name: String,
+    /// What it takes, for `help`: `"<player> <amount>"`.
+    pub usage: String,
+    /// Whether only operators may run it.
+    pub ops: bool,
+}
+
 /// One mod's state.
 struct ModRuntime {
     id: String,
@@ -89,6 +100,8 @@ pub struct ScriptRuntime {
     load_errors: Vec<ScriptError>,
     /// What loading warned about: `on_*` functions that aren't hooks.
     load_warnings: Vec<String>,
+    /// The commands the scripts registered.
+    commands: Vec<ScriptCommand>,
     disabled: HashSet<Caller>,
     log: Arc<LogHistory>,
     /// What the scripts sent (`net.send`), until the engine takes it.
@@ -128,6 +141,7 @@ impl ScriptRuntime {
             scripts: HashMap::default(),
             load_errors: Vec::new(),
             load_warnings: Vec::new(),
+            commands: Vec::new(),
             disabled: HashSet::default(),
             log: shared.log.clone(),
             outbox: shared.outbox.clone(),
@@ -174,6 +188,10 @@ impl ScriptRuntime {
                 runtime
                     .scripts
                     .insert(id.clone(), Script { mod_index, hooks });
+            }
+            match sandbox::registered_commands(&lua, &scripts.id) {
+                Ok(commands) => runtime.commands.extend(commands),
+                Err(error) => error!("mod `{}`: its commands: {error}", scripts.id),
             }
             runtime.mods.push(ModRuntime {
                 id: scripts.id.clone(),
@@ -391,7 +409,24 @@ impl ScriptRuntime {
         let Some(function) = hooks.get(hook) else {
             return Ok(None);
         };
-        let state = &self.mods[script.mod_index];
+        let function = function.clone();
+        self.run_function(caller, script.mod_index, id, hook, &function, call)
+            .map(Some)
+    }
+
+    /// Calls `function` of mod `mod_index`, as `call_scoped` does a hook,
+    /// within the budget, logging a failure as `id`'s `hook` and
+    /// disabling `caller`.
+    fn run_function<'env, R>(
+        &mut self,
+        caller: Caller,
+        mod_index: usize,
+        id: &str,
+        hook: &str,
+        function: &Function,
+        call: impl for<'scope> FnOnce(&Lua, &'scope Scope<'scope, 'env>, &Function) -> mlua::Result<R>,
+    ) -> Result<R, CallError> {
+        let state = &self.mods[mod_index];
         state.meter.start(self.settings.step_budget);
         let result = state.lua.scope(|scope| call(&state.lua, scope, function));
         // A call stopped for running out is charged its whole budget,
@@ -402,7 +437,7 @@ impl ScriptRuntime {
             state.meter.used()
         };
         match result {
-            Ok(value) => Ok(Some(value)),
+            Ok(value) => Ok(value),
             Err(error) => {
                 let error = script_error(
                     &state.id,
@@ -417,6 +452,40 @@ impl ScriptRuntime {
                 Err(CallError::Failed(Box::new(error)))
             }
         }
+    }
+
+    /// The server commands the mods' scripts registered
+    /// (`commands.register`), in the mods' load order, then by name.
+    pub fn commands(&self) -> &[ScriptCommand] {
+        &self.commands
+    }
+
+    /// Runs mod `mod_id`'s command `name` for `caller`, as
+    /// [`ScriptRuntime::call_scoped`] runs a hook: `call` gets the
+    /// command's function and calls it. `Ok(None)` if there's no such
+    /// command.
+    pub fn call_command<'env, R>(
+        &mut self,
+        caller: Caller,
+        mod_id: &str,
+        name: &str,
+        call: impl for<'scope> FnOnce(&Lua, &'scope Scope<'scope, 'env>, &Function) -> mlua::Result<R>,
+    ) -> Result<Option<R>, CallError> {
+        if self.disabled.contains(&caller) {
+            return Err(CallError::Disabled);
+        }
+        let Some(mod_index) = self.mods.iter().position(|m| m.id == mod_id) else {
+            return Ok(None);
+        };
+        let function = sandbox::command_function(&self.mods[mod_index].lua, name)
+            .ok()
+            .flatten();
+        let Some(function) = function else {
+            return Ok(None);
+        };
+        let label = format!("command `{name}`");
+        self.run_function(caller, mod_index, mod_id, &label, &function, call)
+            .map(Some)
     }
 
     /// [`ScriptRuntime::call`] with arguments that need no scope: plain
