@@ -139,6 +139,8 @@ declare class Player
 	function damage(self, amount: number, cause: string?): ()
 	function teleport(self, pos: vector): ()
 	function tell(self, text: string): ()
+	-- Completes the `script` goal `goal` of quest `quest` (an id).
+	function complete(self, quest: string, goal: string): ()
 end
 
 export type OldState = {
@@ -249,6 +251,7 @@ export type on_player_died = (player: Player) -> ()
 export type on_damage = (player: Player, amount: number, cause: string) -> number?
 export type on_block_mined = (block: Block, player: Player, old: OldState) -> ()
 export type on_chat = (player: Player, text: string) -> boolean?
+export type on_quest_done = (player: Player, quest: string) -> ()
 -- A client's:
 export type on_join = () -> ()
 -- Both sides':
