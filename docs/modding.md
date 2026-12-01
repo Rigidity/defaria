@@ -1739,8 +1739,8 @@ The base game and the test mods have the same three: `slab` and
   block: "stone",        // optional: the block it places
   // As for blocks: a number, or a base times its materials' average.
   hardness: { materials: { head: 3, handle: 1 } },
-  // 0.7 litres, a quarter of it the head.
-  weight: { base: 0.0007, materials: { head: 1, handle: 3 } },
+  // About a block of its materials, head to handle 1 to 3.
+  weight: { base: 1, materials: { head: 1, handle: 3 } },
   stats: { reach: 4.5 },  // other numbers, by name
   action: "wrench",      // optional: what using it (right click) does
   script: "pickaxe",      // optional: its `on_use` runs when it's used

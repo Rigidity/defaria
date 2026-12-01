@@ -227,12 +227,14 @@ impl Inventory {
     }
 
     /// How much more weight its weight limit lets in, with a little
-    /// slack so float error doesn't refuse something that fits exactly.
+    /// slack so float error doesn't refuse something that fits exactly:
+    /// a millionth of the limit, which summing weights like 0.2 and 0.05
+    /// up to it can be off by, and far less than anything weighs.
     /// `None` without a limit.
     pub fn spare_weight(&self, content: &Content) -> Option<f32> {
         let max = self.max_weight?;
         let spare = (max - self.weight(content)).max(0.0);
-        Some(spare + spare.max(1.0) * 1e-6)
+        Some(spare + max.max(1.0) * 1e-6)
     }
 
     /// How many more of `kind`'s item with its data its weight limit lets
@@ -423,6 +425,24 @@ mod tests {
         assert_eq!(inventory.count(pickaxe), 3);
         assert!(inventory.remove(pickaxe, 2));
         assert_eq!(inventory.entries().len(), 1);
+    }
+
+    /// Light things with weights a float can't hold exactly (0.2, 0.05)
+    /// fill a limit to the last one, one at a time.
+    #[test]
+    fn light_things_fill_the_limit_exactly() {
+        let content = fixture();
+        for (id, fits) in [("fixture:leaves", 2500), ("fixture:tuft", 10_000)] {
+            let light = item(id);
+            let each = item_weight(content, light);
+            let mut inventory = Inventory::new().with_max_weight(500.0);
+            let mut added = 0;
+            while inventory.add(content, ItemStack::one(light)).is_none() {
+                added += 1;
+                assert!(added <= fits, "{id}: more than fit");
+            }
+            assert_eq!(added, fits, "{id} weighs {each}");
+        }
     }
 
     #[test]

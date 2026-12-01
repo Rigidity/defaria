@@ -198,8 +198,9 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool)
 /// A weight for people, on the game's scale (unitless: a block of stone
 /// weighs 2): a tenth under 10, whole numbers from there.
 pub fn format_weight(weight: f32) -> String {
-    // An empty sum is -0.0, which would read "-0".
-    let weight = weight.max(0.0);
+    // An empty sum is -0.0, which would read "-0"; adding 0.0 makes it
+    // 0.0 (`max` may keep either zero).
+    let weight = weight.max(0.0) + 0.0;
     if weight < 10.0 {
         let text = format!("{weight:.1}");
         text.trim_end_matches(".0").to_string()
