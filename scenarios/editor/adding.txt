@@ -45,3 +45,18 @@ type zz
 key Enter
 wait 3
 expect-open defaria/materials/oak.json5
+# A name that's taken keeps the keyboard in the field, to fix it.
+search
+wait 2
+click 114 203   # Blocks (7) +
+wait 2
+type stone
+key Enter
+wait 2
+key Backspace
+key Backspace
+wait 1
+type ey
+key Enter
+wait 3
+expect-open defaria/blocks/stoey.json5

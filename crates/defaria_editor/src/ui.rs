@@ -418,8 +418,10 @@ fn file_list(
                 ui_state.tab = Tab::Form;
             }
             Err(error) => {
+                // The name field takes the keyboard back, to fix the name.
                 if let Some(open) = &mut ui_state.adding {
                     open.error = Some(error);
+                    open.focused = false;
                 }
             }
         }
