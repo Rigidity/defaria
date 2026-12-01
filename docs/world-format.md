@@ -144,8 +144,7 @@ not, and what each fluid network holds, so networks run through chunks
 nobody has loaded since the world opened: a power line between two
 chunk loaders' patches works before anyone goes near its middle. It's
 written (through `conduits.json5.tmp`) whenever the loaded chunks are
-saved (autosaves and stopping), and read as the world opens. There's
-no file until the world has a conduit.
+saved (autosaves and stopping), and read as the world opens.
 
 ```json5
 {

@@ -68,10 +68,18 @@ fixes itself as they load (as edits) but can lose what fluid moved
 meanwhile. Fluid moves between a network's pipes as its chunks unload
 and load (it's shared out by volume), as it did.
 
+The fluid networks' pools are saved through the networks' own file
+(`SavingFluid`, `RememberedConduits::fluid`), so the generic network
+core carries the fluid solver's state; energy or items in transit would
+each add another handoff.
+
 **What should replace it.** A conduit index per region, written with
 its chunks, if the file grows large; networks with no loaded ports
-dropped from the solvers' passes; and an abstract network kept as a
-graph of stretches rather than every conduit, if memory shows.
+dropped from the solvers' passes; an abstract network kept as a graph
+of stretches rather than every conduit, if memory shows; and each
+solver saving its own per-network state through a small registry of
+savers (or its own file), leaving `conduits.json5` the topology alone,
+once a second solver needs to save something.
 
 **When to revisit.** When a world's `conduits.json5` reaches megabytes,
 or opening a world spends noticeable time rebuilding networks; with the

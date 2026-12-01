@@ -374,7 +374,7 @@ pub(super) fn record_before_save(
         &mut changes,
     );
     if saving.loaded {
-        saving_fluid.0 = saved_pools(&networks, &nets, &reclaim_list, &parts);
+        saving_fluid.0 = saved_pools(&networks, &nets);
     }
 }
 
@@ -392,15 +392,11 @@ fn loaded_fluid_pipes(
     pipes
 }
 
-/// What every fluid network holds, at its first conduit, and what loaded
-/// pipes still wait to give back, at theirs: what's saved with the
-/// networks.
-fn saved_pools(
-    networks: &Networks,
-    nets: &NetworkMap<FluidNet>,
-    reclaim: &Reclaim,
-    parts: &Query<(&BlockEntity, &mut PipeFluid, &mut SavedParts)>,
-) -> Vec<(IVec3, Vec<FluidAmount>)> {
+/// What every fluid network holds, at its first conduit: what's saved
+/// with the networks. (A pipe still waiting to give back what it was
+/// loaded with has no network yet, so the file doesn't list it, and it
+/// gives its copy back from its block entity on the next load.)
+fn saved_pools(networks: &Networks, nets: &NetworkMap<FluidNet>) -> Vec<(IVec3, Vec<FluidAmount>)> {
     let mut pools = Vec::new();
     for (id, net) in nets.iter() {
         let at = networks
@@ -410,13 +406,6 @@ fn saved_pools(
             && !net.held.is_empty()
         {
             pools.push((at, net.held.clone()));
-        }
-    }
-    for &entity in &reclaim.0 {
-        if let Ok((block, pipe, _)) = parts.get(entity)
-            && !pipe.0.is_empty()
-        {
-            pools.push((block.pos, pipe.0.clone()));
         }
     }
     pools.sort_by_key(|(pos, _)| pos.to_array());

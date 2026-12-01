@@ -274,3 +274,73 @@ fn breaking_a_remembered_stretch_splits_the_network() {
     ticks(&mut app, 40);
     assert!(!lit(&app, lamp));
 }
+
+/// Pipes the networks' file doesn't list (it was lost, or they were
+/// placed after it was written) give their block entities' copies back
+/// to their network as their chunk loads: nothing lost, nothing doubled.
+#[test]
+fn pipes_the_file_doesnt_list_give_their_copies_back() {
+    let folder = temp_folder("remembered-lost-file");
+    let mut app = app(Some(&folder), HOME);
+    let line = |x: i32| IVec3::new(x, 40, Z);
+    let mut voxels: Vec<_> = (2..=13).map(|x| (line(x), block("pipe"))).collect();
+    voxels.extend((2..=13).map(|x| (line(x) - IVec3::Y, block("stone"))));
+    set(&mut app, &voxels);
+    let id = app.world().resource::<Networks>().at(line(2)).unwrap();
+    app.world_mut()
+        .resource_mut::<crate::network::NetworkMap<crate::fluid_network::FluidNet>>()
+        .get_mut(id)
+        .add("fixture:water", 5999);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    std::fs::remove_file(folder.join(CONDUITS_FILE)).unwrap();
+
+    let mut app = self::app(Some(&folder), HOME);
+    ticks(&mut app, 10);
+    assert!(remembered(&app).is_empty());
+    let water = held_in_pipes(app.world_mut()).get("fixture:water").copied();
+    assert_eq!(water, Some(5999));
+}
+
+/// A wire joined to a machine in a chunk with no conduits, which nothing
+/// keeps loaded, stays joined to it over a restart: the chunk is saved as
+/// known, so the network isn't frozen.
+#[test]
+fn a_chunk_known_for_a_port_alone_stays_known_over_a_restart() {
+    let folder = temp_folder("remembered-port-chunk");
+    let mut app = app(Some(&folder), HOME);
+    // The west loader's patch reaches x = 31, and stays loaded two chunks
+    // further once loaded (the unload margin); the battery is past that.
+    let battery = IVec3::new(64, 40, Z);
+    let mut voxels = vec![(WEST, block("chunk_loader"))];
+    voxels.extend((20..=63).map(|x| (IVec3::new(x, 40, Z), block("wire"))));
+    voxels.extend((20..=64).map(|x| (IVec3::new(x, 39, Z), block("stone"))));
+    let facing_west = fixture()
+        .block_state("fixture:battery", &[("facing", "west")])
+        .unwrap();
+    voxels.push((battery, facing_west));
+    voxels.sort_by_key(|(pos, _)| pos.x);
+    build(&mut app, &voxels);
+    let wire = IVec3::new(25, 40, Z);
+    let ports = |app: &App| {
+        let networks = app.world().resource::<Networks>();
+        let network = networks.get(networks.at(wire).unwrap()).unwrap();
+        (network.ports().len(), network.is_frozen())
+    };
+    assert_eq!(ports(&app), (1, false));
+    move_loader(&mut app, FAR);
+    assert!(!loaded(&app, battery));
+    assert!(loaded(&app, wire));
+    assert!(remembered(&app).knows(ChunkCoord::split(battery).0.0));
+    assert_eq!(ports(&app), (1, false));
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+
+    let mut app = self::app(Some(&folder), FAR);
+    until(&mut app, "loaded the patch", |app| loaded(app, wire));
+    app.update();
+    assert!(!loaded(&app, battery));
+    assert_eq!(ports(&app), (1, false));
+}
