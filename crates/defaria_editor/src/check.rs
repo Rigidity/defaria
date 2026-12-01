@@ -7,12 +7,9 @@
 use std::sync::Arc;
 
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
-use defaria_core::{
-    content::{
-        Content,
-        load::{self, MANIFEST},
-    },
-    script::{ScriptRuntime, ScriptSettings, ScriptSources, Side},
+use defaria_core::content::{
+    Content,
+    load::{self, MANIFEST},
 };
 
 use crate::project::{FileRef, Project};
@@ -69,7 +66,7 @@ pub fn load_with(
             module.files.insert(file.path.clone(), text.clone());
         }
     }
-    let scripts = script_errors(mods.clone());
+    let scripts = defaria_core::script::load_errors(mods.clone());
     let mut content = Content::from_mods(mods);
     errors.append(&mut content.errors);
     errors.extend(scripts);
@@ -97,27 +94,6 @@ fn load_caught(
         )];
         content
     })
-}
-
-/// The errors loading the mods' scripts gives, on either side: each
-/// starts with its file and line (`mods/m/scripts/x.luau:3: ...`).
-fn script_errors(mods: Vec<load::ModFiles>) -> Vec<String> {
-    let ordered = load::order(mods, &mut Vec::new());
-    let sources = ScriptSources::from_mods(&ordered);
-    let mut errors: Vec<String> = sources.errors.clone();
-    if sources.sources.is_empty() {
-        return errors;
-    }
-    for side in [Side::Server, Side::Client] {
-        let runtime = ScriptRuntime::new(side, sources.clone(), ScriptSettings::default());
-        for error in runtime.load_errors() {
-            let text = error.to_string();
-            if !errors.contains(&text) {
-                errors.push(text);
-            }
-        }
-    }
-    errors
 }
 
 /// The latest check, and the one running.

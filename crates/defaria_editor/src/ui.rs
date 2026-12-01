@@ -219,11 +219,7 @@ fn menu_bar(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi) {
             }
         });
         ui.menu_button("Edit", |ui| {
-            let (undo, redo) = editor
-                .open
-                .as_ref()
-                .and_then(|file| editor.docs.get(file))
-                .map_or((false, false), |doc| (doc.can_undo(), doc.can_redo()));
+            let (undo, redo) = editor.can_undo_redo();
             if ui
                 .add_enabled(
                     undo,

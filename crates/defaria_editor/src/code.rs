@@ -99,8 +99,10 @@ pub fn tokens(text: &str) -> Vec<(Token, std::ops::Range<usize>)> {
             push(&mut out, Token::Number, i..end, &mut plain_start);
             i = end;
         } else if is_word(c) && (i == 0 || !is_word(bytes[i - 1])) {
+            // By char, not byte: a char beyond ASCII is part of a word
+            // whatever its low byte.
             let end = i + text[i..]
-                .find(|ch: char| !is_word(ch as u8))
+                .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || !ch.is_ascii()))
                 .unwrap_or(text.len() - i);
             let word = &text[i..end];
             let next = text[end..].trim_start_matches([' ', '\t']).chars().next();
@@ -124,8 +126,9 @@ fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
 }
 
-/// `text` laid out with its syntax colored.
-fn highlight(text: &str, wrap_width: f32) -> LayoutJob {
+/// `text` laid out with its syntax colored, a line of text to a row (no
+/// wrapping), so the line numbers beside it line up.
+fn highlight(text: &str) -> LayoutJob {
     let mut job = LayoutJob::default();
     let font = FontId::monospace(13.0);
     for (token, range) in tokens(text) {
@@ -135,7 +138,7 @@ fn highlight(text: &str, wrap_width: f32) -> LayoutJob {
             TextFormat::simple(font.clone(), token.color()),
         );
     }
-    job.wrap.max_width = wrap_width;
+    job.wrap.max_width = f32::INFINITY;
     job
 }
 
@@ -172,8 +175,8 @@ pub fn show(ui: &mut Ui, script: &mut ScriptDoc, errors: &[(u32, String)], now: 
                 numbers.append(&text, 0.0, TextFormat::simple(font.clone(), color));
             }
             ui.label(numbers);
-            let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
-                ui.fonts_mut(|fonts| fonts.layout_job(highlight(text.as_str(), wrap_width)))
+            let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
+                ui.fonts_mut(|fonts| fonts.layout_job(highlight(text.as_str())))
             };
             let response = ui.add(
                 TextEdit::multiline(&mut script.text)
@@ -237,6 +240,9 @@ mod tests {
             "--[[ unclosed".into(),
             "\"unclosed".into(),
             "é = 1".into(),
+            // Chars whose low byte is ASCII punctuation once hung it.
+            "x = 1 — 2".into(),
+            " 中".into(),
             String::new(),
         ]);
         for text in texts {

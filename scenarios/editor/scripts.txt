@@ -9,7 +9,7 @@ print
 screenshot target/scenarios/editor/scripts/new.png
 wait 1
 append local = 3\n
-settle
+errors some
 screenshot target/scenarios/editor/scripts/broken.png
 wait 1
 undo

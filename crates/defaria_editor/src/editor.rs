@@ -401,6 +401,22 @@ impl Editor {
         })
     }
 
+    /// Whether the open file, of whatever kind, can undo and redo.
+    pub fn can_undo_redo(&self) -> (bool, bool) {
+        let Some(file) = &self.open else {
+            return (false, false);
+        };
+        if let Some(doc) = self.docs.get(file) {
+            (doc.can_undo(), doc.can_redo())
+        } else if let Some(image) = self.images.get(file) {
+            (image.can_undo(), image.can_redo())
+        } else if let Some(script) = self.scripts.get(file) {
+            (script.can_undo(), script.can_redo())
+        } else {
+            (false, false)
+        }
+    }
+
     pub fn undo(&mut self) -> bool {
         let undone = self.current().is_some_and(Document::undo)
             || self.current_image().is_some_and(ImageDoc::undo)
@@ -1416,5 +1432,21 @@ mod tests {
         assert!(editor.docs[&rock].dirty());
         assert_eq!(editor.open, Some(rock));
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// Typing close together in a script undoes as one step, as a form's
+    /// edits do.
+    #[test]
+    fn script_edits_close_together_undo_as_one() {
+        let mut script = ScriptDoc::read(FileRef::new("m", "scripts/s.luau"), String::new());
+        for (text, time) in [("a", 0.0), ("ab", 0.2), ("abc", 0.4), ("abcd", 2.0)] {
+            let before = std::mem::replace(&mut script.text, text.into());
+            script.changed_from(before, time);
+        }
+        assert!(script.undo());
+        assert_eq!(script.text, "abc");
+        assert!(script.undo());
+        assert_eq!(script.text, "");
+        assert!(!script.undo());
     }
 }
