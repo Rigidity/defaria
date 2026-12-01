@@ -57,6 +57,7 @@ pub(super) fn add_block(
         .transpose()
         .map_err(|error| format!("`script`: {error}"))?;
     let tool = block.tool.as_ref().map(block_tool).transpose()?;
+    use crate::streaming::MAX_LOADER_RADIUS;
     let loads_chunks = match block.loads_chunks {
         Some(loads) if !(0..=MAX_LOADER_RADIUS).contains(&loads.radius) => {
             return Err(format!(
@@ -229,10 +230,6 @@ pub(super) fn add_block(
     content.states.extend(states);
     Ok(())
 }
-
-/// The furthest a chunk loader block reaches: each one's patch is
-/// simulated in full, so a mod can't make one load a player's area.
-pub const MAX_LOADER_RADIUS: i32 = 4;
 
 /// A block's `tool`, checked.
 fn block_tool(def: &BlockToolDef) -> Result<BlockTool, String> {

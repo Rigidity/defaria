@@ -19,7 +19,7 @@ use crate::{
         NetworkClock, NetworkCorePlugin, Networks,
         energy::{EnergyPlugin, EnergyReport},
     },
-    streaming::{SaveNow, finish_loads},
+    streaming::finish_loads,
     testing::{HOME, move_loader, world_app},
 };
 
@@ -235,18 +235,48 @@ fn loaders_past_the_cap_dont_load() {
     assert_eq!(state, Some(block("chunk_loader")));
 }
 
-/// Saving the chunks doesn't forget a loader, and a chunk saved with one
-/// keeps it.
+/// A remembered loader whose block now reaches otherwise (its mod
+/// changed) takes the block's reach, in the file too.
 #[test]
-fn saving_keeps_the_loaders() {
-    let folder = temp_folder("loader-save");
+fn a_remembered_loader_takes_its_blocks_reach() {
+    let folder = temp_folder("loader-reach");
     let mut app = app(Some(&folder), HOME, default());
     set(&mut app, &[(LOADER, block("chunk_loader"))]);
-    app.world_mut().resource_mut::<SaveNow>().chunks = true;
+    app.world_mut().write_message(AppExit::Success);
     app.update();
+    drop(app);
+    write(&folder, &[(LOADER, Reach::round(2))]).unwrap();
+    let mut app = self::app(Some(&folder), HOME, default());
+    until(&mut app, "took the block's reach", |_| {
+        read(&folder) == Ok(vec![(LOADER, Reach::round(1))])
+    });
     app.update();
+    let mut query = app.world_mut().query::<(&LoaderBlock, &ChunkLoader)>();
+    let reaches: Vec<_> = query.iter(app.world()).map(|(_, l)| l.reach).collect();
+    assert_eq!(reaches, [Some(Reach::round(1))]);
+}
+
+/// A world that remembers more loaders than it may have loads only as
+/// many as it may.
+#[test]
+fn a_world_opens_with_no_more_loaders_than_the_cap() {
+    let folder = temp_folder("loader-cap-open");
+    let second = LOADER + IVec3::X;
+    let mut app = app(Some(&folder), HOME, LoaderBlockSettings { max: 2 });
+    set(
+        &mut app,
+        &[
+            (LOADER, block("chunk_loader")),
+            (second, block("chunk_loader")),
+        ],
+    );
+    assert_eq!(read(&folder).unwrap().len(), 2);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    let mut app = self::app(Some(&folder), HOME, LoaderBlockSettings { max: 1 });
     assert_eq!(loader_entities(&mut app), [LOADER]);
-    assert_eq!(read(&folder), Ok(vec![(LOADER, Reach::round(1))]));
+    assert_eq!(app.world().resource::<LoaderBlocks>().len(), 1);
 }
 
 #[test]
@@ -263,6 +293,8 @@ fn the_file_is_written_and_read_back() {
         "{ format: 2, loaders: [] }",
         "{ format: 1 }",
         "{ format: 1, loaders: [{ at: [1, 2], radius: 1 }] }",
+        "{ format: 1, loaders: [{ at: [1, 2, 3], radius: 100000 }] }",
+        "{ format: 1, loaders: [{ at: [1, 2, 3], radius: -1 }] }",
         "not json",
     ] {
         std::fs::write(folder.join(LOADERS_FILE), bad).unwrap();

@@ -32,7 +32,7 @@ use defaria_core::{
     block_entity::{BlockEntityPart, Value},
     content::{BlockState, Content},
     save::write_atomically,
-    streaming::Reach,
+    streaming::{MAX_LOADER_RADIUS, Reach},
     world::{Chunk, ChunkCoord, ChunkMap},
 };
 
@@ -337,11 +337,19 @@ pub fn read(folder: &Path) -> Result<Vec<(IVec3, Reach)>, String> {
             file.format
         ));
     }
-    Ok(file
-        .loaders
-        .iter()
-        .map(|entry| (IVec3::from_array(entry.at), Reach::round(entry.radius)))
-        .collect())
+    (file.loaders.iter())
+        .map(|entry| {
+            if !(0..=MAX_LOADER_RADIUS).contains(&entry.radius) {
+                return Err(format!(
+                    "{}: the loader at {:?} has radius {}, not 0 to {MAX_LOADER_RADIUS}",
+                    path.display(),
+                    entry.at,
+                    entry.radius
+                ));
+            }
+            Ok((IVec3::from_array(entry.at), Reach::round(entry.radius)))
+        })
+        .collect()
 }
 
 /// Writes `loaders` as the loaders the world in `folder` remembers.
