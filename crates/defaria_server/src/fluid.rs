@@ -162,6 +162,9 @@ pub struct FluidSim {
     /// Fluid that blocks were placed into, by where, which fluid and how
     /// much, waiting for [`fluid_displaced`].
     displaced: Vec<(IVec3, BlockState, u16)>,
+    /// Every voxel set to another block since they were last pushed, which
+    /// what's pushed up a stack goes through (see [`flow::push_aside`]).
+    edited: bevy::platform::collections::HashSet<IVec3>,
 }
 
 /// The loaded world as cells for flow.
@@ -342,10 +345,12 @@ fn note_displaced_fluid(
     mut fluid_changes: MessageReader<FluidChanged>,
     mut sim: ResMut<FluidSim>,
 ) {
-    let edits = changes
+    let edits: Vec<(IVec3, Option<VoxelFluid>)> = changes
         .read()
         .map(|change| (change.pos, change.displaced()))
-        .chain(updates.read().map(|update| (update.pos, update.displaced)));
+        .chain(updates.read().map(|update| (update.pos, update.displaced)))
+        .collect();
+    sim.edited.extend(edits.iter().map(|&(pos, _)| pos));
     let replaced = fluid_changes.read().map(|change| {
         let replaced = match (change.before, change.after) {
             (Some(before), Some(after)) if !change.by_flow && before.kind != after.kind => {
@@ -355,7 +360,7 @@ fn note_displaced_fluid(
         };
         (change.pos, replaced)
     });
-    for (pos, displaced) in edits.chain(replaced) {
+    for (pos, displaced) in edits.into_iter().chain(replaced) {
         if let Some(fluid) = displaced {
             sim.displaced.push((pos, fluid.kind, fluid.amount));
         }
@@ -366,18 +371,14 @@ fn note_displaced_fluid(
 /// (see [`fluid_displaced`]), the frame it's placed, before anything else
 /// is: a pillar built up through a pond pushes each block's water up past
 /// the blocks below it, never into one placed since. Blocks placed the
-/// same frame (a fill) are gone through, as their fluid was pushed too.
+/// same frame (a fill) are gone through, placed together.
 fn push_displaced_fluid(
     mut sim: ResMut<FluidSim>,
     mut stats: ResMut<FluidStats>,
     mut cells: WorldCells,
 ) {
-    if sim.displaced.is_empty() {
-        return;
-    }
+    let placed = std::mem::take(&mut sim.edited);
     let displaced = std::mem::take(&mut sim.displaced);
-    let placed: bevy::platform::collections::HashSet<IVec3> =
-        displaced.iter().map(|&(pos, ..)| pos).collect();
     for (pos, fluid, amount) in displaced {
         let deleted = fluid_displaced(&mut cells, &mut sim.sim, pos, fluid, amount, &placed);
         stats.pushed_aside += (amount - deleted) as u64;
@@ -1271,13 +1272,14 @@ mod tests {
     /// once, raises the pond by every block: none of its water is deleted.
     #[test]
     fn a_pillar_up_from_a_ponds_floor_raises_it() {
-        for at_once in [false, true] {
+        // (A block a frame, or at once, up to the surface or out of it.)
+        for (at_once, top) in [(false, 5), (false, 7), (true, 5), (true, 7)] {
             let mut app = app();
             app.add_systems(Update, displacing().before(wake_around_edits));
             insert_chunk(&mut app, IVec3::ZERO, pond(8, 5, 4));
             run(&mut app, 0.5);
             let before = total(&app, 8, 9);
-            let pillar: Vec<IVec3> = (1..=5).map(|y| IVec3::new(4, y, 4)).collect();
+            let pillar: Vec<IVec3> = (1..=top).map(|y| IVec3::new(4, y, 4)).collect();
             if at_once {
                 place(&mut app, pillar, block("stone"));
             } else {
@@ -1288,9 +1290,13 @@ mod tests {
             }
             run(&mut app, 8.0);
             let stats = app.world().resource::<FluidStats>().clone();
-            assert_eq!((stats.pushed_aside, stats.deleted), (5000, 0), "{at_once}");
+            // (A block placed into the mound the last one raised, before
+            // it spread, pushes that too.)
+            assert_eq!(stats.deleted, 0, "{at_once} {top}");
+            assert!(stats.pushed_aside >= 5000, "{at_once} {top}");
             assert_eq!(total(&app, 8, 9), before, "none lost");
-            assert_eq!(layer(&app, 8, 6), 5000, "the pond rose by the pillar");
+            let risen: u32 = (6..=9).map(|y| layer(&app, 8, y)).sum();
+            assert_eq!(risen, 5000, "the pond rose by the pillar");
         }
     }
 

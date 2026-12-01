@@ -297,7 +297,9 @@ pub const PUSH_REACH: usize = 64;
 /// the pond. Then into the cell below. It's outside any step, the one
 /// place flow loses fluid: returns what had nowhere to go (a full, sealed
 /// shaft), which is lost, and the cells it went into. `placed` are the
-/// blocks placed with this one, which it goes up through.
+/// blocks placed with this one, which it goes up through. At most two
+/// sideways searches and a climb, so a block costs the same however big
+/// the body.
 pub fn push_aside(
     cells: &mut impl Cells,
     pos: IVec3,
@@ -313,29 +315,28 @@ pub fn push_aside(
     push.sideways(cells, pos);
     // Up the stack the block was placed in, to its top: the stack keeps
     // its fluid and its surface rises, and levelling spreads that over
-    // the body it's part of. (Through the blocks placed with it, which
-    // were full of it too: a pillar set at once.) What the top has no
-    // room for goes sideways on its level, as above, and then up.
+    // the body it's part of. (Through the blocks placed with it, as a
+    // pillar set at once is.) At the top, what it has no room for goes
+    // sideways on its level, as above, then up into the open cell over it
+    // and sideways from there.
+    let through = |cells: &dyn CellView, at: IVec3| {
+        matches!(cells.cell(at), Some(Cell::Fluid(k, ..)) if k == kind) || placed.contains(&at)
+    };
     for up in 1..=STACK_REACH as i32 {
         if push.left == 0 {
             break;
         }
         let at = pos + IVec3::Y * up;
-        let cell = cells.cell(at);
-        if room(kind, cell).is_some() {
+        if room(kind, cells.cell(at)).is_some() {
             push.give(cells, at, push.left);
             push.sideways(cells, at);
             break;
         }
-        let full = matches!(cell, Some(Cell::Fluid(k, ..)) if k == kind);
-        if !full && !placed.contains(&at) {
+        if !through(cells, at) {
             break;
         }
-        // The stack's top full, as a pond full to its brim is: first the
-        // room beside it on its level (more pushed up by blocks placed
-        // with this one spreads out rather than piling up).
-        let top = !matches!(cells.cell(at + IVec3::Y), Some(Cell::Fluid(k, ..)) if k == kind);
-        if full && top {
+        if !through(cells, at + IVec3::Y) {
+            // The stack's top, full, as a pond full to its brim is.
             push.sideways(cells, at);
         }
     }
@@ -2625,7 +2626,10 @@ pub mod tests {
             grid.open(IVec3::ZERO, IVec3::new(0, depth + 1, 0));
             flood(&mut grid, IVec3::ZERO, IVec3::new(0, depth, 0));
             if capped {
+                // Open ground beside the cap, which none may reach
+                // through it.
                 grid.cells.insert(IVec3::new(0, depth + 1, 0), Cell::Closed);
+                grid.open(IVec3::new(1, depth + 1, 0), IVec3::new(2, depth + 2, 0));
             }
             // The block in the bottom cell, its water gone from there.
             grid.cells.insert(IVec3::ZERO, Cell::Closed);

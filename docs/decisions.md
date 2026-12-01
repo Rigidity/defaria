@@ -3275,15 +3275,17 @@ voxels beside the block were full):
    than `PUSH_REACH` (64) voxels, about 20 steps along a one-wide
    channel, and fewer across open water.
 2. Only what nothing within that reach has room for goes up the stack the
-   block was placed in (#177): through the full voxels of the fluid above
-   it (and blocks placed with it, as a pillar set at once), at most
-   `STACK_REACH` (64), to the stack's top, a stone dropped in a full
-   glass pushing the water over the rim. At the top it goes sideways
-   first, as in 1, on the top's level and then on the open level above,
-   so what a pillar set at once pushes up spreads rather than piling into
-   one column. Levelling then spreads it over the body: a block placed
-   deep in a pond raises its surface by what it took. Then the voxel
-   below.
+   block was placed in (#177): through the voxels of the fluid above it
+   (and blocks placed the same frame, as a pillar set at once, even out
+   of the water), at most `STACK_REACH` (64), to the stack's top, a stone
+   dropped in a full glass pushing the water over the rim. At the top it
+   goes sideways first, as in 1, on the top's level, then into the open
+   voxel over it and sideways from there, so what a pillar set at once
+   pushes up spreads rather than piling into one column. Never through a
+   wall: a capped shaft's water doesn't come out beside the cap. So a
+   block costs at most two sideways searches and a climb. Levelling then
+   spreads it over the body: a block placed deep in a pond raises its
+   surface by what it took. Then the voxel below.
 3. What none of those has room for (a full, sealed shaft, or a stack
    deeper than the reach) is deleted and counted
    (`FluidStats::deleted`), rather than the block being refused: placing
