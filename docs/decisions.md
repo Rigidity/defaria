@@ -39,7 +39,11 @@ preview owns app-wide things the game has its own of (it inserts the
 `Content` and `ChunkMap`, swaps `Content` for each check's, spawns its
 chunk at the origin and adds `MeshingPlugin` and `VoxelMaterialPlugin`,
 which the game adds too), and `EditorPlugin` sets the clear color and
-turns off egui's own primary context for the whole app. Schema field order is alphabetical, since
+turns off egui's own primary context for the whole app. A loader
+that panics on the files being edited is caught in the background
+checks (the error says to undo), but not when the editor starts (its
+3D preview needs content then), and not at all in `cargo dist` builds,
+whose `panic = "abort"` ends the process, unsaved changes with it. Schema field order is alphabetical, since
 `serde_json` sorts keys without its `preserve_order` feature, which would
 change Bevy's build. Pointer input in headless runs goes straight to
 egui (`EguiInputEvent`), not through Bevy's window events. The preview
