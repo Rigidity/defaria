@@ -271,7 +271,9 @@ pub fn script_template(name: &str) -> String {
     format!(
         "-- {name}: the hooks of the blocks and items whose `script` names it.\n\
          -- Blocks have on_use, on_placed, on_broken, on_neighbour_changed,\n\
-         -- on_random_tick and on_scheduled; items on_use. See\n\
+         -- on_random_tick and on_scheduled; items on_use. A mod's main\n\
+         -- script (`main` in mod.json5) has the mod-wide hooks instead:\n\
+         -- on_player_joined, on_chat, on_block_mined and the like. See\n\
          -- docs/scripting.md.\n\
          \n\
          -- A player used it: right click on it, or with it in hand.\n\
@@ -775,6 +777,11 @@ impl Editor {
             } else {
                 doc.edit(|value| value.set(&reference.path, Json::String(text)))?;
             }
+            // Its history names what isn't there any more: undoing any of
+            // it would break the reference again (a rename isn't undone
+            // file by file), so it starts afresh.
+            doc.undo.clear();
+            doc.redo.clear();
             if !touched.contains(&reference.file) {
                 touched.push(reference.file.clone());
             }
@@ -1096,6 +1103,9 @@ mod tests {
         editor.undo();
         editor.save(&ration_file).unwrap();
         editor.rename(&hunger, "appetite").unwrap();
+        // The ration's history named hunger: it's gone, so undo can't
+        // bring the old name back.
+        assert!(!editor.docs[&ration_file].can_undo());
         let ration = fs::read_to_string(root.join("fixture/items/ration.json5")).unwrap();
         assert!(ration.contains("appetite: 30"), "{ration}");
         let errors = crate::check::check(&editor.project, &[]);
