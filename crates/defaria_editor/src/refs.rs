@@ -478,6 +478,64 @@ mod tests {
         assert!(seen > 10, "only {seen}");
     }
 
+    /// References in every form of matcher, in drops and in an item
+    /// port's filter are followed; property values in a matcher's `when`
+    /// aren't references, though they name a block.
+    #[test]
+    fn matchers_and_drops_are_followed() {
+        let root =
+            std::env::temp_dir().join(format!("defaria-editor-matchers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::headless::copy_folder(&assets_dir().join(TEST_MODS_DIR), &root).unwrap();
+        let blocks = root.join("fixture/blocks");
+        std::fs::write(
+            blocks.join("probe.json5"),
+            r#"{
+                name: "Probe",
+                model: "cube",
+                support: { not: "stone" },
+                drops: [{ item: "stick", when: { soil: "stone" } }],
+                parts: [{ model: "cube", next: { up: { not: "wire" } } }],
+                machine: {
+                    ports: [{ faces: ["up"], network: "item", role: "input", filter: "stick" }],
+                    slots: { items: 1 },
+                },
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            blocks.join("probe2.json5"),
+            r#"{
+                name: "Probe",
+                model: "cube",
+                support: ["stone", { block: "soil", when: { rock: "stone" } }],
+            }"#,
+        )
+        .unwrap();
+        let index = RefIndex::build(&Project::scan(&root), &BTreeMap::new());
+        let paths = |file: &str, target: &str| -> Vec<String> {
+            index
+                .uses
+                .get(&FileRef::new("fixture", target))
+                .into_iter()
+                .flatten()
+                .filter(|u| u.file == FileRef::new("fixture", file))
+                .map(|u| path_text(&u.path))
+                .collect()
+        };
+        let probe = "blocks/probe.json5";
+        let probe2 = "blocks/probe2.json5";
+        assert_eq!(paths(probe, "blocks/stone.json5"), [".support.not"]);
+        assert_eq!(
+            paths(probe, "items/stick.json5"),
+            [".drops[0].item", ".machine.ports[0].filter"]
+        );
+        assert_eq!(paths(probe, "blocks/wire.json5"), [".parts[0].next.up.not"]);
+        assert_eq!(paths(probe2, "blocks/stone.json5"), [".support[0]"]);
+        assert_eq!(paths(probe2, "blocks/soil.json5"), [".support[1].block"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn renaming_keeps_the_form() {
         assert_eq!(renamed_text("stone", "rock", "defaria"), "rock");

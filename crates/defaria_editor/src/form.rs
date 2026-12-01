@@ -134,10 +134,18 @@ impl Form<'_> {
                 value: field,
             });
             let is_required = required.contains(&key.as_str());
+            // As the reference index does: a field names what its own mark
+            // says, not what the object's field does, but for a matcher
+            // nested in a matcher.
+            let outer = self.reference;
+            if field.is_none_or(|field| !field.is_def("MatcherDef")) {
+                self.reference = None;
+            }
             let action = match field {
                 Some(field) => self.row(ui, key, is_required, field, member, path, !is_required),
                 None => self.unknown_row(ui, key, member, path),
             };
+            self.reference = outer;
             if matches!(action, RowAction::Remove) {
                 remove = Some(key.clone());
             }
@@ -262,7 +270,7 @@ impl Form<'_> {
             .body(|ui| match schema.shape() {
                 Shape::Variants(forms) => {
                     let picked = Node::pick(&forms, value);
-                    self.value(ui, forms[picked], value, path);
+                    self.marked(schema, |form| form.value(ui, forms[picked], value, path));
                 }
                 _ => self.value(ui, schema, value, path),
             });
@@ -342,11 +350,17 @@ impl Form<'_> {
 
     /// The value's own widget.
     fn value(&mut self, ui: &mut Ui, schema: Node, value: &mut Json, path: &mut Vec<Step>) {
+        self.marked(schema, |form| form.value_of(ui, schema, value, path));
+    }
+
+    /// Runs `draw` with what `schema`'s mark says its strings name, if it
+    /// has one (a form picked under it draws with its field's mark).
+    fn marked(&mut self, schema: Node, draw: impl FnOnce(&mut Self)) {
         let outer = self.reference;
         if let Some(kind) = schema.x_ref().and_then(RefKind::parse) {
             self.reference = Some(kind);
         }
-        self.value_of(ui, schema, value, path);
+        draw(self);
         self.reference = outer;
     }
 
@@ -726,7 +740,9 @@ impl Form<'_> {
                         .body(|ui| match values.shape() {
                             Shape::Variants(forms) => {
                                 let picked = Node::pick(&forms, member);
-                                self.value(ui, forms[picked], member, path);
+                                self.marked(values, |form| {
+                                    form.value(ui, forms[picked], member, path)
+                                });
                             }
                             _ => self.value(ui, values, member, path),
                         });
@@ -960,11 +976,66 @@ mod tests {
         for _ in 0..2 {
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 let schema = Node::root(schema.as_value());
-                show_with(ui, Id::new("form"), schema, &mut value, true);
+                show_with(ui, Id::new("form"), schema, &mut value, None, true);
             });
             output.textures_delta.clear();
             assert!(!clashes(&output.shapes));
         }
+    }
+
+    /// Whether the first text shape reading `text` is drawn red.
+    fn red(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<bool> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<bool> {
+            match shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => Some(
+                    shape.override_text_color == Some(ERROR)
+                        || shape.fallback_color == ERROR
+                        || shape
+                            .galley
+                            .job
+                            .sections
+                            .iter()
+                            .any(|s| s.format.color == ERROR),
+                ),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, text)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|clipped| find(&clipped.shape, text))
+    }
+
+    /// References are marked in a matcher's lists, not in its `when`:
+    /// the form follows the same marks as the reference index.
+    #[test]
+    fn references_are_marked_where_the_index_follows_them() {
+        let project =
+            crate::project::Project::scan(&assets_dir().join(defaria_core::content::TEST_MODS_DIR));
+        let index = crate::refs::RefIndex::build(&project, &Default::default());
+        let schema = DefKind::Blocks.schema();
+        let mut value = Json::parse(
+            r#"{
+                model: "cube",
+                support: ["stone", "nothing_here"],
+                parts: [{ model: "cube", next: { up: { block: "stone", when: { variant: "mossy" } } } }],
+            }"#,
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let schema = Node::root(schema.as_value());
+                let refs = Refs {
+                    index: &index,
+                    module: "fixture",
+                };
+                show_with(ui, Id::new("form"), schema, &mut value, Some(refs), true);
+            });
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        assert_eq!(red(&shapes, "nothing_here"), Some(true));
+        assert_eq!(red(&shapes, "mossy"), Some(false));
     }
 
     /// The middle of the first text shape reading `text`.

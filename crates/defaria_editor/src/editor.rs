@@ -398,6 +398,9 @@ impl Editor {
         check_name(new_name)?;
         let (kind, _) =
             RefKind::of_path(&file.path).ok_or_else(|| format!("{file} can't be renamed"))?;
+        if let RefKind::Def(def) = kind {
+            reserved(def, new_name)?;
+        }
         let renamed = FileRef::new(&file.module, &kind.path_of(new_name));
         if self.project.path_of(&renamed).exists() {
             return Err(format!("{renamed} is already there"));
@@ -417,6 +420,32 @@ impl Editor {
             {
                 return Err(format!(
                     "{touched} doesn't read: fix it or revert it before renaming"
+                ));
+            }
+        }
+        // A key it renames (a food's stat) mustn't land on a key that's
+        // there already, which the rename would then fail on halfway.
+        for reference in uses.iter().filter(|u| u.key) {
+            let text = reference.renamed(new_name, &namespace);
+            let value = match self.docs.get(&reference.file) {
+                Some(doc) => doc.value.clone().ok(),
+                None => fs::read_to_string(self.project.path_of(&reference.file))
+                    .ok()
+                    .and_then(|text| Json::parse(&text).ok()),
+            };
+            let parent = &reference.path[..reference.path.len().saturating_sub(1)];
+            let taken = value
+                .as_ref()
+                .and_then(|value| value.at(parent))
+                .and_then(|parent| match parent {
+                    Json::Object(members) => Some(members.iter().any(|(k, _)| *k == text)),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            if taken {
+                return Err(format!(
+                    "{} already has `{text}` beside `{}`: rename that first",
+                    reference.file, reference.text
                 ));
             }
         }
@@ -701,6 +730,19 @@ mod tests {
             "{:#?}",
             index.uses.get(&hunger)
         );
+        // Not to the engine's own stat, and not onto a key the food has.
+        assert!(editor.rename(&hunger, "health").is_err());
+        let ration_file = FileRef::new("fixture", "items/ration.json5");
+        editor.open(&ration_file).unwrap();
+        editor
+            .set(&parse_path(".food.feeds.thirst"), Json::parse("5").unwrap())
+            .unwrap();
+        editor.save(&ration_file).unwrap();
+        assert!(editor.rename(&hunger, "thirst").is_err());
+        assert!(root.join("fixture/stats/hunger.json5").is_file());
+        assert!(!root.join("fixture/stats/thirst.json5").exists());
+        editor.undo();
+        editor.save(&ration_file).unwrap();
         editor.rename(&hunger, "appetite").unwrap();
         let ration = fs::read_to_string(root.join("fixture/items/ration.json5")).unwrap();
         assert!(ration.contains("appetite: 30"), "{ration}");
