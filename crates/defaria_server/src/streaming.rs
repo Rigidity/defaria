@@ -554,7 +554,13 @@ fn open_world(
     let planet = content.planet();
     let time = time.or(planet.map(|planet| planet.sky.start_ticks()));
     let store = Arc::new(WorldStore::new(folder.as_deref(), &content));
-    let terrain = planet.map(|planet| Arc::new(Terrain::new(settings.seed, planet)));
+    let terrain = planet.map(|planet| {
+        Arc::new(Terrain::with_generator(
+            settings.seed,
+            settings.generator,
+            planet,
+        ))
+    });
     let light = Arc::new(light.clone());
     // Where the sky stops, loaded or not: the light's outside sky.
     let surface = Arc::new(SurfaceTracker::new(

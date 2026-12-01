@@ -15,6 +15,12 @@
 //! arrive. Chunks load nearest first, so it opens up steadily. It closes in
 //! quickly and opens up slowly ([`CLOSE_SECONDS`], [`OPEN_SECONDS`]).
 //!
+//! Underground, where no sky light reaches the eyes, only the box of
+//! chunks around the player is loaded below the land (see `streaming`), so
+//! the fog closes in to that box, and darkens, rather than leave the edge
+//! of a cave that runs past it open to the sky ([`ChunkFog::under`]). It
+//! eases in and out over [`UNDER_SECONDS`].
+//!
 //! The fog is Bevy's [`DistanceFog`] on the camera, so it reaches the chunk
 //! shader in the view's bindings rather than in the material, which would
 //! make every chunk be prepared again each frame it changes. Bevy's falloffs
@@ -30,6 +36,7 @@ use bevy::{pbr::FogFalloff, prelude::*};
 use crate::{fly_camera::EyeView, meshing::Meshed};
 use defaria_core::{
     fluid::FluidView,
+    light::{ChunkLight, SKY},
     streaming::StreamingSettings,
     world::{CHUNK_SIZE, ChunkCoord, ChunkMap},
 };
@@ -48,6 +55,12 @@ pub const MIN_SCALE: f32 = 0.15;
 pub const CLOSE_SECONDS: f32 = 0.1;
 /// How quickly the fog opens up as chunks are drawn, likewise.
 pub const OPEN_SECONDS: f32 = 0.6;
+/// How quickly the fog closes in and darkens underground, and opens up
+/// again out of it: the time constant, in seconds.
+pub const UNDER_SECONDS: f32 = 0.4;
+/// How far up through a fluid the eyes are in the fog looks for what's
+/// over it, in blocks.
+const MAX_FLUID_DEPTH: usize = 256;
 /// The fog counts as having reached its size within this fraction of it,
 /// and snaps there.
 const SNAP: f32 = 0.002;
@@ -72,7 +85,12 @@ impl Plugin for FogPlugin {
                 .in_set(FogSystems)
                 .after(TransformSystems::Propagate),
         )
-        .add_systems(PostUpdate, fog_inside_fluid.after(FogSystems));
+        .add_systems(PostUpdate, fog_inside_fluid.after(FogSystems))
+        // Each world starts with the fog closed and over ground.
+        .add_systems(
+            OnEnter(crate::session::GameState::Playing),
+            |mut fog: ResMut<ChunkFog>| *fog = default(),
+        );
     }
 }
 
@@ -113,8 +131,24 @@ impl FogShape {
     /// far it is, so from a summit the valleys show, and from high in the
     /// air the ground.
     pub fn new(settings: &StreamingSettings) -> Self {
+        Self::of(settings, false)
+    }
+
+    /// [`Self::new`], or underground, where only the box around the player
+    /// is loaded below the land, the box's.
+    pub fn of(settings: &StreamingSettings, underground: bool) -> Self {
         let size = CHUNK_SIZE as f32;
         let levels = settings.drawn_levels();
+        if underground && settings.surface > 0 {
+            // The box, without the chunk to spare: underground the player
+            // moves slowly enough for the chunks to keep up, and the box is
+            // small.
+            return Self {
+                sideways: (settings.radius as f32 - 1.0 - SQRT_2).max(1.0) * size,
+                up: (*levels.end() as f32).max(1.0) * size,
+                down: (-*levels.start() as f32).max(1.0) * size,
+            };
+        }
         let sideways = (settings.view_radius() as f32 - 2.0 - SQRT_2).max(1.0) * size;
         if settings.surface > 0 {
             return Self {
@@ -130,6 +164,18 @@ impl FogShape {
             // less one to spare; likewise below.
             up: (*levels.end() as f32 - 1.0).max(1.0) * size,
             down: (-*levels.start() as f32 - 1.0).max(1.0) * size,
+        }
+    }
+
+    /// Part way from `open` to `closed`, by `t` (0 to 1): sideways
+    /// straight, up and down by the inverse, so a fog open as far as
+    /// [`OPEN_VERTICALLY`] closes in smoothly.
+    pub fn between(open: Self, closed: Self, t: f32) -> Self {
+        let inverse = |a: f32, b: f32| 1.0 / (1.0 / a).lerp(1.0 / b, t);
+        Self {
+            sideways: open.sideways.lerp(closed.sideways, t),
+            up: inverse(open.up, closed.up),
+            down: inverse(open.down, closed.down),
         }
     }
 
@@ -152,6 +198,9 @@ pub struct ChunkFog {
     pub scale: f32,
     /// How big it's heading for: as far as the world is drawn.
     pub target: f32,
+    /// How far it's closed in and darkened for being underground: 0 under
+    /// the sky, 1 underground.
+    pub under: f32,
 }
 
 impl Default for ChunkFog {
@@ -161,6 +210,7 @@ impl Default for ChunkFog {
             shape: FogShape::new(&StreamingSettings::default()),
             scale: MIN_SCALE,
             target: MIN_SCALE,
+            under: 0.0,
         }
     }
 }
@@ -256,6 +306,8 @@ fn follow_the_drawn_world(
     meshed: Query<(), With<Meshed>>,
     mut unmeshed: RemovedComponents<Meshed>,
     time: Res<Time>,
+    lights: Query<&ChunkLight>,
+    fluids: FluidView,
     mut fog: ResMut<ChunkFog>,
     mut last_chunk: Local<Option<IVec3>>,
 ) {
@@ -267,10 +319,39 @@ fn follow_the_drawn_world(
         .0;
     let removed = unmeshed.read().count() > 0;
     let moved = last_chunk.replace(chunk) != Some(chunk);
-    if fog.scale == 1.0 && fog.settled() && !moved && !removed && !settings.is_changed() {
+    // Underground: no sky light where the eyes are (once it's lit), nor,
+    // in a fluid, anywhere up through it or just over it. The sea dims the
+    // sky light it's under, but it's still under the sky (and a block
+    // floating over it is lit around), where a flooded cave isn't.
+    let sky_at = |pos: IVec3| {
+        let (coord, local) = ChunkCoord::split(pos);
+        let light = map.get(coord).and_then(|entity| lights.get(entity).ok())?;
+        Some(light.at(local).get(SKY))
+    };
+    let mut eyes = camera.translation().floor().as_ivec3();
+    let mut underground = sky_at(eyes) == Some(0);
+    for _ in 0..MAX_FLUID_DEPTH {
+        if !underground || fluids.voxel(eyes).is_none() {
+            break;
+        }
+        eyes.y += 1;
+        underground = sky_at(eyes) == Some(0);
+    }
+    let under = if underground { 1.0 } else { 0.0 };
+    let easing = fog.under != under;
+    fog.under += (under - fog.under) * (1.0 - (-time.delta_secs() / UNDER_SECONDS).exp());
+    if (fog.under - under).abs() < SNAP {
+        fog.under = under;
+    }
+    if fog.scale == 1.0 && fog.settled() && !moved && !removed && !easing && !settings.is_changed()
+    {
         return;
     }
-    fog.shape = FogShape::new(&settings);
+    fog.shape = FogShape::between(
+        FogShape::new(&settings),
+        FogShape::of(&settings, true),
+        fog.under,
+    );
     let reach = drawn_reach(camera.translation(), &fog.shape, &settings, |chunk| {
         map.get(ChunkCoord(chunk))
             .is_some_and(|entity| meshed.contains(entity))
@@ -306,10 +387,31 @@ fn cylinder_falloff(end: Vec3, start: f32) -> FogFalloff {
 fn apply_fog(
     fog: Res<ChunkFog>,
     sky: Res<ClearColor>,
-    mut views: Query<&mut DistanceFog, With<EyeView>>,
+    mut views: Query<(&mut DistanceFog, Option<&mut Camera>), With<EyeView>>,
 ) {
-    for mut view in &mut views {
-        view.color = sky.0;
+    // Darkened underground.
+    let color = match fog.under {
+        0.0 => sky.0,
+        under => (sky.0.to_linear() * (1.0 - under))
+            .with_alpha(sky.0.alpha())
+            .into(),
+    };
+    for (mut view, camera) in &mut views {
+        view.color = color;
+        // What's behind the land darkens with it.
+        if let Some(mut camera) = camera {
+            let same = match (&camera.clear_color, fog.under) {
+                (ClearColorConfig::Default, 0.0) => true,
+                (ClearColorConfig::Custom(now), under) => under != 0.0 && *now == color,
+                _ => false,
+            };
+            if !same {
+                camera.clear_color = match fog.under {
+                    0.0 => ClearColorConfig::Default,
+                    _ => ClearColorConfig::Custom(color),
+                };
+            }
+        }
         view.falloff = falloff(&fog);
     }
 }
@@ -340,8 +442,9 @@ mod tests {
     use super::*;
     use defaria_core::{
         content::{FULL_FLUID, block, fixture},
+        light::Light,
         testing::insert_chunk,
-        world::{Chunk, VoxelFluid},
+        world::{CHUNK_VOLUME, Chunk, VoxelFluid},
     };
 
     fn settings() -> StreamingSettings {
@@ -453,6 +556,119 @@ mod tests {
         assert_eq!(reach, 0.0);
     }
 
+    /// Where no sky light reaches the eyes, the fog eases in to the box
+    /// around the player and darkens, and back out under the sky.
+    #[test]
+    fn underground_the_fog_closes_in_to_the_box_and_darkens() {
+        let settings = StreamingSettings {
+            surface: 10,
+            ..settings()
+        };
+        let (open, closed) = (FogShape::new(&settings), FogShape::of(&settings, true));
+        assert!(closed.sideways < open.sideways && closed.up < open.up);
+        let size = CHUNK_SIZE as f32;
+        assert_eq!(closed.sideways, (6.0 - 1.0 - SQRT_2) * size);
+        assert_eq!((closed.up, closed.down), (3.0 * size, 4.0 * size));
+        let (mut app, view) = fog_app(settings.clone());
+        draw(&mut app, everything(&settings, IVec3::ZERO));
+        let camera = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO))
+            .unwrap();
+        let light = |sky: u8, app: &mut App| {
+            let light = ChunkLight::uniform(Light::new(sky, [0; 3]));
+            app.world_mut().entity_mut(camera).insert(light);
+        };
+        light(0, &mut app);
+        for _ in 0..300 {
+            app.update();
+        }
+        let fog = *app.world().resource::<ChunkFog>();
+        assert_eq!(fog.under, 1.0);
+        assert_eq!(fog.shape, closed);
+        let (color, ..) = view_fog(&app, view);
+        assert_eq!(color.to_linear().red, 0.0);
+        // Halfway out, between the two; then open.
+        light(15, &mut app);
+        app.update();
+        let fog = *app.world().resource::<ChunkFog>();
+        assert!(fog.under > 0.0 && fog.under < 1.0, "{}", fog.under);
+        assert!(fog.shape.sideways > closed.sideways && fog.shape.sideways < open.sideways);
+        for _ in 0..300 {
+            app.update();
+        }
+        let fog = *app.world().resource::<ChunkFog>();
+        assert_eq!((fog.under, fog.shape), (0.0, open));
+        assert_eq!(view_fog(&app, view).0, Color::srgb(0.1, 0.2, 0.3));
+    }
+
+    /// Deep in the sea, which dims the sky light, the eyes are still under
+    /// the sky: the fog stays open, a block floating over the water above
+    /// them too. In a flooded cave, with no sky over the water, it closes
+    /// in.
+    #[test]
+    fn under_the_sea_isnt_underground() {
+        let settings = StreamingSettings {
+            surface: 10,
+            ..settings()
+        };
+        let (mut app, _) = fog_app(settings.clone());
+        let mut water = Chunk::default();
+        for i in 0..CHUNK_VOLUME {
+            water.fill_fluid_at(Chunk::position_of(i), block("water"));
+        }
+        let dark = ChunkLight::uniform(Light::new(0, [0; 3]));
+        insert_chunk(&mut app, IVec3::ZERO, (water, dark.clone(), Meshed));
+        let above = insert_chunk(
+            &mut app,
+            IVec3::Y,
+            (
+                Chunk::default(),
+                ChunkLight::uniform(Light::new(15, [0; 3])),
+                Meshed,
+            ),
+        );
+        for _ in 0..300 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<ChunkFog>().under, 0.0);
+        // A block over the column, lit around: the water's top still has
+        // sky light from the side.
+        let mut covered = ChunkLight::uniform(Light::new(0, [0; 3]));
+        for i in 0..CHUNK_VOLUME {
+            let pos = Chunk::position_of(i);
+            // The water's top layer, under the block too, lit from the
+            // side.
+            if pos.y == 15 {
+                covered.set_at(pos, Light::new(12, [0; 3]));
+            }
+        }
+        let mut block_over = Chunk::default();
+        block_over.set_at(IVec3::new(8, 0, 8), block("stone"));
+        let mut stone_light = ChunkLight::uniform(Light::new(15, [0; 3]));
+        stone_light.set_at(IVec3::new(8, 0, 8), Light::new(0, [0; 3]));
+        app.world_mut()
+            .entity_mut(above)
+            .insert((block_over, stone_light));
+        let water = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO))
+            .unwrap();
+        app.world_mut().entity_mut(water).insert(covered);
+        for _ in 0..300 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<ChunkFog>().under, 0.0);
+        app.world_mut().entity_mut(water).insert(dark.clone());
+        app.world_mut().entity_mut(above).insert(dark);
+        for _ in 0..300 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<ChunkFog>().under, 1.0);
+    }
+
     #[test]
     fn the_fog_closes_quickly_and_opens_slowly() {
         let shape = FogShape::new(&settings());
@@ -460,6 +676,7 @@ mod tests {
             shape,
             scale,
             target: scale,
+            under: 0.0,
         };
 
         // One step, against the exponential approach it should follow.

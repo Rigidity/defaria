@@ -80,6 +80,14 @@
     cliff: 4.5,
     // The plain hills the start was built on, out to 200 blocks.
     calm: { radius: 200, edge: 300 },
+    // Mostly winding tunnels, down to 96 blocks under the surface, and
+    // now and then a large cavern from 40 blocks down. Dry above the
+    // sea's level; below it, flooded only under the sea.
+    caves: {
+      depth: 96,
+      tunnels: { scale: 72, squash: 1.6, octaves: 2, width: 0.1 },
+      caverns: { scale: 80, squash: 2, octaves: 2, threshold: 0.6, below: 40 },
+    },
   },
   // What's placed on the land: tufts of grass on its top, and trees.
   features: [

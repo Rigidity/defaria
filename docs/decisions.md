@@ -4272,6 +4272,63 @@ slope, and an LRU cache, when a planet needs them.
 **When to revisit.** With caves (#329), biomes, or a planet whose
 features should grow on lower masses.
 
+## Caves: carved by noise under the surface, the sea kept from dry ones by a solid column (2026-12-01)
+
+**Context.** The first planet should have caves: mostly winding
+tunnels, now and then a large cavern deeper down, dry above the sea's
+level and flooded below it only where they open to the sea (designer,
+#329). Flooding a cave connected to the sea needs to know what it
+connects to, which a chunk generated on its own can't.
+
+**Decision.** `land`'s `caves` carve tunnels (two noises both near 0)
+and caverns (a noise over a threshold, deeper down) out of the ground
+down to their `depth` under the surface
+(`crates/defaria_server/src/worldgen/caves.rs`), sampled on the same
+world-fixed lattice as the overhangs. Layers are worked out as if
+nothing were carved, so cave floors are rock. Below the sea's level a
+column under the sea floods its caves and a column under land leaves
+them dry, and a column whose neighbours aren't all its kind carves
+nothing below the sea's level (and a column under the sea carves
+nothing there unless it and its neighbours are 3 blocks under, so no
+flooded pit opens in a beach): a wall of ground always stands between
+the sea and a dry cave, so no water sits beside air and nothing flows
+or wakes as chunks load. Underground only the box around the player is
+loaded below the land, so a cave running past it would open onto the
+sky colour: where no sky light reaches the eyes (or, in water, the
+first voxel over it), the fog closes in to the box and darkens, the
+background with it, and the sun and moons are hidden
+(`defaria_client::fog`, `ChunkFog::under`). Spans keep two floors: `full_below` (all rock,
+under the caves) for skipping generation, and `surface_below` (under
+the soil, as before) for how deep the land is loaded, so caves don't
+make streaming load any deeper. Measured with the start, summit and far
+views (`memory`, the same chunks loaded): chunk storage 4.4 → 5.0 MiB,
+10.4 → 16.8 MiB and 7.3 → 10.9 MiB, settle frames about the same.
+
+**What's wrong with it.** "Open to the sea" is decided per column, not
+by what a cave connects to: a cave under the sea is flooded even where
+it doesn't reach the sea bed, and one under land is dry even where it
+runs out under the sea (it stops a column short). A cave carved into
+water left by overhangs below the sea's level could meet it; no planet
+has both. A tunnel's mouth is decided by its top voxel: trees don't
+grow over it, but a column whose top is carved deeper than that counts
+its top where the ground was (new players dropped there fall in).
+Deep caves are dark: nothing but a player's light lights them. The
+fog's darkening underground goes by the sky light at the eyes (or, in
+water, anywhere up through it and just over it), so in a cave's mouth,
+still lit by the sky, the fog stays open and a long cave beyond can
+still show its end at the box's edge; and under a raft or dock more
+than about 9 blocks wide on the sea, where water dims the light coming
+in from the side to nothing, the open sea counts as underground and the
+sky past it darkens. Whether a place is under the land would be better
+told by the surface tracker than by light; the client doesn't have it.
+
+**What should replace it.** Aquifers, as in Minecraft: water levels
+picked per region of the underground, so caves flood by where they
+are, with the sea's where they connect to it.
+
+**When to revisit.** When caves need water of their own (aquifers,
+lava), or a planet has caves and overhangs under its sea.
+
 ## The generator's version is saved with the world (2026-12-01)
 
 **Context.** Changing how planets generate changes every chunk not yet
@@ -4285,11 +4342,10 @@ generates). A world made by a newer generator than the build knows is
 played without saving, as a newer format is. The server keeps the
 world's version (`TerrainSettings::generator`).
 
-**What's wrong with it.** There's only version 1, so nothing yet
-generates differently by version: a change to generation must bump
-`GENERATOR` and keep older worlds generating as they did where that's
-a switch (a feature off below the version that added it), or accept
-their seams.
+**What's wrong with it.** A change to generation must bump `GENERATOR`
+and keep older worlds generating as they did where that's a switch (a
+feature off below the version that added it, as caves are below 2,
+`Terrain::with_generator`), or accept their seams.
 
 **What should replace it.** Nothing, while switches are cheap. If old
 versions pile up, drop the oldest and say so when such a world opens.

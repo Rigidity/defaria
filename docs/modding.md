@@ -2713,6 +2713,35 @@ can shape it, each optional and each as much as it's rugged:
   cliffs: { step: 14, ledge: 0.8, scale: 160 },
 ```
 
+Caves, also optional, are carved out of `land`'s ground under its
+surface, wherever it is (not only where it's rugged):
+
+```json5
+  caves: {
+    depth: 96,                      // how far under the surface, 1 to 1024
+    // Winding tunnels, where two noises are both within `width` of 0.
+    tunnels: { scale: 72, squash: 1.6, octaves: 2, width: 0.1 },
+    // Caverns where a noise is over `threshold`, from `below` blocks
+    // under the surface, fading in over 16 blocks.
+    caverns: { scale: 80, squash: 2, octaves: 2, threshold: 0.6, below: 40 },
+  },
+```
+
+`tunnels` and `caverns` are each optional; `width` is 0 to 1,
+`threshold` -1 to 1 and `below` 0 to `depth`. Tunnels narrow to nothing
+over the last 16 blocks of the depth, and can open at the surface,
+where nothing grows over them. Caves don't change the ground's layers:
+their floors and walls are what the ground was there, rock deep down.
+Above `sea.level` they're dry. Below it, those under the sea are
+flooded with `sea.fluid`, and those under land are dry: nothing is
+carved below the sea's level under land next to the sea, nor under the
+sea where it or a column next to it is less than 3 blocks deep, so the
+sea never meets a dry cave, no flooded pit opens in a beach, and
+nothing flows when they load. Underground, where no sky light reaches,
+the fog closes in to the chunks loaded around the player and darkens,
+so a cave that runs on past them fades into the dark. The base game's planet has them
+(`scenarios/caves.txt`).
+
 A 3D noise's `squash` is how much smaller its features are upwards than
 sideways, 1/64 to 64. `overhangs.depth` is 0 to 256, `cliffs.step` 1 to
 1024 and `cliffs.ledge` 0 to under 1. With neither, the land is a

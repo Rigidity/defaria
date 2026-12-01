@@ -314,6 +314,7 @@ impl SurfaceTracker {
             Some(terrain) => terrain.span(column),
             None => Span {
                 full_below: i32::MIN,
+                surface_below: i32::MIN,
                 empty_above: i32::MIN,
                 rock: BlockState::AIR,
             },
@@ -427,7 +428,7 @@ impl SurfaceTracker {
         let generated = self
             .terrain
             .is_some()
-            .then_some((found.span.full_below, found.span.empty_above + 1));
+            .then_some((found.span.surface_below, found.span.empty_above + 1));
         match (tops, generated) {
             (Some((low, high)), Some((g_low, g_high))) => Some((low.min(g_low), high.max(g_high))),
             (band, None) | (None, band) => band,
@@ -644,7 +645,7 @@ mod tests {
         // The land's band takes in the generated ground and the platform
         // above it.
         let band = tracker.band(IVec2::ZERO).unwrap();
-        assert_eq!(band, (span.full_below, high * SIZE + 1));
+        assert_eq!(band, (span.surface_below, high * SIZE + 1));
         // A world of air with nothing built has no land anywhere.
         assert_eq!(super::tests::tracker().band(IVec2::ONE), None);
         assert_eq!(
