@@ -298,7 +298,14 @@ impl<'a> Planner<'a> {
         let mut from_player = Vec::new();
         let mut from_job = Vec::new();
         let mut kept = Vec::new();
-        for input in &recipe.inputs {
+        // Inputs it uses up first, making what's missing, then those it
+        // keeps: a step making an ingredient that keeps the same tool
+        // gives it back to the job before this one looks for it.
+        let (keeps, uses): (Vec<&RecipeInput>, Vec<&RecipeInput>) = recipe
+            .inputs
+            .iter()
+            .partition(|input| matches!(input, RecipeInput::Item { keep: true, .. }));
+        for input in uses.into_iter().chain(keeps) {
             let RecipeInput::Item { items, count, keep } = input else {
                 return false;
             };

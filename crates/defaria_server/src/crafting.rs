@@ -80,10 +80,8 @@ pub struct CraftingQueue {
 #[derive(Reflect, Debug, Clone, PartialEq)]
 pub struct CraftJob {
     pub id: u32,
-    /// What it's for: the recipe's first item, and how many of it each
-    /// time.
+    /// What it's for: the recipe's first item.
     pub item: ItemState,
-    pub per_unit: u32,
     /// The steps still to run, the one running first.
     pub steps: VecDeque<CraftStep>,
     /// What its intermediate steps made that later ones haven't used yet.
@@ -107,6 +105,18 @@ impl CraftJob {
         items
     }
 
+    /// How many more of its item are to come: what the steps left of the
+    /// recipe asked for give of it, as rolled.
+    pub fn to_come(&self) -> u32 {
+        self.steps
+            .iter()
+            .filter(|step| step.last)
+            .flat_map(|step| &step.outputs)
+            .filter(|(item, _)| *item == self.item)
+            .map(|(_, count)| count)
+            .sum()
+    }
+
     /// How many more times the recipe asked for is made.
     pub fn units_left(&self) -> u32 {
         self.steps.iter().filter(|step| step.last).count() as u32
@@ -117,7 +127,7 @@ impl CraftJob {
         CraftView {
             id: self.id,
             item: self.item,
-            count: self.units_left() * self.per_unit,
+            count: self.to_come(),
             making: step
                 .and_then(|step| step.outputs.first())
                 .map_or(self.item, |&(item, _)| item),
@@ -169,13 +179,8 @@ impl CraftingQueue {
         let Some(recipe) = content.recipe(recipe).filter(|r| r.has_tag(HAND)) else {
             return 0;
         };
-        // What a job's listed as: its first item, and how many it surely
-        // makes (or one, if that only comes by chance).
-        let Some((item, per_unit)) = recipe
-            .item_outputs()
-            .next()
-            .map(|output| (output.item, output.sure().max(1)))
-        else {
+        // What a job's listed as: its first item.
+        let Some(item) = recipe.item_outputs().next().map(|output| output.item) else {
             return 0;
         };
         if self.jobs.len() >= MAX_JOBS {
@@ -198,7 +203,6 @@ impl CraftingQueue {
         self.jobs.push(CraftJob {
             id: self.next_id,
             item,
-            per_unit,
             steps: plan.steps.into(),
             made: Items::new(),
             ticks: 0,

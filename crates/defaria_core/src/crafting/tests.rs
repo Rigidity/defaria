@@ -264,7 +264,10 @@ fn a_kept_input_is_needed_once_and_not_used_up() {
     let carve = recipe(&content, "test:carve");
     let plan = plan(&content, &have(&[(knife, 1), (planks, 3)]), carve, 3);
     assert_eq!(plan.units, 3);
-    assert_eq!(plan.steps[0].from_player, [(knife, 1), (planks, 1)]);
+    assert_eq!(
+        sorted(plan.steps[0].from_player.clone()),
+        sorted(vec![(knife, 1), (planks, 1)])
+    );
     assert_eq!(plan.steps[0].kept, [(knife, 1)]);
     // The knife comes back to the job, so the steps after take it there.
     assert_eq!(plan.steps[1].from_player, [(planks, 1)]);
@@ -305,4 +308,32 @@ fn outputs_by_chance_are_rolled_into_the_servers_plan() {
             .iter()
             .all(|step| step.outputs == [(stick, 2)] || step.outputs == [(stick, 3)])
     );
+}
+
+/// A tool kept along a chain of recipes is found whatever order a
+/// recipe lists its inputs in: the ingredient's step gives it back to the
+/// job before the step that needs it again looks.
+#[test]
+fn a_kept_tool_serves_a_chain_of_recipes() {
+    let content = test_content(&[
+        (
+            "recipes/rod.json5",
+            r#"{ tags: "hand",
+                 inputs: [{ item: "fixture:knife", keep: true }, { item: "fixture:stick", when: { wood: "fixture:oak" } }],
+                 outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        ),
+        (
+            "recipes/whittle.json5",
+            r#"{ tags: "hand",
+                 inputs: [{ item: "fixture:knife", keep: true }, { item: "fixture:planks", when: { wood: "fixture:oak" } }],
+                 outputs: [{ item: "fixture:stick", properties: { wood: "fixture:oak" } }], time: 1 }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let knife = content.item("fixture:knife").unwrap().default_state();
+    let planks = item(&content, "fixture:planks", &[("wood", "fixture:oak")]);
+    let plan = plan_for(&content, &[(knife, 1), (planks, 2)], "test:rod", 2);
+    assert_eq!(plan.units, 2);
+    // One knife, taken once.
+    assert_eq!(sorted(plan.taken()), sorted(vec![(knife, 1), (planks, 2)]));
 }
