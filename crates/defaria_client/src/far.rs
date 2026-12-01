@@ -372,6 +372,21 @@ fn hide_covered_pieces(
                 Child::Chunk(coord) => map.get(coord).is_some_and(|chunk| drawn.contains(chunk)),
                 Child::Tile(child) => match tile_at(child) {
                     Some(entity) => meshed.contains(entity),
+                    // No level 1 tile: the chunks under it, each column
+                    // drawn if any chunk of it there is. The chunks at the
+                    // edges of the land's band are never drawn (they wait
+                    // for neighbours that aren't loaded), and are open sky
+                    // over the land or rock under it, with nothing to see.
+                    None if child.level == 1 => {
+                        let chunk_drawn = |piece: usize| {
+                            drawn_finer(child.child(piece), map, drawn, tile_at, meshed)
+                        };
+                        // An eighth's second bit is its layer: 0, 1, 4 and
+                        // 5 are the lower, each 2 under the upper.
+                        [0, 1, 4, 5]
+                            .into_iter()
+                            .all(|column| chunk_drawn(column) || chunk_drawn(column + 2))
+                    }
                     None => (0..8)
                         .all(|piece| drawn_finer(child.child(piece), map, drawn, tile_at, meshed)),
                 },
@@ -867,7 +882,8 @@ mod tests {
     }
 
     /// Where no finer tile is wanted (inside the loaded chunks), a coarse
-    /// tile's eighth is covered by the chunks under it all, drawn: after a
+    /// tile's eighth is covered by the chunks under it, each column drawn
+    /// if any chunk of it there is (the band's edges never are): after a
     /// jump, old coarse land there doesn't draw over the real land.
     #[test]
     fn coverage_reaches_down_to_the_chunks() {
@@ -892,6 +908,9 @@ mod tests {
                 Child::Tile(_) => panic!("level 1's children are chunks"),
             })
             .collect();
+        // Only the lower layer drawn: the upper is a band's edge.
+        let chunks: Vec<_> = chunks.into_iter().filter(|c| c.0.y == 0).collect();
+        assert_eq!(chunks.len(), 4);
         let cells: Vec<_> = chunks.iter().map(|&c| terrain.chunk(c)).collect();
         app.world_mut()
             .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
