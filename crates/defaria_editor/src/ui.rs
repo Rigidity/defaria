@@ -408,6 +408,15 @@ fn open_file(
     errors: &BTreeMap<FileRef, Vec<String>>,
     now: f64,
 ) {
+    // Only a block or an item has a 3D preview: with anything else open,
+    // its camera stops drawing.
+    let previewed = editor
+        .open
+        .as_ref()
+        .is_some_and(|file| matches!(file.kind(), FileKind::Def(DefKind::Blocks | DefKind::Items)));
+    if !previewed {
+        ui_state.preview.state = None;
+    }
     let Some(file) = editor.open.clone() else {
         ui.centered_and_justified(|ui| {
             ui.label(RichText::new("Pick a file on the left, or make one with +.").weak());
@@ -417,13 +426,17 @@ fn open_file(
     if file.kind() == FileKind::Image {
         return image_file(ui, editor, ui_state, &file, now);
     }
-    if matches!(file.kind(), FileKind::Def(DefKind::Blocks | DefKind::Items)) {
+    if previewed {
+        // Its width is kept in a range, so a long state's name can't
+        // widen it over the form.
         egui::Panel::right("preview")
             .resizable(true)
             .default_size(330.0)
+            .size_range(240.0..=480.0)
             .show(ui, |ui| preview_panel(ui, editor, ui_state, &file, now));
-    } else {
-        ui_state.preview.state = None;
+        // What's beside it keeps to what's left.
+        let left = ui.available_rect_before_wrap();
+        ui.set_clip_rect(ui.clip_rect().intersect(left));
     }
     let Some(schema) = ui_state.schema(file.kind(), &file).cloned() else {
         ui.label(format!("{file} isn't a file the editor edits yet."));
@@ -693,8 +706,13 @@ fn preview_panel(ui: &mut Ui, editor: &Editor, ui_state: &mut EditorUi, file: &F
     };
     ui.horizontal(|ui| {
         if states.len() > 1 {
+            // A long name (a wire's every side) is cut short to fit.
+            let mut shown = name(state);
+            if shown.chars().count() > 28 {
+                shown = shown.chars().take(27).collect::<String>() + "…";
+            }
             ComboBox::from_id_salt("preview state")
-                .selected_text(name(state))
+                .selected_text(shown)
                 .width(180.0)
                 .show_ui(ui, |ui| {
                     for option in &states {

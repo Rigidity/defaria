@@ -34,7 +34,12 @@ shows.
 comments (#280 is a lossless JSON5 tree, closed as not a goal for now).
 The editor can't sit beside the game in one window: the game would need
 an egui context on a window or camera of its own, and closing the editor
-window exits the app. Schema field order is alphabetical, since
+window exits the app. Nor can it share the game's app as it is: the 3D
+preview owns app-wide things the game has its own of (it inserts the
+`Content` and `ChunkMap`, swaps `Content` for each check's, spawns its
+chunk at the origin and adds `MeshingPlugin` and `VoxelMaterialPlugin`,
+which the game adds too), and `EditorPlugin` sets the clear color and
+turns off egui's own primary context for the whole app. Schema field order is alphabetical, since
 `serde_json` sorts keys without its `preserve_order` feature, which would
 change Bevy's build. Pointer input in headless runs goes straight to
 egui (`EguiInputEvent`), not through Bevy's window events. The preview
@@ -44,7 +49,10 @@ show as their defaults.
 
 **What should replace it.** A lossless JSON5 tree, if comments in mod
 files matter again. For the editor in the game, an `EditorPlugin` option
-to draw on a second window's egui context and not exit on close.
+to draw on a second window's egui context and not exit on close, the
+app-wide settings moved to the standalone app (`src/editor.rs`), and the
+preview's meshing given a world of its own (a sub-app, or its own
+`Content` and chunks on a render layer of their own).
 
 **When to revisit.** When the user wants comments kept, or the editor
 in the game.

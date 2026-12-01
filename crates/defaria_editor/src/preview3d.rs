@@ -213,8 +213,12 @@ fn build_scene(
     shown.chunk = Some(entity);
 }
 
-/// Puts the camera where the UI says, looking at the middle block.
-fn place_camera(ui_state: Res<EditorUi>, mut camera: Query<&mut Transform, With<PreviewCamera>>) {
+/// Puts the camera where the UI says, looking at the middle block, and
+/// has it draw only while there's a block to show.
+fn place_camera(
+    ui_state: Res<EditorUi>,
+    mut camera: Query<(&mut Transform, &mut Camera), With<PreviewCamera>>,
+) {
     let preview = &ui_state.preview;
     let target = Vec3::splat(8.5);
     let pitch = preview.pitch.clamp(-FRAC_PI_2 + 0.05, FRAC_PI_2 - 0.05);
@@ -229,7 +233,8 @@ fn place_camera(ui_state: Res<EditorUi>, mut camera: Query<&mut Transform, With<
         } else {
             1.8
         };
-    for mut transform in &mut camera {
+    for (mut transform, mut camera) in &mut camera {
+        camera.is_active = preview.state.is_some();
         *transform =
             Transform::from_translation(target + direction * distance).looking_at(target, Vec3::Y);
     }
