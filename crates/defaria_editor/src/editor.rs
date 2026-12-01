@@ -64,11 +64,11 @@ impl Document {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.draft.is_some() || !self.undo.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.draft.is_none() && !self.redo.is_empty()
     }
 
     /// Records that its value changed from `before`, at `now` (seconds):
@@ -88,6 +88,12 @@ impl Document {
         &mut self,
         edit: impl FnOnce(&mut Json) -> Result<(), String>,
     ) -> Result<(), String> {
+        if self.draft.is_some() {
+            return Err(format!(
+                "{} doesn't read: fix it or revert it first",
+                self.file
+            ));
+        }
         let value = self.value.as_mut().map_err(|error| error.clone())?;
         let before = value.clone();
         edit(value)?;
@@ -557,6 +563,9 @@ mod tests {
             vec![(rock.clone(), "{ name: ".to_string())]
         );
         assert!(editor.save(&rock).is_err());
+        let doc = &editor.docs[&rock];
+        assert!(doc.can_undo() && !doc.can_redo());
+        assert!(editor.set(&parse_path("name"), Json::Null).is_err());
         // Undo throws away the draft alone, then undoes the edit before it.
         assert!(editor.undo());
         let doc = &editor.docs[&rock];

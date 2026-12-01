@@ -451,10 +451,18 @@ fn open_file(
             let stale = match (&ui_state.raw, &written) {
                 // Text that doesn't read is only shown while it's the
                 // draft: a revert or undo that drops it shows the file.
+                // With no draft, the text shown is the file's: a revert or
+                // undo that drops a draft shows the file again.
                 (Some((raw_file, _, text)), _)
-                    if raw_file == &file && doc.draft.is_none() && Json::parse(text).is_err() =>
+                    if raw_file == &file
+                        && doc.draft.is_none()
+                        && match &doc.value {
+                            // Any text that reads to the value is the file.
+                            Ok(value) => Json::parse(text).ok().as_ref() != Some(value),
+                            Err(_) => *text != doc.disk_text,
+                        } =>
                 {
-                    doc.value.is_ok()
+                    true
                 }
                 (Some((raw_file, was, _)), Some(value)) => raw_file != &file || was != value,
                 (Some((raw_file, _, _)), None) => raw_file != &file,
@@ -687,5 +695,41 @@ mod tests {
             assert!(!editor.any_dirty(), "{file}");
         }
         assert_eq!(editor.generation, 0);
+    }
+
+    /// Once a draft is gone (undone or reverted), the JSON5 tab shows the
+    /// file again, though the file on disk doesn't read.
+    #[test]
+    fn the_json5_tab_shows_the_file_once_a_draft_is_gone() {
+        let root =
+            std::env::temp_dir().join(format!("defaria-editor-ui-draft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let module = root.join("demo");
+        std::fs::create_dir_all(module.join("materials")).unwrap();
+        std::fs::write(module.join("mod.json5"), r#"{ id: "demo", name: "Demo" }"#).unwrap();
+        std::fs::write(module.join("materials/rock.json5"), "{ broken").unwrap();
+        let ctx = Context::default();
+        let mut editor = Editor::new(Project::scan(&root));
+        let mut ui_state = EditorUi {
+            tab: Tab::Json5,
+            ..EditorUi::default()
+        };
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        let frame = |editor: &mut Editor, ui_state: &mut EditorUi| {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                draw(ui.ctx(), editor, ui_state, 0.0);
+            });
+            output.textures_delta.clear();
+        };
+        frame(&mut editor, &mut ui_state);
+        // What typing does: the text shown, kept as the draft.
+        ui_state.raw.as_mut().unwrap().2 = "XYZZY".into();
+        editor.docs.get_mut(&rock).unwrap().draft = Some("XYZZY".into());
+        frame(&mut editor, &mut ui_state);
+        assert!(editor.undo());
+        frame(&mut editor, &mut ui_state);
+        assert_eq!(ui_state.raw.as_ref().unwrap().2, "{ broken");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

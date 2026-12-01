@@ -372,9 +372,10 @@ fn execute(
         Command::Delete(file) => editor.delete(&file)?,
         Command::Print => {
             let doc = editor.current().ok_or("no file is open")?;
-            match &doc.value {
-                Ok(value) => print!("{}", write::to_json5(value)),
-                Err(error) => return Err(error.clone()),
+            match (&doc.value, &doc.draft) {
+                (Ok(_), Some(draft)) => print!("{draft}"),
+                (Ok(value), None) => print!("{}", write::to_json5(value)),
+                (Err(error), _) => return Err(error.clone()),
             }
         }
         Command::Tab(tab) => world.resource_mut::<EditorUi>().tab = tab,
