@@ -1,0 +1,19 @@
+// A small hut of oak: a planks floor, log corners, planks walls with a
+// door on the south side, a crate inside and a roof of logs lying east
+// to west. For the structure tests (`features/hut.json5`).
+{
+  key: {
+    ".": "air",
+    p: "planks[wood=oak]",
+    l: "log[axis=y,wood=oak]",
+    x: "log[axis=x,wood=oak]",
+    c: "crate",
+  },
+  // Bottom up; each row runs east, rows run south.
+  layers: [
+    ["ppppp", "ppppp", "ppppp", "ppppp", "ppppp"],
+    ["lpppl", "p...p", "p.c.p", "p...p", "lp.pl"],
+    ["lpppl", "p...p", "p...p", "p...p", "lp.pl"],
+    ["xxxxx", "xxxxx", "xxxxx", "xxxxx", "xxxxx"],
+  ],
+}

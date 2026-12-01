@@ -1,0 +1,7 @@
+// The hut (`structures/hut.json5`), its floor sunk into the ground,
+// turned at random. No planet places it; the structure tests do.
+{
+  type: "structure",
+  structure: "hut",
+  sink: 1,
+}

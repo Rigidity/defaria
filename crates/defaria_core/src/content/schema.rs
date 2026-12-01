@@ -1246,6 +1246,20 @@ pub enum PlacementDef {
     Surface(SurfaceDef),
     /// One in each cell of a grid, where noise says so: trees.
     Cells(CellsDef),
+    /// At most one in each cell of a grid, by a chance, standing on the
+    /// ground: `structure` features.
+    Structures(StructuresPlacementDef),
+}
+
+/// A `structures` placement: the world is split into square cells, each
+/// with at most one structure, wholly inside it.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StructuresPlacementDef {
+    /// The cells' size, in blocks: at least the widest structure.
+    pub cell: u32,
+    /// The chance a cell has one, 0 to 1.
+    pub chance: f32,
 }
 
 /// A `surface` placement.
@@ -1468,6 +1482,61 @@ pub enum FeatureDef {
     Tree(TreeDef),
     /// One block state: what a `surface` placement puts on the ground.
     Block(StateDef),
+    Structure(StructureFeatureDef),
+}
+
+/// A feature that places a structure (`structures/`), standing on the
+/// ground.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StructureFeatureDef {
+    /// The structure.
+    pub structure: String,
+    /// How many of its layers go below the ground: 0 stands it on top.
+    #[serde(default)]
+    pub sink: u32,
+    /// Whether it's turned a random number of quarter turns.
+    #[serde(default = "yes")]
+    pub turn: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `structures/<name>.json5`: a box of blocks, as layers of rows of
+/// characters, each naming a block by `key`, with its block entities'
+/// data. The `structure` command saves one from the world.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StructureDef {
+    /// What each character means: a block state, named as in a save
+    /// (`log[axis=y,wood=oak]`). A space leaves a voxel as it is.
+    pub key: BTreeMap<String, String>,
+    /// From the bottom up; each a list of rows, north to south, each
+    /// row's characters west to east.
+    pub layers: Vec<Vec<String>>,
+    /// Block entities' data, by where in the box (`[x, y, z]` from its
+    /// lowest corner).
+    #[serde(default)]
+    pub block_entities: Vec<StructureBlockEntityDef>,
+}
+
+/// A block entity's data in a structure.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StructureBlockEntityDef {
+    pub at: [i32; 3],
+    /// Each part's saved form, by its key, as a chunk saves it.
+    pub parts: BTreeMap<String, StructurePartDef>,
+}
+
+/// A block entity part's saved form: what version of it, and its value.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StructurePartDef {
+    pub version: u32,
+    pub value: crate::block_entity::Value,
 }
 
 /// A tree: a trunk and a crown of leaves, in one of its forms.

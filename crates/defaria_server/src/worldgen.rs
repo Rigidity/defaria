@@ -6,7 +6,7 @@
 //! is rock, then a few layers of soil, then the top, except high up and on
 //! cliffs, which are bare rock. Here and there the cover (a tuft of grass)
 //! grows on the top, and trees grow on it, in forests and alone (see
-//! [`trees`]). Hollows below the sea level fill with the sea's fluid, and
+//! [`trees`]), and structures stand on it (see [`structures`]). Hollows below the sea level fill with the sea's fluid, and
 //! the ground at and under the sea's edge is the shore. It goes on forever
 //! in every direction, up and down too: rock all the way down, air all the
 //! way up. `streaming` runs it, generating each chunk the first time it
@@ -25,9 +25,11 @@ use defaria_core::{
 
 mod shape;
 mod spline;
+pub mod structures;
 pub mod trees;
 
 use shape::{NEIGHBOURS, TerrainShape};
+use structures::{Placed, Settlements};
 use trees::{Forests, Part, Tree};
 
 /// The world's seed, which the terrain is generated from. Read once at
@@ -117,6 +119,7 @@ pub struct Terrain {
     blocks: TerrainBlocks,
     shape: TerrainShape,
     forests: Option<Forests>,
+    settlements: Option<Settlements>,
 }
 
 impl Terrain {
@@ -124,9 +127,31 @@ impl Terrain {
         Self {
             forests: (planet.trees.as_ref())
                 .map(|trees| Forests::new(seed, planet.shape.height, trees.clone())),
+            settlements: (planet.structures.as_ref())
+                .map(|structures| Settlements::new(seed, structures.clone())),
             shape: TerrainShape::new(seed, &planet.shape),
             blocks: TerrainBlocks::new(planet),
         }
+    }
+
+    /// The structures reaching into the columns from `min` to `max`.
+    fn settled(
+        &self,
+        min: IVec2,
+        max: IVec2,
+        top: impl Fn(i32, i32) -> Option<i32>,
+    ) -> Vec<Placed> {
+        self.settlements
+            .as_ref()
+            .map_or_else(Vec::new, |settlements| settlements.reaching(min, max, top))
+    }
+
+    /// Every structure reaching into the columns from `min` to `max`,
+    /// both included.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn structures(&self, min: IVec2, max: IVec2) -> Vec<Placed> {
+        let sea = self.blocks.sea.level;
+        self.settled(min, max, |x, z| self.column_alone(x, z).top_height(sea))
     }
 
     /// The trees reaching into the columns from `min` to `max`.
@@ -229,25 +254,33 @@ impl Terrain {
             })
             .collect();
         let lowest = columns.iter().map(|c| c.height).min().unwrap_or(0);
-        // Most chunks are all sky or all rock; skip the voxel loop. Trees
-        // only fill air, so an all-rock chunk has none.
-        if origin.y + size <= lowest - 1 - self.blocks.ground.depth {
-            return Chunk::filled(self.blocks.ground.rock);
-        }
-        // The trees reaching in, with the columns inside from above.
         let sea = self.blocks.sea.level;
-        let trees = self.reaching(min, max, |x, z| {
+        let top_height = |x: i32, z: i32| {
             if inside(x, z) {
                 columns[index(x, z)].top_height(sea)
             } else {
                 self.column_alone(x, z).top_height(sea)
             }
-        });
+        };
+        // The structures reaching in, and how far down any goes.
+        let structures = self.settled(min, max, top_height);
+        let deepest = structures.iter().map(Placed::bottom).min();
+        // Most chunks are all sky or all rock; skip the voxel loop. Trees
+        // only fill air, so an all-rock chunk has none, unless a structure
+        // sinks into it.
+        if origin.y + size <= lowest - 1 - self.blocks.ground.depth
+            && deepest.is_none_or(|deepest| origin.y + size <= deepest)
+        {
+            return Chunk::filled(self.blocks.ground.rock);
+        }
+        // The trees reaching in, with the columns inside from above.
+        let trees = self.reaching(min, max, top_height);
         // The cover can stand on the highest column, at its height.
         let top = columns
             .iter()
             .map(|c| c.height)
             .chain(trees.iter().map(Tree::top))
+            .chain(structures.iter().map(Placed::top))
             .max()
             .unwrap_or(0);
         if origin.y > top && origin.y >= self.blocks.sea.level {
@@ -277,6 +310,24 @@ impl Terrain {
                     && let Some(state) = self.blocks.planted(tree.kind, part, chunk.at(local))
                 {
                     chunk.set_at(local, state);
+                }
+            }
+        }
+        // Structures over everything, sea included.
+        let here = |pos: IVec3| {
+            let local = pos - origin;
+            (inside(pos.x, pos.z) && (0..size).contains(&local.y)).then_some(local)
+        };
+        for structure in &structures {
+            for &(pos, state) in &structure.blocks {
+                if let Some(local) = here(pos) {
+                    chunk.set_at(local, state);
+                    chunk.set_fluid_at(local, None, 0);
+                }
+            }
+            for (pos, data) in &structure.block_entities {
+                if let Some(local) = here(*pos) {
+                    chunk.set_block_entity_at(local, data.clone());
                 }
             }
         }
@@ -1068,5 +1119,71 @@ mod tests {
             }
         }
         terrain.trees(IVec2::ZERO, IVec2::splat(64));
+    }
+
+    /// A planet with the fixture's hut in every cell of 32 blocks where
+    /// the ground is the top.
+    fn hut_planet() -> Planet {
+        use defaria_core::content::{Feature, Structures};
+        let mut planet = planet().clone();
+        let Some(Feature::Structure(hut)) = fixture().feature("fixture:hut") else {
+            panic!("the fixture has a hut");
+        };
+        planet.structures = Some(Structures {
+            cell: 32,
+            per_thousand: 1000,
+            place: vec![(hut.clone(), 1)],
+        });
+        planet
+    }
+
+    /// Huts stand on the ground, a layer sunk into it, wholly inside
+    /// their cells; each chunk a hut reaches has exactly its blocks,
+    /// whichever chunk is generated, and its crate's chunk gets a new
+    /// block entity for it when it loads. The same seed puts them in the
+    /// same places.
+    #[test]
+    fn structures_stand_on_the_ground_across_chunks() {
+        let planet = hut_planet();
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        let huts = terrain.structures(IVec2::new(-64, -64), IVec2::new(63, 63));
+        assert!(huts.len() >= 4, "{}", huts.len());
+        let again = Terrain::new(TerrainSettings::default().seed, &planet);
+        assert_eq!(
+            again.structures(IVec2::new(-64, -64), IVec2::new(63, 63)),
+            huts
+        );
+        let hut = fixture().structure("fixture:hut").unwrap();
+        for placed in &huts {
+            assert_eq!(placed.blocks.len(), hut.blocks.len());
+            // In one cell.
+            let cells: HashSet<IVec2> = placed
+                .blocks
+                .iter()
+                .map(|(pos, _)| pos.xz().div_euclid(IVec2::splat(32)))
+                .collect();
+            assert_eq!(cells.len(), 1);
+            // Its floor a layer into the ground at its middle.
+            let middle = placed.min + IVec3::new(2, 0, 2);
+            assert_eq!(placed.min.y, terrain.height(middle.x, middle.z) - 1);
+            // Every block in whichever chunk has it.
+            let mut chunks: HashMap<ChunkCoord, Chunk> = HashMap::new();
+            for &(pos, state) in &placed.blocks {
+                let (coord, local) = ChunkCoord::split(pos);
+                let chunk = chunks.entry(coord).or_insert_with(|| terrain.chunk(coord));
+                assert_eq!(chunk.at(local), state, "{pos}");
+                assert!(chunk.fluid_at(local).is_none());
+            }
+        }
+    }
+
+    /// Without `structures`, the fixture's terrain has none.
+    #[test]
+    fn no_structures_without_the_planet_saying() {
+        assert!(
+            terrain()
+                .structures(IVec2::splat(-200), IVec2::splat(200))
+                .is_empty()
+        );
     }
 }

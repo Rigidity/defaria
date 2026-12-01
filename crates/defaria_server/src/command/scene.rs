@@ -276,6 +276,83 @@ pub(super) fn give_items(
         .map_or(0, |left| left.count))
 }
 
+/// The most voxels on a side of a box `structure` saves.
+pub const MAX_STRUCTURE: i32 = defaria_core::content::structure::MAX_SIZE;
+
+/// Saves the box from `min` to `max` (both included) as structure `name`
+/// of mod `mod_id`: `structures/<name>.json5` in its folder, for a
+/// `structure` feature to place. Says where it went.
+pub(super) fn save_structure(
+    In((min, max, mod_id, name)): In<(IVec3, IVec3, String, String)>,
+    content: Res<Content>,
+    voxels: Voxels,
+    map: Res<defaria_core::world::ChunkMap>,
+    saver: crate::block_entity::ChunkSaver,
+) -> Result<String, String> {
+    let size = max - min + IVec3::ONE;
+    if size.max_element() > MAX_STRUCTURE {
+        return Err(format!(
+            "structure: at most {MAX_STRUCTURE} blocks on a side"
+        ));
+    }
+    defaria_core::content::check_name(&name).map_err(|error| format!("structure: {error}"))?;
+    let info = (content.mods.iter())
+        .find(|info| info.id == mod_id)
+        .ok_or_else(|| format!("structure: no mod `{mod_id}`"))?;
+    if info.dir.starts_with("received/") {
+        return Err(format!(
+            "structure: `{mod_id}` came from a server; save into a mod of this one's"
+        ));
+    }
+    // Each chunk the box touches, with its block entities written back.
+    let mut chunks = std::collections::HashMap::new();
+    for pos in [min, max] {
+        if voxels.get(pos).is_none() {
+            return Err(format!("structure: {pos} isn't loaded"));
+        }
+    }
+    let mut saved = |pos: IVec3| {
+        let (coord, local) = defaria_core::world::ChunkCoord::split(pos);
+        let chunk = chunks
+            .entry(coord)
+            .or_insert_with(|| map.get(coord).and_then(|entity| saver.chunk(entity)));
+        chunk
+            .as_ref()
+            .map(|chunk| (chunk.at(local), chunk.block_entity_at(local).cloned()))
+    };
+    let mut states = Vec::new();
+    let mut entities = std::collections::HashMap::new();
+    for y in 0..size.y {
+        for z in 0..size.z {
+            for x in 0..size.x {
+                let pos = IVec3::new(x, y, z);
+                let (state, entity) = saved(min + pos)
+                    .ok_or_else(|| format!("structure: {} isn't loaded", min + pos))?;
+                states.push(state);
+                if let Some(entity) = entity {
+                    entities.insert(pos, entity);
+                }
+            }
+        }
+    }
+    let index = |pos: IVec3| ((pos.y * size.z + pos.z) * size.x + pos.x) as usize;
+    let text = defaria_core::content::structure::write_structure(
+        &content,
+        size,
+        |pos| states[index(pos)],
+        |pos| entities.get(&pos).cloned(),
+    )
+    .map_err(|error| format!("structure: {error}"))?;
+    let folder = defaria_core::content::assets_dir()
+        .join(&info.dir)
+        .join("structures");
+    let path = folder.join(format!("{name}.json5"));
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&path, text))
+        .map_err(|error| format!("structure: can't write {}: {error}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
 /// Puts `player`'s eyes at `eyes`, standing (and flying, so it stays
 /// there). Its client learns it from the next move it's told of.
 pub(super) fn teleport(world: &mut World, player: Entity, eyes: Vec3) -> Result<(), String> {
