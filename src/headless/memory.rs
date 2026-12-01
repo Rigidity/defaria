@@ -70,6 +70,12 @@ pub struct ChunkMemory {
     pub drawn_vertices: usize,
     /// Loaded chunks hidden behind terrain (see `culling`).
     pub culled: usize,
+    /// Tiles of distant land (see `far`), the meshes drawing them, what
+    /// those sent the GPU, and the vertices of those drawn last frame.
+    pub far_tiles: usize,
+    pub far_meshes: usize,
+    pub far_gpu: MeshSize,
+    pub far_drawn_vertices: usize,
 }
 
 impl ChunkMemory {
@@ -115,6 +121,28 @@ impl ChunkMemory {
         }
         memory.meshed_chunks = meshed.len();
         memory.drawn_chunks = drawn.len();
+        // Distant land: meshes on the pieces of tiles.
+        let mut tiles = world.query::<&defaria_client::far::FarPieces>();
+        let pieces: HashSet<Entity> = (tiles.iter(world))
+            .flat_map(|p| p.entities().to_vec())
+            .collect();
+        memory.far_tiles = world
+            .get_resource::<defaria_client::far::FarTiles>()
+            .map_or(0, |tiles| tiles.0.len());
+        for (_, _, size, parent, view) in meshes.iter(world) {
+            if !parent.is_some_and(|parent| pieces.contains(&parent.parent())) {
+                continue;
+            }
+            memory.far_meshes += 1;
+            if let Some(size) = size {
+                memory.far_gpu.vertices += size.vertices;
+                memory.far_gpu.vertex_bytes += size.vertex_bytes;
+                memory.far_gpu.index_bytes += size.index_bytes;
+                if view.is_some_and(|view| view.get()) {
+                    memory.far_drawn_vertices += size.vertices;
+                }
+            }
+        }
         memory.culled = world
             .get_resource::<defaria_client::culling::CullingStats>()
             .map_or(0, |stats| stats.hidden);
@@ -173,7 +201,9 @@ impl fmt::Display for ChunkMemory {
              kept dense; {} meshes holding {:.1} MiB; on the GPU, {} vertices of {} chunks \
              in {:.1} MiB ({:.1} MiB of vertices, {:.1} MiB of indices): {:.1} bytes a face \
              of four vertices, {:.1} KiB a meshed chunk, and a {} KiB model face table; \
-             drawn last frame, {} chunks of {} vertices; {} chunks hidden behind terrain",
+             drawn last frame, {} chunks of {} vertices; {} chunks hidden behind terrain; \
+             distant land: {} tiles, {} meshes, {} vertices in {:.1} MiB on the GPU, {} \
+             vertices drawn last frame",
             self.chunks,
             self.air,
             self.solid,
@@ -200,6 +230,11 @@ impl fmt::Display for ChunkMemory {
             self.drawn_chunks,
             self.drawn_vertices,
             self.culled,
+            self.far_tiles,
+            self.far_meshes,
+            self.far_gpu.vertices,
+            mib(self.far_gpu.vertex_bytes + self.far_gpu.index_bytes),
+            self.far_drawn_vertices,
         )
     }
 }

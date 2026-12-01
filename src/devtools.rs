@@ -81,6 +81,10 @@ pub struct Cli {
     /// player instead of the default. CI runs scenarios with a small one,
     /// so they don't spend most of their time loading the world.
     pub radius: Option<i32>,
+    /// `--far <levels>`: draw this many levels of distant land beyond the
+    /// loaded chunks instead of the default (0 for none), for measuring
+    /// what it costs.
+    pub far: Option<u8>,
     /// `--size <width>x<height>`: render headless frames this many pixels
     /// big instead of 1280×720.
     pub size: Option<UVec2>,
@@ -118,6 +122,7 @@ impl Cli {
         let mut world = None;
         let mut no_vsync = false;
         let mut radius = None;
+        let mut far = None;
         let mut size = None;
         let mut port = None;
         let mut connect = None;
@@ -156,6 +161,14 @@ impl Cli {
                             .and_then(|n| n.parse().ok())
                             .filter(|&n: &i32| n > 0)
                             .expect("--radius needs a positive number of chunks"),
+                    );
+                }
+                "--far" => {
+                    far = Some(
+                        args.next()
+                            .and_then(|n| n.parse().ok())
+                            .filter(|&n: &u8| n <= defaria_core::far::MAX_LEVELS)
+                            .expect("--far needs a number of levels, 0 to 5"),
                     );
                 }
                 "--size" => {
@@ -224,6 +237,7 @@ impl Cli {
             world,
             no_vsync,
             radius,
+            far,
             size,
             server,
             port,
@@ -326,6 +340,19 @@ mod tests {
     #[should_panic(expected = "--size only works with --headless")]
     fn size_needs_headless() {
         Cli::from_args(args(&["--size", "640x360"]));
+    }
+
+    #[test]
+    fn parses_far() {
+        assert_eq!(Cli::from_args(args(&[])).far, None);
+        let cli = Cli::from_args(args(&["--headless", "a.txt", "--far", "0"]));
+        assert_eq!(cli.far, Some(0));
+    }
+
+    #[test]
+    #[should_panic(expected = "--far needs a number of levels, 0 to 5")]
+    fn far_has_at_most_five_levels() {
+        Cli::from_args(args(&["--far", "6"]));
     }
 
     #[test]

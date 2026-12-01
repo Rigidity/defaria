@@ -149,7 +149,7 @@ impl FogShape {
                 down: (-*levels.start() as f32).max(1.0) * size,
             };
         }
-        let sideways = (settings.view_radius() as f32 - 2.0 - SQRT_2).max(1.0) * size;
+        let sideways = (settings.far_radius() as f32 - 2.0 - SQRT_2).max(1.0) * size;
         if settings.surface > 0 {
             return Self {
                 sideways,
@@ -855,12 +855,19 @@ mod tests {
             above: 4,
             below: 4,
             surface: 16,
+            far: 0,
             ..default()
         };
         let shape = FogShape::new(&settings);
         assert_eq!(shape.up, OPEN_VERTICALLY);
         assert_eq!(shape.down, OPEN_VERTICALLY);
         assert_eq!(shape.sideways, (16.0 - 2.0 - SQRT_2) * CHUNK_SIZE as f32);
+        // With distant land, out to its furthest level: 16, 32, 64.
+        let far = FogShape::new(&StreamingSettings {
+            far: 2,
+            ..settings.clone()
+        });
+        assert_eq!(far.sideways, (64.0 - 2.0 - SQRT_2) * CHUNK_SIZE as f32);
         let camera = Vec3::splat(8.0);
         let reach =
             |undrawn: IVec3| drawn_reach(camera, &shape, &settings, |chunk| chunk != undrawn);

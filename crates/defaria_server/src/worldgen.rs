@@ -30,6 +30,7 @@ use defaria_core::{
 
 mod caves;
 mod density;
+mod far;
 mod shape;
 mod spline;
 pub mod structures;

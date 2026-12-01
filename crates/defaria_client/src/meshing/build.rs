@@ -73,6 +73,9 @@ const DRAWN_FLOW: u16 = 8;
 /// What lies outside every loaded chunk, as the mesh sees it: open air in
 /// full sky light, so faces at the edge of the world are lit.
 const OPEN_SKY: Light = Light::new(MAX_LIGHT, [0; 3]);
+/// How many cells under the air above it a tile piece's sides are drawn
+/// down to (see [`Neighborhood::of_piece`]).
+pub const SKIRT: i32 = 2;
 
 /// Where `face` (of a block from 0 to 1 high) is once squeezed to run from
 /// the bottom up to `top`, as the shader draws a fluid's faces: for
@@ -115,6 +118,10 @@ pub(super) struct Neighborhood {
     /// The two halves of each voxel of the middle chunk holding two, by
     /// position: what's drawn there (see [`Chunk::halves_at`]).
     halves: HashMap<IVec3, [BlockState; 2]>,
+    /// The voxels whose faces are drawn, from the first corner to the
+    /// second (excluded): all the middle chunk's unless a piece of it (see
+    /// [`Self::of_piece`]).
+    drawn: Option<(IVec3, IVec3)>,
 }
 
 impl Neighborhood {
@@ -146,6 +153,36 @@ impl Neighborhood {
                 .collect();
         }
         neighborhood
+    }
+
+    /// The voxels of `cells` from `min` to `max` (excluded), under open
+    /// sky: a piece of a tile of distant land (see `far`). Outside it,
+    /// each position reads as the piece's nearest cell, but open where
+    /// that's ground within [`SKIRT`] cells of the air above it: so the
+    /// piece's sides near the surface are drawn whatever's beside them
+    /// (skirts, closing the step to land at another level of detail),
+    /// while those deeper in the ground and in the sea aren't.
+    /// `sky` gives each cell's sky light, by its position in the tile.
+    pub fn of_piece(cells: &Chunk, min: IVec3, max: IVec3, sky: impl Fn(IVec3) -> u8) -> Self {
+        let size = CHUNK_SIZE as i32;
+        let solid = |pos: IVec3| !cells.at(pos).is_air();
+        // Within SKIRT cells of the air above (the space over the tile
+        // counts as air).
+        let near_air =
+            |pos: IVec3| (1..=SKIRT).any(|up| pos.y + up >= size || !solid(pos + IVec3::Y * up));
+        let mut piece = Self::with_steps(|pos| {
+            let inside = pos.cmpge(min).all() && pos.cmplt(max).all();
+            let at = if inside { pos } else { pos.clamp(min, max - 1) };
+            let fluid = (cells.fluid_at(at), cells.fluid_step_at(at));
+            let light = Light::new(sky(at), [0; 3]);
+            if inside || fluid.0.is_some() || solid(at) && !near_air(at) {
+                (cells.at(at), light, fluid)
+            } else {
+                (BlockState::AIR, light, (None, 0))
+            }
+        });
+        piece.drawn = Some((min, max));
+        piece
     }
 
     /// Puts two halves in the voxel at `pos`, whose block is the
@@ -202,6 +239,7 @@ impl Neighborhood {
             light,
             fluids,
             halves: HashMap::new(),
+            drawn: None,
         }
     }
 
@@ -488,6 +526,11 @@ impl Neighborhood {
         builders[Render::Translucent as usize].sorted = true;
         for (x, y, z) in Chunk::positions() {
             let pos = IVec3::new(x as i32, y as i32, z as i32);
+            if let Some((min, max)) = self.drawn
+                && !(pos.cmpge(min).all() && pos.cmplt(max).all())
+            {
+                continue;
+            }
             if let Some(fluid) = self.fluid(pos) {
                 let builder = &mut builders[content.state(fluid).render as usize];
                 self.fluid_faces(content, fluid, pos, faces, builder, &opaque_at, &mut flows);

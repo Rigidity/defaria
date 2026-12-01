@@ -72,6 +72,9 @@ impl Default for FlyCamera {
 /// just above or below a water surface you still see it, rather than
 /// through it. Depth is reversed, so this costs no precision further out.
 pub const NEAR: f32 = 0.01;
+/// How far the camera sees, in blocks: past the furthest distant land
+/// (the projection is infinite; this is where frustum culling stops).
+pub const FAR: f32 = 65_536.0;
 
 /// The camera that draws the view: a child of the [`FlyCamera`], at the
 /// eyes but for view bobbing.
@@ -103,6 +106,7 @@ pub fn give_the_player_a_camera(
             Projection::Perspective(PerspectiveProjection {
                 fov: FOV.to_radians(),
                 near: NEAR,
+                far: FAR,
                 ..default()
             }),
             // Show the shader's colors as they are: Bevy's default
