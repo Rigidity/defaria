@@ -14,8 +14,9 @@
 //!
 //! A field that names other definitions says which kind with `x-ref` (the
 //! kind's folder, `blocks`, or `images` or `scripts`), on itself or the
-//! list or map of them; the content editor follows references by it.
-//! Mark new ones.
+//! list or map of them; a map whose keys name them says so with
+//! `x-ref-keys` (a food's `feeds`). The content editor follows references
+//! by these. Mark new ones.
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData};
 
