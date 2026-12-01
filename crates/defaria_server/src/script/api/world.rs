@@ -485,6 +485,11 @@ impl Call<'_, '_, '_> {
                     "`{id}` is a structure, which scripts can't place yet"
                 )));
             }
+            defaria_core::content::Feature::Vein(_) => {
+                return Err(mlua::Error::runtime(format!(
+                    "`{id}` is a vein, which scripts can't place yet"
+                )));
+            }
         };
         charge_steps(lua, blocks.len() as u64)?;
         if let Some((_, state)) =

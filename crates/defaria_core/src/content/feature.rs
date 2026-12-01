@@ -1,12 +1,12 @@
 //! Terrain features as content: `features/<name>.json5`, things the
 //! terrain generator puts in a planet's world, which its planet file names
 //! (see "Features" in `docs/modding.md`): trees, which the server's
-//! `worldgen::trees` grows, and structures, which `worldgen::structures`
-//! places.
+//! `worldgen::trees` grows, structures, which `worldgen::structures`
+//! places, and veins, which `worldgen::veins` puts in the ground.
 
 use super::{
-    BlockState, Content, block_state,
-    schema::{CrownDef, FeatureDef, StateDef, TopDef, TreeDef},
+    BlockState, Content, block_state, matcher,
+    schema::{CrownDef, FeatureDef, StateDef, TopDef, TreeDef, VeinDef},
 };
 
 /// The most blocks a tree's leaves may reach sideways from its trunk.
@@ -15,6 +15,11 @@ use super::{
 pub const MAX_TREE_REACH: i32 = 8;
 /// The tallest a tree's trunk may be.
 pub const MAX_TRUNK: i32 = 64;
+/// The most blocks a vein may have.
+pub const MAX_VEIN_SIZE: i32 = 64;
+/// The furthest a vein's blocks may be from where it starts, each way:
+/// a vein grows within the box this far around its start.
+pub const VEIN_REACH: i32 = 3;
 
 /// A feature, baked.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +28,26 @@ pub enum Feature {
     /// One block state, placed on the ground.
     Block(BlockState),
     Structure(StructureFeature),
+    Vein(Vein),
+}
+
+/// A vein feature: a cluster of one block, in place of what it replaces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Vein {
+    pub id: String,
+    pub block: BlockState,
+    /// How many blocks each has: from the first to the second, 1 to
+    /// [`MAX_VEIN_SIZE`].
+    pub size: (i32, i32),
+    /// What it replaces, sorted.
+    pub replaces: Vec<BlockState>,
+}
+
+impl Vein {
+    /// Whether it goes where `state` is.
+    pub fn replaces(&self, state: BlockState) -> bool {
+        self.replaces.binary_search(&state).is_ok()
+    }
 }
 
 /// A structure feature: which structure, how far into the ground and
@@ -135,7 +160,32 @@ pub fn bake_feature(
                 turn: def.turn,
             }))
         }
+        FeatureDef::Vein(def) => bake_vein(id, def, namespace, content).map(Feature::Vein),
     }
+}
+
+fn bake_vein(id: &str, def: &VeinDef, namespace: &str, content: &Content) -> Result<Vein, String> {
+    let block = block_state(&def.block.block, &def.block.properties, namespace, content)
+        .map_err(|error| format!("`block`: {error}"))?;
+    let [low, high] = def.size.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
+    let size = range([low, high], 1, MAX_VEIN_SIZE).map_err(|e| format!("`size` {e}"))?;
+    let replaces = matcher::block_states(&def.replaces, namespace, content)
+        .map_err(|error| format!("`replaces`: {error}"))?;
+    // The generator keeps the sea in voxels' fluid, over air.
+    if let Some(&state) =
+        (replaces.iter()).find(|&&state| state.is_air() || content.state(state).fluid.is_some())
+    {
+        return Err(format!(
+            "`replaces` matches `{}`: a vein goes only into blocks, not air or fluids",
+            content.block_of(state).id
+        ));
+    }
+    Ok(Vein {
+        id: id.into(),
+        block,
+        size,
+        replaces,
+    })
 }
 
 fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Result<Tree, String> {

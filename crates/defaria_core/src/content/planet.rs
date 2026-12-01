@@ -11,11 +11,11 @@ use bevy::prelude::*;
 
 use super::{
     BlockState, Content, block_state,
-    feature::{Feature, StructureFeature, Tree},
+    feature::{Feature, StructureFeature, Tree, Vein},
     qualify,
     schema::{
-        CellsDef, FeatureChoiceDef, GrowDef, KnotDef, PlacementDef, PlanetDef, RingDef, StateDef,
-        StructuresPlacementDef, SurfaceDef,
+        CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef, PlacementDef, PlanetDef,
+        RingDef, StateDef, StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
@@ -32,6 +32,13 @@ pub const MAX_DEPTH: u32 = 1024;
 pub const MAX_CELL: i32 = 64;
 /// The largest a cell structures stand in may be, in blocks.
 pub const MAX_STRUCTURE_CELL: i32 = 1024;
+/// The deepest a `depth` placement may reach under the ground.
+pub const MAX_VEIN_DEPTH: i32 = 4096;
+/// The smallest and largest a cell veins are placed in may be, in
+/// blocks.
+pub const VEIN_CELL: (i32, i32) = (4, 256);
+/// The most veins a cell may have.
+pub const MAX_VEINS_PER_CELL: f32 = 64.0;
 
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +58,22 @@ pub struct Planet {
     pub shape: Shape,
     pub trees: Option<Trees>,
     pub structures: Option<Structures>,
+    /// Its `depth` placements, in the order it lists them.
+    pub veins: Vec<Veins>,
+}
+
+/// Where a planet's veins of one kind are: in square columns of cells
+/// `cell` blocks across, `count` in each, `depth` under the ground.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Veins {
+    pub vein: Vein,
+    /// Under the top of the ground, from the first to the second: 0 is
+    /// the top's own voxel.
+    pub depth: (i32, i32),
+    pub cell: i32,
+    /// How many in each cell: the whole number, and one more in this
+    /// many thousandths of them.
+    pub count: (u32, u64),
 }
 
 /// Where a planet's structures stand: in square cells `cell` blocks
@@ -273,6 +296,7 @@ pub fn bake_planet(
         calm: s.calm.map(|calm| ring("shape.calm", calm)).transpose()?,
     };
     let (mut cover, mut trees, mut structures) = (None, None, None);
+    let mut veins = Vec::new();
     for (i, placed) in def.features.iter().enumerate() {
         let at = |error: String| format!("`features` {}: {error}", i + 1);
         match &placed.placement {
@@ -321,6 +345,9 @@ pub fn bake_planet(
                 structures =
                     Some(bake_structures(placement, &ids, namespace, content).map_err(at)?);
             }
+            PlacementDef::Depth(placement) => {
+                veins.push(bake_veins(&placed.feature, placement, namespace, content).map_err(at)?);
+            }
         }
     }
     let kit = def
@@ -353,6 +380,60 @@ pub fn bake_planet(
         shape,
         trees,
         structures,
+        veins,
+    })
+}
+
+/// A `depth` placement of a `vein` feature.
+fn bake_veins(
+    feature: &FeatureChoiceDef,
+    def: &DepthPlacementDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<Veins, String> {
+    let FeatureChoiceDef::One(feature) = feature else {
+        return Err("a `depth` placement places one feature".into());
+    };
+    let id = qualify(feature, namespace)?;
+    let vein = match content.feature(&id) {
+        Some(Feature::Vein(vein)) => vein.clone(),
+        Some(_) => {
+            return Err(format!(
+                "`{id}` isn't a `vein` feature, which a `depth` placement places"
+            ));
+        }
+        None => return Err(format!("no feature `{id}`")),
+    };
+    let [low, high] = def.depth.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
+    if low > high {
+        return Err(format!(
+            "`placement.depth` of {low} to {high}: the first is the shallowest"
+        ));
+    }
+    if high > MAX_VEIN_DEPTH {
+        return Err(format!(
+            "`placement.depth` of {low} to {high}: it's within 0 to {MAX_VEIN_DEPTH}"
+        ));
+    }
+    let cell = def.cell.min(VEIN_CELL.1 as u32 + 1) as i32;
+    if !(VEIN_CELL.0..=VEIN_CELL.1).contains(&cell) {
+        return Err(format!(
+            "`placement.cell` of {}: it's {} to {}",
+            def.cell, VEIN_CELL.0, VEIN_CELL.1
+        ));
+    }
+    if !(0.0..=MAX_VEINS_PER_CELL).contains(&def.count) {
+        return Err(format!(
+            "`placement.count` of {}: it's 0 to {MAX_VEINS_PER_CELL}",
+            def.count
+        ));
+    }
+    let whole = def.count.floor();
+    Ok(Veins {
+        vein,
+        depth: (low, high),
+        cell,
+        count: (whole as u32, ((def.count - whole) * 1000.0).round() as u64),
     })
 }
 
@@ -619,6 +700,115 @@ mod tests {
                 .iter()
                 .any(|grow| grow.tree.log == block_with("log", &spruce))
         );
+    }
+
+    /// The test mods' planet with `features` for its list.
+    fn planet_with_features(features: &str) -> String {
+        let text = planet_with("    rock", r#"{ block: "fixture:stone" }"#);
+        let start = text.find("  features: [").unwrap();
+        let end = start + text[start..].find("\n  ],").unwrap() + "\n  ],".len();
+        format!("{}  features: {features},{}", &text[..start], &text[end..])
+    }
+
+    #[test]
+    fn the_fixture_planet_places_its_veins() {
+        let planet = fixture().planet().unwrap();
+        let [coal, iron] = &planet.veins[..] else {
+            panic!("{:?}", planet.veins);
+        };
+        assert_eq!(coal.vein.id, "fixture:coal_ore");
+        assert_eq!(coal.depth, (6, 40));
+        assert_eq!((coal.cell, coal.count), (16, (3, 0)));
+        assert_eq!(iron.count, (2, 500));
+        assert_eq!(
+            iron.vein.block,
+            block_with("stone", &[("ore", "fixture:iron")])
+        );
+        // Plain rock, not ore.
+        assert!(iron.vein.replaces(block("stone")));
+        assert!(!iron.vein.replaces(coal.vein.block));
+        assert!(!iron.vein.replaces(block("soil")));
+    }
+
+    #[test]
+    fn a_bad_depth_placement_fails_naming_what_is_wrong() {
+        let placed = |feature: &str, placement: &str| {
+            format!(r#"[{{ feature: "{feature}", placement: {{ type: "depth", {placement} }} }}]"#)
+        };
+        let ok = "depth: [4, 8], cell: 16, count: 1";
+        for (features, error) in [
+            (
+                placed("fixture:tuft", ok),
+                "`features` 1: `fixture:tuft` isn't a `vein` feature, which a `depth` placement places",
+            ),
+            (
+                placed("fixture:nothing", ok),
+                "`features` 1: no feature `fixture:nothing`",
+            ),
+            (
+                placed("fixture:iron_ore", "depth: [8, 4], cell: 16, count: 1"),
+                "`features` 1: `placement.depth` of 8 to 4: the first is the shallowest",
+            ),
+            (
+                placed("fixture:iron_ore", "depth: [0, 5000], cell: 16, count: 1"),
+                "`features` 1: `placement.depth` of 0 to 5000: it's within 0 to 4096",
+            ),
+            (
+                placed("fixture:iron_ore", "depth: [4, 8], cell: 2, count: 1"),
+                "`features` 1: `placement.cell` of 2: it's 4 to 256",
+            ),
+            (
+                placed("fixture:iron_ore", "depth: [4, 8], cell: 16, count: 65"),
+                "`features` 1: `placement.count` of 65: it's 0 to 64",
+            ),
+        ] {
+            let content = load(&planet_with_features(&features));
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{features}: {:#?}",
+                content.errors
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_vein_fails_naming_what_is_wrong() {
+        let vein = |size: &str, replaces: &str| {
+            format!(
+                r#"{{ type: "vein", block: {{ block: "fixture:stone" }}, size: {size}, replaces: {replaces} }}"#
+            )
+        };
+        for (text, error) in [
+            (
+                vein("[4, 2]", r#""fixture:stone""#),
+                "`size` of 4 to 2: the first is the lowest",
+            ),
+            (
+                vein("[0, 2]", r#""fixture:stone""#),
+                "`size` of 0 to 2: it's within 1 to 64",
+            ),
+            (
+                vein("[1, 65]", r#""fixture:stone""#),
+                "`size` of 1 to 65: it's within 1 to 64",
+            ),
+            (vein("[1, 2]", r#""fixture:nothing""#), "`replaces`: "),
+            (
+                vein("[1, 2]", r#"{ not: "fixture:stone" }"#),
+                "`replaces` matches `air`: a vein goes only into blocks, not air or fluids",
+            ),
+            (
+                vein("[1, 2]", r#"["fixture:stone", "fixture:water"]"#),
+                "`replaces` matches `fixture:water`: a vein goes only into blocks, not air or fluids",
+            ),
+        ] {
+            let content = Content::from_mods(test_mods(&[("features/mine.json5", &text)]));
+            assert!(
+                content.errors.iter().any(|e| e.contains(error)),
+                "{text}: {:#?}",
+                content.errors
+            );
+            assert!(content.feature("test:mine").is_none());
+        }
     }
 
     /// The world is on the planet it names, by id, whatever loads after:

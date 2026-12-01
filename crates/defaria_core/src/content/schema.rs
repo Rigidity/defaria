@@ -337,13 +337,13 @@ pub enum PlaceFrom {
 /// What a variant's `when` asks of one property: a value, any of several,
 /// or none of them. A value may be `#tag`, matching every material with
 /// that tag.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Condition {
     Is(OneOrMany),
     Not(NotCondition),
 }
 
-#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NotCondition {
     pub not: OneOrMany,
@@ -717,7 +717,7 @@ pub struct SupportRuleDef {
 ///   the states `block` matches (left out, any) whose properties match
 ///   `when`, and with `materials`, that have a material property that's
 ///   one of them (an id or `#tag`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum MatcherDef {
     Id(String),
     Any(Vec<MatcherDef>),
@@ -726,7 +726,7 @@ pub enum MatcherDef {
 }
 
 /// A matcher's object form: `{ block, when, materials }` or `{ item, ... }`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MatchFields {
     /// What it narrows: `block` in a block matcher, `item` in an item's.
     /// Left out, every block or item.
@@ -1354,6 +1354,25 @@ pub enum PlacementDef {
     /// At most one in each cell of a grid, by a chance, standing on the
     /// ground: `structure` features.
     Structures(StructuresPlacementDef),
+    /// Within a range of depths under the ground, a number in each cell
+    /// of a grid: `vein` features.
+    Depth(DepthPlacementDef),
+}
+
+/// A `depth` placement: the world is split into square columns of
+/// cells, each with `count` of the feature, at depths under the ground
+/// from `depth[0]` to `depth[1]`.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DepthPlacementDef {
+    /// How far under the top of the ground, in blocks, from the first to
+    /// the second: 0 is the top's own voxel. At most 4096.
+    pub depth: [u32; 2],
+    /// The cells' size, in blocks across: 4 to 256.
+    pub cell: u32,
+    /// How many in each cell, 0 to 64: the whole number in every one,
+    /// and one more in a share of them, the fraction.
+    pub count: f32,
 }
 
 /// A `structures` placement: the world is split into square cells, each
@@ -1589,6 +1608,23 @@ pub enum FeatureDef {
     /// One block state: what a `surface` placement puts on the ground.
     Block(StateDef),
     Structure(StructureFeatureDef),
+    Vein(VeinDef),
+}
+
+/// A feature that puts a cluster of one block in the ground, in place
+/// of what it's made of: an ore in rock. A `depth` placement places it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct VeinDef {
+    /// The block it's made of.
+    pub block: StateDef,
+    /// How many blocks each one has: from the first to the second, 1 to
+    /// 64.
+    pub size: [u32; 2],
+    /// The blocks it replaces, a matcher: it goes nowhere else. Not air
+    /// or a fluid.
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub replaces: MatcherDef,
 }
 
 /// A feature that places a structure (`structures/`), standing on the
@@ -1989,7 +2025,7 @@ pub enum Render {
     Translucent,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum OneOrMany {
     One(String),
     Many(Vec<String>),

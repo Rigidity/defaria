@@ -6,7 +6,8 @@
 //! is rock, then a few layers of soil, then the top, except high up and on
 //! cliffs, which are bare rock. Here and there the cover (a tuft of grass)
 //! grows on the top, and trees grow on it, in forests and alone (see
-//! [`trees`]), and structures stand on it (see [`structures`]). Hollows below the sea level fill with the sea's fluid, and
+//! [`trees`]), and structures stand on it (see [`structures`]). Veins of
+//! ore lie in the rock under it (see [`veins`]). Hollows below the sea level fill with the sea's fluid, and
 //! the ground at and under the sea's edge is the shore. It goes on forever
 //! in every direction, up and down too: rock all the way down, air all the
 //! way up. `streaming` runs it, generating each chunk the first time it
@@ -27,10 +28,13 @@ mod shape;
 mod spline;
 pub mod structures;
 pub mod trees;
+pub mod veins;
 
+use defaria_core::content::VEIN_REACH;
 use shape::{NEIGHBOURS, TerrainShape};
 use structures::{Placed, Settlements};
 use trees::{Forests, Part, Tree};
+use veins::{Lodes, PlacedVein};
 
 /// The world's seed, which the terrain is generated from. Read once at
 /// startup. A saved world keeps its own (see `save`).
@@ -120,6 +124,7 @@ pub struct Terrain {
     shape: TerrainShape,
     forests: Option<Forests>,
     settlements: Option<Settlements>,
+    lodes: Lodes,
 }
 
 impl Terrain {
@@ -129,6 +134,7 @@ impl Terrain {
                 .map(|trees| Forests::new(seed, planet.shape.height, trees.clone())),
             settlements: (planet.structures.as_ref())
                 .map(|structures| Settlements::new(seed, structures.clone())),
+            lodes: Lodes::new(seed, planet.veins.clone()),
             shape: TerrainShape::new(seed, &planet.shape),
             blocks: TerrainBlocks::new(planet),
         }
@@ -205,11 +211,25 @@ impl Terrain {
         self.column_alone(x, z).rock
     }
 
-    /// The voxel at a world position, worked out on its own, trees and
-    /// all.
+    /// Every vein that may reach into the columns from `min` to `max`,
+    /// both included, in the order they're placed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn veins(&self, min: IVec2, max: IVec2) -> Vec<PlacedVein> {
+        self.lodes
+            .reaching(min, max, |x, z| self.shape.height(x, z))
+    }
+
+    /// The voxel at a world position, worked out on its own, trees,
+    /// veins and all.
     #[cfg(any(test, feature = "test-support"))]
     pub fn voxel(&self, pos: IVec3) -> BlockState {
         let mut voxel = self.column_alone(pos.x, pos.z).voxel(pos.y, &self.blocks);
+        for vein in self.veins(pos.xz(), pos.xz()) {
+            let veins = &self.lodes.veins()[vein.kind];
+            if vein.blocks.contains(&pos) && veins.vein.replaces(voxel) {
+                voxel = veins.vein.block;
+            }
+        }
         // Trees never go into the ground or the sea.
         if self.blocks.rank(voxel) == 3 {
             return voxel;
@@ -258,6 +278,17 @@ impl Terrain {
         plan
     }
 
+    /// The veins that may reach into a planned chunk column, with its
+    /// columns' heights from the plan.
+    fn veins_in(&self, plan: &Plan) -> Vec<PlacedVein> {
+        if self.lodes.is_empty() {
+            return Vec::new();
+        }
+        self.lodes.reaching(plan.min(), plan.max(), |x, z| {
+            plan.height(x, z).unwrap_or_else(|| self.shape.height(x, z))
+        })
+    }
+
     /// The trees reaching into a planned chunk column, with its columns
     /// from the plan.
     fn trees_in(&self, plan: &Plan) -> Vec<Tree> {
@@ -265,7 +296,9 @@ impl Terrain {
     }
 
     /// Below the result's `full_below`, every chunk of the chunk column
-    /// `column` the terrain fills is all its rock (`rock`), and above
+    /// `column` the terrain fills is all its rock (`rock`), but for the
+    /// veins in it (whose blocks the tracker takes to stop the sky as the
+    /// rock does), and above
     /// `empty_above` all air: what the surface tracker
     /// (`light::surface`) asks to skip generating chunks it knows the
     /// answer for.
@@ -290,11 +323,13 @@ impl Terrain {
             structures,
             ..
         } = &plan;
-        // Most chunks are all sky or all rock; skip the voxel loop. Trees
-        // only fill air, so an all-rock chunk has none, unless a structure
-        // sinks into it.
+        // Most chunks are all sky or all rock (but for veins); skip the
+        // voxel loop. Trees only fill air, so an all-rock chunk has none,
+        // unless a structure sinks into it.
         if origin.y + size <= plan.full_below(&self.blocks) {
-            return Chunk::filled(self.blocks.ground.rock);
+            let mut chunk = Chunk::filled(self.blocks.ground.rock);
+            self.put_veins(&mut chunk, &plan, &self.veins_in(&plan), origin);
+            return chunk;
         }
         // The trees reaching in, with the columns inside from above.
         let trees = self.trees_in(&plan);
@@ -315,6 +350,9 @@ impl Terrain {
                 }
             }
         }
+        // Veins in what they replace, before the trees, which never go
+        // into the ground anyway.
+        self.put_veins(&mut chunk, &plan, &self.veins_in(&plan), origin);
         for tree in &trees {
             for &(pos, part) in &tree.parts {
                 let local = pos - origin;
@@ -351,12 +389,34 @@ impl Terrain {
         }
         chunk
     }
+
+    /// Puts `veins`, reaching into the chunk at `origin` of the chunk
+    /// column `plan`, in the blocks they replace there.
+    fn put_veins(&self, chunk: &mut Chunk, plan: &Plan, veins: &[PlacedVein], origin: IVec3) {
+        let size = CHUNK_SIZE as i32;
+        for vein in veins {
+            if (vein.start.y - origin.y).abs() > size + VEIN_REACH {
+                continue;
+            }
+            let kind = &self.lodes.veins()[vein.kind].vein;
+            for &pos in &vein.blocks {
+                let local = pos - origin;
+                if plan.inside(pos.x, pos.z)
+                    && (0..size).contains(&local.y)
+                    && chunk.fluid_at(local).is_none()
+                    && kind.replaces(chunk.at(local))
+                {
+                    chunk.set_at(local, kind.block);
+                }
+            }
+        }
+    }
 }
 
 /// Where the terrain fills a chunk column from: see [`Terrain::span`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
-    /// Chunks wholly below this height are all `rock`.
+    /// Chunks wholly below this height are all `rock`, but for veins.
     pub full_below: i32,
     /// Chunks wholly above this height are all air.
     pub empty_above: i32,
@@ -389,6 +449,14 @@ impl Plan {
         at.cmpge(self.min()).all() && at.cmple(self.max()).all()
     }
 
+    /// The ground's height in the column at `(x, z)`, if it's inside.
+    fn height(&self, x: i32, z: i32) -> Option<i32> {
+        self.inside(x, z).then(|| {
+            let i = (z - self.origin.y) * CHUNK_SIZE as i32 + x - self.origin.x;
+            self.columns[i as usize].height
+        })
+    }
+
     /// The height trees and structures stand on in the column at
     /// `(x, z)`, from the plan inside and worked out alone outside.
     fn top_height(&self, terrain: &Terrain, x: i32, z: i32) -> Option<i32> {
@@ -401,8 +469,9 @@ impl Plan {
         }
     }
 
-    /// Chunks wholly below this are all rock: under the soil of the
-    /// lowest column, and of any structure sunk into them.
+    /// Chunks wholly below this are all rock, but for the veins in it:
+    /// under the soil of the lowest column, and of any structure sunk
+    /// into them.
     fn full_below(&self, blocks: &TerrainBlocks) -> i32 {
         let deepest = self.structures.iter().map(Placed::bottom).min();
         (self.lowest - 1 - blocks.ground.depth).min(deepest.unwrap_or(i32::MAX))
@@ -602,6 +671,7 @@ mod tests {
         let blocks = terrain.blocks.clone();
         let mut generated = generated(&terrain);
         let (mut tufts, mut grassy, mut ponds, mut trees) = (0, 0, 0, 0);
+        let (mut rock, mut ores) = (0, 0);
         for (x, z) in columns() {
             let height = terrain.height(x, z);
             assert!(
@@ -636,12 +706,20 @@ mod tests {
                 trees += is_tree(&blocks, there) as u32;
             }
             for y in height - 100..height - 1 {
-                let expected = if y >= height - 1 - planet().ground.depth {
-                    soil
+                let there = at(y);
+                if y >= height - 1 - planet().ground.depth {
+                    assert_eq!(there, soil, "({x}, {y}, {z}), height {height}");
                 } else {
-                    block("stone")
-                };
-                assert_eq!(at(y), expected, "({x}, {y}, {z}), height {height}");
+                    // Rock, with ore in it here and there.
+                    let content = fixture();
+                    assert_eq!(
+                        content.block_of(there).id,
+                        "fixture:stone",
+                        "({x}, {y}, {z})"
+                    );
+                    ores += (there != block("stone")) as u32;
+                    rock += 1;
+                }
             }
         }
         // About 8% of the grass has a tuft, and the patch has a pond.
@@ -652,6 +730,9 @@ mod tests {
         );
         assert!(ponds > 0, "no water in the patch");
         assert!(trees > 0, "no trees in the patch");
+        // A little of the rock is ore.
+        let share = ores as f32 / rock as f32;
+        assert!((0.001..0.05).contains(&share), "{share} of the rock is ore");
     }
 
     /// Tufts grow only on grass: never on the bare rock of mountains and
@@ -717,9 +798,12 @@ mod tests {
 
     /// A chunk column's span says truly where its chunks are all rock and
     /// all air, and isn't far off: the chunks between hold the surface.
+    /// Without the veins, which `deep_chunks_hold_their_veins` checks.
     #[test]
     fn spans_bound_what_chunks_hold() {
-        let terrain = terrain();
+        let mut planet = planet().clone();
+        planet.veins.clear();
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
         let size = CHUNK_SIZE as i32;
         for column in [IVec2::ZERO, IVec2::new(3, -2), IVec2::new(-40, 17)] {
             let span = terrain.span(column);
@@ -893,6 +977,156 @@ mod tests {
                 (block, _) => block,
             }
         }
+    }
+
+    /// Veins split across chunk borders are whole, and each chunk works
+    /// out its share alone: every block of every vein around the start,
+    /// generated chunk by chunk, is what it's worked out to be on its own,
+    /// the ore wherever the ground was plain stone and the ground
+    /// elsewhere; and each starts within its placement's depths.
+    #[test]
+    fn veins_are_whole_across_chunk_borders() {
+        let terrain = terrain();
+        let mut at = generated(&terrain);
+        let veins = terrain.veins(IVec2::splat(-48), IVec2::splat(47));
+        let kinds = terrain.lodes.veins();
+        let (mut split, mut ore) = (0, 0);
+        let mut of_kind = [0; 2];
+        for vein in &veins {
+            let placement = &kinds[vein.kind];
+            of_kind[vein.kind] += 1;
+            let top = terrain.height(vein.start.x, vein.start.z) - 1;
+            let (shallow, deep) = placement.depth;
+            assert!(
+                (shallow..=deep).contains(&(top - vein.start.y)),
+                "{vein:?} starts {} under the top",
+                top - vein.start.y
+            );
+            let (small, big) = placement.vein.size;
+            assert!((small..=big).contains(&(vein.blocks.len() as i32)));
+            let chunks: HashSet<_> = (vein.blocks.iter())
+                .map(|&p| ChunkCoord::split(p).0)
+                .collect();
+            split += (chunks.len() > 1) as u32;
+            for &pos in &vein.blocks {
+                let there = at(pos);
+                assert_eq!(there, terrain.voxel(pos), "{pos} of {vein:?}");
+                let ground = terrain
+                    .column_alone(pos.x, pos.z)
+                    .voxel(pos.y, &terrain.blocks);
+                if ground == block("stone") {
+                    // This vein's ore, or one placed before it.
+                    assert!(
+                        kinds.iter().any(|kind| kind.vein.block == there),
+                        "{there:?} at {pos}"
+                    );
+                    ore += 1;
+                } else {
+                    assert_eq!(there, ground, "{pos}");
+                }
+            }
+        }
+        assert!(of_kind.iter().all(|&n| n >= 20), "{of_kind:?} veins");
+        assert!(
+            split >= 20,
+            "only {split} of {} veins cross a border",
+            veins.len()
+        );
+        assert!(ore >= 500, "only {ore} ore");
+    }
+
+    /// A vein goes only where the ground is a block it replaces: one
+    /// near the top that replaces the soil leaves the grass, the stone
+    /// and the air alone.
+    #[test]
+    fn veins_replace_only_what_they_name() {
+        let mut planet = planet().clone();
+        planet.veins.truncate(1);
+        let veins = &mut planet.veins[0];
+        veins.depth = (0, 4);
+        veins.vein.replaces = vec![block("soil")];
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        let ore = terrain.lodes.veins()[0].vein.block;
+        let mut at = generated(&terrain);
+        let (mut in_soil, mut left) = (0, 0);
+        for vein in terrain.veins(IVec2::splat(-32), IVec2::splat(31)) {
+            for &pos in &vein.blocks {
+                let ground = terrain
+                    .column_alone(pos.x, pos.z)
+                    .voxel(pos.y, &terrain.blocks);
+                let there = at(pos);
+                if ground == block("soil") {
+                    assert_eq!(there, ore, "{pos}");
+                    in_soil += 1;
+                } else {
+                    assert_ne!(there, ore, "{pos}");
+                    left += 1;
+                }
+            }
+        }
+        assert!(
+            in_soil > 50 && left > 50,
+            "{in_soil} in the soil, {left} left"
+        );
+    }
+
+    /// Veins go down under the rock's shortcut: the chunks under the
+    /// start, down past the deepest vein, match the voxels worked out
+    /// alone, ore and all, and a span is the same with veins or without.
+    #[test]
+    fn deep_chunks_hold_their_veins() {
+        let terrain = terrain();
+        let span = terrain.span(IVec2::ZERO);
+        let mut planet = planet().clone();
+        planet.veins.clear();
+        let plain = Terrain::new(TerrainSettings::default().seed, &planet);
+        assert_eq!(plain.span(IVec2::ZERO), span);
+        let size = CHUNK_SIZE as i32;
+        let (mut ore, mut ore_under_rock) = (0, 0);
+        for y in -6..2 {
+            let coord = ChunkCoord(IVec3::new(0, y, 0));
+            let chunk = terrain.chunk(coord);
+            for (x, y, z) in Chunk::positions() {
+                let local = IVec3::new(x as i32, y as i32, z as i32);
+                let pos = coord.origin() + local;
+                let voxel = split_fluid(fixture(), terrain.voxel(pos));
+                assert_eq!((chunk.at(local), chunk.fluid_at(local)), voxel, "{pos}");
+                if voxel.0 != block("stone") && fixture().block_of(voxel.0).id == "fixture:stone" {
+                    ore += 1;
+                    ore_under_rock += (coord.origin().y + size <= span.full_below) as u32;
+                }
+            }
+        }
+        assert!(
+            ore_under_rock > 0 && ore > ore_under_rock,
+            "{ore} ore, {ore_under_rock} under the rock line"
+        );
+    }
+
+    /// The veins come from the seed: the same seed puts the same veins
+    /// in the same places, and another seed elsewhere.
+    #[test]
+    fn veins_come_from_the_seed() {
+        let (min, max) = (IVec2::splat(-32), IVec2::splat(31));
+        let veins = |seed| terrain_with(TerrainSettings { seed }).veins(min, max);
+        assert_eq!(veins(7), veins(7));
+        assert_ne!(veins(7), veins(8));
+        assert!(!veins(7).is_empty());
+    }
+
+    /// A planet without `depth` placements has no ore in its rock.
+    #[test]
+    fn no_veins_without_the_planet_saying() {
+        let mut planet = planet().clone();
+        planet.veins.clear();
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        assert!(
+            terrain
+                .veins(IVec2::splat(-64), IVec2::splat(63))
+                .is_empty()
+        );
+        let chunk = terrain.chunk(ChunkCoord(IVec3::new(0, -2, 0)));
+        assert_eq!(chunk, Chunk::filled(block("stone")));
     }
 
     /// A forest, with trees on hills and by ponds, east of the start.
@@ -1165,10 +1399,12 @@ mod tests {
     /// were the generator's constants (checked then against that
     /// generator): the start, the mountains east of it and a forest. A
     /// change to how planets are generated changes these; update them only
-    /// when that's meant.
+    /// when that's meant. Without the veins, which came later.
     #[test]
     fn the_fixture_planet_generates_as_it_always_has() {
-        let terrain = terrain();
+        let mut planet = planet().clone();
+        planet.veins.clear();
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
         let regions = [
             (IVec3::new(-12, -1, -12), IVec3::new(11, 3, 11)),
             (IVec3::new(95, 0, 0), IVec3::new(109, 13, 9)),

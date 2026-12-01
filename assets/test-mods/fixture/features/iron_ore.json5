@@ -1,0 +1,7 @@
+// Iron ore in the rock: clusters of 4 to 10, in plain stone only.
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "iron" } },
+  size: [4, 10],
+  replaces: { block: "stone", when: { ore: "none" } },
+}
