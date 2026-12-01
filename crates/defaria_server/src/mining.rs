@@ -146,6 +146,14 @@ fn mine_one(
         .unwrap_or(VoxelBlock::One(BlockState::AIR));
     // In a voxel of two halves, the half under the crosshair.
     let target = (hit.block, whole.part_at(hit.shape_box));
+    // A gravestone goes once it's emptied (`grave`), never broken, which
+    // would lose what it holds.
+    if content.is_grave(target.1) {
+        mining.target = None;
+        mining.progress = 0.0;
+        mining.elapsed = Duration::ZERO;
+        return None;
+    }
     let rule = mining_rule(content, target.1, held, creative);
     let seconds = rule.seconds;
     // The engine updating its properties (a pipe joining one placed next

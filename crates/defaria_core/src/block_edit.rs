@@ -40,7 +40,6 @@ use crate::{
     content::{Around, BlockBox, BlockState, Content, Direction, ItemState, Target},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
-    machine::has_screen,
     physics::Aabb,
     use_action::Use,
     world::{FLUID_STEPS, VoxelBlock, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
@@ -349,7 +348,7 @@ pub fn claimed_before_placing(
         return false;
     };
     let scripted = content.blocks[content.state(target).block].script.is_some();
-    let screen = content.machine(target).is_some_and(has_screen);
+    let screen = content.opens_on_use(target);
     (scripted && !(using.sneak && item.is_some())) || (screen && !using.sneak)
 }
 
@@ -698,5 +697,41 @@ mod tests {
         assert_eq!(boxes.len(), 1);
         assert_eq!(boxes[0].max, Vec3::new(0.75, 0.5, 0.75));
         assert_eq!(reaches, [Some(Direction::Up)]);
+    }
+
+    /// Using a gravestone takes from it, so the client doesn't predict a
+    /// block placed against it, unless the player sneaks.
+    #[test]
+    fn a_gravestone_is_used_not_placed_against() {
+        use bevy::ecs::system::RunSystemOnce;
+        let content = fixture().clone();
+        let grave = content.grave().unwrap();
+        let mut app = crate::testing::chunk_app(content.clone(), std::time::Duration::ZERO);
+        let mut chunk = crate::world::Chunk::filled(BlockState::AIR);
+        chunk.set(1, 1, 1, grave);
+        chunk.set(3, 1, 1, block("stone"));
+        crate::testing::insert_chunk(&mut app, IVec3::ZERO, chunk);
+        let stone = content.default_item("fixture:stone");
+        let claimed = |app: &mut App, at: IVec3, sneak: bool| {
+            let content = content.clone();
+            app.world_mut()
+                .run_system_once(move |voxels: Voxels| {
+                    let using = Use {
+                        eyes: Transform::default(),
+                        target: Some(Hit {
+                            block: at,
+                            normal: IVec3::Y,
+                            shape_box: 0,
+                            at: Vec3::ZERO,
+                        }),
+                        sneak,
+                    };
+                    claimed_before_placing(&content, &voxels, &using, stone)
+                })
+                .unwrap()
+        };
+        assert!(claimed(&mut app, IVec3::ONE, false));
+        assert!(!claimed(&mut app, IVec3::ONE, true));
+        assert!(!claimed(&mut app, IVec3::new(3, 1, 1), false));
     }
 }

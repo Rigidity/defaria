@@ -1,0 +1,12 @@
+// Where a survival player dies, holding everything they carried, as the
+// base game's.
+{
+  name: "Gravestone",
+  model: "gravestone",
+  textures: { all: { texture: "stone", materials: { rock: "stone" } } },
+  grave: true,
+  item: false,
+  // Never mined (it goes once emptied), but as heavy and hard as stone.
+  hardness: 1.5,
+  weight: 2600,
+}

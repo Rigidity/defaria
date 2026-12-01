@@ -1,0 +1,3 @@
+// A gravestone: an upright slab of stone, 10/16 wide, 13/16 tall and
+// 3/16 thick, in the middle of its block.
+{ boxes: [{ from: [0.1875, 0, 0.40625], to: [0.8125, 0.8125, 0.59375] }] }

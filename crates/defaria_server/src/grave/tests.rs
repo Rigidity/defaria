@@ -1,0 +1,462 @@
+use std::{collections::BTreeMap, time::Duration};
+
+use bevy::{ecs::system::RunSystemOnce, math::DVec3, time::TimeUpdateStrategy};
+
+use defaria_core::{
+    block_edit::Hit,
+    content::{ItemState, block, fixture},
+    inventory::{ItemStack, model::ItemData},
+    net::{ClientLink, link},
+    player::{Look, player},
+    testing::temp_folder,
+    use_action::{Use, UseActionPlugin},
+};
+
+use super::*;
+use crate::{
+    block_entity::BlockEntityPlugin,
+    server::PlayerInputs,
+    stats::{StatsPlugin, set_health},
+    testing::{HOME, move_loader, world_app},
+};
+
+/// The floor of the tests' column of air, around [`HOME`].
+const FLOOR: i32 = 30;
+/// Where the tests' players stand: in the air above the floor.
+const ABOVE: DVec3 = DVec3::new(8.5, 45.0, 8.5);
+/// Where a grave goes for a player dying at [`ABOVE`]: on the floor.
+const GRAVE: IVec3 = IVec3::new(8, FLOOR + 1, 8);
+
+fn app(folder: Option<&std::path::Path>) -> App {
+    let mut app = world_app(fixture().clone())
+        .plugins((BlockEntityPlugin, UseActionPlugin, StatsPlugin, GravePlugin))
+        .resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )))
+        .folder(folder)
+        .build();
+    // A column of air over a stone floor.
+    let mut voxels = vec![];
+    for y in FLOOR + 1..60 {
+        for x in 6..11 {
+            for z in 6..11 {
+                voxels.push((IVec3::new(x, y, z), BlockState::AIR));
+            }
+        }
+    }
+    voxels.push((IVec3::new(8, FLOOR, 8), block("stone")));
+    set(&mut app, &voxels);
+    app
+}
+
+fn set(app: &mut App, voxels: &[(IVec3, BlockState)]) {
+    let voxels = voxels.to_vec();
+    app.world_mut()
+        .run_system_once(move |mut world: Voxels| {
+            for &(pos, state) in &voxels {
+                assert!(world.set(pos, state), "{pos} isn't loaded");
+            }
+        })
+        .unwrap();
+    app.update();
+}
+
+fn get(app: &mut App, pos: IVec3) -> Option<BlockState> {
+    app.world_mut()
+        .run_system_once(move |world: Voxels| world.get(pos))
+        .unwrap()
+}
+
+fn item(id: &str) -> ItemState {
+    fixture().default_item(id).unwrap()
+}
+
+/// A survival player at `feet`, carrying `items`.
+fn spawn_player(app: &mut App, feet: DVec3, items: &[ItemStack]) -> (Entity, ClientLink) {
+    let content = fixture();
+    let mut inventory = Inventory::new().with_max_weight(1.0e9);
+    for stack in items {
+        assert_eq!(inventory.add(content, stack.clone()), None);
+    }
+    let (client, server) = link();
+    let player = app
+        .world_mut()
+        .spawn((
+            Name::new("Ada"),
+            player(feet, Look::default()),
+            GameMode::Survival,
+            inventory,
+            Connection::new(server),
+            PlayerInputs::new(true),
+        ))
+        .id();
+    app.update();
+    (player, client)
+}
+
+fn kill(app: &mut App, player: Entity) {
+    set_health(app.world_mut(), player, 0.0).unwrap();
+    app.update();
+    app.update();
+}
+
+/// What a player carries: a pile of stone, a bucket of water and a
+/// pickaxe with data of its own.
+fn carried() -> Vec<ItemStack> {
+    let mut pickaxe = ItemStack::one(item("fixture:pickaxe"));
+    pickaxe.data.table = Some(BTreeMap::from([(
+        "kills".to_string(),
+        defaria_core::block_entity::Value::Int(3),
+    )]));
+    vec![
+        ItemStack::new(item("fixture:stone"), 20),
+        ItemStack {
+            item: item("fixture:bucket"),
+            data: ItemData::holding("fixture:water", 500),
+            count: 1,
+        },
+        pickaxe,
+    ]
+}
+
+/// What `items` add up to, by item and data, to compare piles.
+fn totals(items: &[ItemStack]) -> BTreeMap<(u32, String), u64> {
+    let mut totals = BTreeMap::new();
+    for stack in items {
+        let data = format!("{:?} {:?}", stack.data.fluid, stack.data.table);
+        *totals.entry((stack.item.0, data)).or_insert(0) += u64::from(stack.count);
+    }
+    totals
+}
+
+fn grave_items(app: &mut App, pos: IVec3) -> Option<Vec<ItemStack>> {
+    let entity = app.world().resource::<BlockEntities>().get(pos)?;
+    let items = app.world().get::<GraveItems>(entity)?;
+    Some(items.0.entries().to_vec())
+}
+
+fn inventory(app: &App, player: Entity) -> Vec<ItemStack> {
+    app.world()
+        .get::<Inventory>(player)
+        .unwrap()
+        .entries()
+        .to_vec()
+}
+
+fn use_grave(app: &mut App, player: Entity, pos: IVec3) {
+    app.world_mut()
+        .entity_mut(player)
+        .insert(UseAction(Some(Use {
+            eyes: Transform::default(),
+            target: Some(Hit {
+                block: pos,
+                normal: IVec3::Y,
+                shape_box: 0,
+                at: Vec3::new(0.5, 1.0, 0.5),
+            }),
+            sneak: false,
+        })));
+    app.update();
+    app.update();
+}
+
+#[test]
+fn dying_leaves_what_was_carried_in_a_grave_on_the_ground() {
+    let mut app = app(None);
+    let (player, _client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, player);
+    let grave = fixture().grave().unwrap();
+    assert_eq!(get(&mut app, GRAVE), Some(grave), "on the floor, below");
+    assert!(inventory(&app, player).is_empty());
+    assert_eq!(
+        app.world().get::<Inventory>(player).unwrap().max_weight,
+        Some(1.0e9),
+        "the weight limit stays"
+    );
+    assert_eq!(
+        totals(&grave_items(&mut app, GRAVE).unwrap()),
+        totals(&carried())
+    );
+}
+
+#[test]
+fn creative_players_and_empty_handed_ones_leave_no_grave() {
+    let mut app = app(None);
+    let (player, _client) = spawn_player(&mut app, ABOVE, &carried());
+    app.world_mut()
+        .entity_mut(player)
+        .insert(GameMode::Creative);
+    app.update();
+    // Creative players aren't hurt, but a command can still kill them.
+    kill(&mut app, player);
+    assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+    assert_eq!(totals(&inventory(&app, player)), totals(&carried()));
+
+    let (empty, _client) = spawn_player(&mut app, ABOVE, &[]);
+    kill(&mut app, empty);
+    assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+}
+
+#[test]
+fn what_the_crafting_queue_took_goes_in_the_grave_too() {
+    let mut app = app(None);
+    let (player, _client) = spawn_player(&mut app, ABOVE, &carried());
+    // As if a job had taken five stone.
+    let mut queue = CraftingQueue::default();
+    let step = defaria_core::crafting::CraftStep {
+        recipe: "fixture:anything".into(),
+        unit: 0,
+        last: true,
+        ticks: 1000,
+        from_player: vec![(item("fixture:stone"), 5)],
+        from_job: vec![],
+        outputs: vec![],
+        kept: vec![],
+    };
+    queue.jobs.push(crate::crafting::CraftJob {
+        id: 0,
+        item: item("fixture:stone"),
+        steps: [step].into(),
+        made: vec![],
+        ticks: 0,
+        blocked: false,
+    });
+    app.world_mut().entity_mut(player).insert(queue);
+    kill(&mut app, player);
+    let mut expected = carried();
+    expected[0].count += 5;
+    assert_eq!(
+        totals(&grave_items(&mut app, GRAVE).unwrap()),
+        totals(&expected)
+    );
+    assert!(
+        app.world()
+            .get::<CraftingQueue>(player)
+            .unwrap()
+            .jobs
+            .is_empty()
+    );
+}
+
+#[test]
+fn anyone_takes_it_back_and_an_emptied_grave_goes() {
+    let mut app = app(None);
+    let (dead, _client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, dead);
+    // Someone else, carrying a little already.
+    let (other, mut client) = spawn_player(
+        &mut app,
+        ABOVE + DVec3::X,
+        &[ItemStack::new(item("fixture:stone"), 1)],
+    );
+    use_grave(&mut app, other, GRAVE);
+    assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR), "emptied: gone");
+    let mut expected = carried();
+    expected[0].count += 1;
+    assert_eq!(totals(&inventory(&app, other)), totals(&expected));
+    assert!(inventory(&app, dead).is_empty());
+    // It said nothing: everything fit.
+    assert!(!client.receive().iter().any(|message| matches!(
+        message,
+        ServerMessage::Chat(line) if line.text.contains("can't carry")
+    )));
+}
+
+#[test]
+fn what_doesnt_fit_stays_until_it_does() {
+    let mut app = app(None);
+    let (dead, _client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, dead);
+    let content = fixture();
+    let stone = item("fixture:stone");
+    // Room for five stone, and nothing else.
+    let (taker, mut client) = spawn_player(&mut app, ABOVE + DVec3::X, &[]);
+    let each = ItemStack::one(stone).weight_each(content);
+    app.world_mut()
+        .get_mut::<Inventory>(taker)
+        .unwrap()
+        .max_weight = Some(each * 5.0);
+    use_grave(&mut app, taker, GRAVE);
+    assert_eq!(get(&mut app, GRAVE), content.grave(), "still there");
+    assert_eq!(app.world().get::<Inventory>(taker).unwrap().count(stone), 5);
+    assert!(client.receive().iter().any(|message| matches!(
+        message,
+        ServerMessage::Chat(line) if line.text.contains("can't carry")
+    )));
+    // Nothing lost or made: what's left and what was taken add up.
+    let mut both = grave_items(&mut app, GRAVE).unwrap();
+    both.extend(inventory(&app, taker));
+    assert_eq!(totals(&both), totals(&carried()));
+
+    // With room, the rest.
+    app.world_mut()
+        .get_mut::<Inventory>(taker)
+        .unwrap()
+        .max_weight = None;
+    use_grave(&mut app, taker, GRAVE);
+    assert_eq!(get(&mut app, GRAVE), Some(BlockState::AIR));
+    assert_eq!(totals(&inventory(&app, taker)), totals(&carried()));
+}
+
+#[test]
+fn a_grave_cant_be_placed_against_or_used_sneaking() {
+    let mut app = app(None);
+    let (dead, _client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, dead);
+    let (other, _client) = spawn_player(&mut app, ABOVE + DVec3::X, &[]);
+    app.world_mut()
+        .entity_mut(other)
+        .insert(UseAction(Some(Use {
+            eyes: Transform::default(),
+            target: Some(Hit {
+                block: GRAVE,
+                normal: IVec3::Y,
+                shape_box: 0,
+                at: Vec3::ZERO,
+            }),
+            sneak: true,
+        })));
+    app.update();
+    assert!(inventory(&app, other).is_empty(), "sneaking takes nothing");
+    assert_eq!(get(&mut app, GRAVE), fixture().grave());
+}
+
+#[test]
+fn two_deaths_in_one_place_make_two_graves() {
+    let mut app = app(None);
+    let (first, _a) = spawn_player(&mut app, ABOVE, &carried());
+    let (second, _b) = spawn_player(
+        &mut app,
+        ABOVE,
+        &[ItemStack::new(item("fixture:cobblestone"), 3)],
+    );
+    kill(&mut app, first);
+    kill(&mut app, second);
+    assert_eq!(
+        totals(&grave_items(&mut app, GRAVE).unwrap()),
+        totals(&carried())
+    );
+    assert_eq!(
+        totals(&grave_items(&mut app, GRAVE + IVec3::Y).unwrap()),
+        totals(&[ItemStack::new(item("fixture:cobblestone"), 3)]),
+        "on top of the first"
+    );
+}
+
+#[test]
+fn a_grave_is_saved_with_its_chunk() {
+    let folder = temp_folder("grave-saved");
+    let mut app = app(Some(&folder));
+    let (dead, _client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, dead);
+    // Take some, so what's saved isn't what was put in.
+    let (taker, _client) = spawn_player(&mut app, ABOVE + DVec3::X, &[]);
+    let content = fixture();
+    let each = ItemStack::one(item("fixture:stone")).weight_each(content);
+    app.world_mut()
+        .get_mut::<Inventory>(taker)
+        .unwrap()
+        .max_weight = Some(each * 7.0);
+    use_grave(&mut app, taker, GRAVE);
+    let left = grave_items(&mut app, GRAVE).unwrap();
+    assert!(!left.is_empty());
+    // Far away, so its chunk unloads (and saves), then back. (Players
+    // keep their chunks loaded.)
+    app.world_mut().entity_mut(dead).despawn();
+    app.world_mut().entity_mut(taker).despawn();
+    move_loader(&mut app, HOME + Vec3::X * 16.0 * 40.0);
+    assert!(grave_items(&mut app, GRAVE).is_none(), "unloaded");
+    move_loader(&mut app, HOME);
+    assert_eq!(get(&mut app, GRAVE), content.grave());
+    assert_eq!(
+        totals(&grave_items(&mut app, GRAVE).unwrap()),
+        totals(&left)
+    );
+}
+
+#[test]
+fn a_grave_cant_be_mined() {
+    use crate::mining::MiningPlugin;
+    use defaria_core::{mining::Mining, physics::Body};
+    let mut app = app(None);
+    app.add_plugins(MiningPlugin);
+    let (dead, _client) = spawn_player(&mut app, ABOVE, &carried());
+    kill(&mut app, dead);
+    // A creative player standing on the floor beside it, looking at it.
+    let feet = DVec3::new(9.5, (FLOOR + 1) as f64, 8.5);
+    let (miner, _client) = spawn_player(&mut app, feet, &[]);
+    let look = Look {
+        yaw: std::f32::consts::FRAC_PI_2,
+        pitch: -0.6,
+    };
+    let mut entity = app.world_mut().entity_mut(miner);
+    entity.insert((GameMode::Creative, look));
+    entity.get_mut::<Body>().unwrap().teleport(feet);
+    entity.get_mut::<Mining>().unwrap().holding = true;
+    app.update();
+    // Aiming at it, so it's the gravestone that isn't mined.
+    let content = fixture().clone();
+    let target = app
+        .world_mut()
+        .run_system_once(
+            move |players: Query<defaria_core::player::Eyes>, voxels: Voxels| {
+                let eyes = players.get(miner).unwrap().transform();
+                defaria_core::block_edit::crosshair_target(&eyes, &content, &voxels)
+            },
+        )
+        .unwrap();
+    assert_eq!(target.map(|hit| hit.block), Some(GRAVE));
+    for _ in 0..200 {
+        app.update();
+    }
+    assert_eq!(get(&mut app, GRAVE), fixture().grave());
+}
+
+mod spot {
+    use super::*;
+
+    #[test]
+    fn on_the_ground_below_through_air_and_fluid() {
+        let mut app = app(None);
+        let content = fixture().clone();
+        let at = |app: &mut App, feet: IVec3| {
+            let content = content.clone();
+            app.world_mut()
+                .run_system_once(move |voxels: Voxels| grave_spot(&content, &voxels, feet))
+                .unwrap()
+        };
+        assert_eq!(at(&mut app, GRAVE + IVec3::Y * 10), Some(GRAVE));
+        assert_eq!(at(&mut app, GRAVE), Some(GRAVE));
+        // Water from the floor up: it sinks to the floor.
+        let water = block("water");
+        set(
+            &mut app,
+            &(FLOOR + 1..FLOOR + 6)
+                .map(|y| (IVec3::new(8, y, 8), water))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(at(&mut app, GRAVE + IVec3::Y * 4), Some(GRAVE));
+        // Died inside the floor: on it.
+        assert_eq!(at(&mut app, GRAVE - IVec3::Y), Some(GRAVE));
+    }
+
+    #[test]
+    fn with_no_ground_near_where_they_died() {
+        let mut app = app(None);
+        let content = fixture().clone();
+        // Nothing under the column down to the bottom of what's loaded.
+        let mut y = FLOOR;
+        let mut column = vec![];
+        while get(&mut app, IVec3::new(8, y, 8)).is_some() {
+            column.push((IVec3::new(8, y, 8), BlockState::AIR));
+            y -= 1;
+        }
+        set(&mut app, &column);
+        let feet = IVec3::new(8, 50, 8);
+        let spot = app
+            .world_mut()
+            .run_system_once(move |voxels: Voxels| grave_spot(&content, &voxels, feet))
+            .unwrap();
+        assert_eq!(spot, Some(feet));
+    }
+}

@@ -53,7 +53,7 @@ use defaria_core::{
     content::{BlockState, Content, ItemState},
     hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, ItemStack, model::ItemData},
-    machine::{Tank, Tanks, has_screen},
+    machine::{Tank, Tanks},
     use_action::{UseAction, UseStep},
     world::Voxels,
 };
@@ -371,7 +371,7 @@ fn use_container(
             use_on_tanks(&content, inventory, item, capacity, &mut tanks, pour_only)
         } else {
             let usable = |state| {
-                content.machine(state).is_some_and(has_screen)
+                content.opens_on_use(state)
                     || scripts
                         .as_ref()
                         .is_some_and(|scripts| scripts.is_usable(&content, state))

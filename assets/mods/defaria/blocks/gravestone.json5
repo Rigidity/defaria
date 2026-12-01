@@ -1,0 +1,15 @@
+// Where a survival player dies, holding everything they carried until
+// someone takes it all back (right click), then gone. It can't be
+// mined, and has no item. Placeholder look, from the stone image in
+// pale gray, until it has art of its own.
+{
+  name: "Gravestone",
+  description: "Holds what someone carried when they died",
+  model: "gravestone",
+  textures: { all: "gravestone" },
+  grave: true,
+  item: false,
+  // Never mined (it goes once emptied), but as heavy and hard as stone.
+  hardness: 1.5,
+  weight: 2600,
+}

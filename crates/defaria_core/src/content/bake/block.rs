@@ -208,12 +208,17 @@ pub(super) fn add_block(
         connections,
         corners,
         // A machine keeps what it holds in its block entity, and a conduit
-        // what it carries; a chunk loader's says where it is.
+        // what it carries; a chunk loader's says where it is, and a
+        // gravestone's holds what it holds.
         block_entity: block.block_entity.clone().or_else(|| {
-            (block.machine.is_some() || block.conduit.is_some() || block.loads_chunks.is_some())
+            (block.machine.is_some()
+                || block.conduit.is_some()
+                || block.loads_chunks.is_some()
+                || block.grave)
                 .then(default)
         }),
         loads_chunks,
+        grave: block.grave,
         script,
         // Filled in once every block is in, as it names other blocks.
         support: None,
