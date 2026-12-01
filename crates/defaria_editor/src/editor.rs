@@ -771,29 +771,29 @@ impl Editor {
                 );
             }
             let doc = self.docs.get_mut(&reference.file).unwrap();
+            // Its redo is kept: the rewrite below renames it too.
+            let redo = std::mem::take(&mut doc.redo);
             let text = reference.renamed(new_name, &namespace);
-            if reference.key {
-                doc.edit(|value| value.rename(&reference.path, &text))?;
+            let done = if reference.key {
+                doc.edit(|value| value.rename(&reference.path, &text))
             } else {
-                doc.edit(|value| value.set(&reference.path, Json::String(text)))?;
-            }
+                doc.edit(|value| value.set(&reference.path, Json::String(text)))
+            };
+            doc.redo = redo;
+            done?;
             if !touched.contains(&reference.file) {
                 touched.push(reference.file.clone());
             }
         }
         // Every open file's history is renamed too, so undo or redo never
         // brings the old name back, though the file names it no more.
-        let mut schemas: BTreeMap<String, Option<(schemars::Schema, String)>> = BTreeMap::new();
         for (doc_file, doc) in self.docs.iter_mut() {
             if doc.undo.is_empty() && doc.redo.is_empty() {
                 continue;
             }
-            let key = format!("{:?}/{}", doc_file.kind(), doc_file.path);
-            let Some((schema, resolve_in)) = schemas
-                .entry(key)
-                .or_insert_with(|| index.reading(doc_file))
-                .as_ref()
-            else {
+            // Each file read as its own mod's (or a patch as the patched
+            // mod's): two mods' files at one path name different things.
+            let Some((schema, resolve_in)) = index.reading(doc_file) else {
                 continue;
             };
             for snapshot in doc.undo.iter_mut().chain(doc.redo.iter_mut()) {
@@ -801,7 +801,7 @@ impl Editor {
                 for reference in found.iter().rev() {
                     // By what it resolves to, as the index files uses: an
                     // item field naming a block is a use of the block.
-                    let names_it = index.resolve(reference.kind, reference.name(), resolve_in)
+                    let names_it = index.resolve(reference.kind, reference.name(), &resolve_in)
                         == crate::refs::Resolved::Found(file.clone());
                     if !names_it {
                         continue;
@@ -823,9 +823,9 @@ impl Editor {
                     }
                 }
             }
-            // The rename's own rewrite isn't a step to undo: it's in the
-            // history already.
-            if doc.undo.last() == doc.value.as_ref().ok() {
+            // The rename's own rewrites aren't steps to undo (one a
+            // reference): they're in the history already.
+            while doc.undo.last().is_some() && doc.undo.last() == doc.value.as_ref().ok() {
                 doc.undo.pop();
             }
         }
@@ -1102,6 +1102,11 @@ mod tests {
         let stone = FileRef::new("fixture", "blocks/stone.json5");
         editor.rename(&stone, "rock").unwrap();
         editor.open(&kit_file).unwrap();
+        // The kit named stone twice: neither rewrite is a step to undo,
+        // only the two sets before.
+        assert!(editor.undo() && editor.undo() && !editor.undo());
+        editor.redo();
+        editor.redo();
         while editor.undo() {
             let value = editor.docs[&kit_file].value.clone().unwrap();
             let text = crate::write::to_json5(&value);
@@ -1239,6 +1244,49 @@ mod tests {
         assert!(!history.can_undo(), "the rewrite isn't a step of its own");
         let errors = crate::check::check(&editor.project, &[]);
         assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Another mod's file at the same path names its own mod's things:
+    /// renaming one mod's block leaves the other's history as it was.
+    #[test]
+    fn renaming_leaves_other_mods_names_alone() {
+        let root = test_mods("rename-other-mod");
+        let zzz = root.join("zzz");
+        fs::create_dir_all(zzz.join("blocks")).unwrap();
+        fs::create_dir_all(zzz.join("kits")).unwrap();
+        fs::write(zzz.join("mod.json5"), r#"{ id: "zzz", name: "Zzz" }"#).unwrap();
+        fs::write(
+            zzz.join("blocks/stone.json5"),
+            r#"{ model: "fixture:cube", textures: { all: { texture: "fixture:stone" } } }"#,
+        )
+        .unwrap();
+        fs::write(
+            zzz.join("kits/kit.json5"),
+            r#"{ hotbar: [{ item: "stone", count: 1 }] }"#,
+        )
+        .unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        editor
+            .open(&FileRef::new("fixture", "kits/kit.json5"))
+            .unwrap();
+        let theirs = FileRef::new("zzz", "kits/kit.json5");
+        editor.open(&theirs).unwrap();
+        editor
+            .set(&parse_path(".hotbar[0].count"), Json::parse("2").unwrap())
+            .unwrap();
+        editor.save(&theirs).unwrap();
+        editor
+            .rename(&FileRef::new("fixture", "blocks/stone.json5"), "rock")
+            .unwrap();
+        editor.open(&theirs).unwrap();
+        assert!(editor.undo());
+        let item = editor.docs[&theirs]
+            .value
+            .as_ref()
+            .unwrap()
+            .at(&parse_path(".hotbar[0].item"));
+        assert_eq!(item, Some(&Json::String("stone".into())));
         fs::remove_dir_all(root).unwrap();
     }
 
