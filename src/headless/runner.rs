@@ -513,6 +513,7 @@ fn take_replies(
                 | ServerCommand::Time(_)
                 | ServerCommand::Health(_)
                 | ServerCommand::Stat { .. }
+                | ServerCommand::Mod { .. }
         );
         if reports {
             println!("[frame {frame}] {}", reply.text);

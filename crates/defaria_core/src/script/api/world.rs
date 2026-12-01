@@ -217,6 +217,12 @@ pub(crate) fn add_lazy_globals(lua: &Lua, globals: &Table) -> mlua::Result<()> {
     globals.set_metatable(Some(meta))
 }
 
+/// Whether a hook is running in `lua` (rather than a script's top level
+/// as it loads).
+pub(crate) fn in_call(lua: &Lua) -> bool {
+    lua.app_data_ref::<CallWorld>().is_some()
+}
+
 /// The serial of the call running in `lua`, for a new handle.
 pub fn current_serial(lua: &Lua) -> u64 {
     lua.app_data_ref::<CallSerial>()

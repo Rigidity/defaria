@@ -177,7 +177,8 @@ changes.
    as a chunk loader does) and `player-light` (a light in the
    player's hand, apart from the item it holds, whose block's light
    the hand gives off too) and `light` (a dynamic light anywhere, to
-   see its shadows from elsewhere). `fill`, `pour`, `put`, `hotbar`, `give`,
+   see its shadows from elsewhere) and `command <line>` (any server
+   command, a mod's own too). `fill`, `pour`, `put`, `hotbar`, `give`,
    `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `health` and `stat` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as

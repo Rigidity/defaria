@@ -18,6 +18,7 @@
 //! simulation (messages aside, which are taken as they arrive).
 
 pub mod api;
+pub mod command;
 pub mod hooks;
 pub mod machine;
 pub mod main;
@@ -43,6 +44,7 @@ impl Plugin for ScriptPlugin {
         storage::plugin(app);
         api::plugin(app);
         main::plugin(app);
+        command::plugin(app);
         using::plugin(app);
         message::plugin(app);
     }

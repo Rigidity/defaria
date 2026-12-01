@@ -147,7 +147,14 @@ pub fn run(world: &mut World, source: Source, line: &str) -> CommandReply {
         if !listed(world, source) && !take_allowance(world, source) {
             return slow_down();
         }
-        let needs_operator = parsed.as_ref().is_ok_and(|command| !command.open_to_all());
+        let needs_operator = match &parsed {
+            // A mod's says; one there's no such command for is answered so.
+            Ok(ServerCommand::Mod { name, .. }) => {
+                crate::script::command::find(world, name).is_some_and(|command| command.ops)
+            }
+            Ok(command) => !command.open_to_all(),
+            Err(_) => false,
+        };
         // Read again for every command an operator's needed for, so a
         // name taken out of the file by hand counts at once.
         if needs_operator && (refresh_operators(world).is_err() || !listed(world, source)) {
@@ -378,7 +385,14 @@ fn execute(
             "stopping the server".into()
         }
         ServerCommand::List => list(world, source),
-        ServerCommand::Help => HELP.into(),
+        ServerCommand::Help => crate::script::command::help(world),
+        ServerCommand::Mod { name, args } => {
+            let player = match source {
+                Source::Console => None,
+                Source::Player(entity) => Some(entity),
+            };
+            return crate::script::command::run(world, player, name, args);
+        }
         ServerCommand::Say(text) => {
             let from = match source {
                 Source::Console => "Server".into(),

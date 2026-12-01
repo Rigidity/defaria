@@ -70,7 +70,7 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 /// What a player's parts are, to make their [`PlayerView`].
-type Body = (
+pub(super) type Body = (
     Option<&'static PlayerId>,
     Option<(&'static Transform, &'static Player, &'static Look)>,
     Option<&'static GameMode>,

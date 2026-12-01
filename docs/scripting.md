@@ -427,6 +427,40 @@ main scripts define a hook, each runs, in the mods' load order; for
 first `false` drops the line. A main script that fails is disabled until
 the scripts reload.
 
+### Commands
+
+A mod's scripts can add server commands, typed by players after `/`, at
+a dedicated server's console and by headless scenarios (`command <line>`)
+alike. Register them as the script loads, at its top level (its main
+script is the natural place):
+
+```lua
+-- scripts/rules.luau
+commands.register("kit", "<item>", function(player, args)
+	if player == nil then
+		return false, "the console has no inventory"
+	end
+	local given = player:give(args[1] or "defaria:torch", 8)
+	return "gave " .. given
+end)
+
+commands.register("rules", "", function(player, args)
+	return "no shouting; falls hurt half as much"
+end, { ops = false })
+```
+
+| | |
+|---|---|
+| `commands.register(name, usage, run, options?)` | Adds command `name` (1 to 32 lowercase letters, digits and `-`), described for `help` by `usage`. `run(player, args)` gets who ran it (a [player](#players-and-items), or nil from the console) and the words after the name, a list of strings. It returns the answer: text (or nothing) for success, or `false` and why to refuse. Only operators may run it, unless `options` says `{ ops = false }`. |
+
+A name the engine's commands have, or one a mod that loaded earlier
+registered, is an error, logged as the scripts load, naming both; the
+later one is left out. Registering in a hook (rather than as the script
+loads) is an error. A command that fails is answered with the error, and
+is off for whoever ran it (that player, or the console) until the
+scripts reload or they leave. On a client, `commands.register` does
+nothing. `help` lists the mods' commands after the engine's.
+
 A client's scripts have no main script: on a client, `main` loads like
 any other script and gets no hooks (a client's own are [below](#the-client)).
 
@@ -708,6 +742,10 @@ runtime.call_scoped(caller, script, "on_tick", |lua, scope, hook| {
     call.run(lua, scope, hook, |lua, _content| Ok((BlockRef::create(lua, pos)?, machine)))
 })
 ```
+
+The commands scripts register are `ScriptRuntime::commands`, run with
+`ScriptRuntime::call_command` (`defaria_server::script::command`, which
+`defaria_server::command` runs a `ServerCommand::Mod` through).
 
 `ScriptIndex` says which blocks and items have scripts and which hooks
 they define, rebuilt when the scripts reload. Scheduled ticks are in

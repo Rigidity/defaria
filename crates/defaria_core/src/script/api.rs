@@ -20,4 +20,4 @@ pub use world::{
     ChunkReader, Op, ScriptMod, WorldView, call_read_only, current_serial, read, state_table,
     with_world, world_op,
 };
-pub(crate) use world::{add_lazy_globals, world_table};
+pub(crate) use world::{add_lazy_globals, in_call, world_table};
