@@ -1628,7 +1628,11 @@ those hidden behind hills or under the ground (#325).
 of its faces see each other through open voxels, worked out when its
 blocks change), and a walk from the camera's chunk through them that
 never steps back against a direction it's taken; chunks it doesn't
-reach are hidden. Bevy's GPU occlusion culling was not tried: it culls
+reach are hidden; a chunk entered again through another face is walked
+on from that one too. The walk runs over a dense grid of the loaded
+chunks, at once when the camera changes chunk or chunks open or close,
+and at most 10 frames after chunks load or unload (about 0.5 ms a frame
+while streaming in flight, at most 1.4). Bevy's GPU occlusion culling was not tried: it culls
 against a depth prepass, and the chunk material has none (Bevy's
 prepass shader can't read the packed vertices, so it would need a
 prepass shader of our own), and it saves only the GPU's drawing, not

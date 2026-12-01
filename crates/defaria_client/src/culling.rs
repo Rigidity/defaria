@@ -13,7 +13,12 @@
 //! a chunk through one face, on out of it through each face that face
 //! sees, and never back the way it's come (a step against any direction
 //! taken on the way is dropped, which keeps the walk from going round
-//! behind walls). A chunk the walk doesn't reach is hidden
+//! behind walls). A chunk entered again through another face is walked on
+//! from that one too: every way in counts, not just the first. The walk
+//! runs over a grid of the loaded chunks, indexed directly. Chunks that
+//! load or unload are walked again at most [`LOADS_WAIT_FRAMES`] later
+//! (one that loads is shown meanwhile), since streaming loads chunks
+//! most frames. A chunk the walk doesn't reach is hidden
 //! ([`Visibility::Hidden`]), its see-through parts with it.
 //!
 //! That's conservative where it matters: a chunk is only hidden when no
@@ -31,12 +36,12 @@
 
 use std::collections::VecDeque;
 
-use bevy::{platform::collections::HashSet, prelude::*};
+use bevy::prelude::*;
 
 use crate::fly_camera::FlyCamera;
 use defaria_core::{
     content::Content,
-    world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap},
+    world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkCoord},
 };
 
 pub struct ChunkCullingPlugin;
@@ -50,6 +55,8 @@ impl Plugin for ChunkCullingPlugin {
                 PostUpdate,
                 (find_openings, cull_hidden_chunks)
                     .chain()
+                    // From where the camera is this frame.
+                    .after(bevy::transform::TransformSystems::Propagate)
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             );
     }
@@ -174,17 +181,24 @@ fn find_openings(
     }
 }
 
+/// How many frames chunks loading or unloading wait to be walked again,
+/// at most: a chunk that loads is shown until then, and streaming loads
+/// chunks most frames, where walking every frame would cost a couple of
+/// milliseconds each.
+const LOADS_WAIT_FRAMES: u32 = 10;
+
 /// Hides the chunks the camera can't see into through open voxels, and
-/// shows the rest (see the module docs), when the camera has moved into
-/// another chunk or chunks have changed.
+/// shows the rest (see the module docs): at once when the camera has
+/// moved into another chunk or chunks have opened or closed, and
+/// [`LOADS_WAIT_FRAMES`] after chunks load or unload.
 fn cull_hidden_chunks(
     camera: Option<Single<&GlobalTransform, With<FlyCamera>>>,
-    map: Res<ChunkMap>,
-    changed: Query<(), Or<(Changed<ChunkOpenings>, Added<Chunk>)>>,
+    opened: Query<(), Changed<ChunkOpenings>>,
+    added: Query<(), Added<Chunk>>,
     mut removed: RemovedComponents<Chunk>,
-    openings: Query<&ChunkOpenings>,
-    mut chunks: Query<(&ChunkCoord, &mut Visibility), With<Chunk>>,
+    mut chunks: Query<(&ChunkCoord, Option<&ChunkOpenings>, &mut Visibility), With<Chunk>>,
     mut last: Local<Option<IVec3>>,
+    mut loads_waiting: Local<Option<u32>>,
     mut stats: ResMut<CullingStats>,
 ) {
     let Some(camera) = camera else {
@@ -193,18 +207,28 @@ fn cull_hidden_chunks(
     let eye = ChunkCoord::split(camera.translation().floor().as_ivec3())
         .0
         .0;
-    let removed = removed.read().count() > 0;
-    if *last == Some(eye) && changed.is_empty() && !removed {
+    if !added.is_empty() || removed.read().count() > 0 {
+        loads_waiting.get_or_insert(0);
+    }
+    let loads_due = loads_waiting.is_some_and(|frames| frames >= LOADS_WAIT_FRAMES);
+    if *last == Some(eye) && opened.is_empty() && !loads_due {
+        if let Some(frames) = &mut *loads_waiting {
+            *frames += 1;
+        }
         return;
     }
     *last = Some(eye);
-    let reached = reach(eye, |coord| {
-        let entity = map.get(ChunkCoord(coord))?;
-        Some(openings.get(entity).copied().unwrap_or(ChunkOpenings::OPEN))
-    });
+    *loads_waiting = None;
+    let grid =
+        Grid::of(chunks.iter().map(|(coord, openings, _)| {
+            (coord.0, openings.copied().unwrap_or(ChunkOpenings::OPEN))
+        }));
+    let reached = grid.reach(eye);
     let mut hidden = 0;
-    for (coord, mut visibility) in &mut chunks {
-        let shown = if reached.contains(&coord.0) {
+    let mut count = 0;
+    for (coord, _, mut visibility) in &mut chunks {
+        let shown = if reached.get(coord.0) {
+            count += 1;
             Visibility::Inherited
         } else {
             hidden += 1;
@@ -213,51 +237,154 @@ fn cull_hidden_chunks(
         visibility.set_if_neq(shown);
     }
     *stats = CullingStats {
-        reached: reached.len(),
+        reached: count,
         hidden,
     };
 }
 
-/// The chunks a walk from the chunk at `eye` reaches through open faces
-/// (see the module docs). `openings` gives a loaded chunk's openings, and
-/// `None` for a chunk that isn't loaded, which the walk doesn't enter.
-/// The eye's own chunk is reached and open throughout, whatever it holds,
-/// so the camera in a wall still sees out.
-pub fn reach(eye: IVec3, openings: impl Fn(IVec3) -> Option<ChunkOpenings>) -> HashSet<IVec3> {
-    let mut reached = HashSet::new();
-    reached.insert(eye);
-    // Each chunk with the face it was entered by (none for the eye's) and
-    // the directions taken to get there.
-    let mut queue = VecDeque::from([(eye, None::<usize>, 0u8)]);
-    while let Some((coord, entered, taken)) = queue.pop_front() {
-        let open = match entered {
-            None => ChunkOpenings::OPEN,
-            Some(_) => openings(coord).unwrap_or(ChunkOpenings::CLOSED),
+/// The loaded chunks' openings in a box around them, indexed directly.
+pub struct Grid {
+    min: IVec3,
+    size: IVec3,
+    /// Each chunk's openings, or `None` where none is loaded.
+    cells: Vec<Option<ChunkOpenings>>,
+}
+
+/// Which chunks of a [`Grid`] a walk reached.
+pub struct Reached<'a> {
+    grid: &'a Grid,
+    /// The faces each chunk was entered by (bit 6 for the eye's).
+    entered: Vec<u8>,
+}
+
+impl Reached<'_> {
+    /// Whether the walk reached the chunk at `coord`.
+    pub fn get(&self, coord: IVec3) -> bool {
+        self.grid.index(coord).is_some_and(|i| self.entered[i] != 0)
+    }
+
+    /// How many chunks it reached.
+    pub fn len(&self) -> usize {
+        self.entered.iter().filter(|&&e| e != 0).count()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl Grid {
+    /// The grid of `chunks`, each a coordinate and its openings.
+    pub fn of(chunks: impl Iterator<Item = (IVec3, ChunkOpenings)> + Clone) -> Self {
+        let (mut min, mut max) = (IVec3::MAX, IVec3::MIN);
+        for (coord, _) in chunks.clone() {
+            (min, max) = (min.min(coord), max.max(coord));
+        }
+        if min.x > max.x {
+            return Self {
+                min: IVec3::ZERO,
+                size: IVec3::ZERO,
+                cells: Vec::new(),
+            };
+        }
+        let size = max - min + IVec3::ONE;
+        let mut grid = Self {
+            min,
+            size,
+            cells: vec![None; size.element_product() as usize],
         };
-        for (face, step) in FACES.iter().enumerate() {
-            // Never back against a direction already taken.
-            if taken & (1 << opposite(face)) != 0 {
-                continue;
+        for (coord, openings) in chunks {
+            let i = grid.index(coord).expect("inside the box");
+            grid.cells[i] = Some(openings);
+        }
+        grid
+    }
+
+    fn index(&self, coord: IVec3) -> Option<usize> {
+        let at = coord - self.min;
+        if at.cmplt(IVec3::ZERO).any() || at.cmpge(self.size).any() {
+            return None;
+        }
+        Some((at.x + self.size.x * (at.y + self.size.y * at.z)) as usize)
+    }
+
+    /// The chunks a walk from the chunk at `eye` reaches through open
+    /// faces (see the module docs). It doesn't enter chunks that aren't
+    /// loaded. The eye's own chunk is reached and open throughout, whatever
+    /// it holds, so the camera in a wall still sees out. A chunk reached
+    /// again through another face is walked on from that face too, so
+    /// every way into it counts, not just the first.
+    pub fn reach(&self, eye: IVec3) -> Reached<'_> {
+        let mut entered = vec![0u8; self.cells.len()];
+        let mut queue = VecDeque::new();
+        if let Some(i) = self.index(eye) {
+            entered[i] = 1 << 6;
+        }
+        // Each step: the chunk, the face it was entered by (none for the
+        // eye's) and the directions taken to get there.
+        queue.push_back((eye, None::<usize>, 0u8));
+        while let Some((coord, by, taken)) = queue.pop_front() {
+            let open = match by {
+                None => ChunkOpenings::OPEN,
+                Some(_) => self
+                    .index(coord)
+                    .and_then(|i| self.cells[i])
+                    .unwrap_or(ChunkOpenings::CLOSED),
+            };
+            for (face, step) in FACES.iter().enumerate() {
+                // Never back against a direction already taken.
+                if taken & (1 << opposite(face)) != 0 {
+                    continue;
+                }
+                if let Some(by) = by
+                    && !open.connects(by, face)
+                {
+                    continue;
+                }
+                let next = coord + *step;
+                let Some(i) = self.index(next) else {
+                    continue;
+                };
+                let into = opposite(face);
+                if self.cells[i].is_none()
+                    || entered[i] & (1 << into) != 0
+                    || entered[i] & (1 << 6) != 0
+                {
+                    continue;
+                }
+                entered[i] |= 1 << into;
+                queue.push_back((next, Some(into), taken | 1 << face));
             }
-            if let Some(entered) = entered
-                && !open.connects(entered, face)
-            {
-                continue;
-            }
-            let next = coord + *step;
-            if reached.contains(&next) || openings(next).is_none() {
-                continue;
-            }
-            reached.insert(next);
-            queue.push_back((next, Some(opposite(face)), taken | 1 << face));
+        }
+        Reached {
+            grid: self,
+            entered,
         }
     }
-    reached
+}
+
+/// [`Grid::reach`] from `eye`, with `openings` giving each loaded chunk's
+/// openings in the box from `min` to `max`, for tests.
+#[cfg(test)]
+fn reach(
+    eye: IVec3,
+    openings: impl Fn(IVec3) -> Option<ChunkOpenings>,
+) -> bevy::platform::collections::HashSet<IVec3> {
+    let (min, max) = (IVec3::splat(-2), IVec3::splat(12));
+    let coords: Vec<IVec3> = (min.z..=max.z)
+        .flat_map(|z| {
+            (min.y..=max.y).flat_map(move |y| (min.x..=max.x).map(move |x| IVec3::new(x, y, z)))
+        })
+        .collect();
+    let grid = Grid::of(coords.iter().filter_map(|&c| Some((c, openings(c)?))));
+    let reached = grid.reach(eye);
+    coords.into_iter().filter(|&c| reached.get(c)).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::platform::collections::HashSet;
     use defaria_core::content::{BlockState, block, fixture};
 
     fn open(state: BlockState) -> bool {
@@ -376,6 +503,38 @@ mod tests {
         // Not back through the hole the other way: the eye's side is all
         // reached directly anyway.
         assert!(reached.contains(&IVec3::new(0, 0, 0)));
+    }
+
+    /// A chunk reached first through a face that leads nowhere is still
+    /// walked on from a second way in: here the chunk diagonally above has
+    /// a floor across it, closed from below, but open from the side to the
+    /// chunk beyond.
+    #[test]
+    fn every_way_into_a_chunk_counts() {
+        let floor = IVec3::new(1, 1, 0);
+        let beyond = IVec3::new(2, 1, 0);
+        // The floor chunk sees between every face but its bottom.
+        let mut sides = 0u16;
+        for a in 0..6 {
+            for b in a + 1..6 {
+                if a != 2 && b != 2 {
+                    sides |= ChunkOpenings::bit(a, b);
+                }
+            }
+        }
+        let openings = move |c: IVec3| {
+            if c.cmplt(IVec3::ZERO).any() || c.cmpgt(IVec3::new(3, 1, 0)).any() {
+                return None;
+            }
+            Some(match c {
+                c if c == floor => ChunkOpenings(sides),
+                c if c == IVec3::new(2, 0, 0) || c == IVec3::new(3, 0, 0) => ChunkOpenings::CLOSED,
+                _ => ChunkOpenings::OPEN,
+            })
+        };
+        let reached = reach(IVec3::ZERO, openings);
+        assert!(reached.contains(&beyond), "{reached:?}");
+        assert!(reached.contains(&IVec3::new(3, 1, 0)), "{reached:?}");
     }
 
     /// Through the systems: a camera in open air with a solid wall of
