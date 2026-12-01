@@ -15,6 +15,9 @@ content-check = "run -- content-check"
 # Write the JSON Schema of every kind of mod file (target/schemas).
 # Usage: cargo content-schema [FOLDER]
 content-schema = "run -- content-schema"
+# The content editor, in its own window, or headless from a script.
+# Usage: cargo editor [--mods FOLDER] [--headless SCRIPT]
+editor = "run -- editor"
 # Every test but the end-to-end ones that play the whole game (those in
 # src/headless/tests/ and the headless commands' own), which CI runs.
 # The check that every scenario parses stays in. Needs cargo-nextest.

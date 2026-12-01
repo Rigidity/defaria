@@ -1,0 +1,24 @@
+# JSON5 typed that doesn't read is kept as a draft: unsaved and checked,
+# kept across the tabs, and dropped by Revert, which shows the file again.
+# Run: cargo editor --headless scenarios/editor/drafts.txt
+wait 3
+open defaria/blocks/stone.json5
+tab json5
+wait 2
+click 600 300   # in the text
+type ,, oops
+wait 2
+errors some
+screenshot target/scenarios/editor/drafts/typed.png
+wait 1
+tab form
+wait 2
+screenshot target/scenarios/editor/drafts/form.png
+wait 1
+tab json5
+wait 2
+errors some
+click 449 64    # Revert
+wait 3
+errors 0
+screenshot target/scenarios/editor/drafts/reverted.png

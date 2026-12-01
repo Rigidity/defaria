@@ -21,6 +21,11 @@ manifests), made from the same types the loader reads, with the
 descriptions below; editors that read schemas can complete and check
 mod files with them.
 
+`cargo editor` opens the content editor: every mod's files listed by
+kind, each shown as a form made from its schema (what a field means is
+its label's hover text), checked by the game's loader as it's edited.
+Saving writes the file in one style, without its comments.
+
 ## A mod folder
 
 ```text

@@ -1,0 +1,236 @@
+//! `defaria editor` (`cargo editor`): the content editor, in a window of
+//! its own, or headless from a script.
+//!
+//! ```text
+//! defaria editor [--mods FOLDER] [--headless SCRIPT] [--no-render] [--size WxH]
+//! ```
+//!
+//! `--mods` is a folder of `assets/` (`test-mods`) or an absolute path,
+//! as for the game; it edits `assets/mods` without it. A headless run
+//! edits a copy of the folder in the temporary folder, and prints where.
+
+use std::{path::PathBuf, time::Duration};
+
+use bevy::{
+    app::ScheduleRunnerPlugin,
+    prelude::*,
+    winit::{UpdateMode, WinitSettings},
+};
+use defaria_core::content::{MODS_DIR, assets_dir};
+use defaria_editor::{
+    EditorPlugin,
+    headless::{EditorScript, EditorScriptPlugin, copy_folder},
+};
+
+use crate::headless;
+
+/// Runs the editor with `args` (those after `editor`).
+pub fn run(args: &[String]) -> AppExit {
+    let mut mods = MODS_DIR.to_string();
+    let mut script = None;
+    let mut rendering = true;
+    let mut size = UVec2::new(1280, 800);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--mods" => mods = args.next().cloned().unwrap_or_default(),
+            "--headless" => script = args.next().map(PathBuf::from),
+            "--no-render" => rendering = false,
+            "--size" => {
+                let parsed = args.next().and_then(|text| {
+                    let (w, h) = text.split_once('x')?;
+                    Some(UVec2::new(w.parse().ok()?, h.parse().ok()?))
+                });
+                match parsed {
+                    Some(parsed) => size = parsed,
+                    None => return usage(),
+                }
+            }
+            _ => return usage(),
+        }
+    }
+    let folder = assets_dir().join(&mods);
+    if !folder.is_dir() {
+        eprintln!("error: no mods folder at {}", folder.display());
+        return AppExit::error();
+    }
+    let mut app = App::new();
+    match script {
+        Some(path) => {
+            let script = match EditorScript::load(&path) {
+                Ok(script) => script,
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    return AppExit::error();
+                }
+            };
+            // Always a folder of our own in the temporary folder, whatever
+            // `--mods` names (an absolute path would replace it in a join).
+            let copy = std::env::temp_dir().join(format!("defaria-editor-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&copy);
+            let mods_copy = copy.join("mods");
+            if let Err(error) = copy_folder(&folder, &mods_copy) {
+                eprintln!("error: can't copy the mods: {error}");
+                return AppExit::error();
+            }
+            println!(
+                "editing a copy of {} in {}",
+                folder.display(),
+                copy.display()
+            );
+            app.add_plugins((
+                headless::sized_plugins(rendering, size),
+                ScheduleRunnerPlugin::run_loop(Duration::ZERO),
+                EditorPlugin { mods: mods_copy },
+                EditorScriptPlugin { script, rendering },
+            ));
+            let exit = app.run();
+            let _ = std::fs::remove_dir_all(copy);
+            exit
+        }
+        None => {
+            app.add_plugins(DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Defaria Editor".into(),
+                    resolution: (size.x, size.y).into(),
+                    ..default()
+                }),
+                // The editor asks about unsaved changes first.
+                close_when_requested: false,
+                ..default()
+            }))
+            // Redraw on input, and otherwise only now and then (for the
+            // loader's check, and files changed elsewhere), not every frame.
+            .insert_resource(WinitSettings {
+                focused_mode: UpdateMode::reactive(Duration::from_millis(250)),
+                unfocused_mode: UpdateMode::reactive_low_power(Duration::from_secs(1)),
+            })
+            .add_plugins(EditorPlugin { mods: folder });
+            app.run()
+        }
+    }
+}
+
+fn usage() -> AppExit {
+    eprintln!("usage: editor [--mods FOLDER] [--headless SCRIPT] [--no-render] [--size WxH]");
+    AppExit::error()
+}
+
+#[cfg(test)]
+mod tests {
+    use defaria_core::content::TEST_MODS_DIR;
+
+    use super::*;
+
+    #[test]
+    fn every_editor_scenario_parses() {
+        let mut parsed = 0;
+        for entry in std::fs::read_dir("scenarios/editor").unwrap() {
+            let path = entry.unwrap().path();
+            EditorScript::load(&path).unwrap();
+            parsed += 1;
+        }
+        assert!(parsed > 0);
+    }
+
+    /// A copy of the test mods in the temporary folder, named for `test`.
+    fn test_mods_copy(test: &str) -> PathBuf {
+        let copy =
+            std::env::temp_dir().join(format!("defaria-editor-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&copy);
+        copy_folder(&assets_dir().join(TEST_MODS_DIR), &copy).unwrap();
+        copy
+    }
+
+    /// Plays `script` in the editor, with no GPU, on the mods in `mods`.
+    fn play(mods: &std::path::Path, script: &str) -> AppExit {
+        let script = EditorScript::parse(script).unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            headless::default_plugins(false),
+            EditorPlugin {
+                mods: mods.to_path_buf(),
+            },
+            EditorScriptPlugin {
+                script,
+                rendering: false,
+            },
+        ));
+        app.finish();
+        app.cleanup();
+        // Bounded by time, not frames: frames run as fast as they can
+        // while the loader's check runs beside them, which takes longer
+        // on a busy machine.
+        let start = std::time::Instant::now();
+        loop {
+            app.update();
+            if let Some(exit) = app.should_exit() {
+                return exit;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the script never ended"
+            );
+        }
+    }
+
+    /// An edit checks clean, a broken one doesn't, and a save writes the
+    /// file.
+    #[test]
+    fn a_script_edits_checks_and_saves() {
+        let copy = test_mods_copy("saves");
+        let exit = play(
+            &copy,
+            "wait 2
+            open fixture/materials/coal.json5
+            errors 0
+            set .hardness 3.5
+            save
+            set .palette \"not a list\"
+            errors some
+            undo
+            errors 0
+            click 80 119
+            wait 2",
+        );
+        assert_eq!(exit, AppExit::Success);
+        let saved = std::fs::read_to_string(copy.join("fixture/materials/coal.json5")).unwrap();
+        assert!(saved.contains("hardness: 3.5,"), "{saved}");
+        std::fs::remove_dir_all(copy).unwrap();
+    }
+
+    /// The commands scenarios check with fail the run when they don't hold.
+    #[test]
+    fn failed_checks_fail_the_script() {
+        let copy = test_mods_copy("fails");
+        for script in [
+            "open fixture/materials/coal.json5\nerrors 1",
+            "open fixture/materials/coal.json5\nerrors some",
+            "open fixture/materials/no_such_file.json5",
+        ] {
+            assert_eq!(play(&copy, script), AppExit::error(), "{script}");
+        }
+        std::fs::remove_dir_all(copy).unwrap();
+    }
+
+    /// A headless run given a mods folder by its absolute path edits a
+    /// copy, leaving the folder as it was.
+    #[test]
+    fn an_absolute_mods_folder_is_copied_not_emptied() {
+        let copy = test_mods_copy("absolute");
+        let script = copy.with_extension("txt");
+        std::fs::write(&script, "wait 2\n").unwrap();
+        let args = [
+            "--mods",
+            copy.to_str().unwrap(),
+            "--headless",
+            script.to_str().unwrap(),
+            "--no-render",
+        ]
+        .map(String::from);
+        assert_eq!(run(&args), AppExit::Success);
+        assert!(copy.join("fixture/materials/coal.json5").is_file());
+        std::fs::remove_dir_all(copy).unwrap();
+        std::fs::remove_file(script).unwrap();
+    }
+}

@@ -1,0 +1,712 @@
+//! The editor's state, apart from how it's drawn: the mods folder, the
+//! files open in it, their undo histories, and saving. The UI and headless
+//! scripts both work through these methods.
+
+use std::{collections::BTreeMap, fs};
+
+use bevy::prelude::Resource;
+use defaria_core::content::{DefKind, check_name, load::MANIFEST, manifest_schema};
+use schemars::Schema;
+
+use crate::{
+    project::{FileKind, FileRef, Project},
+    schema::Node,
+    value::{Json, Step},
+    write,
+};
+
+/// Edits closer together than this, in seconds, undo as one (typing a
+/// word, dragging a number).
+pub const UNDO_GROUP: f64 = 0.75;
+
+/// A definition file or manifest, open in the editor.
+#[derive(Debug, Clone)]
+pub struct Document {
+    pub file: FileRef,
+    /// The text on disk, as last read or saved.
+    pub disk_text: String,
+    /// What it holds, or why it doesn't read.
+    pub value: Result<Json, String>,
+    /// What it held when last read or saved.
+    pub saved: Option<Json>,
+    /// Text typed in the JSON5 tab that doesn't read (yet): kept, and
+    /// checked, in place of `value` until it reads or is thrown away.
+    pub draft: Option<String>,
+    /// A draft undo threw away, which redo brings back.
+    undone_draft: Option<String>,
+    undo: Vec<Json>,
+    redo: Vec<Json>,
+    /// When it was last edited, to group edits for undo.
+    last_edit: Option<f64>,
+}
+
+impl Document {
+    fn read(file: FileRef, text: String) -> Document {
+        let value = Json::parse(&text);
+        Document {
+            file,
+            saved: value.as_ref().ok().cloned(),
+            value,
+            draft: None,
+            undone_draft: None,
+            disk_text: text,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+        }
+    }
+
+    /// Whether it has changes that aren't saved.
+    pub fn dirty(&self) -> bool {
+        self.draft.is_some() || self.value.as_ref().ok() != self.saved.as_ref()
+    }
+
+    /// Whether the file on disk has comments, which saving drops.
+    pub fn has_comments(&self) -> bool {
+        self.disk_text.contains("//") || self.disk_text.contains("/*")
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.draft.is_some() || !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.draft.is_none() && (!self.redo.is_empty() || self.undone_draft.is_some())
+    }
+
+    /// Keeps `text`, typed in the JSON5 tab, as its draft.
+    pub fn set_draft(&mut self, text: String) {
+        self.draft = Some(text);
+        self.undone_draft = None;
+    }
+
+    /// Throws away the changes and reads the file as it is on disk, as a
+    /// step undo can take back when what it threw away read.
+    pub fn revert(&mut self) {
+        self.draft = None;
+        self.undone_draft = None;
+        let read = Json::parse(&self.disk_text);
+        match (&self.value, &read) {
+            (Ok(value), Ok(disk)) if value != disk => {
+                self.undo.push(value.clone());
+                self.redo.clear();
+            }
+            (_, Err(_)) => {
+                self.undo.clear();
+                self.redo.clear();
+            }
+            _ => {}
+        }
+        self.saved = read.as_ref().ok().cloned();
+        self.value = read;
+        self.last_edit = None;
+    }
+
+    /// Records that its value changed from `before`, at `now` (seconds):
+    /// a new undo step, unless it's close enough to the last edit to be
+    /// part of it.
+    pub fn changed_from(&mut self, before: Json, now: f64) {
+        let grouped = self.last_edit.is_some_and(|last| now - last < UNDO_GROUP);
+        if !grouped {
+            self.undo.push(before);
+        }
+        self.redo.clear();
+        self.undone_draft = None;
+        self.last_edit = Some(now);
+    }
+
+    /// Changes its value with `edit`, as one undo step of its own.
+    pub fn edit(
+        &mut self,
+        edit: impl FnOnce(&mut Json) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.draft.is_some() {
+            return Err(format!(
+                "{} doesn't read: fix it or revert it first",
+                self.file
+            ));
+        }
+        let value = self.value.as_mut().map_err(|error| error.clone())?;
+        let before = value.clone();
+        edit(value)?;
+        if *value != before {
+            self.undo.push(before);
+            self.redo.clear();
+            self.undone_draft = None;
+            self.last_edit = None;
+        }
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> bool {
+        // A draft is the latest change: undoing throws it away, for redo
+        // to bring back.
+        if let Some(draft) = self.draft.take() {
+            self.undone_draft = Some(draft);
+            return true;
+        }
+        if self.undo.is_empty() || self.value.is_err() {
+            return false;
+        }
+        self.undone_draft = None;
+        let (Some(previous), Ok(value)) = (self.undo.pop(), self.value.as_mut()) else {
+            return false;
+        };
+        self.redo.push(std::mem::replace(value, previous));
+        self.last_edit = None;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if self.draft.is_some() {
+            return false;
+        }
+        if self.redo.is_empty()
+            && let Some(draft) = self.undone_draft.take()
+        {
+            self.draft = Some(draft);
+            return true;
+        }
+        if self.value.is_err() {
+            return false;
+        }
+        let (Some(next), Ok(value)) = (self.redo.pop(), self.value.as_mut()) else {
+            return false;
+        };
+        self.undo.push(std::mem::replace(value, next));
+        self.last_edit = None;
+        true
+    }
+
+    /// Its text as it would be saved: the draft if there is one, or the
+    /// text on disk if it doesn't read.
+    pub fn text(&self) -> String {
+        if let Some(draft) = &self.draft {
+            return draft.clone();
+        }
+        match &self.value {
+            Ok(value) => write::to_json5(value),
+            Err(_) => self.disk_text.clone(),
+        }
+    }
+}
+
+/// Refuses a name the engine keeps for itself: `health` is a stat the
+/// engine has, which `feeds` and the like name bare.
+pub fn reserved(kind: DefKind, name: &str) -> Result<(), String> {
+    if kind == DefKind::Stats && name == "health" {
+        return Err("`health` is the engine's own stat: give a mod's another name".into());
+    }
+    Ok(())
+}
+
+/// The editor.
+#[derive(Resource)]
+pub struct Editor {
+    pub project: Project,
+    pub docs: BTreeMap<FileRef, Document>,
+    /// The file shown.
+    pub open: Option<FileRef>,
+    /// Bumped by every change to what the files hold, saved or not, so the
+    /// loader's check knows when it's out of date.
+    pub generation: u64,
+    /// The last thing that happened worth telling, such as a failed save.
+    pub status: Option<String>,
+}
+
+impl Editor {
+    pub fn new(project: Project) -> Editor {
+        Editor {
+            project,
+            docs: BTreeMap::new(),
+            open: None,
+            generation: 0,
+            status: None,
+        }
+    }
+
+    /// The schema `file` is written in, if it's a form.
+    pub fn schema_of(file: &FileRef) -> Option<Schema> {
+        match file.kind() {
+            FileKind::Manifest => Some(manifest_schema()),
+            FileKind::Def(kind) => Some(kind.schema()),
+            _ => None,
+        }
+    }
+
+    /// Shows `file`, reading it if it isn't open yet.
+    pub fn open(&mut self, file: &FileRef) -> Result<(), String> {
+        if !self.project.contains(file) {
+            return Err(format!("no file {file}"));
+        }
+        if file.kind().is_form() && !self.docs.contains_key(file) {
+            let text = fs::read_to_string(self.project.path_of(file))
+                .map_err(|error| format!("{file}: {error}"))?;
+            self.docs
+                .insert(file.clone(), Document::read(file.clone(), text));
+        }
+        self.open = Some(file.clone());
+        Ok(())
+    }
+
+    /// The open file's document.
+    pub fn current(&mut self) -> Option<&mut Document> {
+        self.docs.get_mut(self.open.as_ref()?)
+    }
+
+    /// Edits the open file as one undo step.
+    pub fn edit(
+        &mut self,
+        edit: impl FnOnce(&mut Json) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let doc = self.current().ok_or("no file is open")?;
+        doc.edit(edit)?;
+        self.generation += 1;
+        Ok(())
+    }
+
+    /// Sets the value at `path` in the open file.
+    pub fn set(&mut self, path: &[Step], value: Json) -> Result<(), String> {
+        self.edit(|json| json.set(path, value))
+    }
+
+    /// Removes the value at `path` in the open file.
+    pub fn remove(&mut self, path: &[Step]) -> Result<(), String> {
+        self.edit(|json| {
+            json.remove(path)
+                .map(drop)
+                .ok_or_else(|| format!("nothing at {}", crate::value::path_text(path)))
+        })
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let undone = self.current().is_some_and(Document::undo);
+        self.generation += undone as u64;
+        undone
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let redone = self.current().is_some_and(Document::redo);
+        self.generation += redone as u64;
+        redone
+    }
+
+    /// Saves `file`, if it's open and changed.
+    pub fn save(&mut self, file: &FileRef) -> Result<(), String> {
+        let path = self.project.path_of(file);
+        let Some(doc) = self.docs.get_mut(file) else {
+            return Ok(());
+        };
+        let (Ok(value), None) = (&doc.value, &doc.draft) else {
+            return Err(format!("{file} doesn't read, so it can't be saved"));
+        };
+        if !doc.dirty() {
+            return Ok(());
+        }
+        let text = write::to_json5(value);
+        fs::write(&path, &text).map_err(|error| format!("{file}: {error}"))?;
+        self.project.restamp(file);
+        doc.saved = Some(value.clone());
+        doc.disk_text = text;
+        self.status = Some(format!("Saved {file}"));
+        Ok(())
+    }
+
+    /// Saves every changed file.
+    pub fn save_all(&mut self) -> Result<(), String> {
+        let dirty: Vec<FileRef> = self
+            .docs
+            .values()
+            .filter(|doc| doc.dirty())
+            .map(|doc| doc.file.clone())
+            .collect();
+        // Every file that can be saved is, though another can't be.
+        let mut problems = Vec::new();
+        for file in &dirty {
+            if let Err(problem) = self.save(file) {
+                problems.push(problem);
+            }
+        }
+        let saved = dirty.len() - problems.len();
+        if !problems.is_empty() {
+            return Err(format!(
+                "Saved {saved} of {} files: {}",
+                dirty.len(),
+                problems.join("; ")
+            ));
+        }
+        if saved > 1 {
+            self.status = Some(format!("Saved {saved} files"));
+        }
+        Ok(())
+    }
+
+    /// Whether any file has changes that aren't saved.
+    pub fn any_dirty(&self) -> bool {
+        self.docs.values().any(Document::dirty)
+    }
+
+    /// Makes a new definition, `name` of `kind` in mod `module`, from its
+    /// schema's simplest value, saves it and opens it.
+    pub fn create(&mut self, module: &str, kind: DefKind, name: &str) -> Result<FileRef, String> {
+        check_name(name)?;
+        reserved(kind, name)?;
+        if self.project.module(module).is_none() {
+            return Err(format!("no mod {module}"));
+        }
+        let file = FileRef::new(module, &format!("{}/{name}.json5", kind.folder()));
+        let path = self.project.path_of(&file);
+        if path.exists() {
+            return Err(format!("{file} is already there"));
+        }
+        let schema = kind.schema();
+        let value = Node::root(schema.as_value()).new_value();
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        }
+        fs::write(&path, write::to_json5(&value)).map_err(|error| error.to_string())?;
+        self.rescan();
+        self.open(&file)?;
+        self.generation += 1;
+        self.status = Some(format!("Made {file}"));
+        Ok(file)
+    }
+
+    /// Deletes `file` from disk, and closes it.
+    pub fn delete(&mut self, file: &FileRef) -> Result<(), String> {
+        if file.path == MANIFEST {
+            return Err("a mod's manifest can't be deleted here".into());
+        }
+        fs::remove_file(self.project.path_of(file)).map_err(|error| format!("{file}: {error}"))?;
+        self.docs.remove(file);
+        if self.open.as_ref() == Some(file) {
+            self.open = None;
+        }
+        self.rescan();
+        self.generation += 1;
+        self.status = Some(format!("Deleted {file}"));
+        Ok(())
+    }
+
+    /// Reads the mods folder's files again, and reloads the open files
+    /// that changed on disk and have no changes of their own. Returns
+    /// whether anything changed.
+    pub fn rescan(&mut self) -> bool {
+        let project = Project::scan(&self.project.root);
+        let mut changed = project != self.project;
+        self.project = project;
+        let project = &self.project;
+        self.docs
+            .retain(|file, doc| project.contains(file) || doc.dirty());
+        for doc in self.docs.values_mut() {
+            if doc.dirty() {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(project.path_of(&doc.file)) else {
+                continue;
+            };
+            if text != doc.disk_text {
+                let undo = std::mem::take(&mut doc.undo);
+                *doc = Document::read(doc.file.clone(), text);
+                doc.undo = undo;
+                changed = true;
+            }
+        }
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|file| !self.project.contains(file) && !self.docs.contains_key(file))
+        {
+            self.open = None;
+        }
+        self.generation += changed as u64;
+        changed
+    }
+
+    /// The text of every open file with changes that aren't saved, which
+    /// the loader's check reads in place of what's on disk.
+    pub fn unsaved(&self) -> Vec<(FileRef, String)> {
+        self.docs
+            .values()
+            .filter(|doc| doc.dirty())
+            .map(|doc| (doc.file.clone(), doc.text()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::value::parse_path;
+
+    /// A copy of a small mod in a folder of its own.
+    fn scratch(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("defaria-editor-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let module = root.join("mods").join("demo");
+        fs::create_dir_all(module.join("materials")).unwrap();
+        fs::write(module.join(MANIFEST), r#"{ id: "demo", name: "Demo" }"#).unwrap();
+        fs::write(
+            module.join("materials/rock.json5"),
+            "// Grey.\n{ name: \"Rock\", palette: [\"#000\"], hardness: 1, weight: 2 }\n",
+        )
+        .unwrap();
+        root.join("mods")
+    }
+
+    #[test]
+    fn edits_undo_redo_and_save() {
+        let root = scratch("edits");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        assert!(editor.current().unwrap().has_comments());
+        editor
+            .set(&parse_path("name"), Json::String("Stone".into()))
+            .unwrap();
+        editor
+            .set(&parse_path("hardness"), Json::parse("2.5").unwrap())
+            .unwrap();
+        assert!(editor.any_dirty());
+        assert!(editor.undo());
+        assert_eq!(
+            editor
+                .current()
+                .unwrap()
+                .value
+                .as_ref()
+                .unwrap()
+                .get("hardness"),
+            Some(&Json::parse("1").unwrap())
+        );
+        assert!(editor.redo());
+        editor.save(&rock).unwrap();
+        assert!(!editor.any_dirty());
+        let text = fs::read_to_string(root.join("demo/materials/rock.json5")).unwrap();
+        assert_eq!(
+            text,
+            "{\n  name: \"Stone\",\n  palette: [\"#000\"],\n  hardness: 2.5,\n  weight: 2,\n}\n"
+        );
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn edits_close_together_undo_as_one() {
+        let mut doc = Document::read(FileRef::new("m", "kits/k.json5"), "{ a: 1 }".into());
+        for (n, time) in [(2, 0.0), (3, 0.2), (4, 0.4), (5, 2.0)] {
+            let value = doc.value.as_mut().unwrap();
+            let before = value.clone();
+            value
+                .set(&parse_path("a"), Json::parse(&n.to_string()).unwrap())
+                .unwrap();
+            doc.changed_from(before, time);
+        }
+        assert!(doc.undo());
+        assert_eq!(
+            doc.value.as_ref().unwrap(),
+            &Json::parse("{ a: 4 }").unwrap()
+        );
+        assert!(doc.undo());
+        assert_eq!(
+            doc.value.as_ref().unwrap(),
+            &Json::parse("{ a: 1 }").unwrap()
+        );
+        assert!(!doc.undo());
+    }
+
+    #[test]
+    fn files_are_made_and_deleted() {
+        let root = scratch("create");
+        let mut editor = Editor::new(Project::scan(&root));
+        assert!(editor.create("demo", DefKind::Blocks, "Bad Name").is_err());
+        let file = editor.create("demo", DefKind::Blocks, "thing").unwrap();
+        assert_eq!(file, FileRef::new("demo", "blocks/thing.json5"));
+        assert!(editor.project.contains(&file));
+        assert!(editor.create("demo", DefKind::Blocks, "thing").is_err());
+        editor.delete(&file).unwrap();
+        assert!(!editor.project.contains(&file));
+        assert_eq!(editor.open, None);
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn files_changed_on_disk_reload_unless_edited() {
+        let root = scratch("reload");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        let path = root.join("demo/materials/rock.json5");
+        fs::write(
+            &path,
+            "{ name: \"Changed\", palette: [], hardness: 1, weight: 2 }",
+        )
+        .unwrap();
+        assert!(editor.rescan());
+        let name = |editor: &mut Editor| {
+            editor
+                .current()
+                .unwrap()
+                .value
+                .as_ref()
+                .unwrap()
+                .get("name")
+                .cloned()
+        };
+        assert_eq!(name(&mut editor), Some(Json::String("Changed".into())));
+        editor
+            .set(&parse_path("name"), Json::String("Mine".into()))
+            .unwrap();
+        fs::write(
+            &path,
+            "{ name: \"Again\", palette: [], hardness: 1, weight: 2 }",
+        )
+        .unwrap();
+        editor.rescan();
+        assert_eq!(name(&mut editor), Some(Json::String("Mine".into())));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// A file that isn't open changing on disk is a change too, so the
+    /// check runs again.
+    #[test]
+    fn files_not_open_changing_on_disk_are_noticed() {
+        let root = scratch("closed");
+        let mut editor = Editor::new(Project::scan(&root));
+        assert!(!editor.rescan());
+        let generation = editor.generation;
+        fs::write(root.join("demo/materials/rock.json5"), "{ modle: 1 }").unwrap();
+        assert!(editor.rescan());
+        assert!(editor.generation > generation);
+        // The same size, only later.
+        let path = root.join("demo/materials/rock.json5");
+        fs::write(&path, "{ modle: 2 }").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(editor.rescan());
+        // The editor's own save isn't a change made elsewhere.
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("modle"), Json::parse("3").unwrap())
+            .unwrap();
+        editor.save(&rock).unwrap();
+        assert!(!editor.rescan());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// JSON5 typed that doesn't read is kept as a draft: unsaved, checked
+    /// in place of the file, not saved, and gone on undo.
+    #[test]
+    fn a_draft_that_doesnt_read_is_kept_until_fixed() {
+        let root = scratch("draft");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Stone".into()))
+            .unwrap();
+        let doc = editor.docs.get_mut(&rock).unwrap();
+        doc.draft = Some("{ name: ".into());
+        assert!(doc.dirty());
+        assert_eq!(
+            editor.unsaved(),
+            vec![(rock.clone(), "{ name: ".to_string())]
+        );
+        assert!(editor.save(&rock).is_err());
+        let doc = &editor.docs[&rock];
+        assert!(doc.can_undo() && !doc.can_redo());
+        assert!(editor.set(&parse_path("name"), Json::Null).is_err());
+        // Undo throws away the draft alone, then undoes the edit before it.
+        assert!(editor.undo());
+        let doc = &editor.docs[&rock];
+        assert_eq!(doc.draft, None);
+        assert_eq!(
+            doc.value.as_ref().unwrap().get("name"),
+            Some(&Json::String("Stone".into()))
+        );
+        assert!(editor.undo());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// Saving everything saves every file that can be, though one with a
+    /// draft can't be.
+    #[test]
+    fn saving_all_saves_past_a_draft() {
+        let root = scratch("save-all");
+        fs::write(
+            root.join("demo/materials/sand.json5"),
+            "{ name: \"Sand\", palette: [\"#000\"], hardness: 1, weight: 2 }",
+        )
+        .unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        let sand = FileRef::new("demo", "materials/sand.json5");
+        editor.open(&rock).unwrap();
+        editor.docs.get_mut(&rock).unwrap().draft = Some("{".into());
+        editor.open(&sand).unwrap();
+        editor
+            .set(&parse_path("hardness"), Json::parse("9").unwrap())
+            .unwrap();
+        assert!(editor.save_all().is_err());
+        let saved = fs::read_to_string(root.join("demo/materials/sand.json5")).unwrap();
+        assert!(saved.contains("hardness: 9"), "{saved}");
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// Redo brings back a draft undo threw away; Revert is a step undo
+    /// takes back.
+    #[test]
+    fn redo_brings_back_a_draft_and_undo_a_revert() {
+        let root = scratch("redo-draft");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Stone".into()))
+            .unwrap();
+        editor
+            .docs
+            .get_mut(&rock)
+            .unwrap()
+            .set_draft("{ name:".into());
+        assert!(editor.undo());
+        assert!(editor.docs[&rock].can_redo());
+        assert!(editor.redo());
+        assert_eq!(editor.docs[&rock].draft.as_deref(), Some("{ name:"));
+        let doc = editor.docs.get_mut(&rock).unwrap();
+        doc.revert();
+        assert_eq!(doc.draft, None);
+        assert!(!doc.dirty());
+        assert!(doc.undo());
+        assert_eq!(
+            doc.value.as_ref().unwrap().get("name"),
+            Some(&Json::String("Stone".into()))
+        );
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// A file deleted on disk while it has changes stays open, with them.
+    #[test]
+    fn a_file_deleted_elsewhere_keeps_its_changes() {
+        let root = scratch("deleted");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("name"), Json::String("Stone".into()))
+            .unwrap();
+        fs::remove_file(root.join("demo/materials/rock.json5")).unwrap();
+        assert!(editor.rescan());
+        assert!(editor.docs[&rock].dirty());
+        assert_eq!(editor.open, Some(rock));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+}

@@ -165,6 +165,9 @@ fn layer_template(
     };
     let color = match (&layer.material, &layer.palette) {
         (Some(material), None) => {
+            if material.values().is_empty() {
+                return Err("a layer's `material` can't be an empty list".into());
+            }
             let tags: Option<Vec<String>> = (material.values().iter())
                 .map(|value| value.strip_prefix('#').map(str::to_owned))
                 .collect();

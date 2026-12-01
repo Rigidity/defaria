@@ -1,0 +1,418 @@
+//! Reading the mod formats' JSON Schemas (`DefKind::schema`) as the
+//! shapes the editor's forms are built from.
+
+use serde_json::{Map, Value};
+
+use crate::value::{Json, Number};
+
+/// A schema node within its root document (whose `$defs` its `$ref`s
+/// point into).
+#[derive(Clone, Copy)]
+pub struct Node<'a> {
+    pub root: &'a Value,
+    pub value: &'a Value,
+}
+
+/// What a schema node asks for, as the form shows it.
+pub enum Shape<'a> {
+    /// Anything: edited as JSON5 text.
+    Any,
+    Bool,
+    Integer {
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+    Number {
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+    String,
+    /// One of a list of strings, each with what it means.
+    Choice(Vec<(String, Option<&'a str>)>),
+    /// Exactly this value.
+    Const(&'a Value),
+    /// An object with named fields.
+    Struct {
+        properties: &'a Map<String, Value>,
+        required: Vec<&'a str>,
+    },
+    /// An object whose keys are names the file picks, every value of one
+    /// kind.
+    Map(Node<'a>),
+    List {
+        items: Node<'a>,
+        min: Option<usize>,
+        max: Option<usize>,
+    },
+    /// Any one of these forms.
+    Variants(Vec<Node<'a>>),
+}
+
+impl<'a> Node<'a> {
+    pub fn root(root: &'a Value) -> Node<'a> {
+        Node { root, value: root }
+    }
+
+    fn with(self, value: &'a Value) -> Node<'a> {
+        Node {
+            root: self.root,
+            value,
+        }
+    }
+
+    fn get(self, key: &str) -> Option<&'a Value> {
+        self.value.get(key)
+    }
+
+    /// The node its `$ref` points to (followed to the end), or itself.
+    pub fn resolve(self) -> Node<'a> {
+        let mut node = self;
+        for _ in 0..32 {
+            let Some(target) = node.get("$ref").and_then(Value::as_str) else {
+                break;
+            };
+            let Some(name) = target.strip_prefix("#/$defs/") else {
+                break;
+            };
+            match self.root.get("$defs").and_then(|defs| defs.get(name)) {
+                Some(def) => node = node.with(def),
+                None => break,
+            }
+        }
+        node
+    }
+
+    /// The name of the type it's a `$ref` to, if it is one.
+    pub fn ref_name(self) -> Option<&'a str> {
+        self.get("$ref")?.as_str()?.strip_prefix("#/$defs/")
+    }
+
+    /// What it says it is, its own or what it refers to.
+    pub fn description(self) -> Option<&'a str> {
+        self.get("description")
+            .or_else(|| self.resolve().get("description"))
+            .and_then(Value::as_str)
+    }
+
+    /// Its default, if it says one that isn't `null`.
+    pub fn default_value(self) -> Option<&'a Value> {
+        self.get("default").filter(|value| !value.is_null())
+    }
+
+    /// Whether `null` is one of its forms (a field that can be left out).
+    pub fn nullable(self) -> bool {
+        let node = self.resolve();
+        let null_type = match node.get("type") {
+            Some(Value::String(t)) => t == "null",
+            Some(Value::Array(types)) => types.iter().any(|t| t == "null"),
+            _ => false,
+        };
+        null_type || node.forms().iter().any(|form| form.nullable())
+    }
+
+    /// Its `anyOf` or `oneOf` forms.
+    fn forms(self) -> Vec<Node<'a>> {
+        self.get("anyOf")
+            .or_else(|| self.get("oneOf"))
+            .and_then(Value::as_array)
+            .map(|forms| forms.iter().map(|form| self.with(form)).collect())
+            .unwrap_or_default()
+    }
+
+    /// Its forms but `null`.
+    fn non_null_forms(self) -> Vec<Node<'a>> {
+        self.forms()
+            .into_iter()
+            .filter(|form| form.resolve().get("type").and_then(Value::as_str) != Some("null"))
+            .collect()
+    }
+
+    /// What it asks for.
+    pub fn shape(self) -> Shape<'a> {
+        let node = self.resolve();
+        if let Some(value) = node.get("const") {
+            return Shape::Const(value);
+        }
+        if let Some(choices) = node.choices() {
+            return Shape::Choice(choices);
+        }
+        let forms = node.non_null_forms();
+        if !forms.is_empty() {
+            return match <[Node; 1]>::try_from(forms) {
+                Ok([form]) => form.shape(),
+                Err(forms) => Shape::Variants(forms),
+            };
+        }
+        let number = |key| node.get(key).and_then(Value::as_f64);
+        match node.base_type() {
+            Some("boolean") => Shape::Bool,
+            Some("integer") => Shape::Integer {
+                min: number("minimum"),
+                max: number("maximum"),
+            },
+            Some("number") => Shape::Number {
+                min: number("minimum"),
+                max: number("maximum"),
+            },
+            Some("string") => Shape::String,
+            Some("array") => {
+                let count = |key| node.get(key).and_then(Value::as_u64).map(|n| n as usize);
+                Shape::List {
+                    items: node.with(node.get("items").unwrap_or(&Value::Bool(true))),
+                    min: count("minItems"),
+                    max: count("maxItems"),
+                }
+            }
+            Some("object") => match (node.get("properties"), node.get("additionalProperties")) {
+                (Some(Value::Object(properties)), _) => Shape::Struct {
+                    properties,
+                    required: node
+                        .get("required")
+                        .and_then(Value::as_array)
+                        .map(|names| names.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default(),
+                },
+                (_, Some(values @ Value::Object(_))) => Shape::Map(node.with(values)),
+                _ => Shape::Any,
+            },
+            _ => Shape::Any,
+        }
+    }
+
+    /// Its `type`, leaving out `null`.
+    fn base_type(self) -> Option<&'a str> {
+        match self.get("type")? {
+            Value::String(t) => Some(t),
+            Value::Array(types) => types
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|t| *t != "null"),
+            _ => None,
+        }
+    }
+
+    /// The strings it allows, if it allows only a list of strings: an
+    /// `enum`, or forms that are each a string `const` or `enum`.
+    fn choices(self) -> Option<Vec<(String, Option<&'a str>)>> {
+        if let Some(values) = self.get("enum").and_then(Value::as_array) {
+            let description = self.get("description").and_then(Value::as_str);
+            return values
+                .iter()
+                .map(|value| Some((value.as_str()?.to_string(), description)))
+                .collect();
+        }
+        let forms = self.non_null_forms();
+        if forms.len() < 2 {
+            return None;
+        }
+        let mut choices = Vec::new();
+        for form in forms {
+            let form = form.resolve();
+            if let Some(value) = form.get("const") {
+                let description = form.get("description").and_then(Value::as_str);
+                choices.push((value.as_str()?.to_string(), description));
+            } else {
+                choices.extend(form.choices()?);
+            }
+        }
+        Some(choices)
+    }
+
+    /// The value a new one starts as: its default, or the simplest value
+    /// of its shape (an object with its required fields).
+    pub fn new_value(self) -> Json {
+        if let Some(default) = self
+            .default_value()
+            .or_else(|| self.resolve().default_value())
+        {
+            return Json::from_serde(default);
+        }
+        match self.shape() {
+            Shape::Any => Json::Null,
+            Shape::Bool => Json::Bool(false),
+            Shape::Integer { min, .. } => {
+                Json::Number(Number::Int(min.unwrap_or(0.0).max(0.0) as i64))
+            }
+            Shape::Number { min, .. } => Json::Number(Number::Float(min.unwrap_or(0.0).max(0.0))),
+            Shape::String => Json::String(String::new()),
+            Shape::Choice(choices) => Json::String(choices[0].0.clone()),
+            Shape::Const(value) => Json::from_serde(value),
+            Shape::Struct {
+                properties,
+                required,
+            } => Json::Object(
+                required
+                    .iter()
+                    .filter_map(|name| {
+                        let field = self.resolve().with(properties.get(*name)?);
+                        Some((name.to_string(), field.new_value()))
+                    })
+                    .collect(),
+            ),
+            Shape::Map(_) => Json::object(),
+            Shape::List { items, min, .. } => {
+                Json::Array((0..min.unwrap_or(0)).map(|_| items.new_value()).collect())
+            }
+            Shape::Variants(forms) => forms[0].new_value(),
+        }
+    }
+
+    /// Whether `value` looks like one of these, enough to pick which of
+    /// several forms it's written in.
+    pub fn fits(self, value: &Json) -> bool {
+        match (self.shape(), value) {
+            (Shape::Any, _) => true,
+            (Shape::Bool, Json::Bool(_)) => true,
+            (Shape::Integer { .. }, Json::Number(Number::Int(_))) => true,
+            (Shape::Number { .. }, Json::Number(_)) => true,
+            (Shape::String, Json::String(_)) => true,
+            (Shape::Choice(choices), Json::String(text)) => choices.iter().any(|(c, _)| c == text),
+            (Shape::Const(expected), value) => Json::from_serde(expected) == *value,
+            (
+                Shape::Struct {
+                    properties,
+                    required,
+                },
+                Json::Object(members),
+            ) => {
+                let node = self.resolve();
+                required.iter().all(|name| value.get(name).is_some())
+                    && members.iter().all(|(key, member)| {
+                        properties
+                            .get(key)
+                            .is_some_and(|field| node.with(field).fits_loosely(member))
+                    })
+            }
+            (Shape::Map(_), Json::Object(_)) => true,
+            (Shape::List { .. }, Json::Array(_)) => true,
+            (Shape::Variants(forms), value) => forms.iter().any(|form| form.fits(value)),
+            _ => false,
+        }
+    }
+
+    /// [`Node::fits`] for a field: anything fits a constant tag but the
+    /// value it names, and otherwise only its type is checked.
+    fn fits_loosely(self, value: &Json) -> bool {
+        match self.shape() {
+            Shape::Const(_) => self.fits(value),
+            _ => value == &Json::Null || self.fits(value),
+        }
+    }
+
+    /// Which of `forms` `value` is written in: the first it fits, or else
+    /// the first.
+    pub fn pick(forms: &[Node<'a>], value: &Json) -> usize {
+        forms.iter().position(|form| form.fits(value)).unwrap_or(0)
+    }
+
+    /// A short name for the form, for picking between several: its tag, or
+    /// its type's name, or what kind of value it is.
+    pub fn label(self) -> String {
+        let node = self.resolve();
+        if let Shape::Struct { properties, .. } = node.shape() {
+            for (key, field) in properties {
+                if let Some(Value::String(tag)) = field.get("const") {
+                    return format!("{key}: {tag}");
+                }
+            }
+        }
+        if let Some(name) = self.ref_name() {
+            let name = name.trim_end_matches("Def").trim_end_matches("Spec");
+            return match node.shape() {
+                Shape::Struct { .. } | Shape::Map(_) => format!("{{ }} {name}"),
+                _ => name.to_string(),
+            };
+        }
+        match node.shape() {
+            Shape::Any => "anything".into(),
+            Shape::Bool => "yes or no".into(),
+            Shape::Integer { .. } => "whole number".into(),
+            Shape::Number { .. } => "number".into(),
+            Shape::String => "text".into(),
+            Shape::Choice(_) => "one of".into(),
+            Shape::Const(value) => value.to_string(),
+            Shape::Struct { properties, .. } => {
+                let names: Vec<&str> = properties.keys().map(String::as_str).take(3).collect();
+                format!("{{ {} }}", names.join(", "))
+            }
+            Shape::Map(_) => "{ name: … }".into(),
+            Shape::List { .. } => "list".into(),
+            Shape::Variants(_) => "one of".into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use defaria_core::content::DefKind;
+
+    use super::*;
+
+    #[test]
+    fn a_blocks_fields_have_their_shapes() {
+        let schema = DefKind::Blocks.schema();
+        let root = Node::root(schema.as_value());
+        let Shape::Struct { properties, .. } = root.shape() else {
+            panic!("a block is an object");
+        };
+        let field = |name: &str| root.with(&properties[name]);
+        assert!(matches!(field("double_sided").shape(), Shape::Bool));
+        assert!(field("model").nullable());
+        assert!(matches!(field("model").shape(), Shape::String));
+        assert!(matches!(field("render").shape(), Shape::Choice(_)));
+        assert!(matches!(
+            field("light").shape(),
+            Shape::List { min: Some(3), .. }
+        ));
+        let Shape::Map(texture) = field("textures").shape() else {
+            panic!("textures are by slot");
+        };
+        let Shape::Variants(forms) = texture.shape() else {
+            panic!("a texture is a name or a bound texture");
+        };
+        let bound = Json::parse("{ texture: 'log', materials: { wood: 'oak' } }").unwrap();
+        assert_eq!(Node::pick(&forms, &Json::String("stone".into())), 0);
+        assert_eq!(Node::pick(&forms, &bound), 1);
+        assert_eq!(field("item").new_value(), Json::Bool(true));
+    }
+
+    #[test]
+    fn tagged_forms_are_told_apart_by_their_tag() {
+        let schema = DefKind::Features.schema();
+        let root = Node::root(schema.as_value());
+        // A feature is a tree or a block, told apart by its `type`.
+        let Shape::Variants(forms) = root.shape() else {
+            panic!("a feature has forms");
+        };
+        assert!(forms.len() >= 2);
+        for form in &forms {
+            let label = form.label();
+            let tag = label
+                .strip_prefix("type: ")
+                .unwrap_or_else(|| panic!("{label}"));
+            let new = form.new_value();
+            assert_eq!(new.get("type"), Some(&Json::String(tag.into())));
+            assert_eq!(forms[Node::pick(&forms, &new)].label(), label);
+        }
+    }
+
+    /// Every shape in every kind's schema is one the form can show, and
+    /// each makes a new value that fits it.
+    #[test]
+    fn new_values_fit_their_schema() {
+        for kind in DefKind::ALL {
+            let schema = kind.schema();
+            let root = Node::root(schema.as_value());
+            let defs = schema.as_value()["$defs"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            for (name, def) in defs.iter() {
+                let node = root.with(def);
+                let value = node.new_value();
+                assert!(node.fits(&value), "{kind:?} {name}: {value:?}");
+            }
+            assert!(root.fits(&root.new_value()), "{kind:?}");
+        }
+    }
+}

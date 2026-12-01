@@ -3,6 +3,42 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## The content editor: egui in its own window, saving rewrites files (2026-11-30)
+
+**Context.** Mods are JSON5 files written by hand, against a format of
+about 75 types, with references between files that nothing checked until
+the game loaded them.
+
+**Decision.** The content editor (`crates/defaria_editor`, `cargo
+editor`) is drawn with egui (`bevy_egui`), not the game's own UI
+toolkit, which has no text editing or layout for forms this deep. It's
+one `EditorPlugin` drawn on the primary egui context, opened by `defaria
+editor` as an app and window of its own. Forms are built at run time
+from the JSON Schema that `schemars` derives from `schema.rs`, so a new
+field shows up in the editor with nothing more to write. The game's own
+loader (`Content::from_mods`) checks the files as they're edited, unsaved
+changes included, in the background. A file is read into a value and
+written back in one style (`write.rs`), so saving a file drops its
+comments and its own layout. `defaria_core` depends on `bevy_egui` in
+its `dev` feature only so every crate built alone compiles Bevy with the
+same features as the workspace.
+
+**What's wrong with it.** Saving loses the base game's explanatory
+comments (#280 is a lossless JSON5 tree, closed as not a goal for now).
+The editor can't sit beside the game in one window: the game would need
+an egui context on a window or camera of its own, and closing the editor
+window exits the app. Schema field order is alphabetical, since
+`serde_json` sorts keys without its `preserve_order` feature, which would
+change Bevy's build. Pointer input in headless runs goes straight to
+egui (`EguiInputEvent`), not through Bevy's window events.
+
+**What should replace it.** A lossless JSON5 tree, if comments in mod
+files matter again. For the editor in the game, an `EditorPlugin` option
+to draw on a second window's egui context and not exit on close.
+
+**When to revisit.** When the user wants comments kept, or the editor
+in the game.
+
 ## Chunk loader blocks: 16 a world, past that placed but idle, and free (2026-12-01)
 
 **Context.** #126 adds the block that keeps a far base running, on
