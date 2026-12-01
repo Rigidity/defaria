@@ -74,15 +74,10 @@ pub fn pieces(joins: impl Fn(IVec2) -> bool) -> u16 {
         })
 }
 
-/// Which quarter of a face its texture coordinates `uv` are in, in
-/// [`QUARTERS`] order. As the shader's `connected_frame`.
-pub fn quarter_at(uv: Vec2) -> usize {
-    (uv.x >= 0.5) as usize + 2 * (uv.y >= 0.5) as usize
-}
-
 /// The piece of each quarter in `packed`, in [`QUARTERS`] order.
-pub fn unpack(packed: u16) -> [u8; 4] {
-    std::array::from_fn(|quarter| (packed >> (3 * quarter) & 0b111) as u8)
+#[cfg(test)]
+pub fn unpack(packed: u16) -> [Piece; 4] {
+    std::array::from_fn(|quarter| Piece::ALL[(packed >> (3 * quarter) & 0b111) as usize])
 }
 
 #[cfg(test)]
@@ -94,17 +89,9 @@ mod tests {
     /// The pieces of the face at the middle of `grid` (rows top down,
     /// `#` a neighbour it joins).
     fn pieces_in(grid: [&str; 3]) -> [Piece; 4] {
-        let packed = pieces(|at| grid[(at.y + 1) as usize].as_bytes()[(at.x + 1) as usize] == b'#');
-        unpack(packed).map(|piece| [Outer, Horizontal, Vertical, Inner, Middle][piece as usize])
-    }
-
-    /// Texture coordinates fall in the quarter of their corner.
-    #[test]
-    fn quarters_by_texture_coordinates() {
-        for (quarter, &toward) in QUARTERS.iter().enumerate() {
-            let uv = Vec2::splat(0.5) + toward.as_vec2() * 0.3;
-            assert_eq!(quarter_at(uv), quarter, "{uv}");
-        }
+        unpack(pieces(|at| {
+            grid[(at.y + 1) as usize].as_bytes()[(at.x + 1) as usize] == b'#'
+        }))
     }
 
     #[test]
@@ -193,6 +180,17 @@ mod tests {
             Vec3::Z,
         );
         assert_eq!(texture_axes(&turned), Some((IVec3::NEG_Y, IVec3::NEG_X)));
+        // Mirrored: u runs toward -X.
+        let mirrored = face(
+            [
+                (Vec3::new(0.0, 0.0, 1.0), Vec2::new(1.0, 1.0)),
+                (Vec3::new(1.0, 0.0, 1.0), Vec2::new(0.0, 1.0)),
+                (Vec3::new(1.0, 1.0, 1.0), Vec2::new(0.0, 0.0)),
+                (Vec3::new(0.0, 1.0, 1.0), Vec2::new(1.0, 0.0)),
+            ],
+            Vec3::Z,
+        );
+        assert_eq!(texture_axes(&mirrored), Some((IVec3::NEG_X, IVec3::NEG_Y)));
         // A slanted quad, as a plant's, doesn't connect.
         let slanted = face(
             [

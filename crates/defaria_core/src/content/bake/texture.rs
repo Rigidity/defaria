@@ -31,13 +31,7 @@ pub(super) struct Template {
 impl Template {
     /// The layers of its connected pieces, if it has them.
     fn piece_layers(&self) -> &[LayerTemplate] {
-        match &self.connect {
-            Some(ConnectTemplate {
-                pieces: PiecesTemplate::Layers(layers),
-                ..
-            }) => layers,
-            _ => &[],
-        }
+        self.connect.as_ref().map_or(&[], ConnectTemplate::layers)
     }
 
     /// Whether every input is a `#tag`, so the texture is baked for every
@@ -52,6 +46,16 @@ impl Template {
 struct ConnectTemplate {
     pieces: PiecesTemplate,
     with: Option<MatcherDef>,
+}
+
+impl ConnectTemplate {
+    /// Its pieces' layers, if they're given as layers.
+    fn layers(&self) -> &[LayerTemplate] {
+        match &self.pieces {
+            PiecesTemplate::Layers(layers) => layers,
+            PiecesTemplate::Border(_) => &[],
+        }
+    }
 }
 
 enum PiecesTemplate {
@@ -147,27 +151,24 @@ pub(super) fn template(
     if tagged > 0 && tagged < inputs.len() {
         return Err("a texture's inputs are all `$name` or all `#tag`, not both".into());
     }
-    let piece_layers = match &connect {
-        Some(ConnectTemplate {
-            pieces: PiecesTemplate::Layers(pieces),
-            ..
-        }) => &pieces[..],
-        _ => &[],
-    };
-    for (i, layer) in layers.iter().chain(piece_layers).enumerate() {
+    let piece_layers = connect.as_ref().map_or(&[][..], ConnectTemplate::layers);
+    let numbered =
+        (layers.iter().enumerate()).map(|(i, layer)| (format!("layer {}", i + 1), layer));
+    let pieces = (piece_layers.iter().enumerate())
+        .map(|(i, layer)| (format!("`connect` piece layer {}", i + 1), layer));
+    for (name, layer) in numbered.chain(pieces) {
         if let LayerImage::Pattern(pattern) = &layer.image {
             let mut untagged = None;
-            fill_with(pattern, |name| {
-                if !inputs.get(name).is_some_and(Option::is_some) {
-                    untagged.get_or_insert(name.to_owned());
+            fill_with(pattern, |input| {
+                if !inputs.get(input).is_some_and(Option::is_some) {
+                    untagged.get_or_insert(input.to_owned());
                 }
                 Some(String::new())
             })
-            .map_err(|error| format!("layer {}: {error}", i + 1))?;
-            if let Some(name) = untagged {
+            .map_err(|error| format!("{name}: {error}"))?;
+            if let Some(input) = untagged {
                 return Err(format!(
-                    "layer {}: image `{pattern}` uses `{{{name}}}`, which isn't a `#tag` input",
-                    i + 1
+                    "{name}: image `{pattern}` uses `{{{input}}}`, which isn't a `#tag` input"
                 ));
             }
         }

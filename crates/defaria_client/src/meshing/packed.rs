@@ -378,6 +378,15 @@ mod tests {
         };
         let error = (Vertex::unpack(odd.pack()).height - 0.437).abs();
         assert!(error <= 0.5 / HEIGHT_STEPS as f32, "{error}");
+        // A fluid face's height isn't read as pieces, nor pieces as a
+        // height, though they share the bits.
+        assert_ne!(height_steps(0.437) & PIECES.low(), 0);
+        assert_eq!(Vertex::unpack(odd.pack()).pieces, 0);
+        let pieced = Vertex {
+            pieces: 0o4444,
+            ..default()
+        };
+        assert_eq!(Vertex::unpack(pieced.pack()).height, 0.0);
     }
 
     /// The bilinear blend of a quad's corners, from each triangle's

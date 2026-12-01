@@ -1,13 +1,13 @@
 //! The pieces a connected texture's faces are drawn from (see
 //! `defaria_core::content::Connect`): besides the texture's own tile (the
-//! [`Piece::Outer`] look), four more, each a whole tile, in [`Piece`]
-//! order from [`Piece::Horizontal`]. The shader takes each quarter of a
+//! `Piece::Outer` look), four more, each a whole tile, in `Piece`
+//! order from `Piece::Horizontal`. The shader takes each quarter of a
 //! face from the same quarter of the piece the mesher chose for it.
 
 use bevy::prelude::*;
 
 use super::{TILE_SIZE, layer};
-use defaria_core::content::{ConnectPieces, Piece, Texture};
+use defaria_core::content::{ConnectPieces, Texture};
 
 /// How many pieces a connected texture has besides its own tile.
 pub const OTHER_PIECES: usize = 4;
@@ -85,25 +85,23 @@ pub fn from_border(tile: &[u8], border: u32) -> Vec<Vec<u8>> {
             })
             .collect()
     };
-    [
-        Piece::Horizontal,
-        Piece::Vertical,
-        Piece::Inner,
-        Piece::Middle,
-    ]
-    .map(|kind| match kind {
-        Piece::Horizontal => piece(&|x, y| (inside(x), y)),
-        Piece::Vertical => piece(&|x, y| (x, inside(y))),
-        Piece::Inner => piece(&|x, y| {
+    // In `Piece` order from `Piece::Horizontal`.
+    vec![
+        // Joined left and right: the frame only above and below.
+        piece(&|x, y| (inside(x), y)),
+        // Joined above and below: the frame only at the sides.
+        piece(&|x, y| (x, inside(y))),
+        // The inner corner: only the frame's corners.
+        piece(&|x, y| {
             if in_frame(x) && in_frame(y) {
                 (x, y)
             } else {
                 (inside(x), inside(y))
             }
         }),
-        Piece::Middle | Piece::Outer => piece(&|x, y| (inside(x), inside(y))),
-    })
-    .to_vec()
+        // The middle: no frame.
+        piece(&|x, y| (inside(x), inside(y))),
+    ]
 }
 
 #[cfg(test)]
@@ -158,6 +156,40 @@ mod tests {
         // The middle: no frame at all.
         for (x, y) in [(0, 0), (15, 0), (0, 15), (15, 15), (8, 0), (0, 8)] {
             assert_eq!(at(&middle, x, y), GREEN, "({x}, {y})");
+        }
+    }
+
+    /// A wider frame is covered all the way across, and the inner corner
+    /// keeps all of the frame's corner.
+    #[test]
+    fn pieces_from_a_wider_border() {
+        // A frame two pixels wide: red, green inside.
+        let tile: Vec<u8> = (0..TILE_SIZE)
+            .flat_map(|y| (0..TILE_SIZE).map(move |x| (x, y)))
+            .flat_map(|(x, y)| {
+                if x < 2 || y < 2 || x > 13 || y > 13 {
+                    RED
+                } else {
+                    GREEN
+                }
+            })
+            .collect();
+        let [horizontal, vertical, inner, middle]: [Vec<u8>; 4] =
+            from_border(&tile, 2).try_into().unwrap();
+        for x in [0, 1, 14, 15] {
+            assert_eq!(at(&horizontal, x, 8), GREEN, "x {x}");
+            assert_eq!(at(&horizontal, x, 1), RED, "x {x}");
+            assert_eq!(at(&middle, x, 1), GREEN, "x {x}");
+        }
+        for y in [0, 1, 14, 15] {
+            assert_eq!(at(&vertical, 8, y), GREEN, "y {y}");
+            assert_eq!(at(&vertical, 1, y), RED, "y {y}");
+        }
+        for (x, y) in [(0, 0), (1, 1), (1, 0), (14, 14), (15, 14)] {
+            assert_eq!(at(&inner, x, y), RED, "({x}, {y})");
+        }
+        for (x, y) in [(2, 0), (0, 2), (2, 1), (8, 0)] {
+            assert_eq!(at(&inner, x, y), GREEN, "({x}, {y})");
         }
     }
 

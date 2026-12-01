@@ -32,7 +32,6 @@ fn pieces_of(mesh: &Mesh, pos: IVec3, normal: IVec3) -> [Piece; 4] {
         })
         .unwrap_or_else(|| panic!("no face of {pos} facing {normal}"));
     unpack(pieces[first] as u16)
-        .map(|piece| [Outer, Horizontal, Vertical, Inner, Middle][piece as usize])
 }
 
 /// The translucent mesh of `blocks` in a chunk, air around them.
@@ -256,5 +255,87 @@ fn other_faces_carry_no_pieces() {
         (block, OPEN_SKY)
     })
     .mesh(fixture());
+    assert_eq!(pieces_of(&mesh, IVec3::new(5, 4, 5), SOUTH), [Outer; 4]);
+    // A row of water, which is translucent as glass is.
+    let water = Neighborhood::with_fluid(|pos| {
+        let (block, fluid) = if pos.y == 4 && (4..7).contains(&pos.x) && pos.z == 5 {
+            defaria_core::world::split_fluid(fixture(), block("water"))
+        } else {
+            (BlockState::AIR, None)
+        };
+        (block, OPEN_SKY, fluid)
+    })
+    .meshes(fixture())
+    .translucent;
+    let Some(VertexAttributeValues::Uint32(pieces)) = water.attribute(ATTRIBUTE_PIECES) else {
+        panic!("no pieces");
+    };
+    assert!(!pieces.is_empty());
+    assert!(pieces.iter().all(|&p| p == 0), "{pieces:?}");
+}
+
+/// A test mod with a connected texture `framed`, joining blocks tagged
+/// `joins` too, on a full block `pane`, a half-height block `low`, and a
+/// full block `other` tagged `joins` whose texture doesn't connect.
+fn joining() -> Content {
+    let cube = std::fs::read_to_string(
+        defaria_core::content::assets_dir().join("test-mods/fixture/models/cube.json5"),
+    )
+    .unwrap();
+    let content = test_mod(&[
+        ("models/cube.json5", &cube),
+        (
+            "models/low.json5",
+            r#"{ boxes: [{ from: [0, 0, 0], to: [1, 0.5, 1] }] }"#,
+        ),
+        (
+            "textures/framed.json5",
+            r##"{ layers: [{ image: "a", material: "grey" }], connect: { border: 1, with: "#joins" } }"##,
+        ),
+        (
+            "blocks/pane.json5",
+            r#"{ model: "cube", render: "translucent", textures: { all: "framed" } }"#,
+        ),
+        (
+            "blocks/low.json5",
+            r#"{ model: "low", render: "translucent", textures: { all: "framed" } }"#,
+        ),
+        (
+            "blocks/other.json5",
+            r#"{ model: "cube", render: "translucent", tags: ["joins"], textures: { all: "a" } }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{:?}", content.errors);
+    content
+}
+
+/// A texture's `with` joins the blocks it matches, though their faces
+/// show something else; theirs, not connecting, don't join back.
+#[test]
+fn with_joins_the_blocks_it_matches() {
+    let content = joining();
+    let [pane, other] =
+        ["pane", "other"].map(|b| content.default_state(&format!("test:{b}")).unwrap());
+    let mesh = translucent(
+        &content,
+        &[(IVec3::new(5, 4, 5), pane), (IVec3::new(6, 4, 5), other)],
+    );
+    assert_eq!(
+        pieces_of(&mesh, IVec3::new(5, 4, 5), SOUTH),
+        [Outer, Horizontal, Outer, Horizontal]
+    );
+    assert_eq!(pieces_of(&mesh, IVec3::new(6, 4, 5), SOUTH), [Outer; 4]);
+}
+
+/// A neighbour whose face covers only part of the side, as a slab's
+/// does, isn't joined: the frame stays along the edge it doesn't fill.
+#[test]
+fn partial_neighbours_dont_join() {
+    let content = joining();
+    let [pane, low] = ["pane", "low"].map(|b| content.default_state(&format!("test:{b}")).unwrap());
+    let mesh = translucent(
+        &content,
+        &[(IVec3::new(5, 4, 5), pane), (IVec3::new(6, 4, 5), low)],
+    );
     assert_eq!(pieces_of(&mesh, IVec3::new(5, 4, 5), SOUTH), [Outer; 4]);
 }

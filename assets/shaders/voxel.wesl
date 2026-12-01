@@ -410,7 +410,7 @@ fn animated_frame(texture: u32, animation: Animation, time: f32) -> Frame {
 
 // The frame a quarter of a connected face shows: the same quarter of the
 // piece the mesher chose for it (see crates/defaria_client/src/meshing/connect.rs),
-// or the texture's own look. Quarters as `quarter_at` there.
+// or the texture's own look. Quarters in the order of `QUARTERS` there.
 fn connected_frame(frame: Frame, animation: Animation, pieces: u32, uv: vec2<f32>) -> Frame {
     var out = frame;
     let quarter = select(0u, 1u, uv.x >= 0.5) + select(0u, 2u, uv.y >= 0.5);

@@ -311,6 +311,15 @@ pub enum Piece {
 }
 
 impl Piece {
+    /// Every piece, in order: each at its own number.
+    pub const ALL: [Piece; 5] = [
+        Piece::Outer,
+        Piece::Horizontal,
+        Piece::Vertical,
+        Piece::Inner,
+        Piece::Middle,
+    ];
+
     /// The widest a [`ConnectPieces::Border`] can be: under half a tile.
     pub const MAX_BORDER: u32 = 7;
 

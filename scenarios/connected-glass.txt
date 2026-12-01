@@ -6,6 +6,8 @@
 # color joins only its own.
 # Run: cargo headless scenarios/connected-glass.txt
 mods test-mods                                            # the engine's test content
+camera 23 48 38 0 -6                                      # in front of where it goes
+settle                                                    # so it's loaded, whatever the radius
 wait 5
 fill 10 45 20 40 45 40 soil[turf=fixture:grass]
 fill 18 46 30 22 49 30 glass                              # the wall
@@ -14,8 +16,7 @@ fill 21 48 31 21 48 31 glass                              # a block standing out
 fill 25 46 30 25 46 30 glass                              # a single block
 fill 28 46 30 30 48 30 stained_glass[color=fixture:blue_glass]
 fill 31 46 30 32 48 30 stained_glass[color=fixture:red_glass]
-camera 23 48 38 0 -6                                      # in front of the glass
-wait 2
+wait 10                                                   # the chunks around redrawn
 screenshot target/scenarios/connected-glass/0-front.png
 wait 1
 camera 21.5 48 34 0 -8                                    # close on the wall

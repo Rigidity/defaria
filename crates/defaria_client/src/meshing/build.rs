@@ -571,7 +571,8 @@ impl Neighborhood {
     /// unless its texture connects and it's on a side of its block. It
     /// joins a neighbour in its plane, along its texture, whose face on
     /// the same side shows the same texture, or which the texture's
-    /// `with` matches, unless that neighbour's face is hidden by what's in
+    /// `with` matches, if that neighbour's face covers the whole side (a
+    /// slab beside a block doesn't join it) and isn't hidden by what's in
     /// front of it (a block sticking out of a wall keeps the frame where
     /// it meets the wall).
     fn pieces(&self, content: &Content, pos: IVec3, face: &BakedFace) -> u16 {
@@ -592,8 +593,9 @@ impl Neighborhood {
         connect::pieces(|offset| {
             let at = pos + right * offset.x + down * offset.y;
             let block = self.block(at);
-            (content.state(block).side_texture(side) == SideTexture::One(face.layer)
-                || connect.with(block))
+            let state = content.state(block);
+            (state.side_texture(side) == SideTexture::One(face.layer) || connect.with(block))
+                && state.occludes(side)
                 && !self.hides(content, block, at + normal, side)
         })
     }
