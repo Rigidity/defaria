@@ -4018,3 +4018,13 @@ saved before worlds named their planet all go on the first planet
 loaded, the base game's. A planet picker on the new world screen (and a
 `--planet` flag for headless runs and dedicated servers) replaces this
 once there's a second planet to pick.
+
+## Patches can't remove a definition
+
+A mod's patches (`patches/<mod>/<kind>/<name>.json5`, #355) change
+another mod's definitions, merged as JSON before they bake, but can't
+remove one: a mod that wants a block gone has to replace what uses it.
+Removing would need every reference to the removed definition reported
+or dropped, which no loader step does yet. Patches also go through JSON,
+so a patched definition can't hold `NaN` or `Infinity`. The content
+editor (#278) doesn't show patches yet; it edits each mod's own files.

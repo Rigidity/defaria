@@ -32,6 +32,9 @@ miniz_oxide = "0.8.9"
 # statically, so shipping builds stay one binary (see docs/decisions.md).
 mlua = { version = "0.12.3", features = ["luau", "send"] }
 serde = { version = "1.0.229", features = ["derive"] }
+# Mods' patches are merged into the definitions they change as JSON
+# values. The version Bevy already builds.
+serde_json = "1.0.154"
 # The messages between server and client, encoded for the network.
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 # Compile out verbose log calls (including Bevy's own) at build time.
