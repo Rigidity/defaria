@@ -234,9 +234,10 @@ impl Networks {
     /// network, each way it joins.
     pub fn links(&self, pos: IVec3) -> impl Iterator<Item = IVec3> + '_ {
         let node = self.nodes.get(&pos);
-        Direction::ALL.into_iter().filter_map(move |side| {
-            (node?.edges[side as usize] == Edge::Link).then(|| pos + side.normal())
-        })
+        Direction::ALL
+            .into_iter()
+            .filter(move |&side| node.is_some_and(|node| node.edges[side as usize] == Edge::Link))
+            .map(move |side| pos + side.normal())
     }
 
     /// Every conduit, loaded or remembered, and its state.

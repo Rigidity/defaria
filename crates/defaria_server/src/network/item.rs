@@ -1,11 +1,12 @@
 //! The item solver: tubes carry items from machines' slots to other
 //! machines' slots, on networks whose kind has `solver: "item"`.
 //!
-//! Items move instantly (see `docs/decisions.md`): a network moves up to
-//! its rate in items a second, the throughput of its slowest tube, and
-//! nothing is ever in a tube. Each network tick (20 a second,
-//! [`NetworkClock`], after the energy solver) it gets its share of that
-//! rate as credit, and moves one item for each whole one:
+//! Items travel through the tubes ([`transit`]; see `docs/decisions.md`):
+//! a network sends up to its rate in items a second, the throughput of
+//! its slowest tube, each into the tube at its giver's port, on its way
+//! to its taker. Each network tick (20 a second, [`NetworkClock`], after
+//! the energy solver) it gets its share of that rate as credit, and sends
+//! one item for each whole one:
 //!
 //! - from a port that gives ([`PortRole::gives`]: `output` and `store`)
 //!   to one that takes (`input` and `store`), never between two `store`s
@@ -22,8 +23,9 @@
 //!   glass. An item nothing takes stays where it is, and the next one is
 //!   tried.
 //!
-//! A frozen network moves nothing. Items are only ever taken out of one
-//! slot and put in another in the same step, so none are made or lost.
+//! A frozen network sends nothing. An item is taken out of its giver's
+//! slot as it's sent and put in its taker's as it arrives (or dropped,
+//! if its tube is broken), so none are made or lost.
 //!
 //! Creative machines with `emits` ([`ItemSource`]) keep a slot group full
 //! of an item, out of nothing, for networks to carry away.
@@ -41,13 +43,14 @@ use crate::{
     machine::{MachinePortRef, MachinePorts},
     streaming::{BeforeChunkSave, SaveOnExit, UnloadChunks},
 };
-use transit::{Carried, Destination, has_room, occupancy, path, spawn_carried};
 use defaria_core::{
     block_entity::{BlockEntityPart, Value},
     content::{BlockState, Content, Direction, ItemFilter, Machine, PortRole, Solver},
     inventory::ItemStack,
     machine::{SlotGroup, Slots},
+    world::ChunkMap,
 };
+use transit::{Carried, Destination, Tubes, occupancy, path, spawn_carried};
 
 /// The most items one network moves in one tick, however fast its tubes.
 pub const MAX_MOVES_PER_TICK: u32 = 64;
@@ -213,9 +216,15 @@ fn move_items(
     mut slots: Query<&mut Slots>,
     carried: Query<&Carried>,
     freed: Res<transit::Freed>,
+    map: Res<ChunkMap>,
     mut commands: Commands,
 ) {
-    let mut counts = occupancy(carried.iter());
+    let mut tubes = Tubes {
+        content: &content,
+        networks: &networks,
+        map: &map,
+        counts: occupancy(carried.iter()),
+    };
     let incoming = transit::incoming(&index, carried.iter());
     let mut ids: Vec<NetworkId> = ports.iter().map(|(id, _)| id).collect();
     ids.sort();
@@ -242,7 +251,7 @@ fn move_items(
         // A port sends only into the room its tube has.
         for endpoint in &mut endpoints {
             if let Some(at) = endpoint.at {
-                endpoint.room = Some(transit::room(&content, &networks, &counts, at.tube()));
+                endpoint.room = Some(tubes.room(at.tube()));
             }
         }
         // Room counts what's on its way.
@@ -272,9 +281,9 @@ fn move_items(
                 face: to.face,
                 group: to.group,
             };
-            let room = |pos| has_room(&content, &networks, &counts, pos);
-            let way = room(first)
-                .then(|| path(&networks, first, to.tube(), room))
+            let way = tubes
+                .has_room(first)
+                .then(|| path(&networks, first, to.tube(), |pos| tubes.has_room(pos)))
                 .flatten();
             let Some(way) = way else {
                 // No room to leave, or no way there: it stays.
@@ -282,7 +291,7 @@ fn move_items(
                 debug_assert!(left.is_none(), "it was just taken out");
                 continue;
             };
-            *counts.entry(first).or_default() += 1;
+            *tubes.counts.entry(first).or_default() += 1;
             spawn_carried(
                 &mut commands,
                 Carried {

@@ -52,7 +52,7 @@ use defaria_core::{
     machine::Slots,
     network::TICKS_PER_SECOND,
     replication::{Kind, Replicated},
-    world::{ChunkCoord, SavedEntity, VoxelChanged},
+    world::{ChunkCoord, ChunkMap, SavedEntity, VoxelChanged},
 };
 
 /// How close to the end of a tube counts as there.
@@ -166,28 +166,43 @@ pub fn occupancy<'a>(carried: impl Iterator<Item = &'a Carried>) -> HashMap<IVec
     counts
 }
 
-/// How many more items the tube at `pos` has room for: none if it isn't
-/// an item tube.
-pub fn room(
-    content: &Content,
-    networks: &Networks,
-    counts: &HashMap<IVec3, u32>,
-    pos: IVec3,
-) -> u32 {
-    tube(content, networks, pos).map_or(0, |(capacity, _)| {
-        capacity.saturating_sub(counts.get(&pos).copied().unwrap_or(0))
-    })
+/// What a tube's room is worked out from: the networks, the loaded
+/// chunks and how many items are in each tube.
+pub struct Tubes<'a> {
+    pub content: &'a Content,
+    pub networks: &'a Networks,
+    pub map: &'a ChunkMap,
+    pub counts: HashMap<IVec3, u32>,
 }
 
-/// Whether the tube at `pos` has room for another item.
-pub fn has_room(
-    content: &Content,
-    networks: &Networks,
-    counts: &HashMap<IVec3, u32>,
-    pos: IVec3,
-) -> bool {
-    tube(content, networks, pos)
-        .is_some_and(|(capacity, _)| counts.get(&pos).copied().unwrap_or(0) < capacity)
+impl Tubes<'_> {
+    /// How many more items the tube at `pos` has room for: none if it
+    /// isn't an item tube, or its chunk isn't loaded (items wait at the
+    /// edge of the loaded world rather than go where they can't be
+    /// saved).
+    pub fn room(&self, pos: IVec3) -> u32 {
+        if self.map.get(ChunkCoord::split(pos).0).is_none() {
+            return 0;
+        }
+        tube(self.content, self.networks, pos).map_or(0, |(capacity, _)| {
+            capacity.saturating_sub(self.counts.get(&pos).copied().unwrap_or(0))
+        })
+    }
+
+    /// Whether the tube at `pos` has room for another item.
+    pub fn has_room(&self, pos: IVec3) -> bool {
+        self.room(pos) > 0
+    }
+
+    fn enter(&mut self, pos: IVec3) {
+        *self.counts.entry(pos).or_default() += 1;
+    }
+
+    fn leave(&mut self, pos: IVec3) {
+        if let Some(count) = self.counts.get_mut(&pos) {
+            *count = count.saturating_sub(1);
+        }
+    }
 }
 
 /// The shortest path of tubes from `from` to `to` along their network,
@@ -275,6 +290,7 @@ fn still_goes(
 pub(super) fn move_carried(
     mut freed: ResMut<Freed>,
     content: Res<Content>,
+    map: Res<ChunkMap>,
     networks: Res<Networks>,
     ports: Res<MachinePorts>,
     index: Res<BlockEntities>,
@@ -283,7 +299,12 @@ pub(super) fn move_carried(
     mut commands: Commands,
 ) {
     freed.0.clear();
-    let mut counts = occupancy(carried.iter().map(|(_, item, _)| item));
+    let mut tubes = Tubes {
+        content: &content,
+        networks: &networks,
+        map: &map,
+        counts: occupancy(carried.iter().map(|(_, item, _)| item)),
+    };
     // Those nearest their destination first, so a line moves up
     // together, each into the room the one ahead left; the same order
     // every run.
@@ -300,14 +321,17 @@ pub(super) fn move_carried(
             // Its tube's gone: `spill_broken_tubes` drops it.
             continue;
         };
-        if networks.get(network).is_none_or(|network| network.is_frozen()) {
+        if networks
+            .get(network)
+            .is_none_or(|network| network.is_frozen())
+        {
             continue;
         }
         if item
             .to
             .is_none_or(|to| !still_goes(&networks, &ports, item.tube, &item.ahead, to))
         {
-            reroute(&content, &networks, &ports, &index, &slots, &counts, &mut item);
+            reroute(&tubes, &ports, &index, &slots, &mut item);
         }
         let Some((_, speed)) = tube(&content, &networks, item.tube) else {
             continue;
@@ -327,11 +351,11 @@ pub(super) fn move_carried(
             // At the end of its tube.
             match (item.ahead.first().copied(), item.to) {
                 (Some(next), _) => {
-                    if !has_room(&content, &networks, &counts, next) {
+                    if !tubes.has_room(next) {
                         break;
                     }
-                    *counts.entry(item.tube).or_default() -= 1;
-                    *counts.entry(next).or_default() += 1;
+                    tubes.leave(item.tube);
+                    tubes.enter(next);
                     freed.0.insert(item.tube, left);
                     item.behind = item.tube;
                     item.tube = next;
@@ -340,7 +364,7 @@ pub(super) fn move_carried(
                 }
                 (None, Some(to)) => {
                     if deliver(&content, &index, &mut slots, to, &item.stack) {
-                        *counts.entry(item.tube).or_default() -= 1;
+                        tubes.leave(item.tube);
                         freed.0.insert(item.tube, left);
                         commands.entity(entity).despawn();
                     } else {
@@ -387,15 +411,14 @@ fn deliver(
 /// order they're listed) that takes it and has room, by a path from its
 /// tube. With none, it has nowhere to go for now.
 fn reroute(
-    content: &Content,
-    networks: &Networks,
+    tubes: &Tubes,
     ports: &MachinePorts,
     index: &BlockEntities,
     slots: &Query<&mut Slots>,
-    counts: &HashMap<IVec3, u32>,
     item: &mut Carried,
 ) {
-    let room = |pos: IVec3| has_room(content, networks, counts, pos);
+    let (content, networks) = (tubes.content, tubes.networks);
+    let room = |pos: IVec3| tubes.has_room(pos);
     let Some(network) = networks.at(item.tube) else {
         return;
     };
