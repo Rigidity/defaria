@@ -158,14 +158,19 @@ mod tests {
         ));
         app.finish();
         app.cleanup();
-        let mut frames = 0;
+        // Bounded by time, not frames: frames run as fast as they can
+        // while the loader's check runs beside them, which takes longer
+        // on a busy machine.
+        let start = std::time::Instant::now();
         loop {
             app.update();
             if let Some(exit) = app.should_exit() {
                 return exit;
             }
-            frames += 1;
-            assert!(frames < 2000, "the script never ended");
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the script never ended"
+            );
         }
     }
 
