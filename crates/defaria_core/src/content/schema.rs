@@ -1781,7 +1781,7 @@ fn died() -> String {
 
 /// `quests/<name>.json5`: something a player is guided to do, with the
 /// goals that finish it, the quests it follows and what it gives.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct QuestDef {
     /// What it's called, to show.
@@ -1805,7 +1805,7 @@ pub struct QuestDef {
 
 /// One thing a quest asks for: exactly one of `have`, `make`, `place`,
 /// `reach` and `script`.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct GoalDef {
     /// Carry `count` of the items this matcher matches at once.
@@ -1836,7 +1836,7 @@ pub struct GoalDef {
 
 /// Where a `reach` goal asks the player to go: every part given must hold
 /// of their feet, at least one.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ReachDef {
     /// Within `within` blocks of this point.
