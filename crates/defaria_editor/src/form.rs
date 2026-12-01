@@ -280,7 +280,10 @@ impl Form {
     ) -> usize {
         let picked = Node::pick(forms, value);
         let mut choice = picked;
-        ComboBox::from_id_salt(self.id_of(path).with("form"))
+        // A form that's itself a choice of forms has a picker at the same
+        // path: the forms it offers tell the two apart.
+        let offered: Vec<String> = forms.iter().map(|form| form.label()).collect();
+        ComboBox::from_id_salt(self.id_of(path).with(("form", offered)))
             .selected_text(forms[picked].label())
             .show_ui(ui, |ui| {
                 for (i, form) in forms.iter().enumerate() {
@@ -786,6 +789,39 @@ mod tests {
         changed
     }
 
+    /// Whether egui warned of two widgets with one id (which then don't
+    /// work): it paints "First use of widget ID" over them.
+    fn clashes(shapes: &[egui::epaint::ClippedShape]) -> bool {
+        fn any(shape: &egui::Shape) -> bool {
+            match shape {
+                egui::Shape::Text(text) => text.galley.text().contains("widget ID"),
+                egui::Shape::Vec(shapes) => shapes.iter().any(any),
+                _ => false,
+            }
+        }
+        shapes.iter().any(|clipped| any(&clipped.shape))
+    }
+
+    /// A choice of forms whose form is a choice of its own (a `when`
+    /// value, a matcher) has two pickers that each work.
+    #[test]
+    fn nested_choices_of_forms_have_their_own_ids() {
+        let ctx = egui::Context::default();
+        let schema = DefKind::Blocks.schema();
+        let mut value = Json::parse(
+            r#"{ model: "cube", variants: [{ when: { axis: "x" }, rotate: [0, 0, 90] }] }"#,
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let schema = Node::root(schema.as_value());
+                show_with(ui, Id::new("form"), schema, &mut value, true);
+            });
+            output.textures_delta.clear();
+            assert!(!clashes(&output.shapes));
+        }
+    }
+
     /// The middle of the first text shape reading `text`.
     fn find_text(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<egui::Pos2> {
         fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
@@ -961,6 +997,11 @@ mod tests {
                                 assert!(!changed, "{}", file.path().display());
                             });
                             output.textures_delta.clear();
+                            assert!(
+                                !clashes(&output.shapes),
+                                "two widgets share an id in {}",
+                                file.path().display()
+                            );
                         }
                         assert_eq!(value, original, "{}", file.path().display());
                         shown += 1;

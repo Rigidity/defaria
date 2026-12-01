@@ -191,6 +191,15 @@ impl Document {
     }
 }
 
+/// Refuses a name the engine keeps for itself: `health` is a stat the
+/// engine has, which `feeds` and the like name bare.
+pub fn reserved(kind: DefKind, name: &str) -> Result<(), String> {
+    if kind == DefKind::Stats && name == "health" {
+        return Err("`health` is the engine's own stat: give a mod's another name".into());
+    }
+    Ok(())
+}
+
 /// The editor.
 #[derive(Resource)]
 pub struct Editor {
@@ -341,6 +350,7 @@ impl Editor {
     /// schema's simplest value, saves it and opens it.
     pub fn create(&mut self, module: &str, kind: DefKind, name: &str) -> Result<FileRef, String> {
         check_name(name)?;
+        reserved(kind, name)?;
         if self.project.module(module).is_none() {
             return Err(format!("no mod {module}"));
         }
