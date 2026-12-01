@@ -446,19 +446,28 @@ impl Form<'_> {
         }
         let id = self.id_of(path).with("pick");
         let mut picked = None;
-        ComboBox::from_id_salt(id)
+        let filter_id = id.with("filter");
+        let a = article(kind.singular());
+        // Clicks inside (in the search box) keep it open; picking closes it.
+        let popup = ComboBox::from_id_salt(id)
             .selected_text("")
             .width(16.0)
             .height(320.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
-                let filter_id = id.with("filter");
-                let mut filter = ui
-                    .data_mut(|data| data.get_temp::<String>(filter_id))
+                ui.set_min_width(220.0);
+                let (mut filter, focused) = ui
+                    .data_mut(|data| data.get_temp::<(String, bool)>(filter_id))
                     .unwrap_or_default();
-                ui.add(
+                let response = ui.add(
                     TextEdit::singleline(&mut filter)
-                        .hint_text(format!("Find a {}", kind.singular())),
+                        .desired_width(200.0)
+                        .hint_text(format!("Find {a} {}", kind.singular())),
                 );
+                // Typing goes to the search as soon as the list opens.
+                if !focused {
+                    response.request_focus();
+                }
                 let lower = filter.to_lowercase();
                 for choice in refs.index.choices(kind, refs.module) {
                     if !lower.is_empty() && !choice.to_lowercase().contains(&lower) {
@@ -466,12 +475,18 @@ impl Form<'_> {
                     }
                     if ui.selectable_label(*text == choice, &choice).clicked() {
                         picked = Some(choice);
+                        ui.close();
                     }
                 }
-                ui.data_mut(|data| data.insert_temp(filter_id, filter));
-            })
+                ui.data_mut(|data| data.insert_temp(filter_id, (filter, true)));
+            });
+        if popup.inner.is_none() {
+            // Closed: the next opening starts afresh.
+            ui.data_mut(|data| data.remove::<(String, bool)>(filter_id));
+        }
+        popup
             .response
-            .on_hover_text(format!("Pick a {}", kind.singular()));
+            .on_hover_text(format!("Pick {a} {}", kind.singular()));
         if let Some(choice) = picked
             && *text != choice
         {
@@ -774,6 +789,14 @@ impl Form<'_> {
     }
 }
 
+/// "a" or "an", before `word`.
+fn article(word: &str) -> &'static str {
+    match word.chars().next() {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
+        _ => "a",
+    }
+}
+
 /// A field's label, left-aligned in a column of its own width.
 fn field_label(ui: &mut Ui, label: egui::Label) -> egui::Response {
     let size = egui::vec2(LABEL_WIDTH, ui.spacing().interact_size.y);
@@ -1009,7 +1032,7 @@ mod tests {
         for _ in 0..3 {
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 let schema = Node::root(schema.as_value());
-                assert!(!show_with(ui, Id::new("form"), schema, &mut value, true));
+                assert!(!show_with(ui, Id::new("form"), schema, &mut value, None, true).changed);
             });
             output.textures_delta.clear();
         }

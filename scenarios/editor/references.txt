@@ -21,3 +21,16 @@ open defaria/blocks/log.json5
 print
 screenshot target/scenarios/editor/references/renamed.png
 wait 1
+# A reference picker: its search takes the typing at once, and picking
+# from what's left sets the field.
+open defaria/blocks/log.json5
+wait 3
+click 655 220   # the model's picker (the file, saved by the rename, has no comment line)
+wait 2
+type cr
+wait 2
+screenshot target/scenarios/editor/references/picker.png
+wait 1
+click 667 268   # cross
+wait 2
+print

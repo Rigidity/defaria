@@ -612,8 +612,9 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     let Some((file, name, error)) = &mut ui_state.renaming else {
         return;
     };
-    let mut done = false;
-    egui::Modal::new(Id::new("rename")).show(ctx, |ui| {
+    // Gone (deleted, or renamed elsewhere): nothing to rename.
+    let mut done = !editor.project.contains(file);
+    let modal = egui::Modal::new(Id::new("rename")).show(ctx, |ui| {
         ui.label(format!("Rename {file}, and every reference to it, to:"));
         let response = ui.add(TextEdit::singleline(name));
         response.request_focus();
@@ -657,7 +658,7 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
             }
         });
     });
-    if done {
+    if done || modal.should_close() {
         ui_state.renaming = None;
     }
 }
