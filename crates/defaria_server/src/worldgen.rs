@@ -319,14 +319,17 @@ impl Terrain {
             (inside(pos.x, pos.z) && (0..size).contains(&local.y)).then_some(local)
         };
         for structure in &structures {
-            for &(pos, state) in &structure.blocks {
+            if structure.top() < origin.y || structure.bottom() >= origin.y + size {
+                continue;
+            }
+            for (pos, state) in structure.blocks() {
                 if let Some(local) = here(pos) {
                     chunk.set_at(local, state);
                     chunk.set_fluid_at(local, None, 0);
                 }
             }
-            for (pos, data) in &structure.block_entities {
-                if let Some(local) = here(*pos) {
+            for (pos, data) in structure.block_entities() {
+                if let Some(local) = here(pos) {
                     chunk.set_block_entity_at(local, data.clone());
                 }
             }
@@ -1121,30 +1124,39 @@ mod tests {
         terrain.trees(IVec2::ZERO, IVec2::splat(64));
     }
 
-    /// A planet with the fixture's hut in every cell of 32 blocks where
-    /// the ground is the top.
-    fn hut_planet() -> Planet {
-        use defaria_core::content::{Feature, Structures};
+    /// A planet with `structure` in every cell of 32 blocks where the
+    /// ground is the top, `sink` layers into it.
+    fn planet_of(structure: defaria_core::content::Structure, sink: i32) -> Planet {
+        use defaria_core::content::{StructureFeature, Structures};
         let mut planet = planet().clone();
-        let Some(Feature::Structure(hut)) = fixture().feature("fixture:hut") else {
-            panic!("the fixture has a hut");
+        let feature = StructureFeature {
+            id: "test:feature".into(),
+            structure: std::sync::Arc::new(structure),
+            sink,
+            turn: true,
         };
         planet.structures = Some(Structures {
             cell: 32,
             per_thousand: 1000,
-            place: vec![(hut.clone(), 1)],
+            place: vec![(feature, 1)],
         });
         planet
     }
 
     /// Huts stand on the ground, a layer sunk into it, wholly inside
     /// their cells; each chunk a hut reaches has exactly its blocks,
-    /// whichever chunk is generated, and its crate's chunk gets a new
-    /// block entity for it when it loads. The same seed puts them in the
-    /// same places.
+    /// whichever chunk is generated, and its block entity's data at its
+    /// turned place. The same seed puts them in the same places.
     #[test]
     fn structures_stand_on_the_ground_across_chunks() {
-        let planet = hut_planet();
+        use defaria_core::block_entity::BlockEntityData;
+        let mut hut = fixture().structure("fixture:hut").unwrap().clone();
+        let crate_data = BlockEntityData {
+            kind: "fixture:crate".into(),
+            parts: default(),
+        };
+        hut.block_entities = vec![(IVec3::new(2, 1, 2), crate_data.clone())];
+        let planet = planet_of(hut.clone(), 1);
         let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
         let huts = terrain.structures(IVec2::new(-64, -64), IVec2::new(63, 63));
         assert!(huts.len() >= 4, "{}", huts.len());
@@ -1153,27 +1165,63 @@ mod tests {
             again.structures(IVec2::new(-64, -64), IVec2::new(63, 63)),
             huts
         );
-        let hut = fixture().structure("fixture:hut").unwrap();
+        assert!(
+            huts.iter()
+                .map(|placed| placed.turns)
+                .collect::<HashSet<_>>()
+                .len()
+                > 1,
+            "turned different ways"
+        );
         for placed in &huts {
-            assert_eq!(placed.blocks.len(), hut.blocks.len());
+            let blocks: Vec<(IVec3, BlockState)> = placed.blocks().collect();
+            assert_eq!(blocks.len(), hut.blocks.len());
             // In one cell.
-            let cells: HashSet<IVec2> = placed
-                .blocks
+            let cells: HashSet<IVec2> = blocks
                 .iter()
                 .map(|(pos, _)| pos.xz().div_euclid(IVec2::splat(32)))
                 .collect();
             assert_eq!(cells.len(), 1);
             // Its floor a layer into the ground at its middle.
-            let middle = placed.min + IVec3::new(2, 0, 2);
+            let middle = placed.min + placed.size / 2;
             assert_eq!(placed.min.y, terrain.height(middle.x, middle.z) - 1);
             // Every block in whichever chunk has it.
             let mut chunks: HashMap<ChunkCoord, Chunk> = HashMap::new();
-            for &(pos, state) in &placed.blocks {
+            for &(pos, state) in &blocks {
                 let (coord, local) = ChunkCoord::split(pos);
                 let chunk = chunks.entry(coord).or_insert_with(|| terrain.chunk(coord));
                 assert_eq!(chunk.at(local), state, "{pos}");
                 assert!(chunk.fluid_at(local).is_none());
             }
+            let crate_at = placed.min + hut.turned_pos(IVec3::new(2, 1, 2), placed.turns);
+            let (coord, local) = ChunkCoord::split(crate_at);
+            assert_eq!(chunks[&coord].block_entity_at(local), Some(&crate_data));
+        }
+    }
+
+    /// A structure sunk deep reaches the all-rock chunks below the
+    /// ground, which are otherwise filled without looking at voxels.
+    #[test]
+    fn deep_structures_reach_the_rock_below() {
+        let pillar_block = block("glass");
+        let mut pillar = fixture().structure("fixture:hut").unwrap().clone();
+        pillar.size = IVec3::new(1, 48, 1);
+        pillar.blocks = (0..48)
+            .map(|y| (IVec3::new(0, y, 0), pillar_block))
+            .collect();
+        pillar.block_entities.clear();
+        pillar.turned = std::array::from_fn(|_| pillar.blocks.clone());
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet_of(pillar, 47));
+        let pillars = terrain.structures(IVec2::new(-64, -64), IVec2::new(63, 63));
+        assert!(!pillars.is_empty());
+        for placed in &pillars {
+            let (coord, local) = ChunkCoord::split(placed.min);
+            assert_eq!(
+                terrain.chunk(coord).at(local),
+                pillar_block,
+                "{}",
+                placed.min
+            );
         }
     }
 

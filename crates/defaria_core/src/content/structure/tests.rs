@@ -49,6 +49,10 @@ fn turning_turns_places_and_states() {
     assert_eq!(content.turned(log("x"), 1), log("z"));
     assert_eq!(content.turned(log("x"), 2), log("x"));
     assert_eq!(content.turned(log("y"), 1), log("y"));
+    // Any side-valued property turns: a vertical slab's half.
+    let slab = |half| block_with("vertical_slab(stone)", &[("half", half)]);
+    assert_eq!(content.turned(slab("north"), 1), slab("east"));
+    assert_eq!(content.turned(slab("west"), 2), slab("east"));
     let roof = &hut.turned[1];
     assert!(
         roof.iter()

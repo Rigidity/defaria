@@ -328,6 +328,12 @@ pub(super) fn save_structure(
                 let pos = IVec3::new(x, y, z);
                 let (state, entity) = saved(min + pos)
                     .ok_or_else(|| format!("structure: {} isn't loaded", min + pos))?;
+                if content.is_combined(state) {
+                    return Err(format!(
+                        "structure: {} holds two halves, which structures can't keep yet",
+                        min + pos
+                    ));
+                }
                 states.push(state);
                 if let Some(entity) = entity {
                     entities.insert(pos, entity);
@@ -347,7 +353,7 @@ pub(super) fn save_structure(
         .join(&info.dir)
         .join("structures");
     let path = folder.join(format!("{name}.json5"));
-    std::fs::create_dir_all(&folder)
+    std::fs::create_dir_all(path.parent().unwrap_or(&folder))
         .and_then(|()| std::fs::write(&path, text))
         .map_err(|error| format!("structure: can't write {}: {error}", path.display()))?;
     Ok(path.display().to_string())

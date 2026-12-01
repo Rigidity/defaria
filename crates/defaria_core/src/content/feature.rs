@@ -121,7 +121,7 @@ pub fn bake_feature(
             let structure = content
                 .structure(&structure_id)
                 .ok_or_else(|| format!("`structure`: no structure `{structure_id}`"))?;
-            let sink = def.sink as i32;
+            let sink = i32::try_from(def.sink).unwrap_or(i32::MAX);
             if sink >= structure.size.y {
                 return Err(format!(
                     "`sink` of {sink}: the structure is only {} tall",

@@ -2446,7 +2446,8 @@ To make one in game, build it and save it with the `structure` server
 command: `/structure <x0 y0 z0 x1 y1 z1> <mod> <name>` writes the box
 (both corners included, at most 48 a side) to
 `structures/<name>.json5` in that mod's folder, air as `.`, with the
-block entities' data.
+block entities' data. A voxel of two halves (a double slab) can't be
+saved in a structure yet.
 
 ## Kits
 

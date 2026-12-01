@@ -10,12 +10,17 @@
 //! same on both sides. It stands on the ground at its middle column,
 //! `sink` layers into it, and only on the top: not on bare rock, the
 //! shore or under the sea.
+//!
+//! Which structures reach a chunk is worked out from their boxes alone;
+//! their blocks are only gone through for the chunks they're in.
+
+use std::sync::Arc;
 
 use bevy::prelude::*;
 
 use defaria_core::{
     block_entity::BlockEntityData,
-    content::{BlockState, Structures},
+    content::{BlockState, Structure, Structures},
     perlin::splitmix64,
 };
 
@@ -24,24 +29,40 @@ use defaria_core::{
 pub struct Placed {
     /// Its lowest corner, in the world.
     pub min: IVec3,
-    /// What it sets, by world position.
-    pub blocks: Vec<(IVec3, BlockState)>,
-    pub block_entities: Vec<(IVec3, BlockEntityData)>,
+    /// Its size, turned.
+    pub size: IVec3,
+    /// Quarter turns.
+    pub turns: u8,
+    pub structure: Arc<Structure>,
 }
 
 impl Placed {
     /// The height of its highest voxel.
     pub fn top(&self) -> i32 {
-        self.blocks
-            .iter()
-            .map(|(pos, _)| pos.y)
-            .max()
-            .unwrap_or(self.min.y)
+        self.min.y + self.size.y - 1
     }
 
     /// Its lowest voxel's height.
     pub fn bottom(&self) -> i32 {
         self.min.y
+    }
+
+    /// Whether its box reaches the columns from `min` to `max`.
+    fn reaches(&self, min: IVec2, max: IVec2) -> bool {
+        let (low, high) = (self.min.xz(), self.min.xz() + self.size.xz() - IVec2::ONE);
+        low.cmple(max).all() && high.cmpge(min).all()
+    }
+
+    /// What it sets, by world position.
+    pub fn blocks(&self) -> impl Iterator<Item = (IVec3, BlockState)> + '_ {
+        let turned = &self.structure.turned[self.turns as usize];
+        turned.iter().map(|&(pos, state)| (self.min + pos, state))
+    }
+
+    /// Its block entities' data, by world position.
+    pub fn block_entities(&self) -> impl Iterator<Item = (IVec3, &BlockEntityData)> + '_ {
+        (self.structure.block_entities.iter())
+            .map(|(pos, data)| (self.min + self.structure.turned_pos(*pos, self.turns), data))
     }
 }
 
@@ -73,13 +94,10 @@ impl Settlements {
         let mut placed = Vec::new();
         for cx in min.x.div_euclid(cell)..=max.x.div_euclid(cell) {
             for cz in min.y.div_euclid(cell)..=max.y.div_euclid(cell) {
-                if let Some(structure) = self.in_cell(cx, cz, &top) {
-                    let reaches = structure.blocks.iter().any(|(pos, _)| {
-                        (min.x..=max.x).contains(&pos.x) && (min.y..=max.y).contains(&pos.z)
-                    });
-                    if reaches {
-                        placed.push(structure);
-                    }
+                if let Some(structure) = self.in_cell(cx, cz, &top)
+                    && structure.reaches(min, max)
+                {
+                    placed.push(structure);
                 }
             }
         }
@@ -112,18 +130,11 @@ impl Settlements {
         let x = cx * cell + below(&mut rng, (cell - size.x + 1) as u64) as i32;
         let z = cz * cell + below(&mut rng, (cell - size.z + 1) as u64) as i32;
         let ground = top(x + size.x / 2, z + size.z / 2)?;
-        let min = IVec3::new(x, ground - feature.sink, z);
-        let blocks = structure.turned[turns as usize]
-            .iter()
-            .map(|&(pos, state)| (min + pos, state))
-            .collect();
-        let block_entities = (structure.block_entities.iter())
-            .map(|(pos, data)| (min + structure.turned_pos(*pos, turns), data.clone()))
-            .collect();
         Some(Placed {
-            min,
-            blocks,
-            block_entities,
+            min: IVec3::new(x, ground - feature.sink, z),
+            size,
+            turns,
+            structure: structure.clone(),
         })
     }
 }

@@ -131,6 +131,9 @@ fn named_state(name: &str, namespace: &str, content: &Content) -> Result<BlockSt
     if parsed.id == super::AIR && parsed.values.is_empty() {
         return Ok(BlockState::AIR);
     }
+    if parsed.id == super::COMBINED {
+        return Err("a voxel of two halves can't be in a structure yet".into());
+    }
     let properties = parsed.values.into_iter().collect();
     block_state(&parsed.id, &properties, namespace, content)
 }
@@ -159,13 +162,14 @@ impl Structure {
     }
 }
 
-/// The sides a `facing` property names, in clockwise order seen from above.
+/// The sides properties name, in clockwise order seen from above.
 const SIDES: [&str; 4] = ["north", "east", "south", "west"];
 
 impl Content {
     /// `state` turned `turns` quarter turns clockwise seen from above: an
-    /// `axis` of `x` and `z` swap on odd turns, and a `facing` (or
-    /// `direction`) of a side moves round. Anything else stays as it is.
+    /// `axis` of `x` and `z` swap on odd turns, and any property whose
+    /// value is a side (`north`, `east`, `south`, `west`: a `facing`, a
+    /// vertical slab's `half`) moves round. Anything else stays as it is.
     pub fn turned(&self, state: BlockState, turns: u8) -> BlockState {
         let turns = turns % 4;
         if turns == 0 {
@@ -181,11 +185,10 @@ impl Content {
                         "z" => Some("x".to_string()),
                         _ => None,
                     },
-                    "facing" | "direction" => SIDES
+                    _ => SIDES
                         .iter()
                         .position(|side| side == value)
                         .map(|i| SIDES[(i + turns as usize) % 4].to_string()),
-                    _ => None,
                 };
                 changed |= turned.is_some();
                 (name.clone(), turned.unwrap_or_else(|| value.clone()))
