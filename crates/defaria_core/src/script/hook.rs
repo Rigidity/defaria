@@ -16,6 +16,8 @@ pub const ON_BROKEN: &str = "on_broken";
 pub const ON_NEIGHBOUR_CHANGED: &str = "on_neighbour_changed";
 /// A block's random tick.
 pub const ON_RANDOM_TICK: &str = "on_random_tick";
+/// A block's scheduled tick (`block:schedule(ticks)`) came due.
+pub const ON_SCHEDULED: &str = "on_scheduled";
 /// A machine's network tick.
 pub const ON_TICK: &str = "on_tick";
 /// A recipe machine finished a recipe.
@@ -32,6 +34,7 @@ pub const ALL: &[&str] = &[
     ON_BROKEN,
     ON_NEIGHBOUR_CHANGED,
     ON_RANDOM_TICK,
+    ON_SCHEDULED,
     ON_TICK,
     ON_RECIPE_FINISHED,
     ON_JOIN,

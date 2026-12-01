@@ -82,6 +82,7 @@ impl Plugin for StreamingPlugin {
             .init_resource::<ChunksSaving>()
             .init_resource::<SaveNow>()
             .add_message::<BlockEntityChanged>()
+            .add_message::<ChunkEdited>()
             .add_message::<ChunkUnloaded>()
             .add_observer(load_around_the_player)
             .add_systems(Startup, open_world)
@@ -141,6 +142,13 @@ pub struct ChunksSaving {
     /// Whether the loaded chunks are saved this frame too: an autosave
     /// (the edited ones) or the game exiting (all of them).
     pub loaded: bool,
+}
+
+/// Something a chunk keeps beyond its voxels and block entities changed
+/// at `pos` (a scheduled tick), so its chunk is saved.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkEdited {
+    pub pos: IVec3,
 }
 
 /// Where features write what they keep for chunks outside them into the
@@ -340,6 +348,7 @@ fn mark_edited_chunks(
     mut fluid_changes: MessageReader<FluidChanged>,
     mut updates: MessageReader<PropertiesUpdated>,
     mut block_entity_changes: MessageReader<BlockEntityChanged>,
+    mut edits: MessageReader<ChunkEdited>,
     mut chunks: ResMut<Chunks>,
 ) {
     let changed = changes
@@ -347,7 +356,8 @@ fn mark_edited_chunks(
         .map(|change| change.pos)
         .chain(fluid_changes.read().map(|change| change.pos))
         .chain(updates.read().map(|update| update.pos))
-        .chain(block_entity_changes.read().map(|change| change.pos));
+        .chain(block_entity_changes.read().map(|change| change.pos))
+        .chain(edits.read().map(|edit| edit.pos));
     for pos in changed {
         let (coord, _) = ChunkCoord::split(pos);
         if let Some(chunk) = chunks.loaded.get_mut(&coord.0) {

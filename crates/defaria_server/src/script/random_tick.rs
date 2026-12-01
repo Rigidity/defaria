@@ -127,7 +127,7 @@ fn find_ticking_chunks(
 }
 
 /// Picks this tick's random ticks.
-fn pick_random_ticks(
+pub(super) fn pick_random_ticks(
     mut settings: ResMut<RandomTicks>,
     mut ticking: ResMut<TickingChunks>,
     map: Res<ChunkMap>,

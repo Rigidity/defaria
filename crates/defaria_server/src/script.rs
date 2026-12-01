@@ -7,7 +7,8 @@
 //! reads (writing blocks, blocks' `data`, machines' handles, players and
 //! items), and [`ScriptWorld::call`] calls a hook with it; [`hooks`]
 //! calls blocks' and items' scripts as things happen to them,
-//! [`random_tick`] gives blocks random ticks, [`machine`] calls
+//! [`random_tick`] gives blocks random ticks, [`schedule`] the ticks
+//! they ask for, [`machine`] calls
 //! machines' `on_tick` and `on_recipe_finished`, and [`message`] calls
 //! `on_message` for what clients' scripts send and sends what the
 //! server's send.
@@ -21,6 +22,7 @@ pub mod hooks;
 pub mod machine;
 pub mod message;
 pub mod random_tick;
+pub mod schedule;
 pub mod using;
 
 use bevy::prelude::*;
@@ -35,6 +37,7 @@ impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(ScriptRuntimePlugin { side: Side::Server });
         hooks::plugin(app);
+        schedule::plugin(app);
         using::plugin(app);
         message::plugin(app);
     }

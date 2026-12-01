@@ -54,6 +54,7 @@ pub enum Op {
     Light,
     Fluid,
     Time,
+    Schedule,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
@@ -75,7 +76,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 30] = [
+    const ALL: [Op; 31] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -90,6 +91,7 @@ impl Op {
         Op::Light,
         Op::Fluid,
         Op::Time,
+        Op::Schedule,
         Op::Active,
         Op::SetActive,
         Op::Ports,
@@ -115,7 +117,7 @@ impl Op {
 
     /// Whether [`read`] answers it: what every side can do.
     pub fn is_read(self) -> bool {
-        !self.is_machine() && !matches!(self, Op::SetState | Op::Set | Op::Data)
+        !self.is_machine() && !matches!(self, Op::SetState | Op::Set | Op::Data | Op::Schedule)
     }
 
     /// What a script calls it, for errors.
@@ -124,6 +126,7 @@ impl Op {
             Op::SetState => "block:set_state",
             Op::Set => "block:set",
             Op::Data => "block.data",
+            Op::Schedule => "block:schedule",
             _ => "a machine's handle",
         }
     }

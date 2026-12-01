@@ -10,6 +10,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Scope, Table, Value};
 
 use super::value::table_from_lua;
+use crate::script::schedule::{MAX_TICKS, ScheduleRequests};
 use crate::{
     block_entity::{BlockData, BlockEntities},
     machine::Ports,
@@ -55,6 +56,9 @@ pub struct ScriptWorld<'w, 's> {
     machines: Query<'w, 's, MachineParts>,
     networks: Option<Res<'w, Networks>>,
     report: Option<ResMut<'w, EnergyReport>>,
+    /// Left out in apps with no scheduled ticks, such as some tests:
+    /// `block:schedule` is an error there.
+    schedule: Option<ResMut<'w, ScheduleRequests>>,
 }
 
 impl<'w, 's> ScriptWorld<'w, 's> {
@@ -113,6 +117,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             machines,
             networks,
             report,
+            schedule,
         } = self;
         WorldCall(RefCell::new(Call {
             content,
@@ -125,6 +130,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             machines,
             networks: networks.as_deref(),
             report: report.as_deref_mut(),
+            schedule: schedule.as_deref_mut(),
             origin,
             tables: Vec::new(),
             generate: 0,
@@ -195,6 +201,7 @@ pub(super) struct Call<'a, 'w, 's> {
     pub(super) machines: &'a mut Query<'w, 's, MachineParts>,
     pub(super) networks: Option<&'a Networks>,
     pub(super) report: Option<&'a mut EnergyReport>,
+    schedule: Option<&'a mut ScheduleRequests>,
     pub(super) origin: Option<IVec3>,
     /// The `data` tables handed out, to save when the hook returns.
     tables: Vec<(IVec3, Table)>,
@@ -215,7 +222,7 @@ impl Call<'_, '_, '_> {
         let content = self.content;
         let Some(state) = self.voxels.get(pos) else {
             return Ok(match op {
-                Op::SetState | Op::Set => Value::Boolean(false),
+                Op::SetState | Op::Set | Op::Schedule => Value::Boolean(false),
                 _ => Value::Nil,
             });
         };
@@ -285,6 +292,26 @@ impl Call<'_, '_, '_> {
                 }
             }
             Op::Data => self.data_table(lua, pos)?.map_or(Value::Nil, Value::Table),
+            Op::Schedule => {
+                self.check_writable(pos)?;
+                let ticks = match arg() {
+                    Value::Integer(n) => Some(n),
+                    Value::Number(n) if n.fract() == 0.0 => Some(n as i64),
+                    _ => None,
+                }
+                .filter(|n| (1..=MAX_TICKS as i64).contains(n))
+                .ok_or_else(|| {
+                    mlua::Error::runtime(format!(
+                        "`schedule` takes a whole number of ticks, 1 to {MAX_TICKS}"
+                    ))
+                })?;
+                let requests = self
+                    .schedule
+                    .as_deref_mut()
+                    .ok_or_else(|| mlua::Error::runtime("this world has no scheduled ticks"))?;
+                requests.push(pos, self.time + ticks as u64, info.block);
+                Value::Boolean(true)
+            }
             _ => unreachable!("{op:?} is a read or a machine's"),
         })
     }
