@@ -216,7 +216,7 @@ fn stop_loading(
     let Ok(&BlockEntity { pos }) = block_entities.get(remove.entity) else {
         return;
     };
-    let Some(state) = state_at(&map, &chunks, pos) else {
+    let Some(state) = map.state_at(&chunks, pos) else {
         return;
     };
     if content.loads_chunks(state).is_none() {
@@ -257,13 +257,6 @@ fn forget(loaders: &mut LoaderBlocks, commands: &mut Commands, pos: IVec3) {
         commands.entity(entity).try_despawn();
         loaders.write();
     }
-}
-
-/// The state at `pos`, if its chunk is loaded.
-fn state_at(map: &ChunkMap, chunks: &Query<&Chunk>, pos: IVec3) -> Option<BlockState> {
-    let (coord, local) = ChunkCoord::split(pos);
-    let chunk = chunks.get(map.get(coord)?).ok()?;
-    Some(chunk.voxels().get(Chunk::index_of(local)))
 }
 
 /// Reads the world's remembered loaders and starts them, so their patches

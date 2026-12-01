@@ -254,6 +254,15 @@ impl ChunkMap {
         self.generation = next_generation();
         self.chunks.remove(&coord)
     }
+
+    /// The state of the voxel at world position `pos`, if its chunk is
+    /// loaded: for a system that reads a voxel or two beside others that
+    /// read chunks (where [`Voxels`], which may write them, can't be).
+    pub fn state_at(&self, chunks: &Query<&Chunk>, pos: IVec3) -> Option<BlockState> {
+        let (coord, local) = ChunkCoord::split(pos);
+        let chunk = chunks.get(self.get(coord)?).ok()?;
+        Some(chunk.voxels().get(Chunk::index_of(local)))
+    }
 }
 
 /// The last chunk looked up by coordinate through [`ChunkMap::get_cached`],

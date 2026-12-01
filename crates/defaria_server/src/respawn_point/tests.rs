@@ -203,3 +203,19 @@ fn a_player_with_no_point_respawns_at_the_start() {
     let feet = app.world().get::<Body>(player).unwrap().position;
     assert_eq!(feet.xz(), start.xz());
 }
+
+/// In a room two blocks high, they come back on the bedroll, not on the
+/// roof above it.
+#[test]
+fn a_low_ceiling_still_respawns_them_on_it() {
+    let mut app = app();
+    let ceiling = (6..11)
+        .flat_map(|x| (6..11).map(move |z| (IVec3::new(x, POINT.y + 2, z), block("stone"))))
+        .collect::<Vec<_>>();
+    set(&mut app, &ceiling);
+    let (player, _client) = spawn_player(&mut app);
+    use_block(&mut app, player, POINT, false);
+    die_and_respawn(&mut app, player);
+    let feet = app.world().get::<Body>(player).unwrap().position;
+    assert_eq!(feet, POINT.as_dvec3() + DVec3::new(0.5, 0.1875, 0.5));
+}

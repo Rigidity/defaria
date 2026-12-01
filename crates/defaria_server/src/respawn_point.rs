@@ -4,11 +4,14 @@
 //! - **Setting:** using a block with `respawn` (right click, without
 //!   Shift) makes it the player's [`RespawnPoint`], saved with the player
 //!   (`inventory::player`), and tells them so.
-//! - **Respawning:** a player with a respawn point comes back on top of
-//!   it (`stats` puts them there, on the ground, and marks them
+//! - **Respawning:** a player with a respawn point comes back to it
+//!   (`stats` puts them above it, waiting for the ground, and marks them
 //!   [`CheckingRespawnPoint`]). Once its chunk has loaded, if the block
-//!   isn't there any more (broken, or its mod changed), they forget it
-//!   and go where new players start instead, and are told.
+//!   is there they're put on top of it (if there's room; otherwise on
+//!   the ground above, as at the start), and if it isn't (broken, or its
+//!   mod changed), they forget it and go where new players start
+//!   instead, and are told. A player who leaves meanwhile comes back to
+//!   it when they join (`inventory::player`).
 
 use bevy::{math::DVec3, prelude::*};
 
@@ -20,9 +23,10 @@ use defaria_core::{
     chat::{ChatKind, ChatLine},
     content::Content,
     net::ServerMessage,
-    player::{Look, start_pose},
+    physics::{Aabb, Shapes, WorldShapes, collides},
+    player::{Look, SIZE, start_pose},
     use_action::{UseAction, UseStep},
-    world::Voxels,
+    world::{Chunk, ChunkMap, Voxels},
 };
 
 pub struct RespawnPointPlugin;
@@ -109,11 +113,14 @@ fn set_respawn_points(
     }
 }
 
-/// Once a respawned player's respawn point has loaded: if its block is
-/// gone, they forget it and go where new players start.
+/// Once a respawned player's respawn point has loaded: they're put on
+/// top of its block if they fit there, or, if it's gone, they forget it
+/// and go where new players start.
 fn check_respawn_points(
     content: Res<Content>,
-    voxels: Voxels,
+    map: Res<ChunkMap>,
+    chunks: Query<&Chunk>,
+    shapes: WorldShapes,
     mut commands: Commands,
     mut players: Query<
         (Entity, Option<&RespawnPoint>, Option<&mut Connection>),
@@ -125,13 +132,24 @@ fn check_respawn_points(
             commands.entity(entity).remove::<CheckingRespawnPoint>();
             continue;
         };
-        let Some(state) = voxels.get(pos) else {
+        let Some(state) = map.state_at(&chunks, pos) else {
             // Not loaded yet.
             continue;
         };
         let mut player = commands.entity(entity);
         player.remove::<CheckingRespawnPoint>();
         if content.is_respawn(state) {
+            // On its top, rather than dropped from the block above it,
+            // which a low ceiling would push up through the roof.
+            let top = (shapes.shape(pos).iter().flat_map(|boxes| boxes.iter()))
+                .map(|b| b.max.y)
+                .fold(0.0, f32::max);
+            let feet = pos.as_dvec3() + DVec3::new(0.5, f64::from(top), 0.5);
+            if !collides(Aabb::standing(feet, SIZE), &shapes) {
+                player.queue(move |mut entity: EntityWorldMut| {
+                    put_player(&mut entity, feet, false, None);
+                });
+            }
             continue;
         }
         player.remove::<RespawnPoint>();

@@ -22,7 +22,7 @@ use defaria_core::inventory::{
 
 use crate::{
     crafting::{CraftingQueue, give_back},
-    respawn_point::RespawnPoint,
+    respawn_point::{CheckingRespawnPoint, RespawnPoint},
     save::player::{
         self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
         SavedStack,
@@ -148,9 +148,21 @@ fn equip_new_player(
                 put_at(&mut entity, position);
             });
         }
-        None => {
-            player.insert(PlaceOnGround);
-        }
+        // Saved while respawning at their respawn point, waiting for its
+        // chunk: they go on doing so.
+        None => match saved.respawn {
+            Some(point) => {
+                let point = RespawnPoint(IVec3::from_array(point));
+                player
+                    .queue(move |mut entity: EntityWorldMut| {
+                        put_player(&mut entity, point.feet(), false, None);
+                    })
+                    .insert((PlaceOnGround, CheckingRespawnPoint));
+            }
+            None => {
+                player.insert(PlaceOnGround);
+            }
+        },
     }
 }
 
@@ -410,6 +422,47 @@ mod tests {
         };
         app.world_mut().flush();
         entity
+    }
+
+    /// A player keeps their respawn point when they leave, and one who
+    /// left while respawning at it (waiting for its chunk) goes on doing so
+    /// when they're back, rather than starting where new players do.
+    #[test]
+    fn a_respawn_point_is_kept_and_respawning_at_it_goes_on() {
+        let mut app = app(None);
+        let id = PlayerId([7; 32]);
+        let point = IVec3::new(40, 12, -3);
+        let first = join(&mut app, Some(id));
+        let world = app.world_mut();
+        world.entity_mut(first).remove::<PlaceOnGround>();
+        world.entity_mut(first).insert(RespawnPoint(point));
+        world.despawn(first);
+        let again = join(&mut app, Some(id));
+        app.update();
+        let world = app.world();
+        assert_eq!(world.get::<RespawnPoint>(again), Some(&RespawnPoint(point)));
+        assert!(world.get::<CheckingRespawnPoint>(again).is_none());
+        assert_eq!(
+            world.get::<Body>(again).unwrap().position,
+            DVec3::new(1.0, 2.0, 3.0),
+            "where they were"
+        );
+
+        // Leaving while respawning at it.
+        let world = app.world_mut();
+        world
+            .entity_mut(again)
+            .insert((PlaceOnGround, CheckingRespawnPoint));
+        world.despawn(again);
+        let back = join(&mut app, Some(id));
+        app.update();
+        let world = app.world();
+        assert!(world.get::<CheckingRespawnPoint>(back).is_some());
+        assert!(world.get::<PlaceOnGround>(back).is_some());
+        assert_eq!(
+            world.get::<Body>(back).unwrap().position,
+            RespawnPoint(point).feet()
+        );
     }
 
     /// A player who leaves is kept, and comes back as they were: what they
