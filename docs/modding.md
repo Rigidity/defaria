@@ -2191,7 +2191,8 @@ one tube fill evenly. A full slot group takes no more (counting what's
 already on its way to it), and the items wait where they are.
 
 On its way, an item takes the shortest path of tubes to its taker
-(through tubes with room, if there's such a path), and goes through each
+(round tubes that are backed up, with an item waiting at the end, if
+there's such a path), and goes through each
 tube at its `throughput` in blocks a second. A tube holds at most its
 `capacity` of items at once: one whose next tube is full waits at the
 end of its own, so a busy line backs up, and an item leaves a machine

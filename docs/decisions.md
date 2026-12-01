@@ -2591,8 +2591,9 @@ recipes takes. But instead of going straight into the taker's slots,
 each item leaves into the tube at its giver's port as an entity of its
 own (`network::item::transit::Carried`), replicated to clients as
 `Kind::Carried` and drawn as a small copy of its icon. It goes along
-the shortest path of tubes (breadth first, through tubes with room if
-there's such a path) at each tube's `throughput` in blocks a second.
+the shortest path of tubes (breadth first, round tubes backed up with
+an item waiting at their end if there's such a path; not round every
+full one, as on a busy line most are for a moment) at each tube's `throughput` in blocks a second.
 A tube holds at most its `capacity` (rounded, at least 1) of items; an
 item whose next tube is full waits at the end of its own, and a port
 sends only into the room its tube has. What's on its way to a slot group

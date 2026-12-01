@@ -21,7 +21,7 @@ fill 32 47 30 32 47 30 crate
 wait 2
 network 30 48 30                                          # the source's output and both crates' inputs
 inspect ItemSource
-wait 180                                                  # three seconds: about twelve planks
+wait 180                                                  # three seconds: about nine planks in, more on their way
 inspect Slots
 camera 33.5 50.5 35.5 20 -25                              # from the south-east
 wait 2

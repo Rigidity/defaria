@@ -6,8 +6,8 @@
 //! clients ([`Replicated`], [`Kind::Carried`]) as it moves:
 //!
 //! - **Paths:** it leaves along the shortest path from the tube at its
-//!   giver's port to the tube at its taker's, through tubes with room if
-//!   there's such a path ([`path`]), and goes through each tube at the
+//!   giver's port to the tube at its taker's, round tubes that are backed
+//!   up (an item waiting at their end) if there's such a path ([`path`]), and goes through each tube at the
 //!   tube's `throughput`, in blocks a second.
 //! - **Room:** a tube holds at most its `capacity` of items at once. One
 //!   whose next tube is full waits at the end of its own, so a busy line
@@ -175,9 +175,26 @@ pub struct Tubes<'a> {
     pub networks: &'a Networks,
     pub map: &'a ChunkMap,
     pub counts: HashMap<IVec3, u32>,
+    /// Tubes with an item waiting at their end: backed up.
+    pub jammed: HashSet<IVec3>,
+}
+
+/// The tubes with an item waiting at the end: those a path goes round if
+/// it can. (Not every full tube: on a busy line most are, for a moment.)
+pub fn jammed<'a>(carried: impl Iterator<Item = &'a Carried>) -> HashSet<IVec3> {
+    carried
+        .filter(|item| item.along >= 1.0)
+        .map(|item| item.tube)
+        .collect()
 }
 
 impl Tubes<'_> {
+    /// Whether a path may go through the tube at `pos` without waiting:
+    /// it's loaded and not backed up.
+    pub fn clear(&self, pos: IVec3) -> bool {
+        self.map.get(ChunkCoord::split(pos).0).is_some() && !self.jammed.contains(&pos)
+    }
+
     /// How many more items the tube at `pos` has room for: none if it
     /// isn't an item tube, or its chunk isn't loaded (items wait at the
     /// edge of the loaded world rather than go where they can't be
@@ -208,8 +225,9 @@ impl Tubes<'_> {
 }
 
 /// The shortest path of tubes from `from` to `to` along their network,
-/// both included, through tubes with room (but `from`) if there's such a
-/// path, and through any if not. `None` if they aren't joined.
+/// both included, through tubes `room` says are clear (but `from`) if
+/// there's such a path, and through any if not. `None` if they aren't
+/// joined.
 pub fn path(
     networks: &Networks,
     from: IVec3,
@@ -306,6 +324,7 @@ pub(super) fn move_carried(
         networks: &networks,
         map: &map,
         counts: occupancy(carried.iter().map(|(_, item, _)| item)),
+        jammed: jammed(carried.iter().map(|(_, item, _)| item)),
     };
     // Those nearest their destination first, so a line moves up
     // together, each into the room the one ahead left; the same order
@@ -455,7 +474,7 @@ fn reroute(
     item: &mut Carried,
 ) {
     let (content, networks) = (tubes.content, tubes.networks);
-    let room = |pos: IVec3| tubes.has_room(pos);
+    let room = |pos: IVec3| tubes.clear(pos);
     let Some(network) = networks.at(item.tube) else {
         return;
     };

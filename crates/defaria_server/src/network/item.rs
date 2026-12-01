@@ -224,6 +224,7 @@ fn move_items(
         networks: &networks,
         map: &map,
         counts: occupancy(carried.iter()),
+        jammed: transit::jammed(carried.iter()),
     };
     let incoming = transit::incoming(&index, carried.iter());
     let mut ids: Vec<NetworkId> = ports.iter().map(|(id, _)| id).collect();
@@ -283,7 +284,7 @@ fn move_items(
             };
             let way = tubes
                 .has_room(first)
-                .then(|| path(&networks, first, to.tube(), |pos| tubes.has_room(pos)))
+                .then(|| path(&networks, first, to.tube(), |pos| tubes.clear(pos)))
                 .flatten();
             let Some(way) = way else {
                 // No room to leave, or no way there: it stays.

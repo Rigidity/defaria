@@ -1038,3 +1038,27 @@ fn items_pass_each_other_both_ways() {
     assert_eq!(held(&app, &holds, planks()), 40);
     assert!(carried(&mut app).is_empty());
 }
+
+/// A busy line keeps to its shortest path: items don't go round a longer
+/// loop beside it just because the tubes ahead are full for a moment.
+#[test]
+fn a_busy_line_keeps_to_the_short_way() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 5);
+    let mut detour = vec![IVec3::new(1, 50, -6), IVec3::new(1, 50, -7)];
+    detour.extend((2..=4).map(|x| IVec3::new(x, 50, -7)));
+    detour.extend([IVec3::new(5, 50, -7), IVec3::new(5, 50, -6)]);
+    for &tube in &detour {
+        set(&mut app, tube, state("fixture:tube"));
+    }
+    fill(&mut app, line.from, ItemStack::new(planks(), 30));
+    for _ in 0..100 {
+        run_ticks(&mut app, 2);
+        let now = carried(&mut app);
+        assert!(
+            now.iter().all(|item| !detour.contains(&item.tube)),
+            "{now:?}"
+        );
+    }
+    assert_eq!(held(&app, &[line.to], planks()), 30);
+}
