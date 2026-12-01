@@ -47,7 +47,8 @@ use defaria_core::{
 
 /// A script with `systems` times the game's systems, and the report
 /// names them: the meshing runs every frame, if only to find nothing
-/// changed. Systems that only run other schedules aren't listed.
+/// changed. Systems that only run other schedules aren't listed. The
+/// integrated server's systems are timed too, and named as its.
 #[test]
 fn systems_reports_the_games_systems() {
     let (mut app, exit) = run_game("wait 3\nsystems 3\nwait 2\n");
@@ -60,6 +61,12 @@ fn systems_reports_the_games_systems() {
     );
     assert!(
         !lines.iter().any(|l| l.ends_with("::run_main")),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("  server: ") && l.contains("streaming")),
         "{lines:?}"
     );
     // Without `systems` in the script, nothing is timed.

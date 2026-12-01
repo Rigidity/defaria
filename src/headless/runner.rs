@@ -91,6 +91,10 @@ impl Plugin for HeadlessPlugin {
                     .before(PickingSystems::ProcessInput),
             )
             .add_systems(
+                PostUpdate,
+                time_server_systems.run_if(resource_exists::<super::system_timing::SystemClocks>),
+            )
+            .add_systems(
                 Last,
                 (
                     record_frame_time,
@@ -124,6 +128,17 @@ impl Plugin for HeadlessPlugin {
                 .expect("the offscreen image");
         }
     }
+}
+
+/// Times the integrated server's systems too, once it has started and
+/// before its first frame (it's stepped in `Last`), when the script times
+/// the client's.
+fn time_server_systems(world: &mut World) {
+    let Some(mut server) = world.remove_non_send::<crate::IntegratedServer>() else {
+        return;
+    };
+    super::system_timing::time_server_systems(world, &mut server.app);
+    world.insert_non_send(server);
 }
 
 /// Give up on a `joined` after this long: connecting has ten seconds to
