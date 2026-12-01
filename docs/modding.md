@@ -2350,7 +2350,8 @@ each tool must have a [`durability`](#items).
 ```
 
 It shows among the recipes only while the player carries a worn tool it
-mends, as that tool, and is made at most once for each worn one. If
+mends, as that tool with its wear bar, and one request makes it at most
+once for each worn one. If
 there's nothing left to mend when it's done (an earlier repair mended
 it, or it was thrown away), what it took is given back. Only the player
 repairs: a recipe with `repair` must be tagged `hand` and nothing else,

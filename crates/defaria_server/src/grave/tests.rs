@@ -220,6 +220,7 @@ fn what_the_crafting_queue_took_goes_in_the_grave_too() {
         made: vec![],
         ticks: 0,
         blocked: false,
+        repair: false,
     });
     app.world_mut().entity_mut(player).insert(queue);
     kill(&mut app, player);

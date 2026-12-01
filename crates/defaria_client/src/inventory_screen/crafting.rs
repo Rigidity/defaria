@@ -238,7 +238,7 @@ fn shown_recipes(
         if recipe.repair.is_some() && crafting::repairs_left(content, inventory, recipe) == 0 {
             continue;
         }
-        let Some(item) = crafting::shown_item(inventory, recipe) else {
+        let Some(item) = crafting::shown_item(content, inventory, recipe) else {
             continue;
         };
         let count = recipe
@@ -292,7 +292,7 @@ fn shown_recipes(
                 faded: craftable == Craftable::No,
                 // A repair shows how worn what it mends is, which tells it
                 // from the recipe making a new one.
-                durability: crafting::most_worn(inventory, recipe)
+                durability: crafting::most_worn(content, inventory, recipe)
                     .and_then(|stack| defaria_core::durability::durability(content, stack)),
                 ..default()
             };
@@ -492,7 +492,7 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe) -> St
 /// How a repair reads: what it mends (the most worn copy carried, or the
 /// first it could mend), and by how much.
 fn repair_text(content: &Content, inventory: &Inventory, recipe: &Recipe, share: f32) -> String {
-    let name = crafting::shown_item(inventory, recipe)
+    let name = crafting::shown_item(content, inventory, recipe)
         .and_then(|item| content.item_full_name(item))
         .unwrap_or_default();
     if share >= 1.0 {
@@ -622,7 +622,7 @@ fn click_queue(
 fn describe_job(content: &Content, view: &CraftView, first: bool) -> String {
     let name = |item| content.item_full_name(item).unwrap_or_default();
     // A repair gives nothing new: it says what it mends.
-    let mut lines = vec![if view.count == 0 {
+    let mut lines = vec![if view.repair {
         format!("Repairing {}", name(view.item))
     } else {
         format!("{} {} to come", view.count, name(view.item))
@@ -1119,6 +1119,7 @@ mod tests {
             total: 10,
             ticks_left: 25,
             blocked,
+            repair: false,
         }
     }
 

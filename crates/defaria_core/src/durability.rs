@@ -14,7 +14,7 @@
 
 use crate::{
     content::{Content, ItemState},
-    inventory::{Inventory, ItemStack, model::ItemData},
+    inventory::{Inventory, ItemStack},
 };
 
 /// How much of a tool is left: uses before it breaks, of how many it had
@@ -87,8 +87,8 @@ pub fn wear(
 }
 
 /// The most worn copy in `inventory` of any of `items`, among those that
-/// wear: the first such, of equals.
-fn most_worn<'a>(
+/// wear: the first such, of equals. What a repair of them mends.
+pub fn most_worn<'a>(
     content: &Content,
     inventory: &'a Inventory,
     items: &[ItemState],
@@ -125,25 +125,11 @@ pub fn repair(
     share: f32,
 ) -> Option<ItemState> {
     let worn = most_worn(content, inventory, items)?;
-    let (item, copy) = (worn.item, worn.data.copy);
+    let (item, copy) = (worn.item, worn.data.copy?);
     let most = most(content, item)?;
     let back = ((most as f32 * share).round() as u32).max(1);
-    match copy {
-        Some(copy) => {
-            let stack = inventory.copy_mut(copy)?;
-            stack.data.wear = stack.data.wear.saturating_sub(back);
-        }
-        // Unnumbered (a copy put in by hand, as tests do): swapped for one
-        // with the new wear.
-        None => {
-            let worn = worn.clone();
-            let data = ItemData {
-                wear: worn.data.wear.saturating_sub(back),
-                ..worn.data.clone()
-            };
-            inventory.replace_data(content, &worn, data);
-        }
-    }
+    let stack = inventory.copy_mut(copy)?;
+    stack.data.wear = stack.data.wear.saturating_sub(back);
     Some(item)
 }
 
@@ -226,6 +212,20 @@ mod tests {
         repair(content, &mut inventory, &[item], 0.5);
         repair(content, &mut inventory, &[item], 0.5);
         assert_eq!(repairable(content, &inventory, &[item]), 0);
+        // Of two as worn, the first.
+        let birch = fixture()
+            .item("fixture:pickaxe")
+            .unwrap()
+            .state(&[("head", "fixture:stone"), ("handle", "fixture:birch")])
+            .unwrap();
+        let mut tied = Inventory::new();
+        tied.add(content, worn(birch, 9));
+        tied.add(content, worn(item, 9));
+        assert_eq!(
+            most_worn(content, &tied, &[item, birch]).unwrap().item,
+            birch
+        );
+        assert_eq!(repair(content, &mut tied, &[item, birch], 1.0), Some(birch));
         // Other items aren't touched.
         let iron = pickaxe("iron");
         inventory.add(content, worn(iron, 5));

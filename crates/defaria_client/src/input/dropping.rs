@@ -27,7 +27,7 @@ impl Plugin for DropInputPlugin {
 }
 
 /// What dropping from the hand throws: one of the held item (all of it
-/// with `all`), of the first stack of it the player has; in creative one
+/// with `all`), of the stack of it in hand ([`Inventory::in_hand`]); in creative one
 /// of it, or a stack's worth, from nowhere if they have none. Nothing in
 /// hand, or none of it in survival, throws nothing.
 pub fn held_drop(
@@ -38,13 +38,8 @@ pub fn held_drop(
     all: bool,
 ) -> Option<ItemStack> {
     let item = hotbar.0.get(active.0).copied().flatten()?;
-    let had = inventory.and_then(|inventory| {
-        inventory
-            .entries()
-            .iter()
-            .find(|stack| stack.item == item)
-            .cloned()
-    });
+    // The copy in hand: of several (worn tools), the one the hotbar shows.
+    let had = inventory.and_then(|inventory| inventory.in_hand(item).cloned());
     match had {
         Some(stack) => Some(ItemStack {
             count: if all { stack.count } else { 1 },
@@ -113,5 +108,28 @@ mod tests {
             held(Some(&empty), GameMode::Creative, false, 0),
             Some(ItemStack::new(lamp, 1))
         );
+    }
+
+    /// Of several copies (tools worn differently), the one in hand: the
+    /// latest, whose wear the hotbar shows.
+    #[test]
+    fn the_copy_in_hand_is_thrown() {
+        let content = fixture();
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
+        let mut hotbar = Hotbar::default();
+        hotbar.assign(0, Some(pickaxe));
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::one(pickaxe));
+        let mut worn = ItemStack::one(pickaxe);
+        worn.data.wear = 7;
+        inventory.add(content, worn);
+        let thrown = held_drop(
+            &hotbar,
+            ActiveSlot(0),
+            Some(&inventory),
+            GameMode::Survival,
+            false,
+        );
+        assert_eq!(thrown.map(|stack| stack.data.wear), Some(7));
     }
 }

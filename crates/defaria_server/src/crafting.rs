@@ -104,6 +104,8 @@ pub struct CraftJob {
     pub ticks: u32,
     /// Whether the first step is done and waits for room for its items.
     pub blocked: bool,
+    /// Whether it's a repair, mending `item` rather than making it.
+    pub repair: bool,
 }
 
 impl CraftJob {
@@ -154,6 +156,7 @@ impl CraftJob {
                 .sum::<u32>()
                 .saturating_sub(self.ticks),
             blocked: self.blocked,
+            repair: self.repair,
         }
     }
 }
@@ -194,7 +197,7 @@ impl CraftingQueue {
             return 0;
         };
         // What a job's listed as: its first item, or what it mends.
-        let Some(item) = shown_item(inventory, recipe) else {
+        let Some(item) = shown_item(content, inventory, recipe) else {
             return 0;
         };
         // A repair, once for each worn tool it can mend.
@@ -219,6 +222,7 @@ impl CraftingQueue {
             made: Items::new(),
             ticks: 0,
             blocked: false,
+            repair: recipe.repair.is_some(),
         });
         self.next_id = self.next_id.wrapping_add(1);
         plan.units
