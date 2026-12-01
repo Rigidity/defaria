@@ -162,6 +162,19 @@ mod tests {
         }
     }
 
+    /// An image's unsaved bytes are what the content draws with.
+    #[test]
+    fn unsaved_images_are_held_in_the_content() {
+        let project = Project::scan(&assets_dir().join(TEST_MODS_DIR));
+        let image = FileRef::new("fixture", "images/stone.png");
+        let bytes = crate::image::ImageDoc::blank(image.clone(), 1).png();
+        let content = load_with(&project, &[], &[(image, bytes.clone())]);
+        let held = content
+            .image_bytes("test-mods/fixture/images/stone.png")
+            .expect("the image's bytes");
+        assert_eq!(&**held, &bytes[..]);
+    }
+
     #[test]
     fn unsaved_text_is_checked_in_place_of_the_files() {
         let project = Project::scan(&assets_dir().join(TEST_MODS_DIR));

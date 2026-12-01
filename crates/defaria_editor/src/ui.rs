@@ -427,13 +427,24 @@ fn open_file(
         return image_file(ui, editor, ui_state, &file, now);
     }
     if previewed {
-        // Its width is kept in a range, so a long state's name can't
-        // widen it over the form.
-        egui::Panel::right("preview")
-            .resizable(true)
-            .default_size(330.0)
-            .size_range(240.0..=480.0)
-            .show(ui, |ui| preview_panel(ui, editor, ui_state, &file, now));
+        if ui.available_width() < 640.0 {
+            // Too narrow to share: the preview folds above the form, and
+            // draws nothing while it's folded.
+            let shown = egui::CollapsingHeader::new("3D preview")
+                .id_salt("preview fold")
+                .show(ui, |ui| preview_panel(ui, editor, ui_state, &file, now));
+            if shown.body_returned.is_none() {
+                ui_state.preview.state = None;
+            }
+        } else {
+            // Its width is kept in a range, so a long state's name can't
+            // widen it over the form.
+            egui::Panel::right("preview")
+                .resizable(true)
+                .default_size(330.0)
+                .size_range(240.0..=480.0)
+                .show(ui, |ui| preview_panel(ui, editor, ui_state, &file, now));
+        }
         // What's beside it keeps to what's left.
         let left = ui.available_rect_before_wrap();
         ui.set_clip_rect(ui.clip_rect().intersect(left));
@@ -704,16 +715,20 @@ fn preview_panel(ui: &mut Ui, editor: &Editor, ui_state: &mut EditorUi, file: &F
                 .to_string()
         }
     };
-    ui.horizontal(|ui| {
+    // The panel can be narrow: the pickers wrap, and a long state's name
+    // (a wire's every side) is cut short to fit.
+    let room = ui.available_width();
+    ui.horizontal_wrapped(|ui| {
         if states.len() > 1 {
-            // A long name (a wire's every side) is cut short to fit.
+            let width = room.min(180.0);
+            let fits = ((width - 30.0) / 7.0).max(4.0) as usize;
             let mut shown = name(state);
-            if shown.chars().count() > 28 {
-                shown = shown.chars().take(27).collect::<String>() + "…";
+            if shown.chars().count() > fits {
+                shown = shown.chars().take(fits - 1).collect::<String>() + "…";
             }
             ComboBox::from_id_salt("preview state")
                 .selected_text(shown)
-                .width(180.0)
+                .width(width)
                 .show_ui(ui, |ui| {
                     for option in &states {
                         ui.selectable_value(
