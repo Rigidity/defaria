@@ -35,6 +35,8 @@ pub const ON_DAMAGE: &str = "on_damage";
 pub const ON_BLOCK_MINED: &str = "on_block_mined";
 /// A player said something (a main script's): `false` drops it.
 pub const ON_CHAT: &str = "on_chat";
+/// A player finished a quest (a main script's).
+pub const ON_QUEST_DONE: &str = "on_quest_done";
 /// A client joined a world (the client's).
 pub const ON_JOIN: &str = "on_join";
 /// The same mod's scripts on the other side sent a message (both sides').
@@ -56,6 +58,7 @@ pub const ALL: &[&str] = &[
     ON_DAMAGE,
     ON_BLOCK_MINED,
     ON_CHAT,
+    ON_QUEST_DONE,
     ON_JOIN,
     ON_MESSAGE,
 ];

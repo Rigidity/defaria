@@ -179,7 +179,7 @@ changes.
    the hand gives off too) and `light` (a dynamic light anywhere, to
    see its shadows from elsewhere) and `command <line>` (any server
    command, a mod's own too). `fill`, `pour`, `put`, `hotbar`, `give`,
-   `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `health` and `stat` (and `tp`,
+   `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `health`, `stat`, `quests` and `quest` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as
    a player typing `/fill ...` would, a failure fails the run, and a

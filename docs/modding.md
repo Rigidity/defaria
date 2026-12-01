@@ -35,6 +35,7 @@ assets/mods/<folder>/
   cracks/            the cracks drawn on a block being mined
   stats/             survival stats beside health
   patches/           changes to other mods' definitions, see Patches
+  quests/            what players are guided to do, and what it gives
   scripts/           Luau scripts, see scripting.md
 ```
 
@@ -2563,6 +2564,70 @@ without a mod are the patched mod's, as in its own files.
   slab), patch its block or its shape; to change a block's item, patch
   the block, or its item file if it has one.
 - Patches are definitions: only a `both` mod may have them.
+
+## Quests
+
+`quests/<name>.json5`: something players are guided to do. Quests never
+lock anything (every recipe and block is there from the start); they
+suggest what to do next, and may reward it.
+
+```json5
+// quests/gathering.json5
+{
+  title: "Gathering",
+  text: "Metal and wood are what everything is made of.",
+  line: "First Steps",
+  after: ["first_light"],
+  goals: [
+    { have: "ingot", count: 2, text: "Have 2 ingots of any metal" },
+    { place: { block: "planks", when: { wood: "oak" } }, count: 4 },
+    { reach: { below: 0 } },
+    { make: "wrench", text: "Make a wrench" },
+    { script: "lit_beacon", text: "Light the beacon" },
+  ],
+  rewards: [{ item: "stick", count: 4 }],
+}
+```
+
+- `title`: what it's called.
+- `text`: what it says to the player. Default none.
+- `line`: the quest line it's listed under. Default the mod's `name`.
+- `after`: the quests it follows, as references. It opens once they're
+  all done; with none, it's open from the start. A quest after one that
+  isn't there (or failed to load), or in a circle of `after`s, is
+  reported and left out.
+- `goals`: what finishes it, at least one. Each is exactly one of:
+  - `have`: carry `count` of the items a
+    [matcher](#matching-blocks-and-items) matches, at once;
+  - `make`: make `count` of them by hand ([Crafting](#crafting)): the
+    item asked for, not those made on the way to it;
+  - `place`: place `count` of the blocks a matcher matches (a half
+    counts as one);
+  - `reach`: have their feet somewhere: within `within` blocks (default
+    4) of `near`, a point `[x, y, z]`, `below` a height or `above` one,
+    every part given (at least one);
+  - `script`: a goal a script completes with
+    [`player:complete`](scripting.md#players-and-items), by this name,
+    unique in its quest.
+
+  `count` (default 1) is only for `have`, `make` and `place`. `text` is
+  what it says on the quest screen; by default it's made from the goal
+  (`Place Oak Planks ×4`, `Go below height 0`), which needs a matcher
+  whose blocks or items all have one name: any other, and a `script`
+  goal, must give one.
+- `rewards`: the items it gives when it's done, each as a kit names one
+  (`item`, `properties`, `count`). Default none.
+
+Only an open quest's goals count: what a player carries, makes, places
+or where they go before then does nothing for it (but carrying counts
+as soon as it opens). A goal once met stays met, even if the items are
+put down again. A quest is done once every goal is met: its rewards go
+in the player's inventory, whatever their weight limit, they're told
+in chat, and mods' main scripts hear of it
+([`on_quest_done`](scripting.md#mod-wide-hooks)). Progress is per player, kept on the server and saved in their
+file (`docs/world-format.md`). The `quests` command says a player's
+open quests and their goals; `quest <id>` meets every goal of an open
+one (for operators).
 
 ## Tests and the test mods
 

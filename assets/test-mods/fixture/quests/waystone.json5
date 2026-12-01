@@ -1,0 +1,8 @@
+// The fixture's quest line starts here. Its one goal is a script's, so
+// tests that don't use a waystone never open the rest.
+{
+  title: "The Waystone",
+  text: "Find a waystone and touch it to begin.",
+  line: "First Steps",
+  goals: [{ script: "touched", text: "Use a waystone" }],
+}

@@ -1,17 +1,19 @@
 //! Players, as the server's hooks reach them: a player table's methods
-//! (`player:give`, `:take`, `:count`, `:damage`, `:teleport`, `:tell`) and
+//! (`player:give`, `:take`, `:count`, `:damage`, `:teleport`, `:tell`,
+//! `:complete`) and
 //! `player.stats`, and `world.players()`. Each finds its player by id
 //! among those playing, so any hook can act on any player it's handed or
 //! finds. The inventory changes at once, within its weight limit (so
 //! `give` can say how many fit); damage, moving and telling are what
 //! happens to a player as the frame ends ([`PlayerActions`]), as the
-//! engine's own would.
+//! engine's own would, and so is completing a quest's goal.
 
 use bevy::{ecs::system::SystemParam, math::DVec3, prelude::*};
 use mlua::{Lua, MultiValue, Table, Value};
 
 use super::{PlayerView, player_table};
 use crate::{
+    quest::complete_script_goal,
     script::storage::PlayerScriptData,
     server::Connection,
     spawn::put_player,
@@ -25,6 +27,7 @@ use defaria_core::{
     inventory::{Inventory, ItemStack},
     net::ServerMessage,
     player::{Look, Player, eyes},
+    quest::QuestLog,
     script::api::matcher_from_lua,
     stats::Stats,
 };
@@ -70,6 +73,11 @@ pub enum PlayerAction {
     /// Put their feet here.
     Teleport(DVec3),
     Tell(String),
+    /// Complete a quest's `script` goal (checked to be one).
+    Complete {
+        quest: String,
+        goal: String,
+    },
 }
 
 /// The most `give` puts in at once: a unique item is an entry per copy,
@@ -339,6 +347,13 @@ impl ScriptPlayers<'_, '_> {
                 }
                 self.act(entity, PlayerAction::Tell(text))?
             }
+            "complete" => {
+                let quest: String = lua.unpack(arg())?;
+                let goal: String = lua.unpack(arg())?;
+                crate::quest::script_goal(content, &quest, &goal)
+                    .map_err(|error| mlua::Error::runtime(format!("`player:complete`: {error}")))?;
+                self.act(entity, PlayerAction::Complete { quest, goal })?
+            }
             _ => return Err(mlua::Error::runtime(format!("a player has no `{what}`"))),
         })
     }
@@ -507,12 +522,15 @@ fn item_state(
 }
 
 /// Does what scripts asked for players this frame: damage (a `Damage`),
-/// moving them (`put_player`) and telling them (a chat line).
+/// moving them (`put_player`), telling them (a chat line) and completing
+/// quests' goals.
 fn apply_player_actions(
     mut actions: ResMut<PlayerActions>,
     mut damage: MessageWriter<Damage>,
     mut connections: Query<&mut Connection>,
     players: Query<&Player>,
+    mut logs: Query<&mut QuestLog>,
+    content: Res<Content>,
     mut commands: Commands,
 ) {
     for (entity, action) in actions.0.drain(..) {
@@ -539,6 +557,14 @@ fn apply_player_actions(
                         from: None,
                         text,
                     }));
+                }
+            }
+            PlayerAction::Complete { quest, goal } => {
+                if let Ok(mut log) = logs.get_mut(entity)
+                    && let Err(error) = complete_script_goal(&mut log, &content, &quest, &goal)
+                {
+                    // Checked when it was asked; the content is the same.
+                    warn!("{error}");
                 }
             }
         }

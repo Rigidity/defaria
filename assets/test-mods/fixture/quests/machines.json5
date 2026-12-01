@@ -1,0 +1,8 @@
+// A second quest line, after the first's last quest.
+{
+  title: "Power",
+  text: "Machines run on energy: start with a generator.",
+  line: "Machines",
+  after: ["tools"],
+  goals: [{ place: "combustion_generator" }, { reach: { near: [0, 64, 0], within: 8 } }],
+}

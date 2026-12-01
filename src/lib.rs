@@ -143,6 +143,7 @@ impl Plugin for ServerPlugin {
                 defaria_server::stats::StatsPlugin,
                 defaria_server::food::FoodPlugin,
                 defaria_server::spawn::SpawnPlugin,
-            ));
+            ))
+            .add_plugins(defaria_server::quest::QuestPlugin);
     }
 }

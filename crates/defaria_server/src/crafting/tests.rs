@@ -43,7 +43,7 @@ fn inventory(content: &Content) -> Inventory {
 /// many it took.
 fn run(queue: &mut CraftingQueue, content: &Content, inventory: &mut Inventory, limit: u32) -> u32 {
     for n in 1..=limit {
-        queue.tick(content, inventory);
+        queue.tick(content, inventory, &mut Vec::new());
         if queue.jobs.is_empty() {
             return n;
         }
@@ -72,8 +72,15 @@ fn a_request_makes_its_ingredients_then_the_item() {
     // First the planks, half a second.
     assert_eq!((view.making, view.total), (items.planks, 10));
     // Planks (10 ticks), sticks (10), the pickaxe (20).
-    let ticks = run(&mut queue, content, &mut inventory, 100);
+    let mut made = Vec::new();
+    let mut ticks = 0;
+    while !queue.jobs.is_empty() && ticks < 100 {
+        queue.tick(content, &mut inventory, &mut made);
+        ticks += 1;
+    }
     assert_eq!(ticks, 40);
+    // Only what was asked for counts as made, not what it took.
+    assert_eq!(made, [(items.pickaxe, 1)]);
     assert_eq!(inventory.count(items.pickaxe), 1);
     // 4 planks made, 2 used; 4 sticks made, 2 used.
     assert_eq!(inventory.count(items.planks), 2);
@@ -120,7 +127,7 @@ fn cancelling_gives_back_what_was_taken() {
     let id = queue.jobs[0].id;
     // The planks and the first sticks are made.
     for _ in 0..20 {
-        queue.tick(content, &mut inventory);
+        queue.tick(content, &mut inventory, &mut Vec::new());
     }
     assert!(queue.cancel(content, &mut inventory, id, false));
     assert_eq!(queue.views()[0].count, 2);
@@ -169,13 +176,15 @@ fn the_item_waits_for_room() {
     // No room for anything more.
     inventory.max_weight = Some(inventory.weight(content));
     for _ in 0..30 {
-        assert!(!queue.tick(content, &mut inventory));
+        assert!(!queue.tick(content, &mut inventory, &mut Vec::new()));
     }
     assert!(queue.views()[0].blocked);
     inventory.max_weight = None;
-    assert!(queue.tick(content, &mut inventory));
+    let mut made = Vec::new();
+    assert!(queue.tick(content, &mut inventory, &mut made));
     assert!(queue.jobs.is_empty());
     assert_eq!(inventory.count(items.planks), 4);
+    assert_eq!(made, [(items.planks, 4)], "what it made, as it's given");
 }
 
 /// A queue's refund is everything its jobs took and hold.
@@ -228,7 +237,7 @@ fn cancelling_the_last_unit_cancels_the_job() {
     let id = queue.jobs[0].id;
     // The planks are made; the sticks are under way.
     for _ in 0..15 {
-        queue.tick(content, &mut inventory);
+        queue.tick(content, &mut inventory, &mut Vec::new());
     }
     assert!(queue.cancel(content, &mut inventory, id, false));
     assert!(queue.jobs.is_empty());
@@ -250,12 +259,12 @@ fn leftovers_wait_for_room_too() {
     let pickaxe = ItemStack::new(items.pickaxe, 1).weight(content);
     inventory.max_weight = Some(inventory.weight(content) + pickaxe);
     for _ in 0..100 {
-        queue.tick(content, &mut inventory);
+        queue.tick(content, &mut inventory, &mut Vec::new());
     }
     assert!(queue.views()[0].blocked);
     assert_eq!(inventory.count(items.pickaxe), 0);
     inventory.max_weight = None;
-    queue.tick(content, &mut inventory);
+    queue.tick(content, &mut inventory, &mut Vec::new());
     assert!(queue.jobs.is_empty());
     assert_eq!(inventory.count(items.pickaxe), 1);
 }
@@ -274,10 +283,50 @@ fn leftovers_are_weighed_after_the_last_step() {
     let gives = weight(items.pickaxe, 1) + weight(items.planks, 2) + weight(items.sticks, 2);
     inventory.max_weight = Some(inventory.weight(content) + gives);
     for _ in 0..100 {
-        queue.tick(content, &mut inventory);
+        queue.tick(content, &mut inventory, &mut Vec::new());
     }
     assert!(queue.jobs.is_empty(), "{:?}", queue.views());
     assert_eq!(inventory.count(items.pickaxe), 1);
+}
+
+/// A player's queue run on the server's systems says what it made, as
+/// it's given: the item asked for, once.
+#[test]
+fn running_the_queue_says_what_it_made() {
+    #[derive(Resource, Default)]
+    struct Heard(Vec<Crafted>);
+    let content = fixture();
+    let items = items(content);
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(content.clone())
+        .init_resource::<Heard>()
+        .add_message::<Crafted>()
+        .add_systems(
+            Update,
+            (
+                run_crafting,
+                |mut read: MessageReader<Crafted>, mut heard: ResMut<Heard>| {
+                    heard.0.extend(read.read().copied())
+                },
+            )
+                .chain(),
+        );
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    queue.request(content, &mut inventory, PICKAXE, 1, &mut 0);
+    let player = app.world_mut().spawn((inventory, queue)).id();
+    for _ in 0..45 {
+        app.update();
+    }
+    assert_eq!(
+        app.world().resource::<Heard>().0,
+        [Crafted {
+            player,
+            item: items.pickaxe,
+            count: 1
+        }]
+    );
 }
 
 /// Switching to creative cancels the queue, giving back what it took.

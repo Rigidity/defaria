@@ -1,7 +1,11 @@
 //! What a new player starts with, as content: `kits/<name>.json5` (see
 //! "Kits" in `docs/modding.md`). `inventory::player` gives it.
 
-use super::{Content, ItemState, property_values, qualify, schema::KitDef, str_pairs};
+use super::{
+    Content, ItemState, property_values, qualify,
+    schema::{KitDef, KitItemDef},
+    str_pairs,
+};
 use crate::hotbar::HOTBAR_SLOTS;
 
 /// What a new player starts with, baked.
@@ -24,21 +28,29 @@ pub fn bake_kit(def: &KitDef, namespace: &str, content: &Content) -> Result<Kit,
         .iter()
         .enumerate()
         .map(|(slot, entry)| {
-            let at = |error: String| format!("`hotbar` slot {}: {error}", slot + 1);
-            let id = qualify(&entry.item, namespace).map_err(at)?;
-            let item = content
-                .item(&id)
-                .ok_or_else(|| at(format!("no item `{id}`")))?;
-            let pairs = property_values(&item.properties, &entry.properties, namespace)
-                .map_err(|error| at(format!("item `{id}` {error}")))?;
-            if entry.count == 0 {
-                return Err(at("a `count` of 0".into()));
-            }
-            let item = item.state(&str_pairs(&pairs)).expect("every value checked");
-            Ok((item, entry.count))
+            item_entry(entry, namespace, content)
+                .map_err(|error| format!("`hotbar` slot {}: {error}", slot + 1))
         })
         .collect::<Result<_, String>>()?;
     Ok(Kit { hotbar })
+}
+
+/// Some of an item, as a kit or a quest's rewards name it, from mod
+/// `namespace`.
+pub(super) fn item_entry(
+    entry: &KitItemDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<(ItemState, u32), String> {
+    let id = qualify(&entry.item, namespace)?;
+    let item = content.item(&id).ok_or_else(|| format!("no item `{id}`"))?;
+    let pairs = property_values(&item.properties, &entry.properties, namespace)
+        .map_err(|error| format!("item `{id}` {error}"))?;
+    if entry.count == 0 {
+        return Err("a `count` of 0".into());
+    }
+    let item = item.state(&str_pairs(&pairs)).expect("every value checked");
+    Ok((item, entry.count))
 }
 
 #[cfg(test)]

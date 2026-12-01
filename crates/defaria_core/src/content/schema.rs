@@ -1721,6 +1721,80 @@ fn died() -> String {
     "{player} died".into()
 }
 
+/// `quests/<name>.json5`: something a player is guided to do, with the
+/// goals that finish it, the quests it follows and what it gives.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct QuestDef {
+    /// What it's called, to show.
+    pub title: String,
+    /// What it says to the player: why, and how.
+    #[serde(default)]
+    pub text: String,
+    /// The quest line it's listed under, to show. Default the mod's name.
+    #[serde(default)]
+    pub line: Option<String>,
+    /// The quests it follows, as references: it opens once they're all
+    /// done. Default none: it's open from the start.
+    #[serde(default)]
+    pub after: Vec<String>,
+    /// What finishes it, at least one: each must be done, in any order.
+    pub goals: Vec<GoalDef>,
+    /// The items it gives when it's done. Default none.
+    #[serde(default)]
+    pub rewards: Vec<KitItemDef>,
+}
+
+/// One thing a quest asks for: exactly one of `have`, `make`, `place`,
+/// `reach` and `script`.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct GoalDef {
+    /// Carry `count` of the items this matcher matches at once.
+    #[serde(default)]
+    pub have: Option<MatcherDef>,
+    /// Make `count` of the items this matcher matches, by hand.
+    #[serde(default)]
+    pub make: Option<MatcherDef>,
+    /// Place `count` of the blocks this matcher matches.
+    #[serde(default)]
+    pub place: Option<MatcherDef>,
+    /// Go somewhere.
+    #[serde(default)]
+    pub reach: Option<ReachDef>,
+    /// A goal a script completes (`player:complete(quest, goal)`), by
+    /// this name, which is unique in its quest.
+    #[serde(default)]
+    pub script: Option<String>,
+    /// How many, for `have`, `make` and `place`. Default 1.
+    #[serde(default = "one")]
+    pub count: u32,
+    /// What it says on the quest screen. Default one made from the goal
+    /// (`Have Log ×4`), but a `script` goal, or one whose matcher matches
+    /// things of more than one name, needs it.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// Where a `reach` goal asks the player to go: every part given must hold
+/// of their feet, at least one.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReachDef {
+    /// Within `within` blocks of this point.
+    #[serde(default)]
+    pub near: Option<[f32; 3]>,
+    /// How near `near` they must be, with `near`. Default 4.
+    #[serde(default)]
+    pub within: Option<f32>,
+    /// Lower than this height.
+    #[serde(default)]
+    pub below: Option<f32>,
+    /// Higher than this height.
+    #[serde(default)]
+    pub above: Option<f32>,
+}
+
 /// The view from inside a fluid.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]

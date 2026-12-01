@@ -1,7 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
 //! models, blocks (the shapes' with them), items, recipes, reactions, features, planets,
-//! kits and stats.
+//! kits, stats and quests.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -46,6 +46,7 @@ use super::{
     machine::{bake_machine_items, check_tank_fluids},
     next,
     planet::bake_planet,
+    quest::bake_quests,
     reaction::bake_reaction,
     recipe::bake_recipe,
     schema::*,
@@ -96,6 +97,7 @@ struct Defs {
     kits: Vec<Def<KitDef>>,
     cracks: Vec<Def<CracksDef>>,
     stats: Vec<Def<StatDef>>,
+    quests: Vec<Def<QuestDef>>,
 }
 
 pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
@@ -245,6 +247,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         cracks: Vec::new(),
         kits: BTreeMap::new(),
         stats: Vec::new(),
+        quests: Vec::new(),
         errors: Vec::new(),
         category_index: HashMap::new(),
         network_index: HashMap::new(),
@@ -255,6 +258,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         recipe_tags: HashMap::new(),
         recipe_items: HashMap::new(),
         reaction_index: HashMap::new(),
+        quest_index: HashMap::new(),
         combined: None,
     };
     content.block_index.insert(AIR.into(), 0);
@@ -458,6 +462,18 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     }
     content.planets = kept;
     content.cracks = content.planets_cracks();
+    bake_quests(
+        (defs.quests.iter()).map(|def| {
+            (
+                def.id.as_str(),
+                def.namespace.as_str(),
+                def.file.as_str(),
+                &def.def,
+            )
+        }),
+        &mut content,
+        &mut report,
+    );
     content
 }
 

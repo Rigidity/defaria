@@ -41,6 +41,7 @@ mod next;
 pub mod palette;
 mod place;
 mod planet;
+pub mod quest;
 mod reaction;
 mod recipe;
 pub mod schema;
@@ -73,6 +74,7 @@ pub use place::Placement;
 pub use planet::{
     Cover, Ground, Grow, Knot, MAX_HEIGHT, Noise, Planet, Ring, Sea, Shape, Structures, Trees,
 };
+pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
@@ -976,6 +978,8 @@ pub struct Content {
     /// The stats players have beside health (`stats/`), in the order the
     /// HUD shows them.
     pub stats: Vec<StatKind>,
+    /// The quests (`quests/`), in load order.
+    pub quests: Vec<Quest>,
     /// What went wrong while loading, one message per problem.
     pub errors: Vec<String>,
     category_index: HashMap<String, usize>,
@@ -991,6 +995,7 @@ pub struct Content {
     /// Each pair of fluid blocks that react, both ways round, as an index
     /// into `reactions`.
     reaction_index: HashMap<(usize, usize), usize>,
+    quest_index: HashMap<String, usize>,
     /// The [`COMBINED`] block's states, by axis (X, Y, Z): a voxel
     /// holding two halves. `None` if no mod has any halves.
     combined: Option<[BlockState; 3]>,
@@ -1197,6 +1202,21 @@ impl Content {
     /// The stat (`stats/`) with this id.
     pub fn stat(&self, id: &str) -> Option<&StatKind> {
         self.stats.iter().find(|stat| stat.id == id)
+    }
+
+    /// Quest `id`'s index in [`Self::quests`].
+    pub fn quest_index(&self, id: &str) -> Option<usize> {
+        self.quest_index.get(id).copied()
+    }
+
+    /// Quest `id`.
+    pub fn quest(&self, id: &str) -> Option<&Quest> {
+        self.quest_index(id).map(|i| &self.quests[i])
+    }
+
+    fn add_quest(&mut self, quest: Quest) {
+        self.quest_index.insert(quest.id.clone(), self.quests.len());
+        self.quests.push(quest);
     }
 
     /// What `item` is as a tool, if it's one.

@@ -23,6 +23,7 @@ pub mod light;
 pub mod machine;
 pub mod mining;
 pub mod network;
+pub mod quest;
 pub mod recipe;
 pub mod save;
 pub mod script;

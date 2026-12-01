@@ -29,10 +29,11 @@ enum Kind {
     Kits,
     Cracks,
     Stats,
+    Quests,
 }
 
 impl Kind {
-    const ALL: [Kind; 16] = [
+    const ALL: [Kind; 17] = [
         Kind::Categories,
         Kind::Networks,
         Kind::Materials,
@@ -49,6 +50,7 @@ impl Kind {
         Kind::Kits,
         Kind::Cracks,
         Kind::Stats,
+        Kind::Quests,
     ];
 
     fn folder(self) -> &'static str {
@@ -69,6 +71,7 @@ impl Kind {
             Kind::Kits => "kits",
             Kind::Cracks => "cracks",
             Kind::Stats => "stats",
+            Kind::Quests => "quests",
         }
     }
 }
@@ -269,6 +272,7 @@ pub(super) fn parse_file(
         Kind::Kits => push!(kits),
         Kind::Cracks => push!(cracks),
         Kind::Stats => push!(stats),
+        Kind::Quests => push!(quests),
     }
     Ok(())
 }

@@ -6,7 +6,7 @@
 use bevy::prelude::*;
 use defaria_core::{
     block_edit::{Placing, placing_for},
-    content::Content,
+    content::{BlockState, Content},
     effect::{BlockEffect, BlockEffectKind},
     game_mode::{GameMode, harvest, use_up},
     hotbar::{ActiveSlot, Hotbar},
@@ -22,6 +22,7 @@ impl Plugin for BlockEditPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DropRng>()
             .add_message::<BlockEffect>()
+            .add_message::<Placed>()
             .add_systems(
                 Update,
                 edit_blocks
@@ -44,6 +45,14 @@ impl Default for DropRng {
     }
 }
 
+/// A player placed a block.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placed {
+    pub player: Entity,
+    /// What's new in the voxel: the block, or the half it adds.
+    pub block: BlockState,
+}
+
 /// Where blocks are placed.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlockEditSystems;
@@ -54,6 +63,7 @@ pub struct BlockEditSystems;
 /// outlasts its frame.
 fn edit_blocks(
     mut players: Query<(
+        Entity,
         &mut UseAction,
         &Hotbar,
         &ActiveSlot,
@@ -65,8 +75,9 @@ fn edit_blocks(
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
     mut effects: MessageWriter<BlockEffect>,
+    mut placed: MessageWriter<Placed>,
 ) {
-    for (mut action, hotbar, active, inventory, mode) in &mut players {
+    for (player, mut action, hotbar, active, inventory, mode) in &mut players {
         let Some(using) = action.pending() else {
             continue;
         };
@@ -79,8 +90,8 @@ fn edit_blocks(
         let Some(Placing {
             pos,
             block,
+            added,
             replaced,
-            ..
         }) = placing_for(&content, &voxels, &using, hotbar, *active, mode, boxes)
         else {
             continue;
@@ -95,6 +106,10 @@ fn edit_blocks(
             harvest(mode, inventory, &content, replaced, &mut rng.0);
         }
         voxels.set_block(pos, block);
+        placed.write(Placed {
+            player,
+            block: added,
+        });
         // The block in hand, whichever half of a voxel it went in.
         let Some(state) = content.item_state(item).and_then(|item| item.block) else {
             continue;

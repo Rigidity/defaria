@@ -4165,3 +4165,26 @@ Removing would need every reference to the removed definition reported
 or dropped, which no loader step does yet. Patches also go through JSON,
 so a patched definition can't hold `NaN` or `Infinity`. The content
 editor (#278) doesn't show patches yet; it edits each mod's own files.
+
+## Quests: scripts complete goals and hear quests done, but can't read progress (2026-12-01)
+
+Scripts reach quests two ways: `player:complete(quest, goal)` meets a
+`script` goal, and a main script's `on_quest_done(player, quest)` hears
+one finish. A script can't read a player's quests (what's open, how far
+a goal is), nor hear one open; add `player.quests` and `on_quest_opened`
+when a mod needs them.
+
+Rewards go straight into the inventory when a quest finishes, whatever
+the weight limit, as crafting's outputs do. A reward screen the player
+claims from (and could leave until there's room) is the alternative.
+
+Goals only count while their quest is open, and a met goal stays met,
+so a `have` goal isn't undone by putting the items down. `make` counts
+only what's crafted by hand: machines' outputs have no player to credit.
+
+A player's progress on a quest's goals is saved by position (a count per
+goal, in the quest's order), so a mod that reorders or inserts goals in
+a quest moves saved progress onto other goals. Keying counts by an `id`
+on each goal (or a fingerprint of it) would fix that, at the cost of a
+field modders write; worth it once the base game's quest line changes
+between releases while worlds keep playing.

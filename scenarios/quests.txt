@@ -1,0 +1,32 @@
+# Quests: the test mods' quest line. Right click on a waystone completes
+# the first quest's script goal (its script calls `player:complete`),
+# which opens the next two. Placing oak planks counts towards one of
+# them; flying below height 0 finishes another. `quests` reports what's
+# open and how far each goal is.
+# Run: cargo headless scenarios/quests.txt
+mods test-mods                                            # the engine's test content
+camera 28 50.5 38.5 0 -25
+settle
+wait 5
+fill 20 45 20 40 45 36 stone                              # a platform
+fill 21 46 20 39 52 36 air                                # cleared above it
+fill 28 46 30 28 46 30 waystone
+quests                                                    # only the waystone's open
+wait 2
+hold MouseLeft 1                                          # lock the cursor
+camera 28.5 48.5 31.5 0 -60                               # over the waystone
+wait 1
+hold MouseRight 1                                         # use it
+wait 3
+quests                                                    # gathering and going down
+wait 1
+hotbar 1 planks
+camera 24.5 49.9 24.5 0 -90                               # over the platform, out of the way
+wait 1
+hold MouseRight 1                                         # place a plank
+wait 3
+quests                                                    # one of four planks placed
+wait 1
+camera 24.5 -3 24.5 0 0                                   # below height 0
+wait 3
+quests                                                    # going down is done

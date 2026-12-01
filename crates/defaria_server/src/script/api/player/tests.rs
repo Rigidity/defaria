@@ -85,6 +85,12 @@ function on_use(block, player)
 end
 "#;
 
+const WRONG_GOAL: &str = r#"
+function on_use(block, player)
+    player:complete("fixture:waystone", "nope")
+end
+"#;
+
 const GREEDY: &str = r#"
 function on_use(block, player)
     player:give("fixture:axe", 4294967295)
@@ -115,6 +121,11 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ),
         ("scripts/journal.luau", JOURNAL),
         ("scripts/greedy.luau", GREEDY),
+        (
+            "blocks/wrong_goal.json5",
+            &block.replace("SCRIPT", "wrong_goal"),
+        ),
+        ("scripts/wrong_goal.luau", WRONG_GOAL),
     ])
 }
 
@@ -418,4 +429,36 @@ fn starting_data_given_is_none_of_the_copys_own() {
     other.insert("pages".into(), Plain::Int(9));
     data.set_table(content(), journal(), other.clone());
     assert_eq!(data.table, Some(other));
+}
+
+/// `player:complete` meets a quest's script goal as the frame ends (the
+/// fixture's waystone calls it); naming a goal that isn't there is an
+/// error.
+#[test]
+fn scripts_complete_quest_goals() {
+    let (mut app, ada, _client) = app();
+    app.world_mut().entity_mut(ada).insert(QuestLog::default());
+    use_block(&mut app, "fixture:waystone");
+    assert!(
+        !app.world()
+            .resource::<ScriptRuntime>()
+            .is_disabled(Caller::Block(AT))
+    );
+    let waystone = content().quest("fixture:waystone").unwrap();
+    assert!(
+        app.world()
+            .get::<QuestLog>(ada)
+            .unwrap()
+            .is_met(waystone, 0)
+    );
+
+    let (mut app, ada, _client) = self::app();
+    app.world_mut().entity_mut(ada).insert(QuestLog::default());
+    use_block(&mut app, "test:wrong_goal");
+    assert!(
+        app.world()
+            .resource::<ScriptRuntime>()
+            .is_disabled(Caller::Block(AT))
+    );
+    assert!(app.world().get::<QuestLog>(ada).unwrap().is_empty());
 }

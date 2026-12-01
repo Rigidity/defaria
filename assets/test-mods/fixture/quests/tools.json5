@@ -1,0 +1,9 @@
+// A `make` goal, after two quests.
+{
+  title: "Tools of the Trade",
+  text: "Make a wrench by hand, from ingots and a stick.",
+  line: "First Steps",
+  after: ["gather", "descend"],
+  goals: [{ make: "wrench", text: "Make a wrench" }],
+  rewards: [{ item: "pickaxe", properties: { head: "stone", handle: "oak" } }],
+}
