@@ -6,13 +6,16 @@
 //! changed. Documented for modders in `docs/scripting.md`.
 
 mod machine;
+mod player;
 mod value;
 mod world;
 
 use bevy::prelude::*;
-use mlua::{Lua, Table};
+use mlua::{Lua, MultiValue, Table};
 
 pub use machine::{EnergyRef, MachineRef, SlotsRef, TankRef};
+pub use player::{PlayerAction, PlayerActions, ScriptPlayers};
+pub(super) use player::plugin;
 pub use value::{MAX_DATA_BYTES, table_from_lua};
 pub use world::{ScriptWorld, WorldCall};
 
@@ -53,8 +56,10 @@ pub struct PlayerView {
 /// `player` as a table: `id` (what `net.send` sends to), `pos` and
 /// `look` (vectors), `mode` (`"creative"` or `"survival"`), `sneaking`,
 /// and `target` (the block they look at, a handle, or nil) with `face`,
-/// the face of it they look at. Its `data`, their saved table for the
-/// running mod, is looked up when it's read, through the call's world.
+/// the face of it they look at. Its `data` (their saved table for the
+/// running mod), `stats` and methods (`give`, `take`, `count`, `damage`,
+/// `teleport`, `tell`; see [`ScriptPlayers`]) reach them through the
+/// call's world, by id.
 pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     if let Some(id) = player.id {
@@ -63,14 +68,30 @@ pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
         let meta = lua.create_table()?;
         meta.raw_set(
             "__index",
-            lua.create_function(
-                move |lua, (_, key): (mlua::Value, mlua::Value)| match &key {
-                    mlua::Value::String(key) if key.as_bytes() == b"data" => {
-                        world_op(lua, serial, Op::PlayerData, IVec3::ZERO, id.as_str())
+            lua.create_function(move |lua, (_, key): (mlua::Value, mlua::Value)| {
+                let mlua::Value::String(key) = key else {
+                    return Ok(mlua::Value::Nil);
+                };
+                let key = key.to_str()?.to_string();
+                match key.as_str() {
+                    "data" => world_op(lua, serial, Op::PlayerData, IVec3::ZERO, id.as_str()),
+                    "stats" => world_op(lua, serial, Op::Player, IVec3::ZERO, (id.as_str(), "stats")),
+                    "give" | "take" | "count" | "damage" | "teleport" | "tell" => {
+                        let id = id.clone();
+                        let method = lua.create_function(
+                            move |lua, (_, args): (mlua::Value, MultiValue)| {
+                                let mut all = MultiValue::new();
+                                all.push_back(mlua::Value::String(lua.create_string(&id)?));
+                                all.push_back(mlua::Value::String(lua.create_string(&key)?));
+                                all.extend(args);
+                                world_op(lua, serial, Op::Player, IVec3::ZERO, all)
+                            },
+                        )?;
+                        Ok(mlua::Value::Function(method))
                     }
                     _ => Ok(mlua::Value::Nil),
-                },
-            )?,
+                }
+            })?,
         )?;
         meta.raw_set("__metatable", false)?;
         meta.set_readonly(true);

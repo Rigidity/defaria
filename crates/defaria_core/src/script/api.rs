@@ -14,6 +14,7 @@ pub use block::{
     BlockRef, Located, add_block_fields, add_block_methods, face_named, handle_pos, position,
     vector,
 };
+pub use matcher::from_lua as matcher_from_lua;
 pub use value::{from_lua, table_to_lua, to_lua};
 pub use world::{
     ChunkReader, Op, ScriptMod, WorldView, call_read_only, current_serial, read, state_table,

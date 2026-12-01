@@ -112,6 +112,9 @@ pub enum DamageCause {
     /// A mod's stat at none: its `at_none.death`, with `{player}` for the
     /// player's name.
     Stat(String),
+    /// A script (`player:damage`), which says how they died, after their
+    /// name: `"fell into the spikes"`.
+    Script(String),
 }
 
 impl DamageCause {
@@ -121,6 +124,7 @@ impl DamageCause {
             DamageCause::Fall => format!("{name} hit the ground too hard"),
             DamageCause::Command => format!("{name} died"),
             DamageCause::Stat(death) => death.replace("{player}", name),
+            DamageCause::Script(how) => format!("{name} {how}"),
         }
     }
 }

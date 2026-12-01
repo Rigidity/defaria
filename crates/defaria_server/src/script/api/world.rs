@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use bevy::{ecs::system::SystemParam, prelude::*};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Scope, Table, Value};
 
-use super::value::table_from_lua;
+use super::{player::ScriptPlayers, value::table_from_lua};
 use crate::{
     block_entity::{BlockData, BlockEntities},
     machine::Ports,
@@ -18,7 +18,7 @@ use crate::{
 use crate::{
     script::{
         schedule::{MAX_TICKS, ScheduleQueue, Scheduled, ScheduledTicks},
-        storage::{PlayerScriptData, ScriptStorage},
+        storage::ScriptStorage,
     },
     streaming::ChunkEdited,
 };
@@ -73,8 +73,8 @@ pub struct ScriptWorld<'w, 's> {
     /// Each mod's `storage`; left out in apps with none, such as some
     /// tests, where `storage` is nil.
     storage: Option<ResMut<'w, ScriptStorage>>,
-    /// Players' `player.data`.
-    players: Query<'w, 's, (&'static PlayerId, &'static mut PlayerScriptData)>,
+    /// The players playing: their `data`, inventories and the rest.
+    pub players: ScriptPlayers<'w, 's>,
 }
 
 impl<'w, 's> ScriptWorld<'w, 's> {
@@ -257,7 +257,7 @@ pub(super) struct Call<'a, 'w, 's> {
     schedule_queue: Option<&'a mut ScheduleQueue>,
     edited: Option<&'a mut Messages<ChunkEdited>>,
     storage: Option<&'a mut ScriptStorage>,
-    players: &'a mut Query<'w, 's, (&'static PlayerId, &'static mut PlayerScriptData)>,
+    players: &'a mut ScriptPlayers<'w, 's>,
     pub(super) origin: Option<IVec3>,
     /// The tables handed out to keep (blocks' `data`, `storage`,
     /// `player.data`), to save when the hook returns.
@@ -276,6 +276,8 @@ impl Call<'_, '_, '_> {
         }
         match op {
             Op::Storage => return self.storage_table(lua),
+            Op::Player => return self.players.op(lua, self.content, args),
+            Op::Players => return self.players.list(lua),
             Op::PlayerData => {
                 let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
                 return self.player_table(lua, &id);
@@ -460,7 +462,7 @@ impl Call<'_, '_, '_> {
         if let Some(table) = self.kept(&kept) {
             return Ok(Value::Table(table));
         }
-        let Some((_, data)) = self.players.iter().find(|(player, _)| **player == id) else {
+        let Some(data) = self.players.script_data(id) else {
             return Ok(Value::Nil);
         };
         let empty = default();
@@ -514,8 +516,7 @@ impl Call<'_, '_, '_> {
                     }
                 }
                 Kept::Player(id, mod_id) => {
-                    let player = self.players.iter_mut().find(|(player, _)| **player == id);
-                    if let Some((_, mut data)) = player {
+                    if let Some(mut data) = self.players.script_data(id) {
                         keep(&mut data.0, mod_id, entries);
                     }
                 }

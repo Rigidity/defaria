@@ -40,6 +40,7 @@ impl Plugin for ScriptPlugin {
         hooks::plugin(app);
         schedule::plugin(app);
         storage::plugin(app);
+        api::plugin(app);
         using::plugin(app);
         message::plugin(app);
     }

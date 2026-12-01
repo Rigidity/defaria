@@ -37,8 +37,6 @@ use super::{
 use crate::fluid_network::FluidSystems;
 use defaria_core::{
     content::{BlockState, Content, Direction, ItemState},
-    game_mode::{GameMode, use_up},
-    inventory::Inventory,
     script::{
         Caller, ScriptRuntime, ScriptsReloaded,
         hook::{
@@ -627,7 +625,6 @@ fn run_item_hooks(
     mut uses: MessageReader<ItemUsed>,
     mut runtime: ResMut<ScriptRuntime>,
     index: Res<ScriptIndex>,
-    mut players: Query<(Option<&mut Inventory>, Option<&GameMode>)>,
     mut world: ScriptWorld,
 ) {
     for used in uses.read() {
@@ -651,11 +648,8 @@ fn run_item_hooks(
                 ))
             },
         );
-        if let Ok(Some(Some(true))) = result
-            && let Ok((inventory, mode)) = players.get_mut(used.player)
-        {
-            let mode = mode.copied().unwrap_or_default();
-            use_up(mode, inventory.map(Mut::into_inner), used.item);
+        if let Ok(Some(Some(true))) = result {
+            world.players.use_up(used.player, used.item);
         }
     }
 }
