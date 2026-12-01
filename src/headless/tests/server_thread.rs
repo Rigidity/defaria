@@ -9,7 +9,13 @@ use std::time::{Duration, Instant};
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_client::{net::ServerConnection, session::GameState};
 use defaria_core::{
-    content::block, net::ClientMessage, save::WorldFolder, testing::temp_folder, world::Voxels,
+    content::block,
+    day::WorldTime,
+    net::ClientMessage,
+    network::TICKS_PER_SECOND,
+    save::{WorldFolder, open_world},
+    testing::temp_folder,
+    world::Voxels,
 };
 
 use crate::{
@@ -116,23 +122,79 @@ fn leaving_saves_and_playing_again_starts_another() {
     assert_eq!(voxel(&mut app, AT), Some(block("glass")));
 }
 
-/// The host's `/stop` stops the server on its thread, and the game goes
-/// back to the menu.
-#[test]
-fn stop_on_a_thread_goes_back_to_the_menu() {
-    let folder = temp_folder("server-thread-stop");
-    let mut app = game(&folder, true, "camera 8 80 8 0 -60\nsettle\nwait 100000");
-    until(&mut app, settled);
+/// Sends `message` to the server, as the client would.
+fn send(app: &mut App, message: ClientMessage) {
     app.world_mut()
         .resource_mut::<ServerConnection>()
         .0
-        .send(ClientMessage::Command {
+        .send(message);
+}
+
+/// The host's `/stop` stops the server on its thread, saving the world,
+/// and the game goes back to the menu.
+#[test]
+fn stop_on_a_thread_saves_and_goes_back_to_the_menu() {
+    let folder = temp_folder("server-thread-stop");
+    let mut app = game(
+        &folder,
+        true,
+        &format!(
+            "camera 8 80 8 0 -60\nsettle\nfill {0} {1} {2} {0} {1} {2} glass\nwait 100000",
+            AT.x, AT.y, AT.z
+        ),
+    );
+    until(&mut app, |app| voxel(app, AT) == Some(block("glass")));
+    send(
+        &mut app,
+        ClientMessage::Command {
             id: 1,
             line: "stop".into(),
-        });
+        },
+    );
     until(&mut app, |app| {
         *app.world().resource::<State<GameState>>().get() == GameState::Menu
     });
     assert!(app.world().get_non_send::<IntegratedServer>().is_none());
-    assert!(folder.join("world.json5").exists());
+    drop(app);
+
+    let mut again = game(&folder, false, "camera 8 80 8 0 -60\nsettle\nwait 100000");
+    until(&mut again, settled);
+    assert_eq!(voxel(&mut again, AT), Some(block("glass")));
+}
+
+/// Paused, the server on its thread stands still, in real time as it
+/// runs: the time it saves is about where it was when the player paused,
+/// not seconds on.
+#[test]
+fn a_server_on_a_thread_pauses_with_the_player() {
+    let folder = temp_folder("server-thread-pause");
+    let mut app = game(&folder, true, "camera 8 80 8 0 -60\nsettle\nwait 100000");
+    until(&mut app, settled);
+    let paused_at = app.world().resource::<WorldTime>().ticks;
+    send(&mut app, ClientMessage::Paused(true));
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        app.update();
+    }
+    send(
+        &mut app,
+        ClientMessage::Command {
+            id: 1,
+            line: "stop".into(),
+        },
+    );
+    until(&mut app, |app| {
+        *app.world().resource::<State<GameState>>().get() == GameState::Menu
+    });
+    let saved = open_world(&folder, 0, "")
+        .unwrap()
+        .time
+        .expect("the time, saved");
+    // Five seconds on would be a hundred ticks; the client's clock may be
+    // up to a second behind the server's.
+    let second = u64::from(TICKS_PER_SECOND);
+    assert!(
+        saved < paused_at + 2 * second,
+        "paused at {paused_at}, but saved at {saved}"
+    );
 }

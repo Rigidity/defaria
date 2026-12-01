@@ -160,7 +160,8 @@ const THREAD_FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// A server app running on its own thread, built there (an app holds
 /// what may only be used on the thread that made it).
 struct Threaded {
-    /// Dropping it, or sending on it, tells the server to save and stop.
+    /// Dropping it tells the server to save and stop: a channel rather
+    /// than a flag, so the server's wait between frames ends at once.
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }

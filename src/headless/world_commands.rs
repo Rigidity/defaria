@@ -48,7 +48,11 @@ pub(super) fn apply_world_commands(world: &mut World) {
                         Ok(())
                     }
                     Some(Err(error)) => Err(error),
-                    None => Err("lookups: there's no server in this process".into()),
+                    None => Err(
+                        "lookups: there's no server in this process stepped with the client \
+                         (none, or one on its own thread)"
+                            .into(),
+                    ),
                 }
             }
             Command::ReloadMods => crate::mod_reload::reload_mods(world)

@@ -122,7 +122,7 @@ pub struct Joining {
     pub name: String,
     pub link: ServerLink,
     /// Whether it's the integrated server's own client, in the same
-    /// process, whose inputs arrive the frame they're made: they're
+    /// process, whose inputs arrive within a frame of being made: they're
     /// stepped as they arrive, not held (see `movement`).
     pub in_process: bool,
 }
