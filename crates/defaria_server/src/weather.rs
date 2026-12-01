@@ -165,7 +165,7 @@ mod tests {
     /// spells of 30 to 60.
     fn content() -> Content {
         let mut content = fixture().clone();
-        content.planets.last_mut().unwrap().weather = Some(Climate {
+        content.planets.first_mut().unwrap().weather = Some(Climate {
             fluid: BlockState::AIR,
             rate: 0.001,
             dry: 600..=1200,
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn some_planets_never_see_rain() {
         let mut bare = content();
-        bare.planets.last_mut().unwrap().weather = None;
+        bare.planets.first_mut().unwrap().weather = None;
         let mut app = app(bare);
         app.world_mut().insert_resource(Weather {
             rain: 1.0,

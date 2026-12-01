@@ -317,7 +317,7 @@ mod tests {
     /// goes.
     fn content() -> Content {
         let mut content = fixture().clone();
-        content.planets.last_mut().unwrap().weather = Some(Climate {
+        content.planets.first_mut().unwrap().weather = Some(Climate {
             fluid: block("water"),
             rate: 0.01,
             dry: 20..=40,
@@ -469,7 +469,7 @@ mod tests {
             .world_mut()
             .resource_mut::<Content>()
             .planets
-            .last_mut()
+            .first_mut()
             .unwrap()
             .weather = None;
         run(&mut never, 3.0);
