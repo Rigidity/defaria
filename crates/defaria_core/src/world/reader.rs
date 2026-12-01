@@ -91,7 +91,7 @@ mod tests {
         insert_chunk(&mut app, IVec3::ZERO, here);
         insert_chunk(&mut app, IVec3::X, Chunk::filled(BlockState::AIR));
         app.world_mut()
-            .run_system_once(move |map: Res<ChunkMap>, chunks: Query<&Chunk>| {
+            .run_system_once(move |map: Res<ChunkMap>, chunks: Query<&'static Chunk>| {
                 let reader = ChunkReader::new(&map, &chunks);
                 for x in [0, 15, 16, 31, 15, 0] {
                     let expected = if x < 16 { stone } else { BlockState::AIR };

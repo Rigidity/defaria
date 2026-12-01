@@ -265,6 +265,32 @@ pub fn spawn_chunk(
 mod tests {
     use super::*;
 
+    /// A cached lookup gives the map's entity, and is looked up again once
+    /// the map changes: a chunk unloaded and another loaded in its place
+    /// isn't read through the old entity.
+    #[test]
+    fn cached_lookups_follow_the_map() {
+        let mut map = ChunkMap::default();
+        let cache = ChunkCache::default();
+        let (here, there) = (ChunkCoord(IVec3::ZERO), ChunkCoord(IVec3::X));
+        let (a, b) = (
+            Entity::from_raw_u32(1).unwrap(),
+            Entity::from_raw_u32(2).unwrap(),
+        );
+        assert_eq!(map.get_cached(here, &cache), None);
+        map.insert(here, a);
+        assert_eq!(map.get_cached(here, &cache), Some(a));
+        assert_eq!(map.get_cached(here, &cache), Some(a));
+        assert_eq!(map.get_cached(there, &cache), None);
+        map.remove(here);
+        assert_eq!(map.get_cached(here, &cache), None);
+        map.insert(here, b);
+        assert_eq!(map.get_cached(here, &cache), Some(b));
+        map.insert(there, a);
+        assert_eq!(map.get_cached(there, &cache), Some(a));
+        assert_eq!(map.get_cached(here, &cache), Some(b));
+    }
+
     #[test]
     fn split_finds_the_chunk_and_local_position() {
         assert_eq!(
