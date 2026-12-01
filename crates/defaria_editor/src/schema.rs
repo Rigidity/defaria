@@ -380,10 +380,20 @@ mod tests {
     fn tagged_forms_are_told_apart_by_their_tag() {
         let schema = DefKind::Features.schema();
         let root = Node::root(schema.as_value());
-        // A feature is only a tree, for now.
-        assert_eq!(root.label(), "type: tree");
-        let new = root.new_value();
-        assert_eq!(new.get("type"), Some(&Json::String("tree".into())));
+        // A feature is a tree or a block, told apart by its `type`.
+        let Shape::Variants(forms) = root.shape() else {
+            panic!("a feature has forms");
+        };
+        assert!(forms.len() >= 2);
+        for form in &forms {
+            let label = form.label();
+            let tag = label
+                .strip_prefix("type: ")
+                .unwrap_or_else(|| panic!("{label}"));
+            let new = form.new_value();
+            assert_eq!(new.get("type"), Some(&Json::String(tag.into())));
+            assert_eq!(forms[Node::pick(&forms, &new)].label(), label);
+        }
     }
 
     /// Every shape in every kind's schema is one the form can show, and
