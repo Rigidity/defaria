@@ -346,6 +346,13 @@ pub(super) fn move_carried(
         let Ok((_, mut item, mut transform)) = carried.get_mut(entity) else {
             continue;
         };
+        // Waiting again below, if it still is.
+        if waiting
+            .get(&item.tube)
+            .is_some_and(|&(waiter, _)| waiter == entity)
+        {
+            waiting.remove(&item.tube);
+        }
         let Some(network) = networks.at(item.tube) else {
             // Its tube's gone: `spill_broken_tubes` drops it.
             continue;
@@ -383,14 +390,13 @@ pub(super) fn move_carried(
                     if !tubes.has_room(next) {
                         // One coming the other way, waiting for this
                         // tube: they pass each other.
-                        match waiting.get(&next) {
-                            Some(&(other, wants)) if wants == item.tube && other != entity => {
-                                swap = Some(other);
-                            }
-                            _ => {
-                                waiting.insert(item.tube, (entity, next));
-                            }
+                        if let Some(&(other, wants)) = waiting.get(&next)
+                            && wants == item.tube
+                            && other != entity
+                        {
+                            swap = Some(other);
                         }
+                        waiting.insert(item.tube, (entity, next));
                         break;
                     }
                     waiting.remove(&item.tube);
@@ -414,20 +420,26 @@ pub(super) fn move_carried(
                 (None, None) => break,
             }
         }
-        if swap.is_some() {
-            pass_on(&mut item);
-        }
         let at = item.position().as_vec3();
         if transform.translation != at {
             transform.translation = at;
         }
+        let tube = item.tube;
+        // The other must still be waiting for this one's tube, at the end
+        // of its own.
         if let Some(other) = swap
-            && let Ok((_, mut other, mut transform)) = carried.get_mut(other)
+            && carried
+                .get(other)
+                .is_ok_and(|(_, other, _)| other.along >= 1.0 && other.ahead.first() == Some(&tube))
+            && let Ok([(_, mut item, mut here), (_, mut other, mut there)]) =
+                carried.get_many_mut([entity, other])
         {
+            waiting.remove(&item.tube);
             waiting.remove(&other.tube);
+            pass_on(&mut item);
             pass_on(&mut other);
-            waiting.remove(&other.tube);
-            transform.translation = other.position().as_vec3();
+            here.translation = item.position().as_vec3();
+            there.translation = other.position().as_vec3();
         }
     }
 }

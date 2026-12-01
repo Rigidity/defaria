@@ -1062,3 +1062,53 @@ fn a_busy_line_keeps_to_the_short_way() {
     }
     assert_eq!(held(&app, &[line.to], planks()), 30);
 }
+
+/// An item waiting for an oncoming one that's lost its way (its taker
+/// broken) doesn't swap with it: the other stays where it is, and nothing
+/// panics or is lost.
+#[test]
+fn a_swap_with_an_item_gone_astray_waits() {
+    use transit::{Carried, Destination};
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 2);
+    let [t1, t2] = [line.tubes[0], line.tubes[1]];
+    let east = Destination {
+        machine: line.to,
+        face: defaria_core::content::Direction::West,
+        group: 0,
+    };
+    let west = Destination {
+        machine: line.from,
+        face: defaria_core::content::Direction::East,
+        group: 0,
+    };
+    let spawn = |app: &mut App, carried: Carried| {
+        app.world_mut().spawn((carried, Transform::default())).id()
+    };
+    // B waits at the end of t2 for t1, going west, to nowhere that takes
+    // it (the chute only gives); A comes the other way.
+    spawn(
+        &mut app,
+        Carried {
+            stack: ItemStack::one(planks()),
+            tube: t2,
+            behind: line.to,
+            along: 1.0,
+            to: Some(west),
+            ahead: vec![t1],
+        },
+    );
+    spawn(
+        &mut app,
+        Carried {
+            stack: ItemStack::one(planks()),
+            tube: t1,
+            behind: line.from,
+            along: 0.9,
+            to: Some(east),
+            ahead: vec![t2],
+        },
+    );
+    run_ticks(&mut app, 40);
+    assert_eq!(total(&mut app, &[line.from, line.to], planks()), 2);
+}

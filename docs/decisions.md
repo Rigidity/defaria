@@ -2626,10 +2626,14 @@ nearest. A taker's room is counted by item, as if each item on its way
 were already there, so a slot group with room for a stack of what's
 coming and none of anything else is right but a mixed one may turn away
 an item a slot could still take. The speed of a tube is its
-`throughput`, so a tube's rate and speed can't be set apart.
+`throughput`, so a tube's rate and speed can't be set apart. Two items
+waiting for each other's tubes pass, but three or more waiting round a
+loop of tubes, each for the next's, jam: a saturated ring can lock up
+(it took a contrived setup to fill one).
 
-**What should replace it.** Instanced drawing and segment-based sync if
-item counts grow; paths weighed by time and queueing; items passing
+**What should replace it.** Rotating a whole cycle of waiting items at
+once, as the pair swap does two; instanced drawing and segment-based
+sync if item counts grow; paths weighed by time and queueing; items passing
 through unloaded stretches as a count kept on the network, with the
 chunks' saved items.
 
