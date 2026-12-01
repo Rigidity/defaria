@@ -268,6 +268,7 @@ mod tests {
                     light: Color::WHITE,
                 },
             ],
+            ..default()
         };
         content
     }

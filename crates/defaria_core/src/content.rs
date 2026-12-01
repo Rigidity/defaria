@@ -83,7 +83,7 @@ pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
-pub use sky::{MAX_DAY, Sky, SkyColors};
+pub use sky::{MAX_DAY, MAX_STARS, Moon, Sky, SkyBodies, SkyBody, SkyColors, Stars};
 pub use stat::{Activity, AtNone, Food, Heals, StatKind};
 pub use state_name::StateName;
 pub use structure::Structure;

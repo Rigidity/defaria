@@ -800,11 +800,14 @@ relative path.
 - Days and nights: `crates/defaria_core/src/day.rs` is the world's time
   (`WorldTime`, ticks that only go forward); a planet's `sky`
   (`crates/defaria_core/src/content/sky.rs`) says how long its day is and
-  the sky's and sky light's colours through it.
+  the sky's and sky light's colours through it, and its star, moons
+  and stars.
   `crates/defaria_server/src/day.rs` counts the time, saves it in
   `world.json5`, sends it to clients (`ServerMessage::Time`) and is the
   `time` command; `crates/defaria_client/src/sky.rs` counts on from what
-  the server last said and colours the sky and sky light by it.
+  the server last said and colours the sky and sky light by it;
+  `crates/defaria_client/src/sky_bodies.rs` draws the star, moons and
+  stars where the time puts them.
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`
