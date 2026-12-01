@@ -1845,6 +1845,7 @@ pub struct QuestDef {
     /// The quests it follows, as references: it opens once they're all
     /// done. Default none: it's open from the start.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "quests"))]
     pub after: Vec<String>,
     /// What finishes it, at least one: each must be done, in any order.
     pub goals: Vec<GoalDef>,
@@ -1860,12 +1861,15 @@ pub struct QuestDef {
 pub struct GoalDef {
     /// Carry `count` of the items this matcher matches at once.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
     pub have: Option<MatcherDef>,
     /// Make `count` of the items this matcher matches, by hand.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
     pub make: Option<MatcherDef>,
     /// Place `count` of the blocks this matcher matches.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
     pub place: Option<MatcherDef>,
     /// Go somewhere.
     #[serde(default)]
