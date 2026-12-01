@@ -167,7 +167,12 @@ fn jumping_makes_a_player_hungry() {
     let hunger = |app: &mut App| {
         let world = server(app);
         let mut players = world.query_filtered::<&Stats, With<Player>>();
-        players.single(world).unwrap().get("fixture:hunger").unwrap().value
+        players
+            .single(world)
+            .unwrap()
+            .get("fixture:hunger")
+            .unwrap()
+            .value
     };
     run_more(&mut app, "wait 120");
     let idle = 50.0 - hunger(&mut app);
@@ -177,6 +182,8 @@ fn jumping_makes_a_player_hungry() {
     let jumping = before - hunger(&mut app);
     // At least two jumps' worth (0.15 each) beside the 0.1 standing.
     assert!(jumping >= idle + 0.3 - 1e-3, "jumping: {jumping}");
+    // Each jump once: about four in two seconds, not one a step.
+    assert!(jumping <= idle + 6.0 * 0.15, "jumping: {jumping}");
     let mut players = app
         .world_mut()
         .query_filtered::<&Stats, With<LocalPlayer>>();

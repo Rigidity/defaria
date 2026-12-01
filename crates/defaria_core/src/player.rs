@@ -458,6 +458,9 @@ pub struct Player {
     pub can_fly: bool,
     pub sneaking: bool,
     pub sprinting: bool,
+    /// Whether its last physics step jumped (off the ground: not swimming
+    /// up or climbing out of a fluid), which costs a stat's `jumping`.
+    pub jumped: bool,
     /// How high the eyes are above the feet: [`EYE_HEIGHT`], or
     /// [`SNEAK_EYE_HEIGHT`] sneaking, easing between the two.
     pub eye_height: f64,
@@ -475,6 +478,7 @@ impl Default for Player {
             can_fly: true,
             sneaking: false,
             sprinting: false,
+            jumped: false,
             eye_height: EYE_HEIGHT,
             previous_eye_height: EYE_HEIGHT,
             drawn_eye_height: EYE_HEIGHT,
@@ -610,7 +614,8 @@ fn move_player(
         }
     }
     let mut velocity = body.velocity;
-    if !player.flying && body.on_ground && jump && swim.is_none() {
+    player.jumped = !player.flying && body.on_ground && jump && swim.is_none();
+    if player.jumped {
         velocity.y = JUMP_SPEED;
         if player.sprinting {
             velocity += forward * SPRINT_JUMP_BOOST;
@@ -1072,11 +1077,15 @@ pub mod tests {
         run(&mut app, 0.1);
         hold(&mut app, &[KeyCode::Space]);
         let mut peak: f64 = 0.0;
+        let mut jumps = 0;
         for _ in 0..30 {
             run(&mut app, STEP.as_secs_f64());
             peak = peak.max(body(&app, player).position.y - 4.0);
+            jumps += self::player(&app, player).jumped as u32;
         }
         assert!((1.22..=1.2523).contains(&peak), "{peak}");
+        // Half a second: the one jump, said by the step that made it.
+        assert_eq!(jumps, 1);
     }
 
     /// Walking climbs a slab, then a block on from the slab (half a block
@@ -1315,7 +1324,11 @@ pub mod tests {
         assert!((sinking + SINK * 0.5).abs() < 0.05, "sinks at {sinking}");
 
         hold(&mut app, &[KeyCode::Space]);
-        run(&mut app, 6.0);
+        // Off the bottom and up: swimming, never a jump.
+        for _ in 0..(6.0 / FRAME.as_secs_f64()) as usize {
+            run(&mut app, FRAME.as_secs_f64());
+            assert!(!self::player(&app, player).jumped);
+        }
         let mut lowest = f64::MAX;
         let mut highest = f64::MIN;
         for _ in 0..120 {

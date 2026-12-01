@@ -15,7 +15,7 @@ stat hunger 40
 wait 2
 hold Space 180                   # three seconds of jumping
 wait 10
-stat hunger                      # below 40 - 0.15 a second, 0.15 a jump
+stat hunger                      # below 40: 0.05 a second, 0.15 a jump
 screenshot target/scenarios/hunger/0-hungry.png
 wait 1
 stat hunger 0

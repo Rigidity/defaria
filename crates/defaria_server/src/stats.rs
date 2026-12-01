@@ -327,14 +327,26 @@ fn show_death(mut players: Query<(&mut Connection, &Dead), Added<Dead>>) {
 /// players start, with every stat full.
 fn respawn(
     mut commands: Commands,
-    mut players: Query<(Entity, &Connection, &mut Stats, &mut Hurt), With<Dead>>,
+    mut players: Query<
+        (
+            Entity,
+            &Connection,
+            &mut Stats,
+            &mut Hurt,
+            Option<&mut Exertion>,
+        ),
+        With<Dead>,
+    >,
 ) {
-    for (entity, connection, mut stats, mut hurt) in &mut players {
+    for (entity, connection, mut stats, mut hurt, exertion) in &mut players {
         if !connection.inbox().contains(&ClientMessage::Respawn) {
             continue;
         }
         stats.restore();
         *hurt = Hurt::default();
+        if let Some(mut exertion) = exertion {
+            exertion.take();
+        }
         let (feet, look) = start_pose();
         // Facing the start's way, but level: on the ground, the start's
         // look (down from above the hills) would be at their feet.
@@ -394,7 +406,8 @@ fn stat_id(world: &World, name: &str) -> Result<String, String> {
     let found = if name.contains(':') {
         content.stat(name)
     } else {
-        (content.stats.iter()).find(|kind| kind.id.split_once(':').is_some_and(|(_, n)| n == name))
+        // The first mod's, in load order (not the HUD's).
+        (content.mods.iter()).find_map(|loaded| content.stat(&format!("{}:{name}", loaded.id)))
     };
     found
         .map(|kind| kind.id.clone())

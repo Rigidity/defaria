@@ -125,8 +125,8 @@ pub const NAMES: &[&str] = &[
 ];
 
 impl ServerCommand {
-    /// Whether anyone may run it: only `list`, `help`, and `time` and
-    /// `health` without setting them, which change nothing and tell
+    /// Whether anyone may run it: only `list`, `help`, and `time`,
+    /// `health` and `stat` without setting them, which change nothing and tell
     /// nothing secret. The rest are for those allowed (see `ops`).
     pub fn open_to_all(&self) -> bool {
         matches!(

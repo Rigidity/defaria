@@ -381,7 +381,6 @@ pub(super) fn move_by_inputs(
             look.set_if_neq(input.look);
             *controls = input.controls;
             body.previous = body.position;
-            let was_on_ground = body.on_ground;
             player::step(
                 dt,
                 &input.look,
@@ -395,7 +394,7 @@ pub(super) fn move_by_inputs(
                 fall.after_step(&body, &player, &fluids);
             }
             if let Some(exertion) = &mut exertion {
-                exertion.after_step(dt, was_on_ground, &body, &player);
+                exertion.after_step(dt, &body, &player);
             }
             inputs.applied = input.tick;
             stepped = true;

@@ -26,18 +26,15 @@ pub struct Exertion {
 
 impl Exertion {
     /// Follows the player through a physics step of `dt` seconds that
-    /// started on the ground or not (`was_on_ground`) and left it as
-    /// `body` and `player` are.
-    pub fn after_step(&mut self, dt: f64, was_on_ground: bool, body: &Body, player: &Player) {
+    /// left it as `body` and `player` are.
+    pub fn after_step(&mut self, dt: f64, body: &Body, player: &Player) {
         if player.flying {
             return;
         }
         if player.sprinting && body.velocity.xz().length() > MOVING {
             self.sprinting += dt as f32;
         }
-        // Off the ground and going up: walking off an edge goes down, and
-        // stepping up a slab doesn't leave the ground.
-        if was_on_ground && !body.on_ground && body.velocity.y > 0.0 {
+        if player.jumped {
             self.jumps += 1;
         }
     }
@@ -70,9 +67,8 @@ mod tests {
         body
     }
 
-    /// Sprinting counts while moving; a jump counts as the player leaves
-    /// the ground going up, not walking off an edge; flying counts
-    /// nothing.
+    /// Sprinting counts while moving; a jump counts when the step jumped;
+    /// flying counts nothing.
     #[test]
     fn sprinting_and_jumps_count() {
         let mut exertion = Exertion::default();
@@ -81,33 +77,27 @@ mod tests {
             ..default()
         };
         let running = body(true, DVec3::new(5.0, 0.0, 0.0));
-        exertion.after_step(0.05, true, &running, &sprinting);
-        exertion.after_step(0.05, true, &body(true, DVec3::ZERO), &sprinting);
-        exertion.after_step(0.05, true, &running, &Player::default());
+        exertion.after_step(0.05, &running, &sprinting);
+        exertion.after_step(0.05, &body(true, DVec3::ZERO), &sprinting);
+        exertion.after_step(0.05, &running, &Player::default());
         assert!((exertion.sprinting - 0.05).abs() < 1e-6, "{exertion:?}");
 
-        let walker = Player::default();
-        exertion.after_step(0.05, true, &body(false, DVec3::new(0.0, 8.0, 0.0)), &walker);
-        exertion.after_step(
-            0.05,
-            false,
-            &body(false, DVec3::new(0.0, 7.0, 0.0)),
-            &walker,
-        );
-        exertion.after_step(
-            0.05,
-            true,
-            &body(false, DVec3::new(0.0, -1.0, 0.0)),
-            &walker,
-        );
+        let jumped = Player {
+            jumped: true,
+            ..default()
+        };
+        let rising = body(false, DVec3::new(0.0, 8.0, 0.0));
+        exertion.after_step(0.05, &rising, &jumped);
+        exertion.after_step(0.05, &rising, &Player::default());
         assert_eq!(exertion.jumps, 1);
 
         let flying = Player {
             flying: true,
             sprinting: true,
+            jumped: true,
             ..default()
         };
-        exertion.after_step(0.05, true, &body(false, DVec3::new(5.0, 8.0, 0.0)), &flying);
+        exertion.after_step(0.05, &body(false, DVec3::new(5.0, 8.0, 0.0)), &flying);
         assert_eq!(exertion.take().jumps, 1);
         assert_eq!(exertion, Exertion::default());
     }
