@@ -19,13 +19,25 @@ pub struct BlockEditPlugin;
 
 impl Plugin for BlockEditPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<DropRng>().add_systems(
             Update,
             edit_blocks
                 .in_set(BlockEditSystems)
                 .in_set(UseStep::Place)
                 .before(RemeshChunks),
         );
+    }
+}
+
+/// The random numbers what blocks drop is rolled from (a SplitMix64
+/// state), shared by everything that breaks blocks for a player. Seeded
+/// the same every run, so headless runs and tests repeat.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DropRng(pub u64);
+
+impl Default for DropRng {
+    fn default() -> Self {
+        Self(0x0d70_c0de_5eed)
     }
 }
 
@@ -48,6 +60,7 @@ fn edit_blocks(
     content: Res<Content>,
     bodies: Query<&Body>,
     mut voxels: Voxels,
+    mut rng: ResMut<DropRng>,
 ) {
     for (mut action, hotbar, active, inventory, mode) in &mut players {
         let Some(using) = action.pending() else {
@@ -75,7 +88,7 @@ fn edit_blocks(
         // A plant built over goes into the inventory in survival, if it
         // fits (otherwise it's lost, as when it loses its support).
         if let Some(inventory) = inventory {
-            harvest(mode, inventory, &content, replaced);
+            harvest(mode, inventory, &content, replaced, &mut rng.0);
         }
         voxels.set_block(pos, block);
     }

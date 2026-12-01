@@ -13,4 +13,9 @@
   hardness: 0.2,
   weight: 150,
   category: "natural",
+  // Themselves, and now and then a stick of their wood.
+  drops: [
+    { item: "leaves", properties: { wood: "{wood}" } },
+    { item: "stick", properties: { wood: "{wood}" }, chance: 0.1 },
+  ],
 }

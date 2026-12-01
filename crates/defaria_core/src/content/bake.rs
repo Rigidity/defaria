@@ -39,7 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{
-    AIR, Block, Content, FULL_FLUID, ModInfo, State, combine,
+    AIR, Block, Content, FULL_FLUID, ModInfo, State, combine, drops,
     feature::bake_feature,
     kit::bake_kit,
     load::LoadedMod,
@@ -66,7 +66,7 @@ pub use fill::title_case;
 pub(super) use mix::Mix;
 pub(super) use model::rotation;
 pub use shape::{shaped_id, shaped_parts};
-pub(super) use when::pattern_matches;
+pub(super) use when::{When, pattern_matches};
 
 /// A parsed definition and where it came from.
 struct Def<T> {
@@ -299,6 +299,16 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     // Stable: those of one order stay in load order.
     content.stats.sort_by_key(|stat| stat.order);
     add_items(&defs, &mut content, &textures, &mut report);
+    for def in &defs.blocks {
+        if let Some(drops) = &def.def.drops
+            && let Some(&index) = content.block_index.get(&def.id)
+        {
+            report(
+                &def.file,
+                drops::bake(index, drops, &def.namespace, &mut content),
+            );
+        }
+    }
     for def in &defs.recipes {
         match bake_recipe(&def.id, &def.namespace, &def.def, &content) {
             Ok(recipes) => content.add_recipes(recipes),

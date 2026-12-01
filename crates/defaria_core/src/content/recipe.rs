@@ -14,8 +14,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    BlockState, Content, FULL_FLUID, ItemState, Machine, MachineRecipes, NONE, Solver, StateName,
-    check_namespace, matcher, qualify,
+    BlockState, Content, FULL_FLUID, ItemState, Machine, MachineRecipes, Solver, StateName,
+    check_namespace,
+    drops::{StateMiss, item_state},
+    matcher, qualify,
     schema::{
         Condition, MatchFields, MatcherDef, NotCondition, OneOrMany, RecipeDef, RecipeInputDef,
         RecipeOutputDef,
@@ -981,35 +983,18 @@ fn bake_output(
                 .item(&id)
                 .ok_or_else(|| Miss::Fail(format!("no item `{id}`")))?;
             let mut pairs = Vec::new();
+            let mut filled = false;
             for (name, value) in &def.properties {
-                let (value, filled) = fill(value, values)?;
-                let property = item
-                    .properties
-                    .iter()
-                    .find(|p| &p.name == name)
-                    .ok_or_else(|| Miss::Fail(format!("item `{id}` has no property `{name}`")))?;
-                // A material is named by its id; a reference in this mod
-                // can leave out the mod.
-                let value = if property.materials && value != NONE {
-                    qualify(&value, namespace)?
-                } else {
-                    value
-                };
-                if !property.values.contains(&value) {
-                    let why = format!("item `{id}` has no `{name}` of `{value}`");
-                    return Err(if filled {
-                        Miss::Skip(why)
-                    } else {
-                        Miss::Fail(why)
-                    });
-                }
-                pairs.push((name.clone(), value));
+                let (value, filled_this) = fill(value, values)?;
+                filled |= filled_this;
+                pairs.push((name.as_str(), value));
             }
-            let pairs: Vec<(&str, &str)> = pairs
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str()))
-                .collect();
-            let state = item.state(&pairs).expect("every value checked");
+            // A material filled in that the item doesn't come in skips the
+            // combination.
+            let state = item_state(item, &pairs, namespace).map_err(|miss| match miss {
+                StateMiss::Value(why) if filled => Miss::Skip(why),
+                miss => Miss::Fail(miss.why()),
+            })?;
             Ok(RecipeOutput::Item {
                 item: state,
                 count: count(def.count)?,

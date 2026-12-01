@@ -478,6 +478,10 @@ pub struct BlockDef {
     /// holding.
     #[serde(default)]
     pub support: Option<SupportsDef>,
+    /// What breaking it gives: items, each by chance and in the states a
+    /// `when` matches. Left out, its own item; `[]`, nothing.
+    #[serde(default)]
+    pub drops: Option<Vec<DropDef>>,
     /// Groups it's in, which shapes (and anything else naming blocks by
     /// `#tag`) pick blocks by. Names aren't qualified with the mod, so
     /// another mod's shapes reach it.
@@ -518,6 +522,38 @@ pub struct BlockShapeDef {
     /// The category its blocks are listed under, if not their block's.
     #[serde(default)]
     pub category: Option<String>,
+}
+
+/// Some of an item, as a block drops it or a recipe gives it: `count` of
+/// `item` (a number, or `[min, max]` for a number picked between them),
+/// with these property values and the rest its defaults, `chance` of the
+/// time.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct DropDef {
+    pub item: String,
+    /// The item's property values; `"{property}"` is the broken block's
+    /// value of a property (its wood, for a log's).
+    #[serde(default)]
+    pub properties: BTreeMap<String, String>,
+    /// How many: a number (default 1), or `[min, max]`.
+    #[serde(default)]
+    pub count: Option<CountDef>,
+    /// How likely, over 0 and at most 1 (the default, always).
+    #[serde(default)]
+    pub chance: Option<f32>,
+    /// The block's states it drops from, as in a variant's `when`. Left
+    /// out, all of them.
+    #[serde(default)]
+    pub when: BTreeMap<String, Condition>,
+}
+
+/// How many of an item: a number, or `[min, max]`, any number between them
+/// as likely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountDef {
+    Fixed(u32),
+    Range(u32, u32),
 }
 
 /// A block's `support`: the blocks it can stand on (under it), a
@@ -1846,7 +1882,8 @@ deserialize_forms!(
     ConnectionsDef,
     MachineRecipesDef,
     MatcherDef,
-    SupportsDef
+    SupportsDef,
+    CountDef
 );
 
 fn seq<'de, T: Deserialize<'de>, A: SeqAccess<'de>>(seq: A) -> Result<T, A::Error> {
@@ -1912,6 +1949,35 @@ impl Forms for MatcherDef {
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
         let map: MatcherMap = map(m)?;
         MatcherDef::try_from(map).map_err(de::Error::custom)
+    }
+}
+
+impl Forms for CountDef {
+    const EXPECTING: &'static str = "a whole number, or `[min, max]`";
+
+    fn from_u64<E: de::Error>(value: u64) -> Result<Self, E> {
+        u32::try_from(value)
+            .map(CountDef::Fixed)
+            .map_err(|_| E::custom("too many"))
+    }
+
+    fn from_i64<E: de::Error>(value: i64) -> Result<Self, E> {
+        u32::try_from(value)
+            .map(CountDef::Fixed)
+            .map_err(|_| E::custom(format!("a count is a whole number, not {value}")))
+    }
+
+    fn from_f64<E: de::Error>(value: f64) -> Result<Self, E> {
+        if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) {
+            Ok(CountDef::Fixed(value as u32))
+        } else {
+            Err(E::custom(format!("a count is a whole number, not {value}")))
+        }
+    }
+
+    fn from_seq<'de, A: SeqAccess<'de>>(s: A) -> Result<Self, A::Error> {
+        let [min, max]: [u32; 2] = seq(s)?;
+        Ok(CountDef::Range(min, max))
     }
 }
 

@@ -1,0 +1,223 @@
+//! What breaking a block gives: its `drops`, items each with a count (or a
+//! range) and a chance, in the states a `when` matches (see "Drops" in
+//! `docs/modding.md`). Worked out once every item is in, into each
+//! state's [`State::drops`](super::State::drops); a block without `drops`
+//! gives its own item, as [`item_for_block`](crate::game_mode::item_for_block)
+//! finds it.
+
+use super::{
+    BlockState, Content, Item, ItemState, NONE,
+    bake::When,
+    index_of, qualify,
+    schema::{CountDef, DropDef},
+};
+use crate::{machine::SLOT_SIZE, perlin::splitmix64};
+
+/// One thing a state drops: `min` to `max` of `item`, `chance` of the
+/// time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drop {
+    pub item: ItemState,
+    pub min: u32,
+    pub max: u32,
+    /// Over 0, at most 1.
+    pub chance: f32,
+}
+
+impl Drop {
+    /// How many it drops this time, rolled from `rng` (a SplitMix64
+    /// state): none when the chance fails.
+    pub fn roll(&self, rng: &mut u64) -> u32 {
+        if self.chance < 1.0 {
+            // 24 bits are as fine as an f32 tells apart.
+            let roll = (splitmix64(rng) >> 40) as f32 / (1u64 << 24) as f32;
+            if roll >= self.chance {
+                return 0;
+            }
+        }
+        if self.max > self.min {
+            self.min + (splitmix64(rng) % (self.max - self.min + 1) as u64) as u32
+        } else {
+            self.min
+        }
+    }
+}
+
+/// Why an item output names no state of its item.
+pub(super) enum StateMiss {
+    /// It names a property the item hasn't got.
+    Property(String),
+    /// It names a value the property hasn't got.
+    Value(String),
+}
+
+impl StateMiss {
+    pub(super) fn why(self) -> String {
+        match self {
+            StateMiss::Property(why) | StateMiss::Value(why) => why,
+        }
+    }
+}
+
+/// The state of `item` with these property values, the rest at their
+/// defaults: what a block drops or a recipe gives. A material is named by
+/// its id, which in `namespace`'s own files can leave out the mod.
+pub(super) fn item_state(
+    item: &Item,
+    values: &[(&str, String)],
+    namespace: &str,
+) -> Result<ItemState, StateMiss> {
+    let mut pairs = Vec::new();
+    for (name, value) in values {
+        let property = item
+            .properties
+            .iter()
+            .find(|p| &p.name == name)
+            .ok_or_else(|| {
+                StateMiss::Property(format!("item `{}` has no property `{name}`", item.id))
+            })?;
+        let value = if property.materials && value != NONE {
+            qualify(value, namespace).map_err(StateMiss::Property)?
+        } else {
+            value.clone()
+        };
+        if !property.values.contains(&value) {
+            return Err(StateMiss::Value(format!(
+                "item `{}` has no `{name}` of `{value}`",
+                item.id
+            )));
+        }
+        pairs.push((*name, value));
+    }
+    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    Ok(item.state(&pairs).expect("every value checked"))
+}
+
+/// A count's least and most: 1 to a slot's worth, a range's least maybe 0.
+pub(super) fn count_range(count: Option<CountDef>) -> Result<(u32, u32), String> {
+    let (min, max) = match count {
+        None => (1, 1),
+        Some(CountDef::Fixed(n)) => (n, n),
+        Some(CountDef::Range(min, max)) => (min, max),
+    };
+    if max == 0 || max > SLOT_SIZE {
+        return Err(format!("`count` is {max}; give 1 to {SLOT_SIZE}"));
+    }
+    if min > max {
+        return Err(format!(
+            "`count` is [{min}, {max}]: the least is more than the most"
+        ));
+    }
+    Ok((min, max))
+}
+
+/// A chance: over 0 and at most 1, 1 if left out.
+pub(super) fn chance(chance: Option<f32>) -> Result<f32, String> {
+    let chance = chance.unwrap_or(1.0);
+    if !(chance > 0.0 && chance <= 1.0) {
+        return Err(format!("`chance` is {chance}; give one over 0, at most 1"));
+    }
+    Ok(chance)
+}
+
+/// Works out the `drops` of the block at `index` in [`Content::blocks`]
+/// for each of its states. An error leaves it dropping its own item.
+pub(super) fn bake(
+    index: usize,
+    defs: &[DropDef],
+    namespace: &str,
+    content: &mut Content,
+) -> Result<(), String> {
+    let block = &content.blocks[index];
+    let mut whens = Vec::new();
+    let mut rules = Vec::new();
+    for (i, def) in defs.iter().enumerate() {
+        let at = |error: String| format!("drop {}: {error}", i + 1);
+        let id = qualify(&def.item, namespace).map_err(at)?;
+        let item = content
+            .item(&id)
+            .ok_or_else(|| at(format!("no item `{id}`")))?;
+        let when = When::new(&def.when, &block.properties, namespace, content)
+            .map_err(|error| at(format!("`when`: {error}")))?;
+        let (min, max) = count_range(def.count).map_err(at)?;
+        let chance = chance(def.chance).map_err(at)?;
+        whens.push(when);
+        rules.push((item, min, max, chance, i));
+    }
+    let mut per_state = Vec::with_capacity(block.state_count as usize);
+    for offset in 0..block.state_count as usize {
+        let index_values = index_of(&block.properties, offset);
+        let values: Vec<(&str, &str)> = block
+            .properties
+            .iter()
+            .zip(&index_values)
+            .map(|(p, &v)| (p.name.as_str(), p.values[v].as_str()))
+            .collect();
+        let mut drops = Vec::new();
+        for ((item, min, max, chance, i), when) in rules.iter().zip(&whens) {
+            if !when.matches(&index_values) {
+                continue;
+            }
+            let def = &defs[*i];
+            let mut pairs = Vec::new();
+            for (name, value) in &def.properties {
+                let value = match value.strip_prefix('{').and_then(|v| v.strip_suffix('}')) {
+                    Some(property) => values
+                        .iter()
+                        .find(|(n, _)| *n == property)
+                        .map(|(_, v)| v.to_string())
+                        .ok_or_else(|| {
+                            format!("drop {}: the block has no property `{property}`", i + 1)
+                        })?,
+                    None => value.clone(),
+                };
+                pairs.push((name.as_str(), value));
+            }
+            let state = item_state(item, &pairs, namespace)
+                .map_err(|miss| format!("drop {}: {}", i + 1, miss.why()))?;
+            drops.push(Drop {
+                item: state,
+                min: *min,
+                max: *max,
+                chance: *chance,
+            });
+        }
+        per_state.push(drops);
+    }
+    let first = content.blocks[index].first_state as usize;
+    for (offset, drops) in per_state.into_iter().enumerate() {
+        content.states[first + offset].drops = Some(drops);
+    }
+    Ok(())
+}
+
+impl Content {
+    /// What breaking `state` gives, rolled from `rng`: its `drops`, or
+    /// its own item if it has none listed. Item and count, each item once.
+    pub fn roll_drops(&self, state: BlockState, rng: &mut u64) -> Vec<(ItemState, u32)> {
+        let mut out: Vec<(ItemState, u32)> = Vec::new();
+        match &self.state(state).drops {
+            Some(drops) => {
+                for drop in drops {
+                    let count = drop.roll(rng);
+                    if count == 0 {
+                        continue;
+                    }
+                    match out.iter_mut().find(|(item, _)| *item == drop.item) {
+                        Some((_, n)) => *n += count,
+                        None => out.push((drop.item, count)),
+                    }
+                }
+            }
+            None => {
+                if let Some(item) = crate::game_mode::item_for_block(self, state) {
+                    out.push((item, 1));
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests;

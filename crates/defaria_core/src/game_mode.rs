@@ -112,25 +112,34 @@ pub fn use_up(mode: GameMode, inventory: Option<&mut Inventory>, item: ItemState
 }
 
 /// What breaking `state` gives someone in `mode`, if it can be broken: in
-/// survival its item goes into `inventory`, and a block whose item is too
-/// heavy to carry isn't broken (`false`). Blocks with no item always break.
+/// survival its drops ([`Content::roll_drops`], rolled from `rng`, a
+/// SplitMix64 state) go into `inventory`, and a block whose drops are too
+/// heavy to carry together isn't broken (`false`). Blocks that drop
+/// nothing always break.
 pub fn harvest(
     mode: GameMode,
     inventory: &mut Inventory,
     content: &Content,
     state: BlockState,
+    rng: &mut u64,
 ) -> bool {
     if mode.is_creative() {
         return true;
     }
-    let Some(item) = item_for_block(content, state) else {
-        return true;
-    };
-    let one = ItemStack::one(item);
-    if !inventory.fits(content, &one) {
-        return false;
+    let stacks: Vec<ItemStack> = content
+        .roll_drops(state, rng)
+        .into_iter()
+        .map(|(item, count)| ItemStack::new(item, count))
+        .collect();
+    // All of it or none: added to a copy first, as adding works out the
+    // room left after each.
+    let mut after = inventory.clone();
+    for stack in stacks {
+        if after.add(content, stack).is_some() {
+            return false;
+        }
     }
-    inventory.add(content, one);
+    *inventory = after;
     true
 }
 
@@ -211,6 +220,41 @@ mod tests {
         assert!(inventory.is_empty());
     }
 
+    /// A block that drops several things gives all of them, or, if they
+    /// don't all fit, none, and isn't broken.
+    #[test]
+    fn several_drops_go_in_together_or_not_at_all() {
+        let content = crate::testing::test_content(&[(
+            "blocks/pile.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 drops: [{ item: "fixture:stone", count: 2 }, { item: "fixture:glass" }] }"#,
+        )]);
+        let pile = content.default_state("test:pile").unwrap();
+        let stone = content.default_item("fixture:stone").unwrap();
+        let glass = content.default_item("fixture:glass").unwrap();
+        let weight = |item| crate::inventory::model::item_weight(&content, item);
+        // Room for the stones, not the glass as well.
+        let mut inventory =
+            Inventory::new().with_max_weight(2.0 * weight(stone) + weight(glass) * 0.5);
+        assert!(!harvest(
+            GameMode::Survival,
+            &mut inventory,
+            &content,
+            pile,
+            &mut 0
+        ));
+        assert!(inventory.is_empty());
+        let mut inventory = Inventory::new();
+        assert!(harvest(
+            GameMode::Survival,
+            &mut inventory,
+            &content,
+            pile,
+            &mut 0
+        ));
+        assert_eq!((inventory.count(stone), inventory.count(glass)), (2, 1));
+    }
+
     #[test]
     fn survival_harvests_what_fits() {
         let content = fixture();
@@ -218,12 +262,30 @@ mod tests {
         let item = item_for_block(content, stone).unwrap();
         let each = crate::inventory::model::item_weight(content, item);
         let mut inventory = Inventory::new().with_max_weight(each * 1.5);
-        assert!(harvest(GameMode::Creative, &mut inventory, content, stone));
+        assert!(harvest(
+            GameMode::Creative,
+            &mut inventory,
+            content,
+            stone,
+            &mut 0
+        ));
         assert!(inventory.is_empty());
-        assert!(harvest(GameMode::Survival, &mut inventory, content, stone));
+        assert!(harvest(
+            GameMode::Survival,
+            &mut inventory,
+            content,
+            stone,
+            &mut 0
+        ));
         assert_eq!(inventory.count(item), 1);
         // Too heavy for a second: the block stays.
-        assert!(!harvest(GameMode::Survival, &mut inventory, content, stone));
+        assert!(!harvest(
+            GameMode::Survival,
+            &mut inventory,
+            content,
+            stone,
+            &mut 0
+        ));
         assert_eq!(inventory.count(item), 1);
     }
 }
