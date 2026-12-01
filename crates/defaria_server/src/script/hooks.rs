@@ -11,6 +11,8 @@
 //!   changed, or its properties did.
 //! - `on_random_tick(block)`: now and then, at random (see
 //!   [`RandomTicks`](super::random_tick::RandomTicks)).
+//! - `on_scheduled(block)`: the tick it asked for with
+//!   `block:schedule(ticks)` came (see [`schedule`](super::schedule)).
 //! - Items' `on_use(item, player)`: a player used the item in hand (right
 //!   click) and it doesn't place a block. Returning `true` uses one up, in
 //!   survival.
@@ -41,7 +43,7 @@ use defaria_core::{
         Caller, ScriptRuntime, ScriptsReloaded,
         hook::{
             ON_BROKEN, ON_NEIGHBOUR_CHANGED, ON_PLACED, ON_RANDOM_TICK, ON_RECIPE_FINISHED,
-            ON_TICK, ON_USE,
+            ON_SCHEDULED, ON_TICK, ON_USE,
         },
     },
     world::{Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, VoxelChanged},
@@ -160,6 +162,7 @@ pub struct BlockHooks {
     pub broken: bool,
     pub neighbour_changed: bool,
     pub random_tick: bool,
+    pub scheduled: bool,
     /// Machines' hooks (see `script::machine`).
     pub tick: bool,
     pub recipe_finished: bool,
@@ -173,6 +176,7 @@ impl BlockHooks {
             ON_BROKEN => self.broken,
             ON_NEIGHBOUR_CHANGED => self.neighbour_changed,
             ON_RANDOM_TICK => self.random_tick,
+            ON_SCHEDULED => self.scheduled,
             ON_TICK => self.tick,
             ON_RECIPE_FINISHED => self.recipe_finished,
             _ => false,
@@ -236,6 +240,7 @@ impl ScriptIndex {
                     broken: runtime.has_hook(script, ON_BROKEN),
                     neighbour_changed: runtime.has_hook(script, ON_NEIGHBOUR_CHANGED),
                     random_tick: runtime.has_hook(script, ON_RANDOM_TICK),
+                    scheduled: runtime.has_hook(script, ON_SCHEDULED),
                     tick: runtime.has_hook(script, ON_TICK),
                     recipe_finished: runtime.has_hook(script, ON_RECIPE_FINISHED),
                 })
@@ -328,6 +333,12 @@ pub(super) enum Hook {
         face: Direction,
     },
     RandomTick(IVec3),
+    /// Its scheduled tick, due at world tick `due`, came due (see
+    /// [`schedule`](super::schedule)).
+    Scheduled {
+        pos: IVec3,
+        due: u64,
+    },
 }
 
 /// The most block hooks that wait at once. Past that, new ones are
@@ -542,19 +553,29 @@ pub(super) fn run_block_hook(
         Hook::Broken { pos, before } => (pos, ON_BROKEN, Some(before)),
         Hook::NeighbourChanged { pos, .. } => (pos, ON_NEIGHBOUR_CHANGED, None),
         Hook::RandomTick(pos) => (pos, ON_RANDOM_TICK, None),
+        Hook::Scheduled { pos, .. } => (pos, ON_SCHEDULED, None),
     };
     let Some(state) = state.or_else(|| world.get(pos)) else {
         return true;
     };
-    let Some(script) = index.block_hook(&world.content, state, name) else {
-        return true;
-    };
-    if name != ON_BROKEN
+    let script = index.block_hook(&world.content, state, name);
+    if script.is_some()
+        && name != ON_BROKEN
         && world.content.block_of(state).has_block_entity()
         && !world.has_block_entity(pos)
     {
         return false;
     }
+    // A scheduled tick runs once, and only while it's still the voxel's:
+    // not if the voxel became another block or asked for another since.
+    if let Hook::Scheduled { due, .. } = hook
+        && !world.take_scheduled(pos, due)
+    {
+        return true;
+    }
+    let Some(script) = script else {
+        return true;
+    };
     // A machine's hooks get its machine handle; a broken one's, the
     // block that's there now.
     let machine = name != ON_BROKEN && world.content.machine(state).is_some();
@@ -578,7 +599,7 @@ pub(super) fn run_block_hook(
                 Ok((block(lua)?, face.name()))
             })
         }
-        Hook::Placed(_) | Hook::RandomTick(_) => {
+        Hook::Placed(_) | Hook::RandomTick(_) | Hook::Scheduled { .. } => {
             world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, _| {
                 block(lua)
             })

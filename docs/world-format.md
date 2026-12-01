@@ -316,11 +316,11 @@ Chunks that aren't in the table have never been saved, and are generated when
 they're loaded. A region file that's damaged is renamed to `<name>.broken`
 (and logged), and the region starts over.
 
-### Chunk blob, format 6
+### Chunk blob, format 7
 
 | Bytes | Field |
 |---|---|
-| 1 | Format: `6` |
+| 1 | Format: `7` |
 | rest | The payload below, zlib-compressed |
 
 The payload uses unsigned LEB128 varints (seven bits a byte, lowest first, the
@@ -346,6 +346,8 @@ E ×     varint voxel index
         string kind: the id of the block that has it
         varint part count N
         N ×  string key, varint version, value
+varint  S, the number of scheduled ticks
+S ×     varint voxel index, then varint the world tick it's due at
 ```
 
 Strings are a varint length in bytes, then UTF-8.
@@ -360,6 +362,13 @@ whose voxel isn't that block any more, or whose block no longer has a
 block entity; a part no feature adds is dropped, and one at a version its
 feature can't read starts over from the block's defaults. A voxel whose
 block has a block entity but that has no entry gets a new one.
+
+A **scheduled tick** is a block's script asking to run its
+`on_scheduled` hook later (`block:schedule(ticks)`, see
+`docs/scripting.md`): the world tick (`world.json5`'s `time`) it's due
+at. Entries are in increasing index order, at most one a voxel. One
+that came due while its chunk was unloaded runs soon after the chunk
+loads.
 
 A **value** is a tag byte and what it says follows:
 

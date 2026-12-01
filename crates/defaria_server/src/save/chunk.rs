@@ -26,7 +26,7 @@ use defaria_core::{
 };
 
 /// The chunk format this build writes.
-pub const CHUNK_FORMAT: u8 = 6;
+pub const CHUNK_FORMAT: u8 = 7;
 /// How hard zlib tries: 0 (store) to 10. 6 is its usual default; it's
 /// nearly as small as the slowest levels on voxel data and much faster.
 const COMPRESSION_LEVEL: u8 = 6;
@@ -232,6 +232,16 @@ pub fn encode(chunk: &Chunk, names: &StateNames) -> Vec<u8> {
         }
     }
 
+    // Scheduled ticks, in voxel order: each voxel's, and the world tick
+    // it's due at.
+    let mut scheduled: Vec<(usize, u64)> = chunk.scheduled().collect();
+    scheduled.sort_unstable();
+    write_varint(&mut payload, scheduled.len() as u64);
+    for (index, due) in scheduled {
+        write_varint(&mut payload, index as u64);
+        write_varint(&mut payload, due);
+    }
+
     let mut blob = vec![CHUNK_FORMAT];
     blob.extend(miniz_oxide::deflate::compress_to_vec_zlib(
         &payload,
@@ -394,6 +404,13 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<Chunk, String> {
             chunk.set_block_entity_at(pos, data);
         }
     }
+
+    let scheduled = reader.length(CHUNK_VOLUME)?;
+    for _ in 0..scheduled {
+        let index = reader.length(CHUNK_VOLUME - 1)?;
+        let due = reader.varint()?;
+        chunk.set_scheduled_at(Chunk::position_of(index), due);
+    }
     if !reader.is_done() {
         return Err("chunk has trailing bytes".into());
     }
@@ -530,6 +547,9 @@ mod tests {
         }
         let mut sparse = Chunk::default();
         sparse.set(3, 4, 5, block("lamp"));
+        // Scheduled ticks, one far off.
+        sparse.set_scheduled_at(IVec3::new(3, 4, 5), 1234);
+        sparse.set_scheduled_at(IVec3::new(15, 15, 15), 1 << 40);
         // Water, some of it not full, and some of it in slabs; lava.
         let mut pond = Chunk::default();
         let water = |amount| VoxelFluid::of(block("water"), amount);
@@ -657,9 +677,9 @@ mod tests {
         let mut payload = Vec::new();
         write_varint(&mut payload, 1);
         write_text(&mut payload, "combined[axis=y]");
-        for _ in 0..4 {
+        for _ in 0..5 {
             // No halves, no fluid (and so no fluid bits), no partial
-            // amounts, no block entities.
+            // amounts, no block entities, no scheduled ticks.
             write_varint(&mut payload, 0);
         }
         let mut blob = vec![CHUNK_FORMAT];
@@ -766,7 +786,8 @@ mod tests {
                 write_varint(&mut payload, index);
                 write_varint(&mut payload, amount);
             }
-            // No block entities.
+            // No block entities, no scheduled ticks.
+            write_varint(&mut payload, 0);
             write_varint(&mut payload, 0);
             let mut blob = vec![CHUNK_FORMAT];
             blob.extend(miniz_oxide::deflate::compress_to_vec_zlib(&payload, 6));

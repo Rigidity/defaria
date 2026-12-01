@@ -45,6 +45,7 @@ use defaria_core::{
     world::{Chunk, ChunkCoord, ChunkMap, RemeshChunks, VoxelChanged},
 };
 
+use crate::script::schedule::ScheduledTicks;
 use defaria_core::block_entity::{BlockEntityData, BlockEntityPart, SavedPart, Value};
 
 pub mod value;
@@ -434,17 +435,28 @@ fn follow_block_changes(
 /// written back in from their components.
 #[derive(SystemParam)]
 pub struct ChunkSaver<'w, 's> {
-    chunks: Query<'w, 's, (&'static Chunk, Option<&'static Children>)>,
+    chunks: Query<
+        'w,
+        's,
+        (
+            &'static Chunk,
+            Option<&'static Children>,
+            Option<&'static ScheduledTicks>,
+        ),
+    >,
     entities: Query<'w, 's, (&'static BlockEntity, &'static SavedParts)>,
     content: Res<'w, Content>,
 }
 
 impl ChunkSaver<'_, '_> {
-    /// A copy of the chunk of entity `chunk`, block entities and all, to
-    /// save. `None` if it isn't a chunk.
+    /// A copy of the chunk of entity `chunk`, block entities and
+    /// scheduled ticks and all, to save. `None` if it isn't a chunk.
     pub fn chunk(&self, chunk: Entity) -> Option<Chunk> {
-        let (data, children) = self.chunks.get(chunk).ok()?;
+        let (data, children, scheduled) = self.chunks.get(chunk).ok()?;
         let mut saved = data.clone();
+        for (&index, tick) in scheduled.iter().flat_map(|ticks| &ticks.0) {
+            saved.set_scheduled_at(Chunk::position_of(index as usize), tick.due);
+        }
         let children = children.map(|children| &children[..]).unwrap_or_default();
         let mut seen = HashSet::new();
         for (entity, parts) in self.entities.iter_many(children).flatten() {

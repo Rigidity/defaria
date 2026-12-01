@@ -25,6 +25,8 @@ use crate::content::Direction;
 /// - `block:set(id, { prop = value }?)`: makes it another block.
 /// - `block:neighbour(face)`: the block next to it on that face, or nil
 ///   if it isn't loaded.
+/// - `block:schedule(ticks)`: runs its `on_scheduled` that many world
+///   ticks later.
 ///
 /// Changes return whether the block changed, and are allowed only within
 /// one step of the block the hook is about.
@@ -146,6 +148,9 @@ pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut 
         "set",
         |lua, block, (id, values): (String, Option<Table>)| block.op(lua, Op::Set, (id, values)),
     );
+    methods.add_method("schedule", |lua, block, ticks: Value| {
+        block.op(lua, Op::Schedule, ticks)
+    });
     methods.add_method("neighbour", |lua, block, face: String| {
         let face = face_named(&face)?;
         BlockRef::loaded(lua, block.pos() + face.normal())

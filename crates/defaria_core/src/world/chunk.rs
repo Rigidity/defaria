@@ -46,6 +46,11 @@ pub struct Chunk {
     /// sent to clients, which don't keep them.
     #[serde(skip)]
     block_entities: HashMap<u16, BlockEntityData>,
+    /// The world tick each voxel's scheduled tick (a script's
+    /// `block:schedule`) is due at, by voxel index, while the chunk isn't
+    /// spawned. Not sent to clients.
+    #[serde(skip)]
+    scheduled: HashMap<u16, u64>,
     /// The two halves of each voxel holding two (see
     /// [`VoxelBlock::Halves`]), by voxel index. The voxel's own state is
     /// the engine's `combined` one for their axis.
@@ -130,6 +135,7 @@ impl Chunk {
             voxels: ChunkArray::from_vec(voxels),
             fluid: ChunkArray::Uniform(NO_FLUID),
             block_entities: HashMap::new(),
+            scheduled: HashMap::new(),
             halves: HashMap::new(),
         })
     }
@@ -140,6 +146,7 @@ impl Chunk {
             voxels: ChunkArray::Uniform(state),
             fluid: ChunkArray::Uniform(NO_FLUID),
             block_entities: HashMap::new(),
+            scheduled: HashMap::new(),
             halves: HashMap::new(),
         }
     }
@@ -354,6 +361,24 @@ impl Chunk {
     /// Takes the block entities kept, leaving none, by voxel index.
     pub fn take_block_entities(&mut self) -> HashMap<u16, BlockEntityData> {
         std::mem::take(&mut self.block_entities)
+    }
+
+    /// Keeps a scheduled tick, due at world tick `due`, for the voxel at
+    /// a chunk-local position.
+    pub fn set_scheduled_at(&mut self, pos: IVec3, due: u64) {
+        self.scheduled.insert(Self::index_of(pos) as u16, due);
+    }
+
+    /// Every scheduled tick kept, by voxel index, and when it's due.
+    pub fn scheduled(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
+        self.scheduled
+            .iter()
+            .map(|(&index, &due)| (index as usize, due))
+    }
+
+    /// Takes the scheduled ticks kept, leaving none, by voxel index.
+    pub fn take_scheduled(&mut self) -> HashMap<u16, u64> {
+        std::mem::take(&mut self.scheduled)
     }
 
     /// Every voxel, in [`Chunk::index_of`] order.

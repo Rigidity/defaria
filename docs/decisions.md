@@ -3,6 +3,26 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Scheduled ticks don't catch up (2026-12-01)
+
+**Decision.** A block's script asks for `on_scheduled` some world ticks
+later (`block:schedule`, `defaria_server::script::schedule`). The tick is
+saved with its chunk as the world tick it's due at. One that comes due
+while its chunk is unloaded runs once, as soon as the chunk loads, with
+no account of how late it is.
+
+**What's wrong with it.** A crop that grows a stage every five minutes
+grows one stage while the player is away for an hour, not twelve: the
+world stops where nobody is. A script can work it out itself
+(`world.time().ticks` against when it last ran, kept in `block.data`),
+but only blocks with a block entity have `data`.
+
+**What should replace it.** Whatever #129 decides for machines catching
+up: likely `on_scheduled` handed how late it is, or a hook of its own
+for catching up, under the same cap.
+
+**When to revisit.** With #129.
+
 ## Health is the first stat; dying keeps everything (2026-11-30)
 
 **Context.** Survival had no way to fail: falls didn't hurt and nothing

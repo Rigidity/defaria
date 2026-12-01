@@ -94,6 +94,7 @@ A block's script (`script` in its file) can define:
 | `on_broken(block, old)` | It was replaced by another block (air, when broken). `block` is the voxel as it is now, and `old` what was there: `{ id, name, state }`. Its block entity, and with it its `data`, is already gone (a machine's too: it gets a block handle, not its machine handle). |
 | `on_neighbour_changed(block, face)` | The block on that face of it (`"up"`, `"north"`, ...) changed, or its properties did. |
 | `on_random_tick(block)` | Now and then, at random: about once a minute on average. For things that grow or spread at their own pace. |
+| `on_scheduled(block)` | The tick it asked for with `block:schedule(ticks)` came ([Scheduled ticks](#scheduled-ticks)). |
 
 An item's script can define `on_use(item, player)` too: a player used
 the item in hand (right click) and the click didn't use the block it's
@@ -136,6 +137,7 @@ A hook's `block` is a handle on a block by position:
 | `block.fluid` | The fluid in its voxel, `{ id, amount }` (`{ id = "defaria:water", amount = 1000 }`, in thousandths of a block), or nil for none. Flow moving fluid around a block doesn't count as a neighbour changing. |
 | `block:stat(name)` | A stat of its state (`hardness`, `weight` or one of the block's `stats`), or nil. |
 | `block:neighbour(face)` | The block next to it on that face, or nil if that isn't loaded. |
+| `block:schedule(ticks)` | Runs its `on_scheduled` `ticks` world ticks from now (20 a second; a whole number from 1 to 2^31). Returns whether it's scheduled: false if the block isn't loaded. See [Scheduled ticks](#scheduled-ticks). |
 | `block:set_state(values)` | Sets some of its properties: `block:set_state({ lit = true })`. Returns whether it changed. A property or value the block doesn't have is an error, as is a state with less room for fluid than the voxel holds (fluid is only ever moved). |
 | `block:set(id, values?)` | Makes it another block, in its default state or with some properties set: `block:set("defaria:stone", { ore = "defaria:iron" })`. Returns whether it changed. `block:set("air")` breaks it, dropping nothing (and breaks what stood on it and needed it, a plant with a `support`; a plant set where it can't stand breaks too). It's an error to put fluid in a voxel or replace fluid (a machine's tanks pour and draw it): to make a block where there's more fluid than it leaves room for (`fluid_room`; a voxel's fluid isn't its block, so a voxel of water is air with water in it), or to replace a block that has a block entity (a machine, a pipe, a block with `data`), which would lose what it holds, or to make one from another block, which only placing it does. Plain blocks it may make from air or turn into others (moss spreading over stone), so a script can make or remove what mining a block gives. |
 
@@ -200,6 +202,40 @@ voxels a chunk instead, to watch growth quickly.
 
 `math.random` is seeded the same way every time the scripts load, so
 headless runs repeat.
+
+### Scheduled ticks
+
+A block that does something after a while, rather than now and then,
+asks for it: `block:schedule(ticks)` runs the block's `on_scheduled`
+that many ticks of the world's time later (20 a second, `world.time()`'s
+`ticks`, which stop while the game is paused). A door that closes
+itself, a crop with fixed stages, a delayed trap:
+
+```lua
+-- scripts/pressure_plate.luau: pressed, it lights for two seconds.
+function on_use(block)
+	block:set_state({ lit = true })
+	block:schedule(40)
+end
+
+function on_scheduled(block)
+	block:set_state({ lit = false })
+end
+```
+
+- A voxel has at most one: asking again replaces it, so a block that
+  wants to keep ticking asks again in its `on_scheduled`.
+- It's the block's that was there when it was asked for: when the voxel
+  becomes another block (another state of the same block doesn't count),
+  it's dropped.
+- A hook can schedule its own block and the six next to it, as it can
+  change them.
+- They're saved with the world. One that comes due while its chunk isn't
+  loaded runs once the chunk loads, however long after: the time missed
+  isn't made up (see "Scheduled ticks" in `docs/decisions.md`).
+- They run with the other block hooks, within their budget, on the tick
+  they're due or as soon after as the budget allows; those due on the
+  same tick run in order of position.
 
 ## Machines
 
@@ -581,7 +617,9 @@ runtime.call_scoped(caller, script, "on_tick", |lua, scope, hook| {
 ```
 
 `ScriptIndex` says which blocks and items have scripts and which hooks
-they define, rebuilt when the scripts reload. Random ticks are in
+they define, rebuilt when the scripts reload. Scheduled ticks are in
+`script::schedule` (`ScheduledTicks` on each loaded chunk, saved through
+`ChunkSaver`). Random ticks are in
 `script::random_tick` (`RandomTicks` sets their rate and cap).
 
 Machines' hooks are called in `script::machine` (`MachineScriptPlugin`,

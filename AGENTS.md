@@ -797,7 +797,8 @@ relative path.
   blocks' and items' scripts (`on_use`, `on_placed`, `on_broken`,
   `on_neighbour_changed`; the names of every hook are
   `defaria_core::script::hook`) and `random_tick.rs` gives
-  blocks random ticks; `using.rs` is the steps of a use (see
+  blocks random ticks, `schedule.rs` the ticks they ask for
+  (`block:schedule`, saved with the chunk); `using.rs` is the steps of a use (see
   `use_action`) for scripted blocks and items (after every block use);
   `message.rs` runs `on_message` for what clients send and sends what
   the server's scripts send. `crates/defaria_client/src/script.rs`: the
