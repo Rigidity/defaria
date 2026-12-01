@@ -5,7 +5,7 @@ camera 8.5 47.62 12.5 0 -30
 settle
 fill 0 45 0 16 45 16 stone
 fill 0 46 0 16 52 16 air
-fill 8 46 9 8 46 9 soil
+fill 8 46 9 8 46 9 stone
 wait 5
 hold MouseLeft 1
 wait 2
@@ -22,7 +22,7 @@ wait 4
 screenshot target/scenarios/particles/broken-3.png
 release MouseLeft
 wait 30
-hotbar 1 lamp
+hotbar 1 stone
 hold MouseRight 1
 wait 3
 screenshot target/scenarios/particles/placed.png

@@ -115,7 +115,7 @@ fn bits_are_coloured_by_the_texture() {
         .unwrap();
     // Every tile one opaque colour and one transparent texel.
     let mut tile = vec![0u8; 16 * 16 * 4];
-    for texel in tile.chunks_exact_mut(4) {
+    for texel in tile.as_chunks_mut::<4>().0 {
         texel.copy_from_slice(&[10, 20, 30, 255]);
     }
     tile[..4].copy_from_slice(&[200, 0, 0, 0]);
@@ -149,4 +149,31 @@ fn breaking_and_placing_show_bursts() {
     app.update();
     let placed = particles(&mut app).len();
     assert!(broken > placed && placed > 0, "{broken} {placed}");
+}
+
+/// A particle starting in an opaque block (the block just placed) is lit
+/// by the brightest of the voxels beside it, channel by channel, not by
+/// the block's own darkness; in air, by its own voxel's light.
+#[test]
+fn particles_in_a_block_are_lit_from_beside_it() {
+    let stone = IVec3::new(4, 4, 4);
+    let light_at = |voxel: IVec3| -> Option<(Light, bool)> {
+        Some(match voxel - stone {
+            IVec3::ZERO => (Light::DARK, true),
+            IVec3::Y => (Light::new(15, [0; 3]), false),
+            IVec3::X => (Light::new(3, [9, 0, 0]), false),
+            IVec3::NEG_X => (Light::new(15, [0; 3]), true),
+            _ => (Light::new(1, [0; 3]), false),
+        })
+    };
+    assert_eq!(light_near(stone, light_at), Light::new(15, [9, 0, 0]));
+    assert_eq!(
+        light_near(stone + IVec3::X, light_at),
+        Light::new(3, [9, 0, 0])
+    );
+    assert_eq!(
+        light_near(stone, |_| None),
+        Light::new(15, [0; 3]),
+        "unloaded"
+    );
 }

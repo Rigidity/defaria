@@ -29,6 +29,9 @@ use defaria_core::{
 
 /// The most particles alive at once.
 pub const MAX_PARTICLES: usize = 2000;
+/// How many particle materials are kept for reuse before they're
+/// forgotten (each colour in each light is one).
+const MAX_MATERIALS: usize = 512;
 /// How often mining throws off a chip, in seconds.
 const MINING_CHIP_INTERVAL: f32 = 0.1;
 
@@ -116,7 +119,7 @@ pub struct Dice(u64);
 
 impl Default for Dice {
     fn default() -> Self {
-        Self(0x5eed_0f_9a27)
+        Self(0x005e_ed0f_9a27)
     }
 }
 
@@ -152,7 +155,7 @@ pub fn block_colors(
         .faces
         .iter()
         .filter_map(|face| tiles.get(face.layer as usize))
-        .flat_map(|tile| tile.chunks_exact(4))
+        .flat_map(|tile| tile.as_chunks::<4>().0)
         .filter(|texel| texel[3] > 127)
         .map(|texel| [texel[0], texel[1], texel[2]])
         .collect();
@@ -249,12 +252,17 @@ fn chip_while_mining(
         return;
     }
     *since = 0.0;
-    // On the side of the block toward the player.
+    // Just off the face of the block toward the player, across it.
     let middle = pos.as_vec3() + Vec3::splat(0.5);
-    let toward = (player.translation() + Vec3::Y * 1.5 - middle).normalize_or_zero();
+    let toward = player.translation() + Vec3::Y * 1.5 - middle;
+    let axis = toward.abs().max_position();
+    let mut face = Vec3::ZERO;
+    face[axis] = toward[axis].signum();
+    let mut spread = Vec3::splat(0.4);
+    spread[axis] = 0.0;
     bursts.write(Burst {
-        at: middle + toward * 0.55,
-        spread: Vec3::splat(0.2),
+        at: middle + face * 0.56,
+        spread,
         ring: 0.0,
         count: 2,
         colors: block_colors(&content, &tiles.0, state, 2, rng),
@@ -266,7 +274,8 @@ fn chip_while_mining(
     });
 }
 
-/// Spawns this frame's bursts, lit by the light where each starts, and
+/// Spawns this frame's bursts, each particle lit by the light where it
+/// starts, and
 /// lets the oldest particles go past [`MAX_PARTICLES`].
 fn spawn_bursts(
     mut commands: Commands,
@@ -276,20 +285,29 @@ fn spawn_bursts(
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     sky: Option<Res<SkyLight>>,
+    content: Res<Content>,
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
+    blocks: Query<&Chunk>,
     mut rng: Local<Dice>,
 ) {
     let rng = &mut *rng;
     let (mut meshes, mut materials) = (meshes, materials);
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
+    if looks.materials.len() > MAX_MATERIALS {
+        // Those still in use keep their own handles.
+        looks.materials.clear();
+    }
+    let light_at = |voxel: IVec3| {
+        let (coord, local) = ChunkCoord::split(voxel);
+        let chunk = map.get(coord)?;
+        let light = lights.get(chunk).ok()?.at(local);
+        let opaque = blocks
+            .get(chunk)
+            .is_ok_and(|blocks| content.state(blocks.at(local)).is_opaque());
+        Some((light, opaque))
+    };
     for burst in bursts.read() {
-        let (coord, local) = ChunkCoord::split(burst.at.floor().as_ivec3());
-        let light = map
-            .get(coord)
-            .and_then(|chunk| lights.get(chunk).ok())
-            .map_or(Light::new(15, [0; 3]), |light| light.at(local));
-        let lit = lit_color(sky, light).to_linear();
         for _ in 0..burst.count {
             let mut offset = Vec3::new(
                 rng.between(-1.0, 1.0),
@@ -323,10 +341,12 @@ fn spawn_bursts(
                 life: burst.life * rng.between(1.0, 1.5),
                 size: burst.size,
             };
+            let start = burst.at + offset;
+            let lit = lit_color(sky, light_near(start.floor().as_ivec3(), light_at)).to_linear();
             let mut entity = commands.spawn((
                 Name::new("Particle"),
                 particle,
-                Transform::from_translation(burst.at + offset).with_scale(Vec3::splat(burst.size)),
+                Transform::from_translation(start).with_scale(Vec3::splat(burst.size)),
                 Visibility::default(),
                 DespawnOnExit(GameState::Playing),
             ));
@@ -342,6 +362,37 @@ fn spawn_bursts(
             commands.entity(oldest).try_despawn();
         }
     }
+}
+
+/// The light a particle starting in `voxel` is lit by: the voxel's, or
+/// in an opaque block (which holds none: the block just placed, a face
+/// it's on) the brightest of the voxels beside it, channel by channel.
+/// Full sky light where nothing's loaded.
+fn light_near(voxel: IVec3, light_at: impl Fn(IVec3) -> Option<(Light, bool)>) -> Light {
+    let Some((light, opaque)) = light_at(voxel) else {
+        return Light::new(15, [0; 3]);
+    };
+    if !opaque {
+        return light;
+    }
+    let mut brightest = Light::DARK;
+    for side in [
+        IVec3::X,
+        IVec3::NEG_X,
+        IVec3::Y,
+        IVec3::NEG_Y,
+        IVec3::Z,
+        IVec3::NEG_Z,
+    ] {
+        if let Some((near, false)) = light_at(voxel + side) {
+            for channel in 0..4 {
+                if near.get(channel) > brightest.get(channel) {
+                    brightest.set(channel, near.get(channel));
+                }
+            }
+        }
+    }
+    brightest
 }
 
 impl ParticleLooks {
