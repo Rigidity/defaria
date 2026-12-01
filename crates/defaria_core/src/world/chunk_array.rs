@@ -10,16 +10,24 @@
 //! and 1, 2, 4 or 8 bits a voxel indexing it; only an array of more than
 //! 256 values is dense, a whole value a voxel.
 //!
-//! The first voxel set to something else makes a uniform array a palette
-//! of two; a value that doesn't fit widens it to the next width, or makes
-//! it dense past 8 bits. [`compact`] goes the other way, once a frame for
-//! the chunks that changed: to uniform if one value is left, or to the
-//! narrowest palette that holds the values still used, so a chunk that's
-//! dug out to air or relit evenly gives its memory back.
+//! A palette is the form an array rests in, not one it's written in: the
+//! first voxel set to another value makes a uniform array dense, as does
+//! writing to a palette, so the systems that write a lot (light spreading
+//! through a chunk, a big edit) write a value a voxel at full speed.
+//! Searching a palette for each value written cost them a quarter more
+//! time, measured on the big `fill`s of `scenarios/chunk-storage.txt`.
+//! [`compact`] goes the other way: to uniform if one value is left, or
+//! to the narrowest palette of the values still used. It runs on a chunk
+//! once it has been left alone for [`QUIET_FRAMES`]
+//! ([`compact_quiet_chunks`]), so a chunk being edited frame after frame
+//! stays dense, and one that's dug out to air, relit evenly or left alone
+//! gives its memory back.
+//!
+//! [`compact`]: ChunkArray::compact
 
 use std::ops::Index;
 
-use bevy::prelude::*;
+use bevy::{ecs::entity::EntityHashMap, prelude::*};
 
 use super::{CHUNK_VOLUME, Chunk};
 use crate::light::ChunkLight;
@@ -29,8 +37,8 @@ use crate::light::ChunkLight;
 pub enum ChunkArray<T> {
     /// Every voxel has this value; nothing else is kept.
     Uniform(T),
-    /// A few values, and each voxel's index into them. It may hold values
-    /// no voxel uses any more until [`ChunkArray::compact`] notices.
+    /// A few values, and each voxel's index into them. Made only by
+    /// [`ChunkArray::compact`], with no values unused.
     Palette(Palette<T>),
     /// A value per voxel. It may still be few values until
     /// [`ChunkArray::compact`] notices.
@@ -85,7 +93,8 @@ impl<T> Palette<T> {
     }
 
     /// The values `entries` index (one per voxel), at the narrowest width.
-    fn from_entries(values: Vec<T>, entries: impl Iterator<Item = usize>) -> Self {
+    fn from_entries(mut values: Vec<T>, entries: impl Iterator<Item = usize>) -> Self {
+        values.shrink_to_fit();
         let bits = Self::bits_for(values.len());
         let mut palette = Self {
             values,
@@ -128,43 +137,8 @@ impl<T: Copy + PartialEq> Palette<T> {
         Some(Self::from_entries(found, entries.into_iter()))
     }
 
-    /// Sets the value at a voxel. Returns false, changing nothing, if it's
-    /// a new value and the palette is full at 8 bits.
-    #[inline]
-    fn set(&mut self, index: usize, value: T) -> bool {
-        let entry = match self.values.iter().position(|v| *v == value) {
-            Some(entry) => entry,
-            None => {
-                if self.values.len() == 1 << self.bits {
-                    if self.bits == 8 {
-                        return false;
-                    }
-                    self.widen();
-                }
-                self.values.push(value);
-                self.values.len() - 1
-            }
-        };
-        self.set_entry(index, entry);
-        true
-    }
-
-    /// Doubles the bits a voxel, keeping every voxel's value.
-    fn widen(&mut self) {
-        let mut wider = Self {
-            values: std::mem::take(&mut self.values),
-            bits: self.bits * 2,
-            words: vec![0; Self::word_count(self.bits * 2)],
-        };
-        for index in 0..CHUNK_VOLUME {
-            wider.set_entry(index, self.entry(index));
-        }
-        *self = wider;
-    }
-
-    /// The narrowest palette of the values voxels still use, if that's
-    /// narrower than this one, or leaves out values; or the one value, if
-    /// they all use it.
+    /// The narrowest palette of the values voxels still use, if that
+    /// leaves out values; or the one value, if they all use it.
     fn compacted(&self) -> Option<ChunkArray<T>> {
         let mut used = [0u32; MOST_VALUES];
         for index in 0..CHUNK_VOLUME {
@@ -257,26 +231,22 @@ impl<T: Copy + PartialEq> ChunkArray<T> {
         }
     }
 
-    /// Sets the value at an index, making the array a palette if it was
-    /// uniform with another value, widening its palette if the value is
-    /// new and doesn't fit, or dense if the palette is full.
+    /// Sets the value at an index, making the array dense if it was
+    /// uniform with another value or a palette without it (see the module
+    /// docs).
     #[inline]
     pub fn set(&mut self, index: usize, value: T) {
         match self {
             Self::Uniform(current) => {
                 assert!(index < CHUNK_VOLUME, "voxel {index} is outside the chunk");
                 if *current != value {
-                    let mut palette = Palette {
-                        values: vec![*current, value],
-                        bits: 1,
-                        words: vec![0; Palette::<T>::word_count(1)],
-                    };
-                    palette.set_entry(index, 1);
-                    *self = Self::Palette(palette);
+                    let mut values = vec![*current; CHUNK_VOLUME];
+                    values[index] = value;
+                    *self = Self::Dense(values);
                 }
             }
             Self::Palette(palette) => {
-                if !palette.set(index, value) {
+                if palette.get(index) != value {
                     let mut values: Vec<T> = (0..CHUNK_VOLUME).map(|i| palette.get(i)).collect();
                     values[index] = value;
                     *self = Self::Dense(values);
@@ -303,9 +273,9 @@ impl<T: Copy + PartialEq> ChunkArray<T> {
         }
     }
 
-    /// Keeps the array as small as its values allow: uniform if they're
+    /// Makes the array as small as its values allow: uniform if they're
     /// all one value, else the narrowest palette of the values voxels use,
-    /// if there are few enough. Returns whether it shrank.
+    /// if there are 256 or fewer. Returns whether it shrank.
     pub fn compact(&mut self) -> bool {
         let smaller = match self {
             Self::Uniform(_) => None,
@@ -426,19 +396,59 @@ impl<'a, T> Iterator for Iter<'a, T> {
 
 impl<T> ExactSizeIterator for Iter<'_, T> {}
 
-/// Compacts the blocks and light of the chunks that changed this frame
-/// (or spawned), which may have become one value throughout. Without
-/// change detection, so nothing remeshes for it.
-pub(super) fn compact_changed_chunks(
-    mut blocks: Query<&mut Chunk, Changed<Chunk>>,
-    mut light: Query<&mut ChunkLight, Changed<ChunkLight>>,
+/// How many frames a chunk's blocks or light are left alone before they're
+/// compacted: a second at 60 frames a second, so a chunk edited or relit
+/// frame after frame isn't packed between frames, only to be unpacked
+/// again.
+pub const QUIET_FRAMES: u32 = 60;
+
+/// The chunks whose blocks or light changed, and the frame each last did,
+/// waiting to be compacted.
+#[derive(Default)]
+pub(super) struct Unsettled {
+    frame: u32,
+    blocks: EntityHashMap<u32>,
+    light: EntityHashMap<u32>,
+}
+
+/// Compacts the blocks and light of the chunks that have been left alone
+/// for [`QUIET_FRAMES`] since they changed (or spawned). Without change
+/// detection, so nothing remeshes for it.
+pub(super) fn compact_quiet_chunks(
+    mut unsettled: Local<Unsettled>,
+    mut blocks: Query<(Entity, Mut<Chunk>)>,
+    mut light: Query<(Entity, Mut<ChunkLight>)>,
 ) {
-    for mut chunk in &mut blocks {
-        chunk.bypass_change_detection().compact();
+    let unsettled = &mut *unsettled;
+    unsettled.frame += 1;
+    let frame = unsettled.frame;
+    settle(&mut unsettled.blocks, frame, &mut blocks, Chunk::compact);
+    settle(&mut unsettled.light, frame, &mut light, ChunkLight::compact);
+}
+
+/// Notes which of `query`'s components changed this frame, and compacts
+/// those left alone long enough.
+fn settle<C: Component<Mutability = bevy::ecs::component::Mutable>>(
+    changed: &mut EntityHashMap<u32>,
+    frame: u32,
+    query: &mut Query<(Entity, Mut<C>)>,
+    compact: fn(&mut C) -> bool,
+) {
+    // Through `Mut` only to ask whether it changed: that doesn't change it.
+    for (entity, component) in query.iter_mut() {
+        if component.is_changed() {
+            changed.insert(entity, frame);
+        }
     }
-    for mut light in &mut light {
-        light.bypass_change_detection().compact();
-    }
+    changed.retain(|&entity, &mut last| {
+        if frame - last < QUIET_FRAMES {
+            return true;
+        }
+        if let Ok((_, mut component)) = query.get_mut(entity) {
+            compact(component.bypass_change_detection());
+        }
+        false
+    });
 }
 
 #[cfg(test)]
@@ -453,14 +463,19 @@ mod tests {
         array.set(7, BlockState::AIR);
         assert!(matches!(array, ChunkArray::Uniform(_)), "same value");
         array.set(7, BlockState(3));
-        assert!(matches!(&array, ChunkArray::Palette(p) if p.bits == 1));
+        assert!(matches!(array, ChunkArray::Dense(_)), "written dense");
         assert_eq!(array.get(7), BlockState(3));
         assert_eq!(array[6], BlockState::AIR);
         assert_eq!(array.get(CHUNK_VOLUME - 1), BlockState::AIR);
-        // A bit a voxel, and the two values.
-        assert_eq!(array.heap_bytes(), CHUNK_VOLUME / 8 + 2 * 2);
+        assert_eq!(array.heap_bytes(), CHUNK_VOLUME * 2);
         assert_eq!(array.uniform(), None);
-        assert!(!array.compact());
+        // At rest, a bit a voxel and the two values.
+        assert!(array.compact());
+        assert!(matches!(&array, ChunkArray::Palette(p) if p.bits == 1));
+        assert_eq!(array.heap_bytes(), CHUNK_VOLUME / 8 + 2 * 2);
+        assert_eq!(array.get(7), BlockState(3));
+        assert_eq!(array.uniform(), None);
+        assert!(!array.compact(), "already as small as it gets");
     }
 
     #[test]
@@ -498,74 +513,51 @@ mod tests {
         }
     }
 
-    /// Each new value that doesn't fit widens the palette to the next
-    /// width, keeping every voxel's value, and past 256 values the array
-    /// is dense; compacting goes back down to the narrowest width that
-    /// holds the values still used, or to one value.
+    /// Compacting picks the narrowest width that holds the values used:
+    /// a palette grows a width as values are added and shrinks as they go,
+    /// each time it's compacted, and past 256 values the array stays dense.
+    /// Writing a new value to a palette makes it dense, keeping every
+    /// voxel's value; writing the value already there changes nothing.
     #[test]
     fn palettes_grow_and_shrink_between_widths() {
         let mut array = ChunkArray::Uniform(BlockState(0));
         let mut expected = vec![BlockState(0); CHUNK_VOLUME];
-        fn set(
-            array: &mut ChunkArray<BlockState>,
-            expected: &mut [BlockState],
-            index: usize,
-            value: u16,
-        ) {
-            array.set(index, BlockState(value));
-            expected[index] = BlockState(value);
-            assert!(array.iter().copied().eq(expected.iter().copied()));
-        }
-        // Voxels spread through the chunk, each a new value.
+        // Voxels spread through the chunk, each to be a new value.
         let spot = |n: usize| (n * 97 + 13) % CHUNK_VOLUME;
+        let mut set = |array: &mut ChunkArray<BlockState>, n: usize, value: u16| {
+            array.set(spot(n), BlockState(value));
+            expected[spot(n)] = BlockState(value);
+            assert!(array.iter().copied().eq(expected.iter().copied()));
+        };
         let widths = [(2, 1), (3, 2), (4, 2), (5, 4), (16, 4), (17, 8), (256, 8)];
         let mut values = 1;
         for (count, width) in widths {
             while values < count {
-                set(&mut array, &mut expected, spot(values), values as u16);
+                set(&mut array, values, values as u16);
                 values += 1;
             }
+            assert!(array.compact(), "{count} values");
+            assert_eq!(bits(&array), Some(width), "{count} values");
+            set(&mut array, 1, 1);
+            assert_eq!(bits(&array), Some(width), "the same value written");
+        }
+        set(&mut array, 256, 256);
+        assert!(matches!(array, ChunkArray::Dense(_)));
+        assert!(!array.compact(), "257 values stay dense");
+        // Narrower again as values go.
+        set(&mut array, 256, 0);
+        let shrinking = [(256, 8), (16, 4), (5, 4), (4, 2), (2, 1)];
+        for (count, width) in shrinking {
+            while values > count {
+                values -= 1;
+                set(&mut array, values, 0);
+            }
+            assert!(array.compact(), "{count} values");
             assert_eq!(bits(&array), Some(width), "{count} values");
         }
-        assert_eq!(values, 256);
-        set(&mut array, &mut expected, spot(256), 256);
-        assert!(matches!(array, ChunkArray::Dense(_)));
-        // Back to a palette, then narrower, as values go.
-        set(&mut array, &mut expected, spot(256), 0);
-        assert!(array.compact());
-        assert_eq!(bits(&array), Some(8));
-        assert!(!array.compact(), "nothing left to drop");
-        for n in 5..256 {
-            set(&mut array, &mut expected, spot(n), 0);
-        }
-        assert!(array.compact());
-        assert_eq!(bits(&array), Some(4));
-        for n in 2..5 {
-            set(&mut array, &mut expected, spot(n), 0);
-        }
-        assert!(array.compact());
-        assert_eq!(bits(&array), Some(1));
-        assert_eq!(array.iter().copied().collect::<Vec<_>>(), expected);
-        set(&mut array, &mut expected, spot(1), 0);
+        set(&mut array, 1, 0);
         assert!(array.compact());
         assert!(matches!(array, ChunkArray::Uniform(BlockState(0))));
-    }
-
-    /// A value no voxel uses any more is dropped from the palette when it
-    /// compacts, even when the width stays.
-    #[test]
-    fn compacting_drops_unused_values() {
-        let mut array = ChunkArray::Uniform(BlockState(0));
-        array.set(1, BlockState(1));
-        array.set(2, BlockState(2));
-        array.set(2, BlockState(0));
-        assert!(array.compact());
-        let ChunkArray::Palette(palette) = &array else {
-            panic!("{array:?}");
-        };
-        assert_eq!(palette.values, [BlockState(0), BlockState(1)]);
-        assert_eq!(array.get(1), BlockState(1));
-        assert_eq!(array.get(2), BlockState(0));
     }
 
     /// A palette round-trips through serde, and one whose parts don't fit
@@ -576,6 +568,7 @@ mod tests {
         for n in 1..10u16 {
             array.set(n as usize * 31, BlockState(n));
         }
+        array.compact();
         let bytes = crate::net::encode(&array);
         let decoded: ChunkArray<BlockState> = crate::net::decode(&bytes).unwrap();
         assert_eq!(decoded, array);
@@ -626,14 +619,15 @@ mod tests {
         seen.0.push((chunk.is_changed(), light.is_changed()));
     }
 
-    /// Chunks that changed this frame are compacted, without marking them
-    /// changed again, so nothing remeshes or relights for it next frame.
+    /// Chunks are compacted once left alone for [`QUIET_FRAMES`] since
+    /// they last changed, without marking them changed again, so nothing
+    /// remeshes or relights for it; one changed every frame stays dense.
     #[test]
-    fn compacts_changed_chunks() {
+    fn compacts_quiet_chunks() {
         let mut app = App::new();
         app.init_resource::<SeenChanged>()
             .add_systems(Update, record_changes)
-            .add_systems(Last, compact_changed_chunks);
+            .add_systems(Last, compact_quiet_chunks);
         let entity = app
             .world_mut()
             .spawn((Chunk::filled(BlockState::AIR), ChunkLight::default()))
@@ -649,11 +643,31 @@ mod tests {
         let mut light = app.world_mut().get_mut::<ChunkLight>(entity).unwrap();
         light.set_at(IVec3::ZERO, crate::light::Light(15));
         light.set_at(IVec3::ZERO, crate::light::Light::DARK);
-        assert!(matches!(
-            app.world().get::<Chunk>(entity).unwrap().voxels(),
-            ChunkArray::Palette(_)
-        ));
-        app.update();
+        let dense = |app: &App| {
+            let world = app.world();
+            (
+                matches!(
+                    world.get::<Chunk>(entity).unwrap().voxels(),
+                    ChunkArray::Dense(_)
+                ),
+                matches!(
+                    world.get::<ChunkLight>(entity).unwrap().levels(),
+                    ChunkArray::Dense(_)
+                ),
+            )
+        };
+        assert_eq!(dense(&app), (true, true));
+        // The light is written again every frame for a while.
+        for frame in 0..QUIET_FRAMES * 2 {
+            if frame < QUIET_FRAMES {
+                let mut light = app.world_mut().get_mut::<ChunkLight>(entity).unwrap();
+                light.set_at(IVec3::ZERO, crate::light::Light::DARK);
+            }
+            app.update();
+            let blocks_quiet = frame >= QUIET_FRAMES;
+            let light_quiet = frame >= QUIET_FRAMES * 2 - 1;
+            assert_eq!(dense(&app), (!blocks_quiet, !light_quiet), "frame {frame}");
+        }
         let world = app.world();
         assert!(matches!(
             world.get::<Chunk>(entity).unwrap().voxels(),
@@ -664,11 +678,12 @@ mod tests {
             ChunkArray::Uniform(_)
         ));
 
-        // Nothing touched it since.
+        // Nothing marked it changed but the edits.
         app.update();
-        assert_eq!(
-            app.world().resource::<SeenChanged>().0,
-            [(true, true), (false, false), (true, true), (false, false)]
-        );
+        let seen = &app.world().resource::<SeenChanged>().0;
+        assert_eq!(seen[..3], [(true, true), (false, false), (true, true)]);
+        assert!(seen[3..].iter().all(|&(blocks, _)| !blocks), "{seen:?}");
+        let light_changes = seen.iter().filter(|&&(_, light)| light).count();
+        assert_eq!(light_changes as u32, 2 + QUIET_FRAMES - 1, "{seen:?}");
     }
 }

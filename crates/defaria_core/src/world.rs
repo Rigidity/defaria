@@ -54,13 +54,14 @@ impl Plugin for WorldPlugin {
             .add_message::<PropertiesUpdated>()
             .add_systems(
                 Last,
-                chunk_array::compact_changed_chunks.in_set(ChunkCompaction),
+                chunk_array::compact_quiet_chunks.in_set(ChunkCompaction),
             );
     }
 }
 
-/// Where the chunks that changed this frame are compacted (see
-/// [`ChunkArray::compact`]), in [`Last`]. Systems that measure chunk
+/// Where the chunks left alone for a while since they changed are
+/// compacted (see [`ChunkArray::compact`] and
+/// [`chunk_array::QUIET_FRAMES`]), in [`Last`]. Systems that measure chunk
 /// storage go after it, to see this frame's edits compacted.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChunkCompaction;

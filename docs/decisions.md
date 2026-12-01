@@ -1592,7 +1592,8 @@ chunk storage now.
 - Looking a chunk up once per run of voxels: a cache of the last chunk
   in `Voxels`, or a dense array of the loaded chunks around each loader,
   starting with light propagation, which does the most lookups.
-- A palette for dense chunks (4 or 8 bits a voxel).
+- A palette for dense chunks (4 or 8 bits a voxel): done (#320), see
+  "Chunk storage: mixed chunks rest as a palette" below.
 - Chunk meshes kept in the render world only (`RENDER_WORLD`), if
   nothing reads them back on the CPU: #161.
 
@@ -1605,6 +1606,60 @@ chunk storage now.
 - mixed (dense) chunks pass about 100 MiB (a much larger radius, or a
   server keeping several players' areas): the palette;
 - the meshes' main-world copy is already due, and tracked in #161.
+
+## Chunk storage: mixed chunks rest as a palette, and are written dense (2026-12-01)
+
+**Context.** After uniform chunks (above), the mixed ones were the rest
+of chunk storage: 26.6 MiB at the default radius in
+`scenarios/chunk-storage.txt` (blocks 12.2 MiB, light 10.7 MiB, fluid
+3.6 MiB), each a dense array of 8 KiB (16 KiB for fluid). Most hold a
+handful of values.
+
+**Decision.** A `ChunkArray` that isn't one value throughout is kept as
+a palette of its values and 1, 2, 4 or 8 bits a voxel indexing it, if
+it has 256 values or fewer (#320). But a palette is only the form an
+array rests in: writing a new value to one makes it dense, and an array
+is compacted (to uniform, or to the narrowest palette of its values)
+only once it has been left alone for a second (`QUIET_FRAMES`), so a
+chunk being edited or relit frame after frame stays dense. Writing into
+the palette itself (searching up to 256 values a write, widening as
+values were added) made light propagation and the big `fill`s take a
+quarter more CPU time; written dense, the `fill`s themselves cost the
+same as before.
+
+Measured with `scenarios/chunk-storage.txt`, unrendered, on a loaded
+machine (CPU times from `systems`, which barely change with load; three
+runs of each, interleaved, base then branch):
+
+- Chunk storage after loading: 26.6 MiB → 4.4 MiB (blocks 12.2 → 2.5,
+  light 10.7 → 1.9, fluid 3.64 → 0.12). After the edits, with the
+  edited chunks still dense: 27.4 → 5.8 MiB.
+- `lookups`: by position 10.7 to 11.9 ns → 11.5 to 12.4 ns a voxel, a
+  chunk at a time 2.9 to 3.7 → 3.5 to 3.7 ns: within the noise.
+- The 344,064-voxel `fill` itself (`command::run_commands`): 80 to 84 ms
+  of CPU → 80 to 85 ms.
+- Light propagation after the pit `fill`: 99 to 101 ms → 108 to 123 ms
+  of CPU; after the roof, 138 to 145 → 142 to 171 ms. Reading a palette
+  costs about 0.5 ns more than a dense array (1.3 against 0.8 ns), and
+  light reads the blocks of chunks that are at rest.
+- Chunks sent to clients are encoded as they're kept, so a palette goes
+  over the network as one too, checked as it's decoded. Saves already
+  palette-pack their blocks (`docs/world-format.md`).
+
+**What's wrong with it.** Light propagation, which reads blocks a voxel
+at a time by world position, pays about 10% more on big edits, and a
+chunk being edited holds a dense copy (and pays an unpacking) until it
+has been quiet for a second.
+
+**What should replace it.** Looking a chunk up once per run of voxels
+(#317) and relighting edits as a batch (#319), which read a chunk's
+blocks a run at a time and can unpack or decode a palette once per
+chunk rather than per voxel.
+
+**When to revisit.** Light propagation or meshing shows palette reads
+(`Palette::entry`) as a large share of a profile, or chunks edited
+continuously (flowing fluid over wide areas) keep many chunks dense.
+
 ## Fluids react from a table, once, where flow finds them touching (2026-11-26)
 
 **Context.** Different fluids that touched just stopped, as at a wall
