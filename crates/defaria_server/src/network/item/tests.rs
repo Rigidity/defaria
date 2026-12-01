@@ -49,7 +49,7 @@ fn content() -> &'static Content {
                 "blocks/metal_out.json5",
                 bin(r##"{ materials: ["#metal"] }"##, "output"),
             ),
-            ("blocks/fuel_bin.json5", bin(r#"{ tags: ["fuel"] }"#, "input")),
+            ("blocks/fuel_bin.json5", bin(r##"{ items: ["#fuel"] }"##, "input")),
             (
                 "blocks/peat.json5",
                 r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#.into(),
@@ -253,7 +253,7 @@ fn filters_pick_what_passes() {
     assert_eq!(count(&groups[1..], pick), 1);
 }
 
-/// A filter's `tags` pass items with one of them: a block's item has its
+/// A filter's `#tag` items pass items with the tag: a block's item has its
 /// block's tags.
 #[test]
 fn filters_pass_items_by_tag() {
@@ -346,12 +346,12 @@ fn filter_mistakes_are_reported() {
             "no material has tag `nope`",
         ),
         (
-            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { tags: ["nope"] } }], slots: { a: 1 } }"#,
+            r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { items: ["#nope"] } }], slots: { a: 1 } }"##,
             "no item has tag `nope`",
         ),
         (
-            r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { tags: ["No!"] } }], slots: { a: 1 } }"#,
-            "`filter.tags`",
+            r##"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { items: ["#No!"] } }], slots: { a: 1 } }"##,
+            "`filter.items`: tag",
         ),
         (
             r#"{ ports: [{ faces: ["up"], network: "fixture:item", role: "input", filter: { materials: ["fixture:cheese"] } }], slots: { a: 1 } }"#,

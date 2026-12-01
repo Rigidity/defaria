@@ -628,21 +628,23 @@ fn pick(what: &str, field: &str, named: Option<&str>, names: &[&str]) -> Result<
 
 /// A port's `filter`, its materials checked.
 fn item_filter(def: &FilterDef, namespace: &str, content: &Content) -> Result<ItemFilter, String> {
-    if def.items.is_empty() && def.tags.is_empty() && def.materials.is_empty() {
+    if def.items.is_empty() && def.materials.is_empty() {
         return Err(
-            "`filter` is empty, so nothing would pass; give it `items`, `tags` or `materials`"
-                .into(),
+            "`filter` is empty, so nothing would pass; give it `items` or `materials`".into(),
         );
     }
-    for tag in &def.tags {
-        check_namespace(tag).map_err(|error| format!("`filter.tags`: {error}"))?;
+    let mut items = Vec::new();
+    let mut tags = Vec::new();
+    for entry in &def.items {
+        if let Some(tag) = entry.strip_prefix('#') {
+            check_namespace(tag).map_err(|error| format!("`filter.items`: tag {error}"))?;
+            tags.push(tag.to_string());
+        } else {
+            items.push(
+                qualify(entry, namespace).map_err(|error| format!("`filter.items`: {error}"))?,
+            );
+        }
     }
-    let items = def
-        .items
-        .iter()
-        .map(|item| qualify(item, namespace))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("`filter.items`: {error}"))?;
     let mut materials = Vec::new();
     let mut material_tags = Vec::new();
     for entry in &def.materials {
@@ -662,7 +664,7 @@ fn item_filter(def: &FilterDef, namespace: &str, content: &Content) -> Result<It
     }
     Ok(ItemFilter {
         items,
-        tags: def.tags.clone(),
+        tags,
         materials,
         material_tags,
     })
@@ -682,6 +684,12 @@ pub(super) fn check_machine_items(
         .flat_map(|filter| filter.items.iter().map(|item| ("filter.items", item)))
         .chain(def.emits.iter().map(|emits| ("emits.item", &emits.item)));
     for (field, item) in named {
+        if let Some(tag) = item.strip_prefix('#') {
+            if !content.items.iter().any(|item| item.has_tag(tag)) {
+                return Err(format!("machine `{field}`: no item has tag `{tag}`"));
+            }
+            continue;
+        }
         let Ok(id) = qualify(item, namespace) else {
             continue;
         };
@@ -689,16 +697,6 @@ pub(super) fn check_machine_items(
             return Err(format!(
                 "machine `{field}` names `{id}`, which isn't an item"
             ));
-        }
-    }
-    let tags = def
-        .ports
-        .iter()
-        .filter_map(|port| port.filter.as_ref())
-        .flat_map(|filter| &filter.tags);
-    for tag in tags {
-        if !content.items.iter().any(|item| item.has_tag(tag)) {
-            return Err(format!("machine `filter.tags`: no item has tag `{tag}`"));
         }
     }
     Ok(())

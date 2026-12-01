@@ -831,11 +831,11 @@ fn bake_input(
     }
 }
 
-/// The states of item `item` whose properties match `when`, filled with
-/// the recipe's materials, in order.
-/// The item states an item input takes: those of item `item`, or of
-/// every item with tag `#tag`, whose properties match `when`. With a tag,
-/// an item lacking a property `when` names isn't taken.
+/// The item states an item input takes, `when` filled with the recipe's
+/// materials, in order: those of item `item`, or of every item with tag
+/// `#tag`, whose properties match `when`. With a tag, an item lacking a
+/// property `when` names, or any value it asks for, isn't taken, so one
+/// mod's tagged item never breaks another's recipe.
 fn item_states(
     item: &str,
     when: &BTreeMap<String, Condition>,
@@ -852,7 +852,10 @@ fn item_states(
         return states_of(item, when, namespace, values, content);
     };
     let mut states = Vec::new();
+    // The first tagged item's reason for not matching, and whether any
+    // was for a material filled in (a combination to skip).
     let mut missed = None;
+    let mut skipped = false;
     for item in content.items.iter().filter(|item| item.has_tag(tag)) {
         if when
             .keys()
@@ -863,13 +866,16 @@ fn item_states(
         match states_of(item, when, namespace, values, content) {
             Ok(found) => states.extend(found),
             Err(Miss::Skip(why)) => {
+                skipped = true;
                 missed.get_or_insert(why);
             }
-            Err(miss) => return Err(miss),
+            Err(Miss::Fail(why)) => {
+                missed.get_or_insert(why);
+            }
         }
     }
     if states.is_empty() {
-        let skip = filled || missed.is_some();
+        let skip = filled || skipped;
         let why = match missed {
             Some(why) => format!("no item with tag `{tag}` matches: {why}"),
             None if when.is_empty() => format!("no item has tag `{tag}`"),

@@ -511,8 +511,9 @@ fn recipe_machines_that_cant_run_are_errors() {
 
 /// Tagged blocks and items for the item tag tests: `peat` a block whose
 /// item has its block's tag and one its item file adds, `charcoal` an
-/// item, and `ember` an item with a property.
-const TAGGED: [(&str, &str); 4] = [
+/// item, and `ember` and `coal` items with a property of the same name
+/// and different values.
+const TAGGED: [(&str, &str); 5] = [
     (
         "blocks/peat.json5",
         r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#,
@@ -522,6 +523,12 @@ const TAGGED: [(&str, &str); 4] = [
     (
         "items/ember.json5",
         r#"{ tags: ["fuel"], properties: { hot: { values: ["false", "true"] } } }"#,
+    ),
+    // Another `hot` with other values: a `when` asking for `hot: "true"`
+    // passes it by rather than failing.
+    (
+        "items/coal.json5",
+        r#"{ tags: ["fuel"], properties: { hot: { values: ["cold", "warm"] } } }"#,
     ),
 ];
 
@@ -546,6 +553,7 @@ fn a_tag_input_takes_every_item_with_the_tag() {
     for taken in [
         item(&content, "test:peat", &[]),
         item(&content, "test:charcoal", &[]),
+        item(&content, "test:coal", &[("hot", "warm")]),
         ember("false"),
         ember("true"),
     ] {
@@ -578,4 +586,29 @@ fn a_tag_input_must_take_something() {
         errors.contains("no item with tag `fuel` has every property `when` names"),
         "{errors}"
     );
+}
+
+/// In a templated recipe, a `when` filled with a material picks among
+/// the tagged items for each combination, passing by those without it.
+#[test]
+fn templated_tag_inputs_pick_by_material() {
+    let mut files = TAGGED.to_vec();
+    files.push((
+        "items/log_fuel.json5",
+        r##"{ tags: ["fuel"], properties: { wood: { materials: "#wood" } } }"##,
+    ));
+    files.push((
+        "recipes/by_wood.json5",
+        r##"{ tags: "hand", materials: { wood: ["fixture:oak", "fixture:birch"] },
+              inputs: [{ item: "#fuel", when: { wood: "{wood}" } }],
+              outputs: [{ item: "fixture:glass" }], time: 1 }"##,
+    ));
+    let content = with(&files);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let log = |wood: &str| item(&content, "test:log_fuel", &[("wood", wood)]);
+    let oak = content.recipe("test:by_wood[wood=fixture:oak]").unwrap();
+    let RecipeInput::Item { items, .. } = &oak.inputs[0] else {
+        panic!()
+    };
+    assert_eq!(items, &[log("fixture:oak")]);
 }

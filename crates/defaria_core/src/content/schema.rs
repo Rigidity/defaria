@@ -706,18 +706,14 @@ pub struct PortDef {
     pub filter: Option<FilterDef>,
 }
 
-/// The items an item port passes: those named, those with one of the
-/// tags, and those made of one of the materials. An item passes if it
-/// matches any of the lists.
+/// The items an item port passes: those named or tagged, and those made
+/// of one of the materials. An item passes if it matches either list.
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct FilterDef {
-    /// Item ids, such as `"defaria:planks"`.
+    /// Item ids, such as `"defaria:planks"`, or item tags as `"#fuel"`.
     #[serde(default)]
     pub items: Vec<String>,
-    /// Item tags, such as `"fuel"`: an item passes if it has one of them.
-    #[serde(default)]
-    pub tags: Vec<String>,
     /// Material ids, or tags as `"#metal"`: an item passes if one of its
     /// material properties is one of them.
     #[serde(default)]

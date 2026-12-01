@@ -1402,10 +1402,10 @@ Every field is optional; `machine: {}` is a machine with nothing.
   or a list). A recipe machine uses energy for its recipes itself, so it
   has no `energy.use`.
 - **`filter`**, on an item port: the items it passes, by **`items`** (item
-  ids), **`tags`** (item tags, such as `"fuel"`, which some item must
-  have) and **`materials`** (material ids, or tags as `"#metal"`; an item
-  passes if one of its material properties is one). An item passes if it
-  matches any of the lists. An `input` with a filter takes only those from the
+  ids, or item tags as `"#fuel"`, which some item must have) and
+  **`materials`** (material ids, or tags as `"#metal"`; an item passes if
+  one of its material properties is one). An item passes if it matches
+  either list. An `input` with a filter takes only those from the
   network, and an `output` offers only those. Left out, any item passes.
   `filter: { materials: ["#wood"] }` takes planks and logs of every wood.
 - **`emits`**, for creative and test machines: `{ item, slots }` keeps
@@ -1537,8 +1537,8 @@ The base game and the test mods have the same three: `slab` and
 ```
 
 `tags` put the item in groups, which [recipe](#recipes) inputs
-(`{ item: "#fuel" }`) and item ports' [filters](#machines) take items
-by, so another mod's fuel burns in this mod's generator by being tagged
+(`{ item: "#fuel" }`) and item ports' [filters](#machines)
+(`items: ["#fuel"]`) take items by, so another mod's fuel burns in this mod's generator by being tagged
 `fuel`. A block's item has its block's tags as well as its own.
 Scripts read them from `world.item_def(id).tags`.
 
@@ -1819,8 +1819,8 @@ in a furnace that it can't smelt.
     does (see [Conditions](#conditions)); properties it leaves out can be
     anything, so `{ item: "log" }` takes a log of any wood. `item` can be
     a tag, `"#fuel"`, for any item with it; then `when` picks among the
-    tagged items that have the properties it names. A tag that takes no
-    item is an error.
+    tagged items that have the properties and values it names. A tag that
+    takes no item is an error.
   - `{ fluid, amount }`: `amount` blocks of a fluid (a block with
     `fluid`), as little as a thousandth.
   - `{ energy }`: joules drawn from the machine's buffer, evenly over the
