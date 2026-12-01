@@ -195,6 +195,10 @@ impl<C: CellView> CellView for Counted<'_, C> {
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<super::Reaction> {
         self.cells.reaction(a, b)
     }
+
+    fn density(&self, kind: BlockState) -> Option<f32> {
+        self.cells.density(kind)
+    }
 }
 
 /// Whether `kind` can be in or pass through a cell: it's open, or holds
@@ -342,6 +346,17 @@ impl Plan {
         // Heights on the outside, so each cell is read once and is the
         // next height's cell below.
         let mut below_here = cells.cell(floor - IVec3::Y);
+        // Resting on a lighter fluid (it doesn't react with), it waits to
+        // fill its bottom cell and sink through it (see `flow::sink`)
+        // rather than spreading over it: a trickle of water onto oil spread
+        // as a film over the oil.
+        if let Some(Cell::Fluid(other, ..)) = below_here
+            && other != kind
+            && cells.reaction(kind, other).is_none()
+            && cells.density(kind) > cells.density(other)
+        {
+            return;
+        }
         let mut below_there = SIDES.map(|side| cells.cell(floor - IVec3::Y + side));
         for y in floor.y..=top {
             let here = floor.with_y(y);

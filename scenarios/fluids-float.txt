@@ -1,7 +1,9 @@
 # Fluids that don't react float by density (#158): oil, lighter than
 # water, poured onto a pond spreads over it as a layer; water poured onto a
-# pool of oil sinks through it to the bed, the oil rising over it. `fluids`
-# on each pool's box shows neither made nor lost.
+# pool of oil sinks through it to the bed, the oil rising over it. Then a
+# trickle of water, a tenth of a block at a time, into the oil gathers on
+# it until a voxel of it is full and sinks: the oil never climbs the
+# stream. `fluids` on each pool's box shows neither made nor lost.
 # Run: cargo headless scenarios/fluids-float.txt
 mods test-mods                                            # the engine's test content
 camera 56.5 53 32.5 0 -40
@@ -32,3 +34,69 @@ wait 600
 fluids 48 44 20 53 47 25
 fluids 58 44 20 63 47 25
 screenshot target/scenarios/fluids-float/1-after.png
+wait 1
+
+# A trickle of water from above into the oil.
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+wait 600
+fluids 58 44 20 63 52 25
+screenshot target/scenarios/fluids-float/2-trickle.png

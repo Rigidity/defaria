@@ -3237,7 +3237,13 @@ than a field of its own (provisional, for the user: a `density` in
 can't fall (nothing below has room) and lies on a lighter fluid it
 doesn't react with, both in the same room, changes places with it,
 whole (`flow::sink`): neither is made or lost, and the lighter rises a
-voxel a step until it floats. A lighter fluid needed nothing new to
+voxel a step until it floats. Only a full voxel of the heavier sinks:
+one part full rests on the lighter, not spreading over it (its stack
+plans no links), until what falls onto it fills it (sinking part full, a
+trickle of water into oil lifted the oil up the stream a voxel a drop, a
+fountain of oil over its pit, and left water in pockets under it; and
+spreading, the trickle lay over the oil as a film of water). So a
+voxel of the heavier sinking lifts one of the lighter, never more. A lighter fluid needed nothing new to
 float: it falls onto the heavier one, which has no room for it, and
 spreads over it as over ground, its stacks' openings being the open
 voxels above the heavier one's top. `might_move` asks the same, so a
@@ -3247,11 +3253,10 @@ mods', 850) on water and water sinking under oil.
 **What's wrong with it.** Only up and down: a heavier body beside a
 lighter one on the same level, as when a wall between them is broken,
 stays put rather than sliding under it, since links carry fluid only into
-open voxels or its own. A heavier voxel part full above a full lighter
-one changes places whole, so the part full one ends under the lighter,
-with a gap of the heavier one's room between, until more of the heavier
-falls into it. A lighter fluid under a slab's room above it doesn't
-rise into it (the rooms differ).
+open voxels or its own. Less than a block of the heavier stays on the
+lighter, a part-full voxel where it landed, until more falls on it. A
+lighter fluid under a slab's room above it doesn't rise into it (the
+rooms differ). `CellView` gained `density`, beside `reaction`.
 
 ## Fluid on a full voxel of itself is drawn at its nearest height (2026-11-29)
 
