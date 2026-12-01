@@ -270,11 +270,12 @@ impl ScriptDoc {
 pub fn script_template(name: &str) -> String {
     format!(
         "-- {name}: the hooks of the blocks and items whose `script` names it.\n\
-         -- Blocks have on_used, on_placed, on_broken, on_neighbour_changed\n\
-         -- and on_random_tick; items on_use. See docs/scripting.md.\n\
+         -- Blocks have on_use, on_placed, on_broken, on_neighbour_changed,\n\
+         -- on_random_tick and on_scheduled; items on_use. See\n\
+         -- docs/scripting.md.\n\
          \n\
-         -- A player used the block: right click on it.\n\
-         function on_used(block, player)\n\
+         -- A player used it: right click on it, or with it in hand.\n\
+         function on_use(block, player)\n\
          end\n"
     )
 }
@@ -1237,7 +1238,7 @@ mod tests {
         assert_eq!(file, FileRef::new("demo", "scripts/lamp.luau"));
         let script = editor.current_script().unwrap();
         assert!(
-            script.text.contains("function on_used(block, player)"),
+            script.text.contains("function on_use(block, player)"),
             "{}",
             script.text
         );
