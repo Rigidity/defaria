@@ -44,7 +44,7 @@ use defaria_core::{
         model::{ItemData, is_unique},
     },
     net::ClientMessage,
-    physics::{Aabb, Body, WorldShapes},
+    physics::{Aabb, Body, WorldShapes, collides},
     player::{Eyes, Player},
     replication::{Kind, Replicated},
     world::{Chunk, ChunkCoord, SavedEntity},
@@ -57,7 +57,7 @@ pub const SIZE: f64 = 0.25;
 /// How long one lies before it's gone, in seconds of loaded time.
 pub const LIFETIME: f32 = 300.0;
 /// How long after it's thrown before anyone can pick one up.
-pub const THROWN_DELAY: f32 = 1.5;
+pub const THROWN_DELAY: f32 = 2.0;
 /// How far apart (between their middles) two stacks of a kind can be and
 /// merge.
 pub const MERGE_DISTANCE: f64 = 1.0;
@@ -72,7 +72,7 @@ const TERMINAL_SPEED: f64 = 60.0;
 /// sideways speed kept each second.
 const GROUND_FRICTION: f64 = 0.0005;
 /// The share of its sideways speed one in the air keeps each second.
-const AIR_DRAG: f64 = 0.3;
+const AIR_DRAG: f64 = 0.67;
 /// How fast a player throws one, in blocks a second, forward and up.
 const THROW_SPEED: f64 = 6.0;
 const THROW_LIFT: f64 = 2.0;
@@ -143,7 +143,8 @@ fn item_bundle(item: DroppedItem, at: DVec3, velocity: DVec3) -> impl Bundle {
 }
 
 /// Each step, items fall, slide to a stop on the ground and come to rest
-/// on what's under them.
+/// on what's under them. One inside a block (a block placed over it) rises
+/// out of it.
 fn fall(
     time: Res<Time>,
     shapes: WorldShapes,
@@ -154,6 +155,12 @@ fn fall(
         return;
     }
     for (mut body, mut transform) in &mut items {
+        if collides(body.aabb(), &shapes) {
+            let at = body.position;
+            body.teleport(DVec3::new(at.x, at.y.floor() + 1.0, at.z));
+            transform.translation = body.position.as_vec3();
+            continue;
+        }
         let mut velocity = body.velocity;
         velocity.y = (velocity.y - GRAVITY * dt).max(-TERMINAL_SPEED);
         let keep = if body.on_ground {
@@ -174,6 +181,7 @@ fn fall(
 fn throw(
     mut commands: Commands,
     content: Res<Content>,
+    shapes: WorldShapes,
     mut players: Query<
         (&Connection, &mut Inventory, Option<&GameMode>, Eyes),
         (With<Player>, Without<Dead>),
@@ -200,14 +208,18 @@ fn throw(
             };
             let eyes = eyes.transform();
             let forward = eyes.forward().as_dvec3();
-            // A little below the eyes and out in front, its middle there.
-            let at = eyes.translation.as_dvec3() + forward * 0.3 - DVec3::Y * (0.3 + SIZE / 2.0);
+            // From a little below the eyes, inside the player's own box
+            // (which is clear), out in front as far as nothing's in the
+            // way, so it can't start inside a wall and pass through it.
+            let start = eyes.translation.as_dvec3() - DVec3::Y * (0.3 + SIZE / 2.0);
+            let mut body = Body::new(start, DVec3::splat(SIZE), 0.0);
+            body.advance(forward * 0.4, DVec3::ZERO, &shapes);
             let velocity = forward * THROW_SPEED + DVec3::Y * THROW_LIFT;
             let stack = ItemStack {
                 count,
                 ..stack.clone()
             };
-            drop_item(&mut commands, stack, at, velocity, THROWN_DELAY);
+            drop_item(&mut commands, stack, body.position, velocity, THROWN_DELAY);
         }
     }
 }
@@ -261,6 +273,10 @@ fn merge(
             kept.stack.count = count;
             kept.age = first.age.min(second.age);
             kept.pickup_delay = first.pickup_delay.max(second.pickup_delay);
+            // Not saved again before it's gone (as one picked up isn't).
+            if let Ok((_, _, mut lost)) = items.get_mut(lose) {
+                lost.stack.count = 0;
+            }
             gone.insert(lose);
             commands.entity(lose).despawn();
         }

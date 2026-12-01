@@ -68,7 +68,7 @@ impl Plugin for ReplicationPlugin {
             .init_resource::<Replicas>()
             .init_resource::<Looks>()
             .add_systems(OnExit(GameState::Playing), forget)
-            .add_systems(Update, (take_entities, play_back).chain());
+            .add_systems(Update, (take_entities, play_back, light_items).chain());
     }
 }
 
@@ -337,14 +337,20 @@ fn take_entities(
                         kind: *kind,
                     },
                     Snapshots(VecDeque::from([(since, *pose)])),
-                    figure(*kind, pose, now),
+                    figure(*kind, pose, now, *id),
                     Visibility::default(),
                     DespawnOnExit(GameState::Playing),
                 ));
                 if let (Some(meshes), Some(materials)) = (&mut meshes, &mut materials)
-                    && let Some((mesh, material)) =
+                    && let Some((mesh, mut material)) =
                         looks.of(*kind, meshes, materials, icons.as_deref())
                 {
+                    // Each item its own, lit by where it lies.
+                    if matches!(kind, Kind::Item(_))
+                        && let Some(own) = materials.get(&material).cloned()
+                    {
+                        material = materials.add(own);
+                    }
                     replica.insert((Mesh3d(mesh), MeshMaterial3d(material)));
                 }
                 ids.0.insert(*id, replica.id());
@@ -446,6 +452,60 @@ impl Looks {
     }
 }
 
+/// Lights each dropped item by the light where it lies, as the chunk
+/// shader lights blocks: the brighter of the sky light, coloured by the
+/// time of day, and the block light, per channel, never quite black.
+fn light_items(
+    sky: Option<Res<defaria_core::light::SkyLight>>,
+    map: Option<Res<defaria_core::world::ChunkMap>>,
+    chunks: Query<&defaria_core::light::ChunkLight>,
+    items: Query<(&Replica, &Transform, &MeshMaterial3d<StandardMaterial>)>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+) {
+    let (Some(map), Some(mut materials)) = (map, materials) else {
+        return;
+    };
+    let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
+    for (replica, transform, material) in &items {
+        if !matches!(replica.kind, Kind::Item(_)) {
+            continue;
+        }
+        let voxel = transform.translation.floor().as_ivec3();
+        let (coord, local) = defaria_core::world::ChunkCoord::split(voxel);
+        let light = map
+            .get(coord)
+            .and_then(|chunk| chunks.get(chunk).ok())
+            .map_or(defaria_core::light::Light::DARK, |light| light.at(local));
+        let color = lit_color(sky, light);
+        let handle = &material.0;
+        if materials.get(handle).is_some_and(|m| m.base_color != color)
+            && let Some(mut material) = materials.get_mut(handle)
+        {
+            material.base_color = color;
+        }
+    }
+}
+
+/// The colour a light gives, as `voxel.wesl` works it out.
+fn lit_color(sky: LinearRgba, light: defaria_core::light::Light) -> Color {
+    use defaria_core::light::MAX_LIGHT;
+    const FALLOFF: f32 = 0.85;
+    const AMBIENT: f32 = 0.025;
+    let brightness = |level: u8| {
+        let darkest = FALLOFF.powf(MAX_LIGHT as f32);
+        let scaled = FALLOFF.powf((MAX_LIGHT - level.min(MAX_LIGHT)) as f32);
+        (scaled - darkest) / (1.0 - darkest)
+    };
+    let sky_level = brightness(light.get(0));
+    let [r, g, b] = [1, 2, 3].map(|channel| brightness(light.get(channel)));
+    let channel = |sky: f32, block: f32| (sky * sky_level).max(block).max(AMBIENT);
+    Color::LinearRgba(LinearRgba::rgb(
+        channel(sky.red, r),
+        channel(sky.green, g),
+        channel(sky.blue, b),
+    ))
+}
+
 /// How big a dropped item is drawn, in blocks.
 const ITEM_SIZE: f32 = 0.4;
 /// How fast a dropped item turns, in radians a second.
@@ -483,7 +543,7 @@ fn play_back(
             (Some(&(_, a)), _) => a,
             (None, _) => continue,
         };
-        *transform = figure(replica.kind, &pose, now);
+        *transform = figure(replica.kind, &pose, now, replica.id);
     }
 }
 
@@ -491,9 +551,12 @@ fn play_back(
 /// middle, turned with its look and lowered as much as its eyes are while
 /// it sneaks; for a dropped item, a little above where it lies, bobbing
 /// and turning.
-fn figure(kind: Kind, pose: &Pose, time: f64) -> Transform {
+fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
     match kind {
         Kind::Item(_) => {
+            // Each its own way round, so a floor of them doesn't turn in
+            // step.
+            let time = time + (id % 997) as f64 * 0.37;
             let bob = ITEM_BOB.0 * (1.0 + (time * ITEM_BOB.1).sin());
             let middle = pose.feet + bevy::math::DVec3::Y * (ITEM_SIZE as f64 / 2.0 + bob);
             Transform::from_translation(middle.as_vec3())
@@ -544,6 +607,29 @@ mod tests {
     fn replicas(app: &mut App) -> usize {
         let world = app.world_mut();
         world.query::<&Replica>().iter(world).count()
+    }
+
+    /// A dropped item is lit as blocks are: full sky light by day is full
+    /// brightness, the sky's colour at night, and in the dark only the
+    /// least anything gets, but a lamp's block light shows.
+    #[test]
+    fn items_are_lit_by_where_they_lie() {
+        use defaria_core::light::Light;
+        let day = LinearRgba::WHITE;
+        let night = LinearRgba::rgb(0.1, 0.1, 0.2);
+        let linear = |color: Color| color.to_linear().to_f32_array();
+        assert_eq!(
+            linear(lit_color(day, Light::new(15, [0; 3])))[..3],
+            [1.0; 3]
+        );
+        let dim = linear(lit_color(night, Light::new(15, [0; 3])));
+        assert!(
+            (dim[0] - 0.1).abs() < 1e-5 && (dim[2] - 0.2).abs() < 1e-5,
+            "{dim:?}"
+        );
+        assert_eq!(linear(lit_color(day, Light::DARK))[..3], [0.025; 3]);
+        let lamp = linear(lit_color(night, Light::new(0, [15, 0, 0])));
+        assert_eq!(lamp[..3], [1.0, 0.025, 0.025]);
     }
 
     /// A replica comes and goes as the server says, even both in one

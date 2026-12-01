@@ -4209,5 +4209,15 @@ what they break, and mining could then do the same through
 
 **Also provisional.** A dropped item is drawn as its icon on a small,
 unlit, turning square (placeholder art). It lasts five minutes of loaded
-time (`LIFETIME`), and a thrown one can't be picked up for 1.5 seconds.
+time (`LIFETIME`), and a thrown one can't be picked up for 2 seconds.
+It's lit by the block and sky light where it lies, as blocks are, but
+not by dynamic lights (a lamp in a player's hand), and it ignores the
+fog (whose falloff tinted it red).
+
+**Shortcut.** Every replicated entity goes in every snapshot, twenty a
+second, moving or not, so a floor of resting items costs bandwidth, and
+past a few dozen a snapshot no longer fits a datagram and goes on the
+reliable stream. Snapshots should leave out entities that haven't moved
+(sending a pose when it changes), or be split, once items pile up in
+multiplayer.
 

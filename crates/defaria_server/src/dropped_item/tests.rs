@@ -272,3 +272,73 @@ fn items_are_saved_with_their_chunk() {
             .any(|(at, stack)| *stack == ItemStack::new(lamp(), 4) && (at.y - 45.0).abs() < 1e-3)
     );
 }
+
+/// One a block is placed over rises out of it, onto it.
+#[test]
+fn an_item_inside_a_block_rises_out() {
+    let mut app = app(None);
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 1),
+        DVec3::new(4.5, 45.0, 4.5),
+    );
+    frames(&mut app, 3);
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            assert!(voxels.set(IVec3::new(4, 45, 4), block("stone")));
+        })
+        .unwrap();
+    frames(&mut app, 10);
+    let [(at, _)] = &items(&mut app)[..] else {
+        panic!("one item")
+    };
+    assert!((at.y - 46.0).abs() < 1e-3, "on the new block: {at}");
+}
+
+/// A player standing against a wall throws into it: the item stays on
+/// the player's side, however hard it's thrown.
+#[test]
+fn a_thrown_item_stays_this_side_of_a_wall() {
+    use crate::server::Connection;
+
+    let mut app = app(None);
+    // A wall at z 4, its face toward the player at z 5.
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            for x in 0..16 {
+                for y in 45..48 {
+                    assert!(voxels.set(IVec3::new(x, y, 4), block("stone")));
+                }
+            }
+        })
+        .unwrap();
+    // Facing north (-z), flush against it.
+    let feet = DVec3::new(8.5, 45.0, 5.0 + 0.3 + 1e-3);
+    let (link, server) = defaria_core::net::link();
+    let player = app
+        .world_mut()
+        .spawn((
+            Player::default(),
+            Transform::from_translation(feet.as_vec3()),
+            Body::new(feet, defaria_core::player::SIZE, 0.6),
+            Inventory::new(),
+            Connection::new(server),
+        ))
+        .id();
+    app.world_mut()
+        .get_mut::<Connection>(player)
+        .unwrap()
+        .set_inbox(vec![ClientMessage::Drop(ItemStack::new(lamp(), 1))]);
+    app.update();
+    app.world_mut()
+        .get_mut::<Connection>(player)
+        .unwrap()
+        .set_inbox(vec![]);
+    // Landed, and not yet picked up again.
+    frames(&mut app, 30);
+    std::mem::drop(link);
+    let [(at, _)] = &items(&mut app)[..] else {
+        panic!("one item: {:?}", items(&mut app))
+    };
+    assert!(at.z > 5.0, "this side of the wall: {at}");
+}

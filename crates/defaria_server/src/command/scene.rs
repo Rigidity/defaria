@@ -367,8 +367,18 @@ pub(super) fn drop_items(
     mut commands: Commands,
 ) -> Result<(), String> {
     let item = item_state(&content, &name).map_err(|error| format!("drop: {error}"))?;
-    let stack = ItemStack::new(item, count);
-    crate::dropped_item::drop_item(&mut commands, stack, at.as_dvec3(), default(), 0.0);
+    // Each copy of a unique item lies on its own.
+    let stacks = if defaria_core::inventory::model::is_unique(&content, item) {
+        if count > 256 {
+            return Err(format!("drop: at most 256 of unique `{name}` at once"));
+        }
+        vec![ItemStack::one(item); count as usize]
+    } else {
+        vec![ItemStack::new(item, count)]
+    };
+    for stack in stacks {
+        crate::dropped_item::drop_item(&mut commands, stack, at.as_dvec3(), default(), 0.0);
+    }
     Ok(())
 }
 

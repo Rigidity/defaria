@@ -239,8 +239,9 @@ fn drop_on(
     }
 }
 
-/// The panel of the inventory screen: an entry of the player's dragged
-/// out of it is thrown into the world.
+/// The panel of the inventory screen, and the hotbar: an entry of the
+/// player's dragged out of them, with the inventory screen open, is
+/// thrown into the world.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct ThrowsOutside;
 
@@ -252,6 +253,7 @@ fn end_drag(
     travel: Res<PointerTravel>,
     hovers: Res<HoverMap>,
     panels: Query<Entity, With<ThrowsOutside>>,
+    screens: Query<(), With<super::screen::InventoryScreen>>,
     parents: Query<&ChildOf>,
     mut to_server: MessageWriter<ToServer>,
     mut dragging: ResMut<Dragging>,
@@ -260,7 +262,7 @@ fn end_drag(
     if let Dragging::Entry(entry, button, false) = &*dragging
         && entry.source == ListSource::Inventory(Owner::LocalPlayer)
         && !travel.is_click()
-        && !panels.is_empty()
+        && !screens.is_empty()
     {
         let over_panel = hovers.get(&PointerId::Mouse).is_some_and(|hovered| {
             hovered.keys().any(|&entity| {

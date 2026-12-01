@@ -215,6 +215,8 @@ fn spawn_hotbar(mut commands: Commands, theme: Res<UiTheme>) {
                     ..default()
                 },
                 BackgroundColor(theme.backdrop),
+                // A drag let go between two slots isn't thrown.
+                crate::inventory_screen::gesture::ThrowsOutside,
             ))
             .with_children(|bar| {
                 for index in 0..HOTBAR_SLOTS {
