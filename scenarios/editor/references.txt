@@ -18,7 +18,7 @@ open defaria/models/cube.json5
 rename block
 errors 0
 open defaria/blocks/log.json5
-print
+expect .model "block"
 screenshot target/scenarios/editor/references/renamed.png
 wait 1
 # A reference picker: its search takes the typing at once, and picking
@@ -27,10 +27,31 @@ open defaria/blocks/log.json5
 wait 3
 click 655 220   # the model's picker (the file, saved by the rename, has no comment line)
 wait 2
+click 750 246   # its search box: the list stays open
+wait 2
 type cr
 wait 2
 screenshot target/scenarios/editor/references/picker.png
 wait 1
 click 667 268   # cross
 wait 2
-print
+expect .model "cross"
+# Renaming from its window: the name field takes the typing, and Enter
+# renames.
+open defaria/models/cross.json5
+wait 3
+click 471 64    # Rename…
+wait 2
+key Backspace
+key Backspace
+key Backspace
+key Backspace
+key Backspace
+wait 1
+type crossed
+wait 1
+screenshot target/scenarios/editor/references/rename-window.png
+wait 1
+key Enter
+wait 3
+expect-open defaria/models/crossed.json5

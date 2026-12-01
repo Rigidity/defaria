@@ -8,7 +8,7 @@ use bevy_egui::egui::{
     self, Align, Color32, ComboBox, Context, Id, Key, KeyboardShortcut, Layout, Modifiers, Panel,
     RichText, ScrollArea, TextEdit, Ui, UiBuilder,
 };
-use defaria_core::content::DefKind;
+use defaria_core::content::{DefKind, title_case};
 use schemars::Schema;
 
 use crate::{
@@ -23,9 +23,8 @@ use crate::{
     value::Json,
 };
 
+/// Saves every file with unsaved changes.
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
-const SAVE_ALL: KeyboardShortcut =
-    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -49,8 +48,8 @@ pub struct EditorUi {
     /// The JSON5 tab's text, for the file it's of, and the value it was
     /// written from (to notice the value changing elsewhere).
     raw: Option<(FileRef, Json, String)>,
-    /// The new file window, when it's open.
-    pub new_file: Option<NewFile>,
+    /// The file being added, whose name is being typed.
+    pub adding: Option<Adding>,
     /// A file waiting for its deletion to be confirmed.
     pub deleting: Option<FileRef>,
     /// The rename window, when it's open: the file and its new name.
@@ -72,15 +71,17 @@ pub struct EditorUi {
     schemas: HashMap<FileKind, Schema>,
 }
 
-/// The new file window's fields.
-#[derive(Debug, Clone, Default)]
-pub struct NewFile {
+/// A file being added: its kind's list shows a field for its name.
+#[derive(Debug, Clone)]
+pub struct Adding {
+    /// The mod's folder.
     pub module: String,
-    pub kind: Option<RefKind>,
+    pub kind: RefKind,
     pub name: String,
-    /// How many frames a new image has.
-    pub frames: u32,
     pub error: Option<String>,
+    /// Whether the field has been given the keyboard, which it's given
+    /// once, when it opens.
+    pub focused: bool,
 }
 
 impl EditorUi {
@@ -122,7 +123,7 @@ pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f6
             .layer_id(egui::LayerId::background())
             .max_rect(ctx.content_rect()),
     );
-    Panel::top("menu").show(&mut root, |ui| menu_bar(ui, editor, ui_state));
+    Panel::top("menu").show(&mut root, |ui| menu_bar(ui, editor));
     Panel::bottom("problems")
         .resizable(true)
         .default_size(140.0)
@@ -134,21 +135,14 @@ pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f6
     egui::CentralPanel::default_margins().show(&mut root, |ui| {
         open_file(ui, editor, ui_state, &errors, now)
     });
-    new_file_window(ctx, editor, ui_state);
     rename_window(ctx, editor, ui_state);
     delete_window(ctx, editor, ui_state);
     quit_window(ctx, editor, ui_state);
 }
 
 fn shortcuts(ctx: &Context, editor: &mut Editor) {
-    // The longest shortcut first, or ⌘S would take ⌘⇧S.
-    if ctx.input_mut(|input| input.consume_shortcut(&SAVE_ALL)) {
-        report(editor, |editor| editor.save_all());
-    }
-    if ctx.input_mut(|input| input.consume_shortcut(&SAVE))
-        && let Some(file) = editor.open.clone()
-    {
-        report(editor, |editor| editor.save(&file));
+    if ctx.input_mut(|input| input.consume_shortcut(&SAVE)) {
+        report(editor, Editor::save_all);
     }
     if ctx.input_mut(|input| input.consume_shortcut(&REDO)) {
         editor.redo();
@@ -176,37 +170,13 @@ fn errors_by_file(editor: &Editor, ui_state: &EditorUi) -> BTreeMap<FileRef, Vec
     by_file
 }
 
-fn menu_bar(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi) {
+fn menu_bar(ui: &mut Ui, editor: &mut Editor) {
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
-            if ui.button("New…").clicked() {
-                ui_state.new_file = Some(NewFile {
-                    module: editor
-                        .open
-                        .as_ref()
-                        .map(|f| f.module.clone())
-                        .unwrap_or_default(),
-                    ..Default::default()
-                });
-                ui.close();
-            }
-            let open = editor.open.clone();
-            if ui
-                .add_enabled(
-                    open.is_some(),
-                    egui::Button::new("Save").shortcut_text(ui.ctx().format_shortcut(&SAVE)),
-                )
-                .clicked()
-                && let Some(file) = open
-            {
-                report(editor, |editor| editor.save(&file));
-                ui.close();
-            }
             if ui
                 .add_enabled(
                     editor.any_dirty(),
-                    egui::Button::new("Save all")
-                        .shortcut_text(ui.ctx().format_shortcut(&SAVE_ALL)),
+                    egui::Button::new("Save all").shortcut_text(ui.ctx().format_shortcut(&SAVE)),
                 )
                 .clicked()
             {
@@ -301,25 +271,17 @@ fn file_list(
     ui_state: &mut EditorUi,
     errors: &BTreeMap<FileRef, Vec<String>>,
 ) {
-    ui.horizontal(|ui| {
-        ui.add(
-            TextEdit::singleline(&mut ui_state.search)
-                .hint_text("Search files")
-                .desired_width(ui.available_width() - 30.0),
-        );
-        if ui.button("+").on_hover_text("New file").clicked() {
-            ui_state.new_file = Some(NewFile {
-                module: editor
-                    .open
-                    .as_ref()
-                    .map(|f| f.module.clone())
-                    .unwrap_or_default(),
-                ..Default::default()
-            });
-        }
-    });
+    ui.add(
+        TextEdit::singleline(&mut ui_state.search)
+            .id(Id::new("search files"))
+            .hint_text("Search files")
+            .desired_width(f32::INFINITY),
+    );
     let search = ui_state.search.to_lowercase();
     let mut open = None;
+    let mut create = None;
+    let mut cancel = false;
+    let mut toggle = None;
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for module in &editor.project.mods {
             let title = match (&module.name, &module.id) {
@@ -335,89 +297,183 @@ fn file_list(
                         .iter()
                         .map(|path| FileRef::new(&module.folder, path))
                         .filter(|file| {
-                            file.kind().is_form()
-                                || matches!(file.kind(), FileKind::Image | FileKind::Script)
-                        })
-                        .filter(|file| {
                             search.is_empty() || file.path.to_lowercase().contains(&search)
                         })
                         .collect();
-                    let mut groups: BTreeMap<FileKind, Vec<&FileRef>> = BTreeMap::new();
-                    for file in &files {
-                        groups.entry(file.kind()).or_default().push(file);
-                    }
-                    for (kind, files) in groups {
-                        let mut item = |ui: &mut Ui, file: &FileRef, label: &str| {
-                            let selected = editor.open.as_ref() == Some(file);
-                            let dirty = editor.is_dirty(file);
-                            let mut text = RichText::new(if dirty {
-                                format!("{label} •")
-                            } else {
-                                label.to_string()
-                            });
-                            if errors.contains_key(file) {
-                                text = text.color(ERROR);
-                            }
-                            let response = ui.selectable_label(selected, text);
-                            if response.clicked() {
-                                open = Some(file.clone());
-                            }
-                            if let Some(errors) = errors.get(file) {
-                                response.on_hover_text(errors.join("\n"));
-                            }
-                        };
-                        match kind {
-                            FileKind::Manifest => item(ui, files[0], "mod.json5"),
-                            FileKind::Def(def) => {
-                                let has_errors = files.iter().any(|f| errors.contains_key(*f));
-                                let mut heading = RichText::new(format!(
-                                    "{} ({})",
-                                    title_case(def.folder()),
-                                    files.len()
-                                ));
-                                if has_errors {
-                                    heading = heading.color(ERROR);
-                                }
-                                egui::CollapsingHeader::new(heading)
-                                    .id_salt(("kind", &module.folder, def.folder()))
-                                    .default_open(!search.is_empty())
-                                    .show(ui, |ui| {
-                                        for file in files {
-                                            item(ui, file, file.name());
-                                        }
-                                    });
-                            }
-                            FileKind::Image | FileKind::Script => {
-                                let (title, folder) = if kind == FileKind::Image {
-                                    ("Images", "images")
-                                } else {
-                                    ("Scripts", "scripts")
-                                };
-                                let has_errors = files.iter().any(|f| errors.contains_key(*f));
-                                let mut heading =
-                                    RichText::new(format!("{title} ({})", files.len()));
-                                if has_errors {
-                                    heading = heading.color(ERROR);
-                                }
-                                egui::CollapsingHeader::new(heading)
-                                    .id_salt(("kind", &module.folder, folder))
-                                    .default_open(!search.is_empty())
-                                    .show(ui, |ui| {
-                                        for file in files {
-                                            let name = RefKind::of_path(&file.path)
-                                                .map_or(file.path.as_str(), |(_, name)| name);
-                                            item(ui, file, name);
-                                        }
-                                    });
-                            }
-                            _ => {}
+                    let mut item = |ui: &mut Ui, file: &FileRef, label: &str| {
+                        let selected = editor.open.as_ref() == Some(file);
+                        let dirty = editor.is_dirty(file);
+                        let mut text = RichText::new(if dirty {
+                            format!("{label} •")
+                        } else {
+                            label.to_string()
+                        });
+                        if errors.contains_key(file) {
+                            text = text.color(ERROR);
                         }
+                        let response = ui.selectable_label(selected, text);
+                        if response.clicked() {
+                            open = Some(file.clone());
+                        }
+                        if let Some(errors) = errors.get(file) {
+                            response.on_hover_text(errors.join("\n"));
+                        }
+                    };
+                    if let Some(manifest) = files.iter().find(|f| f.kind() == FileKind::Manifest) {
+                        item(ui, manifest, "mod.json5");
+                    }
+                    // Every kind, empty ones too, each with a + to add one.
+                    let kinds = DefKind::ALL
+                        .map(RefKind::Def)
+                        .into_iter()
+                        .chain([RefKind::Image, RefKind::Script]);
+                    for kind in kinds {
+                        let of_kind: Vec<&FileRef> = files
+                            .iter()
+                            .filter(|f| RefKind::of_path(&f.path).is_some_and(|(k, _)| k == kind))
+                            .collect();
+                        if !search.is_empty() && of_kind.is_empty() {
+                            continue;
+                        }
+                        let folder = kind.folder();
+                        let has_errors = of_kind.iter().any(|f| errors.contains_key(*f));
+                        let mut heading =
+                            RichText::new(format!("{} ({})", title_case(folder), of_kind.len()));
+                        if has_errors {
+                            heading = heading.color(ERROR);
+                        } else if of_kind.is_empty() {
+                            heading = heading.weak();
+                        }
+                        let id = ui.make_persistent_id(("kind", &module.folder, folder));
+                        let adding_here = ui_state.adding.as_ref().is_some_and(|adding| {
+                            adding.module == module.folder && adding.kind == kind
+                        });
+                        let mut state =
+                            egui::collapsing_header::CollapsingState::load_with_default_open(
+                                ui.ctx(),
+                                id,
+                                !search.is_empty(),
+                            );
+                        if adding_here {
+                            state.set_open(true);
+                        }
+                        state
+                            .show_header(ui, |ui| {
+                                // The name folds and unfolds it too, not
+                                // only the arrow.
+                                if ui
+                                    .add(egui::Label::new(heading).sense(egui::Sense::click()))
+                                    .clicked()
+                                {
+                                    toggle = Some(id);
+                                }
+                                if ui
+                                    .small_button("+")
+                                    .on_hover_text(format!("Add a {}", kind.singular()))
+                                    .clicked()
+                                {
+                                    ui_state.adding = Some(Adding {
+                                        module: module.folder.clone(),
+                                        kind,
+                                        name: String::new(),
+                                        error: None,
+                                        focused: false,
+                                    });
+                                }
+                            })
+                            .body(|ui| {
+                                if adding_here && let Some(adding) = &mut ui_state.adding {
+                                    match new_name_field(ui, adding) {
+                                        NameField::Typing => {}
+                                        NameField::Make(made) => create = Some(made),
+                                        NameField::Cancel => cancel = true,
+                                    }
+                                }
+                                for file in of_kind {
+                                    item(ui, file, file.name());
+                                }
+                            });
                     }
                 });
         }
     });
+    if let Some(id) = toggle
+        && let Some(mut state) = egui::collapsing_header::CollapsingState::load(ui.ctx(), id)
+    {
+        state.toggle(ui);
+        state.store(ui.ctx());
+    }
+    if cancel {
+        ui_state.adding = None;
+    }
+    if let Some(adding) = create {
+        let made = match adding.kind {
+            RefKind::Def(kind) => editor.create(&adding.module, kind, &adding.name),
+            RefKind::Image => editor.create_image(&adding.module, &adding.name, 1),
+            RefKind::Script => editor.create_script(&adding.module, &adding.name),
+        };
+        match made {
+            Ok(_) => {
+                ui_state.adding = None;
+                ui_state.tab = Tab::Form;
+            }
+            Err(error) => {
+                // The name field takes the keyboard back, to fix the name.
+                if let Some(open) = &mut ui_state.adding {
+                    open.error = Some(error);
+                    open.focused = false;
+                }
+            }
+        }
+    }
     if let Some(file) = open {
         report(editor, |editor| editor.open(&file));
+    }
+}
+
+/// What the name field of a file being added asks for.
+enum NameField {
+    Typing,
+    /// Enter: make it.
+    Make(Adding),
+    /// Escape, or clicking away before typing a name: don't.
+    Cancel,
+}
+
+/// The name field of a file being added, at the top of its kind's list.
+fn new_name_field(ui: &mut Ui, adding: &mut Adding) -> NameField {
+    let response = ui.add(
+        TextEdit::singleline(&mut adding.name)
+            .id(Id::new((
+                "new file name",
+                &adding.module,
+                adding.kind.folder(),
+            )))
+            .hint_text(format!("new {} name, then Enter", adding.kind.singular()))
+            .desired_width(f32::INFINITY),
+    );
+    if !adding.focused {
+        response.request_focus();
+        adding.focused = true;
+    }
+    if let Some(error) = &adding.error {
+        ui.label(RichText::new(error).color(ERROR).small());
+    }
+    let (enter, escape) = ui.input(|input| {
+        (
+            input.key_pressed(Key::Enter),
+            input.key_pressed(Key::Escape),
+        )
+    });
+    if !response.lost_focus() {
+        NameField::Typing
+    } else if escape || adding.name.is_empty() {
+        NameField::Cancel
+    } else if enter {
+        NameField::Make(adding.clone())
+    } else {
+        // Clicked away with a name typed: it waits, to be clicked again.
+        NameField::Typing
     }
 }
 
@@ -439,7 +495,10 @@ fn open_file(
     }
     let Some(file) = editor.open.clone() else {
         ui.centered_and_justified(|ui| {
-            ui.label(RichText::new("Pick a file on the left, or make one with +.").weak());
+            ui.label(
+                RichText::new("Pick a file on the left, or add one with the + beside its kind.")
+                    .weak(),
+            );
         });
         return;
     };
@@ -477,7 +536,10 @@ fn open_file(
         ui.heading(file.to_string());
         let kind = match file.kind() {
             FileKind::Def(kind) => kind.singular(),
-            _ => "manifest",
+            FileKind::Manifest => "manifest",
+            FileKind::Image => "image",
+            FileKind::Script => "script",
+            FileKind::Other => "file",
         };
         ui.label(RichText::new(kind).weak());
         if doc.dirty() {
@@ -489,12 +551,6 @@ fn open_file(
         ui.selectable_value(&mut ui_state.tab, Tab::Form, "Form");
         ui.selectable_value(&mut ui_state.tab, Tab::Json5, "JSON5");
         ui.separator();
-        if ui
-            .add_enabled(doc.dirty(), egui::Button::new("Save"))
-            .clicked()
-        {
-            action = Some("save");
-        }
         if ui
             .add_enabled(doc.dirty(), egui::Button::new("Revert"))
             .on_hover_text("Throw away the changes and read the file again")
@@ -622,6 +678,7 @@ fn open_file(
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let response = ui.add(
                     TextEdit::multiline(text)
+                        .id(Id::new(("json5", &file)))
                         .code_editor()
                         .desired_width(f32::INFINITY)
                         .desired_rows(30),
@@ -661,15 +718,11 @@ fn open_file(
     if let Some(target) = goto {
         report(editor, |editor| editor.open(&target));
     }
-    match action {
-        Some("save") => report(editor, |editor| editor.save(&file)),
-        Some("revert") => {
-            if let Some(doc) = editor.docs.get_mut(&file) {
-                doc.revert();
-            }
-            editor.generation += 1;
+    if action == Some("revert") {
+        if let Some(doc) = editor.docs.get_mut(&file) {
+            doc.revert();
         }
-        _ => {}
+        editor.generation += 1;
     }
 }
 
@@ -867,9 +920,6 @@ fn script_file(
     });
     let mut action = None;
     ui.horizontal(|ui| {
-        if ui.add_enabled(dirty, egui::Button::new("Save")).clicked() {
-            action = Some("save");
-        }
         if ui.add_enabled(dirty, egui::Button::new("Revert")).clicked() {
             action = Some("revert");
         }
@@ -904,7 +954,6 @@ fn script_file(
         editor.generation += 1;
     }
     match action {
-        Some("save") => report(editor, |editor| editor.save(file)),
         Some("revert") => {
             if let Some(script) = editor.scripts.get_mut(file) {
                 let before = script.text.clone();
@@ -927,7 +976,11 @@ fn image_file(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi, file: &
         return;
     };
     let dirty = image.dirty();
-    let size = format!("16 × {}, {} frames", image.height, image.frames());
+    let frames = match image.frames() {
+        1 => "1 frame".to_string(),
+        n => format!("{n} frames"),
+    };
+    let size = format!("16 × {}, {frames}", image.height);
     ui.horizontal(|ui| {
         ui.heading(file.to_string());
         ui.label(RichText::new(format!("image, {size}")).weak());
@@ -937,9 +990,6 @@ fn image_file(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi, file: &
     });
     let mut action = None;
     ui.horizontal(|ui| {
-        if ui.add_enabled(dirty, egui::Button::new("Save")).clicked() {
-            action = Some("save");
-        }
         if ui.add_enabled(dirty, egui::Button::new("Revert")).clicked() {
             action = Some("revert");
         }
@@ -982,7 +1032,6 @@ fn image_file(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi, file: &
     );
     ui_state.refs = refs;
     match action {
-        Some("save") => report(editor, |editor| editor.save(file)),
         Some("revert") => {
             editor.images.remove(file);
             report(editor, |editor| editor.open(file));
@@ -1061,7 +1110,7 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     let mut done = !editor.project.contains(file);
     let modal = egui::Modal::new(Id::new("rename")).show(ctx, |ui| {
         ui.label(format!("Rename {file}, and every reference to it, to:"));
-        let response = ui.add(TextEdit::singleline(name));
+        let response = ui.add(TextEdit::singleline(name).id(Id::new("rename name")));
         response.request_focus();
         if let Some(error) = error {
             ui.label(RichText::new(error.as_str()).color(ERROR));
@@ -1098,7 +1147,8 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
             );
         }
         ui.horizontal(|ui| {
-            let enter = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            // Enter renames: the window is modal, so it's meant for this.
+            let enter = ui.input(|input| input.key_pressed(Key::Enter));
             if ui.button("Rename").clicked() || enter {
                 match editor.rename(file, name) {
                     Ok(_) => done = true,
@@ -1112,83 +1162,6 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     });
     if done || modal.should_close() {
         ui_state.renaming = None;
-    }
-}
-
-fn new_file_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
-    let Some(new) = &mut ui_state.new_file else {
-        return;
-    };
-    let mut open = true;
-    let mut created = false;
-    egui::Window::new("New file")
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .show(ctx, |ui| {
-            egui::Grid::new("new file").num_columns(2).show(ui, |ui| {
-                ui.label("Mod");
-                ComboBox::from_id_salt("new file mod")
-                    .selected_text(new.module.clone())
-                    .show_ui(ui, |ui| {
-                        for module in &editor.project.mods {
-                            ui.selectable_value(
-                                &mut new.module,
-                                module.folder.clone(),
-                                &module.folder,
-                            );
-                        }
-                    });
-                ui.end_row();
-                ui.label("Kind");
-                ComboBox::from_id_salt("new file kind")
-                    .selected_text(new.kind.map_or("", |kind| kind.singular()))
-                    .show_ui(ui, |ui| {
-                        for kind in DefKind::ALL
-                            .map(RefKind::Def)
-                            .into_iter()
-                            .chain([RefKind::Image])
-                        {
-                            ui.selectable_value(&mut new.kind, Some(kind), kind.singular());
-                        }
-                    });
-                ui.end_row();
-                if new.kind == Some(RefKind::Image) {
-                    ui.label("Frames");
-                    ui.add(
-                        egui::DragValue::new(&mut new.frames).range(1..=crate::image::MAX_FRAMES),
-                    );
-                    ui.end_row();
-                }
-                ui.label("Name");
-                ui.add(TextEdit::singleline(&mut new.name).hint_text("stone"));
-                ui.end_row();
-            });
-            if let Some(error) = &new.error {
-                ui.label(RichText::new(error).color(ERROR));
-            }
-            let ready = !new.module.is_empty() && new.kind.is_some() && !new.name.is_empty();
-            if ui
-                .add_enabled(ready, egui::Button::new("Make it"))
-                .clicked()
-                && let Some(kind) = new.kind
-            {
-                let made = match kind {
-                    RefKind::Def(kind) => editor.create(&new.module, kind, &new.name),
-                    RefKind::Image => {
-                        editor.create_image(&new.module, &new.name, new.frames.max(1))
-                    }
-                    RefKind::Script => editor.create_script(&new.module, &new.name),
-                };
-                match made {
-                    Ok(_) => created = true,
-                    Err(error) => new.error = Some(error),
-                }
-            }
-        });
-    if !open || created {
-        ui_state.new_file = None;
-        ui_state.tab = Tab::Form;
     }
 }
 
@@ -1254,15 +1227,6 @@ fn quit_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     if modal.should_close() {
         ui_state.quitting = false;
     }
-}
-
-/// `blocks` as `Blocks`.
-fn title_case(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

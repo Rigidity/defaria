@@ -199,26 +199,6 @@ impl Json {
         Ok(())
     }
 
-    /// As a `serde_json` value (whose objects sort their keys), for
-    /// checking it against a schema.
-    pub fn to_serde(&self) -> serde_json::Value {
-        match self {
-            Json::Null => serde_json::Value::Null,
-            Json::Bool(b) => (*b).into(),
-            Json::Number(Number::Int(n)) => (*n).into(),
-            Json::Number(Number::Float(n)) => serde_json::Number::from_f64(*n)
-                .map_or(serde_json::Value::Null, serde_json::Value::Number),
-            Json::String(text) => text.clone().into(),
-            Json::Array(items) => items.iter().map(Json::to_serde).collect(),
-            Json::Object(members) => serde_json::Value::Object(
-                members
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.to_serde()))
-                    .collect(),
-            ),
-        }
-    }
-
     /// From a `serde_json` value, such as a schema's default.
     pub fn from_serde(value: &serde_json::Value) -> Json {
         match value {

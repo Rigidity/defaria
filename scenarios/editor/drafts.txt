@@ -8,6 +8,7 @@ wait 2
 click 600 300   # in the text
 type ,, oops
 wait 2
+unsaved 1
 errors some
 screenshot target/scenarios/editor/drafts/typed.png
 wait 1
@@ -18,7 +19,8 @@ wait 1
 tab json5
 wait 2
 errors some
-click 449 64    # Revert
+click 407 64    # Revert
 wait 3
+unsaved 0
 errors 0
 screenshot target/scenarios/editor/drafts/reverted.png

@@ -109,7 +109,6 @@ impl Default for PixelState {
 
 /// Draws the pixel editor for `file`. Returns a file to open, if one of
 /// the textures using it was clicked.
-#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
     editor: &mut Editor,
@@ -458,7 +457,6 @@ fn chosen_palette(content: &Content, state: &PixelState) -> Option<Palette> {
 }
 
 /// The previews beside the canvas, and the textures that use the image.
-#[allow(clippy::too_many_arguments)]
 fn side(
     ui: &mut Ui,
     image: &ImageDoc,

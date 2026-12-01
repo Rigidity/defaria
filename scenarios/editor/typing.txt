@@ -1,0 +1,18 @@
+# Typing into a form's field keeps the keyboard there, letter after
+# letter, though what's typed breaks the file for a while (an open `{`)
+# and the loader's errors show above the form.
+# Run: cargo editor --headless scenarios/editor/typing.txt
+wait 3
+open defaria/blocks/stone.json5
+wait 3
+click 600 128   # the name field
+wait 2
+type {
+settle
+wait 2
+type x
+settle
+wait 2
+type }
+wait 2
+expect .name "{rock}{x}"

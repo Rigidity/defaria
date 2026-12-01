@@ -1,0 +1,62 @@
+# Adding content from the file list: each kind's +, a name and Enter make
+# the file and open it; ⌘S saves everything unsaved.
+# Run: cargo editor --headless scenarios/editor/adding.txt
+wait 3
+click 116 497   # Scripts (0) +
+wait 2
+screenshot target/scenarios/editor/adding/naming.png
+wait 1
+type sprinkler
+key Enter
+wait 3
+expect-open defaria/scripts/sprinkler.luau
+screenshot target/scenarios/editor/adding/made.png
+wait 1
+open defaria/blocks/stone.json5
+set .hardness 9
+open defaria/materials/oak.json5
+set .hardness 9
+unsaved 2
+key cmd+S
+wait 3
+unsaved 0
+screenshot target/scenarios/editor/adding/saved.png
+wait 1
+# Clicking away from a new file's name, before typing one, puts it away,
+# and what's typed next goes where it was clicked.
+click 116 497   # Scripts (1) +
+wait 2
+click 130 34    # the search box
+type zz
+wait 2
+screenshot target/scenarios/editor/adding/clicked-away.png
+wait 1
+search
+# With a name typed, clicking away keeps it, but the keyboard goes where
+# it was clicked: Enter there makes nothing.
+open defaria/materials/oak.json5
+click 116 497   # Scripts (1) +
+wait 2
+type ab
+wait 1
+click 130 34    # the search box
+wait 2
+type zz
+key Enter
+wait 3
+expect-open defaria/materials/oak.json5
+# A name that's taken keeps the keyboard in the field, to fix it.
+search
+wait 2
+click 114 203   # Blocks (7) +
+wait 2
+type stone
+key Enter
+wait 2
+key Backspace
+key Backspace
+wait 1
+type ey
+key Enter
+wait 3
+expect-open defaria/blocks/stoey.json5

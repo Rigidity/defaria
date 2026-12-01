@@ -42,9 +42,16 @@
 //! - `click <x> <y>`: click there: the pointer moves there, presses and
 //!   lets go, a frame each.
 //! - `type <text>`: type text into whatever has the keyboard.
+//! - `key <name>`: press and let go of a key: `Enter`, `Escape`, `Tab`,
+//!   `Backspace`, or a letter with `cmd+` before it (`cmd+S`).
 //! - `errors <count>`: settle, then fail unless the loader finds that many
 //!   errors; `errors some` fails unless it finds at least one.
 //! - `print`: print the open file as it would be saved.
+//! - `expect <path> <json5>`: fail unless the open file has that value
+//!   there.
+//! - `expect-open <mod>/<path>`: fail unless that file is the one open.
+//! - `unsaved <count>`: fail unless that many files have changes that
+//!   aren't saved.
 //! - `screenshot <path>`: save the frame as a PNG (skipped with
 //!   `--no-render`).
 
@@ -71,6 +78,7 @@ use crate::{
     project::FileRef,
     ui::{EditorUi, Tab},
     value::{Json, Step, parse_path},
+    write,
 };
 
 /// A script's commands, with the line each is on.
@@ -106,8 +114,12 @@ pub enum Command {
     Cursor(f32, f32),
     Click(f32, f32),
     Type(String),
+    Key(egui::Key, egui::Modifiers),
     Errors(ErrorCount),
     Print,
+    Expect(Vec<Step>, Json),
+    ExpectOpen(FileRef),
+    Unsaved(usize),
     Screenshot(PathBuf),
 }
 
@@ -274,6 +286,14 @@ fn parse_command(line: &str) -> Result<Command, String> {
             Command::Click(x, y)
         }
         "type" => Command::Type(rest.into()),
+        "key" => {
+            let (modifiers, name) = match rest.strip_prefix("cmd+") {
+                Some(name) => (egui::Modifiers::COMMAND, name),
+                None => (egui::Modifiers::NONE, rest),
+            };
+            let key = egui::Key::from_name(name).ok_or_else(|| format!("no key `{name}`"))?;
+            Command::Key(key, modifiers)
+        }
         "errors" => Command::Errors(match rest {
             "some" => ErrorCount::Some,
             count => ErrorCount::Exactly(
@@ -283,6 +303,14 @@ fn parse_command(line: &str) -> Result<Command, String> {
             ),
         }),
         "print" => Command::Print,
+        "expect" => {
+            let (path, value) = rest
+                .split_once(char::is_whitespace)
+                .ok_or("expect needs <path> <json5>")?;
+            Command::Expect(parse_path(path), Json::parse(value.trim())?)
+        }
+        "expect-open" => Command::ExpectOpen(file(rest)?),
+        "unsaved" => Command::Unsaved(rest.parse().map_err(|_| "unsaved needs a count")?),
         "screenshot" => Command::Screenshot(PathBuf::from(rest)),
         _ => return Err(format!("no command `{name}`")),
     })
@@ -505,6 +533,37 @@ fn execute(
             let file = editor.open.clone().ok_or("no file is open")?;
             editor.rename(&file, &name)?;
         }
+        Command::Expect(path, expected) => {
+            let doc = editor.current().ok_or("no file is open")?;
+            if doc.draft.is_some() {
+                return Err(format!("{} has JSON5 that doesn't read", doc.file));
+            }
+            let value = doc.value.as_ref().map_err(Clone::clone)?;
+            let found = value.at(&path);
+            if found != Some(&expected) {
+                return Err(format!(
+                    "expected {} at {}, found {}",
+                    write::inline(&expected),
+                    crate::value::path_text(&path),
+                    found.map_or("nothing".into(), write::inline)
+                ));
+            }
+        }
+        Command::ExpectOpen(file) => {
+            if editor.open.as_ref() != Some(&file) {
+                let open = editor
+                    .open
+                    .as_ref()
+                    .map_or("nothing".into(), FileRef::to_string);
+                return Err(format!("expected {file} open, found {open}"));
+            }
+        }
+        Command::Unsaved(count) => {
+            let dirty = editor.dirty_files();
+            if dirty.len() != count {
+                return Err(format!("expected {count} unsaved files, found {dirty:?}"));
+            }
+        }
         Command::Print if editor.current_script().is_some() => {
             print!("{}", editor.current_script().unwrap().text);
         }
@@ -534,6 +593,17 @@ fn execute(
                 vec![button(true)],
                 vec![button(false)],
             ]);
+        }
+        Command::Key(key, modifiers) => {
+            context.ok_or("no egui context yet")?;
+            let event = |pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            runner.input.extend([vec![event(true)], vec![event(false)]]);
         }
         Command::Type(text) => {
             context.ok_or("no egui context yet")?;
@@ -591,7 +661,7 @@ mod tests {
     #[test]
     fn scripts_parse() {
         let script = EditorScript::parse(
-            "# a comment\nopen defaria/blocks/stone.json5\nset .hardness 2.5 # inline\nset .palette[0] \"#fff\"\nnew defaria blocks marble\nclick 10 20\nerrors 0\nerrors some\n",
+            "# a comment\nopen defaria/blocks/stone.json5\nset .hardness 2.5 # inline\nset .palette[0] \"#fff\"\nnew defaria blocks marble\nclick 10 20\nerrors 0\nerrors some\nexpect-open defaria/mod.json5\nunsaved 2\n",
         )
         .unwrap();
         assert_eq!(
@@ -616,6 +686,8 @@ mod tests {
                 (6, Command::Click(10.0, 20.0)),
                 (7, Command::Errors(ErrorCount::Exactly(0))),
                 (8, Command::Errors(ErrorCount::Some)),
+                (9, Command::ExpectOpen(FileRef::new("defaria", "mod.json5"))),
+                (10, Command::Unsaved(2)),
             ]
         );
         assert!(EditorScript::parse("frobnicate").is_err());
