@@ -225,6 +225,9 @@ fn shaped(shape: &Def<BlockShapeDef>, block: &Def<BlockDef>) -> Result<Def<Block
             category,
             fluid_room: None,
             tags: Vec::new(),
+            // A shaped block drops its own item: its block's drops name
+            // the block's.
+            drops: None,
             cut: true,
             ..base.clone()
         },

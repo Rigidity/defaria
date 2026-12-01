@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use defaria_core::mining::{BREAK_DELAY, Mining, MiningSystems, break_time};
 
 use crate::{
-    block_edit::BlockEditSystems,
+    block_edit::{BlockEditSystems, DropRng},
     support::{around, unsupported},
 };
 use defaria_core::{
@@ -31,6 +31,7 @@ pub struct MiningPlugin;
 impl Plugin for MiningPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Mining>()
+            .init_resource::<DropRng>()
             .add_observer(give_the_player_mining)
             .add_systems(
                 Update,
@@ -56,6 +57,7 @@ fn mine(
     // What a miner gets for it, in survival.
     mut miners: Query<(Eyes, &mut Mining, Option<(&mut Inventory, &GameMode)>)>,
     mut voxels: Voxels,
+    mut rng: ResMut<DropRng>,
 ) {
     for (eyes, mut mining, carrier) in &mut miners {
         mine_one(
@@ -65,6 +67,7 @@ fn mine(
             &mut mining,
             carrier,
             &mut voxels,
+            &mut rng.0,
         );
     }
 }
@@ -76,6 +79,7 @@ fn mine_one(
     mining: &mut Mut<Mining>,
     mut carrier: Option<(Mut<Inventory>, &GameMode)>,
     voxels: &mut Voxels,
+    rng: &mut u64,
 ) {
     if !mining.holding {
         mining.set_if_neq(Mining::default());
@@ -118,10 +122,10 @@ fn mine_one(
     }
     let needed = Duration::from_secs_f32(seconds);
     if mining.elapsed + TOLERANCE >= needed {
-        // In survival the block's item has to fit in the miner's
+        // In survival what the block drops has to fit in the miner's
         // inventory, or it stays put.
         if let Some((inventory, mode)) = &mut carrier
-            && !harvest(**mode, inventory, content, target.1)
+            && !harvest(**mode, inventory, content, target.1, rng)
         {
             mining.progress = 1.0;
             return;
@@ -134,7 +138,7 @@ fn mine_one(
         for pos in around(hit.block) {
             if let Some(resting) = unsupported(content, voxels, pos) {
                 if let Some((inventory, mode)) = &mut carrier {
-                    harvest(**mode, inventory, content, resting);
+                    harvest(**mode, inventory, content, resting, rng);
                 }
                 voxels.set(pos, BlockState::AIR);
             }
@@ -172,6 +176,7 @@ mod tests {
     fn app_with(content: Content, step: Duration) -> App {
         let mut app = chunk_app(content, step);
         app.init_resource::<Held>()
+            .init_resource::<DropRng>()
             .add_observer(give_the_player_mining)
             .add_systems(Update, (hold_the_button, mine).chain());
         let mut chunk = Chunk::default();
@@ -484,6 +489,33 @@ mod tests {
             let expected = if mode.is_creative() { 0 } else { 1 };
             assert_eq!(inventory.count(daisy), expected, "{mode:?}");
         }
+    }
+
+    /// A block with `drops` gives those, in survival, not its own item.
+    #[test]
+    fn mining_gives_what_a_block_drops() {
+        let content = defaria_core::testing::test_content(&[(
+            "blocks/shrub.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 drops: [{ item: "fixture:glass", count: 2 }] }"#,
+        )]);
+        let shrub = content.default_state("test:shrub").unwrap();
+        let glass = content.item("fixture:glass").unwrap().default_state();
+        let own = defaria_core::game_mode::item_for_block(&content, shrub).unwrap();
+        let mut app = app_with(content, Duration::from_secs_f32(STEP));
+        let pos = IVec3::new(5, 1, 5);
+        set(&mut app, pos, shrub);
+        let player = defaria_core::player::tests::local(&mut app);
+        app.world_mut()
+            .entity_mut(player)
+            .insert((Inventory::new(), GameMode::Survival));
+        // It has no hardness, so it breaks at once.
+        frame(&mut app, true);
+        frame(&mut app, false);
+        assert_eq!(at(&mut app, pos), BlockState::AIR);
+        let inventory = app.world().get::<Inventory>(player).unwrap();
+        assert_eq!(inventory.count(glass), 2);
+        assert_eq!(inventory.count(own), 0);
     }
 
     /// Mining the stone a wire lies on, on its side, in survival gives the

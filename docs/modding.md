@@ -1289,6 +1289,37 @@ stats), add an item file with the same name: what it leaves out comes
 from the block. It can't add properties or a `block`. Its `tags` are
 added to the block's.
 
+### Drops
+
+Mining a block in survival gives its own item, unless it lists
+**`drops`**: what it gives instead, each an item output with a chance,
+in the states a `when` matches.
+
+```json5
+// blocks/leaves.json5 (in part): themselves, and a stick of their wood
+// one time in ten.
+drops: [
+  { item: "leaves", properties: { wood: "{wood}" } },
+  { item: "stick", properties: { wood: "{wood}" }, chance: 0.1 },
+],
+```
+
+- **`item`**: the item's id, with **`properties`** its property values
+  (the rest at their defaults). `"{property}"` is the broken block's
+  value of that property, so leaves of any wood drop that wood's stick.
+- **`count`**: how many, a number (default 1) or `[min, max]` for any
+  number between them, as likely; at most 64. A range's least can be 0.
+- **`chance`**: how likely, over 0 and at most 1 (the default, always).
+  Each drop is rolled on its own.
+- **`when`**: the block's states it drops from (see
+  [Conditions](#conditions)); left out, all of them.
+
+`drops: []` gives nothing. What a block drops goes into the miner's
+inventory, all of it or, if it's too heavy to carry, none, and the
+block isn't broken. A plant broken with what it rests on gives its
+drops the same way. A shaped block (a slab) drops its own item, not its
+block's drops. Drops are only for survival: creative gives nothing.
+
 ### Block entities
 
 A block with `block_entity` gives each of its voxels data of its own,
@@ -2393,3 +2424,5 @@ are in use; your own reloaded content waits until you leave.
   something only some of the time.
 - A mod can only add definitions in its own namespace, not replace another
   mod's.
+- Drops can't ask for a tool yet (#299), and they go into the inventory
+  rather than falling as items (#301).
