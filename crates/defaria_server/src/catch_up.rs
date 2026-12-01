@@ -51,7 +51,7 @@ use defaria_core::{
 use crate::{
     block_edit::DropRng,
     block_entity::{BlockEntity, BlockEntityChanged, BlockEntitySystems, SavedParts},
-    burner::{burn, wants_energy},
+    burner::{burn, wants_energy, would_burn},
     machine::Ports,
     network::{NetworkSystems, per_tick},
     recipe::{Holdings, step},
@@ -312,10 +312,15 @@ pub fn run_alone(content: &Content, ticks: u64, parts: Alone, rng: &mut u64) {
                 }
             }
         }
-        // Fuel burning into a buffer with room, which goes on with
+        // Fuel that would burn on the next tick, which goes on with
         // nothing else happening.
-        let burning_on = burning.as_deref().is_some_and(Burning::is_lit)
-            && holdings.energy.is_some_and(|b| b.room() > 0);
+        let burning_on = match (burns, burning.as_deref(), &holdings.slots, &holdings.energy) {
+            (Some(burns), Some(burning), Some(slots), Some(buffer)) => {
+                let wants = wants_energy(content, recipe.as_ref());
+                would_burn(content, burns, burning, slots, buffer, wants)
+            }
+            _ => false,
+        };
         let stored = holdings.energy.map_or(0, |buffer| buffer.stored);
         if let Some(progress) = &mut recipe
             && stuck != Some(stored)
@@ -341,18 +346,7 @@ pub fn run_alone(content: &Content, ticks: u64, parts: Alone, rng: &mut u64) {
             let busy = holdings
                 .energy
                 .is_some_and(|b| (b.generate > 0 && b.room() > 0) || (b.uses > 0 && b.stored > 0));
-            // A generator burning, or with fuel to light and room.
-            let fuelled = burns.is_some_and(|burns| {
-                holdings.energy.is_some_and(|b| b.room() > 0)
-                    && holdings.slots.as_ref().is_some_and(|slots| {
-                        slots.0[burns.slots]
-                            .slots
-                            .iter()
-                            .flatten()
-                            .any(|stack| content.fuel(stack.item).is_some())
-                    })
-            });
-            if !busy && !burning_on && !fuelled {
+            if !busy && !burning_on {
                 break;
             }
         }

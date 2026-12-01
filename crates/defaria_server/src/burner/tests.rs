@@ -62,6 +62,22 @@ fn content() -> &'static Content {
                 }"#,
             ),
             (
+                "items/peat.json5",
+                r#"{ name: "Peat", texture: "fixture:glass", stats: { fuel: 1 } }"#,
+            ),
+            (
+                "recipes/peat.json5",
+                r#"{ tags: ["smelting"], inputs: [{ item: "peat" }, { energy: 100 }], outputs: [{ item: "fixture:ingot" }], time: 1 }"#,
+            ),
+            (
+                "blocks/kiln.json5",
+                r#"{
+                    model: "fixture:cube",
+                    textures: { all: "fixture:machine_side" },
+                    machine: { slots: { fuel: 1 }, energy: { capacity: 102 }, burns: { power: 100 } },
+                }"#,
+            ),
+            (
                 "items/kindling.json5",
                 r#"{ name: "Kindling", texture: "fixture:glass", stats: { fuel: 1 } }"#,
             ),
@@ -374,7 +390,7 @@ fn burning_machines_light_up_in_the_world() {
         let group = slots.group_mut("fuel").unwrap();
         assert!(
             group
-                .insert(content(), ItemStack::new(kindling(), 1))
+                .insert(content(), ItemStack::new(kindling(), 2))
                 .is_none()
         );
     }
@@ -383,6 +399,8 @@ fn burning_machines_light_up_in_the_world() {
     assert!(lit(&app, h) && lit(&app, s));
     assert!(app.world().get::<Burning>(s).unwrap().is_lit());
     ticks(&mut app, 100);
+    // The stove's fuel waits on its full buffer, unlit.
+    assert!(app.world().get::<Burning>(s).unwrap().is_lit());
     assert!(!lit(&app, h) && !lit(&app, s));
     let slots = app.world().get::<Slots>(h).unwrap();
     let output = slots.group("output").unwrap().slots[0].clone();
@@ -392,5 +410,64 @@ fn burning_machines_light_up_in_the_world() {
         4,
         "four kindling burnt"
     );
-    assert_eq!(app.world().get::<EnergyBuffer>(s).unwrap().stored, 100);
+    assert_eq!(app.world().get::<EnergyBuffer>(s).unwrap().stored, 150);
+}
+
+/// Fuel a recipe takes goes into the fuel slot only when it's put there:
+/// what doesn't fit the input stays with the player rather than being
+/// burnt. Fuel nothing smelts goes into the fuel slot.
+#[test]
+fn smeltable_fuel_goes_in_the_fuel_slot_only_when_put_there() {
+    use defaria_core::{inventory::Inventory, machine::exchange::into_machine_from};
+    let hearth = content().machine(state("hearth")).unwrap();
+    let peat = content().item("test:peat").unwrap().default_state();
+    let fuel = hearth.slot_group("fuel").unwrap();
+    let mut slots = Slots::new(state("hearth"), content()).unwrap();
+    let mut inventory = Inventory::default();
+    inventory.add(content(), ItemStack::new(peat, 100));
+    inventory.add(content(), ItemStack::new(kindling(), 10));
+    let moved = |slots: &mut Slots, inventory: &mut Inventory, item, first| {
+        into_machine_from(
+            content(),
+            inventory,
+            slots,
+            hearth,
+            &ItemStack::one(item),
+            100,
+            first,
+        )
+    };
+    assert_eq!(moved(&mut slots, &mut inventory, peat, None), 64);
+    assert_eq!(slots.group("fuel").unwrap().total(), 0);
+    assert_eq!(moved(&mut slots, &mut inventory, peat, Some(fuel)), 36);
+    assert_eq!(slots.group("fuel").unwrap().total(), 36);
+    let mut slots = Slots::new(state("hearth"), content()).unwrap();
+    assert_eq!(moved(&mut slots, &mut inventory, kindling(), None), 10);
+    assert_eq!(slots.group("fuel").unwrap().total(), 10);
+}
+
+/// A burning machine whose buffer has room for less than a tick's share
+/// neither lights fuel nor burns, and catching up an hour of it stops
+/// at once.
+#[test]
+fn too_little_room_burns_nothing_and_catches_up_quickly() {
+    let mut kiln = Held::new("kiln");
+    kiln.put("fuel", kindling(), 1);
+    kiln.energy.stored = 100;
+    assert_eq!(kiln.burn(10, true), 0);
+    assert_eq!(kiln.fuel(), 1);
+    let started = std::time::Instant::now();
+    run_alone(
+        content(),
+        3600 * u64::from(TICKS_PER_SECOND),
+        Alone {
+            slots: Some(&mut kiln.slots),
+            energy: Some(&mut kiln.energy),
+            burner: Some((kiln.burns, &mut kiln.burning)),
+            ..default()
+        },
+        &mut 0,
+    );
+    assert!(started.elapsed() < Duration::from_millis(50));
+    assert_eq!(kiln.fuel(), 1);
 }

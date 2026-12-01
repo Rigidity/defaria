@@ -567,6 +567,17 @@ impl MachineMix {
             })
             .transpose()?;
 
+        if let (Some(burns), Some(recipes)) = (burns, &recipes)
+            && (recipes.input_slots.contains(&burns.slots)
+                || recipes.output_slots.contains(&burns.slots))
+        {
+            return Err(format!(
+                "machine `burns` burns from slot group `{}`, which its recipes take from or \
+                 put in: give the fuel a group of its own",
+                slots[burns.slots].name
+            ));
+        }
+
         Ok(MachineMix {
             ports,
             energy,

@@ -598,6 +598,14 @@ fn a_burning_machine_names_its_fuel_and_power() {
             "burns from slot group `coal`",
         ),
         (
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "input", power: 10 }, recipes: "smelting" }"#,
+            "which its recipes take from or put in",
+        ),
+        (
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "output", power: 10 }, recipes: "smelting" }"#,
+            "which its recipes take from or put in",
+        ),
+        (
             r#"{ slots: { fuel: 1 }, energy: { capacity: 99 }, burns: { power: 1981 } }"#,
             "holds less than a network tick of its `burns.power` (100)",
         ),

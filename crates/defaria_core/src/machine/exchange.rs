@@ -75,8 +75,19 @@ pub fn into_machine_from(
 ) -> u32 {
     let mut left = count.min(inventory.count_kind(kind));
     let mut moved = 0;
+    // Fuel a recipe takes (a log in a furnace) goes into the fuel group
+    // only when it's put there: otherwise what doesn't fit the inputs
+    // would be burnt.
+    let smelted = machine.recipes.as_ref().is_some_and(|recipes| {
+        (recipes.input_slots.iter())
+            .any(|&group| content.slot_group_takes(machine, group, kind.item))
+    });
     for index in input_groups_from(machine, first) {
         if !content.slot_group_takes(machine, index, kind.item) {
+            continue;
+        }
+        let fuel = machine.burns.is_some_and(|burns| burns.slots == index);
+        if fuel && smelted && first != Some(index) {
             continue;
         }
         let Some(group) = slots.0.get_mut(index) else {

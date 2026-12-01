@@ -1721,9 +1721,12 @@ furnace with nothing to smelt keeps its fuel. What's burning burns on
 until it's out, but waits, keeping what's left, while the buffer hasn't
 room for a tick's share, so nothing is made and lost. The fuel group
 takes only fuel, and a player's items go into it after a recipe
-machine's inputs. The screen shows a bar of what's left of the fuel
-burning. A machine without `recipes` is in its `active_state` while it
-burns; a recipe machine while it runs a recipe. What's burning is saved
+machine's inputs, though fuel one of its recipes takes (a log in a
+furnace) only when it's put on the fuel slot. The fuel group can't be
+one its recipes take from or put in. The screen shows a bar of what's
+left of the fuel burning. A machine without `recipes` (or `energy.use`)
+is in its `active_state` on the ticks it burns, not while its fuel
+waits; a recipe machine while it runs a recipe. What's burning is saved
 with the machine, and a machine off any network burns its fuel as it
 catches up on time its chunk was unloaded.
 
