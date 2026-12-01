@@ -100,7 +100,10 @@ impl Document {
     }
 
     pub fn undo(&mut self) -> bool {
-        self.draft = None;
+        // A draft is the latest change: undoing throws it away.
+        if self.draft.take().is_some() {
+            return true;
+        }
         let (Some(previous), Ok(value)) = (self.undo.pop(), self.value.as_mut()) else {
             return false;
         };
@@ -110,7 +113,9 @@ impl Document {
     }
 
     pub fn redo(&mut self) -> bool {
-        self.draft = None;
+        if self.draft.is_some() {
+            return false;
+        }
         let (Some(next), Ok(value)) = (self.redo.pop(), self.value.as_mut()) else {
             return false;
         };
@@ -237,6 +242,7 @@ impl Editor {
         }
         let text = write::to_json5(value);
         fs::write(&path, &text).map_err(|error| format!("{file}: {error}"))?;
+        self.project.restamp(file);
         doc.saved = Some(value.clone());
         doc.disk_text = text;
         self.status = Some(format!("Saved {file}"));
@@ -251,11 +257,23 @@ impl Editor {
             .filter(|doc| doc.dirty())
             .map(|doc| doc.file.clone())
             .collect();
+        // Every file that can be saved is, though another can't be.
+        let mut problems = Vec::new();
         for file in &dirty {
-            self.save(file)?;
+            if let Err(problem) = self.save(file) {
+                problems.push(problem);
+            }
         }
-        if dirty.len() > 1 {
-            self.status = Some(format!("Saved {} files", dirty.len()));
+        let saved = dirty.len() - problems.len();
+        if !problems.is_empty() {
+            return Err(format!(
+                "Saved {saved} of {} files: {}",
+                dirty.len(),
+                problems.join("; ")
+            ));
+        }
+        if saved > 1 {
+            self.status = Some(format!("Saved {saved} files"));
         }
         Ok(())
     }
@@ -498,6 +516,25 @@ mod tests {
         fs::write(root.join("demo/materials/rock.json5"), "{ modle: 1 }").unwrap();
         assert!(editor.rescan());
         assert!(editor.generation > generation);
+        // The same size, only later.
+        let path = root.join("demo/materials/rock.json5");
+        fs::write(&path, "{ modle: 2 }").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(editor.rescan());
+        // The editor's own save isn't a change made elsewhere.
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor
+            .set(&parse_path("modle"), Json::parse("3").unwrap())
+            .unwrap();
+        editor.save(&rock).unwrap();
+        assert!(!editor.rescan());
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
@@ -520,9 +557,40 @@ mod tests {
             vec![(rock.clone(), "{ name: ".to_string())]
         );
         assert!(editor.save(&rock).is_err());
+        // Undo throws away the draft alone, then undoes the edit before it.
         assert!(editor.undo());
         let doc = &editor.docs[&rock];
         assert_eq!(doc.draft, None);
+        assert_eq!(
+            doc.value.as_ref().unwrap().get("name"),
+            Some(&Json::String("Stone".into()))
+        );
+        assert!(editor.undo());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// Saving everything saves every file that can be, though one with a
+    /// draft can't be.
+    #[test]
+    fn saving_all_saves_past_a_draft() {
+        let root = scratch("save-all");
+        fs::write(
+            root.join("demo/materials/sand.json5"),
+            "{ name: \"Sand\", palette: [\"#000\"], hardness: 1, weight: 2 }",
+        )
+        .unwrap();
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        let sand = FileRef::new("demo", "materials/sand.json5");
+        editor.open(&rock).unwrap();
+        editor.docs.get_mut(&rock).unwrap().draft = Some("{".into());
+        editor.open(&sand).unwrap();
+        editor
+            .set(&parse_path("hardness"), Json::parse("9").unwrap())
+            .unwrap();
+        assert!(editor.save_all().is_err());
+        let saved = fs::read_to_string(root.join("demo/materials/sand.json5")).unwrap();
+        assert!(saved.contains("hardness: 9"), "{saved}");
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 }

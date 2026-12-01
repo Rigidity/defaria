@@ -793,6 +793,20 @@ mod tests {
         );
     }
 
+    /// Set gives an optional field whose default is `null` a value.
+    #[test]
+    fn set_gives_an_optional_field_a_value() {
+        for field in ["category", "action"] {
+            let mut value = Json::parse(&format!("{{ texture: \"t\", {field}: null }}")).unwrap();
+            assert!(click(DefKind::Items, &mut value, "Set"), "{field}");
+            let set = value.at(&parse_path(&format!(".{field}")));
+            assert!(
+                set.is_some_and(|set| *set != Json::Null),
+                "{field}: {set:?}"
+            );
+        }
+    }
+
     /// Drawing the form of every definition under `assets/`, with
     /// every fold open, leaves it as it was: showing a file never
     /// changes it.

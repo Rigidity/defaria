@@ -449,6 +449,13 @@ fn open_file(
         Tab::Json5 => {
             let written = doc.value.as_ref().ok().cloned();
             let stale = match (&ui_state.raw, &written) {
+                // Text that doesn't read is only shown while it's the
+                // draft: a revert or undo that drops it shows the file.
+                (Some((raw_file, _, text)), _)
+                    if raw_file == &file && doc.draft.is_none() && Json::parse(text).is_err() =>
+                {
+                    doc.value.is_ok()
+                }
                 (Some((raw_file, was, _)), Some(value)) => raw_file != &file || was != value,
                 (Some((raw_file, _, _)), None) => raw_file != &file,
                 (None, _) => true,

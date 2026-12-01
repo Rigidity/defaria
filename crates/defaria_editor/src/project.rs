@@ -126,16 +126,7 @@ impl Project {
             let mut files = Vec::new();
             walk(&folder, "", &mut files);
             files.sort();
-            let stamps = files
-                .iter()
-                .map(|file| {
-                    let meta = fs::metadata(folder.join(file)).ok();
-                    (
-                        meta.as_ref().map_or(0, |meta| meta.len()),
-                        meta.and_then(|meta| meta.modified().ok()),
-                    )
-                })
-                .collect();
+            let stamps = files.iter().map(|file| stamp(&folder.join(file))).collect();
             let manifest = fs::read_to_string(folder.join(MANIFEST))
                 .ok()
                 .and_then(|text| Json::parse(&text).ok());
@@ -164,6 +155,19 @@ impl Project {
     /// Where `file` is on disk.
     pub fn path_of(&self, file: &FileRef) -> PathBuf {
         self.root.join(&file.module).join(&file.path)
+    }
+
+    /// Notes `file`'s size and time as they are now, after the editor
+    /// wrote it, so the next scan doesn't take it for a change made
+    /// elsewhere.
+    pub fn restamp(&mut self, file: &FileRef) {
+        let path = self.path_of(file);
+        let Some(entry) = self.mods.iter_mut().find(|m| m.folder == file.module) else {
+            return;
+        };
+        if let Ok(i) = entry.files.binary_search(&file.path) {
+            entry.stamps[i] = stamp(&path);
+        }
     }
 
     pub fn module(&self, folder: &str) -> Option<&ModEntry> {
@@ -204,6 +208,15 @@ impl Project {
                     .then(|| FileRef::new(module, MANIFEST))
             })
     }
+}
+
+/// A file's size and when it last changed.
+fn stamp(path: &Path) -> (u64, Option<SystemTime>) {
+    let meta = fs::metadata(path).ok();
+    (
+        meta.as_ref().map_or(0, |meta| meta.len()),
+        meta.and_then(|meta| meta.modified().ok()),
+    )
 }
 
 fn walk(folder: &Path, prefix: &str, files: &mut Vec<String>) {
