@@ -142,8 +142,9 @@ mod tests {
         copy
     }
 
-    /// Plays `script` in the editor, with no GPU, on the mods in `mods`.
-    fn play(mods: &std::path::Path, script: &str) -> AppExit {
+    /// Plays `script` in the editor, with no GPU, on the mods in `mods`,
+    /// and gives back how it ended and the app.
+    fn play(mods: &std::path::Path, script: &str) -> (AppExit, App) {
         let script = EditorScript::parse(script).unwrap();
         let mut app = App::new();
         app.add_plugins((
@@ -165,7 +166,7 @@ mod tests {
         loop {
             app.update();
             if let Some(exit) = app.should_exit() {
-                return exit;
+                return (exit, app);
             }
             assert!(
                 start.elapsed() < Duration::from_secs(60),
@@ -179,7 +180,7 @@ mod tests {
     #[test]
     fn a_script_edits_checks_and_saves() {
         let copy = test_mods_copy("saves");
-        let exit = play(
+        let (exit, mut app) = play(
             &copy,
             "wait 2
             open fixture/materials/coal.json5
@@ -191,9 +192,33 @@ mod tests {
             undo
             errors 0
             click 80 119
-            wait 2",
+            open fixture/blocks/lamp.json5
+            settle
+            wait 10
+            set .model \"cross\"
+            settle
+            wait 10",
         );
         assert_eq!(exit, AppExit::Success);
+        // The lamp the script opened is meshed for its 3D preview, by the
+        // client's own meshing, in the background: given time to.
+        let mut meshed = app
+            .world_mut()
+            .query_filtered::<(), With<defaria_client::meshing::Meshed>>();
+        let start = std::time::Instant::now();
+        while meshed.iter(app.world()).count() == 0 && start.elapsed() < Duration::from_secs(30) {
+            app.update();
+        }
+        assert_eq!(meshed.iter(app.world()).count(), 1);
+        // And the preview draws it as edited (a cross, not a cube): its
+        // content is the check's of the edit, not the first.
+        let faces = |content: &defaria_core::content::Content| {
+            let lamp = content.block("fixture:lamp").unwrap();
+            content.state(lamp.default_state()).faces.len()
+        };
+        let before = defaria_core::content::Content::load(TEST_MODS_DIR);
+        let shown = app.world().resource::<defaria_core::content::Content>();
+        assert_ne!(faces(shown), faces(&before));
         let saved = std::fs::read_to_string(copy.join("fixture/materials/coal.json5")).unwrap();
         assert!(saved.contains("hardness: 3.5,"), "{saved}");
         std::fs::remove_dir_all(copy).unwrap();
@@ -208,7 +233,7 @@ mod tests {
             "open fixture/materials/coal.json5\nerrors some",
             "open fixture/materials/no_such_file.json5",
         ] {
-            assert_eq!(play(&copy, script), AppExit::error(), "{script}");
+            assert_eq!(play(&copy, script).0, AppExit::error(), "{script}");
         }
         std::fs::remove_dir_all(copy).unwrap();
     }

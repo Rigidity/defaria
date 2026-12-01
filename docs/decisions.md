@@ -23,18 +23,40 @@ comments and its own layout. `defaria_core` depends on `bevy_egui` in
 its `dev` feature only so every crate built alone compiles Bevy with the
 same features as the workspace.
 
+The 3D preview runs the client's own `MeshingPlugin` and
+`VoxelMaterialPlugin` in the editor's app, on a chunk of its own, with
+the `Content` of the latest check, whose images are all held in memory
+(as a mod a server sent has them, so the material loads them from
+there, unsaved edits included); a camera renders it into an image egui
+shows.
+
 **What's wrong with it.** Saving loses the base game's explanatory
 comments (#280 is a lossless JSON5 tree, closed as not a goal for now).
 The editor can't sit beside the game in one window: the game would need
 an egui context on a window or camera of its own, and closing the editor
-window exits the app. Schema field order is alphabetical, since
+window exits the app. Nor can it share the game's app as it is: the 3D
+preview owns app-wide things the game has its own of (it inserts the
+`Content` and `ChunkMap`, swaps `Content` for each check's, spawns its
+chunk at the origin and adds `MeshingPlugin` and `VoxelMaterialPlugin`,
+which the game adds too), and `EditorPlugin` sets the clear color and
+turns off egui's own primary context for the whole app. A loader
+that panics on the files being edited is caught in the background
+checks (the error says to undo), but not when the editor starts (its
+3D preview needs content then), and not at all in `cargo dist` builds,
+whose `panic = "abort"` ends the process, unsaved changes with it. Schema field order is alphabetical, since
 `serde_json` sorts keys without its `preserve_order` feature, which would
 change Bevy's build. Pointer input in headless runs goes straight to
-egui (`EguiInputEvent`), not through Bevy's window events.
+egui (`EguiInputEvent`), not through Bevy's window events. The preview
+shows a block's states as they're baked, so connections, corners and
+neighbour-drawn parts, which the server sets from the blocks around,
+show as their defaults.
 
 **What should replace it.** A lossless JSON5 tree, if comments in mod
 files matter again. For the editor in the game, an `EditorPlugin` option
-to draw on a second window's egui context and not exit on close.
+to draw on a second window's egui context and not exit on close, the
+app-wide settings moved to the standalone app (`src/editor.rs`), and the
+preview's meshing given a world of its own (a sub-app, or its own
+`Content` and chunks on a render layer of their own).
 
 **When to revisit.** When the user wants comments kept, or the editor
 in the game.

@@ -708,16 +708,6 @@ impl Editor {
             .map(|doc| (doc.file.clone(), doc.text()))
             .collect()
     }
-
-    /// The pixels of every open image with changes that aren't saved, as
-    /// an image the previews read in place of the file.
-    pub fn unsaved_images(&self) -> Vec<(FileRef, u32, Vec<[u8; 4]>)> {
-        self.images
-            .values()
-            .filter(|image| image.dirty())
-            .map(|image| (image.file.clone(), image.height, image.pixels.clone()))
-            .collect()
-    }
 }
 
 #[cfg(test)]

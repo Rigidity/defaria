@@ -88,6 +88,13 @@ impl Default for ChunkLight {
 }
 
 impl ChunkLight {
+    /// The same light at every voxel.
+    pub fn uniform(light: Light) -> Self {
+        Self {
+            levels: ChunkArray::Uniform(light),
+        }
+    }
+
     /// The light at a chunk-local position.
     pub fn at(&self, pos: IVec3) -> Light {
         self.levels.get(Chunk::index_of(pos))

@@ -61,6 +61,10 @@ pub struct EditorUi {
     pub pixels: PixelState,
     /// Textures drawn for previews.
     pub previews: Previews,
+    /// The 3D preview of a block.
+    pub preview: crate::preview3d::PreviewState,
+    /// The file the 3D preview was set up for.
+    preview_file: Option<FileRef>,
     /// Whether closing is waiting for unsaved changes to be dealt with.
     pub quitting: bool,
     /// Set once quitting is confirmed: the app should exit.
@@ -102,6 +106,10 @@ impl EditorUi {
         self.schemas.get(&kind)
     }
 }
+
+/// Narrower than this, the central area shows the 3D preview folded above
+/// the form rather than beside it.
+const FOLD_PREVIEW_BELOW: f32 = 800.0;
 
 /// Draws the editor for a frame, at `now` seconds.
 pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f64) {
@@ -404,6 +412,15 @@ fn open_file(
     errors: &BTreeMap<FileRef, Vec<String>>,
     now: f64,
 ) {
+    // Only a block or an item has a 3D preview: with anything else open,
+    // its camera stops drawing.
+    let previewed = editor
+        .open
+        .as_ref()
+        .is_some_and(|file| matches!(file.kind(), FileKind::Def(DefKind::Blocks | DefKind::Items)));
+    if !previewed {
+        ui_state.preview.state = None;
+    }
     let Some(file) = editor.open.clone() else {
         ui.centered_and_justified(|ui| {
             ui.label(RichText::new("Pick a file on the left, or make one with +.").weak());
@@ -412,6 +429,23 @@ fn open_file(
     };
     if file.kind() == FileKind::Image {
         return image_file(ui, editor, ui_state, &file, now);
+    }
+    // The form needs about 560 points beside a preview of 240 or more:
+    // with less, the preview folds above the form, below the file's header.
+    let folded = previewed && ui.available_width() < FOLD_PREVIEW_BELOW;
+    if previewed && !folded {
+        // Its width is kept in a range, so a long state's name can't
+        // widen it over the form.
+        egui::Panel::right("preview")
+            .resizable(true)
+            .default_size(330.0)
+            .size_range(240.0..=480.0)
+            .show(ui, |ui| {
+                preview_panel(ui, editor, ui_state, &file, 400.0, now)
+            });
+        // What's beside it keeps to what's left.
+        let left = ui.available_rect_before_wrap();
+        ui.set_clip_rect(ui.clip_rect().intersect(left));
     }
     let Some(schema) = ui_state.schema(file.kind(), &file).cloned() else {
         ui.label(format!("{file} isn't a file the editor edits yet."));
@@ -477,6 +511,19 @@ fn open_file(
     used_by(ui, &file, ui_state.refs(editor), &mut goto);
     if file.kind() == FileKind::Def(DefKind::Textures) {
         texture_previews(ui, editor, ui_state, &file, now);
+    }
+    if folded {
+        // A share of the height, so the form stays in view below it; and
+        // nothing drawn while it's folded.
+        let largest = (ui.available_height() * 0.4).max(120.0);
+        let shown = egui::CollapsingHeader::new("3D preview")
+            .id_salt("preview fold")
+            .show(ui, |ui| {
+                preview_panel(ui, editor, ui_state, &file, largest, now)
+            });
+        if shown.body_returned.is_none() {
+            ui_state.preview.state = None;
+        }
     }
     let refs_index = ui_state.refs.take();
     let Some(doc) = editor.docs.get_mut(&file) else {
@@ -604,6 +651,137 @@ fn open_file(
             editor.generation += 1;
         }
         _ => {}
+    }
+}
+
+/// A block's 3D preview, with which of its states and how they're laid
+/// out; or an item's icon, and its block's preview if it places one.
+/// `largest` is the most the preview's image may take, across and down.
+fn preview_panel(
+    ui: &mut Ui,
+    editor: &Editor,
+    ui_state: &mut EditorUi,
+    file: &FileRef,
+    largest: f32,
+    now: f64,
+) {
+    use crate::preview3d::Layout;
+    use defaria_core::content::{BlockState, StateName};
+
+    let (Some(content), Some(id)) = (
+        ui_state.checker.content().cloned(),
+        ui_state.refs(editor).id_of(file),
+    ) else {
+        ui.spinner();
+        return;
+    };
+    let fresh = ui_state.preview_file.as_ref() != Some(file);
+    ui_state.preview_file = Some(file.clone());
+    // The states it can show: a block's, or the block an item places.
+    let (states, icon): (Vec<BlockState>, Option<u32>) = match file.kind() {
+        FileKind::Def(DefKind::Blocks) => match content.block(&id) {
+            Some(block) => (
+                (block.first_state..block.first_state + block.state_count)
+                    .map(BlockState)
+                    .collect(),
+                None,
+            ),
+            None => (Vec::new(), None),
+        },
+        _ => match content
+            .default_item(&id)
+            .and_then(|item| content.item_state(item))
+        {
+            Some(info) => (info.block.into_iter().collect(), info.texture),
+            None => (Vec::new(), None),
+        },
+    };
+    let current = ui_state
+        .preview
+        .state
+        .filter(|state| states.contains(state));
+    if fresh || current.is_none() {
+        ui_state.preview.state = states.first().copied();
+        if file.kind() == FileKind::Def(DefKind::Blocks)
+            && let Some(block) = content.block(&id)
+        {
+            ui_state.preview.state = Some(block.default_state());
+        }
+    }
+    if let Some(texture) = icon.and_then(|i| content.textures.get(i as usize)) {
+        ui.label("Icon");
+        let frames = ui_state.previews.frames(editor, texture);
+        let frame = preview::frame_at(texture, frames.len(), now);
+        ui_state
+            .previews
+            .tile(ui, "item icon", &frames[frame], 64.0, 1);
+    }
+    let Some(state) = ui_state.preview.state else {
+        if icon.is_none() {
+            ui.label(RichText::new("Nothing to preview: the loader didn't make it.").weak());
+        }
+        return;
+    };
+    let name = |state: BlockState| {
+        let info = content.state(state);
+        if info.values.is_empty() {
+            "default".to_string()
+        } else {
+            StateName::new("", info.values.iter().cloned())
+                .to_string()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_string()
+        }
+    };
+    // The panel can be narrow: the pickers wrap, and a long state's name
+    // (a wire's every side) is cut short to fit.
+    let room = ui.available_width();
+    ui.horizontal_wrapped(|ui| {
+        if states.len() > 1 {
+            let width = room.min(180.0);
+            let fits = ((width - 30.0) / 7.0).max(4.0) as usize;
+            let mut shown = name(state);
+            if shown.chars().count() > fits {
+                shown = shown.chars().take(fits - 1).collect::<String>() + "…";
+            }
+            ComboBox::from_id_salt("preview state")
+                .selected_text(shown)
+                .width(width)
+                .show_ui(ui, |ui| {
+                    for option in &states {
+                        ui.selectable_value(
+                            &mut ui_state.preview.state,
+                            Some(*option),
+                            name(*option),
+                        );
+                    }
+                });
+        }
+        ComboBox::from_id_salt("preview layout")
+            .selected_text(ui_state.preview.layout.label())
+            .show_ui(ui, |ui| {
+                for layout in Layout::ALL {
+                    ui.selectable_value(&mut ui_state.preview.layout, layout, layout.label());
+                }
+            });
+    });
+    let Some(texture) = ui_state.preview.texture else {
+        return;
+    };
+    let size = ui.available_width().min(largest);
+    let response = ui.add(
+        egui::Image::new((texture, egui::vec2(size, size))).sense(egui::Sense::click_and_drag()),
+    );
+    let response = response.on_hover_text("Drag to turn it, scroll to come closer");
+    if response.dragged() {
+        let delta = response.drag_delta();
+        ui_state.preview.yaw -= delta.x * 0.01;
+        ui_state.preview.pitch = (ui_state.preview.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
+    }
+    if response.hovered() {
+        let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+        ui_state.preview.distance = (ui_state.preview.distance - scroll * 0.01).clamp(1.5, 12.0);
     }
 }
 
@@ -1144,5 +1322,82 @@ mod tests {
         }
         assert_eq!(ui_state.deleting, None);
         assert!(editor.project.contains(&stone));
+    }
+
+    /// In a narrow window the preview folds above the form, and draws
+    /// nothing while folded; in a wide one it's beside the form.
+    #[test]
+    fn the_preview_folds_in_a_narrow_window() {
+        let mut editor = Editor::new(Project::scan(&mods_dir()));
+        let mut ui_state = EditorUi::default();
+        editor
+            .open(&FileRef::new("defaria", "blocks/stone.json5"))
+            .unwrap();
+        // The content the preview shows comes from the loader's check.
+        ui_state.checker.result = Some((
+            0,
+            std::sync::Arc::new(crate::check::load(&editor.project, &[])),
+        ));
+        let screen = |width: f32| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 800.0),
+            )),
+            ..Default::default()
+        };
+        // Wide: beside the form.
+        let ctx = Context::default();
+        let frame = |input: egui::RawInput, editor: &mut Editor, ui_state: &mut EditorUi| {
+            let mut output = ctx.run_ui(input, |ui| draw(ui.ctx(), editor, ui_state, 0.0));
+            output.textures_delta.clear();
+            output.shapes
+        };
+        for _ in 0..3 {
+            frame(screen(1600.0), &mut editor, &mut ui_state);
+        }
+        assert!(ui_state.preview.state.is_some());
+        // Narrow: folded, drawing nothing, until its header is clicked.
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = frame(screen(800.0), &mut editor, &mut ui_state);
+        }
+        assert!(ui_state.preview.state.is_none());
+        let header = shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "3D preview" => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .expect("the fold's header");
+        let events = [
+            vec![egui::Event::PointerMoved(header)],
+            vec![egui::Event::PointerButton {
+                pos: header,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            vec![egui::Event::PointerButton {
+                pos: header,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+            vec![],
+            vec![],
+        ];
+        for events in events {
+            frame(
+                egui::RawInput {
+                    events,
+                    ..screen(800.0)
+                },
+                &mut editor,
+                &mut ui_state,
+            );
+        }
+        assert!(ui_state.preview.state.is_some());
     }
 }
