@@ -465,6 +465,7 @@ impl LightQueue {
 
     /// Whether any work is queued in the chunk at `coord` or those around
     /// it, whose light might change its mesh.
+    #[cfg(test)]
     pub fn has_work_near(&self, coord: IVec3) -> bool {
         work_near(&self.busy(), coord)
     }
