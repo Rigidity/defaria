@@ -1,0 +1,449 @@
+//! Sound effects: what blocks sound like (`defaria_core::content::Sound`,
+//! named by materials and blocks) when they're broken, placed, mined and
+//! walked on, for every player's actions as well as the local one's,
+//! played where they happen.
+//!
+//! Anything plays a sound by writing a [`PlaySound`]. This module writes
+//! them for what the server shows of blocks (`defaria_core::effect`:
+//! broken, placed and each blow of mining) and for footsteps: every
+//! player drawn (the local one and other players' replicas) steps every
+//! [`STRIDE`] blocks it walks on the ground, sounding like the block
+//! under its feet.
+//!
+//! Every sound file loads as the content does, and plays only once it's
+//! been checked to decode ([`decodes`]): Bevy's decoder panics on a file
+//! that doesn't, and a server's mods could send one.
+//!
+//! [`play_sounds`] picks one of the sound's variants at random and varies
+//! its pitch a little, and plays it at its place, heard from the camera
+//! ([`SpatialListener`]), fading with distance ([`SPATIAL_SCALE`]), at the
+//! player's volume (`settings`). Every
+//! sound counts in the [`SoundLog`], whether or not it plays: a sound
+//! with no files plays nothing, and neither does anything where there's
+//! no audio (headless runs and tests leave Bevy's `AudioPlugin` out), so
+//! the log is how they see what would have played (the headless `sounds`
+//! command).
+
+use bevy::{
+    audio::{SpatialScale, Volume},
+    platform::collections::HashMap,
+    prelude::*,
+};
+use std::collections::BTreeMap;
+
+use crate::{
+    fly_camera::FlyCamera, net::FromServer, particles::Dice, replication::Replica,
+    session::GameState, settings::PlayerSettings,
+};
+use defaria_core::{
+    content::{BlockSound, BlockState, Content},
+    effect::BlockEffectKind,
+    net::ServerMessage,
+    player::{LocalPlayer, Player},
+    replication::Kind,
+    world::{Chunk, ChunkCoord, ChunkMap, VoxelBlock},
+};
+
+/// How far a player walks between footsteps, in blocks.
+pub const STRIDE: f32 = 1.8;
+/// Farther than this in one frame is a jump to somewhere else, not a
+/// walk: no footstep.
+const TELEPORT: f32 = 4.0;
+/// How far apart the listener's ears are, in blocks.
+const EAR_GAP: f32 = 0.3;
+/// Blocks a unit of distance is to the audio: sounds fade with the
+/// square of the distance past one unit, so they play at full volume
+/// within 4 blocks, a sixteenth at 16 and a sixty-fourth at 32.
+pub const SPATIAL_SCALE: f32 = 0.25;
+/// Farther from the listener than this, in blocks, a sound isn't played
+/// (it'd be too quiet to hear), though it's still counted.
+pub const HEARD_WITHIN: f32 = 48.0;
+
+pub struct SoundPlugin;
+
+impl Plugin for SoundPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<Strides>()
+            .add_message::<PlaySound>()
+            .init_resource::<SoundLog>()
+            .init_resource::<SoundFiles>()
+            .init_resource::<DecodeCheck>()
+            .add_observer(listen_from_the_camera)
+            .add_observer(stride_the_local_player)
+            .add_observer(stride_other_players)
+            .add_systems(
+                Update,
+                (
+                    (sounds_of_block_effects, footsteps),
+                    // Only with Bevy's audio (not headless, nor in tests).
+                    (
+                        load_sound_files.run_if(resource_changed::<Content>),
+                        check_sound_files,
+                    )
+                        .chain()
+                        .run_if(resource_exists::<Assets<AudioSource>>),
+                    play_sounds,
+                    follow_the_volume.run_if(resource_changed::<PlayerSettings>),
+                )
+                    .chain(),
+            );
+    }
+}
+
+/// A sound to play this frame: one of [`Content::sounds`], by index, at a
+/// place in the world.
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub struct PlaySound {
+    pub sound: u32,
+    pub at: Vec3,
+}
+
+/// Every sound played (or that would have been, with nothing to play it
+/// on), by its id: how many since the game started, and since
+/// [`SoundLog::take`] was last called.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct SoundLog {
+    total: BTreeMap<String, usize>,
+    recent: BTreeMap<String, usize>,
+}
+
+impl SoundLog {
+    fn note(&mut self, id: &str) {
+        *self.total.entry(id.into()).or_default() += 1;
+        *self.recent.entry(id.into()).or_default() += 1;
+    }
+
+    /// How many times the sound `id` has played.
+    pub fn count(&self, id: &str) -> usize {
+        self.total.get(id).copied().unwrap_or_default()
+    }
+
+    /// Every sound played and how many times, by id.
+    pub fn total(&self) -> &BTreeMap<String, usize> {
+        &self.total
+    }
+
+    /// The sounds played since this was last called, by id, and forgets
+    /// them.
+    pub fn take(&mut self) -> BTreeMap<String, usize> {
+        std::mem::take(&mut self.recent)
+    }
+
+    /// The sounds played since this was last called, as the headless
+    /// `sounds` command prints them: `fixture:stone 3, fixture:wood 1 (4,
+    /// 9 since the start)`, or `none (9 since the start)`.
+    pub fn report(&mut self) -> String {
+        let recent = self.take();
+        let all: usize = self.total.values().sum();
+        if recent.is_empty() {
+            return format!("none ({all} since the start)");
+        }
+        let count: usize = recent.values().sum();
+        let each: Vec<String> = recent.iter().map(|(id, n)| format!("{id} {n}")).collect();
+        format!("{} ({count}, {all} since the start)", each.join(", "))
+    }
+}
+
+/// Every sound file's audio, by asset path, loaded as the content comes,
+/// and whether it's been checked to decode: Bevy's decoder panics on a
+/// file that doesn't (not Ogg Vorbis, or cut short), so only those that
+/// do are played.
+#[derive(Resource, Debug, Default)]
+struct SoundFiles(HashMap<String, SoundFile>);
+
+#[derive(Debug)]
+struct SoundFile {
+    handle: Handle<AudioSource>,
+    /// Whether it decodes: `None` until it's loaded and checked.
+    decodes: Option<bool>,
+}
+
+/// Whether audio bytes decode, as Bevy's audio will decode them to play
+/// them. A resource, so tests (which have no real audio to play) can say.
+#[derive(Resource, Clone, Copy)]
+pub struct DecodeCheck(pub fn(&[u8]) -> bool);
+
+impl Default for DecodeCheck {
+    fn default() -> Self {
+        Self(decodes)
+    }
+}
+
+/// Whether `bytes` are audio that Bevy can play: the decoder it builds
+/// for them builds.
+pub fn decodes(bytes: &[u8]) -> bool {
+    let bytes: std::sync::Arc<[u8]> = bytes.into();
+    rodio::Decoder::builder()
+        .with_byte_len(bytes.len() as u64)
+        .with_data(std::io::Cursor::new(bytes))
+        .build()
+        .is_ok()
+}
+
+/// How far a player has walked since its last footstep, and where its
+/// feet were last frame.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq)]
+#[reflect(Component)]
+pub struct Strides {
+    /// How far its feet are below its [`Transform`]: none for the local
+    /// player, whose transform is at its feet; half its height for a
+    /// replica, drawn about its middle.
+    pub feet_below: f32,
+    pub last: Option<Vec3>,
+    pub walked: f32,
+}
+
+fn listen_from_the_camera(add: On<Add<FlyCamera>>, mut commands: Commands) {
+    commands
+        .entity(add.entity)
+        .insert(SpatialListener::new(EAR_GAP));
+}
+
+fn stride_the_local_player(add: On<Add<LocalPlayer>>, mut commands: Commands) {
+    commands.entity(add.entity).insert(Strides::default());
+}
+
+fn stride_other_players(add: On<Add<Replica>>, replicas: Query<&Replica>, mut commands: Commands) {
+    if replicas
+        .get(add.entity)
+        .is_ok_and(|r| r.kind == Kind::Player)
+    {
+        commands.entity(add.entity).insert(Strides {
+            feet_below: defaria_core::player::SIZE.y as f32 / 2.0,
+            ..default()
+        });
+    }
+}
+
+/// The sound of what the server shows happening to a block.
+fn sounds_of_block_effects(
+    mut messages: MessageReader<FromServer>,
+    content: Res<Content>,
+    mut sounds: MessageWriter<PlaySound>,
+) {
+    for FromServer(message) in messages.read() {
+        let ServerMessage::BlockEffect(effect) = message else {
+            continue;
+        };
+        let event = match effect.kind {
+            BlockEffectKind::Broken => BlockSound::Break,
+            BlockEffectKind::Placed => BlockSound::Place,
+            BlockEffectKind::Hit => BlockSound::Hit,
+        };
+        if let Some(sound) = block_sound(&content, effect.state, event) {
+            sounds.write(PlaySound {
+                sound,
+                at: effect.pos.as_vec3() + Vec3::splat(0.5),
+            });
+        }
+    }
+}
+
+/// The sound `state` makes for `event`, if any.
+fn block_sound(content: &Content, state: BlockState, event: BlockSound) -> Option<u32> {
+    content.states.get(state.0 as usize)?.sounds.get(event)
+}
+
+/// Each player drawn steps every [`STRIDE`] it goes across, sounding
+/// like what it stands on: the distance counts in the air too (a jump, a
+/// step down a stair), and the step falls when it's next on the ground,
+/// so running downhill or hopping along still steps, landing included.
+/// Flying, or a jump to somewhere else, starts the stride again.
+fn footsteps(
+    content: Res<Content>,
+    map: Res<ChunkMap>,
+    chunks: Query<&Chunk>,
+    mut walkers: Query<(&Transform, &mut Strides, Option<&Player>)>,
+    mut sounds: MessageWriter<PlaySound>,
+) {
+    let block = |at: IVec3| {
+        let (coord, local) = ChunkCoord::split(at);
+        let chunk = chunks.get(map.get(coord)?).ok()?;
+        Some(chunk.block_at(local))
+    };
+    for (transform, mut strides, player) in &mut walkers {
+        let feet = transform.translation - Vec3::Y * strides.feet_below;
+        let last = strides.last.replace(feet);
+        let Some(last) = last else {
+            continue;
+        };
+        let moved = (feet - last).xz().length();
+        if moved > TELEPORT || player.is_some_and(|player| player.flying) {
+            strides.walked = 0.0;
+            continue;
+        }
+        strides.walked += moved;
+        if strides.walked < STRIDE {
+            continue;
+        }
+        let Some(ground) = ground_under(&content, feet, block) else {
+            continue;
+        };
+        // A long way through the air steps once, as it lands.
+        strides.walked = (strides.walked - STRIDE) % STRIDE;
+        if let Some(sound) = ground {
+            sounds.write(PlaySound { sound, at: feet });
+        }
+    }
+}
+
+/// What a player with its feet at `feet` stands on, if it stands on
+/// anything: the step sound (if any) of the block under the middle of its
+/// feet, or else under a corner of them, the first that has something to
+/// stand on (`block` reads the voxels). A body hanging over an edge, or
+/// half way up a step, still stands.
+pub fn ground_under(
+    content: &Content,
+    feet: Vec3,
+    block: impl Fn(IVec3) -> Option<VoxelBlock>,
+) -> Option<Option<u32>> {
+    let half = defaria_core::player::SIZE.x as f32 / 2.0;
+    let probes = [
+        Vec2::ZERO,
+        Vec2::new(-half, -half),
+        Vec2::new(half, -half),
+        Vec2::new(-half, half),
+        Vec2::new(half, half),
+    ];
+    probes.into_iter().find_map(|offset| {
+        let at = (feet + Vec3::new(offset.x, -0.05, offset.y))
+            .floor()
+            .as_ivec3();
+        let parts = match block(at)? {
+            VoxelBlock::One(state) => vec![state],
+            // The upper (or either) half first.
+            VoxelBlock::Halves([low, high]) => vec![high, low],
+        };
+        let solid: Vec<BlockState> = parts
+            .into_iter()
+            .filter(|&state| !content.state(state).collision.is_empty())
+            .collect();
+        (!solid.is_empty()).then(|| {
+            solid
+                .iter()
+                .find_map(|&state| block_sound(content, state, BlockSound::Step))
+        })
+    })
+}
+
+/// Loads every sound file of the content, from memory (a mod a server
+/// sent) or the asset server, to be checked before it plays.
+fn load_sound_files(
+    content: Res<Content>,
+    mut files: ResMut<SoundFiles>,
+    assets: Res<AssetServer>,
+    mut audio: ResMut<Assets<AudioSource>>,
+) {
+    // What's on disk and already loaded is kept as it is: loading it
+    // again gives the same asset, with no event to check it by.
+    let mut old = std::mem::take(&mut files.0);
+    for path in content.sounds.iter().flat_map(|sound| &sound.files) {
+        if files.0.contains_key(path) {
+            continue;
+        }
+        if content.sound_bytes(path).is_none()
+            && let Some(kept) = old.remove(path)
+        {
+            files.0.insert(path.clone(), kept);
+            continue;
+        }
+        let handle = match content.sound_bytes(path) {
+            Some(bytes) => audio.add(AudioSource {
+                bytes: bytes.clone(),
+            }),
+            None => assets.load(path.clone()),
+        };
+        files.0.insert(
+            path.clone(),
+            SoundFile {
+                handle,
+                decodes: None,
+            },
+        );
+    }
+}
+
+/// Checks each sound file as it loads (or loads again, edited), and says
+/// which won't play.
+fn check_sound_files(
+    mut events: MessageReader<AssetEvent<AudioSource>>,
+    audio: Res<Assets<AudioSource>>,
+    check: Res<DecodeCheck>,
+    mut files: ResMut<SoundFiles>,
+) {
+    for event in events.read() {
+        let (AssetEvent::Added { id }
+        | AssetEvent::Modified { id }
+        | AssetEvent::LoadedWithDependencies { id }) = *event
+        else {
+            continue;
+        };
+        let Some(source) = audio.get(id) else {
+            continue;
+        };
+        let decodes = (check.0)(&source.bytes);
+        for (path, file) in &mut files.0 {
+            if file.handle.id() == id {
+                if !decodes && file.decodes != Some(false) {
+                    warn!("{path} isn't audio the game can play (Ogg Vorbis); it plays nothing");
+                }
+                file.decodes = Some(decodes);
+            }
+        }
+    }
+}
+
+/// Plays each [`PlaySound`]: one of its variants at random, its pitch
+/// varied, where it happens, if that file has loaded and decodes.
+/// Counted in the [`SoundLog`] whether or not there's anything to play it
+/// on.
+fn play_sounds(
+    mut requests: MessageReader<PlaySound>,
+    content: Res<Content>,
+    mut log: ResMut<SoundLog>,
+    files: Res<SoundFiles>,
+    listeners: Query<&GlobalTransform, With<SpatialListener>>,
+    mut dice: Local<Dice>,
+    mut commands: Commands,
+) {
+    for request in requests.read() {
+        let Some(sound) = content.sounds.get(request.sound as usize) else {
+            continue;
+        };
+        log.note(&sound.id);
+        let far = listeners
+            .iter()
+            .all(|ear| ear.translation().distance(request.at) > HEARD_WITHIN);
+        if sound.files.is_empty() || far {
+            continue;
+        }
+        let path = &sound.files[dice.index(sound.files.len())];
+        // Not there without Bevy's audio (headless, tests), and not played
+        // until it's loaded and decodes.
+        let Some(file) = files.0.get(path).filter(|file| file.decodes == Some(true)) else {
+            continue;
+        };
+        let pitch = 1.0 + dice.between(-sound.pitch, sound.pitch);
+        commands.spawn((
+            Name::new(format!("Sound {}", sound.id)),
+            AudioPlayer(file.handle.clone()),
+            PlaybackSettings::DESPAWN
+                .with_spatial(true)
+                .with_spatial_scale(SpatialScale::new(SPATIAL_SCALE))
+                .with_volume(Volume::Linear(sound.volume))
+                .with_speed(pitch),
+            Transform::from_translation(request.at),
+            DespawnOnExit(GameState::Playing),
+        ));
+    }
+}
+
+/// Everything plays at the player's volume.
+fn follow_the_volume(settings: Res<PlayerSettings>, volume: Option<ResMut<GlobalVolume>>) {
+    if let Some(mut volume) = volume {
+        volume.volume = Volume::Linear(settings.0.volume);
+    }
+}
+
+#[cfg(test)]
+mod tests;

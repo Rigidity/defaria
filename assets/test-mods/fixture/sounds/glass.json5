@@ -1,0 +1,7 @@
+// What glass sounds like: broken, placed, mined and walked on. No audio
+// yet (sounds are the designer's to supply), so it plays nothing, but
+// headless runs and tests count it.
+{
+  files: [],
+  pitch: 0.1,
+}

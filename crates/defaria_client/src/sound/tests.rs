@@ -1,0 +1,427 @@
+//! Sounds: which play for what the server shows of blocks, and footsteps.
+//! There's no audio in tests, so they read the [`SoundLog`].
+
+use std::time::Duration;
+
+use bevy::state::app::StatesPlugin;
+
+use super::*;
+use crate::settings::SettingsPlugin;
+use defaria_core::{
+    content::{block, fixture},
+    effect::BlockEffect,
+    testing::{chunk_app, insert_chunk},
+};
+
+/// Sounds over a chunk of stone at the origin (y 0 to 15), air above.
+fn app() -> App {
+    let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
+    app.add_plugins(StatesPlugin)
+        .init_state::<GameState>()
+        .add_message::<FromServer>()
+        .add_plugins((SettingsPlugin, SoundPlugin));
+    insert_chunk(&mut app, IVec3::ZERO, Chunk::filled(block("stone")));
+    insert_chunk(&mut app, IVec3::Y, Chunk::default());
+    app.update();
+    app
+}
+
+fn log(app: &App) -> BTreeMap<String, usize> {
+    app.world().resource::<SoundLog>().total().clone()
+}
+
+fn show(app: &mut App, state: BlockState, kind: BlockEffectKind) {
+    app.world_mut()
+        .write_message(FromServer(ServerMessage::BlockEffect(BlockEffect {
+            pos: IVec3::new(3, 15, 3),
+            state,
+            kind,
+        })));
+    app.update();
+}
+
+/// Each thing the server shows happening to a block plays its sound:
+/// the block's own (glass's break), or its material's (stone's).
+#[test]
+fn block_effects_play_the_blocks_sounds() {
+    let mut app = app();
+    show(&mut app, block("stone"), BlockEffectKind::Broken);
+    show(&mut app, block("stone"), BlockEffectKind::Hit);
+    show(&mut app, block("stone"), BlockEffectKind::Hit);
+    assert_eq!(log(&app), BTreeMap::from([("fixture:stone".into(), 3)]));
+    show(&mut app, block("glass"), BlockEffectKind::Broken);
+    show(&mut app, block("glass"), BlockEffectKind::Placed);
+    assert_eq!(app.world().resource::<SoundLog>().count("fixture:glass"), 1);
+    assert_eq!(app.world().resource::<SoundLog>().count("fixture:stone"), 4);
+    // A block with no sounds plays nothing.
+    let before = log(&app);
+    show(&mut app, block("tuft"), BlockEffectKind::Broken);
+    assert_eq!(log(&app), before);
+}
+
+/// Spawns a walker with its feet at `feet`, a player if `flying` is
+/// given (flying or not).
+fn walker(app: &mut App, feet: Vec3, flying: Option<bool>) -> Entity {
+    let mut entity = app
+        .world_mut()
+        .spawn((Transform::from_translation(feet), Strides::default()));
+    if let Some(flying) = flying {
+        entity.insert(Player {
+            flying,
+            ..default()
+        });
+    }
+    entity.id()
+}
+
+/// Moves `walker` by `step` a frame for `frames` frames.
+fn walk(app: &mut App, walker: Entity, step: Vec3, frames: usize) {
+    for _ in 0..frames {
+        app.world_mut()
+            .get_mut::<Transform>(walker)
+            .unwrap()
+            .translation += step;
+        app.update();
+    }
+}
+
+fn steps(app: &App) -> usize {
+    app.world().resource::<SoundLog>().count("fixture:stone")
+}
+
+/// Walking on stone steps every stride, sounding like stone; standing
+/// still, nothing.
+#[test]
+fn walking_steps_every_stride() {
+    let mut app = app();
+    let feet = Vec3::new(2.5, 16.0, 2.5);
+    let player = walker(&mut app, feet, Some(false));
+    app.update();
+    walk(&mut app, player, Vec3::ZERO, 10);
+    assert_eq!(steps(&app), 0);
+    // 40 frames of a tenth: four blocks, two strides.
+    walk(&mut app, player, Vec3::X * 0.1, 40);
+    assert_eq!(steps(&app), 2);
+}
+
+/// No footsteps in the air (over air, or flying over the ground), nor
+/// for a jump to somewhere else.
+#[test]
+fn no_steps_off_the_ground() {
+    let mut app = app();
+    let high = walker(&mut app, Vec3::new(2.5, 20.0, 2.5), None);
+    let flying = walker(&mut app, Vec3::new(8.5, 16.0, 2.5), Some(true));
+    app.update();
+    walk(&mut app, high, Vec3::X * 0.1, 40);
+    walk(&mut app, flying, Vec3::X * 0.1, 40);
+    assert_eq!(steps(&app), 0);
+    let jumper = walker(&mut app, Vec3::new(2.5, 16.0, 8.5), None);
+    app.update();
+    walk(&mut app, jumper, Vec3::X * 5.0, 2);
+    assert_eq!(steps(&app), 0);
+}
+
+/// Other players' replicas step too, from their feet, half their height
+/// below where they're drawn.
+#[test]
+fn other_players_step() {
+    let mut app = app();
+    let replica = app
+        .world_mut()
+        .spawn((
+            Replica {
+                id: 7,
+                kind: Kind::Player,
+            },
+            Transform::from_translation(Vec3::new(2.5, 16.9, 2.5)),
+        ))
+        .id();
+    app.update();
+    assert!(app.world().get::<Strides>(replica).is_some());
+    walk(&mut app, replica, Vec3::Z * 0.1, 20);
+    assert_eq!(steps(&app), 1);
+}
+
+/// The headless `sounds` report: what played since the last, and the
+/// total.
+#[test]
+fn the_log_reports_what_played_since_last() {
+    let mut log = SoundLog::default();
+    assert_eq!(log.report(), "none (0 since the start)");
+    log.note("fixture:stone");
+    log.note("fixture:stone");
+    log.note("fixture:wood");
+    assert_eq!(
+        log.report(),
+        "fixture:stone 2, fixture:wood 1 (3, 3 since the start)"
+    );
+    log.note("fixture:wood");
+    assert_eq!(log.report(), "fixture:wood 1 (1, 4 since the start)");
+    assert_eq!(log.report(), "none (4 since the start)");
+}
+
+/// The distance counts in the air too, and the step falls on landing:
+/// a stride up while in the air steps as it lands, once however far it
+/// went.
+#[test]
+fn a_hop_steps_as_it_lands() {
+    let mut app = app();
+    let player = walker(&mut app, Vec3::new(2.5, 16.0, 2.5), Some(false));
+    app.update();
+    walk(&mut app, player, Vec3::X * 0.1, 17);
+    assert_eq!(steps(&app), 0);
+    // Up in the air and across: past a stride, but no ground to step on.
+    walk(&mut app, player, Vec3::new(0.2, 2.0, 0.0), 1);
+    walk(&mut app, player, Vec3::X * 1.0, 3);
+    assert_eq!(steps(&app), 0);
+    // Landing steps, once.
+    walk(&mut app, player, Vec3::new(0.0, -2.0, 0.0), 1);
+    assert_eq!(steps(&app), 1);
+    walk(&mut app, player, Vec3::ZERO, 3);
+    assert_eq!(steps(&app), 1);
+}
+
+/// What the feet stand on: under their middle, or under a corner of
+/// them, hanging over an edge or half way up a step; a block with nothing
+/// to stand on (a plant) doesn't count; in a voxel of two halves, the
+/// upper's sound.
+#[test]
+fn the_ground_is_under_any_part_of_the_feet() {
+    let content = fixture();
+    let stone = block("stone");
+    let step = content.sound("fixture:stone");
+    let only = |at: IVec3, state: BlockState| {
+        move |pos: IVec3| {
+            Some(VoxelBlock::One(if pos == at {
+                state
+            } else {
+                BlockState::AIR
+            }))
+        }
+    };
+    // Right over it.
+    assert_eq!(
+        ground_under(content, Vec3::new(0.5, 1.0, 0.5), only(IVec3::ZERO, stone)),
+        Some(step)
+    );
+    // The middle over air, a corner over the stone.
+    assert_eq!(
+        ground_under(content, Vec3::new(1.2, 1.0, 0.5), only(IVec3::ZERO, stone)),
+        Some(step)
+    );
+    assert_eq!(
+        ground_under(content, Vec3::new(1.5, 1.0, 0.5), only(IVec3::ZERO, stone)),
+        None
+    );
+    // A plant, which nothing stands on.
+    assert_eq!(
+        ground_under(
+            content,
+            Vec3::new(0.5, 1.0, 0.5),
+            only(IVec3::ZERO, block("tuft"))
+        ),
+        None
+    );
+    // A voxel of two halves: the upper half's step.
+    let halves = |_: IVec3| {
+        Some(VoxelBlock::Halves([
+            defaria_core::content::slab("slab(stone)", "bottom"),
+            defaria_core::content::slab("slab(planks)", "top"),
+        ]))
+    };
+    assert_eq!(
+        ground_under(content, Vec3::new(0.5, 1.0, 0.5), halves),
+        Some(content.sound("fixture:wood"))
+    );
+}
+
+/// Where sounds play: what plays, and how, once there's audio to play
+/// it on (no audio device: only Bevy's assets for it).
+mod playing {
+    use super::*;
+    use defaria_core::testing::test_content;
+
+    const BYTES: &str = "OggS in memory";
+
+    fn app() -> App {
+        let content = test_content(&[
+            ("sounds/ring.ogg", BYTES),
+            (
+                "sounds/ring.json5",
+                r#"{ files: ["ring"], volume: 0.5, pitch: 0.2 }"#,
+            ),
+            ("sounds/hush.json5", r#"{ files: [] }"#),
+            ("sounds/broken.ogg", "OggS but nothing after"),
+            ("sounds/broken.json5", r#"{ files: ["broken"] }"#),
+        ]);
+        let mut app = chunk_app(content, Duration::from_millis(50));
+        app.add_plugins((StatesPlugin, AssetPlugin::default()))
+            .init_asset::<AudioSource>()
+            .init_resource::<GlobalVolume>()
+            .init_state::<GameState>()
+            .add_message::<FromServer>()
+            .add_plugins((SettingsPlugin, SoundPlugin))
+            // There's no real audio here: what's said to be good is.
+            .insert_resource(DecodeCheck(|bytes| bytes == BYTES.as_bytes()));
+        // The listener, at the origin.
+        app.world_mut()
+            .spawn((SpatialListener::new(0.3), GlobalTransform::IDENTITY));
+        app.update();
+        app
+    }
+
+    fn play(app: &mut App, id: &str, at: Vec3) {
+        let sound = app.world().resource::<Content>().sound(id).unwrap();
+        app.world_mut().write_message(PlaySound { sound, at });
+        app.update();
+    }
+
+    fn players(app: &mut App) -> Vec<(Handle<AudioSource>, PlaybackSettings, Vec3)> {
+        let mut query = app
+            .world_mut()
+            .query::<(&AudioPlayer, &PlaybackSettings, &Transform)>();
+        query
+            .iter(app.world())
+            .map(|(player, settings, transform)| {
+                (player.0.clone(), *settings, transform.translation)
+            })
+            .collect()
+    }
+
+    /// A sound plays where it happens, spatial and fading with distance,
+    /// at its volume and a pitch within its range, from its file's bytes
+    /// in memory (a server's mod).
+    #[test]
+    fn a_sound_plays_where_it_happens() {
+        let mut app = app();
+        let at = Vec3::new(3.0, 1.0, -2.0);
+        play(&mut app, "test:ring", at);
+        let playing = players(&mut app);
+        assert_eq!(playing.len(), 1);
+        let (handle, settings, position) = &playing[0];
+        assert_eq!(*position, at);
+        assert!(settings.spatial);
+        assert_eq!(
+            settings.spatial_scale.map(|scale| scale.0),
+            Some(Vec3::splat(SPATIAL_SCALE))
+        );
+        assert_eq!(settings.volume, Volume::Linear(0.5));
+        assert!((0.8..=1.2).contains(&settings.speed), "{}", settings.speed);
+        let source = app
+            .world()
+            .resource::<Assets<AudioSource>>()
+            .get(handle)
+            .unwrap();
+        assert_eq!(&source.bytes[..], BYTES.as_bytes());
+        // Played again, the same audio.
+        play(&mut app, "test:ring", at);
+        let again = players(&mut app);
+        assert!(again.iter().all(|(h, _, _)| h == handle));
+    }
+
+    /// A sound with no files, or too far off to hear, plays nothing, but
+    /// counts.
+    #[test]
+    fn silent_and_distant_sounds_only_count() {
+        let mut app = app();
+        play(&mut app, "test:hush", Vec3::ZERO);
+        play(&mut app, "test:ring", Vec3::X * (HEARD_WITHIN + 1.0));
+        assert!(players(&mut app).is_empty());
+        let log = app.world().resource::<SoundLog>();
+        assert_eq!((log.count("test:hush"), log.count("test:ring")), (1, 1));
+    }
+
+    /// A file that doesn't decode never plays (Bevy's decoder would
+    /// panic on it), though the sound counts.
+    #[test]
+    fn a_file_that_doesnt_decode_never_plays() {
+        let mut app = app();
+        play(&mut app, "test:broken", Vec3::ZERO);
+        play(&mut app, "test:broken", Vec3::ZERO);
+        assert!(players(&mut app).is_empty());
+        assert_eq!(app.world().resource::<SoundLog>().count("test:broken"), 2);
+    }
+
+    /// The real check: bytes that start like Ogg but aren't audio don't
+    /// decode.
+    #[test]
+    fn garbage_doesnt_decode() {
+        assert!(!decodes(b""));
+        assert!(!decodes(b"OggS but nothing after"));
+        assert!(!decodes(&[0u8; 4096]));
+    }
+
+    /// A file from disk, checked once, still plays after the content is
+    /// loaded again (a mod edited), with no new event to check it by.
+    #[test]
+    fn disk_files_keep_playing_after_the_content_reloads() {
+        let folder = defaria_core::testing::temp_folder("sound-disk");
+        let mods = folder.join("mods");
+        std::fs::create_dir_all(mods.join("disk/sounds")).unwrap();
+        std::fs::write(
+            mods.join("disk/mod.json5"),
+            r#"{ id: "disk", name: "Disk" }"#,
+        )
+        .unwrap();
+        std::fs::write(mods.join("disk/sounds/bell.ogg"), BYTES).unwrap();
+        std::fs::write(
+            mods.join("disk/sounds/bell.json5"),
+            r#"{ files: ["bell"] }"#,
+        )
+        .unwrap();
+        let (mods, errors) = defaria_core::content::load::read_mods(&mods, "mods");
+        assert!(errors.is_empty(), "{errors:?}");
+        let content = Content::from_mods(mods);
+        assert!(content.errors.is_empty(), "{:?}", content.errors);
+        let mut app = chunk_app(content, Duration::from_millis(50));
+        app.add_plugins((
+            StatesPlugin,
+            AssetPlugin {
+                file_path: folder.to_string_lossy().into_owned(),
+                ..default()
+            },
+        ))
+        .init_asset::<AudioSource>()
+        .init_asset_loader::<bevy::audio::AudioLoader>()
+        .init_resource::<GlobalVolume>()
+        .init_state::<GameState>()
+        .add_message::<FromServer>()
+        .add_plugins((SettingsPlugin, SoundPlugin))
+        .insert_resource(DecodeCheck(|bytes| bytes == BYTES.as_bytes()));
+        app.world_mut()
+            .spawn((SpatialListener::new(0.3), GlobalTransform::IDENTITY));
+        // Until it's loaded from disk and checked.
+        for _ in 0..200 {
+            app.update();
+            std::thread::sleep(Duration::from_millis(5));
+            play(&mut app, "disk:bell", Vec3::ZERO);
+            if !players(&mut app).is_empty() {
+                break;
+            }
+        }
+        assert!(!players(&mut app).is_empty(), "never loaded");
+        let mut query = app
+            .world_mut()
+            .query_filtered::<Entity, With<AudioPlayer>>();
+        let playing: Vec<Entity> = query.iter(app.world()).collect();
+        for entity in playing {
+            app.world_mut().despawn(entity);
+        }
+        app.world_mut().resource_mut::<Content>().set_changed();
+        app.update();
+        play(&mut app, "disk:bell", Vec3::ZERO);
+        assert_eq!(players(&mut app).len(), 1);
+    }
+
+    /// Everything plays at the player's volume.
+    #[test]
+    fn the_volume_setting_is_the_global_volume() {
+        let mut app = app();
+        app.world_mut().resource_mut::<PlayerSettings>().0.volume = 0.3;
+        app.update();
+        assert_eq!(
+            app.world().resource::<GlobalVolume>().volume,
+            Volume::Linear(0.3)
+        );
+    }
+}

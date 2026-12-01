@@ -8,4 +8,6 @@
   hardness: 0.3,
   weight: 2,
   category: "building",
+  // Glass rings as it shatters; otherwise it sounds like stone.
+  sounds: { all: "stone", break: "glass" },
 }

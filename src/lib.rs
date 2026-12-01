@@ -98,6 +98,8 @@ impl Plugin for ClientPlugin {
             defaria_client::culling::ChunkCullingPlugin,
             defaria_client::quest_screen::QuestScreenPlugin,
             defaria_client::recipe_book::RecipeBookPlugin,
+            defaria_client::settings::SettingsPlugin,
+            defaria_client::sound::SoundPlugin,
         ));
     }
 }

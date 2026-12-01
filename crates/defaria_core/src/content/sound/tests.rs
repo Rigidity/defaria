@@ -1,0 +1,122 @@
+use super::*;
+use crate::content::{BlockState, test_mod};
+
+/// A test mod with sounds, a material and blocks that name them.
+fn sounding(extra: &[(&str, &str)]) -> Content {
+    let mut files = vec![
+        ("sounds/rock_1.ogg", "OggS rock one"),
+        ("sounds/rock_2.ogg", "OggS rock two"),
+        (
+            "sounds/rock.json5",
+            r#"{ files: ["rock_1", "rock_2"], volume: 0.8, pitch: 0.2 }"#,
+        ),
+        ("sounds/silent.json5", r#"{ files: [] }"#),
+        ("sounds/thud.json5", r#"{}"#),
+        (
+            "materials/granite.json5",
+            r##"{ palette: ["#000000", "#ffffff"], hardness: 1, weight: 1000, sounds: { all: "rock", step: "silent" } }"##,
+        ),
+        (
+            "blocks/plain.json5",
+            r#"{ model: "quad", textures: { all: "a" } }"#,
+        ),
+        (
+            "blocks/own.json5",
+            r#"{ model: "quad", textures: { all: "a" }, sounds: { break: "thud" } }"#,
+        ),
+        (
+            "blocks/carved.json5",
+            r#"{
+                model: "quad",
+                textures: { all: "a" },
+                properties: { stone: { materials: ["granite", "grey"] } },
+                sounds: { place: "thud" },
+            }"#,
+        ),
+    ];
+    files.extend_from_slice(extra);
+    test_mod(&files)
+}
+
+fn state(content: &Content, id: &str, values: &[(&str, &str)]) -> BlockState {
+    content.block_state(&format!("test:{id}"), values).unwrap()
+}
+
+/// Sounds load with their variants' asset paths, volume and pitch;
+/// left out, full volume and a little pitch, and no files at all is a
+/// sound that plays nothing.
+#[test]
+fn sounds_load_their_variants() {
+    let content = sounding(&[]);
+    assert!(content.errors.is_empty(), "{:?}", content.errors);
+    let rock = &content.sounds[content.sound("test:rock").unwrap() as usize];
+    assert_eq!(
+        rock.files,
+        ["mods/test/sounds/rock_1.ogg", "mods/test/sounds/rock_2.ogg"]
+    );
+    assert_eq!((rock.volume, rock.pitch), (0.8, 0.2));
+    let thud = &content.sounds[content.sound("test:thud").unwrap() as usize];
+    assert!(thud.files.is_empty());
+    assert_eq!((thud.volume, thud.pitch), (1.0, 0.1));
+    assert_eq!(
+        content
+            .sound_bytes("mods/test/sounds/rock_1.ogg")
+            .map(|b| &b[..4]),
+        Some(&b"OggS"[..])
+    );
+}
+
+/// A block's sounds are its own, then its materials' for what it leaves
+/// out; `all` fills what a material names no sound for.
+#[test]
+fn blocks_sound_like_themselves_then_their_materials() {
+    let content = sounding(&[]);
+    let sound = |id: &str| content.sound(&format!("test:{id}"));
+    let plain = content.state(state(&content, "plain", &[])).sounds;
+    assert_eq!(plain, BlockSounds::default());
+    let own = content.state(state(&content, "own", &[])).sounds;
+    assert_eq!(own.get(BlockSound::Break), sound("thud"));
+    assert_eq!(own.get(BlockSound::Step), None);
+    let granite = content
+        .state(state(&content, "carved", &[("stone", "test:granite")]))
+        .sounds;
+    assert_eq!(granite.get(BlockSound::Place), sound("thud"));
+    assert_eq!(granite.get(BlockSound::Break), sound("rock"));
+    assert_eq!(granite.get(BlockSound::Hit), sound("rock"));
+    assert_eq!(granite.get(BlockSound::Step), sound("silent"));
+    // Grey names no sounds: only the block's own.
+    let grey = content
+        .state(state(&content, "carved", &[("stone", "test:grey")]))
+        .sounds;
+    assert_eq!(grey.get(BlockSound::Place), sound("thud"));
+    assert_eq!(grey.get(BlockSound::Break), None);
+}
+
+/// Mistakes are reported: a missing variant (the rest still play), a
+/// volume or pitch out of range, and a block or material naming a sound
+/// that isn't there.
+#[test]
+fn sound_mistakes_are_reported() {
+    let content = sounding(&[
+        ("sounds/gone.json5", r#"{ files: ["rock_1", "nowhere"] }"#),
+        ("sounds/loud.json5", r#"{ volume: 2 }"#),
+        ("sounds/wobbly.json5", r#"{ pitch: 0.9 }"#),
+        (
+            "blocks/odd.json5",
+            r#"{ model: "quad", textures: { all: "a" }, sounds: { hit: "nothing" } }"#,
+        ),
+    ]);
+    let errors = content.errors.join("\n");
+    for expected in [
+        "gone.json5: there's no mods/test/sounds/nowhere.ogg",
+        "loud.json5: `volume` is 2",
+        "wobbly.json5: `pitch` is 0.9",
+        "odd.json5: `sounds.hit`: no sound `test:nothing`",
+    ] {
+        assert!(errors.contains(expected), "{expected}\n{errors}");
+    }
+    let gone = &content.sounds[content.sound("test:gone").unwrap() as usize];
+    assert_eq!(gone.files, ["mods/test/sounds/rock_1.ogg"]);
+    assert!(content.sound("test:loud").is_none());
+    assert!(content.block("test:odd").is_none());
+}

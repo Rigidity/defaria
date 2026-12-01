@@ -31,6 +31,7 @@ mod script;
 mod script_channel;
 mod server_list;
 mod server_thread;
+mod sound;
 mod stats;
 mod support;
 mod ui;

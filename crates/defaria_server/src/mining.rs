@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 
-use defaria_core::effect::{BlockEffect, BlockEffectKind};
+use defaria_core::effect::{BlockEffect, BlockEffectKind, HIT_INTERVAL};
 use defaria_core::mining::{BREAK_DELAY, Mining, MiningSystems, mining_rule};
 
 use crate::{
@@ -33,6 +33,7 @@ pub struct MiningPlugin;
 impl Plugin for MiningPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Mining>()
+            .register_type::<Blows>()
             .init_resource::<DropRng>()
             .add_message::<BlockMined>()
             .add_message::<BlockEffect>()
@@ -59,7 +60,32 @@ pub struct BlockMined {
 }
 
 fn give_the_player_mining(add: On<Add<Player>>, mut commands: Commands) {
-    commands.entity(add.entity).insert(Mining::default());
+    commands
+        .entity(add.entity)
+        .insert((Mining::default(), Blows::default()));
+}
+
+/// When a miner may strike its next blow ([`BlockEffectKind::Hit`]), in
+/// seconds from now: kept while the button's held, so a blow comes every
+/// [`HIT_INTERVAL`] however the crosshair moves between blocks, and
+/// cleared when it's let go, so the next press strikes at once.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq)]
+#[reflect(Component)]
+pub struct Blows(pub f32);
+
+impl Blows {
+    /// Whether a miner striking at a block this frame, `delta` seconds
+    /// long, lands a blow, and counts the time down.
+    pub fn strike(&mut self, striking: bool, delta: f32) -> bool {
+        // A hair's leeway, so frames that don't add up to the interval
+        // exactly (0.05 s five times) don't cost a frame.
+        let lands = striking && self.0 <= 1e-4;
+        if lands {
+            self.0 = HIT_INTERVAL;
+        }
+        self.0 = (self.0 - delta).max(0.0);
+        lands
+    }
 }
 
 /// Mines the block under each player's crosshair while it holds the
@@ -72,6 +98,7 @@ fn mine(
         Entity,
         Eyes,
         &mut Mining,
+        Option<&mut Blows>,
         Option<(&mut Inventory, &GameMode)>,
         Option<(&Hotbar, &ActiveSlot)>,
     )>,
@@ -80,7 +107,7 @@ fn mine(
     mut mined: MessageWriter<BlockMined>,
     mut effects: MessageWriter<BlockEffect>,
 ) {
-    for (player, eyes, mut mining, carrier, hand) in &mut miners {
+    for (player, eyes, mut mining, blows, carrier, hand) in &mut miners {
         let creative = carrier.as_ref().is_none_or(|(_, mode)| mode.is_creative());
         // The hotbar names kinds of item: in hand is one the player has
         // (a creative player has everything).
@@ -109,6 +136,21 @@ fn mine(
                 state: old,
                 kind: BlockEffectKind::Broken,
             });
+        } else if let Some(mut blows) = blows {
+            // Striking a block it can break: not between blocks, nor at
+            // one that won't go (a full inventory).
+            let target = mining.target.filter(|_| mining.progress < 1.0);
+            if !mining.holding {
+                *blows = Blows::default();
+            } else if blows.strike(target.is_some(), time.delta_secs())
+                && let Some((pos, state)) = target
+            {
+                effects.write(BlockEffect {
+                    pos,
+                    state,
+                    kind: BlockEffectKind::Hit,
+                });
+            }
         }
     }
 }
@@ -317,6 +359,68 @@ mod tests {
         put_local_eyes(app, eyes);
     }
 
+    /// This frame's blows: where, and at what.
+    fn blows(app: &App) -> Vec<(IVec3, BlockState)> {
+        (app.world().resource::<Messages<BlockEffect>>())
+            .iter_current_update_messages()
+            .filter(|effect| effect.kind == BlockEffectKind::Hit)
+            .map(|effect| (effect.pos, effect.state))
+            .collect()
+    }
+
+    /// Mining strikes a blow as it starts and every quarter second while
+    /// the button's held, at what it mines: none on the frame it breaks,
+    /// none while it waits to mine the next, and a blow as the next
+    /// starts; letting go and pressing again strikes at once.
+    #[test]
+    fn mining_strikes_a_blow_every_quarter_second() {
+        let mut app = app();
+        let stone = IVec3::new(5, 1, 5);
+        let every = (HIT_INTERVAL / STEP).round() as usize;
+        let frames = frames_to_break(block("stone"));
+        frame(&mut app, true);
+        let mut struck = vec![blows(&app)];
+        for _ in 1..=frames {
+            frame(&mut app, false);
+            struck.push(blows(&app));
+        }
+        assert_eq!(struck[0], [(stone, block("stone"))]);
+        let blown: Vec<usize> = (0..struck.len())
+            .filter(|&i| !struck[i].is_empty())
+            .collect();
+        let expected: Vec<usize> = (0..frames).step_by(every).collect();
+        assert_eq!(blown, expected, "every {every} frames, not on the break");
+        assert_eq!(at(&mut app, stone), BlockState::AIR);
+        // Waiting to mine the next: no blows.
+        for _ in 0..(BREAK_DELAY.as_secs_f32() / STEP) as usize - 1 {
+            frame(&mut app, false);
+            assert!(blows(&app).is_empty());
+        }
+        // Let go and pressed again on the soil: a blow at once.
+        release(&mut app);
+        frame(&mut app, false);
+        look_at(&mut app, Vec3::new(5.5, 1.5, 7.5));
+        frame(&mut app, true);
+        assert_eq!(blows(&app), [(IVec3::new(5, 1, 7), block("soil"))]);
+    }
+
+    /// Sweeping the crosshair from block to block while mining doesn't
+    /// strike more often: a blow every quarter second still.
+    #[test]
+    fn sweeping_strikes_no_faster() {
+        let mut app = app();
+        set(&mut app, IVec3::new(5, 1, 6), block("stone"));
+        let every = (HIT_INTERVAL / STEP).round() as usize;
+        let mut count = 0;
+        for i in 0..4 * every {
+            let z = if i % 2 == 0 { 5.5 } else { 6.5 };
+            look_at(&mut app, Vec3::new(5.5, 1.5, z));
+            frame(&mut app, i == 0);
+            count += blows(&app).len();
+        }
+        assert_eq!(count, 4);
+    }
+
     #[test]
     fn stone_takes_about_a_second_per_hardness_point() {
         assert!(fixture().state(block("stone")).hardness > 0.0);
@@ -346,6 +450,7 @@ mod tests {
             messages
                 .iter_current_update_messages()
                 .copied()
+                .filter(|effect| effect.kind != BlockEffectKind::Hit)
                 .collect::<Vec<_>>()
         };
         assert!(effects(&mut app).is_empty(), "nothing broken yet");

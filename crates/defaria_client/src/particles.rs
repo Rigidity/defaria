@@ -184,7 +184,9 @@ fn show_block_effects(
     for FromServer(message) in messages.read() {
         match message {
             ServerMessage::BlockEffect(effect) => {
-                bursts.write(block_burst(&content, &tiles.0, effect, rng));
+                if let Some(burst) = block_burst(&content, &tiles.0, effect, rng) {
+                    bursts.write(burst);
+                }
             }
             ServerMessage::Particles(shown) => {
                 if let Some(effect) = content.particles.get(shown.effect as usize) {
@@ -212,22 +214,24 @@ pub fn effect_burst(effect: &ParticleEffect, at: Vec3) -> Burst {
     }
 }
 
-/// The burst a block effect makes.
+/// The burst a block effect makes, if it makes one: a blow of mining
+/// makes none (the local player's chips are [`chip_while_mining`]'s).
 fn block_burst(
     content: &Content,
     tiles: &[Vec<u8>],
     effect: &BlockEffect,
     rng: &mut Dice,
-) -> Burst {
+) -> Option<Burst> {
     let middle = effect.pos.as_vec3() + Vec3::splat(0.5);
-    let colors = block_colors(content, tiles, effect.state, 8, rng);
-    match effect.kind {
+    let mut colors = || block_colors(content, tiles, effect.state, 8, rng);
+    Some(match effect.kind {
+        BlockEffectKind::Hit => return None,
         BlockEffectKind::Broken => Burst {
             at: middle,
             spread: Vec3::splat(0.35),
             ring: 0.0,
             count: 24,
-            colors,
+            colors: colors(),
             speed: 2.5,
             lift: 2.0,
             gravity: 18.0,
@@ -240,14 +244,14 @@ fn block_burst(
             spread: Vec3::Y * 0.08,
             ring: 0.6,
             count: 16,
-            colors,
+            colors: colors(),
             speed: 1.2,
             lift: 0.3,
             gravity: 0.5,
             life: 0.35,
             size: 0.1,
         },
-    }
+    })
 }
 
 /// While the local player mines a block, chips fly off the face they

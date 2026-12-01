@@ -4,7 +4,7 @@
 //! A server offers every `both` mod its content loaded ([`Offer`]): a list
 //! of each one's id, version and hash ([`ModEntry`]), and the files
 //! themselves ([`Package`]) to whoever asks. Only a mod's manifest, its
-//! definitions (`.json5`), images (`.png`) and scripts (`.luau`) are ever
+//! definitions (`.json5`), images (`.png`), sounds (`.ogg`) and scripts (`.luau`) are ever
 //! in a package, each at most [`MAX_FILE`] bytes and the mod at most
 //! [`MAX_MOD`], every path checked ([`check_path`]). Its `server` mods
 //! are never offered.
@@ -55,8 +55,9 @@ pub const MAX_PATH: usize = 128;
 const MAX_DEPTH: usize = 16;
 /// The longest id or version a server may say a mod has.
 const MAX_NAME: usize = 64;
-/// The kinds of file a mod sends: definitions, images and scripts.
-pub const SENT: [&str; 3] = ["json5", "png", "luau"];
+/// The kinds of file a mod sends: definitions, images, sounds and
+/// scripts.
+pub const SENT: [&str; 4] = ["json5", "png", "ogg", "luau"];
 /// Where a mod a server sent says it's from, in error messages and asset
 /// paths: `received/<id>`. Not a folder: its files are in memory.
 const RECEIVED: &str = "received";
@@ -137,7 +138,7 @@ pub fn check_path(path: &str) -> Result<(), String> {
     let extension = path.rsplit_once('.').map(|(_, extension)| extension);
     if !extension.is_some_and(|extension| SENT.contains(&extension)) {
         return Err(format!(
-            "`{path}` isn't a definition, an image or a script, the only files a mod sends"
+            "`{path}` isn't a definition, an image, a sound or a script, the only files a mod sends"
         ));
     }
     Ok(())
@@ -196,6 +197,8 @@ impl Package {
                 load::check_nesting(text).map_err(|error| format!("{path}: {error}"))?;
             } else if path.ends_with(".png") {
                 load::check_png(bytes).map_err(|error| format!("{path}: {error}"))?;
+            } else if path.ends_with(".ogg") && !bytes.starts_with(b"OggS") {
+                return Err(format!("{path} isn't an Ogg file"));
             }
         }
         let size = self.size();
@@ -208,7 +211,7 @@ impl Package {
     }
 
     /// The files of a mod the content loaded: its manifest, definitions,
-    /// scripts and images (from memory, or its folder on disk), checked.
+    /// scripts, images and sounds (from memory, or its folder on disk), checked.
     pub fn of(loaded: &LoadedMod) -> Result<Self, String> {
         let mod_files = &loaded.files;
         let mut files = BTreeMap::new();
@@ -219,8 +222,11 @@ impl Package {
         for (path, text) in mod_files.files.iter().chain(&mod_files.scripts) {
             files.insert(path.clone(), text.clone().into_bytes());
         }
-        for path in &mod_files.images {
-            let bytes = match (mod_files.image_bytes.get(path), &mod_files.folder) {
+        let binary = (mod_files.images.iter())
+            .map(|path| (path, mod_files.image_bytes.get(path)))
+            .chain((mod_files.sounds.iter()).map(|path| (path, mod_files.sound_bytes.get(path))));
+        for (path, in_memory) in binary {
+            let bytes = match (in_memory, &mod_files.folder) {
                 (Some(bytes), _) => bytes.to_vec(),
                 (None, Some(folder)) => {
                     // The size first: a huge file isn't read only to be
@@ -254,6 +260,11 @@ impl Package {
             if path.ends_with(".png") {
                 mod_files.images.insert(path.clone());
                 mod_files.image_bytes.insert(path, bytes.into());
+                continue;
+            }
+            if path.ends_with(".ogg") {
+                mod_files.sounds.insert(path.clone());
+                mod_files.sound_bytes.insert(path, bytes.into());
                 continue;
             }
             let text = String::from_utf8(bytes).map_err(|_| format!("{path} isn't UTF-8 text"))?;
@@ -764,7 +775,11 @@ mod tests {
         let mut shared = a_mod(
             "shared",
             "both",
-            &[("images/a.png", ""), ("scripts/s.luau", "return 1")],
+            &[
+                ("images/a.png", ""),
+                ("scripts/s.luau", "return 1"),
+                ("sounds/a.ogg", "OggS and the rest"),
+            ],
         );
         let stone = defaria_core::content::assets_dir().join("test-mods/fixture/images/stone.png");
         let png = std::fs::read(stone).unwrap();
@@ -778,7 +793,10 @@ mod tests {
         assert_eq!(offer.entries[0].id, "shared");
         let package = offer.package(offer.entries[0].hash).unwrap();
         let paths: Vec<&str> = package.files.keys().map(String::as_str).collect();
-        assert_eq!(paths, ["images/a.png", MANIFEST, "scripts/s.luau"]);
+        assert_eq!(
+            paths,
+            ["images/a.png", MANIFEST, "scripts/s.luau", "sounds/a.ogg"]
+        );
         assert_eq!(package.hash(), offer.entries[0].hash);
         assert_eq!(offer.content, content.fingerprint());
         // Back into a mod, and packed again: the same.
@@ -786,8 +804,24 @@ mod tests {
             .clone()
             .into_mod_files("received/shared".into())
             .unwrap();
+        assert_eq!(
+            files.sound_bytes.get("sounds/a.ogg").map(|b| &b[..]),
+            Some(&b"OggS and the rest"[..])
+        );
         let again = Package::of(&order(vec![files], &mut Vec::new())[0]).unwrap();
         assert_eq!(again.hash(), package.hash());
+    }
+
+    /// A sound that isn't an Ogg file isn't sent or taken.
+    #[test]
+    fn a_sound_must_be_ogg() {
+        let content = Content::from_mods(vec![a_mod(
+            "noisy",
+            "both",
+            &[("sounds/a.ogg", "RIFF....WAVE")],
+        )]);
+        let error = Offer::new(&content).unwrap_err();
+        assert!(error.contains("isn't an Ogg file"), "{error}");
     }
 
     /// The test mods, read from disk, can be sent.

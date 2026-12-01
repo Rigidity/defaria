@@ -143,6 +143,62 @@ pub struct MaterialDef {
     /// as they read `hardness` and `weight`.
     #[serde(default)]
     pub stats: BTreeMap<String, f32>,
+    /// What blocks of it sound like, where a block names none of its own.
+    #[serde(default)]
+    pub sounds: Option<BlockSoundsDef>,
+}
+
+/// `sounds/<name>.json5`: a sound effect, one of its `files` picked at
+/// random each time it plays.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SoundDef {
+    /// Its variants: the names of `.ogg` files in the mod's `sounds/`
+    /// folder (`"stone_1"` is `sounds/stone_1.ogg`), or another mod's
+    /// (`"other:stone_1"`). Empty, or each missing, it plays nothing.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// How loud, 0 to 1.
+    #[serde(default = "full_volume")]
+    pub volume: f32,
+    /// How much its pitch varies each time, up or down, as a share: 0.1
+    /// plays it from 10% lower to 10% higher. 0 to 0.5.
+    #[serde(default = "default_pitch")]
+    pub pitch: f32,
+}
+
+fn full_volume() -> f32 {
+    1.0
+}
+
+fn default_pitch() -> f32 {
+    0.1
+}
+
+/// What a block sounds like: a sound for each thing that happens to it.
+/// `all` is any of them it doesn't name.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockSoundsDef {
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub all: Option<String>,
+    /// When it's broken.
+    #[serde(default, rename = "break")]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub broken: Option<String>,
+    /// When it's placed.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub place: Option<String>,
+    /// Each blow while it's being mined.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub hit: Option<String>,
+    /// Each footstep on it.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub step: Option<String>,
 }
 
 /// `textures/<name>.json5`.
@@ -585,6 +641,11 @@ pub struct BlockDef {
     /// without, it's slow to mine and gives nothing.
     #[serde(default)]
     pub tool: Option<BlockToolDef>,
+    /// What it sounds like broken, placed, mined and walked on. What it
+    /// leaves out is its materials' (the first of its material
+    /// properties' with one).
+    #[serde(default)]
+    pub sounds: Option<BlockSoundsDef>,
     /// Groups it's in, which shapes (and anything else naming blocks by
     /// `#tag`) pick blocks by. Names aren't qualified with the mod, so
     /// another mod's shapes reach it.

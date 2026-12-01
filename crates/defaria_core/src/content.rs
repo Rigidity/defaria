@@ -50,6 +50,7 @@ mod reaction;
 mod recipe;
 pub mod schema;
 mod sky;
+pub(crate) mod sound;
 pub(crate) mod stat;
 mod state_name;
 pub mod structure;
@@ -85,6 +86,7 @@ pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use sky::{MAX_DAY, MAX_MOONS, MAX_STARS, Moon, Sky, SkyBodies, SkyBody, SkyColors, Stars};
+pub use sound::{BlockSound, BlockSounds, MAX_PITCH, Sound};
 pub use stat::{Activity, AtNone, Food, Heals, StatKind};
 pub use state_name::StateName;
 pub use structure::Structure;
@@ -426,6 +428,8 @@ pub struct Material {
     /// Its other named numbers, such as `conductivity`. Not `hardness` or
     /// `weight`, which [`Material::stat`] reads from their fields.
     pub stats: BTreeMap<String, f32>,
+    /// What blocks of it sound like.
+    pub sounds: BlockSounds,
 }
 
 /// The stats every material has, read from fields rather than `stats`.
@@ -708,6 +712,9 @@ pub struct State {
     /// Whether placing a block replaces it: air's (which may hold
     /// fluid) and a plant's, from its `replaceable`.
     pub replaceable: bool,
+    /// What it sounds like: its block's `sounds`, and its materials' for
+    /// what that leaves out.
+    pub sounds: BlockSounds,
     /// The side it rests on, if its block has a `support` (see
     /// [`Content::support_side`]).
     pub rests_on: Option<Direction>,
@@ -1039,6 +1046,9 @@ pub struct Content {
     /// server sent), by asset path; the others load through the asset
     /// server.
     image_bytes: HashMap<String, Arc<[u8]>>,
+    /// The bytes of the sound files in memory (a mod a server sent), by
+    /// asset path.
+    sound_bytes: HashMap<String, Arc<[u8]>>,
     pub materials: BTreeMap<String, Material>,
     /// In block texture array order: texture `i` is layer `i`.
     pub textures: Vec<Texture>,
@@ -1061,6 +1071,9 @@ pub struct Content {
     /// one by id.
     pub particles: Vec<ParticleEffect>,
     particle_index: HashMap<String, usize>,
+    /// Sound effects (`sounds/`), by index.
+    pub sounds: Vec<Sound>,
+    sound_index: HashMap<String, u32>,
     /// Terrain features, by id, which planets name.
     pub features: BTreeMap<String, Feature>,
     /// Saved boxes of blocks, by id, which structure features place.
@@ -1484,6 +1497,17 @@ impl Content {
     /// (a mod a server sent) rather than on disk.
     pub fn image_bytes(&self, path: &str) -> Option<&Arc<[u8]>> {
         self.image_bytes.get(path)
+    }
+
+    /// The bytes of the sound file at asset path `path`, if they're in
+    /// memory (a mod a server sent) rather than on disk.
+    pub fn sound_bytes(&self, path: &str) -> Option<&Arc<[u8]>> {
+        self.sound_bytes.get(path)
+    }
+
+    /// The sound with id `id`, as an index into [`Content::sounds`].
+    pub fn sound(&self, id: &str) -> Option<u32> {
+        self.sound_index.get(id).copied()
     }
 
     /// The mods' files whose scripts load on `side`, in load order.

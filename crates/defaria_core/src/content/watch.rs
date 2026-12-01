@@ -2,11 +2,12 @@
 //! its mods (`defaria::mod_reload`).
 //!
 //! [`ModWatcher`] looks at the folder's files every so often: the
-//! definitions (`.json5`), images (`.png`) and scripts (`.luau`) that
-//! loading reads ([`super::load`]), with when each last changed and its
-//! size. A changed definition, or a file added or removed, takes loading
-//! the content again. A changed image or script doesn't: the asset server
-//! already reloads those on its own (`voxel_material`, `script::reload`).
+//! definitions (`.json5`), images (`.png`), sounds (`.ogg`) and scripts
+//! (`.luau`) that loading reads ([`super::load`]), with when each last
+//! changed and its size. A changed definition, or a file added or
+//! removed, takes loading the content again. A changed image, sound or
+//! script doesn't: the asset server already reloads those on its own
+//! (`voxel_material`, `sound`, `script::reload`).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,7 +19,7 @@ use std::{
 /// What loading the content reads.
 const DEFINITION: &str = "json5";
 /// What the asset server reloads on its own when one changes.
-const RELOADED_BY_ASSETS: [&str; 2] = ["png", crate::script::source::EXTENSION];
+const RELOADED_BY_ASSETS: [&str; 3] = ["png", "ogg", crate::script::source::EXTENSION];
 
 /// The files under a mods folder that loading reads, with when each last
 /// changed and its size.
@@ -155,6 +156,7 @@ mod tests {
         write(&dir, "a/blocks/stone.json5", "{}");
         write(&dir, "a/images/stone.png", "");
         write(&dir, "a/scripts/door.luau", "");
+        write(&dir, "a/sounds/thud.ogg", "");
         let watcher = ModWatcher::new(dir.clone());
         (dir, watcher)
     }
@@ -193,6 +195,7 @@ mod tests {
         let (dir, mut watcher) = mods();
         write(&dir, "a/images/stone.png", "new");
         write(&dir, "a/scripts/door.luau", "return {}");
+        write(&dir, "a/sounds/thud.ogg", "OggS");
         assert!(!settle(&mut watcher));
     }
 
@@ -200,6 +203,8 @@ mod tests {
     fn added_and_removed_files_reload() {
         let (dir, mut watcher) = mods();
         write(&dir, "a/images/dirt.png", "");
+        assert!(settle(&mut watcher));
+        write(&dir, "a/sounds/crash.ogg", "");
         assert!(settle(&mut watcher));
         fs::remove_file(dir.join("a/scripts/door.luau")).unwrap();
         assert!(settle(&mut watcher));

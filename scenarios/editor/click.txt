@@ -2,9 +2,9 @@
 # open one and look at its palettes.
 # Run: cargo editor --headless scenarios/editor/click.txt
 wait 3
-click 70 140   # Materials (8)
+click 70 161   # Materials (8)
 wait 2
-click 70 161   # the first material, birch
+click 70 182   # the first material, birch
 wait 2
 expect-open defaria/materials/birch.json5
 screenshot target/scenarios/editor/click/material.png

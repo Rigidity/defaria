@@ -174,7 +174,9 @@ changes.
    how many are one block or light throughout, the bytes of their blocks,
    light, fluid and meshes, what the meshes sent the GPU (bytes a face
    and a chunk), how many chunks of one value are still kept
-   dense, and how many are drawn or hidden behind terrain) and `lookups` (time reading every voxel in a box of at
+   dense, and how many are drawn or hidden behind terrain) and `sounds`
+   (the sounds that would have played since the last `sounds`: headless
+   runs play none) and `lookups` (time reading every voxel in a box of at
    most 256³ by world position, through a `ChunkReader` and a chunk at a time) and `random-ticks` (pick more
    voxels a chunk for random ticks, so scripted blocks grow or spread
    quickly enough to watch) and `joined` (wait until joining a server is
@@ -771,6 +773,15 @@ relative path.
   texture fly off; the local player's mining throws chips too.
   `crates/defaria_client/src/lighting.rs` colours what isn't a chunk by
   the light where it is, as the chunk shader does.
+- Sounds: `crates/defaria_client/src/sound.rs` plays a `PlaySound`
+  (one of `Content::sounds`, mod data in `sounds/`, named by
+  materials' and blocks' `sounds`) where it happens: for each
+  `BlockEffect` (broken, placed, and each blow of mining, `Hit`) and
+  every player's footsteps. It counts each in the `SoundLog`, which is
+  all headless runs and tests get (no `AudioPlugin`; the `sounds`
+  command prints it). `crates/defaria_client/src/settings.rs` is the
+  player's settings (`defaria_core::settings`, `settings.json5` in the
+  data folder), with the volume on the pause menu.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
 - `crates/defaria_client/src/culling.rs`: chunks hidden behind terrain
   aren't drawn: each chunk's openings (which faces see each other
