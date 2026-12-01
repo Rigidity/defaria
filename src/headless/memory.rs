@@ -15,7 +15,7 @@ use defaria_core::{
     content::{BlockState, FULL_FLUID},
     light::ChunkLight,
     world::{CHUNK_SIZE, Chunk},
-    world::{ChunkCoord, ChunkMap, Voxels},
+    world::{ChunkCoord, ChunkMap, ChunkReader, Voxels},
 };
 
 const MIB: f64 = 1024.0 * 1024.0;
@@ -203,8 +203,12 @@ pub struct LookupCost {
     pub voxels: u64,
     /// Of them, the ones in loaded chunks.
     pub loaded: u64,
-    /// Each through [`Voxels::get`]: a hash and a query per voxel.
+    /// Each through [`Voxels::get`]: a query per voxel, and a hash per
+    /// voxel in another chunk than the last.
     pub by_position: Duration,
+    /// Each through a [`ChunkReader`]: a hash and a query per run of
+    /// voxels in one chunk.
+    pub by_reader: Duration,
     /// A chunk at a time: a hash and a query per chunk, then its array.
     pub by_chunk: Duration,
 }
@@ -214,12 +218,14 @@ impl fmt::Display for LookupCost {
         let each = |time: Duration| time.as_nanos() as f64 / self.voxels.max(1) as f64;
         write!(
             f,
-            "lookups: {} voxels ({} loaded): by position {:.2} ms ({:.1} ns each), a chunk \
-             at a time {:.2} ms ({:.1} ns each)",
+            "lookups: {} voxels ({} loaded): by position {:.2} ms ({:.1} ns each), through a \
+             reader {:.2} ms ({:.1} ns each), a chunk at a time {:.2} ms ({:.1} ns each)",
             self.voxels,
             self.loaded,
             self.by_position.as_secs_f64() * 1000.0,
             each(self.by_position),
+            self.by_reader.as_secs_f64() * 1000.0,
+            each(self.by_reader),
             self.by_chunk.as_secs_f64() * 1000.0,
             each(self.by_chunk),
         )
@@ -227,11 +233,12 @@ impl fmt::Display for LookupCost {
 }
 
 /// Reads every voxel between two corners (both included), first one at a
-/// time by world position as most systems do, then a chunk at a time.
+/// time by world position as most systems do, then by world position
+/// through a [`ChunkReader`], then a chunk at a time.
 /// A box of more than [`MAX_LOOKUP_VOXELS`] is an error.
 pub fn measure_lookups(
     In((min, max)): In<(IVec3, IVec3)>,
-    mut params: ParamSet<(Voxels, (Res<ChunkMap>, Query<&Chunk>))>,
+    mut params: ParamSet<(Voxels, (Res<ChunkMap>, Query<&'static Chunk>))>,
 ) -> Result<LookupCost, String> {
     let (min, max) = (min.min(max), min.max(max));
     let count = (max.as_i64vec3() - min.as_i64vec3() + bevy::math::I64Vec3::ONE)
@@ -261,6 +268,20 @@ pub fn measure_lookups(
 
     let (map, chunks) = params.p1();
     let start = Instant::now();
+    let mut reader_sum = 0u64;
+    let reader = ChunkReader::new(&map, &chunks);
+    for x in min.x..=max.x {
+        for y in min.y..=max.y {
+            for z in min.z..=max.z {
+                if let Some(state) = reader.get(black_box(IVec3::new(x, y, z))) {
+                    reader_sum += state.0 as u64;
+                }
+            }
+        }
+    }
+    let by_reader = start.elapsed();
+
+    let start = Instant::now();
     let mut chunk_sum = 0u64;
     let (low, _) = ChunkCoord::split(min);
     let (high, _) = ChunkCoord::split(max);
@@ -286,11 +307,13 @@ pub fn measure_lookups(
     }
     let by_chunk = start.elapsed();
     debug_assert_eq!(sum, chunk_sum);
-    black_box((sum, chunk_sum));
+    debug_assert_eq!(sum, reader_sum);
+    black_box((sum, reader_sum, chunk_sum));
     Ok(LookupCost {
         voxels: count,
         loaded,
         by_position,
+        by_reader,
         by_chunk,
     })
 }

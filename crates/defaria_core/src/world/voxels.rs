@@ -4,8 +4,8 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
-    Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, VoxelBlock, VoxelChanged,
-    VoxelFluid,
+    Chunk, ChunkCache, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, VoxelBlock,
+    VoxelChanged, VoxelFluid,
 };
 use crate::content::{BlockState, Content, FULL_FLUID};
 
@@ -19,6 +19,9 @@ pub const MARGIN: i32 = 2;
 #[derive(SystemParam)]
 pub struct Voxels<'w, 's> {
     map: Res<'w, ChunkMap>,
+    /// The chunk last looked up, so voxels read one after another in a
+    /// chunk find it without hashing.
+    last: Local<'s, ChunkCache>,
     chunks: Query<'w, 's, &'static mut Chunk>,
     changes: MessageWriter<'w, VoxelChanged>,
     fluid_changes: MessageWriter<'w, FluidChanged>,
@@ -27,11 +30,17 @@ pub struct Voxels<'w, 's> {
 }
 
 impl Voxels<'_, '_> {
+    /// The entity of the chunk at `coord`, if it's loaded.
+    #[inline]
+    fn entity(&self, coord: ChunkCoord) -> Option<Entity> {
+        self.map.get_cached(coord, &self.last)
+    }
+
     /// The block at a world position; `None` outside the world or in a
     /// chunk that isn't loaded.
     pub fn get(&self, pos: IVec3) -> Option<BlockState> {
         let (coord, local) = ChunkCoord::split(pos);
-        let chunk = self.chunks.get(self.map.get(coord)?).ok()?;
+        let chunk = self.chunks.get(self.entity(coord)?).ok()?;
         Some(chunk.at(local))
     }
 
@@ -39,7 +48,7 @@ impl Voxels<'_, '_> {
     /// holds. `None` outside the loaded chunks.
     pub fn block(&self, pos: IVec3) -> Option<VoxelBlock> {
         let (coord, local) = ChunkCoord::split(pos);
-        let chunk = self.chunks.get(self.map.get(coord)?).ok()?;
+        let chunk = self.chunks.get(self.entity(coord)?).ok()?;
         Some(chunk.block_at(local))
     }
 
@@ -47,7 +56,7 @@ impl Voxels<'_, '_> {
     /// the loaded chunks.
     pub fn get_with_fluid(&self, pos: IVec3) -> Option<(BlockState, Option<VoxelFluid>)> {
         let (coord, local) = ChunkCoord::split(pos);
-        let chunk = self.chunks.get(self.map.get(coord)?).ok()?;
+        let chunk = self.chunks.get(self.entity(coord)?).ok()?;
         Some((chunk.at(local), chunk.fluid_at(local)))
     }
 
@@ -112,8 +121,7 @@ impl Voxels<'_, '_> {
         let lay_above = self.lies_on_its_own(pos + IVec3::Y);
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
-            .map
-            .get(coord)
+            .entity(coord)
             .and_then(|entity| self.chunks.get_mut(entity).ok())
         else {
             return false;
@@ -209,8 +217,7 @@ impl Voxels<'_, '_> {
     pub fn update(&mut self, pos: IVec3, state: BlockState) -> bool {
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
-            .map
-            .get(coord)
+            .entity(coord)
             .and_then(|entity| self.chunks.get_mut(entity).ok())
         else {
             return false;
@@ -260,8 +267,7 @@ impl Voxels<'_, '_> {
         let lay_above = self.lies_on_its_own(pos + IVec3::Y);
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
-            .map
-            .get(coord)
+            .entity(coord)
             .and_then(|entity| self.chunks.get_mut(entity).ok())
         else {
             return false;
@@ -331,8 +337,7 @@ impl Voxels<'_, '_> {
         let on_its_own = self.lies_on_its_own(pos);
         let (coord, local) = ChunkCoord::split(pos);
         let Some(mut chunk) = self
-            .map
-            .get(coord)
+            .entity(coord)
             .and_then(|entity| self.chunks.get_mut(entity).ok())
         else {
             return false;
@@ -373,8 +378,7 @@ impl Voxels<'_, '_> {
     fn touched_within(&mut self, pos: IVec3, reach: i32) {
         for touching in ChunkCoord::within(pos, reach) {
             if let Some(mut chunk) = self
-                .map
-                .get(touching)
+                .entity(touching)
                 .and_then(|entity| self.chunks.get_mut(entity).ok())
             {
                 chunk.set_changed();

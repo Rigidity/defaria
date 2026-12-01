@@ -56,8 +56,8 @@ use defaria_core::light::{
 use defaria_core::{
     content::BlockState,
     world::{
-        Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, RemeshChunks, VoxelChanged,
-        VoxelFluid,
+        Chunk, ChunkCoord, ChunkMap, ChunkReader, FluidChanged, PropertiesUpdated, RemeshChunks,
+        VoxelChanged, VoxelFluid,
     },
 };
 pub use propagate::{ChunkStore, LightQueue, light_alone};
@@ -133,7 +133,7 @@ fn queue_changed_voxels(
     mut fluid_changes: MessageReader<FluidChanged>,
     table: Res<LightTable>,
     map: Res<ChunkMap>,
-    chunks: Query<&Chunk>,
+    chunks: Query<&'static Chunk>,
     mut queue: ResMut<LightQueue>,
 ) {
     // A property update keeps the block, so its `fluid_room`, which is
@@ -146,12 +146,8 @@ fn queue_changed_voxels(
         .map(|update| update.pos);
     // Only another fluid matters to light, or the fluid filling its voxel
     // or no longer filling it, not every unit more or less of one.
-    let block = |pos: IVec3| {
-        let (coord, local) = ChunkCoord::split(pos);
-        map.get(coord)
-            .and_then(|entity| chunks.get(entity).ok())
-            .map_or(BlockState::AIR, |chunk| chunk.at(local))
-    };
+    let reader = ChunkReader::new(&map, &chunks);
+    let block = |pos: IVec3| reader.get(pos).unwrap_or(BlockState::AIR);
     let amount = |fluid: Option<VoxelFluid>| fluid.map(|fluid| (fluid.kind, fluid.amount));
     let fluids = fluid_changes
         .read()

@@ -49,7 +49,7 @@ pub mod quiet;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-use defaria_core::fluid::FluidView;
+use defaria_core::fluid::{FluidReader, FluidView};
 use defaria_core::{
     content::{BlockState, Content},
     world::{
@@ -166,6 +166,17 @@ impl CellView for WorldCells<'_, '_> {
 
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(&self.content, a, b)
+    }
+}
+
+impl CellView for FluidReader<'_, '_, '_> {
+    fn cell(&self, pos: IVec3) -> Option<Cell> {
+        let (state, fluid) = self.chunks.get_with_fluid(pos)?;
+        Some(cell_of(self.content, state, fluid))
+    }
+
+    fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
+        reaction_of(self.content, a, b)
     }
 }
 
@@ -304,6 +315,9 @@ fn wake_around_edits(
         .read()
         .filter(|change| !change.by_flow)
         .map(|change| change.pos);
+    // Edits come in runs (a `fill`, an explosion): looked up a chunk at a
+    // time.
+    let cells = cells.reader();
     for pos in changes.read().map(|change| change.pos).chain(set) {
         sim.sim.wake_around(&cells, pos);
     }
@@ -395,6 +409,7 @@ fn wake_loaded_chunks(
 ) {
     let content = &cells.content;
     let sea = sea_level(content, *balance);
+    let reader = cells.reader();
     // A plan for each fluid, shared by all its cells this frame, so each
     // stack is worked out once.
     let mut plans: std::collections::HashMap<BlockState, flow::Plan> = default();
@@ -409,8 +424,8 @@ fn wake_loaded_chunks(
         let plan = plans
             .entry(kind)
             .or_insert_with(|| flow::Plan::with_sea(sea));
-        if flow::might_move(&cells, fluid, pos, plan) {
-            sim.sim.wake(&cells, pos);
+        if flow::might_move(&reader, fluid, pos, plan) {
+            sim.sim.wake(&reader, pos);
         }
     };
     for (coord, chunk) in &added {

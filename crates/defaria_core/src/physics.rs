@@ -39,7 +39,7 @@ use bevy::{ecs::system::SystemParam, math::DVec3, prelude::*};
 
 use crate::{
     content::{Around, BlockBox, BlockState, Content},
-    world::{Chunk, ChunkCoord, ChunkMap},
+    world::{Chunk, ChunkCache, ChunkCoord, ChunkMap},
 };
 
 /// Physics steps per second.
@@ -233,6 +233,8 @@ pub trait Shapes {
 #[derive(SystemParam)]
 pub struct WorldShapes<'w, 's> {
     map: Res<'w, ChunkMap>,
+    /// The chunk last looked up: a body's blocks are mostly in one.
+    last: Local<'s, ChunkCache>,
     chunks: Query<'w, 's, &'static Chunk>,
     content: Res<'w, Content>,
 }
@@ -241,7 +243,9 @@ impl WorldShapes<'_, '_> {
     /// The block at `block`, or `None` where the world isn't loaded.
     fn state(&self, block: IVec3) -> Option<BlockState> {
         let (coord, local) = ChunkCoord::split(block);
-        let chunk = self.chunks.get(self.map.get(coord)?).ok()?;
+        let chunk = (self.chunks)
+            .get(self.map.get_cached(coord, &self.last)?)
+            .ok()?;
         Some(chunk.at(local))
     }
 }

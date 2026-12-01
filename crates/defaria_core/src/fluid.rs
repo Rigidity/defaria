@@ -12,7 +12,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
     content::{BlockState, Content, Fluid},
-    world::{Chunk, ChunkCoord, ChunkMap, FluidTop, VoxelFluid, fluid_surface},
+    world::{Chunk, ChunkCoord, ChunkMap, ChunkReader, FluidTop, VoxelFluid, fluid_surface},
 };
 
 /// The smallest `ripple` a fluid can have: a unit flowing between two cells
@@ -32,6 +32,8 @@ pub struct FluidAmount {
 /// The fluid in the loaded world, to look at: where its surface is, for
 /// swimming and the view from inside it, and (on the server) as cells for
 /// flow.
+///
+/// [`FluidView::reader`] reads many voxels near each other faster.
 #[derive(SystemParam)]
 pub struct FluidView<'w, 's> {
     pub map: Res<'w, ChunkMap>,
@@ -39,7 +41,22 @@ pub struct FluidView<'w, 's> {
     pub content: Res<'w, Content>,
 }
 
-impl FluidView<'_, '_> {
+/// A [`FluidView`] that looks each chunk up once per run of voxels in it.
+pub struct FluidReader<'a, 'w, 's> {
+    pub chunks: ChunkReader<'a, 'w, 's>,
+    pub content: &'a Content,
+}
+
+impl<'w, 's> FluidView<'w, 's> {
+    /// Reads the chunks a run of voxels at a time (see [`ChunkReader`]),
+    /// for reading many voxels near each other.
+    pub fn reader(&self) -> FluidReader<'_, 'w, 's> {
+        FluidReader {
+            chunks: ChunkReader::new(&self.map, &self.chunks),
+            content: &self.content,
+        }
+    }
+
     /// The block and fluid in the voxel at `pos`, if it's loaded.
     pub fn get_with_fluid(&self, pos: IVec3) -> Option<(BlockState, Option<VoxelFluid>)> {
         let (coord, local) = ChunkCoord::split(pos);
