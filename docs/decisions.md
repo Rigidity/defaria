@@ -4221,29 +4221,58 @@ the world's `world.json5` so old worlds keep generating as they did.
 **When to revisit.** When caves or overhangs are wanted, or before the
 generator changes again for worlds anyone cares about.
 
-## A fixed range of chunks is loaded around the player (2026-11-24)
+## The land is loaded down to its surface, and a box around the player (2026-11-24, 2026-12-01)
 
-**Decision.** Chunks within 16 sideways, 12 above and 12 below the
-player's chunk are loaded (`StreamingSettings` in `crates/defaria_core/src/streaming.rs`),
-wherever the player is.
+**Context.** Until #324, chunks within 16 sideways and 12 above and
+below the player's chunk were loaded wherever the player was. The
+mountains stand about 350 blocks from valley to peak, more than the 176
+drawn above or below the camera, so from a summit the valleys weren't
+there, from a valley the peaks were cut off, and flying high lost the
+ground; and most of the box was solid rock or empty sky.
 
-**What's wrong with it.** The mountains (see the terrain entry) stand
-about 350 blocks from the lowest valleys to the highest peaks, more than
-the 176 drawn above or below the camera. From a summit the valleys aren't
-loaded, so the mountain stands over empty sky; from a valley the peaks'
-tops are cut off; flying more than about 190 blocks over the ground loses
-it. The fog hides the edge, but it looks like missing land. Loading
-further up and down everywhere costs memory and loading time for chunks
-that are nearly all solid rock or empty sky: about 20,000 chunks and 1 GB
-already.
+**Decision.** Each player loads two things (`StreamingSettings` in
+`crates/defaria_core/src/streaming.rs`, `crates/defaria_server/src/streaming.rs`):
 
-**What should replace it.** Load what can be seen rather than a fixed box:
-for example, below the player, down to the surface in each column (which
-the surface tracker in the decision above would know), with far chunks at
-a lower level of detail.
+- A box around the player: 4 chunks sideways (a circle), 4 up and 4 down,
+  so caves and builds nearby are there wherever the player is.
+- The land, in every column within 16 chunks sideways (`surface`): from
+  the chunk under its lowest surface to the chunk over the top of what's
+  on it, from the surface tracker (`SurfaceTracker::band`: the
+  generator's span, so the sea's bottom and what stands on the ground,
+  and the stops it knows of in the save and the loaded chunks), widened to
+  take in the columns around it so every chunk holding land has all its
+  neighbours and is drawn. Bands are worked out on tasks, and streaming
+  isn't settled until those around the players are.
 
-**When to revisit.** When flying high or seeing far matters, or alongside
-the surface tracker.
+The fog doesn't close in up or down with the land loaded (`FogShape`),
+and waits only on the box's chunks; chunk culling walks through chunks
+that aren't loaded as open (the sky between the camera and distant land
+isn't loaded). The server sends each client its player's box and land
+(`Chunks::player_reaches`). The `fluids` report's window is the box.
+
+**What's wrong with it.**
+
+- The land's radius stays at 16, today's: with every column's land drawn
+  wherever it is, a summit draws its valleys too, and meshes hold about
+  three times the vertices they did there (98 MiB on the GPU against 30 on
+  the highest peak in `scenarios/mountains.txt`; about the same in the
+  foothills, 71 against 69). Loading and settling are much quicker (about
+  230 frames against 930), and frames no slower. Raising the radius
+  waits for fewer vertices a chunk (greedy meshing, #396) or distant
+  land at a lower level of detail.
+- A column's band is the generator's span and what the tracker knows. A
+  pit dug far below the generated ground in a chunk that's saved but
+  wasn't loaded this session isn't known, so from afar its bottom isn't
+  loaded; a glass tower over the top of what's generated isn't either,
+  since glass doesn't stop the sky.
+- Bands are kept while their columns stay near a player, and asked again
+  only once a player has moved well away: building up or digging down
+  far from the player doesn't widen a band until then.
+- Underground, the land far above is loaded and drawn, hidden by the
+  rock; culling sees through what isn't loaded, so it doesn't hide it.
+
+**When to revisit.** With greedy meshing or level of detail, to raise the
+radius; when caves make what's under the land worth drawing from afar.
 
 ## Item icons are drawn on the CPU, unlit (2026-11-24)
 

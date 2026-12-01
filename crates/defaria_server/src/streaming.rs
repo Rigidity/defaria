@@ -1,13 +1,17 @@
 //! Loading and unloading the world around the player, a chunk at a time,
 //! and saving it.
 //!
-//! The world has no edges in any direction, so what's loaded is a cylinder
-//! of chunks around each [`ChunkLoader`] (the local player has one, at its eyes): every
-//! chunk within [`StreamingSettings::radius`] chunks sideways and from
+//! The world has no edges in any direction, so what's loaded around each
+//! [`ChunkLoader`] (the local player has one, at its eyes) is two things
+//! (see [`StreamingSettings`]): a cylinder of chunks around it, every chunk
+//! within [`StreamingSettings::radius`] chunks sideways and from
 //! [`StreamingSettings::below`] chunks below to
-//! [`StreamingSettings::above`] above. What's above what's loaded still
-//! shades it: the surface tracker (`light::surface`), which the world's
-//! [`Sky`] is, knows where the sky stops in every column, loaded or not.
+//! [`StreamingSettings::above`] above, and, for a player, the land in each
+//! column within [`StreamingSettings::surface`] chunks, from just under its
+//! surface to the top of what's on it, wherever that is: its band, from
+//! the surface tracker (`light::surface`), worked out on tasks (`bands`).
+//! What's above what's loaded still shades it: the surface tracker, which
+//! the world's [`Sky`] is, knows where the sky stops in every column.
 //! Chunks are loaded nearest first, and chunks that end up
 //! further out than that plus [`StreamingSettings::unload_margin`] are
 //! saved and unloaded, the furthest first and spread over frames (see
