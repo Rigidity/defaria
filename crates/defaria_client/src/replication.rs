@@ -27,7 +27,7 @@ use defaria_core::{
     replication::{HandLight, Kind, Pose, SNAPSHOT_INTERVAL},
 };
 
-use crate::{net::FromServer, session::GameState, ui::icon::ItemIcons};
+use crate::{lighting::lit_color, net::FromServer, session::GameState, ui::icon::ItemIcons};
 
 /// The least replicas are drawn behind the server's clock: a snapshot's
 /// time and half again, so on a steady connection the next snapshot is
@@ -486,26 +486,6 @@ fn light_items(
     }
 }
 
-/// The colour a light gives, as `voxel.wesl` works it out.
-fn lit_color(sky: LinearRgba, light: defaria_core::light::Light) -> Color {
-    use defaria_core::light::MAX_LIGHT;
-    const FALLOFF: f32 = 0.85;
-    const AMBIENT: f32 = 0.025;
-    let brightness = |level: u8| {
-        let darkest = FALLOFF.powf(MAX_LIGHT as f32);
-        let scaled = FALLOFF.powf((MAX_LIGHT - level.min(MAX_LIGHT)) as f32);
-        (scaled - darkest) / (1.0 - darkest)
-    };
-    let sky_level = brightness(light.get(0));
-    let [r, g, b] = [1, 2, 3].map(|channel| brightness(light.get(channel)));
-    let channel = |sky: f32, block: f32| (sky * sky_level).max(block).max(AMBIENT);
-    Color::LinearRgba(LinearRgba::rgb(
-        channel(sky.red, r),
-        channel(sky.green, g),
-        channel(sky.blue, b),
-    ))
-}
-
 /// How big a dropped item is drawn, in blocks.
 const ITEM_SIZE: f32 = 0.4;
 /// How fast a dropped item turns, in radians a second.
@@ -607,29 +587,6 @@ mod tests {
     fn replicas(app: &mut App) -> usize {
         let world = app.world_mut();
         world.query::<&Replica>().iter(world).count()
-    }
-
-    /// A dropped item is lit as blocks are: full sky light by day is full
-    /// brightness, the sky's colour at night, and in the dark only the
-    /// least anything gets, but a lamp's block light shows.
-    #[test]
-    fn items_are_lit_by_where_they_lie() {
-        use defaria_core::light::Light;
-        let day = LinearRgba::WHITE;
-        let night = LinearRgba::rgb(0.1, 0.1, 0.2);
-        let linear = |color: Color| color.to_linear().to_f32_array();
-        assert_eq!(
-            linear(lit_color(day, Light::new(15, [0; 3])))[..3],
-            [1.0; 3]
-        );
-        let dim = linear(lit_color(night, Light::new(15, [0; 3])));
-        assert!(
-            (dim[0] - 0.1).abs() < 1e-5 && (dim[2] - 0.2).abs() < 1e-5,
-            "{dim:?}"
-        );
-        assert_eq!(linear(lit_color(day, Light::DARK))[..3], [0.025; 3]);
-        let lamp = linear(lit_color(night, Light::new(0, [15, 0, 0])));
-        assert_eq!(lamp[..3], [1.0, 0.025, 0.025]);
     }
 
     /// A replica comes and goes as the server says, even both in one
