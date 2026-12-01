@@ -104,7 +104,7 @@ impl WorldApp {
             app.insert_resource(WorldFolder(folder));
         }
         app.world_mut()
-            .spawn((ChunkLoader, Transform::from_translation(home)));
+            .spawn((ChunkLoader::default(), Transform::from_translation(home)));
         settle(&mut app);
         app
     }
@@ -129,12 +129,18 @@ pub fn settle(app: &mut App) {
     panic!("never settled");
 }
 
-/// Moves the app's only [`ChunkLoader`] to `to` and [`settle`]s.
+/// Moves the app's only drawn [`ChunkLoader`] (the one [`world_app`]
+/// made, not a patch's) to `to` and [`settle`]s.
 pub fn move_loader(app: &mut App, to: Vec3) {
-    let mut loaders = app
-        .world_mut()
-        .query_filtered::<&mut Transform, With<ChunkLoader>>();
-    loaders.single_mut(app.world_mut()).unwrap().translation = to;
+    let mut loaders = app.world_mut().query::<(&mut Transform, &ChunkLoader)>();
+    let mut moved = 0;
+    for (mut transform, loader) in loaders.iter_mut(app.world_mut()) {
+        if loader.drawn {
+            transform.translation = to;
+            moved += 1;
+        }
+    }
+    assert_eq!(moved, 1, "one drawn loader to move");
     settle(app);
 }
 

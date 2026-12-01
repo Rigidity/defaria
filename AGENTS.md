@@ -173,7 +173,8 @@ changes.
    voxels a chunk for random ticks, so scripted blocks grow or spread
    quickly enough to watch) and `joined` (wait until joining a server is
    done, and print how it went) and `connect-timeout` (how long a server
-   being joined has to answer) and `player-light` (a light in the
+   being joined has to answer) and `loader` (keep a patch of chunks loaded and running, undrawn,
+   as a chunk loader does) and `player-light` (a light in the
    player's hand, apart from the item it holds, whose block's light
    the hand gives off too) and `light` (a dynamic light anywhere, to
    see its shadows from elsewhere). `fill`, `pour`, `put`, `hotbar`, `give`,

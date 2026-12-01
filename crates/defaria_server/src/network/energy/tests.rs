@@ -544,3 +544,58 @@ fn fresh_networks_describe_nothing_moved() {
     let line = describe(app.world().resource::<EnergyReport>(), far);
     assert!(line.starts_with("energy: stored 0 of 0 J"), "{line}");
 }
+
+/// A patch kept loaded by a chunk loader of its own, far from the
+/// player's, runs as any loaded chunk does: its generator lights its lamp
+/// down a wire, with nobody near.
+#[test]
+fn a_network_in_a_far_patch_runs() {
+    use crate::{streaming::ChunkLoader, testing::world_app};
+    use defaria_core::{
+        streaming::{Reach, SETTLE_TIMEOUT_FRAMES},
+        world::{ChunkCoord, ChunkMap},
+    };
+
+    let mut app = world_app(fixture().clone())
+        .plugins((
+            BlockEntityPlugin,
+            ConnectionsPlugin,
+            NetworkCorePlugin,
+            MachinePlugin,
+            EnergyPlugin,
+        ))
+        .build();
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        Duration::from_millis(50),
+    ));
+    // 100 chunks east of the player's world.
+    let center = IVec3::new(100 * 16 + 8, 40, 8);
+    let at = center.as_vec3();
+    app.world_mut().spawn((
+        ChunkLoader::patch(Reach::round(1)),
+        Transform::from_translation(at),
+        GlobalTransform::from_translation(at),
+    ));
+    let generator = center + IVec3::new(-3, 0, 0);
+    let loaded = |app: &App, pos: IVec3| {
+        let map = app.world().resource::<ChunkMap>();
+        map.get(ChunkCoord::split(pos).0).is_some()
+    };
+    let mut frames = 0;
+    while !(loaded(&app, generator) && loaded(&app, center + IVec3::X * 3)) {
+        crate::streaming::finish_loads(app.world_mut());
+        app.update();
+        frames += 1;
+        assert!(frames < SETTLE_TIMEOUT_FRAMES, "the patch never loaded");
+    }
+    // Its neighbours' light too, a frame later.
+    app.update();
+    let lamp = center + IVec3::new(3, 1, 0);
+    let mut voxels = vec![(generator, block("creative_generator"))];
+    voxels.extend(line(generator + IVec3::X, center + IVec3::X * 3, wire()));
+    voxels.push((lamp, self::lamp()));
+    set(&mut app, &voxels);
+    ticks(&mut app, 20);
+    assert!(lit(&app, lamp));
+    assert_eq!(report(&app, center).consumed(), 20);
+}

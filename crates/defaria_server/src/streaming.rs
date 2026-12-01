@@ -51,7 +51,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, IoTaskPool, Task, block_on, futures::check_ready},
 };
 
-use defaria_core::streaming::{StreamingSettings, StreamingStatus, StreamingStatusSystems};
+use defaria_core::streaming::{Reach, StreamingSettings, StreamingStatus, StreamingStatusSystems};
 
 use crate::{
     block_entity::{BlockEntityChanged, BlockEntitySystems, ChunkSaver},
@@ -172,11 +172,69 @@ pub fn loader_chunk(transform: &GlobalTransform) -> IVec3 {
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChunkUnloaded(pub ChunkCoord);
 
-/// Loads the world around itself, using its [`GlobalTransform`].
-#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+/// Loads the world around itself, using its [`GlobalTransform`]: a
+/// player's, as far as [`StreamingSettings`] says, and drawn (sent to
+/// its client), or a patch of its own [`Reach`] that nobody need see,
+/// which keeps what's in it running.
+///
+/// A patch is loaded and simulated as any loaded chunk is (light, fluid,
+/// networks, machines, scripts), but drawn only where a player's loader
+/// reaches it: chunks go to a client only in its player's range. Nor
+/// does [`StreamingStatus::settled`] wait for it.
+#[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
 #[require(Transform)]
-pub struct ChunkLoader;
+pub struct ChunkLoader {
+    /// How far it loads; none for the settings' reach, as a player's
+    /// loader does (and follows them when they change).
+    pub reach: Option<Reach>,
+    /// Whether what it loads is drawn, so streaming isn't settled until
+    /// it's all loaded.
+    pub drawn: bool,
+}
+
+impl Default for ChunkLoader {
+    /// A player's: the settings' reach, drawn.
+    fn default() -> Self {
+        Self {
+            reach: None,
+            drawn: true,
+        }
+    }
+}
+
+impl ChunkLoader {
+    /// A loader of its own `reach` that isn't drawn.
+    pub fn patch(reach: Reach) -> Self {
+        Self {
+            reach: Some(reach),
+            drawn: false,
+        }
+    }
+}
+
+/// Where a loader is and what it loads, as the plan was last made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Center {
+    chunk: IVec3,
+    reach: Reach,
+    drawn: bool,
+}
+
+impl Center {
+    fn key(&self) -> ([i32; 3], [i32; 3], bool) {
+        let Reach {
+            radius,
+            above,
+            below,
+        } = self.reach;
+        (self.chunk.to_array(), [radius, above, below], self.drawn)
+    }
+
+    fn reaches(&self, chunk: IVec3, extra: i32) -> bool {
+        self.reach.reaches(chunk - self.chunk, extra)
+    }
+}
 
 /// Each player loads the world around its eyes (not its feet, so the
 /// levels above and below are counted from what it sees), with a loader
@@ -184,7 +242,7 @@ pub struct ChunkLoader;
 fn load_around_the_player(add: On<Add<Player>>, mut commands: Commands) {
     commands.spawn((
         Name::new("Chunk Loader"),
-        ChunkLoader,
+        ChunkLoader::default(),
         Transform::from_xyz(0.0, EYE_HEIGHT as f32, 0.0),
         ChildOf(add.entity),
     ));
@@ -213,8 +271,8 @@ pub struct Chunks {
     ready: Vec<(IVec3, NewChunk)>,
     /// Wanted chunks that aren't loaded or loading, furthest first.
     queue: Vec<IVec3>,
-    /// The loaders' chunks when the queue was last worked out.
-    centers: Vec<IVec3>,
+    /// The loaders when the queue was last worked out.
+    centers: Vec<Center>,
     /// Chunks out of reach left to unload on later frames.
     waiting_to_unload: usize,
     /// Chunks were spawned this frame, so their light is still to settle:
@@ -247,7 +305,7 @@ impl Chunks {
     /// Whether the chunks wanted were last worked out with a loader in
     /// `center`, so [`StreamingStatus`] covers the world around it.
     pub fn plans_around(&self, center: IVec3) -> bool {
-        self.centers.contains(&center)
+        (self.centers.iter()).any(|c| c.drawn && c.chunk == center)
     }
 
     /// Whether `chunk` is loaded, loading, or loaded and waiting to spawn.
@@ -273,20 +331,23 @@ impl LoadedChunk {
     }
 }
 
-/// Whether `chunk` is within reach of a loader in one of `centers`,
-/// `extra` chunks further out than what's loaded.
-fn wanted(centers: &[IVec3], chunk: IVec3, settings: &StreamingSettings, extra: i32) -> bool {
-    centers
-        .iter()
-        .any(|&center| settings.reaches(chunk - center, extra))
+/// Whether `chunk` is within reach of one of `centers`, `extra` chunks
+/// further out than what's loaded.
+fn wanted(centers: &[Center], chunk: IVec3, extra: i32) -> bool {
+    centers.iter().any(|center| center.reaches(chunk, extra))
+}
+
+/// Whether `chunk` is within reach of a loader that draws.
+fn drawn(centers: &[Center], chunk: IVec3) -> bool {
+    (centers.iter()).any(|center| center.drawn && center.reaches(chunk, 0))
 }
 
 /// How far a chunk is from the nearest of `centers`, for loading the
 /// nearest first.
-fn distance_squared(centers: &[IVec3], chunk: IVec3) -> i64 {
+fn distance_squared(centers: &[Center], chunk: IVec3) -> i64 {
     centers
         .iter()
-        .map(|&center| (chunk - center).as_i64vec3().length_squared())
+        .map(|center| (chunk - center.chunk).as_i64vec3().length_squared())
         .min()
         .unwrap_or(i64::MAX)
 }
@@ -380,21 +441,28 @@ fn mark_edited_chunks(
 }
 
 /// Works out which chunks to load, when a loader has moved to another
-/// chunk.
+/// chunk (or come, gone or changed its reach).
 fn plan_chunks(
-    loaders: Query<&GlobalTransform, With<ChunkLoader>>,
+    loaders: Query<(&GlobalTransform, &ChunkLoader)>,
     settings: Res<StreamingSettings>,
     mut chunks: ResMut<Chunks>,
 ) {
-    let mut centers: Vec<IVec3> = loaders.iter().map(loader_chunk).collect();
-    centers.sort_by_key(|c| c.to_array());
+    let mut centers: Vec<Center> = loaders
+        .iter()
+        .map(|(transform, loader)| Center {
+            chunk: loader_chunk(transform),
+            reach: loader.reach.unwrap_or_else(|| settings.reach()),
+            drawn: loader.drawn,
+        })
+        .collect();
+    centers.sort_by_key(Center::key);
     centers.dedup();
     if centers == chunks.centers {
         return;
     }
     chunks.centers = centers;
     let mut queue: Vec<IVec3> = (chunks.centers.iter())
-        .flat_map(|&center| settings.window(center))
+        .flat_map(|center| center.reach.window(center.chunk))
         .collect();
     queue.sort_by_key(|c| c.to_array());
     queue.dedup();
@@ -409,8 +477,8 @@ fn plan_chunks(
         centers,
         ..
     } = &mut *chunks;
-    loading.retain(|&c, _| wanted(centers, c, &settings, 0));
-    ready.retain(|(c, _)| wanted(centers, *c, &settings, 0));
+    loading.retain(|&c, _| wanted(centers, c, 0));
+    ready.retain(|(c, _)| wanted(centers, *c, 0));
 }
 
 /// Works out which chunks are saved this frame: those gone out of reach,
@@ -426,7 +494,7 @@ fn plan_saves(
         .loaded
         .keys()
         .copied()
-        .filter(|&c| !wanted(&chunks.centers, c, &settings, settings.unload_margin))
+        .filter(|&c| !wanted(&chunks.centers, c, settings.unload_margin))
         .collect();
     // Furthest first, a frame's worth: crossing a chunk border leaves a
     // whole row out of reach at once, and taking its light away all on one
@@ -570,7 +638,8 @@ fn spawn_loaded_chunks(
         );
         spawned.insert(coord);
     }
-    chunks.spawned_this_frame = !spawned.is_empty();
+    // Only what's drawn holds up settling.
+    chunks.spawned_this_frame = spawned.iter().any(|&c| drawn(&chunks.centers, c));
     let candidates: HashSet<IVec3> = spawned.iter().flat_map(|&c| around(c).chain([c])).collect();
     update_completeness(&mut commands, chunks, candidates);
 }
@@ -704,20 +773,29 @@ pub fn finish_loads(world: &mut World) {
 /// Works out [`StreamingStatus`]. Settled includes the light: chunks
 /// spawned this frame are lit across their borders next frame, and
 /// chunks unloaded this frame have queued the light they take away, so
-/// streaming isn't settled until a frame after the last of them.
+/// streaming isn't settled until a frame after the last of them. Chunks
+/// only loaders that don't draw want aren't waited for.
 fn update_status(
     chunks: Res<Chunks>,
     light: Option<Res<LightQueue>>,
     mut status: ResMut<StreamingStatus>,
 ) {
+    let centers = &chunks.centers;
+    let all_drawn = centers.iter().all(|center| center.drawn);
+    let drawn = |chunk: IVec3| all_drawn || drawn(centers, chunk);
     status.loaded_chunks = chunks.loaded.len();
-    status.settled = chunks.queue.is_empty()
+    status.undrawn_chunks = match all_drawn {
+        true => 0,
+        false => chunks.loaded.keys().filter(|&&c| !drawn(c)).count(),
+    };
+    let pending = chunks.queue.iter().copied().any(drawn)
+        || chunks.loading.keys().copied().any(drawn)
+        || chunks.ready.iter().any(|(c, _)| drawn(*c));
+    status.settled = !pending
         && chunks.waiting_to_unload == 0
-        && chunks.loading.is_empty()
-        && chunks.ready.is_empty()
         && !chunks.spawned_this_frame
-        && light.is_none_or(|light| light.is_empty())
-        && !chunks.centers.is_empty();
+        && light.is_none_or(|light| light.chunks().all(|c| !drawn(c)))
+        && centers.iter().any(|center| center.drawn);
 }
 
 #[cfg(test)]
@@ -898,7 +976,7 @@ mod tests {
                 .copied()
                 .collect()
         };
-        let distance = |c: &IVec3| distance_squared(&[center], *c);
+        let distance = |c: &IVec3| (*c - center).as_i64vec3().length_squared();
         let mut waiting = out_of_reach(&app);
         assert!(waiting.len() > 4, "{waiting:?}");
         let mut frames = 0;
@@ -1194,6 +1272,109 @@ mod tests {
         // Back up: shaded again.
         move_loader(&mut app, Vec3::new(8.0, 20.5 * 16.0, 8.0));
         assert!(sky(&app) < MAX_LIGHT);
+    }
+
+    /// The chunks a patch loader of reach 1 in chunk `center` loads: 5
+    /// columns, 3 chunks tall.
+    fn patch(center: IVec3) -> HashSet<IVec3> {
+        Reach::round(1).window(center).collect()
+    }
+
+    fn spawn_patch(app: &mut App, center: IVec3) -> Entity {
+        let at = (center * 16 + 8).as_vec3();
+        app.world_mut()
+            .spawn((
+                ChunkLoader::patch(Reach::round(1)),
+                Transform::from_translation(at),
+                // Where it is from the first frame, not at the origin.
+                GlobalTransform::from_translation(at),
+            ))
+            .id()
+    }
+
+    /// Steps the app until every chunk of `chunks` has loaded.
+    fn load_all(app: &mut App, chunks: &HashSet<IVec3>) {
+        for _ in 0..SETTLE_TIMEOUT_FRAMES {
+            finish_loads(app.world_mut());
+            app.update();
+            if loaded(app).is_superset(chunks) {
+                return;
+            }
+        }
+        panic!("never loaded");
+    }
+
+    fn status(app: &App) -> StreamingStatus {
+        app.world().resource::<StreamingStatus>().clone()
+    }
+
+    /// A loader of its own reach far from the player's loads just that
+    /// patch, counted apart as undrawn, and streaming stays settled
+    /// while the patch loads, spawns and lights: only what's drawn is
+    /// waited for.
+    #[test]
+    fn a_patch_loads_its_own_reach_undrawn_without_holding_up_settling() {
+        let home = IVec3::new(0, 2, 0);
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        let far = IVec3::new(100, 2, -30);
+        spawn_patch(&mut app, far);
+        // Every frame while the patch is queued, loaded, spawned and lit.
+        let mut frames = 0;
+        while !loaded(&app).is_superset(&patch(far)) {
+            finish_loads(app.world_mut());
+            app.update();
+            assert!(status(&app).settled, "waited for the patch");
+            frames += 1;
+            assert!(frames < SETTLE_TIMEOUT_FRAMES, "never loaded");
+        }
+        for _ in 0..3 {
+            app.update();
+            assert!(status(&app).settled, "waited for the patch's light");
+        }
+        let all: HashSet<IVec3> = cylinder(home, 0).union(&patch(far)).copied().collect();
+        assert_eq!(loaded(&app), all);
+        let status = status(&app);
+        assert_eq!(status.undrawn_chunks, 15);
+        assert_eq!(status.loaded_chunks, 29 * 5 + 15);
+    }
+
+    /// A chunk stays loaded while any loader reaches it (with its margin),
+    /// and unloads once none does.
+    #[test]
+    fn a_chunk_unloads_only_once_no_loader_reaches_it() {
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        // On the edge of the player's reach, partly beyond it.
+        let edge = IVec3::new(3, 2, 0);
+        let loader = spawn_patch(&mut app, edge);
+        load_all(&mut app, &patch(edge));
+        let before = loaded(&app);
+        // The player goes far away: what the patch reaches stays, with
+        // what was loaded within its margin.
+        let away = Vec3::new(8.0 + 40.0 * 16.0, 40.0, 8.0);
+        move_loader(&mut app, away);
+        let kept: HashSet<IVec3> = before
+            .into_iter()
+            .filter(|&c| Reach::round(1).reaches(c - edge, settings().unload_margin))
+            .chain(patch(edge))
+            .chain(cylinder(IVec3::new(40, 2, 0), 0))
+            .collect();
+        let got = loaded(&app);
+        assert_eq!(
+            got.difference(&kept).collect::<Vec<_>>(),
+            Vec::<&IVec3>::new(),
+            "extra"
+        );
+        assert_eq!(
+            kept.difference(&got).collect::<Vec<_>>(),
+            Vec::<&IVec3>::new(),
+            "missing"
+        );
+        assert!(status(&app).undrawn_chunks > 0);
+        // The patch goes too: only the player's chunks are left.
+        app.world_mut().despawn(loader);
+        settle(&mut app);
+        assert_eq!(loaded(&app), cylinder(IVec3::new(40, 2, 0), 0));
+        assert_eq!(status(&app).undrawn_chunks, 0);
     }
 
     /// The local player's loader is at its eyes, not its feet, so the

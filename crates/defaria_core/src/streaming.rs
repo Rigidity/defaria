@@ -57,28 +57,26 @@ impl StreamingSettings {
             .max(waiting.div_ceil(self.unload_frames.max(1)))
     }
 
-    /// Whether a chunk `offset` from a loader's chunk is within reach,
-    /// `extra` chunks further out than what's loaded.
-    pub fn reaches(&self, offset: IVec3, extra: i32) -> bool {
-        // In i64: a long jump makes the offset too big to square in i32.
-        let radius = (self.radius + extra) as i64;
-        let (x, z) = (offset.x as i64, offset.z as i64);
-        x * x + z * z <= radius * radius
-            && (-self.below - extra..=self.above + extra).contains(&offset.y)
+    /// What a player's loader reaches: the settings' radius, above and
+    /// below.
+    pub fn reach(&self) -> Reach {
+        Reach {
+            radius: self.radius,
+            above: self.above,
+            below: self.below,
+        }
     }
 
-    /// The chunks a loader in chunk `center` loads: its window, without
-    /// the margin chunks stay loaded in once it moves on.
-    pub fn window(&self, center: IVec3) -> impl Iterator<Item = IVec3> + '_ {
-        let (radius, levels) = (self.radius, -self.below..=self.above);
-        (-radius..=radius)
-            .flat_map(move |x| {
-                let levels = levels.clone();
-                (-radius..=radius)
-                    .flat_map(move |z| levels.clone().map(move |y| IVec3::new(x, y, z)))
-            })
-            .filter(|&offset| self.reaches(offset, 0))
-            .map(move |offset| center + offset)
+    /// Whether a chunk `offset` from a player's loader's chunk is within
+    /// reach, `extra` chunks further out than what's loaded.
+    pub fn reaches(&self, offset: IVec3, extra: i32) -> bool {
+        self.reach().reaches(offset, extra)
+    }
+
+    /// The chunks a player's loader in chunk `center` loads (see
+    /// [`Reach::window`]).
+    pub fn window(&self, center: IVec3) -> impl Iterator<Item = IVec3> + use<> {
+        self.reach().window(center)
     }
 
     /// Whether a chunk `offset` from a loader's chunk is one chunk in from
@@ -100,7 +98,52 @@ impl StreamingSettings {
     }
 }
 
-/// Whether everything the loaders want is loaded and lit (and drawn, where the
+/// How far around its chunk a loader loads: a cylinder of chunks,
+/// `radius` chunks sideways (a circle), `above` chunks up and `below`
+/// down.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Reach {
+    pub radius: i32,
+    pub above: i32,
+    pub below: i32,
+}
+
+impl Reach {
+    /// `radius` chunks every way: sideways, up and down.
+    pub fn round(radius: i32) -> Self {
+        Self {
+            radius,
+            above: radius,
+            below: radius,
+        }
+    }
+
+    /// Whether a chunk `offset` from the loader's chunk is within reach,
+    /// `extra` chunks further out than what's loaded.
+    pub fn reaches(&self, offset: IVec3, extra: i32) -> bool {
+        // In i64: a long jump makes the offset too big to square in i32.
+        let radius = (self.radius + extra) as i64;
+        let (x, z) = (offset.x as i64, offset.z as i64);
+        x * x + z * z <= radius * radius
+            && (-self.below - extra..=self.above + extra).contains(&offset.y)
+    }
+
+    /// The chunks a loader in chunk `center` loads: its window, without
+    /// the margin chunks stay loaded in once it moves on.
+    pub fn window(self, center: IVec3) -> impl Iterator<Item = IVec3> {
+        let (radius, levels) = (self.radius, -self.below..=self.above);
+        (-radius..=radius)
+            .flat_map(move |x| {
+                let levels = levels.clone();
+                (-radius..=radius)
+                    .flat_map(move |z| levels.clone().map(move |y| IVec3::new(x, y, z)))
+            })
+            .filter(move |&offset| self.reaches(offset, 0))
+            .map(move |offset| center + offset)
+    }
+}
+
+/// Whether everything the loaders that draw want is loaded and lit (and drawn, where the
 /// chunks are drawn: drawing unsettles it after [`StreamingStatusSystems`]
 /// while chunks wait for their meshes), and what they don't want (past
 /// the margin) unloaded.
@@ -108,7 +151,13 @@ impl StreamingSettings {
 #[reflect(Resource)]
 pub struct StreamingStatus {
     pub settled: bool,
+    /// Every loaded chunk, drawn or not.
     pub loaded_chunks: usize,
+    /// Of those, the ones only loaders that don't draw reach (chunk
+    /// loaders keeping machines running), which are never drawn, so
+    /// [`Self::settled`] doesn't wait for them. Only the server counts
+    /// these; the client has only what it draws.
+    pub undrawn_chunks: usize,
 }
 
 /// Give up if the world hasn't finished loading this many frames into a
