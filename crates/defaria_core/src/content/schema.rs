@@ -1596,6 +1596,7 @@ pub enum FeatureDef {
 #[serde(deny_unknown_fields)]
 pub struct StructureFeatureDef {
     /// The structure.
+    #[schemars(extend("x-ref" = "structures"))]
     pub structure: String,
     /// How many of its layers go below the ground: 0 stands it on top.
     #[serde(default)]
