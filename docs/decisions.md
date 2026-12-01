@@ -3,6 +3,81 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Machines alone catch up on missed time, by their own rules, for an hour at most; the world doesn't (2026-12-01)
+
+**Context.** A machine whose chunk unloads stops, and starts again where
+it was when the chunk loads (#123). With the world's clock and each
+chunk's last-simulated time (#128), a machine can make up the time it
+missed when its chunk loads, so a far furnace without a chunk loader
+still has its ingots when the player comes back (#129). #129 left open
+what catches up, what networked machines do, the cap, and how scripted
+machines take part; these are provisional, for the user to confirm.
+
+**Decision.**
+
+- *What catches up: machines alone, on what they hold.* A chunk loaded
+  behind the world's time (`SimulatedUntil`) catches its machines up the
+  frame after it spawns (`catch_up.rs`), replaying the missed network
+  ticks with the rules they run by while loaded, a tick at a time: a
+  recipe machine runs its recipes on its inputs, tanks and own buffer
+  (`recipe::step`), a generator (`generate`) fills its buffer, and a
+  machine that uses energy pays from it. So it comes back exactly as if
+  it had run loaded (tested against a loaded run). A recipe that can't
+  go on is only tried again once its energy changes, and a machine with
+  nothing left to do stops early, so a machine that ran out of ore costs
+  little whatever it missed.
+- *Networked machines don't catch up at all*: a machine joined to a
+  network on any face resumes where it was. What it would have been
+  given or taken depends on other chunks, which may not have run (or
+  caught up) either. The other way, catching up a machine only once
+  every chunk of its networks has loaded (or is remembered, #127) and
+  missed the same time, and then running the network's solver for the
+  missed ticks too, would let a far powered factory make its goods; it
+  needs the networks to catch up as a whole, in an order, which is a
+  design of its own.
+- *A cap of an hour of game time* (`CatchUpSettings::max_seconds`), so a
+  chunk loaded after weeks doesn't stall a frame or flood a machine's
+  outputs. A machine busy the whole hour replays 72,000 ticks; one that
+  runs dry stops when it does.
+- *Scripted machines only through `on_catch_up(m, seconds)`*: a machine
+  whose script acts over time (defines `on_tick`, `on_recipe_finished`
+  or `on_catch_up`) doesn't run its recipes or energy for the missed
+  time; its script's `on_catch_up` is handed the missed seconds
+  (capped), under a block hook's budget, and without it the machine
+  resumes unchanged. The engine can't guess what a script would have
+  done (#118). A script with only block hooks (`on_use`, say) has
+  nothing to guess, so its machine catches up as any does.
+- *Not pumps, outlets or item sources*: they act on the world or make
+  items from nothing.
+- *The world doesn't catch up*: fluid doesn't flow, plants don't get
+  their random ticks, and scheduled ticks run once (see "Scheduled ticks
+  don't catch up"), however long a chunk was unloaded. Making up random
+  ticks or flow would mean simulating a chunk for the missed time, which
+  is what a chunk loader is for.
+
+**What's wrong with it.** A networked base far away still stops, which
+is the common case for anything powered: only machines with their own
+buffer and inputs catch up, so in practice the furnace that runs on a
+full battery, or a combustion generator with its fuel. Catching up
+happens in one frame per chunk, so a chunk with many busy machines
+loaded after an hour can cost a noticeable frame (72,000 recipe steps a
+machine at most). Rates that aren't a multiple of 20 a second are
+shared out from the start of a second, not where the clock was, so a
+part second can differ from a loaded run by a joule. A chunk that
+unloads again before its turn catches up at once, possibly before its
+networks were known. Outputs by chance are rolled from the shared drop
+generator, so they don't repeat what a loaded run would have rolled.
+
+**What should replace it.** Networks catching up as a whole once all of
+their chunks are known, if far bases need it; spreading catch-up over
+frames if a chunk's shows in frame times; and a closed form per recipe
+(as many recipes as the inputs and energy allow, at once) instead of
+replaying ticks, if replaying shows.
+
+**When to revisit.** When players build far powered bases without
+loaders, if catch-up shows in frame times, and with the machine script
+API settling (#118).
+
 ## Networks remember their conduits in unloaded chunks, saved in one file (2026-12-01)
 
 **Context.** Chunk loaders (#125, #126) keep compact bases running, but
@@ -201,11 +276,13 @@ world stops where nobody is. A script can work it out itself
 (`world.time().ticks` against when it last ran, kept in `block.data`),
 but only blocks with a block entity have `data`.
 
-**What should replace it.** Whatever #129 decides for machines catching
-up: likely `on_scheduled` handed how late it is, or a hook of its own
-for catching up, under the same cap.
+**What should replace it.** #129 gave machines a hook of their own,
+`on_catch_up(m, seconds)`, under an hour's cap; blocks with scheduled
+ticks that aren't machines could get the same, or `on_scheduled` could
+be handed how late it is.
 
-**When to revisit.** With #129.
+**When to revisit.** When a block that isn't a machine needs to make up
+time.
 
 ## Health is the first stat; dying keeps everything (2026-11-30)
 

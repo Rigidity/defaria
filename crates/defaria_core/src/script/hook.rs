@@ -22,6 +22,8 @@ pub const ON_SCHEDULED: &str = "on_scheduled";
 pub const ON_TICK: &str = "on_tick";
 /// A recipe machine finished a recipe.
 pub const ON_RECIPE_FINISHED: &str = "on_recipe_finished";
+/// A machine's chunk loaded after missing time: it's handed the seconds.
+pub const ON_CATCH_UP: &str = "on_catch_up";
 /// A player joined (a mod's main script's, on the server).
 pub const ON_PLAYER_JOINED: &str = "on_player_joined";
 /// A player left (a main script's).
@@ -52,6 +54,7 @@ pub const ALL: &[&str] = &[
     ON_SCHEDULED,
     ON_TICK,
     ON_RECIPE_FINISHED,
+    ON_CATCH_UP,
     ON_PLAYER_JOINED,
     ON_PLAYER_LEFT,
     ON_PLAYER_DIED,

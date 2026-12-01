@@ -329,6 +329,7 @@ every [block hook](#block-and-item-hooks), and two of its own:
 |---|---|
 | `on_tick(m, dt)` | Every network tick, 20 times a second, `dt` (0.05) the tick's length in seconds. Machines' ticks are spread over the frames between network ticks (by position), so some run on the network tick, after the networks moved things, and some a frame or two later. Not while any network on its ports is frozen (it reaches into a chunk that isn't loaded), as the solvers skip those too. |
 | `on_recipe_finished(m, recipe)` | A recipe machine finished a recipe: its outputs went in. `recipe` is `{ id, tags, ticks, energy }` (`tags` a list of the recipe's tags), `energy` the joules it used (negative for a generator's recipe, which makes them). |
+| `on_catch_up(m, seconds)` | The machine's chunk loaded after being unloaded for `seconds` of the world's time (at most an hour's), and the machine is on no network. A scripted machine doesn't catch up on its own (its recipes don't run for the missed time either): this is its chance to make up what it would have done, or it resumes where it was. Called once, the frame after its chunk loads, with a block hook's budget shared between the machines catching up that frame (the rest wait for the next). |
 
 They run after the network solvers and the recipe machines on the same
 tick, so a script sees what the tick moved, and what it makes or moves

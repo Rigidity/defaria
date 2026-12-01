@@ -40,8 +40,8 @@ use defaria_core::{
     script::{
         Caller, ScriptRuntime, ScriptsReloaded,
         hook::{
-            ON_BROKEN, ON_NEIGHBOUR_CHANGED, ON_PLACED, ON_RANDOM_TICK, ON_RECIPE_FINISHED,
-            ON_SCHEDULED, ON_TICK, ON_USE,
+            ON_BROKEN, ON_CATCH_UP, ON_NEIGHBOUR_CHANGED, ON_PLACED, ON_RANDOM_TICK,
+            ON_RECIPE_FINISHED, ON_SCHEDULED, ON_TICK, ON_USE,
         },
     },
     world::{Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, VoxelChanged},
@@ -164,6 +164,7 @@ pub struct BlockHooks {
     /// Machines' hooks (see `script::machine`).
     pub tick: bool,
     pub recipe_finished: bool,
+    pub catch_up: bool,
 }
 
 impl BlockHooks {
@@ -177,6 +178,7 @@ impl BlockHooks {
             ON_SCHEDULED => self.scheduled,
             ON_TICK => self.tick,
             ON_RECIPE_FINISHED => self.recipe_finished,
+            ON_CATCH_UP => self.catch_up,
             _ => false,
         }
     }
@@ -241,6 +243,7 @@ impl ScriptIndex {
                     scheduled: runtime.has_hook(script, ON_SCHEDULED),
                     tick: runtime.has_hook(script, ON_TICK),
                     recipe_finished: runtime.has_hook(script, ON_RECIPE_FINISHED),
+                    catch_up: runtime.has_hook(script, ON_CATCH_UP),
                 })
             })
             .collect();

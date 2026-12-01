@@ -536,7 +536,7 @@ fn plan_chunks(
 
 /// Works out which chunks are saved this frame: those gone out of reach,
 /// which unload, and the edited ones if an autosave is due.
-fn plan_saves(
+pub(crate) fn plan_saves(
     time: Res<Time>,
     settings: Res<StreamingSettings>,
     mut chunks: ResMut<Chunks>,

@@ -8,6 +8,7 @@
 
 pub mod block_edit;
 pub mod block_entity;
+pub mod catch_up;
 pub mod chat;
 pub mod command;
 pub mod connections;

@@ -1,0 +1,33 @@
+# Machines catch up on the time their chunk was unloaded: a combustion
+# generator on its own, on no network, with logs in its fuel slot, burns
+# them into its own buffer. The camera flies away (its chunk unloads),
+# the world's time moves on, and when the camera comes back the
+# generator has run as it would have in that time (at most an hour of
+# it): its buffer filled, and it stopped burning, as it does when full,
+# with logs left. `inspect` shows its slots and energy before and after.
+# Run: cargo headless scenarios/catch-up.txt (CI: --radius 4)
+mods test-mods                                            # the engine's test content
+camera 24 46 34 0 -25
+settle
+wait 5
+fill 20 39 22 28 39 28 stone
+fill 20 40 22 28 44 28 air
+fill 24 40 24 24 40 24 combustion_generator[facing=south]
+wait 2                                                    # its block entity
+put 24 40 24 fuel 4 log
+wait 10
+inspect Slots                                             # burning the first log
+inspect EnergyBuffer
+time                                                      # the time it left
+camera 24 1000 2000 0 -25                                 # far away: its chunk unloads
+settle
+wait 30
+time set midnight                                         # hours later
+camera 24 46 34 0 -25                                     # back
+settle
+wait 5
+time
+inspect Slots                                             # logs left: it stopped once full
+inspect EnergyBuffer                                      # its buffer full, 10000 J
+screenshot target/scenarios/catch-up/back.png
+wait 1

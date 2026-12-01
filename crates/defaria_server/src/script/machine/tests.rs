@@ -147,6 +147,21 @@ function on_recipe_finished(m, recipe)
 end
 "#;
 
+const CHARGER: &str = r#"
+-- Only a block hook: it doesn't act over time, so its machine catches up.
+function on_use(m)
+    m.data.used += 1
+end
+"#;
+
+const CATCHER: &str = r#"
+-- Hears how long it was away.
+function on_catch_up(m, seconds)
+    m.data.seconds = seconds
+    m.data.calls += 1
+end
+"#;
+
 fn machine_file(script: &str, machine: &str, data: &str) -> String {
     format!(
         r#"{{ model: "fixture:cube", textures: {{ all: "fixture:lamp" }}, script: "{script}",
@@ -188,7 +203,21 @@ fn mods() -> Vec<ModFiles> {
         ),
         "done: 0, back: 0",
     );
+    let catcher = machine_file(
+        "catcher",
+        "energy: { capacity: 100 }",
+        "seconds: 0, calls: 0",
+    );
+    let charger = machine_file(
+        "charger",
+        "energy: { capacity: 1000, generate: 100 }",
+        "used: 0",
+    );
     test_mods(&[
+        ("blocks/charger.json5", &charger),
+        ("scripts/charger.luau", CHARGER),
+        ("blocks/catcher.json5", &catcher),
+        ("scripts/catcher.luau", CATCHER),
         ("blocks/counter.json5", &counter),
         ("blocks/thief.json5", &thief),
         ("blocks/forger.json5", &forger),
@@ -252,7 +281,9 @@ fn app() -> App {
             RecipePlugin,
             ScriptPlugin,
             MachineScriptPlugin,
-        ));
+            crate::catch_up::CatchUpPlugin,
+        ))
+        .init_resource::<defaria_core::day::WorldTime>();
     spawn(&mut app, IVec3::ZERO, Chunk::default());
     app.update();
     app
@@ -816,4 +847,56 @@ fn the_recipe_hook_queue_is_capped() {
     }
     assert_eq!(pending.hooks.len(), MAX_WAITING);
     assert!(pending.dropping.dropping());
+}
+
+/// A scripted machine whose script acts over time catches up only
+/// through its script: one whose script defines `on_catch_up` is handed
+/// the seconds its chunk missed, once; one whose script doesn't (the
+/// counter) resumes unchanged. One with only block hooks catches up as
+/// any machine does.
+#[test]
+fn scripted_machines_catch_up_only_through_on_catch_up() {
+    let mut app = app();
+    let (catcher, counter, charger) = (v(2, 4, 4), v(6, 4, 4), v(10, 4, 4));
+    set(
+        &mut app,
+        &[
+            (catcher, block("test:catcher")),
+            (counter, block("test:counter")),
+            (charger, block("test:charger")),
+        ],
+    );
+    ticks(&mut app, 3);
+    let counted = int(&app, counter, "ticks");
+    // Time stands still while it catches up, so nothing else runs.
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        Duration::ZERO,
+    ));
+    app.update();
+    app.world_mut()
+        .resource_mut::<defaria_core::day::WorldTime>()
+        .ticks = 10_000;
+    let chunk = app
+        .world()
+        .resource::<ChunkMap>()
+        .get(ChunkCoord(IVec3::ZERO))
+        .unwrap();
+    // 90 seconds behind.
+    app.world_mut()
+        .entity_mut(chunk)
+        .insert(crate::streaming::SimulatedUntil(10_000 - 1_800));
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(int(&app, catcher, "calls"), 1);
+    assert_eq!(int(&app, catcher, "seconds"), 90);
+    assert_eq!(int(&app, counter, "ticks"), counted);
+    // A script with only block hooks doesn't stop its machine catching
+    // up: 90 seconds of 100 W fill its buffer.
+    let energy = app
+        .world()
+        .get::<EnergyBuffer>(entity(&app, charger))
+        .copied()
+        .unwrap();
+    assert_eq!(energy.stored, energy.capacity);
 }
