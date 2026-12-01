@@ -1314,9 +1314,29 @@ pub struct StatDef {
     /// drains it, positive brings it back. Default 0.
     #[serde(default)]
     pub rate: f32,
+    /// How much more it changes for what the player does, in survival.
+    /// Default nothing.
+    #[serde(default)]
+    pub activity: ActivityDef,
     /// What happens while it's at none. Default nothing.
     #[serde(default)]
     pub at_none: Option<AtNoneDef>,
+}
+
+/// How much a stat changes for what a player does, beside its `rate`:
+/// negative drains it. Each is 0 unless given.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityDef {
+    /// Each second sprinting.
+    #[serde(default)]
+    pub sprinting: f32,
+    /// Each jump.
+    #[serde(default)]
+    pub jumping: f32,
+    /// Each second mining a block.
+    #[serde(default)]
+    pub mining: f32,
 }
 
 /// What a stat at none does to the player.

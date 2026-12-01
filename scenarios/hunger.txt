@@ -1,0 +1,25 @@
+# Hunger: a stat the test mods define (`stats/hunger.json5`). It drains
+# slowly, faster jumping; at none the player starves, losing a health a
+# second, which the bars above the hotbar show.
+# Run: cargo headless scenarios/hunger.txt
+mods test-mods                   # the engine's test content
+camera 41.5 102.62 41.5 0 -20    # on the platform
+wait 5
+fill 36 100 36 46 100 46 stone   # a platform in the air, its top at 101
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 60
+stat hunger 40
+wait 2
+hold Space 180                   # three seconds of jumping
+wait 10
+stat hunger                      # below 40: 0.05 a second, 0.15 a jump
+screenshot target/scenarios/hunger/0-hungry.png
+wait 1
+stat hunger 0
+wait 360                         # six seconds starving
+stat hunger                      # none
+health                           # about 94, a health a second
+screenshot target/scenarios/hunger/1-starving.png

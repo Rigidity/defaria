@@ -151,3 +151,42 @@ fn a_new_survival_player_starts_on_the_ground() {
     assert!(body.position.xz().distance(start.xz()) < 1.0);
     assert!(body.position.y < start.y - 10.0, "{}", body.position);
 }
+
+/// The test mods' hunger (`stats/`) through the whole game: jumping on a
+/// platform in survival costs it, more than standing does, and the
+/// client is told.
+#[test]
+fn jumping_makes_a_player_hungry() {
+    let mut app = test_game(Script::parse("camera 41.5 102.62 41.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 36 100 36 46 100 46 stone\nwait 2\nhold MouseLeft 1  # lock the cursor\n\
+         wait 1\nhold KeyC 1\nwait 60\nstat hunger 50\nwait 2",
+    );
+    let hunger = |app: &mut App| {
+        let world = server(app);
+        let mut players = world.query_filtered::<&Stats, With<Player>>();
+        players
+            .single(world)
+            .unwrap()
+            .get("fixture:hunger")
+            .unwrap()
+            .value
+    };
+    run_more(&mut app, "wait 120");
+    let idle = 50.0 - hunger(&mut app);
+    assert!((0.05..=0.15).contains(&idle), "standing: {idle}");
+    let before = hunger(&mut app);
+    run_more(&mut app, "hold Space 120\nwait 70");
+    let jumping = before - hunger(&mut app);
+    // At least two jumps' worth (0.15 each) beside the 0.1 standing.
+    assert!(jumping >= idle + 0.3 - 1e-3, "jumping: {jumping}");
+    // Each jump once: about four in two seconds, not one a step.
+    assert!(jumping <= idle + 6.0 * 0.15, "jumping: {jumping}");
+    let mut players = app
+        .world_mut()
+        .query_filtered::<&Stats, With<LocalPlayer>>();
+    let told = players.single(app.world()).unwrap().get("fixture:hunger");
+    assert_eq!(told.map(|stat| stat.value), Some(hunger(&mut app)));
+}

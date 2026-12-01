@@ -2192,6 +2192,7 @@ with the player.
   color: "#c8873a",
   order: 1,
   rate: -0.05,
+  activity: { sprinting: -0.1, jumping: -0.15, mining: -0.05 },
   at_none: { damage: 1, death: "{player} starved" },
 }
 ```
@@ -2205,6 +2206,10 @@ with the player.
 - `rate`: how much it changes a second on its own, in survival:
   negative drains it, positive brings it back. Default 0. It changes
   once a second, a second's worth at a time.
+- `activity`: how much more it changes for what the player does, in
+  survival, beside `rate`: `sprinting` each second sprinting (and
+  moving), `jumping` each jump, `mining` each second mining a block.
+  Negative drains it. Each is 0 unless given.
 - `at_none`: what happens while it's at none: `damage` is the health it
   takes a second (which, like any hurt, stops health coming back for a
   while), and `death` what everyone is told if that kills the player,
