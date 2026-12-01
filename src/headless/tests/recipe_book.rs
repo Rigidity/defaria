@@ -122,9 +122,10 @@ fn the_book_searches() {
     assert!(open(&mut app));
 }
 
-/// Using the Carpenter's Notes in hand teaches splitting planks, which
-/// joins the book marked new and can be crafted; using them again says
-/// there's nothing new.
+/// Using the Carpenter's Notes in hand teaches splitting planks (which
+/// carrying logs doesn't), which joins the book marked new; using them
+/// again says there's nothing new, and they're kept. In creative it
+/// teaches nothing.
 #[test]
 fn analysing_notes_teaches_their_recipes() {
     use defaria_client::{chat::ChatLog, inventory_screen::crafting::KnownByServer};
@@ -148,7 +149,15 @@ fn analysing_notes_teaches_their_recipes() {
         "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 3\n\
          give carpenters_notes 1\nhotbar 1 carpenters_notes\nwait 3",
     );
+    // The kit has logs: planks are known, splitting them isn't.
+    assert!(known(&app).contains("fixture:planks[wood=fixture:oak]"));
     assert!(!known(&app).contains(split), "hidden: logs don't teach it");
+    // In creative, nothing.
+    run_more(
+        &mut app,
+        "hold KeyC 1\nwait 2\nhold MouseRight 1\nwait 4\nhold KeyC 1\nwait 3",
+    );
+    assert!(!known(&app).contains(split));
     run_more(&mut app, "hold MouseRight 1\nwait 4");
     assert!(known(&app).contains(split), "{:?}", known(&app));
     let said = |app: &App| -> Vec<String> {
@@ -173,6 +182,16 @@ fn analysing_notes_teaches_their_recipes() {
             .any(|line| line == "Nothing new to learn from the Carpenter's Notes")
     );
     // Kept, and the book has it, new.
+    let notes = defaria_core::content::fixture()
+        .default_item("fixture:carpenters_notes")
+        .unwrap();
+    let kept = {
+        let server = crate::headless::server(&mut app);
+        let mut players =
+            server.query_filtered::<&defaria_core::inventory::Inventory, With<defaria_core::player::Player>>();
+        players.single(server).unwrap().count(notes)
+    };
+    assert_eq!(kept, 1);
     run_more(&mut app, "hold KeyR 1\nwait 3");
     let book = rows(&mut app);
     let row = book

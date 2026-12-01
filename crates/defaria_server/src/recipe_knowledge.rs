@@ -4,8 +4,10 @@
 //!
 //! Analysing an item teaches the recipes it names in `teaches`: using it
 //! (right click) with it in hand learns them, saying in chat what was
-//! learned, or that there's nothing new. The item is kept. It's a step of
-//! a use ([`UseStep::Item`]), after every block's.
+//! learned, or that there's nothing new; in creative, nothing. The item
+//! is kept. It's a step of a use ([`UseStep::Item`]), after every
+//! block's; an item that teaches does nothing else on use (content checks
+//! it has no script, food, action or block).
 
 use bevy::prelude::*;
 
@@ -94,7 +96,8 @@ fn analyse_items(
         let Some(def) = content.item_of(item).filter(|def| !def.teaches.is_empty()) else {
             continue;
         };
-        // In survival, only one they have.
+        // Creative knows every recipe, and what it learns would stay for
+        // survival: it learns nothing. In survival, only one they have.
         let creative = mode.is_some_and(|mode| mode.is_creative());
         if !creative && inventory.count(item) == 0 {
             continue;
@@ -105,7 +108,9 @@ fn analyse_items(
             .cloned()
             .collect();
         let name = content.item_name(item).unwrap_or_default();
-        let text = if new.is_empty() {
+        let text = if creative {
+            "Analysing teaches nothing in creative, which knows every recipe".to_owned()
+        } else if new.is_empty() {
             format!("Nothing new to learn from the {name}")
         } else {
             let names = learned_names(&content, &new);
@@ -125,7 +130,7 @@ fn analyse_items(
 /// What the recipes `ids` make, a recipe file at a time: its first
 /// combination's first item output (or what a repair mends), and how
 /// many more combinations there are.
-pub fn learned_names(content: &Content, ids: &[String]) -> Vec<String> {
+fn learned_names(content: &Content, ids: &[String]) -> Vec<String> {
     let mut files: Vec<(&str, ItemState, usize)> = Vec::new();
     for recipe in ids.iter().filter_map(|id| content.recipe(id)) {
         let item = (recipe.item_outputs().next().map(|output| output.item))

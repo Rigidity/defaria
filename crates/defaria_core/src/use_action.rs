@@ -68,7 +68,9 @@ pub enum UseStep {
     /// A machine's screen opens (`machine::screen`), or a gravestone
     /// gives back what it holds (`grave`).
     Screen,
-    /// An item whose script has `on_use` (`script::using`).
+    /// An item whose script has `on_use` (`script::using`), or one that
+    /// teaches recipes, analysed (`recipe_knowledge`); an item is never
+    /// both.
     Item,
     /// Food in hand starts being eaten (`food`), while the player could
     /// eat it.
