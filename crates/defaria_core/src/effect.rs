@@ -1,6 +1,6 @@
 //! Things the server shows clients happening at a place, which change
 //! nothing but how the world looks (and later sounds): a block broken, a
-//! block placed. The server writes a [`BlockEffect`] where gameplay does
+//! block placed, a mod's particle effect (a reaction's steam). The server writes a [`BlockEffect`] where gameplay does
 //! the thing, and sends it to the clients that have its chunk
 //! ([`ServerMessage::BlockEffect`](crate::net::ServerMessage::BlockEffect));
 //! each client shows it (`defaria_client::particles`).
@@ -25,4 +25,16 @@ pub enum BlockEffectKind {
     Broken,
     /// A player placed it: a puff around it.
     Placed,
+}
+
+/// A mod's particle effect ([`Content::particles`](crate::content::Content::particles))
+/// shown at a place: written where it happens (a reaction), and sent to
+/// the clients that have the chunk
+/// ([`ServerMessage::Particles`](crate::net::ServerMessage::Particles)).
+#[derive(Message, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ParticlesAt {
+    /// The middle of where it shows.
+    pub at: Vec3,
+    /// Which effect, by its index in `Content::particles`.
+    pub effect: u32,
 }

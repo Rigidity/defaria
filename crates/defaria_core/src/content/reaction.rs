@@ -21,6 +21,9 @@ pub struct Reaction {
     /// How much of `with`'s voxel it uses up for each block of `fluid`, in
     /// thousandths.
     pub uses: u16,
+    /// The particle effect shown where they meet, as an index into
+    /// [`Content::particles`].
+    pub particles: Option<usize>,
 }
 
 /// Bakes a reaction from mod `namespace`.
@@ -62,8 +65,22 @@ pub fn bake_reaction(
     if makes.is_air() || content.state(makes).is_fluid() {
         return Err(format!("`makes`: `{makes_id}` isn't a solid block"));
     }
+    let particles = match &def.particles {
+        Some(reference) => {
+            let id = qualify(reference, namespace)?;
+            Some(
+                content
+                    .particle_index
+                    .get(&id)
+                    .copied()
+                    .ok_or_else(|| format!("`particles`: no particle effect `{id}`"))?,
+            )
+        }
+        None => None,
+    };
     Ok(Reaction {
         id: id.into(),
+        particles,
         fluid,
         with,
         makes,
@@ -127,6 +144,7 @@ mod tests {
             makes: makes.into(),
             at_least,
             uses,
+            particles: None,
         }
     }
 
@@ -149,6 +167,13 @@ mod tests {
             (def("lava", "nothing", "stone", 0.5, 0.25), "no block"),
             (def("lava", "water", "stone", 1.5, 0.25), "`at_least`"),
             (def("lava", "water", "stone", 0.5, -1.0), "`uses`"),
+            (
+                ReactionDef {
+                    particles: Some("smoke".into()),
+                    ..def("lava", "water", "stone", 0.5, 0.25)
+                },
+                "no particle effect `fixture:smoke`",
+            ),
         ] {
             let error = bake(bad.clone()).unwrap_err();
             assert!(error.contains(says), "{bad:?}: {error}");

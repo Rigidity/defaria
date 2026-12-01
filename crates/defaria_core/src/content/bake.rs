@@ -92,6 +92,7 @@ struct Defs {
     recipes: Vec<Def<RecipeDef>>,
     reactions: Vec<Def<ReactionDef>>,
     structures: Vec<Def<StructureDef>>,
+    particles: Vec<Def<ParticlesDef>>,
     features: Vec<Def<FeatureDef>>,
     planets: Vec<Def<PlanetDef>>,
     kits: Vec<Def<KitDef>>,
@@ -239,6 +240,8 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         networks: Vec::new(),
         recipes: Vec::new(),
         reactions: Vec::new(),
+        particles: Vec::new(),
+        particle_index: HashMap::new(),
         features: BTreeMap::new(),
         structures: BTreeMap::new(),
         planets: Vec::new(),
@@ -389,6 +392,17 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                 &def.file,
                 bake_machine_items(machine, index, &def.namespace, &mut content),
             );
+        }
+    }
+    for def in &defs.particles {
+        match super::particles::bake_particles(&def.id, &def.def) {
+            Ok(effect) => {
+                content
+                    .particle_index
+                    .insert(def.id.clone(), content.particles.len());
+                content.particles.push(effect);
+            }
+            Err(error) => report(&def.file, Err(error)),
         }
     }
     for def in &defs.reactions {

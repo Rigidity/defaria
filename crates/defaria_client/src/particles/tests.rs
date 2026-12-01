@@ -177,3 +177,50 @@ fn particles_in_a_block_are_lit_from_beside_it() {
         "unloaded"
     );
 }
+
+/// A mod's particle effect from the server bursts as its file says: the
+/// fixture's steam, rising.
+#[test]
+fn a_mods_effect_shows_as_its_file_says() {
+    use defaria_core::effect::ParticlesAt;
+
+    let mut app = app();
+    let (index, steam) = fixture()
+        .particles
+        .iter()
+        .enumerate()
+        .find(|(_, effect)| effect.id == "fixture:steam")
+        .unwrap();
+    let at = Vec3::new(4.5, 20.5, 4.5);
+    app.world_mut()
+        .write_message(FromServer(ServerMessage::Particles(ParticlesAt {
+            at,
+            effect: index as u32,
+        })));
+    app.update();
+    let spawned = particles(&mut app);
+    assert_eq!(spawned.len(), steam.count);
+    assert!(
+        spawned
+            .iter()
+            .all(|(p, _)| p.gravity == steam.gravity && p.size == steam.size)
+    );
+    for _ in 0..5 {
+        app.update();
+    }
+    assert!(
+        particles(&mut app)
+            .iter()
+            .all(|(_, t)| t.translation.y > at.y),
+        "steam rises"
+    );
+    // One no mod has: nothing.
+    app.world_mut()
+        .write_message(FromServer(ServerMessage::Particles(ParticlesAt {
+            at,
+            effect: 9999,
+        })));
+    let before = particles(&mut app).len();
+    app.update();
+    assert!(particles(&mut app).len() <= before, "nothing new");
+}
