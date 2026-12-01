@@ -221,7 +221,10 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
-    use crate::fluid::{FluidSettings, FluidSim, run_flow, wake_around_edits, wake_loaded_chunks};
+    use crate::fluid::{
+        FluidSettings, FluidSim, LoadedToWake, note_loaded_chunks, run_flow, wake_around_edits,
+        wake_loaded_chunks,
+    };
     use defaria_core::{
         content::{block, fixture},
         light::Light,
@@ -244,11 +247,18 @@ mod tests {
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
             .init_resource::<crate::fluid::SeaBalance>()
+            .init_resource::<LoadedToWake>()
             .init_resource::<Films>()
             .init_resource::<EvaporationSpeed>()
             .add_systems(
                 Update,
-                (wake_around_edits, wake_loaded_chunks, note_films).chain(),
+                (
+                    wake_around_edits,
+                    note_loaded_chunks,
+                    wake_loaded_chunks,
+                    note_films,
+                )
+                    .chain(),
             )
             .add_systems(FixedUpdate, (run_flow, evaporate).chain());
         app
