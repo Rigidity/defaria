@@ -188,7 +188,7 @@ player and on any server.
 
 ```json5
 {
-  format: 10,         // this file's format
+  format: 11,         // this file's format
   name: "Player",     // what they were called, for people reading this
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
@@ -232,6 +232,13 @@ player and on any server.
   // they've used one: they come back there when they die, while it
   // stands. Left out when they haven't.
   respawn: [41, 101, 41],
+  // What decides the recipes they know: every item they've carried, by
+  // saved name, and recipes learned otherwise, by id. Left out when
+  // they've neither.
+  recipes: {
+    carried: ["defaria:log[wood=defaria:oak]", "defaria:stone"],
+    learned: [],
+  },
 }
 ```
 
@@ -273,7 +280,10 @@ has every stat full. Format 6 added `script_data`, format 7 a unique
 item's `data`, format 8 `quests` and format 9 `respawn`. A quest no mod defines any more
 is kept, unseen, and comes back if the mod does; a goal's count past
 what the quest asks for now counts as all of it. Format 10 added a tool's
-`wear`.
+`wear`, and format 11 `recipes`; an earlier file's player has carried
+nothing, and knows what their inventory opens once they join. An item
+or recipe no mod defines any more is kept, and counts again if the mod
+does.
 
 ## `storage.json5`
 

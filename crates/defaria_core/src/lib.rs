@@ -37,6 +37,7 @@ pub mod physics;
 pub mod player;
 pub mod quest;
 pub mod recipe;
+pub mod recipe_knowledge;
 pub mod replication;
 pub mod save;
 pub mod script;

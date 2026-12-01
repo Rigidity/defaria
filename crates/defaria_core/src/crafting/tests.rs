@@ -292,7 +292,14 @@ fn outputs_by_chance_are_rolled_into_the_servers_plan() {
         [(stick, 2)]
     );
     let mut rng = 3;
-    let rolled = plan_rolled(&content, &have, carve, 200, &mut rng);
+    let rolled = plan_rolled(
+        &content,
+        &have,
+        carve,
+        200,
+        crate::recipe_knowledge::Known::All,
+        &mut rng,
+    );
     let extra = rolled
         .steps
         .iter()
@@ -336,4 +343,37 @@ fn a_kept_tool_serves_a_chain_of_recipes() {
     assert_eq!(plan.units, 2);
     // One knife, taken once.
     assert_eq!(sorted(plan.taken()), sorted(vec![(knife, 1), (planks, 2)]));
+}
+
+/// A plan only uses recipes the player knows: without the sticks recipe,
+/// a pickaxe can't be made from logs, though its own recipe is known.
+#[test]
+fn plans_use_only_known_recipes() {
+    use crate::recipe_knowledge::Known;
+    let content = fixture();
+    let log = item(content, "fixture:log", &[("wood", "fixture:oak")]);
+    let stone = content.default_item("fixture:stone").unwrap();
+    let have = have(&[(log, 3), (stone, 3)]);
+    let pickaxe = recipe(content, OAK_PICKAXE);
+    assert_eq!(plan(content, &have, pickaxe, 1).units, 1);
+    let only_pickaxe: std::collections::BTreeSet<String> = [OAK_PICKAXE.to_owned()].into();
+    let known = Known::Only(&only_pickaxe);
+    assert_eq!(plan_known(content, &have, pickaxe, 1, known).units, 0);
+    assert_eq!(
+        craftable_known(content, &have, pickaxe, known),
+        Craftable::No
+    );
+    // Not known itself: nothing, whatever's carried.
+    let only_sticks: std::collections::BTreeSet<String> = [OAK_STICKS.to_owned()].into();
+    assert_eq!(
+        plan_known(content, &have, pickaxe, 1, Known::Only(&only_sticks)).units,
+        0
+    );
+    // Knowing every recipe along the way: one.
+    let all: std::collections::BTreeSet<String> =
+        content.recipes.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(
+        plan_known(content, &have, pickaxe, 1, Known::Only(&all)).units,
+        1
+    );
 }

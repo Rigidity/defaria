@@ -22,6 +22,7 @@ use bevy::prelude::*;
 use crate::{
     content::{Content, HAND, ItemState, Recipe, RecipeInput},
     inventory::{Inventory, ItemStack, model::ItemData},
+    recipe_knowledge::Known,
 };
 
 /// How deep intermediate crafts go: a recipe whose ingredients' ingredients'
@@ -116,7 +117,19 @@ pub fn plan(
     recipe: &Recipe,
     times: u32,
 ) -> Plan {
-    plan_with(content, have, recipe, times, None)
+    plan_with(content, have, recipe, times, Known::All, None)
+}
+
+/// [`plan`], with only the recipes `known` allows, the one asked for and
+/// those making its ingredients (see `recipe_knowledge`).
+pub fn plan_known(
+    content: &Content,
+    have: &BTreeMap<ItemState, u32>,
+    recipe: &Recipe,
+    times: u32,
+    known: Known,
+) -> Plan {
+    plan_with(content, have, recipe, times, known, None)
 }
 
 /// [`plan`], with each step's outputs by chance rolled from `rng` (a
@@ -127,9 +140,10 @@ pub fn plan_rolled(
     have: &BTreeMap<ItemState, u32>,
     recipe: &Recipe,
     times: u32,
+    known: Known,
     rng: &mut u64,
 ) -> Plan {
-    plan_with(content, have, recipe, times, Some(rng))
+    plan_with(content, have, recipe, times, known, Some(rng))
 }
 
 fn plan_with(
@@ -137,10 +151,12 @@ fn plan_with(
     have: &BTreeMap<ItemState, u32>,
     recipe: &Recipe,
     times: u32,
+    known: Known,
     rng: Option<&mut u64>,
 ) -> Plan {
     let mut planner = Planner {
         content,
+        known,
         have: have.clone(),
         made: BTreeMap::new(),
         steps: Vec::new(),
@@ -180,7 +196,17 @@ pub enum Craftable {
 
 /// Whether `recipe` can be made once from `have`, and how.
 pub fn craftable(content: &Content, have: &BTreeMap<ItemState, u32>, recipe: &Recipe) -> Craftable {
-    let plan = plan(content, have, recipe, 1);
+    craftable_known(content, have, recipe, Known::All)
+}
+
+/// [`craftable`], with only the recipes `known` allows.
+pub fn craftable_known(
+    content: &Content,
+    have: &BTreeMap<ItemState, u32>,
+    recipe: &Recipe,
+    known: Known,
+) -> Craftable {
+    let plan = plan_known(content, have, recipe, 1, known);
     match (plan.units, plan.has_intermediates()) {
         (0, _) => Craftable::No,
         (_, true) => Craftable::WithIntermediates,
@@ -275,6 +301,8 @@ pub fn input_name(content: &Content, items: &[ItemState]) -> String {
 /// Works a plan out, a recipe at a time.
 struct Planner<'a> {
     content: &'a Content,
+    /// The recipes it may make.
+    known: Known<'a>,
     /// What the player has that hasn't been planned for yet.
     have: BTreeMap<ItemState, u32>,
     /// What earlier steps made that hasn't been planned for yet.
@@ -315,6 +343,7 @@ impl<'a> Planner<'a> {
     /// it can't be (and the planner is then partly changed: restore it).
     fn craft(&mut self, recipe: &'a Recipe, last: bool) -> bool {
         if self.budget == 0
+            || !self.known.allows(&recipe.id)
             || self.making.len() >= MAX_DEPTH
             || self.making.contains(&recipe.id.as_str())
         {

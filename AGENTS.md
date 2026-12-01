@@ -862,6 +862,12 @@ relative path.
   `crates/defaria_core/src/content/recipe.rs`, templated ones once per material combination.
   A recipe's tags say who makes it: machines whose `recipes` name one,
   and the player for `hand` (`content::HAND`).
+- Recipes a player knows: `crates/defaria_core/src/recipe_knowledge.rs`
+  (what they've carried and learned, `RecipeKnowledge`, saved with
+  them; a recipe is known once its ingredients can be made, and crafting
+  uses only those); `crates/defaria_server/src/recipe_knowledge.rs`
+  keeps it as their inventory changes and sends the client the ids
+  (`ServerMessage::KnownRecipes`, kept in the client's `KnownByServer`).
 - Crafting by hand: `crates/defaria_core/src/crafting.rs` plans a
   request for a `hand` recipe from what the player carries, making
   missing ingredients with other hand recipes first (`plan`), and is

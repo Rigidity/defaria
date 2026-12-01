@@ -4666,3 +4666,35 @@ with sounds.
 **When to revisit.** With weapons and combat (hits wearing weapons), with
 machines that make or mend tools, or when playtests say breaking is too
 harsh.
+
+## Recipes are known from what a player has carried (2026-12-01)
+
+**Context.** #332 decided recipes are shown in a recipe book that fills
+in as the player gains ingredients, and that analysing items teaches
+more ("most are open once you can make their ingredients; ruins and
+wrecks hold extra or shortcut recipes, never required ones"). #431 is
+the knowing.
+
+**Decision.** A player's `RecipeKnowledge` is every item state they've
+carried (by saved name) and the recipes they've learned otherwise. A
+recipe is known when each of its item inputs is carried or made by a
+known recipe, worked out to a fixpoint over every recipe, machines'
+included; fluid and energy inputs don't count. The server works it out
+again when something new arrives in their inventory, and sends the
+client the ids. Hand crafting offers and plans only known recipes (the
+grid, intermediates and the server's check); creative, and a client
+that hasn't heard yet, use all.
+
+**What's wrong with it.** "Carried" is the inventory only: what a
+player sees in a machine or a chest, or walks past in the world, teaches
+nothing. Fluid inputs are treated as always available, so a recipe
+needing only a fluid is known from the start. The whole set is
+recomputed and resent on each new item, which is fine for hundreds of
+recipes, not for tens of thousands. Machines still run unknown recipes.
+
+**What should replace it.** If it matters in play, carrying fluids in
+containers counting the fluid, and seeing things counting too. An
+incremental update if the recipe count grows a lot.
+
+**When to revisit.** With the recipe book (#432), or when a mod has
+thousands of recipes.

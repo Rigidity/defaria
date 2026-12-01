@@ -254,6 +254,9 @@ pub enum ServerMessage {
     Stats(Stats),
     /// The player's quests (`quest`): as it joins, and when they change.
     Quests(crate::quest::QuestLog),
+    /// The ids of the recipes the player knows (`recipe_knowledge`): as
+    /// it joins, and when they change.
+    KnownRecipes(Vec<String>),
     /// The player died, and how: the client shows it, and asks to
     /// [`ClientMessage::Respawn`]. Sent again as a dead player joins.
     Died(String),

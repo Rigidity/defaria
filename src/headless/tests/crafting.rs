@@ -134,3 +134,18 @@ fn creative_crafts_nothing() {
     assert!(app.world().resource::<CraftQueue>().0.is_empty());
     assert_eq!(inventory(&mut app), before);
 }
+
+/// Through the game: the client is told what the player knows, from what
+/// they carry; something new arriving opens its recipes.
+#[test]
+fn the_client_learns_what_the_player_knows() {
+    use defaria_client::inventory_screen::crafting::KnownByServer;
+    let mut app = crafting();
+    let known = |app: &App| app.world().resource::<KnownByServer>().0.clone().unwrap();
+    // The kit's logs and stone: sticks and the pickaxe.
+    assert!(known(&app).contains(PICKAXE));
+    let iron_bars = "fixture:smelt_ore[ore=fixture:iron]";
+    assert!(!known(&app).contains(iron_bars));
+    run_more(&mut app, "give stone[ore=iron] 1\nwait 3");
+    assert!(known(&app).contains(iron_bars), "{:?}", known(&app));
+}

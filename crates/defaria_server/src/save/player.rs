@@ -21,14 +21,16 @@ use defaria_core::{
     identity::PlayerId,
     player::{Look, MAX_PITCH},
     quest::QuestLog,
+    recipe_knowledge::RecipeKnowledge,
 };
 
 /// The player file format this build writes. 2 added the fluid in a
 /// container (`fluid` on a stack); 3 moved the file to `players/<id>.json5`
 /// and added the name and position; 4 added which way they looked; 5
 /// added their stats; 6 what scripts keep for them; 7 a unique item's
-/// data; 8 their quests; 9 their respawn point; 10 a tool's wear.
-pub const PLAYER_FORMAT: u32 = 10;
+/// data; 8 their quests; 9 their respawn point; 10 a tool's wear; 11
+/// what they've carried and learned, for the recipes they know.
+pub const PLAYER_FORMAT: u32 = 11;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -75,6 +77,10 @@ pub struct PlayerFile {
     /// they've set one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub respawn: Option<[i32; 3]>,
+    /// What they've carried and learned, which decides the recipes they
+    /// know (`recipe_knowledge`).
+    #[serde(default, skip_serializing_if = "RecipeKnowledge::is_empty")]
+    pub recipes: RecipeKnowledge,
 }
 
 /// Where a saved player was: their feet, whether they were flying and
@@ -320,6 +326,16 @@ mod tests {
                 progress: [("fixture:gather".to_string(), vec![1, 3])].into(),
             },
             respawn: Some([4, -70, 1_000_000]),
+            recipes: {
+                let mut recipes = RecipeKnowledge::default();
+                recipes
+                    .carried
+                    .insert("fixture:log[wood=fixture:oak]".to_string());
+                (recipes.learned).insert(
+                    "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:oak]".to_string(),
+                );
+                recipes
+            },
         };
         write(&folder, id, &file).unwrap();
         assert_eq!(read(&folder, id), Ok(Some(file)));

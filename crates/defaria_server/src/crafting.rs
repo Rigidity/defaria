@@ -41,6 +41,7 @@ use defaria_core::{
     inventory::{Inventory, ItemStack},
     net::{ClientMessage, ServerMessage},
     player::Player,
+    recipe_knowledge::{Known, KnownRecipes},
 };
 
 /// The most jobs a queue holds; requests past it are dropped.
@@ -193,6 +194,20 @@ impl CraftingQueue {
         count: u32,
         rng: &mut u64,
     ) -> u32 {
+        self.request_known(content, inventory, recipe, count, Known::All, rng)
+    }
+
+    /// [`CraftingQueue::request`], with only the recipes `known` allows: a
+    /// survival player's, those they know (`recipe_knowledge`).
+    pub fn request_known(
+        &mut self,
+        content: &Content,
+        inventory: &mut Inventory,
+        recipe: &str,
+        count: u32,
+        known: Known,
+        rng: &mut u64,
+    ) -> u32 {
         let Some(recipe) = content.recipe(recipe).filter(|r| r.has_tag(HAND)) else {
             return 0;
         };
@@ -207,7 +222,14 @@ impl CraftingQueue {
         if self.jobs.len() >= MAX_JOBS || count == 0 {
             return 0;
         }
-        let plan = plan_rolled(content, &craftable_items(inventory), recipe, count, rng);
+        let plan = plan_rolled(
+            content,
+            &craftable_items(inventory),
+            recipe,
+            count,
+            known,
+            rng,
+        );
         if plan.units == 0 || self.steps() + plan.steps.len() > MAX_STEPS {
             return 0;
         }
@@ -367,15 +389,25 @@ fn take_requests(
         &mut Inventory,
         &mut CraftingQueue,
         Option<&GameMode>,
+        Option<&KnownRecipes>,
     )>,
 ) {
-    for (connection, mut inventory, mut queue, mode) in &mut players {
+    for (connection, mut inventory, mut queue, mode, known) in &mut players {
         // Creative has no crafting.
         let creative = mode.is_none_or(|mode| mode.is_creative());
+        // Only what they know (all, for a player with no knowledge kept).
+        let known = known.map_or(Known::All, |known| Known::Only(&known.0));
         for message in connection.inbox() {
             match message {
                 ClientMessage::Craft { recipe, count } if !creative => {
-                    queue.request(&content, &mut inventory, recipe, *count, &mut rng.0);
+                    queue.request_known(
+                        &content,
+                        &mut inventory,
+                        recipe,
+                        *count,
+                        known,
+                        &mut rng.0,
+                    );
                 }
                 ClientMessage::CancelCraft { job, all } => {
                     queue.cancel(&content, &mut inventory, *job, *all);

@@ -32,6 +32,7 @@ pub mod network;
 pub mod quest;
 pub mod recipe;
 pub mod respawn_point;
+pub mod recipe_knowledge;
 pub mod save;
 pub mod script;
 pub mod server;
