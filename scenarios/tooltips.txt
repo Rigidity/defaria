@@ -1,0 +1,14 @@
+# Tooltips: an item's tooltip has its name, each of its properties'
+# values (a pickaxe's head and handle, which tell its versions apart),
+# and its description.
+# Run: cargo headless scenarios/tooltips.txt
+mods test-mods                   # the engine's test content
+camera 41.5 102.62 41.5 0 -20
+wait 5
+hotbar 1 pickaxe[head=fixture:stone,handle=fixture:birch]
+wait 2
+hold KeyE 1                      # the inventory, which frees the pointer
+wait 3
+cursor 399 676                   # over hotbar slot 1
+wait 3
+screenshot target/scenarios/tooltips/pickaxe.png

@@ -333,4 +333,63 @@ fn tools_and_the_blocks_they_suit() {
             errors(&bad)
         );
     }
+
+/// Properties have display names (their `name`, or their own in title
+/// case), and blocks and items descriptions, filled in from property
+/// values; a block's item takes its block's unless it has its own. The
+/// tooltip is the name, each property's value (no material left out),
+/// then the description.
+#[test]
+fn tooltips_have_properties_and_descriptions() {
+    let content = content(&[
+        (
+            "materials/oak.json5",
+            r##"{ name: "Oak", palette: ["#000000", "#ffffff"], hardness: 1, weight: 1 }"##,
+        ),
+        (
+            "items/tool.json5",
+            r#"{
+                name: "{head_part} Tool",
+                description: "Has a head of {head_part}.",
+                texture: "a",
+                properties: {
+                    head_part: { materials: ["grey", "oak"] },
+                    trim: { name: "Edging", materials: ["oak"], optional: true },
+                    finish: ["matte", "glossy_coat"],
+                },
+            }"#,
+        ),
+        (
+            "blocks/plank.json5",
+            r#"{ model: "quad", textures: { all: "a" }, description: "Flat." }"#,
+        ),
+        (
+            "blocks/sign.json5",
+            r#"{ model: "quad", textures: { all: "a" }, description: "Says things." }"#,
+        ),
+        ("items/sign.json5", r#"{ description: "Says more." }"#),
+    ]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let tool = content.item("test:tool").unwrap();
+    let oak = tool
+        .state(&[
+            ("head_part", "test:oak"),
+            ("trim", "test:oak"),
+            ("finish", "glossy_coat"),
+        ])
+        .unwrap();
+    assert_eq!(
+        content.item_tooltip(oak).unwrap(),
+        "Oak Tool\nFinish: Glossy coat\nHead part: Oak\nEdging: Oak\nHas a head of Oak."
+    );
+    let plain = tool.default_state();
+    assert_eq!(
+        content.item_tooltip(plain).unwrap(),
+        "Grey Tool\nFinish: Matte\nHead part: Grey\nHas a head of Grey.",
+        "no trim, no line"
+    );
+    let plank = content.default_item("test:plank").unwrap();
+    assert_eq!(content.item_tooltip(plank).unwrap(), "Plank\nFlat.");
+    let sign = content.default_item("test:sign").unwrap();
+    assert_eq!(content.item_tooltip(sign).unwrap(), "Sign\nSays more.");
 }

@@ -108,6 +108,7 @@ pub(super) fn side_properties() -> impl Iterator<Item = Property> {
         materials: false,
         item: false,
         place: None,
+        label: None,
     })
 }
 

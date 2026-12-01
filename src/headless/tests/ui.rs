@@ -78,7 +78,8 @@ fn typing_edits_the_field_and_keeps_keys_from_the_game() {
 }
 
 /// Through the real game: the pointer over a slot in the inventory
-/// shows its item's name beside it, and off it the box hides.
+/// shows its item's name (and its properties) beside it, and off it the
+/// box hides.
 #[test]
 fn hovering_a_slot_shows_its_name() {
     use crate::headless::{Script, run_more, settle, test_game};
@@ -90,7 +91,7 @@ fn hovering_a_slot_shows_its_name() {
         .query::<(&Tooltip, &bevy::ui::UiGlobalTransform)>();
     let at = slots
         .iter(app.world())
-        .find(|(tip, _)| tip.0 == "Stone")
+        .find(|(tip, _)| tip.0 == "Stone\nRock: Stone")
         .unwrap()
         .1
         .translation;
@@ -99,7 +100,7 @@ fn hovering_a_slot_shows_its_name() {
         .world_mut()
         .query_filtered::<(&Node, &Text, &Visibility), With<TooltipBox>>();
     let (node, text, visibility) = boxes.single(app.world()).unwrap();
-    assert_eq!(text.0, "Stone");
+    assert_eq!(text.0, "Stone\nRock: Stone");
     assert_eq!(*visibility, Visibility::Inherited);
     assert_eq!((node.left, node.top), (px(at.x + 14.0), px(at.y + 14.0)));
 

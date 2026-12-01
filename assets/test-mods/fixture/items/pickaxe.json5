@@ -13,6 +13,7 @@
       texture: { texture: "pickaxe_rock", materials: { head: "{head}", handle: "{handle}" } },
     },
   ],
+  description: "For breaking rock.",
   unique: true,
   // Mostly as hard as its head.
   hardness: { materials: { head: 3, handle: 1 } },

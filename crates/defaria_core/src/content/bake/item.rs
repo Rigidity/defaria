@@ -112,6 +112,10 @@ fn block_item(
         None => Vec::new(),
     };
     let item = content.items.len();
+    // An item file's, or else its block's.
+    let description = file
+        .and_then(|file| file.def.description.as_ref())
+        .or(block_def.def.description.as_ref());
     let mut states = Vec::with_capacity(count);
     for (index, values) in combinations(&properties) {
         let info = (|| {
@@ -122,6 +126,10 @@ fn block_item(
                 item,
                 values: values.clone(),
                 name: placed.name.clone(),
+                description: description
+                    .map(|text| fill_name(text, &properties, &index, content))
+                    .transpose()
+                    .map_err(|error| format!("`description`: {error}"))?,
                 texture: None,
                 block: Some(state),
                 hardness: numbers.hardness,
@@ -238,10 +246,15 @@ fn standalone_item(
                 placed_numbers(content.state(state))
             });
             let numbers = attributes.values(&fallback, &properties, &index, content);
+            let description = (item_def.description.as_ref())
+                .map(|text| fill_name(text, &properties, &index, content))
+                .transpose()
+                .map_err(|error| format!("`description`: {error}"))?;
             Ok::<_, String>(ItemStateInfo {
                 item,
                 values: values.clone(),
                 name,
+                description,
                 texture,
                 block,
                 hardness: numbers.hardness,
