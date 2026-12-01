@@ -1164,6 +1164,35 @@ pub struct FluidDef {
     pub evaporation: f32,
 }
 
+/// `particles/<name>.json5`: a burst of particles, which other content
+/// names to show something happening (a reaction's `particles`). Each
+/// particle is a small square that faces the camera.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ParticlesDef {
+    /// How many particles each burst makes, 1 to 64.
+    pub count: usize,
+    /// Their colours, as `#rrggbb`: each particle takes one at random.
+    pub colors: Vec<String>,
+    /// How far from the middle they start, each way, in blocks.
+    #[serde(default)]
+    pub spread: f32,
+    /// How fast they fly outward, at most, in blocks a second.
+    #[serde(default)]
+    pub speed: f32,
+    /// How fast they rise to start with, in blocks a second.
+    #[serde(default)]
+    pub lift: f32,
+    /// How fast they fall faster, in blocks a second each second;
+    /// negative rises (steam).
+    #[serde(default)]
+    pub gravity: f32,
+    /// How long each lasts, in seconds (each between this and half again).
+    pub life: f32,
+    /// How wide each is, in blocks.
+    pub size: f32,
+}
+
 /// `reactions/<name>.json5`: what two fluids do where they meet.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -1181,6 +1210,9 @@ pub struct ReactionDef {
     /// blocks, from 0 to 1: in proportion to how much of `fluid` there
     /// was, and all of it, if the voxel holds less.
     pub uses: f32,
+    /// A particle effect (`particles/`) shown where they meet: steam, say.
+    #[serde(default)]
+    pub particles: Option<String>,
 }
 
 /// A block state, by its block and the values of the properties it

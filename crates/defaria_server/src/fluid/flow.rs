@@ -141,6 +141,10 @@ pub trait Cells: CellView {
     /// block was there (a slab whose room held the fluid), where a reaction
     /// has just used up the voxel's fluid.
     fn place(&mut self, pos: IVec3, block: BlockState);
+
+    /// A reaction happened, using up the fluid at `pos`: for showing it
+    /// (its particles). Nothing by default.
+    fn reacted(&mut self, _pos: IVec3, _reaction: &Reaction) {}
 }
 
 /// What two fluids do where they meet, as flow sees it (see "Reactions"
@@ -156,6 +160,9 @@ pub struct Reaction {
     /// `fluid`, in proportion to how much of `fluid` there was, and at most
     /// what the cell holds.
     pub uses: u16,
+    /// The particle effect shown where they meet, by its index in
+    /// `Content::particles`.
+    pub particles: Option<u32>,
 }
 
 /// The four sides fluid spreads to.
@@ -567,6 +574,7 @@ fn meet(cells: &mut impl Cells, from: IVec3, to: IVec3, changed: &mut Vec<IVec3>
     if has >= reaction.at_least {
         cells.place(spent, reaction.makes);
     }
+    cells.reacted(spent, &reaction);
     changed.extend([spent, other]);
     has as u64 + used as u64
 }
@@ -3029,6 +3037,7 @@ pub mod tests {
         makes: STONE,
         at_least: FULL_FLUID / 2,
         uses: FULL_FLUID / 4,
+        particles: None,
     };
 
     /// A grid where lava and water react.

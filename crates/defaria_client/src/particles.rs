@@ -7,8 +7,9 @@
 //! their life and are lit, as blocks are, by the light where they start.
 //! There are never more than [`MAX_PARTICLES`]; past that, the oldest go.
 //!
-//! This module also turns what the server shows of blocks
-//! (`defaria_core::effect`) into bursts: bits of the block, coloured by its
+//! This module also turns what the server shows (`defaria_core::effect`)
+//! into bursts: a mod's particle effect (`particles/`, such as a
+//! reaction's steam) as its file says, and of blocks: bits of the block, coloured by its
 //! texture ([`block_colors`]), fly off when one is broken and while the
 //! local player mines it, and a puff of them when one is placed.
 
@@ -18,7 +19,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 
 use crate::{lighting::lit_color, net::FromServer, session::GameState, voxel_material::BlockTiles};
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, ParticleEffect},
     effect::{BlockEffect, BlockEffectKind},
     light::{ChunkLight, Light, SkyLight},
     mining::Mining,
@@ -170,7 +171,8 @@ pub fn block_colors(
         .collect()
 }
 
-/// Bits of a block broken fly off it; a block placed puffs.
+/// Bits of a block broken fly off it, a block placed puffs, and a mod's
+/// particle effect shows as it says.
 fn show_block_effects(
     mut messages: MessageReader<FromServer>,
     content: Res<Content>,
@@ -180,10 +182,33 @@ fn show_block_effects(
 ) {
     let rng = &mut *rng;
     for FromServer(message) in messages.read() {
-        let ServerMessage::BlockEffect(effect) = message else {
-            continue;
-        };
-        bursts.write(block_burst(&content, &tiles.0, effect, rng));
+        match message {
+            ServerMessage::BlockEffect(effect) => {
+                bursts.write(block_burst(&content, &tiles.0, effect, rng));
+            }
+            ServerMessage::Particles(shown) => {
+                if let Some(effect) = content.particles.get(shown.effect as usize) {
+                    bursts.write(effect_burst(effect, shown.at));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The burst a mod's particle effect makes at `at`.
+pub fn effect_burst(effect: &ParticleEffect, at: Vec3) -> Burst {
+    Burst {
+        at,
+        spread: Vec3::splat(effect.spread),
+        ring: 0.0,
+        count: effect.count,
+        colors: effect.colors.clone(),
+        speed: effect.speed,
+        lift: effect.lift,
+        gravity: effect.gravity,
+        life: effect.life,
+        size: effect.size,
     }
 }
 

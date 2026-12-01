@@ -28,6 +28,7 @@ assets/mods/<folder>/
   networks/          kinds of network conduits form
   recipes/           what recipes take and make, and who makes them
   reactions/         what fluids do where they meet
+  particles/         bursts of particles other files name: steam
   features/          things the terrain generator puts in the world: blocks, trees and structures
   planets/           worlds: their ground, seas, land, sky, and the features they place
   structures/        saved boxes of blocks that structure features place
@@ -2093,6 +2094,7 @@ without one just stop where they touch, as at a wall.
   makes: "stone",   // what that voxel turns into...
   at_least: 0.5,    // ...if it holds at least this much, in blocks
   uses: 0.25,       // how much of the other fluid it uses up, per block
+  particles: "steam", // optional: a particle effect shown where they meet
 }
 ```
 
@@ -2116,6 +2118,34 @@ same pair, either way round, is an error.
 What a reaction uses up is the only fluid flow ever loses, besides what
 blocks placed into fluid delete, having nowhere to push it; the headless
 `fluids` report counts both (`displaced` and `reacted`).
+
+`particles` names a particle effect (see [Particles](#particles)) that
+shows, a puff each time, where the two met. It's only for show: what
+`uses` takes is still gone, not turned into anything.
+
+## Particles
+
+`particles/<name>.json5`: a burst of particles, which other files name
+to show something happening (a reaction's `particles`). Each particle is
+a small square of one of the colours that faces the camera, flies out
+from where the burst is, falls (or rises) and shrinks away at the end of
+its life. Players see a burst when it happens in their range.
+
+```json5
+// particles/steam.json5
+{
+  count: 10,                          // particles a burst, 1 to 64
+  colors: ["#f2f2f4", "#d9dce0"],     // each takes one, at random
+  spread: 0.35,   // how far from the middle they start, each way, in blocks
+  speed: 0.4,     // how fast they fly outward, at most, in blocks a second
+  lift: 1.2,      // how fast they rise to start with
+  gravity: -1.0,  // how fast they fall faster; negative rises
+  life: 1.0,      // seconds each lasts (up to half again)
+  size: 0.22,     // how wide each is, in blocks
+}
+```
+
+`spread`, `speed`, `lift` and `gravity` are 0 if left out.
 
 ## Planets
 

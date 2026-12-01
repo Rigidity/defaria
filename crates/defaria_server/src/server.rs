@@ -23,7 +23,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content},
-    effect::BlockEffect,
+    effect::{BlockEffect, ParticlesAt},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
@@ -50,6 +50,7 @@ impl Plugin for ServerNetPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<PlayerId>()
             .add_message::<BlockEffect>()
+            .add_message::<ParticlesAt>()
             .init_resource::<Incoming>()
             .init_resource::<PauseWithPlayers>()
             .add_systems(
@@ -92,6 +93,7 @@ impl Plugin for ServerNetPlugin {
                     send_machine_contents,
                     send_status,
                     send_block_effects,
+                    send_particles,
                 )
                     .chain(),
             );
@@ -776,6 +778,37 @@ fn send_block_effects(
         for mut connection in &mut connections {
             if connection.sent.contains(&chunk) {
                 connection.send(ServerMessage::BlockEffect(*effect));
+            }
+        }
+    }
+}
+
+/// The most particle effects a client is sent a frame: a lava flow
+/// meeting the sea reacts in many places at once.
+const PARTICLES_PER_FRAME: usize = 16;
+
+/// Shows each client the particle effects in the chunks it has, one per
+/// voxel and effect a frame, and at most [`PARTICLES_PER_FRAME`].
+fn send_particles(
+    mut effects: MessageReader<ParticlesAt>,
+    mut connections: Query<&mut Connection>,
+) {
+    let mut seen = HashSet::new();
+    let effects: Vec<ParticlesAt> = effects
+        .read()
+        .filter(|effect| seen.insert((effect.at.floor().as_ivec3(), effect.effect)))
+        .copied()
+        .collect();
+    if effects.is_empty() {
+        return;
+    }
+    for mut connection in &mut connections {
+        let mut sent = 0;
+        for effect in &effects {
+            let chunk = ChunkCoord::split(effect.at.floor().as_ivec3()).0.0;
+            if sent < PARTICLES_PER_FRAME && connection.sent.contains(&chunk) {
+                connection.send(ServerMessage::Particles(*effect));
+                sent += 1;
             }
         }
     }

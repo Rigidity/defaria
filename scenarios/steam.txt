@@ -1,0 +1,19 @@
+# Steam puffs where water runs into lava (the test mods' reaction names
+# `steam`).
+mods test-mods
+camera 8.5 49 15.5 0 -25
+settle
+fill 0 45 0 16 45 16 stone
+fill 0 46 0 16 52 16 air
+fill 4 46 8 12 46 8 lava
+pour 8 48 8 water 1
+pour 7 48 8 water 1
+pour 9 48 8 water 1
+wait 20
+screenshot target/scenarios/steam/steam-1.png
+wait 10
+screenshot target/scenarios/steam/steam-2.png
+wait 10
+screenshot target/scenarios/steam/steam-3.png
+wait 30
+fluids 0 45 0 16 52 16

@@ -39,6 +39,7 @@ mod machine;
 pub mod matcher;
 mod next;
 pub mod palette;
+mod particles;
 mod place;
 mod planet;
 pub mod quest;
@@ -70,6 +71,7 @@ pub use machine::{
 pub use next::vines;
 pub use next::{Around, NextPart, NextRule, Target};
 use palette::Palette;
+pub use particles::ParticleEffect;
 pub use place::Placement;
 pub use planet::{
     Cover, Ground, Grow, Knot, MAX_HEIGHT, Noise, Planet, Ring, Sea, Shape, Structures, Trees,
@@ -956,6 +958,10 @@ pub struct Content {
     pub recipes: Vec<Recipe>,
     /// What fluids do where they meet, in load order.
     pub reactions: Vec<Reaction>,
+    /// Particle effects, in load order; [`Self::particle_effect`] finds
+    /// one by id.
+    pub particles: Vec<ParticleEffect>,
+    particle_index: HashMap<String, usize>,
     /// Terrain features, by id, which planets name.
     pub features: BTreeMap<String, Feature>,
     /// Saved boxes of blocks, by id, which structure features place.

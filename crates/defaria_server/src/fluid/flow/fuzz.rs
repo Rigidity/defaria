@@ -31,6 +31,7 @@ const COOLS: Reaction = Reaction {
     makes: STONE,
     at_least: 500,
     uses: 250,
+    particles: None,
 };
 
 struct Rng(u64);

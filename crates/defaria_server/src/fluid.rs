@@ -55,6 +55,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use defaria_core::fluid::{FluidReader, FluidView};
 use defaria_core::{
     content::{BlockState, Content},
+    effect::ParticlesAt,
     world::{
         CHUNK_SIZE, Chunk, ChunkCoord, FluidChanged, PropertiesUpdated, VoxelChanged, VoxelFluid,
         Voxels,
@@ -67,6 +68,7 @@ pub struct FluidPlugin;
 impl Plugin for FluidPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(quiet::QuietPlugin)
+            .add_message::<ParticlesAt>()
             .init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
@@ -189,6 +191,8 @@ pub struct FluidSim {
 pub struct WorldCells<'w, 's> {
     voxels: Voxels<'w, 's>,
     content: Res<'w, Content>,
+    /// Where reactions show their particles; none in tests without it.
+    particles: Option<ResMut<'w, Messages<ParticlesAt>>>,
 }
 
 impl CellView for WorldCells<'_, '_> {
@@ -240,6 +244,16 @@ impl Cells for WorldCells<'_, '_> {
     fn place(&mut self, pos: IVec3, block: BlockState) {
         self.voxels.set(pos, block);
     }
+
+    /// Shows the reaction's particles there, if it has any.
+    fn reacted(&mut self, pos: IVec3, reaction: &flow::Reaction) {
+        if let (Some(effect), Some(particles)) = (reaction.particles, &mut self.particles) {
+            particles.write(ParticlesAt {
+                at: pos.as_vec3() + Vec3::splat(0.5),
+                effect,
+            });
+        }
+    }
 }
 
 /// What fluids `a` and `b` do where they meet, as flow sees it, from the
@@ -255,6 +269,7 @@ fn reaction_of(content: &Content, a: BlockState, b: BlockState) -> Option<flow::
         makes: reaction.makes,
         at_least: reaction.at_least,
         uses: reaction.uses,
+        particles: reaction.particles.map(|index| index as u32),
     })
 }
 
@@ -740,7 +755,8 @@ mod tests {
     /// The flow systems alone, on chunks spawned by the test.
     fn app() -> App {
         let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
-        app.init_resource::<FluidSettings>()
+        app.add_message::<ParticlesAt>()
+            .init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
             .init_resource::<SeaBalance>()
@@ -805,6 +821,44 @@ mod tests {
         );
         assert_eq!(water + stats.reacted, 3 * FULL_FLUID as u64, "{stats:?}");
         assert_eq!((stats.pushed_aside, stats.deleted), (0, 0));
+    }
+
+    /// Every particle effect shown so far.
+    #[derive(Resource, Default)]
+    struct Shown(Vec<ParticlesAt>);
+
+    fn note_particles(mut shown: ResMut<Shown>, mut particles: MessageReader<ParticlesAt>) {
+        shown.0.extend(particles.read().copied());
+    }
+
+    /// A reaction shows its particles where the fluid it used up was: the
+    /// fixture's lava and water, steam, once, at the lava's voxel.
+    #[test]
+    fn a_reaction_shows_its_steam() {
+        let mut app = app();
+        app.init_resource::<Shown>()
+            .add_systems(Last, note_particles);
+        let mut chunk = Chunk::filled(block("stone"));
+        for x in 0..16 {
+            chunk.set(x, 1, 8, BlockState::AIR);
+        }
+        chunk.set_to_fluid(IVec3::new(1, 1, 8), block("water"));
+        chunk.set_to_fluid(IVec3::new(10, 0, 8), block("lava"));
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        run(&mut app, 40.0);
+        let steam = fixture()
+            .particles
+            .iter()
+            .position(|effect| effect.id == "fixture:steam")
+            .unwrap() as u32;
+        let shown = &app.world().resource::<Shown>().0;
+        assert_eq!(
+            shown,
+            &[ParticlesAt {
+                at: Vec3::new(10.5, 0.5, 8.5),
+                effect: steam,
+            }]
+        );
     }
 
     /// Lava in a waterlogged slab's half of its voxel reacts like any
