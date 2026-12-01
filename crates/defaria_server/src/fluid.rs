@@ -19,10 +19,12 @@
 //! - around every voxel set to another block, by anything (placing, or
 //!   flow itself);
 //! - around each voxel fluid a block took the place of was pushed into;
-//! - in a chunk as it loads, where its fluid isn't settled: a voxel that
-//!   isn't full, or that has room beside or below it. The same goes for
-//!   the fluid along the faces of the chunks next to it, which couldn't
-//!   flow into it while it wasn't loaded. Fluid never flows into or out of a
+//! - in a chunk once it's loaded, where its fluid might move (see
+//!   [`flow::might_move`]). The same goes for the fluid along the faces of
+//!   the chunks next to it, which couldn't flow into it while it wasn't
+//!   loaded. Chunks are looked at nearest a player first, a budget of them
+//!   a frame ([`FluidSettings::wake_looks_per_frame`]), so a frame that
+//!   loads many sea chunks doesn't look at all of them at once. Fluid never flows into or out of a
 //!   chunk that isn't loaded; it waits at the edge.
 //!
 //! Generated seas and ponds are full voxels on solid ground, so they load
@@ -67,6 +69,7 @@ impl Plugin for FluidPlugin {
             .init_resource::<FluidSettings>()
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
+            .init_resource::<LoadedToWake>()
             .init_resource::<SeaBalance>()
             .register_type::<SeaBalance>()
             .init_resource::<evaporation::Films>()
@@ -77,6 +80,7 @@ impl Plugin for FluidPlugin {
                 (
                     note_displaced_fluid,
                     wake_around_edits,
+                    note_loaded_chunks,
                     wake_loaded_chunks,
                     redraw_loaded_faces,
                     evaporation::note_films,
@@ -94,12 +98,17 @@ pub struct FluidSettings {
     /// The most voxels that step in one fixed tick. Past it, flow slows
     /// down rather than taking longer each frame.
     pub cells_per_tick: usize,
+    /// About how many cells waking the fluid of chunks that have loaded
+    /// may look at a frame (see [`wake_loaded_chunks`]): past it, the
+    /// chunks left wait for the next frame.
+    pub wake_looks_per_frame: usize,
 }
 
 impl Default for FluidSettings {
     fn default() -> Self {
         Self {
             cells_per_tick: 4096,
+            wake_looks_per_frame: 100_000,
         }
     }
 }
@@ -398,37 +407,86 @@ fn redraw_loaded_faces(mut chunks: ParamSet<(Query<&ChunkCoord, Added<Chunk>>, V
     }
 }
 
-/// Wakes the fluid that might move in each chunk that's just loaded, and
-/// along the faces of the loaded chunks next to it, which couldn't flow
-/// into it while it wasn't loaded.
+/// Chunks loaded whose fluid hasn't been woken yet (see
+/// [`wake_loaded_chunks`]).
+#[derive(Resource, Debug, Default)]
+pub(crate) struct LoadedToWake(Vec<ChunkCoord>);
+
+/// Notes each chunk that's just loaded, for [`wake_loaded_chunks`].
+pub(crate) fn note_loaded_chunks(
+    added: Query<&ChunkCoord, Added<Chunk>>,
+    mut waiting: ResMut<LoadedToWake>,
+) {
+    waiting.0.extend(added.iter().copied());
+}
+
+/// Wakes the fluid that might move in chunks that have loaded, and along
+/// the faces of the loaded chunks next to them, which couldn't flow into
+/// them while they weren't loaded: those nearest a player first, as many
+/// a frame as [`FluidSettings::wake_looks_per_frame`] allows (at least
+/// one), the rest waiting for the next frames. Telling whether a sea's
+/// voxels at the edge of what's loaded would level looks through a region
+/// of the sea, and a frame that loaded a row of sea chunks did that for
+/// each of them at once (#185). Most of a sea's voxels are full ones
+/// between others like them, which [`flow::might_move`] rules out from
+/// their neighbours alone: those are read straight from the chunks around
+/// (see [`NearChunks`]), not looked up by position.
 fn wake_loaded_chunks(
-    added: Query<(&ChunkCoord, &Chunk), Added<Chunk>>,
+    mut waiting: ResMut<LoadedToWake>,
+    players: Query<&Transform, With<defaria_core::player::Player>>,
+    settings: Res<FluidSettings>,
     mut sim: ResMut<FluidSim>,
     balance: Res<SeaBalance>,
     cells: FluidView,
 ) {
+    if waiting.0.is_empty() {
+        return;
+    }
     let content = &cells.content;
     let sea = sea_level(content, *balance);
-    let reader = cells.reader();
+    // Furthest first, so the nearest are taken off the end.
+    let size = CHUNK_SIZE as f32;
+    let distance = |coord: &ChunkCoord| {
+        let centre = (coord.0.as_vec3() + 0.5) * size;
+        players
+            .iter()
+            .map(|player| player.translation.distance_squared(centre))
+            .fold(f32::INFINITY, f32::min)
+    };
+    waiting.0.sort_by(|a, b| {
+        distance(b)
+            .total_cmp(&distance(a))
+            .then(b.0.to_array().cmp(&a.0.to_array()))
+    });
+    waiting.0.dedup();
     // A plan for each fluid, shared by all its cells this frame, so each
     // stack is worked out once.
     let mut plans: std::collections::HashMap<BlockState, flow::Plan> = default();
-    let mut wake = |chunk: &Chunk, origin: IVec3, local: IVec3| {
-        let Some(kind) = chunk.fluid_at(local).map(|fluid| fluid.kind) else {
-            return;
+    let mut looked = 0;
+    while looked < settings.wake_looks_per_frame
+        && let Some(coord) = waiting.0.pop()
+    {
+        let near = NearChunks::around(&cells, coord);
+        let Some(chunk) = near.chunk(coord) else {
+            // Unloaded again.
+            continue;
         };
-        let Some(fluid) = content.state(kind).fluid.as_ref() else {
-            return;
+        let counted = flow::stack::Counted::new(&near);
+        let mut wake = |chunk: &Chunk, origin: IVec3, local: IVec3| {
+            let Some(kind) = chunk.fluid_at(local).map(|fluid| fluid.kind) else {
+                return;
+            };
+            let Some(fluid) = content.state(kind).fluid.as_ref() else {
+                return;
+            };
+            let pos = origin + local;
+            let plan = plans
+                .entry(kind)
+                .or_insert_with(|| flow::Plan::with_sea(sea));
+            if flow::might_move(&counted, fluid, pos, plan) {
+                sim.sim.wake(&near, pos);
+            }
         };
-        let pos = origin + local;
-        let plan = plans
-            .entry(kind)
-            .or_insert_with(|| flow::Plan::with_sea(sea));
-        if flow::might_move(&reader, fluid, pos, plan) {
-            sim.sim.wake(&reader, pos);
-        }
-    };
-    for (coord, chunk) in &added {
         let origin = coord.origin();
         for (index, _) in chunk.fluids() {
             wake(chunk, origin, Chunk::position_of(index));
@@ -437,7 +495,7 @@ fn wake_loaded_chunks(
         let last = CHUNK_SIZE as i32 - 1;
         for offset in AROUND {
             let next = ChunkCoord(coord.0 + offset);
-            let Some(neighbour) = cells.map.get(next).and_then(|e| cells.chunks.get(e).ok()) else {
+            let Some(neighbour) = near.chunk(next) else {
                 continue;
             };
             for a in 0..CHUNK_SIZE as i32 {
@@ -449,6 +507,74 @@ fn wake_loaded_chunks(
                 }
             }
         }
+        looked += counted.looked.get();
+    }
+}
+
+/// The world's cells as flow sees them, read straight from the 27 chunks
+/// around one (it and every chunk touching it, found once), so reading a
+/// cell near it costs no lookup by position; anywhere further is read
+/// through a [`FluidReader`](defaria_core::fluid::FluidReader).
+struct NearChunks<'a, 'w, 's> {
+    view: &'a FluidView<'w, 's>,
+    /// Further away: a chunk at a time, as runs of voxels go.
+    far: defaria_core::fluid::FluidReader<'a, 'w, 's>,
+    center: ChunkCoord,
+    chunks: [Option<&'a Chunk>; 27],
+}
+
+impl<'a, 'w, 's> NearChunks<'a, 'w, 's> {
+    fn around(view: &'a FluidView<'w, 's>, center: ChunkCoord) -> Self {
+        let mut chunks = [None; 27];
+        for (index, chunk) in chunks.iter_mut().enumerate() {
+            let coord = ChunkCoord(center.0 + Self::offset_of(index));
+            *chunk = view.map.get(coord).and_then(|e| view.chunks.get(e).ok());
+        }
+        Self {
+            view,
+            far: view.reader(),
+            center,
+            chunks,
+        }
+    }
+
+    fn offset_of(index: usize) -> IVec3 {
+        let i = index as i32;
+        IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1)
+    }
+
+    /// The index of the chunk `offset` from the centre, if it's one of
+    /// those kept.
+    fn index_of(offset: IVec3) -> Option<usize> {
+        let o = offset + IVec3::ONE;
+        (o.cmpge(IVec3::ZERO).all() && o.cmple(IVec3::splat(2)).all())
+            .then(|| (o.x + o.y * 3 + o.z * 9) as usize)
+    }
+
+    /// The chunk at `coord`, if it's loaded and one of those kept.
+    fn chunk(&self, coord: ChunkCoord) -> Option<&'a Chunk> {
+        Self::index_of(coord.0 - self.center.0).and_then(|index| self.chunks[index])
+    }
+}
+
+impl CellView for NearChunks<'_, '_, '_> {
+    fn cell(&self, pos: IVec3) -> Option<Cell> {
+        let (coord, local) = ChunkCoord::split(pos);
+        match Self::index_of(coord.0 - self.center.0) {
+            Some(index) => {
+                let chunk = self.chunks[index]?;
+                Some(cell_of(
+                    &self.view.content,
+                    chunk.at(local),
+                    chunk.fluid_at(local),
+                ))
+            }
+            None => self.far.cell(pos),
+        }
+    }
+
+    fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
+        reaction_of(&self.view.content, a, b)
     }
 }
 
@@ -482,7 +608,11 @@ mod tests {
             .init_resource::<FluidStats>()
             .init_resource::<FluidSim>()
             .init_resource::<SeaBalance>()
-            .add_systems(Update, (wake_around_edits, wake_loaded_chunks).chain())
+            .init_resource::<LoadedToWake>()
+            .add_systems(
+                Update,
+                (wake_around_edits, note_loaded_chunks, wake_loaded_chunks).chain(),
+            )
             .add_systems(FixedUpdate, run_flow);
         app
     }
@@ -1181,7 +1311,10 @@ mod tests {
     #[test]
     fn flow_keeps_to_its_budget() {
         let mut app = app();
-        app.insert_resource(FluidSettings { cells_per_tick: 7 });
+        app.insert_resource(FluidSettings {
+            cells_per_tick: 7,
+            ..default()
+        });
         let mut chunk = Chunk::default();
         for x in 0..16 {
             for z in 0..16 {
@@ -1352,6 +1485,82 @@ mod tests {
     /// Loading a chunk wakes only the stacks in it that would flow: a
     /// settled sea beside two small pockets that do stays asleep, though
     /// the pockets are looked at first and their links flow.
+    /// Chunks that load are woken as far as the budget goes a frame, at
+    /// least one, nearest a player first; the rest the frames after.
+    #[test]
+    fn loaded_chunks_wake_over_frames_nearest_first() {
+        let mut app = chunk_app(fixture().clone(), Duration::from_millis(50));
+        app.insert_resource(FluidSettings {
+            wake_looks_per_frame: 1,
+            ..default()
+        })
+        .init_resource::<FluidSim>()
+        .init_resource::<SeaBalance>()
+        .init_resource::<LoadedToWake>()
+        .add_systems(Update, (note_loaded_chunks, wake_loaded_chunks).chain());
+        app.world_mut().spawn((
+            defaria_core::player::Player::default(),
+            Transform::from_xyz(40.0, 8.0, 8.0),
+        ));
+        // Water over a hole in each, which falls.
+        for x in 0..3 {
+            let mut chunk = Chunk::filled(block("stone"));
+            chunk.set(5, 4, 5, BlockState::AIR);
+            chunk.set_to_fluid(IVec3::new(5, 5, 5), block("water"));
+            insert_chunk(&mut app, IVec3::new(x, 0, 0), chunk);
+        }
+        let woken = |app: &App| -> Vec<i32> {
+            let sim = &app.world().resource::<FluidSim>().sim;
+            let mut chunks: Vec<i32> = (sim.active_cells().iter())
+                .map(|&pos| ChunkCoord::split(pos).0.0.x)
+                .collect();
+            chunks.sort();
+            chunks
+        };
+        app.update();
+        assert_eq!(woken(&app), [2]);
+        app.update();
+        assert_eq!(woken(&app), [1, 2]);
+        app.update();
+        assert_eq!(woken(&app), [0, 1, 2]);
+    }
+
+    /// Reading through the chunks around one gives what reading by
+    /// position does, near it (across each face, edge and corner) and
+    /// past the chunks it keeps, loaded or not.
+    #[test]
+    fn near_chunks_read_as_the_world() {
+        let mut app = app();
+        for (i, offset) in [
+            IVec3::ZERO,
+            IVec3::X,
+            IVec3::new(-1, 1, 1),
+            IVec3::new(0, -1, 0),
+            IVec3::new(2, 0, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut chunk = pond(4 + i as i32, 3, 2);
+            chunk.set(i, 1, 2 * i, block("stone"));
+            insert_chunk(&mut app, offset, chunk);
+        }
+        app.world_mut()
+            .run_system_once(|cells: FluidView| {
+                let near = NearChunks::around(&cells, ChunkCoord(IVec3::ZERO));
+                let size = CHUNK_SIZE as i32;
+                for x in -size - 2..3 * size + 2 {
+                    for y in -size - 2..2 * size + 2 {
+                        for z in [-size - 1, -3, 0, 5, size - 1, size, 2 * size + 1] {
+                            let pos = IVec3::new(x, y, z);
+                            assert_eq!(near.cell(pos), cells.cell(pos), "{pos}");
+                        }
+                    }
+                }
+            })
+            .unwrap();
+    }
+
     #[test]
     fn only_the_flowing_stacks_of_a_loaded_chunk_wake() {
         let mut app = app();

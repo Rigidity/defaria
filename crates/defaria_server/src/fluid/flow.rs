@@ -462,7 +462,10 @@ pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3, plan: &mut P
     }
     // A full top between others like it, or walls, is in the still surface
     // of a body: its stack's openings lower down are found from the cells
-    // beside them, which have room.
+    // beside them, which have room. A side that isn't loaded is a wall to
+    // flow: when it loads, the cells beside it are asked again. (Taking it
+    // as open made each of a sea's surface cells along the edge of what's
+    // loaded look through a region of the sea, #185.)
     let still_surface = top
         && !room_beside
         && amount == FULL_FLUID
@@ -470,7 +473,7 @@ pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3, plan: &mut P
             Some(Cell::Fluid(k, FULL_FLUID, FULL_FLUID)) if k == kind => {
                 !matches!(cells.cell(pos + side + IVec3::Y), Some(Cell::Fluid(k, ..)) if k == kind)
             }
-            Some(Cell::Closed) => true,
+            Some(Cell::Closed) | None => true,
             _ => false,
         });
     !still_surface
@@ -2184,6 +2187,42 @@ pub mod tests {
         assert_eq!(
             [grid.amount(IVec3::ZERO), grid.amount(IVec3::X)],
             [250, 250]
+        );
+    }
+
+    /// The surface of a still lake along the edge of what's loaded is
+    /// still: `might_move` says so from its neighbours, as it does in the
+    /// middle, rather than looking through the lake for each cell (#185).
+    #[test]
+    fn a_still_surface_at_the_edge_of_whats_loaded_looks_no_further() {
+        let mut grid = Grid::default();
+        flood(&mut grid, IVec3::ZERO, IVec3::new(63, 3, 63));
+        for y in 0..=4 {
+            for z in 0..64 {
+                grid.unloaded.insert(IVec3::new(64, y, z));
+            }
+        }
+        let edge = IVec3::new(63, 3, 10);
+        let counted = stack::Counted::new(&grid);
+        let mut plan = Plan::default();
+        assert!(!might_move(&counted, &water(), edge, &mut plan));
+        assert!(
+            counted.looked.get() < 30,
+            "looked at {}",
+            counted.looked.get()
+        );
+        // As one in the middle.
+        let counted = stack::Counted::new(&grid);
+        assert!(!might_move(
+            &counted,
+            &water(),
+            IVec3::new(30, 3, 30),
+            &mut plan
+        ));
+        assert!(
+            counted.looked.get() < 30,
+            "looked at {}",
+            counted.looked.get()
         );
     }
 

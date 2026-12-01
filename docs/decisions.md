@@ -1401,7 +1401,19 @@ several systems, none dominant:
 
 - `fluid::wake_loaded_chunks` (10 to 12 ms, the busiest frame's biggest
   before and after the change): waking the sea's surface in newly loaded
-  chunks.
+  chunks. Fixed in #185: measured again once `systems` timed the
+  integrated server's systems too, it used 53 to 64 ms of CPU at worst
+  and 2.6 to 3.1 a frame on average. Each sea surface cell along the
+  edge of what's loaded took the unloaded side as open, so asked whether
+  the sea would level, looking through a region of it; it's a wall to
+  flow, and `might_move` now takes it as one (the cells beside it are
+  asked again when it loads). And loaded chunks are woken nearest a
+  player first, as many a frame as `FluidSettings::wake_looks_per_frame`
+  (100,000 cells looked at) allows, at least one, the rest on the frames
+  after (never more than about 40 waiting on the flight), reading the
+  cells near each straight from the chunks around it. Now 11 ms at
+  worst and 0.55 on average, and `light::propagate_light` is the
+  busiest frame's biggest.
 - `light::propagate_light` (3 to 8 ms) on frames that spawn chunks,
   settling light across 24 new chunks' borders.
 - Bevy's `check_entities_needing_specialization` and `calculate_bounds`
