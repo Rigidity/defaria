@@ -23,6 +23,7 @@ use crate::content::{
     qualify,
     schema::{BlockDef, Render},
 };
+use crate::content::{BlockTool, schema::BlockToolDef};
 
 /// Checks a block, bakes every one of its states, and adds them all, or
 /// nothing if any state fails.
@@ -55,6 +56,7 @@ pub(super) fn add_block(
         .map(|script| qualify(script, &def.namespace))
         .transpose()
         .map_err(|error| format!("`script`: {error}"))?;
+    let tool = block.tool.as_ref().map(block_tool).transpose()?;
     let count = check_count(&properties)?;
     if content.states.len() + count > u16::MAX as usize + 1 {
         return Err("out of block states: there are too many blocks".into());
@@ -202,6 +204,7 @@ pub(super) fn add_block(
         support: None,
         next: Vec::new(),
         tags: block.tags.clone(),
+        tool,
     });
     content.block_index.insert(def.id.clone(), index);
     for state in states.iter().filter(|s| s.render == Render::Cutout) {
@@ -211,6 +214,20 @@ pub(super) fn add_block(
     }
     content.states.extend(states);
     Ok(())
+}
+
+/// A block's `tool`, checked.
+fn block_tool(def: &BlockToolDef) -> Result<BlockTool, String> {
+    check_name(&def.kind).map_err(|error| format!("`tool.kind` {error}"))?;
+    if let Some(level) = def.level
+        && !(level.is_finite() && level >= 0.0)
+    {
+        return Err(format!("`tool.level` must be 0 or more, not {level}"));
+    }
+    Ok(BlockTool {
+        kind: def.kind.clone(),
+        level: def.level,
+    })
 }
 
 #[cfg(test)]

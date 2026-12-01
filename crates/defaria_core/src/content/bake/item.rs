@@ -14,9 +14,9 @@ use super::{
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Property, State, check_name,
-    qualify,
-    schema::{BlockDef, FluidContainerDef, ItemAction, ItemDef, TextureRef},
+    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Property, State, TOOL_LEVEL,
+    TOOL_SPEED, check_name, qualify,
+    schema::{Attribute, BlockDef, FluidContainerDef, ItemAction, ItemDef, TextureRef},
     stat::bake_food,
 };
 
@@ -71,6 +71,9 @@ fn block_item(
     textures: &Textures,
 ) -> Result<(), String> {
     let id = block_def.id.as_str();
+    if file.is_some_and(|file| file.def.tool.is_some()) {
+        return Err("a block's item can't be a `tool`; give the tool an item of its own".into());
+    }
     let block = content.block(id).unwrap().clone();
     let category = match file.and_then(|file| file.def.category.as_ref()) {
         Some(reference) => category(Some(reference), &file.unwrap().namespace, content)?,
@@ -163,6 +166,7 @@ fn block_item(
         script,
         fluid_capacity,
         food,
+        None,
         tags,
         states,
         content,
@@ -193,14 +197,22 @@ fn standalone_item(
         None => None,
     };
     let whens = item_whens(def, &properties, content)?;
+    let stats = tool_stats(item_def)?;
     let attributes = Attributes::new(
         item_def.hardness.as_ref(),
         item_def.weight.as_ref(),
-        &item_def.stats,
+        &stats,
         &properties,
         None,
         content,
-    )?;
+    )
+    // A tool's speed and level are worked out as stats, but written in
+    // `tool`.
+    .map_err(|error| {
+        error
+            .replace(&format!("stats.{TOOL_SPEED}"), "tool.speed")
+            .replace(&format!("stats.{TOOL_LEVEL}"), "tool.level")
+    })?;
     let item = content.items.len();
     let mut states = Vec::with_capacity(count);
     for (index, values) in combinations(&properties) {
@@ -240,6 +252,20 @@ fn standalone_item(
         .map_err(|error| in_state(&values, error))?;
         states.push(info);
     }
+    if item_def.tool.is_some()
+        && let Some(state) = (states.iter()).find(|state| {
+            let speed = state.stats.get(TOOL_SPEED).copied().unwrap_or(0.0);
+            !(speed.is_finite() && speed > 0.0)
+        })
+    {
+        return Err(in_state(
+            &state.values,
+            format!(
+                "`tool.speed` must be more than 0, not {}",
+                state.stats[TOOL_SPEED]
+            ),
+        ));
+    }
     let unique = item_def.unique.unwrap_or(false);
     let script = item_def
         .script
@@ -258,6 +284,7 @@ fn standalone_item(
         (item_def.food.as_ref())
             .map(|food| bake_food(food, &def.namespace, content))
             .transpose()?,
+        item_def.tool.as_ref().map(|tool| tool.kind.clone()),
         item_tags(&item_def.tags)?,
         states,
         content,
@@ -352,6 +379,28 @@ fn item_tags<'a>(tags: impl IntoIterator<Item = &'a String>) -> Result<Vec<Strin
     Ok(out)
 }
 
+/// An item's stats, with a tool's speed and level among them
+/// ([`TOOL_SPEED`], [`TOOL_LEVEL`]), so they're worked out per state as
+/// stats are.
+fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
+    let mut stats = def.stats.clone();
+    let Some(tool) = &def.tool else {
+        return Ok(stats);
+    };
+    check_name(&tool.kind).map_err(|error| format!("`tool.kind` {error}"))?;
+    for name in [TOOL_SPEED, TOOL_LEVEL] {
+        if stats.contains_key(name) {
+            return Err(format!("`stats.{name}` is the tool's: set it in `tool`"));
+        }
+    }
+    stats.insert(TOOL_SPEED.into(), tool.speed.clone());
+    stats.insert(
+        TOOL_LEVEL.into(),
+        tool.level.clone().unwrap_or(Attribute::Fixed(0.0)),
+    );
+    Ok(stats)
+}
+
 fn push_item(
     id: &str,
     properties: Vec<Property>,
@@ -361,6 +410,7 @@ fn push_item(
     script: Option<String>,
     fluid_capacity: Option<u64>,
     food: Option<Food>,
+    tool: Option<String>,
     tags: Vec<String>,
     states: Vec<ItemStateInfo>,
     content: &mut Content,
@@ -377,6 +427,7 @@ fn push_item(
         script,
         fluid_capacity,
         food,
+        tool,
         tags,
     });
     content.item_states.extend(states);

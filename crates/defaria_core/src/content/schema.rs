@@ -482,6 +482,11 @@ pub struct BlockDef {
     /// `when` matches. Left out, its own item; `[]`, nothing.
     #[serde(default)]
     pub drops: Option<Vec<DropDef>>,
+    /// The kind of tool that suits it (an item's `tool.kind`), which mines
+    /// it faster; with a `level`, it needs one of that level or more, and
+    /// without, it's slow to mine and gives nothing.
+    #[serde(default)]
+    pub tool: Option<BlockToolDef>,
     /// Groups it's in, which shapes (and anything else naming blocks by
     /// `#tag`) pick blocks by. Names aren't qualified with the mod, so
     /// another mod's shapes reach it.
@@ -1703,6 +1708,10 @@ pub struct ItemDef {
     /// the player's stats.
     #[serde(default)]
     pub food: Option<FoodDef>,
+    /// It's a tool: what kind, how much faster it mines the blocks that
+    /// kind suits, and its level.
+    #[serde(default)]
+    pub tool: Option<ItemToolDef>,
     /// A name or icon for the states a condition matches, as a block's
     /// variants change its states.
     #[serde(default)]
@@ -1756,6 +1765,33 @@ pub struct CategoryDef {
     /// Where it comes among the categories: lowest first, ties by id.
     #[serde(default)]
     pub order: i32,
+}
+
+/// The tool a block wants (see [`BlockDef::tool`]).
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockToolDef {
+    /// A kind of tool, as items name theirs: `pickaxe`, `axe`, ...
+    pub kind: String,
+    /// The least level of tool that mines it. Left out, any tool or
+    /// none does, the tool only speeding it up.
+    #[serde(default)]
+    pub level: Option<f32>,
+}
+
+/// What an item is as a tool (see [`ItemDef::tool`]).
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ItemToolDef {
+    /// Its kind, which blocks' `tool.kind` name.
+    pub kind: String,
+    /// How many times faster it mines the blocks its kind suits: an
+    /// attribute, whose materials' stat is `tool_speed`.
+    pub speed: Attribute,
+    /// Its level, against a block's `tool.level`: an attribute, whose
+    /// materials' stat is `tool_level`. Default 0.
+    #[serde(default)]
+    pub level: Option<Attribute>,
 }
 
 /// A number a block or item works out per state, such as its hardness or

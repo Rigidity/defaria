@@ -9,5 +9,5 @@
   hardness: 3,
   weight: 7870,
   // Conducts poorly, but takes the heat of lava.
-  stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811 },
+  stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_speed: 6, tool_level: 2 },
 }

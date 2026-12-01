@@ -157,6 +157,7 @@ pub(super) fn add_combined(content: &mut Content, errors: &mut Vec<String>) {
         support: None,
         next: Vec::new(),
         tags: Vec::new(),
+        tool: None,
     });
     content.block_index.insert(COMBINED.into(), block);
     for axis in 0..AXES.len() {

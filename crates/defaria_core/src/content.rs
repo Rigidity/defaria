@@ -454,7 +454,30 @@ pub struct Block {
     pub next: Vec<NextRule>,
     /// Groups it's in, which [matchers](matcher) pick blocks by.
     pub tags: Vec<String>,
+    /// The kind of tool that suits it, and the level it needs, if any.
+    pub tool: Option<BlockTool>,
 }
+
+/// The tool a block wants: its kind, which mines it faster, and the least
+/// level that mines it at all, if it needs one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockTool {
+    pub kind: String,
+    pub level: Option<f32>,
+}
+
+/// An item as a tool: its kind and, for its state, speed and level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToolStats<'a> {
+    pub kind: &'a str,
+    /// How many times faster it mines the blocks its kind suits.
+    pub speed: f32,
+    pub level: f32,
+}
+
+/// The item stats a tool's `speed` and `level` are kept as.
+pub const TOOL_SPEED: &str = "tool_speed";
+pub const TOOL_LEVEL: &str = "tool_level";
 
 impl Block {
     /// Whether each voxel of the block has a block entity: if it asks
@@ -798,6 +821,9 @@ pub struct Item {
     pub fluid_capacity: Option<u64>,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
+    /// Its kind of tool, if it's one; each state's speed and level are its
+    /// stats [`TOOL_SPEED`] and [`TOOL_LEVEL`].
+    pub tool: Option<String>,
     /// Groups it's in: its file's `tags`, and for a block's item its
     /// block's.
     pub tags: Vec<String>,
@@ -1125,6 +1151,17 @@ impl Content {
     /// The stat (`stats/`) with this id.
     pub fn stat(&self, id: &str) -> Option<&StatKind> {
         self.stats.iter().find(|stat| stat.id == id)
+    }
+
+    /// What `item` is as a tool, if it's one.
+    pub fn tool(&self, item: ItemState) -> Option<ToolStats<'_>> {
+        let kind = self.item_of(item)?.tool.as_deref()?;
+        let stats = &self.item_state(item)?.stats;
+        Some(ToolStats {
+            kind,
+            speed: stats.get(TOOL_SPEED).copied().unwrap_or(1.0),
+            level: stats.get(TOOL_LEVEL).copied().unwrap_or(0.0),
+        })
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {

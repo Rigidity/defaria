@@ -613,6 +613,8 @@ relative path.
   `crates/defaria_client/src/crosshair.rs`: the crosshair and the outline
   of its target. `crates/defaria_server/src/mining.rs`: breaking blocks
   while a player holds the button, for a time set by their hardness
+  and the tool in hand (`mining::mining_rule`: a block's `tool`, an
+  item's `tool`)
   (`Mining`, in `crates/defaria_core/src/mining.rs`, on the player, has
   whether it's held, the target and progress).
   `crates/defaria_client/src/cracks.rs`: the crack overlay on the block being mined.

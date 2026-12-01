@@ -1,0 +1,27 @@
+# Tools: the test mods' cobblestone needs a level 1 pickaxe. By hand it
+# takes three times as long and gives nothing; with the iron pickaxe it's
+# six times as fast and goes into the inventory.
+# Run: cargo headless scenarios/tool-mining.txt
+mods test-mods                   # the engine's test content
+camera 41.5 102.62 38.5 0 -30    # on the platform, facing the wall
+wait 5
+fill 36 100 36 46 100 46 stone   # a platform in the air, its top at 101
+fill 39 101 36 44 102 36 cobblestone
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 60
+hotbar 9 stick                   # nothing that mines
+wait 2
+hold MouseLeft 30                # half a second by hand
+inspect Mining                   # a little progress
+screenshot target/scenarios/tool-mining/0-by-hand.png
+wait 1
+give pickaxe 1
+hotbar 1 pickaxe
+wait 2
+hold MouseLeft 30                # half a second with an iron pickaxe
+wait 20
+inspect Mining
+screenshot target/scenarios/tool-mining/1-pickaxe.png
