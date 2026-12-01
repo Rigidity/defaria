@@ -67,7 +67,10 @@ pub struct PlayerActions(Vec<(Entity, PlayerAction)>);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlayerAction {
-    Damage { amount: f32, cause: String },
+    Damage {
+        amount: f32,
+        cause: String,
+    },
     /// Put their feet here.
     Teleport(DVec3),
     Tell(String),
@@ -126,7 +129,12 @@ impl ScriptPlayers<'_, '_> {
 
     /// A player table's method or field: `args` are the player's id, what's
     /// asked for (`"give"`, `"stats"`, ...) and the script's arguments.
-    pub(super) fn op(&mut self, lua: &Lua, content: &Content, args: MultiValue) -> mlua::Result<Value> {
+    pub(super) fn op(
+        &mut self,
+        lua: &Lua,
+        content: &Content,
+        args: MultiValue,
+    ) -> mlua::Result<Value> {
         let mut args = args.into_iter();
         let mut arg = move || args.next().unwrap_or(Value::Nil);
         let id: String = lua.unpack(arg())?;
@@ -205,10 +213,13 @@ impl ScriptPlayers<'_, '_> {
                 let cause: Option<String> = lua.unpack(arg())?;
                 let cause = clean_text(cause.as_deref().unwrap_or("died"));
                 let cause: String = cause.chars().take(MAX_CAUSE).collect();
-                self.act(entity, PlayerAction::Damage {
-                    amount: amount as f32,
-                    cause,
-                })?
+                self.act(
+                    entity,
+                    PlayerAction::Damage {
+                        amount: amount as f32,
+                        cause,
+                    },
+                )?
             }
             "teleport" => {
                 let Value::Vector(pos) = arg() else {

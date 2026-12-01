@@ -14,8 +14,8 @@ use bevy::prelude::*;
 use mlua::{Lua, MultiValue, Table};
 
 pub use machine::{EnergyRef, MachineRef, SlotsRef, TankRef};
-pub use player::{PlayerAction, PlayerActions, ScriptPlayers};
 pub(super) use player::plugin;
+pub use player::{PlayerAction, PlayerActions, ScriptPlayers};
 pub use value::{MAX_DATA_BYTES, table_from_lua};
 pub use world::{ScriptWorld, WorldCall};
 
@@ -75,7 +75,9 @@ pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
                 let key = key.to_str()?.to_string();
                 match key.as_str() {
                     "data" => world_op(lua, serial, Op::PlayerData, IVec3::ZERO, id.as_str()),
-                    "stats" => world_op(lua, serial, Op::Player, IVec3::ZERO, (id.as_str(), "stats")),
+                    "stats" => {
+                        world_op(lua, serial, Op::Player, IVec3::ZERO, (id.as_str(), "stats"))
+                    }
                     "give" | "take" | "count" | "damage" | "teleport" | "tell" => {
                         let id = id.clone();
                         let method = lua.create_function(

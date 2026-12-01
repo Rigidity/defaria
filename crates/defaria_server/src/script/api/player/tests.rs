@@ -58,7 +58,10 @@ end
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, script: "SCRIPT" }"#;
     test_mods(&[
-        ("blocks/rewarder.json5", &block.replace("SCRIPT", "rewarder")),
+        (
+            "blocks/rewarder.json5",
+            &block.replace("SCRIPT", "rewarder"),
+        ),
         ("blocks/bad.json5", &block.replace("SCRIPT", "bad")),
         ("scripts/rewarder.luau", REWARDER),
         ("scripts/bad.luau", BAD),
@@ -81,7 +84,11 @@ fn app() -> (App, Entity, ClientLink) {
     let mut app = chunk_app(content().clone(), Duration::from_millis(50));
     let sources = ScriptSources::from_mods(&order(mods(), &mut Vec::new()));
     let runtime = ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed());
-    assert!(runtime.load_errors().is_empty(), "{:?}", runtime.load_errors());
+    assert!(
+        runtime.load_errors().is_empty(),
+        "{:?}",
+        runtime.load_errors()
+    );
     app.add_plugins(AssetPlugin::default())
         .insert_resource(ScriptSettings::untimed())
         .insert_resource(HookSettings::untimed())
@@ -168,7 +175,10 @@ fn scripts_reward_hurt_move_and_tell_a_player() {
     assert_eq!(health, MAX_HEALTH - 10.0);
     // Moved there.
     let feet = app.world().get::<Body>(ada).unwrap().position;
-    assert!((feet - DVec3::new(1.5, 100.0, 2.5)).length() < 1e-6, "{feet}");
+    assert!(
+        (feet - DVec3::new(1.5, 100.0, 2.5)).length() < 1e-6,
+        "{feet}"
+    );
     // Told.
     let told = client.receive().into_iter().any(|message| {
         matches!(message, ServerMessage::Chat(ChatLine { kind: ChatKind::Notice, text, .. }) if text == "well done")
@@ -179,7 +189,10 @@ fn scripts_reward_hurt_move_and_tell_a_player() {
 #[test]
 fn give_fits_the_weight_limit() {
     let (mut app, ada, _client) = app();
-    app.world_mut().get_mut::<Inventory>(ada).unwrap().max_weight = Some(0.0);
+    app.world_mut()
+        .get_mut::<Inventory>(ada)
+        .unwrap()
+        .max_weight = Some(0.0);
     use_block(&mut app, "test:rewarder");
     assert_eq!(stored(&app, "given"), Plain::Int(0));
     assert!(app.world().get::<Inventory>(ada).unwrap().is_empty());
