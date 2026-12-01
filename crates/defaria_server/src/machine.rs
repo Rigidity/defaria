@@ -149,8 +149,13 @@ pub fn spill_broken_machines(
     machines: Query<&Slots>,
     mut commands: Commands,
 ) {
+    // A voxel changed twice in a frame spills once: its block entity is
+    // gone after the first.
+    let mut spilled = bevy::platform::collections::HashSet::new();
     for change in changes.read() {
-        if content.state(change.before).block == content.state(change.after).block {
+        if content.state(change.before).block == content.state(change.after).block
+            || !spilled.insert(change.pos)
+        {
             continue;
         }
         let Some(slots) = index

@@ -587,22 +587,22 @@ fn a_burning_machine_names_its_fuel_and_power() {
         ),
         (
             r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { power: 0 } }"#,
-            "`burns.power` is 0",
+            "`burns.power` is 0; it must be at least 20",
         ),
         (
-            r#"{ slots: { coal: 1 }, energy: { capacity: 100 }, burns: { power: 10 } }"#,
+            r#"{ slots: { coal: 1 }, energy: { capacity: 100 }, burns: { power: 20 } }"#,
             "burns from slot group `fuel`, which the machine doesn't have",
         ),
         (
-            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { slots: "coal", power: 10 } }"#,
+            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { slots: "coal", power: 20 } }"#,
             "burns from slot group `coal`",
         ),
         (
-            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "input", power: 10 }, recipes: "smelting" }"#,
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "input", power: 20 }, recipes: "smelting" }"#,
             "which its recipes take from or put in",
         ),
         (
-            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "output", power: 10 }, recipes: "smelting" }"#,
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "output", power: 20 }, recipes: "smelting" }"#,
             "which its recipes take from or put in",
         ),
         (

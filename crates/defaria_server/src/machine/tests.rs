@@ -528,7 +528,15 @@ fn a_broken_machine_spills_its_items() {
         let input = slots.group_mut("input").unwrap();
         assert!(input.insert(content(), ItemStack::new(stone, 70)).is_none());
     });
-    set(&mut app, POS, BlockState::AIR);
+    // Replaced, then broken, in one frame: it spills once.
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            assert!(voxels.set(POS, state("fixture:stone", &[])));
+            assert!(voxels.set(POS, BlockState::AIR));
+        })
+        .unwrap();
+    app.update();
+    app.update();
     let mut dropped: Vec<(ItemStack, IVec3)> = app
         .world_mut()
         .query::<(&DroppedItem, &Transform)>()

@@ -552,8 +552,14 @@ impl MachineMix {
                         "a machine's `burns` needs its `energy`: the buffer it burns into".into(),
                     );
                 }
-                if burns.power == 0 {
-                    return Err("machine `burns.power` is 0; it must be over 0".to_string());
+                // At least a watt a network tick, so every tick of it makes
+                // some.
+                let least = crate::network::TICKS_PER_SECOND;
+                if burns.power < least {
+                    return Err(format!(
+                        "machine `burns.power` is {}; it must be at least {least}",
+                        burns.power
+                    ));
                 }
                 let names: Vec<&str> = slots.iter().map(|group| group.name.as_str()).collect();
                 let group = burns.slots.as_deref().unwrap_or("fuel");

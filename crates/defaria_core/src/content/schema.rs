@@ -1073,7 +1073,7 @@ pub struct BurnsDef {
     /// `fuel`.
     #[serde(default)]
     pub slots: Option<String>,
-    /// The watts it makes while it burns, more than 0. Its energy
+    /// The watts it makes while it burns, at least 20. Its energy
     /// buffer holds at least a network tick's worth (a twentieth).
     pub power: u32,
 }

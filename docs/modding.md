@@ -1734,7 +1734,8 @@ waits; a recipe machine while it runs a recipe. What's burning is saved
 with the machine, and a machine off any network burns its fuel as it
 catches up on time its chunk was unloaded.
 
-`burns` needs the machine's `energy`, a `power` over 0 and the slot
+`burns` needs the machine's `energy`, a `power` of at least 20 (a watt a
+network tick) and the slot
 group to be there; any of them missing is an error.
 
 Every number (capacities and rates, but `burns.power`, a plain number)
