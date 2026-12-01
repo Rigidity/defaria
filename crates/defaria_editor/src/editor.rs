@@ -1012,6 +1012,44 @@ mod tests {
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
+    /// An image saved elsewhere (Aseprite) reloads, unless it has
+    /// changes of its own, which a deleted file keeps too; the editor's
+    /// own save of it isn't a change made elsewhere.
+    #[test]
+    fn images_changed_on_disk_reload_unless_edited() {
+        use crate::image::{ImageDoc, Ink};
+
+        let root = scratch("image-reload");
+        let mut editor = Editor::new(Project::scan(&root));
+        let file = editor.create_image("demo", "ore", 1).unwrap();
+        assert!(!editor.rescan());
+        // Painted elsewhere.
+        let mut elsewhere = ImageDoc::blank(file.clone(), 1);
+        elsewhere.paint(1, 1, Ink::Level(5));
+        fs::write(editor.project.path_of(&file), elsewhere.png()).unwrap();
+        assert!(editor.rescan());
+        assert_eq!(editor.images[&file].get(1, 1), Ink::Level(5).rgba());
+        // Painted here, then again elsewhere: what's here stays.
+        let image = editor.current_image().unwrap();
+        image.checkpoint();
+        image.paint(2, 2, Ink::Level(1));
+        elsewhere.paint(3, 3, Ink::Level(2));
+        fs::write(editor.project.path_of(&file), elsewhere.png()).unwrap();
+        editor.rescan();
+        assert_eq!(editor.images[&file].get(2, 2), Ink::Level(1).rgba());
+        assert!(editor.images[&file].dirty());
+        editor.save(&file).unwrap();
+        assert!(!editor.rescan());
+        // Deleted elsewhere with changes: they stay.
+        let image = editor.current_image().unwrap();
+        image.checkpoint();
+        image.paint(4, 4, Ink::Level(1));
+        fs::remove_file(editor.project.path_of(&file)).unwrap();
+        editor.rescan();
+        assert!(editor.images[&file].dirty());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn files_changed_on_disk_reload_unless_edited() {
         let root = scratch("reload");
