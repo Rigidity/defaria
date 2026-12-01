@@ -802,6 +802,9 @@ relative path.
   leaves what they carried in a gravestone (a block with `grave`,
   `GraveItems` in its block entity), which anyone takes back by using
   it and which goes once emptied.
+  `crates/defaria_server/src/respawn_point.rs`: a block with `respawn`
+  (a bedroll) sets the user's `RespawnPoint`, saved with them, which
+  they come back to while it stands.
   `crates/defaria_server/src/spawn.rs` puts new and respawning players
   on the ground at the start (`PlaceOnGround`), and is how the server
   moves a player at once (`put_player`: body, eyes, fall, and the

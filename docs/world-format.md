@@ -188,7 +188,7 @@ player and on any server.
 
 ```json5
 {
-  format: 8,          // this file's format
+  format: 9,          // this file's format
   name: "Player",     // what they were called, for people reading this
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
@@ -227,6 +227,10 @@ player and on any server.
     done: ["defaria:first_light"],
     progress: { "defaria:gathering": [2, 0] },
   },
+  // The block they respawn on (a bedroll, a block with `respawn`), if
+  // they've used one: they come back there when they die, while it
+  // stands. Left out when they haven't.
+  respawn: [41, 101, 41],
 }
 ```
 
@@ -262,7 +266,7 @@ Format 3 moved the file from the world's `player.json5` to
 `look` to the position; a format 3 file still reads, its player looking
 where new players do. Format 5 added `stats`; an earlier file's player
 has every stat full. Format 6 added `script_data`, format 7 a unique
-item's `data`, and format 8 `quests`. A quest no mod defines any more
+item's `data`, format 8 `quests` and format 9 `respawn`. A quest no mod defines any more
 is kept, unseen, and comes back if the mod does; a goal's count past
 what the quest asks for now counts as all of it.
 

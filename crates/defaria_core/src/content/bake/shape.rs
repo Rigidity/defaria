@@ -124,6 +124,7 @@ fn shaped(shape: &Def<BlockShapeDef>, block: &Def<BlockDef>) -> Result<Def<Block
         (base.block_entity.is_some(), "`block_entity`"),
         (base.loads_chunks.is_some(), "`loads_chunks`"),
         (base.grave, "`grave`"),
+        (base.respawn, "`respawn`"),
         (base.script.is_some(), "`script`"),
         (base.support.is_some(), "`support`"),
         (!base.parts.is_empty(), "`parts`"),

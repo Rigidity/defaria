@@ -1,0 +1,185 @@
+//! Respawn points: a block a player uses to come back there when they
+//! die, rather than where new players start.
+//!
+//! - **Setting:** using a block with `respawn` (right click, without
+//!   Shift) makes it the player's [`RespawnPoint`], saved with the player
+//!   (`inventory::player`), and tells them so.
+//! - **Respawning:** a player with a respawn point comes back to it
+//!   (`stats` puts them above it, waiting for the ground, and marks them
+//!   [`CheckingRespawnPoint`]). Once its chunk has loaded, if the block
+//!   is there they're put on top of it (if there's room; otherwise on
+//!   the ground above, as at the start), and if it isn't (broken, or its
+//!   mod changed), they forget it and go where new players start
+//!   instead, and are told. A player who leaves meanwhile comes back to
+//!   it when they join (`inventory::player`).
+
+use bevy::{math::DVec3, prelude::*};
+
+use crate::{
+    server::{Connection, ReceiveSystems},
+    spawn::{PlaceOnGround, SpawnSystems, put_player},
+};
+use defaria_core::{
+    chat::{ChatKind, ChatLine},
+    content::Content,
+    net::ServerMessage,
+    physics::{Aabb, Shapes, WorldShapes, collides},
+    player::{Look, SIZE, start_pose},
+    use_action::{UseAction, UseStep},
+    world::{Chunk, ChunkMap, Voxels},
+};
+
+pub struct RespawnPointPlugin;
+
+impl Plugin for RespawnPointPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<RespawnPoint>()
+            .register_type::<CheckingRespawnPoint>()
+            .add_systems(Update, set_respawn_points.in_set(UseStep::Screen))
+            .add_systems(
+                PreUpdate,
+                // After `stats` respawns them, before they're put on the
+                // ground there.
+                check_respawn_points
+                    .after(ReceiveSystems)
+                    .after(crate::stats::respawn)
+                    .before(SpawnSystems),
+            );
+    }
+}
+
+/// The block a player comes back to when they respawn, while it stands.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct RespawnPoint(pub IVec3);
+
+impl RespawnPoint {
+    /// Where a player respawning at it starts: on top of it, to be put on
+    /// the ground from there.
+    pub fn feet(self) -> DVec3 {
+        self.0.as_dvec3() + DVec3::new(0.5, 1.0, 0.5)
+    }
+}
+
+/// A player respawned at their [`RespawnPoint`], until its chunk has
+/// loaded and it's been checked that it still stands.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct CheckingRespawnPoint;
+
+/// Tells a player `text`, as the server.
+fn tell(connection: Option<Mut<Connection>>, text: String) {
+    if let Some(mut connection) = connection {
+        connection.send(ServerMessage::Chat(ChatLine {
+            kind: ChatKind::Notice,
+            from: None,
+            text,
+        }));
+    }
+}
+
+/// A player using a respawn block makes it their respawn point.
+fn set_respawn_points(
+    content: Res<Content>,
+    voxels: Voxels,
+    mut commands: Commands,
+    mut players: Query<(
+        Entity,
+        &mut UseAction,
+        Option<&RespawnPoint>,
+        Option<&mut Connection>,
+    )>,
+) {
+    for (entity, mut action, point, connection) in &mut players {
+        let Some(using) = action.pending() else {
+            continue;
+        };
+        let Some(hit) = using.target.filter(|_| !using.sneak) else {
+            continue;
+        };
+        if !voxels
+            .get(hit.block)
+            .is_some_and(|state| content.is_respawn(state))
+        {
+            continue;
+        }
+        // Used: nothing is placed against it.
+        action.claim();
+        if point == Some(&RespawnPoint(hit.block)) {
+            tell(connection, "This is already your respawn point".into());
+            continue;
+        }
+        commands.entity(entity).insert(RespawnPoint(hit.block));
+        tell(connection, "Respawn point set".into());
+    }
+}
+
+/// Once a respawned player's respawn point has loaded: they're put on
+/// top of its block if they fit there, or, if it's gone, they forget it
+/// and go where new players start.
+fn check_respawn_points(
+    content: Res<Content>,
+    map: Res<ChunkMap>,
+    chunks: Query<&Chunk>,
+    shapes: WorldShapes,
+    mut commands: Commands,
+    mut players: Query<
+        (
+            Entity,
+            Option<&RespawnPoint>,
+            Has<PlaceOnGround>,
+            Option<&mut Connection>,
+        ),
+        With<CheckingRespawnPoint>,
+    >,
+) {
+    for (entity, point, waiting, connection) in &mut players {
+        // Put somewhere else meanwhile (a `tp`): they stay there.
+        let (Some(&RespawnPoint(pos)), true) = (point, waiting) else {
+            commands.entity(entity).remove::<CheckingRespawnPoint>();
+            continue;
+        };
+        let Some(state) = map.state_at(&chunks, pos) else {
+            // Not loaded yet.
+            continue;
+        };
+        let mut player = commands.entity(entity);
+        player.remove::<CheckingRespawnPoint>();
+        if content.is_respawn(state) {
+            // On its top, rather than dropped from the block above it,
+            // which a low ceiling would push up through the roof.
+            let top = (shapes.shape(pos).iter().flat_map(|boxes| boxes.iter()))
+                .map(|b| b.max.y)
+                .fold(0.0, f32::max);
+            let feet = pos.as_dvec3() + DVec3::new(0.5, f64::from(top), 0.5);
+            if !collides(Aabb::standing(feet, SIZE), &shapes) {
+                player.queue(move |mut entity: EntityWorldMut| {
+                    put_player(&mut entity, feet, false, None);
+                });
+            }
+            continue;
+        }
+        player.remove::<RespawnPoint>();
+        put_at_start(&mut player);
+        tell(
+            connection,
+            "Your respawn point is gone; you're back where you started".into(),
+        );
+    }
+}
+
+/// Puts a player on the ground where new players start.
+pub fn put_at_start(player: &mut EntityCommands) {
+    let (feet, look) = start_pose();
+    // Facing the start's way, but level: on the ground, the start's look
+    // (down from above the hills) would be at their feet.
+    let look = Look { pitch: 0.0, ..look };
+    player
+        .queue(move |mut entity: EntityWorldMut| {
+            put_player(&mut entity, feet, false, Some(look));
+        })
+        .insert(PlaceOnGround);
+}
+
+#[cfg(test)]
+mod tests;

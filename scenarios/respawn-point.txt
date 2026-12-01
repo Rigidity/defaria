@@ -1,0 +1,28 @@
+# A bedroll sets where a player respawns: on a stone floor, the player
+# (in survival) uses a bedroll, flies far off, dies there (`health 0`),
+# respawns and is back on the bedroll, on the stone floor (chat says
+# the respawn point was set).
+# Run: cargo headless scenarios/respawn-point.txt (CI: --radius 4)
+camera 24.5 41.62 26.5 0 -35                              # south of the bedroll, looking at it
+settle
+wait 5
+fill 18 40 18 30 46 30 air                                # a clearing
+fill 18 39 18 30 39 30 stone                              # on a stone floor
+fill 24 40 24 24 40 24 bedroll
+wait 2
+hold MouseLeft 1                                          # lock the cursor
+wait 1
+hold KeyC 1                                               # survival
+wait 30
+screenshot target/scenarios/respawn-point/0-bedroll.png
+hold MouseRight 1                                         # "Respawn point set"
+wait 5
+camera 524.5 80 24.5 0 0                                  # far away
+settle
+health 0
+wait 10
+cursor 640 390                                            # the death screen's Respawn
+wait 1
+hold MouseLeft 1
+wait 240
+screenshot target/scenarios/respawn-point/1-respawned.png

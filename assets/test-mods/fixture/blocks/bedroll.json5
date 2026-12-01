@@ -1,0 +1,10 @@
+// Using it sets the player's respawn point, as the base game's.
+{
+  name: "Bedroll",
+  model: "bedroll",
+  textures: { all: { texture: "planks", materials: { wood: "oak" } } },
+  respawn: true,
+  hardness: 0.5,
+  weight: 1,
+  category: "building",
+}

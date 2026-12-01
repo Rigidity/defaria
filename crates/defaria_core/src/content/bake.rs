@@ -224,6 +224,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             block_entity: None,
             loads_chunks: None,
             grave: false,
+            respawn: false,
             script: None,
             support: None,
             next: Vec::new(),

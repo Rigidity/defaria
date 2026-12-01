@@ -219,6 +219,7 @@ pub(super) fn add_block(
         }),
         loads_chunks,
         grave: block.grave,
+        respawn: block.respawn,
         script,
         // Filled in once every block is in, as it names other blocks.
         support: None,

@@ -1,0 +1,8 @@
+// A bedroll from a bundle of leaves of any wood, by hand. A stand-in
+// until the game has cloth.
+{
+  tags: ["hand"],
+  inputs: [{ item: "leaves", count: 6 }],
+  outputs: [{ item: "bedroll" }],
+  time: 2,
+}

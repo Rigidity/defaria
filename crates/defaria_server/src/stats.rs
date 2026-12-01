@@ -18,9 +18,10 @@
 //!   says, a [`Damage`] like any other.
 //! - **At no health a player dies** ([`Dead`]): everyone is told how, and
 //!   their client shows it until they ask to respawn
-//!   (`ClientMessage::Respawn`). They come back on the ground where
-//!   players start (`spawn`), with every stat full. A survival player
-//!   leaves what they carried in a gravestone where they died (`grave`).
+//!   (`ClientMessage::Respawn`). They come back on the ground at their
+//!   respawn point (`respawn_point`), or where players start (`spawn`),
+//!   with every stat full. A survival player leaves what they carried in
+//!   a gravestone where they died (`grave`).
 //!   A player saved dead (who left from the death screen) is dead again
 //!   as they join (`inventory::player`).
 
@@ -30,6 +31,7 @@ pub mod fall;
 use bevy::prelude::*;
 
 use crate::{
+    respawn_point::{CheckingRespawnPoint, RespawnPoint, put_at_start},
     server::{Connection, ReceiveSystems},
     spawn::{PlaceOnGround, SpawnSystems, put_player},
 };
@@ -38,7 +40,7 @@ use defaria_core::{
     content::{Content, Heals},
     game_mode::GameMode,
     net::{ClientMessage, ServerMessage},
-    player::{Look, Player, start_pose},
+    player::Player,
     stats::Stats,
 };
 use exertion::Exertion;
@@ -394,9 +396,10 @@ fn show_death(mut players: Query<(&mut Connection, &Dead), Added<Dead>>) {
     }
 }
 
-/// A dead player who asks to respawn comes back on the ground where
-/// players start, with every stat full.
-fn respawn(
+/// A dead player who asks to respawn comes back, with every stat full,
+/// on the ground at their respawn point if they have one (checked once
+/// it's loaded: `respawn_point`), or where players start.
+pub fn respawn(
     mut commands: Commands,
     mut players: Query<
         (
@@ -405,11 +408,12 @@ fn respawn(
             &mut Stats,
             &mut Hurt,
             Option<&mut Exertion>,
+            Option<&RespawnPoint>,
         ),
         With<Dead>,
     >,
 ) {
-    for (entity, connection, mut stats, mut hurt, exertion) in &mut players {
+    for (entity, connection, mut stats, mut hurt, exertion, point) in &mut players {
         if !connection.inbox().contains(&ClientMessage::Respawn) {
             continue;
         }
@@ -418,17 +422,18 @@ fn respawn(
         if let Some(mut exertion) = exertion {
             exertion.take();
         }
-        let (feet, look) = start_pose();
-        // Facing the start's way, but level: on the ground, the start's
-        // look (down from above the hills) would be at their feet.
-        let look = Look { pitch: 0.0, ..look };
-        commands
-            .entity(entity)
-            .remove::<Dead>()
-            .queue(move |mut entity: EntityWorldMut| {
-                put_player(&mut entity, feet, false, Some(look));
-            })
-            .insert(PlaceOnGround);
+        let mut player = commands.entity(entity);
+        player.remove::<Dead>();
+        match point {
+            Some(&point) => {
+                player
+                    .queue(move |mut entity: EntityWorldMut| {
+                        put_player(&mut entity, point.feet(), false, None);
+                    })
+                    .insert((PlaceOnGround, CheckingRespawnPoint));
+            }
+            None => put_at_start(&mut player),
+        }
     }
 }
 
@@ -553,7 +558,7 @@ mod tests {
     use defaria_core::{
         net::{ClientLink, link},
         physics::Body,
-        player::player,
+        player::{Look, player, start_pose},
         stats::MAX_HEALTH,
     };
 
