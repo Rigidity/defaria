@@ -4716,3 +4716,27 @@ incremental update if the recipe count grows a lot.
 
 **When to revisit.** With the recipe book (#432), or when a mod has
 thousands of recipes.
+
+## Analysing an item is using it, at once, by hand (2026-12-01)
+
+**Context.** #332 decided that analysing items (such as those found in
+ruins) teaches recipes, by hand or in a machine. #433 made what an item
+teaches data (`teaches`, and `hidden` recipes only learned so); #434 is
+the analysing.
+
+**Decision.** Using (right click) an item whose `teaches` names recipes
+learns them all, at once, and keeps the item; chat says what was
+learned, or that there's nothing new. It's a step of a use after every
+block's, so a machine's screen opens first when one is aimed at.
+
+**What's wrong with it.** It takes no time and costs nothing, so
+there's no moment of studying something, and a found item is never used
+up: one copy can teach a whole server's players in turn. No machine
+analyses yet.
+
+**What should replace it.** If analysing should feel like work: a hold
+to analyse, as eating is, or an analysis machine that takes the item
+and time (and energy), with `teaches` unchanged.
+
+**When to revisit.** With the first ruins content, or a research
+machine.

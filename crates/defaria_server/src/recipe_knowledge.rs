@@ -1,17 +1,25 @@
 //! Which recipes each player knows, kept up as their inventory changes
 //! (see `defaria_core::recipe_knowledge` for the rule), and sent to their
 //! client when it changes.
+//!
+//! Analysing an item teaches the recipes it names in `teaches`: using it
+//! (right click) with it in hand learns them, saying in chat what was
+//! learned, or that there's nothing new. The item is kept. It's a step of
+//! a use ([`UseStep::Item`]), after every block's.
 
 use bevy::prelude::*;
 
 use crate::server::Connection;
 use defaria_core::{
-    content::Content,
+    chat::{ChatKind, ChatLine},
+    content::{Content, ItemState},
     game_mode::GameMode,
+    hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     net::ServerMessage,
     player::Player,
     recipe_knowledge::{KnownRecipes, RecipeKnowledge},
+    use_action::{UseAction, UseStep},
 };
 
 pub struct RecipeKnowledgePlugin;
@@ -22,7 +30,10 @@ impl Plugin for RecipeKnowledgePlugin {
             .register_type::<KnownRecipes>()
             .register_required_components::<Player, RecipeKnowledge>()
             .register_required_components::<Player, KnownRecipes>()
-            .add_systems(Update, learn_from_inventory)
+            .add_systems(
+                Update,
+                (analyse_items.in_set(UseStep::Item), learn_from_inventory).chain(),
+            )
             .add_systems(Last, send_known);
     }
 }
@@ -57,6 +68,89 @@ fn learn_from_inventory(
             known.set_if_neq(KnownRecipes(knowledge.known(&content)));
         }
     }
+}
+
+/// Analyses the item in hand of each player using one that teaches
+/// recipes, learning them, and claims the use.
+fn analyse_items(
+    content: Res<Content>,
+    mut players: Query<(
+        &mut UseAction,
+        &Hotbar,
+        &ActiveSlot,
+        &Inventory,
+        Option<&GameMode>,
+        &mut RecipeKnowledge,
+        Option<&mut Connection>,
+    )>,
+) {
+    for (mut action, hotbar, active, inventory, mode, mut knowledge, connection) in &mut players {
+        if action.pending().is_none() {
+            continue;
+        }
+        let Some(item) = hotbar.item(*active) else {
+            continue;
+        };
+        let Some(def) = content.item_of(item).filter(|def| !def.teaches.is_empty()) else {
+            continue;
+        };
+        // In survival, only one they have.
+        let creative = mode.is_some_and(|mode| mode.is_creative());
+        if !creative && inventory.count(item) == 0 {
+            continue;
+        }
+        action.claim();
+        let new: Vec<String> = (def.teaches.iter())
+            .filter(|id| !knowledge.learned.contains(*id))
+            .cloned()
+            .collect();
+        let name = content.item_name(item).unwrap_or_default();
+        let text = if new.is_empty() {
+            format!("Nothing new to learn from the {name}")
+        } else {
+            let names = learned_names(&content, &new);
+            knowledge.learned.extend(new);
+            format!("Analysing the {name} taught you: {}", names.join(", "))
+        };
+        if let Some(mut connection) = connection {
+            connection.send(ServerMessage::Chat(ChatLine {
+                kind: ChatKind::Notice,
+                from: None,
+                text,
+            }));
+        }
+    }
+}
+
+/// What the recipes `ids` make, a recipe file at a time: its first
+/// combination's first item output (or what a repair mends), and how
+/// many more combinations there are.
+pub fn learned_names(content: &Content, ids: &[String]) -> Vec<String> {
+    let mut files: Vec<(&str, ItemState, usize)> = Vec::new();
+    for recipe in ids.iter().filter_map(|id| content.recipe(id)) {
+        let item = (recipe.item_outputs().next().map(|output| output.item))
+            .or_else(|| recipe.repair.as_ref()?.items.first().copied());
+        let Some(item) = item else {
+            continue;
+        };
+        match files
+            .iter_mut()
+            .find(|(file, ..)| *file == recipe.template())
+        {
+            Some((.., more)) => *more += 1,
+            None => files.push((recipe.template(), item, 0)),
+        }
+    }
+    files
+        .into_iter()
+        .map(|(_, item, more)| {
+            let name = content.item_name(item).unwrap_or_default();
+            match more {
+                0 => name.to_owned(),
+                more => format!("{name} (and {more} more like it)"),
+            }
+        })
+        .collect()
 }
 
 /// Sends each player the recipes they know as they join, and when that
