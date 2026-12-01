@@ -290,40 +290,138 @@ pub const PUSH_REACH: usize = 64;
 /// the same distance away share what's pushed (those with the least room
 /// first, so the rest share what they can't take), and the search stops
 /// after [`PUSH_REACH`] cells. Only what none of those has room for goes
-/// into the cell above, as a stone dropped in a full glass pushes the
-/// water over the rim, then into the cell below. It's outside any step,
-/// the one place flow loses fluid: returns what had nowhere to go, which
-/// is lost, and the cells it went into.
+/// up the stack it was in, to the first cell with room above `pos`
+/// through full cells of `kind` (at most [`STACK_REACH`] up), as a stone
+/// dropped in a full glass pushes the water over the rim: a block placed
+/// deep in a pond raises its surface, which levelling then spreads over
+/// the pond. Then into the cell below. It's outside any step, the one
+/// place flow loses fluid: returns what had nowhere to go (a full, sealed
+/// shaft), which is lost, and the cells it went into. `placed` are the
+/// blocks placed into `kind` with this one, which it goes up through. A
+/// few searches of a bounded size and a climb, so a block costs the same
+/// however big the body.
 pub fn push_aside(
     cells: &mut impl Cells,
     pos: IVec3,
     kind: BlockState,
     amount: u16,
+    placed: &HashSet<IVec3>,
 ) -> (u16, Vec<IVec3>) {
     let mut push = Push {
         kind,
         left: amount,
         into: Vec::new(),
+        placed,
     };
-    for ring in sideways(cells, pos, kind) {
-        for (i, &(_, at)) in ring.iter().enumerate() {
-            let share = push.left.div_ceil((ring.len() - i) as u16);
-            push.give(cells, at, share);
-        }
+    push.sideways(cells, pos);
+    // Up the stack the block was placed in, to its top: the stack keeps
+    // its fluid and its surface rises, and levelling spreads that over
+    // the body it's part of. (Through the blocks placed with it into the
+    // same fluid, as a pillar set at once is.) At the top, what it has no
+    // room for goes sideways on its level, as above, then up into the open
+    // cell over it and sideways from there; or, if the top is capped (by a
+    // pillar's own blocks out of the water), up beside it, through the
+    // fluid on its level. Never through a wall.
+    // (Into a voxel only with a whole voxel's room: a slab over a full
+    // stack caps it.)
+    let through = |cells: &dyn CellView, at: IVec3| push_through(cells, kind, placed, at);
+    let mut top = pos;
+    for up in 1..=STACK_REACH as i32 {
         if push.left == 0 {
             break;
         }
+        let at = pos + IVec3::Y * up;
+        if whole_room(kind, cells.cell(at)) {
+            push.give(cells, at, push.left);
+            push.sideways(cells, at);
+            break;
+        }
+        if !through(cells, at) {
+            break;
+        }
+        top = at;
+        if !through(cells, at + IVec3::Y) {
+            // The stack's top, full, as a pond full to its brim is.
+            push.sideways(cells, at);
+        }
     }
-    push.give(cells, pos + IVec3::Y, push.left);
+    push.climb_beside(cells, top);
     push.give(cells, pos - IVec3::Y, push.left);
     (push.left, push.into)
 }
 
+/// The most cells [`push_aside`] goes up a stack to find its top, so a
+/// block placed at the bottom of a deep body costs the same as one near
+/// its surface.
+pub const STACK_REACH: usize = 64;
+
+/// Whether what's pushed up a stack of `kind` goes through the voxel at
+/// `at`: it's a whole voxel full of `kind`, or one of the blocks `placed`
+/// into `kind` with this one. Not a slab, even full of water: flow never
+/// moves fluid up through one (a cell a block takes part of starts a
+/// stack), so a waterlogged slab roof holds what's under it.
+fn push_through(
+    cells: &(impl CellView + ?Sized),
+    kind: BlockState,
+    placed: &HashSet<IVec3>,
+    at: IVec3,
+) -> bool {
+    matches!(cells.cell(at), Some(Cell::Fluid(k, FULL_FLUID, FULL_FLUID)) if k == kind)
+        || placed.contains(&at)
+}
+
+/// The cells on `pos`'s level reached from it through `kind` and
+/// `placed`, nearest first, at most [`PUSH_REACH`] looked at.
+fn level_through(
+    cells: &impl CellView,
+    pos: IVec3,
+    kind: BlockState,
+    placed: &HashSet<IVec3>,
+) -> Vec<IVec3> {
+    let mut seen = HashSet::from([pos]);
+    let mut queue = std::collections::VecDeque::from([pos]);
+    let mut found = Vec::new();
+    while let Some(at) = queue.pop_front() {
+        for side in SIDES {
+            if seen.len() > PUSH_REACH {
+                return found;
+            }
+            let next = at + side;
+            if !seen.insert(next) {
+                continue;
+            }
+            let ours = matches!(cells.cell(next), Some(Cell::Fluid(k, ..)) if k == kind)
+                || placed.contains(&next);
+            if ours {
+                found.push(next);
+                queue.push_back(next);
+            }
+        }
+    }
+    found
+}
+
+/// Whether `cell` has a whole voxel's room for `kind`, some of it free:
+/// open, or holding less than a block of it. (Not a slab's half.)
+fn whole_room(kind: BlockState, cell: Option<Cell>) -> bool {
+    match cell {
+        Some(Cell::Open(FULL_FLUID)) => true,
+        Some(Cell::Fluid(k, amount, FULL_FLUID)) => k == kind && amount < FULL_FLUID,
+        _ => false,
+    }
+}
+
 /// The cells with room for `kind` on `pos`'s level, by how many steps
-/// sideways they are from it, each step through a cell of `kind` (a cell
-/// with room but none of it ends the way), at most [`PUSH_REACH`] cells
-/// looked at; each ring with its room, least first.
-fn sideways(cells: &impl CellView, pos: IVec3, kind: BlockState) -> Vec<Vec<(u16, IVec3)>> {
+/// sideways they are from it, each step through a cell of `kind` or a
+/// block `placed` into it with this one (a cell with room but none of it
+/// ends the way), at most [`PUSH_REACH`] cells looked at; each ring with
+/// its room, least first.
+fn sideways(
+    cells: &impl CellView,
+    pos: IVec3,
+    kind: BlockState,
+    placed: &HashSet<IVec3>,
+) -> Vec<Vec<(u16, IVec3)>> {
     let mut seen = HashSet::from([pos]);
     let mut frontier = vec![pos];
     let mut looked = 0;
@@ -345,7 +443,9 @@ fn sideways(cells: &impl CellView, pos: IVec3, kind: BlockState) -> Vec<Vec<(u16
                 if let Some(room) = room(kind, cell) {
                     ring.push((room, cell_pos));
                 }
-                if matches!(cell, Some(Cell::Fluid(k, ..)) if k == kind) {
+                if matches!(cell, Some(Cell::Fluid(k, ..)) if k == kind)
+                    || placed.contains(&cell_pos)
+                {
                     next.push(cell_pos);
                 }
             }
@@ -358,15 +458,69 @@ fn sideways(cells: &impl CellView, pos: IVec3, kind: BlockState) -> Vec<Vec<(u16
 }
 
 /// Fluid being pushed aside: see [`push_aside`].
-struct Push {
+struct Push<'a> {
     kind: BlockState,
     /// What's still to go.
     left: u16,
     /// The cells it's gone into.
     into: Vec<IVec3>,
+    /// The blocks placed into `kind` with this one, which it goes through.
+    placed: &'a HashSet<IVec3>,
 }
 
-impl Push {
+impl Push<'_> {
+    /// Puts what's left at the top of the stacks beside `pos`, reached
+    /// from it through `kind` (and the blocks placed with it) on its
+    /// level, nearest first, each climbed as [`push_aside`] climbs: over a
+    /// stack capped by a block (a pillar's own, out of the water, or a
+    /// ledge under water), the body's surface beside it. At most
+    /// [`STACK_REACH`] twice over climbed in all.
+    fn climb_beside(&mut self, cells: &mut impl Cells, pos: IVec3) {
+        if self.left == 0 {
+            return;
+        }
+        let mut steps = 0;
+        for at in level_through(cells, pos, self.kind, self.placed) {
+            if !matches!(cells.cell(at), Some(Cell::Fluid(k, ..)) if k == self.kind) {
+                continue;
+            }
+            for up in 1.. {
+                steps += 1;
+                if steps > 2 * STACK_REACH {
+                    return;
+                }
+                let above = at + IVec3::Y * up;
+                if whole_room(self.kind, cells.cell(above)) {
+                    self.give(cells, above, self.left);
+                    break;
+                }
+                if !push_through(cells, self.kind, self.placed, above) {
+                    break;
+                }
+            }
+            if self.left == 0 {
+                return;
+            }
+        }
+    }
+
+    /// Puts what's left in the cells with room on `pos`'s level, nearest
+    /// first, those the same distance sharing it (see [`sideways`]).
+    fn sideways(&mut self, cells: &mut impl Cells, pos: IVec3) {
+        if self.left == 0 {
+            return;
+        }
+        for ring in sideways(cells, pos, self.kind, self.placed) {
+            for (i, &(_, at)) in ring.iter().enumerate() {
+                let share = self.left.div_ceil((ring.len() - i) as u16);
+                self.give(cells, at, share);
+            }
+            if self.left == 0 {
+                break;
+            }
+        }
+    }
+
     /// Puts up to `most` of what's left in the cell at `at`, as much as it
     /// has room for.
     fn give(&mut self, cells: &mut impl Cells, at: IVec3, most: u16) {
@@ -2568,13 +2722,86 @@ pub mod tests {
     /// beside it: through the same fluid on its level, to the nearest cells
     /// with room, and only up with what none within reach can take. Not
     /// through another fluid, nor past a cell with room and none of it.
+    /// A block placed under a ledge in an open pond (a stone above it, or
+    /// a slab full of water) pushes its water up the stacks beside the
+    /// ledge to the pond's surface, rather than deleting it.
+    #[test]
+    fn pushing_aside_climbs_beside_a_ledge() {
+        for ledge in [Cell::Closed, Cell::Fluid(WATER, 500, 500)] {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(4, 5, 4));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(4, 4, 4));
+            grid.cells.insert(IVec3::new(2, 2, 2), ledge);
+            let pos = IVec3::new(2, 1, 2);
+            grid.cells.insert(pos, Cell::Closed);
+            let (left, into) = push_aside(&mut grid, pos, WATER, 1000, &HashSet::new());
+            assert_eq!(left, 0, "{ledge:?}");
+            assert!(into.iter().all(|at| at.y == 5), "{ledge:?}: {into:?}");
+        }
+    }
+
+    /// A full pond under a deck of slabs (cells with half a block's room),
+    /// dry or full of water, open air above, has no room above it: a block
+    /// placed in it pushes none up through the slabs, from its own column
+    /// or one beside it.
+    #[test]
+    fn pushing_aside_goes_through_no_slab() {
+        let half = FULL_FLUID / 2;
+        for deck in [Cell::Open(half), Cell::Fluid(WATER, half, half)] {
+            for ledge in [false, true] {
+                let mut grid = Grid::default();
+                grid.open(IVec3::ZERO, IVec3::new(4, 5, 4));
+                flood(&mut grid, IVec3::ZERO, IVec3::new(4, 2, 4));
+                for x in 0..5 {
+                    for z in 0..5 {
+                        grid.cells.insert(IVec3::new(x, 3, z), deck);
+                    }
+                }
+                let pos = IVec3::new(2, 0, 2);
+                grid.cells.insert(pos, Cell::Closed);
+                if ledge {
+                    grid.cells.insert(pos + IVec3::Y, Cell::Closed);
+                }
+                let (left, into) = push_aside(&mut grid, pos, WATER, 1000, &HashSet::new());
+                assert_eq!((left, into), (1000, vec![]), "{deck:?} {ledge}");
+            }
+        }
+    }
+
+    /// A block placed at the bottom of a full column pushes its water up
+    /// the column to its top, wherever that is within [`STACK_REACH`]; one
+    /// deeper than that, or capped, has nowhere for it, and it's deleted.
+    /// So the cost of a block is bounded however deep the body.
+    #[test]
+    fn pushing_aside_goes_up_the_stack_within_reach() {
+        let pushed = |depth: i32, capped: bool| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(0, depth + 1, 0));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(0, depth, 0));
+            if capped {
+                // Open ground beside the cap, which none may reach
+                // through it.
+                grid.cells.insert(IVec3::new(0, depth + 1, 0), Cell::Closed);
+                grid.open(IVec3::new(1, depth + 1, 0), IVec3::new(2, depth + 2, 0));
+            }
+            // The block in the bottom cell, its water gone from there.
+            grid.cells.insert(IVec3::ZERO, Cell::Closed);
+            push_aside(&mut grid, IVec3::ZERO, WATER, 1000, &HashSet::new())
+        };
+        let reach = STACK_REACH as i32;
+        assert_eq!(pushed(10, false), (0, vec![IVec3::new(0, 11, 0)]));
+        assert_eq!(pushed(reach - 1, false), (0, vec![IVec3::new(0, reach, 0)]));
+        assert_eq!(pushed(reach, false), (1000, vec![]), "out of reach");
+        assert_eq!(pushed(10, true), (1000, vec![]), "sealed");
+    }
+
     #[test]
     fn pushing_aside_looks_sideways_through_the_fluid_first() {
         let full = Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID);
         let push = |cells: &[(IVec3, Cell)], amount: u16| {
             let mut grid = Grid::default();
             grid.cells.extend(cells.iter().copied());
-            let (left, _) = push_aside(&mut grid, IVec3::ZERO, WATER, amount);
+            let (left, _) = push_aside(&mut grid, IVec3::ZERO, WATER, amount, &HashSet::new());
             (grid, left)
         };
         // Through two full cells to one with room for 800, the rest up.
@@ -2619,7 +2846,7 @@ pub mod tests {
             }
             grid.cells.insert(IVec3::new(room_at, 0, 0), Cell::OPEN);
             grid.cells.insert(IVec3::Y, Cell::OPEN);
-            push_aside(&mut grid, IVec3::ZERO, WATER, 1000);
+            push_aside(&mut grid, IVec3::ZERO, WATER, 1000, &HashSet::new());
             (
                 grid.amount(IVec3::new(room_at, 0, 0)),
                 grid.amount(IVec3::Y),
@@ -2643,7 +2870,7 @@ pub mod tests {
         let push = |cells: &[(IVec3, Cell)], amount: u16| {
             let mut grid = Grid::default();
             grid.cells.extend(cells.iter().copied());
-            let (left, mut into) = push_aside(&mut grid, pos, WATER, amount);
+            let (left, mut into) = push_aside(&mut grid, pos, WATER, amount, &HashSet::new());
             into.sort_by_key(|p| (p.x, p.y, p.z));
             (grid, left, into)
         };

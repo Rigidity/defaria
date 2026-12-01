@@ -6,9 +6,9 @@
 # bank, a thin film, instead of the pond draining. A block
 # placed deep in a full, sealed pool has nowhere to push its water, so
 # that's deleted and counted (`deleted`). A stone in a trench that isn't
-# full pushes its water to the sides, raising the trench. And filling a wide stretch of a
-# deep pool at once only wakes the water around each block: the `timing`
-# after it stays close to the one before.
+# full pushes its water to the sides, raising the trench. And a layer
+# placed deep across a wide pool open to the sky pushes its water up to
+# the surface, raising the pool (#177).
 # `fluids` shows the totals: the ponds' water is all there after the dirt.
 # (A `camera` jump loads and unloads chunks, which changes the totals.)
 # Run: cargo headless scenarios/fluid-displacement.txt
@@ -63,10 +63,11 @@ wait 1
 fill 39 37 23 39 37 23 stone
 wait 30
 inspect FluidStats
-# A wide, deep pool: 40 by 24, 8 deep. Once it's settled, a layer of
-# stone 40 by 12 placed across it deep down, all at once, wakes only the
-# water around each block (and deletes the water, with nowhere to go),
-# then one across its surface pushes the water up onto it.
+# A wide, deep pool: 40 by 24, 8 deep, full to its brim. Once it's
+# settled, a layer of stone 40 by 12 placed across it deep down, all at
+# once, pushes each block's water up its column to the surface (#177),
+# which rises and runs over the bank; then one across its surface pushes
+# the water up onto it.
 fill 50 30 10 92 47 36 stone
 fill 51 40 11 90 47 34 water
 wait 300

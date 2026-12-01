@@ -34,16 +34,17 @@
 //! as the fluid's `view` says (see `docs/modding.md`).
 //!
 //! Placing a block into fluid pushes what no longer fits aside: half a
-//! block for a slab, all of it for stone. Flow takes it on its next tick,
-//! before it steps, putting it in voxels with room for it and spreading
-//! it from there over the steps after (see [`fluid_displaced`]):
-//! sideways first, the nearest on its level reached through the same
-//! fluid, then above, then below. The sideways search looks at no more
-//! than [`flow::PUSH_REACH`] voxels, so a block placed into a body of
-//! fluid costs the same however big it is, and placing many blocks at
-//! once costs no more than one each. What none of them has room for (a
-//! block placed at the bottom of a full, sealed shaft) is deleted, and
-//! counted.
+//! block for a slab, all of it for stone. It's pushed the frame the block
+//! is placed, into voxels with room for it, and flow spreads it from there
+//! over the steps after (see [`fluid_displaced`]): sideways first, the
+//! nearest on its level reached through the same fluid, then up the stack
+//! it was in to its top (raising a pond's surface, which levelling
+//! spreads over the pond), then below. The sideways search looks at no
+//! more than [`flow::PUSH_REACH`] voxels and the climb at no more than
+//! [`flow::STACK_REACH`], so a block placed into a body of fluid costs
+//! the same however big it is, and placing many blocks at once costs no
+//! more than one each. What none of them has room for (a block placed at
+//! the bottom of a full, sealed shaft) is deleted, and counted.
 
 pub mod evaporation;
 pub mod flow;
@@ -79,6 +80,7 @@ impl Plugin for FluidPlugin {
                 Update,
                 (
                     note_displaced_fluid,
+                    push_displaced_fluid,
                     wake_around_edits,
                     note_loaded_chunks,
                     wake_loaded_chunks,
@@ -286,11 +288,6 @@ pub fn run_flow(
     content: Res<Content>,
     mut cells: WorldCells,
 ) {
-    for (pos, fluid, amount) in std::mem::take(&mut sim.displaced) {
-        let deleted = fluid_displaced(&mut cells, &mut sim.sim, pos, fluid, amount);
-        stats.pushed_aside += (amount - deleted) as u64;
-        stats.deleted += deleted as u64;
-    }
     sim.sim.sea = sea_level(&content, *balance);
     let start = std::time::Instant::now();
     let report = sim.sim.tick(
@@ -335,7 +332,7 @@ fn wake_around_edits(
 }
 
 /// Notes the fluid each block (or other fluid) was put in place of, for
-/// [`run_flow`] to pass to [`fluid_displaced`]: what a new block, or a
+/// [`push_displaced_fluid`] to pass to [`fluid_displaced`]: what a new block, or a
 /// block's new properties, leave no room for, and fluid that another fluid
 /// was poured over. It's read from the edit itself, not the voxel now, so
 /// fluid that had already flowed away isn't counted.
@@ -365,6 +362,41 @@ fn note_displaced_fluid(
     }
 }
 
+/// Pushes aside the fluid each block noted this frame took the place of
+/// (see [`fluid_displaced`]), the frame it's placed, before anything else
+/// is: a pillar built up through a pond pushes each block's water up past
+/// the blocks below it, never into one placed since. Blocks placed the
+/// same frame into the same fluid (a fill) are gone through, placed
+/// together.
+fn push_displaced_fluid(
+    mut sim: ResMut<FluidSim>,
+    mut stats: ResMut<FluidStats>,
+    mut cells: WorldCells,
+) {
+    let displaced = std::mem::take(&mut sim.displaced);
+    // Each fluid's voxels blocks took the place of, together: what's
+    // pushed up a stack goes through them.
+    let mut placed: std::collections::HashMap<
+        BlockState,
+        bevy::platform::collections::HashSet<IVec3>,
+    > = default();
+    for &(pos, fluid, _) in &displaced {
+        placed.entry(fluid).or_default().insert(pos);
+    }
+    for (pos, fluid, amount) in displaced {
+        let deleted = fluid_displaced(
+            &mut cells,
+            &mut sim.sim,
+            pos,
+            fluid,
+            amount,
+            &placed[&fluid],
+        );
+        stats.pushed_aside += (amount - deleted) as u64;
+        stats.deleted += deleted as u64;
+    }
+}
+
 /// A block was placed at `pos`, taking the place of `amount` of the fluid
 /// `fluid`, which is gone from there already. Pushes it into the voxels
 /// around with room for it (see [`flow::push_aside`]), and wakes the fluid
@@ -376,8 +408,9 @@ fn fluid_displaced(
     pos: IVec3,
     fluid: BlockState,
     amount: u16,
+    placed: &bevy::platform::collections::HashSet<IVec3>,
 ) -> u16 {
-    let (deleted, into) = flow::push_aside(cells, pos, fluid, amount);
+    let (deleted, into) = flow::push_aside(cells, pos, fluid, amount, placed);
     for at in into {
         sim.wake_around(cells, at);
     }
@@ -622,6 +655,12 @@ mod tests {
         app
     }
 
+    /// Noting and pushing aside what blocks take the place of, as the
+    /// plugin does.
+    fn displacing() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+        (note_displaced_fluid, push_displaced_fluid).chain()
+    }
+
     fn amount(app: &App, pos: IVec3) -> u16 {
         let (coord, local) = ChunkCoord::split(pos);
         let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
@@ -642,7 +681,7 @@ mod tests {
     fn water_running_into_lava_makes_stone() {
         let mut app = app();
         // Stone made by a reaction isn't counted as displacing fluid.
-        app.add_systems(Update, note_displaced_fluid);
+        app.add_systems(Update, displacing());
         let mut chunk = Chunk::filled(block("stone"));
         for x in 0..16 {
             chunk.set(x, 1, 8, BlockState::AIR);
@@ -677,7 +716,7 @@ mod tests {
     #[test]
     fn lava_in_a_slab_reacts() {
         let mut app = app();
-        app.add_systems(Update, note_displaced_fluid);
+        app.add_systems(Update, displacing());
         let mut chunk = Chunk::filled(block("stone"));
         for x in 0..16 {
             chunk.set(x, 1, 8, BlockState::AIR);
@@ -1119,7 +1158,7 @@ mod tests {
     #[test]
     fn a_block_in_a_ponds_surface_raises_it() {
         let mut app = app();
-        app.add_systems(Update, note_displaced_fluid.before(wake_around_edits));
+        app.add_systems(Update, displacing().before(wake_around_edits));
         insert_chunk(&mut app, IVec3::ZERO, pond(6, 2, 3));
         run(&mut app, 0.5);
         let before = total(&app, 6, 5);
@@ -1146,7 +1185,7 @@ mod tests {
     #[test]
     fn a_stair_turning_a_corner_in_a_pond_pushes_its_water_aside() {
         let mut app = app();
-        app.add_systems(Update, note_displaced_fluid.before(wake_around_edits));
+        app.add_systems(Update, displacing().before(wake_around_edits));
         let mut chunk = pond(6, 2, 3);
         let water = VoxelFluid::of(block("water"), 500);
         for x in 1..=6 {
@@ -1184,7 +1223,7 @@ mod tests {
     #[test]
     fn a_block_in_a_pond_that_isnt_full_raises_it_sideways() {
         let mut app = app();
-        app.add_systems(Update, note_displaced_fluid.before(wake_around_edits));
+        app.add_systems(Update, displacing().before(wake_around_edits));
         let mut chunk = pond(6, 2, 3);
         let water = VoxelFluid::of(block("water"), 400);
         for x in 1..=6 {
@@ -1207,6 +1246,151 @@ mod tests {
         assert_eq!(above, 0, "nothing piled on top");
     }
 
+    /// How much water is in the voxels of a pond `size` across at height
+    /// `y`.
+    fn layer(app: &App, size: i32, y: i32) -> u32 {
+        (1..=size)
+            .flat_map(|x| (1..=size).map(move |z| IVec3::new(x, y, z)))
+            .map(|pos| amount(app, pos) as u32)
+            .sum()
+    }
+
+    /// A block placed deep in a full pond pushes its water up the stack it
+    /// was in, raising the pond's surface by what it took, spread over the
+    /// pond: none is deleted or lost (#177).
+    #[test]
+    fn a_block_deep_in_a_pond_raises_its_surface() {
+        let mut app = app();
+        app.add_systems(Update, displacing().before(wake_around_edits));
+        insert_chunk(&mut app, IVec3::ZERO, pond(6, 4, 3));
+        run(&mut app, 0.5);
+        let before = total(&app, 6, 7);
+        place(&mut app, vec![IVec3::new(3, 1, 3)], block("stone"));
+        run(&mut app, 8.0);
+        let stats = app.world().resource::<FluidStats>().clone();
+        assert_eq!((stats.pushed_aside, stats.deleted), (1000, 0));
+        assert_eq!(total(&app, 6, 7), before, "none lost");
+        assert_eq!(layer(&app, 6, 5), 1000, "the surface rose by the block");
+        let spread = (1..=6)
+            .flat_map(|x| (1..=6).map(move |z| IVec3::new(x, 5, z)))
+            .filter(|&pos| amount(&app, pos) > 0)
+            .count();
+        assert!(spread > 20, "spread over the pond: {spread}");
+        assert_eq!(stats.active, 0, "settled");
+    }
+
+    /// A pillar built up from a pond's floor, a block a frame or all at
+    /// once, raises the pond by every block: none of its water is deleted.
+    #[test]
+    fn a_pillar_up_from_a_ponds_floor_raises_it() {
+        // (A block a frame, or at once, up to the surface or out of it,
+        // and three wide, whose inner column is walled in by the rest.)
+        for (at_once, top, wide) in [
+            (false, 5, 1),
+            (false, 7, 1),
+            (true, 5, 1),
+            (true, 7, 1),
+            (true, 7, 3),
+        ] {
+            let mut app = app();
+            app.add_systems(Update, displacing().before(wake_around_edits));
+            insert_chunk(&mut app, IVec3::ZERO, pond(8, 5, 4));
+            run(&mut app, 0.5);
+            let before = total(&app, 8, 9);
+            let pillar: Vec<IVec3> = (1..=top)
+                .flat_map(|y| {
+                    (0..wide)
+                        .flat_map(move |dx| (0..wide).map(move |dz| IVec3::new(3 + dx, y, 3 + dz)))
+                })
+                .collect();
+            if at_once {
+                place(&mut app, pillar, block("stone"));
+            } else {
+                for pos in pillar {
+                    place(&mut app, vec![pos], block("stone"));
+                    app.update();
+                }
+            }
+            run(&mut app, 8.0);
+            let stats = app.world().resource::<FluidStats>().clone();
+            // (A block placed into the mound the last one raised, before
+            // it spread, pushes that too.)
+            let took = 5000 * (wide * wide) as u32;
+            assert_eq!(stats.deleted, 0, "{at_once} {top} {wide}");
+            assert!(stats.pushed_aside >= took as u64, "{at_once} {top} {wide}");
+            assert_eq!(total(&app, 8, 9), before, "none lost");
+            let risen: u32 = (6..=9).map(|y| layer(&app, 8, y)).sum();
+            assert_eq!(risen, took, "the pond rose by the pillar");
+        }
+    }
+
+    /// A block placed in a sealed, flooded room has nowhere for its water:
+    /// it's deleted, never pushed out through the roof, even with the roof
+    /// above it changed the same frame, or a column of blocks set at once
+    /// from the floor up through the roof.
+    #[test]
+    fn a_sealed_rooms_water_never_climbs_through_its_roof() {
+        let column = |top: i32| (1..=top).map(|y| IVec3::new(3, y, 3)).collect::<Vec<_>>();
+        for case in ["roof changed", "column through"] {
+            let mut app = app();
+            app.add_systems(Update, displacing().before(wake_around_edits));
+            // Flooded 4 deep, a roof at 5, open air over it.
+            let mut chunk = pond(6, 4, 0);
+            for x in 1..=6 {
+                for z in 1..=6 {
+                    for y in 6..=9 {
+                        chunk.set_at(IVec3::new(x, y, z), BlockState::AIR);
+                    }
+                }
+            }
+            insert_chunk(&mut app, IVec3::ZERO, chunk);
+            run(&mut app, 0.5);
+            if case == "roof changed" {
+                place(&mut app, vec![IVec3::new(3, 1, 3)], block("stone"));
+                place(&mut app, vec![IVec3::new(3, 5, 3)], block("cobblestone"));
+            } else {
+                place(&mut app, column(7), block("glass"));
+            }
+            run(&mut app, 4.0);
+            let above: u32 = (6..=9).map(|y| layer(&app, 6, y)).sum();
+            let stats = app.world().resource::<FluidStats>().clone();
+            assert_eq!(above, 0, "{case}: none above the roof");
+            assert_eq!(stats.pushed_aside, 0, "{case}");
+        }
+    }
+
+    /// Mining a block under water opens room the pond fills from its
+    /// volume, lowering its surface, and none is made or lost.
+    #[test]
+    fn mining_under_water_lowers_the_surface() {
+        let mut app = app();
+        app.add_systems(Update, displacing().before(wake_around_edits));
+        let mut chunk = pond(6, 4, 3);
+        let water = VoxelFluid::of(block("water"), 600);
+        for x in 1..=6 {
+            for z in 1..=6 {
+                chunk.set_fluid_at(IVec3::new(x, 5, z), water, FULL_FLUID);
+                chunk.set_at(IVec3::new(x, 5, z), BlockState::AIR);
+            }
+        }
+        // A block in its bed.
+        chunk.set_at(IVec3::new(3, 0, 3), BlockState::AIR);
+        chunk.set_at(IVec3::new(3, 0, 3), block("stone"));
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        run(&mut app, 0.5);
+        let before = total(&app, 6, 7);
+        let surface = layer(&app, 6, 5);
+        assert_eq!(surface, 36 * 600);
+        // Dug out of the bed: a hole below the pond.
+        place(&mut app, vec![IVec3::new(3, 0, 3)], BlockState::AIR);
+        run(&mut app, 8.0);
+        let hole = amount(&app, IVec3::new(3, 0, 3));
+        assert_eq!(hole, FULL_FLUID, "filled");
+        assert_eq!(total(&app, 6, 7) + hole as u32, before, "none lost");
+        assert_eq!(layer(&app, 6, 5), surface - 1000, "the surface fell by it");
+        assert_eq!(app.world().resource::<FluidStats>().active, 0, "settled");
+    }
+
     /// A block placed where nothing around has room for the fluid it takes
     /// the place of (deep in a full, sealed pond) deletes it and counts it.
     /// Placing many at once, they wake only the fluid around each, never
@@ -1214,7 +1398,7 @@ mod tests {
     #[test]
     fn blocks_deep_in_a_full_pond_delete_and_wake_little() {
         let mut app = app();
-        app.add_systems(Update, note_displaced_fluid.before(wake_around_edits));
+        app.add_systems(Update, displacing().before(wake_around_edits));
         insert_chunk(&mut app, IVec3::ZERO, pond(14, 14, 0));
         run(&mut app, 0.5);
         assert_eq!(app.world().resource::<FluidStats>().active, 0);
@@ -1239,7 +1423,7 @@ mod tests {
     #[test]
     fn pushing_aside_wakes_little() {
         let mut app = app();
-        app.add_systems(Update, note_displaced_fluid.before(wake_around_edits));
+        app.add_systems(Update, displacing().before(wake_around_edits));
         insert_chunk(&mut app, IVec3::ZERO, pond(14, 13, 2));
         run(&mut app, 0.5);
         let row: Vec<IVec3> = (1..=14).map(|x| IVec3::new(x, 13, 7)).collect();
@@ -1349,7 +1533,7 @@ mod tests {
     #[test]
     fn fluid_replaced_by_anything_else_is_displaced() {
         let mut app = app();
-        app.add_systems(Update, note_displaced_fluid.before(wake_around_edits));
+        app.add_systems(Update, displacing().before(wake_around_edits));
         let mut chunk = Chunk::filled(block("stone"));
         for x in 0..4 {
             chunk.set_to_fluid(IVec3::new(x, 1, 1), block("water"));
