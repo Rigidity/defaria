@@ -9,6 +9,8 @@
   hardness: { materials: { rock: 1 } },
   weight: { materials: { rock: 1 } },
   category: "natural",
+  // Needs a pickaxe, of any level: by hand it's slow and gives nothing.
+  tool: { kind: "pickaxe", level: 0 },
   // Cut into slabs and stairs (`shapes/`).
   tags: ["cuttable"],
 }

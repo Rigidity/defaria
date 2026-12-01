@@ -272,3 +272,59 @@ fn item_variants_work_on_block_items_and_report_mistakes() {
     );
     assert!(content.item("test:tool").is_none());
 }
+
+/// A tool's speed and level are its stats, worked out per state; a block
+/// names the tool it wants. Mistakes are reported.
+#[test]
+fn tools_and_the_blocks_they_suit() {
+    let content = content(&[
+        (
+            "items/pick.json5",
+            r#"{ texture: "a", tool: { kind: "pickaxe", speed: 3, level: 2 } }"#,
+        ),
+        (
+            "items/stub.json5",
+            r#"{ texture: "a", tool: { kind: "pickaxe", speed: 1.5 } }"#,
+        ),
+        (
+            "blocks/rock.json5",
+            r#"{ model: "quad", textures: { all: "a" }, tool: { kind: "pickaxe", level: 1 } }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let pick = content
+        .tool(content.default_item("test:pick").unwrap())
+        .unwrap();
+    assert_eq!((pick.kind, pick.speed, pick.level), ("pickaxe", 3.0, 2.0));
+    let stub = content
+        .tool(content.default_item("test:stub").unwrap())
+        .unwrap();
+    assert_eq!(stub.level, 0.0, "the default");
+    let rock = content.block("test:rock").unwrap().tool.clone().unwrap();
+    assert_eq!((rock.kind.as_str(), rock.level), ("pickaxe", Some(1.0)));
+
+    for (file, text, error) in [
+        (
+            "items/bad.json5",
+            r#"{ texture: "a", tool: { kind: "pickaxe", speed: 0 } }"#,
+            "`tool.speed` must be more than 0, not 0",
+        ),
+        (
+            "items/bad.json5",
+            r#"{ texture: "a", stats: { tool_speed: 2 }, tool: { kind: "pickaxe", speed: 1 } }"#,
+            "`stats.tool_speed` is the tool's: set it in `tool`",
+        ),
+        (
+            "blocks/bad.json5",
+            r#"{ model: "quad", textures: { all: "a" }, tool: { kind: "pickaxe", level: -1 } }"#,
+            "`tool.level` must be 0 or more, not -1",
+        ),
+    ] {
+        let bad = crate::content::test_mod(&[(file, text)]);
+        assert!(
+            bad.errors.iter().any(|e| e.ends_with(error)),
+            "{text}: {}",
+            errors(&bad)
+        );
+    }
+}

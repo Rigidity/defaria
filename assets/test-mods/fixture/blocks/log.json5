@@ -19,5 +19,7 @@
   ],
   hardness: { materials: { wood: 1 } },
   weight: { materials: { wood: 1 } },
+  // An axe mines it faster; a hand still does.
+  tool: { kind: "axe" },
   category: "natural",
 }

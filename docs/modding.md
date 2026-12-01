@@ -176,6 +176,10 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 | `conductivity` | How well it carries power, copper being 1 | copper 1, gold 0.7, iron 0.17 |
 | `throughput` | How much a pipe or tube of it carries, iron being 1 | gold 1.5, copper 1.25, iron 1, woods 0.5 |
 | `max_temperature` | The hottest it holds, in kelvin | iron 1811, copper 1358, gold 1337, woods 570 |
+| `tool_speed` | As a tool's head, how many times faster than a hand it mines (see [tools](#tools)) | iron 6, stone 4 |
+| `tool_level` | As a tool's head, its level | iron 2, stone 1 |
+
+The base game's stone has `tool_speed` 4 and `tool_level` 1 too.
 
 Each palette is 2 to 8 hex colors, darkest first: `#rrggbb`, or
 `#rrggbbaa` with an alpha, for see-through materials like water. They're
@@ -1275,6 +1279,25 @@ For a matcher or a rule:
 
 A block without `support` stands anywhere, in mid-air too.
 
+### Tools
+
+A block can name the kind of tool that suits it, and the level it needs:
+
+```json5
+// blocks/stone.json5: a pickaxe, of any level.
+tool: { kind: "pickaxe", level: 0 },
+// blocks/log.json5: an axe is faster, but a hand does.
+tool: { kind: "axe" },
+```
+
+Mining it with a tool of that `kind` in hand (an item's
+[`tool`](#items)) takes the tool's `speed` times less time. With a
+`level`, it needs a tool of that kind and at least that level: without
+one, by hand or with another tool, it takes 3 times as long and gives
+nothing. With no `level`, a hand or any other tool mines it at its
+usual pace. A block without `tool` takes the same time whatever's in
+hand. Slabs and stairs cut from a block want the same tool.
+
 ### The block's item
 
 Every block gets an item with the same id. The item has the block's
@@ -1594,6 +1617,8 @@ The base game and the test mods have the same three: `slab` and
   action: "wrench",      // optional: what using it (right click) does
   script: "pickaxe",      // optional: its `on_use` runs when it's used
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
+  // optional: it's a tool (see below)
+  tool: { kind: "pickaxe", speed: { materials: { head: 1 } }, level: 1 },
   food: { feeds: { hunger: 30 }, time: 1.5 },  // optional: it's eaten
   tags: ["tool"],        // optional: groups it's in (see below)
 }
@@ -1639,6 +1664,16 @@ some stat the food feeds isn't full; otherwise, or with Shift held, the
 click goes on (to place the item's block, if it has one). Letting go of
 the button, or putting the food out of hand, stops eating, and nothing
 is eaten; each one takes a click.
+
+`tool` makes it a tool: `kind` is what blocks' [`tool`](#tools) name
+(`pickaxe`, `axe`, `shovel`: any name), `speed` how many times faster
+it mines the blocks that want its kind, and `level` (default 0) what it
+counts as against a block's `level`. Both are attributes, worked out per
+state like `stats` (and kept as the item's stats `tool_speed` and
+`tool_level`, which it can't set itself), so a tool takes them from its
+head: `speed: { materials: { head: 1 }, default: 2 }` averages the head
+material's `tool_speed`, 2 for one without it. Only an item of its own
+can be a tool, not a block's.
 
 `fluid_container` makes it hold some of one fluid, up to `capacity`
 blocks of it (a bucket holds 1). Right click with it in hand:

@@ -7,6 +7,8 @@
   hardness: { materials: { rock: 1 } },
   weight: { materials: { rock: 1 } },
   category: "building",
+  // Needs a pickaxe of level 1 (a rock or metal head).
+  tool: { kind: "pickaxe", level: 1 },
   // Cut into slabs and stairs (`shapes/`).
   tags: ["cuttable"],
 }

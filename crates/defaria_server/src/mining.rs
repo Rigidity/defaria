@@ -1,12 +1,12 @@
 //! Mining: holding left click breaks the block under the crosshair after a
-//! time set by its hardness (see `defaria_core::mining` for the rules,
+//! time set by its hardness and the tool in hand (see `defaria_core::mining` for the rules,
 //! and [`Mining`], which both sides know).
 
 use std::time::Duration;
 
 use bevy::prelude::*;
 
-use defaria_core::mining::{BREAK_DELAY, Mining, MiningSystems, break_time};
+use defaria_core::mining::{BREAK_DELAY, Mining, MiningSystems, mining_rule};
 
 use crate::{
     block_edit::{BlockEditSystems, DropRng},
@@ -14,8 +14,9 @@ use crate::{
 };
 use defaria_core::{
     block_edit::crosshair_target,
-    content::{BlockState, Content},
+    content::{BlockState, Content, ItemState},
     game_mode::{GameMode, harvest},
+    hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     player::{Eyes, Player},
     world::{RemeshChunks, VoxelBlock, Voxels},
@@ -55,17 +56,32 @@ fn mine(
     time: Res<Time>,
     content: Res<Content>,
     // What a miner gets for it, in survival.
-    mut miners: Query<(Eyes, &mut Mining, Option<(&mut Inventory, &GameMode)>)>,
+    mut miners: Query<(
+        Eyes,
+        &mut Mining,
+        Option<(&mut Inventory, &GameMode)>,
+        Option<(&Hotbar, &ActiveSlot)>,
+    )>,
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
 ) {
-    for (eyes, mut mining, carrier) in &mut miners {
+    for (eyes, mut mining, carrier, hand) in &mut miners {
+        // The hotbar names kinds of item: in hand is one the player has
+        // (a creative player has everything).
+        let held = hand
+            .and_then(|(hotbar, active)| hotbar.item(*active))
+            .filter(|&item| {
+                carrier
+                    .as_ref()
+                    .is_none_or(|(inventory, mode)| mode.is_creative() || inventory.count(item) > 0)
+            });
         mine_one(
             &time,
             &content,
             &eyes.transform(),
             &mut mining,
             carrier,
+            held,
             &mut voxels,
             &mut rng.0,
         );
@@ -78,6 +94,7 @@ fn mine_one(
     transform: &Transform,
     mining: &mut Mut<Mining>,
     mut carrier: Option<(Mut<Inventory>, &GameMode)>,
+    held: Option<ItemState>,
     voxels: &mut Voxels,
     rng: &mut u64,
 ) {
@@ -103,7 +120,8 @@ fn mine_one(
         .unwrap_or(VoxelBlock::One(BlockState::AIR));
     // In a voxel of two halves, the half under the crosshair.
     let target = (hit.block, whole.part_at(hit.shape_box));
-    let seconds = break_time(content.state(target.1).hardness);
+    let rule = mining_rule(content, target.1, held);
+    let seconds = rule.seconds;
     // The engine updating its properties (a pipe joining one placed next
     // to it) doesn't make it another target, but the other half of the
     // voxel is.
@@ -124,7 +142,9 @@ fn mine_one(
     if mining.elapsed + TOLERANCE >= needed {
         // In survival what the block drops has to fit in the miner's
         // inventory, or it stays put.
+        // Mined without the tool it needs, it gives nothing.
         if let Some((inventory, mode)) = &mut carrier
+            && rule.drops
             && !harvest(**mode, inventory, content, target.1, rng)
         {
             mining.progress = 1.0;
@@ -156,6 +176,7 @@ fn mine_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use defaria_core::mining::break_time;
     use defaria_core::player::tests::{local_eyes, put_local_eyes};
     use defaria_core::{
         content::{block, fixture},
@@ -543,6 +564,51 @@ mod tests {
         let item = defaria_core::game_mode::item_for_block(fixture(), wire).unwrap();
         let inventory = app.world().get::<Inventory>(player).unwrap();
         assert_eq!(inventory.count(item), 1);
+    }
+
+    /// A block that needs a tool (the fixture's cobblestone: a level 1
+    /// pickaxe) breaks its speed times sooner with one in hand, giving its
+    /// item; by hand it takes [`UNSUITED`] times as long and gives
+    /// nothing.
+    #[test]
+    fn tools_mine_what_needs_them() {
+        let cobble = block("cobblestone");
+        let base = break_time(fixture().state(cobble).hardness);
+        let item = defaria_core::game_mode::item_for_block(fixture(), cobble).unwrap();
+        let iron = fixture().default_item("fixture:pickaxe").unwrap();
+        for (held, owned, seconds, gives) in [
+            (Some(iron), true, base / 6.0, 1),
+            (None, false, base * defaria_core::mining::UNSUITED, 0),
+            // In the hotbar, but not had.
+            (Some(iron), false, base * defaria_core::mining::UNSUITED, 0),
+        ] {
+            let mut app = app();
+            let at_pos = IVec3::new(5, 1, 5);
+            set(&mut app, at_pos, cobble);
+            let player = defaria_core::player::tests::local(&mut app);
+            let mut hotbar = Hotbar::default();
+            hotbar.assign(0, held);
+            let mut inventory = Inventory::new();
+            if owned {
+                inventory.add(fixture(), defaria_core::inventory::ItemStack::one(iron));
+            }
+            app.world_mut().entity_mut(player).insert((
+                inventory,
+                GameMode::Survival,
+                hotbar,
+                ActiveSlot::default(),
+            ));
+            let frames = (seconds / STEP - 1e-3).ceil() as usize;
+            frame(&mut app, true);
+            for _ in 1..frames {
+                frame(&mut app, false);
+            }
+            assert_eq!(at(&mut app, at_pos), cobble, "{held:?} {owned}: not yet");
+            frame(&mut app, false);
+            assert_eq!(at(&mut app, at_pos), BlockState::AIR, "{held:?} {owned}");
+            let inventory = app.world().get::<Inventory>(player).unwrap();
+            assert_eq!(inventory.count(item), gives, "{held:?} {owned}");
+        }
     }
 
     /// In survival, a plant whose item doesn't fit breaks anyway, giving

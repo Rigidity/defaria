@@ -165,6 +165,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             support: None,
             next: Vec::new(),
             tags: Vec::new(),
+            tool: None,
         }],
         states: vec![State {
             name: "Air".into(),

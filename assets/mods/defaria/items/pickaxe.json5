@@ -1,5 +1,4 @@
 // A wooden or rock head on a wooden handle; each pair is its own item.
-// It does nothing yet: mining takes the same time with or without it.
 {
   name: "{head} Pickaxe",
   properties: {
@@ -12,5 +11,13 @@
   hardness: { materials: { head: 3, handle: 1 } },
   // 0.7 litres in all, head to handle 1 to 3 by volume.
   weight: { base: 0.0007, materials: { head: 1, handle: 3 } },
+  // A pickaxe: it mines what needs one (stone), its head's `tool_speed`
+  // times faster, at its head's `tool_level`. Heads without them (wood)
+  // are twice as fast as a hand, at level 0.
+  tool: {
+    kind: "pickaxe",
+    speed: { materials: { head: 1 }, default: 2 },
+    level: { materials: { head: 1 }, default: 0 },
+  },
   category: "tools",
 }
