@@ -202,16 +202,18 @@ fn track_surface(
         moved.extend(surface.0.set_column(coord, x, z, height));
     }
     for moved in moved {
-        queue_moved_top(moved, &columns, &*surface.0, &mut queue);
+        let loaded = columns.0.get(&moved.column);
+        queue_moved_top(moved, loaded, &*surface.0, &mut queue);
     }
 }
 
 /// Queues the light for the loaded chunks under a column whose highest
-/// stop moved that take the sky from outside there (with no chunk loaded
-/// above them) and whose answer changed with it.
-fn queue_moved_top(
+/// stop moved (the heights of those loaded in its chunk column, `loaded`)
+/// that take the sky from outside there (with no chunk loaded above them)
+/// and whose answer changed with it.
+pub(crate) fn queue_moved_top(
     moved: TopMoved,
-    columns: &LoadedColumns,
+    loaded: Option<&BTreeSet<i32>>,
     sky: &dyn sky::OutsideSky,
     queue: &mut LightQueue,
 ) {
@@ -220,7 +222,7 @@ fn queue_moved_top(
     // The chunks whose top layer is under one of the two and not the
     // other: those with their next chunk up starting between them.
     let (from, to) = (low.div_euclid(size), high.div_euclid(size) - 1);
-    let Some(ys) = columns.0.get(&moved.column).filter(|_| from <= to) else {
+    let Some(ys) = loaded.filter(|_| from <= to) else {
         return;
     };
     for &y in ys.range(from..=to) {

@@ -10,11 +10,11 @@ settle
 screenshot target/scenarios/sky-shade/0-open-sky.png
 wait 1
 
-camera 8.5 200 8.5 0 -90           # up high, where a platform at 320 loads
+camera 8.5 200 8.5 0 -90           # up high, where a platform at 352 loads
 settle
-fill -40 320 -40 56 320 56 stone   # 97 blocks across
+fill -40 352 -40 56 352 56 stone   # 97 blocks across, in chunk 22
 wait 2
-camera 8.5 100 72.5 0 -30          # back down: the platform is out of reach
+camera 8.5 100 72.5 0 -30          # back down: chunk 22 is out of reach (up to 18, and 2 more before unloading)
 settle
 screenshot target/scenarios/sky-shade/1-platform-shade.png
 wait 1
