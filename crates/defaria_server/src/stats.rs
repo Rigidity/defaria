@@ -292,14 +292,18 @@ fn regenerate(
             continue;
         }
         hurt.regen += dt;
-        while hurt.regen >= REGEN_INTERVAL && fed(&content, &stats) {
+        while hurt.regen >= REGEN_INTERVAL
+            && stats.health_stat().value < health.max
+            && fed(&content, &stats)
+        {
             hurt.regen -= REGEN_INTERVAL;
+            // What came back, which may be less than a whole point.
+            let gained = stats.health_mut().change(REGEN_AMOUNT);
             for (id, heals) in healers(&content) {
                 if let Some(stat) = stats.get_mut(id) {
-                    stat.change(-heals.cost * REGEN_AMOUNT);
+                    stat.change(-heals.cost * gained);
                 }
             }
-            stats.health_mut().change(REGEN_AMOUNT);
         }
     }
 }
@@ -610,11 +614,12 @@ mod tests {
         let used = 60.0 - hunger(&app, player);
         assert!((used - (2.0 + 0.6)).abs() < 0.11, "{used}");
 
-        set(&mut app, 50.0, 50.0);
+        // Just over the line: one point, which takes it under.
+        set(&mut app, 50.0, 50.3);
         for _ in 0..frames(30.0) {
             app.update();
         }
-        assert_eq!(health(&app, player), 50.0, "not fed");
+        assert_eq!(health(&app, player), 51.0, "fed only while over 50");
 
         let mut content = defaria_core::content::fixture().clone();
         for kind in &mut content.stats {
