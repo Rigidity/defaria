@@ -338,4 +338,13 @@ fn partial_neighbours_dont_join() {
         &[(IVec3::new(5, 4, 5), pane), (IVec3::new(6, 4, 5), low)],
     );
     assert_eq!(pieces_of(&mesh, IVec3::new(5, 4, 5), SOUTH), [Outer; 4]);
+    // Two alike line up, so they join.
+    let mesh = translucent(
+        &content,
+        &[(IVec3::new(5, 4, 5), low), (IVec3::new(6, 4, 5), low)],
+    );
+    let Some(VertexAttributeValues::Uint32(pieces)) = mesh.attribute(ATTRIBUTE_PIECES) else {
+        panic!("no pieces");
+    };
+    assert!(pieces.iter().any(|&p| p != 0), "the two don't join");
 }

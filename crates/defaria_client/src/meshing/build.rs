@@ -459,7 +459,7 @@ impl Neighborhood {
                     continue;
                 };
                 let shading = self.shade_face(content, pos, face, false, opaque);
-                let pieces = self.pieces(content, pos, face);
+                let pieces = self.pieces(content, pos, half, face);
                 builder.push(pos, id, face, &shading, false, None, pieces);
             }
         }
@@ -522,7 +522,7 @@ impl Neighborhood {
                     continue;
                 };
                 let shading = self.shade_face(content, pos, face, glows, &opaque_at);
-                let pieces = self.pieces(content, pos, face);
+                let pieces = self.pieces(content, pos, voxel, face);
                 for back in [false, true]
                     .into_iter()
                     .take(1 + state.double_sided as usize)
@@ -566,16 +566,17 @@ impl Neighborhood {
         self.meshes(content).opaque
     }
 
-    /// Which piece each quarter of `face` (of the block at `pos`) shows,
+    /// Which piece each quarter of `face` (of block `own` at `pos`) shows,
     /// packed for the vertex (see [`connect`]): 0, its own look all over,
     /// unless its texture connects and it's on a side of its block. It
     /// joins a neighbour in its plane, along its texture, whose face on
     /// the same side shows the same texture, or which the texture's
-    /// `with` matches, if that neighbour's face covers the whole side (a
-    /// slab beside a block doesn't join it) and isn't hidden by what's in
+    /// `with` matches, if that neighbour's face covers the whole side or
+    /// is the same block in the same state (a slab beside a block doesn't
+    /// join it, but two slabs alike do) and isn't hidden by what's in
     /// front of it (a block sticking out of a wall keeps the frame where
     /// it meets the wall).
-    fn pieces(&self, content: &Content, pos: IVec3, face: &BakedFace) -> u16 {
+    fn pieces(&self, content: &Content, pos: IVec3, own: BlockState, face: &BakedFace) -> u16 {
         let Some(connect) = content
             .textures
             .get(face.layer as usize)
@@ -595,7 +596,7 @@ impl Neighborhood {
             let block = self.block(at);
             let state = content.state(block);
             (state.side_texture(side) == SideTexture::One(face.layer) || connect.with(block))
-                && state.occludes(side)
+                && (state.occludes(side) || block == own)
                 && !self.hides(content, block, at + normal, side)
         })
     }

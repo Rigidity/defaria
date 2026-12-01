@@ -363,8 +363,10 @@ icon. The other four come from one of:
 
 A neighbour joins when its face on the same side has the same texture
 (the same tile, materials included: red stained glass joins red, not
-blue) and isn't hidden by what's in front of it, so the wall keeps its
-frame where a block stands out of it. `with`, a
+blue), covers that whole side or is the same block in the same state
+(a slab beside a full block doesn't join it; two slabs alike do), and
+isn't hidden by what's in front of it, so the wall keeps its frame
+where a block stands out of it. `with`, a
 [matcher](#matching-blocks-and-items), joins other blocks as well:
 `with: "#glass"` joins every glass, whatever its face shows.
 
