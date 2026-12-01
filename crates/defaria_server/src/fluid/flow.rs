@@ -3113,7 +3113,8 @@ pub mod tests {
         grid.open(from, to);
         let area = (size * size + 180) as f32;
         let level = depth as f32 * (size * size) as f32 / area;
-        let want = 0.9 * 180.0 * level;
+        let full: f32 = std::env::var("FULL").map_or(0.9, |s| s.parse().unwrap());
+        let want = full * 180.0 * level;
         // The lake at rest, the channel just dug: what that wakes.
         let mut sim = Simulation::default();
         for y in 0..=top {
@@ -3282,9 +3283,7 @@ pub mod tests {
         }
         assert!(most <= budget * LEVEL_PER_VISIT, "{most} columns in a tick");
         assert!(most > budget, "a region's search fills a tick's budget");
-        // (Not every step: the lake is nearly level but where the channel
-        // leaves it, so it's left alone some steps, see `pool::calm_busy`.)
-        assert!(ticks_looking > 3 * 10, "spread over {ticks_looking} ticks");
+        assert!(ticks_looking > 3 * 20, "spread over {ticks_looking} ticks");
     }
 
     /// A lake bigger than a region with a bridge across it, the columns
@@ -3564,8 +3563,8 @@ mod tuning {
     }
 
     /// A channel 3 wide and 60 long opened off lakes of different sizes,
-    /// 2 deep: how long until it holds nine tenths of what it will, and
-    /// what flow cost. `LAKES=30,130` picks the sizes.
+    /// 2 deep: how long until it holds nine tenths (`FULL`) of what it
+    /// will, and what flow cost. `LAKES=30,130` picks the sizes.
     #[test]
     #[ignore]
     fn channel_off_lakes_of_any_size() {
@@ -3578,7 +3577,7 @@ mod tuning {
             let start = std::time::Instant::now();
             let (filled, visits) = channel_off_a_lake(size, depth);
             println!(
-                "lake {size}x{depth}: channel nine tenths full at {filled:?} s, {:.0} ms of flow, {visits} visits",
+                "lake {size}x{depth}: channel full (FULL, 0.9) at {filled:?} s, {:.0} ms of flow, {visits} visits",
                 start.elapsed().as_secs_f64() * 1000.0
             );
         }
@@ -3599,7 +3598,8 @@ mod tuning {
         let spout = IVec3::new(c, 8, c);
         let mut sim = Simulation::default();
         let dt = 1.0 / 64.0;
-        let (mut time, mut worst, mut looked, mut poured) = (0.0, 0.0f64, 0, 0.0f32);
+        let (mut time, mut worst, mut poured) = (0.0, 0.0f64, 0.0f32);
+        let (mut looked, mut stepped) = (0, 0);
         let start = std::time::Instant::now();
         let mut highest = 0.0f32;
         while time < seconds {
@@ -3616,7 +3616,8 @@ mod tuning {
                 poured -= 100.0;
             }
             let t = std::time::Instant::now();
-            looked += sim.tick(&mut grid, fluids, dt, 4096).looked;
+            let report = sim.tick(&mut grid, fluids, dt, 4096);
+            (looked, stepped) = (looked + report.looked, stepped + report.stepped);
             worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
             time += dt;
         }
@@ -3628,7 +3629,7 @@ mod tuning {
                 / FULL_FLUID as f32
         };
         println!(
-            "stream onto lake {size}: {:.0} ms of flow, worst tick {worst:.1} ms, {looked} columns levelling looked at, under it {:.3} (at most {highest:.3}), 10 away {:.3}, at the edge {:.3}, {} active",
+            "stream onto lake {size}: {:.0} ms of flow, worst tick {worst:.1} ms, {looked} columns levelling looked at, {stepped} cells stepped, under it {:.3} (at most {highest:.3}), 10 away {:.3}, at the edge {:.3}, {} active",
             start.elapsed().as_secs_f64() * 1000.0,
             height(c, c),
             height(c + 10, c),
@@ -3667,11 +3668,12 @@ mod tuning {
             }
         }
         let dt = 1.0 / 64.0;
-        let (mut time, mut worst, mut looked) = (0.0, 0.0f64, 0);
+        let (mut time, mut worst, mut looked, mut stepped) = (0.0, 0.0f64, 0, 0);
         let start = std::time::Instant::now();
         while time < seconds {
             let t = std::time::Instant::now();
-            looked += sim.tick(&mut grid, fluids, dt, 4096).looked;
+            let report = sim.tick(&mut grid, fluids, dt, 4096);
+            (looked, stepped) = (looked + report.looked, stepped + report.stepped);
             worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
             time += dt;
         }
@@ -3681,7 +3683,7 @@ mod tuning {
             IVec3::new(c + 19, 3, c + 19),
         );
         println!(
-            "lake {size}: {:.0} ms of flow, worst tick {worst:.1} ms, {looked} columns levelling looked at, cave {cave:.0} of 6400, {} active",
+            "lake {size}: {:.0} ms of flow, worst tick {worst:.1} ms, {looked} columns levelling looked at, {stepped} cells stepped, cave {cave:.0} of 6400, {} active",
             start.elapsed().as_secs_f64() * 1000.0,
             sim.active()
         );

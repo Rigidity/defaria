@@ -808,23 +808,6 @@ pub const CALM_BUSY: usize = 4;
 /// for it to be left alone longer (see [`CALM_DOUBLINGS`]).
 pub const STIRRED_PATCH: i32 = 16;
 
-/// One column in how many of a big body may be busy, past [`CALM_BUSY`],
-/// for it to count as nearly level (see [`calm_busy`]).
-pub const CALM_SHARE: usize = 256;
-
-/// The most of a body's `columns` that may be busy (more than an eighth of
-/// a block from its level, a step) for it to count as nearly level and be
-/// left alone a few steps: [`CALM_BUSY`], or one in [`CALM_SHARE`] of a
-/// body bigger than that leaves, so a lake 200 across draining through a
-/// small opening, whose busy columns are the few dozen round it, or the
-/// sea under a stream, is levelled every few steps rather than every one
-/// (#273). A share small enough that a channel filling off it (hundreds of
-/// columns, all moving) keeps it levelled every step: a share of a
-/// sixteenth slowed that channel to half.
-pub fn calm_busy(columns: usize) -> usize {
-    (columns / CALM_SHARE).max(CALM_BUSY)
-}
-
 /// How many steps after a body bigger than [`SMALL`] is found level or
 /// nearly (no more than [`CALM_BUSY`] of its columns more than an eighth of
 /// a block from it) it's levelled again, left alone between, for a fluid
@@ -845,8 +828,8 @@ pub fn calm_steps(share: f32) -> u32 {
 }
 
 /// The bodies found nearly level lately, by their stacks' floors, each with
-/// the step until which it's left alone and how many times running it's
-/// been found with no column busy at all (see [`CALM_DOUBLINGS`]).
+/// the step until which it's left alone and how many times its time left
+/// alone has doubled (see [`CALM_DOUBLINGS`]).
 #[derive(Debug, Default)]
 pub struct Calm(HashMap<IVec3, (u32, u32)>);
 
@@ -1161,7 +1144,7 @@ impl LevelJob {
                 Some((max - min).max_element() < STIRRED_PATCH)
             }
         };
-        if found.cells > limits.small && busy <= calm_busy(found.columns.len()) {
+        if found.cells > limits.small && busy <= CALM_BUSY {
             let before = (found.columns.iter())
                 .filter_map(|c| calm.0.get(&c.floor))
                 .map(|&(_, streak)| streak)
@@ -2167,6 +2150,26 @@ mod tests {
             gaps,
             [CALM_STEPS, CALM_STEPS * 2, CALM_STEPS * 4, CALM_STEPS * 4]
         );
+        // Found with nothing off (the mound levelled away), it stays left
+        // alone as long: a stream's mound comes and goes.
+        let mut flat = big_body(100);
+        for x in 0..100 {
+            for z in 0..100 {
+                flat.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, 500, FULL_FLUID));
+            }
+        }
+        let next = next_levelled(&flat, &mut calm, round, round + 100);
+        assert_eq!(next - round, CALM_STEPS * 4);
+        round = next;
+        // Found off along a side, it starts over.
+        for z in 0..30 {
+            flat.set(IVec3::new(0, 0, z), Cell::Fluid(WATER, 600, FULL_FLUID));
+        }
+        let next = next_levelled(&flat, &mut calm, round, round + 100);
+        assert_eq!(next - round, CALM_STEPS * 4, "the last time left alone");
+        round = next;
+        let next = next_levelled(&flat, &mut calm, round, round + 100);
+        assert_eq!(next - round, CALM_STEPS, "started over");
     }
 
     /// One whose columns off its level are spread along a side, as a
@@ -2191,14 +2194,6 @@ mod tests {
             assert_eq!(next - round, CALM_STEPS);
             round = next;
         }
-    }
-
-    /// The most busy columns for a body to count as nearly level: a few, or
-    /// one in 256 of a big one.
-    #[test]
-    fn a_big_body_may_have_a_share_of_busy_columns() {
-        assert_eq!(calm_busy(100), CALM_BUSY);
-        assert_eq!(calm_busy(16_384), 64);
     }
 
     /// A big body of a slow fluid a little tilted (under an eighth of a
