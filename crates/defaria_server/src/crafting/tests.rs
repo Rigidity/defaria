@@ -472,3 +472,42 @@ fn a_repair_with_nothing_left_to_mend_gives_back_its_stone() {
     assert_eq!(wears(content, &inventory), [0]);
     assert_eq!(inventory.count(items.stone), 9);
 }
+
+/// A request for a recipe the player doesn't know queues nothing.
+#[test]
+fn unknown_recipes_arent_made() {
+    use defaria_core::recipe_knowledge::Known;
+    let content = fixture();
+    let mut inventory = inventory(content);
+    let mut queue = CraftingQueue::default();
+    let none = std::collections::BTreeSet::new();
+    assert_eq!(
+        queue.request_known(
+            content,
+            &mut inventory,
+            PICKAXE,
+            1,
+            Known::Only(&none),
+            &mut 1
+        ),
+        0
+    );
+    assert_eq!(inventory, self::inventory(content));
+    let known = defaria_core::recipe_knowledge::known_recipes(
+        content,
+        &inventory.entries().iter().map(|stack| stack.item).collect(),
+        &Default::default(),
+    );
+    assert!(known.contains(PICKAXE));
+    assert_eq!(
+        queue.request_known(
+            content,
+            &mut inventory,
+            PICKAXE,
+            1,
+            Known::Only(&known),
+            &mut 1
+        ),
+        1
+    );
+}

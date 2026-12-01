@@ -2306,6 +2306,16 @@ it takes, how many of each they have, and how many they can make.
 Clicking crafts one (right click five, Shift as many as they can, or
 ten of a `unique` item, each of which is its own inventory entry).
 
+Only recipes the player **knows** show and are made, as the recipe
+asked for or to make its ingredients. A recipe is known once the player
+can make its ingredients: each item input is something they've carried
+at some point, or that a recipe they know makes (fluid and energy inputs
+don't count). So a mod needs nothing to make its recipes discoverable:
+carrying a new ore opens what's made from it, and everything that
+follows from that. What a player has carried is saved with them, so
+throwing something away doesn't forget its recipes. Machines run every
+recipe with their tags, known or not.
+
 Ingredients that are missing but that another hand recipe makes are made
 first, as in Factorio: the first hand recipe (in load order) that makes
 them and that the player has what it takes for, its own missing

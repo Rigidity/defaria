@@ -41,6 +41,7 @@ use defaria_core::{
     physics::Body,
     player::{Look, Player},
     quest::QuestLog,
+    recipe_knowledge::RecipeKnowledge,
     save::WorldFolder,
     stats::Stats,
     streaming::StreamingSettings,
@@ -131,8 +132,9 @@ fn equip_new_player(
         saved.game_mode,
         PlayerScriptData(saved.script_data.clone()),
     ));
-    // Over the empty log every player is given (`quest`).
-    player.insert(saved.quests.clone());
+    // Over the empty log every player is given (`quest`), and the empty
+    // knowledge (`recipe_knowledge`).
+    player.insert((saved.quests.clone(), saved.recipes.clone()));
     if let Some(point) = saved.respawn {
         player.insert(RespawnPoint(IVec3::from_array(point)));
     }
@@ -266,6 +268,7 @@ pub fn save(
         script_data: default(),
         quests: default(),
         respawn: None,
+        recipes: default(),
     }
 }
 
@@ -284,6 +287,7 @@ type Saved<'a> = (
     Option<&'a PlayerScriptData>,
     Option<&'a QuestLog>,
     Option<&'a RespawnPoint>,
+    Option<&'a RecipeKnowledge>,
 );
 
 /// A player's file, as they are now.
@@ -302,6 +306,7 @@ fn saved_player(
         script_data,
         quests,
         respawn,
+        recipes,
     ): Saved,
     content: &Content,
 ) -> PlayerFile {
@@ -326,6 +331,7 @@ fn saved_player(
         script_data: script_data.map(|data| data.0.clone()).unwrap_or_default(),
         quests: quests.cloned().unwrap_or_default(),
         respawn: respawn.map(|point| point.0.to_array()),
+        recipes: recipes.cloned().unwrap_or_default(),
         ..save(&inventory, hotbar, *active, *mode, content)
     }
 }
@@ -657,6 +663,7 @@ mod tests {
             script_data: default(),
             quests: default(),
             respawn: None,
+            recipes: default(),
         };
         let (inventory, hotbar, active) = load(&saved, content);
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));
