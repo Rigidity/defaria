@@ -134,18 +134,28 @@ fn when_is_lenient_across_blocks() {
     let content = Content::from_mods(crate::testing::test_mods(&[
         (
             "blocks/sprout.json5",
-            r#"{ properties: { age: ["0", "1", "2", "3"] }, model: "fixture:cube",
+            r#"{ properties: { age: ["0", "1", "2", "3"], stage: ["b"] }, model: "fixture:cube",
                  textures: { all: "fixture:crate_side" }, tags: ["crop"] }"#,
         ),
         (
             "blocks/wheat.json5",
-            r#"{ properties: { age: ["0", "1", "2", "3", "4", "5", "6", "7"] },
+            r#"{ properties: { age: ["0", "1", "2", "3", "4", "5", "6", "7"], stage: ["a"] },
                  model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["crop"] }"#,
         ),
     ]));
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    let at = |id: &str, age: &str| content.block(id).unwrap().state(&[("age", age)]).unwrap();
+    let at = |id: &str, age: &str| {
+        let stage = if id == "test:wheat" { "a" } else { "b" };
+        let block = content.block(id).unwrap();
+        block.state(&[("age", age), ("stage", stage)]).unwrap()
+    };
     let crops = |text: &str| block_states(&parse(text), "test", &content);
+    // A value is looked for in every property, even past one that rules a
+    // block out: sprout has stage `b`, though it has no age 7.
+    assert_eq!(
+        crops(r##"{ block: "#crop", when: { age: "7", stage: ["a", "b"] } }"##).unwrap(),
+        [at("test:wheat", "7")]
+    );
     let some = crops(r##"{ block: "#crop", when: { age: ["2", "7"] } }"##).unwrap();
     assert_eq!(
         some,
@@ -172,7 +182,9 @@ fn when_is_lenient_across_blocks() {
             some.contains(&state)
         );
     }
-    // A tag no block has matches nothing, one state at a time.
+    // A tag or material no mod has matches nothing, one state at a time.
+    let mithril = parse(r#"{ materials: "other:mithril" }"#);
+    assert!(!block_matches(&mithril, "test", &content, at("test:wheat", "1")).unwrap());
     assert!(
         !block_matches(
             &parse(r##""#nothing""##),

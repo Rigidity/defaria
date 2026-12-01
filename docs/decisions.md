@@ -3810,3 +3810,13 @@ The crafting screen names an item input by what its items' names share
 (`crafting::input_name`), so `{ item: "#fuel" }` reads as its first
 item's name "or similar". Keeping the tag on `RecipeInput::Item` would
 let it say "any fuel"; revisit with #351's matcher, which reshapes inputs.
+
+## A `not` inside a matcher doesn't reach double slabs
+
+Matchers in `support` and parts' `next` are worked out to block states
+before the engine adds the `combined` block (a double slab's voxel),
+which needs supports baked first (`content::combine`). A `{ not }` at
+the top of a `support` or a `next` side is kept as what it doesn't
+match, so it covers double slabs; one nested in a list or a `block`
+doesn't. Baking matchers lazily, or adding the combined states before
+matchers without depending on supports, would fix it.

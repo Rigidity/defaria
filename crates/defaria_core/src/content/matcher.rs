@@ -279,9 +279,13 @@ fn entry_when<'a>(
     hit: &mut BTreeSet<(&'a str, &'a str)>,
 ) -> Result<Result<EntryWhen, String>, String> {
     let mut out = Vec::new();
+    // Every property is looked at, so `hit` has each value it has, even
+    // past one that rules it out.
+    let mut why = None;
     for (name, condition) in when {
         let Some(p) = entry.properties.iter().position(|q| &q.name == name) else {
-            return Ok(Err(format!("`{}` has no property `{name}`", entry.id)));
+            why.get_or_insert_with(|| format!("`{}` has no property `{name}`", entry.id));
+            continue;
         };
         let property = &entry.properties[p];
         let (patterns, negate) = patterns(condition);
@@ -303,15 +307,20 @@ fn entry_when<'a>(
             mask.iter_mut().for_each(|m| *m = !*m);
         }
         if !mask.contains(&true) {
-            return Ok(Err(format!(
-                "`{}` has no `{name}` of `{}`",
-                entry.id,
-                patterns.values().join("`, `")
-            )));
+            why.get_or_insert_with(|| {
+                format!(
+                    "`{}` has no `{name}` of `{}`",
+                    entry.id,
+                    patterns.values().join("`, `")
+                )
+            });
         }
         out.push((p, mask));
     }
-    Ok(Ok(EntryWhen(out)))
+    Ok(match why {
+        Some(why) => Err(why),
+        None => Ok(EntryWhen(out)),
+    })
 }
 
 /// A `when` for one block or item: property index and which of its
@@ -347,11 +356,10 @@ pub fn item_matches(
 }
 
 fn entry_of_state(kind: Kind, state: u32, content: &Content) -> Option<Entry<'_>> {
-    let id = match kind {
-        Kind::Block => &content.blocks[content.states.get(state as usize)?.block].id,
-        Kind::Item => &content.items[content.item_states.get(state as usize)?.item].id,
-    };
-    entry(kind, id, content)
+    Some(match kind {
+        Kind::Block => Entry::from(&content.blocks[content.states.get(state as usize)?.block]),
+        Kind::Item => Entry::from(&content.items[content.item_states.get(state as usize)?.item]),
+    })
 }
 
 fn matches(
@@ -396,8 +404,9 @@ fn matches(
                 return Ok(false);
             };
             let index = index_of(entry.properties, (state - entry.first) as usize);
+            // A material no mod has is one nothing's made of.
             let made_of = match &fields.materials {
-                Some(materials) => Materials::new(materials, namespace, content)?.any_of(
+                Some(materials) => Materials::lenient(materials, namespace)?.any_of(
                     entry.properties,
                     &index,
                     content,
@@ -434,6 +443,18 @@ impl Materials {
                     return Err(format!("`materials`: no material `{id}`"));
                 }
                 ids.push(id);
+            }
+        }
+        Ok(Self { ids, tags })
+    }
+
+    /// The materials named, whether any mod has them or not.
+    fn lenient(materials: &OneOrMany, namespace: &str) -> Result<Self, String> {
+        let (mut ids, mut tags) = (Vec::new(), Vec::new());
+        for entry in materials.values() {
+            match entry.strip_prefix('#') {
+                Some(tag) => tags.push(tag.to_owned()),
+                None => ids.push(qualify(entry, namespace)?),
             }
         }
         Ok(Self { ids, tags })
