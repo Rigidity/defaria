@@ -222,6 +222,15 @@ impl ScriptRuntime {
         ids
     }
 
+    /// The mods' main scripts that loaded and define `hook`, in the mods'
+    /// load order.
+    pub fn mains_with_hook(&self, hook: &str) -> Vec<&str> {
+        (self.sources.mods.iter())
+            .filter_map(|m| m.main.as_deref())
+            .filter(|id| self.has_hook(id, hook))
+            .collect()
+    }
+
     /// Changes the settings, reloading if they're different.
     pub fn set_settings(&mut self, settings: ScriptSettings) {
         if settings != self.settings {

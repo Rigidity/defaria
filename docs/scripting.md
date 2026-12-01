@@ -399,6 +399,50 @@ machines a tick add up.
 }
 ```
 
+## Mod-wide hooks
+
+A mod's main script (`main` in its `mod.json5`, see
+[modding.md](modding.md)) gets hooks for what happens across the world,
+on the server. They're what a `server` mod's rules hang on, since no
+block or item names its scripts:
+
+| Hook | When |
+|---|---|
+| `on_player_joined(player)` | A player joined. |
+| `on_player_left(player)` | A player left. Their table can be read, but they can't be acted on. |
+| `on_player_died(player)` | A player's health ran out (not for one who left dead and joins again). |
+| `on_block_mined(block, player, old)` | A player mined a block: `block` is the voxel now, `old` what was there (`{ id, name, state }`). It can change the block and the six next to it, as a block's hook can. Not called for what broke with it. |
+| `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none, such as hunger) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
+| `on_chat(player, text)` | A player said something. Return `false` to drop it; anything else lets it through. |
+
+They act on players with the [player API](#players-and-items) and keep
+what they need in [`storage`](#data). The first four run with the
+block hooks, within as many steps and as much time a tick again (they
+wait for the next tick past that, oldest first); `on_damage` and
+`on_chat` run as the damage is taken (only damage that will be: not to
+a player in creative, or dead) or the line sent, since they decide
+what happens, each call within its own step budget. When several mods'
+main scripts define a hook, each runs, in the mods' load order; for
+`on_damage` each gets what the one before returned, and for `on_chat` the
+first `false` drops the line. A main script that fails is disabled until
+the scripts reload.
+
+A client's scripts have no main script: on a client, `main` loads like
+any other script and gets no hooks (a client's own are [below](#the-client)).
+
+```lua
+-- scripts/rules.luau, a server mod's main script.
+function on_player_joined(player)
+	player:tell("Welcome! Falls hurt half as much here.")
+end
+
+function on_damage(player, amount, cause)
+	if cause == "fall" then
+		return amount / 2
+	end
+end
+```
+
 ## The client
 
 A client's scripts get these hooks:

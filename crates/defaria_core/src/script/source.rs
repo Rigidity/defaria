@@ -38,6 +38,9 @@ pub struct ModScripts {
     pub dependencies: Vec<String>,
     /// Its scripts' ids, in path order.
     pub scripts: Vec<String>,
+    /// Its main script's id (`main` in `mod.json5`), the one that gets
+    /// the mod-wide hooks on the server, if it names one that's there.
+    pub main: Option<String>,
 }
 
 /// Every mod's scripts.
@@ -87,10 +90,23 @@ impl ScriptSources {
                     },
                 );
             }
+            let main = loaded.manifest.main.as_ref().and_then(|name| {
+                let id = content::qualify(name, mod_id).ok()?;
+                if scripts.contains(&id) {
+                    Some(id)
+                } else {
+                    sources.errors.push(format!(
+                        "{}/mod.json5: its `main`, `{id}`, isn't one of its scripts",
+                        loaded.files.dir
+                    ));
+                    None
+                }
+            });
             sources.mods.push(ModScripts {
                 id: mod_id.clone(),
                 dependencies: loaded.manifest.dependencies.clone(),
                 scripts,
+                main,
             });
         }
         sources

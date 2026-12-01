@@ -22,6 +22,19 @@ pub const ON_SCHEDULED: &str = "on_scheduled";
 pub const ON_TICK: &str = "on_tick";
 /// A recipe machine finished a recipe.
 pub const ON_RECIPE_FINISHED: &str = "on_recipe_finished";
+/// A player joined (a mod's main script's, on the server).
+pub const ON_PLAYER_JOINED: &str = "on_player_joined";
+/// A player left (a main script's).
+pub const ON_PLAYER_LEFT: &str = "on_player_left";
+/// A player died (a main script's).
+pub const ON_PLAYER_DIED: &str = "on_player_died";
+/// A player is about to be hurt (a main script's): what it returns is
+/// how much.
+pub const ON_DAMAGE: &str = "on_damage";
+/// A player mined a block (a main script's).
+pub const ON_BLOCK_MINED: &str = "on_block_mined";
+/// A player said something (a main script's): `false` drops it.
+pub const ON_CHAT: &str = "on_chat";
 /// A client joined a world (the client's).
 pub const ON_JOIN: &str = "on_join";
 /// The same mod's scripts on the other side sent a message (both sides').
@@ -37,6 +50,12 @@ pub const ALL: &[&str] = &[
     ON_SCHEDULED,
     ON_TICK,
     ON_RECIPE_FINISHED,
+    ON_PLAYER_JOINED,
+    ON_PLAYER_LEFT,
+    ON_PLAYER_DIED,
+    ON_DAMAGE,
+    ON_BLOCK_MINED,
+    ON_CHAT,
     ON_JOIN,
     ON_MESSAGE,
 ];

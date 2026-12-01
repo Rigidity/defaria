@@ -33,6 +33,7 @@ impl Plugin for MiningPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Mining>()
             .init_resource::<DropRng>()
+            .add_message::<BlockMined>()
             .add_observer(give_the_player_mining)
             .add_systems(
                 Update,
@@ -46,6 +47,15 @@ impl Plugin for MiningPlugin {
     }
 }
 
+/// A player mined the block at `pos`, which was `old` (the half of two
+/// they mined, in a voxel of two). Not sent for what broke with it.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockMined {
+    pub player: Entity,
+    pub pos: IVec3,
+    pub old: BlockState,
+}
+
 fn give_the_player_mining(add: On<Add<Player>>, mut commands: Commands) {
     commands.entity(add.entity).insert(Mining::default());
 }
@@ -57,6 +67,7 @@ fn mine(
     content: Res<Content>,
     // What a miner gets for it, in survival.
     mut miners: Query<(
+        Entity,
         Eyes,
         &mut Mining,
         Option<(&mut Inventory, &GameMode)>,
@@ -64,8 +75,9 @@ fn mine(
     )>,
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
+    mut mined: MessageWriter<BlockMined>,
 ) {
-    for (eyes, mut mining, carrier, hand) in &mut miners {
+    for (player, eyes, mut mining, carrier, hand) in &mut miners {
         let creative = carrier.as_ref().is_none_or(|(_, mode)| mode.is_creative());
         // The hotbar names kinds of item: in hand is one the player has
         // (a creative player has everything).
@@ -76,7 +88,7 @@ fn mine(
                     .as_ref()
                     .is_none_or(|(inventory, mode)| mode.is_creative() || inventory.count(item) > 0)
             });
-        mine_one(
+        let broke = mine_one(
             &time,
             &content,
             &eyes.transform(),
@@ -87,6 +99,9 @@ fn mine(
             &mut voxels,
             &mut rng.0,
         );
+        if let Some((pos, old)) = broke {
+            mined.write(BlockMined { player, pos, old });
+        }
     }
 }
 
@@ -100,15 +115,15 @@ fn mine_one(
     creative: bool,
     voxels: &mut Voxels,
     rng: &mut u64,
-) {
+) -> Option<(IVec3, BlockState)> {
     if !mining.holding {
         mining.set_if_neq(Mining::default());
-        return;
+        return None;
     }
     if !mining.delay.is_zero() {
         mining.delay = mining.delay.saturating_sub(time.delta());
         if mining.delay > TOLERANCE {
-            return;
+            return None;
         }
         mining.delay = Duration::ZERO;
     }
@@ -116,7 +131,7 @@ fn mine_one(
         mining.target = None;
         mining.progress = 0.0;
         mining.elapsed = Duration::ZERO;
-        return;
+        return None;
     };
     let whole = voxels
         .block(hit.block)
@@ -151,7 +166,7 @@ fn mine_one(
             && !harvest(**mode, inventory, content, target.1, rng)
         {
             mining.progress = 1.0;
-            return;
+            return None;
         }
         // The other half stays.
         voxels.set(hit.block, content.without(whole, target.1));
@@ -171,8 +186,10 @@ fn mine_one(
             delay: BREAK_DELAY,
             ..default()
         };
+        Some(target)
     } else {
         mining.progress = (mining.elapsed.as_secs_f32() / seconds).min(1.0);
+        None
     }
 }
 
@@ -201,6 +218,7 @@ mod tests {
         let mut app = chunk_app(content, step);
         app.init_resource::<Held>()
             .init_resource::<DropRng>()
+            .add_message::<BlockMined>()
             .add_observer(give_the_player_mining)
             .add_systems(Update, (hold_the_button, mine).chain());
         let mut chunk = Chunk::default();
@@ -309,6 +327,12 @@ mod tests {
         frame(&mut app, false);
         assert_eq!(at(&mut app, stone), BlockState::AIR);
         assert_eq!(mining(&mut app).target, None);
+        // Said once, with what it was.
+        let mined: Vec<(IVec3, BlockState)> = (app.world().resource::<Messages<BlockMined>>())
+            .iter_current_update_messages()
+            .map(|mined| (mined.pos, mined.old))
+            .collect();
+        assert_eq!(mined, [(stone, block("stone"))]);
     }
 
     /// A pipe being mined that joins a pipe placed next to it is the same
