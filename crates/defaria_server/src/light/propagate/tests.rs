@@ -51,7 +51,7 @@ impl TestWorld {
         Self::with_sky(AssumeOpenSky)
     }
 
-    fn with_sky(sky: impl OutsideSky) -> Self {
+    fn with_sky(sky: impl OutsideSky + 'static) -> Self {
         Self {
             chunks: default(),
             sky: Arc::new(sky),
@@ -1705,5 +1705,145 @@ fn part_full_water_keeps_the_light_right() {
             world.run(&mut queue);
             check(&world, "all loaded again");
         }
+    }
+}
+
+/// Random worlds under the surface tracker, the game's sky: chunks load
+/// (lit in place or by themselves), unload and are edited, as the light
+/// queues it, and chunks above them that never load are edited too, as
+/// another player building would, with the light queued for the loaded
+/// chunks under each column whose highest stop moved. The light always
+/// matches a fresh fill of whatever's loaded under the tracker's answers.
+#[test]
+fn random_edits_above_whats_loaded_under_the_surface_tracker_keep_the_light_right() {
+    use crate::light::{
+        queue_moved_top,
+        surface::{Leaf, SurfaceTracker},
+    };
+    use crate::save::WorldStore;
+    let blocks = [
+        BlockState::AIR,
+        BlockState::AIR,
+        block("stone"),
+        block("water"),
+        block("leaves"),
+        block("lamp"),
+    ];
+    // Loaded: y 0 to 2. Never loaded: y 3 and 4, above them.
+    let size = IVec3::new(2, 3, 2);
+    let all = coords(size);
+    let table = TestWorld::table();
+    for seed in 1..10u64 {
+        let mut rng = Rng((seed * 0x9E37_79B9) | 1);
+        let fill = random_block(seed);
+        let store = Arc::new(WorldStore::new(None, fixture()));
+        let tracker = Arc::new(SurfaceTracker::new(store, None, Arc::new(table.clone())));
+        let mut world = TestWorld {
+            chunks: default(),
+            sky: tracker.clone(),
+        };
+        let mut queue = LightQueue::default();
+        let moved = |world: &TestWorld, queue: &mut LightQueue, moved: Vec<_>| {
+            for moved in moved {
+                let moved: crate::light::surface::TopMoved = moved;
+                let ys: std::collections::BTreeSet<i32> = (world.chunks.keys())
+                    .filter(|c| c.xz() == moved.column)
+                    .map(|c| c.y)
+                    .collect();
+                queue_moved_top(moved, Some(&ys), &*world.sky, queue);
+            }
+        };
+        for step in 0..40 {
+            let coord = all[rng.below(all.len() as u64) as usize];
+            match rng.below(5) {
+                // Someone building above: a random column of a chunk that
+                // never loads.
+                0 => {
+                    let above = IVec3::new(coord.x, 3 + rng.below(2) as i32, coord.z);
+                    let (x, z) = (rng.below(16) as i32, rng.below(16) as i32);
+                    let height = [0, 0, 3, 16][rng.below(4) as usize];
+                    let change = tracker.set_column(above, x, z, height);
+                    moved(&world, &mut queue, change.into_iter().collect());
+                }
+                _ if !world.chunks.contains_key(&coord) => {
+                    if rng.below(2) == 0 {
+                        world.load(&mut queue, coord, &fill);
+                    } else {
+                        world.load_lit(&mut queue, coord, &fill);
+                    }
+                    let leaf = Leaf::of(&world.chunks[&coord].0, &table);
+                    let change = tracker.set_leaf(coord, leaf);
+                    moved(&world, &mut queue, change);
+                }
+                1 => world.unload(&mut queue, coord),
+                _ => {
+                    let local = IVec3::new(
+                        rng.below(16) as i32,
+                        [0, 1, 14, 15][rng.below(4) as usize],
+                        rng.below(16) as i32,
+                    );
+                    let state = blocks[rng.below(blocks.len() as u64) as usize];
+                    world.set(&mut queue, coord * CHUNK_SIZE as i32 + local, state);
+                    let chunk = &world.chunks[&coord].0;
+                    let height = Leaf::column(chunk, local.x, local.z, &table);
+                    let change = tracker.set_column(coord, local.x, local.z, height);
+                    moved(&world, &mut queue, change.into_iter().collect());
+                }
+            }
+            if rng.below(2) == 0 {
+                continue;
+            }
+            world.run(&mut queue);
+            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                world.assert_matches_reference()
+            }));
+            assert!(checked.is_ok(), "seed {seed}, step {step}");
+        }
+    }
+}
+
+/// The sky from outside coming back into a top voxel (its roof far above
+/// taken down) comes in from above, as sky from outside does: water there
+/// dims it as it comes in, and it falls on at full strength below a voxel
+/// of air; taken away again, it goes. Checked against a fresh fill.
+#[test]
+fn the_outside_sky_changing_comes_and_goes_from_above() {
+    use crate::light::{
+        queue_moved_top,
+        surface::{Leaf, SurfaceTracker},
+    };
+    use crate::save::WorldStore;
+    let table = TestWorld::table();
+    let store = Arc::new(WorldStore::new(None, fixture()));
+    let tracker = Arc::new(SurfaceTracker::new(store, None, Arc::new(table.clone())));
+    let mut world = TestWorld {
+        chunks: default(),
+        sky: tracker.clone(),
+    };
+    let mut queue = LightQueue::default();
+    let (water, air) = (IVec3::new(5, 15, 5), IVec3::new(9, 15, 9));
+    world.load(&mut queue, IVec3::ZERO, |pos| {
+        if pos == water {
+            block("water")
+        } else {
+            BlockState::AIR
+        }
+    });
+    world.run(&mut queue);
+    assert_eq!(world.light(water).sky(), 13);
+    let loaded: std::collections::BTreeSet<i32> = [0].into_iter().collect();
+    for (height, expected) in [(16, (0, 0)), (0, (13, MAX_LIGHT))] {
+        let leaf = Leaf::Uniform(height);
+        for moved in tracker.set_leaf(IVec3::new(0, 5, 0), leaf) {
+            queue_moved_top(moved, Some(&loaded), &*world.sky, &mut queue);
+        }
+        world.run(&mut queue);
+        let below = |pos: IVec3| world.light(pos - IVec3::Y * 4).sky();
+        assert_eq!(
+            (world.light(water).sky(), below(air)),
+            expected,
+            "roof {height}"
+        );
+        world.assert_matches_reference();
     }
 }

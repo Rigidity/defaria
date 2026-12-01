@@ -3665,7 +3665,7 @@ what's below them, since the sky from outside doesn't know about it.
 
 **What should replace it.** A filter per channel (a tinted filter, so
 water passes more blue), and an `OutsideSky` that knows the columns above
-the loaded area (see "Sky light comes in above whatever's loaded").
+the loaded area (see "Sky light comes in where nothing above stops it, loaded or not").
 
 ## Part-full fluid dims the light it passes on, not its own voxel's (2026-11-27)
 
@@ -3932,53 +3932,61 @@ the `f64` eye position and step in chunk-local coordinates.
 **When to revisit.** When anyone plays far out, or before adding anything
 that sends the player a long way (teleports, long travel).
 
-## Sky light comes in above whatever's loaded (2026-11-24)
+## Sky light comes in where nothing above stops it, loaded or not (2026-11-24, 2026-12-01)
 
 **Context.** The world has no top or bottom: chunks are cubes, loaded in a
-cylinder around the player (`crates/defaria_server/src/streaming.rs`). Sky light falls straight
-down at full strength until it hits an opaque block, then spreads and fades
-like block light (`crates/defaria_server/src/light.rs`). Without a top to the world, something
-has to say where sky light starts.
+cylinder around each player (`crates/defaria_server/src/streaming.rs`). Sky
+light falls straight down at full strength until it hits a voxel that stops
+it, then spreads and fades like block light (`crates/defaria_server/src/light.rs`).
+Something has to say where sky light comes into the loaded chunks from
+above.
 
-**Decision.** Wherever a loaded chunk has no loaded chunk above it, full sky
-light comes into its top layer. Unloaded chunks above are assumed to be open
-sky. So the loaded chunks shade each other as usual, and nothing outside
-them casts a sky shadow.
+**Decision.** `OutsideSky::shines_into(chunk, x, z)` in
+`crates/defaria_server/src/light/sky.rs` decides it, asked only when the
+chunk above isn't loaded. Until #322 the answer was always yes (open sky
+above whatever's loaded), so a shaft reaching the top of the loaded chunks
+was lit all the way down, high builds cast no shadow until they loaded, and
+the light changed as the player flew up and down. Now a world being played
+answers from the surface tracker (`crates/defaria_server/src/light/surface.rs`):
+each chunk a leaf of where the sky stops in its 16×16 columns (the highest
+voxel that doesn't pass full sky light straight down), and each chunk column
+its leaves by height with the highest stop of each column over them all. The
+leaves come from the loaded chunks as they spawn and change, from region
+files, which keep each saved chunk's leaf beside its blob (region format
+2), and from the generator: above the highest it puts anything in a chunk
+column (`Terrain::span`) chunks are air and below its lowest rock they're
+solid, so only the chunks between are generated (and dropped) to read
+them. A chunk column is filled in from the top down only as far as a
+question needs, on the loading tasks that light chunks. When a leaf of a
+loaded chunk changes and a column's highest stop moves, the light is
+queued for the loaded chunks below whose top layer takes the sky
+(`light::track_surface`), and a chunk lit on a task with answers that
+changed before it spawned is put right as it spawns (`SkyAtLoad`).
 
 **What's wrong with it.**
 
-- A cave or shaft that reaches the top of the loaded chunks is lit all the
-  way down, however deep you are. More chunks are loaded above the player
-  than strictly needed partly to make this rarer.
-- Blocks above the loaded chunks, like a platform built very high up, cast
-  no sky shadow until they load.
-- The light changes as you fly up and down: when a roof unloads above you,
-  what's under it is lit; when it loads again, it's shaded.
+- It's one level of tree, not CubicChunks2's sixteen-way one: a chunk
+  column's leaves in a sorted map, with the tops over them all. A column's
+  top going finds the next one down by walking its leaves from the top,
+  which is short while a column holds a few chunks that stop the sky, as
+  terrain does, but a column mined out through hundreds of saved chunks
+  walks them all, once per edit that takes its top away.
+- The tracker keeps everything it's learned until the world closes: for
+  each chunk column it's touched about 1 KiB of tops and a sorted map, and
+  a leaf for every chunk loaded there (empty ones too), a few bytes each
+  for most and 256 for those at the surface. A long session flying far
+  keeps all of it.
+- Generated chunks it reads leaves from aren't saved or kept, so a chunk
+  at the surface is generated once for the tracker and again when it
+  loads. Only when a chunk column is first asked about above what's
+  loaded: from the ground, what's loaded reaches above the terrain.
+- There's no atmosphere top: what the generator puts in each chunk column
+  bounds it, and what players built is in the save, so nothing above
+  needs generating.
 
-**How it's built so it can be replaced.** One trait decides it:
-`OutsideSky::shines_into(chunk, x, z)` in `crates/defaria_server/src/light/sky.rs`, asked only when
-the chunk above isn't loaded. The flood fill, the chunks lit on loading
-tasks and the light updates on loading, unloading and editing all go
-through it. The current answer is `AssumeOpenSky` (always yes). A
-replacement implements the trait and is inserted as the `Sky` resource.
-`light::propagate`'s tests already run the light under two different
-`OutsideSky`s and check it against a fresh fill after random loads, unloads
-and edits.
-
-**What should replace it.** A saved per-column record of the highest opaque
-block, kept as a tree like CubicChunks2's surface tracker: each chunk a leaf
-holding its 16×16 top heights, each node above holding the highest of its 16
-children, saved with the regions, so "is anything opaque above this spot?"
-is answered without loading anything. It covers generated and saved chunks.
-Above them, up to the world's atmosphere top (a hard limit on what the
-generator places, structures included), chunks the generator says could hold
-something are generated, saved and added to the tree without being drawn;
-chunks it says are certainly empty are skipped. Its answers change when
-chunks above are generated or edited, so it also needs to queue light
-updates for the loaded chunks below them.
-
-**When to revisit.** When caves leaking sky light or tall builds not
-shading the ground start to matter, or when worlds get an atmosphere top.
+**When to revisit.** When mining out deep columns or long sessions show up
+in timings or memory, or the generator gets expensive enough that
+generating the surface twice matters.
 
 ## Trees are planted from cells of the seed (2026-11-26)
 

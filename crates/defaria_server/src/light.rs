@@ -13,8 +13,9 @@
 //!   the sides but not through its bottom. Light sources shine out of every
 //!   side.
 //! - **Sky light** comes down at full strength into the top of each chunk
-//!   with no loaded chunk above it (where [`sky::OutsideSky`] says so; for
-//!   now, everywhere), and stays at full strength straight down until it
+//!   with no loaded chunk above it (where [`sky::OutsideSky`] says so: in
+//!   a world being played, where nothing above stops it, loaded or not,
+//!   which [`surface`] keeps track of), and stays at full strength straight down until it
 //!   hits an opaque block or a covered side. From every voxel it reaches it
 //!   spreads sideways and into caves like block light, dropping by one per
 //!   block. The world
@@ -47,8 +48,14 @@
 
 mod propagate;
 pub mod sky;
+pub mod surface;
 
-use bevy::{platform::collections::HashSet, prelude::*};
+use std::{collections::BTreeSet, sync::Arc};
+
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use defaria_core::light::{
     CHANNELS, ChunkLight, LightSystems, LightTable, MAX_LIGHT, SKY, SkyLight,
@@ -61,7 +68,8 @@ use defaria_core::{
     },
 };
 pub use propagate::{ChunkStore, LightQueue, light_alone};
-use sky::Sky;
+use sky::{Sky, SkyAtLoad};
+use surface::{Leaf, SurfaceTracker, TopMoved};
 
 use crate::streaming::ChunkLoader;
 
@@ -74,10 +82,17 @@ impl Plugin for LightPlugin {
             .init_resource::<UnsettledLight>()
             .init_resource::<SkyLight>()
             .init_resource::<Sky>()
+            .init_resource::<LoadedColumns>()
             .add_observer(queue_unloaded_chunk)
+            .add_observer(forget_unloaded_chunk)
             .add_systems(
                 Update,
-                (queue_loaded_chunks, queue_changed_voxels, propagate_light)
+                (
+                    track_surface,
+                    queue_loaded_chunks,
+                    queue_changed_voxels,
+                    propagate_light,
+                )
                     .chain()
                     .in_set(LightSystems)
                     .in_set(RemeshChunks),
@@ -92,21 +107,185 @@ impl Plugin for LightPlugin {
 #[reflect(Component)]
 pub struct Prelit;
 
+/// The world's surface tracker, when it has one (streaming inserts it
+/// with the world, as the [`Sky`] too): told of the loaded chunks and
+/// their changes by [`track_surface`].
+#[derive(Resource, Clone)]
+pub struct Surface(pub Arc<SurfaceTracker>);
+
+/// A chunk's surface leaf, worked out on its loading task, so
+/// [`track_surface`] needn't on the main thread. Taken off once it's read.
+#[derive(Component, Debug, Clone)]
+pub struct LeafAtLoad(pub Leaf);
+
+/// The heights of the loaded chunks in each chunk column, for finding
+/// those under a column whose surface moved.
+#[derive(Resource, Debug, Default)]
+struct LoadedColumns(HashMap<IVec2, BTreeSet<i32>>);
+
+fn forget_unloaded_chunk(
+    remove: On<Remove<Chunk>>,
+    chunks: Query<&ChunkCoord>,
+    mut columns: ResMut<LoadedColumns>,
+) {
+    let Ok(coord) = chunks.get(remove.entity) else {
+        return;
+    };
+    let column = coord.0.xz();
+    if let Some(ys) = columns.0.get_mut(&column) {
+        ys.remove(&coord.0.y);
+        if ys.is_empty() {
+            columns.0.remove(&column);
+        }
+    }
+}
+
+/// Keeps the [`Surface`] up to date with the loaded chunks, as they spawn
+/// and their voxels change in ways light sees, and queues the light where
+/// the sky from outside starts or stops shining into a loaded chunk as a
+/// result: one whose top layer takes it (no chunk loaded above) under a
+/// column whose highest stop moved past it.
+fn track_surface(
+    mut commands: Commands,
+    surface: Option<Res<Surface>>,
+    added: Query<(Entity, &ChunkCoord, &Chunk, Option<&LeafAtLoad>), Added<Chunk>>,
+    mut changes: MessageReader<VoxelChanged>,
+    mut updates: MessageReader<PropertiesUpdated>,
+    mut fluid_changes: MessageReader<FluidChanged>,
+    table: Res<LightTable>,
+    map: Res<ChunkMap>,
+    chunks: Query<&'static Chunk>,
+    mut columns: ResMut<LoadedColumns>,
+    mut queue: ResMut<LightQueue>,
+) {
+    for (_, coord, ..) in &added {
+        let column = columns.0.entry(coord.0.xz()).or_default();
+        column.insert(coord.0.y);
+    }
+    let Some(surface) = surface else {
+        changes.clear();
+        updates.clear();
+        fluid_changes.clear();
+        return;
+    };
+    let mut moved = Vec::new();
+    for (entity, coord, chunk, leaf) in &added {
+        let leaf = match leaf {
+            Some(leaf) => {
+                commands.entity(entity).remove::<LeafAtLoad>();
+                leaf.0.clone()
+            }
+            None => Leaf::of(chunk, &table),
+        };
+        moved.extend(surface.0.set_leaf(coord.0, leaf));
+    }
+    let reader = ChunkReader::new(&map, &chunks);
+    let positions = relit(
+        &mut changes,
+        &mut updates,
+        &mut fluid_changes,
+        &table,
+        &reader,
+    );
+    let columns_changed: HashSet<(IVec3, i32, i32)> = positions
+        .into_iter()
+        .map(|pos| {
+            let (coord, local) = ChunkCoord::split(pos);
+            (coord.0, local.x, local.z)
+        })
+        .collect();
+    for (coord, x, z) in columns_changed {
+        let Some(chunk) = map.get(ChunkCoord(coord)).and_then(|e| chunks.get(e).ok()) else {
+            continue;
+        };
+        let height = Leaf::column(chunk, x, z, &table);
+        moved.extend(surface.0.set_column(coord, x, z, height));
+    }
+    for moved in moved {
+        let loaded = columns.0.get(&moved.column);
+        queue_moved_top(moved, loaded, &*surface.0, &mut queue);
+    }
+}
+
+/// Queues the light for the loaded chunks under a column whose highest
+/// stop moved (the heights of those loaded in its chunk column, `loaded`)
+/// that take the sky from outside there (with no chunk loaded above them)
+/// and whose answer changed with it.
+pub(crate) fn queue_moved_top(
+    moved: TopMoved,
+    loaded: Option<&BTreeSet<i32>>,
+    sky: &dyn sky::OutsideSky,
+    queue: &mut LightQueue,
+) {
+    let size = defaria_core::world::CHUNK_SIZE as i32;
+    let (low, high) = (moved.before.min(moved.after), moved.before.max(moved.after));
+    // The chunks whose top layer is under one of the two and not the
+    // other: those with their next chunk up starting between them.
+    let (from, to) = (low.div_euclid(size), high.div_euclid(size) - 1);
+    let Some(ys) = loaded.filter(|_| from <= to) else {
+        return;
+    };
+    for &y in ys.range(from..=to) {
+        if ys.contains(&(y + 1)) {
+            continue;
+        }
+        let coord = IVec3::new(moved.column.x, y, moved.column.y);
+        let shone = moved.before < (y + 1) * size;
+        let shines = sky.shines_into(coord, moved.x, moved.z);
+        if shone != shines {
+            queue.outside_sky_changed(coord, moved.x, moved.z, shines);
+        }
+    }
+}
+
 /// Queues the light for chunks that just loaded: their own sources, the sky
 /// if nothing's loaded above them, and their loaded neighbours' light, or
-/// for [`Prelit`] chunks only the light across their borders.
+/// for [`Prelit`] chunks only the light across their borders, and the
+/// sky from outside where it's changed since they were lit.
 fn queue_loaded_chunks(
-    chunks: Query<(&ChunkCoord, &Chunk, &ChunkLight, Has<Prelit>), Added<Chunk>>,
+    chunks: Query<
+        (
+            &ChunkCoord,
+            &Chunk,
+            &ChunkLight,
+            Has<Prelit>,
+            Option<&SkyAtLoad>,
+        ),
+        Added<Chunk>,
+    >,
     lights: Query<(&Chunk, &ChunkLight)>,
     map: Res<ChunkMap>,
     table: Res<LightTable>,
     sky: Res<Sky>,
     mut queue: ResMut<LightQueue>,
 ) {
-    for (coord, chunk, light, prelit) in &chunks {
+    for (coord, chunk, light, prelit, at_load) in &chunks {
         let neighbour = |c| lights.get(map.get(ChunkCoord(c))?).ok();
+        if let Some(SkyAtLoad(mask)) = at_load
+            && neighbour(coord.0 + IVec3::Y).is_none()
+        {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let shines = sky.shines_into(coord.0, x, z);
+                    if shines != mask.shines_into(x, z) {
+                        queue.outside_sky_changed(coord.0, x, z, shines);
+                    }
+                }
+            }
+        }
         if prelit {
-            queue.lit_chunk_loaded(coord.0, chunk, light, &table, &**sky, neighbour);
+            // Its light has the sky it was lit with, which `cover` takes
+            // away if a chunk above is loaded, even where that's changed.
+            let snapshot = at_load.map(|SkyAtLoad(mask)| sky::Snapshot {
+                chunk: coord.0,
+                mask: *mask,
+                sky: &**sky,
+            });
+            let lit_with: &dyn sky::OutsideSky = match &snapshot {
+                Some(snapshot) => snapshot,
+                None => &**sky,
+            };
+            queue.lit_chunk_loaded(coord.0, chunk, light, &table, lit_with, neighbour);
         } else {
             queue.chunk_loaded(coord.0, chunk, &table, &**sky, neighbour);
         }
@@ -139,6 +318,27 @@ fn queue_changed_voxels(
     chunks: Query<&'static Chunk>,
     mut queue: ResMut<LightQueue>,
 ) {
+    let reader = ChunkReader::new(&map, &chunks);
+    for pos in relit(
+        &mut changes,
+        &mut updates,
+        &mut fluid_changes,
+        &table,
+        &reader,
+    ) {
+        queue.voxel_changed(pos);
+    }
+}
+
+/// Where voxels changed in a way light sees: every one whose block
+/// changed, and every one whose properties or fluid changed so.
+fn relit(
+    changes: &mut MessageReader<VoxelChanged>,
+    updates: &mut MessageReader<PropertiesUpdated>,
+    fluid_changes: &mut MessageReader<FluidChanged>,
+    table: &LightTable,
+    reader: &ChunkReader,
+) -> Vec<IVec3> {
     // A property update keeps the block, so its `fluid_room`, which is
     // the block's and the same in every state: whether fluid fills the
     // voxel can't change with it. If room ever varies by state, compare
@@ -149,7 +349,6 @@ fn queue_changed_voxels(
         .map(|update| update.pos);
     // Only another fluid matters to light, or the fluid filling its voxel
     // or no longer filling it, not every unit more or less of one.
-    let reader = ChunkReader::new(&map, &chunks);
     let block = |pos: IVec3| reader.get(pos).unwrap_or(BlockState::AIR);
     let amount = |fluid: Option<VoxelFluid>| fluid.map(|fluid| (fluid.kind, fluid.amount));
     let fluids = fluid_changes
@@ -162,14 +361,12 @@ fn queue_changed_voxels(
             )
         })
         .map(|change| change.pos);
-    for pos in changes
+    changes
         .read()
         .map(|change| change.pos)
         .chain(updated)
         .chain(fluids)
-    {
-        queue.voxel_changed(pos);
-    }
+        .collect()
 }
 
 /// The chunks, for the flood fill: change detection is left alone, and the
@@ -469,6 +666,127 @@ mod tests {
             "lit chunk's light unchanged"
         );
         assert_eq!(relit(&app, far), far_before, "far chunk's light changed");
+    }
+
+    /// The sky shining into nothing from outside the loaded chunks.
+    struct NoSky;
+
+    impl sky::OutsideSky for NoSky {
+        fn shines_into(&self, _: IVec3, _: i32, _: i32) -> bool {
+            false
+        }
+    }
+
+    /// A chunk lit on a task under open sky that spawns once the sky
+    /// above it has gone (built over while it waited) under a chunk
+    /// already loaded loses the sky it was lit with: the chunk above
+    /// covers what it recorded, not what the sky says now.
+    #[test]
+    fn a_chunk_lit_under_a_sky_since_gone_loses_it_under_a_loaded_chunk() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .add_plugins((ChunkMapPlugin, LightPlugin))
+            .add_message::<VoxelChanged>()
+            .add_message::<PropertiesUpdated>()
+            .add_message::<FluidChanged>()
+            .insert_resource(Sky(std::sync::Arc::new(NoSky)));
+        let table = LightTable::new(fixture());
+        let (below, above) = (IVec3::ZERO, IVec3::Y);
+        let spawn = |app: &mut App,
+                     coord: IVec3,
+                     chunk: Chunk,
+                     extra: Option<(ChunkLight, sky::SkyMask)>| {
+            app.world_mut()
+                .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
+                    let entity = defaria_core::world::spawn_chunk(
+                        &mut commands,
+                        &mut map,
+                        ChunkCoord(coord),
+                        chunk.clone(),
+                        (),
+                    );
+                    if let Some((light, mask)) = extra.clone() {
+                        commands
+                            .entity(entity)
+                            .insert((light, Prelit, SkyAtLoad(mask)));
+                    }
+                })
+                .unwrap();
+            app.update();
+            crate::testing::settle_light(app);
+        };
+        spawn(&mut app, above, Chunk::default(), None);
+        let open = sky::AssumeOpenSky;
+        let chunk = Chunk::default();
+        let light = light_alone(&[(below, &chunk)], &table, &open)
+            .pop()
+            .unwrap();
+        assert_eq!(light.at(IVec3::new(3, 15, 3)).sky(), MAX_LIGHT);
+        let mask = sky::SkyMask::of(&open, below);
+        spawn(&mut app, below, chunk, Some((light, mask)));
+        let entity = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(below))
+            .unwrap();
+        let light = app.world().get::<ChunkLight>(entity).unwrap();
+        assert_eq!(light.at(IVec3::new(3, 15, 3)).sky(), 0);
+    }
+
+    /// A chunk lit on a task with the sky it saw then spawns at the top of
+    /// what's loaded with the sky as it is now: under a roof built while it
+    /// waited it's dark at its top, and where a roof went it's lit.
+    #[test]
+    fn a_chunk_spawning_at_the_top_takes_the_sky_as_it_is_now() {
+        let open = sky::AssumeOpenSky;
+        for (lit_with, now, expected) in [
+            (
+                &open as &dyn sky::OutsideSky,
+                Sky(std::sync::Arc::new(NoSky)),
+                0,
+            ),
+            (&NoSky as &dyn sky::OutsideSky, Sky::default(), MAX_LIGHT),
+        ] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(fixture().clone())
+                .add_plugins((ChunkMapPlugin, LightPlugin))
+                .add_message::<VoxelChanged>()
+                .add_message::<PropertiesUpdated>()
+                .add_message::<FluidChanged>()
+                .insert_resource(now);
+            let table = LightTable::new(fixture());
+            let chunk = Chunk::default();
+            let light = light_alone(&[(IVec3::ZERO, &chunk)], &table, lit_with)
+                .pop()
+                .unwrap();
+            let mask = sky::SkyMask::of(lit_with, IVec3::ZERO);
+            app.world_mut()
+                .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
+                    let extra = (light.clone(), Prelit, SkyAtLoad(mask));
+                    let coord = ChunkCoord(IVec3::ZERO);
+                    defaria_core::world::spawn_chunk(
+                        &mut commands,
+                        &mut map,
+                        coord,
+                        chunk.clone(),
+                        extra,
+                    );
+                })
+                .unwrap();
+            app.update();
+            crate::testing::settle_light(&mut app);
+            let entity = app
+                .world()
+                .resource::<ChunkMap>()
+                .get(ChunkCoord(IVec3::ZERO))
+                .unwrap();
+            let light = app.world().get::<ChunkLight>(entity).unwrap();
+            for y in [15, 0] {
+                assert_eq!(light.at(IVec3::new(3, y, 3)).sky(), expected, "y {y}");
+            }
+        }
     }
 
     /// The fixture and a lamp lit in one state only.
