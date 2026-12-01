@@ -35,6 +35,7 @@ mod feature;
 mod kit;
 pub mod load;
 mod machine;
+pub mod matcher;
 mod next;
 pub mod palette;
 mod place;
@@ -449,6 +450,8 @@ pub struct Block {
     /// The rules of its parts drawn by their neighbours (those with a
     /// `next`), in part order (see [`NextPart::rule`]).
     pub next: Vec<NextRule>,
+    /// Groups it's in, which [matchers](matcher) pick blocks by.
+    pub tags: Vec<String>,
 }
 
 impl Block {

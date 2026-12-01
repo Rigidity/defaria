@@ -18,7 +18,10 @@ use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Scope, Table, 
 
 use super::block::BlockRef;
 use crate::{
-    content::{BlockState, Content, Direction},
+    content::{
+        BlockState, Content, Direction, ItemState,
+        matcher::{block_matches, item_matches},
+    },
     day::WorldTime,
     light::{ChunkLight, Light},
     script::{CallError, Caller, ScriptRuntime},
@@ -57,6 +60,8 @@ pub enum Op {
     Schedule,
     Storage,
     PlayerData,
+    Is,
+    ItemIs,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
@@ -78,7 +83,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 33] = [
+    const ALL: [Op; 35] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -96,6 +101,8 @@ impl Op {
         Op::Schedule,
         Op::Storage,
         Op::PlayerData,
+        Op::Is,
+        Op::ItemIs,
         Op::Active,
         Op::SetActive,
         Op::Ports,
@@ -308,6 +315,12 @@ pub fn read(
     if op == Op::Time {
         return time_table(lua, content, view.time());
     }
+    if op == Op::ItemIs {
+        let item = item_from_lua(lua, content, arg())?;
+        let matcher = super::matcher::from_lua(arg())?;
+        let matches = item_matches(&matcher, "", content, item).map_err(mlua::Error::runtime)?;
+        return Ok(Value::Boolean(matches));
+    }
     if let Op::BlockDef | Op::ItemDef | Op::MaterialDef = op {
         let id: String = lua.unpack(arg())?;
         return match op {
@@ -342,6 +355,12 @@ pub fn read(
             }
             None => Value::Nil,
         },
+        Op::Is => {
+            let matcher = super::matcher::from_lua(arg())?;
+            let matches =
+                block_matches(&matcher, "", content, state).map_err(mlua::Error::runtime)?;
+            Value::Boolean(matches)
+        }
         Op::Fluid => match view.fluid(pos) {
             Some(fluid) => {
                 let table = lua.create_table_with_capacity(0, 2)?;
@@ -429,6 +448,39 @@ fn block_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
     Ok(Value::Table(table))
 }
 
+/// The item state a script names: an item table (`{ id, state }`, as
+/// hooks are given), or an id for its default state.
+fn item_from_lua(lua: &Lua, content: &Content, value: Value) -> mlua::Result<ItemState> {
+    let (id, state) = match value {
+        Value::String(id) => (id.to_str()?.to_owned(), None),
+        Value::Table(table) => (
+            table.raw_get::<String>("id")?,
+            table.raw_get::<Option<Table>>("state")?,
+        ),
+        _ => return Err(mlua::Error::runtime("an item is an item table or an id")),
+    };
+    let item = content
+        .item(&id)
+        .ok_or_else(|| mlua::Error::runtime(format!("there's no item `{id}`")))?;
+    let mut values = Vec::new();
+    if let Some(state) = state {
+        for pair in state.pairs::<String, Value>() {
+            let (name, value) = pair?;
+            let value = match value {
+                Value::Boolean(value) => value.to_string(),
+                value => lua.unpack::<String>(value)?,
+            };
+            values.push((name, value));
+        }
+    }
+    let pairs: Vec<(&str, &str)> = values
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    item.state(&pairs)
+        .ok_or_else(|| mlua::Error::runtime(format!("item `{id}` has no such state")))
+}
+
 /// `world.item_def(id)`: an item's id, name, the block it places and its
 /// tags, or nil.
 fn item_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
@@ -514,6 +566,18 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         "item_def",
         lua.create_function(|lua, id: String| {
             world_op(lua, current_serial(lua), Op::ItemDef, IVec3::ZERO, id)
+        })?,
+    )?;
+    table.raw_set(
+        "item_is",
+        lua.create_function(|lua, (item, matcher): (Value, Value)| {
+            world_op(
+                lua,
+                current_serial(lua),
+                Op::ItemIs,
+                IVec3::ZERO,
+                (item, matcher),
+            )
         })?,
     )?;
     table.raw_set(

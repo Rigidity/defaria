@@ -6,6 +6,7 @@
 //! `docs/scripting.md`.
 
 mod block;
+mod matcher;
 mod value;
 mod world;
 

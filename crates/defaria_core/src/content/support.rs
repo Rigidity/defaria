@@ -5,11 +5,9 @@
 //! ([`Block::support`](super::Block::support)).
 
 use super::{
-    BlockState, Content, Direction,
-    bake::When,
-    index_of, qualify,
-    schema::{SupportDef, SupportsDef},
-    state_count,
+    BlockState, Content, Direction, index_of,
+    matcher::block_states,
+    schema::{MatcherDef, SupportsDef},
 };
 
 /// What a block must rest on: which side, and what holds it there.
@@ -34,6 +32,10 @@ pub enum SupportSide {
 pub enum SupportBy {
     /// These states, sorted.
     States(Vec<BlockState>),
+    /// Any state but these, sorted: a `{ not }` matcher's, kept as what it
+    /// doesn't match, so it's small and covers blocks added later (the
+    /// halves of a double slab).
+    NotStates(Vec<BlockState>),
     /// Any block whose face toward it is solid: covers that side.
     Solid,
 }
@@ -48,18 +50,24 @@ pub(super) fn bake(
     content: &mut Content,
 ) -> Result<(), String> {
     let (side, blocks, solid) = match def {
-        SupportsDef::Blocks(blocks) => (None, blocks.as_slice(), false),
-        SupportsDef::Rule(rule) => (rule.side.as_deref(), rule.blocks.as_slice(), rule.solid),
+        SupportsDef::Blocks(blocks) => (None, Some(blocks), false),
+        SupportsDef::Rule(rule) => (rule.side.as_deref(), rule.blocks.as_ref(), rule.solid),
     };
     let side = match side {
         None => SupportSide::Fixed(Direction::Down),
         Some(side) => parse_side(side, index, content)?,
     };
-    let by = match (blocks.is_empty(), solid) {
-        (true, false) => return Err("`support` lists no blocks".into()),
-        (false, true) => return Err("`support` lists blocks and says `solid`: give one".into()),
-        (true, true) => SupportBy::Solid,
-        (false, false) => SupportBy::States(states(blocks, namespace, content)?),
+    let by = match (blocks, solid) {
+        (None, false) => return Err("`support` names no blocks".into()),
+        (Some(_), true) => return Err("`support` names blocks and says `solid`: give one".into()),
+        (None, true) => SupportBy::Solid,
+        (Some(MatcherDef::Not(not)), false) => SupportBy::NotStates(
+            block_states(not, namespace, content).map_err(|error| format!("`support`: {error}"))?,
+        ),
+        (Some(blocks), false) => SupportBy::States(
+            block_states(blocks, namespace, content)
+                .map_err(|error| format!("`support`: {error}"))?,
+        ),
     };
     // Each state's side, worked out once.
     let block = &content.blocks[index];
@@ -105,31 +113,6 @@ fn parse_side(side: &str, index: usize, content: &Content) -> Result<SupportSide
         .ok_or_else(|| format!("`support` side `{side}` isn't a direction or a `{{property}}`"))
 }
 
-/// The states `blocks` lists, sorted.
-fn states(
-    blocks: &[SupportDef],
-    namespace: &str,
-    content: &Content,
-) -> Result<Vec<BlockState>, String> {
-    let mut states = Vec::new();
-    for rule in blocks {
-        let id = qualify(&rule.block, namespace)?;
-        let block = content
-            .block(&id)
-            .ok_or_else(|| format!("`support` names `{id}`, which isn't a block"))?;
-        let when = When::new(&rule.when, &block.properties, namespace, content)
-            .map_err(|error| format!("`support` on `{id}`: {error}"))?;
-        states.extend(
-            (0..state_count(&block.properties))
-                .filter(|&offset| when.matches(&index_of(&block.properties, offset)))
-                .map(|offset| BlockState(block.first_state + offset as u16)),
-        );
-    }
-    states.sort_unstable();
-    states.dedup();
-    Ok(states)
-}
-
 impl Content {
     /// The side `block` rests on, if its block has a `support`: what's
     /// there must hold it up ([`Content::supports`]).
@@ -147,6 +130,7 @@ impl Content {
         };
         match &support.by {
             SupportBy::States(states) => states.binary_search(&on).is_ok(),
+            SupportBy::NotStates(states) => states.binary_search(&on).is_err(),
             SupportBy::Solid => self
                 .support_side(block)
                 .is_some_and(|side| self.state(on).occludes(side.opposite())),
@@ -156,7 +140,52 @@ impl Content {
 
 #[cfg(test)]
 mod tests {
-    use crate::content::{block, block_with, fixture, test_mod};
+    use crate::content::{Direction, block, block_with, fixture, test_mod};
+
+    /// `support` is any matcher: an id, a `#tag`, one object, `{ not }`;
+    /// or a rule with `blocks`, whose `side` defaults to down.
+    #[test]
+    fn support_takes_any_matcher() {
+        for (support, on_rock, on_ground) in [
+            (r#""rock""#, true, false),
+            (r##""#hard""##, true, false),
+            (r#"{ block: "ground", when: { wet: "true" } }"#, false, true),
+            (r#"{ not: "rock" }"#, false, true),
+            (r#"{ blocks: ["rock", "ground"] }"#, true, true),
+        ] {
+            let content = test_mod(&[
+                (
+                    "blocks/ground.json5",
+                    r#"{ properties: { wet: ["true"] }, model: "quad", textures: { all: "a" } }"#,
+                ),
+                (
+                    "blocks/rock.json5",
+                    r#"{ model: "quad", textures: { all: "a" }, tags: ["hard"] }"#,
+                ),
+                (
+                    "blocks/reed.json5",
+                    &format!(
+                        r#"{{ model: "quad", textures: {{ all: "a" }}, support: {support} }}"#
+                    ),
+                ),
+            ]);
+            assert!(content.errors.is_empty(), "{support}: {:?}", content.errors);
+            let reed = content.default_state("test:reed").unwrap();
+            let rock = content.default_state("test:rock").unwrap();
+            let ground = content.default_state("test:ground").unwrap();
+            assert_eq!(
+                content.support_side(reed),
+                Some(Direction::Down),
+                "{support}"
+            );
+            assert_eq!(content.supports(reed, rock), on_rock, "{support} on rock");
+            assert_eq!(
+                content.supports(reed, ground),
+                on_ground,
+                "{support} on ground"
+            );
+        }
+    }
 
     #[test]
     fn plants_stand_on_what_their_support_lists() {
@@ -304,8 +333,8 @@ mod tests {
     #[test]
     fn bad_support_is_reported() {
         for (support, error) in [
-            ("[]", "lists no blocks"),
-            ("{ side: \"up\" }", "lists no blocks"),
+            ("[]", "an empty list matches nothing"),
+            ("{ side: \"up\" }", "names no blocks"),
             (
                 "{ solid: true, blocks: [{ block: \"stone\" }] }",
                 "give one",
@@ -315,14 +344,16 @@ mod tests {
                 "{ side: \"{facing}\", solid: true }",
                 "no property `facing`",
             ),
-            (
-                r#"[{ block: "nothing" }]"#,
-                "`test:nothing`, which isn't a block",
-            ),
+            (r#"[{ block: "nothing" }]"#, "no block `test:nothing`"),
             (
                 r#"[{ block: "rock", when: { wet: "true" } }]"#,
                 "no property `wet`",
             ),
+            (
+                r#"{ side: "down", block: "rock" }"#,
+                "names its blocks in `blocks`",
+            ),
+            (r#"{ item: "rock" }"#, "names them with `block`, not `item`"),
         ] {
             let content = test_mod(&[
                 (

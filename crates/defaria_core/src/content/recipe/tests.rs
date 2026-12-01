@@ -587,7 +587,7 @@ fn a_tag_input_must_take_something() {
     let errors = with(&files).errors.join("\n");
     assert!(errors.contains("no item has tag `nothing`"), "{errors}");
     assert!(
-        errors.contains("no item with tag `fuel` has every property `when` names"),
+        errors.contains("matches no item: `test:peat` has no property `wet`"),
         "{errors}"
     );
 }
@@ -615,4 +615,32 @@ fn templated_tag_inputs_pick_by_material() {
         panic!()
     };
     assert_eq!(items, &[log("fixture:oak")]);
+}
+
+/// A recipe's item input is a matcher's object form: `item` any matcher,
+/// with `when` and `materials`, filled per combination of the recipe's
+/// materials.
+#[test]
+fn item_inputs_are_matchers() {
+    let content = with(&[(
+        "recipes/r.json5",
+        r##"{ tags: "hand", materials: { wood: "#wood" },
+              inputs: [{ item: ["fixture:planks", "fixture:log"], materials: "{wood}", count: 2 }],
+              outputs: [{ item: "fixture:glass" }], time: 1 }"##,
+    )]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let recipe = content.recipe("test:r[wood=fixture:oak]").unwrap();
+    let planks = |wood: &str| item(&content, "fixture:planks", &[("wood", wood)]);
+    assert!(recipe.inputs[0].takes(planks("fixture:oak")));
+    assert!(!recipe.inputs[0].takes(planks("fixture:birch")));
+    let log = content.item("fixture:log").unwrap();
+    assert!(recipe.inputs[0].takes(log.state(&[("wood", "fixture:oak")]).unwrap()));
+    let errors = errors(
+        r#"{ tags: "s", inputs: [{ fluid: "fixture:water", amount: 1, materials: "fixture:oak" }],
+             outputs: [{ energy: 1 }], time: 1 }"#,
+    );
+    assert!(
+        errors.contains("not a `count`, `when` or `materials`"),
+        "{errors}"
+    );
 }

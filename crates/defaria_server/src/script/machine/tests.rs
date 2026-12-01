@@ -107,7 +107,7 @@ function on_tick(m)
 end
 "#;
 
-const METER: &str = r#"
+const METER: &str = r##"
 -- Reads the light above it.
 function on_tick(m)
     local light = m:neighbour("up").light
@@ -119,8 +119,22 @@ function on_tick(m)
     m.data.metal = table.find(iron.tags, "metal") ~= nil
     m.data.nothing = world.material_def("nowhere") == nil
     m.data.cuttable = table.find(world.item_def("fixture:planks").tags, "cuttable") ~= nil
+    m.data.is_meter = m:is("test:meter")
+    m.data.is_planks = m:is({ "fixture:planks", "#cuttable" })
+    m.data.not_planks = m:is({ ["not"] = "fixture:planks" })
+    local birch = { item = "fixture:planks", when = { wood = "fixture:birch" } }
+    m.data.birch = world.item_is({ id = "fixture:planks", state = { wood = "fixture:birch" } }, birch)
+    m.data.oak = world.item_is("fixture:planks", birch)
+    m.data.tagged = world.item_is("fixture:planks", "#cuttable")
+    m.data.unqualified = not pcall(function() return m:is("meter") end)
+    m.data.no_tag = m:is("#nothing_has_this")
+    m.data.mixed = not pcall(function() return m:is({ "test:meter", when = {} }) end)
+    m.data.number = not pcall(function() return m:is(5) end)
+    m.data.wrong_key = not pcall(function() return m:is({ item = "fixture:planks" }) end)
+    m.data.unknown_key = not pcall(function() return m:is({ blok = "test:meter" }) end)
+    m.data.no_item = not pcall(function() return world.item_is("fixture:cheese", "#cuttable") end)
 end
-"#;
+"##;
 
 const OVEN: &str = r#"
 -- Counts the recipes it finishes, and tries to put what it made back in
@@ -605,6 +619,24 @@ fn a_machine_reads_the_light_and_sets_itself_active() {
     assert_eq!(data["nothing"], Value::Bool(true));
     // A block's item is in its block's tags.
     assert_eq!(data["cuttable"], Value::Bool(true));
+    // Matchers, as mod files write them.
+    for (key, expected) in [
+        ("is_meter", true),
+        ("is_planks", false),
+        ("not_planks", true),
+        ("birch", true),
+        ("oak", false),
+        ("tagged", true),
+        ("unqualified", true),
+        ("no_tag", false),
+        ("mixed", true),
+        ("number", true),
+        ("wrong_key", true),
+        ("unknown_key", true),
+        ("no_item", true),
+    ] {
+        assert_eq!(data[key], Value::Bool(expected), "{key}");
+    }
     let active = app
         .world()
         .get::<defaria_core::machine::MachineActive>(entity(&app, at))

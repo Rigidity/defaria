@@ -10,8 +10,10 @@
 use super::{
     BlockState, Content, Direction, FULL_FLUID, Property,
     bake::{Mix, rotation},
-    check_name, check_namespace, offset_of, qualify,
-    schema::{Attribute, FilterDef, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
+    check_namespace,
+    matcher::item_states,
+    offset_of, qualify,
+    schema::{Attribute, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
 };
 use crate::content::ItemState;
 
@@ -55,42 +57,18 @@ pub struct MachineRecipes {
     pub output_tanks: Vec<usize>,
 }
 
-/// The items an item port passes: those with one of the ids or item
-/// tags, or with a material property that's one of the materials or has
-/// one of the material tags.
+/// The items an item port passes: the item states its `filter`, a
+/// [matcher](super::matcher), matches, sorted. Worked out once every
+/// item is in.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ItemFilter {
-    /// Item ids.
-    pub items: Vec<String>,
-    /// Item tags.
-    pub tags: Vec<String>,
-    /// Material ids.
-    pub materials: Vec<String>,
-    /// Material tags, without the `#`.
-    pub material_tags: Vec<String>,
+    pub items: Vec<ItemState>,
 }
 
 impl ItemFilter {
     /// Whether `item` passes.
-    pub fn passes(&self, content: &Content, item: ItemState) -> bool {
-        let Some(info) = content.item_state(item) else {
-            return false;
-        };
-        let def = &content.items[info.item];
-        if self.items.contains(&def.id) || self.tags.iter().any(|tag| def.has_tag(tag)) {
-            return true;
-        }
-        def.properties
-            .iter()
-            .zip(&info.values)
-            .filter(|(property, _)| property.materials)
-            .any(|(_, (_, value))| {
-                self.materials.contains(value)
-                    || content
-                        .materials
-                        .get(value)
-                        .is_some_and(|m| self.material_tags.iter().any(|tag| m.has_tag(tag)))
-            })
+    pub fn passes(&self, item: ItemState) -> bool {
+        self.items.binary_search(&item).is_ok()
     }
 }
 
@@ -359,13 +337,11 @@ impl MachineMix {
                 .then(|| pick("slot group", "slots", port.slots.as_deref(), &names))
                 .transpose()
                 .map_err(at)?;
-            let filter = match &port.filter {
-                Some(def) => {
-                    filters.push(item_filter(def, namespace, content).map_err(at)?);
-                    Some(filters.len() - 1)
-                }
-                None => None,
-            };
+            // Filled in once every item is in (`bake_machine_items`).
+            let filter = port.filter.as_ref().map(|_| {
+                filters.push(ItemFilter::default());
+                filters.len() - 1
+            });
             ports.push(PortMix {
                 faces: port.faces.clone(),
                 network,
@@ -626,77 +602,41 @@ fn pick(what: &str, field: &str, named: Option<&str>, names: &[&str]) -> Result<
     }
 }
 
-/// A port's `filter`, its materials checked.
-fn item_filter(def: &FilterDef, namespace: &str, content: &Content) -> Result<ItemFilter, String> {
-    if def.items.is_empty() && def.materials.is_empty() {
-        return Err(
-            "`filter` is empty, so nothing would pass; give it `items` or `materials`".into(),
-        );
-    }
-    let mut items = Vec::new();
-    let mut tags = Vec::new();
-    for entry in &def.items {
-        if let Some(tag) = entry.strip_prefix('#') {
-            check_name(tag).map_err(|error| format!("`filter.items`: tag {error}"))?;
-            tags.push(tag.to_string());
-        } else {
-            items.push(
-                qualify(entry, namespace).map_err(|error| format!("`filter.items`: {error}"))?,
-            );
-        }
-    }
-    let mut materials = Vec::new();
-    let mut material_tags = Vec::new();
-    for entry in &def.materials {
-        if let Some(tag) = entry.strip_prefix('#') {
-            if !content.materials.values().any(|m| m.has_tag(tag)) {
-                return Err(format!("`filter.materials`: no material has tag `{tag}`"));
-            }
-            material_tags.push(tag.to_string());
-        } else {
-            let id = qualify(entry, namespace)
-                .map_err(|error| format!("`filter.materials`: {error}"))?;
-            if !content.materials.contains_key(&id) {
-                return Err(format!("`filter.materials`: no material `{id}`"));
-            }
-            materials.push(id);
-        }
-    }
-    Ok(ItemFilter {
-        items,
-        tags,
-        materials,
-        material_tags,
-    })
-}
-
-/// Checks that the items a machine's filters and `emits` name are items.
-/// Run once every item has loaded, since items load after blocks.
-pub(super) fn check_machine_items(
+/// Works out the item port filters of the machine of the block at
+/// `index` in [`Content::blocks`] (see [`ItemFilter`]), and checks that
+/// what its `emits` names is an item. Run once every item has loaded,
+/// since items load after blocks. An error leaves a filter passing
+/// nothing.
+pub(super) fn bake_machine_items(
     def: &MachineDef,
+    index: usize,
     namespace: &str,
-    content: &Content,
+    content: &mut Content,
 ) -> Result<(), String> {
-    let named = def
-        .ports
-        .iter()
-        .filter_map(|port| port.filter.as_ref())
-        .flat_map(|filter| filter.items.iter().map(|item| ("filter.items", item)))
-        .chain(def.emits.iter().map(|emits| ("emits.item", &emits.item)));
-    for (field, item) in named {
-        if let Some(tag) = item.strip_prefix('#') {
-            if !content.items.iter().any(|item| item.has_tag(tag)) {
-                return Err(format!("machine `{field}`: no item has tag `{tag}`"));
-            }
-            continue;
+    if let Some(emits) = &def.emits
+        && let Ok(id) = qualify(&emits.item, namespace)
+        && content.item(&id).is_none()
+    {
+        return Err(format!(
+            "machine `emits.item` names `{id}`, which isn't an item"
+        ));
+    }
+    let mut filters = Vec::new();
+    for (i, port) in def.ports.iter().enumerate() {
+        if let Some(filter) = &port.filter {
+            let items = item_states(filter, namespace, content)
+                .map_err(|error| format!("machine port {}: `filter`: {error}", i + 1))?;
+            filters.push(ItemFilter { items });
         }
-        let Ok(id) = qualify(item, namespace) else {
-            continue;
-        };
-        if content.item(&id).is_none() {
-            return Err(format!(
-                "machine `{field}` names `{id}`, which isn't an item"
-            ));
+    }
+    if filters.is_empty() {
+        return Ok(());
+    }
+    let block = &content.blocks[index];
+    let states = block.first_state as usize..(block.first_state + block.state_count) as usize;
+    for state in &mut content.states[states] {
+        if let Some(machine) = &mut state.machine {
+            machine.filters = filters.clone();
         }
     }
     Ok(())
