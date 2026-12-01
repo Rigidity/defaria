@@ -172,7 +172,13 @@ fn edit(grid: &mut Grid, sim: &mut Simulation, rng: &mut Rng, open: &[IVec3]) ->
             grid.cells.insert(pos, Cell::Closed);
             let mut lost = 0;
             if let Some(Cell::Fluid(kind, amount, _)) = cell {
-                let (deleted, into) = push_aside(grid, pos, kind, amount);
+                let (deleted, into) = push_aside(
+                    grid,
+                    pos,
+                    kind,
+                    amount,
+                    &bevy::platform::collections::HashSet::new(),
+                );
                 for at in into {
                     sim.wake_around(grid, at);
                 }
@@ -211,7 +217,13 @@ fn edit(grid: &mut Grid, sim: &mut Simulation, rng: &mut Rng, open: &[IVec3]) ->
                 Some(Cell::Fluid(kind, amount, FULL_FLUID)) => {
                     let kept = amount.min(half);
                     grid.cells.insert(pos, Cell::Fluid(kind, kept, half));
-                    let (deleted, into) = push_aside(grid, pos, kind, amount - kept);
+                    let (deleted, into) = push_aside(
+                        grid,
+                        pos,
+                        kind,
+                        amount - kept,
+                        &bevy::platform::collections::HashSet::new(),
+                    );
                     for at in into {
                         sim.wake_around(grid, at);
                     }

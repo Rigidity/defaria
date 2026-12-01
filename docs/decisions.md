@@ -3274,12 +3274,25 @@ voxels beside the block were full):
    same distance away share what's pushed. The search looks at no more
    than `PUSH_REACH` (64) voxels, about 20 steps along a one-wide
    channel, and fewer across open water.
-2. Only what nothing within that reach has room for goes into the voxel
-   above (a stone dropped in a full glass pushes the water over the rim),
-   then the one below.
-3. What none of those has room for is deleted and counted
+2. Only what nothing within that reach has room for goes up the stack the
+   block was placed in (#177): through the full voxels of the fluid above
+   it (and blocks placed with it, as a pillar set at once), at most
+   `STACK_REACH` (64), to the stack's top, a stone dropped in a full
+   glass pushing the water over the rim. At the top it goes sideways
+   first, as in 1, on the top's level and then on the open level above,
+   so what a pillar set at once pushes up spreads rather than piling into
+   one column. Levelling then spreads it over the body: a block placed
+   deep in a pond raises its surface by what it took. Then the voxel
+   below.
+3. What none of those has room for (a full, sealed shaft, or a stack
+   deeper than the reach) is deleted and counted
    (`FluidStats::deleted`), rather than the block being refused: placing
    a block never fails because of fluid.
+
+It's pushed the frame the block is placed (`fluid::push_displaced_fluid`,
+in `Update`), not on flow's next tick: blocks placed on the frames
+between would otherwise stand in the way of the climb, so a pillar built
+up through a pond a block a frame deleted the water of all but its first.
 
 Flow spreads it from there over the steps after. So a block dropped into
 a pond that isn't full raises the pond around it, with nothing piled on
@@ -3293,18 +3306,19 @@ film; blocks placed deep in a full, sealed pool delete their water; a
 layer of 480 blocks placed across a deep pool at once doesn't change the
 frame time.
 
-**What's wrong with it.** A block placed deep in a full body of water
-still deletes its water, where in life it would raise the whole surface:
-a player building a pillar up from a lake's floor deletes the water of
-every block but the top one.
-Room further than the reach isn't found, so in a big pond full to the
-brim what's pushed up spreads only until it's thinner than the fluid's
-`film`, leaving a puddle standing on it rather than raising it evenly.
+Mining a block under water, or digging out a lake's floor, needed
+nothing new: the voxel opens, the fluid above falls into it, and the
+body levels, lowering its surface by what it took; a hole onto a cave
+below drains the lake through it (`fluid::tests::
+mining_under_water_lowers_the_surface`, `flow::tuning::a_big_lake_drains`).
+`scenarios/pillar-in-a-lake.txt` builds a pillar up from a lake's floor:
+the lake rises a quarter of a block, and none is deleted.
 
-**What should replace it.** If deep placements matter, follow the body
-of fluid up to its surface (a bounded search, such as the pump's) and add
-the amount there, spread over the surface. Bodies of fluid as one
-reservoir (#96) would make that cheap: the reservoir's level rises.
+**What's wrong with it.** A stack deeper than `STACK_REACH` (or under a
+ceiling, as in a flooded cave) has nowhere for a block's fluid, so it's
+deleted, as everything below the top was before. What goes up a stack
+lands at its top, beside the block, and levelling spreads it over the
+body from there over the steps after, so for a moment there's a mound.
 
 ## A voxel's fluid is a layer beside its block, and room is one number (2026-11-26)
 

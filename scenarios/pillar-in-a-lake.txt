@@ -1,0 +1,37 @@
+# A pillar built up from the floor of a lake, a block at a time, pushes
+# each block's water up the column to the lake's surface, which levels
+# over the lake: the surface rises by what the pillar took (here a
+# quarter of a block: six blocks over 24 columns), and no water is
+# deleted (`inspect FluidStats`: `deleted` stays 0, `pushed_aside` counts
+# the six blocks). `fluids` on the lake's box shows its water all there
+# before and after.
+# Run: cargo headless scenarios/pillar-in-a-lake.txt
+mods test-mods                                            # the engine's test content
+camera 52.5 50.5 28.5 0 -42
+settle
+# A stone platform with clear sky above it, and a pit in it 5 by 5 and
+# 8 deep, water 6 deep in it.
+fill 40 30 10 80 47 40 stone
+fill 40 48 10 80 70 40 air
+fill 50 40 20 54 47 24 air
+fill 50 40 20 54 45 24 water
+wait 120
+fluids 50 40 20 54 47 24
+inspect FluidStats
+screenshot target/scenarios/pillar-in-a-lake/0-before.png
+wait 1
+fill 52 40 22 52 40 22 stone
+wait 10
+fill 52 41 22 52 41 22 stone
+wait 10
+fill 52 42 22 52 42 22 stone
+wait 10
+fill 52 43 22 52 43 22 stone
+wait 10
+fill 52 44 22 52 44 22 stone
+wait 10
+fill 52 45 22 52 45 22 stone
+wait 300
+fluids 50 40 20 54 47 24
+inspect FluidStats
+screenshot target/scenarios/pillar-in-a-lake/1-after.png
