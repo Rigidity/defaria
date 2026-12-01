@@ -49,6 +49,9 @@
 //! - `print`: print the open file as it would be saved.
 //! - `expect <path> <json5>`: fail unless the open file has that value
 //!   there.
+//! - `expect-open <mod>/<path>`: fail unless that file is the one open.
+//! - `unsaved <count>`: fail unless that many files have changes that
+//!   aren't saved.
 //! - `screenshot <path>`: save the frame as a PNG (skipped with
 //!   `--no-render`).
 
@@ -114,6 +117,8 @@ pub enum Command {
     Errors(ErrorCount),
     Print,
     Expect(Vec<Step>, Json),
+    ExpectOpen(FileRef),
+    Unsaved(usize),
     Screenshot(PathBuf),
 }
 
@@ -303,6 +308,8 @@ fn parse_command(line: &str) -> Result<Command, String> {
                 .ok_or("expect needs <path> <json5>")?;
             Command::Expect(parse_path(path), Json::parse(value.trim())?)
         }
+        "expect-open" => Command::ExpectOpen(file(rest)?),
+        "unsaved" => Command::Unsaved(rest.parse().map_err(|_| "unsaved needs a count")?),
         "screenshot" => Command::Screenshot(PathBuf::from(rest)),
         _ => return Err(format!("no command `{name}`")),
     })
@@ -538,6 +545,21 @@ fn execute(
                 ));
             }
         }
+        Command::ExpectOpen(file) => {
+            if editor.open.as_ref() != Some(&file) {
+                let open = editor
+                    .open
+                    .as_ref()
+                    .map_or("nothing".into(), FileRef::to_string);
+                return Err(format!("expected {file} open, found {open}"));
+            }
+        }
+        Command::Unsaved(count) => {
+            let dirty = editor.dirty_files();
+            if dirty.len() != count {
+                return Err(format!("expected {count} unsaved files, found {dirty:?}"));
+            }
+        }
         Command::Print if editor.current_script().is_some() => {
             print!("{}", editor.current_script().unwrap().text);
         }
@@ -635,7 +657,7 @@ mod tests {
     #[test]
     fn scripts_parse() {
         let script = EditorScript::parse(
-            "# a comment\nopen defaria/blocks/stone.json5\nset .hardness 2.5 # inline\nset .palette[0] \"#fff\"\nnew defaria blocks marble\nclick 10 20\nerrors 0\nerrors some\n",
+            "# a comment\nopen defaria/blocks/stone.json5\nset .hardness 2.5 # inline\nset .palette[0] \"#fff\"\nnew defaria blocks marble\nclick 10 20\nerrors 0\nerrors some\nexpect-open defaria/mod.json5\nunsaved 2\n",
         )
         .unwrap();
         assert_eq!(
@@ -660,6 +682,8 @@ mod tests {
                 (6, Command::Click(10.0, 20.0)),
                 (7, Command::Errors(ErrorCount::Exactly(0))),
                 (8, Command::Errors(ErrorCount::Some)),
+                (9, Command::ExpectOpen(FileRef::new("defaria", "mod.json5"))),
+                (10, Command::Unsaved(2)),
             ]
         );
         assert!(EditorScript::parse("frobnicate").is_err());

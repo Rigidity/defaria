@@ -16,17 +16,19 @@ use crate::project::{FileRef, Project};
 
 /// The errors the loader finds in `project`'s mods, reading `unsaved`'s
 /// text in place of those files'.
+#[cfg(test)]
 pub fn check(project: &Project, unsaved: &[(FileRef, String)]) -> Vec<String> {
     load(project, unsaved).errors
 }
 
 /// The content the loader makes of `project`'s mods, reading `unsaved`'s
 /// text in place of those files', with its errors and those reading them.
+#[cfg(test)]
 pub fn load(project: &Project, unsaved: &[(FileRef, String)]) -> Content {
     load_with(project, unsaved, &[])
 }
 
-/// [`load`], with every image's bytes held in the content (as a mod a
+/// The content of `project`'s mods, with every image's bytes held in the content (as a mod a
 /// server sent has them), `images`' in place of those files', so what
 /// draws the content reads the images as they are in the editor.
 pub fn load_with(

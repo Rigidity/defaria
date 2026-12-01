@@ -9,13 +9,24 @@ wait 1
 type sprinkler
 key Enter
 wait 3
+expect-open defaria/scripts/sprinkler.luau
 screenshot target/scenarios/editor/adding/made.png
 wait 1
 open defaria/blocks/stone.json5
 set .hardness 9
 open defaria/materials/oak.json5
 set .hardness 9
+unsaved 2
 key cmd+S
 wait 3
+unsaved 0
 screenshot target/scenarios/editor/adding/saved.png
 wait 1
+# Clicking away from a new file's name, before typing one, puts it away,
+# and what's typed next goes where it was clicked.
+click 116 392   # Scripts (1) +
+wait 2
+click 130 34    # the search box
+type zz
+wait 2
+screenshot target/scenarios/editor/adding/clicked-away.png

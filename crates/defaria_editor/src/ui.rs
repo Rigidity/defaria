@@ -8,7 +8,7 @@ use bevy_egui::egui::{
     self, Align, Color32, ComboBox, Context, Id, Key, KeyboardShortcut, Layout, Modifiers, Panel,
     RichText, ScrollArea, TextEdit, Ui, UiBuilder,
 };
-use defaria_core::content::DefKind;
+use defaria_core::content::{DefKind, title_case};
 use schemars::Schema;
 
 use crate::{
@@ -79,6 +79,9 @@ pub struct Adding {
     pub kind: RefKind,
     pub name: String,
     pub error: Option<String>,
+    /// Whether the field has been given the keyboard, which it's given
+    /// once, when it opens.
+    pub focused: bool,
 }
 
 impl EditorUi {
@@ -374,6 +377,7 @@ fn file_list(
                                         kind,
                                         name: String::new(),
                                         error: None,
+                                        focused: false,
                                     });
                                 }
                             })
@@ -430,7 +434,7 @@ enum NameField {
     Typing,
     /// Enter: make it.
     Make(Adding),
-    /// Escape: don't.
+    /// Escape, or clicking away before typing a name: don't.
     Cancel,
 }
 
@@ -446,8 +450,9 @@ fn new_name_field(ui: &mut Ui, adding: &mut Adding) -> NameField {
             .hint_text(format!("new {} name, then Enter", adding.kind.singular()))
             .desired_width(f32::INFINITY),
     );
-    if !response.has_focus() && !response.lost_focus() {
+    if !adding.focused {
         response.request_focus();
+        adding.focused = true;
     }
     if let Some(error) = &adding.error {
         ui.label(RichText::new(error).color(ERROR).small());
@@ -458,11 +463,14 @@ fn new_name_field(ui: &mut Ui, adding: &mut Adding) -> NameField {
             input.key_pressed(Key::Escape),
         )
     });
-    if escape {
+    if !response.lost_focus() {
+        NameField::Typing
+    } else if escape || adding.name.is_empty() {
         NameField::Cancel
-    } else if response.lost_focus() && enter && !adding.name.is_empty() {
+    } else if enter {
         NameField::Make(adding.clone())
     } else {
+        // Clicked away with a name typed: it waits, to be clicked again.
         NameField::Typing
     }
 }
@@ -526,7 +534,10 @@ fn open_file(
         ui.heading(file.to_string());
         let kind = match file.kind() {
             FileKind::Def(kind) => kind.singular(),
-            _ => "manifest",
+            FileKind::Manifest => "manifest",
+            FileKind::Image => "image",
+            FileKind::Script => "script",
+            FileKind::Other => "file",
         };
         ui.label(RichText::new(kind).weak());
         if doc.dirty() {
@@ -963,7 +974,11 @@ fn image_file(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi, file: &
         return;
     };
     let dirty = image.dirty();
-    let size = format!("16 × {}, {} frames", image.height, image.frames());
+    let frames = match image.frames() {
+        1 => "1 frame".to_string(),
+        n => format!("{n} frames"),
+    };
+    let size = format!("16 × {}, {frames}", image.height);
     ui.horizontal(|ui| {
         ui.heading(file.to_string());
         ui.label(RichText::new(format!("image, {size}")).weak());
@@ -1209,15 +1224,6 @@ fn quit_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     if modal.should_close() {
         ui_state.quitting = false;
     }
-}
-
-/// `blocks` as `Blocks`.
-fn title_case(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

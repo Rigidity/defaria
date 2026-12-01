@@ -231,6 +231,9 @@ mod tests {
         for script in [
             "open fixture/materials/coal.json5\nerrors 1",
             "open fixture/materials/coal.json5\nerrors some",
+            "open fixture/materials/coal.json5\nexpect .hardness 999",
+            "open fixture/materials/coal.json5\nexpect-open fixture/materials/iron.json5",
+            "open fixture/materials/coal.json5\nset .hardness 2\nunsaved 0",
             "open fixture/materials/no_such_file.json5",
         ] {
             assert_eq!(play(&copy, script).0, AppExit::error(), "{script}");

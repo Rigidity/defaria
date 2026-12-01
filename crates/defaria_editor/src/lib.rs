@@ -7,21 +7,21 @@
 //! one day; for now `defaria editor` (`cargo editor`) opens it in a window
 //! of its own. [`headless`] runs it without a window, from a script.
 
-pub mod check;
-pub mod code;
-pub mod editor;
-pub mod form;
+mod check;
+mod code;
+mod editor;
+mod form;
 pub mod headless;
-pub mod image;
-pub mod pixels;
-pub mod preview;
-pub mod preview3d;
-pub mod project;
-pub mod refs;
-pub mod schema;
-pub mod ui;
-pub mod value;
-pub mod write;
+mod image;
+mod pixels;
+mod preview;
+mod preview3d;
+mod project;
+mod refs;
+mod schema;
+mod ui;
+mod value;
+mod write;
 
 use std::{path::PathBuf, time::Duration};
 

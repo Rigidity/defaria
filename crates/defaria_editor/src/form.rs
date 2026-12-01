@@ -195,7 +195,6 @@ impl Form<'_> {
     }
 
     /// One field: its label, and its value beside it or folded under it.
-    #[allow(clippy::too_many_arguments)]
     fn row(
         &mut self,
         ui: &mut Ui,
@@ -209,7 +208,6 @@ impl Form<'_> {
         self.row_with(ui, label, strong, schema, value, path, removable, false)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn row_with(
         &mut self,
         ui: &mut Ui,
@@ -632,7 +630,6 @@ impl Form<'_> {
         ui.data_mut(|data| data.insert_temp(id, (written, text)));
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn list(
         &mut self,
         ui: &mut Ui,
