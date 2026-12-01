@@ -813,4 +813,42 @@ mod tests {
             assert_eq!(content.planet().unwrap().id, "fixture:home");
         }
     }
+
+    /// A `structures` placement places its structure features, picked
+    /// evenly; a feature that isn't a structure, a cell narrower than the
+    /// widest structure, or picks by noise are errors.
+    #[test]
+    fn a_structures_placement_places_structure_features() {
+        // The fixture's planet, a `structures` placement added to its own.
+        let structures = |feature: &str, cell: u32| {
+            planet_with("    rock", r#"{ block: "fixture:stone" }"#).replacen(
+                "  features: [\n",
+                &format!(
+                    "  features: [\n    {{ feature: {feature}, placement: {{ type: \"structures\", \
+                     cell: {cell}, chance: 0.5 }} }},\n"
+                ),
+                1,
+            )
+        };
+        let mut content = load(&structures(r#""fixture:hut""#, 64));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content.set_planet("test:mine").unwrap();
+        let placed = content.planet().unwrap().structures.as_ref().unwrap();
+        assert_eq!((placed.cell, placed.per_thousand), (64, 500));
+        assert_eq!(placed.place[0].0.id, "fixture:hut");
+        for (bad, says) in [
+            (
+                structures(r#""fixture:oak""#, 64),
+                "isn't a structure feature",
+            ),
+            (structures(r#""fixture:hut""#, 3), "the widest structure"),
+            (
+                structures(r#"[{ feature: "fixture:hut", to: 0.5 }]"#, 64),
+                "evenly",
+            ),
+        ] {
+            let errors = load(&bad).errors.join("\n");
+            assert!(errors.contains(says), "{errors}");
+        }
+    }
 }
