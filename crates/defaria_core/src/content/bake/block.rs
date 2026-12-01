@@ -57,6 +57,16 @@ pub(super) fn add_block(
         .transpose()
         .map_err(|error| format!("`script`: {error}"))?;
     let tool = block.tool.as_ref().map(block_tool).transpose()?;
+    let loads_chunks = match block.loads_chunks {
+        Some(loads) if !(0..=MAX_LOADER_RADIUS).contains(&loads.radius) => {
+            return Err(format!(
+                "`loads_chunks.radius` must be 0 to {MAX_LOADER_RADIUS}, not {}",
+                loads.radius
+            ));
+        }
+        Some(loads) => Some(crate::streaming::Reach::round(loads.radius)),
+        None => None,
+    };
     let count = check_count(&properties)?;
     if content.states.len() + count > u16::MAX as usize + 1 {
         return Err("out of block states: there are too many blocks".into());
@@ -197,11 +207,12 @@ pub(super) fn add_block(
         connections,
         corners,
         // A machine keeps what it holds in its block entity, and a conduit
-        // what it carries.
-        block_entity: block
-            .block_entity
-            .clone()
-            .or_else(|| (block.machine.is_some() || block.conduit.is_some()).then(default)),
+        // what it carries; a chunk loader's says where it is.
+        block_entity: block.block_entity.clone().or_else(|| {
+            (block.machine.is_some() || block.conduit.is_some() || block.loads_chunks.is_some())
+                .then(default)
+        }),
+        loads_chunks,
         script,
         // Filled in once every block is in, as it names other blocks.
         support: None,
@@ -218,6 +229,10 @@ pub(super) fn add_block(
     content.states.extend(states);
     Ok(())
 }
+
+/// The furthest a chunk loader block reaches: each one's patch is
+/// simulated in full, so a mod can't make one load a player's area.
+pub const MAX_LOADER_RADIUS: i32 = 4;
 
 /// A block's `tool`, checked.
 fn block_tool(def: &BlockToolDef) -> Result<BlockTool, String> {

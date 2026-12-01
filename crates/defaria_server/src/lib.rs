@@ -21,6 +21,7 @@ pub mod food;
 pub mod game_mode;
 pub mod inventory;
 pub mod light;
+pub mod loader_block;
 pub mod machine;
 pub mod mining;
 pub mod network;

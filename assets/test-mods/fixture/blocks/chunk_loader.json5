@@ -1,0 +1,11 @@
+// Keeps the chunks around it loaded and running with nobody near: a
+// chunk loader, as the base game's.
+{
+  name: "Chunk Loader",
+  model: "cube",
+  textures: { all: "chunk_loader" },
+  loads_chunks: { radius: 1 },
+  hardness: 2,
+  weight: 2000,
+  category: "machines",
+}

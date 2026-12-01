@@ -1,0 +1,18 @@
+// Keeps the chunks around it loaded and running while nobody is near, so
+// a far base keeps working. The world remembers where it is, and loads
+// its chunks when the world starts; a world has at most 16 that load
+// (docs/decisions.md). Creative only for now: it has no recipe, and
+// costs nothing to run. Placeholder look, from the stone and bark
+// images, until it has art of its own.
+{
+  name: "Chunk Loader",
+  description: "Keeps the chunks around it running",
+  model: "cube",
+  textures: { all: "chunk_loader" },
+  // A 3 by 3 by 3 patch of chunks around its own, less the corners
+  // sideways: within a chunk of its own, every way.
+  loads_chunks: { radius: 1 },
+  hardness: 2,
+  weight: 2000,
+  category: "tools",
+}

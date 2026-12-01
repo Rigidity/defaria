@@ -1,0 +1,6 @@
+// The chunk loader: the machine casing in violet.
+{
+  layers: [
+    { image: "machine_side", palette: ["#2a1d3d", "#40305c", "#584478", "#735c96"] },
+  ],
+}

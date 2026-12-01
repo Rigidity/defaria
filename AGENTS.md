@@ -712,7 +712,10 @@ relative path.
   each player. The world has no edges, up and down included.
   `crates/defaria_core/src/streaming.rs`: how much is loaded
   (`StreamingSettings`) and whether it all is (`StreamingStatus`), which
-  the client keeps too.
+  the client keeps too. `crates/defaria_server/src/loader_block.rs`:
+  chunk loader blocks (a block's `loads_chunks`), each a `ChunkLoader`
+  patch at its voxel, remembered in the world's `loaders.json5` and
+  capped at `LoaderBlockSettings::max`.
 - Particles: `crates/defaria_client/src/particles.rs`, small squares
   that fly, fall and fade; anything spawns them with a `Burst` message.
   Blocks broken and placed are shown with them: the server writes a
