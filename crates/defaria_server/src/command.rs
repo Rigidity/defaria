@@ -314,6 +314,18 @@ fn execute(
             let now = crate::stats::set_health(world, player, amount)?;
             format!("health set to {now}")
         }
+        ServerCommand::Stat { stat, value: None } => {
+            let player = source.player("stat")?;
+            crate::stats::report_stat(world, player, &stat)?
+        }
+        ServerCommand::Stat {
+            stat,
+            value: Some(amount),
+        } => {
+            let player = source.player("stat")?;
+            let (id, now) = crate::stats::set_stat(world, player, &stat, amount)?;
+            format!("{id} set to {now}")
+        }
         ServerCommand::RandomTicks(per_chunk) => {
             world
                 .get_resource_mut::<RandomTicks>()

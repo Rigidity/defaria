@@ -494,6 +494,7 @@ fn take_replies(
                 | ServerCommand::Help
                 | ServerCommand::Time(_)
                 | ServerCommand::Health(_)
+                | ServerCommand::Stat { .. }
         );
         if reports {
             println!("[frame {frame}] {}", reply.text);

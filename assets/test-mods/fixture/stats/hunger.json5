@@ -1,9 +1,11 @@
-// A stat beside health, which drains slowly and, at none, hurts.
+// A stat beside health, which drains slowly, faster for what the player
+// does, and, at none, hurts.
 {
   name: "Hunger",
   max: 100,
   color: "#c8873a",
   order: 1,
   rate: -0.05,
+  activity: { sprinting: -0.1, jumping: -0.15, mining: -0.05 },
   at_none: { damage: 1, death: "{player} starved" },
 }

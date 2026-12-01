@@ -5,6 +5,7 @@
 
 use bevy::color::{Color, Srgba};
 
+pub use super::schema::ActivityDef as Activity;
 use super::schema::StatDef;
 
 /// A stat players have, baked.
@@ -21,6 +22,8 @@ pub struct StatKind {
     pub order: i32,
     /// How much it changes each second on its own, in survival.
     pub rate: f32,
+    /// How much more it changes for what the player does.
+    pub activity: Activity,
     /// What happens while it's at none.
     pub at_none: Option<AtNone>,
 }
@@ -42,6 +45,16 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
     }
     if !def.rate.is_finite() {
         return Err(format!("`rate` must be a number, not {}", def.rate));
+    }
+    let activity = def.activity;
+    for (name, value) in [
+        ("sprinting", activity.sprinting),
+        ("jumping", activity.jumping),
+        ("mining", activity.mining),
+    ] {
+        if !value.is_finite() {
+            return Err(format!("`activity.{name}` must be a number, not {value}"));
+        }
     }
     let color = Srgba::hex(&def.color)
         .map_err(|_| format!("`color`: `{}` isn't a hex color", def.color))?;
@@ -67,6 +80,7 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
         color: color.into(),
         order: def.order,
         rate: def.rate,
+        activity,
         at_none,
     })
 }
@@ -89,6 +103,7 @@ mod tests {
             (
                 "stats/thirst.json5",
                 r##"{ name: "Thirst", max: 50, color: "#2040ff", order: 2, rate: -0.5,
+                      activity: { sprinting: -1, jumping: 0.5 },
                       at_none: { damage: 2, death: "{player} dried up" } }"##,
             ),
             (
@@ -112,6 +127,14 @@ mod tests {
         );
         let thirst = content.stat("test:thirst").unwrap();
         assert_eq!((thirst.max, thirst.rate, thirst.order), (50.0, -0.5, 2));
+        assert_eq!(
+            thirst.activity,
+            Activity {
+                sprinting: -1.0,
+                jumping: 0.5,
+                mining: 0.0
+            }
+        );
         let at_none = thirst.at_none.as_ref().unwrap();
         assert_eq!(at_none.damage, 2.0);
         assert_eq!(at_none.death, "{player} dried up");
@@ -120,6 +143,7 @@ mod tests {
             (warmth.rate, warmth.order, &warmth.at_none),
             (0.0, 0, &None)
         );
+        assert_eq!(warmth.activity, Activity::default());
         assert_eq!(warmth.color, Srgba::hex("#ff8000").unwrap().into());
     }
 

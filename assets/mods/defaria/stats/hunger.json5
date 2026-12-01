@@ -1,0 +1,12 @@
+// Hunger: falls slowly on its own (from full to none in about an hour and
+// a half, idle), faster sprinting, jumping and mining; at none, the
+// player starves, losing health. Food (#312) brings it back.
+{
+  name: "Hunger",
+  max: 100,
+  color: "#c8873a",
+  order: 1,
+  rate: -0.02,
+  activity: { sprinting: -0.1, jumping: -0.15, mining: -0.05 },
+  at_none: { damage: 0.5, death: "{player} starved" },
+}

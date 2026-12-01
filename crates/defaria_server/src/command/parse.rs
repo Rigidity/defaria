@@ -42,6 +42,9 @@ pub enum ServerCommand {
     Teleport(Vec3),
     /// Say the player's health, or set it (at none, they die).
     Health(Option<f32>),
+    /// Say one of the player's stats (`health`, or a mod's, such as
+    /// `hunger`), or set it.
+    Stat { stat: String, value: Option<f32> },
     /// Voxels picked for random ticks in each chunk each tick.
     RandomTicks(u32),
     /// How many times faster than their rate films evaporate.
@@ -90,7 +93,7 @@ pour <x y z> <fluid> <amount>, \
 put <x y z> <slot group or tank> <amount> <item or fluid>, \
 hotbar <slot 1-9> <item>, \
 give <item> <count> [<fluid> <amount>], \
-tp <x y z>, health [<amount>], \
+tp <x y z>, health [<amount>], stat <stat> [<amount>], \
 random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
 time [set <midnight|sunrise|noon|sunset|HH:MM|0-1>], \
@@ -106,6 +109,7 @@ pub const NAMES: &[&str] = &[
     "give",
     "tp",
     "health",
+    "stat",
     "random-ticks",
     "evaporation",
     "fluids",
@@ -131,6 +135,7 @@ impl ServerCommand {
                 | ServerCommand::Help
                 | ServerCommand::Time(None)
                 | ServerCommand::Health(None)
+                | ServerCommand::Stat { value: None, .. }
         )
     }
 }
@@ -233,6 +238,23 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
             }
             _ => return Err(format!("`health` takes nothing, or an amount: {line}")),
         }),
+        "stat" => {
+            let (stat, value) = match args {
+                [stat] => (stat, None),
+                [stat, amount] => {
+                    let amount: f32 = parse_number(amount)?;
+                    if !amount.is_finite() || amount < 0.0 {
+                        return Err(format!("`{amount}` isn't an amount: {line}"));
+                    }
+                    (stat, Some(amount))
+                }
+                _ => return Err(format!("`stat` takes a stat, and an amount or not: {line}")),
+            };
+            ServerCommand::Stat {
+                stat: stat.to_string(),
+                value,
+            }
+        }
         "random-ticks" => {
             expect(1)?;
             let per_chunk: u32 = parse_number(args[0])?;
@@ -405,6 +427,20 @@ mod tests {
             ),
             ("health", ServerCommand::Health(None)),
             ("health 42.5", ServerCommand::Health(Some(42.5))),
+            (
+                "stat hunger",
+                ServerCommand::Stat {
+                    stat: "hunger".into(),
+                    value: None,
+                },
+            ),
+            (
+                "stat fixture:hunger 7",
+                ServerCommand::Stat {
+                    stat: "fixture:hunger".into(),
+                    value: Some(7.0),
+                },
+            ),
             ("random-ticks 64", ServerCommand::RandomTicks(64)),
             ("random-ticks 4096", ServerCommand::RandomTicks(4096)),
             (
@@ -474,6 +510,9 @@ mod tests {
             "health -1",
             "health 1 2",
             "health lots",
+            "stat",
+            "stat hunger -1",
+            "stat hunger 1 2",
             "tp 1 2 inf",
             "tp 1e30 1e30 1e30",
             "tp 0 0 10000001",

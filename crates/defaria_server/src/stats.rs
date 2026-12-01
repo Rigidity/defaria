@@ -11,7 +11,8 @@
 //!   for [`REGEN_DELAY`]. (When there's hunger, it should come from food.)
 //! - **Mods' stats** (`stats/`, `content::StatKind`) change by their
 //!   `rate` once a second ([`STAT_TICK`]) for a survival player who's
-//!   alive, and while one is at none it takes the health its `at_none`
+//!   alive, and by their `activity` for what it did meanwhile (sprinting,
+//!   jumping, mining: [`exertion`]), and while one is at none it takes the health its `at_none`
 //!   says, a [`Damage`] like any other.
 //! - **At no health a player dies** ([`Dead`]): everyone is told how, and
 //!   their client shows it until they ask to respawn
@@ -20,6 +21,7 @@
 //!   A player saved dead (who left from the death screen) is dead again
 //!   as they join (`inventory::player`).
 
+pub mod exertion;
 pub mod fall;
 
 use bevy::prelude::*;
@@ -36,6 +38,7 @@ use defaria_core::{
     player::{Look, Player, start_pose},
     stats::Stats,
 };
+use exertion::Exertion;
 use fall::Fall;
 
 /// Seconds after being hurt before health starts coming back.
@@ -58,6 +61,7 @@ impl Plugin for StatsPlugin {
             .register_type::<Dead>()
             .register_type::<Hurt>()
             .register_type::<Fall>()
+            .register_type::<Exertion>()
             .add_message::<Damage>()
             .add_observer(give_stats)
             .add_systems(
@@ -70,7 +74,13 @@ impl Plugin for StatsPlugin {
             )
             .add_systems(
                 Update,
-                (tick_stats, take_damage, regenerate, die)
+                (
+                    exertion::count_mining,
+                    tick_stats,
+                    take_damage,
+                    regenerate,
+                    die,
+                )
                     .chain()
                     .in_set(StatSystems),
             )
@@ -156,6 +166,7 @@ fn give_stats(add: On<Add<Player>>, mut commands: Commands, content: Res<Content
         Stats::new(&content),
         Fall::default(),
         Hurt::default(),
+        Exertion::default(),
     ));
 }
 
@@ -165,7 +176,10 @@ fn tick_stats(
     time: Res<Time>,
     content: Res<Content>,
     mut since: Local<f32>,
-    mut players: Query<(Entity, &mut Stats, Option<&GameMode>), Without<Dead>>,
+    mut players: Query<
+        (Entity, &mut Stats, Option<&mut Exertion>, Option<&GameMode>),
+        Without<Dead>,
+    >,
     mut damage: MessageWriter<Damage>,
 ) {
     *since += time.delta_secs();
@@ -177,7 +191,10 @@ fn tick_stats(
     if ticks == 0 || content.stats.is_empty() {
         return;
     }
-    for (entity, mut stats, mode) in &mut players {
+    for (entity, mut stats, exertion, mode) in &mut players {
+        let exertion = exertion
+            .map(|mut exertion| exertion.take())
+            .unwrap_or_default();
         if mode.is_none_or(|mode| mode.is_creative()) {
             continue;
         }
@@ -187,6 +204,12 @@ fn tick_stats(
             };
             let mut empty_ticks = 0;
             let before = *stat;
+            let activity = &kind.activity;
+            stat.change(
+                activity.sprinting * exertion.sprinting
+                    + activity.jumping * exertion.jumps as f32
+                    + activity.mining * exertion.mining,
+            );
             for _ in 0..ticks {
                 stat.change(kind.rate * STAT_TICK);
                 if stat.value <= 0.0 {
@@ -359,6 +382,63 @@ pub fn set_health(world: &mut World, player: Entity, value: f32) -> Result<f32, 
         *hurt = Hurt::by(DamageCause::Command);
     }
     Ok(now)
+}
+
+/// The id of the stat `name` names: `health`, a mod's stat's id, or a
+/// name with no mod, which is the first mod's stat so named.
+fn stat_id(world: &World, name: &str) -> Result<String, String> {
+    if name == defaria_core::stats::HEALTH {
+        return Ok(name.into());
+    }
+    let content = world.resource::<Content>();
+    let found = if name.contains(':') {
+        content.stat(name)
+    } else {
+        (content.stats.iter()).find(|kind| kind.id.split_once(':').is_some_and(|(_, n)| n == name))
+    };
+    found
+        .map(|kind| kind.id.clone())
+        .ok_or_else(|| format!("stat: there's no stat `{name}`"))
+}
+
+/// Sets `player`'s stat `name` to `value` (kept within its most), as the
+/// `stat` command does; health as the `health` command sets it. Returns
+/// the stat's id and what it is now.
+pub fn set_stat(
+    world: &mut World,
+    player: Entity,
+    name: &str,
+    value: f32,
+) -> Result<(String, f32), String> {
+    let id = stat_id(world, name)?;
+    if id == defaria_core::stats::HEALTH {
+        return Ok((id, set_health(world, player, value)?));
+    }
+    let mut entity = world
+        .get_entity_mut(player)
+        .map_err(|_| "stat: there's no player".to_string())?;
+    let mut stats = entity
+        .get_mut::<Stats>()
+        .ok_or("stat: the player has no stats")?;
+    let stat = stats
+        .get_mut(&id)
+        .ok_or_else(|| format!("stat: the player has no `{id}`"))?;
+    let before = stat.value;
+    stat.change(value - before);
+    Ok((id, stat.value))
+}
+
+/// What `player`'s stat `name` is, for the `stat` command.
+pub fn report_stat(world: &World, player: Entity, name: &str) -> Result<String, String> {
+    let id = stat_id(world, name)?;
+    let stat = world
+        .get_entity(player)
+        .map_err(|_| "stat: there's no player".to_string())?
+        .get::<Stats>()
+        .ok_or("stat: the player has no stats")?
+        .get(&id)
+        .ok_or_else(|| format!("stat: the player has no `{id}`"))?;
+    Ok(format!("{id} {} of {}", stat.value, stat.max))
 }
 
 /// What `player`'s health is, for the `health` command.
@@ -593,6 +673,90 @@ mod tests {
         assert!(app.world().get::<Dead>(player).is_some());
         let died = ServerMessage::Died("Ada starved".into());
         assert!(client.receive().contains(&died));
+    }
+
+    /// What the player did since the last tick costs it, as each stat's
+    /// `activity` says (a test mod's thirst here), and is counted afresh
+    /// after; in creative it's forgotten.
+    #[test]
+    fn activity_changes_stats() {
+        let (mut app, player, _client) = app();
+        let content = defaria_core::testing::test_content(&[(
+            "stats/thirst.json5",
+            r##"{ name: "Thirst", max: 100, color: "#2040ff",
+                  activity: { sprinting: -2, jumping: -1, mining: -0.5 } }"##,
+        )]);
+        let stats = Stats::new(&content);
+        app.insert_resource(content);
+        app.world_mut().entity_mut(player).insert(stats);
+        let thirst = |app: &App| {
+            let stats = app.world().get::<Stats>(player).unwrap();
+            stats.get("test:thirst").unwrap().value
+        };
+        *app.world_mut().get_mut::<Exertion>(player).unwrap() = Exertion {
+            sprinting: 3.0,
+            jumps: 4,
+            mining: 2.0,
+        };
+        for _ in 0..10 {
+            app.update();
+        }
+        // 6 + 4 + 1.
+        assert!((thirst(&app) - 89.0).abs() < 1e-4, "{}", thirst(&app));
+        for _ in 0..10 {
+            app.update();
+        }
+        assert!((thirst(&app) - 89.0).abs() < 1e-4, "counted once");
+
+        *app.world_mut().get_mut::<GameMode>(player).unwrap() = GameMode::Creative;
+        app.world_mut().get_mut::<Exertion>(player).unwrap().jumps = 5;
+        for _ in 0..10 {
+            app.update();
+        }
+        *app.world_mut().get_mut::<GameMode>(player).unwrap() = GameMode::Survival;
+        for _ in 0..10 {
+            app.update();
+        }
+        assert!((thirst(&app) - 89.0).abs() < 1e-4, "creative's forgotten");
+    }
+
+    /// Mining a block counts while the button's held on one.
+    #[test]
+    fn mining_counts() {
+        let (mut app, player, _client) = app();
+        let mut mining = defaria_core::mining::Mining {
+            holding: true,
+            ..default()
+        };
+        app.world_mut().entity_mut(player).insert(mining);
+        app.update();
+        let exertion = |app: &App| *app.world().get::<Exertion>(player).unwrap();
+        assert_eq!(exertion(&app).mining, 0.0, "nothing targeted");
+        mining.target = Some((IVec3::ZERO, defaria_core::content::BlockState(1)));
+        app.world_mut().entity_mut(player).insert(mining);
+        app.update();
+        app.update();
+        assert!((exertion(&app).mining - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_stat_command_sets_and_says_stats() {
+        let (mut app, player, _client) = app();
+        let world = app.world_mut();
+        assert_eq!(
+            set_stat(world, player, "hunger", 30.0),
+            Ok(("fixture:hunger".into(), 30.0))
+        );
+        assert_eq!(
+            report_stat(world, player, "fixture:hunger"),
+            Ok("fixture:hunger 30 of 100".into())
+        );
+        assert_eq!(
+            set_stat(world, player, "health", 400.0),
+            Ok(("health".into(), MAX_HEALTH))
+        );
+        assert!(set_stat(world, player, "thirst", 1.0).is_err());
+        assert!(report_stat(world, player, "fixture:thirst").is_err());
     }
 
     #[test]

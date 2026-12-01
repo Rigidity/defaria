@@ -26,7 +26,10 @@ use std::collections::{BTreeMap, VecDeque};
 use bevy::prelude::*;
 
 use super::Connection;
-use crate::{spawn::PlaceOnGround, stats::fall::Fall};
+use crate::{
+    spawn::PlaceOnGround,
+    stats::{exertion::Exertion, fall::Fall},
+};
 use defaria_core::{
     fluid::FluidView,
     net::{ClientMessage, Input, ServerMessage},
@@ -330,6 +333,7 @@ pub(super) fn move_by_inputs(
         &mut player::Controls,
         &mut Transform,
         Option<&mut Fall>,
+        Option<&mut Exertion>,
     )>,
 ) {
     let dt = STEP.as_secs_f64();
@@ -345,6 +349,7 @@ pub(super) fn move_by_inputs(
         mut controls,
         mut transform,
         mut fall,
+        mut exertion,
     ) in &mut players
     {
         let inputs = &mut *inputs;
@@ -376,6 +381,7 @@ pub(super) fn move_by_inputs(
             look.set_if_neq(input.look);
             *controls = input.controls;
             body.previous = body.position;
+            let was_on_ground = body.on_ground;
             player::step(
                 dt,
                 &input.look,
@@ -387,6 +393,9 @@ pub(super) fn move_by_inputs(
             );
             if let Some(fall) = &mut fall {
                 fall.after_step(&body, &player, &fluids);
+            }
+            if let Some(exertion) = &mut exertion {
+                exertion.after_step(dt, was_on_ground, &body, &player);
             }
             inputs.applied = input.tick;
             stepped = true;
