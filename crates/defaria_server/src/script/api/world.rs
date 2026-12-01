@@ -31,6 +31,7 @@ use defaria_core::{
     script::{
         CallError, Caller, ScriptRuntime,
         api::{Op, ScriptMod, WorldView, read, table_to_lua, with_world},
+        charge_steps,
     },
     world::{ChunkCoord, ChunkMap, VoxelFluid, Voxels},
 };
@@ -158,6 +159,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             origin,
             tables: Vec::new(),
             generate: 0,
+            features: 0,
         }))
     }
 
@@ -297,6 +299,8 @@ pub(super) struct Call<'a, 'w, 's> {
     tables: Vec<(Kept, Table)>,
     /// What the origin's machine may still make in this call.
     pub(super) generate: u64,
+    /// How many features the call has placed (`world.place_feature`).
+    features: u32,
 }
 
 impl Call<'_, '_, '_> {
@@ -309,6 +313,10 @@ impl Call<'_, '_, '_> {
         }
         match op {
             Op::Storage => return self.storage_table(lua),
+            Op::PlaceFeature => {
+                let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
+                return Ok(Value::Integer(self.place_feature(lua, &id, pos)? as i64));
+            }
             Op::Player => {
                 let what = args
                     .get(1)
@@ -400,6 +408,7 @@ impl Call<'_, '_, '_> {
                 }
             }
             Op::Data => self.data_table(lua, pos)?.map_or(Value::Nil, Value::Table),
+
             Op::Schedule => {
                 self.check_writable(pos)?;
                 let ticks = match arg() {
@@ -432,6 +441,79 @@ impl Call<'_, '_, '_> {
             }
             _ => unreachable!("{op:?} is a read or a machine's"),
         })
+    }
+
+    /// `world.place_feature(id, pos)`: grows feature `id` from `pos` (the
+    /// voxel above the ground) as the terrain would, as ordinary edits,
+    /// into air and replaceable blocks without fluid or a block entity
+    /// only, and says how many blocks it placed. A tree whose trunk hasn't
+    /// room all the way up places nothing. At most [`MAX_FEATURES`] a
+    /// call, within [`MAX_FEATURE_REACH`] of the call's origin, and a step
+    /// a block.
+    fn place_feature(&mut self, lua: &Lua, id: &str, pos: IVec3) -> mlua::Result<usize> {
+        if self.features >= MAX_FEATURES {
+            return Err(mlua::Error::runtime(format!(
+                "`world.place_feature` places at most {MAX_FEATURES} features a call"
+            )));
+        }
+        if let Some(origin) = self.origin
+            && (pos - origin).abs().max_element() > MAX_FEATURE_REACH
+        {
+            return Err(mlua::Error::runtime(format!(
+                "`world.place_feature` places a feature at most {MAX_FEATURE_REACH} blocks \
+                 from the hook's block"
+            )));
+        }
+        let content = self.content;
+        let feature = content
+            .feature(id)
+            .ok_or_else(|| mlua::Error::runtime(format!("there's no feature `{id}`")))?;
+        self.features += 1;
+        // The same tree at the same place and time, run after run.
+        let mut rng = (pos.x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (pos.y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ (pos.z as u64).wrapping_mul(0x1656_67B1_9E37_79F9)
+            ^ self.time;
+        let (blocks, trunk) = match feature {
+            defaria_core::content::Feature::Tree(tree) => {
+                let blocks = crate::worldgen::trees::grow_feature(pos, tree, &mut rng);
+                (blocks, Some(tree.log))
+            }
+            defaria_core::content::Feature::Block(state) => (vec![(pos, *state)], None),
+        };
+        charge_steps(lua, blocks.len() as u64)?;
+        if let Some((_, state)) =
+            (blocks.iter()).find(|(_, state)| content.block_of(*state).has_block_entity())
+        {
+            return Err(mlua::Error::runtime(format!(
+                "`{id}` places `{}`, which has a block entity: only placing it makes one",
+                content.block_of(*state).id
+            )));
+        }
+        let room = |voxels: &Voxels, at: IVec3| {
+            voxels.get_with_fluid(at).is_some_and(|(there, fluid)| {
+                fluid.is_none()
+                    && content.state(there).replaceable
+                    && !content.block_of(there).has_block_entity()
+            })
+        };
+        // A tree grows only with room for its whole trunk (and a block
+        // feature only into room): never in water, nor through a ceiling.
+        let rooted = blocks
+            .iter()
+            .filter(|(_, state)| trunk.is_none_or(|log| *state == log))
+            .all(|&(at, _)| room(self.voxels, at));
+        if !rooted {
+            return Ok(0);
+        }
+        let mut placed = 0;
+        for (at, state) in blocks {
+            if room(self.voxels, at) && self.voxels.set(at, state) {
+                self.tables.retain(|(kept, _)| *kept != Kept::Block(at));
+                placed += 1;
+            }
+        }
+        Ok(placed)
     }
 
     /// Whether the call may change the block at `pos`: within one step of
@@ -622,6 +704,13 @@ fn keep(
     }
 }
 
+/// The most features one call may place (`world.place_feature`): each is
+/// a few hundred edits.
+pub const MAX_FEATURES: u32 = 4;
+
+/// How far from a hook's block it may place a feature, on each axis.
+pub const MAX_FEATURE_REACH: i32 = 16;
+
 /// Whether a call with `origin` may change the block at `pos`: within one
 /// step of it.
 pub(super) fn check_writable(origin: Option<IVec3>, pos: IVec3) -> mlua::Result<()> {
@@ -709,3 +798,6 @@ impl WorldView for Call<'_, '_, '_> {
         self.time
     }
 }
+
+#[cfg(test)]
+mod tests;

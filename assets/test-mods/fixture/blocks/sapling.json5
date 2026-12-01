@@ -1,0 +1,16 @@
+// An oak sapling: on a random tick it grows into an oak, as the terrain
+// grows them (`world.place_feature`). Drawn as the fern is, for now.
+{
+  name: "Oak Sapling",
+  model: "cross",
+  render: "cutout",
+  textures: { all: "fern" },
+  hardness: 0.05,
+  weight: 0.05,
+  fluid_room: 1,
+  // The tree's trunk takes its place.
+  replaceable: true,
+  category: "natural",
+  support: [{ block: "soil" }],
+  script: "sapling",
+}

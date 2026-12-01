@@ -98,6 +98,27 @@ impl Tree {
     }
 }
 
+/// The blocks of tree feature `tree` grown from `root` (the voxel just
+/// above the ground), as the terrain grows it: its form, size and leaves
+/// from `rng`. For scripts growing one (`world.place_feature`).
+pub fn grow_feature(
+    root: IVec3,
+    tree: &defaria_core::content::Tree,
+    rng: &mut u64,
+) -> Vec<(IVec3, defaria_core::content::BlockState)> {
+    Tree::grow(root, 0, &tree.forms, rng)
+        .parts
+        .into_iter()
+        .map(|(pos, part)| {
+            let state = match part {
+                Part::Log => tree.log,
+                Part::Leaves => tree.leaves,
+            };
+            (pos, state)
+        })
+        .collect()
+}
+
 /// One of `forms`, by their weights. With one form, no random number is
 /// drawn.
 fn pick_form<'a>(forms: &'a [TreeForm], rng: &mut u64) -> &'a TreeForm {

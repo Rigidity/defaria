@@ -162,6 +162,22 @@ impl Meter {
     }
 }
 
+/// Charges the running call `steps` more steps, for work the engine does
+/// for it in one call (a search, an edit of many blocks), so the step
+/// budget holds that too. Running out is the same error as a loop's.
+pub fn charge_steps(lua: &Lua, steps: u64) -> mlua::Result<()> {
+    let Some(meter) = lua.app_data_ref::<Arc<Meter>>().map(|meter| meter.clone()) else {
+        return Ok(());
+    };
+    let remaining = meter.remaining.load(Ordering::Relaxed);
+    if remaining >= steps {
+        meter.remaining.store(remaining - steps, Ordering::Relaxed);
+        return Ok(());
+    }
+    meter.remaining.store(0, Ordering::Relaxed);
+    meter.step(lua).map(|_| ())
+}
+
 /// The file and line of the script running at stack `level`, or, if a
 /// library function is running there (such as `string.find`, or `pcall`
 /// between the script and a function of ours), of the innermost script

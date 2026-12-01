@@ -64,6 +64,8 @@ pub enum Op {
     ItemIs,
     Player,
     Players,
+    PlaceFeature,
+    Find,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
@@ -85,7 +87,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 37] = [
+    const ALL: [Op; 39] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -107,6 +109,8 @@ impl Op {
         Op::ItemIs,
         Op::Player,
         Op::Players,
+        Op::PlaceFeature,
+        Op::Find,
         Op::Active,
         Op::SetActive,
         Op::Ports,
@@ -143,6 +147,7 @@ impl Op {
                     | Op::PlayerData
                     | Op::Player
                     | Op::Players
+                    | Op::PlaceFeature
             )
     }
 
@@ -157,6 +162,7 @@ impl Op {
             Op::PlayerData => "player.data",
             Op::Player => "a player's methods",
             Op::Players => "world.players",
+            Op::PlaceFeature => "world.place_feature",
             _ => "a machine's handle",
         }
     }
@@ -334,6 +340,9 @@ pub fn read(
     if op == Op::Time {
         return time_table(lua, content, view.time());
     }
+    if op == Op::Find {
+        return find(lua, view, pos, arg(), arg());
+    }
     if op == Op::ItemIs {
         let item = item_from_lua(lua, content, arg())?;
         let matcher = super::matcher::from_lua(arg())?;
@@ -431,6 +440,59 @@ where
         };
         with_world(lua, scope, dispatch, || function.call::<R>(args(lua)?))
     })
+}
+
+/// The furthest `world.find` looks, in blocks on each axis.
+pub const MAX_FIND_RADIUS: i32 = 16;
+
+/// The most blocks `world.find` hands back.
+pub const MAX_FOUND: usize = 64;
+
+/// `world.find(pos, radius, matcher)`: handles on the loaded blocks within
+/// `radius` (at most [`MAX_FIND_RADIUS`]) of `pos` on each axis that
+/// `matcher` matches, nearest first (then by position), at most
+/// [`MAX_FOUND`].
+fn find(
+    lua: &Lua,
+    view: &impl WorldView,
+    center: IVec3,
+    radius: Value,
+    matcher: Value,
+) -> mlua::Result<Value> {
+    let radius: f64 = lua.unpack(radius)?;
+    if radius.fract() != 0.0 || !(0.0..=MAX_FIND_RADIUS as f64).contains(&radius) {
+        return Err(mlua::Error::runtime(format!(
+            "`world.find` looks a whole number of blocks out, 0 to {MAX_FIND_RADIUS}"
+        )));
+    }
+    let radius = radius as i32;
+    // A step for every 64 voxels looked at.
+    let side = (2 * radius + 1) as u64;
+    crate::script::charge_steps(lua, side * side * side / 64)?;
+    let matcher = super::matcher::from_lua(matcher)?;
+    let content = view.content();
+    let mut found = Vec::new();
+    for x in -radius..=radius {
+        for y in -radius..=radius {
+            for z in -radius..=radius {
+                let offset = IVec3::new(x, y, z);
+                let Some(state) = view.block(center + offset) else {
+                    continue;
+                };
+                if crate::content::matcher::block_matches(&matcher, "", content, state)
+                    .map_err(mlua::Error::runtime)?
+                {
+                    found.push(offset);
+                }
+            }
+        }
+    }
+    found.sort_by_key(|offset| (offset.length_squared(), offset.to_array()));
+    let list = lua.create_table()?;
+    for offset in found.into_iter().take(MAX_FOUND) {
+        list.raw_push(BlockRef::create(lua, center + offset)?)?;
+    }
+    Ok(Value::Table(list))
 }
 
 /// A state's property values as a table: `"true"` and `"false"` as
@@ -604,6 +666,23 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|lua, id: String| {
             world_op(lua, current_serial(lua), Op::MaterialDef, IVec3::ZERO, id)
         })?,
+    )?;
+    table.raw_set(
+        "place_feature",
+        lua.create_function(|lua, (id, pos): (String, mlua::Vector)| {
+            let pos = super::block::position(lua, MultiValue::from_vec(vec![Value::Vector(pos)]))?;
+            world_op(lua, current_serial(lua), Op::PlaceFeature, pos, id)
+        })?,
+    )?;
+    table.raw_set(
+        "find",
+        lua.create_function(
+            |lua, (pos, radius, matcher): (mlua::Vector, Value, Value)| {
+                let pos =
+                    super::block::position(lua, MultiValue::from_vec(vec![Value::Vector(pos)]))?;
+                world_op(lua, current_serial(lua), Op::Find, pos, (radius, matcher))
+            },
+        )?,
     )?;
     table.raw_set(
         "players",
