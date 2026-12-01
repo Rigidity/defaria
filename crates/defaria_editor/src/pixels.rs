@@ -2,6 +2,8 @@
 //! image colored by a material's palette, tiled to check its seams, and
 //! the textures that use it, as the game draws them.
 
+use std::borrow::Cow;
+
 use bevy::color::ColorToPacked;
 use bevy_egui::egui::{
     self, Color32, ComboBox, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui, vec2,
@@ -12,7 +14,7 @@ use defaria_core::content::{Content, DefKind, Texture, palette::Palette};
 use crate::{
     editor::Editor,
     form::ERROR,
-    image::{ImageDoc, Ink, SIZE, levels},
+    image::{ImageDoc, Ink, MAX_FRAMES, SIZE, levels},
     preview::{self, Previews},
     project::FileRef,
     refs::{RefIndex, RefKind},
@@ -65,6 +67,8 @@ pub struct PixelState {
     /// of its palettes (`None` for its main one).
     pub material: Option<String>,
     pub role: Option<String>,
+    /// The image the material was picked for: another image picks again.
+    material_for: Option<FileRef>,
     /// Whether the canvas shows the colors rather than the grays.
     pub colored: bool,
     /// Where a drag began, and the last pixel it painted.
@@ -81,6 +85,7 @@ impl Default for PixelState {
             frame: 0,
             material: None,
             role: None,
+            material_for: None,
             colored: false,
             drag: None,
         }
@@ -156,7 +161,7 @@ fn toolbar(
     palette: Option<&Palette>,
     changed: &mut bool,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for tool in Tool::ALL {
             ui.selectable_value(&mut state.tool, tool, tool.label());
         }
@@ -184,7 +189,7 @@ fn toolbar(
             }
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(egui::Slider::new(&mut state.zoom, 8.0..=40.0).text("zoom"));
         ui.checkbox(&mut state.grid, "Grid");
         ui.checkbox(&mut state.colored, "Paint in color")
@@ -205,7 +210,7 @@ fn toolbar(
             state.frame += 1;
         }
         if ui
-            .small_button("+ Frame")
+            .add_enabled(frames < MAX_FRAMES, egui::Button::new("+ Frame").small())
             .on_hover_text("Add a copy of this frame after it")
             .clicked()
         {
@@ -222,6 +227,7 @@ fn toolbar(
         {
             image.checkpoint();
             *changed |= image.remove_frame(state.frame);
+            state.frame = state.frame.min(image.frames() - 1);
         }
     });
 }
@@ -245,7 +251,13 @@ fn canvas(
         )
     };
     let mut changed = false;
-    let pointer = response.interact_pointer_pos().map(pixel_at);
+    // The pixel under the pointer: painting stops at the canvas's edge,
+    // and a line or rectangle's end keeps to it.
+    let pointer = response
+        .interact_pointer_pos()
+        .filter(|pos| rect.contains(*pos))
+        .map(pixel_at);
+    let clamped = response.interact_pointer_pos().map(pixel_at);
     let ink = if state.tool == Tool::Eraser {
         Ink::Clear
     } else {
@@ -280,7 +292,7 @@ fn canvas(
             {
                 image.checkpoint();
                 image.fill(at.0, at.1, state.ink);
-                changed = true;
+                changed = image.keep_checkpoint();
             }
         }
         Tool::Picker => {
@@ -292,7 +304,7 @@ fn canvas(
             }
         }
         Tool::Line | Tool::Rectangle => {
-            if let Some(at) = pointer {
+            if let Some(at) = clamped {
                 if response.drag_started()
                     || state.drag.is_none() && response.is_pointer_button_down_on()
                 {
@@ -316,18 +328,27 @@ fn canvas(
                 image.rectangle(start, end, state.ink);
                 changed = true;
             }
-            _ => {}
+            // A stroke that painted nothing leaves no undo step.
+            Tool::Pencil | Tool::Eraser => {
+                image.keep_checkpoint();
+            }
+            Tool::Fill | Tool::Picker => {}
         }
     }
-    // What a line or rectangle would paint, drawn over the canvas.
-    let mut shown = image.clone();
-    if let (Some((start, end)), Tool::Line | Tool::Rectangle) = (state.drag, state.tool) {
-        if state.tool == Tool::Line {
-            shown.line(start, end, state.ink);
-        } else {
-            shown.rectangle(start, end, state.ink);
+    // What a line or rectangle would paint, drawn over the canvas: on a
+    // copy of the pixels, made only while one is being dragged.
+    let shown = match (state.drag, state.tool) {
+        (Some((start, end)), Tool::Line | Tool::Rectangle) => {
+            let mut shown = image.pixels_only();
+            if state.tool == Tool::Line {
+                shown.line(start, end, state.ink);
+            } else {
+                shown.rectangle(start, end, state.ink);
+            }
+            Cow::Owned(shown)
         }
-    }
+        _ => Cow::Borrowed(&*image),
+    };
     let colors = palette.filter(|_| state.colored);
     for y in 0..SIZE {
         for x in 0..SIZE {
@@ -386,6 +407,29 @@ fn color_of(rgba: [u8; 4], palette: Option<&Palette>) -> [u8; 4] {
 }
 
 /// The palette the previews color the image with.
+/// The material, and its palette's role, that colors the image in the
+/// first texture using it; or the first material, if none does.
+fn default_material(
+    content: &Content,
+    using: &[(&Texture, Vec<Vec<u8>>)],
+) -> (Option<String>, Option<String>) {
+    let palettes = using
+        .iter()
+        .flat_map(|(texture, _)| &texture.layers)
+        .map(|layer| layer.palette);
+    for palette in palettes {
+        for (id, material) in &content.materials {
+            if material.palette == palette {
+                return (Some(id.clone()), None);
+            }
+            if let Some((role, _)) = material.palettes.iter().find(|(_, p)| **p == palette) {
+                return (Some(id.clone()), Some(role.clone()));
+            }
+        }
+    }
+    (content.materials.keys().next().cloned(), None)
+}
+
 fn chosen_palette(content: &Content, state: &PixelState) -> Option<Palette> {
     let material = content.materials.get(state.material.as_ref()?)?;
     Some(match &state.role {
@@ -415,13 +459,14 @@ fn side(
         ui.spinner();
         return None;
     };
-    if state
-        .material
-        .as_ref()
-        .is_none_or(|id| !content.materials.contains_key(id))
+    if state.material_for.as_ref() != Some(&image.file)
+        || state
+            .material
+            .as_ref()
+            .is_none_or(|id| !content.materials.contains_key(id))
     {
-        state.material = content.materials.keys().next().cloned();
-        state.role = None;
+        (state.material, state.role) = default_material(content, using);
+        state.material_for = Some(image.file.clone());
     }
     ui.horizontal(|ui| {
         ui.label("Colored by");

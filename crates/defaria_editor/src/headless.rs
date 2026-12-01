@@ -15,7 +15,8 @@
 //! - `set <path> <json5>`: set a value in the open file (`set
 //!   .layers[0].image "stone"`), adding the key if it's missing.
 //! - `remove <path>`: remove a key or a list's item from the open file.
-//! - `undo`, `redo`, `save`, `save-all`.
+//! - `undo`, `redo` (failing when there's nothing to undo or redo),
+//!   `save`, `save-all`.
 //! - `new <mod> <kind> <name>`: make a file (`new defaria blocks marble`;
 //!   the kind is its folder) and open it.
 //! - `delete <mod>/<path>`: delete a file.
@@ -23,10 +24,11 @@
 //!   `blocks/marble.json5`), and every reference to it.
 //! - `new-image <mod> <name> [frames]`: make a clear image and open it.
 //! - `pixel <x> <y> <ink>`: paint a pixel of the open image (`y` down the
-//!   whole strip); the ink is a gray level, `0` to `7`, or `clear`.
+//!   whole strip); the ink is a gray level, `0` to `7`, or `clear`. A
+//!   pixel outside the image fails the run.
 //! - `fill <x> <y> <ink>`: fill the area around a pixel, in its frame.
 //! - `material <id>`: color the pixel editor's previews with a material's
-//!   palette (`defaria:stone`).
+//!   palette (`defaria:stone`); a material the mods don't have fails.
 //! - `tab form` or `tab json5`: show the open file as a form or as text.
 //! - `search <text>`: filter the file list.
 //! - `cursor <x> <y>`: move the pointer to a point, in logical pixels.
@@ -406,10 +408,14 @@ fn execute(
         Command::Set(path, value) => editor.set(&path, value)?,
         Command::Remove(path) => editor.remove(&path)?,
         Command::Undo => {
-            editor.undo();
+            if !editor.undo() {
+                return Err("nothing to undo".into());
+            }
         }
         Command::Redo => {
-            editor.redo();
+            if !editor.redo() {
+                return Err("nothing to redo".into());
+            }
         }
         Command::Save => {
             let file = editor.open.clone().ok_or("no file is open")?;
@@ -423,19 +429,30 @@ fn execute(
         Command::NewImage(module, name, frames) => {
             editor.create_image(&module, &name, frames)?;
         }
-        Command::Pixel(x, y, ink) => {
+        Command::Pixel(x, y, ink) | Command::Fill(x, y, ink) => {
             let image = editor.current_image().ok_or("no image is open")?;
+            if x < 0 || y < 0 || x >= crate::image::SIZE as i32 || y >= image.height as i32 {
+                return Err(format!("{x} {y} isn't in the image"));
+            }
             image.checkpoint();
-            image.paint(x, y, ink);
-            editor.image_changed();
+            if matches!(command, Command::Pixel(..)) {
+                image.paint(x, y, ink);
+            } else {
+                image.fill(x, y, ink);
+            }
+            if image.keep_checkpoint() {
+                editor.image_changed();
+            }
         }
-        Command::Fill(x, y, ink) => {
-            let image = editor.current_image().ok_or("no image is open")?;
-            image.checkpoint();
-            image.fill(x, y, ink);
-            editor.image_changed();
+        Command::Material(id) => {
+            let mut ui_state = world.resource_mut::<EditorUi>();
+            if let Some(content) = ui_state.checker.content()
+                && !content.materials.contains_key(&id)
+            {
+                return Err(format!("no material `{id}`"));
+            }
+            ui_state.pixels.material = Some(id);
         }
-        Command::Material(id) => world.resource_mut::<EditorUi>().pixels.material = Some(id),
         Command::Rename(name) => {
             let file = editor.open.clone().ok_or("no file is open")?;
             editor.rename(&file, &name)?;

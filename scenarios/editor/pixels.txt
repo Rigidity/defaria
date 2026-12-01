@@ -30,3 +30,13 @@ save
 wait 1
 screenshot target/scenarios/editor/pixels/new.png
 wait 1
+# Removing the last frame of a strip, while on it.
+click 747 140   # ⏵, to the second frame
+click 855 140   # − Frame
+wait 2
+screenshot target/scenarios/editor/pixels/frame-removed.png
+wait 1
+# Stone's image is colored by stone, the material its texture gives it.
+open defaria/images/stone.png
+wait 2
+screenshot target/scenarios/editor/pixels/default-material.png

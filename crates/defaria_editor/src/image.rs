@@ -149,6 +149,33 @@ impl ImageDoc {
         self.redo.clear();
     }
 
+    /// Keeps the last checkpoint only if the image changed since: a
+    /// stroke or fill that changed nothing leaves no undo step. Returns
+    /// whether it changed.
+    pub fn keep_checkpoint(&mut self) -> bool {
+        let unchanged = self
+            .undo
+            .last()
+            .is_some_and(|(height, pixels)| *height == self.height && *pixels == self.pixels);
+        if unchanged {
+            self.undo.pop();
+        }
+        !unchanged
+    }
+
+    /// A copy of its pixels alone, without its history.
+    pub fn pixels_only(&self) -> ImageDoc {
+        ImageDoc {
+            file: self.file.clone(),
+            height: self.height,
+            pixels: self.pixels.clone(),
+            disk: Vec::new(),
+            saved: (0, Vec::new()),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -360,5 +387,21 @@ mod tests {
         assert_eq!(doc.get(1, 1), Ink::Clear.rgba());
         assert!(doc.redo());
         assert_eq!(doc.get(2, 2), Ink::Level(3).rgba());
+    }
+
+    /// A step that changed nothing isn't kept, so undo always undoes
+    /// something.
+    #[test]
+    fn steps_that_change_nothing_leave_no_undo() {
+        let mut doc = doc();
+        doc.checkpoint();
+        doc.paint(1, 1, Ink::Clear);
+        assert!(!doc.keep_checkpoint());
+        assert!(!doc.can_undo());
+        doc.checkpoint();
+        doc.paint(1, 1, Ink::Level(2));
+        assert!(doc.keep_checkpoint());
+        assert!(doc.undo());
+        assert_eq!(doc.get(1, 1), Ink::Clear.rgba());
     }
 }
