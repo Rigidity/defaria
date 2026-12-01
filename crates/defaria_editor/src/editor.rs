@@ -730,8 +730,10 @@ mod tests {
             "{:#?}",
             index.uses.get(&hunger)
         );
-        // Not to the engine's own stat, and not onto a key the food has.
+        // Not to the engine's own stat, and not onto a key the food has;
+        // nor is a new stat made with its name.
         assert!(editor.rename(&hunger, "health").is_err());
+        assert!(editor.create("fixture", DefKind::Stats, "health").is_err());
         let ration_file = FileRef::new("fixture", "items/ration.json5");
         editor.open(&ration_file).unwrap();
         editor

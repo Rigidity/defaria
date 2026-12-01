@@ -1016,7 +1016,10 @@ mod tests {
             r#"{
                 model: "cube",
                 support: ["stone", "nothing_here"],
-                parts: [{ model: "cube", next: { up: { block: "stone", when: { variant: "mossy" } } } }],
+                parts: [{
+                    model: "cube",
+                    next: { up: { block: "stone", when: { variant: "mossy" } }, down: { not: "nothing_either" } },
+                }],
             }"#,
         )
         .unwrap();
@@ -1036,6 +1039,8 @@ mod tests {
         }
         assert_eq!(red(&shapes, "nothing_here"), Some(true));
         assert_eq!(red(&shapes, "mossy"), Some(false));
+        // A matcher nested in a matcher names what the outer one does.
+        assert_eq!(red(&shapes, "nothing_either"), Some(true));
     }
 
     /// The middle of the first text shape reading `text`.

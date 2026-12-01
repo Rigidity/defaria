@@ -416,6 +416,11 @@ mod tests {
                 .contains(&"cube".to_string())
         );
         assert_eq!(index.id_of(&stone).as_deref(), Some("fixture:stone"));
+        // Health is the engine's stat, not a file's: not broken.
+        assert_eq!(
+            index.resolve(RefKind::Def(DefKind::Stats), "health", "fixture"),
+            Resolved::Other
+        );
         // An item's picker offers blocks, which name their items.
         assert!(
             index
