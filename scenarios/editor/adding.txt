@@ -30,3 +30,18 @@ click 130 34    # the search box
 type zz
 wait 2
 screenshot target/scenarios/editor/adding/clicked-away.png
+wait 1
+search
+# With a name typed, clicking away keeps it, but the keyboard goes where
+# it was clicked: Enter there makes nothing.
+open defaria/materials/oak.json5
+click 116 392   # Scripts (1) +
+wait 2
+type ab
+wait 1
+click 130 34    # the search box
+wait 2
+type zz
+key Enter
+wait 3
+expect-open defaria/materials/oak.json5
