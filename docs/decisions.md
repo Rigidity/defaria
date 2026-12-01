@@ -4220,4 +4220,3 @@ past a few dozen a snapshot no longer fits a datagram and goes on the
 reliable stream. Snapshots should leave out entities that haven't moved
 (sending a pose when it changes), or be split, once items pile up in
 multiplayer.
-
