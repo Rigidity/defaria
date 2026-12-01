@@ -124,7 +124,7 @@ fn bad_drops_are_errors() {
         ),
         (
             r#"[{ item: "fixture:planks", properties: { wood: "cheese" } }]"#,
-            "has no state",
+            "has no `wood` of `test:cheese`",
         ),
     ] {
         let block = format!(
@@ -134,4 +134,53 @@ fn bad_drops_are_errors() {
         let errors = content.errors.join("\n");
         assert!(errors.contains(error), "{drops}: {errors}");
     }
+}
+
+/// A material named in a drop's `properties` can leave out its mod, as
+/// in the block's own files.
+#[test]
+fn drop_materials_need_no_mod() {
+    let content = Content::from_mods(test_mods(&[(
+        "blocks/chips.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+             drops: [{ item: "fixture:planks", properties: { wood: "fixture:birch" } }] }"#,
+    )]));
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let local = Content::from_mods(test_mods(&[
+        (
+            "materials/ash.json5",
+            r##"{ tags: ["wood"], palette: ["#000000", "#ffffff"], hardness: 1, weight: 1 }"##,
+        ),
+        (
+            "blocks/chips.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 drops: [{ item: "fixture:planks", properties: { wood: "ash" } }] }"#,
+        ),
+    ]));
+    assert!(local.errors.is_empty(), "{:#?}", local.errors);
+    let chips = local.default_state("test:chips").unwrap();
+    let ash = local
+        .item("fixture:planks")
+        .unwrap()
+        .state(&[("wood", "test:ash")])
+        .unwrap();
+    assert_eq!(local.roll_drops(chips, &mut 0), [(ash, 1)]);
+}
+
+/// The base game's leaves drop themselves and, a tenth of the time, a
+/// stick of their wood.
+#[test]
+fn base_leaves_drop_sticks() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let leaves = content.default_state("defaria:leaves").unwrap();
+    let wood = &content.state(leaves).values[0].1;
+    let stick = content
+        .item("defaria:stick")
+        .unwrap()
+        .state(&[("wood", wood)])
+        .unwrap();
+    let drops = content.state(leaves).drops.as_ref().unwrap();
+    assert_eq!(drops.len(), 2);
+    assert_eq!((drops[1].item, drops[1].chance), (stick, 0.1));
 }

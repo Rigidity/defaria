@@ -1,5 +1,8 @@
 use super::*;
-use crate::{content::fixture, testing::test_mods};
+use crate::{
+    content::{NONE, fixture},
+    testing::test_mods,
+};
 
 /// The fixture and mod `test`, with `files`.
 fn with(files: &[(&str, &str)]) -> Content {

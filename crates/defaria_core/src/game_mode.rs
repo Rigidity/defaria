@@ -131,15 +131,15 @@ pub fn harvest(
         .into_iter()
         .map(|(item, count)| ItemStack::new(item, count))
         .collect();
-    if let Some(spare) = inventory.spare_weight(content) {
-        let weight: f32 = stacks.iter().map(|stack| stack.weight(content)).sum();
-        if weight > spare {
+    // All of it or none: added to a copy first, as adding works out the
+    // room left after each.
+    let mut after = inventory.clone();
+    for stack in stacks {
+        if after.add(content, stack).is_some() {
             return false;
         }
     }
-    for stack in stacks {
-        inventory.add(content, stack);
-    }
+    *inventory = after;
     true
 }
 
@@ -218,6 +218,41 @@ mod tests {
         assert!(!use_up(GameMode::Survival, Some(&mut inventory), stone));
         assert!(!use_up(GameMode::Survival, None, stone));
         assert!(inventory.is_empty());
+    }
+
+    /// A block that drops several things gives all of them, or, if they
+    /// don't all fit, none, and isn't broken.
+    #[test]
+    fn several_drops_go_in_together_or_not_at_all() {
+        let content = crate::testing::test_content(&[(
+            "blocks/pile.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 drops: [{ item: "fixture:stone", count: 2 }, { item: "fixture:glass" }] }"#,
+        )]);
+        let pile = content.default_state("test:pile").unwrap();
+        let stone = content.default_item("fixture:stone").unwrap();
+        let glass = content.default_item("fixture:glass").unwrap();
+        let weight = |item| crate::inventory::model::item_weight(&content, item);
+        // Room for the stones, not the glass as well.
+        let mut inventory =
+            Inventory::new().with_max_weight(2.0 * weight(stone) + weight(glass) * 0.5);
+        assert!(!harvest(
+            GameMode::Survival,
+            &mut inventory,
+            &content,
+            pile,
+            &mut 0
+        ));
+        assert!(inventory.is_empty());
+        let mut inventory = Inventory::new();
+        assert!(harvest(
+            GameMode::Survival,
+            &mut inventory,
+            &content,
+            pile,
+            &mut 0
+        ));
+        assert_eq!((inventory.count(stone), inventory.count(glass)), (2, 1));
     }
 
     #[test]

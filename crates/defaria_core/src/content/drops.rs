@@ -6,7 +6,7 @@
 //! finds it.
 
 use super::{
-    BlockState, Content, ItemState,
+    BlockState, Content, Item, ItemState, NONE,
     bake::When,
     index_of, qualify,
     schema::{CountDef, DropDef},
@@ -43,6 +43,56 @@ impl Drop {
     }
 }
 
+/// Why an item output names no state of its item.
+pub(super) enum StateMiss {
+    /// It names a property the item hasn't got.
+    Property(String),
+    /// It names a value the property hasn't got.
+    Value(String),
+}
+
+impl StateMiss {
+    pub(super) fn why(self) -> String {
+        match self {
+            StateMiss::Property(why) | StateMiss::Value(why) => why,
+        }
+    }
+}
+
+/// The state of `item` with these property values, the rest at their
+/// defaults: what a block drops or a recipe gives. A material is named by
+/// its id, which in `namespace`'s own files can leave out the mod.
+pub(super) fn item_state(
+    item: &Item,
+    values: &[(&str, String)],
+    namespace: &str,
+) -> Result<ItemState, StateMiss> {
+    let mut pairs = Vec::new();
+    for (name, value) in values {
+        let property = item
+            .properties
+            .iter()
+            .find(|p| &p.name == name)
+            .ok_or_else(|| {
+                StateMiss::Property(format!("item `{}` has no property `{name}`", item.id))
+            })?;
+        let value = if property.materials && value != NONE {
+            qualify(value, namespace).map_err(StateMiss::Property)?
+        } else {
+            value.clone()
+        };
+        if !property.values.contains(&value) {
+            return Err(StateMiss::Value(format!(
+                "item `{}` has no `{name}` of `{value}`",
+                item.id
+            )));
+        }
+        pairs.push((*name, value));
+    }
+    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    Ok(item.state(&pairs).expect("every value checked"))
+}
+
 /// A count's least and most: 1 to a slot's worth, a range's least maybe 0.
 pub(super) fn count_range(count: Option<CountDef>) -> Result<(u32, u32), String> {
     let (min, max) = match count {
@@ -51,7 +101,7 @@ pub(super) fn count_range(count: Option<CountDef>) -> Result<(u32, u32), String>
         Some(CountDef::Range(min, max)) => (min, max),
     };
     if max == 0 || max > SLOT_SIZE {
-        return Err(format!("`count` is at most {max}; give 1 to {SLOT_SIZE}"));
+        return Err(format!("`count` is {max}; give 1 to {SLOT_SIZE}"));
     }
     if min > max {
         return Err(format!(
@@ -123,14 +173,8 @@ pub(super) fn bake(
                 };
                 pairs.push((name.as_str(), value));
             }
-            let pairs: Vec<(&str, &str)> = pairs.iter().map(|(n, v)| (*n, v.as_str())).collect();
-            let state = item.state(&pairs).ok_or_else(|| {
-                format!(
-                    "drop {}: item `{}` has no state {pairs:?} (for the block's {values:?})",
-                    i + 1,
-                    item.id
-                )
-            })?;
+            let state = item_state(item, &pairs, namespace)
+                .map_err(|miss| format!("drop {}: {}", i + 1, miss.why()))?;
             drops.push(Drop {
                 item: state,
                 min: *min,
