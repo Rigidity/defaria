@@ -33,7 +33,7 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 16] = [
+    const ALL: [Kind; 17] = [
         Kind::Categories,
         Kind::Networks,
         Kind::Materials,
