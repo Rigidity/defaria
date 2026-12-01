@@ -1193,7 +1193,7 @@ pub struct FluidDef {
 /// `particles/<name>.json5`: a burst of particles, which other content
 /// names to show something happening (a reaction's `particles`). Each
 /// particle is a small square that faces the camera.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ParticlesDef {
     /// How many particles each burst makes, 1 to 64.
