@@ -58,7 +58,7 @@ use conduit::add_networks;
 use item::add_items;
 use material::material;
 use model::model;
-use parse::parse_file;
+use parse::{Patches, is_patch, parse_file, read_patch};
 pub use texture::MAX_TILES;
 use texture::{Textures, image_path, template};
 
@@ -112,10 +112,57 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                 .iter()
                 .map(|path| format!("{dir}/{path}")),
         );
+    }
+    // Every mod's patches first, so each definition takes those to it,
+    // in load order, as it's read.
+    let mut patches = Patches::default();
+    for loaded in &mods {
+        let dir = &loaded.files.dir;
         for (path, text) in &loaded.files.files {
-            if let Err(error) = parse_file(&loaded.manifest.id, dir, path, text, &mut defs) {
+            if !is_patch(path) {
+                continue;
+            }
+            let manifest = &loaded.manifest;
+            let read = read_patch(
+                &manifest.id,
+                &manifest.dependencies,
+                dir,
+                path,
+                text,
+                &mut patches,
+            );
+            if let Err(error) = read {
                 errors.push(format!("{dir}/{path}: {error}"));
             }
+        }
+    }
+    for loaded in &mods {
+        let dir = &loaded.files.dir;
+        for (path, text) in &loaded.files.files {
+            if is_patch(path) {
+                continue;
+            }
+            let parsed = parse_file(
+                &loaded.manifest.id,
+                dir,
+                path,
+                text,
+                &mut defs,
+                &mut patches,
+            );
+            if let Err(error) = parsed {
+                errors.push(format!("{dir}/{path}: {error}"));
+            }
+        }
+    }
+    // A patch to what isn't there is a mistake: a misspelt name, or a
+    // definition the patched mod dropped.
+    for ((folder, id), list) in &patches.0 {
+        for patch in list.iter().filter(|patch| !patch.applied) {
+            errors.push(format!(
+                "{}: it patches `{id}` in {folder}, which isn't there",
+                patch.file
+            ));
         }
     }
 

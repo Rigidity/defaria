@@ -31,7 +31,9 @@ assets/mods/<folder>/
   features/          things the terrain generator puts in the world: blocks and trees
   planets/           worlds: their ground, seas, land, sky, and the features they place
   kits/              what a new player starts with
+  cracks/            the cracks drawn on a block being mined
   stats/             survival stats beside health
+  patches/           changes to other mods' definitions, see Patches
   scripts/           Luau scripts, see scripting.md
 ```
 
@@ -2437,6 +2439,37 @@ with the player.
 A player's stats are saved by id; one a mod no longer defines is dropped,
 and a new one starts full.
 
+## Patches
+
+A mod changes another mod's definitions with patches:
+`patches/<mod>/<kind>/<name>.json5` changes `<mod>:<name>` in that
+kind's folder, so `patches/defaria/recipes/smelt_ore.json5` changes the
+base game's `defaria:smelt_ore` recipe:
+
+```json5
+// patches/defaria/materials/iron.json5: iron, harder and conducting less
+{ hardness: 6, stats: { conductivity: 0.5 } }
+```
+
+A patch is merged into the definition before it bakes: objects key by
+key (here only `hardness` and `stats.conductivity` change), lists and
+other values replaced whole, and `null` removing a field (it takes its
+default, or the definition fails if it needs one). Ids in a patch
+without a mod are the patched mod's, as in its own files.
+
+- The patching mod must depend on the patched one (its `dependencies`),
+  so it loads after it. Patches to one definition apply in load order,
+  each over what the last made.
+- A patch naming a definition that isn't there, a mod it doesn't
+  depend on, or its own mod's definitions (change those in place) is an
+  error, as is a patched definition that no longer reads, naming the
+  patches.
+- A patch can't remove a definition, only change it.
+- A patch changes a definition's file: to change a shaped block (a
+  slab), patch its block or its shape; to change a block's item, patch
+  the block, or its item file if it has one.
+- Patches are definitions: only a `both` mod may have them.
+
 ## Tests and the test mods
 
 The engine's tests and most scenarios don't play the base game: they play
@@ -2561,7 +2594,8 @@ are in use; your own reloaded content waits until you leave.
 - A recipe machine with too little power stops and starts rather than
   running slower.
 - A kept input isn't worn: with item data (#349) it could be.
-- A mod can only add definitions in its own namespace, not replace another
-  mod's.
+- A patch can't remove another mod's definition, only change it; and a
+  patched definition is merged as JSON, so it can't hold a number JSON
+  can't (`NaN`, `Infinity`).
 - Drops can't ask for a tool yet (#299), and they go into the inventory
   rather than falling as items (#301).
