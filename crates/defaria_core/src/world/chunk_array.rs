@@ -494,7 +494,7 @@ pub(super) fn compact_quiet_chunks(
     mut light: Query<(Entity, Mut<ChunkLight>)>,
 ) {
     let unsettled = &mut *unsettled;
-    unsettled.frame += 1;
+    unsettled.frame = unsettled.frame.wrapping_add(1);
     let frame = unsettled.frame;
     settle(&mut unsettled.blocks, frame, &mut blocks, Chunk::compact);
     settle(&mut unsettled.light, frame, &mut light, ChunkLight::compact);
@@ -515,7 +515,7 @@ fn settle<C: Component<Mutability = bevy::ecs::component::Mutable>>(
         }
     }
     changed.retain(|&entity, &mut last| {
-        if frame - last < QUIET_FRAMES {
+        if frame.wrapping_sub(last) < QUIET_FRAMES {
             return true;
         }
         if let Ok((_, mut component)) = query.get_mut(entity) {
