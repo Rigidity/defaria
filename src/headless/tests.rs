@@ -416,7 +416,8 @@ fn frames_keep_pace_with_a_server_over_the_network() {
     use std::time::Instant;
     let four_frames = |remote: bool| {
         let mut app = App::new();
-        app.add_systems(Update, super::runner::keep_pace_with_the_server);
+        app.init_resource::<super::runner::ScriptRunner>()
+            .add_systems(Update, super::runner::keep_pace_with_the_server);
         if remote {
             app.insert_resource(crate::connecting::RemoteServer {
                 server: default(),
