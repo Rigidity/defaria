@@ -349,4 +349,64 @@ mod tests {
         assert!(!sent.is_empty());
         assert_eq!(sent.len(), unique.len(), "sent twice");
     }
+
+    /// Crossing a chunk's edge back and forth, with room to send, drops
+    /// nothing and sends nothing again: what's kept has a margin.
+    #[test]
+    fn back_and_forth_keeps_the_land() {
+        let settings = StreamingSettings {
+            radius: 2,
+            above: 1,
+            below: 1,
+            surface: 3,
+            far: 2,
+            unload_margin: 2,
+            ..default()
+        };
+        let mut app = world_app(fixture().clone())
+            .resource(settings)
+            .plugins(FarPlugin)
+            .build();
+        let (mut client, server) = link();
+        let player = app
+            .world_mut()
+            .spawn((Connection::new(server), Transform::default()))
+            .id();
+        let loader = app
+            .world_mut()
+            .spawn((
+                ChunkLoader::default(),
+                Transform::from_xyz(15.0, 40.0, 8.0),
+                ChildOf(player),
+            ))
+            .id();
+        let settle = |app: &mut App| {
+            for _ in 0..200 {
+                app.update();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        settle(&mut app);
+        client.receive();
+        for x in [17.0, 15.0, 17.0, 15.0] {
+            app.world_mut()
+                .get_mut::<Transform>(loader)
+                .unwrap()
+                .translation
+                .x = x;
+            settle(&mut app);
+        }
+        let mut sent = HashSet::new();
+        for message in client.receive() {
+            match message {
+                ServerMessage::FarDrop(tile) => panic!("dropped {tile:?}"),
+                ServerMessage::FarColumn(column) => {
+                    for tile in column {
+                        assert!(sent.insert(tile.tile), "{:?} sent again", tile.tile);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }

@@ -35,10 +35,11 @@ use bevy::{pbr::FogFalloff, prelude::*};
 
 use crate::{fly_camera::EyeView, meshing::Meshed};
 use defaria_core::{
+    content::BlockState,
     fluid::FluidView,
     light::{ChunkLight, SKY},
     streaming::StreamingSettings,
-    world::{CHUNK_SIZE, ChunkCoord, ChunkMap},
+    world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
 
 /// How far up and down the fog reaches, in blocks, when the land is loaded
@@ -304,6 +305,7 @@ fn follow_the_drawn_world(
     settings: Res<StreamingSettings>,
     map: Res<ChunkMap>,
     meshed: Query<(), With<Meshed>>,
+    chunks: Query<&Chunk>,
     mut unmeshed: RemovedComponents<Meshed>,
     time: Res<Time>,
     lights: Query<&ChunkLight>,
@@ -352,9 +354,19 @@ fn follow_the_drawn_world(
         FogShape::of(&settings, true),
         fog.under,
     );
+    // Drawn, or loaded and all air (nothing to draw, so nothing to hide:
+    // flying, the sky around the player loads ahead of its meshes).
     let reach = drawn_reach(camera.translation(), &fog.shape, &settings, |chunk| {
-        map.get(ChunkCoord(chunk))
-            .is_some_and(|entity| meshed.contains(entity))
+        map.get(ChunkCoord(chunk)).is_some_and(|entity| {
+            meshed.contains(entity)
+                || chunks.get(entity).is_ok_and(|chunk| {
+                    chunk.voxels().uniform() == Some(BlockState::AIR)
+                        && chunk
+                            .fluid_layer()
+                            .uniform()
+                            .is_some_and(|(kind, _)| kind.is_air())
+                })
+        })
     });
     fog.approach(reach.max(MIN_SCALE), time.delta_secs());
 }
@@ -554,6 +566,31 @@ mod tests {
         let shape = FogShape::new(&settings);
         let reach = drawn_reach(Vec3::splat(8.0), &shape, &settings, |_| false);
         assert_eq!(reach, 0.0);
+    }
+
+    /// A loaded chunk that's all air counts as drawn though it isn't
+    /// meshed yet: there's nothing in it to hide. One with something in it
+    /// doesn't.
+    #[test]
+    fn all_air_chunks_count_as_drawn() {
+        let settings = settings();
+        let gap = IVec3::new(1, 0, 0);
+        let opens = |chunk: Chunk| {
+            let (mut app, _) = fog_app(settings.clone());
+            draw(
+                &mut app,
+                everything(&settings, IVec3::ZERO)
+                    .into_iter()
+                    .filter(|&c| c != gap),
+            );
+            insert_chunk(&mut app, gap, chunk);
+            for _ in 0..600 {
+                app.update();
+            }
+            app.world().resource::<ChunkFog>().scale == 1.0
+        };
+        assert!(opens(Chunk::default()));
+        assert!(!opens(Chunk::filled(block("stone"))));
     }
 
     /// Where no sky light reaches the eyes, the fog eases in to the box

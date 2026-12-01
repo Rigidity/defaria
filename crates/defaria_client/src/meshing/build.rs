@@ -183,7 +183,13 @@ impl Neighborhood {
             let at = if inside { pos } else { pos.clamp(min, max - 1) };
             let fluid = (cells.fluid_at(at), cells.fluid_step_at(at));
             let light = Light::new(sky(at), [0; 3]);
-            let open_beside = !inside && beside(pos) == Some(false);
+            // Open beside the piece: in the tile, where its cell is; past
+            // the tile, where what's beside it says.
+            let in_tile = pos.cmpge(IVec3::ZERO).all() && pos.cmplt(IVec3::splat(size)).all();
+            let open_beside = match in_tile {
+                true => !inside && !solid(pos),
+                false => beside(pos) == Some(false),
+            };
             if inside || fluid.0.is_some() || solid(at) && !near_air(at) && !open_beside {
                 (cells.at(at), light, fluid)
             } else {

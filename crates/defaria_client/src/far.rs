@@ -69,12 +69,16 @@ impl Plugin for FarLandPlugin {
 pub struct FarTiles(pub HashMap<Tile, Entity>);
 
 /// Tiles the server has dropped, still drawn until finer land covers
-/// them (so there's no hole while it comes) or [`RETIRE_SECONDS`] pass.
+/// them (so there's no hole while it comes), or until the world around
+/// the player has settled (what replaces them has come) and
+/// [`RETIRE_SECONDS`] have passed, or [`MAX_RETIRE_SECONDS`].
 #[derive(Resource, Default)]
 pub struct RetiringTiles(pub HashMap<Tile, (Entity, f32)>);
 
-/// The longest a dropped tile is still drawn, waiting for finer land.
+/// The least a dropped tile not yet covered is still drawn.
 pub const RETIRE_SECONDS: f32 = 2.0;
+/// The longest a dropped tile is still drawn, settled or not.
+pub const MAX_RETIRE_SECONDS: f32 = 30.0;
 
 /// A tile of distant land: its cells, as the server sent them.
 #[derive(Component, Reflect)]
@@ -302,16 +306,23 @@ fn hide_covered_pieces(
     content: Res<Content>,
     faces: Res<ModelFaces>,
     mut shared: Local<Option<Arc<Content>>>,
-    newly_drawn: Query<(), Added<Meshed>>,
-    newly_meshed: Query<(), Changed<FarPieces>>,
-    mut undrawn: RemovedComponents<Meshed>,
-    mut shown: RemovedComponents<FarWaiting>,
+    // What can change what covers what.
+    (newly_drawn, newly_meshed, mut undrawn, mut shown): (
+        Query<(), Added<Meshed>>,
+        Query<(), Changed<FarPieces>>,
+        RemovedComponents<Meshed>,
+        RemovedComponents<FarWaiting>,
+    ),
+    status: Option<Res<StreamingStatus>>,
+    mut again: Local<bool>,
 ) {
     if content.is_changed() {
         *shared = None;
     }
-    // Only when what covers what may have changed.
-    let changed = tiles.is_changed()
+    // Only when what covers what may have changed: a tile that went last
+    // time uncovers what it covered.
+    let changed = std::mem::take(&mut *again)
+        || tiles.is_changed()
         || !retiring.0.is_empty()
         || !newly_drawn.is_empty()
         || !newly_meshed.is_empty()
@@ -320,12 +331,22 @@ fn hide_covered_pieces(
     if !changed {
         return;
     }
-    // Dropped a while ago: gone, covered or not.
+    // Dropped a while ago, with what replaces it come: gone, covered or
+    // not, before anything is worked out from it.
     let now = time.elapsed_secs();
-    let mut gone: Vec<(Tile, Entity)> = (retiring.0.iter())
-        .filter(|(_, (_, since))| now - since > RETIRE_SECONDS)
+    let settled = status.is_some_and(|status| status.settled);
+    let timed_out: Vec<(Tile, Entity)> = (retiring.0.iter())
+        .filter(|(_, (_, since))| {
+            let waited = now - since;
+            waited > MAX_RETIRE_SECONDS || settled && waited > RETIRE_SECONDS
+        })
         .map(|(tile, (entity, _))| (*tile, *entity))
         .collect();
+    for &(tile, entity) in &timed_out {
+        retiring.0.remove(&tile);
+        commands.entity(entity).despawn();
+    }
+    let mut gone = Vec::new();
     let mut show = |entity: Entity, shown: bool| {
         if let Ok(mut visibility) = visibility.get_mut(entity) {
             visibility.set_if_neq(match shown {
@@ -335,6 +356,9 @@ fn hide_covered_pieces(
         }
     };
     for (entity, tile, pieces, meshing) in &far {
+        if timed_out.iter().any(|&(_, gone)| gone == entity) {
+            continue;
+        }
         let covered: [bool; 8] = std::array::from_fn(|piece| match tile.tile.child(piece) {
             Child::Chunk(coord) => map.get(coord).is_some_and(|chunk| drawn.contains(chunk)),
             Child::Tile(child) => (tiles.0.get(&child))
@@ -363,11 +387,13 @@ fn hide_covered_pieces(
             }
         }
     }
+    let went = !gone.is_empty();
     for (tile, entity) in gone {
         if retiring.0.remove(&tile).is_some() {
             commands.entity(entity).despawn();
         }
     }
+    *again = !timed_out.is_empty() || went;
 }
 
 /// Shows a column's tiles once every one of them has been meshed (or
@@ -669,9 +695,20 @@ mod tests {
                 .0
                 .contains_key(&coarse)
         );
+        // Still there while the rest of the world comes.
         for _ in 0..30 {
             app.update();
         }
+        assert!(
+            app.world().get_entity(entity).is_ok(),
+            "gone before settling"
+        );
+        app.world_mut().insert_resource(StreamingStatus {
+            settled: true,
+            ..default()
+        });
+        app.update();
+        app.update();
         assert!(app.world().get_entity(entity).is_err(), "never gone");
         assert!(app.world().resource::<RetiringTiles>().0.is_empty());
     }
@@ -715,5 +752,89 @@ mod tests {
         }
         mesh(&mut app);
         assert!(tiles.iter().all(|&t| shown(&app, t)));
+    }
+
+    /// A dropped tile still covers its coarser parent's eighth while it
+    /// retires; once it's gone (timed out), the parent draws that eighth
+    /// again; and a dropped tile that finer land covers goes at once.
+    #[test]
+    fn retiring_tiles_hand_back_to_coarser_land() {
+        let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        let terrain = terrain();
+        let coarse = Tile {
+            level: 2,
+            coord: IVec3::new(0, 0, 0),
+        };
+        let fine = Tile {
+            level: 1,
+            coord: IVec3::new(1, 0, 0),
+        };
+        for tile in [coarse, fine] {
+            send(
+                &mut app,
+                ServerMessage::FarColumn(vec![terrain.far_tile(tile)]),
+            );
+            mesh(&mut app);
+        }
+        mesh(&mut app);
+        assert!(!visible(&app, coarse, 1));
+        send(&mut app, ServerMessage::FarDrop(fine));
+        app.update();
+        app.update();
+        assert!(!visible(&app, coarse, 1), "a hole while it retires");
+        for _ in 0..(MAX_RETIRE_SECONDS as usize * 10 + 5) {
+            app.update();
+        }
+        assert!(app.world().resource::<RetiringTiles>().0.is_empty());
+        assert!(visible(&app, coarse, 1), "a hole once it's gone");
+
+        // Covered by finer land: gone at once.
+        send(&mut app, ServerMessage::FarDrop(coarse));
+        app.update();
+        let entity = app.world().resource::<RetiringTiles>().0[&coarse].0;
+        for piece in 0..8 {
+            if let Child::Tile(child) = coarse.child(piece) {
+                send(
+                    &mut app,
+                    ServerMessage::FarColumn(vec![terrain.far_tile(child)]),
+                );
+            }
+        }
+        mesh(&mut app);
+        mesh(&mut app);
+        assert!(app.world().get_entity(entity).is_err(), "kept once covered");
+    }
+
+    /// A column whose tile is sent again before it's meshed still shows.
+    #[test]
+    fn a_column_with_a_tile_sent_again_shows() {
+        let mut app = app();
+        let terrain = terrain();
+        let tiles: Vec<Tile> = (-1..=1)
+            .map(|y| Tile {
+                level: 1,
+                coord: IVec3::new(0, y, 0),
+            })
+            .collect();
+        send(
+            &mut app,
+            ServerMessage::FarColumn(tiles.iter().map(|&t| terrain.far_tile(t)).collect()),
+        );
+        app.update();
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(tiles[1])]),
+        );
+        mesh(&mut app);
+        for &tile in &tiles {
+            let entity = tile_entity(&app, tile).unwrap();
+            assert_ne!(
+                *app.world().get::<Visibility>(entity).unwrap(),
+                Visibility::Hidden
+            );
+        }
     }
 }
