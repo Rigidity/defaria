@@ -94,7 +94,7 @@ impl Plugin for StreamingPlugin {
                     (plan_chunks, plan_saves).chain().before(BeforeChunkSave),
                     (
                         mark_edited_chunks,
-                        unload_chunks,
+                        unload_chunks.in_set(UnloadChunks),
                         start_loads,
                         spawn_loaded_chunks,
                         autosave,
@@ -161,6 +161,11 @@ pub struct ChunkEdited {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BeforeChunkSave;
 
+/// Where chunks out of reach are saved and despawned, sending
+/// [`ChunkUnloaded`]: what goes with them (dropped items) goes after.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UnloadChunks;
+
 /// The chunk a [`ChunkLoader`] at `transform` loads around.
 pub fn loader_chunk(transform: &GlobalTransform) -> IVec3 {
     ChunkCoord::split(transform.translation().floor().as_ivec3())
@@ -177,6 +182,13 @@ pub fn loader_chunk(transform: &GlobalTransform) -> IVec3 {
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
 pub struct SimulatedUntil(pub u64);
+
+/// The entities (dropped items) to save with a loaded chunk, as features
+/// last wrote them in [`BeforeChunkSave`]: each feature keeps its own
+/// kind's up to date there, and sends
+/// [`BlockEntityChanged`] for the chunk when they change, so it's saved.
+#[derive(Component, Debug, Clone, Default, PartialEq)]
+pub struct SavedEntities(pub Vec<defaria_core::world::SavedEntity>);
 
 /// A chunk was unloaded (saved first, if it needed to be).
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]

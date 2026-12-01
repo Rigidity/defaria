@@ -1,0 +1,23 @@
+# Dropped items lying on a floor, drawn as their icons, small and
+# turning; one thrown with Q.
+mods test-mods
+camera 8.5 47.62 12.5 0 -20
+settle
+fill 0 45 0 16 45 16 stone
+fill 0 46 0 16 52 16 air
+drop 6.5 46 8.5 lamp 3
+drop 8.5 46 8.5 stone
+drop 10.5 47 8.5 pickaxe
+wait 30
+screenshot target/scenarios/dropped-items/lying.png
+hotbar 1 lamp
+wait 2
+hold KeyQ 1
+wait 10
+screenshot target/scenarios/dropped-items/thrown.png
+wait 60
+inspect DroppedItem
+# Lit as blocks are: dim at night.
+time set midnight
+wait 5
+screenshot target/scenarios/dropped-items/night.png

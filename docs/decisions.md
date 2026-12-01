@@ -4188,3 +4188,35 @@ a quest moves saved progress onto other goals. Keying counts by an `id`
 on each goal (or a fingerprint of it) would fix that, at the cost of a
 field modders write; worth it once the base game's quest line changes
 between releases while worlds keep playing.
+
+## Dropped items: breaking a block still fills the inventory (2026-12-01)
+
+**Context.** #301 added dropped items: entities that fall, merge with
+their kind, are picked up by walking near them and are saved with their
+chunk. It left open whether breaking a block should drop it into the
+world (as in Minecraft) or still put it straight into the inventory.
+
+**Decision (provisional, for the designer).** Breaking still puts the
+block in the inventory. Dropped items come only from throwing (Q, Ctrl+Q,
+or dragging out of the inventory screen) and the `drop` command. That
+keeps survival mining as it was, and nothing that breaks blocks without
+a player (machines) exists yet.
+
+**Revisit when** machines that break blocks arrive: they'll want to drop
+what they break, and mining could then do the same through
+`dropped_item::drop_item` in place of the inventory insert in
+`defaria_server::mining`.
+
+**Also provisional.** A dropped item is drawn as its icon on a small,
+unlit, turning square (placeholder art). It lasts five minutes of loaded
+time (`LIFETIME`), and a thrown one can't be picked up for 2 seconds.
+It's lit by the block and sky light where it lies, as blocks are, but
+not by dynamic lights (a lamp in a player's hand), and it ignores the
+fog (whose falloff tinted it red).
+
+**Shortcut.** Every replicated entity goes in every snapshot, twenty a
+second, moving or not, so a floor of resting items costs bandwidth, and
+past a few dozen a snapshot no longer fits a datagram and goes on the
+reliable stream. Snapshots should leave out entities that haven't moved
+(sending a pose when it changes), or be split, once items pile up in
+multiplayer.

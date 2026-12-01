@@ -14,18 +14,20 @@
 //! waits there too.
 //!
 //! A player is drawn as a box as tall and wide as its body, turned the way
-//! it looks, lower while it sneaks: placeholder art.
+//! it looks, lower while it sneaks: placeholder art. A dropped item is
+//! drawn as its icon on a small square, turning and bobbing.
 
 use std::collections::VecDeque;
 
 use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::{
+    content::ItemState,
     net::ServerMessage,
     player::{EYE_HEIGHT, SIZE, SNEAK_EYE_HEIGHT},
     replication::{HandLight, Kind, Pose, SNAPSHOT_INTERVAL},
 };
 
-use crate::{net::FromServer, session::GameState};
+use crate::{lighting::lit_color, net::FromServer, session::GameState, ui::icon::ItemIcons};
 
 /// The least replicas are drawn behind the server's clock: a snapshot's
 /// time and half again, so on a steady connection the next snapshot is
@@ -64,8 +66,9 @@ impl Plugin for ReplicationPlugin {
         app.register_type::<Replica>()
             .init_resource::<Playback>()
             .init_resource::<Replicas>()
+            .init_resource::<Looks>()
             .add_systems(OnExit(GameState::Playing), forget)
-            .add_systems(Update, (take_entities, play_back).chain());
+            .add_systems(Update, (take_entities, play_back, light_items).chain());
     }
 }
 
@@ -293,9 +296,14 @@ impl Arrivals {
 }
 
 /// A world left: the next starts afresh.
-fn forget(mut playback: ResMut<Playback>, mut replicas: ResMut<Replicas>) {
+fn forget(
+    mut playback: ResMut<Playback>,
+    mut replicas: ResMut<Replicas>,
+    mut looks: ResMut<Looks>,
+) {
     *playback = Playback::default();
     replicas.0.clear();
+    *looks = Looks::default();
 }
 
 /// Spawns and despawns replicas, and adds snapshots' poses to them.
@@ -308,7 +316,8 @@ fn take_entities(
     mut replicas: Query<&mut Snapshots>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
-    mut look: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+    mut looks: ResMut<Looks>,
+    icons: Option<Res<ItemIcons>>,
 ) {
     let (now, elapsed) = (time.elapsed_secs_f64(), time.delta_secs_f64());
     for FromServer(message) in messages.read() {
@@ -328,12 +337,20 @@ fn take_entities(
                         kind: *kind,
                     },
                     Snapshots(VecDeque::from([(since, *pose)])),
-                    figure(*kind, pose),
+                    figure(*kind, pose, now, *id),
                     Visibility::default(),
                     DespawnOnExit(GameState::Playing),
                 ));
-                if let Some((mesh, material)) = player_look(&mut look, &mut meshes, &mut materials)
+                if let (Some(meshes), Some(materials)) = (&mut meshes, &mut materials)
+                    && let Some((mesh, mut material)) =
+                        looks.of(*kind, meshes, materials, icons.as_deref())
                 {
+                    // Each item its own, lit by where it lies.
+                    if matches!(kind, Kind::Item(_))
+                        && let Some(own) = materials.get(&material).cloned()
+                    {
+                        material = materials.add(own);
+                    }
                     replica.insert((Mesh3d(mesh), MeshMaterial3d(material)));
                 }
                 ids.0.insert(*id, replica.id());
@@ -371,24 +388,111 @@ fn take_entities(
     }
 }
 
-/// The one mesh and material every player's figure shares, where there's
-/// drawing (not in tests without it).
-fn player_look(
-    look: &mut Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
-    meshes: &mut Option<ResMut<Assets<Mesh>>>,
-    materials: &mut Option<ResMut<Assets<StandardMaterial>>>,
-) -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
-    if look.is_none()
-        && let (Some(meshes), Some(materials)) = (meshes, materials)
-    {
-        let size = SIZE.as_vec3();
-        *look = Some((
-            meshes.add(Cuboid::new(size.x, size.y, size.z)),
-            materials.add(Color::srgb(0.85, 0.55, 0.35)),
-        ));
-    }
-    look.clone()
+/// The meshes and materials replicas are drawn with, made the first
+/// time each is needed (where there's drawing: not in tests without it),
+/// and forgotten with the world, since another world's items may differ.
+#[derive(Resource, Debug, Default)]
+struct Looks {
+    /// Every player's figure: a box, placeholder art.
+    player: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
+    /// The square every dropped item is drawn on.
+    item: Option<Handle<Mesh>>,
+    /// Each dropped item's icon, as a material, by item state.
+    items: HashMap<ItemState, Handle<StandardMaterial>>,
 }
+
+impl Looks {
+    /// How a replica of `kind` is drawn.
+    fn of(
+        &mut self,
+        kind: Kind,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+        icons: Option<&ItemIcons>,
+    ) -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
+        match kind {
+            Kind::Player => Some(
+                self.player
+                    .get_or_insert_with(|| {
+                        let size = SIZE.as_vec3();
+                        (
+                            meshes.add(Cuboid::new(size.x, size.y, size.z)),
+                            materials.add(Color::srgb(0.85, 0.55, 0.35)),
+                        )
+                    })
+                    .clone(),
+            ),
+            Kind::Item(item) => {
+                let icon = icons?.get(item)?.clone();
+                let mesh = self
+                    .item
+                    .get_or_insert_with(|| meshes.add(Rectangle::new(ITEM_SIZE, ITEM_SIZE)))
+                    .clone();
+                let material = self
+                    .items
+                    .entry(item)
+                    .or_insert_with(|| {
+                        materials.add(StandardMaterial {
+                            base_color_texture: Some(icon),
+                            alpha_mode: AlphaMode::Mask(0.5),
+                            unlit: true,
+                            // The fog's StandardMaterial falloff tints
+                            // them red up close; they're small, and
+                            // gone in the fog with their chunk anyway.
+                            fog_enabled: false,
+                            double_sided: true,
+                            cull_mode: None,
+                            ..default()
+                        })
+                    })
+                    .clone();
+                Some((mesh, material))
+            }
+        }
+    }
+}
+
+/// Lights each dropped item by the light where it lies, as the chunk
+/// shader lights blocks: the brighter of the sky light, coloured by the
+/// time of day, and the block light, per channel, never quite black.
+fn light_items(
+    sky: Option<Res<defaria_core::light::SkyLight>>,
+    map: Option<Res<defaria_core::world::ChunkMap>>,
+    chunks: Query<&defaria_core::light::ChunkLight>,
+    items: Query<(&Replica, &Transform, &MeshMaterial3d<StandardMaterial>)>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+) {
+    let (Some(map), Some(mut materials)) = (map, materials) else {
+        return;
+    };
+    let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
+    for (replica, transform, material) in &items {
+        if !matches!(replica.kind, Kind::Item(_)) {
+            continue;
+        }
+        let voxel = transform.translation.floor().as_ivec3();
+        let (coord, local) = defaria_core::world::ChunkCoord::split(voxel);
+        let light = map
+            .get(coord)
+            .and_then(|chunk| chunks.get(chunk).ok())
+            .map_or(defaria_core::light::Light::DARK, |light| light.at(local));
+        let color = lit_color(sky, light);
+        let handle = &material.0;
+        if materials.get(handle).is_some_and(|m| m.base_color != color)
+            && let Some(mut material) = materials.get_mut(handle)
+        {
+            material.base_color = color;
+        }
+    }
+}
+
+/// How big a dropped item is drawn, in blocks.
+const ITEM_SIZE: f32 = 0.4;
+/// How fast a dropped item turns, in radians a second.
+const ITEM_TURN: f64 = 1.5;
+/// How far a dropped item bobs up and down, in blocks, and how fast, in
+/// radians a second.
+const ITEM_BOB: (f64, f64) = (0.05, 2.0);
 
 /// Moves the playback clock on and draws each replica at it.
 fn play_back(
@@ -419,15 +523,25 @@ fn play_back(
             (Some(&(_, a)), _) => a,
             (None, _) => continue,
         };
-        *transform = figure(replica.kind, &pose);
+        *transform = figure(replica.kind, &pose, now, replica.id);
     }
 }
 
-/// Where a replica's figure is drawn: for a player, its body's middle,
-/// turned with its look and lowered as much as its eyes are while it
-/// sneaks.
-fn figure(kind: Kind, pose: &Pose) -> Transform {
+/// Where a replica's figure is drawn at `time`: for a player, its body's
+/// middle, turned with its look and lowered as much as its eyes are while
+/// it sneaks; for a dropped item, a little above where it lies, bobbing
+/// and turning.
+fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
     match kind {
+        Kind::Item(_) => {
+            // Each its own way round, so a floor of them doesn't turn in
+            // step.
+            let time = time + (id % 997) as f64 * 0.37;
+            let bob = ITEM_BOB.0 * (1.0 + (time * ITEM_BOB.1).sin());
+            let middle = pose.feet + bevy::math::DVec3::Y * (ITEM_SIZE as f64 / 2.0 + bob);
+            Transform::from_translation(middle.as_vec3())
+                .with_rotation(Quat::from_rotation_y((time * ITEM_TURN) as f32))
+        }
         Kind::Player => {
             let sink = if pose.crouched {
                 EYE_HEIGHT - SNEAK_EYE_HEIGHT

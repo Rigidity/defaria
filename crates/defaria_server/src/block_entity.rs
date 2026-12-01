@@ -442,6 +442,7 @@ pub struct ChunkSaver<'w, 's> {
             &'static Chunk,
             Option<&'static Children>,
             Option<&'static ScheduledTicks>,
+            Option<&'static crate::streaming::SavedEntities>,
         ),
     >,
     entities: Query<'w, 's, (&'static BlockEntity, &'static SavedParts)>,
@@ -449,11 +450,15 @@ pub struct ChunkSaver<'w, 's> {
 }
 
 impl ChunkSaver<'_, '_> {
-    /// A copy of the chunk of entity `chunk`, block entities and
-    /// scheduled ticks and all, to save. `None` if it isn't a chunk.
+    /// A copy of the chunk of entity `chunk`, block entities, scheduled
+    /// ticks (and its [`SavedEntities`](crate::streaming::SavedEntities))
+    /// and all, to save. `None` if it isn't a chunk.
     pub fn chunk(&self, chunk: Entity) -> Option<Chunk> {
-        let (data, children, scheduled) = self.chunks.get(chunk).ok()?;
+        let (data, children, scheduled, entities) = self.chunks.get(chunk).ok()?;
         let mut saved = data.clone();
+        for entity in entities.iter().flat_map(|entities| &entities.0) {
+            saved.push_entity(entity.clone());
+        }
         for (&index, tick) in scheduled.iter().flat_map(|ticks| &ticks.0) {
             saved.set_scheduled_at(Chunk::position_of(index as usize), tick.due);
         }
@@ -479,7 +484,7 @@ impl ChunkSaver<'_, '_> {
     /// Whether the chunk of entity `chunk` has any block entities that
     /// save something (see [`Self::chunk`]).
     pub fn has_block_entities(&self, chunk: Entity) -> bool {
-        let Some((_, Some(children), _)) = self.chunks.get(chunk).ok() else {
+        let Some((_, Some(children), ..)) = self.chunks.get(chunk).ok() else {
             return false;
         };
         (self.entities.iter_many(children).flatten()).any(|(_, parts)| !parts.0.is_empty())

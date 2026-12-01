@@ -98,6 +98,10 @@ pub enum ClientMessage {
     /// The player, dead, asks to play again, where players respawn
     /// ([`ServerMessage::Died`]).
     Respawn,
+    /// Throw this many of this kind of item out in front of the player,
+    /// from its inventory (in creative, from nowhere if it has none), as a
+    /// dropped item (see `dropped_item`).
+    Drop(ItemStack),
 }
 
 impl ClientMessage {

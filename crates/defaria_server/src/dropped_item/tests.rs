@@ -1,0 +1,344 @@
+//! Dropped items over a small streamed world: falling, merging, being
+//! picked up, going after their lifetime, and being saved with their
+//! chunk.
+
+use std::time::Duration;
+
+use bevy::{ecs::system::RunSystemOnce, math::DVec3, time::TimeUpdateStrategy};
+
+use super::*;
+use crate::testing::{HOME, move_loader, world_app};
+use defaria_core::{
+    content::{ItemState, block, fixture},
+    testing::temp_folder,
+    world::Voxels,
+};
+
+/// The world around [`HOME`] with dropped items, a stone floor at y 44
+/// over x and z 0 to 15, and clear air above it.
+fn app(folder: Option<&std::path::Path>) -> App {
+    let mut app = world_app(fixture().clone())
+        .plugins(DroppedItemPlugin)
+        .folder(folder)
+        .build();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        50,
+    )));
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            for x in 0..16 {
+                for z in 0..16 {
+                    assert!(voxels.set(IVec3::new(x, 44, z), block("stone")));
+                    for y in 45..52 {
+                        voxels.set(IVec3::new(x, y, z), BlockState::AIR);
+                    }
+                }
+            }
+        })
+        .unwrap();
+    app.update();
+    app
+}
+
+use defaria_core::content::BlockState;
+
+fn lamp() -> ItemState {
+    fixture().default_item("fixture:lamp").unwrap()
+}
+
+fn stone() -> ItemState {
+    fixture().default_item("fixture:stone").unwrap()
+}
+
+fn drop(app: &mut App, stack: ItemStack, at: DVec3) -> Entity {
+    let entity = app
+        .world_mut()
+        .run_system_once(move |mut commands: Commands| {
+            drop_item(&mut commands, stack.clone(), at, DVec3::ZERO, 0.0)
+        })
+        .unwrap();
+    app.update();
+    entity
+}
+
+fn frames(app: &mut App, n: usize) {
+    for _ in 0..n {
+        app.update();
+    }
+}
+
+/// Every dropped item: where it is and what it holds.
+fn items(app: &mut App) -> Vec<(DVec3, ItemStack)> {
+    let world = app.world_mut();
+    let mut items: Vec<(DVec3, ItemStack)> = world
+        .query::<(&Body, &DroppedItem)>()
+        .iter(world)
+        .map(|(body, item)| (body.position, item.stack.clone()))
+        .collect();
+    items.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    items
+}
+
+/// One dropped in the air falls and comes to rest on the floor.
+#[test]
+fn an_item_falls_and_rests_on_the_ground() {
+    let mut app = app(None);
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 3),
+        DVec3::new(4.5, 50.0, 4.5),
+    );
+    frames(&mut app, 40);
+    let [(at, stack)] = &items(&mut app)[..] else {
+        panic!("one item")
+    };
+    assert!((at.y - 45.0).abs() < 1e-3, "resting on the floor: {at}");
+    assert_eq!(*stack, ItemStack::new(lamp(), 3));
+}
+
+/// Two stacks of a kind close together become one; another kind, or the
+/// same kind further off, stays apart.
+#[test]
+fn nearby_stacks_of_a_kind_merge() {
+    let mut app = app(None);
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 2),
+        DVec3::new(4.5, 45.0, 4.5),
+    );
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 5),
+        DVec3::new(5.0, 45.0, 4.5),
+    );
+    drop(
+        &mut app,
+        ItemStack::new(stone(), 1),
+        DVec3::new(4.8, 45.0, 4.5),
+    );
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 1),
+        DVec3::new(10.5, 45.0, 4.5),
+    );
+    frames(&mut app, 3);
+    let items = items(&mut app);
+    let counts: Vec<(ItemState, u32)> = items
+        .iter()
+        .map(|(_, stack)| (stack.item, stack.count))
+        .collect();
+    assert_eq!(counts.len(), 3, "{counts:?}");
+    assert!(counts.contains(&(lamp(), 7)), "{counts:?}");
+    assert!(counts.contains(&(stone(), 1)));
+    assert!(counts.contains(&(lamp(), 1)));
+    // The bigger stack stayed where it was.
+    assert!(
+        items
+            .iter()
+            .any(|(at, s)| s.count == 7 && (at.x - 5.0).abs() < 1e-6)
+    );
+}
+
+/// A player near an item takes as much as it can carry, once the item
+/// can be picked up; the rest stays lying there.
+#[test]
+fn a_player_picks_up_what_it_can_carry() {
+    let mut app = app(None);
+    let stack_weight = ItemStack::new(lamp(), 1).weight(fixture());
+    let feet = DVec3::new(4.5, 45.0, 4.5);
+    let player = app
+        .world_mut()
+        .spawn((
+            Player::default(),
+            Body::new(feet, defaria_core::player::SIZE, 0.6),
+            Inventory::new().with_max_weight(stack_weight * 3.5),
+        ))
+        .id();
+    let item = app
+        .world_mut()
+        .run_system_once(move |mut commands: Commands| {
+            drop_item(
+                &mut commands,
+                ItemStack::new(lamp(), 5),
+                DVec3::new(5.5, 45.0, 4.5),
+                DVec3::ZERO,
+                0.5,
+            )
+        })
+        .unwrap();
+    frames(&mut app, 5);
+    let held = |app: &App| app.world().get::<Inventory>(player).unwrap().count(lamp());
+    assert_eq!(held(&app), 0, "not before its delay");
+    frames(&mut app, 10);
+    assert_eq!(held(&app), 3, "as many as it can carry");
+    assert_eq!(app.world().get::<DroppedItem>(item).unwrap().stack.count, 2);
+    // With room, the rest.
+    app.world_mut()
+        .get_mut::<Inventory>(player)
+        .unwrap()
+        .max_weight = None;
+    frames(&mut app, 2);
+    assert_eq!(held(&app), 5);
+    assert!(app.world().get_entity(item).is_err(), "all taken: gone");
+}
+
+/// A player too far away takes nothing, nor does a dead one.
+#[test]
+fn only_players_near_and_alive_pick_up() {
+    let mut app = app(None);
+    let player = app
+        .world_mut()
+        .spawn((
+            Player::default(),
+            Body::new(DVec3::new(4.5, 45.0, 4.5), defaria_core::player::SIZE, 0.6),
+            Inventory::new(),
+        ))
+        .id();
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 1),
+        DVec3::new(8.5, 45.0, 4.5),
+    );
+    frames(&mut app, 3);
+    assert_eq!(
+        app.world().get::<Inventory>(player).unwrap().count(lamp()),
+        0
+    );
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Dead("test".into()));
+    app.world_mut().get_mut::<Body>(player).unwrap().position = DVec3::new(8.5, 45.0, 4.5);
+    frames(&mut app, 3);
+    assert_eq!(
+        app.world().get::<Inventory>(player).unwrap().count(lamp()),
+        0
+    );
+}
+
+/// One left lying long enough is gone.
+#[test]
+fn items_go_after_their_lifetime() {
+    let mut app = app(None);
+    let item = drop(
+        &mut app,
+        ItemStack::new(lamp(), 1),
+        DVec3::new(4.5, 45.0, 4.5),
+    );
+    app.world_mut().get_mut::<DroppedItem>(item).unwrap().age = LIFETIME - 0.06;
+    app.update();
+    assert!(app.world().get_entity(item).is_ok(), "not yet");
+    frames(&mut app, 2);
+    assert!(app.world().get_entity(item).is_err());
+}
+
+/// Items are saved with their chunk: they go when it unloads and come
+/// back, where they were and as they were, when it loads, from memory and
+/// after a restart from disk; one picked up isn't saved.
+#[test]
+fn items_are_saved_with_their_chunk() {
+    let folder = temp_folder("dropped-items");
+    let away = Vec3::new(8.0, 40.0, 8.0 + 40.0 * 16.0);
+    let mut fluid = ItemStack::new(fixture().default_item("fixture:bucket").unwrap(), 1);
+    fluid.data = ItemData::holding("fixture:water", 500);
+    {
+        let mut app = app(Some(&folder));
+        drop(
+            &mut app,
+            ItemStack::new(lamp(), 4),
+            DVec3::new(4.5, 47.0, 4.5),
+        );
+        drop(&mut app, fluid.clone(), DVec3::new(10.5, 45.0, 10.5));
+        frames(&mut app, 30);
+        let before = items(&mut app);
+        assert_eq!(before.len(), 2);
+        move_loader(&mut app, away);
+        assert!(items(&mut app).is_empty(), "gone with the chunk");
+        move_loader(&mut app, HOME);
+        assert_eq!(items(&mut app), before, "back as they were");
+        // Stopping saves them.
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+    }
+    let mut app = world_app(fixture().clone())
+        .plugins(DroppedItemPlugin)
+        .folder(Some(&folder))
+        .build();
+    let after = items(&mut app);
+    assert_eq!(after.len(), 2, "after a restart");
+    assert!(after.iter().any(|(_, stack)| *stack == fluid));
+    assert!(
+        after
+            .iter()
+            .any(|(at, stack)| *stack == ItemStack::new(lamp(), 4) && (at.y - 45.0).abs() < 1e-3)
+    );
+}
+
+/// One a block is placed over rises out of it, onto it.
+#[test]
+fn an_item_inside_a_block_rises_out() {
+    let mut app = app(None);
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 1),
+        DVec3::new(4.5, 45.0, 4.5),
+    );
+    frames(&mut app, 3);
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            assert!(voxels.set(IVec3::new(4, 45, 4), block("stone")));
+        })
+        .unwrap();
+    frames(&mut app, 10);
+    let [(at, _)] = &items(&mut app)[..] else {
+        panic!("one item")
+    };
+    assert!((at.y - 46.0).abs() < 1e-3, "on the new block: {at}");
+}
+
+/// A player standing against a wall throws into it: the item stays on
+/// the player's side, however hard it's thrown.
+#[test]
+fn a_thrown_item_stays_this_side_of_a_wall() {
+    use crate::server::Connection;
+
+    let mut app = app(None);
+    // A wall at z 4, its face toward the player at z 5.
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            for x in 0..16 {
+                for y in 45..48 {
+                    assert!(voxels.set(IVec3::new(x, y, 4), block("stone")));
+                }
+            }
+        })
+        .unwrap();
+    // Facing north (-z), flush against it.
+    let feet = DVec3::new(8.5, 45.0, 5.0 + 0.3 + 1e-3);
+    let (link, server) = defaria_core::net::link();
+    let player = app
+        .world_mut()
+        .spawn((
+            Player::default(),
+            Transform::from_translation(feet.as_vec3()),
+            Body::new(feet, defaria_core::player::SIZE, 0.6),
+            Inventory::new(),
+            Connection::new(server),
+        ))
+        .id();
+    app.world_mut()
+        .get_mut::<Connection>(player)
+        .unwrap()
+        .set_inbox(vec![ClientMessage::Drop(ItemStack::new(lamp(), 1))]);
+    app.update();
+    app.world_mut()
+        .get_mut::<Connection>(player)
+        .unwrap()
+        .set_inbox(vec![]);
+    // Landed, and not yet picked up again.
+    frames(&mut app, 30);
+    std::mem::drop(link);
+    let [(at, _)] = &items(&mut app)[..] else {
+        panic!("one item: {:?}", items(&mut app))
+    };
+    assert!(at.z > 5.0, "this side of the wall: {at}");
+}

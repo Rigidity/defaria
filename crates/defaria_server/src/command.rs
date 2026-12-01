@@ -318,6 +318,13 @@ fn execute(
                 .map_err(|error| error.to_string())??;
             format!("saved the structure to {path}")
         }
+        ServerCommand::Drop { at, item, count } => {
+            let text = format!("dropped {count} of {item}");
+            world
+                .run_system_cached_with(scene::drop_items, (at, item, count))
+                .map_err(|error| error.to_string())??;
+            text
+        }
         ServerCommand::Teleport(eyes) => {
             let player = source.player("tp")?;
             scene::teleport(world, player, eyes)?;
