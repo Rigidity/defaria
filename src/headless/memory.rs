@@ -388,10 +388,12 @@ mod tests {
         assert_eq!(memory.air, 2);
         assert_eq!(memory.solid, 1);
         assert_eq!(memory.even_light, 3);
-        // Only the mixed and dug chunks and the lit one's light hold voxels.
-        assert_eq!(memory.blocks, 2 * 4096 * 2);
-        assert_eq!(memory.light, 4096 * 2);
-        assert_eq!(memory.uniform_dense, 4096 * 2);
+        // Only the mixed and dug chunks and the lit one's light hold voxels:
+        // a bit each, indexing their two values.
+        let palette = 4096 / 8 + 2 * 2;
+        assert_eq!(memory.blocks, 2 * palette);
+        assert_eq!(memory.light, palette);
+        assert_eq!(memory.uniform_dense, palette);
         assert_eq!(memory.uniform_dense_chunks, 1);
         assert_eq!(memory.partial_fluid, 0);
         assert_eq!(memory.meshes, 0);
