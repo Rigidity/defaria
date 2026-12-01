@@ -319,20 +319,24 @@ fn follow_the_drawn_world(
         .0;
     let removed = unmeshed.read().count() > 0;
     let moved = last_chunk.replace(chunk) != Some(chunk);
-    // Underground: no sky light where the eyes are (once it's lit), or in
-    // a fluid, over it: the sea dims the sky light it's under, but it's
-    // still under the sky, where a flooded cave isn't.
+    // Underground: no sky light where the eyes are (once it's lit), nor,
+    // in a fluid, anywhere up through it or just over it. The sea dims the
+    // sky light it's under, but it's still under the sky (and a block
+    // floating over it is lit around), where a flooded cave isn't.
+    let sky_at = |pos: IVec3| {
+        let (coord, local) = ChunkCoord::split(pos);
+        let light = map.get(coord).and_then(|entity| lights.get(entity).ok())?;
+        Some(light.at(local).get(SKY))
+    };
     let mut eyes = camera.translation().floor().as_ivec3();
+    let mut underground = sky_at(eyes) == Some(0);
     for _ in 0..MAX_FLUID_DEPTH {
-        if fluids.surface(eyes).is_none() {
+        if !underground || fluids.voxel(eyes).is_none() {
             break;
         }
         eyes.y += 1;
+        underground = sky_at(eyes) == Some(0);
     }
-    let (over, local) = ChunkCoord::split(eyes);
-    let underground = (map.get(over))
-        .and_then(|entity| lights.get(entity).ok())
-        .is_some_and(|light| light.at(local).get(SKY) == 0);
     let under = if underground { 1.0 } else { 0.0 };
     let easing = fog.under != under;
     fog.under += (under - fog.under) * (1.0 - (-time.delta_secs() / UNDER_SECONDS).exp());
@@ -600,8 +604,9 @@ mod tests {
     }
 
     /// Deep in the sea, which dims the sky light, the eyes are still under
-    /// the sky: the fog stays open. In a flooded cave, with no sky over the
-    /// water, it closes in.
+    /// the sky: the fog stays open, a block floating over the water above
+    /// them too. In a flooded cave, with no sky over the water, it closes
+    /// in.
     #[test]
     fn under_the_sea_isnt_underground() {
         let settings = StreamingSettings {
@@ -628,6 +633,35 @@ mod tests {
             app.update();
         }
         assert_eq!(app.world().resource::<ChunkFog>().under, 0.0);
+        // A block over the column, lit around: the water's top still has
+        // sky light from the side.
+        let mut covered = ChunkLight::uniform(Light::new(0, [0; 3]));
+        for i in 0..CHUNK_VOLUME {
+            let pos = Chunk::position_of(i);
+            // The water's top layer, under the block too, lit from the
+            // side.
+            if pos.y == 15 {
+                covered.set_at(pos, Light::new(12, [0; 3]));
+            }
+        }
+        let mut block_over = Chunk::default();
+        block_over.set_at(IVec3::new(8, 0, 8), block("stone"));
+        let mut stone_light = ChunkLight::uniform(Light::new(15, [0; 3]));
+        stone_light.set_at(IVec3::new(8, 0, 8), Light::new(0, [0; 3]));
+        app.world_mut()
+            .entity_mut(above)
+            .insert((block_over, stone_light));
+        let water = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO))
+            .unwrap();
+        app.world_mut().entity_mut(water).insert(covered);
+        for _ in 0..300 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<ChunkFog>().under, 0.0);
+        app.world_mut().entity_mut(water).insert(dark.clone());
         app.world_mut().entity_mut(above).insert(dark);
         for _ in 0..300 {
             app.update();
