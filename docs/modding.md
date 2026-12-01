@@ -1388,6 +1388,30 @@ empty table, for a block with a [script](#scripts)). Features of the
 game (machines, conduits, scripts) add their own parts to the block
 entities of the blocks they apply to.
 
+### Chunk loaders
+
+A block with `loads_chunks` keeps the chunks around it loaded and
+running (light, fluid, networks, machines, scripts) while nobody is
+near, so a far base keeps working. What it loads isn't drawn unless a
+player is near enough to see it.
+
+```json5
+{
+  name: "Chunk Loader",
+  model: "cube",
+  textures: { all: "chunk_loader" },
+  // Chunks from its own: within `radius` sideways (a circle, as a
+  // player's area is) and up and down; 0 to 4. 1 is its own chunk, the
+  // four beside it and those above and below them.
+  loads_chunks: { radius: 1 },
+}
+```
+
+It gets a block entity, and the world remembers where it is (see
+`loaders.json5` in `docs/world-format.md`), so its chunks load when the
+world starts. A world has at most 16 that load; one placed past that is
+placed, but doesn't load. A shape can't be made of it.
+
 ### Scripts
 
 `script` names a [Luau script](scripting.md) whose hooks run for the

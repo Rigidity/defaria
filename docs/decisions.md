@@ -3,6 +3,50 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Chunk loader blocks: 16 a world, past that placed but idle, and free (2026-12-01)
+
+**Context.** #126 adds the block that keeps a far base running, on
+#125's patch loaders: `loads_chunks` on a block, its patch around its
+voxel, and the world remembering where each one is (`loaders.json5`).
+Each patch is simulated in full every tick, though nobody sees it, so a
+world needs a cap, and #126 left open what happens past it, and what a
+loader costs in survival.
+
+**Decision.**
+
+- *A cap of 16 a world* (`LoaderBlockSettings::max`). A loader placed
+  past it is **placed, but doesn't load**: the log says so, and it isn't
+  remembered. It loads once its chunk loads again with room under the
+  cap. Refusing the placement was the other way, but the client places
+  blocks at once on its own prediction (`block_edit::placing_for`),
+  which knows nothing of the world's count, so a refused loader would
+  flicker in and out, and refusing needs a reason told to the player.
+  Placing it inert changes nothing else.
+- *Radius as a circle.* `loads_chunks.radius` is a `Reach::round`, the
+  same shape as a player's area: radius 1 is 15 chunks (the 3 by 3 by
+  3 cube less its four corner columns), not the full 27 #123 sketched.
+  At most 4, so a mod can't make one load a player's area.
+- *Free, and creative only.* The base game's loader has no recipe and
+  costs nothing to run. No fuel or energy cost until survival's
+  economy says what one should be; giving it a cost later is the
+  machine part of the block, not a change to loading.
+- *Placeholder look.* The base game's loader is drawn from the stone and
+  log-bark images in palettes of its own, until it has art.
+
+**What's wrong with it.** A player can't tell in the game that a loader
+past the cap is idle (only the log says so), and nothing shows which
+loaders load. Breaking a loading one doesn't wake an idle one until that
+one's chunk loads again. A free loader with no recipe means survival has
+no way to keep a base running.
+
+**What should replace it.** A loader that shows whether it loads (an
+`active` state, as machines' `active_state`), told to its placer; a
+recipe and a running cost once survival has machines; and a cap per
+player on a server (#49) rather than per world.
+
+**When to revisit.** When the base game gets machines or survival
+progression, and with multiplayer permissions (#49).
+
 ## Scheduled ticks don't catch up (2026-12-01)
 
 **Decision.** A block's script asks for `on_scheduled` some world ticks

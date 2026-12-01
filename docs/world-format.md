@@ -20,6 +20,7 @@ world/
   world.json5          the world's seed, planet and format version
   server.pem           a dedicated server's key (see "Identity" below)
   ops.json5            the players allowed to run server commands
+  loaders.json5        where the world's chunk loader blocks are
   storage.json5        what mods' scripts keep (`storage`), if any
   players/
     3f9a…c2.json5      each player's things and where they were, by id
@@ -107,6 +108,33 @@ an operator, so an edit by hand (adding or removing someone) counts at
 once. A file it can't read, or of a newer format, allows nobody until
 it's fixed, and `op` and `deop` won't write over it. The code is in
 `crates/defaria_server/src/command/ops.rs`.
+
+## `loaders.json5`
+
+Where the world's chunk loader blocks (blocks with `loads_chunks`) are,
+so their chunks load as the world opens, before anyone goes near. There's
+no file until one is placed. It's written (through `loaders.json5.tmp`)
+whenever a loader is placed or broken, and lists only those that load:
+at most 16.
+
+```json5
+{
+  format: 1,          // this file's format
+  loaders: [
+    // Its voxel, and what its block reached when it was placed (chunks
+    // from its own, sideways and up and down), which the world loads
+    // before its chunk is there to say.
+    { at: [24, 40, 24], radius: 1 },
+  ],
+}
+```
+
+When a listed loader's chunk loads, the block there is checked: if it
+isn't a chunk loader (the file and the chunk disagree), the loader is
+dropped and the file written without it; if its block reaches otherwise
+now, the file takes the block's. A file the server can't read, or of a
+newer format, loads no loaders, and is written over once one is placed
+or broken. The code is in `crates/defaria_server/src/loader_block.rs`.
 
 ## `players/<id>.json5`
 

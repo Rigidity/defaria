@@ -146,6 +146,7 @@ impl Plugin for ServerPlugin {
                 defaria_server::spawn::SpawnPlugin,
             ))
             .add_plugins(defaria_server::quest::QuestPlugin)
-            .add_plugins(defaria_server::dropped_item::DroppedItemPlugin);
+            .add_plugins(defaria_server::dropped_item::DroppedItemPlugin)
+            .add_plugins(defaria_server::loader_block::LoaderBlockPlugin);
     }
 }

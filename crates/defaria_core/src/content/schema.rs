@@ -484,6 +484,11 @@ pub struct BlockDef {
     /// and item slots. A machine has a block entity, which keeps them.
     #[serde(default)]
     pub machine: Option<MachineDef>,
+    /// It keeps the chunks around it loaded and running, with nobody near:
+    /// a chunk loader. It has a block entity, and the world remembers
+    /// where it is, so its chunks load when the world starts.
+    #[serde(default)]
+    pub loads_chunks: Option<LoadsChunksDef>,
     /// The script whose hooks run for it (`on_use`, `on_placed`,
     /// `on_broken`, `on_neighbour_changed`, `on_random_tick`): a script id,
     /// `"name"` for this mod's `scripts/name.luau`. See `docs/scripting.md`.
@@ -1095,6 +1100,15 @@ pub struct BlockEntityDef {
     /// and tables of them.
     #[serde(default)]
     pub data: Option<BTreeMap<String, Value>>,
+}
+
+/// A block's `loads_chunks`: how far around its chunk it keeps loaded.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LoadsChunksDef {
+    /// Chunks from its own: sideways (a circle, as a player's area is),
+    /// and up and down. 0 is its own chunk alone.
+    pub radius: i32,
 }
 
 /// A block's `conduit`: the network kind it carries, and how much.

@@ -1,0 +1,8 @@
+// The chunk loader, until it has art of its own: violet stone, framed by
+// the log end's bark ring in gold.
+{
+  layers: [
+    { image: "stone", palette: ["#2a1d3d", "#40305c", "#584478", "#735c96"] },
+    { image: "log_top_bark", palette: ["#5c4413", "#8a6a1f", "#b28c2e", "#d8b448"] },
+  ],
+}

@@ -98,6 +98,10 @@ impl StreamingSettings {
     }
 }
 
+/// The furthest a chunk loader block (`loads_chunks`) reaches: each one's
+/// patch is simulated in full, so one can't load a player's area.
+pub const MAX_LOADER_RADIUS: i32 = 4;
+
 /// How far around its chunk a loader loads: a cylinder of chunks,
 /// `radius` chunks sideways (a circle), `above` chunks up and `below`
 /// down.

@@ -474,6 +474,8 @@ pub struct Block {
     pub corners: Option<Corners>,
     /// Its voxels' block entity, if they have one.
     pub block_entity: Option<schema::BlockEntityDef>,
+    /// What it keeps loaded around its chunk, if it's a chunk loader.
+    pub loads_chunks: Option<crate::streaming::Reach>,
     /// The id of the script whose hooks run for it.
     pub script: Option<String>,
     /// What it must rest on, and on which side, if it needs support (see
@@ -1191,6 +1193,12 @@ impl Content {
     /// What `state` carries, if it's a conduit.
     pub fn conduit(&self, state: BlockState) -> Option<&Conduit> {
         self.state(state).conduit.as_ref()
+    }
+
+    /// What `state`'s block keeps loaded around its chunk, if it's a
+    /// chunk loader.
+    pub fn loads_chunks(&self, state: BlockState) -> Option<crate::streaming::Reach> {
+        self.block_of(state).loads_chunks
     }
 
     /// The block `state` is a state of.

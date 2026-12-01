@@ -1,0 +1,34 @@
+# A chunk loader block keeps the chunks around it running with nobody
+# near: a creative generator powers a lamp down a wire beside a loader,
+# the camera flies far away (out of the player's area, even at the
+# default radius) and `network` shows the lamp's network still
+# producing and consuming, then the camera flies back to see it lit.
+# Run: cargo headless scenarios/chunk-loader.txt (CI: --radius 4)
+mods test-mods                                            # the engine's test content
+camera 24 46 34 0 -25                                     # looking north at the loader
+settle
+wait 5
+fill 14 40 18 34 46 28 air                                # a clearing
+fill 14 39 18 34 39 28 stone                              # on a stone floor
+fill 24 40 24 24 40 24 chunk_loader                       # chunk (1, 2, 1): its patch is around it
+# The generator faces south: wires join its back and sides.
+fill 18 40 26 18 40 26 creative_generator[facing=south]
+fill 19 40 26 30 40 26 wire
+fill 30 41 26 30 41 26 powered_lamp
+wait 60
+network 25 40 26                                          # running: produced and consumed
+screenshot target/scenarios/chunk-loader/0-built.png
+wait 1
+camera 1000 120 34 0 -25                                  # 60 chunks east
+settle
+wait 120
+memory                                                    # the player's area, and the loader's patch
+network 25 40 26                                          # still running, nobody near
+wait 1
+camera 24 46 34 0 -25                                     # and back
+settle
+wait 10
+network 25 40 26
+inspect MachineActive                                     # the lamp lit
+screenshot target/scenarios/chunk-loader/1-back.png
+wait 1
