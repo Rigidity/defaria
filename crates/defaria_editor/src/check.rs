@@ -197,19 +197,24 @@ mod tests {
         AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         let project = Project::scan(&assets_dir().join(TEST_MODS_DIR));
         let stone = FileRef::new("fixture", "blocks/stone.json5");
-        let broken = || vec![(stone.clone(), "{ modle: 1 }".to_string())];
+        let broken = || {
+            (
+                vec![(stone.clone(), "{ modle: 1 }".to_string())],
+                Vec::new(),
+            )
+        };
         let mut checker = Checker::default();
         checker.update(1, &project, broken);
         // Edited again (fixed) before the first check is done.
         let start = std::time::Instant::now();
-        while !checker.update(2, &project, Vec::new) {
+        while !checker.update(2, &project, || (Vec::new(), Vec::new())) {
             assert!(start.elapsed().as_secs() < 60, "no check finished");
         }
         assert!(!checker.is_current(2));
         assert!(checker.is_current(1));
         assert!(!checker.errors().is_empty());
         while !checker.is_current(2) {
-            checker.update(2, &project, Vec::new);
+            checker.update(2, &project, || (Vec::new(), Vec::new()));
             assert!(
                 start.elapsed().as_secs() < 60,
                 "the second check never finished"
