@@ -409,6 +409,17 @@ impl Editor {
             .cloned()
             .unwrap_or_else(|| file.module.clone());
         let uses = index.uses.get(file).cloned().unwrap_or_default();
+        // Each file it rewrites must be one that can be saved: refused
+        // before anything changes, not halfway.
+        for touched in uses.iter().map(|u| &u.file).chain([file]) {
+            if let Some(doc) = self.docs.get(touched)
+                && (doc.draft.is_some() || doc.value.is_err())
+            {
+                return Err(format!(
+                    "{touched} doesn't read: fix it or revert it before renaming"
+                ));
+            }
+        }
         // The file moves first, so a move that fails changes nothing.
         let to = self.project.path_of(&renamed);
         if let Some(folder) = to.parent() {
@@ -445,8 +456,11 @@ impl Editor {
         if self.docs.get(&renamed).is_some_and(Document::dirty) && !touched.contains(&renamed) {
             touched.push(renamed.clone());
         }
-        for touched in &touched {
-            self.save(touched)?;
+        let saved: Result<(), String> = touched.iter().try_for_each(|touched| self.save(touched));
+        if let Err(problem) = saved {
+            self.rescan();
+            self.generation += 1;
+            return Err(problem);
         }
         self.rescan();
         self.generation += 1;
@@ -649,6 +663,22 @@ mod tests {
         assert!(kit.contains("item: \"half(rock)\""), "{kit}");
         let errors = crate::check::check(&editor.project, &[]);
         assert!(errors.is_empty(), "{errors:#?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A rename that would rewrite a file with a draft is refused before
+    /// anything moves.
+    #[test]
+    fn renaming_waits_for_drafts() {
+        let root = test_mods("rename-draft");
+        let mut editor = Editor::new(Project::scan(&root));
+        let cobblestone = FileRef::new("fixture", "blocks/cobblestone.json5");
+        editor.open(&cobblestone).unwrap();
+        editor.docs.get_mut(&cobblestone).unwrap().draft = Some("{".into());
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        assert!(editor.rename(&cube, "block").is_err());
+        assert!(root.join("fixture/models/cube.json5").is_file());
+        assert!(!root.join("fixture/models/block.json5").exists());
         fs::remove_dir_all(root).unwrap();
     }
 
