@@ -8,7 +8,8 @@
 //!   that suits it, which mines it [its speed](crate::content::ToolStats)
 //!   times faster, and a level it needs. A block that needs a tool takes
 //!   [`UNSUITED`] times as long without one of its kind and level, and
-//!   gives nothing.
+//!   gives nothing (in survival: creative players mine it at its usual
+//!   pace).
 //! - Releasing the button, looking at another block, the block changing
 //!   (say, to another state), unlocking the cursor or opening a screen
 //!   starts over.
@@ -56,8 +57,13 @@ pub struct MiningRule {
 
 /// How mining `state` goes with `held` in hand: faster with a tool of the
 /// kind it names, and, if it needs a level, slow and giving nothing
-/// without a tool of that kind and level.
-pub fn mining_rule(content: &Content, state: BlockState, held: Option<ItemState>) -> MiningRule {
+/// without a tool of that kind and level, unless `creative`.
+pub fn mining_rule(
+    content: &Content,
+    state: BlockState,
+    held: Option<ItemState>,
+    creative: bool,
+) -> MiningRule {
     let seconds = break_time(content.state(state).hardness);
     let Some(wants) = content.block_of(state).tool.as_ref() else {
         return MiningRule {
@@ -74,6 +80,10 @@ pub fn mining_rule(content: &Content, state: BlockState, held: Option<ItemState>
             drops: true,
         },
         (_, None) => MiningRule {
+            seconds,
+            drops: true,
+        },
+        (_, Some(_)) if creative => MiningRule {
             seconds,
             drops: true,
         },
@@ -158,7 +168,7 @@ mod tests {
         let content = fixture();
         let cobble = block("cobblestone");
         let base = break_time(content.state(cobble).hardness);
-        let rule = |state, held| mining_rule(content, state, held);
+        let rule = |state, held| mining_rule(content, state, held, false);
         assert_eq!(
             rule(cobble, Some(pickaxe("iron"))),
             MiningRule {
@@ -173,6 +183,14 @@ mod tests {
         assert_eq!(rule(cobble, None), slow);
         assert_eq!(rule(cobble, Some(axe())), slow);
         assert_eq!(rule(cobble, Some(pickaxe("copper"))), slow, "level 0");
+        // Creative players aren't held up.
+        assert_eq!(
+            mining_rule(content, cobble, None, true),
+            MiningRule {
+                seconds: base,
+                drops: true
+            }
+        );
 
         let log = block("log");
         let base = break_time(content.state(log).hardness);

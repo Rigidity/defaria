@@ -66,6 +66,7 @@ fn mine(
     mut rng: ResMut<DropRng>,
 ) {
     for (eyes, mut mining, carrier, hand) in &mut miners {
+        let creative = carrier.as_ref().is_none_or(|(_, mode)| mode.is_creative());
         // The hotbar names kinds of item: in hand is one the player has
         // (a creative player has everything).
         let held = hand
@@ -82,6 +83,7 @@ fn mine(
             &mut mining,
             carrier,
             held,
+            creative,
             &mut voxels,
             &mut rng.0,
         );
@@ -95,6 +97,7 @@ fn mine_one(
     mining: &mut Mut<Mining>,
     mut carrier: Option<(Mut<Inventory>, &GameMode)>,
     held: Option<ItemState>,
+    creative: bool,
     voxels: &mut Voxels,
     rng: &mut u64,
 ) {
@@ -120,7 +123,7 @@ fn mine_one(
         .unwrap_or(VoxelBlock::One(BlockState::AIR));
     // In a voxel of two halves, the half under the crosshair.
     let target = (hit.block, whole.part_at(hit.shape_box));
-    let rule = mining_rule(content, target.1, held);
+    let rule = mining_rule(content, target.1, held, creative);
     let seconds = rule.seconds;
     // The engine updating its properties (a pipe joining one placed next
     // to it) doesn't make it another target, but the other half of the
@@ -609,6 +612,25 @@ mod tests {
             let inventory = app.world().get::<Inventory>(player).unwrap();
             assert_eq!(inventory.count(item), gives, "{held:?} {owned}");
         }
+    }
+
+    /// A creative player mines what needs a tool at its usual pace, with
+    /// or without it.
+    #[test]
+    fn creative_players_mine_without_tools() {
+        let cobble = block("cobblestone");
+        let mut app = app();
+        let at_pos = IVec3::new(5, 1, 5);
+        set(&mut app, at_pos, cobble);
+        let player = defaria_core::player::tests::local(&mut app);
+        app.world_mut()
+            .entity_mut(player)
+            .insert((Inventory::new(), GameMode::Creative));
+        frame(&mut app, true);
+        for _ in 0..frames_to_break(cobble) {
+            frame(&mut app, false);
+        }
+        assert_eq!(at(&mut app, at_pos), BlockState::AIR);
     }
 
     /// In survival, a plant whose item doesn't fit breaks anyway, giving

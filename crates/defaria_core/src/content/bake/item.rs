@@ -205,7 +205,14 @@ fn standalone_item(
         &properties,
         None,
         content,
-    )?;
+    )
+    // A tool's speed and level are worked out as stats, but written in
+    // `tool`.
+    .map_err(|error| {
+        error
+            .replace(&format!("stats.{TOOL_SPEED}"), "tool.speed")
+            .replace(&format!("stats.{TOOL_LEVEL}"), "tool.level")
+    })?;
     let item = content.items.len();
     let mut states = Vec::with_capacity(count);
     for (index, values) in combinations(&properties) {

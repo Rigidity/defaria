@@ -315,6 +315,12 @@ fn tools_and_the_blocks_they_suit() {
             "`stats.tool_speed` is the tool's: set it in `tool`",
         ),
         (
+            "items/bad.json5",
+            r#"{ texture: "a", properties: { head: { materials: ["grey"] } },
+                 tool: { kind: "pickaxe", speed: { materials: { head: 1 } } } }"#,
+            "`tool.speed` averages stat `tool_speed`, which no material has",
+        ),
+        (
             "blocks/bad.json5",
             r#"{ model: "quad", textures: { all: "a" }, tool: { kind: "pickaxe", level: -1 } }"#,
             "`tool.level` must be 0 or more, not -1",

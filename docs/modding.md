@@ -1294,7 +1294,7 @@ Mining it with a tool of that `kind` in hand (an item's
 [`tool`](#items)) takes the tool's `speed` times less time. With a
 `level`, it needs a tool of that kind and at least that level: without
 one, by hand or with another tool, it takes 3 times as long and gives
-nothing. With no `level`, a hand or any other tool mines it at its
+nothing (a creative player mines it at its usual pace). With no `level`, a hand or any other tool mines it at its
 usual pace. A block without `tool` takes the same time whatever's in
 hand. Slabs and stairs cut from a block want the same tool.
 

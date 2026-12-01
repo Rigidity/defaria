@@ -1,27 +1,41 @@
-# Tools: the test mods' cobblestone needs a level 1 pickaxe. By hand it
-# takes three times as long and gives nothing; with the iron pickaxe it's
-# six times as fast and goes into the inventory.
+# Tools with rock heads and sticks of every wood, in the inventory:
+# sticks, then the tools (knapped stone heads next to metal ones) and a
+# tooltip on a granite axe. A stone pickaxe, a granite axe, a granite
+# shovel and a slate knife are on the hotbar.
 # Run: cargo headless scenarios/tools.txt
-mods test-mods                   # the engine's test content
-camera 41.5 102.62 38.5 0 -30    # on the platform, facing the wall
-wait 5
-fill 36 100 36 46 100 46 stone   # a platform in the air, its top at 101
-fill 39 101 36 44 102 36 cobblestone
+mods test-mods                                            # the engine's test content
+camera 64 56 92 0 -37.9          # the start's view, flying
+hotbar 2 axe[head=fixture:granite,handle=fixture:birch]
+hotbar 3 shovel[head=fixture:granite,handle=fixture:spruce]
+hotbar 4 knife[head=fixture:slate]
+hotbar 1 pickaxe[head=fixture:stone]
 wait 2
 hold MouseLeft 1                 # lock the cursor
 wait 1
-hold KeyC 1                      # survival
-wait 60
-hotbar 9 stick                   # nothing that mines
-wait 2
-hold MouseLeft 30                # half a second by hand
-inspect Mining                   # a little progress
-screenshot target/scenarios/tools/0-by-hand.png
+hold KeyE 1                      # open the inventory
+wait 3
+cursor 640 73                    # the search box, at the top
 wait 1
-give pickaxe 1
-hotbar 1 pickaxe
+hold MouseLeft 1
+wait 1
+type stick
 wait 2
-hold MouseLeft 30                # half a second with an iron pickaxe
-wait 20
-inspect Mining
-screenshot target/scenarios/tools/1-pickaxe.png
+screenshot target/scenarios/tools/0-sticks.png
+wait 1
+hold Backspace 1
+wait 1
+hold Backspace 1
+wait 1
+hold Backspace 1
+wait 1
+hold Backspace 1
+wait 1
+hold Backspace 1
+wait 1
+type category:tools
+wait 2
+screenshot target/scenarios/tools/1-tools.png
+wait 1
+cursor 575 183                   # a granite axe on a birch handle
+wait 3
+screenshot target/scenarios/tools/2-tooltip.png
