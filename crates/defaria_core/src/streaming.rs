@@ -7,16 +7,30 @@
 use bevy::prelude::*;
 
 /// How much of the world is loaded, and how fast.
+///
+/// Around each player two things load: a box of chunks around the player
+/// in every direction ([`Self::radius`], [`Self::above`],
+/// [`Self::below`]), so caves and builds nearby are there, and further
+/// out, in each column within [`Self::surface`] chunks, the land itself:
+/// from just under its surface up to the top of what's on it, wherever
+/// that is, from the server's surface tracker. So from a summit the
+/// valleys are there and from a valley the peaks, while the rock under
+/// the land and the sky over it aren't loaded at all.
 #[derive(Resource, Reflect, Debug, Clone)]
 #[reflect(Resource)]
 pub struct StreamingSettings {
-    /// Chunks within this many chunks of a loader sideways (a circle) are
-    /// loaded, and drawn to one chunk less.
+    /// Chunks within this many chunks of a loader sideways (a circle) and
+    /// [`Self::above`] and [`Self::below`] are loaded, and drawn to one
+    /// chunk less.
     pub radius: i32,
     /// How many chunks above a loader's are loaded.
     pub above: i32,
     /// How many chunks below a loader's are loaded.
     pub below: i32,
+    /// How far sideways (chunks, a circle) a player loads the land's
+    /// surface, from just under it to the top of what's on it, whatever
+    /// its height; 0 for none, only the box around the player.
+    pub surface: i32,
     /// How much further out a chunk can get before it unloads.
     pub unload_margin: i32,
     /// Chunks being loaded or generated at once.
@@ -37,9 +51,10 @@ pub struct StreamingSettings {
 impl Default for StreamingSettings {
     fn default() -> Self {
         Self {
-            radius: 16,
-            above: 12,
-            below: 12,
+            radius: 4,
+            above: 4,
+            below: 4,
+            surface: 16,
             unload_margin: 2,
             max_loading: 64,
             spawns_per_frame: 24,
@@ -51,32 +66,44 @@ impl Default for StreamingSettings {
 }
 
 impl StreamingSettings {
+    /// The settings with the land loaded `radius` chunks out, and the box
+    /// around the player no wider than that: what `--radius` sets.
+    pub fn out_to(radius: i32) -> Self {
+        let default = Self::default();
+        Self {
+            radius: default.radius.min(radius),
+            surface: radius,
+            ..default
+        }
+    }
+
+    /// How far out anything is drawn, in chunks: the land's radius, or the
+    /// box's if that's wider.
+    pub fn view_radius(&self) -> i32 {
+        self.radius.max(self.surface)
+    }
+
     /// How many of `waiting` chunks out of reach unload this frame.
     pub fn unloads_this_frame(&self, waiting: usize) -> usize {
         self.unloads_per_frame
             .max(waiting.div_ceil(self.unload_frames.max(1)))
     }
 
-    /// What a player's loader reaches: the settings' radius, above and
-    /// below.
+    /// What a player's loader reaches: the settings' box, and the
+    /// surface out to [`Self::surface`].
     pub fn reach(&self) -> Reach {
         Reach {
             radius: self.radius,
             above: self.above,
             below: self.below,
+            surface: self.surface,
         }
     }
 
     /// Whether a chunk `offset` from a player's loader's chunk is within
-    /// reach, `extra` chunks further out than what's loaded.
+    /// its box, `extra` chunks further out than what's loaded.
     pub fn reaches(&self, offset: IVec3, extra: i32) -> bool {
         self.reach().reaches(offset, extra)
-    }
-
-    /// The chunks a player's loader in chunk `center` loads (see
-    /// [`Reach::window`]).
-    pub fn window(&self, center: IVec3) -> impl Iterator<Item = IVec3> + use<> {
-        self.reach().window(center)
     }
 
     /// Whether a chunk `offset` from a loader's chunk is one chunk in from
@@ -104,25 +131,30 @@ pub const MAX_LOADER_RADIUS: i32 = 4;
 
 /// How far around its chunk a loader loads: a cylinder of chunks,
 /// `radius` chunks sideways (a circle), `above` chunks up and `below`
-/// down.
+/// down (its box), and the land's surface in the columns within `surface`
+/// chunks sideways, whatever its height (none for 0). Where the surface
+/// is, only the server knows (`defaria_server::streaming`).
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Reach {
     pub radius: i32,
     pub above: i32,
     pub below: i32,
+    pub surface: i32,
 }
 
 impl Reach {
-    /// `radius` chunks every way: sideways, up and down.
+    /// `radius` chunks every way: sideways, up and down, and no surface
+    /// beyond.
     pub fn round(radius: i32) -> Self {
         Self {
             radius,
             above: radius,
             below: radius,
+            surface: 0,
         }
     }
 
-    /// Whether a chunk `offset` from the loader's chunk is within reach,
+    /// Whether a chunk `offset` from the loader's chunk is within its box,
     /// `extra` chunks further out than what's loaded.
     pub fn reaches(&self, offset: IVec3, extra: i32) -> bool {
         // In i64: a long jump makes the offset too big to square in i32.
@@ -132,7 +164,7 @@ impl Reach {
             && (-self.below - extra..=self.above + extra).contains(&offset.y)
     }
 
-    /// The chunks a loader in chunk `center` loads: its window, without
+    /// The chunks of its box a loader in chunk `center` loads, without
     /// the margin chunks stay loaded in once it moves on.
     pub fn window(self, center: IVec3) -> impl Iterator<Item = IVec3> {
         let (radius, levels) = (self.radius, -self.below..=self.above);
@@ -174,3 +206,21 @@ pub const SETTLE_TIMEOUT_FRAMES: u32 = 12_000;
 /// Where [`StreamingStatus`] is worked out, in `PostUpdate`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StreamingStatusSystems;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `--radius` sets how far the land loads, and keeps the box around
+    /// the player no wider than that.
+    #[test]
+    fn out_to_sets_the_lands_radius() {
+        let wide = StreamingSettings::out_to(16);
+        assert_eq!((wide.radius, wide.surface), (4, 16));
+        assert_eq!(wide.view_radius(), 16);
+        let narrow = StreamingSettings::out_to(2);
+        assert_eq!((narrow.radius, narrow.surface), (2, 2));
+        let none = Reach::round(3);
+        assert_eq!(none.surface, 0);
+    }
+}

@@ -8,7 +8,7 @@ use defaria_core::{
 };
 use defaria_server::worldgen::{Terrain, TerrainSettings};
 
-use crate::headless::{Script, settle, test_game};
+use crate::headless::{Script, run_more, settle, test_game};
 
 /// Frames, at the headless runner's 60 per second, that holding left
 /// click on grass takes to break it.
@@ -25,14 +25,14 @@ fn run_over_grass(script: &str) -> (App, IVec3, BlockState) {
     let (x, z) = (40, 40);
     let height =
         Terrain::new(TerrainSettings::default().seed, fixture().planet().unwrap()).height(x, z);
-    let script = Script::parse(&format!(
-        "camera {} {} {} 0 -90\n{script}",
+    let camera = Script::parse(&format!(
+        "camera {} {} {} 0 -90\nsettle",
         x as f32 + 0.5,
         height as f32 + 3.5,
         z as f32 + 0.5,
     ))
     .unwrap();
-    let mut app = test_game(script);
+    let mut app = test_game(camera);
     settle(&mut app);
 
     let top = IVec3::new(x, height - 1, z);
@@ -41,13 +41,8 @@ fn run_over_grass(script: &str) -> (App, IVec3, BlockState) {
     let below_before = world_voxel(&mut app, below);
     assert!(!below_before.is_air());
 
-    let mut frames = 1;
-    while app.should_exit().is_none() {
-        app.update();
-        frames += 1;
-        // The script starts once the fog has opened up: a few seconds.
-        assert!(frames < 600, "script never finished");
-    }
+    // Only now, so nothing it does is done before the grass is looked at.
+    run_more(&mut app, script);
     (app, top, below_before)
 }
 

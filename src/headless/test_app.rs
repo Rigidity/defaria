@@ -29,10 +29,7 @@ pub fn test_game(script: Script) -> App {
             rendering: false,
         },
     ))
-    .insert_resource(defaria_core::streaming::StreamingSettings {
-        radius: 4,
-        ..default()
-    });
+    .insert_resource(defaria_core::streaming::StreamingSettings::out_to(4));
     app.finish();
     app.cleanup();
     app
@@ -56,7 +53,19 @@ pub fn run_more(app: &mut App, script: &str) {
     panic!("the script never finished");
 }
 
-pub use defaria_server::testing::settle;
+/// Steps a [`test_game`] app until its script has started (once the
+/// first view has loaded and the fog opened, which can take longer than
+/// the world loading) and then until streaming has settled around
+/// wherever its first commands put the player.
+pub fn settle(app: &mut App) {
+    for _ in 0..SETTLE_TIMEOUT_FRAMES {
+        if app.world().resource::<ScriptRunner>().settling.is_none() {
+            break;
+        }
+        app.update();
+    }
+    defaria_server::testing::settle(app);
+}
 
 /// Runs the whole game with no GPU until the script ends, and returns
 /// how it exited.
@@ -223,10 +232,7 @@ pub fn test_client() -> App {
                 rendering: false,
             },
         ))
-        .insert_resource(defaria_core::streaming::StreamingSettings {
-            radius: 4,
-            ..default()
-        });
+        .insert_resource(defaria_core::streaming::StreamingSettings::out_to(4));
     client.finish();
     client.cleanup();
     client
@@ -260,10 +266,7 @@ pub fn test_server_with(
         .insert_resource(defaria_server::inventory::player::NewPlayerMode(
             defaria_core::game_mode::GameMode::Creative,
         ))
-        .insert_resource(defaria_core::streaming::StreamingSettings {
-            radius: 4,
-            ..default()
-        });
+        .insert_resource(defaria_core::streaming::StreamingSettings::out_to(4));
     if let Some(world) = world {
         server.insert_resource(defaria_core::save::WorldFolder(world));
     }

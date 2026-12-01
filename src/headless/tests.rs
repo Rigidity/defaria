@@ -158,6 +158,7 @@ fn moving_on_doesnt_bring_the_fog_in() {
         radius: 6,
         above: 4,
         below: 4,
+        surface: 0,
         ..default()
     });
     run_more(&mut app, "camera 8.5 40 8.5 0 0\nsettle\n");

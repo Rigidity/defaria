@@ -12,6 +12,10 @@ settle
 timing                             # the jump, until it's all loaded
 screenshot target/scenarios/mountains/1-summit.png
 wait 1
+camera 1576 330 -352 315 -50       # over the peak, looking down at the valleys east: loaded however far below
+settle
+screenshot target/scenarios/mountains/2-valleys-below.png
+wait 1
 camera 1850 150 -100 47 -10        # back over the foothills
 settle
 hold MouseLeft 1                   # lock the cursor
@@ -20,6 +24,6 @@ timing
 hold KeyW 600                      # ten seconds' flight across the range
 timing                             # flying: loading as it goes
 release KeyF
-screenshot target/scenarios/mountains/2-flight.png
+screenshot target/scenarios/mountains/3-flight.png
 wait 60
 timing                             # hovering: just drawing

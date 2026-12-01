@@ -56,8 +56,10 @@ impl FluidRegion {
                     .or(loaders.first())
                     .map(|(center, _)| *center)
                     .unwrap_or_default();
-                let settings = world.resource::<StreamingSettings>();
-                (settings.window(center).collect(), None)
+                // The box around the camera, not the land beyond it, which
+                // is loaded wherever it is and so compares badly.
+                let reach = world.resource::<StreamingSettings>().reach();
+                (reach.window(center).collect(), None)
             }
         }
     }

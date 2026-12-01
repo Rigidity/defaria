@@ -85,6 +85,7 @@ impl Plugin for LightPlugin {
             .init_resource::<LoadedColumns>()
             .add_observer(queue_unloaded_chunk)
             .add_observer(forget_unloaded_chunk)
+            .add_message::<SurfaceMoved>()
             .add_systems(
                 Update,
                 (
@@ -140,6 +141,12 @@ fn forget_unloaded_chunk(
     }
 }
 
+/// The highest voxel that stops the sky moved in some column of this chunk
+/// column (see [`surface::TopMoved`]): where the land is in it, which
+/// streaming loads by, may have changed.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceMoved(pub IVec2);
+
 /// Keeps the [`Surface`] up to date with the loaded chunks, as they spawn
 /// and their voxels change in ways light sees, and queues the light where
 /// the sky from outside starts or stops shining into a loaded chunk as a
@@ -157,6 +164,7 @@ fn track_surface(
     chunks: Query<&'static Chunk>,
     mut columns: ResMut<LoadedColumns>,
     mut queue: ResMut<LightQueue>,
+    mut surface_moved: MessageWriter<SurfaceMoved>,
 ) {
     for (_, coord, ..) in &added {
         let column = columns.0.entry(coord.0.xz()).or_default();
@@ -201,6 +209,10 @@ fn track_surface(
         let height = Leaf::column(chunk, x, z, &table);
         moved.extend(surface.0.set_column(coord, x, z, height));
     }
+    let mut moved_columns: Vec<IVec2> = moved.iter().map(|moved| moved.column).collect();
+    moved_columns.sort_by_key(|column| column.to_array());
+    moved_columns.dedup();
+    surface_moved.write_batch(moved_columns.into_iter().map(SurfaceMoved));
     for moved in moved {
         let loaded = columns.0.get(&moved.column);
         queue_moved_top(moved, loaded, &*surface.0, &mut queue);

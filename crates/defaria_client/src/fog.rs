@@ -34,6 +34,10 @@ use defaria_core::{
     world::{CHUNK_SIZE, ChunkCoord, ChunkMap},
 };
 
+/// How far up and down the fog reaches, in blocks, when the land is loaded
+/// whatever its height: far enough never to be seen.
+pub const OPEN_VERTICALLY: f32 = 65_536.0;
+
 /// The fog starts this far out as a fraction of how far it reaches.
 pub const FOG_START: f32 = 0.7;
 /// The fog never shrinks below this fraction of its full size, so what's
@@ -102,11 +106,25 @@ impl FogShape {
     /// `d` up to `radius - 1 - √2` chunks fits. The spare chunk keeps the
     /// chunks that start loading when the camera moves into the next chunk
     /// outside: they're at least a chunk nearer the edge than those were.
+    ///
+    /// With the land loaded around the player at any height
+    /// ([`StreamingSettings::surface`]), it doesn't close in up or down
+    /// ([`OPEN_VERTICALLY`]): the land below and above is there however
+    /// far it is, so from a summit the valleys show, and from high in the
+    /// air the ground.
     pub fn new(settings: &StreamingSettings) -> Self {
         let size = CHUNK_SIZE as f32;
         let levels = settings.drawn_levels();
+        let sideways = (settings.view_radius() as f32 - 2.0 - SQRT_2).max(1.0) * size;
+        if settings.surface > 0 {
+            return Self {
+                sideways,
+                up: OPEN_VERTICALLY,
+                down: OPEN_VERTICALLY,
+            };
+        }
         Self {
-            sideways: (settings.radius as f32 - 2.0 - SQRT_2).max(1.0) * size,
+            sideways,
             // The camera's chunk is drawn up to its top, `above - 1` chunks
             // up, so `above - 1` chunks above the camera are always drawn,
             // less one to spare; likewise below.
@@ -193,9 +211,15 @@ pub fn drawn_reach(
     let (center, _) = ChunkCoord::split(camera.floor().as_ivec3());
     let mut reach = 1.0f32;
     let radius = settings.radius;
+    // With the land loaded beyond the box around the camera, the fog
+    // reaches past the box, so only the box's chunks with every chunk
+    // around them in it count: those on its edge, or a chunk in from it
+    // on the diagonals, may have neighbours that are never loaded.
+    let inset = if settings.surface > 0 { 2 } else { 1 };
+    let counts = |offset: IVec3| settings.reaches(offset, -inset);
     for x in -radius..=radius {
         for z in -radius..=radius {
-            if !settings.drawn(IVec3::new(x, 0, z)) {
+            if !counts(IVec3::new(x, 0, z)) {
                 continue;
             }
             let column = center.0 + IVec3::new(x, 0, z);
@@ -204,6 +228,9 @@ pub fn drawn_reach(
                 continue;
             }
             for y in settings.drawn_levels() {
+                if !counts(IVec3::new(x, y, z)) {
+                    continue;
+                }
                 let chunk = column + IVec3::new(0, y, 0);
                 let offset = Vec3::new(sideways.x, gap(chunk.y, camera.y), sideways.y);
                 let depth = shape.depth(offset);
@@ -322,6 +349,7 @@ mod tests {
             radius: 6,
             above: 4,
             below: 5,
+            surface: 0,
             ..default()
         }
     }
@@ -596,6 +624,39 @@ mod tests {
         app.update();
         let fog = *app.world().resource::<ChunkFog>();
         assert!(fog.target < 1.0, "{fog:?}");
+    }
+
+    /// With the land loaded wherever it is, the fog reaches out to the
+    /// land's radius sideways and doesn't close in up or down; and it
+    /// waits only for the chunks of the box around the camera with all
+    /// their neighbours in it, not those on its edge or above or below it,
+    /// which may never be drawn.
+    #[test]
+    fn with_the_land_the_fog_opens_up_and_down() {
+        let settings = StreamingSettings {
+            radius: 4,
+            above: 4,
+            below: 4,
+            surface: 16,
+            ..default()
+        };
+        let shape = FogShape::new(&settings);
+        assert_eq!(shape.up, OPEN_VERTICALLY);
+        assert_eq!(shape.down, OPEN_VERTICALLY);
+        assert_eq!(shape.sideways, (16.0 - 2.0 - SQRT_2) * CHUNK_SIZE as f32);
+        let camera = Vec3::splat(8.0);
+        let reach =
+            |undrawn: IVec3| drawn_reach(camera, &shape, &settings, |chunk| chunk != undrawn);
+        // On the box's edge, a chunk in on its diagonal, and over it.
+        for undrawn in [
+            IVec3::new(4, 0, 0),
+            IVec3::new(3, 0, 1),
+            IVec3::new(0, 3, 0),
+        ] {
+            assert_eq!(reach(undrawn), 1.0, "{undrawn}");
+        }
+        assert!(reach(IVec3::new(2, 0, 0)) < 1.0);
+        assert!(reach(IVec3::new(0, 2, 0)) < 1.0);
     }
 
     /// Loading further sends the fog further, once that's drawn.
