@@ -77,6 +77,29 @@ pub struct Use {
     /// What it says, as written (`stone`, `defaria:stone`).
     pub text: String,
     pub kind: RefKind,
+    /// Where in `text` the name is, when it's only part of it: the block
+    /// or the shape of a block a shape makes (`stairs(stone)`).
+    pub span: Option<(usize, usize)>,
+}
+
+impl Use {
+    /// The name it gives, in `text`.
+    pub fn name(&self) -> &str {
+        match self.span {
+            Some((start, end)) => &self.text[start..end],
+            None => &self.text,
+        }
+    }
+
+    /// Its text once what it names is renamed to `new_name`, in mod
+    /// `namespace`: only its part of a shaped block's id changes.
+    pub fn renamed(&self, new_name: &str, namespace: &str) -> String {
+        let name = renamed_text(self.name(), new_name, namespace);
+        match self.span {
+            Some((start, end)) => format!("{}{name}{}", &self.text[..start], &self.text[end..]),
+            None => name,
+        }
+    }
 }
 
 /// What a reference comes to.
@@ -146,16 +169,36 @@ impl RefIndex {
                 Node::root(schema.as_value()),
                 &value,
                 &mut |kind, path, text| {
-                    found.push(Use {
+                    let mut reference = Use {
                         file: file.clone(),
                         path: path.to_vec(),
                         text: text.to_string(),
                         kind,
-                    });
+                        span: None,
+                    };
+                    // A block a shape makes names the shape and a block.
+                    let shaped = matches!(kind, RefKind::Def(DefKind::Blocks | DefKind::Items));
+                    match shaped_parts(text).filter(|_| shaped) {
+                        Some((shape, block)) => {
+                            let span = |part: &str| {
+                                let start = part.as_ptr() as usize - text.as_ptr() as usize;
+                                Some((start, start + part.len()))
+                            };
+                            found.push(Use {
+                                kind: RefKind::Def(DefKind::Shapes),
+                                span: span(shape),
+                                ..reference.clone()
+                            });
+                            reference.kind = RefKind::Def(DefKind::Blocks);
+                            reference.span = span(block);
+                            found.push(reference);
+                        }
+                        None => found.push(reference),
+                    }
                 },
             );
             for reference in found {
-                match index.resolve(reference.kind, &reference.text, &file.module) {
+                match index.resolve(reference.kind, reference.name(), &file.module) {
                     Resolved::Found(target) => {
                         index.uses.entry(target).or_default().push(reference)
                     }
@@ -324,49 +367,79 @@ mod tests {
 
     #[test]
     fn references_resolve_to_their_files() {
-        let index = RefIndex::build(&Project::scan(&mods_dir()), &BTreeMap::new());
-        let stone = FileRef::new("defaria", "blocks/stone.json5");
+        let mods = assets_dir().join(TEST_MODS_DIR);
+        let index = RefIndex::build(&Project::scan(&mods), &BTreeMap::new());
+        let stone = FileRef::new("fixture", "blocks/stone.json5");
         assert_eq!(
-            index.resolve(RefKind::Def(DefKind::Blocks), "stone", "defaria"),
+            index.resolve(RefKind::Def(DefKind::Blocks), "stone", "fixture"),
             Resolved::Found(stone.clone())
         );
         assert_eq!(
-            index.resolve(RefKind::Def(DefKind::Blocks), "defaria:stone", "anything"),
+            index.resolve(RefKind::Def(DefKind::Blocks), "fixture:stone", "anything"),
             Resolved::Found(stone.clone())
         );
         // A block's item is named by the block.
         assert_eq!(
-            index.resolve(RefKind::Def(DefKind::Items), "stone", "defaria"),
+            index.resolve(RefKind::Def(DefKind::Items), "stone", "fixture"),
             Resolved::Found(stone.clone())
         );
         assert_eq!(
-            index.resolve(RefKind::Def(DefKind::Blocks), "nothing", "defaria"),
-            Resolved::Missing("defaria:nothing".into())
+            index.resolve(RefKind::Def(DefKind::Blocks), "nothing", "fixture"),
+            Resolved::Missing("fixture:nothing".into())
         );
         for other in ["#wood", "$wood", "{wood}_log", "stairs(stone)"] {
             assert_eq!(
-                index.resolve(RefKind::Def(DefKind::Blocks), other, "defaria"),
+                index.resolve(RefKind::Def(DefKind::Blocks), other, "fixture"),
                 Resolved::Other
             );
         }
         assert!(
             index
-                .choices(RefKind::Def(DefKind::Models), "defaria")
+                .choices(RefKind::Def(DefKind::Models), "fixture")
                 .contains(&"cube".to_string())
         );
-        assert_eq!(index.id_of(&stone).as_deref(), Some("defaria:stone"));
+        assert_eq!(index.id_of(&stone).as_deref(), Some("fixture:stone"));
         // The log block's textures name the log_side texture, which names
         // an image.
-        let log_side = FileRef::new("defaria", "textures/log_side.json5");
+        let log_side = FileRef::new("fixture", "textures/log_side.json5");
         let uses = &index.uses[&log_side];
         assert!(
             uses.iter()
-                .any(|u| u.file == FileRef::new("defaria", "blocks/log.json5")
+                .any(|u| u.file == FileRef::new("fixture", "blocks/log.json5")
                     && path_text(&u.path) == ".textures.side.texture"),
             "{uses:#?}"
         );
-        let image = FileRef::new("defaria", "images/log_side.png");
+        let image = FileRef::new("fixture", "images/log_side.png");
         assert!(index.uses.contains_key(&image), "{:#?}", index.uses.keys());
+    }
+
+    /// Every `x-ref` in the mod formats' schemas names a kind of file a
+    /// reference can name, so a misspelt one doesn't quietly do nothing.
+    #[test]
+    fn every_x_ref_names_a_kind() {
+        fn check(value: &serde_json::Value, seen: &mut usize) {
+            match value {
+                serde_json::Value::Object(members) => {
+                    if let Some(target) = members.get("x-ref") {
+                        let target = target.as_str().unwrap_or_default();
+                        assert!(RefKind::parse(target).is_some(), "x-ref {target}");
+                        *seen += 1;
+                    }
+                    members.values().for_each(|member| check(member, seen));
+                }
+                serde_json::Value::Array(items) => items.iter().for_each(|item| check(item, seen)),
+                _ => {}
+            }
+        }
+        let mut seen = 0;
+        for kind in DefKind::ALL {
+            check(kind.schema().as_value(), &mut seen);
+        }
+        check(
+            defaria_core::content::manifest_schema().as_value(),
+            &mut seen,
+        );
+        assert!(seen > 10, "only {seen}");
     }
 
     #[test]

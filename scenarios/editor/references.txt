@@ -10,7 +10,7 @@ screenshot target/scenarios/editor/references/used-by.png
 wait 1
 open defaria/blocks/log.json5
 set .model "no_such_model"
-settle
+errors some
 screenshot target/scenarios/editor/references/broken.png
 wait 1
 undo

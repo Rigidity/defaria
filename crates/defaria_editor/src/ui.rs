@@ -625,6 +625,25 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
                 .weak()
                 .small(),
         );
+        // Names the reference index can't follow yet.
+        let unfollowed = match file.kind() {
+            FileKind::Def(DefKind::Materials) => Some(
+                "A material named in a property's values or default, or in a \
+                 `properties` or `when`, isn't renamed: check Problems after.",
+            ),
+            FileKind::Def(DefKind::Models) => Some(
+                "A model named by a pattern (`stairs_{shape}_{half}`) isn't \
+                 renamed: check Problems after.",
+            ),
+            _ => None,
+        };
+        if let Some(note) = unfollowed {
+            ui.label(
+                RichText::new(note)
+                    .color(Color32::from_rgb(230, 190, 90))
+                    .small(),
+            );
+        }
         ui.horizontal(|ui| {
             let enter = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             if ui.button("Rename").clicked() || enter {
