@@ -167,8 +167,8 @@ changes.
    game; needs `--world`) and `memory` (what the loaded chunks hold: how many,
    how many are one block or light throughout, the bytes of their blocks,
    light, fluid and meshes, what the meshes sent the GPU (bytes a face
-   and a chunk), and how many chunks of one value are still kept
-   dense) and `lookups` (time reading every voxel in a box of at
+   and a chunk), how many chunks of one value are still kept
+   dense, and how many are drawn or hidden behind terrain) and `lookups` (time reading every voxel in a box of at
    most 256³ by world position, through a `ChunkReader` and a chunk at a time) and `random-ticks` (pick more
    voxels a chunk for random ticks, so scripted blocks grow or spread
    quickly enough to watch) and `joined` (wait until joining a server is
@@ -715,6 +715,9 @@ relative path.
   `crates/defaria_client/src/lighting.rs` colours what isn't a chunk by
   the light where it is, as the chunk shader does.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
+- `crates/defaria_client/src/culling.rs`: chunks hidden behind terrain
+  aren't drawn: each chunk's openings (which faces see each other
+  through it), and a walk from the camera's chunk through them.
 - Food: items with `food` (`content::Food`) are eaten while right
   click is held (`use_action::HoldingUse`, which the client sends as it
   changes): `crates/defaria_server/src/food.rs` starts it as a step of
