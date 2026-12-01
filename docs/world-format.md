@@ -17,7 +17,7 @@ run, unless they're given `--data`.
 
 ```text
 world/
-  world.json5          the world's seed and format version
+  world.json5          the world's seed, planet and format version
   server.pem           a dedicated server's key (see "Identity" below)
   ops.json5            the players allowed to run server commands
   storage.json5        what mods' scripts keep (`storage`), if any
@@ -43,14 +43,19 @@ can't read at all is treated the same way.
 
 ```json5
 {
-  format: 4,          // this file's format
+  format: 5,          // this file's format
   seed: 233808922,    // the terrain's seed
+  planet: "defaria:home",  // the planet it's on, by id
   time: 52000,        // the world's time, once it's been played
   sea: -184000,       // what the sea holds over what it started with, once it's moved any
 }
 ```
 
-Format 4 keeps the sea's balance, `sea`: what the world's sea has taken
+Format 5 names the world's planet, `planet`, picked when it's made: the
+world is generated, lit and timed by it whatever planets other mods add.
+A world with no `planet` (of an older format) is put on the first planet
+loaded, and keeps it. A world naming a planet no loaded mod has is
+played without being saved. Format 4 keeps the sea's balance, `sea`: what the world's sea has taken
 in (fluid poured into it) less what it's given (to a cut breached from
 it, a pump), in thousandths of a block (`fluid::SeaBalance`). It moves
 the sea's level, spread over its planet's `sea.area`, so fluid is never

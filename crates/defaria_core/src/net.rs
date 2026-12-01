@@ -234,6 +234,9 @@ pub enum ServerMessage {
     /// sent as the client joins, every second after, and at once when a
     /// command sets it. The client counts on from it in between.
     Time(u64),
+    /// The world's planet, by id: sent as the client joins, which plays
+    /// with that planet's sky, kit and cracks (`Content::set_planet`).
+    Planet(String),
     /// The player's crafting queue, first job first, when it changes
     /// (every network tick, while it's making something).
     Crafting(Vec<CraftView>),
@@ -809,6 +812,7 @@ mod tests {
                 filled: Some((8, 1200)),
             }),
             ServerMessage::Time(86_400),
+            ServerMessage::Planet("fixture:home".into()),
             ServerMessage::Stats(crate::stats::Stats::new(crate::content::fixture())),
             ServerMessage::Died("Ada hit the ground too hard".into()),
         ];

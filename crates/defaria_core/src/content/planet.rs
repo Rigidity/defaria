@@ -32,6 +32,12 @@ pub const MAX_CELL: i32 = 64;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
     pub id: String,
+    /// The kit new players start with here, by id (in
+    /// [`Content::kits`]).
+    pub kit: Option<String>,
+    /// The cracks drawn on a block being mined here, by id (in
+    /// [`Content::crack_sets`]).
+    pub cracks: Option<String>,
     /// Its sky and days.
     pub sky: Sky,
     pub ground: Ground,
@@ -165,10 +171,38 @@ pub struct Grow {
 }
 
 impl Content {
-    /// The planet the world is on: the last loaded. None if no mod has
-    /// one, and then the world is air.
+    /// The planet the world is on: the one its `world.json5` names
+    /// ([`Self::set_planet`]), or before a world says, the first loaded.
+    /// None if no mod has one, and then the world is air.
     pub fn planet(&self) -> Option<&Planet> {
-        self.planets.last()
+        self.planets.get(self.world_planet)
+    }
+
+    /// Puts the world on planet `id`. An error, changing nothing, if
+    /// there's no such planet.
+    pub fn set_planet(&mut self, id: &str) -> Result<(), String> {
+        let index = self
+            .planets
+            .iter()
+            .position(|planet| planet.id == id)
+            .ok_or_else(|| format!("there's no planet `{id}`"))?;
+        self.world_planet = index;
+        self.cracks = self.planets_cracks();
+        Ok(())
+    }
+
+    /// What a new player starts with on the world's planet, if anything.
+    pub fn kit(&self) -> Option<&super::Kit> {
+        self.kits.get(self.planet()?.kit.as_ref()?)
+    }
+
+    /// The crack images the world's planet names, as asset paths: none
+    /// if it names none. What [`Self::cracks`] is kept as.
+    pub(super) fn planets_cracks(&self) -> Vec<String> {
+        self.planet()
+            .and_then(|planet| self.crack_sets.get(planet.cracks.as_ref()?))
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -239,8 +273,22 @@ pub fn bake_planet(
         .as_ref()
         .map(|trees| bake_trees(trees, namespace, content))
         .transpose()?;
+    let kit = def
+        .kit
+        .as_ref()
+        .map(|kit| qualify(kit, namespace))
+        .transpose()
+        .map_err(|error| format!("`kit`: {error}"))?;
+    let cracks = def
+        .cracks
+        .as_ref()
+        .map(|cracks| qualify(cracks, namespace))
+        .transpose()
+        .map_err(|error| format!("`cracks`: {error}"))?;
     Ok(Planet {
         id: id.into(),
+        kit,
+        cracks,
         sky,
         ground,
         sea: Sea {
@@ -408,7 +456,10 @@ mod tests {
                 &format!(r#"{property}: "fixture:"#),
             );
         }
-        let text = text.replace(r#"turf: "grass""#, r#"turf: "fixture:grass""#);
+        let text = text
+            .replace(r#"turf: "grass""#, r#"turf: "fixture:grass""#)
+            .replace(r#"kit: ""#, r#"kit: "fixture:"#)
+            .replace(r#"cracks: ""#, r#"cracks: "fixture:"#);
         let start = text
             .find(&format!("{field}: "))
             .unwrap_or_else(|| panic!("no `{field}`"));
@@ -441,16 +492,39 @@ mod tests {
         );
     }
 
-    /// A planet loaded later, here a `test` mod's, is the world's, and a
-    /// value with no mod is that mod's.
+    /// The world is on the planet it names, by id, whatever loads after:
+    /// the first loaded until it says. A value with no mod is the
+    /// planet's mod's.
     #[test]
-    fn the_last_planet_loaded_is_the_worlds() {
-        let content = load(&planet_with("    rock", r#"{ block: "fixture:soil" }"#));
+    fn a_world_names_its_planet() {
+        let mut content = load(&planet_with("    rock", r#"{ block: "fixture:soil" }"#));
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert_eq!(content.planets.len(), 2);
+        assert_eq!(content.planet().unwrap().id, "fixture:home");
+        content.set_planet("test:mine").unwrap();
         let planet = content.planet().unwrap();
         assert_eq!(planet.id, "test:mine");
         assert_eq!(planet.ground.rock, block("soil"));
-        assert_eq!(content.planets.len(), 2);
+        // Its kit and cracks go with it.
+        assert_eq!(content.kit(), fixture().kit());
+        assert_eq!(content.cracks, fixture().cracks);
+        assert!(content.set_planet("test:nowhere").is_err());
+        assert_eq!(content.planet().unwrap().id, "test:mine");
+    }
+
+    /// A planet naming a kit or cracks that aren't there is an error, and
+    /// the planet doesn't load.
+    #[test]
+    fn a_planet_names_a_kit_and_cracks_that_are_there() {
+        for (field, error) in [
+            ("  kit", "`kit`: no kit `test:nope`"),
+            ("  cracks", "`cracks`: no cracks `test:nope`"),
+        ] {
+            let content = load(&planet_with(field, r#""nope""#));
+            let errors = content.errors.join("\n");
+            assert!(errors.contains(error), "{errors}");
+            assert!(content.planets.iter().all(|p| p.id != "test:mine"));
+        }
     }
 
     /// A planet growing no tree fails, and one leaving trees out loads.
@@ -471,8 +545,9 @@ mod tests {
         );
         let start = text.find("  trees: {").unwrap();
         let none = format!("{}}}\n", &text[..start]);
-        let content = load(&none);
+        let mut content = load(&none);
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content.set_planet("test:mine").unwrap();
         assert!(content.planet().unwrap().trees.is_none());
     }
 
