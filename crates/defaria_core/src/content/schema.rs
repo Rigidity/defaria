@@ -1115,7 +1115,7 @@ pub struct BlockEntityDef {
 }
 
 /// A block's `loads_chunks`: how far around its chunk it keeps loaded.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct LoadsChunksDef {
     /// Chunks from its own: sideways (a circle, as a player's area is),
