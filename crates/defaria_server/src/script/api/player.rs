@@ -19,11 +19,7 @@ use crate::{
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine, MAX_MESSAGE, clean_text},
-    content::{
-        Content, ItemState,
-        matcher::item_matches,
-        schema::MatcherDef,
-    },
+    content::{Content, ItemState, matcher::item_matches, schema::MatcherDef},
     game_mode::{GameMode, use_up},
     identity::PlayerId,
     inventory::{Inventory, ItemStack},

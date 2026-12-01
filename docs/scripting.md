@@ -185,8 +185,8 @@ On the server, a hook can act on any player it's handed, or finds with
 |---|---|
 | `player.stats` | Their stats by id, each `{ value, max }`: `player.stats.health.value`, and a mod's (`stats/`) by its id, `player.stats["defaria:hunger"]`. Read-only. |
 | `player:give(id, count, properties?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
-| `player:take(id, count, when?)` | Takes `count` of item `id` out, of any state, or only those whose properties are `when`'s: all of them, or none if they don't have that many. Returns whether it did. Of several states, the item's first states are taken first. |
-| `player:count(id, when?)` | How many of item `id` they have, of any state or `when`'s. |
+| `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. Returns whether it did. |
+| `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches. |
 | `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
 | `player:teleport(pos)` | Puts their feet at `pos`, a vector. |
 | `player:tell(text)` | Shows them a line in chat (at most 256 characters). |

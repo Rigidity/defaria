@@ -33,7 +33,7 @@ function on_use(block, player)
     storage.all = player:count("fixture:ingot")
     -- Not 6 copper: nothing's taken.
     storage.too_many = player:take("fixture:ingot", 6, { metal = "fixture:copper" })
-    -- 4 of any: by state, the 3 iron and a copper.
+    -- 4 of any: the latest first, the 3 iron and a copper.
     storage.took = player:take("fixture:ingot", 4)
     -- Any matcher, as mod files write them.
     storage.listed = player:count({ "fixture:ingot", "fixture:stick" })
