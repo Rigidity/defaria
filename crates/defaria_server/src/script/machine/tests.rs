@@ -118,6 +118,7 @@ function on_tick(m)
     m.data.iron = iron.name
     m.data.metal = table.find(iron.tags, "metal") ~= nil
     m.data.nothing = world.material_def("nowhere") == nil
+    m.data.cuttable = table.find(world.item_def("fixture:planks").tags, "cuttable") ~= nil
 end
 "#;
 
@@ -602,6 +603,8 @@ fn a_machine_reads_the_light_and_sets_itself_active() {
     assert_eq!(data["iron"], Value::Text("Iron".into()));
     assert_eq!(data["metal"], Value::Bool(true));
     assert_eq!(data["nothing"], Value::Bool(true));
+    // A block's item is in its block's tags.
+    assert_eq!(data["cuttable"], Value::Bool(true));
     let active = app
         .world()
         .get::<defaria_core::machine::MachineActive>(entity(&app, at))

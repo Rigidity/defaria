@@ -786,9 +786,16 @@ pub struct Item {
     /// How much fluid one of it holds, in [`FULL_FLUID`] units, if it's a
     /// fluid container (a bucket; see `fluid_container`).
     pub fluid_capacity: Option<u64>,
+    /// Groups it's in: its file's `tags`, and for a block's item its
+    /// block's.
+    pub tags: Vec<String>,
 }
 
 impl Item {
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags.iter().any(|t| t == tag)
+    }
+
     /// Every property at its first value.
     pub fn default_state(&self) -> ItemState {
         ItemState(self.first_state)
@@ -1202,7 +1209,7 @@ pub fn check_namespace(id: &str) -> Result<(), String> {
 
 /// Checks the name part of an id: like a mod id, plus `-`, `.` and `/`
 /// between path segments.
-fn check_name(name: &str) -> Result<(), String> {
+pub(crate) fn check_name(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name.split('/').all(|segment| {
             !segment.is_empty()

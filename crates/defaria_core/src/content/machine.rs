@@ -10,7 +10,7 @@
 use super::{
     BlockState, Content, Direction, FULL_FLUID, Property,
     bake::{Mix, rotation},
-    check_namespace, offset_of, qualify,
+    check_name, check_namespace, offset_of, qualify,
     schema::{Attribute, FilterDef, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
 };
 use crate::content::ItemState;
@@ -55,16 +55,19 @@ pub struct MachineRecipes {
     pub output_tanks: Vec<usize>,
 }
 
-/// The items an item port passes: those with one of the ids, or with a
-/// material property that's one of the materials or has one of the tags.
+/// The items an item port passes: those with one of the ids or item
+/// tags, or with a material property that's one of the materials or has
+/// one of the material tags.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ItemFilter {
     /// Item ids.
     pub items: Vec<String>,
+    /// Item tags.
+    pub tags: Vec<String>,
     /// Material ids.
     pub materials: Vec<String>,
     /// Material tags, without the `#`.
-    pub tags: Vec<String>,
+    pub material_tags: Vec<String>,
 }
 
 impl ItemFilter {
@@ -74,7 +77,7 @@ impl ItemFilter {
             return false;
         };
         let def = &content.items[info.item];
-        if self.items.contains(&def.id) {
+        if self.items.contains(&def.id) || self.tags.iter().any(|tag| def.has_tag(tag)) {
             return true;
         }
         def.properties
@@ -86,7 +89,7 @@ impl ItemFilter {
                     || content
                         .materials
                         .get(value)
-                        .is_some_and(|m| self.tags.iter().any(|tag| m.has_tag(tag)))
+                        .is_some_and(|m| self.material_tags.iter().any(|tag| m.has_tag(tag)))
             })
     }
 }
@@ -630,20 +633,26 @@ fn item_filter(def: &FilterDef, namespace: &str, content: &Content) -> Result<It
             "`filter` is empty, so nothing would pass; give it `items` or `materials`".into(),
         );
     }
-    let items = def
-        .items
-        .iter()
-        .map(|item| qualify(item, namespace))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("`filter.items`: {error}"))?;
-    let mut materials = Vec::new();
+    let mut items = Vec::new();
     let mut tags = Vec::new();
+    for entry in &def.items {
+        if let Some(tag) = entry.strip_prefix('#') {
+            check_name(tag).map_err(|error| format!("`filter.items`: tag {error}"))?;
+            tags.push(tag.to_string());
+        } else {
+            items.push(
+                qualify(entry, namespace).map_err(|error| format!("`filter.items`: {error}"))?,
+            );
+        }
+    }
+    let mut materials = Vec::new();
+    let mut material_tags = Vec::new();
     for entry in &def.materials {
         if let Some(tag) = entry.strip_prefix('#') {
             if !content.materials.values().any(|m| m.has_tag(tag)) {
                 return Err(format!("`filter.materials`: no material has tag `{tag}`"));
             }
-            tags.push(tag.to_string());
+            material_tags.push(tag.to_string());
         } else {
             let id = qualify(entry, namespace)
                 .map_err(|error| format!("`filter.materials`: {error}"))?;
@@ -655,8 +664,9 @@ fn item_filter(def: &FilterDef, namespace: &str, content: &Content) -> Result<It
     }
     Ok(ItemFilter {
         items,
-        materials,
         tags,
+        materials,
+        material_tags,
     })
 }
 
@@ -674,6 +684,12 @@ pub(super) fn check_machine_items(
         .flat_map(|filter| filter.items.iter().map(|item| ("filter.items", item)))
         .chain(def.emits.iter().map(|emits| ("emits.item", &emits.item)));
     for (field, item) in named {
+        if let Some(tag) = item.strip_prefix('#') {
+            if !content.items.iter().any(|item| item.has_tag(tag)) {
+                return Err(format!("machine `{field}`: no item has tag `{tag}`"));
+            }
+            continue;
+        }
         let Ok(id) = qualify(item, namespace) else {
             continue;
         };

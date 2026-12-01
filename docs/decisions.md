@@ -3783,3 +3783,10 @@ the world is made.
 
 **When to revisit.** When a mod wants its own start beside the base
 game's.
+
+## A `#tag` recipe input is named after its items, not its tag
+
+The crafting screen names an item input by what its items' names share
+(`crafting::input_name`), so `{ item: "#fuel" }` reads as its first
+item's name "or similar". Keeping the tag on `RecipeInput::Item` would
+let it say "any fuel"; revisit with #351's matcher, which reshapes inputs.

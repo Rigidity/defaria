@@ -634,6 +634,8 @@ pub struct RecipeDef {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeInputDef {
+    /// An item's id, or `"#tag"` for any item with that tag (each a
+    /// choice, any of which does).
     #[serde(default)]
     pub item: Option<String>,
     /// For an item, what its properties must be, as in a variant's `when`.
@@ -704,12 +706,12 @@ pub struct PortDef {
     pub filter: Option<FilterDef>,
 }
 
-/// The items an item port passes: those named, and those made of one of
-/// the materials. An item passes if it matches either list.
+/// The items an item port passes: those named or tagged, and those made
+/// of one of the materials. An item passes if it matches either list.
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct FilterDef {
-    /// Item ids, such as `"defaria:planks"`.
+    /// Item ids, such as `"defaria:planks"`, or item tags as `"#fuel"`.
     #[serde(default)]
     pub items: Vec<String>,
     /// Material ids, or tags as `"#metal"`: an item passes if one of its
@@ -1452,6 +1454,12 @@ pub struct ItemDef {
     /// variants change its states.
     #[serde(default)]
     pub variants: Vec<ItemVariantDef>,
+    /// Groups it's in, which recipe inputs (`{ item: "#fuel" }`) and item
+    /// port filters pick items by. A block's item is in its block's tags
+    /// too. Names aren't qualified with the mod, so another mod's items
+    /// join in.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// Changes the item states whose properties match `when`: every variant
