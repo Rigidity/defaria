@@ -178,6 +178,9 @@ pub enum ServerMessage {
         target: Option<(IVec3, BlockState)>,
         progress: f32,
     },
+    /// Something happened to a block in the client's range, to be shown
+    /// (see `effect`).
+    BlockEffect(crate::effect::BlockEffect),
     /// Whether everything in the client's range is loaded and sent: the
     /// chunk (its player's eyes') the range was around, or `None` while
     /// it's still loading. The client is settled only once that's where
@@ -249,11 +252,14 @@ pub enum ServerMessage {
 
 impl ServerMessage {
     /// Whether it must arrive: all but [`ServerMessage::Moved`], which is
-    /// sent again as things move.
+    /// sent again as things move, snapshots, and effects, which are only
+    /// for show.
     pub fn reliable(&self) -> bool {
         !matches!(
             self,
-            ServerMessage::Moved { .. } | ServerMessage::Snapshot { .. }
+            ServerMessage::Moved { .. }
+                | ServerMessage::Snapshot { .. }
+                | ServerMessage::BlockEffect(_)
         )
     }
 

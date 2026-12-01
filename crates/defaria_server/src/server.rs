@@ -23,6 +23,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content},
+    effect::BlockEffect,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
@@ -48,6 +49,7 @@ pub struct ServerNetPlugin;
 impl Plugin for ServerNetPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<PlayerId>()
+            .add_message::<BlockEffect>()
             .init_resource::<Incoming>()
             .init_resource::<PauseWithPlayers>()
             .add_systems(
@@ -89,6 +91,7 @@ impl Plugin for ServerNetPlugin {
                     replication::send_entities,
                     send_machine_contents,
                     send_status,
+                    send_block_effects,
                 )
                     .chain(),
             );
@@ -762,6 +765,22 @@ fn send_machine_contents(
     }
 }
 
+/// Shows each client the blocks broken and placed in the chunks it has
+/// (see `defaria_core::effect`), after the chunks they changed.
+fn send_block_effects(
+    mut effects: MessageReader<BlockEffect>,
+    mut connections: Query<&mut Connection>,
+) {
+    for effect in effects.read() {
+        let chunk = ChunkCoord::split(effect.pos).0.0;
+        for mut connection in &mut connections {
+            if connection.sent.contains(&chunk) {
+                connection.send(ServerMessage::BlockEffect(*effect));
+            }
+        }
+    }
+}
+
 /// Tells each client whether everything around its player is loaded,
 /// and around which chunk, when that changes. Whatever's loaded in its
 /// range has been sent by now (see [`send_chunks`]), unless some is held
@@ -791,6 +810,43 @@ mod tests {
     use bevy::{ecs::system::RunSystemOnce, math::DVec3};
 
     use super::*;
+
+    /// A block effect goes to the clients that have its chunk, and only
+    /// them.
+    #[test]
+    fn block_effects_go_to_clients_with_the_chunk() {
+        use defaria_core::effect::{BlockEffect, BlockEffectKind};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<BlockEffect>()
+            .add_systems(Update, send_block_effects);
+        let mut clients = Vec::new();
+        for has in [true, false] {
+            let (client, server) = link();
+            let mut connection = Connection::new(server);
+            if has {
+                connection.sent.insert(IVec3::new(0, 1, -1));
+            }
+            app.world_mut().spawn(connection);
+            clients.push(client);
+        }
+        let effect = BlockEffect {
+            pos: IVec3::new(3, 20, -5),
+            state: BlockState::AIR,
+            kind: BlockEffectKind::Placed,
+        };
+        app.world_mut().write_message(effect);
+        app.update();
+        let got = |client: &mut defaria_core::net::ClientLink| {
+            client
+                .receive()
+                .into_iter()
+                .filter(|message| matches!(message, ServerMessage::BlockEffect(_)))
+                .count()
+        };
+        assert_eq!(got(&mut clients[0]), 1);
+        assert_eq!(got(&mut clients[1]), 0);
+    }
     use crate::{
         block_entity::BlockEntityPlugin, game_mode::GameModePlugin, inventory::InventoryPlugin,
         mining::MiningPlugin, testing::world_app,

@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use defaria_core::{
     block_edit::{Placing, placing_for},
     content::Content,
+    effect::{BlockEffect, BlockEffectKind},
     game_mode::{GameMode, harvest, use_up},
     hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
@@ -19,13 +20,15 @@ pub struct BlockEditPlugin;
 
 impl Plugin for BlockEditPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<DropRng>().add_systems(
-            Update,
-            edit_blocks
-                .in_set(BlockEditSystems)
-                .in_set(UseStep::Place)
-                .before(RemeshChunks),
-        );
+        app.init_resource::<DropRng>()
+            .add_message::<BlockEffect>()
+            .add_systems(
+                Update,
+                edit_blocks
+                    .in_set(BlockEditSystems)
+                    .in_set(UseStep::Place)
+                    .before(RemeshChunks),
+            );
     }
 }
 
@@ -61,6 +64,7 @@ fn edit_blocks(
     bodies: Query<&Body>,
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
+    mut effects: MessageWriter<BlockEffect>,
 ) {
     for (mut action, hotbar, active, inventory, mode) in &mut players {
         let Some(using) = action.pending() else {
@@ -91,5 +95,14 @@ fn edit_blocks(
             harvest(mode, inventory, &content, replaced, &mut rng.0);
         }
         voxels.set_block(pos, block);
+        // The block in hand, whichever half of a voxel it went in.
+        let Some(state) = content.item_state(item).and_then(|item| item.block) else {
+            continue;
+        };
+        effects.write(BlockEffect {
+            pos,
+            state,
+            kind: BlockEffectKind::Placed,
+        });
     }
 }

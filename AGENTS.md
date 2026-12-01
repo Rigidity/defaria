@@ -705,6 +705,15 @@ relative path.
   `crates/defaria_core/src/streaming.rs`: how much is loaded
   (`StreamingSettings`) and whether it all is (`StreamingStatus`), which
   the client keeps too.
+- Particles: `crates/defaria_client/src/particles.rs`, small squares
+  that fly, fall and fade; anything spawns them with a `Burst` message.
+  Blocks broken and placed are shown with them: the server writes a
+  `defaria_core::effect::BlockEffect` where mining and placing happen
+  and sends it to the clients that have the chunk
+  (`ServerMessage::BlockEffect`), and bits coloured by the block's
+  texture fly off; the local player's mining throws chips too.
+  `crates/defaria_client/src/lighting.rs` colours what isn't a chunk by
+  the light where it is, as the chunk shader does.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
 - Food: items with `food` (`content::Food`) are eaten while right
   click is held (`use_action::HoldingUse`, which the client sends as it

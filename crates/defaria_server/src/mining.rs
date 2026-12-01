@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 
+use defaria_core::effect::{BlockEffect, BlockEffectKind};
 use defaria_core::mining::{BREAK_DELAY, Mining, MiningSystems, mining_rule};
 
 use crate::{
@@ -34,6 +35,7 @@ impl Plugin for MiningPlugin {
         app.register_type::<Mining>()
             .init_resource::<DropRng>()
             .add_message::<BlockMined>()
+            .add_message::<BlockEffect>()
             .add_observer(give_the_player_mining)
             .add_systems(
                 Update,
@@ -76,6 +78,7 @@ fn mine(
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
     mut mined: MessageWriter<BlockMined>,
+    mut effects: MessageWriter<BlockEffect>,
 ) {
     for (player, eyes, mut mining, carrier, hand) in &mut miners {
         let creative = carrier.as_ref().is_none_or(|(_, mode)| mode.is_creative());
@@ -101,6 +104,11 @@ fn mine(
         );
         if let Some((pos, old)) = broke {
             mined.write(BlockMined { player, pos, old });
+            effects.write(BlockEffect {
+                pos,
+                state: old,
+                kind: BlockEffectKind::Broken,
+            });
         }
     }
 }
@@ -219,6 +227,7 @@ mod tests {
         app.init_resource::<Held>()
             .init_resource::<DropRng>()
             .add_message::<BlockMined>()
+            .add_message::<BlockEffect>()
             .add_observer(give_the_player_mining)
             .add_systems(Update, (hold_the_button, mine).chain());
         let mut chunk = Chunk::default();
@@ -324,6 +333,14 @@ mod tests {
                 "{progress} at {i}"
             );
         }
+        let effects = |app: &mut App| {
+            let messages = app.world().resource::<Messages<BlockEffect>>();
+            messages
+                .iter_current_update_messages()
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        assert!(effects(&mut app).is_empty(), "nothing broken yet");
         frame(&mut app, false);
         assert_eq!(at(&mut app, stone), BlockState::AIR);
         assert_eq!(mining(&mut app).target, None);
@@ -333,6 +350,15 @@ mod tests {
             .map(|mined| (mined.pos, mined.old))
             .collect();
         assert_eq!(mined, [(stone, block("stone"))]);
+        // Shown breaking.
+        assert_eq!(
+            effects(&mut app),
+            [BlockEffect {
+                pos: stone,
+                state: block("stone"),
+                kind: BlockEffectKind::Broken,
+            }]
+        );
     }
 
     /// A pipe being mined that joins a pipe placed next to it is the same

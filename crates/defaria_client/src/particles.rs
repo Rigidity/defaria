@@ -1,0 +1,438 @@
+//! Particles: small squares that fly, fall and fade, for effects that
+//! change nothing but how the world looks.
+//!
+//! Anything spawns them by writing a [`Burst`]: how many, where, in what
+//! colours, how fast and for how long. They face the camera, fall by
+//! their own gravity, stop on solid blocks, shrink away at the end of
+//! their life and are lit, as blocks are, by the light where they start.
+//! There are never more than [`MAX_PARTICLES`]; past that, the oldest go.
+//!
+//! This module also turns what the server shows of blocks
+//! (`defaria_core::effect`) into bursts: bits of the block, coloured by its
+//! texture ([`block_colors`]), fly off when one is broken and while the
+//! local player mines it, and a puff of them when one is placed.
+
+use std::collections::VecDeque;
+
+use bevy::{platform::collections::HashMap, prelude::*};
+
+use crate::{lighting::lit_color, net::FromServer, session::GameState, voxel_material::BlockTiles};
+use defaria_core::{
+    content::{BlockState, Content},
+    effect::{BlockEffect, BlockEffectKind},
+    light::{ChunkLight, Light, SkyLight},
+    mining::Mining,
+    net::ServerMessage,
+    player::LocalPlayer,
+    world::{Chunk, ChunkCoord, ChunkMap},
+};
+
+/// The most particles alive at once.
+pub const MAX_PARTICLES: usize = 2000;
+/// How often mining throws off a chip, in seconds.
+const MINING_CHIP_INTERVAL: f32 = 0.1;
+
+pub struct ParticlePlugin;
+
+impl Plugin for ParticlePlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<Particle>()
+            .add_message::<Burst>()
+            .init_resource::<ParticleLooks>()
+            .init_resource::<Alive>()
+            .add_systems(OnExit(GameState::Playing), forget)
+            .add_systems(
+                Update,
+                (
+                    (show_block_effects, chip_while_mining),
+                    spawn_bursts,
+                    (move_particles, face_the_camera).chain(),
+                )
+                    .chain(),
+            );
+    }
+}
+
+/// A burst of particles to spawn this frame.
+#[derive(Message, Debug, Clone, PartialEq)]
+pub struct Burst {
+    /// The middle of the box they start in.
+    pub at: Vec3,
+    /// Half the size of that box, each way.
+    pub spread: Vec3,
+    /// If more than 0, they start on the edge of a square this far each
+    /// way from the middle, around it (a puff around a block's foot),
+    /// rather than anywhere in the box, and fly outward from it.
+    pub ring: f32,
+    pub count: usize,
+    /// Each particle takes one of these at random (sRGB). None: white.
+    pub colors: Vec<Color>,
+    /// How fast they fly out from the middle, at most, in blocks a second.
+    pub speed: f32,
+    /// How fast they rise to start with, on top of that.
+    pub lift: f32,
+    /// How fast they fall faster, in blocks a second each second.
+    pub gravity: f32,
+    /// How long they last, in seconds: each between this and half again.
+    pub life: f32,
+    /// How wide they are, in blocks.
+    pub size: f32,
+}
+
+/// One particle.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(Component)]
+pub struct Particle {
+    pub velocity: Vec3,
+    pub gravity: f32,
+    /// Seconds it's lasted, and will.
+    pub age: f32,
+    pub life: f32,
+    pub size: f32,
+}
+
+/// The square every particle is drawn on, and a material per colour
+/// (rounded, so they're shared), made when first needed and forgotten
+/// with the world.
+#[derive(Resource, Debug, Default)]
+struct ParticleLooks {
+    mesh: Option<Handle<Mesh>>,
+    materials: HashMap<[u8; 3], Handle<StandardMaterial>>,
+}
+
+/// The particles alive, oldest first, so the oldest go past the most.
+#[derive(Resource, Debug, Default)]
+struct Alive(VecDeque<Entity>);
+
+fn forget(mut looks: ResMut<ParticleLooks>, mut alive: ResMut<Alive>) {
+    *looks = ParticleLooks::default();
+    alive.0.clear();
+}
+
+/// The randomness particles are scattered by: quick, and the same every
+/// run.
+#[derive(Debug, Clone)]
+pub struct Dice(u64);
+
+impl Default for Dice {
+    fn default() -> Self {
+        Self(0x5eed_0f_9a27)
+    }
+}
+
+impl Dice {
+    /// A number from 0 to 1.
+    fn unit(&mut self) -> f32 {
+        (defaria_core::perlin::splitmix64(&mut self.0) >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// A number between `low` and `high`.
+    pub fn between(&mut self, low: f32, high: f32) -> f32 {
+        low + (high - low) * self.unit()
+    }
+
+    /// An index below `len` (more than 0).
+    pub fn index(&mut self, len: usize) -> usize {
+        (defaria_core::perlin::splitmix64(&mut self.0) % len as u64) as usize
+    }
+}
+
+/// `count` colours picked at random from the opaque texels of `state`'s
+/// faces' textures: what bits of the block look like. Empty before the
+/// textures have loaded, or for a block with no faces.
+pub fn block_colors(
+    content: &Content,
+    tiles: &[Vec<u8>],
+    state: BlockState,
+    count: usize,
+    rng: &mut Dice,
+) -> Vec<Color> {
+    let texels: Vec<[u8; 3]> = content
+        .state(state)
+        .faces
+        .iter()
+        .filter_map(|face| tiles.get(face.layer as usize))
+        .flat_map(|tile| tile.chunks_exact(4))
+        .filter(|texel| texel[3] > 127)
+        .map(|texel| [texel[0], texel[1], texel[2]])
+        .collect();
+    if texels.is_empty() {
+        return Vec::new();
+    }
+    (0..count)
+        .map(|_| {
+            let [r, g, b] = texels[rng.index(texels.len())];
+            Color::srgb_u8(r, g, b)
+        })
+        .collect()
+}
+
+/// Bits of a block broken fly off it; a block placed puffs.
+fn show_block_effects(
+    mut messages: MessageReader<FromServer>,
+    content: Res<Content>,
+    tiles: Res<BlockTiles>,
+    mut bursts: MessageWriter<Burst>,
+    mut rng: Local<Dice>,
+) {
+    let rng = &mut *rng;
+    for FromServer(message) in messages.read() {
+        let ServerMessage::BlockEffect(effect) = message else {
+            continue;
+        };
+        bursts.write(block_burst(&content, &tiles.0, effect, rng));
+    }
+}
+
+/// The burst a block effect makes.
+fn block_burst(
+    content: &Content,
+    tiles: &[Vec<u8>],
+    effect: &BlockEffect,
+    rng: &mut Dice,
+) -> Burst {
+    let middle = effect.pos.as_vec3() + Vec3::splat(0.5);
+    let colors = block_colors(content, tiles, effect.state, 8, rng);
+    match effect.kind {
+        BlockEffectKind::Broken => Burst {
+            at: middle,
+            spread: Vec3::splat(0.35),
+            ring: 0.0,
+            count: 24,
+            colors,
+            speed: 2.5,
+            lift: 2.0,
+            gravity: 18.0,
+            life: 0.6,
+            size: 0.14,
+        },
+        BlockEffectKind::Placed => Burst {
+            // Around its foot, outward.
+            at: middle - Vec3::Y * 0.4,
+            spread: Vec3::Y * 0.08,
+            ring: 0.6,
+            count: 16,
+            colors,
+            speed: 1.2,
+            lift: 0.3,
+            gravity: 0.5,
+            life: 0.35,
+            size: 0.1,
+        },
+    }
+}
+
+/// While the local player mines a block, chips fly off the face they
+/// mine, every [`MINING_CHIP_INTERVAL`].
+fn chip_while_mining(
+    time: Res<Time>,
+    content: Res<Content>,
+    tiles: Res<BlockTiles>,
+    players: Query<(&Mining, &GlobalTransform), With<LocalPlayer>>,
+    mut bursts: MessageWriter<Burst>,
+    mut since: Local<f32>,
+    mut rng: Local<Dice>,
+) {
+    let rng = &mut *rng;
+    let Some((mining, player)) = players.iter().next() else {
+        return;
+    };
+    let Some((pos, state)) = mining
+        .target
+        .filter(|_| mining.holding && mining.progress > 0.0)
+    else {
+        *since = 0.0;
+        return;
+    };
+    *since += time.delta_secs();
+    if *since < MINING_CHIP_INTERVAL {
+        return;
+    }
+    *since = 0.0;
+    // On the side of the block toward the player.
+    let middle = pos.as_vec3() + Vec3::splat(0.5);
+    let toward = (player.translation() + Vec3::Y * 1.5 - middle).normalize_or_zero();
+    bursts.write(Burst {
+        at: middle + toward * 0.55,
+        spread: Vec3::splat(0.2),
+        ring: 0.0,
+        count: 2,
+        colors: block_colors(&content, &tiles.0, state, 2, rng),
+        speed: 1.5,
+        lift: 1.0,
+        gravity: 18.0,
+        life: 0.4,
+        size: 0.1,
+    });
+}
+
+/// Spawns this frame's bursts, lit by the light where each starts, and
+/// lets the oldest particles go past [`MAX_PARTICLES`].
+fn spawn_bursts(
+    mut commands: Commands,
+    mut bursts: MessageReader<Burst>,
+    mut looks: ResMut<ParticleLooks>,
+    mut alive: ResMut<Alive>,
+    meshes: Option<ResMut<Assets<Mesh>>>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+    sky: Option<Res<SkyLight>>,
+    map: Res<ChunkMap>,
+    lights: Query<&ChunkLight>,
+    mut rng: Local<Dice>,
+) {
+    let rng = &mut *rng;
+    let (mut meshes, mut materials) = (meshes, materials);
+    let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
+    for burst in bursts.read() {
+        let (coord, local) = ChunkCoord::split(burst.at.floor().as_ivec3());
+        let light = map
+            .get(coord)
+            .and_then(|chunk| lights.get(chunk).ok())
+            .map_or(Light::new(15, [0; 3]), |light| light.at(local));
+        let lit = lit_color(sky, light).to_linear();
+        for _ in 0..burst.count {
+            let mut offset = Vec3::new(
+                rng.between(-1.0, 1.0),
+                rng.between(-1.0, 1.0),
+                rng.between(-1.0, 1.0),
+            ) * burst.spread;
+            let mut out = Vec3::new(
+                rng.between(-1.0, 1.0),
+                rng.between(-0.5, 1.0),
+                rng.between(-1.0, 1.0),
+            )
+            .normalize_or_zero();
+            if burst.ring > 0.0 {
+                // A side, and a place along it.
+                let along = rng.between(-burst.ring, burst.ring);
+                let side = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z][rng.index(4)];
+                let across = Vec3::new(side.z, 0.0, side.x);
+                offset = side * burst.ring + across * along + Vec3::Y * offset.y;
+                out = (side + Vec3::Y * 0.3).normalize();
+            }
+            let velocity = out * burst.speed * rng.between(0.3, 1.0) + Vec3::Y * burst.lift;
+            let color = if burst.colors.is_empty() {
+                Color::WHITE
+            } else {
+                burst.colors[rng.index(burst.colors.len())]
+            };
+            let particle = Particle {
+                velocity,
+                gravity: burst.gravity,
+                age: 0.0,
+                life: burst.life * rng.between(1.0, 1.5),
+                size: burst.size,
+            };
+            let mut entity = commands.spawn((
+                Name::new("Particle"),
+                particle,
+                Transform::from_translation(burst.at + offset).with_scale(Vec3::splat(burst.size)),
+                Visibility::default(),
+                DespawnOnExit(GameState::Playing),
+            ));
+            if let (Some(meshes), Some(materials)) = (&mut meshes, &mut materials) {
+                let (mesh, material) = looks.of(color, lit, meshes, materials);
+                entity.insert((Mesh3d(mesh), MeshMaterial3d(material)));
+            }
+            alive.0.push_back(entity.id());
+        }
+    }
+    while alive.0.len() > MAX_PARTICLES {
+        if let Some(oldest) = alive.0.pop_front() {
+            commands.entity(oldest).try_despawn();
+        }
+    }
+}
+
+impl ParticleLooks {
+    /// The square, and a material of `color` lit by `light`.
+    fn of(
+        &mut self,
+        color: Color,
+        light: LinearRgba,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> (Handle<Mesh>, Handle<StandardMaterial>) {
+        let mesh = self
+            .mesh
+            .get_or_insert_with(|| meshes.add(Rectangle::new(1.0, 1.0)))
+            .clone();
+        let color = color.to_linear();
+        let lit = LinearRgba::rgb(
+            color.red * light.red,
+            color.green * light.green,
+            color.blue * light.blue,
+        );
+        let key = Color::from(lit).to_srgba().to_u8_array_no_alpha();
+        let material = self
+            .materials
+            .entry(key)
+            .or_insert_with(|| {
+                materials.add(StandardMaterial {
+                    base_color: Color::srgb_u8(key[0], key[1], key[2]),
+                    unlit: true,
+                    fog_enabled: false,
+                    double_sided: true,
+                    cull_mode: None,
+                    ..default()
+                })
+            })
+            .clone();
+        (mesh, material)
+    }
+}
+
+/// Particles fly and fall, stop against solid blocks they meet, shrink
+/// away at the end and go.
+fn move_particles(
+    time: Res<Time>,
+    mut commands: Commands,
+    content: Res<Content>,
+    map: Res<ChunkMap>,
+    chunks: Query<&Chunk>,
+    mut particles: Query<(Entity, &mut Particle, &mut Transform)>,
+) {
+    let dt = time.delta_secs();
+    let solid = |at: Vec3| {
+        let (coord, local) = ChunkCoord::split(at.floor().as_ivec3());
+        map.get(coord)
+            .and_then(|chunk| chunks.get(chunk).ok())
+            .is_some_and(|chunk| content.state(chunk.at(local)).is_opaque())
+    };
+    for (entity, mut particle, mut transform) in &mut particles {
+        particle.age += dt;
+        if particle.age >= particle.life {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        particle.velocity.y -= particle.gravity * dt;
+        let next = transform.translation + particle.velocity * dt;
+        // Comes to rest against a block it meets, but one that starts in
+        // a block (the block just placed) flies out of it.
+        if solid(next) && !solid(transform.translation) {
+            particle.velocity = Vec3::ZERO;
+        } else {
+            transform.translation = next;
+        }
+        // The last quarter of its life, it shrinks away.
+        let left = ((particle.life - particle.age) / (particle.life * 0.25)).min(1.0);
+        transform.scale = Vec3::splat(particle.size * left);
+    }
+}
+
+/// Every particle faces the camera.
+fn face_the_camera(
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    mut particles: Query<&mut Transform, With<Particle>>,
+) {
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
+    let rotation = camera.rotation();
+    for mut transform in &mut particles {
+        transform.rotation = rotation;
+    }
+}
+
+#[cfg(test)]
+mod tests;
