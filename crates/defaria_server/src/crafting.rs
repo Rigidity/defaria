@@ -389,14 +389,14 @@ fn take_requests(
         &mut Inventory,
         &mut CraftingQueue,
         Option<&GameMode>,
-        Option<&KnownRecipes>,
+        &KnownRecipes,
     )>,
 ) {
     for (connection, mut inventory, mut queue, mode, known) in &mut players {
         // Creative has no crafting.
         let creative = mode.is_none_or(|mode| mode.is_creative());
-        // Only what they know (all, for a player with no knowledge kept).
-        let known = known.map_or(Known::All, |known| Known::Only(&known.0));
+        // Only what they know.
+        let known = Known::Only(&known.0);
         for message in connection.inbox() {
             match message {
                 ClientMessage::Craft { recipe, count } if !creative => {

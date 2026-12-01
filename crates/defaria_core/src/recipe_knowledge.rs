@@ -73,10 +73,15 @@ impl RecipeKnowledge {
         new
     }
 
-    /// The item states of what they've carried, in `content`.
+    /// The item states of what they've carried, in `content`: those
+    /// named exactly, not an item whose value is gone falling back to its
+    /// default state (that one counts again once its value is back).
     fn states(&self, content: &Content) -> BTreeSet<ItemState> {
         (self.carried.iter())
-            .filter_map(|name| content.saved_item(name))
+            .filter_map(|name| {
+                let state = content.saved_item(name)?;
+                (content.saved_item_name(state).as_deref() == Some(name.as_str())).then_some(state)
+            })
             .collect()
     }
 
@@ -124,9 +129,9 @@ pub fn known_recipes(
     }
 }
 
-/// The recipes a player knows, as the server works them out: on the
-/// server's player, and sent to its client (`ServerMessage::KnownRecipes`),
-/// which keeps it on its local player.
+/// The recipes a player knows, as the server works them out, on the
+/// server's player. Its client is sent the ids
+/// (`ServerMessage::KnownRecipes`) and keeps them in its `KnownByServer`.
 #[derive(Component, Reflect, Debug, Clone, Default, PartialEq, Eq)]
 #[reflect(Component)]
 pub struct KnownRecipes(pub BTreeSet<String>);
@@ -202,5 +207,10 @@ mod tests {
         assert_eq!(back, knowledge);
         inventory.add(content, ItemStack::new(log, 1));
         assert!(!back.carry(content, &inventory), "already carried");
+        // A log of a wood no mod has stands for nothing, not the default.
+        let mut gone = RecipeKnowledge::default();
+        gone.carried.insert("fixture:log[wood=fixture:nowhere]".to_owned());
+        assert!(!gone.known(content).contains(OAK_STICKS));
+        assert!(gone.carry(content, &inventory), "a real oak log is new");
     }
 }

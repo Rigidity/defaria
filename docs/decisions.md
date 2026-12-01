@@ -4685,7 +4685,9 @@ client the ids. Hand crafting offers and plans only known recipes (the
 grid, intermediates and the server's check); creative, and a client
 that hasn't heard yet, use all.
 
-**What's wrong with it.** "Carried" is the inventory only: what a
+**What's wrong with it.** "Carried" is the inventory only, in survival
+(what a creative player takes from the catalog teaches nothing, though
+what they still hold counts once they're back in survival): what a
 player sees in a machine or a chest, or walks past in the world, teaches
 nothing. Fluid inputs are treated as always available, so a recipe
 needing only a fluid is known from the start. The whole set is

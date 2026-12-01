@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use crate::server::Connection;
 use defaria_core::{
     content::Content,
+    game_mode::GameMode,
     inventory::Inventory,
     net::ServerMessage,
     player::Player,
@@ -26,24 +27,33 @@ impl Plugin for RecipeKnowledgePlugin {
     }
 }
 
-/// Notes what each player's inventory holds as carried, and works out
-/// what they know again when that or what they've learned changes.
+/// Notes what each survival player's inventory holds as carried, and
+/// works out what they know again when that or what they've learned
+/// changes. What a creative player takes from the catalog teaches
+/// nothing.
 fn learn_from_inventory(
     content: Res<Content>,
     mut players: Query<
-        (&Inventory, &mut RecipeKnowledge, &mut KnownRecipes),
+        (
+            &Inventory,
+            Option<&GameMode>,
+            &mut RecipeKnowledge,
+            &mut KnownRecipes,
+        ),
         Or<(Changed<Inventory>, Changed<RecipeKnowledge>)>,
     >,
 ) {
-    for (inventory, mut knowledge, mut known) in &mut players {
+    for (inventory, mode, mut knowledge, mut known) in &mut players {
         // Only marked changed (and saved, sent) when something's new.
-        let new = knowledge
-            .bypass_change_detection()
-            .carry(&content, inventory);
-        if new {
+        let creative = mode.is_some_and(|mode| mode.is_creative());
+        if !creative
+            && knowledge
+                .bypass_change_detection()
+                .carry(&content, inventory)
+        {
             knowledge.set_changed();
         }
-        if new || knowledge.is_changed() {
+        if knowledge.is_changed() {
             known.set_if_neq(KnownRecipes(knowledge.known(&content)));
         }
     }
@@ -96,8 +106,35 @@ mod tests {
             .add(content, ItemStack::new(log, 1));
         app.update();
         assert!(known(&app).contains(sticks));
+        // In creative, what's taken teaches nothing.
+        app.world_mut()
+            .entity_mut(player)
+            .insert(GameMode::Creative);
+        let stone = content.default_item("fixture:stone").unwrap();
+        app.world_mut()
+            .get_mut::<Inventory>(player)
+            .unwrap()
+            .add(content, ItemStack::new(stone, 1));
+        app.update();
+        let carried = |app: &App| {
+            app.world()
+                .get::<RecipeKnowledge>(player)
+                .unwrap()
+                .carried
+                .len()
+        };
+        assert_eq!(carried(&app), 1);
+        app.world_mut()
+            .entity_mut(player)
+            .insert(GameMode::Survival);
+        app.world_mut()
+            .get_mut::<Inventory>(player)
+            .unwrap()
+            .set_changed();
+        app.update();
+        assert_eq!(carried(&app), 2, "noted once back in survival");
         // Learned outright.
-        let pickaxe = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:oak]";
+        let pickaxe = "fixture:smelt_ore[ore=fixture:iron]";
         assert!(!known(&app).contains(pickaxe));
         app.world_mut()
             .get_mut::<RecipeKnowledge>(player)
