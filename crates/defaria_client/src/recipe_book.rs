@@ -122,9 +122,7 @@ fn toggle_book(
     open: Query<Entity, With<RecipeBook>>,
     screens: Query<(), With<UiScreen>>,
     theme: Res<UiTheme>,
-    content: Res<Content>,
     known: Res<KnownByServer>,
-    mode: Option<Single<&GameMode, With<LocalPlayer>>>,
     mut seen: ResMut<BookSeen>,
 ) {
     if !keys.just_pressed(KeyCode::KeyR) {
@@ -138,16 +136,15 @@ fn toggle_book(
     if !screens.is_empty() {
         return;
     }
-    let shown = book_known(&known, mode.as_deref().copied());
-    let ids: BTreeSet<String> = (content.recipes.iter())
-        .filter(|recipe| shown.allows(&recipe.id))
-        .map(|recipe| recipe.id.clone())
-        .collect();
-    let new = match &seen.0 {
-        Some(seen) => ids.difference(seen).cloned().collect(),
-        None => BTreeSet::new(),
+    // What's new follows what the server says is known, whatever the
+    // book shows (all of it in creative, or before the server says).
+    let new = match (&known.0, &seen.0) {
+        (Some(known), Some(before)) => known.difference(before).cloned().collect(),
+        _ => BTreeSet::new(),
     };
-    seen.0 = Some(ids);
+    if let Some(known) = &known.0 {
+        seen.0 = Some(known.clone());
+    }
     spawn_book(&mut commands, &theme, RecipeBook { new });
 }
 
@@ -386,9 +383,12 @@ fn fill_book(
         if !filter.is_changed() && !known.is_changed() && !content.is_changed() {
             continue;
         }
-        let new = |id: &str| {
-            open.new.contains(id) || seen.0.as_ref().is_some_and(|seen| !seen.contains(id))
+        // New since it opened, or learned while it's open.
+        let learned = |id: &str| {
+            let known = known.0.as_ref().is_some_and(|known| known.contains(id));
+            known && seen.0.as_ref().is_some_and(|seen| !seen.contains(id))
         };
+        let new = |id: &str| open.new.contains(id) || learned(id);
         let (groups, known_files, total) = book(&content, shown, &new, &filter.0);
         for mut count in &mut counts {
             count.0 = format!("{known_files} of {total} known");
