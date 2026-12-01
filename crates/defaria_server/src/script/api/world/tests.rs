@@ -1,0 +1,239 @@
+//! The world edits the engine runs for scripts (`world.place_feature`)
+//! and `world.find`, in a world of one chunk of stone below air.
+
+use std::{sync::OnceLock, time::Duration};
+
+use bevy::ecs::system::RunSystemOnce;
+
+use crate::{
+    block_entity::BlockEntityPlugin,
+    script::{BlockUsed, ScriptPlugin, hooks::HookSettings, storage::ScriptStorage},
+};
+use bevy::prelude::*;
+use defaria_core::{
+    block_entity::Value as Plain,
+    content::{BlockState, Content, load::order},
+    script::{Caller, ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
+    testing::{chunk_app, insert_chunk, test_mods},
+    world::{Chunk, Voxels},
+};
+
+const PLANTER: &str = r#"
+-- Grows an oak from itself, and finds the logs nearest it.
+function on_use(block)
+    storage.placed = world.place_feature("fixture:oak", block.pos)
+    local logs = world.find(block.pos, 4, "fixture:log")
+    storage.logs = #logs
+    storage.nearest = #logs > 0 and logs[1].pos == block.pos
+    storage.stone = #world.find(block.pos, 1, "fixture:stone")
+end
+"#;
+
+const GREEDY: &str = r#"
+function on_use(block)
+    for i = 1, 5 do
+        log.info("placing", i)
+        world.place_feature("fixture:oak", block.pos + vector.create(0, 0, i * 3))
+    end
+end
+"#;
+
+const FAR: &str = r#"
+function on_use(block)
+    world.find(block.pos, 17, "fixture:log")
+end
+"#;
+
+const DISTANT: &str = r#"
+function on_use(block)
+    world.place_feature("fixture:oak", block.pos + vector.create(17, 0, 0))
+end
+"#;
+
+const SEARCHER: &str = r#"
+function on_use(block)
+    for i = 1, 400 do
+        world.find(block.pos, 16, "fixture:log")
+    end
+end
+"#;
+
+fn mods() -> Vec<defaria_core::content::load::ModFiles> {
+    let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, replaceable: true, script: "SCRIPT" }"#;
+    test_mods(&[
+        ("blocks/planter.json5", &block.replace("SCRIPT", "planter")),
+        ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
+        ("blocks/far.json5", &block.replace("SCRIPT", "far")),
+        ("scripts/planter.luau", PLANTER),
+        ("scripts/greedy.luau", GREEDY),
+        ("scripts/far.luau", FAR),
+        ("blocks/distant.json5", &block.replace("SCRIPT", "distant")),
+        ("scripts/distant.luau", DISTANT),
+        (
+            "blocks/searcher.json5",
+            &block.replace("SCRIPT", "searcher"),
+        ),
+        ("scripts/searcher.luau", SEARCHER),
+    ])
+}
+
+fn content() -> &'static Content {
+    static CONTENT: OnceLock<Content> = OnceLock::new();
+    CONTENT.get_or_init(|| {
+        let content = Content::from_mods(mods());
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content
+    })
+}
+
+fn state(id: &str) -> BlockState {
+    content().default_state(id).unwrap()
+}
+
+/// Stone up to y = 3, air above, in chunk (0, 0, 0) and the one above.
+fn app() -> App {
+    let mut app = chunk_app(content().clone(), Duration::from_millis(50));
+    let sources = ScriptSources::from_mods(&order(mods(), &mut Vec::new()));
+    app.add_plugins(AssetPlugin::default())
+        .insert_resource(ScriptSettings::untimed())
+        .insert_resource(HookSettings::untimed())
+        .insert_resource(ScriptRuntime::new(
+            Side::Server,
+            sources,
+            ScriptSettings::untimed(),
+        ))
+        .add_plugins((BlockEntityPlugin, ScriptPlugin));
+    let mut ground = Chunk::default();
+    for x in 0..16 {
+        for z in 0..16 {
+            for y in 0..4 {
+                ground.set(x, y, z, state("fixture:stone"));
+            }
+        }
+    }
+    insert_chunk(&mut app, IVec3::ZERO, ground);
+    insert_chunk(&mut app, IVec3::Y, Chunk::default());
+    app.update();
+    app
+}
+
+const AT: IVec3 = IVec3::new(8, 4, 8);
+
+fn use_at(app: &mut App, id: &str) {
+    let state = state(id);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set(AT, state))
+        .unwrap();
+    app.update();
+    app.world_mut().write_message(BlockUsed {
+        pos: AT,
+        player: None,
+    });
+    for _ in 0..3 {
+        app.update();
+    }
+}
+
+fn get(app: &mut App, pos: IVec3) -> BlockState {
+    app.world_mut()
+        .run_system_once(move |voxels: Voxels| voxels.get(pos).unwrap())
+        .unwrap()
+}
+
+fn stored(app: &App, key: &str) -> Plain {
+    app.world().resource::<ScriptStorage>().0["test"][key].clone()
+}
+
+fn disabled(app: &App) -> bool {
+    app.world()
+        .resource::<ScriptRuntime>()
+        .is_disabled(Caller::Block(AT))
+}
+
+#[test]
+fn a_placed_feature_grows_as_the_terrain_would_into_room_only() {
+    let mut app = app();
+    use_at(&mut app, "test:planter");
+    assert!(!disabled(&app));
+    let log = |app: &mut App, y| content().state(get(app, AT.with_y(y))).block;
+    let log_block = content().state(state("fixture:log")).block;
+    // A trunk from the planter's voxel (replaceable) up, on the stone.
+    for y in 4..8 {
+        assert_eq!(log(&mut app, y), log_block, "y = {y}");
+    }
+    assert_eq!(get(&mut app, AT.with_y(3)), state("fixture:stone"));
+    let Plain::Int(placed) = stored(&app, "placed") else {
+        panic!()
+    };
+    assert!(placed > 10, "{placed}");
+    // Found nearest first: the trunk's foot, where the planter was.
+    assert_eq!(stored(&app, "nearest"), Plain::Bool(true));
+    let Plain::Int(logs) = stored(&app, "logs") else {
+        panic!()
+    };
+    assert!((4..=5).contains(&logs), "{logs}");
+    // Below it: the stone within one block on each axis, 3 by 3.
+    assert_eq!(stored(&app, "stone"), Plain::Int(9));
+}
+
+#[test]
+fn a_few_features_a_call_and_a_bounded_search() {
+    let mut app = app();
+    use_at(&mut app, "test:greedy");
+    assert!(disabled(&app), "the fifth is an error");
+    let logged: Vec<String> = (app.world().resource::<ScriptRuntime>().log_lines())
+        .into_iter()
+        .map(|line| line.message)
+        .collect();
+    assert_eq!(
+        logged.last().map(String::as_str),
+        Some("placing 5"),
+        "after four"
+    );
+    let mut app = self::app();
+    use_at(&mut app, "test:far");
+    assert!(disabled(&app), "17 is too far");
+}
+
+/// A tree needs room for its whole trunk: none grows in water, or under a
+/// ceiling, and nothing else of it is placed.
+#[test]
+fn a_tree_without_room_for_its_trunk_places_nothing() {
+    for blocked in ["water", "ceiling"] {
+        let mut app = app();
+        let pos = match blocked {
+            "water" => AT + IVec3::Y,
+            _ => AT + IVec3::Y * 2,
+        };
+        let state = state(if blocked == "water" {
+            "fixture:water"
+        } else {
+            "fixture:stone"
+        });
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| voxels.set(pos, state))
+            .unwrap();
+        // Water just above the planter, in the trunk's way (or a ceiling).
+        use_at(&mut app, "test:planter");
+        assert_eq!(stored(&app, "placed"), Plain::Int(0), "{blocked}");
+        assert_eq!(stored(&app, "logs"), Plain::Int(0), "{blocked}");
+    }
+}
+
+#[test]
+fn a_feature_far_from_the_hook_is_an_error() {
+    let mut app = app();
+    use_at(&mut app, "test:distant");
+    assert!(disabled(&app));
+}
+
+/// Searching charges steps for what it looks at: 400 searches of radius
+/// 16 (561 steps each) run past a call's 100,000.
+#[test]
+fn searching_costs_steps() {
+    let mut app = app();
+    use_at(&mut app, "test:searcher");
+    assert!(disabled(&app));
+    let steps = app.world().resource::<ScriptRuntime>().steps_spent();
+    assert!(steps >= ScriptSettings::untimed().step_budget, "{steps}");
+}

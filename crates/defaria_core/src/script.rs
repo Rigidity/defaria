@@ -37,7 +37,7 @@ use bevy::prelude::*;
 use crate::content::Content;
 pub use error::{CallError, ErrorKind, ScriptError};
 pub use runtime::{Caller, ScriptCommand, ScriptRuntime};
-pub use sandbox::{LogLevel, LogLine};
+pub use sandbox::{LogLevel, LogLine, charge_steps};
 pub use source::ScriptSources;
 
 /// Which app a runtime is in, which decides the hooks it calls and what

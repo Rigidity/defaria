@@ -1,0 +1,21 @@
+# A sapling grows into a tree: three oak saplings on soil, random ticks
+# sped up, and each, on its tick, grows an oak as the terrain grows them
+# (its script's `world.place_feature`).
+# Run: cargo headless scenarios/sapling.txt
+mods test-mods                                            # the engine's test content
+camera 28 52.5 44.5 0 -15                                 # south of it, looking north
+settle                                                    # so it's loaded, whatever the radius
+wait 5
+fill 16 45 20 40 45 36 soil                               # the ground
+fill 16 46 20 40 60 36 air                                # cleared above it
+fill 22 46 28 22 46 28 sapling
+fill 28 46 28 28 46 28 sapling
+fill 34 46 28 34 46 28 sapling
+wait 2
+screenshot target/scenarios/sapling/0-saplings.png
+wait 1
+random-ticks 256                                          # they grow fast
+wait 240
+random-ticks 1
+wait 2
+screenshot target/scenarios/sapling/1-trees.png
