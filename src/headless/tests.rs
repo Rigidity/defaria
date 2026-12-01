@@ -13,6 +13,7 @@ mod inventory_screen;
 mod joining;
 mod light;
 mod machine_screen;
+mod main_script;
 mod menus;
 mod mod_reload;
 mod mod_transfer;

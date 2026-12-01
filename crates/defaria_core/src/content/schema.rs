@@ -43,6 +43,11 @@ pub struct Manifest {
     /// mod loaded with any is the one whose show.
     #[serde(default)]
     pub cracks: Vec<String>,
+    /// The mod's main script, in its `scripts/`: the one that gets the
+    /// mod-wide hooks on the server (`on_player_joined`, `on_chat`, ...;
+    /// see `docs/scripting.md`).
+    #[serde(default)]
+    pub main: Option<String>,
 }
 
 /// Which side of a game a mod is for (`side` in `mod.json5`). A server

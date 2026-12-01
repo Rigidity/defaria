@@ -607,7 +607,11 @@ pub(super) fn run_block_hook(
 }
 
 /// A block state as a table: `id`, `name` and `state`, its property values.
-fn state_info(lua: &Lua, content: &Content, state: BlockState) -> mlua::Result<mlua::Table> {
+pub(super) fn state_info(
+    lua: &Lua,
+    content: &Content,
+    state: BlockState,
+) -> mlua::Result<mlua::Table> {
     let table = lua.create_table()?;
     let info = content.state(state);
     table.raw_set("id", content.block_of(state).id.as_str())?;
@@ -621,7 +625,7 @@ fn state_info(lua: &Lua, content: &Content, state: BlockState) -> mlua::Result<m
 
 /// Calls the `on_use` of the items used, and uses one up (in survival)
 /// for each that returns `true`.
-fn run_item_hooks(
+pub(super) fn run_item_hooks(
     mut uses: MessageReader<ItemUsed>,
     mut runtime: ResMut<ScriptRuntime>,
     index: Res<ScriptIndex>,

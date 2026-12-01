@@ -16,11 +16,19 @@ pub struct ChatPlugin;
 
 impl Plugin for ChatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(announce_joining)
+        app.init_resource::<Said>()
+            .add_observer(announce_joining)
             .add_observer(announce_leaving)
+            .configure_sets(
+                PreUpdate,
+                ChatFilter
+                    .after(relay_chat)
+                    .before(send_said)
+                    .in_set(ChatSystems),
+            )
             .add_systems(
                 PreUpdate,
-                (refill_allowances, relay_chat)
+                (refill_allowances, relay_chat, send_said)
                     .chain()
                     .after(ReceiveSystems)
                     .in_set(ChatSystems),
@@ -32,6 +40,17 @@ impl Plugin for ChatPlugin {
 /// received and before commands run.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChatSystems;
+
+/// Where what players said this frame can be looked at, and dropped,
+/// before it's sent to everyone: between taking it in and sending it, in
+/// [`Said`]. Mods' main scripts' `on_chat` runs here.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ChatFilter;
+
+/// What players said this frame, in order, each with who said it, until
+/// it's sent to everyone.
+#[derive(Resource, Debug, Default)]
+pub struct Said(pub Vec<(Entity, ChatLine)>);
 
 /// How many messages (and, for a player who may not run commands,
 /// commands) a player may still send.
@@ -60,11 +79,14 @@ fn refill_allowances(time: Res<Time<Real>>, mut players: Query<&mut ChatAllowanc
     }
 }
 
-/// Passes on what each player said, to everyone, in the order it came;
-/// what's empty, too long or too fast is refused, to the sender alone.
-fn relay_chat(mut players: Query<(&mut Connection, Option<&Name>, &mut ChatAllowance)>) {
-    let mut said = Vec::new();
-    for (mut connection, name, mut allowance) in &mut players {
+/// Takes in what each player said, in the order it came, to pass on to
+/// everyone ([`Said`]); what's empty, too long or too fast is refused,
+/// to the sender alone.
+fn relay_chat(
+    mut players: Query<(Entity, &mut Connection, Option<&Name>, &mut ChatAllowance)>,
+    mut said: ResMut<Said>,
+) {
+    for (entity, mut connection, name, mut allowance) in &mut players {
         let texts: Vec<String> = (connection.inbox().iter())
             .filter_map(|message| match message {
                 ClientMessage::Chat(text) => Some(text.clone()),
@@ -93,16 +115,23 @@ fn relay_chat(mut players: Query<(&mut Connection, Option<&Name>, &mut ChatAllow
             if text.is_empty() {
                 continue;
             }
-            said.push(ChatLine {
-                kind: ChatKind::Said,
-                from: Some(name.map_or("Player".into(), |name| name.to_string())),
-                text,
-            });
+            said.0.push((
+                entity,
+                ChatLine {
+                    kind: ChatKind::Said,
+                    from: Some(name.map_or("Player".into(), |name| name.to_string())),
+                    text,
+                },
+            ));
         }
     }
-    for line in said {
+}
+
+/// Sends what was said this frame (and not dropped) to every player.
+fn send_said(mut said: ResMut<Said>, mut connections: Query<&mut Connection>) {
+    for (_, line) in said.0.drain(..) {
         log_line(&line);
-        for (mut connection, ..) in &mut players {
+        for mut connection in &mut connections {
             connection.send(ServerMessage::Chat(line.clone()));
         }
     }

@@ -1,0 +1,243 @@
+//! Mods' main scripts' hooks, with a `server` mod, `rules`, whose main
+//! script keeps what it hears in its storage, in a world of one chunk
+//! with no rendering.
+
+use std::{sync::OnceLock, time::Duration};
+
+use bevy::math::DVec3;
+
+use super::*;
+use crate::{
+    block_entity::BlockEntityPlugin,
+    chat::ChatPlugin,
+    script::{ScriptPlugin, storage::ScriptStorage},
+    server::PlayerInputs,
+    stats::{Damage, DamageCause, StatsPlugin},
+};
+use defaria_core::{
+    block_entity::Value,
+    chat::{ChatKind, ChatLine},
+    content::{
+        Content,
+        load::{ModFiles, order},
+    },
+    net::{ClientLink, ServerMessage, link},
+    player::player,
+    script::{ScriptSettings, Side, source::ScriptSources},
+    stats::{MAX_HEALTH, Stats},
+    testing::{chunk_app, insert_chunk, test_mods},
+    world::Chunk,
+};
+
+const RULES: &str = r#"
+function on_player_joined(player)
+    storage.joined = player.id
+end
+
+function on_player_left(player)
+    storage.left = player.id
+end
+
+function on_player_died(player)
+    storage.died = (storage.died or 0) + 1
+end
+
+-- Falls hurt half as much; commands not at all.
+function on_damage(player, amount, cause)
+    storage.cause = cause
+    if cause == "command" then
+        return 0
+    end
+    return amount / 2
+end
+
+function on_block_mined(block, player, old)
+    storage.mined = old.id
+    block:set("fixture:glass")
+end
+
+-- No shouting.
+function on_chat(player, text)
+    return string.upper(text) ~= text
+end
+"#;
+
+fn mods() -> Vec<ModFiles> {
+    let mut mods = test_mods(&[]);
+    mods.push(ModFiles::new(
+        "test-mods/rules",
+        r#"{ id: "rules", name: "Rules", side: "server", main: "rules", dependencies: ["fixture"] }"#,
+        &[("scripts/rules.luau", RULES)],
+    ));
+    mods
+}
+
+fn content() -> &'static Content {
+    static CONTENT: OnceLock<Content> = OnceLock::new();
+    CONTENT.get_or_init(|| {
+        let content = Content::from_mods(mods());
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content
+    })
+}
+
+const ADA: PlayerId = PlayerId([5; 32]);
+
+fn app() -> App {
+    let mut app = chunk_app(content().clone(), Duration::from_millis(50));
+    let sources = ScriptSources::from_mods(&order(mods(), &mut Vec::new()));
+    assert!(sources.errors.is_empty(), "{:?}", sources.errors);
+    let runtime = ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed());
+    assert!(
+        runtime.load_errors().is_empty(),
+        "{:?}",
+        runtime.load_errors()
+    );
+    assert_eq!(runtime.mains_with_hook(ON_CHAT), ["rules:rules"]);
+    app.add_plugins(AssetPlugin::default())
+        .insert_resource(ScriptSettings::untimed())
+        .insert_resource(HookSettings::untimed())
+        .insert_resource(runtime)
+        .add_plugins((BlockEntityPlugin, ScriptPlugin, StatsPlugin, ChatPlugin));
+    insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
+    app.update();
+    app
+}
+
+fn join(app: &mut App) -> (Entity, ClientLink) {
+    let (client, server) = link();
+    let ada = app
+        .world_mut()
+        .spawn((
+            Name::new("Ada"),
+            ADA,
+            player(DVec3::new(0.5, 50.0, 0.5), Look::default()),
+            GameMode::Survival,
+            Connection::new(server),
+            PlayerInputs::new(true),
+        ))
+        .id();
+    frames(app, 3);
+    (ada, client)
+}
+
+fn frames(app: &mut App, n: usize) {
+    for _ in 0..n {
+        app.update();
+    }
+}
+
+fn stored(app: &App, key: &str) -> Option<Value> {
+    let storage = app.world().resource::<ScriptStorage>();
+    storage.0.get("rules")?.get(key).cloned()
+}
+
+fn health(app: &App, ada: Entity) -> f32 {
+    app.world().get::<Stats>(ada).unwrap().health()
+}
+
+#[test]
+fn players_joining_leaving_and_dying_are_heard() {
+    let mut app = app();
+    let (ada, _client) = join(&mut app);
+    assert_eq!(stored(&app, "joined"), Some(Value::Text(ADA.to_string())));
+    app.world_mut().despawn(ada);
+    frames(&mut app, 2);
+    assert_eq!(stored(&app, "left"), Some(Value::Text(ADA.to_string())));
+
+    let (ada, _client) = join(&mut app);
+    app.world_mut().write_message(Damage {
+        target: ada,
+        amount: 2.0 * MAX_HEALTH,
+        cause: DamageCause::Fall,
+    });
+    frames(&mut app, 3);
+    assert_eq!(stored(&app, "died"), Some(Value::Int(1)));
+}
+
+#[test]
+fn on_damage_changes_or_cancels_damage() {
+    let mut app = app();
+    let (ada, _client) = join(&mut app);
+    app.world_mut().write_message(Damage {
+        target: ada,
+        amount: 30.0,
+        cause: DamageCause::Fall,
+    });
+    frames(&mut app, 2);
+    assert_eq!(stored(&app, "cause"), Some(Value::Text("fall".into())));
+    assert_eq!(health(&app, ada), MAX_HEALTH - 15.0);
+    app.world_mut().write_message(Damage {
+        target: ada,
+        amount: 30.0,
+        cause: DamageCause::Command,
+    });
+    frames(&mut app, 2);
+    assert_eq!(stored(&app, "cause"), Some(Value::Text("command".into())));
+    assert_eq!(health(&app, ada), MAX_HEALTH - 15.0);
+}
+
+#[test]
+fn on_block_mined_hears_and_changes_the_block() {
+    let mut app = app();
+    let (ada, _client) = join(&mut app);
+    let pos = IVec3::new(3, 3, 3);
+    app.world_mut().write_message(BlockMined {
+        player: ada,
+        pos,
+        old: content().default_state("fixture:stone").unwrap(),
+    });
+    frames(&mut app, 3);
+    assert_eq!(
+        stored(&app, "mined"),
+        Some(Value::Text("fixture:stone".into()))
+    );
+    let glass = content().default_state("fixture:glass").unwrap();
+    let chunk = app
+        .world()
+        .resource::<defaria_core::world::ChunkMap>()
+        .get(defaria_core::world::ChunkCoord(IVec3::ZERO))
+        .unwrap();
+    assert_eq!(app.world().get::<Chunk>(chunk).unwrap().at(pos), glass);
+}
+
+#[test]
+fn on_chat_drops_what_it_refuses() {
+    let mut app = app();
+    let (ada, mut client) = join(&mut app);
+    client.receive();
+    let line = |text: &str| ChatLine {
+        kind: ChatKind::Said,
+        from: Some("Ada".into()),
+        text: text.into(),
+    };
+    let mut said = app.world_mut().resource_mut::<Said>();
+    said.0.push((ada, line("hello")));
+    said.0.push((ada, line("HELLO")));
+    frames(&mut app, 2);
+    let heard: Vec<String> = (client.receive().into_iter())
+        .filter_map(|message| match message {
+            ServerMessage::Chat(line) if line.kind == ChatKind::Said => Some(line.text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heard, ["hello"]);
+}
+
+#[test]
+fn a_main_that_isnt_a_script_is_reported() {
+    let mut mods = test_mods(&[]);
+    mods.push(ModFiles::new(
+        "test-mods/rules",
+        r#"{ id: "rules", name: "Rules", side: "server", main: "nowhere" }"#,
+        &[("scripts/rules.luau", RULES)],
+    ));
+    let sources = ScriptSources::from_mods(&order(mods, &mut Vec::new()));
+    assert_eq!(sources.errors.len(), 1, "{:?}", sources.errors);
+    assert!(
+        sources.errors[0].contains("rules:nowhere"),
+        "{:?}",
+        sources.errors
+    );
+    assert_eq!(sources.mods.last().unwrap().main, None);
+}

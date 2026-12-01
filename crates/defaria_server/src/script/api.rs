@@ -53,6 +53,30 @@ pub struct PlayerView {
     pub target: Option<(IVec3, Option<Direction>)>,
 }
 
+impl PlayerView {
+    /// A player as a script sees them, from their parts, looking at
+    /// nothing.
+    pub fn of(
+        id: Option<&PlayerId>,
+        body: Option<(
+            &Transform,
+            &defaria_core::player::Player,
+            &defaria_core::player::Look,
+        )>,
+        mode: Option<&GameMode>,
+    ) -> Self {
+        use defaria_core::player::eyes;
+        Self {
+            id: id.copied(),
+            pos: body.map_or(Vec3::ZERO, |(t, p, l)| eyes(t, p, l).translation),
+            look: body.map_or(Vec3::NEG_Z, |(t, p, l)| *eyes(t, p, l).forward()),
+            mode: mode.copied().unwrap_or_default(),
+            sneaking: body.is_some_and(|(_, player, _)| player.sneaking),
+            target: None,
+        }
+    }
+}
+
 /// `player` as a table: `id` (what `net.send` sends to), `pos` and
 /// `look` (vectors), `mode` (`"creative"` or `"survival"`), `sneaking`,
 /// and `target` (the block they look at, a handle, or nil) with `face`,

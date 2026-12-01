@@ -65,7 +65,15 @@ impl Plugin for StatsPlugin {
             .register_type::<Fall>()
             .register_type::<Exertion>()
             .add_message::<Damage>()
+            .init_resource::<IncomingDamage>()
             .add_observer(give_stats)
+            .configure_sets(
+                Update,
+                DamageFilter
+                    .after(collect_damage)
+                    .before(take_damage)
+                    .in_set(StatSystems),
+            )
             .add_systems(
                 PreUpdate,
                 (
@@ -79,6 +87,7 @@ impl Plugin for StatsPlugin {
                 (
                     exertion::count_mining,
                     tick_stats,
+                    collect_damage,
                     take_damage,
                     regenerate,
                     die,
@@ -93,6 +102,17 @@ impl Plugin for StatsPlugin {
 /// Where damage is taken and players die, in `Update`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StatSystems;
+
+/// Where this frame's damage can be changed, or dropped, before it's
+/// taken: between taking in the [`Damage`] messages and taking the
+/// health, in [`IncomingDamage`]. Mods' main scripts' `on_damage` runs
+/// here.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DamageFilter;
+
+/// This frame's damage, in the order it came, until it's taken.
+#[derive(Resource, Debug, Default)]
+pub struct IncomingDamage(pub Vec<Damage>);
 
 /// Something hurt a player: take `amount` of its health.
 #[derive(Message, Debug, Clone, PartialEq)]
@@ -118,6 +138,17 @@ pub enum DamageCause {
 }
 
 impl DamageCause {
+    /// What a script's `on_damage` is told it is: `"fall"`, `"command"`,
+    /// `"stat"` (a mod's stat at none, starving), or a script's own words.
+    pub fn name(&self) -> &str {
+        match self {
+            DamageCause::Fall => "fall",
+            DamageCause::Command => "command",
+            DamageCause::Stat(_) => "stat",
+            DamageCause::Script(how) => how,
+        }
+    }
+
     /// How someone called `name` died of it, to tell everyone.
     pub fn death_message(&self, name: &str) -> String {
         match self {
@@ -240,18 +271,22 @@ fn tick_stats(
     }
 }
 
+/// Takes in this frame's damage, to be taken.
+fn collect_damage(mut damage: MessageReader<Damage>, mut incoming: ResMut<IncomingDamage>) {
+    incoming.0.extend(damage.read().cloned());
+}
+
 /// Takes the health damage says from survival players who are alive.
 fn take_damage(
-    mut damage: MessageReader<Damage>,
+    mut incoming: ResMut<IncomingDamage>,
     mut players: Query<(&mut Stats, &mut Hurt, Option<&GameMode>), Without<Dead>>,
 ) {
     for Damage {
         target,
         amount,
         cause,
-    } in damage.read()
+    } in incoming.0.drain(..)
     {
-        let (target, amount) = (*target, *amount);
         let Ok((mut stats, mut hurt, mode)) = players.get_mut(target) else {
             continue;
         };
@@ -260,7 +295,7 @@ fn take_damage(
             continue;
         }
         stats.health_mut().change(-amount);
-        *hurt = Hurt::by(cause.clone());
+        *hurt = Hurt::by(cause);
     }
 }
 

@@ -20,6 +20,7 @@
 pub mod api;
 pub mod hooks;
 pub mod machine;
+pub mod main;
 pub mod message;
 pub mod random_tick;
 pub mod schedule;
@@ -41,6 +42,7 @@ impl Plugin for ScriptPlugin {
         schedule::plugin(app);
         storage::plugin(app);
         api::plugin(app);
+        main::plugin(app);
         using::plugin(app);
         message::plugin(app);
     }

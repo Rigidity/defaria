@@ -79,6 +79,7 @@ of them too, picking what has any of them.
   dependencies: ["defaria"],      // these load first
   side: "both",                   // "both" (the default), "server" or "client"
   cracks: ["cracks/stage_0", "cracks/stage_1"],  // see below
+  main: "rules",                  // optional: the mod's main script, see below
 }
 ```
 
@@ -92,9 +93,16 @@ share an id. The folder's name doesn't matter.
 - `both`: blocks, items, everything below, and scripts both sides load.
   A server sends its `both` mods to every client that joins.
 - `server`: scripts only the server runs, such as gameplay rules or admin
-  tools. Never sent: clients don't see them.
+  tools, through its `main` script. Never sent: clients don't see them.
 - `client`: scripts only a client runs, kept on that client: a player's
   own, optional, and the server doesn't know about them.
+
+`main` names one of the mod's scripts (as a script id: `"rules"` is
+`scripts/rules.luau`) as its main script, which the server calls for
+what happens across the world: players joining, leaving, dying, being
+hurt, mining and chatting (see "Mod-wide hooks" in
+[scripting.md](scripting.md#mod-wide-hooks)). A `main` that isn't one of
+the mod's scripts is reported, and the mod has none.
 
 `cracks` are the images drawn over a block being mined, 16×16 images in
 the mod's `images/` (or another mod's, as `mod:name`), from a hairline crack to
