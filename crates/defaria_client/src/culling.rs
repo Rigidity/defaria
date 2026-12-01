@@ -193,7 +193,7 @@ const LOADS_WAIT_FRAMES: u32 = 10;
 /// [`LOADS_WAIT_FRAMES`] after chunks load or unload.
 fn cull_hidden_chunks(
     camera: Option<Single<&GlobalTransform, With<FlyCamera>>>,
-    opened: Query<(), Changed<ChunkOpenings>>,
+    opened: Query<Ref<ChunkOpenings>, Changed<ChunkOpenings>>,
     added: Query<(), Added<Chunk>>,
     mut removed: RemovedComponents<Chunk>,
     mut chunks: Query<(&ChunkCoord, Option<&ChunkOpenings>, &mut Visibility), With<Chunk>>,
@@ -211,7 +211,9 @@ fn cull_hidden_chunks(
         loads_waiting.get_or_insert(0);
     }
     let loads_due = loads_waiting.is_some_and(|frames| frames >= LOADS_WAIT_FRAMES);
-    if *last == Some(eye) && opened.is_empty() && !loads_due {
+    // Openings found for a chunk that's just loaded wait with its load.
+    let opened = opened.iter().any(|openings| !openings.is_added());
+    if *last == Some(eye) && !opened && !loads_due {
         if let Some(frames) = &mut *loads_waiting {
             *frames += 1;
         }
@@ -589,5 +591,46 @@ mod tests {
         assert!(shown(&app, IVec3::new(3, 0, 0)));
         assert!(shown(&app, IVec3::new(4, 0, 1)), "on and to the side");
         assert_eq!(app.world().resource::<CullingStats>().hidden, 0);
+    }
+
+    /// A chunk that loads behind a wall is shown until the walk runs again,
+    /// at most [`LOADS_WAIT_FRAMES`] later, then hidden.
+    #[test]
+    fn loaded_chunks_wait_to_be_walked() {
+        use defaria_core::testing::{ChunkMapPlugin, insert_chunk};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, ChunkMapPlugin, ChunkCullingPlugin))
+            .insert_resource(fixture().clone());
+        app.world_mut().spawn((
+            FlyCamera::default(),
+            GlobalTransform::from_translation(Vec3::new(8.0, 8.0, 8.0)),
+        ));
+        for x in 0..3 {
+            let block = if x == 2 {
+                block("stone")
+            } else {
+                BlockState::AIR
+            };
+            insert_chunk(
+                &mut app,
+                IVec3::new(x, 0, 0),
+                (Chunk::filled(block), Visibility::default()),
+            );
+        }
+        app.update();
+        let behind = insert_chunk(
+            &mut app,
+            IVec3::new(3, 0, 0),
+            (Chunk::filled(BlockState::AIR), Visibility::default()),
+        );
+        let hidden =
+            |app: &App| *app.world().get::<Visibility>(behind).unwrap() == Visibility::Hidden;
+        let mut frames = 0;
+        while !hidden(&app) {
+            app.update();
+            frames += 1;
+            assert!(frames <= LOADS_WAIT_FRAMES + 2, "never hidden");
+        }
+        assert!(frames > 1, "walked at once");
     }
 }
