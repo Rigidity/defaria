@@ -267,6 +267,11 @@ pub struct SurfaceTracker {
     terrain: Option<Arc<Terrain>>,
     table: Arc<LightTable>,
     columns: RwLock<HashMap<IVec2, Arc<Mutex<Column>>>>,
+    /// Held by whoever is filling a chunk column in, so tasks asking about
+    /// one column take turns rather than generate the same chunks at once.
+    /// The column's own lock is only held briefly, so the main thread never
+    /// waits on the generator.
+    filling: Mutex<HashMap<IVec2, Arc<Mutex<()>>>>,
 }
 
 impl SurfaceTracker {
@@ -282,6 +287,7 @@ impl SurfaceTracker {
             terrain,
             table,
             columns: default(),
+            filling: default(),
         }
     }
 
@@ -363,26 +369,36 @@ impl SurfaceTracker {
     fn stopped_above(&self, chunk: IVec3, x: i32, z: i32) -> bool {
         let column = self.column(chunk.xz());
         let above = (chunk.y + 1).saturating_mul(SIZE);
+        let answer = |column: &Column| {
+            if column.top[index(x, z)] >= above {
+                Some(true)
+            } else {
+                (column.known_from <= chunk.y + 1).then_some(false)
+            }
+        };
+        if let Some(stopped) = answer(&column.lock().unwrap()) {
+            return stopped;
+        }
+        // Take a turn filling it in: whoever filled it before may have
+        // answered this too.
+        let turn = (self.filling.lock().unwrap())
+            .entry(chunk.xz())
+            .or_default()
+            .clone();
+        let _turn = turn.lock().unwrap();
         loop {
             let (y, span, known) = {
                 let column = column.lock().unwrap();
-                if column.top[index(x, z)] >= above {
-                    return true;
-                }
-                if column.known_from <= chunk.y + 1 {
-                    return false;
+                if let Some(stopped) = answer(&column) {
+                    return stopped;
                 }
                 let y = column.known_from - 1;
                 (y, column.span, column.leaves.contains_key(&y))
             };
-            // Read or generated without the lock, so the main thread
-            // doesn't wait on the generator for this column.
+            // Read or generated without the column's lock, so the main
+            // thread doesn't wait on the generator.
             let leaf = (!known).then(|| self.unloaded_leaf(span, IVec3::new(chunk.x, y, chunk.z)));
             let mut column = column.lock().unwrap();
-            // Someone else filled it in meanwhile: look again.
-            if column.known_from != y + 1 {
-                continue;
-            }
             if let Some(leaf) = leaf.filter(|leaf| !leaf.is_empty())
                 && !column.leaves.contains_key(&y)
             {
