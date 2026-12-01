@@ -571,9 +571,9 @@ fn the_fluids_report_counts_what_was_poured() {
     );
     assert_eq!(exit, AppExit::Success);
     let report = fluid_report(crate::headless::server(&mut app), FluidRegion::Window(None));
-    // At radius 4: 49 chunks a layer, 25 layers.
+    // At radius 4: 49 chunks a layer, 9 layers (the box; the land is beyond).
     assert!(
-        report.starts_with("fluids in the camera's window (1225 chunks, 0 not loaded): "),
+        report.starts_with("fluids in the camera's window (441 chunks, 0 not loaded): "),
         "{report}"
     );
     assert!(report.ends_with(" active, fixture:water 750"), "{report}");
@@ -628,9 +628,9 @@ fn the_fluids_window_compares_across_a_trip() {
     let (mut app, exit) = run_game(
         "camera 30 210 45 0 -30\n\
          settle\n\
-         fill 28 100 43 32 102 47 stone\n\
-         fill 29 101 44 31 101 46 air\n\
-         pour 30 101 45 water 1\n\
+         fill 28 196 43 32 198 47 stone\n\
+         fill 29 197 44 31 197 46 air\n\
+         pour 30 197 45 water 1\n\
          wait 5\n",
     );
     assert_eq!(exit, AppExit::Success);
@@ -659,7 +659,7 @@ fn the_fluids_window_compares_across_a_trip() {
         "the start's margin was loaded: {loaded_before} then {loaded_after}"
     );
     for report in [&before, &after] {
-        assert!(report.contains("(1225 chunks, 0 not loaded)"), "{report}");
+        assert!(report.contains("(441 chunks, 0 not loaded)"), "{report}");
         assert!(report.ends_with(" active, fixture:water 1000"), "{report}");
     }
 }

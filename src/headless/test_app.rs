@@ -53,7 +53,19 @@ pub fn run_more(app: &mut App, script: &str) {
     panic!("the script never finished");
 }
 
-pub use defaria_server::testing::settle;
+/// Steps a [`test_game`] app until its script has started (once the
+/// first view has loaded and the fog opened, which can take longer than
+/// the world loading) and then until streaming has settled around
+/// wherever its first commands put the player.
+pub fn settle(app: &mut App) {
+    for _ in 0..SETTLE_TIMEOUT_FRAMES {
+        if app.world().resource::<ScriptRunner>().settling.is_none() {
+            break;
+        }
+        app.update();
+    }
+    defaria_server::testing::settle(app);
+}
 
 /// Runs the whole game with no GPU until the script ends, and returns
 /// how it exited.

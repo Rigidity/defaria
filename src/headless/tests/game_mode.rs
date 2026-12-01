@@ -20,7 +20,7 @@ fn breaking_and_placing_round_trip_in_survival() {
     // A stone in the air, the camera standing on a block beside it (so
     // survival, which doesn't fly, stays put), looking down at it.
     let script = Script::parse(
-        "camera 40.5 122.62 41.5 0 -65.8\nwait 2\nfill 40 120 41 40 120 41 stone\nwait 2",
+        "camera 40.5 122.62 41.5 0 -65.8\nsettle\nfill 40 120 41 40 120 41 stone\nwait 2",
     )
     .unwrap();
     let mut app = test_game(script);
@@ -65,7 +65,7 @@ fn breaking_and_placing_round_trip_in_survival() {
 fn a_full_inventory_leaves_the_block() {
     use crate::headless::{Script, run_more, settle, test_game};
     let script = Script::parse(
-        "camera 40.5 122.62 41.5 0 -65.8\nwait 2\nfill 40 120 41 40 120 41 stone\nwait 2",
+        "camera 40.5 122.62 41.5 0 -65.8\nsettle\nfill 40 120 41 40 120 41 stone\nwait 2",
     )
     .unwrap();
     let mut app = test_game(script);
@@ -92,7 +92,7 @@ fn a_full_inventory_leaves_the_block() {
 #[test]
 fn survival_needs_the_item_to_place() {
     let script = Script::parse(
-        "camera 40.5 122.62 41.5 0 -65.8\nwait 2\nfill 40 120 41 40 120 41 stone\nwait 2",
+        "camera 40.5 122.62 41.5 0 -65.8\nsettle\nfill 40 120 41 40 120 41 stone\nwait 2",
     )
     .unwrap();
     let mut app = test_game(script);
