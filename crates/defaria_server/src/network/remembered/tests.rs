@@ -344,3 +344,61 @@ fn a_chunk_known_for_a_port_alone_stays_known_over_a_restart() {
     assert!(!loaded(&app, battery));
     assert_eq!(ports(&app), (1, false));
 }
+
+/// The game exiting on the very frame a chunk of pipes the file doesn't
+/// list loads (they're still waiting to give back their copies, with no
+/// network yet) doubles nothing over the next restart: their copies stay
+/// in their block entities, and aren't saved with the networks too.
+#[test]
+fn exiting_as_unlisted_pipes_load_doubles_nothing() {
+    #[derive(Resource)]
+    struct Exited;
+
+    let folder = temp_folder("remembered-exit-on-load");
+    let mut app = app(Some(&folder), HOME);
+    let line = |x: i32| IVec3::new(x, 40, Z);
+    let mut voxels: Vec<_> = (2..=13).map(|x| (line(x), block("pipe"))).collect();
+    voxels.extend((2..=13).map(|x| (line(x) - IVec3::Y, block("stone"))));
+    set(&mut app, &voxels);
+    let id = app.world().resource::<Networks>().at(line(2)).unwrap();
+    app.world_mut()
+        .resource_mut::<crate::network::NetworkMap<crate::fluid_network::FluidNet>>()
+        .get_mut(id)
+        .add("fixture:water", 5999);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    std::fs::remove_file(folder.join(CONDUITS_FILE)).unwrap();
+
+    // Opened far away, then home: it exits on the frame the pipes' chunk
+    // spawns.
+    let mut app = self::app(Some(&folder), FAR);
+    assert!(!loaded(&app, line(2)));
+    let exit_as_it_loads = move |map: Res<ChunkMap>,
+                                 exited: Option<Res<Exited>>,
+                                 mut commands: Commands,
+                                 mut exit: MessageWriter<AppExit>| {
+        if exited.is_none() && map.get(ChunkCoord::split(line(2)).0).is_some() {
+            exit.write(AppExit::Success);
+            commands.insert_resource(Exited);
+        }
+    };
+    app.add_systems(Last, exit_as_it_loads);
+    let mut loaders = app
+        .world_mut()
+        .query::<(&mut Transform, &crate::streaming::ChunkLoader)>();
+    for (mut transform, loader) in loaders.iter_mut(app.world_mut()) {
+        if loader.drawn {
+            transform.translation = HOME;
+        }
+    }
+    until(&mut app, "loaded the pipes", |app| {
+        app.world().get_resource::<Exited>().is_some()
+    });
+    drop(app);
+
+    let mut app = self::app(Some(&folder), HOME);
+    ticks(&mut app, 10);
+    let water = held_in_pipes(app.world_mut()).get("fixture:water").copied();
+    assert_eq!(water, Some(5999));
+}
