@@ -6,7 +6,11 @@
 use bevy::color::{Color, Srgba};
 
 pub use super::schema::ActivityDef as Activity;
-use super::schema::StatDef;
+use super::{
+    Content, qualify,
+    schema::{FoodDef, StatDef},
+};
+use crate::stats::HEALTH;
 
 /// A stat players have, baked.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +40,57 @@ pub struct AtNone {
     /// What everyone is told if it kills the player: `{player}` is their
     /// name (`DamageCause::death_message` on the server).
     pub death: String,
+}
+
+/// What eating an item does, baked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Food {
+    /// How much each stat comes back, by its id ([`HEALTH`] or a mod's).
+    pub feeds: Vec<(String, f32)>,
+    /// Seconds it takes to eat.
+    pub time: f32,
+}
+
+/// Bakes an item's `food`, from mod `namespace`; its stats must be
+/// loaded.
+pub fn bake_food(def: &FoodDef, namespace: &str, content: &Content) -> Result<Food, String> {
+    if !(def.time.is_finite() && def.time >= 0.0) {
+        return Err(format!("`food.time` must be 0 or more, not {}", def.time));
+    }
+    let feeds: Vec<(String, f32)> = (def.feeds.iter())
+        .map(|(stat, &amount)| {
+            let id = if stat == HEALTH {
+                HEALTH.to_string()
+            } else {
+                let id =
+                    qualify(stat, namespace).map_err(|error| format!("`food.feeds`: {error}"))?;
+                if content.stat(&id).is_none() {
+                    return Err(format!("`food.feeds`: no stat `{id}`"));
+                }
+                id
+            };
+            if !(amount.is_finite() && amount != 0.0) {
+                return Err(format!(
+                    "`food.feeds.{stat}` must be a number but 0, not {amount}"
+                ));
+            }
+            // What hurts goes through damage (a stat's `at_none`).
+            if id == HEALTH && amount < 0.0 {
+                return Err(format!(
+                    "`food.feeds.health` can't take health, as {amount} would"
+                ));
+            }
+            Ok((id, amount))
+        })
+        .collect::<Result<_, String>>()?;
+    // It must feed something, or it could never be eaten.
+    if !feeds.iter().any(|(_, amount)| *amount > 0.0) {
+        return Err("`food.feeds` feeds nothing".into());
+    }
+    Ok(Food {
+        feeds,
+        time: def.time,
+    })
 }
 
 /// Bakes stat `id`.
@@ -145,6 +200,66 @@ mod tests {
         );
         assert_eq!(warmth.activity, Activity::default());
         assert_eq!(warmth.color, Srgba::hex("#ff8000").unwrap().into());
+    }
+
+    /// Food feeds stats by reference: this mod's, another's, or health.
+    #[test]
+    fn food_names_the_stats_it_feeds() {
+        let pie = content(&[(
+            "items/pie.json5",
+            r#"{ food: { feeds: { "fixture:hunger": 20, health: 5 } } }"#,
+        )]);
+        assert!(pie.errors.is_empty(), "{:#?}", pie.errors);
+        let food = pie.item("test:pie").unwrap().food.clone().unwrap();
+        assert_eq!(food.time, 1.5, "the default");
+        assert_eq!(
+            food.feeds,
+            [
+                ("fixture:hunger".to_string(), 20.0),
+                (HEALTH.to_string(), 5.0)
+            ]
+        );
+        let ration = crate::content::fixture().item("fixture:ration").unwrap();
+        assert!(ration.food.is_some());
+        assert!(
+            crate::content::fixture()
+                .item("fixture:stick")
+                .unwrap()
+                .food
+                .is_none()
+        );
+
+        for (text, error) in [
+            (
+                r#"{ food: { feeds: { hunger: 1 } } }"#,
+                "`food.feeds`: no stat `test:hunger`",
+            ),
+            (r#"{ food: { feeds: {} } }"#, "`food.feeds` feeds nothing"),
+            (
+                r#"{ food: { feeds: { "fixture:hunger": -5 } } }"#,
+                "`food.feeds` feeds nothing",
+            ),
+            (
+                r#"{ food: { feeds: { "fixture:hunger": 5, health: -1 } } }"#,
+                "`food.feeds.health` can't take health, as -1 would",
+            ),
+            (
+                r#"{ food: { feeds: { health: 0 } } }"#,
+                "`food.feeds.health` must be a number but 0, not 0",
+            ),
+            (
+                r#"{ food: { feeds: { health: 1 }, time: -1 } }"#,
+                "`food.time` must be 0 or more, not -1",
+            ),
+        ] {
+            let content = content(&[("items/pie.json5", text)]);
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{text}: {:#?}",
+                content.errors
+            );
+            assert!(content.item("test:pie").is_none());
+        }
     }
 
     #[test]

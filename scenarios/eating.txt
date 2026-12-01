@@ -1,0 +1,22 @@
+# Food: the test mods' ration (`food` in its item file) is eaten by
+# holding right click for its 1.5 seconds, which feeds hunger 30.
+# Run: cargo headless scenarios/eating.txt
+mods test-mods                   # the engine's test content
+camera 41.5 102.62 41.5 0 -20    # on the platform
+wait 5
+fill 36 100 36 46 100 46 stone   # a platform in the air, its top at 101
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 60
+give ration 3
+hotbar 2 ration
+stat hunger 40
+wait 2
+screenshot target/scenarios/eating/0-hungry.png
+wait 1
+hold MouseRight 100              # eat one
+wait 10
+stat hunger                      # about 70
+screenshot target/scenarios/eating/1-fed.png

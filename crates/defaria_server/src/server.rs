@@ -39,7 +39,7 @@ use defaria_core::{
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
     streaming::{StreamingSettings, StreamingStatus},
-    use_action::{Use, UseAction, UseStep},
+    use_action::{HoldingUse, Use, UseAction, UseStep},
     world::{Chunk, ChunkCoord, ChunkMap, Voxels},
 };
 
@@ -274,12 +274,14 @@ fn apply_intents(
     mut players: Query<(
         &Connection,
         Option<&mut Mining>,
+        Option<&mut HoldingUse>,
         Option<&mut Hotbar>,
         Option<&mut ActiveSlot>,
         Option<&mut GameMode>,
     )>,
 ) {
-    for (connection, mut mining, mut hotbar, mut active, mut mode) in &mut players {
+    for (connection, mut mining, mut holding_use, mut hotbar, mut active, mut mode) in &mut players
+    {
         for message in &connection.inbox {
             match message {
                 ClientMessage::Mining(holding) => {
@@ -287,6 +289,11 @@ fn apply_intents(
                         && mining.holding != *holding
                     {
                         mining.holding = *holding;
+                    }
+                }
+                ClientMessage::HoldingUse(holding) => {
+                    if let Some(holding_use) = &mut holding_use {
+                        holding_use.set_if_neq(HoldingUse(*holding));
                     }
                 }
                 ClientMessage::Hotbar(new) => {

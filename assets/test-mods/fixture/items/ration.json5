@@ -1,0 +1,10 @@
+// Food: holding right click with it in hand eats one, which feeds hunger
+// (see `food` in docs/modding.md). It borrows the mushroom's icon.
+{
+  name: "Ration",
+  texture: "mushroom",
+  food: { feeds: { hunger: 30 }, time: 1.5 },
+  hardness: 0.5,
+  weight: 0.2,
+  category: "natural",
+}

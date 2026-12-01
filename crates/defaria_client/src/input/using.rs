@@ -12,7 +12,7 @@ use defaria_core::{
     block_edit::crosshair_target,
     content::Content,
     player::{Eyes, LocalPlayer},
-    use_action::{Use, UseAction, UseStep, UseSystems},
+    use_action::{HoldingUse, Use, UseAction, UseStep, UseSystems},
     world::Voxels,
 };
 
@@ -32,12 +32,23 @@ impl Plugin for UseInputPlugin {
                 .after(HotbarInput)
                 .before_ignore_deferred(FlyCameraSystems),
         )
-        .add_systems(Update, read_use.run_if(playing).in_set(UseStep::Input));
+        .add_systems(
+            Update,
+            (read_use.run_if(playing), let_go.run_if(not(playing))).in_set(UseStep::Input),
+        );
+    }
+}
+
+/// With a screen open the use button isn't held, whatever the mouse does,
+/// so eating stops.
+fn let_go(mut players: Query<&mut HoldingUse, With<LocalPlayer>>) {
+    for mut holding in &mut players {
+        holding.set_if_neq(HoldingUse(false));
     }
 }
 
 /// Right click as the local player's use this frame, and no use without
-/// one.
+/// one; and whether it's held.
 fn read_use(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -45,11 +56,13 @@ fn read_use(
     cursor: Option<Single<&CursorOptions, With<PrimaryWindow>>>,
     content: Res<Content>,
     voxels: Voxels,
-    mut players: Query<(Eyes, &mut UseAction), With<LocalPlayer>>,
+    mut players: Query<(Eyes, &mut UseAction, &mut HoldingUse), With<LocalPlayer>>,
 ) {
     let locked = cursor.is_some_and(|cursor| cursor.grab_mode != CursorGrabMode::None);
     let clicked = locked && mouse.just_pressed(MouseButton::Right);
-    for (eyes, mut action) in &mut players {
+    let held = locked && mouse.pressed(MouseButton::Right);
+    for (eyes, mut action, mut holding) in &mut players {
+        holding.set_if_neq(HoldingUse(held));
         let using = clicked.then(|| {
             let eyes = eyes.transform();
             Use {
@@ -91,12 +104,13 @@ mod tests {
         }
     }
 
-    const STEPS: [UseStep; 6] = [
+    const STEPS: [UseStep; 7] = [
         UseStep::Wrench,
         UseStep::Container,
         UseStep::Block,
         UseStep::Screen,
         UseStep::Item,
+        UseStep::Food,
         UseStep::Place,
     ];
 
@@ -195,5 +209,24 @@ mod tests {
             .unwrap()
             .grab_mode = CursorGrabMode::None;
         assert!(frame(&mut app, true, false).is_empty());
+    }
+
+    fn holding(app: &mut App) -> bool {
+        let world = app.world_mut();
+        world.query::<&HoldingUse>().single(world).unwrap().0
+    }
+
+    /// Holding right click is held while playing, and not with a screen
+    /// open, whatever the mouse does, so nothing is eaten behind it.
+    #[test]
+    fn holding_is_let_go_behind_a_screen() {
+        let mut app = app(None);
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(MouseButton::Right);
+        app.update();
+        assert!(holding(&mut app));
+        app.world_mut().spawn(crate::ui::UiScreen);
+        app.update();
+        assert!(!holding(&mut app));
     }
 }

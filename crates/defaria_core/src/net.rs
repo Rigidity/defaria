@@ -61,6 +61,9 @@ pub enum ClientMessage {
     },
     /// Whether the player holds the break button ([`Mining::holding`]).
     Mining(bool),
+    /// Whether the player holds the use button
+    /// ([`HoldingUse`](crate::use_action::HoldingUse)).
+    HoldingUse(bool),
     /// The player's hotbar slots.
     Hotbar(Hotbar),
     /// The hotbar slot in hand.
@@ -837,6 +840,7 @@ mod tests {
                 made_after: 2,
             },
             ClientMessage::Mining(true),
+            ClientMessage::HoldingUse(true),
             ClientMessage::ToggleGameMode,
             ClientMessage::Respawn,
             ClientMessage::Paused(true),

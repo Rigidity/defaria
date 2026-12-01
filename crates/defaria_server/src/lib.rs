@@ -16,6 +16,7 @@ pub mod day;
 pub mod fluid;
 pub mod fluid_container;
 pub mod fluid_network;
+pub mod food;
 pub mod game_mode;
 pub mod inventory;
 pub mod light;
