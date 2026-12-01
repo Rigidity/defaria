@@ -175,16 +175,36 @@ fn jumping_makes_a_player_hungry() {
             .unwrap()
             .value
     };
-    run_more(&mut app, "wait 120");
-    let idle = 50.0 - hunger(&mut app);
-    assert!((0.05..=0.15).contains(&idle), "standing: {idle}");
+    // Stats tick once a second, counted from when the server started, so
+    // where the ticks fall depends on how long the world took to load.
+    // Step to just after one, then half a second on, so each wait below
+    // starts and ends about half a second from a tick: each holds a
+    // known number of ticks, and none falls on its last frame, which the
+    // client would only hear of the frame after.
+    let start = hunger(&mut app);
+    let mut steps = 0;
+    while hunger(&mut app) == start {
+        // Two frames a step: the one `wait` is read on, and the one waited.
+        steps += 1;
+        assert!(steps <= 35, "no stat tick in {steps} steps");
+        run_more(&mut app, "wait 1");
+    }
+    run_more(&mut app, "wait 30");
+
+    // Standing for two seconds: two ticks of 0.05.
     let before = hunger(&mut app);
-    run_more(&mut app, "hold Space 120\nwait 70");
-    let jumping = before - hunger(&mut app);
-    // At least two jumps' worth (0.15 each) beside the 0.1 standing.
-    assert!(jumping >= idle + 0.3 - 1e-3, "jumping: {jumping}");
-    // Each jump once: about four in two seconds, not one a step.
-    assert!(jumping <= idle + 6.0 * 0.15, "jumping: {jumping}");
+    run_more(&mut app, "wait 120");
+    let idle = before - hunger(&mut app);
+    assert!((idle - 0.1).abs() < 1e-3, "standing: {idle}");
+    // Jumping for two seconds, then a second more for the last jump's
+    // tick: three ticks of standing, and 0.15 a jump.
+    let before = hunger(&mut app);
+    run_more(&mut app, "hold Space 120\nwait 60");
+    let jumps = (before - hunger(&mut app) - 0.15) / 0.15;
+    // At least two jumps, each counted once: about four in two seconds,
+    // not one a step.
+    assert!((2.0 - 1e-2..=6.0 + 1e-2).contains(&jumps), "jumps: {jumps}");
+    assert!((jumps - jumps.round()).abs() < 1e-2, "jumps: {jumps}");
     let mut players = app
         .world_mut()
         .query_filtered::<&Stats, With<LocalPlayer>>();
