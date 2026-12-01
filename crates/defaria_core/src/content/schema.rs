@@ -55,7 +55,7 @@ pub struct Manifest {
 
 /// `cracks/<name>.json5`: the images drawn on a block being mined, which
 /// a planet picks by id.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct CracksDef {
     /// Image ids, from a hairline crack to one about to break.
@@ -1278,7 +1278,7 @@ pub struct PlanetDef {
 }
 
 /// One of a planet's `features`: what it places and where.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlacedFeatureDef {
     /// A feature's id (`features/`), or for a `cells` placement a list of
@@ -1296,7 +1296,7 @@ pub enum FeatureChoiceDef {
 }
 
 /// Where a planet places a feature.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum PlacementDef {
     /// On top of the ground, in a share of its columns: a `block`
@@ -1321,7 +1321,7 @@ pub struct StructuresPlacementDef {
 }
 
 /// A `surface` placement.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SurfaceDef {
     /// The share of the top's columns it's placed on, 0 to 1, to a
@@ -2274,6 +2274,8 @@ schema_forms! {
         ];
     SupportsDef => "What a block stands on: a matcher of blocks, or a rule `{ side, blocks, solid }`.":
         |g| [g.subschema_for::<MatcherDef>(), g.subschema_for::<SupportMap>()];
+    FeatureChoiceDef => "What a placement places: a feature's id, or for `cells` a list of features each with the range of the kinds noise it grows in.":
+        |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<GrowDef>>()];
     CountDef => "How many: a number, or `[min, max]` for one picked between them.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<(u32, u32)>()];
     MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs }`.":
