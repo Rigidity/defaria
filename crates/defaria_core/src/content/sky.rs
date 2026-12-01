@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 
-use super::schema::{MoonDef, SkyBodyDef, SkyDef, StarsDef};
+use super::schema::{MoonDef, SkyDef, StarsDef};
 use crate::network::TICKS_PER_SECOND;
 
 /// The longest a day may be, in seconds: about four months.
@@ -18,6 +18,9 @@ pub const STARS_FULL: f32 = 0.01;
 /// The sky's luminance at and above which no stars show: about a
 /// sunset's deep blue, well short of the day's.
 pub const STARS_GONE: f32 = 0.06;
+
+/// The most moons a sky may have.
+pub const MAX_MOONS: usize = 16;
 
 /// The most stars a sky may have.
 pub const MAX_STARS: u32 = 10_000;
@@ -253,10 +256,16 @@ fn bake_bodies(def: &SkyDef) -> Result<SkyBodies, String> {
     if !(0.0..=80.0).contains(&def.tilt) {
         return Err(format!("`sky.tilt` of {}: it's 0 to 80 degrees", def.tilt));
     }
+    if def.moons.len() > MAX_MOONS {
+        return Err(format!(
+            "`sky.moons` has {}: a sky has at most {MAX_MOONS}",
+            def.moons.len()
+        ));
+    }
     let star = def
         .star
         .as_ref()
-        .map(|star| bake_body(star).map_err(|error| format!("`sky.star`: {error}")))
+        .map(|star| body(&star.color, star.size).map_err(|error| format!("`sky.star`: {error}")))
         .transpose()?;
     let moons = def
         .moons
@@ -281,10 +290,6 @@ fn hex_color(text: &str) -> Result<Color, String> {
     Srgba::hex(text)
         .map(Color::from)
         .map_err(|_| format!("`color`: `{text}` isn't a hex color"))
-}
-
-fn bake_body(def: &SkyBodyDef) -> Result<SkyBody, String> {
-    body(&def.color, def.size)
 }
 
 fn body(color: &str, size: f64) -> Result<SkyBody, String> {
@@ -336,7 +341,7 @@ fn bake_stars(def: &StarsDef) -> Result<Stars, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::schema::SkyColorDef;
+    use crate::content::schema::{SkyBodyDef, SkyColorDef};
 
     fn key(time: f64, color: &str, light: &str) -> SkyColorDef {
         SkyColorDef {
@@ -580,6 +585,10 @@ mod tests {
         assert_eq!(
             bodies(0.0, vec![moon(1.0, 0.0), moon(1.0, 2.0)]).unwrap_err(),
             "`sky.moons` 2: `phase` of 2: it's 0 to 1"
+        );
+        assert_eq!(
+            bodies(0.0, vec![moon(1.0, 0.0); MAX_MOONS + 1]).unwrap_err(),
+            "`sky.moons` has 17: a sky has at most 16"
         );
         let mut big = moon(1.0, 0.0);
         big.size = 0.0;

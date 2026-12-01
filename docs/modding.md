@@ -2351,13 +2351,13 @@ period of 1 keeps its place against the star, a little more falls
 behind it day by day. Its `phase` (0 to 1, default 0) is where it is
 when the world's time is 0, as a time of day would put the star: 0.5
 is highest. With no `day`, the moons stay where their phases put them.
-A moon is drawn in front of the star and of the moons before it in the
-list. The stars are scattered over the whole sky the same way every
+A sky has at most 16 moons. A moon is drawn in front of the star and
+of the moons after it in the list. The stars are scattered over the whole sky the same way every
 time, each its own size (half `size` to `size`) and brightness, and
 turn with it once a day; they show as the sky's colour darkens, fully
 in a night's near-black and not at all once it's as light as a
-sunset's deep blue. Discs that have gone wholly below the horizon are
-hidden.
+sunset's deep blue. Everything in the sky sets behind the horizon, at
+eye level, whether or not there's land drawn there to hide it.
 
 ### The land's shape
 

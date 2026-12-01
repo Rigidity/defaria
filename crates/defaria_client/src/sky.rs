@@ -76,6 +76,15 @@ impl SkyClock {
             None => sky.start,
         }
     }
+
+    /// The world's time on a planet with `sky`: as counted, or before
+    /// the server has said, its `start`.
+    pub fn ticks_on(&self, sky: &Sky) -> f64 {
+        match self.heard {
+            Some(_) => self.ticks,
+            None => sky.start_ticks() as f64,
+        }
+    }
 }
 
 /// Puts the client's content on the planet the server says the world is

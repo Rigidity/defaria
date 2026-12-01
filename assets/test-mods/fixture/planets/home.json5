@@ -14,9 +14,10 @@
       { time: 0.7, color: "#87bff2", light: "#ffffff" },
       { time: 0.8, color: "#0a0f24", light: "#505a78" },
     ],
-    // A star overhead at noon, a moon a day behind it and stars at night.
+    // A star overhead at noon, a moon opposite it, overhead at midnight,
+    // and stars at night.
     star: { color: "#fff4d0", size: 8 },
-    moons: [{ color: "#d0d4e0", size: 4, period: 1, phase: 0 }],
+    moons: [{ color: "#d0d4e0", size: 4, period: 1, phase: 0.5 }],
     stars: { count: 500, color: "#ffffff", size: 0.4 },
   },
   ground: {
