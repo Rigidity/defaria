@@ -262,8 +262,7 @@ impl Terrain {
     /// both included, in the order they're placed.
     #[cfg(any(test, feature = "test-support"))]
     pub fn veins(&self, min: IVec2, max: IVec2) -> Vec<PlacedVein> {
-        self.lodes
-            .reaching(min, max, |x, z| self.column_at(x, z).top)
+        self.lodes.reaching(min, max, |x, z| self.top(x, z))
     }
 
     /// The voxel at a world position, worked out on its own, trees,
@@ -474,7 +473,7 @@ impl Terrain {
             return Vec::new();
         }
         self.lodes
-            .reaching(ground.min(), ground.max(), |x, z| self.column_at(x, z).top)
+            .reaching(ground.min(), ground.max(), |x, z| self.top(x, z))
     }
 
     /// Below the result's `full_below`, every chunk of the chunk column
