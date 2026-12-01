@@ -389,6 +389,7 @@ impl Terrain {
         }
         chunk
     }
+
     /// Puts `veins`, reaching into the chunk at `origin` of the chunk
     /// column `plan`, in the blocks they replace there.
     fn put_veins(&self, chunk: &mut Chunk, plan: &Plan, veins: &[PlacedVein], origin: IVec3) {
