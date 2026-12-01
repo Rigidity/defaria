@@ -1,5 +1,5 @@
 //! Right click on scripted blocks and with scripted items, as uses of them
-//! (see `use_action`): a block whose script defines `on_used` is used
+//! (see `use_action`): a block whose script defines `on_use` is used
 //! instead of placing against it (unless the player sneaks with something
 //! in hand), and an item whose script defines `on_use` is used instead of
 //! placed. Each claims the use, so nothing after it acts on it, and sends
@@ -7,7 +7,7 @@
 //! hook on the next tick.
 //!
 //! Using a block is [`UseStep::Block`], after the wrench and before
-//! machine screens (so a scripted machine's `on_used` replaces its
+//! machine screens (so a scripted machine's `on_use` replaces its
 //! screen); using an item is [`UseStep::Item`], after every block use, so
 //! a block that does something when used (a machine's screen) comes
 //! before the item in hand.
@@ -56,7 +56,7 @@ fn view(
     }
 }
 
-/// Uses the block a player uses if its script defines `on_used`,
+/// Uses the block a player uses if its script defines `on_use`,
 /// claiming the use; sneaking with something in hand passes it by, to
 /// place against it.
 pub fn use_scripted_block(

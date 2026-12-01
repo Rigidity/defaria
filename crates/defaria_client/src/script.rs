@@ -10,7 +10,7 @@
 //!   for it (up to [`MAX_HELD_MESSAGES`]; past that the oldest go), so a
 //!   script's `on_join` always comes first.
 //!
-//! The gameplay hooks (`on_used`, `on_tick`, ...) are the server's, and
+//! The gameplay hooks (`on_use`, `on_tick`, ...) are the server's, and
 //! never run here. A client script reads the loaded chunks as the
 //! server's do, but its world is read-only: changing a block is an error
 //! (`script::api::call_read_only`). What it has to change it asks its
@@ -33,12 +33,10 @@ use defaria_core::{
     script::{
         Caller, ScriptRuntime, ScriptRuntimePlugin, ScriptsReloaded, Side,
         api::{ChunkReader, call_read_only},
-        channel::{ON_MESSAGE, Recipient, check, value_to_lua},
+        channel::{Recipient, check, value_to_lua},
+        hook::{ON_JOIN, ON_MESSAGE},
     },
 };
-
-/// The hook a client calls once it has joined a world.
-pub const ON_JOIN: &str = "on_join";
 
 pub struct ClientScriptPlugin;
 

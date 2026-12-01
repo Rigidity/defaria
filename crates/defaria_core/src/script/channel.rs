@@ -29,10 +29,6 @@ use mlua::{Lua, Table, Value};
 use super::{Side, api::from_lua, sandbox::Meter};
 use crate::{block_entity, identity::PlayerId, net::ScriptMessage};
 
-/// The hook each side calls for a message from the other:
-/// `on_message(channel, value, player)`, `player` nil on a client.
-pub const ON_MESSAGE: &str = "on_message";
-
 /// The most a message may take encoded, its mod's id and channel
 /// included, in bytes.
 pub const MAX_MESSAGE_BYTES: usize = 4096;

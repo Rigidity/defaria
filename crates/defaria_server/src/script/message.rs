@@ -36,9 +36,8 @@ use defaria_core::{
     player::{Look, Player, eyes},
     script::{
         Caller, ScriptRuntime,
-        channel::{
-            MESSAGE_BURST, MessageBudget, ON_MESSAGE, Recipient, SERVER_SLACK, check, value_to_lua,
-        },
+        channel::{MESSAGE_BURST, MessageBudget, Recipient, SERVER_SLACK, check, value_to_lua},
+        hook::ON_MESSAGE,
     },
 };
 

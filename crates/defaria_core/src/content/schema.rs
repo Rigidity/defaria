@@ -467,7 +467,7 @@ pub struct BlockDef {
     /// and item slots. A machine has a block entity, which keeps them.
     #[serde(default)]
     pub machine: Option<MachineDef>,
-    /// The script whose hooks run for it (`on_used`, `on_placed`,
+    /// The script whose hooks run for it (`on_use`, `on_placed`,
     /// `on_broken`, `on_neighbour_changed`, `on_random_tick`): a script id,
     /// `"name"` for this mod's `scripts/name.luau`. See `docs/scripting.md`.
     #[serde(default)]

@@ -12,7 +12,7 @@
 //! each step runs only while the use is unclaimed, and claims it
 //! ([`UseAction::claim`]) if it's the step's, so nothing after it acts on
 //! it too. In order, the wrench (an item's action, in
-//! hand), a fluid container in hand, a block's script's `on_used`, a
+//! hand), a fluid container in hand, a block's script's `on_use`, a
 //! machine's screen, an item's script's `on_use`, and last placing the
 //! block in hand.
 
@@ -57,7 +57,7 @@ pub enum UseStep {
     Wrench,
     /// A fluid container in hand (`fluid_container`).
     Container,
-    /// A block whose script has `on_used` (`script::using`).
+    /// A block whose script has `on_use` (`script::using`).
     Block,
     /// A machine's screen opens (`machine::screen`).
     Screen,
@@ -95,7 +95,7 @@ pub struct Use {
     /// any.
     pub target: Option<Hit>,
     /// Shift is held: the player sneaks past what a block does when used
-    /// (a machine's screen, a script's `on_used`) or pours rather than
+    /// (a machine's screen, a script's `on_use`) or pours rather than
     /// takes with a fluid container.
     pub sneak: bool,
 }

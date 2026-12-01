@@ -12,7 +12,7 @@
 //! functions named `on_*`, that the engine calls through
 //! [`ScriptRuntime::call`] with engine state passed in as userdata.
 //!
-//! Each hook belongs to a [`Side`]: the gameplay hooks (`on_used`,
+//! Each hook belongs to a [`Side`]: the gameplay hooks (`on_use`,
 //! `on_tick`, ...) are called only by the server's systems
 //! (`defaria_server::script`), the client's (`on_join`) only by the
 //! client's (`defaria_client::script`), and `on_message` by both, for
@@ -23,6 +23,7 @@
 pub mod api;
 pub mod channel;
 mod error;
+pub mod hook;
 #[cfg(feature = "dev")]
 mod reload;
 mod runtime;

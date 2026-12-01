@@ -1,6 +1,6 @@
 # Scripted blocks: a stone wall with one mossy block at its corner, and
 # three switched lamps in front of it, on a stone platform. Right click
-# on the middle lamp turns it on (its script's `on_used`), without
+# on the middle lamp turns it on (its script's `on_use`), without
 # placing anything against it, and `inspect BlockData` shows it counted
 # the switch. Then random ticks are sped up (`random-ticks`), and the
 # moss creeps over the wall's bare stone (`on_random_tick`), but not onto

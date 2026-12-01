@@ -647,12 +647,12 @@ fn scripted_machine_mods() -> Vec<defaria_core::content::load::ModFiles> {
         ),
         (
             "scripts/box.luau",
-            "function on_used(block, player)\n\tblock.data.used = (block.data.used or 0) + 1\nend\n",
+            "function on_use(block, player)\n\tblock.data.used = (block.data.used or 0) + 1\nend\n",
         ),
     ])
 }
 
-/// Right click on a machine whose script has `on_used` runs the script
+/// Right click on a machine whose script has `on_use` runs the script
 /// instead of opening its screen; with a wrench in hand, the wrench takes
 /// the click and neither happens.
 #[test]
@@ -719,7 +719,7 @@ fn scripted_item_mods() -> Vec<defaria_core::content::load::ModFiles> {
         ),
         (
             "scripts/box.luau",
-            "function on_used(block, player)\n\tblock.data.used = (block.data.used or 0) + 1\nend\n",
+            "function on_use(block, player)\n\tblock.data.used = (block.data.used or 0) + 1\nend\n",
         ),
         (
             "blocks/crate.json5",
@@ -744,7 +744,7 @@ fn scripted_item_mods() -> Vec<defaria_core::content::load::ModFiles> {
 /// An item's `on_use` comes after what the block it's used on does: with
 /// a scripted item that would also place a block, right click on stone
 /// uses the item (and places nothing), on a machine opens its screen, and
-/// on a scripted machine runs the machine's `on_used`.
+/// on a scripted machine runs the machine's `on_use`.
 #[test]
 fn a_scripted_item_comes_after_the_block_it_is_used_on() {
     use defaria_core::script::{ScriptRuntime, ScriptSettings, ScriptSources, Side};

@@ -469,7 +469,7 @@ incremental builds stay cheap.
   size limits. In single player both apps share one `Arc<Content>`.
 - *Scripts on both sides.* Both apps load every `both` mod's `scripts/`
   with the same runtime, so modules are shared. Each hook belongs to a
-  side: today's (`on_used`, `on_placed`, `on_tick`, random ticks, ...)
+  side: today's (`on_use`, `on_placed`, `on_tick`, random ticks, ...)
   run only on the server; client hooks (display effects, screens) come
   as features need them. Each side's API is built from shared read-only
   parts (blocks, light, data) and its own writes; on a client the world
@@ -1790,7 +1790,7 @@ a hook still waiting when the world closes is lost. Past 65,536 waiting,
 new ones are dropped with a warning, as block hooks are, and a hook
 whose machine was broken (or replaced by another) before it ran is
 dropped too, so a new machine never hears of the old one's recipe. In
-every hook of a machine (`on_used` too) the handle is a `MachineRef`,
+every hook of a machine (`on_use` too) the handle is a `MachineRef`,
 which reaches the machine's own parts through the call's world
 function, as block handles do, and only in its own hooks. Every API
 call only moves things, through the components' own methods:
@@ -1909,7 +1909,7 @@ disable its voxel (`Caller::Block`) until another block is placed there.
 Using a scripted block is a step of a right click's use
 (`use_action::UseStep`), as machine screens and the wrench are, claiming
 the use: after the wrench (an item's action in hand wins) and before a
-machine's screen (so a scripted machine's `on_used` replaces its
+machine's screen (so a scripted machine's `on_use` replaces its
 screen); using a scripted item comes after every block use, so a block
 that does something when used (a machine's screen) wins over the item
 in hand.
@@ -2138,7 +2138,7 @@ way.
 tanks, energy and recipe progress, and the player moves items in and
 out. Mods' machines need one without writing UI, and later layers add
 other things right click does on a block (the wrench, #121; scripted
-blocks' `on_used`, #122).
+blocks' `on_use`, #122).
 
 **Decision.** The screen is generated from the `machine` definition: a
 row of slot groups (a recipe machine's inputs, its progress bar and
