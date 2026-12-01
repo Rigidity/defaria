@@ -783,25 +783,50 @@ impl Editor {
         }
         // Every open file's history is renamed too, so undo or redo never
         // brings the old name back, though the file names it no more.
+        let mut schemas: BTreeMap<String, Option<(schemars::Schema, String)>> = BTreeMap::new();
         for (doc_file, doc) in self.docs.iter_mut() {
-            let Some(schema) = Editor::schema_of(doc_file) else {
+            if doc.undo.is_empty() && doc.redo.is_empty() {
+                continue;
+            }
+            let key = format!("{:?}/{}", doc_file.kind(), doc_file.path);
+            let Some((schema, resolve_in)) = schemas
+                .entry(key)
+                .or_insert_with(|| index.reading(doc_file))
+                .as_ref()
+            else {
                 continue;
             };
             for snapshot in doc.undo.iter_mut().chain(doc.redo.iter_mut()) {
                 let found = crate::refs::uses_in(doc_file, Node::root(schema.as_value()), snapshot);
                 for reference in found.iter().rev() {
-                    let names_it = reference.kind == kind
-                        && index.resolve(reference.kind, reference.name(), &doc_file.module)
-                            == crate::refs::Resolved::Found(file.clone());
-                    if names_it {
-                        let text = reference.renamed(new_name, &namespace);
-                        let _ = if reference.key {
-                            snapshot.rename(&reference.path, &text)
-                        } else {
-                            snapshot.set(&reference.path, Json::String(text))
-                        };
+                    // By what it resolves to, as the index files uses: an
+                    // item field naming a block is a use of the block.
+                    let names_it = index.resolve(reference.kind, reference.name(), resolve_in)
+                        == crate::refs::Resolved::Found(file.clone());
+                    if !names_it {
+                        continue;
+                    }
+                    let text = reference.renamed(new_name, &namespace);
+                    if reference.key {
+                        // A key the snapshot has already: the renamed one
+                        // takes its place.
+                        if snapshot.rename(&reference.path, &text).is_err() {
+                            let mut taken = reference.path.clone();
+                            if let Some(Step::Key(last)) = taken.last_mut() {
+                                *last = text.clone();
+                            }
+                            snapshot.remove(&taken);
+                            let _ = snapshot.rename(&reference.path, &text);
+                        }
+                    } else {
+                        let _ = snapshot.set(&reference.path, Json::String(text));
                     }
                 }
+            }
+            // The rename's own rewrite isn't a step to undo: it's in the
+            // history already.
+            if doc.undo.last() == doc.value.as_ref().ok() {
+                doc.undo.pop();
             }
         }
         if self.is_dirty(&renamed) && !touched.contains(&renamed) {
@@ -1063,8 +1088,28 @@ mod tests {
     fn renaming_follows_shaped_blocks() {
         let root = test_mods("rename-shaped");
         let mut editor = Editor::new(Project::scan(&root));
+        // The kit's history names stone in an item field (a block's item),
+        // in a value it no longer has.
+        let kit_file = FileRef::new("fixture", "kits/kit.json5");
+        editor.open(&kit_file).unwrap();
+        editor
+            .set(&parse_path(".hotbar[5].item"), Json::String("stone".into()))
+            .unwrap();
+        editor
+            .set(&parse_path(".hotbar[5].item"), Json::String("log".into()))
+            .unwrap();
+        editor.save(&kit_file).unwrap();
         let stone = FileRef::new("fixture", "blocks/stone.json5");
         editor.rename(&stone, "rock").unwrap();
+        editor.open(&kit_file).unwrap();
+        while editor.undo() {
+            let value = editor.docs[&kit_file].value.clone().unwrap();
+            let text = crate::write::to_json5(&value);
+            assert!(
+                !text.contains("\"stone\"") && !text.contains("(stone)"),
+                "{text}"
+            );
+        }
         let slab = FileRef::new("fixture", "shapes/slab.json5");
         editor.rename(&slab, "half").unwrap();
         let kit = fs::read_to_string(root.join("fixture/kits/kit.json5")).unwrap();
@@ -1188,6 +1233,10 @@ mod tests {
             .unwrap();
         let patch = fs::read_to_string(patcher.join("patches/fixture/blocks/rock.json5")).unwrap();
         assert!(patch.contains("model: \"block\""), "{patch}");
+        // Its history, kept by the editor, doesn't name cube either.
+        let patch_file = FileRef::new("patcher", "patches/fixture/blocks/rock.json5");
+        let history = &editor.docs[&patch_file];
+        assert!(!history.can_undo(), "the rewrite isn't a step of its own");
         let errors = crate::check::check(&editor.project, &[]);
         assert!(errors.is_empty(), "{errors:#?}");
         fs::remove_dir_all(root).unwrap();

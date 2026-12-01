@@ -222,6 +222,22 @@ impl RefIndex {
         index
     }
 
+    /// How `file`'s contents are read for references: with its kind's
+    /// schema, its bare ids its own mod's; or, for another mod's patch,
+    /// with the patched kind's, its bare ids the patched mod's.
+    pub fn reading(&self, file: &FileRef) -> Option<(schemars::Schema, String)> {
+        if file.kind().is_form() {
+            return Some((Editor::schema_of(file)?, file.module.clone()));
+        }
+        let (target, kind, _) = patch_of(&file.path)?;
+        let resolve_in = self
+            .namespaces
+            .iter()
+            .find(|(_, namespace)| **namespace == target)
+            .map_or_else(|| file.module.clone(), |(folder, _)| folder.clone());
+        Some((kind.schema(), resolve_in))
+    }
+
     /// What `text`, a reference to a `kind` in mod folder `module`, names.
     pub fn resolve(&self, kind: RefKind, text: &str, module: &str) -> Resolved {
         // Health is the engine's, not a file's.
