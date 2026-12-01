@@ -11,6 +11,7 @@
 //! server from `defaria_core` and `defaria_server`.
 
 pub mod connecting;
+pub mod content_tools;
 pub mod dedicated;
 mod devtools;
 pub mod headless;

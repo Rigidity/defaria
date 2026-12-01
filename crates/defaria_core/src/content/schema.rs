@@ -4,10 +4,18 @@
 //! Every struct denies unknown fields, so a misspelt key is an error rather
 //! than silently ignored. References to other definitions are plain strings
 //! here; [`super::bake`] resolves them.
+//!
+//! Every type derives `JsonSchema` too, which is what `cargo
+//! content-schema` and the content editor describe the files by
+//! ([`super::DefKind::schema`]); doc comments become the schema's
+//! descriptions. Types read in several forms by hand (`Forms`) say
+//! their schema by hand as well (`schema_forms!`): keep it in step with
+//! what they read.
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData};
 
 use bevy::reflect::Reflect;
+use schemars::JsonSchema;
 
 use crate::block_entity::Value;
 
@@ -20,7 +28,7 @@ use serde::{
 };
 
 /// `mod.json5`, at the root of a mod folder.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     /// The namespace of everything the mod defines: `<id>:<name>`.
@@ -47,7 +55,7 @@ pub struct Manifest {
 
 /// `cracks/<name>.json5`: the images drawn on a block being mined, which
 /// a planet picks by id.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct CracksDef {
     /// Image ids, from a hairline crack to one about to break.
@@ -59,7 +67,9 @@ pub struct CracksDef {
 /// stay with it, and a client's `client` mods with the client. Neither of
 /// those may define anything (`content::load::order` refuses them), so
 /// the block and item states both sides number are the `both` mods'.
-#[derive(Deserialize, serde::Serialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Deserialize, JsonSchema, serde::Serialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum ModSide {
     /// Content and scripts for both sides: sent to every client.
@@ -99,7 +109,7 @@ impl ModSide {
 }
 
 /// `materials/<name>.json5`.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialDef {
     /// Shown in names that use the material, such as "{wood} Log".
@@ -128,7 +138,7 @@ pub struct MaterialDef {
 }
 
 /// `textures/<name>.json5`.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TextureDef {
     /// Bottom first.
@@ -139,7 +149,7 @@ pub struct TextureDef {
 }
 
 /// A texture's `animation`.
-#[derive(Deserialize, Debug, Clone, Copy)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy)]
 #[serde(deny_unknown_fields)]
 pub struct AnimationDef {
     /// Seconds each frame shows for. Needed when an image has frames.
@@ -157,7 +167,7 @@ pub struct AnimationDef {
 /// One grayscale image and what colors it: a material, or a palette given
 /// right here. A material written `$name` is one of the texture's inputs,
 /// which whoever uses the texture fills in.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct LayerDef {
     pub image: String,
@@ -181,7 +191,7 @@ pub enum TextureRef {
     Bound(BoundTexture),
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BoundTexture {
     pub texture: String,
@@ -198,7 +208,7 @@ pub enum PropertyDef {
     Full(Box<PropertySpec>),
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct PropertySpec {
     /// What it's called in tooltips (`Head: Iron`). Left out, its name in
@@ -252,7 +262,7 @@ pub struct PropertySpec {
 }
 
 /// What a `corners` property turns corners by.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CornersDef {
     /// A rule's name, like an id: blocks with the same rule turn corners
@@ -286,7 +296,7 @@ pub struct PlaceDef {
     pub values: Option<BTreeMap<Direction, String>>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 struct PlaceSpec {
     from: PlaceFrom,
@@ -295,7 +305,7 @@ struct PlaceSpec {
 }
 
 /// Where a placed block's direction comes from.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PlaceFrom {
     /// The side of the block you click: placing on top of a block is `up`.
@@ -320,14 +330,14 @@ pub enum Condition {
     Not(NotCondition),
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct NotCondition {
     pub not: OneOrMany,
 }
 
 /// `models/<name>.json5`.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ModelDef {
     /// Texture slots, each with the slot it falls back to (or `null`).
@@ -357,14 +367,14 @@ pub struct ModelDef {
 }
 
 /// A box inside a block, from one corner to the opposite one.
-#[derive(Deserialize, Debug, Clone, Copy)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy)]
 #[serde(deny_unknown_fields)]
 pub struct BoxDef {
     pub from: [f32; 3],
     pub to: [f32; 3],
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct FaceDef {
     /// The slot whose texture the face shows.
@@ -376,7 +386,7 @@ pub struct FaceDef {
     pub vertices: Vec<VertexDef>,
 }
 
-#[derive(Deserialize, Debug, Clone, Copy)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy)]
 #[serde(deny_unknown_fields)]
 pub struct VertexDef {
     pub pos: [f32; 3],
@@ -384,7 +394,9 @@ pub struct VertexDef {
 }
 
 /// A side of a block. Up is +Y, south is +Z and east is +X.
-#[derive(Deserialize, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Deserialize, JsonSchema, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
     Up,
@@ -396,7 +408,7 @@ pub enum Direction {
 }
 
 /// `blocks/<name>.json5`.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BlockDef {
     /// `{property}` is replaced by its value, or its material's name.
@@ -526,7 +538,7 @@ pub struct BlockDef {
 /// `<shape id>(<block id>)` (`defaria:slab(defaria:stone)`), looking and
 /// weighing like it but shaped by the shape's models, with the block's
 /// properties (but those it marks `shaped: false`) and the shape's own.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BlockShapeDef {
     /// `{block}` is the block's own name, and `{property}` works as in a
@@ -555,7 +567,7 @@ pub struct BlockShapeDef {
 /// `item` (a number, or `[min, max]` for a number picked between them),
 /// with these property values and the rest its defaults, `chance` of the
 /// time.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct DropDef {
     pub item: String,
@@ -593,7 +605,7 @@ pub enum SupportsDef {
 
 /// A `support` written as an object: a rule if it has `side`, `blocks`
 /// or `solid`, a matcher's object form otherwise.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 struct SupportMap {
     #[serde(default)]
@@ -706,7 +718,7 @@ pub struct MatchFields {
 
 /// A matcher's object form as written, before it's told apart (by
 /// [`MatcherDef::try_from`]): from a mod file, or a script's table.
-#[derive(Deserialize, Debug, Clone, Default)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct MatcherMap {
     #[serde(default)]
@@ -755,7 +767,7 @@ impl TryFrom<MatcherMap> for MatcherDef {
 }
 
 /// A block's `machine`: what it connects to and what it holds.
-#[derive(Deserialize, Debug, Clone, Default)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct MachineDef {
     /// Its faces that conduits join, each on a network kind with a role.
@@ -801,7 +813,7 @@ pub struct MachineDef {
 }
 
 /// A machine's `pump` or `outlet`: how fast, and which tank.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct FluidMoverDef {
     /// Blocks of fluid a second.
@@ -812,7 +824,7 @@ pub struct FluidMoverDef {
 }
 
 /// A machine's `gauge`: the properties it sets from a tank.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct GaugeDef {
     /// The tank it shows. Left out, the machine's only tank.
@@ -841,7 +853,7 @@ pub struct MachineRecipesDef {
     pub outputs: Option<Vec<String>>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 struct MachineRecipesSpec {
     tags: OneOrMany,
@@ -854,7 +866,7 @@ struct MachineRecipesSpec {
 /// `recipes/<name>.json5`: what a recipe takes and makes, and who makes
 /// it: machines whose `recipes` name one of its tags, and the player, by
 /// hand, for one tagged `hand`.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeDef {
     /// Which machines run it: those whose `recipes` name one of these.
@@ -873,7 +885,7 @@ pub struct RecipeDef {
 
 /// One of a recipe's inputs: some of an item, an amount of a fluid, or
 /// energy.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeInputDef {
     /// For an item: needed, but not used up (a hammer, a mould).
@@ -908,7 +920,7 @@ pub struct RecipeInputDef {
 
 /// One of a recipe's outputs: some of an item, an amount of a fluid, or
 /// energy.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeOutputDef {
     #[serde(default)]
@@ -936,7 +948,7 @@ pub struct RecipeOutputDef {
 }
 
 /// A face, or several, of a machine that conduits of one network kind join.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct PortDef {
     /// Sides (`up`, `north`, ...), which turn with the block's `rotate`,
@@ -963,7 +975,7 @@ pub struct PortDef {
 }
 
 /// A creative machine's endless supply of one item.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct EmitsDef {
     /// The item's id, in its default state.
@@ -974,7 +986,7 @@ pub struct EmitsDef {
 }
 
 /// A machine face as a port names it.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PortFace {
     Up,
@@ -996,7 +1008,7 @@ pub enum PortFace {
 /// What a port does on its network. Each solver takes some of them:
 /// energy `produce`, `consume` and `store`; fluid and item `input`,
 /// `output` and `store`.
-#[derive(Deserialize, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Deserialize, JsonSchema, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum PortRole {
     /// Energy: gives the network energy from its buffer (a generator).
@@ -1050,7 +1062,7 @@ impl PortRole {
 }
 
 /// A machine's energy buffer, in joules, rates in watts.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct EnergyDef {
     /// The most it holds.
@@ -1082,7 +1094,7 @@ fn zero() -> Attribute {
 }
 
 /// One of a machine's fluid tanks.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TankDef {
     /// How much it holds, in blocks of fluid.
@@ -1093,7 +1105,7 @@ pub struct TankDef {
 }
 
 /// A block's block entity: what a new one starts with.
-#[derive(Deserialize, Debug, Clone, Default, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BlockEntityDef {
     /// Plain data to start with, by key: numbers, strings, booleans, lists
@@ -1103,7 +1115,7 @@ pub struct BlockEntityDef {
 }
 
 /// A block's `loads_chunks`: how far around its chunk it keeps loaded.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct LoadsChunksDef {
     /// Chunks from its own: sideways (a circle, as a player's area is),
@@ -1112,7 +1124,7 @@ pub struct LoadsChunksDef {
 }
 
 /// A block's `conduit`: the network kind it carries, and how much.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ConduitDef {
     /// The network kind, such as `"electric"` (`networks/electric.json5`).
@@ -1129,7 +1141,7 @@ pub struct ConduitDef {
 }
 
 /// `networks/<name>.json5`: a kind of network conduits form.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct NetworkDef {
     pub name: String,
@@ -1138,7 +1150,7 @@ pub struct NetworkDef {
 }
 
 /// The engine's network solvers.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Solver {
     /// Energy: producers, consumers and storage (#112).
@@ -1151,7 +1163,7 @@ pub enum Solver {
 
 /// How a fluid flows and what it's like to be in. Amounts are in blocks: 1
 /// is a full block.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FluidDef {
     /// Flow steps a second.
@@ -1181,7 +1193,7 @@ pub struct FluidDef {
 /// `particles/<name>.json5`: a burst of particles, which other content
 /// names to show something happening (a reaction's `particles`). Each
 /// particle is a small square that faces the camera.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ParticlesDef {
     /// How many particles each burst makes, 1 to 64.
@@ -1208,7 +1220,7 @@ pub struct ParticlesDef {
 }
 
 /// `reactions/<name>.json5`: what two fluids do where they meet.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ReactionDef {
     /// The fluid whose voxel is used up whole where they meet.
@@ -1231,7 +1243,7 @@ pub struct ReactionDef {
 
 /// A block state, by its block and the values of the properties it
 /// doesn't leave at their defaults.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StateDef {
     pub block: String,
@@ -1244,7 +1256,7 @@ pub struct StateDef {
 /// `planets/<name>.json5`: a world the terrain generator builds, and how
 /// it looks. Until there's a way between planets, the world is on the
 /// last one loaded.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
     /// The kit a new player starts with here (`kits/`), by id. Left out,
@@ -1266,7 +1278,7 @@ pub struct PlanetDef {
 }
 
 /// One of a planet's `features`: what it places and where.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlacedFeatureDef {
     /// A feature's id (`features/`), or for a `cells` placement a list of
@@ -1284,7 +1296,7 @@ pub enum FeatureChoiceDef {
 }
 
 /// Where a planet places a feature.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum PlacementDef {
     /// On top of the ground, in a share of its columns: a `block`
@@ -1299,7 +1311,7 @@ pub enum PlacementDef {
 
 /// A `structures` placement: the world is split into square cells, each
 /// with at most one structure, wholly inside it.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructuresPlacementDef {
     /// The cells' size, in blocks: at least the widest structure.
@@ -1309,7 +1321,7 @@ pub struct StructuresPlacementDef {
 }
 
 /// A `surface` placement.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SurfaceDef {
     /// The share of the top's columns it's placed on, 0 to 1, to a
@@ -1318,7 +1330,7 @@ pub struct SurfaceDef {
 }
 
 /// A planet's sky, and its days.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SkyDef {
     /// Seconds from one midnight to the next. None: the time stays at
@@ -1335,7 +1347,7 @@ pub struct SkyDef {
 }
 
 /// The sky at one time of day.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SkyColorDef {
     /// 0 to 1, as for `start`.
@@ -1349,7 +1361,7 @@ pub struct SkyColorDef {
 }
 
 /// What a planet's ground is made of, from the top down.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GroundDef {
     /// The top, where it's above the sea and not bare rock.
@@ -1365,7 +1377,7 @@ pub struct GroundDef {
 }
 
 /// A planet's seas: the hollows below a level, filled.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SeaDef {
     /// The fluid block that fills them.
@@ -1380,7 +1392,7 @@ pub struct SeaDef {
 
 /// The shape of a planet's land: the height of the ground in each column,
 /// from noise mapped through splines.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ShapeDef {
     /// The ground's height where all the noise is 0.
@@ -1408,7 +1420,7 @@ pub struct ShapeDef {
 /// A point a spline passes through: `[x, y, slope]`.
 pub type KnotDef = [f32; 3];
 
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HillsDef {
     /// The size of the noise's largest features, in blocks sideways.
@@ -1419,7 +1431,7 @@ pub struct HillsDef {
     pub height: f32,
 }
 
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ContinentsDef {
     /// The size of the noise's largest features, in blocks sideways.
@@ -1432,7 +1444,7 @@ pub struct ContinentsDef {
     pub mountains: Vec<KnotDef>,
 }
 
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ErosionDef {
     /// The size of the noise's largest features, in blocks sideways.
@@ -1443,7 +1455,7 @@ pub struct ErosionDef {
     pub ruggedness: Vec<KnotDef>,
 }
 
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PeaksDef {
     /// The size of the noise's largest features, in blocks sideways.
@@ -1457,7 +1469,7 @@ pub struct PeaksDef {
 
 /// A circle `radius` blocks across from its middle, and an edge `edge`
 /// blocks wide around it that eases out.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RingDef {
     pub radius: f32,
@@ -1469,7 +1481,7 @@ pub struct RingDef {
 /// The world is split into square cells, each growing at most one tree,
 /// with a chance from the forest noise. Which tree it is comes from the
 /// kinds noise plus how high the ground is.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CellsDef {
     /// The cells' size, in blocks.
@@ -1485,7 +1497,7 @@ pub struct CellsDef {
     pub strays: u32,
 }
 
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ForestsDef {
     /// The size of the noise's largest features, in blocks sideways.
@@ -1498,7 +1510,7 @@ pub struct ForestsDef {
 
 /// The pick that chooses a tree: the noise (-1 to 1), plus 1 for each
 /// `altitude` blocks the ground is above the shape's height.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct KindsDef {
     /// The size of the noise's largest features, in blocks sideways.
@@ -1509,7 +1521,7 @@ pub struct KindsDef {
 }
 
 /// A tree that grows where the pick is from `from` (included) to `to`.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GrowDef {
     /// A tree feature.
@@ -1522,7 +1534,7 @@ pub struct GrowDef {
 
 /// `features/<name>.json5`: something the terrain generator puts in the
 /// world, which planets name.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum FeatureDef {
     Tree(TreeDef),
@@ -1533,7 +1545,7 @@ pub enum FeatureDef {
 
 /// A feature that places a structure (`structures/`), standing on the
 /// ground.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructureFeatureDef {
     /// The structure.
@@ -1553,7 +1565,7 @@ fn yes() -> bool {
 /// `structures/<name>.json5`: a box of blocks, as layers of rows of
 /// characters, each naming a block by `key`, with its block entities'
 /// data. The `structure` command saves one from the world.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructureDef {
     /// What each character means: a block state, named as in a save
@@ -1569,7 +1581,7 @@ pub struct StructureDef {
 }
 
 /// A block entity's data in a structure.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructureBlockEntityDef {
     pub at: [i32; 3],
@@ -1578,7 +1590,7 @@ pub struct StructureBlockEntityDef {
 }
 
 /// A block entity part's saved form: what version of it, and its value.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructurePartDef {
     pub version: u32,
@@ -1586,7 +1598,7 @@ pub struct StructurePartDef {
 }
 
 /// A tree: a trunk and a crown of leaves, in one of its forms.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TreeDef {
     /// The trunk, upright.
@@ -1597,7 +1609,7 @@ pub struct TreeDef {
 }
 
 /// One form of a tree.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TreeFormDef {
     /// How likely this form is, against the others'.
@@ -1612,7 +1624,7 @@ pub struct TreeFormDef {
 }
 
 /// A tree's crown.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum CrownDef {
     /// Rounded layers of leaves, each `[y, radius]`: `y` from the top of
@@ -1622,7 +1634,7 @@ pub enum CrownDef {
     Tiers(TiersDef),
 }
 
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TiersDef {
     /// The lowest tier's height above the ground, from the first to the
@@ -1636,7 +1648,7 @@ pub struct TiersDef {
 }
 
 /// What's on top of a tree's trunk.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TopDef {
     /// Nothing more.
@@ -1650,7 +1662,7 @@ pub enum TopDef {
 
 /// `kits/<name>.json5`: what a new player starts with. The last one
 /// loaded is the one they get.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct KitDef {
     /// The hotbar's items, slot 1 first, at most nine, and how many of
@@ -1659,7 +1671,7 @@ pub struct KitDef {
 }
 
 /// Some of an item a kit gives.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct KitItemDef {
     pub item: String,
@@ -1678,7 +1690,7 @@ fn one() -> u32 {
 /// `stats/<name>.json5`: a survival stat every player has beside health
 /// (hunger, say): its most, how it changes over time, what happens when
 /// it runs out, and its bar on the HUD.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StatDef {
     /// What it's called, to show.
@@ -1712,7 +1724,7 @@ pub struct StatDef {
 
 /// How a stat lets health come back: only while it's above `above`,
 /// using `cost` of it for each health.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HealsDef {
     pub above: f32,
@@ -1721,7 +1733,7 @@ pub struct HealsDef {
 
 /// How much a stat changes for what a player does, beside its `rate`:
 /// negative drains it. Each is 0 unless given.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ActivityDef {
     /// Each second sprinting.
@@ -1736,7 +1748,7 @@ pub struct ActivityDef {
 }
 
 /// What eating an item does.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FoodDef {
     /// How much each stat comes back, by stat: `health`, or a stat a mod
@@ -1752,7 +1764,7 @@ fn eating_time() -> f32 {
 }
 
 /// What a stat at none does to the player.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct AtNoneDef {
     /// Health it takes each second.
@@ -1769,7 +1781,7 @@ fn died() -> String {
 
 /// `quests/<name>.json5`: something a player is guided to do, with the
 /// goals that finish it, the quests it follows and what it gives.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct QuestDef {
     /// What it's called, to show.
@@ -1793,7 +1805,7 @@ pub struct QuestDef {
 
 /// One thing a quest asks for: exactly one of `have`, `make`, `place`,
 /// `reach` and `script`.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct GoalDef {
     /// Carry `count` of the items this matcher matches at once.
@@ -1824,7 +1836,7 @@ pub struct GoalDef {
 
 /// Where a `reach` goal asks the player to go: every part given must hold
 /// of their feet, at least one.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ReachDef {
     /// Within `within` blocks of this point.
@@ -1842,7 +1854,7 @@ pub struct ReachDef {
 }
 
 /// The view from inside a fluid.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FluidViewDef {
     /// The fog's color, as `#rrggbb`.
@@ -1855,7 +1867,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct VariantDef {
     /// What each property must be for the variant to apply.
@@ -1880,7 +1892,7 @@ pub struct VariantDef {
 }
 
 /// A model a block state adds to its own, where `when` matches.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct PartDef {
     /// What each property must be for the part to be added, as in a
@@ -1904,7 +1916,7 @@ pub struct PartDef {
 }
 
 /// How a block's faces are drawn.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Render {
     /// Every pixel drawn solid. Its covered sides stop light and hide the
@@ -1936,7 +1948,7 @@ impl OneOrMany {
 
 /// `items/<name>.json5`. An item with the same name as a block replaces
 /// that block's own item, keeping whatever it doesn't set.
-#[derive(Deserialize, Debug, Clone, Default)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ItemDef {
     /// `{property}` is replaced by its value, or its material's name.
@@ -2014,7 +2026,7 @@ pub struct ItemDef {
 
 /// Changes the item states whose properties match `when`: every variant
 /// that matches applies, in order, so a later one wins.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ItemVariantDef {
     /// What each property must be, as in a block's variant.
@@ -2029,7 +2041,7 @@ pub struct ItemVariantDef {
 }
 
 /// `fluid_container` on an item: it holds some of one fluid.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FluidContainerDef {
     /// The most it holds, in blocks of fluid.
@@ -2037,7 +2049,7 @@ pub struct FluidContainerDef {
 }
 
 /// A built-in thing an item does when it's used (right clicked).
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemAction {
     /// Blocks a conduit's face, or opens it again (see `wrench`).
@@ -2046,7 +2058,7 @@ pub enum ItemAction {
 
 /// `categories/<name>.json5`: a heading items are listed under in the
 /// inventory.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct CategoryDef {
     pub name: String,
@@ -2056,7 +2068,7 @@ pub struct CategoryDef {
 }
 
 /// The tool a block wants (see [`BlockDef::tool`]).
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BlockToolDef {
     /// A kind of tool, as items name theirs: `pickaxe`, `axe`, ...
@@ -2068,7 +2080,7 @@ pub struct BlockToolDef {
 }
 
 /// What an item is as a tool (see [`ItemDef::tool`]).
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ItemToolDef {
     /// Its kind, which blocks' `tool.kind` name.
@@ -2091,7 +2103,7 @@ pub enum Attribute {
     Mixed(MixedAttribute),
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct MixedAttribute {
     /// Multiplies the average. Default 1.
@@ -2218,6 +2230,61 @@ deserialize_forms!(
     FeatureChoiceDef,
     CountDef
 );
+
+/// The JSON Schema of a type read in several forms ([`Forms`]): any one of
+/// `forms`. Their doc comments can't reach the schema through a derive, so
+/// each says its own.
+macro_rules! schema_forms {
+    ($($ty:ty => $description:literal: |$generator:ident| [$($form:expr),* $(,)?];)*) => {$(
+        impl JsonSchema for $ty {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($ty).into()
+            }
+
+            fn json_schema($generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({
+                    "description": $description,
+                    "anyOf": [$($form),*],
+                })
+            }
+        }
+    )*};
+}
+
+schema_forms! {
+    TextureRef => "A texture as blocks and items name it: its id, or its id with materials for its `$inputs`.":
+        |g| [g.subschema_for::<String>(), g.subschema_for::<BoundTexture>()];
+    PropertyDef => "A block or item property: a list of values, or the materials it can be. Its default is `default`, or else its first value.":
+        |g| [g.subschema_for::<Vec<String>>(), g.subschema_for::<PropertySpec>()];
+    Condition => "What a variant's `when` asks of one property: a value, any of several, or none of them. A value may be `#tag`, matching every material with that tag.":
+        |g| [g.subschema_for::<OneOrMany>(), g.subschema_for::<NotCondition>()];
+    OneOrMany => "A value or a list of values.":
+        |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<String>>()];
+    Attribute => "A number a block or item works out per state: a number, or a base times a weighted average of one stat of its material properties' materials.":
+        |g| [g.subschema_for::<f32>(), g.subschema_for::<MixedAttribute>()];
+    PlaceDef => "How a property is set when the block is placed: `\"face\"`, `\"look\"` or `\"nearest\"`, or `{ from, values }` to say which value each direction gives.":
+        |g| [g.subschema_for::<PlaceFrom>(), g.subschema_for::<PlaceSpec>()];
+    ConnectionsDef => "What a `connections` property connects by: a rule's name (blocks with the same rule join), or `true` for a conduit, which joins by its network kind and group.":
+        |_g| [schemars::json_schema!({ "type": "string" }), schemars::json_schema!({ "const": true })];
+    MatcherDef => "Which blocks or items: an id or `#tag`, a list of matchers (any of them), `{ not }`, or `{ block, when, materials }` (`item` for items).":
+        |g| [
+            g.subschema_for::<String>(),
+            g.subschema_for::<Vec<MatcherDef>>(),
+            g.subschema_for::<MatcherMap>(),
+        ];
+    SupportsDef => "What a block stands on: a matcher of blocks, or a rule `{ side, blocks, solid }`.":
+        |g| [g.subschema_for::<MatcherDef>(), g.subschema_for::<SupportMap>()];
+    FeatureChoiceDef => "What a placement places: a feature's id, or for `cells` a list of features each with the range of the kinds noise it grows in.":
+        |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<GrowDef>>()];
+    CountDef => "How many: a number, or `[min, max]` for one picked between them.":
+        |g| [g.subschema_for::<u32>(), g.subschema_for::<(u32, u32)>()];
+    MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs }`.":
+        |g| [
+            g.subschema_for::<String>(),
+            g.subschema_for::<Vec<String>>(),
+            g.subschema_for::<MachineRecipesSpec>(),
+        ];
+}
 
 fn seq<'de, T: Deserialize<'de>, A: SeqAccess<'de>>(seq: A) -> Result<T, A::Error> {
     T::deserialize(SeqAccessDeserializer::new(seq))

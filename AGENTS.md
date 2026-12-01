@@ -14,6 +14,8 @@ A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 | Format | `cargo fmt` |
 | Play a scripted scenario, no window | `cargo headless <script> [--mods FOLDER]` |
 | Run a dedicated server, no window | `cargo server [--port N] [--world DIR] [--radius N] [--data DIR] [--mods FOLDER]` |
+| Check a mods folder, no window | `cargo content-check [--mods FOLDER]` |
+| JSON Schema of the mod formats | `cargo content-schema [FOLDER]` |
 | Shipping build | `cargo dist` |
 
 `cargo run`, `cargo play` and `cargo shot` open the game window. They're for
@@ -544,6 +546,10 @@ relative path.
   in the server; drawing, UI and input in the client). Put new features in new modules so parallel work doesn't
   collide. Touch `lib.rs` only to register the plugin.
 - `src/devtools.rs`: CLI flags, windowed screenshot mode and BRP.
+- `src/content_tools.rs`: the `content-check` and `content-schema`
+  subcommands. Which folder of a mod holds which kind of file, and the
+  JSON Schema of each, is `crates/defaria_core/src/content/kind.rs`
+  (`DefKind`), which the loader sorts files by.
 - `src/headless.rs` (and `src/headless/`): headless mode and the scenario
   script runner; the script format is documented at the top of
   `headless.rs`. `script.rs` parses scripts into `Command`s; `runner.rs`

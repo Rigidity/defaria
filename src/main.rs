@@ -15,6 +15,15 @@ use defaria_core::{
 };
 
 fn main() -> AppExit {
+    // `content-check` and `content-schema` are tools, not the game.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = defaria::content_tools::run(&args) {
+        return if code == std::process::ExitCode::SUCCESS {
+            AppExit::Success
+        } else {
+            AppExit::error()
+        };
+    }
     let cli = Cli::from_args(std::env::args().skip(1));
     if cli.server {
         return dedicated::run(dedicated::DedicatedSettings {
