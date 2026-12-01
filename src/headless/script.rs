@@ -15,6 +15,9 @@ pub struct Script {
     /// The folder of `assets/` to load mods from (`mods <folder>`, before
     /// any command), if not `mods`.
     pub mods: Option<String>,
+    /// The planet a new world is put on, by id (`planet <id>`, before
+    /// any command), if not the first loaded.
+    pub planet: Option<String>,
     pub commands: Vec<Command>,
 }
 
@@ -83,7 +86,7 @@ impl Script {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut mods = None;
+        let (mut mods, mut planet) = (None, None);
         let mut commands = Vec::new();
         let mut first = true;
         for (index, line) in text.lines().enumerate() {
@@ -101,12 +104,25 @@ impl Script {
                     return Err(at(format!("`mods` takes one folder of assets/: {line}")));
                 }
                 mods = Some(folder.to_owned());
+            } else if let Some(id) = line.strip_prefix("planet ").map(str::trim) {
+                // The world opens on it before the script starts.
+                if !commands.is_empty() {
+                    return Err(at("`planet` comes before every command".into()));
+                }
+                if id.is_empty() || id.contains(char::is_whitespace) {
+                    return Err(at(format!("`planet` takes one planet's id: {line}")));
+                }
+                planet = Some(id.to_owned());
             } else {
                 parse_line(line, &mut commands).map_err(at)?;
             }
             first = false;
         }
-        Ok(Self { mods, commands })
+        Ok(Self {
+            mods,
+            planet,
+            commands,
+        })
     }
 }
 
@@ -353,6 +369,23 @@ mod tests {
             "wait 1\nmods test-mods",
             "mods a b",
             "mods test-mods\nmods mods",
+        ] {
+            assert!(Script::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// `planet` names the planet a new world is put on, before any
+    /// command.
+    #[test]
+    fn planet_comes_before_the_commands() {
+        let script = Script::parse("mods test-mods\nplanet fixture:masses\nwait 1").unwrap();
+        assert_eq!(script.planet.as_deref(), Some("fixture:masses"));
+        assert_eq!(script.commands, [Command::Wait(1)]);
+        assert_eq!(Script::parse("wait 1").unwrap().planet, None);
+        for bad in [
+            "wait 1\nplanet fixture:masses",
+            "planet a b",
+            "planet fixture:masses\nmods x",
         ] {
             assert!(Script::parse(bad).is_err(), "{bad}");
         }

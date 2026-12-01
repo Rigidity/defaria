@@ -54,6 +54,9 @@ pub struct HeadlessPlugin {
 
 impl Plugin for HeadlessPlugin {
     fn build(&self, app: &mut App) {
+        if let Some(planet) = &self.script.planet {
+            app.insert_resource(defaria_core::save::NewWorldPlanet(planet.clone()));
+        }
         app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME_TIME))
             // New players fly, as scenarios expect (the game's start in
             // survival).

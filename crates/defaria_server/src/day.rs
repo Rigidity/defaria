@@ -99,6 +99,7 @@ fn save_time(
     if let Err(error) = defaria_core::save::save_world_info(
         folder,
         settings.seed,
+        settings.generator,
         &planet.id,
         world_time.ticks,
         sea,
@@ -155,7 +156,7 @@ mod tests {
     /// The fixture's planet, with a day of `seconds` that starts at noon.
     fn content_with_days(seconds: u64) -> Content {
         let mut content = fixture().clone();
-        content.planets.last_mut().unwrap().sky = Sky {
+        content.planets.first_mut().unwrap().sky = Sky {
             day: Some(seconds * u64::from(TICKS_PER_SECOND)),
             start: 0.5,
             colors: vec![SkyColors {
@@ -267,7 +268,7 @@ mod tests {
 
     fn app_without_days() -> App {
         let mut content = content_with_days(60);
-        let sky = &mut content.planets.last_mut().unwrap().sky;
+        let sky = &mut content.planets.first_mut().unwrap().sky;
         sky.day = None;
         sky.start = 0.0;
         app(content)

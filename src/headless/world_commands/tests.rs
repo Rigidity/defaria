@@ -291,6 +291,12 @@ fn every_scenario_parses_and_fills_with_real_blocks() {
             content
         });
         let content = &*content;
+        if let Some(planet) = &script.planet {
+            assert!(
+                content.planets.iter().any(|p| &p.id == planet),
+                "{path:?}: no planet `{planet}` in {folder}"
+            );
+        }
         for command in script.commands {
             let Command::Server { command, .. } = command else {
                 continue;

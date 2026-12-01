@@ -1,0 +1,70 @@
+// The engine's `masses` generator, for alien planets: land in three
+// dimensions, solid deep down and thinning out upwards into floating
+// masses and arches. See "The land's shape" in docs/modding.md.
+{
+  kit: "kit",
+  cracks: "mining",
+  // Days of 20 minutes, starting at noon: the old sky all day, and dark
+  // blue nights.
+  sky: {
+    day: 1200,
+    start: 0.5,
+    colors: [
+      { time: 0.2, color: "#0a0f24", light: "#505a78" },
+      { time: 0.3, color: "#87bff2", light: "#ffffff" },
+      { time: 0.7, color: "#87bff2", light: "#ffffff" },
+      { time: 0.8, color: "#0a0f24", light: "#505a78" },
+    ],
+  },
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
+    soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
+    depth: 3,
+    rock: { block: "stone" },
+    shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
+  },
+  sea: {
+    fluid: { block: "water" },
+    level: 12,
+    // The sea's extent, in columns, for how much what it gives and takes
+    // in moves its level: 4096 by 4096, so a block moved shifts it about
+    // a sixteen-millionth of a block.
+    area: 16777216,
+  },
+  // Each curve's knots are [x, y, slope].
+  shape: {
+    type: "masses",
+    height: 30,
+    noise: { scale: 72, squash: 1.6, octaves: 4 },
+    // Solid below 0, a rolling floor around the sea, then fewer and fewer
+    // masses up to 170, and nothing above.
+    density: [[0, 1.5, 0], [24, 0.5, -0.03], [60, 0, -0.008], [120, -0.45, -0.008], [170, -1.2, 0]],
+  },
+  // What's placed on the land: tufts of grass on its top, and trees.
+  features: [
+    // Tufts of grass on one column of the top in about twelve.
+    { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
+    {
+      feature: [
+        { feature: "oak", from: -0.25, to: 0.3 },
+        { feature: "birch", to: -0.25 },
+        { feature: "spruce", from: 0.3 },
+      ],
+      placement: {
+        type: "cells",
+        cell: 6,
+        // Thick forests, a tree here and there between them.
+        forests: {
+          scale: 160,
+          octaves: 3,
+          chance: [[-0.45, 0, 0], [-0.25, 0.05, 0], [0.05, 0.05, 0], [0.35, 0.85, 0]],
+        },
+        // A meadow where players start.
+        clearing: { radius: 40, edge: 24 },
+        // Birch low down, oak in the middle, spruce up high.
+        kinds: { scale: 300, octaves: 2, altitude: 80 },
+        strays: 8,
+      },
+    },
+  ],
+}

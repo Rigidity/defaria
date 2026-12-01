@@ -4208,29 +4208,77 @@ forests' leaf faces show up in meshing or drawing times or in memory.
 Culling a leaf face against a leaf of the same wood, as translucent
 faces now cull by texture, would remove most of them.
 
-## The terrain is a heightmap, shaped by splines (2026-11-25)
+## Terrain is a density function: a surface with 3D noise around it, or 3D masses (2026-11-25, 2026-12-01)
 
 **Context.** The ground's height in each column comes from
 continentalness, erosion and ridged peaks noise, each mapped through a
 spline as Minecraft's terrain is, with the old rolling hills on top
-(`crates/defaria_server/src/worldgen/shape.rs`). The land near the origin is kept to the old hills.
+(`crates/defaria_server/src/worldgen/shape.rs`). The land near the
+origin is kept to the old hills. Until #327 that height was all there
+was: a heightmap, with no overhangs, arches or floating land, and
+cliffs as steep stairs.
 
-**Decision.** Keep it a heightmap: one height per column, stone below,
-air above.
+**Decision.** A voxel is solid where a density is above 0
+(`crates/defaria_server/src/worldgen/density.rs`), and a planet's
+`shape` picks the generator:
 
-**What's wrong with it.** No overhangs, arches, caves or floating
-islands; cliffs are steep stairs rather than sheer faces. Changing the
-generator changed every chunk not yet saved, so worlds saved before it
-have seams where saved land meets newly generated land (the save format
-doesn't record which generator made a chunk).
+- `land`: the spline surface less the height, so a heightmap where
+  nothing else moves it, plus 3D noise squashed upwards (`overhangs`)
+  as much as the land is rugged, and terraced steps of ledge and sheer
+  cliff (`cliffs`), also as much as it's rugged. The base game's planet
+  uses neither, so it generates voxel for voxel as it did.
+- `masses`: 3D noise plus a curve by height, solid below the curve's
+  first knot and air above its last, for the farther planets.
 
-**What should replace it.** A 3D density function shaped by the same
-splines (density falling off with height above the spline's surface),
-with caves carved from 3D noise, and the generator's version recorded in
-the world's `world.json5` so old worlds keep generating as they did.
+3D noise is sampled every 4 voxels at points fixed in the world and
+blended between (`Lattice`), so a voxel is the same whichever chunk
+asks. The ground's layers go by how deep a voxel is under the air above
+it, so overhangs' undersides are rock and every ledge has its top. Each
+chunk column's ground (heights, tops) and plan (trees, structures) are
+worked out once and kept a while, in caches of a fixed size cleared when
+full; this made the base planet's chunks about 2.5 times quicker to
+generate than the heightmap was.
 
-**When to revisit.** When caves or overhangs are wanted, or before the
-generator changes again for worlds anyone cares about.
+**What's wrong with it.** Trees, structures and the cover's columns go
+by each column's highest solid voxel: trees grow only on the top of the
+highest mass or ledge, never under an overhang or on a lower mass.
+Bare rock is by the column's slope and the rock line, so a grassy
+ledge's underside is rock but a lip of overhang on a grassy slope is
+grassy. `masses` has no bare rock at all. The caches are cleared all at
+once when full. Spans (`Terrain::span`) are conservative by the
+overhangs' depth, so the surface tracker generates a few more chunks to
+read than it needs to on rugged land.
+
+**What should replace it.** Features placed by a surface rule that sees
+every top (ledges, masses), surface rules for rock by the density's
+slope, and an LRU cache, when a planet needs them.
+
+**When to revisit.** With caves (#329), biomes, or a planet whose
+features should grow on lower masses.
+
+## The generator's version is saved with the world (2026-12-01)
+
+**Context.** Changing how planets generate changes every chunk not yet
+saved, so a world saved before the change has seams where saved land
+meets newly generated land.
+
+**Decision.** `world.json5` records the version of the generator that
+made the world (`generator`, `defaria_core::save::GENERATOR`, format 6;
+a world saved before has 1, the heightmap, which version 1 still
+generates). A world made by a newer generator than the build knows is
+played without saving, as a newer format is. The server keeps the
+world's version (`TerrainSettings::generator`).
+
+**What's wrong with it.** There's only version 1, so nothing yet
+generates differently by version: a change to generation must bump
+`GENERATOR` and keep older worlds generating as they did where that's
+a switch (a feature off below the version that added it), or accept
+their seams.
+
+**What should replace it.** Nothing, while switches are cheap. If old
+versions pile up, drop the oldest and say so when such a world opens.
+
+**When to revisit.** When a generator change can't be a switch.
 
 ## The land is loaded down to its surface, and a box around the player (2026-11-24, 2026-12-01)
 

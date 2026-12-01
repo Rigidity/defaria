@@ -2359,7 +2359,8 @@ of, the numbers and curves that shape the land, and where trees grow and
 which; the generator decides how those are put together. A world names
 its planet by id in its `world.json5` (see `docs/world-format.md`),
 picked when it's made: for now always the first planet loaded, the base
-game's, as the new world screen doesn't offer others yet. A mod adding a
+game's, as the new world screen doesn't offer others yet (a headless
+scenario can pick another with `planet <id>`). A mod adding a
 planet doesn't move existing worlds onto it. With no planet, the world
 is air and isn't saved. A planet (or a feature) with a mistake in it is
 reported, naming the field, and left out.
@@ -2398,10 +2399,12 @@ Each block is a block state: a `block` and the values of the
 value is a material id, which can leave out the mod when it's the
 planet's own.
 
-From the top down, a column is: the `top` (or, at and under the sea's
-edge, the `shore`), `depth` blocks of `soil` (or `shore`), then `rock`
-all the way down. Columns high up (`shape.rock_line`) and on cliffs
-(`shape.cliff`) are `rock` to the top. Hollows below `sea.level` fill
+The ground is layered by how deep each voxel is under the air above
+it: the `top` (or, at and under the sea's edge, the `shore`), `depth`
+blocks of `soil` (or `shore`), then `rock` all the way down. So every
+ledge has a top, and the underside of an overhang is `rock`. Ground
+high up (`shape.rock_line`) and on cliffs (`shape.cliff`) is `rock` to
+the top. Hollows below `sea.level` fill
 with `sea.fluid`, which must be a fluid (`fluid` in its block).
 `sea.area` (at least 1) is how many columns of sea the world is taken to
 have: what the sea gives (to a cut breached from it, a pump) and takes
@@ -2510,11 +2513,20 @@ eye level, whether or not there's land drawn there to hide it.
 
 ### The land's shape
 
+A voxel is solid where a density is above 0, and the planet's `shape`
+picks the generator that works it out, by its `type`: `land`, land on
+a surface, with overhangs and sheer cliffs where it's rugged (the base
+game's), or `masses`, land in three dimensions, thinning out upwards
+into floating masses and arches.
+
+#### `land`
+
 The ground's height in each column is the sum of a few noises, each
 mapped through a curve, as in Minecraft:
 
 ```json5
 shape: {
+  type: "land",
   height: 22,                       // where all the noise is 0
   hills: { scale: 80, octaves: 3, height: 36 },  // rolling hills, everywhere
   continents: {
@@ -2551,6 +2563,53 @@ Inside `calm.radius` of the origin the land is `height` and the hills
 alone; the rest fades in over the next `edge` blocks. A ring like this
 (`calm`, and `clearing` below) has a `radius` of 0 or more and an
 `edge` of more than 0.
+
+Where the land is rugged (its `erosion.ruggedness` times its
+`continents.mountains`, and none in the calm land), two more things
+can shape it, each optional and each as much as it's rugged:
+
+```json5
+  // 3D noise moving the ground in or out by up to `depth` blocks:
+  // squashed upwards, it lays out ledges and overhangs.
+  overhangs: { scale: 40, squash: 4, octaves: 3, depth: 20 },
+  // Steps `step` blocks tall: a flat ledge for `ledge` of each, then a
+  // sheer cliff up to the next. Noise `scale` blocks across moves them up
+  // and down, so they don't all line up.
+  cliffs: { step: 14, ledge: 0.8, scale: 160 },
+```
+
+A 3D noise's `squash` is how much smaller its features are upwards than
+sideways, 1/64 to 64. `overhangs.depth` is 0 to 256, `cliffs.step` 1 to
+1024 and `cliffs.ledge` 0 to under 1. With neither, the land is a
+heightmap: one height a column, solid below and air above. The test
+mods' `rugged` planet shows them off (`scenarios/rugged-land.txt`).
+
+#### `masses`
+
+Land in three dimensions: solid where 3D noise (-1 to 1) plus a curve
+by height is above 0.
+
+```json5
+shape: {
+  type: "masses",
+  height: 30,                       // what trees' kinds are picked from
+  noise: { scale: 72, squash: 1.6, octaves: 4 },
+  // Height to what's added to the noise.
+  density: [[0, 1.5, 0], [24, 0.5, -0.03], [60, 0, -0.008], [120, -0.45, -0.008], [170, -1.2, 0]],
+}
+```
+
+Above 1 the land is solid whatever the noise, under -1 air, so the
+`density` curve's first knot's `y` is more than 1 and its last's less
+than -1, each with a slope of 0 or less: solid all the way down, air
+all the way up. The two are at most 4096 blocks apart. Between, where
+the curve is near 0, the noise makes masses, arches and floating land.
+As on `land`, trees and structures stand on the highest top of each
+column, and the cover grows on every top. The test mods' `masses` planet shows it
+(`scenarios/floating-masses.txt`).
+
+The world records the version of the generator that made it (see
+`docs/world-format.md`), so it keeps generating as it did.
 
 ### Trees
 

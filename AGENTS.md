@@ -136,7 +136,8 @@ changes.
    so it plays the test mods (`fixture:` blocks and items), not the base
    game, whose content changes; one that looks at the base game itself
    (its terrain, menus, art) leaves the line out. `--mods <folder>` does
-   the same for any run.
+   the same for any run. A `planet <id>` line after it plays another of
+   the mods' planets (`planet fixture:masses`).
    Commands: `wait`, `press`, `release`, `hold`, `mouse`, `screenshot`,
    `grain` (a texture-noise number for the frame; lower is smoother, and only
    comparable between runs with the same view and art), `inspect`, `fill`

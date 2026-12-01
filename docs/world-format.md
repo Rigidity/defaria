@@ -45,15 +45,22 @@ can't read at all is treated the same way.
 
 ```json5
 {
-  format: 5,          // this file's format
+  format: 6,          // this file's format
   seed: 233808922,    // the terrain's seed
+  generator: 1,       // the version of the terrain generator that made it
   planet: "defaria:home",  // the planet it's on, by id
   time: 52000,        // the world's time, once it's been played
   sea: -184000,       // what the sea holds over what it started with, once it's moved any
 }
 ```
 
-Format 5 names the world's planet, `planet`, picked when it's made: the
+Format 6 records the version of the terrain generator that made the
+world, `generator` (`GENERATOR` in `crates/defaria_core/src/save.rs`):
+the world keeps generating as that version did, so a change to how
+planets generate doesn't leave seams where saved land meets new. A
+world with no `generator` (of an older format) was made by version 1.
+A world made by a newer generator than the build's is played without
+being saved. Format 5 names the world's planet, `planet`, picked when it's made: the
 world is generated, lit and timed by it whatever planets other mods add.
 A world with no `planet` (of an older format) is put on the first planet
 loaded, and keeps it. A world naming a planet no loaded mod has is

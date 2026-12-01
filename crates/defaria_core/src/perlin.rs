@@ -1,7 +1,9 @@
-//! 2D Perlin noise ("improved" Perlin: quintic fade, hashed gradients) plus
-//! fractal Brownian motion built from it. Pure math, no Bevy.
+//! 2D and 3D Perlin noise ("improved" Perlin: quintic fade, hashed
+//! gradients) plus fractal Brownian motion built from it. Pure math, no
+//! Bevy.
 
-/// Seeded 2D Perlin noise. The same seed always gives the same noise.
+/// Seeded 2D and 3D Perlin noise. The same seed always gives the same
+/// noise.
 #[derive(Debug, Clone)]
 pub struct Perlin {
     /// The shuffled permutation of `0..256`, repeated twice so lookups of
@@ -53,6 +55,65 @@ impl Perlin {
         }
         if total > 0.0 { sum / total } else { 0.0 }
     }
+
+    /// 3D noise at `(x, y, z)`, about `[-1, 1]` (a little more at the very
+    /// most). It is exactly 0 on integer lattice points and varies smoothly
+    /// between them, repeating every 256 units.
+    pub fn get3(&self, x: f32, y: f32, z: f32) -> f32 {
+        let (x0, y0, z0) = (x.floor(), y.floor(), z.floor());
+        let (fx, fy, fz) = (x - x0, y - y0, z - z0);
+        let cell = |v: f32| (v as i32 & 255) as usize;
+        let (xi, yi, zi) = (cell(x0), cell(y0), cell(z0));
+        let perm = |i: usize| self.perm[i] as usize;
+        let hash =
+            |dx: usize, dy: usize, dz: usize| self.perm[perm(perm(xi + dx) + yi + dy) + zi + dz];
+        let corner = |dx: usize, dy: usize, dz: usize| {
+            gradient3(
+                hash(dx, dy, dz),
+                fx - dx as f32,
+                fy - dy as f32,
+                fz - dz as f32,
+            )
+        };
+        let (u, v, w) = (fade(fx), fade(fy), fade(fz));
+        let near = lerp(
+            v,
+            lerp(u, corner(0, 0, 0), corner(1, 0, 0)),
+            lerp(u, corner(0, 1, 0), corner(1, 1, 0)),
+        );
+        let far = lerp(
+            v,
+            lerp(u, corner(0, 0, 1), corner(1, 0, 1)),
+            lerp(u, corner(0, 1, 1), corner(1, 1, 1)),
+        );
+        lerp(w, near, far)
+    }
+
+    /// Fractal Brownian motion of [`Self::get3`], as [`Self::fbm`] is of
+    /// [`Self::get`].
+    pub fn fbm3(&self, x: f32, y: f32, z: f32, octaves: u32) -> f32 {
+        let (mut sum, mut total, mut amplitude, mut frequency) = (0.0, 0.0, 1.0, 1.0);
+        for _ in 0..octaves {
+            sum += amplitude * self.get3(x * frequency, y * frequency, z * frequency);
+            total += amplitude;
+            amplitude *= 0.5;
+            frequency *= 2.0;
+        }
+        if total > 0.0 { sum / total } else { 0.0 }
+    }
+}
+
+/// Dot product of the offset with one of the twelve gradients to a cube's
+/// edges' middles (Perlin's "improved" set, four doubled).
+fn gradient3(hash: u8, x: f32, y: f32, z: f32) -> f32 {
+    let h = hash & 15;
+    let u = if h < 8 { x } else { y };
+    let v = match h {
+        0..4 => y,
+        12 | 14 => x,
+        _ => z,
+    };
+    (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
 }
 
 /// Dot product of the offset with one of four diagonal gradients `(±1, ±1)`.
@@ -172,6 +233,44 @@ mod tests {
             differs |= a.get(x, y) != c.get(x, y);
         }
         assert!(differs);
+    }
+
+    /// Points over several cells of 3D noise, negative ones too.
+    fn samples3() -> impl Iterator<Item = (f32, f32, f32)> {
+        (-20..20).flat_map(|i| {
+            (-20..20).flat_map(move |j| {
+                (-6..6).map(move |k| (i as f32 * 0.137, j as f32 * 0.173, k as f32 * 0.311))
+            })
+        })
+    }
+
+    /// 3D noise is 0 on its lattice, in range, varied, continuous and the
+    /// same for the same seed.
+    #[test]
+    fn noise_in_3d() {
+        let (a, b, c) = (Perlin::new(9), Perlin::new(9), Perlin::new(10));
+        for x in -3..3 {
+            for z in -3..3 {
+                assert_eq!(a.get3(x as f32, 1.0, z as f32), 0.0);
+            }
+        }
+        let (mut min, mut max, mut differs) = (f32::MAX, f32::MIN, false);
+        let step = 1e-3;
+        for (x, y, z) in samples3() {
+            let n = a.get3(x, y, z);
+            assert!((-1.1..=1.1).contains(&n), "noise({x}, {y}, {z}) = {n}");
+            let f = a.fbm3(x, y, z, 4);
+            assert!((-1.1..=1.1).contains(&f), "fbm({x}, {y}, {z}) = {f}");
+            for (dx, dy, dz) in [(step, 0.0, 0.0), (0.0, step, 0.0), (0.0, 0.0, step)] {
+                assert!((a.get3(x + dx, y + dy, z + dz) - n).abs() < 6.0 * step);
+            }
+            assert_eq!(n, b.get3(x, y, z));
+            differs |= n != c.get3(x, y, z);
+            (min, max) = (min.min(n), max.max(n));
+        }
+        assert!(differs);
+        assert!(min < -0.4 && max > 0.4, "range was {min}..{max}");
+        assert_eq!(a.get3(1.25, -3.5, 7.75), a.get3(257.25, 252.5, -248.25));
     }
 
     #[test]

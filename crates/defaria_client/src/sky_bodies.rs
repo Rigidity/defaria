@@ -478,7 +478,7 @@ mod tests {
     /// and stars, and no tilt.
     fn content() -> Content {
         let mut content = fixture().clone();
-        let sky = &mut content.planets.last_mut().unwrap().sky;
+        let sky = &mut content.planets.first_mut().unwrap().sky;
         sky.day = Some(100 * u64::from(TICKS_PER_SECOND));
         let disc = |size: f32| SkyBody {
             color: Color::WHITE,
@@ -611,7 +611,7 @@ mod tests {
 
         // A sky without them takes them down, but for the horizon.
         let mut bare = content();
-        bare.planets.last_mut().unwrap().sky.bodies = SkyBodies::default();
+        bare.planets.first_mut().unwrap().sky.bodies = SkyBodies::default();
         app.insert_resource(bare);
         app.update();
         app.update();

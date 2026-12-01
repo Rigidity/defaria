@@ -1,0 +1,14 @@
+# The `masses` generator, for alien planets: the test mods' masses planet,
+# solid deep down and thinning out upwards into floating masses and
+# arches.
+# Run: cargo headless scenarios/floating-masses.txt
+mods test-mods
+planet fixture:masses
+camera 0 120 0 30 -20              # among the masses, looking down over arches
+settle
+timing                             # loading it all
+screenshot target/scenarios/floating-masses/0-arches.png
+wait 1
+camera 40 175 -60 200 -25          # over the highest masses
+settle
+screenshot target/scenarios/floating-masses/1-above.png

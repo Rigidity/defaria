@@ -228,7 +228,7 @@ mod tests {
 
         let mut other = fixture().clone();
         let red = Color::srgb(1.0, 0.0, 0.0);
-        for key in &mut other.planets.last_mut().unwrap().sky.colors {
+        for key in &mut other.planets.first_mut().unwrap().sky.colors {
             key.color = red;
         }
         app.insert_resource(other);
@@ -262,7 +262,7 @@ mod tests {
     /// at noon, starting at sunrise.
     fn days() -> Content {
         let mut content = fixture().clone();
-        content.planets.last_mut().unwrap().sky = Sky {
+        content.planets.first_mut().unwrap().sky = Sky {
             day: Some(100 * u64::from(TICKS_PER_SECOND)),
             start: 0.25,
             colors: vec![
