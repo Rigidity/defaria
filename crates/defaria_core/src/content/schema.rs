@@ -1280,6 +1280,7 @@ pub struct ReactionDef {
     pub uses: f32,
     /// A particle effect (`particles/`) shown where they meet: steam, say.
     #[serde(default)]
+    #[schemars(extend("x-ref" = "particles"))]
     pub particles: Option<String>,
 }
 
