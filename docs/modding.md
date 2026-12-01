@@ -60,7 +60,7 @@ assets/mods/<folder>/
   particles/         bursts of particles other files name: steam
   sounds/            sound effects, and their .ogg files
   features/          things the terrain generator puts in the world: blocks, trees and structures
-  planets/           worlds: their ground, seas, land, sky, and the features they place
+  planets/           worlds: their ground, seas, land, sky, weather, and the features they place
   structures/        saved boxes of blocks that structure features place
   kits/              what a new player starts with
   cracks/            the cracks drawn on a block being mined
@@ -2559,6 +2559,7 @@ is under [Hazards](#hazards).
   kit: "kit",                       // what new players start with (kits/)
   cracks: "mining",                 // the cracks drawn as blocks are mined (cracks/)
   sky: { ... },                     // its days and colours, below
+  weather: { ... },                 // optional: how it rains, below
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
@@ -2691,6 +2692,46 @@ turn with it once a day; they show as the sky's colour darkens, fully
 in a night's near-black and not at all once it's as light as a
 sunset's deep blue. Everything in the sky sets behind the horizon, at
 eye level, whether or not there's land drawn there to hide it.
+
+### Weather
+
+A planet's `weather` says how it rains there; without one it never
+does. Dry spells and rains take turns, each lasting a time picked
+between its two, a rain as hard as a strength picked between
+`strength`'s two:
+
+```json5
+weather: {
+  fluid: { block: "water" },        // the fluid rain is
+  rate: 0.0005,                     // blocks a second on each open column in the heaviest rain, more than 0 to 0.1
+  dry: [1200, 3600],                // a dry spell's length, seconds: from, to (each 1 to 10000000)
+  wet: [180, 600],                  // a rain's length, likewise
+  strength: [0.4, 1],               // how hard a rain falls: from, to (each more than 0, at most 1)
+  gloom: 0.55,                      // optional: how much the heaviest rain greys and darkens the sky, 0 (default) to 1
+}
+```
+
+What the world's weather is now, and when it next changes, is saved
+with it (`docs/world-format.md`); the same world plays the same weather
+every time. Rain falls as real fluid, around each player: drops of
+`fluid`, `rate` times the rain's strength a second on each column under
+open sky, land on whatever's highest in the column (the ground, a roof,
+a puddle), falling through leaves and what nothing collides with (a
+torch, a flower), and flow takes them from there. Drops on the same
+voxel add up; once they're deeper than the fluid's `film` they spread,
+so hollows fill and the water runs downhill, and what stays a film
+dries up as films do, though less the harder it rains (not at all in
+the heaviest). Rain on the sea (full water at its surface) is
+let go. What rain makes is counted: the `fluids` command says it, as
+`made: rained`. While it rains the sky and sky light grey and darken by
+`gloom` times its strength, the star, moons and stars fade behind the
+clouds, and raindrops fall around the camera.
+
+The `weather` server command says the weather (`raining, 0.80 hard, for
+4m 10s`, or `dry for 25m 03s`); `weather rain [<strength> [<seconds>]]`
+makes it rain (1, the hardest, by default) and `weather clear
+[<seconds>]` stops it, each for the seconds given or a time picked from
+the planet's.
 
 ### The land's shape
 

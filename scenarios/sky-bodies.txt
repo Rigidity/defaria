@@ -4,6 +4,7 @@
 # Run: cargo headless scenarios/sky-bodies.txt
 camera 64 70 92 -90 8              # from above the start, looking east
 settle
+weather clear 100000               # dry, whatever the weather would be
 time set 06:20                     # just after sunrise
 wait 2
 screenshot target/scenarios/sky-bodies/0-sunrise.png

@@ -5,7 +5,7 @@
 //! [`Chunk`](defaria_core::world::Chunk)): all of its cell for air, some for a
 //! block that leaves room for it (`fluid_room`, a slab's half), none for a
 //! full block. Flow only moves those amounts between voxels, and
-//! fluid is never made, and only destroyed when a block
+//! fluid is only made by rain ([`rain`]), and only destroyed when a block
 //! is placed into it and nothing around has room for what no longer fits
 //! (see [`fluid_displaced`]), when two fluids react where they meet
 //! (`reactions/` in a mod: lava meeting water turns to stone, which is the
@@ -49,6 +49,7 @@
 pub mod evaporation;
 pub mod flow;
 pub mod quiet;
+pub mod rain;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 
@@ -80,6 +81,9 @@ impl Plugin for FluidPlugin {
             .init_resource::<evaporation::Films>()
             .init_resource::<evaporation::EvaporationSpeed>()
             .register_type::<evaporation::EvaporationSpeed>()
+            .init_resource::<rain::RainSettings>()
+            .register_type::<rain::RainSettings>()
+            .init_resource::<rain::Rainfall>()
             .add_systems(
                 Update,
                 (
@@ -94,7 +98,16 @@ impl Plugin for FluidPlugin {
                 )
                     .chain(),
             )
-            .add_systems(FixedUpdate, (run_flow, evaporation::evaporate).chain());
+            .add_systems(
+                FixedUpdate,
+                (
+                    rain::rain,
+                    rain::wake_rained,
+                    run_flow,
+                    evaporation::evaporate,
+                )
+                    .chain(),
+            );
     }
 }
 
@@ -158,6 +171,9 @@ pub struct FluidStats {
     /// Fluid evaporated since the start, in thousandths of a block (see
     /// [`evaporation`]).
     pub evaporated: u64,
+    /// Fluid rain has made since the start, in thousandths of a block
+    /// (see [`rain`]).
+    pub rained: u64,
     /// Fluid the sea gave since the start (to a cut breached from it,
     /// a pump), and took in (poured into it), in thousandths of a block
     /// (see [`flow::pool`]): moved, not made or lost, since the sea keeps

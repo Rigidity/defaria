@@ -399,6 +399,8 @@ fn execute(
         ServerCommand::Network(pos) => report::network_report(world, pos),
         ServerCommand::Time(None) => crate::day::report(world),
         ServerCommand::Time(Some(time)) => crate::day::set(world, time)?,
+        ServerCommand::Weather(None) => crate::weather::report(world),
+        ServerCommand::Weather(Some((rain, seconds))) => crate::weather::set(world, rain, seconds)?,
         ServerCommand::Save => {
             *world.resource_mut::<SaveNow>() = SaveNow {
                 chunks: true,

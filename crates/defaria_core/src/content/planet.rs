@@ -11,6 +11,7 @@ use bevy::prelude::*;
 
 use super::{
     BlockState, Content, block_state,
+    climate::{Climate, bake_climate},
     feature::{Feature, StructureFeature, Tree, Vein},
     qualify,
     schema::{
@@ -64,6 +65,8 @@ pub struct Planet {
     pub cracks: Option<String>,
     /// Its sky and days.
     pub sky: Sky,
+    /// How it rains; none if it never does.
+    pub weather: Option<Climate>,
     pub ground: Ground,
     pub sea: Sea,
     pub cover: Option<Cover>,
@@ -464,12 +467,27 @@ pub fn bake_planet(
         .transpose()
         .map_err(|error| format!("`cracks`: {error}"))?;
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
+    let weather = def
+        .weather
+        .as_ref()
+        .map(|weather| {
+            let fluid = state("weather.fluid", &weather.fluid)?;
+            if content.state(fluid).fluid.is_none() {
+                return Err(format!(
+                    "`weather.fluid`: block `{}` isn't a fluid",
+                    content.block_of(fluid).id
+                ));
+            }
+            bake_climate(weather, fluid)
+        })
+        .transpose()?;
     Ok(Planet {
         atmosphere,
         id: id.into(),
         kit,
         cracks,
         sky,
+        weather,
         ground,
         sea: Sea {
             fluid,
@@ -1311,7 +1329,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 74 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 84 column 35",
             ),
             (
                 "    { feature",

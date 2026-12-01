@@ -35,6 +35,16 @@
     // a sixteen-millionth of a block.
     area: 16777216,
   },
+  // Long dry spells, so nothing rains on a test unless it says so, and
+  // heavy rain when it does: a hollow fills in a minute or so.
+  weather: {
+    fluid: { block: "water" },
+    rate: 0.005,
+    dry: [3600, 7200],
+    wet: [600, 1200],
+    strength: [1, 1],
+    gloom: 0.5,
+  },
   // Plains, rolling hills everywhere, and away from the start, lowlands,
   // plateaus and mountains. Each curve's knots are [x, y, slope].
   shape: {

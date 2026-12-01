@@ -36,6 +36,7 @@ mod feature;
 pub mod hazard;
 mod kind;
 pub use kind::{DefKind, manifest_schema};
+mod climate;
 mod kit;
 pub mod load;
 mod machine;
@@ -62,6 +63,7 @@ use std::{collections::BTreeMap, ops::Range, path::PathBuf, sync::Arc};
 use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, prelude::*};
 
 pub use bake::MAX_TILES;
+pub use climate::{Climate, overcast};
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
 pub use drops::ItemOutput;

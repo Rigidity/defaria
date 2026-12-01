@@ -20,6 +20,7 @@ use defaria_core::{
     day::{WorldTime, clock},
     net::ServerMessage,
     network::TICKS_PER_SECOND,
+    weather::Weather,
 };
 
 pub struct DayPlugin;
@@ -75,7 +76,8 @@ fn send_planet(content: Res<Content>, mut connections: Query<&mut Connection, Ad
     }
 }
 
-/// Writes the time (and the sea's balance, `fluid::SeaBalance`) to
+/// Writes the time (and the sea's balance, `fluid::SeaBalance`, and the
+/// weather, `weather`) to
 /// `world.json5` whenever the chunks are saved (an autosave, the `save`
 /// command, or the game stopping).
 fn save_time(
@@ -84,6 +86,7 @@ fn save_time(
     settings: Res<TerrainSettings>,
     world_time: Res<WorldTime>,
     sea: Option<Res<SeaBalance>>,
+    weather: Option<Res<Weather>>,
     content: Res<Content>,
 ) {
     if !saving.loaded {
@@ -103,6 +106,7 @@ fn save_time(
         &planet.id,
         world_time.ticks,
         sea,
+        weather.map_or_else(Weather::default, |weather| *weather),
     ) {
         error!("{error}");
     }
@@ -277,7 +281,7 @@ mod tests {
     /// Saving the chunks writes the time and the sea's balance to
     /// `world.json5`, which opens with them again.
     #[test]
-    fn the_time_and_the_sea_are_saved_with_the_world() {
+    fn the_time_the_sea_and_the_weather_are_saved_with_the_world() {
         let folder = temp_folder("day-save");
         // Time stands still, so the numbers are exact.
         let still = || TimeUpdateStrategy::ManualDuration(Duration::ZERO);
@@ -301,6 +305,11 @@ mod tests {
         // And so does stopping.
         app.world_mut().resource_mut::<WorldTime>().ticks = 12_345;
         app.world_mut().resource_mut::<SeaBalance>().0 = -777;
+        let rain = Weather {
+            rain: 0.5,
+            until: Some(20_000),
+        };
+        app.world_mut().insert_resource(rain);
         app.world_mut().write_message(AppExit::Success);
         app.update();
         let info = defaria_core::save::open_world(&folder, 0, "fixture:home").unwrap();
@@ -314,6 +323,7 @@ mod tests {
             .build();
         assert_eq!(app.world().resource::<WorldTime>().ticks, saved);
         assert_eq!(*app.world().resource::<SeaBalance>(), SeaBalance(-777));
+        assert_eq!(*app.world().resource::<Weather>(), rain);
     }
 
     /// A world opens on the planet its `world.json5` names, which the

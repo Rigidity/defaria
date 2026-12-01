@@ -37,8 +37,8 @@
 //!
 //! The game is a client and a server (see `crate::integrated`); the script
 //! drives the client. The commands that set up the world (`fill`, `pour`,
-//! `put`, `hotbar`, `give`, `random-ticks`, `evaporation`, `time set`,
-//! `health <amount>`, `stat <stat> <amount>`, `quest <quest>`) and the `fluids`, `network`, `time`, `health`, `stat`
+//! `put`, `hotbar`, `give`, `random-ticks`, `evaporation`, `time set`, `weather <...>`,
+//! `health <amount>`, `stat <stat> <amount>`, `quest <quest>`) and the `fluids`, `network`, `time`, `weather`, `health`, `stat`
 //! and `quests` reports are server commands
 //! (`defaria_server::command`, the same a player types after `/` in chat
 //! and a dedicated server's console takes): the runner sends each line to
@@ -94,6 +94,7 @@
 //! | `drop <x> <y> <z> <item> [<count>]` | Put `count` (1 by default) of an item (named as for `hotbar`) in the world as a dropped item, the middle of the bottom of its box at that place: it falls, merges with others of its kind nearby, and the player picks it up by coming near. |
 //! | `tp <x> <y> <z>` | Put the player's eyes at a position (at most ten million blocks from the middle on each axis), on the server, flying; the client follows. (`camera` is quicker for setting up a view: it's at once, and turns the player too.) |
 //! | `time [set <when>]` | Print the world's day and time of day (`day 1, 12:00`), or move the world's time on to the next time of day `when` names (`midnight`, `sunrise`, `noon`, `sunset`, a clock's `HH:MM`, or a number from 0 to 1, as in a planet's `sky`) and print it; the sky's colours follow the next frame. A planet with no `day` can't change it, and the run fails. |
+//! | `weather [clear [<seconds>] \| rain [<strength> [<seconds>]]]` | Print the weather (`raining, 0.80 hard, for 4m 10s`, or `dry for 25m 03s`), or make it rain (`strength` more than 0 to 1, 1 by default) or stop, for `seconds` or a time picked from the planet's `weather`, and print it. Rain lands as fluid around the player (see `defaria_server::fluid::rain`), the sky greys and raindrops fall the next frames. A planet with no `weather` can't rain, and the run fails. |
 //! | `health [<amount>]` | Print the player's health (`health 65 of 100`, and `(dead)` if it is), or set it, kept between none and the most; lowering it counts as being hurt, and at none the player dies, as in survival a fall too far does (see `defaria_server::stats`). |
 //! | `stat <stat> [<amount>]` | Print one of the player's stats (`fixture:hunger 40 of 100`), or set it, kept between none and its most: `health`, or a stat a mod defines (`stats/`), by id or, with no mod, the first mod's so named (see `defaria_server::stats`). |
 //! | `quests` | Print the player's open quests, each goal and how far it is (`Gathering (fixture:gather): Have 2 ingots of any metal 0/2, ...`), and how many quests are done (see `defaria_server::quest`). |

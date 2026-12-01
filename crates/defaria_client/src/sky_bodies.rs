@@ -30,7 +30,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::sky::SkyClock;
+use crate::{sky::SkyClock, weather::Clouds};
 use defaria_core::{
     content::{Content, MAX_MOONS, SkyBodies, Stars},
     player::LocalPlayer,
@@ -69,6 +69,7 @@ impl Plugin for SkyBodiesPlugin {
                     shine_the_stars,
                     color_the_horizon,
                     hide_underground,
+                    cloud_the_discs,
                 )
                     .before(TransformSystems::Propagate),
             );
@@ -428,10 +429,11 @@ fn recolor(
 }
 
 /// Brightens the stars as the sky darkens, by steps of 8-bit colour,
-/// and hides them by day.
+/// and hides them by day and behind the rain's clouds.
 fn shine_the_stars(
     content: Res<Content>,
     clock: Res<SkyClock>,
+    clouds: Option<Res<Clouds>>,
     mut stars: Query<(&InTheSky, &mut Visibility, &Children)>,
     patches: Query<&MeshMaterial3d<StandardMaterial>, With<StarPatch>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
@@ -440,7 +442,8 @@ fn shine_the_stars(
         return;
     };
     let sky = &planet.sky;
-    let shine = (sky.starlight(clock.time_of_day(sky)) * 255.0).round() / 255.0;
+    let clear = 1.0 - clouds.map_or(0.0, |clouds| clouds.rain);
+    let shine = (sky.starlight(clock.time_of_day(sky)) * clear * 255.0).round() / 255.0;
     for (body, mut visibility, children) in &mut stars {
         if *body != InTheSky::Stars {
             continue;
@@ -460,6 +463,47 @@ fn shine_the_stars(
                 &material.0,
                 Color::linear_rgb(shine, shine, shine),
             );
+        }
+    }
+}
+
+/// Fades the star and moons behind the rain's clouds, by steps of 8-bit
+/// alpha: blended while they're fading, opaque again once it's clear.
+fn cloud_the_discs(
+    content: Res<Content>,
+    clouds: Option<Res<Clouds>>,
+    discs: Query<(&InTheSky, &MeshMaterial3d<StandardMaterial>)>,
+    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+) {
+    let (Some(planet), Some(materials)) = (content.planet(), materials.as_deref_mut()) else {
+        return;
+    };
+    let rain = clouds.map_or(0.0, |clouds| clouds.rain);
+    let alpha = ((1.0 - rain) * 255.0).round() / 255.0;
+    for (body, material) in &discs {
+        let color = match *body {
+            InTheSky::Star => planet.sky.bodies.star.map(|star| star.color),
+            InTheSky::Moon(i) => planet.sky.bodies.moons.get(i).map(|moon| moon.body.color),
+            InTheSky::Stars | InTheSky::Horizon => None,
+        };
+        let Some(color) = color else {
+            continue;
+        };
+        // Opaque in a clear sky, so it hides the stars behind it; blended
+        // only while it's fading.
+        let alpha_mode = if alpha < 1.0 {
+            AlphaMode::Blend
+        } else {
+            AlphaMode::Opaque
+        };
+        let color = color.with_alpha(alpha);
+        if materials
+            .get(&material.0)
+            .is_some_and(|m| m.base_color != color || m.alpha_mode != alpha_mode)
+            && let Some(mut material) = materials.get_mut(&material.0)
+        {
+            material.base_color = color;
+            material.alpha_mode = alpha_mode;
         }
     }
 }

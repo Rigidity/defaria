@@ -19,9 +19,10 @@ use bevy::prelude::*;
 use crate::{
     net::{FromServer, ReceiveSystems},
     session::GameState,
+    weather::Clouds,
 };
 use defaria_core::{
-    content::{Content, Sky},
+    content::{Content, Sky, overcast},
     day::WorldTime,
     light::SkyLight,
     net::ServerMessage,
@@ -155,13 +156,19 @@ fn forget_the_time(mut clock: ResMut<SkyClock>) {
 fn color_the_sky(
     content: Res<Content>,
     clock: Res<SkyClock>,
+    clouds: Option<Res<Clouds>>,
     mut clear: ResMut<ClearColor>,
     mut light: ResMut<SkyLight>,
 ) {
     let Some(planet) = content.planet() else {
         return;
     };
-    let colors = planet.sky.at(clock.time_of_day(&planet.sky));
+    let mut colors = planet.sky.at(clock.time_of_day(&planet.sky));
+    // Rain greys and darkens the sky, and its light.
+    let gloom = clouds.map_or(0.0, |clouds| clouds.rain)
+        * planet.weather.as_ref().map_or(0.0, |climate| climate.gloom);
+    colors.color = overcast(colors.color, gloom);
+    colors.light = overcast(colors.light, gloom);
     let color = in_steps(colors.color);
     if clear.0 != color {
         clear.0 = color;

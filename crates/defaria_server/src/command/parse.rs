@@ -75,6 +75,9 @@ pub enum ServerCommand {
     Network(IVec3),
     /// Say the world's time, or move it on to a time of day (0 to 1).
     Time(Option<f64>),
+    /// Say the weather, or set how hard it rains (0 for dry) and, if
+    /// given, for how many seconds.
+    Weather(Option<(f32, Option<f64>)>),
     /// Save the world now.
     Save,
     /// Save the world and stop the server.
@@ -98,6 +101,8 @@ pub enum ServerCommand {
 pub const MAX_LOADER_RADIUS: i32 = 8;
 /// The most voxels a box (`fill`'s, `fluids`') may hold: 256 a side.
 pub const MAX_BOX: u64 = 256 * 256 * 256;
+/// The longest `weather` may set the weather for, in seconds.
+pub const MAX_WEATHER_SECONDS: f64 = defaria_core::content::MAX_DAY;
 /// The fastest `evaporation` may make films dry up, times their rate.
 pub const MAX_EVAPORATION: f32 = 1000.0;
 
@@ -123,6 +128,7 @@ drop <x y z> <item> [<count>], \
 random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
 time [set <midnight|sunrise|noon|sunset|HH:MM|0-1>], \
+weather [clear [<seconds>] | rain [<strength 0-1> [<seconds>]]], \
 save, stop, list, say <text>, op <player>, deop <player>, help";
 
 /// The words commands start with, for a scenario's parser to tell its
@@ -146,6 +152,7 @@ pub const NAMES: &[&str] = &[
     "fluids",
     "network",
     "time",
+    "weather",
     "save",
     "stop",
     "list",
@@ -165,6 +172,7 @@ impl ServerCommand {
             ServerCommand::List
                 | ServerCommand::Help
                 | ServerCommand::Time(None)
+                | ServerCommand::Weather(None)
                 | ServerCommand::Health(None)
                 | ServerCommand::Stat { value: None, .. }
                 | ServerCommand::Quests
@@ -403,6 +411,35 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
                 ));
             }
         }),
+        "weather" => {
+            let seconds = |text: &str| match text.parse::<f64>() {
+                Ok(seconds) if seconds > 0.0 && seconds <= MAX_WEATHER_SECONDS => Ok(seconds),
+                _ => Err(format!(
+                    "`{text}` isn't a number of seconds, more than 0 and at most \
+                     {MAX_WEATHER_SECONDS}"
+                )),
+            };
+            let strength = |text: &str| match text.parse::<f32>() {
+                Ok(strength) if strength > 0.0 && strength <= 1.0 => Ok(strength),
+                _ => Err(format!(
+                    "`{text}` isn't a rain's strength, more than 0 and at most 1"
+                )),
+            };
+            ServerCommand::Weather(match args {
+                [] => None,
+                ["clear"] => Some((0.0, None)),
+                ["clear", time] => Some((0.0, Some(seconds(time)?))),
+                ["rain"] => Some((1.0, None)),
+                ["rain", how] => Some((strength(how)?, None)),
+                ["rain", how, time] => Some((strength(how)?, Some(seconds(time)?))),
+                _ => {
+                    return Err(format!(
+                        "`weather` takes nothing, `clear` [seconds] or `rain` [strength \
+                         [seconds]]: {line}"
+                    ));
+                }
+            })
+        }
         "save" => {
             expect(0)?;
             ServerCommand::Save
@@ -608,6 +645,17 @@ mod tests {
             ("time set noon", ServerCommand::Time(Some(0.5))),
             ("time set 18:00", ServerCommand::Time(Some(0.75))),
             ("time set 0.1", ServerCommand::Time(Some(0.1))),
+            ("weather", ServerCommand::Weather(None)),
+            ("weather clear", ServerCommand::Weather(Some((0.0, None)))),
+            (
+                "weather clear 60",
+                ServerCommand::Weather(Some((0.0, Some(60.0)))),
+            ),
+            ("weather rain", ServerCommand::Weather(Some((1.0, None)))),
+            (
+                "weather rain 0.5 30",
+                ServerCommand::Weather(Some((0.5, Some(30.0)))),
+            ),
             ("save", ServerCommand::Save),
             (" / stop ", ServerCommand::Stop),
             ("list", ServerCommand::List),

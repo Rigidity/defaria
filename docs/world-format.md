@@ -45,14 +45,20 @@ can't read at all is treated the same way.
 
 ```json5
 {
-  format: 6,          // this file's format
+  format: 7,          // this file's format
   seed: 233808922,    // the terrain's seed
   generator: 1,       // the version of the terrain generator that made it
   planet: "defaria:home",  // the planet it's on, by id
   time: 52000,        // the world's time, once it's been played
   sea: -184000,       // what the sea holds over what it started with, once it's moved any
+  weather: { rain: 0.6, until: 61000 },  // the weather, once it's been played
 }
 ```
+
+Format 7 keeps the weather, `weather`: how hard it's raining, `rain`
+(0 for not at all, up to 1), and the world's time it changes next,
+`until`, if that's been decided (`weather::Weather`). A world without
+it starts dry, and its first dry spell is decided as it's played.
 
 Format 6 records the version of the terrain generator that made the
 world, `generator` (`GENERATOR` in `crates/defaria_core/src/save.rs`;

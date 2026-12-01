@@ -523,6 +523,7 @@ fn take_replies(
                 | ServerCommand::List
                 | ServerCommand::Help
                 | ServerCommand::Time(_)
+                | ServerCommand::Weather(_)
                 | ServerCommand::Health(_)
                 | ServerCommand::Stat { .. }
                 | ServerCommand::Mod { .. }

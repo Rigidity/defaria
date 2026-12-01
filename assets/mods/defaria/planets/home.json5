@@ -36,6 +36,17 @@
     ],
     stars: { count: 900, color: "#e6ebff", size: 0.35 },
   },
+  // Dry spells of 20 minutes to an hour, then rain for 3 to 10 minutes,
+  // light to heavy: at its heaviest about a block of water every quarter
+  // of an hour on each open column, under a grey sky.
+  weather: {
+    fluid: { block: "water" },
+    rate: 0.0005,
+    dry: [1200, 3600],
+    wet: [180, 600],
+    strength: [0.4, 1],
+    gloom: 0.55,
+  },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },

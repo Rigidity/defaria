@@ -187,7 +187,7 @@ changes.
    the hand gives off too) and `light` (a dynamic light anywhere, to
    see its shadows from elsewhere) and `command <line>` (any server
    command, a mod's own too). `fill`, `pour`, `put`, `hotbar`, `give`, `drop`,
-   `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `health`, `stat`, `quests` and `quest` (and `tp`,
+   `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `weather`, `health`, `stat`, `quests` and `quest` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as
    a player typing `/fill ...` would, a failure fails the run, and a
@@ -838,6 +838,17 @@ relative path.
   the server last said and colours the sky and sky light by it;
   `crates/defaria_client/src/sky_bodies.rs` draws the star, moons and
   stars where the time puts them.
+- Weather: `crates/defaria_core/src/weather.rs` is the world's
+  `Weather` (how hard it's raining, and when that changes); a planet's
+  `weather` (`crates/defaria_core/src/content/climate.rs`, a `Climate`)
+  says how it rains there. `crates/defaria_server/src/weather.rs` takes
+  turns of dry spells and rain, saves it in `world.json5`, sends it to
+  clients (`ServerMessage::Weather`) and is the `weather` command;
+  `crates/defaria_server/src/fluid/rain.rs` drops the rain as counted
+  fluid around each player. `crates/defaria_client/src/weather.rs` eases
+  the clouds in and out (`Clouds`), which grey the sky (`sky`) and hide
+  what's in it (`sky_bodies`); `crates/defaria_client/src/rain.rs` draws
+  the raindrops.
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`
