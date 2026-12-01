@@ -156,6 +156,11 @@ impl LightQueue {
         self.removals.iter().all(HashMap::is_empty) && self.additions.iter().all(HashMap::is_empty)
     }
 
+    /// The chunks light is still waiting to spread in.
+    pub fn chunks(&self) -> impl Iterator<Item = IVec3> + '_ {
+        (self.removals.iter().chain(&self.additions)).flat_map(|queue| queue.keys().copied())
+    }
+
     /// Queues the light for a chunk that just loaded, dark: its own light
     /// sources, sky light from outside if the chunk above isn't loaded, and
     /// the light of each loaded neighbour spreading in. `neighbour` gives a

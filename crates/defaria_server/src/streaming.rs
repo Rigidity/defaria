@@ -305,7 +305,7 @@ impl Chunks {
     /// Whether the chunks wanted were last worked out with a loader in
     /// `center`, so [`StreamingStatus`] covers the world around it.
     pub fn plans_around(&self, center: IVec3) -> bool {
-        self.centers.iter().any(|c| c.chunk == center)
+        (self.centers.iter()).any(|c| c.drawn && c.chunk == center)
     }
 
     /// Whether `chunk` is loaded, loading, or loaded and waiting to spawn.
@@ -638,7 +638,8 @@ fn spawn_loaded_chunks(
         );
         spawned.insert(coord);
     }
-    chunks.spawned_this_frame = !spawned.is_empty();
+    // Only what's drawn holds up settling.
+    chunks.spawned_this_frame = spawned.iter().any(|&c| drawn(&chunks.centers, c));
     let candidates: HashSet<IVec3> = spawned.iter().flat_map(|&c| around(c).chain([c])).collect();
     update_completeness(&mut commands, chunks, candidates);
 }
@@ -793,7 +794,7 @@ fn update_status(
     status.settled = !pending
         && chunks.waiting_to_unload == 0
         && !chunks.spawned_this_frame
-        && light.is_none_or(|light| light.is_empty())
+        && light.is_none_or(|light| light.chunks().all(|c| !drawn(c)))
         && centers.iter().any(|center| center.drawn);
 }
 
@@ -1308,29 +1309,28 @@ mod tests {
     }
 
     /// A loader of its own reach far from the player's loads just that
-    /// patch, counted apart as undrawn, and streaming is settled while
-    /// the patch is still waiting to load: only what's drawn is waited
-    /// for.
+    /// patch, counted apart as undrawn, and streaming stays settled
+    /// while the patch loads, spawns and lights: only what's drawn is
+    /// waited for.
     #[test]
     fn a_patch_loads_its_own_reach_undrawn_without_holding_up_settling() {
         let home = IVec3::new(0, 2, 0);
         let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
         let far = IVec3::new(100, 2, -30);
-        // Nothing more loads, so the patch waits for good.
-        app.world_mut()
-            .resource_mut::<StreamingSettings>()
-            .max_loading = 0;
         spawn_patch(&mut app, far);
-        for _ in 0..5 {
+        // Every frame while the patch is queued, loaded, spawned and lit.
+        let mut frames = 0;
+        while !loaded(&app).is_superset(&patch(far)) {
+            finish_loads(app.world_mut());
             app.update();
+            assert!(status(&app).settled, "waited for the patch");
+            frames += 1;
+            assert!(frames < SETTLE_TIMEOUT_FRAMES, "never loaded");
         }
-        assert!(status(&app).settled, "waited for the patch");
-        assert!(loaded(&app).is_disjoint(&patch(far)));
-        app.world_mut()
-            .resource_mut::<StreamingSettings>()
-            .max_loading = 64;
-        load_all(&mut app, &patch(far));
-        settle(&mut app);
+        for _ in 0..3 {
+            app.update();
+            assert!(status(&app).settled, "waited for the patch's light");
+        }
         let all: HashSet<IVec3> = cylinder(home, 0).union(&patch(far)).copied().collect();
         assert_eq!(loaded(&app), all);
         let status = status(&app);
