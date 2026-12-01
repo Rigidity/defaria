@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use bevy::{
-    platform::collections::HashMap,
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
@@ -27,6 +27,9 @@ type Band = Option<(i32, i32)>;
 pub(super) struct Bands {
     known: HashMap<IVec2, Band>,
     tasks: HashMap<IVec2, Task<Band>>,
+    /// Known columns whose land moved again while their band was being
+    /// worked out again: asked once more when that's done.
+    dirty: HashSet<IVec2>,
 }
 
 impl Bands {
@@ -65,7 +68,8 @@ impl Bands {
     ) {
         let pool = AsyncComputeTaskPool::get();
         for column in columns {
-            if self.tasks.len() >= BAND_TASKS {
+            // Bands asked again don't hold up new ones.
+            if self.unknown_tasks() >= BAND_TASKS {
                 return;
             }
             if self.known.contains_key(&column) || self.tasks.contains_key(&column) {
@@ -86,14 +90,28 @@ impl Bands {
         surface: &Arc<SurfaceTracker>,
     ) {
         let pool = AsyncComputeTaskPool::get();
-        for column in columns {
+        let dirty: Vec<IVec2> = self.dirty.drain().collect();
+        for column in columns.into_iter().chain(dirty) {
             if !self.known.contains_key(&column) {
+                continue;
+            }
+            // One at a time: a column whose land moves every frame (water
+            // flowing over it) is asked again once its last answer's in.
+            if self.tasks.contains_key(&column) {
+                self.dirty.insert(column);
                 continue;
             }
             let surface = surface.clone();
             let task = pool.spawn(async move { surface.band(column) });
             self.tasks.insert(column, task);
         }
+    }
+
+    /// How many bands not known yet are being worked out.
+    fn unknown_tasks(&self) -> usize {
+        (self.tasks.keys())
+            .filter(|column| !self.known.contains_key(*column))
+            .count()
     }
 
     /// Takes in the bands worked out since, and says whether any is new
@@ -108,10 +126,15 @@ impl Bands {
             None => true,
         });
         let mut any = false;
+        // What's loaded goes by whole chunks: a band worked out again that
+        // spans the same ones changes nothing.
+        let chunks = |band: Band| {
+            let size = CHUNK_SIZE as i32;
+            band.map(|(low, high)| (low.div_euclid(size), high.div_euclid(size)))
+        };
         for (column, band) in done {
-            // A band worked out again that came out the same changes
-            // nothing.
-            any |= self.known.insert(column, band) != Some(band);
+            let before = self.known.insert(column, band);
+            any |= before.map(chunks) != Some(chunks(band));
         }
         any
     }
@@ -130,6 +153,7 @@ impl Bands {
     pub fn forget(&mut self, keep: impl Fn(IVec2) -> bool) {
         self.known.retain(|&column, _| keep(column));
         self.tasks.retain(|&column, _| keep(column));
+        self.dirty.retain(|&column| keep(column));
     }
 
     /// Blocks until the bands being worked out are done: for tests.
@@ -144,6 +168,47 @@ impl Bands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Columns asked again while their last ask is out wait for it, and
+    /// never hold up columns not known yet; a band that comes back
+    /// spanning the same chunks changes nothing.
+    #[test]
+    fn asking_again_waits_its_turn_and_never_holds_up_new_bands() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let store = Arc::new(crate::save::WorldStore::new(
+            None,
+            defaria_core::content::fixture(),
+        ));
+        let table = Arc::new(defaria_core::light::LightTable::new(
+            defaria_core::content::fixture(),
+        ));
+        let surface = Arc::new(SurfaceTracker::new(store, None, table));
+        let mut bands = Bands::default();
+        let moving: Vec<IVec2> = (0..40).map(|x| IVec2::new(x, 0)).collect();
+        for &column in &moving {
+            bands.known.insert(column, Some((40, 50)));
+        }
+        bands.refresh(moving.clone(), &surface);
+        bands.refresh(moving.clone(), &surface);
+        assert_eq!(bands.tasks.len(), 40, "one each");
+        assert_eq!(bands.dirty.len(), 40);
+        let new: Vec<IVec2> = (0..40).map(|x| IVec2::new(x, 9)).collect();
+        bands.request(new, &surface);
+        assert_eq!(bands.unknown_tasks(), BAND_TASKS);
+        assert!(bands.requesting());
+        bands.finish();
+        // The refreshed ones came back with nothing (no terrain): changed.
+        assert!(bands.collect());
+        bands.refresh([], &surface);
+        assert_eq!(bands.tasks.len(), 40, "the dirty ones asked again");
+        bands.finish();
+        // Nothing again: the same.
+        assert!(!bands.collect());
+        bands.known.insert(IVec2::new(0, 0), Some((40, 41)));
+        bands.refresh([IVec2::new(0, 0)], &surface);
+        bands.finish();
+        assert!(bands.collect(), "40..41 to nothing");
+    }
 
     /// A column's levels take in the bands around it, a chunk beyond each
     /// way, and wait until they're all known.

@@ -615,6 +615,9 @@ fn send_chunks(
         if backlog.room() != usize::MAX && moved {
             candidates.sort_by_key(|&coord| (coord - center).length_squared());
         }
+        // Each once: what's held back and the windows can overlap.
+        let mut seen = HashSet::new();
+        candidates.retain(|&coord| seen.insert(coord));
         let mut candidates = candidates.into_iter();
         while let Some(coord) = candidates.next() {
             if connection.sent.contains(&coord) {

@@ -615,13 +615,13 @@ fn plan_chunks(
     centers.sort_by_key(Center::key);
     centers.dedup();
     let chunks = &mut *chunks;
+    let banded = chunks.bands.collect();
     // Where the land moved (built up or dug down), its bands are asked
     // again.
     if let Some(source) = &source {
         let moved = surface_moved.read().map(|moved| moved.0);
         chunks.bands.refresh(moved, &source.surface);
     }
-    let banded = chunks.bands.collect();
     let moved = centers != chunks.centers;
     if moved {
         chunks.centers = centers;
