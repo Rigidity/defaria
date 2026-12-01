@@ -75,6 +75,15 @@ pub struct PixelState {
     drag: Option<((i32, i32), (i32, i32))>,
 }
 
+impl PixelState {
+    /// Colors the previews of `image` with material `id`'s main palette.
+    pub fn choose_material(&mut self, id: String, image: FileRef) {
+        self.material = Some(id);
+        self.role = None;
+        self.material_for = Some(image);
+    }
+}
+
 impl Default for PixelState {
     fn default() -> Self {
         Self {
@@ -144,6 +153,7 @@ pub fn show(
                 refs,
                 palette.as_ref(),
                 &using,
+                &asset_path,
                 now,
             );
         });
@@ -406,16 +416,14 @@ fn color_of(rgba: [u8; 4], palette: Option<&Palette>) -> [u8; 4] {
     }
 }
 
-/// The palette the previews color the image with.
-/// The material, and its palette's role, that colors the image in the
-/// first texture using it; or the first material, if none does.
-fn default_material(
-    content: &Content,
-    using: &[(&Texture, Vec<Vec<u8>>)],
-) -> (Option<String>, Option<String>) {
-    let palettes = using
-        .iter()
-        .flat_map(|(texture, _)| &texture.layers)
+/// The material, and its palette's role, that colors the image at
+/// `asset_path` in the first texture using it; or the first material, if
+/// none does.
+fn default_material(content: &Content, asset_path: &str) -> (Option<String>, Option<String>) {
+    let palettes = preview::textures_using(content, asset_path)
+        .into_iter()
+        .flat_map(|texture| &texture.layers)
+        .filter(|layer| layer.image == asset_path)
         .map(|layer| layer.palette);
     for palette in palettes {
         for (id, material) in &content.materials {
@@ -430,6 +438,7 @@ fn default_material(
     (content.materials.keys().next().cloned(), None)
 }
 
+/// The palette the previews color the image with.
 fn chosen_palette(content: &Content, state: &PixelState) -> Option<Palette> {
     let material = content.materials.get(state.material.as_ref()?)?;
     Some(match &state.role {
@@ -453,6 +462,7 @@ fn side(
     refs: &RefIndex,
     palette: Option<&Palette>,
     using: &[(&Texture, Vec<Vec<u8>>)],
+    image_path: &str,
     now: f64,
 ) -> Option<FileRef> {
     let Some(content) = content else {
@@ -465,7 +475,7 @@ fn side(
             .as_ref()
             .is_none_or(|id| !content.materials.contains_key(id))
     {
-        (state.material, state.role) = default_material(content, using);
+        (state.material, state.role) = default_material(content, image_path);
         state.material_for = Some(image.file.clone());
     }
     ui.horizontal(|ui| {
@@ -545,4 +555,38 @@ fn side(
         ui.ctx().request_repaint();
     }
     open
+}
+
+#[cfg(test)]
+mod tests {
+    use defaria_core::content::{TEST_MODS_DIR, assets_dir};
+
+    use super::*;
+    use crate::project::Project;
+
+    /// An image a texture colors is shown in that texture's material, or
+    /// the role of it the texture names; one no texture uses in the
+    /// first material.
+    #[test]
+    fn previews_default_to_the_material_a_texture_gives() {
+        let project = Project::scan(&assets_dir().join(TEST_MODS_DIR));
+        let content = crate::check::load(&project, &[]);
+        let layer = content
+            .textures
+            .iter()
+            .flat_map(|texture| &texture.layers)
+            .find(|layer| layer.image.ends_with("log_side.png"))
+            .unwrap();
+        let (material, role) = default_material(&content, &layer.image);
+        let material = &content.materials[&material.unwrap()];
+        let palette = match &role {
+            Some(role) => material.palettes[role],
+            None => material.palette,
+        };
+        assert!(palette == layer.palette);
+        assert_eq!(
+            default_material(&content, "nothing.png").0.as_ref(),
+            content.materials.keys().next()
+        );
+    }
 }

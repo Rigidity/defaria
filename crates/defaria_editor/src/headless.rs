@@ -445,13 +445,14 @@ fn execute(
             }
         }
         Command::Material(id) => {
+            let image = editor.open.clone().ok_or("no image is open")?;
             let mut ui_state = world.resource_mut::<EditorUi>();
             if let Some(content) = ui_state.checker.content()
                 && !content.materials.contains_key(&id)
             {
                 return Err(format!("no material `{id}`"));
             }
-            ui_state.pixels.material = Some(id);
+            ui_state.pixels.choose_material(id, image);
         }
         Command::Rename(name) => {
             let file = editor.open.clone().ok_or("no file is open")?;
