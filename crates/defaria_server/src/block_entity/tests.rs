@@ -317,7 +317,7 @@ fn block_entities_survive_a_restart() {
 
 /// A saved chunk in memory, as the store would read it back.
 fn saved(chunk: &Chunk, names: &StateNames) -> Chunk {
-    decode(&encode(chunk, names), names).unwrap()
+    decode(&encode(chunk, 0, names), names).unwrap().0
 }
 
 fn counter_data(ticks: i64) -> BlockEntityData {
@@ -361,11 +361,11 @@ fn unknown_kinds_are_dropped() {
     let mut chunk = Chunk::default();
     chunk.set_at(pos, counter());
     chunk.set_block_entity_at(pos, counter_data(1));
-    let blob = encode(&chunk, &names);
+    let blob = encode(&chunk, 0, &names);
 
     // Without mod `test`: the block is air, and its data's gone.
     let without = StateNames::new(defaria_core::content::fixture());
-    let loaded = decode(&blob, &without).unwrap();
+    let (loaded, _) = decode(&blob, &without).unwrap();
     assert_eq!(loaded.at(pos), BlockState::AIR);
     assert_eq!(loaded.block_entities().count(), 0);
 
@@ -410,7 +410,7 @@ fn loading_matches_block_entities_to_blocks() {
         );
         chunk.set_block_entity_at(local + IVec3::Z, old_data);
         let store = crate::save::WorldStore::new(Some(&folder), content());
-        store.save(coord.0, saved(&chunk, &names));
+        store.save(coord.0, saved(&chunk, &names), 0);
         store.flush();
     }
     let app = app(Some(&folder), HOME);
@@ -465,7 +465,7 @@ fn what_loading_drops_leaves_the_save() {
         );
         chunk.set_block_entity_at(local + IVec3::Z, gone);
         let store = store();
-        store.save(coord.0, saved(&chunk, &names));
+        store.save(coord.0, saved(&chunk, &names), 0);
         store.flush();
     }
     {
@@ -474,7 +474,7 @@ fn what_loading_drops_leaves_the_save() {
         app.world_mut().write_message(AppExit::Success);
         app.update();
     }
-    let chunk = store().load(coord.0).unwrap();
+    let (chunk, _) = store().load(coord.0).unwrap();
     // The air's block entity is gone, the crate keeps no unreadable part
     // (whether an empty one is written at all is the saver's business),
     // and the counter keeps all but the part no feature adds.
@@ -506,4 +506,34 @@ fn block_entities_are_reflected() {
         let registration = registry.get_with_short_type_path(name).unwrap();
         assert!(registration.data::<ReflectComponent>().is_some(), "{name}");
     }
+}
+
+/// A chunk records the world's time it unloaded at: one that's edited
+/// when it's saved, and one with a block entity even when nothing in it
+/// changed since it was last saved, so its machines can catch up from
+/// when they stopped. It comes back as [`SimulatedUntil`] on the chunk.
+#[test]
+fn chunks_load_with_the_time_they_unloaded_at() {
+    use crate::streaming::SimulatedUntil;
+    use defaria_core::{day::WorldTime, world::ChunkMap};
+
+    let simulated_until = |app: &App| {
+        let coord = ChunkCoord::split(POS).0;
+        let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+        app.world().get::<SimulatedUntil>(entity).copied()
+    };
+    let mut app = app(None, HOME);
+    assert_eq!(simulated_until(&app), None, "never saved");
+    set(&mut app, POS, counter());
+    app.world_mut().resource_mut::<WorldTime>().ticks = 5_000;
+    move_loader(&mut app, AWAY);
+    app.world_mut().resource_mut::<WorldTime>().ticks = 9_000;
+    move_loader(&mut app, HOME);
+    assert_eq!(simulated_until(&app), Some(SimulatedUntil(5_000)));
+
+    // Unedited this time, but it has a block entity: saved again anyway.
+    app.world_mut().resource_mut::<WorldTime>().ticks = 12_000;
+    move_loader(&mut app, AWAY);
+    move_loader(&mut app, HOME);
+    assert_eq!(simulated_until(&app), Some(SimulatedUntil(12_000)));
 }

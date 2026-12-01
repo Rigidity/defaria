@@ -36,8 +36,9 @@ use defaria_core::{content::Content, world::Chunk};
 /// A chunk as the store holds it.
 #[derive(Debug, Clone)]
 enum Stored {
-    /// Saved since the last flush; encoded by the next one.
-    Chunk(Arc<Chunk>),
+    /// Saved since the last flush, with the world's time it was simulated
+    /// until; encoded by the next one.
+    Chunk(Arc<Chunk>, u64),
     Blob(Arc<[u8]>),
 }
 
@@ -166,14 +167,15 @@ impl WorldStore {
         }
     }
 
-    /// The saved chunk, or `None` if it's never been saved (or its save
+    /// The saved chunk and the world's time it was simulated until (when
+    /// it was saved), or `None` if it's never been saved (or its save
     /// can't be read, which is logged).
-    pub fn load(&self, coord: IVec3) -> Option<Chunk> {
+    pub fn load(&self, coord: IVec3) -> Option<(Chunk, u64)> {
         let (region, index) = region::split(coord);
         let region = self.region(region);
         let stored = region.lock().unwrap().chunks.get(&index)?.clone();
         match stored {
-            Stored::Chunk(chunk) => Some((*chunk).clone()),
+            Stored::Chunk(chunk, ticks) => Some(((*chunk).clone(), ticks)),
             Stored::Blob(blob) => match chunk::decode(&blob, &self.names) {
                 Ok(chunk) => Some(chunk),
                 // Its region is read-only (see `read_region`).
@@ -186,12 +188,15 @@ impl WorldStore {
         }
     }
 
-    /// Saves a chunk. It's written out by the next [`WorldStore::flush`].
-    pub fn save(&self, coord: IVec3, chunk: Chunk) {
+    /// Saves a chunk, simulated until `ticks` of the world's time (now).
+    /// It's written out by the next [`WorldStore::flush`].
+    pub fn save(&self, coord: IVec3, chunk: Chunk, ticks: u64) {
         let (region, index) = region::split(coord);
         let region = self.region(region);
         let mut region = region.lock().unwrap();
-        region.chunks.insert(index, Stored::Chunk(Arc::new(chunk)));
+        region
+            .chunks
+            .insert(index, Stored::Chunk(Arc::new(chunk), ticks));
         region.dirty = true;
     }
 
@@ -221,7 +226,7 @@ impl WorldStore {
         region: &Mutex<Region>,
         while_encoding: impl FnOnce(),
     ) -> bool {
-        let unencoded: Vec<(u16, Arc<Chunk>)> = {
+        let unencoded: Vec<(u16, Arc<Chunk>, u64)> = {
             let mut region = region.lock().unwrap();
             if !region.dirty || region.read_only {
                 return false;
@@ -231,7 +236,7 @@ impl WorldStore {
                 .chunks
                 .iter()
                 .filter_map(|(&index, stored)| match stored {
-                    Stored::Chunk(chunk) => Some((index, chunk.clone())),
+                    Stored::Chunk(chunk, ticks) => Some((index, chunk.clone(), *ticks)),
                     Stored::Blob(_) => None,
                 })
                 .collect()
@@ -240,8 +245,8 @@ impl WorldStore {
         // region (on the main thread, and loading tasks) don't wait.
         let encoded: Vec<(u16, Arc<Chunk>, Arc<[u8]>)> = unencoded
             .into_iter()
-            .map(|(index, chunk)| {
-                let blob = chunk::encode(&chunk, &self.names).into();
+            .map(|(index, chunk, ticks)| {
+                let blob = chunk::encode(&chunk, ticks, &self.names).into();
                 (index, chunk, blob)
             })
             .collect();
@@ -250,7 +255,7 @@ impl WorldStore {
             let mut region = region.lock().unwrap();
             for (index, chunk, blob) in encoded {
                 // Unless it was saved again while this was encoding.
-                if let Some(Stored::Chunk(current)) = region.chunks.get(&index)
+                if let Some(Stored::Chunk(current, _)) = region.chunks.get(&index)
                     && Arc::ptr_eq(current, &chunk)
                 {
                     region.chunks.insert(index, Stored::Blob(blob));
@@ -259,8 +264,8 @@ impl WorldStore {
             // What was saved meanwhile (rarely anything) is encoded here;
             // the region is dirty again, so it's written again too.
             for stored in region.chunks.values_mut() {
-                if let Stored::Chunk(chunk) = stored {
-                    *stored = Stored::Blob(chunk::encode(chunk, &self.names).into());
+                if let Stored::Chunk(chunk, ticks) = stored {
+                    *stored = Stored::Blob(chunk::encode(chunk, *ticks, &self.names).into());
                 }
             }
             let Some(dir) = &self.regions_dir else {
@@ -271,7 +276,7 @@ impl WorldStore {
                 .iter()
                 .map(|(&index, stored)| match stored {
                     Stored::Blob(blob) => (index, blob.clone()),
-                    Stored::Chunk(_) => unreachable!("encoded above"),
+                    Stored::Chunk(..) => unreachable!("encoded above"),
                 })
                 .collect();
             (dir.join(region::file_name(coord)), blobs)
@@ -326,37 +331,66 @@ mod tests {
         let folder = temp_folder("survive");
         let store = WorldStore::new(Some(&folder), fixture());
         let (a, b) = (IVec3::new(3, 2, -4), IVec3::new(40, -9, 7));
-        assert_eq!(store.load(a), None);
-        store.save(a, chunk_with(block("lamp")));
-        store.save(b, chunk_with(sand()));
+        assert_eq!(store.load(a).map(|(chunk, _)| chunk), None);
+        store.save(a, chunk_with(block("lamp")), 0);
+        store.save(b, chunk_with(sand()), 0);
         // Unflushed saves are already visible to loads.
-        assert_eq!(store.load(a), Some(chunk_with(block("lamp"))));
+        assert_eq!(
+            store.load(a).map(|(chunk, _)| chunk),
+            Some(chunk_with(block("lamp")))
+        );
         assert_eq!(store.flush(), 2);
         assert_eq!(store.flush(), 0, "nothing new to write");
         assert!(folder.join("regions/r.0.0.-1.dfr").exists());
         assert!(folder.join("regions/r.2.-1.0.dfr").exists());
 
         let reopened = WorldStore::new(Some(&folder), fixture());
-        assert_eq!(reopened.load(a), Some(chunk_with(block("lamp"))));
-        assert_eq!(reopened.load(b), Some(chunk_with(sand())));
-        assert_eq!(reopened.load(IVec3::new(3, 3, -4)), None);
+        assert_eq!(
+            reopened.load(a).map(|(chunk, _)| chunk),
+            Some(chunk_with(block("lamp")))
+        );
+        assert_eq!(
+            reopened.load(b).map(|(chunk, _)| chunk),
+            Some(chunk_with(sand()))
+        );
+        assert_eq!(
+            reopened.load(IVec3::new(3, 3, -4)).map(|(chunk, _)| chunk),
+            None
+        );
 
         // Saving into a region on disk keeps its other chunks.
-        reopened.save(IVec3::new(4, 2, -4), chunk_with(block("soil")));
+        reopened.save(IVec3::new(4, 2, -4), chunk_with(block("soil")), 0);
         reopened.flush();
         let third = WorldStore::new(Some(&folder), fixture());
-        assert_eq!(third.load(a), Some(chunk_with(block("lamp"))));
         assert_eq!(
-            third.load(IVec3::new(4, 2, -4)),
+            third.load(a).map(|(chunk, _)| chunk),
+            Some(chunk_with(block("lamp")))
+        );
+        assert_eq!(
+            third.load(IVec3::new(4, 2, -4)).map(|(chunk, _)| chunk),
             Some(chunk_with(block("soil")))
         );
+    }
+
+    /// A chunk keeps the world's time it was saved at, in memory and on
+    /// disk.
+    #[test]
+    fn chunks_keep_the_time_they_were_saved_at() {
+        let folder = temp_folder("chunk-ticks");
+        let store = WorldStore::new(Some(&folder), fixture());
+        let a = IVec3::new(1, -2, 3);
+        store.save(a, chunk_with(sand()), 1_234_567);
+        assert_eq!(store.load(a).map(|(_, ticks)| ticks), Some(1_234_567));
+        store.flush();
+        let reopened = WorldStore::new(Some(&folder), fixture());
+        assert_eq!(reopened.load(a), Some((chunk_with(sand()), 1_234_567)));
     }
 
     #[test]
     fn regions_nothing_needs_are_forgotten_once_written() {
         let folder = temp_folder("evict");
         let store = WorldStore::new(Some(&folder), fixture());
-        store.save(IVec3::ZERO, chunk_with(block("lamp")));
+        store.save(IVec3::ZERO, chunk_with(block("lamp")), 0);
         store.evict(|_| false);
         assert_eq!(store.regions_held(), 1, "not written yet");
         store.flush();
@@ -364,16 +398,22 @@ mod tests {
         assert_eq!(store.regions_held(), 1, "still in use");
         store.evict(|_| false);
         assert_eq!(store.regions_held(), 0);
-        assert_eq!(store.load(IVec3::ZERO), Some(chunk_with(block("lamp"))));
+        assert_eq!(
+            store.load(IVec3::ZERO).map(|(chunk, _)| chunk),
+            Some(chunk_with(block("lamp")))
+        );
     }
 
     #[test]
     fn a_store_in_memory_keeps_its_saves() {
         let store = WorldStore::new(None, fixture());
-        store.save(IVec3::ONE, chunk_with(block("lamp")));
+        store.save(IVec3::ONE, chunk_with(block("lamp")), 0);
         store.flush();
         store.evict(|_| false);
-        assert_eq!(store.load(IVec3::ONE), Some(chunk_with(block("lamp"))));
+        assert_eq!(
+            store.load(IVec3::ONE).map(|(chunk, _)| chunk),
+            Some(chunk_with(block("lamp")))
+        );
     }
 
     #[test]
@@ -383,12 +423,12 @@ mod tests {
         let path = folder.join("regions/r.0.0.0.dfr");
         std::fs::write(&path, b"garbage").unwrap();
         let store = WorldStore::new(Some(&folder), fixture());
-        assert_eq!(store.load(IVec3::ZERO), None);
+        assert_eq!(store.load(IVec3::ZERO).map(|(chunk, _)| chunk), None);
         assert!(folder.join("regions/r.0.0.0.dfr.broken").exists());
         // Damaged again: the first backup is kept.
         std::fs::write(&path, b"more garbage").unwrap();
         let store = WorldStore::new(Some(&folder), fixture());
-        assert_eq!(store.load(IVec3::ZERO), None);
+        assert_eq!(store.load(IVec3::ZERO).map(|(chunk, _)| chunk), None);
         let first = std::fs::read(folder.join("regions/r.0.0.0.dfr.broken")).unwrap();
         let second = std::fs::read(folder.join("regions/r.0.0.0.dfr.broken.1")).unwrap();
         assert_eq!(
@@ -404,16 +444,22 @@ mod tests {
         let folder = temp_folder("during-flush");
         let store = WorldStore::new(Some(&folder), fixture());
         let coord = IVec3::new(1, 2, 3);
-        store.save(coord, chunk_with(sand()));
+        store.save(coord, chunk_with(sand()), 0);
         let (region_coord, _) = region::split(coord);
         let region = store.region(region_coord);
         assert!(store.flush_region(region_coord, &region, || {
-            store.save(coord, chunk_with(block("lamp")));
+            store.save(coord, chunk_with(block("lamp")), 0);
         }));
-        assert_eq!(store.load(coord), Some(chunk_with(block("lamp"))));
+        assert_eq!(
+            store.load(coord).map(|(chunk, _)| chunk),
+            Some(chunk_with(block("lamp")))
+        );
         store.flush();
         let reopened = WorldStore::new(Some(&folder), fixture());
-        assert_eq!(reopened.load(coord), Some(chunk_with(block("lamp"))));
+        assert_eq!(
+            reopened.load(coord).map(|(chunk, _)| chunk),
+            Some(chunk_with(block("lamp")))
+        );
     }
 
     /// A region saved by a newer version of the game is left alone: it's
@@ -422,7 +468,7 @@ mod tests {
     fn regions_from_a_newer_version_are_never_written() {
         let folder = temp_folder("newer");
         let store = WorldStore::new(Some(&folder), fixture());
-        store.save(IVec3::ZERO, chunk_with(block("lamp")));
+        store.save(IVec3::ZERO, chunk_with(block("lamp")), 0);
         store.flush();
         let path = folder.join("regions/r.0.0.0.dfr");
         let mut newer = std::fs::read(&path).unwrap();
@@ -430,16 +476,22 @@ mod tests {
         std::fs::write(&path, &newer).unwrap();
 
         let store = WorldStore::new(Some(&folder), fixture());
-        assert_eq!(store.load(IVec3::ZERO), None);
-        store.save(IVec3::ZERO, chunk_with(sand()));
-        assert_eq!(store.load(IVec3::ZERO), Some(chunk_with(sand())));
+        assert_eq!(store.load(IVec3::ZERO).map(|(chunk, _)| chunk), None);
+        store.save(IVec3::ZERO, chunk_with(sand()), 0);
+        assert_eq!(
+            store.load(IVec3::ZERO).map(|(chunk, _)| chunk),
+            Some(chunk_with(sand()))
+        );
         assert_eq!(store.flush(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), newer);
         assert!(!folder.join("regions/r.0.0.0.dfr.broken").exists());
         // Saves to it stay in memory: it isn't forgotten while they're there.
         store.evict(|_| false);
         assert_eq!(store.regions_held(), 1);
-        assert_eq!(store.load(IVec3::ZERO), Some(chunk_with(sand())));
+        assert_eq!(
+            store.load(IVec3::ZERO).map(|(chunk, _)| chunk),
+            Some(chunk_with(sand()))
+        );
     }
 
     /// A region file the game isn't allowed to read is left alone too.
@@ -449,7 +501,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let folder = temp_folder("unreadable");
         let store = WorldStore::new(Some(&folder), fixture());
-        store.save(IVec3::ZERO, chunk_with(block("lamp")));
+        store.save(IVec3::ZERO, chunk_with(block("lamp")), 0);
         store.flush();
         let path = folder.join("regions/r.0.0.0.dfr");
         let before = std::fs::read(&path).unwrap();
@@ -459,8 +511,8 @@ mod tests {
         }
 
         let store = WorldStore::new(Some(&folder), fixture());
-        assert_eq!(store.load(IVec3::ZERO), None);
-        store.save(IVec3::ZERO, chunk_with(sand()));
+        assert_eq!(store.load(IVec3::ZERO).map(|(chunk, _)| chunk), None);
+        store.save(IVec3::ZERO, chunk_with(sand()), 0);
         assert_eq!(store.flush(), 0);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -472,8 +524,8 @@ mod tests {
         let folder = temp_folder("newer-chunk");
         let store = WorldStore::new(Some(&folder), fixture());
         let (a, b) = (IVec3::ZERO, IVec3::X);
-        store.save(a, chunk_with(block("lamp")));
-        store.save(b, chunk_with(block("lamp")));
+        store.save(a, chunk_with(block("lamp")), 0);
+        store.save(b, chunk_with(block("lamp")), 0);
         store.flush();
         let path = folder.join("regions/r.0.0.0.dfr");
         let mut chunks = region::decode(&std::fs::read(&path).unwrap()).unwrap();
@@ -482,19 +534,22 @@ mod tests {
         std::fs::write(&path, &newer).unwrap();
 
         let store = WorldStore::new(Some(&folder), fixture());
-        assert_eq!(store.load(b), Some(chunk_with(block("lamp"))));
-        assert_eq!(store.load(a), None);
-        store.save(a, chunk_with(sand()));
+        assert_eq!(
+            store.load(b).map(|(chunk, _)| chunk),
+            Some(chunk_with(block("lamp")))
+        );
+        assert_eq!(store.load(a).map(|(chunk, _)| chunk), None);
+        store.save(a, chunk_with(sand()), 0);
         assert_eq!(store.flush(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), newer);
 
         // Forgotten before anything's saved to it, and read again: still
         // read-only.
         let store = WorldStore::new(Some(&folder), fixture());
-        assert_eq!(store.load(a), None);
+        assert_eq!(store.load(a).map(|(chunk, _)| chunk), None);
         store.evict(|_| false);
         assert_eq!(store.regions_held(), 0);
-        store.save(a, chunk_with(sand()));
+        store.save(a, chunk_with(sand()), 0);
         assert_eq!(store.flush(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), newer);
     }
