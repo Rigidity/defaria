@@ -10,7 +10,7 @@
 use super::{
     BlockState, Content, Direction, FULL_FLUID, Property,
     bake::{Mix, rotation},
-    check_namespace, offset_of, qualify,
+    check_name, check_namespace, offset_of, qualify,
     schema::{Attribute, FilterDef, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
 };
 use crate::content::ItemState;
@@ -637,7 +637,7 @@ fn item_filter(def: &FilterDef, namespace: &str, content: &Content) -> Result<It
     let mut tags = Vec::new();
     for entry in &def.items {
         if let Some(tag) = entry.strip_prefix('#') {
-            check_namespace(tag).map_err(|error| format!("`filter.items`: tag {error}"))?;
+            check_name(tag).map_err(|error| format!("`filter.items`: tag {error}"))?;
             tags.push(tag.to_string());
         } else {
             items.push(

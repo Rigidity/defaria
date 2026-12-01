@@ -1209,7 +1209,7 @@ pub fn check_namespace(id: &str) -> Result<(), String> {
 
 /// Checks the name part of an id: like a mod id, plus `-`, `.` and `/`
 /// between path segments.
-fn check_name(name: &str) -> Result<(), String> {
+pub(crate) fn check_name(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name.split('/').all(|segment| {
             !segment.is_empty()

@@ -14,7 +14,7 @@ use super::{
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Item, ItemStateInfo, Property, State, check_namespace,
+    Block, BlockState, Content, FULL_FLUID, Item, ItemStateInfo, Property, State, check_name,
     qualify,
     schema::{BlockDef, FluidContainerDef, ItemAction, ItemDef, TextureRef},
 };
@@ -335,7 +335,7 @@ fn fluid_capacity(def: Option<FluidContainerDef>) -> Result<Option<u64>, String>
 fn item_tags<'a>(tags: impl IntoIterator<Item = &'a String>) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     for tag in tags {
-        check_namespace(tag).map_err(|error| format!("tag {error}"))?;
+        check_name(tag).map_err(|error| format!("tag {error}"))?;
         if !out.contains(tag) {
             out.push(tag.clone());
         }

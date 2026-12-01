@@ -516,7 +516,7 @@ fn recipe_machines_that_cant_run_are_errors() {
 const TAGGED: [(&str, &str); 5] = [
     (
         "blocks/peat.json5",
-        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#,
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel", "bog-land"] }"#,
     ),
     ("items/peat.json5", r#"{ tags: ["soft", "fuel"] }"#),
     ("items/charcoal.json5", r#"{ tags: ["fuel"] }"#),
@@ -547,7 +547,11 @@ fn a_tag_input_takes_every_item_with_the_tag() {
     ));
     let content = with(&files);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    assert_eq!(content.item("test:peat").unwrap().tags, ["fuel", "soft"]);
+    // Tags are names as block tags are, `-` and all.
+    assert_eq!(
+        content.item("test:peat").unwrap().tags,
+        ["fuel", "bog-land", "soft"]
+    );
     let burn = content.recipe("test:burn").unwrap();
     let ember = |hot: &str| item(&content, "test:ember", &[("hot", hot)]);
     for taken in [
