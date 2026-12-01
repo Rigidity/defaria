@@ -540,6 +540,10 @@ struct Queue {
     rounds: u32,
     /// The bodies found nearly level lately (see [`pool::Calm`]).
     calm: pool::Calm,
+    /// What a cell of its steps has cost lately, in visits counted toward
+    /// the budget (two, and what working out its stack's links looked
+    /// at), for [`fair_share`]; none yet, two.
+    cost: Option<f32>,
     /// Seconds since its last step's bodies levelled: how far the next
     /// step's move (see `pool::LevelJob::run`).
     since: f32,
@@ -558,6 +562,8 @@ struct Step {
     /// Visits so far: each cell is visited twice, to fall and then to plan
     /// its spreading.
     visited: usize,
+    /// What its visits have counted toward the budget so far.
+    spent: usize,
     /// What it has changed so far, kept aside.
     changes: Changes,
     /// The stacks and links found, once everything has fallen.
@@ -730,7 +736,11 @@ impl Simulation {
                         break;
                     }
                     queue.clock -= interval;
-                    queue.start_step();
+                    // As many cells as the budget lets a step visit in its
+                    // interval, at what its cells have cost lately.
+                    let visits = budget as f32 * (interval / seconds).max(1.0);
+                    let most = (visits / queue.cost_per_cell()) as usize;
+                    queue.start_step(most);
                     let step = queue.step.as_ref().expect("started");
                     let share = step.visits() as f32 * (seconds / interval).min(1.0);
                     queue.per_tick = (share.ceil() as usize).max(1);
@@ -764,6 +774,7 @@ impl Simulation {
                     };
                     queue.since = 0.0;
                     let step = queue.step.take().expect("started");
+                    queue.note_cost(&step);
                     finish_step(
                         cells,
                         step,
@@ -812,9 +823,12 @@ impl Simulation {
                     }
                     // Working out a stack's links looks at many cells: the
                     // budget counts them, a visit's worth at a time.
-                    stepped += counted.looked.get() / LOOKS_PER_VISIT;
+                    let looked = counted.looked.get() / LOOKS_PER_VISIT;
+                    stepped += looked;
+                    step.spent += looked;
                 }
                 step.visited += 1;
+                step.spent += 1;
                 left -= 1;
                 stepped += 1;
             }
@@ -837,9 +851,29 @@ impl Simulation {
 }
 
 impl Queue {
-    /// Starts a step over every active cell.
-    fn start_step(&mut self) -> &Step {
+    /// What a cell of its steps has cost lately (see [`Queue::cost`]).
+    fn cost_per_cell(&self) -> f32 {
+        self.cost.unwrap_or(2.0).max(1.0)
+    }
+
+    /// Notes what `step`'s cells cost, done.
+    fn note_cost(&mut self, step: &Step) {
+        if step.cells.is_empty() {
+            return;
+        }
+        let cost = step.spent as f32 / step.cells.len() as f32;
+        self.cost = Some(self.cost.map_or(cost, |was| (was + cost) / 2.0));
+    }
+
+    /// Starts a step over every active cell, or if there are more than
+    /// `most`, a fair share of each area's (see [`fair_share`]).
+    fn start_step(&mut self, most: usize) -> &Step {
         let mut cells: Vec<IVec3> = self.next.drain().collect();
+        if cells.len() > most {
+            let (taken, rest) = fair_share(cells, most, self.rounds);
+            cells = taken;
+            self.next.extend(rest);
+        }
         cells.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
         let mut bodies: Vec<IVec3> = self.bodies.drain().collect();
         bodies.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
@@ -849,6 +883,46 @@ impl Queue {
             ..default()
         })
     }
+}
+
+/// How many columns across, each way, an area is (see [`fair_share`]): two
+/// chunks.
+pub const AREA: i32 = 32;
+
+/// `most` of `cells`, active, to step now, and the rest, to wait for the
+/// next step: each area of [`AREA`] by [`AREA`] columns gets an even share
+/// of `most`, an area with fewer cells than its share all of them, and
+/// the share it leaves going to the others. So a busy area (a lake
+/// draining into a cave, a waterfall) steps less often, a part at a time,
+/// rather than slowing every other area's flow by making the step longer
+/// (#274). Which part of a busy area's cells comes next turns over with
+/// `round`, so each gets its turn.
+fn fair_share(cells: Vec<IVec3>, most: usize, round: u32) -> (Vec<IVec3>, Vec<IVec3>) {
+    let mut areas: BTreeMap<[i32; 2], Vec<IVec3>> = BTreeMap::new();
+    for pos in cells {
+        let area = [pos.x.div_euclid(AREA), pos.z.div_euclid(AREA)];
+        areas.entry(area).or_default().push(pos);
+    }
+    let mut areas: Vec<([i32; 2], Vec<IVec3>)> = areas.into_iter().collect();
+    areas.sort_by_key(|(area, cells)| (cells.len(), *area));
+    let (mut taken, mut rest) = (Vec::new(), Vec::new());
+    let mut left = most;
+    let count = areas.len();
+    for (i, (_, mut cells)) in areas.into_iter().enumerate() {
+        let share = (left / (count - i)).max(1);
+        if cells.len() <= share {
+            left = left.saturating_sub(cells.len());
+            taken.extend(cells);
+            continue;
+        }
+        left = left.saturating_sub(share);
+        cells.sort_unstable_by_key(|pos| (pos.y, pos.x, pos.z));
+        let start = (round as usize).wrapping_mul(share) % cells.len();
+        cells.rotate_left(start);
+        rest.extend(cells.drain(share..));
+        taken.extend(cells);
+    }
+    (taken, rest)
 }
 
 /// How many columns levelling may look at a tick for each cell visit the
@@ -3323,6 +3397,88 @@ pub mod tests {
         }
     }
 
+    /// A share of each area's active cells: an area with fewer than its
+    /// share steps whole, a busy one steps the share, and which of its cells
+    /// turns over, so each gets a turn. Nothing is lost or taken twice.
+    #[test]
+    fn busy_areas_step_a_fair_share() {
+        let quiet: Vec<IVec3> = (0..10).map(|x| IVec3::new(x, 0, 0)).collect();
+        let busy: Vec<IVec3> = (0..1000)
+            .map(|i| IVec3::new(100 + i % 30, i / 30, 5))
+            .collect();
+        let all: Vec<IVec3> = quiet.iter().chain(&busy).copied().collect();
+        let mut seen: HashSet<IVec3> = HashSet::new();
+        for round in 0..30 {
+            let (taken, rest) = fair_share(all.clone(), 110, round);
+            assert_eq!(taken.len(), 110);
+            assert!(
+                quiet.iter().all(|pos| taken.contains(pos)),
+                "the quiet area whole"
+            );
+            let mut both: Vec<IVec3> = taken.iter().chain(&rest).copied().collect();
+            both.sort_by_key(|p| (p.y, p.x, p.z));
+            let mut want = all.clone();
+            want.sort_by_key(|p| (p.y, p.x, p.z));
+            assert_eq!(both, want);
+            seen.extend(taken);
+        }
+        assert_eq!(seen.len(), all.len(), "every cell had a turn");
+        // Two busy areas share alike.
+        let other: Vec<IVec3> = busy.iter().map(|p| *p + IVec3::new(64, 0, 0)).collect();
+        let (taken, _) = fair_share(busy.iter().chain(&other).copied().collect(), 100, 0);
+        let first = taken.iter().filter(|p| p.x < 164).count();
+        assert_eq!((first, taken.len() - first), (50, 50));
+    }
+
+    /// A pond's channel fills nearly as fast with a busy area elsewhere
+    /// (water falling down a wide shaft) using up the budget, as on its own
+    /// (#274): before, the busy area made every step longer.
+    #[test]
+    fn a_busy_area_doesnt_slow_a_pond_elsewhere() {
+        let fill = |busy: bool| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(11, 3, 11));
+            flood(&mut grid, IVec3::ZERO, IVec3::new(11, 1, 11));
+            let (from, to) = (IVec3::new(12, 0, 5), IVec3::new(31, 3, 6));
+            grid.open(from, to);
+            let mut sim = Simulation::default();
+            for y in 0..4 {
+                for z in 5..7 {
+                    sim.wake_around(&grid, IVec3::new(12, y, z));
+                }
+            }
+            if busy {
+                let (a, b) = (IVec3::new(200, 0, 200), IVec3::new(219, 60, 219));
+                grid.open(a, b);
+                flood(&mut grid, a.with_y(40), b);
+                for x in a.x..=b.x {
+                    for z in a.z..=b.z {
+                        for y in 40..=60 {
+                            sim.wake(&grid, IVec3::new(x, y, z));
+                        }
+                    }
+                }
+            }
+            let cells = 40.0;
+            let want = 0.9 * cells * 2.0 * 144.0 / (144.0 + cells);
+            let dt = 1.0 / 64.0;
+            let mut time = 0.0;
+            while blocks_in(&grid, from, to) < want {
+                sim.tick(&mut grid, fluids, dt, 512);
+                time += dt;
+                assert!(time < 30.0, "never filled (busy: {busy})");
+            }
+            time
+        };
+        // (Each step taking every active cell, it filled in 23 s against
+        // 1.6; the busy area's levelling still shares the step.)
+        let (alone, busy) = (fill(false), fill(true));
+        assert!(
+            busy <= alone * 1.6,
+            "alone {alone} s, beside a busy area {busy} s"
+        );
+    }
+
     /// The water in the box from `min` to `max`, both included, in blocks.
     pub fn blocks_in(grid: &Grid, min: IVec3, max: IVec3) -> f32 {
         let mut total = 0;
@@ -3560,6 +3716,91 @@ mod tuning {
             );
             println!("  drain: rises {} settled {:?}", drain.2, drain.1);
         }
+    }
+
+    /// A pond 24 across and 2 deep fills a channel 3 wide and 40 long dug
+    /// off it, alone and while a lake `SIZE` (200) across, 2 deep and
+    /// 300 blocks away, drains through a hole `HOLE` (10) across in its
+    /// bed into a cave below (#274): how long until the channel holds
+    /// nine tenths of what it will, each way.
+    #[test]
+    #[ignore]
+    fn a_busy_lake_elsewhere_and_a_ponds_channel() {
+        let size: i32 = std::env::var("SIZE").map_or(200, |s| s.parse().unwrap());
+        let hole: i32 = std::env::var("HOLE").map_or(10, |s| s.parse().unwrap());
+        let fill = |busy: bool| {
+            let mut grid = Grid::default();
+            // The pond, its channel dug.
+            let pond = IVec3::new(-300, 10, 0);
+            grid.open(pond, pond + IVec3::new(23, 3, 23));
+            flood(&mut grid, pond, pond + IVec3::new(23, 1, 23));
+            // Its floor `DROP` (0) below the pond's bed, `WIDE` (3) wide.
+            let drop: i32 = std::env::var("DROP").map_or(0, |s| s.parse().unwrap());
+            let wide: i32 = std::env::var("WIDE").map_or(3, |s| s.parse().unwrap());
+            let (from, to) = (
+                pond + IVec3::new(24, -drop, 11),
+                pond + IVec3::new(63, 3, 10 + wide),
+            );
+            grid.open(from, to);
+            let mut sim = Simulation::default();
+            for y in 0..4 {
+                for dz in 11..11 + wide {
+                    sim.wake_around(&grid, pond + IVec3::new(24, y - drop, dz));
+                }
+            }
+            if busy {
+                grid.open(IVec3::new(0, 10, 0), IVec3::new(size - 1, 13, size - 1));
+                flood(
+                    &mut grid,
+                    IVec3::new(0, 10, 0),
+                    IVec3::new(size - 1, 11, size - 1),
+                );
+                let c = size / 2;
+                let deep: i32 = std::env::var("DEEP").map_or(0, |s| s.parse().unwrap());
+                grid.open(
+                    IVec3::new(c - 30, -deep, c - 30),
+                    IVec3::new(c + 29, 3 - deep, c + 29),
+                );
+                let (a, b) = (
+                    IVec3::new(c - hole / 2, 4 - deep, c - hole / 2),
+                    IVec3::new(c - hole / 2 + hole - 1, 9, c - hole / 2 + hole - 1),
+                );
+                grid.open(a, b);
+                for x in a.x..=b.x {
+                    for z in a.z..=b.z {
+                        sim.wake_around(&grid, IVec3::new(x, 9, z));
+                    }
+                }
+                // Draining a few seconds already.
+                for _ in 0..3 * 64 {
+                    sim.tick(&mut grid, fluids, 1.0 / 64.0, 4096);
+                }
+            }
+            let cells = (40 * wide) as f32;
+            let level = (2.0 * 576.0 - drop as f32 * cells) / (576.0 + cells);
+            let want = 0.9 * cells * (level + drop as f32);
+            let dt = 1.0 / 64.0;
+            let (mut time, mut stepped, mut most, mut ticks) = (0.0, 0, 0, 0);
+            while time < 60.0 {
+                let report = sim.tick(&mut grid, fluids, dt, 4096);
+                (stepped, most, ticks) =
+                    (stepped + report.stepped, most.max(report.active), ticks + 1);
+                time += dt;
+                if blocks_in(&grid, from, to) >= want {
+                    break;
+                }
+            }
+            println!(
+                "  busy {busy}: {} cells stepped a tick, at most {most} active",
+                stepped / ticks
+            );
+            (time < 60.0).then_some(time)
+        };
+        println!(
+            "channel off a pond: alone {:?} s, a lake draining elsewhere {:?} s",
+            fill(false),
+            fill(true)
+        );
     }
 
     /// A channel 3 wide and 60 long opened off lakes of different sizes,

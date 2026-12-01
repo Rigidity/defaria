@@ -3192,6 +3192,24 @@ settles, and agrees with `might_move`.
   places level only as far as `MOST_A_STEP` cells a step, and which
   depends on which stacks were woken; for water that's a ripple's
   difference at most, for lava up to its `ripple`.
+- **A busy area slows itself, a share at a time** (#274). When a fluid's
+  active cells are more than its budget lets a step visit in its interval
+  (`cells_per_tick` times the ticks a step has, over what a cell of its
+  steps has cost lately), each area of 32 by 32 columns
+  (`flow::AREA`) steps an even share of them, an area with fewer all of
+  its own, and a busy area's other cells wait for the next step (which
+  of them goes turns over). Before, every step took them all, so one
+  busy area made every step longer and slowed every body of that fluid:
+  a pond's channel took 5.3 s to fill beside a lake 200 across draining
+  through a hole 50 wide into a cave (20,000 cells active) against 3.2 s
+  alone, now 2.4 s; beside water falling down a shaft 20 across, on a
+  budget of 512, 23 s against 1.6, now 2.2 (`flow::tuning`,
+  `a_busy_area_doesnt_slow_a_pond_elsewhere`). The draining lake's cave
+  fills as fast, and a sea breach (about 1,850 cells active) never
+  reaches the share. What's left: a busy area's bodies still level in
+  the same step as everyone's, so its levelling, a region's search at a
+  time, still delays the rest; and the share is by cells, not by what
+  each area's links look at.
 - **Spills spread thin.** Water on flat ground spreads until it's a
   `film` thick (a sixteenth of a block for water) and stops: a tank of
   400 blocks emptied onto a yard 61 across covers all of it, and a
