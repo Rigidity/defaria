@@ -111,6 +111,13 @@ impl TestWorld {
         remesh
     }
 
+    /// Does at most about `budget` steps of the queued work, nearest
+    /// `near` first.
+    fn run_some(&mut self, queue: &mut LightQueue, budget: usize, near: &[IVec3]) {
+        let sky = self.sky.clone();
+        queue.run_for(self, &Self::table(), &*sky, budget, near);
+    }
+
     /// What light sees at `pos`: its block and its fluid.
     fn voxel(&self, pos: IVec3) -> Option<Lit> {
         let (coord, local) = split(pos);
@@ -1349,6 +1356,109 @@ fn random_loads_unloads_and_edits_under_open_sky_keep_the_light_right() {
         }));
         assert!(checked.is_ok(), "seed {seed}, all loaded again");
     }
+}
+
+/// Light worked a little at a time, over several calls with loads,
+/// unloads and edits queued between them (as frames with a budget do),
+/// ends the same as working it out from scratch: light queued before the
+/// voxel it came from went dark, or a source was taken away, doesn't come
+/// back.
+#[test]
+fn light_spread_over_several_runs_with_edits_between_keeps_the_light_right() {
+    let blocks = [
+        BlockState::AIR,
+        BlockState::AIR,
+        block("stone"),
+        block("stone"),
+        block("water"),
+        block("leaves"),
+        block("lamp"),
+        block("blue_lamp"),
+    ];
+    let size = IVec3::new(2, 3, 2);
+    let all = coords(size);
+    for seed in 1..10u64 {
+        let mut rng = Rng((seed * 0x2545_F491) | 1);
+        let fill = random_block(seed + 100);
+        let (mut world, mut queue) = (TestWorld::open(), LightQueue::default());
+        for &coord in &all {
+            world.load_lit(&mut queue, coord, &fill);
+        }
+        world.run(&mut queue);
+        for round in 0..6 {
+            for step in 0..40 {
+                let coord = all[rng.below(all.len() as u64) as usize];
+                match rng.below(8) {
+                    // Dark, its sources queued, or lit by itself.
+                    _ if !world.chunks.contains_key(&coord) => {
+                        if rng.below(2) == 0 {
+                            world.load(&mut queue, coord, &fill);
+                        } else {
+                            world.load_lit(&mut queue, coord, &fill);
+                        }
+                    }
+                    0 => world.unload(&mut queue, coord),
+                    _ => {
+                        // Runs of voxels, as a fill or an explosion changes.
+                        let start = IVec3::new(
+                            rng.below(14) as i32,
+                            rng.below(14) as i32,
+                            rng.below(14) as i32,
+                        );
+                        let state = blocks[rng.below(blocks.len() as u64) as usize];
+                        for offset in [IVec3::ZERO, IVec3::X, IVec3::Y, IVec3::ONE] {
+                            world.set(
+                                &mut queue,
+                                coord * CHUNK_SIZE as i32 + start + offset,
+                                state,
+                            );
+                        }
+                    }
+                }
+                let budget = [1, 50, 500, 5000][rng.below(4) as usize];
+                let near = [all[(step + round) % all.len()]];
+                world.run_some(&mut queue, budget, &near);
+            }
+            for &coord in &all {
+                if !world.chunks.contains_key(&coord) {
+                    world.load_lit(&mut queue, coord, &fill);
+                }
+            }
+            world.run(&mut queue);
+            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                world.assert_matches_reference()
+            }));
+            assert!(checked.is_ok(), "seed {seed}, round {round}");
+        }
+    }
+}
+
+/// A budget stops the work partway, nearest the chunk asked first, and
+/// what's left is still queued.
+#[test]
+fn a_budget_leaves_work_for_later_nearest_first() {
+    let (mut world, mut queue) = (TestWorld::new(0), LightQueue::default());
+    for x in 0..4 {
+        world.load(&mut queue, IVec3::new(x, 0, 0), |_| BlockState::AIR);
+    }
+    world.run(&mut queue);
+    // A blue lamp in each end chunk: the work nearest x = 3 goes first.
+    let (far, near) = (IVec3::new(2, 2, 2), IVec3::new(3 * 16 + 13, 2, 2));
+    world.set(&mut queue, far, block("blue_lamp"));
+    world.set(&mut queue, near, block("blue_lamp"));
+    let blue = |world: &TestWorld, pos: IVec3| world.light(pos).get(3);
+    let mut runs = 0;
+    while blue(&world, near + IVec3::X) == 0 {
+        world.run_some(&mut queue, 1, &[IVec3::new(3, 0, 0)]);
+        runs += 1;
+        assert!(runs < 1000, "the near lamp never shone");
+    }
+    assert!(!queue.is_empty());
+    assert!(queue.has_work_near(IVec3::ZERO));
+    assert_eq!(blue(&world, far + IVec3::X), 0, "the far lamp waits");
+    world.run(&mut queue);
+    assert!(blue(&world, far + IVec3::X) > 0);
+    world.assert_matches_reference();
 }
 
 /// Light treats a voxel as its block and its fluid: lava in with a slab
