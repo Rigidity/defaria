@@ -169,7 +169,8 @@ pub fn loader_chunk(transform: &GlobalTransform) -> IVec3 {
 }
 
 /// On a chunk loaded from the save: the world's time ([`WorldTime`]
-/// ticks) it was simulated until, when it was last saved. For a chunk
+/// ticks) it was simulated until, when it was last saved (never after
+/// the world's time now). For a chunk
 /// with block entities that's when it last unloaded (or the game last
 /// stopped); others are saved again only when edited. What catching up
 /// on load goes by (#129, see `docs/decisions.md`).
@@ -616,6 +617,7 @@ fn load_chunk(source: &WorldSource, coord: IVec3) -> NewChunk {
 /// [`AwaitingNeighbours`] mark off the chunks they complete.
 fn spawn_loaded_chunks(
     mut commands: Commands,
+    time: Res<WorldTime>,
     settings: Res<StreamingSettings>,
     mut chunks: ResMut<Chunks>,
     mut map: ResMut<ChunkMap>,
@@ -650,6 +652,9 @@ fn spawn_loaded_chunks(
         let extra = (new.light, Prelit, AwaitingNeighbours);
         let entity = spawn_chunk(&mut commands, &mut map, ChunkCoord(coord), new.chunk, extra);
         if let Some(ticks) = new.simulated_until {
+            // Never after now: after a crash, a chunk can have been
+            // written later than `world.json5`'s time.
+            let ticks = ticks.min(time.ticks);
             commands.entity(entity).insert(SimulatedUntil(ticks));
         }
         chunks.loaded.insert(
@@ -744,7 +749,7 @@ fn plan_exit_save(mut exits: MessageReader<AppExit>, mut saving: ResMut<ChunksSa
 /// Saves everything when the game exits, and waits for it to be written.
 fn save_on_exit(
     saving: Res<ChunksSaving>,
-    time: Option<Res<WorldTime>>,
+    time: Res<WorldTime>,
     mut block_entity_changes: MessageReader<BlockEntityChanged>,
     source: Option<Res<WorldSource>>,
     mut chunks: ResMut<Chunks>,
@@ -756,7 +761,6 @@ fn save_on_exit(
     let Some(source) = source else {
         return;
     };
-    let ticks = time.map_or(0, |time| time.ticks);
     // What changed just now, in `BeforeChunkSave`.
     for change in block_entity_changes.read() {
         let (coord, _) = ChunkCoord::split(change.pos);
@@ -768,7 +772,7 @@ fn save_on_exit(
         block_on(task);
     }
     for (&coord, loaded) in chunks.loaded.iter_mut() {
-        loaded.save(coord, &source.store, &data, false, ticks);
+        loaded.save(coord, &source.store, &data, false, time.ticks);
     }
     let written = source.store.flush();
     info!("saved the world ({written} regions written)");

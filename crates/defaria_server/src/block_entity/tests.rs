@@ -536,4 +536,41 @@ fn chunks_load_with_the_time_they_unloaded_at() {
     move_loader(&mut app, AWAY);
     move_loader(&mut app, HOME);
     assert_eq!(simulated_until(&app), Some(SimulatedUntil(12_000)));
+
+    // A chunk with nothing in it to catch up isn't saved again unedited:
+    // it keeps the time it was first saved at.
+    let plain = |app: &App| {
+        let coord = ChunkCoord::split(POS).0.0 + IVec3::X;
+        let entity = (app.world().resource::<ChunkMap>())
+            .get(ChunkCoord(coord))
+            .unwrap();
+        app.world().get::<SimulatedUntil>(entity).copied()
+    };
+    assert_eq!(plain(&app), Some(SimulatedUntil(5_000)));
+    app.world_mut().resource_mut::<WorldTime>().ticks = 15_000;
+    move_loader(&mut app, AWAY);
+    move_loader(&mut app, HOME);
+    assert_eq!(plain(&app), Some(SimulatedUntil(5_000)));
+}
+
+/// Stopping the game saves a chunk with a block entity at the time it
+/// stopped, edited or not.
+#[test]
+fn stopping_saves_chunks_with_block_entities_at_the_time() {
+    use defaria_core::day::WorldTime;
+
+    let folder = temp_folder("chunk-ticks-exit");
+    let coord = ChunkCoord::split(POS).0;
+    {
+        let mut app = app(Some(&folder), HOME);
+        set(&mut app, POS, counter());
+        // Saved, so it's unedited when the game stops.
+        move_loader(&mut app, AWAY);
+        move_loader(&mut app, HOME);
+        app.world_mut().resource_mut::<WorldTime>().ticks = 7_000;
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+    }
+    let store = crate::save::WorldStore::new(Some(&folder), content());
+    assert_eq!(store.load(coord.0).map(|(_, ticks)| ticks), Some(7_000));
 }

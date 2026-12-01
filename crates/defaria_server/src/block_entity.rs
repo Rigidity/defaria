@@ -476,13 +476,13 @@ impl ChunkSaver<'_, '_> {
         Some(saved)
     }
 
-    /// Whether the chunk of entity `chunk` has any block entities.
+    /// Whether the chunk of entity `chunk` has any block entities that
+    /// save something (see [`Self::chunk`]).
     pub fn has_block_entities(&self, chunk: Entity) -> bool {
-        self.chunks
-            .get(chunk)
-            .ok()
-            .and_then(|(_, children)| children)
-            .is_some_and(|children| self.entities.iter_many(children).next().is_some())
+        let Some((_, Some(children))) = self.chunks.get(chunk).ok() else {
+            return false;
+        };
+        (self.entities.iter_many(children).flatten()).any(|(_, parts)| !parts.0.is_empty())
     }
 }
 
