@@ -4,6 +4,8 @@
 //! errors show as they're made, and the editor never disagrees with the
 //! game.
 
+use std::sync::Arc;
+
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use defaria_core::content::{
     Content,
@@ -15,6 +17,12 @@ use crate::project::{FileRef, Project};
 /// The errors the loader finds in `project`'s mods, reading `unsaved`'s
 /// text in place of those files'.
 pub fn check(project: &Project, unsaved: &[(FileRef, String)]) -> Vec<String> {
+    load(project, unsaved).errors
+}
+
+/// The content the loader makes of `project`'s mods, reading `unsaved`'s
+/// text in place of those files', with its errors and those reading them.
+pub fn load(project: &Project, unsaved: &[(FileRef, String)]) -> Content {
     let (mut mods, mut errors) = load::read_mods(&project.root, &project.label);
     for (file, text) in unsaved {
         let dir = format!("{}/{}", project.label, file.module);
@@ -27,34 +35,37 @@ pub fn check(project: &Project, unsaved: &[(FileRef, String)]) -> Vec<String> {
             module.files.insert(file.path.clone(), text.clone());
         }
     }
-    let content = Content::from_mods(mods);
-    errors.extend(content.errors);
-    errors
+    let mut content = Content::from_mods(mods);
+    errors.append(&mut content.errors);
+    content.errors = errors;
+    content
 }
 
-/// [`check`], with a loader that panics (a bug in the game, which the
+/// [`load`], with a loader that panics (a bug in the game, which the
 /// files being edited can find) reported as an error rather than taking
 /// the editor down.
-fn check_caught(project: &Project, unsaved: &[(FileRef, String)]) -> Vec<String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(project, unsaved))).unwrap_or_else(|panic| {
+fn load_caught(project: &Project, unsaved: &[(FileRef, String)]) -> Content {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load(project, unsaved))).unwrap_or_else(|panic| {
         let message = panic
             .downcast_ref::<String>()
             .cloned()
             .or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string()))
             .unwrap_or_default();
-        vec![format!(
+        let mut content = Content::from_mods(Vec::new());
+        content.errors = vec![format!(
             "the game's loader crashed on these files ({message}): a bug in the game; undo the last change to go on"
-        )]
+        )];
+        content
     })
 }
 
 /// The latest check, and the one running.
 #[derive(Default)]
 pub struct Checker {
-    /// The errors, and which [`Editor::generation`](crate::editor::Editor)
-    /// they're of.
-    pub result: Option<(u64, Vec<String>)>,
-    running: Option<(u64, Task<Vec<String>>)>,
+    /// The content (with its errors), and which
+    /// [`Editor::generation`](crate::editor::Editor) it's of.
+    pub result: Option<(u64, Arc<Content>)>,
+    running: Option<(u64, Task<Content>)>,
 }
 
 impl Checker {
@@ -70,9 +81,9 @@ impl Checker {
     ) -> bool {
         let mut finished = false;
         if let Some((checked, task)) = &mut self.running
-            && let Some(errors) = block_on(poll_once(task))
+            && let Some(content) = block_on(poll_once(task))
         {
-            self.result = Some((*checked, errors));
+            self.result = Some((*checked, Arc::new(content)));
             self.running = None;
             finished = true;
         }
@@ -81,7 +92,7 @@ impl Checker {
             let project = project.clone();
             let unsaved = unsaved();
             let task =
-                AsyncComputeTaskPool::get().spawn(async move { check_caught(&project, &unsaved) });
+                AsyncComputeTaskPool::get().spawn(async move { load_caught(&project, &unsaved) });
             self.running = Some((generation, task));
         }
         finished
@@ -93,7 +104,14 @@ impl Checker {
     }
 
     pub fn errors(&self) -> &[String] {
-        self.result.as_ref().map_or(&[], |(_, errors)| errors)
+        self.result
+            .as_ref()
+            .map_or(&[], |(_, content)| &content.errors)
+    }
+
+    /// The content the latest check made, if one has finished.
+    pub fn content(&self) -> Option<&Arc<Content>> {
+        self.result.as_ref().map(|(_, content)| content)
     }
 }
 

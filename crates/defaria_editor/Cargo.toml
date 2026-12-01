@@ -9,11 +9,15 @@ publish.workspace = true
 [dependencies]
 bevy = { workspace = true }
 defaria_core = { workspace = true }
+# Drawing previews as the game draws them (block textures, meshes).
+defaria_client = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
 json5 = { workspace = true }
 bevy_egui = { workspace = true }
 schemars = { workspace = true }
+# Reading and writing layer images: the version and features Bevy builds.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [features]
 # The same Bevy features as the game's `dev` (see the root Cargo.toml), so
@@ -24,6 +28,7 @@ dev = [
     "bevy/dev",
     "bevy/bevy_remote",
     "defaria_core/dev",
+    "defaria_client/dev",
 ]
 
 [lib]

@@ -26,7 +26,11 @@ kind, each shown as a form made from its schema (what a field means is
 its label's hover text), checked by the game's loader as it's edited.
 A field that names another definition lists what it can name, opens
 it, and shows red if it names nothing; each file lists what uses it,
-and renaming one rewrites every reference to it.
+and renaming one rewrites every reference to it. Images open in a pixel
+editor that paints only in the gray levels, shows the image colored by
+any material's palette and tiled, and the textures that use it as the
+game draws them; "Open in Aseprite" opens the file there, and what's
+saved there shows in the editor.
 Saving writes the file in one style, without its comments.
 
 ## A mod folder

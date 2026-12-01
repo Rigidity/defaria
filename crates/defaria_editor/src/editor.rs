@@ -9,6 +9,7 @@ use defaria_core::content::{DefKind, check_name, load::MANIFEST, manifest_schema
 use schemars::Schema;
 
 use crate::{
+    image::ImageDoc,
     project::{FileKind, FileRef, Project},
     schema::Node,
     value::{Json, Step},
@@ -205,6 +206,8 @@ pub fn reserved(kind: DefKind, name: &str) -> Result<(), String> {
 pub struct Editor {
     pub project: Project,
     pub docs: BTreeMap<FileRef, Document>,
+    /// The images open in the pixel editor.
+    pub images: BTreeMap<FileRef, ImageDoc>,
     /// The file shown.
     pub open: Option<FileRef>,
     /// Bumped by every change to what the files hold, saved or not, so the
@@ -219,6 +222,7 @@ impl Editor {
         Editor {
             project,
             docs: BTreeMap::new(),
+            images: BTreeMap::new(),
             open: None,
             generation: 0,
             status: None,
@@ -245,8 +249,25 @@ impl Editor {
             self.docs
                 .insert(file.clone(), Document::read(file.clone(), text));
         }
+        if file.kind() == FileKind::Image && !self.images.contains_key(file) {
+            let bytes =
+                fs::read(self.project.path_of(file)).map_err(|error| format!("{file}: {error}"))?;
+            self.images
+                .insert(file.clone(), ImageDoc::read(file.clone(), bytes)?);
+        }
         self.open = Some(file.clone());
         Ok(())
+    }
+
+    /// The open image.
+    pub fn current_image(&mut self) -> Option<&mut ImageDoc> {
+        self.images.get_mut(self.open.as_ref()?)
+    }
+
+    /// Records a change made to the open image (whose undo step the
+    /// change took itself), so the check and previews see it.
+    pub fn image_changed(&mut self) {
+        self.generation += 1;
     }
 
     /// The open file's document.
@@ -280,13 +301,15 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> bool {
-        let undone = self.current().is_some_and(Document::undo);
+        let undone = self.current().is_some_and(Document::undo)
+            || self.current_image().is_some_and(ImageDoc::undo);
         self.generation += undone as u64;
         undone
     }
 
     pub fn redo(&mut self) -> bool {
-        let redone = self.current().is_some_and(Document::redo);
+        let redone = self.current().is_some_and(Document::redo)
+            || self.current_image().is_some_and(ImageDoc::redo);
         self.generation += redone as u64;
         redone
     }
@@ -294,6 +317,17 @@ impl Editor {
     /// Saves `file`, if it's open and changed.
     pub fn save(&mut self, file: &FileRef) -> Result<(), String> {
         let path = self.project.path_of(file);
+        if let Some(image) = self.images.get_mut(file) {
+            if !image.dirty() {
+                return Ok(());
+            }
+            let bytes = image.png();
+            fs::write(&path, &bytes).map_err(|error| format!("{file}: {error}"))?;
+            image.mark_saved(bytes);
+            self.project.restamp(file);
+            self.status = Some(format!("Saved {file}"));
+            return Ok(());
+        }
         let Some(doc) = self.docs.get_mut(file) else {
             return Ok(());
         };
@@ -314,12 +348,7 @@ impl Editor {
 
     /// Saves every changed file.
     pub fn save_all(&mut self) -> Result<(), String> {
-        let dirty: Vec<FileRef> = self
-            .docs
-            .values()
-            .filter(|doc| doc.dirty())
-            .map(|doc| doc.file.clone())
-            .collect();
+        let dirty: Vec<FileRef> = self.dirty_files();
         // Every file that can be saved is, though another can't be.
         let mut problems = Vec::new();
         for file in &dirty {
@@ -343,7 +372,60 @@ impl Editor {
 
     /// Whether any file has changes that aren't saved.
     pub fn any_dirty(&self) -> bool {
-        self.docs.values().any(Document::dirty)
+        !self.dirty_files().is_empty()
+    }
+
+    /// Every file with changes that aren't saved.
+    pub fn dirty_files(&self) -> Vec<FileRef> {
+        let docs = self
+            .docs
+            .values()
+            .filter(|doc| doc.dirty())
+            .map(|doc| &doc.file);
+        let images = self
+            .images
+            .values()
+            .filter(|image| image.dirty())
+            .map(|image| &image.file);
+        docs.chain(images).cloned().collect()
+    }
+
+    /// Whether `file` has changes that aren't saved.
+    pub fn is_dirty(&self, file: &FileRef) -> bool {
+        self.docs.get(file).is_some_and(Document::dirty)
+            || self.images.get(file).is_some_and(ImageDoc::dirty)
+    }
+
+    /// Makes a new clear image, `name` in mod `module`'s `images/`, of
+    /// `frames` frames, saves it and opens it.
+    pub fn create_image(
+        &mut self,
+        module: &str,
+        name: &str,
+        frames: u32,
+    ) -> Result<FileRef, String> {
+        check_name(name)?;
+        if self.project.module(module).is_none() {
+            return Err(format!("no mod {module}"));
+        }
+        let file = FileRef::new(module, &format!("images/{name}.png"));
+        let path = self.project.path_of(&file);
+        if path.exists() {
+            return Err(format!("{file} is already there"));
+        }
+        let mut image = ImageDoc::blank(file.clone(), frames);
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        }
+        let bytes = image.png();
+        fs::write(&path, &bytes).map_err(|error| error.to_string())?;
+        image.mark_saved(bytes);
+        self.images.insert(file.clone(), image);
+        self.rescan();
+        self.open(&file)?;
+        self.generation += 1;
+        self.status = Some(format!("Made {file}"));
+        Ok(file)
     }
 
     /// Makes a new definition, `name` of `kind` in mod `module`, from its
@@ -379,6 +461,7 @@ impl Editor {
         }
         fs::remove_file(self.project.path_of(file)).map_err(|error| format!("{file}: {error}"))?;
         self.docs.remove(file);
+        self.images.remove(file);
         if self.open.as_ref() == Some(file) {
             self.open = None;
         }
@@ -475,6 +558,10 @@ impl Editor {
             doc.file = renamed.clone();
             self.docs.insert(renamed.clone(), doc);
         }
+        if let Some(mut image) = self.images.remove(file) {
+            image.file = renamed.clone();
+            self.images.insert(renamed.clone(), image);
+        }
         if self.open.as_ref() == Some(file) {
             self.open = Some(renamed.clone());
         }
@@ -523,7 +610,7 @@ impl Editor {
                 touched.push(reference.file.clone());
             }
         }
-        if self.docs.get(&renamed).is_some_and(Document::dirty) && !touched.contains(&renamed) {
+        if self.is_dirty(&renamed) && !touched.contains(&renamed) {
             touched.push(renamed.clone());
         }
         let saved: Result<(), String> = touched.iter().try_for_each(|touched| self.save(touched));
@@ -584,11 +671,28 @@ impl Editor {
                 changed = true;
             }
         }
-        if self
-            .open
-            .as_ref()
-            .is_some_and(|file| !self.project.contains(file) && !self.docs.contains_key(file))
-        {
+        self.images
+            .retain(|file, image| project.contains(file) || image.dirty());
+        for image in self.images.values_mut() {
+            if image.dirty() {
+                continue;
+            }
+            let Ok(bytes) = fs::read(project.path_of(&image.file)) else {
+                continue;
+            };
+            // Saved elsewhere, such as in Aseprite.
+            if bytes != image.disk
+                && let Ok(read) = ImageDoc::read(image.file.clone(), bytes)
+            {
+                *image = read;
+                changed = true;
+            }
+        }
+        if self.open.as_ref().is_some_and(|file| {
+            !self.project.contains(file)
+                && !self.docs.contains_key(file)
+                && !self.images.contains_key(file)
+        }) {
             self.open = None;
         }
         self.generation += changed as u64;
@@ -602,6 +706,16 @@ impl Editor {
             .values()
             .filter(|doc| doc.dirty())
             .map(|doc| (doc.file.clone(), doc.text()))
+            .collect()
+    }
+
+    /// The pixels of every open image with changes that aren't saved, as
+    /// an image the previews read in place of the file.
+    pub fn unsaved_images(&self) -> Vec<(FileRef, u32, Vec<[u8; 4]>)> {
+        self.images
+            .values()
+            .filter(|image| image.dirty())
+            .map(|image| (image.file.clone(), image.height, image.pixels.clone()))
             .collect()
     }
 }
@@ -863,6 +977,77 @@ mod tests {
         let after = fs::read_to_string(root.join("fixture/blocks/cobblestone.json5")).unwrap();
         assert_eq!(before, after);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn images_are_made_painted_saved_and_undone() {
+        use crate::image::Ink;
+
+        let root = scratch("image");
+        let mut editor = Editor::new(Project::scan(&root));
+        let file = editor.create_image("demo", "ore", 2).unwrap();
+        assert_eq!(editor.open, Some(file.clone()));
+        let image = editor.current_image().unwrap();
+        image.checkpoint();
+        image.paint(3, 20, Ink::Level(5));
+        editor.image_changed();
+        assert!(editor.is_dirty(&file));
+        editor.save(&file).unwrap();
+        assert!(!editor.any_dirty());
+        let saved = ImageDoc::read(
+            file.clone(),
+            fs::read(root.join("demo/images/ore.png")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            (saved.frames(), saved.get(3, 20)),
+            (2, Ink::Level(5).rgba())
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            editor.current_image().unwrap().get(3, 20),
+            Ink::Clear.rgba()
+        );
+        assert!(editor.is_dirty(&file));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    /// An image saved elsewhere (Aseprite) reloads, unless it has
+    /// changes of its own, which a deleted file keeps too; the editor's
+    /// own save of it isn't a change made elsewhere.
+    #[test]
+    fn images_changed_on_disk_reload_unless_edited() {
+        use crate::image::{ImageDoc, Ink};
+
+        let root = scratch("image-reload");
+        let mut editor = Editor::new(Project::scan(&root));
+        let file = editor.create_image("demo", "ore", 1).unwrap();
+        assert!(!editor.rescan());
+        // Painted elsewhere.
+        let mut elsewhere = ImageDoc::blank(file.clone(), 1);
+        elsewhere.paint(1, 1, Ink::Level(5));
+        fs::write(editor.project.path_of(&file), elsewhere.png()).unwrap();
+        assert!(editor.rescan());
+        assert_eq!(editor.images[&file].get(1, 1), Ink::Level(5).rgba());
+        // Painted here, then again elsewhere: what's here stays.
+        let image = editor.current_image().unwrap();
+        image.checkpoint();
+        image.paint(2, 2, Ink::Level(1));
+        elsewhere.paint(3, 3, Ink::Level(2));
+        fs::write(editor.project.path_of(&file), elsewhere.png()).unwrap();
+        editor.rescan();
+        assert_eq!(editor.images[&file].get(2, 2), Ink::Level(1).rgba());
+        assert!(editor.images[&file].dirty());
+        editor.save(&file).unwrap();
+        assert!(!editor.rescan());
+        // Deleted elsewhere with changes: they stay.
+        let image = editor.current_image().unwrap();
+        image.checkpoint();
+        image.paint(4, 4, Ink::Level(1));
+        fs::remove_file(editor.project.path_of(&file)).unwrap();
+        editor.rescan();
+        assert!(editor.images[&file].dirty());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
     #[test]
