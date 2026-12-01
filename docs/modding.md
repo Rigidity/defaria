@@ -325,6 +325,58 @@ The game's clock restarts every hour, so a loop (frames times
 `frame_time`) and a scroll that fit a whole number of times into an hour
 never jump.
 
+### Connected textures
+
+A texture with `connect` joins its neighbours: where a face showing it
+meets another face in its plane showing the same texture on that side,
+the frame between them goes, so a wall of glass reads as one sheet
+rather than a grid of panes.
+
+```json5
+// textures/glass.json5
+{
+  layers: [{ image: "glass", material: "glass" }],
+  connect: { border: 1 },
+}
+```
+
+Each quarter of a face picks one of five pieces, by whether it joins
+the neighbour beside it across its vertical edge, the one across its
+horizontal edge and the one across the corner between them: its own
+look (joined to neither), joined left or right only, joined above or
+below only, joined both but not across the corner (an inner corner),
+and joined all three (the middle, no frame at all). It shows that
+quarter of the piece. The texture's own `layers` are the first piece,
+and the look of a face that joins nothing, and of the block's item
+icon. The other four come from one of:
+
+- **`border`**: the width in pixels, 1 to 7, of the frame round the
+  texture's edge. The pieces are made from the texture itself: where a
+  face joins, the frame along that edge is covered by the pixels just
+  inside it, stretched out to the edge; an inner corner keeps only the
+  frame's corner. Enough for a plain frame, as glass has.
+- **`pieces`**: layers, as `layers` are (materials, inputs and roles
+  alike), whose images are strips of the four pieces, 16 wide and 64
+  high, top to bottom: joined left and right, joined above and below,
+  the inner corner and the middle. A layer of one 16×16 image is the
+  same in all four. For a frame drawn to join (planks, bookshelves).
+
+A neighbour joins when its face on the same side has the same texture
+(the same tile, materials included: red stained glass joins red, not
+blue), covers that whole side or is the same block in the same state
+(a slab beside a full block doesn't join it; two slabs alike do), and
+isn't hidden by what's in front of it, so the wall keeps its frame
+where a block stands out of it. `with`, a
+[matcher](#matching-blocks-and-items), joins other blocks as well:
+`with: "#glass"` joins every glass, whatever its face shows.
+
+Which way is left and up goes by the face's texture, so a turned block
+joins along its turned texture. Only the faces on a block's sides
+connect, and those whose texture lies square in them (not a plant's
+slanted quads). Connected textures work on opaque, cut-out and
+translucent blocks alike, and can't be animated. Each takes four more
+of the [2048 tiles](#textures), for each combination of materials.
+
 ## Models
 
 `models/<name>.json5`: the vertex data a block (and later an entity) is

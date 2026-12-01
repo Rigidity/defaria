@@ -154,6 +154,37 @@ pub struct TextureDef {
     /// How it moves: needed when an image is a strip of frames.
     #[serde(default)]
     pub animation: Option<AnimationDef>,
+    /// Makes the faces that show it join their neighbours: where a
+    /// neighbour in the face's plane shows the same texture on that side
+    /// (or is a block `with` matches), the frame between them goes. Its
+    /// `layers` are the unconnected look, which item icons show.
+    #[serde(default)]
+    pub connect: Option<ConnectDef>,
+}
+
+/// A texture's `connect`: the four pieces besides its own look that each
+/// quarter of a face picks from (see "Connected textures" in
+/// `docs/modding.md`), given as `pieces` or made from the texture by its
+/// `border`.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectDef {
+    /// Layers, as the texture's own, whose images are strips of four
+    /// 16×16 pieces, top to bottom: joined left and right, joined above
+    /// and below, joined on both but not across the corner, and joined
+    /// all round. A layer of one 16×16 image is the same in all four.
+    #[serde(default)]
+    pub pieces: Option<Vec<LayerDef>>,
+    /// The width in pixels, 1 to 7, of the frame round the texture's
+    /// edge: the pieces are made from the texture itself, its frame
+    /// covered by the pixels inside it where faces join.
+    #[serde(default)]
+    pub border: Option<u32>,
+    /// Blocks its faces join besides those showing the same texture on
+    /// that side: `"#glass"` joins every glass.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub with: Option<MatcherDef>,
 }
 
 /// A texture's `animation`.

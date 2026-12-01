@@ -556,9 +556,26 @@ mod tests {
                 "frame_time: f32,",
                 "scroll: f32,",
                 "blend: u32,",
+                "pieces: u32,",
             ]
         );
         assert_eq!(fields.len(), block_texture::ANIMATION_WORDS);
+        // A connected face's pieces, where the mesher packs them, and the
+        // quarter and piece each fragment takes, as `meshing::connect`
+        // works them out.
+        let pieces = packed::PIECES;
+        for line in [
+            format!(
+                "const PIECES: vec3<u32> = vec3<u32>({}u, {}u, {}u);",
+                pieces.word, pieces.offset, pieces.bits
+            ),
+            "let pieces = select(field(words, PIECES), 0u, wrapped);".into(),
+            "let quarter = select(0u, 1u, uv.x >= 0.5) + select(0u, 2u, uv.y >= 0.5);".into(),
+            "let piece = (pieces >> (3u * quarter)) & 7u;".into(),
+            "out.layer = animation.pieces + piece - 1u;".into(),
+        ] {
+            assert!(shader.contains(&line), "the shader doesn't say {line}");
+        }
         // The frame math `Animations::frame_at` spells out for the tests,
         // and the flow map: a shift of `scroll` blocks a second along the
         // vertex flow, two phases half a cycle apart, cross-faded by a
@@ -785,10 +802,11 @@ mod tests {
             .get(&blocks)
             .unwrap();
         let size = texture.texture_descriptor.size;
-        // A layer per texture, and one per extra frame of animated ones.
+        // A layer per texture, one per extra frame of animated ones and
+        // four per connected one.
         let extra: u32 = table(&app)
             .chunks(block_texture::ANIMATION_WORDS)
-            .map(|entry| entry[0] - 1)
+            .map(|entry| entry[0] - 1 + if entry[5] != 0 { 4 } else { 0 })
             .sum();
         assert!(extra > 0, "nothing is animated");
         assert_eq!(

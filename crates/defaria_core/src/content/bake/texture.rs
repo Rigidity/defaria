@@ -12,8 +12,9 @@ use super::{
 use crate::{
     content::palette::Palette,
     content::{
-        Animation, Content, Texture, TextureLayer, check_name, qualify,
-        schema::{AnimationDef, LayerDef, TextureDef, TextureRef},
+        Animation, BlockState, Connect, ConnectPieces, Content, Piece, Texture, TextureLayer,
+        check_name, matcher, qualify,
+        schema::{AnimationDef, LayerDef, MatcherDef, TextureDef, TextureRef},
     },
 };
 
@@ -21,17 +22,45 @@ use crate::{
 pub(super) struct Template {
     layers: Vec<LayerTemplate>,
     animation: Option<Animation>,
+    connect: Option<ConnectTemplate>,
     /// The inputs its layers use, and for a `#tag` input the tags its
     /// materials need one of.
     inputs: BTreeMap<String, Option<Vec<String>>>,
 }
 
 impl Template {
+    /// The layers of its connected pieces, if it has them.
+    fn piece_layers(&self) -> &[LayerTemplate] {
+        self.connect.as_ref().map_or(&[], ConnectTemplate::layers)
+    }
+
     /// Whether every input is a `#tag`, so the texture is baked for every
     /// combination of tagged materials at load.
     fn permutes(&self) -> bool {
         !self.inputs.is_empty() && self.inputs.values().all(Option::is_some)
     }
+}
+
+/// A texture's `connect`, checked: its pieces with their inputs still to
+/// fill, and its `with` until the blocks are in.
+struct ConnectTemplate {
+    pieces: PiecesTemplate,
+    with: Option<MatcherDef>,
+}
+
+impl ConnectTemplate {
+    /// Its pieces' layers, if they're given as layers.
+    fn layers(&self) -> &[LayerTemplate] {
+        match &self.pieces {
+            PiecesTemplate::Layers(layers) => layers,
+            PiecesTemplate::Border(_) => &[],
+        }
+    }
+}
+
+enum PiecesTemplate {
+    Layers(Vec<LayerTemplate>),
+    Border(u32),
 }
 
 struct LayerTemplate {
@@ -67,39 +96,79 @@ pub(super) fn template(
         return Err("a texture needs at least one layer".into());
     }
     let mut problems = Vec::new();
-    let mut layers = Vec::new();
     let mut inputs = BTreeMap::new();
-    for (i, layer) in def.def.layers.iter().enumerate() {
-        let layer = layer_template(layer, &def.namespace, content, &textures.dirs, &mut inputs)
-            .map_err(|error| format!("layer {}: {error}", i + 1))?;
-        if let LayerImage::Path(path) = &layer.image
-            && !textures.images.contains(path)
-        {
-            problems.push(format!(
-                "layer {}: there's no {path}; the texture shows a placeholder",
-                i + 1,
-            ));
+    let mut layer_templates = |defs: &[LayerDef], what: &str| {
+        let mut layers = Vec::new();
+        for (i, layer) in defs.iter().enumerate() {
+            let layer = layer_template(layer, &def.namespace, content, &textures.dirs, &mut inputs)
+                .map_err(|error| format!("{what} {}: {error}", i + 1))?;
+            if let LayerImage::Path(path) = &layer.image
+                && !textures.images.contains(path)
+            {
+                problems.push(format!(
+                    "{what} {}: there's no {path}; the texture shows a placeholder",
+                    i + 1,
+                ));
+            }
+            layers.push(layer);
         }
-        layers.push(layer);
-    }
+        Ok::<_, String>(layers)
+    };
+    let layers = layer_templates(&def.def.layers, "layer")?;
+    let connect = def
+        .def
+        .connect
+        .as_ref()
+        .map(|connect| -> Result<ConnectTemplate, String> {
+            if def.def.animation.is_some() {
+                return Err("a texture that connects can't have an `animation`".into());
+            }
+            let pieces = match (&connect.pieces, connect.border) {
+                (Some(pieces), None) => {
+                    if pieces.is_empty() {
+                        return Err("`connect`'s `pieces` needs at least one layer".into());
+                    }
+                    PiecesTemplate::Layers(layer_templates(pieces, "`connect` piece layer")?)
+                }
+                (None, Some(border)) if (1..=Piece::MAX_BORDER).contains(&border) => {
+                    PiecesTemplate::Border(border)
+                }
+                (None, Some(border)) => {
+                    return Err(format!(
+                        "`connect`'s `border` is 1 to {} pixels, not {border}",
+                        Piece::MAX_BORDER
+                    ));
+                }
+                _ => return Err("give `connect` either `pieces` or a `border`".into()),
+            };
+            Ok(ConnectTemplate {
+                pieces,
+                with: connect.with.clone(),
+            })
+        })
+        .transpose()?;
     let tagged = inputs.values().filter(|tag| tag.is_some()).count();
     if tagged > 0 && tagged < inputs.len() {
         return Err("a texture's inputs are all `$name` or all `#tag`, not both".into());
     }
-    for (i, layer) in layers.iter().enumerate() {
+    let piece_layers = connect.as_ref().map_or(&[][..], ConnectTemplate::layers);
+    let numbered =
+        (layers.iter().enumerate()).map(|(i, layer)| (format!("layer {}", i + 1), layer));
+    let pieces = (piece_layers.iter().enumerate())
+        .map(|(i, layer)| (format!("`connect` piece layer {}", i + 1), layer));
+    for (name, layer) in numbered.chain(pieces) {
         if let LayerImage::Pattern(pattern) = &layer.image {
             let mut untagged = None;
-            fill_with(pattern, |name| {
-                if !inputs.get(name).is_some_and(Option::is_some) {
-                    untagged.get_or_insert(name.to_owned());
+            fill_with(pattern, |input| {
+                if !inputs.get(input).is_some_and(Option::is_some) {
+                    untagged.get_or_insert(input.to_owned());
                 }
                 Some(String::new())
             })
-            .map_err(|error| format!("layer {}: {error}", i + 1))?;
-            if let Some(name) = untagged {
+            .map_err(|error| format!("{name}: {error}"))?;
+            if let Some(input) = untagged {
                 return Err(format!(
-                    "layer {}: image `{pattern}` uses `{{{name}}}`, which isn't a `#tag` input",
-                    i + 1
+                    "{name}: image `{pattern}` uses `{{{input}}}`, which isn't a `#tag` input"
                 ));
             }
         }
@@ -110,6 +179,7 @@ pub(super) fn template(
             layers,
             inputs,
             animation,
+            connect,
         },
         problems,
     ))
@@ -280,7 +350,7 @@ impl Textures {
         // images were checked with the template.
         let mut missing = BTreeSet::new();
         for materials in &combinations {
-            for layer in &template.layers {
+            for layer in template.layers.iter().chain(template.piece_layers()) {
                 if matches!(layer.image, LayerImage::Path(_)) {
                     continue;
                 }
@@ -344,8 +414,41 @@ impl Textures {
         if content.textures.len() >= MAX_TILES {
             return Err(format!("there's no room for more than {MAX_TILES} tiles"));
         }
-        let layers = template
-            .layers
+        let layers = self.layers(&template.layers, materials, content)?;
+        let connect = match &template.connect {
+            None => None,
+            Some(connect) => Some(Connect {
+                pieces: match &connect.pieces {
+                    PiecesTemplate::Layers(pieces) => {
+                        ConnectPieces::Layers(self.layers(pieces, materials, content)?)
+                    }
+                    PiecesTemplate::Border(border) => ConnectPieces::Border(*border),
+                },
+                // Filled in once the blocks are in (`resolve_with`).
+                with: Vec::new(),
+            }),
+        };
+        let layer = content.textures.len() as u32;
+        content.textures.push(Texture {
+            id: key.clone(),
+            template: id.into(),
+            layers,
+            cutout: false,
+            animation: template.animation,
+            connect,
+        });
+        content.texture_index.insert(key, layer);
+        Ok(layer)
+    }
+
+    /// Layers with these materials for their inputs.
+    fn layers(
+        &self,
+        layers: &[LayerTemplate],
+        materials: &BTreeMap<String, String>,
+        content: &Content,
+    ) -> Result<Vec<TextureLayer>, String> {
+        layers
             .iter()
             .map(|layer| {
                 let image = self.image(&layer.image, materials)?;
@@ -368,17 +471,35 @@ impl Textures {
                     palette: material.palette_for(role.as_deref()),
                 })
             })
-            .collect::<Result<_, String>>()?;
-        let layer = content.textures.len() as u32;
-        content.textures.push(Texture {
-            id: key.clone(),
-            template: id.into(),
-            layers,
-            cutout: false,
-            animation: template.animation,
-        });
-        content.texture_index.insert(key, layer);
-        Ok(layer)
+            .collect()
+    }
+
+    /// Works out texture `id`'s `connect.with` now the blocks are in, for
+    /// every tile baked from it. Ids without a mod are `namespace`'s.
+    pub(super) fn resolve_with(
+        &self,
+        id: &str,
+        namespace: &str,
+        content: &mut Content,
+    ) -> Result<(), String> {
+        let Some(with) = self
+            .templates
+            .get(id)
+            .and_then(|template| template.connect.as_ref())
+            .and_then(|connect| connect.with.as_ref())
+        else {
+            return Ok(());
+        };
+        let states: Vec<BlockState> = matcher::block_states(with, namespace, content)
+            .map_err(|error| format!("`connect`'s `with`: {error}"))?;
+        for texture in &mut content.textures {
+            if texture.template == id
+                && let Some(connect) = &mut texture.connect
+            {
+                connect.with = states.clone();
+            }
+        }
+        Ok(())
     }
 
     /// The asset path of a layer's image with these materials. A pattern

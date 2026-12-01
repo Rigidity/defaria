@@ -27,6 +27,10 @@ pub const ATTRIBUTE_LIGHT: MeshVertexAttribute =
 pub const ATTRIBUTE_FACE: MeshVertexAttribute =
     MeshVertexAttribute::new("Face", 0x0DEF_A41A_1003, VertexFormat::Uint32x2);
 
+/// The face's connected pieces, as `packed::PIECES` holds them.
+pub const ATTRIBUTE_PIECES: MeshVertexAttribute =
+    MeshVertexAttribute::new("Pieces", 0x0DEF_A41A_1004, VertexFormat::Uint32);
+
 pub const BACK_FACE: u32 = 1 << 31;
 pub const WRAPPED: u32 = 1 << 29;
 pub const FLOWING: u32 = 1 << 28;
@@ -41,6 +45,7 @@ pub fn with_attributes(mut mesh: Mesh, faces: &FaceIndex) -> Mesh {
     let vertices: Vec<Vertex> = words.iter().map(|w| Vertex::unpack(*w)).collect();
     let (mut positions, mut normals, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
     let (mut corners, mut lights, mut layers) = (Vec::new(), Vec::new(), Vec::new());
+    let mut pieces = Vec::new();
     let mut start = 0;
     while start < vertices.len() {
         let first = vertices[start];
@@ -65,13 +70,14 @@ pub fn with_attributes(mut mesh: Mesh, faces: &FaceIndex) -> Mesh {
         };
         for vertex in group {
             let same = |v: &Vertex| {
-                (v.face, v.voxel, v.back, v.flowing, v.wrapped)
+                (v.face, v.voxel, v.back, v.flowing, v.wrapped, v.pieces)
                     == (
                         first.face,
                         first.voxel,
                         first.back,
                         first.flowing,
                         first.wrapped,
+                        first.pieces,
                     )
             };
             assert!(same(vertex), "a face's vertices disagree: {group:?}");
@@ -105,6 +111,7 @@ pub fn with_attributes(mut mesh: Mesh, faces: &FaceIndex) -> Mesh {
             .filter(|(set, _)| *set)
             .fold(0, |bits, (_, flag)| bits | flag);
             layers.push([face.texture | flags, u32::from_le_bytes(occlusion)]);
+            pieces.push(vertex.pieces as u32);
         }
         start += group.len();
     }
@@ -114,5 +121,6 @@ pub fn with_attributes(mut mesh: Mesh, faces: &FaceIndex) -> Mesh {
     mesh.insert_attribute(ATTRIBUTE_CORNER, corners);
     mesh.insert_attribute(ATTRIBUTE_LIGHT, lights);
     mesh.insert_attribute(ATTRIBUTE_FACE, layers);
+    mesh.insert_attribute(ATTRIBUTE_PIECES, pieces);
     mesh
 }

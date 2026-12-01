@@ -1,4 +1,7 @@
-// A pane, mostly clear: its alpha is in the image.
+// A pane, mostly clear: its alpha is in the image. Its faces join the
+// glass around them: the frame round its edge (one pixel) goes where
+// they meet, so a wall of it reads as one sheet.
 {
   layers: [{ image: "glass", material: "glass" }],
+  connect: { border: 1 },
 }

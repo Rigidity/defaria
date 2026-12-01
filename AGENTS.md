@@ -615,6 +615,10 @@ relative path.
   packed 20-byte vertex they're made of, and `meshing/model_faces.rs` the
   table of every block model's faces that vertices name theirs in, built
   from `Content` and read by the shader (`voxel_material`).
+  `meshing/connect.rs` picks the pieces each quarter of a connected
+  texture's face shows from its neighbours, and
+  `block_texture/connect.rs` makes those pieces as layers of the block
+  texture.
 - `crates/defaria_server/src/worldgen.rs` (and `crates/defaria_server/src/worldgen/`): terrain generation (`Terrain`,
   and `TerrainSettings`, the world's seed) for the world's planet
   (`content::Planet`, from `planets/`), with the land's shape and the splines it's made of,

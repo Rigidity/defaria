@@ -503,3 +503,125 @@ fn textures_load_their_animation() {
         );
     }
 }
+
+/// A texture's `connect` loads its pieces, from layers (with its inputs
+/// filled, as its own layers' are) or a border, and its `with` once the
+/// blocks are in; mistakes in it are reported and the texture left out.
+#[test]
+fn textures_load_how_they_connect() {
+    let content = content(&[
+        (
+            "textures/framed.json5",
+            r#"{ layers: [{ image: "a", material: "grey" }], connect: { border: 2 } }"#,
+        ),
+        (
+            "textures/pieced.json5",
+            r##"{
+                layers: [{ image: "a", material: "$any" }],
+                connect: { pieces: [{ image: "a", material: "$any" }], with: "#joins" },
+            }"##,
+        ),
+        (
+            "blocks/pane.json5",
+            r#"{
+                model: "quad",
+                tags: ["joins"],
+                textures: { all: { texture: "pieced", materials: { any: "grey" } } },
+            }"#,
+        ),
+        (
+            "textures/both.json5",
+            r#"{ layers: [{ image: "a", material: "grey" }], connect: { border: 1, pieces: [{ image: "a", material: "grey" }] } }"#,
+        ),
+        (
+            "textures/neither.json5",
+            r#"{ layers: [{ image: "a", material: "grey" }], connect: {} }"#,
+        ),
+        (
+            "textures/wide.json5",
+            r#"{ layers: [{ image: "a", material: "grey" }], connect: { border: 8 } }"#,
+        ),
+        (
+            "textures/moving.json5",
+            r#"{ layers: [{ image: "a", material: "grey" }], animation: { scroll: 1 }, connect: { border: 1 } }"#,
+        ),
+        (
+            "textures/nothing.json5",
+            r#"{ layers: [{ image: "a", material: "grey" }], connect: { border: 1, with: "nowhere" } }"#,
+        ),
+    ]);
+    let texture = |id: &str| content.texture(id).map(|i| &content.textures[i as usize]);
+    let framed = texture("test:framed").unwrap();
+    assert_eq!(
+        framed.connect,
+        Some(Connect {
+            pieces: ConnectPieces::Border(2),
+            with: Vec::new(),
+        })
+    );
+    let pieced = texture("test:pieced(any=test:grey)").unwrap();
+    let connect = pieced.connect.as_ref().unwrap();
+    assert_eq!(connect.pieces, ConnectPieces::Layers(pieced.layers.clone()));
+    let pane = content.block("test:pane").unwrap();
+    assert!(connect.with(BlockState(pane.first_state)));
+    assert!(!connect.with(BlockState::AIR));
+    assert_eq!(texture("test:a").unwrap().connect, None);
+
+    for (id, message) in [
+        ("both", "either `pieces` or a `border`"),
+        ("neither", "either `pieces` or a `border`"),
+        ("wide", "1 to 7 pixels, not 8"),
+        ("moving", "can't have an `animation`"),
+    ] {
+        assert!(texture(&format!("test:{id}")).is_none(), "{id}");
+        assert!(
+            content
+                .errors
+                .iter()
+                .any(|e| e.contains(&format!("{id}.json5")) && e.contains(message)),
+            "{id}: {}",
+            errors(&content)
+        );
+    }
+    // A `with` matching nothing is reported, and the texture joins only
+    // its own look.
+    assert!(
+        content
+            .errors
+            .iter()
+            .any(|e| e.contains("nothing.json5") && e.contains("`with`")),
+        "{}",
+        errors(&content)
+    );
+    assert_eq!(
+        texture("test:nothing")
+            .unwrap()
+            .connect
+            .as_ref()
+            .unwrap()
+            .with,
+        Vec::new()
+    );
+}
+
+/// Each quarter's piece, from which of its neighbours it joins.
+#[test]
+fn a_quarter_picks_its_piece_from_its_neighbours() {
+    use Piece::*;
+    for (across, above, corner, piece) in [
+        (false, false, false, Outer),
+        (false, false, true, Outer),
+        (true, false, false, Horizontal),
+        (true, false, true, Horizontal),
+        (false, true, false, Vertical),
+        (false, true, true, Vertical),
+        (true, true, false, Inner),
+        (true, true, true, Middle),
+    ] {
+        assert_eq!(
+            Piece::of(across, above, corner),
+            piece,
+            "{across} {above} {corner}"
+        );
+    }
+}
