@@ -238,3 +238,71 @@ fn the_base_game_crafts_from_the_terrain() {
         Craftable::WithIntermediates
     );
 }
+
+/// Mod `test`'s `carve`: a knife, kept, and a plank make two sticks, and
+/// a stick more half the time.
+fn carving() -> Content {
+    let content = test_content(&[(
+        "recipes/carve.json5",
+        r#"{ tags: "hand",
+             inputs: [{ item: "fixture:knife", keep: true }, { item: "fixture:planks", when: { wood: "fixture:oak" } }],
+             outputs: [{ item: "fixture:stick", properties: { wood: "fixture:oak" }, count: 2 },
+                       { item: "fixture:stick", properties: { wood: "fixture:oak" }, chance: 0.5 }],
+             time: 1 }"#,
+    )]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    content
+}
+
+/// A kept input is taken with the job and given back to it as each step
+/// finishes, so one knife carves as many times as there are planks.
+#[test]
+fn a_kept_input_is_needed_once_and_not_used_up() {
+    let content = carving();
+    let knife = content.item("fixture:knife").unwrap().default_state();
+    let planks = item(&content, "fixture:planks", &[("wood", "fixture:oak")]);
+    let carve = recipe(&content, "test:carve");
+    let plan = plan(&content, &have(&[(knife, 1), (planks, 3)]), carve, 3);
+    assert_eq!(plan.units, 3);
+    assert_eq!(plan.steps[0].from_player, [(knife, 1), (planks, 1)]);
+    assert_eq!(plan.steps[0].kept, [(knife, 1)]);
+    // The knife comes back to the job, so the steps after take it there.
+    assert_eq!(plan.steps[1].from_player, [(planks, 1)]);
+    assert_eq!(plan.steps[1].from_job, [(knife, 1)]);
+    assert_eq!(sorted(plan.taken()), sorted(vec![(knife, 1), (planks, 3)]));
+    // Without a knife, nothing.
+    assert_eq!(plan_for(&content, &[(planks, 3)], "test:carve", 3).units, 0);
+}
+
+/// A plan counts only what surely comes; the server's plan rolls the
+/// rest.
+#[test]
+fn outputs_by_chance_are_rolled_into_the_servers_plan() {
+    let content = carving();
+    let knife = content.item("fixture:knife").unwrap().default_state();
+    let planks = item(&content, "fixture:planks", &[("wood", "fixture:oak")]);
+    let stick = item(&content, "fixture:stick", &[("wood", "fixture:oak")]);
+    let carve = recipe(&content, "test:carve");
+    let have = have(&[(knife, 1), (planks, 200)]);
+    assert_eq!(
+        plan(&content, &have, carve, 1).steps[0].outputs,
+        [(stick, 2)]
+    );
+    let mut rng = 3;
+    let rolled = plan_rolled(&content, &have, carve, 200, &mut rng);
+    let extra = rolled
+        .steps
+        .iter()
+        .filter(|step| step.outputs == [(stick, 3)])
+        .count();
+    assert!(
+        (60..140).contains(&extra),
+        "{extra} of 200 with the extra stick"
+    );
+    assert!(
+        rolled
+            .steps
+            .iter()
+            .all(|step| step.outputs == [(stick, 2)] || step.outputs == [(stick, 3)])
+    );
+}

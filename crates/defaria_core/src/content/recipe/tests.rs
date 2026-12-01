@@ -47,10 +47,10 @@ fn a_templated_recipe_smelts_each_ore_into_its_ingot() {
     assert!(!iron.inputs[0].takes(ore("fixture:stone", NONE)));
     assert_eq!(
         iron.outputs,
-        [RecipeOutput::Item {
-            item: item(content, "fixture:ingot", &[("metal", "fixture:iron")]),
-            count: 1,
-        }]
+        [RecipeOutput::Item(ItemOutput::exactly(
+            item(content, "fixture:ingot", &[("metal", "fixture:iron")]),
+            1
+        ))]
     );
     assert_eq!(
         content.item_name(item(content, "fixture:ingot", &[("metal", "fixture:gold")])),
@@ -127,7 +127,7 @@ fn materials_can_be_listed_and_missing_combinations_skipped() {
         ]
     );
     let recipe = &content.recipe(ids[1]).unwrap();
-    let RecipeInput::Item { items, count } = &recipe.inputs[1] else {
+    let RecipeInput::Item { items, count, .. } = &recipe.inputs[1] else {
         panic!()
     };
     assert_eq!(
@@ -643,7 +643,7 @@ fn item_inputs_are_matchers() {
              outputs: [{ energy: 1 }], time: 1 }"#,
     );
     assert!(
-        errors.contains("not a `count`, `when` or `materials`"),
+        errors.contains("not a `count`, `when`, `materials` or `keep`"),
         "{errors}"
     );
 }

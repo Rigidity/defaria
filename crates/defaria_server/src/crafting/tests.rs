@@ -60,7 +60,10 @@ fn a_request_makes_its_ingredients_then_the_item() {
     let items = items(content);
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 1), 1);
+    assert_eq!(
+        queue.request(content, &mut inventory, PICKAXE, 1, &mut 0),
+        1
+    );
     // A log and 3 stone are gone already.
     assert_eq!(inventory.count(items.log), 4);
     assert_eq!(inventory.count(items.stone), 7);
@@ -84,12 +87,18 @@ fn impossible_requests_are_dropped() {
     let content = fixture();
     let mut inventory = Inventory::new();
     let mut queue = CraftingQueue::default();
-    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 1), 0);
+    assert_eq!(
+        queue.request(content, &mut inventory, PICKAXE, 1, &mut 0),
+        0
+    );
     let mut inventory = self::inventory(content);
     let before = inventory.clone();
     let smelting = "fixture:smelt_sand";
-    assert_eq!(queue.request(content, &mut inventory, smelting, 1), 0);
-    assert_eq!(queue.request(content, &mut inventory, "nope", 1), 0);
+    assert_eq!(
+        queue.request(content, &mut inventory, smelting, 1, &mut 0),
+        0
+    );
+    assert_eq!(queue.request(content, &mut inventory, "nope", 1, &mut 0), 0);
     assert!(queue.jobs.is_empty());
     assert_eq!(inventory, before);
 }
@@ -103,7 +112,10 @@ fn cancelling_gives_back_what_was_taken() {
     let mut inventory = inventory(content);
     let before = inventory.clone();
     let mut queue = CraftingQueue::default();
-    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 3), 3);
+    assert_eq!(
+        queue.request(content, &mut inventory, PICKAXE, 3, &mut 0),
+        3
+    );
     assert_eq!(inventory.count(items.stone), 1);
     let id = queue.jobs[0].id;
     // The planks and the first sticks are made.
@@ -133,8 +145,11 @@ fn jobs_run_in_order() {
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
     let planks = "fixture:planks[wood=fixture:oak]";
-    assert_eq!(queue.request(content, &mut inventory, planks, 2), 2);
-    assert_eq!(queue.request(content, &mut inventory, PICKAXE, 1), 1);
+    assert_eq!(queue.request(content, &mut inventory, planks, 2, &mut 0), 2);
+    assert_eq!(
+        queue.request(content, &mut inventory, PICKAXE, 1, &mut 0),
+        1
+    );
     assert_eq!(queue.jobs.len(), 2);
     assert_eq!(queue.views()[0].item, items.planks);
     run(&mut queue, content, &mut inventory, 200);
@@ -150,7 +165,7 @@ fn the_item_waits_for_room() {
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
     let planks = "fixture:planks[wood=fixture:oak]";
-    queue.request(content, &mut inventory, planks, 1);
+    queue.request(content, &mut inventory, planks, 1, &mut 0);
     // No room for anything more.
     inventory.max_weight = Some(inventory.weight(content));
     for _ in 0..30 {
@@ -170,7 +185,7 @@ fn a_queue_refunds_everything() {
     let mut inventory = inventory(content);
     let before = inventory.clone();
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 2);
+    queue.request(content, &mut inventory, PICKAXE, 2, &mut 0);
     let mut back = inventory.clone();
     give_back(content, &mut back, &queue.refund());
     let sorted = |inventory: &Inventory| {
@@ -192,10 +207,10 @@ fn a_full_queue_takes_no_more() {
     let mut queue = CraftingQueue::default();
     let planks = "fixture:planks[wood=fixture:oak]";
     for _ in 0..MAX_JOBS {
-        assert_eq!(queue.request(content, &mut inventory, planks, 1), 1);
+        assert_eq!(queue.request(content, &mut inventory, planks, 1, &mut 0), 1);
     }
     let before = inventory.clone();
-    assert_eq!(queue.request(content, &mut inventory, planks, 1), 0);
+    assert_eq!(queue.request(content, &mut inventory, planks, 1, &mut 0), 0);
     assert_eq!(inventory, before);
     assert_eq!(queue.jobs.len(), MAX_JOBS);
 }
@@ -209,7 +224,7 @@ fn cancelling_the_last_unit_cancels_the_job() {
     let items = items(content);
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 1);
+    queue.request(content, &mut inventory, PICKAXE, 1, &mut 0);
     let id = queue.jobs[0].id;
     // The planks are made; the sticks are under way.
     for _ in 0..15 {
@@ -230,7 +245,7 @@ fn leftovers_wait_for_room_too() {
     let items = items(content);
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 1);
+    queue.request(content, &mut inventory, PICKAXE, 1, &mut 0);
     // Room for the pickaxe alone.
     let pickaxe = ItemStack::new(items.pickaxe, 1).weight(content);
     inventory.max_weight = Some(inventory.weight(content) + pickaxe);
@@ -254,7 +269,7 @@ fn leftovers_are_weighed_after_the_last_step() {
     let items = items(content);
     let mut inventory = inventory(content);
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 1);
+    queue.request(content, &mut inventory, PICKAXE, 1, &mut 0);
     let weight = |item, count| ItemStack::new(item, count).weight(content);
     let gives = weight(items.pickaxe, 1) + weight(items.planks, 2) + weight(items.sticks, 2);
     inventory.max_weight = Some(inventory.weight(content) + gives);
@@ -276,7 +291,7 @@ fn creative_cancels_the_queue() {
     let mut inventory = inventory(content);
     let before = inventory.clone();
     let mut queue = CraftingQueue::default();
-    queue.request(content, &mut inventory, PICKAXE, 2);
+    queue.request(content, &mut inventory, PICKAXE, 2, &mut 0);
     let player = app
         .world_mut()
         .spawn((inventory, queue, GameMode::Survival))
@@ -299,4 +314,33 @@ fn creative_cancels_the_queue() {
     for stack in before.entries() {
         assert_eq!(after.count(stack.item), stack.count);
     }
+}
+
+/// A recipe that keeps an input takes it with the job and gives it back
+/// once the job's done.
+#[test]
+fn a_kept_input_comes_back_when_the_job_is_done() {
+    let content = defaria_core::testing::test_content(&[(
+        "recipes/carve.json5",
+        r#"{ tags: "hand",
+             inputs: [{ item: "fixture:knife", keep: true }, { item: "fixture:planks", when: { wood: "fixture:oak" } }],
+             outputs: [{ item: "fixture:stick", properties: { wood: "fixture:oak" }, count: 2 }],
+             time: 1 }"#,
+    )]);
+    let items = items(&content);
+    let knife = content.default_item("fixture:knife").unwrap();
+    let mut inventory = Inventory::new();
+    inventory.add(&content, ItemStack::new(knife, 1));
+    inventory.add(&content, ItemStack::new(items.planks, 3));
+    let mut queue = CraftingQueue::default();
+    assert_eq!(
+        queue.request(&content, &mut inventory, "test:carve", 3, &mut 0),
+        3
+    );
+    // Taken while it works.
+    assert_eq!(inventory.count(knife), 0);
+    run(&mut queue, &content, &mut inventory, 200);
+    assert_eq!(inventory.count(knife), 1);
+    assert_eq!(inventory.count(items.planks), 0);
+    assert_eq!(inventory.count(items.sticks), 6);
 }

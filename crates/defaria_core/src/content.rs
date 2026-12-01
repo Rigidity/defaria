@@ -57,7 +57,7 @@ use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, pre
 pub use bake::MAX_TILES;
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
-pub use drops::Drop;
+pub use drops::ItemOutput;
 pub use feature::{Crown, Feature, Top, Tree, TreeForm};
 pub use kit::Kit;
 pub use machine::{
@@ -564,7 +564,7 @@ pub struct State {
     pub rests_on: Option<Direction>,
     /// What breaking it gives, if its block lists `drops`; left out, its
     /// own item (see [`Content::roll_drops`]).
-    pub drops: Option<Vec<Drop>>,
+    pub drops: Option<Vec<ItemOutput>>,
     /// Whether its faces show from behind too: from inside a glass block
     /// or under water.
     pub double_sided: bool,

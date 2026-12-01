@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use defaria_core::recipe::{RecipeProgress, RecipeStatus};
 
 use crate::{
+    block_edit::DropRng,
     block_entity::{BlockEntity, RegisterBlockEntityPart},
     network::{
         NetworkTick,
@@ -41,7 +42,7 @@ pub struct RecipePlugin;
 
 impl Plugin for RecipePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<DropRng>().add_systems(
             FixedUpdate,
             ask_for_energy
                 .after(run_recipes)
@@ -118,6 +119,7 @@ pub fn run_recipes(
         Option<&mut EnergyBuffer>,
         Option<&mut MachineActive>,
     )>,
+    mut rng: ResMut<DropRng>,
 ) {
     for (block, mut progress, slots, tanks, energy, active) in &mut machines {
         let mut new = progress.clone();
@@ -138,7 +140,7 @@ pub fn run_recipes(
             energy: energy.as_deref().copied(),
             ..default()
         };
-        step(&content, &mut new, &mut holdings);
+        step(&content, &mut new, &mut holdings, &mut rng.0);
         progress.set_if_neq(new);
         if let (Some(mut slots), Some(new)) = (slots, holdings.slots) {
             slots.set_if_neq(new);
@@ -164,7 +166,14 @@ pub fn run_recipes(
 /// One network tick of a recipe machine: starts a recipe if none is
 /// running, runs a tick of it, and finishes it once every tick has run.
 /// Returns whether it's running.
-pub fn step(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdings) -> bool {
+/// Outputs by chance are rolled from `rng` (a SplitMix64 state) as it
+/// finishes.
+pub fn step(
+    content: &Content,
+    progress: &mut RecipeProgress,
+    holdings: &mut Holdings,
+    rng: &mut u64,
+) -> bool {
     if progress.recipe.is_none() && !start(content, progress, holdings) {
         return false;
     }
@@ -193,7 +202,7 @@ pub fn step(content: &Content, progress: &mut RecipeProgress, holdings: &mut Hol
     }
     if progress.ticks >= recipe.ticks {
         let mut done = holdings.clone();
-        if !put_outputs(content, recipe, &progress.spec, &mut done) {
+        if !put_outputs(content, recipe, &progress.spec, &mut done, Some(rng)) {
             progress.status = RecipeStatus::OutputFull;
             return false;
         }
@@ -222,11 +231,12 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
             continue;
         }
         let mut taken = holdings.clone();
-        if !take_inputs(recipe, &progress.spec, &mut taken) {
+        if !take_inputs(content, recipe, &progress.spec, &mut taken) {
             continue;
         }
+        // Room for the most it could give.
         let mut done = taken.clone();
-        if !put_outputs(content, recipe, &progress.spec, &mut done)
+        if !put_outputs(content, recipe, &progress.spec, &mut done, None)
             || holdings.room() < share(recipe.generates(), 0, recipe.ticks)
         {
             if status == RecipeStatus::Idle {
@@ -301,24 +311,37 @@ fn could_take(recipe: &Recipe, spec: &MachineRecipes, holdings: &Holdings) -> bo
 }
 
 /// Takes a recipe's inputs out of the machine's input slots and tanks, in
-/// order. False if they aren't all there (and `holdings` is then partly
-/// taken from: call it on a copy).
-fn take_inputs(recipe: &Recipe, spec: &MachineRecipes, holdings: &mut Holdings) -> bool {
+/// order, but those it keeps, which are only looked for (and put back, so
+/// another input can't count the same ones). False if they aren't all
+/// there (and `holdings` is then partly taken from: call it on a copy).
+fn take_inputs(
+    content: &Content,
+    recipe: &Recipe,
+    spec: &MachineRecipes,
+    holdings: &mut Holdings,
+) -> bool {
+    let mut kept = Vec::new();
     for input in &recipe.inputs {
         match input {
-            RecipeInput::Item { count, .. } => {
+            RecipeInput::Item { count, keep, .. } => {
                 let Some(slots) = &mut holdings.slots else {
                     return false;
                 };
                 let mut need = *count;
-                for &group in &spec.input_slots {
-                    let group = &mut slots.0[group];
+                for &group_index in &spec.input_slots {
+                    let group = &mut slots.0[group_index];
                     for index in 0..group.slots.len() {
                         let matches = group.slots[index]
                             .as_ref()
                             .is_some_and(|stack| input.takes(stack.item));
-                        if need > 0 && matches {
-                            need -= group.take(index, need).map_or(0, |taken| taken.count);
+                        if need > 0
+                            && matches
+                            && let Some(taken) = group.take(index, need)
+                        {
+                            need -= taken.count;
+                            if *keep {
+                                kept.push((group_index, taken));
+                            }
                         }
                     }
                 }
@@ -345,6 +368,15 @@ fn take_inputs(recipe: &Recipe, spec: &MachineRecipes, holdings: &mut Holdings) 
             RecipeInput::Energy(_) => {}
         }
     }
+    // What it keeps goes back where it was taken from, where it fits as it
+    // came out.
+    if let Some(slots) = &mut holdings.slots {
+        for (group, stack) in kept {
+            if slots.0[group].insert(content, stack).is_some() {
+                return false;
+            }
+        }
+    }
     true
 }
 
@@ -356,14 +388,23 @@ fn put_outputs(
     recipe: &Recipe,
     spec: &MachineRecipes,
     holdings: &mut Holdings,
+    mut rng: Option<&mut u64>,
 ) -> bool {
     for output in &recipe.outputs {
         match output {
-            RecipeOutput::Item { item, count } => {
+            RecipeOutput::Item(output) => {
                 let Some(slots) = &mut holdings.slots else {
                     return false;
                 };
-                let mut left = Some(ItemStack::new(*item, *count));
+                // Rolled as it finishes; the most it could give otherwise.
+                let count = match rng.as_deref_mut() {
+                    Some(rng) => output.roll(rng),
+                    None => output.max,
+                };
+                if count == 0 {
+                    continue;
+                }
+                let mut left = Some(ItemStack::new(output.item, count));
                 for &group in &spec.output_slots {
                     if let Some(stack) = left {
                         left = slots.0[group].insert(content, stack);

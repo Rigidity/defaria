@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     BlockState, Content, FULL_FLUID, ItemState, Machine, MachineRecipes, Solver, StateName,
     check_namespace,
-    drops::{StateMiss, item_state},
+    drops::{ItemOutput, StateMiss, chance, count_range, item_state},
     matcher, qualify,
     schema::{
         Condition, MatchFields, MatcherDef, NotCondition, OneOrMany, RecipeDef, RecipeInputDef,
@@ -48,8 +48,13 @@ pub const HAND: &str = "hand";
 /// What a recipe takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecipeInput {
-    /// `count` of any of these item states, together.
-    Item { items: Vec<ItemState>, count: u32 },
+    /// `count` of any of these item states, together; with `keep`, needed
+    /// but not used up.
+    Item {
+        items: Vec<ItemState>,
+        count: u32,
+        keep: bool,
+    },
     /// `amount` of a fluid, in [`FULL_FLUID`] units, by its block's id.
     Fluid { fluid: String, amount: u64 },
     /// Joules from the machine's buffer, over the recipe's time.
@@ -57,17 +62,12 @@ pub enum RecipeInput {
 }
 
 /// What a recipe gives.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RecipeOutput {
-    Item {
-        item: ItemState,
-        count: u32,
-    },
+    /// Some of an item, maybe by chance or a count picked from a range.
+    Item(ItemOutput),
     /// In [`FULL_FLUID`] units.
-    Fluid {
-        fluid: String,
-        amount: u64,
-    },
+    Fluid { fluid: String, amount: u64 },
     /// Joules into the machine's buffer, over the recipe's time.
     Energy(u64),
 }
@@ -111,11 +111,36 @@ impl Recipe {
     }
 
     /// Its item outputs, in order.
-    pub fn item_outputs(&self) -> impl Iterator<Item = (ItemState, u32)> + '_ {
+    pub fn item_outputs(&self) -> impl Iterator<Item = &ItemOutput> + '_ {
         self.outputs.iter().filter_map(|output| match output {
-            RecipeOutput::Item { item, count } => Some((*item, *count)),
+            RecipeOutput::Item(output) => Some(output),
             _ => None,
         })
+    }
+
+    /// What it surely gives of each output, in order: its outputs that
+    /// always come, at their least (see [`ItemOutput::sure`]).
+    pub fn sure_outputs(&self) -> impl Iterator<Item = (ItemState, u32)> + '_ {
+        self.item_outputs()
+            .filter(|output| output.sure() > 0)
+            .map(|output| (output.item, output.sure()))
+    }
+
+    /// Its item outputs this time: each rolled from `rng` (a SplitMix64
+    /// state), those that come, each item once.
+    pub fn roll_outputs(&self, rng: &mut u64) -> Vec<(ItemState, u32)> {
+        let mut out: Vec<(ItemState, u32)> = Vec::new();
+        for output in self.item_outputs() {
+            let count = output.roll(rng);
+            if count == 0 {
+                continue;
+            }
+            match out.iter_mut().find(|(item, _)| *item == output.item) {
+                Some((_, there)) => *there += count,
+                None => out.push((output.item, count)),
+            }
+        }
+        out
     }
 
     /// The energy it makes, over its time.
@@ -332,7 +357,7 @@ fn cannot_run(
     for input in &recipe.inputs {
         match input {
             // Unique items take a slot each.
-            RecipeInput::Item { items, count }
+            RecipeInput::Item { items, count, .. }
                 if items.iter().all(|&item| unique(item)) && *count > slots(&spec.input_slots) =>
             {
                 return Some(format!(
@@ -370,11 +395,12 @@ fn cannot_run(
     }
     for output in &recipe.outputs {
         match output {
-            RecipeOutput::Item { item, count }
-                if unique(*item) && *count > slots(&spec.output_slots) =>
+            RecipeOutput::Item(output)
+                if unique(output.item) && output.max > slots(&spec.output_slots) =>
             {
                 return Some(format!(
-                    "gives {count} unique items, more than the machine's output slots ({})",
+                    "gives {} unique items, more than the machine's output slots ({})",
+                    output.max,
                     slots(&spec.output_slots)
                 ));
             }
@@ -465,7 +491,7 @@ fn too_many_kinds(
         .inputs
         .iter()
         .filter_map(|input| match input {
-            RecipeInput::Item { items, count } => Some((items, *count)),
+            RecipeInput::Item { items, count, .. } => Some((items, *count)),
             RecipeInput::Fluid { .. } | RecipeInput::Energy(_) => None,
         })
         .collect();
@@ -488,8 +514,8 @@ fn too_many_kinds(
     }
     let mut outputs: BTreeMap<ItemState, u32> = BTreeMap::new();
     for output in &recipe.outputs {
-        if let RecipeOutput::Item { item, count } = output {
-            *outputs.entry(*item).or_default() += count;
+        if let RecipeOutput::Item(output) = output {
+            *outputs.entry(output.item).or_default() += output.max;
         }
     }
     if outputs.len() > 1 {
@@ -803,12 +829,20 @@ fn bake_input(
                 item_states(def, namespace, values, content)?,
                 count(def.count)?,
             );
-            Ok(RecipeInput::Item { items, count })
+            Ok(RecipeInput::Item {
+                items,
+                count,
+                keep: def.keep.unwrap_or(false),
+            })
         }
         (None, Some(name), None) => {
-            if def.count.is_some() || !def.when.is_empty() || def.materials.is_some() {
+            if def.count.is_some()
+                || !def.when.is_empty()
+                || def.materials.is_some()
+                || def.keep.is_some()
+            {
                 return Err(Miss::Fail(
-                    "a fluid has an `amount`, not a `count`, `when` or `materials`".into(),
+                    "a fluid has an `amount`, not a `count`, `when`, `materials` or `keep`".into(),
                 ));
             }
             let (fluid, amount) = fluid(name, def.amount, namespace, values, content)?;
@@ -819,6 +853,7 @@ fn bake_input(
                 || def.amount.is_some()
                 || !def.when.is_empty()
                 || def.materials.is_some()
+                || def.keep.is_some()
             {
                 return Err(Miss::Fail(
                     "`energy` is a number of joules on its own".into(),
@@ -995,15 +1030,18 @@ fn bake_output(
                 StateMiss::Value(why) if filled => Miss::Skip(why),
                 miss => Miss::Fail(miss.why()),
             })?;
-            Ok(RecipeOutput::Item {
+            let (min, max) = count_range(def.count).map_err(Miss::Fail)?;
+            Ok(RecipeOutput::Item(ItemOutput {
                 item: state,
-                count: count(def.count)?,
-            })
+                min,
+                max,
+                chance: chance(def.chance).map_err(Miss::Fail)?,
+            }))
         }
         (None, Some(name), None) => {
-            if def.count.is_some() || !def.properties.is_empty() {
+            if def.count.is_some() || !def.properties.is_empty() || def.chance.is_some() {
                 return Err(Miss::Fail(
-                    "a fluid has an `amount`, not a `count` or `properties`".into(),
+                    "a fluid has an `amount`, not a `count`, `properties` or `chance`".into(),
                 ));
             }
             let (fluid, amount) = fluid(name, def.amount, namespace, values, content)?;

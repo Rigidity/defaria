@@ -5,6 +5,8 @@
 //! gives its own item, as [`item_for_block`](crate::game_mode::item_for_block)
 //! finds it.
 
+use bevy::reflect::Reflect;
+
 use super::{
     BlockState, Content, Item, ItemState, NONE,
     bake::When,
@@ -13,10 +15,11 @@ use super::{
 };
 use crate::{machine::SLOT_SIZE, perlin::splitmix64};
 
-/// One thing a state drops: `min` to `max` of `item`, `chance` of the
+/// Some of an item, by chance: what a block drops (one of a state's
+/// drops) or a recipe gives. `min` to `max` of `item`, `chance` of the
 /// time.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Drop {
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ItemOutput {
     pub item: ItemState,
     pub min: u32,
     pub max: u32,
@@ -24,7 +27,27 @@ pub struct Drop {
     pub chance: f32,
 }
 
-impl Drop {
+impl ItemOutput {
+    /// Exactly `count` of `item`, always.
+    pub fn exactly(item: ItemState, count: u32) -> Self {
+        Self {
+            item,
+            min: count,
+            max: count,
+            chance: 1.0,
+        }
+    }
+
+    /// How many it surely gives: its least, if it always comes.
+    pub fn sure(&self) -> u32 {
+        if self.chance >= 1.0 { self.min } else { 0 }
+    }
+
+    /// Whether it's always the same: no chance or range.
+    pub fn is_fixed(&self) -> bool {
+        self.chance >= 1.0 && self.min == self.max
+    }
+
     /// How many it drops this time, rolled from `rng` (a SplitMix64
     /// state): none when the chance fails.
     pub fn roll(&self, rng: &mut u64) -> u32 {
@@ -175,7 +198,7 @@ pub(super) fn bake(
             }
             let state = item_state(item, &pairs, namespace)
                 .map_err(|miss| format!("drop {}: {}", i + 1, miss.why()))?;
-            drops.push(Drop {
+            drops.push(ItemOutput {
                 item: state,
                 min: *min,
                 max: *max,

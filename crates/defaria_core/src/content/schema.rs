@@ -806,6 +806,9 @@ pub struct RecipeDef {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeInputDef {
+    /// For an item: needed, but not used up (a hammer, a mould).
+    #[serde(default)]
+    pub keep: Option<bool>,
     /// The items it takes, a matcher, any of which does: an id, `"#tag"`,
     /// a list and so on. With `when` and `materials` beside it, it's a
     /// matcher's object form, `{ item, when, materials }`.
@@ -843,9 +846,14 @@ pub struct RecipeOutputDef {
     /// For an item, its property values; the rest are its defaults.
     #[serde(default)]
     pub properties: BTreeMap<String, String>,
-    /// How many of the item. Default 1.
+    /// How many of the item: a number (default 1), or `[min, max]`, as a
+    /// block's drops.
     #[serde(default)]
-    pub count: Option<u32>,
+    pub count: Option<CountDef>,
+    /// For an item, how likely, over 0 and at most 1 (the default), as a
+    /// block's drops.
+    #[serde(default)]
+    pub chance: Option<f32>,
     #[serde(default)]
     pub fluid: Option<String>,
     /// How much of the fluid, in blocks.
