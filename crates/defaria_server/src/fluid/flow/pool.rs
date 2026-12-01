@@ -1034,12 +1034,6 @@ impl LevelJob {
         Some(self.finish(cells))
     }
 
-    /// Whether it's part way through looking for a body: the tick's
-    /// budget ran out before it found the whole of it.
-    pub fn searching(&self) -> bool {
-        self.search.is_some()
-    }
-
     /// The stacks the body it's looking for has so far (their floors).
     pub fn searched(&self) -> impl Iterator<Item = IVec3> + '_ {
         (self.search.iter()).flat_map(|(_, _, search)| search.index.keys().copied())
@@ -1065,6 +1059,9 @@ impl LevelJob {
     /// checking before it moves it that the world hasn't changed under it
     /// meanwhile, as when a job stops for a later tick.
     pub fn split(&mut self, cells: &impl CellView) -> (Levelled, Vec<IVec3>) {
+        // (What it levelled was found on the world as it is now: this
+        // tick's, which is when a step's levelling starts.)
+        self.paused = false;
         let done = self.finish(cells);
         let rest = self.starts.drain(..).collect();
         self.paused = true;

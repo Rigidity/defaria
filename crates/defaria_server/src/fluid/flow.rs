@@ -744,8 +744,9 @@ struct Step {
     cells: Vec<IVec3>,
     /// Stacks of bodies it levels though none of their cells is in it.
     bodies: Vec<IVec3>,
-    /// Its levelling, once its cells are visited, which may take a few
-    /// ticks (see `pool::LevelJob`).
+    /// Its levelling, once its cells are visited: done in the tick it
+    /// begins, a body it's still looking for when the tick's budget runs
+    /// out carried on apart (see [`Carried`]).
     levelling: Option<pool::LevelJob>,
     /// Visits so far: each cell is visited twice, to fall and then to plan
     /// its spreading.
@@ -975,7 +976,7 @@ impl Simulation {
                             // Out of budget part way through a body: the
                             // step finishes with the rest, and that body
                             // levels on its own (#383).
-                            None if job.searching() => {
+                            None => {
                                 let (levelled, rest) = job.split(&layer);
                                 queue.bodies.extend(rest);
                                 queue.carried.push(Carried {
@@ -985,7 +986,6 @@ impl Simulation {
                                 });
                                 levelled
                             }
-                            None => break,
                         };
                     queue.since = 0.0;
                     let step = queue.step.take().expect("started");
@@ -1843,11 +1843,19 @@ pub mod tests {
         let mut seed = 0x0DEF_A41A_u64;
         let mut random =
             move |below: u32| (defaria_core::perlin::splitmix64(&mut seed) % below as u64) as u32;
-        for _ in 0..300 {
+        for scene in 0..300 {
             let mut grid = Grid::default();
-            for x in 0..8 {
+            // Every other scene across a corner of four areas, so a body's
+            // levelling carried on apart from its step meets the steps and
+            // searches of the areas beside it (#383).
+            let origin = if scene % 2 == 1 {
+                IVec3::new(AREA - 4, 0, AREA - 4)
+            } else {
+                IVec3::ZERO
+            };
+            for x in origin.x..origin.x + 8 {
                 for y in 0..6 {
-                    for z in 0..8 {
+                    for z in origin.z..origin.z + 8 {
                         // Some cells with room for only part of a
                         // block, as a slab or a tuft leaves.
                         let cell = match random(12) {
@@ -3600,12 +3608,9 @@ pub mod tests {
         let mut sim = Simulation::default();
         sim.wake(&grid, IVec3::new(9, 1, 10));
         let total = grid.total(WATER);
-        // (In its step, or carried on its own once the step finished.)
+        // (Carried on its own once its step finished.)
         let paused = |sim: &Simulation| {
-            sim.queues.get(&WATER).is_some_and(|queue| {
-                !queue.carried.is_empty()
-                    || (queue.step.as_ref()).is_some_and(|step| step.levelling.is_some())
-            })
+            (sim.queues.get(&WATER)).is_some_and(|queue| !queue.carried.is_empty())
         };
         let mut paused_ticks = 0;
         for _ in 0..4000 {
