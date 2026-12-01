@@ -1,0 +1,2 @@
+// A tuft of grass, which planets place on the top of the ground.
+{ type: "block", block: "tuft" }

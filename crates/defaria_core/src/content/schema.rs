@@ -1212,13 +1212,49 @@ pub struct PlanetDef {
     pub sky: SkyDef,
     pub ground: GroundDef,
     pub sea: SeaDef,
-    /// What grows here and there on the top of the ground.
-    #[serde(default)]
-    pub cover: Option<CoverDef>,
     pub shape: ShapeDef,
-    /// Where trees grow, and which. None: no trees.
+    /// What the generator places in the world, and where: plants on the
+    /// ground, trees and the like, each a feature and its placement.
     #[serde(default)]
-    pub trees: Option<TreesDef>,
+    pub features: Vec<PlacedFeatureDef>,
+}
+
+/// One of a planet's `features`: what it places and where.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlacedFeatureDef {
+    /// A feature's id (`features/`), or for a `cells` placement a list of
+    /// features to choose among.
+    pub feature: FeatureChoiceDef,
+    pub placement: PlacementDef,
+}
+
+/// What a placement places: one feature, or one of several, each where
+/// a `cells` placement's kinds noise is within its range.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FeatureChoiceDef {
+    One(String),
+    Choices(Vec<GrowDef>),
+}
+
+/// Where a planet places a feature.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum PlacementDef {
+    /// On top of the ground, in a share of its columns: a `block`
+    /// feature (the cover of tufts on grass).
+    Surface(SurfaceDef),
+    /// One in each cell of a grid, where noise says so: trees.
+    Cells(CellsDef),
+}
+
+/// A `surface` placement.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SurfaceDef {
+    /// The share of the top's columns it's placed on, 0 to 1, to a
+    /// thousandth.
+    pub chance: f32,
 }
 
 /// A planet's sky, and its days.
@@ -1280,20 +1316,6 @@ pub struct SeaDef {
     /// gives (to a cut, a pump) or takes in moves its level by that much
     /// spread over this many columns.
     pub area: u64,
-}
-
-/// What grows here and there on the top of the ground.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct CoverDef {
-    /// A block state, as elsewhere: the block, and the properties it
-    /// doesn't leave at their defaults.
-    pub block: String,
-    #[serde(default)]
-    pub properties: BTreeMap<String, String>,
-    /// The share of the top's columns it grows on, 0 to 1, to a
-    /// thousandth.
-    pub chance: f32,
 }
 
 /// The shape of a planet's land: the height of the ground in each column,
@@ -1389,7 +1411,7 @@ pub struct RingDef {
 /// kinds noise plus how high the ground is.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct TreesDef {
+pub struct CellsDef {
     /// The cells' size, in blocks.
     pub cell: u32,
     pub forests: ForestsDef,
@@ -1397,12 +1419,10 @@ pub struct TreesDef {
     #[serde(default)]
     pub clearing: Option<RingDef>,
     pub kinds: KindsDef,
-    /// One tree in this many is any of `grow`, so forests aren't all one
-    /// kind. 0: none.
+    /// One tree in this many is any of the features, so forests aren't
+    /// all one kind. 0: none.
     #[serde(default)]
     pub strays: u32,
-    /// The trees, each growing where the kinds pick is within its range.
-    pub grow: Vec<GrowDef>,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -1446,6 +1466,8 @@ pub struct GrowDef {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum FeatureDef {
     Tree(TreeDef),
+    /// One block state: what a `surface` placement puts on the ground.
+    Block(StateDef),
 }
 
 /// A tree: a trunk and a crown of leaves, in one of its forms.
@@ -2000,6 +2022,7 @@ deserialize_forms!(
     MachineRecipesDef,
     MatcherDef,
     SupportsDef,
+    FeatureChoiceDef,
     CountDef
 );
 
@@ -2095,6 +2118,18 @@ impl Forms for CountDef {
     fn from_seq<'de, A: SeqAccess<'de>>(s: A) -> Result<Self, A::Error> {
         let [min, max]: [u32; 2] = seq(s)?;
         Ok(CountDef::Range(min, max))
+    }
+}
+
+impl Forms for FeatureChoiceDef {
+    const EXPECTING: &'static str = "a feature's id, or a list of `{ feature, from, to }`";
+
+    fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
+        Ok(FeatureChoiceDef::One(value.into()))
+    }
+
+    fn from_seq<'de, A: SeqAccess<'de>>(s: A) -> Result<Self, A::Error> {
+        seq(s).map(FeatureChoiceDef::Choices)
     }
 }
 

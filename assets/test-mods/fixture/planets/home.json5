@@ -30,8 +30,6 @@
     // a sixteen-millionth of a block.
     area: 16777216,
   },
-  // Tufts of grass on one column of the top in about twelve.
-  cover: { block: "tuft", chance: 0.08 },
   // Plains, rolling hills everywhere, and away from the start, lowlands,
   // plateaus and mountains. Each curve's knots are [x, y, slope].
   shape: {
@@ -61,23 +59,31 @@
     // The plain hills the start was built on, out to 200 blocks.
     calm: { radius: 200, edge: 300 },
   },
-  trees: {
-    cell: 6,
-    // Thick forests, a tree here and there between them.
-    forests: {
-      scale: 160,
-      octaves: 3,
-      chance: [[-0.45, 0, 0], [-0.25, 0.05, 0], [0.05, 0.05, 0], [0.35, 0.85, 0]],
+  // What's placed on the land: tufts of grass on its top, and trees.
+  features: [
+    // Tufts of grass on one column of the top in about twelve.
+    { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
+    {
+      feature: [
+        { feature: "oak", from: -0.25, to: 0.3 },
+        { feature: "birch", to: -0.25 },
+        { feature: "spruce", from: 0.3 },
+      ],
+      placement: {
+        type: "cells",
+        cell: 6,
+        // Thick forests, a tree here and there between them.
+        forests: {
+          scale: 160,
+          octaves: 3,
+          chance: [[-0.45, 0, 0], [-0.25, 0.05, 0], [0.05, 0.05, 0], [0.35, 0.85, 0]],
+        },
+        // A meadow where players start.
+        clearing: { radius: 40, edge: 24 },
+        // Birch low down, oak in the middle, spruce up high.
+        kinds: { scale: 300, octaves: 2, altitude: 80 },
+        strays: 8,
+      },
     },
-    // A meadow where players start.
-    clearing: { radius: 40, edge: 24 },
-    // Birch low down, oak in the middle, spruce up high.
-    kinds: { scale: 300, octaves: 2, altitude: 80 },
-    strays: 8,
-    grow: [
-      { feature: "oak", from: -0.25, to: 0.3 },
-      { feature: "birch", to: -0.25 },
-      { feature: "spruce", from: 0.3 },
-    ],
-  },
+  ],
 }
