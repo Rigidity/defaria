@@ -29,7 +29,7 @@ use crate::{
 use defaria_core::{
     block_entity::{BlockEntityPart, Value},
     chat::{ChatKind, ChatLine},
-    content::{BlockState, Content},
+    content::{BlockState, Content, FULL_FLUID},
     game_mode::GameMode,
     inventory::{
         Inventory,
@@ -129,10 +129,14 @@ pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVe
             .get(pos)
             .is_some_and(|state| content.state(state).replaceable)
     };
+    // A full voxel of it: a film, or a pool's top that isn't full, the
+    // gravestone goes in, pushing it aside.
     let hurts = |pos: IVec3| {
         (voxels.get_with_fluid(pos))
             .and_then(|(_, fluid)| fluid)
-            .is_some_and(|fluid| content.contact(fluid.kind).is_some())
+            .is_some_and(|fluid| {
+                fluid.amount >= FULL_FLUID && content.contact(fluid.kind).is_some()
+            })
     };
     let mut start = (0..=MAX_RISE)
         .map(|up| feet + IVec3::Y * up)

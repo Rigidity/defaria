@@ -16,13 +16,13 @@
 //!
 //! Both are looked at every [`HAZARD_TICK`], for survival players who
 //! are alive: damage is taken then, a share of a second's, and the stats'
-//! changes are the player's [`HazardRates`], which `stats` adds to the
-//! stats' own rates as they tick. What protects from them (gear) is still to
+//! changes add up in the player's [`HazardChanges`], which `stats`
+//! takes with the stats' own changes as they tick (once a second). What protects from them (gear) is still to
 //! come.
 
 use bevy::{math::DVec3, prelude::*};
 
-use crate::stats::{Damage, DamageCause, Dead, HazardRates, StatSystems};
+use crate::stats::{Damage, DamageCause, Dead, HazardChanges, StatSystems};
 use defaria_core::{
     content::{Around, BlockBox, Content, hazard::Contact},
     day::WorldTime,
@@ -149,7 +149,7 @@ fn apply_hazards(
             Entity,
             &Body,
             &Player,
-            Option<&mut HazardRates>,
+            Option<&mut HazardChanges>,
             Option<&GameMode>,
         ),
         Without<Dead>,
@@ -176,11 +176,12 @@ fn apply_hazards(
     for (entity, body, player, there, mode) in &mut players {
         if mode.is_none_or(|mode| mode.is_creative()) {
             if let Some(mut there) = there {
-                there.set_if_neq(HazardRates::default());
+                there.set_if_neq(HazardChanges::default());
             }
             continue;
         }
-        let mut rates = HazardRates::default();
+        let mut rates = HazardChanges::default();
+        let mut add = |id: &str, rate: f32| rates.add(id, rate * seconds);
         for (_, contact) in contacts(&content, &shapes, &fluids, body.aabb()) {
             if contact.damage > 0.0 {
                 damage.write(Damage {
@@ -190,7 +191,7 @@ fn apply_hazards(
                 });
             }
             for (id, rate) in &contact.stats {
-                rates.add(id, *rate);
+                add(id, *rate);
             }
         }
         if !atmosphere.is_empty() {
@@ -200,16 +201,24 @@ fn apply_hazards(
             let light = sky_light(&fluids.map, &lights, at);
             for effect in atmosphere {
                 if effect.when.holds(body.position.y, light, time_of_day) {
-                    rates.add(&effect.stat, effect.rate);
+                    add(&effect.stat, effect.rate);
                 }
             }
         }
         // `stats` changes the stats by them, with their own rates, so one
         // a hazard drains reaches none (and hurts) whatever its own rate.
-        if let Some(mut there) = there {
-            there.set_if_neq(rates);
-        } else if !rates.0.is_empty() {
-            commands.entity(entity).insert(rates);
+        if rates.0.is_empty() {
+            continue;
+        }
+        match there {
+            Some(mut there) => {
+                for (id, amount) in rates.0 {
+                    there.add(&id, amount);
+                }
+            }
+            None => {
+                commands.entity(entity).insert(rates);
+            }
         }
     }
 }

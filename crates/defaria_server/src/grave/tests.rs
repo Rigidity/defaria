@@ -438,6 +438,21 @@ mod spot {
                 .unwrap();
             assert_eq!(spot, Some(top), "died at {feet}");
         }
+        // A film of it on the floor: on the floor, in the film.
+        let beside = IVec3::new(9, FLOOR, 8);
+        set(&mut app, &[(beside, block("stone"))]);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.pour(beside + IVec3::Y, lava, 100);
+            })
+            .unwrap();
+        let spot = app
+            .world_mut()
+            .run_system_once(move |voxels: Voxels| {
+                grave_spot(fixture(), &voxels, beside + IVec3::Y * 3)
+            })
+            .unwrap();
+        assert_eq!(spot, Some(beside + IVec3::Y));
     }
 
     #[test]

@@ -2966,7 +2966,8 @@ with the player.
   order. Default 0.
 - `rate`: how much it changes a second on its own, in survival:
   negative drains it, positive brings it back. Default 0. It changes
-  once a second, a second's worth at a time.
+  once a second, a second's worth at a time, with what
+  [hazards](#hazards) changed it by.
 - `activity`: how much more it changes for what the player does, in
   survival, beside `rate`: `sprinting` each second sprinting (and
   moving), `jumping` each jump, `mining` each second mining a block.
@@ -2988,8 +2989,11 @@ and a new one starts full.
 
 What the world does to a survival player is data too: blocks and fluids
 that hurt (or change stats) on contact, and a planet's atmosphere
-changing stats by where the player is. Each acts every half second, a
-second's amounts at a time. Creative players aren't touched.
+changing stats by where the player is. They're looked at every half
+second: damage is taken then, and the stats' changes add up and come
+with the stats' own once a second, so a stat a hazard drains reaches
+none (and its `at_none` hurts) even while its own `rate` brings it
+back. Creative players aren't touched.
 
 A block's (or fluid's) **`contact`** is what it does each second to a
 survival player in it or touching it: in a fluid when their body reaches
