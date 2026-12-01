@@ -1984,6 +1984,9 @@ its left edge, in the fluid's color, and says what it holds in its
 tooltip. A container acts on the containers in the inventory, in
 creative too; the hotbar names the kind, and the click picks which one.
 
+`teaches` lists recipe files that analysing the item teaches, for
+[hidden recipes](#crafting).
+
 `script` names a [Luau script](scripting.md) whose `on_use` hook runs
 when a player uses the item (right click with it in hand) instead of
 placing its block. The test mods' Moss turns bare stone mossy.
@@ -2332,7 +2335,29 @@ follows from that. What a player has carried is saved with them, so
 throwing something away doesn't forget its recipes. The recipe book (R)
 lists what they know, by hand and by machine tag (a tag's name, made a
 heading: `smelting` reads "Smelting"), and how many of all the recipe
-files that is. Machines run every
+files that is.
+
+A recipe with **`hidden: true`** is never known from its ingredients:
+only analysing an item that teaches it does. That's for extra or
+shortcut recipes ruins and wrecks hold, never ones the game needs. An
+item teaches recipes with **`teaches`**, a list of recipe files (every
+combination of their materials):
+
+```json5
+// recipes/split_planks.json5: six planks from a log rather than four.
+{ tags: ["hand"], hidden: true, materials: { wood: "#wood" },
+  inputs: [{ item: "log", when: { wood: "{wood}" } }],
+  outputs: [{ item: "planks", properties: { wood: "{wood}" }, count: 6 }],
+  time: 1 }
+
+// items/carpenters_notes.json5
+{ name: "Carpenter's Notes", texture: "notes", teaches: ["split_planks"] }
+```
+
+Naming something in `teaches` that isn't a recipe is an error, as is
+`teaches` on an item that does something else when used (places a
+block, is food, or has a `script` or `action`); a hidden recipe no item
+teaches is a warning, since it can't be learned. Machines run every
 recipe with their tags, known or not.
 
 Ingredients that are missing but that another hand recipe makes are made

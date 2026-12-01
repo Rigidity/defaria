@@ -29,6 +29,57 @@ mod state;
 mod texture;
 mod when;
 
+/// Item `id`'s `teaches`: the recipes of each recipe file it names (in
+/// mod `namespace`), each of which must be one. Using an item that
+/// teaches analyses it, so it can't also place a block, be eaten, or have
+/// a script or an action of its own on use.
+fn teaches(
+    id: &str,
+    namespace: &str,
+    files: &[String],
+    content: &mut Content,
+) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut taught = Vec::new();
+    for file in files {
+        let file =
+            super::qualify(file, namespace).map_err(|error| format!("`teaches`: {error}"))?;
+        let before = taught.len();
+        for recipe in &content.recipes {
+            if recipe.template() == file && !taught.contains(&recipe.id) {
+                taught.push(recipe.id.clone());
+            }
+        }
+        if taught.len() == before {
+            return Err(format!("`teaches` names `{file}`, which isn't a recipe"));
+        }
+    }
+    if let Some(&index) = content.item_index.get(id) {
+        let item = &content.items[index];
+        let states = item.first_state..item.first_state + item.state_count;
+        let places = states
+            .filter_map(|state| content.item_states.get(state as usize))
+            .any(|info| info.block.is_some());
+        let other = [
+            (places, "places a block"),
+            (item.food.is_some(), "is food"),
+            (item.script.is_some(), "has a script"),
+            (item.action.is_some(), "has an action"),
+        ]
+        .into_iter()
+        .find(|(does, _)| *does);
+        if let Some((_, does)) = other {
+            return Err(format!(
+                "an item that `teaches` is analysed when used, but this one also {does}"
+            ));
+        }
+        content.items[index].teaches = taught;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod test_util;
 #[cfg(test)]
@@ -404,6 +455,12 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             Ok(recipes) => content.add_recipes(recipes),
             Err(error) => report(&def.file, Err(error)),
         }
+    }
+    for def in &defs.items {
+        report(
+            &def.file,
+            teaches(&def.id, &def.namespace, &def.def.teaches, &mut content),
+        );
     }
     for def in &defs.blocks {
         if let Some(machine) = &def.def.machine

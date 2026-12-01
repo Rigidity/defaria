@@ -5,7 +5,8 @@
 //!   they've learned otherwise (by analysing an item). It's saved with
 //!   them and only grows.
 //! - A recipe is known ([`known_recipes`]) once each of its item inputs is
-//!   something they've carried, or that a recipe they know makes: worked
+//!   something they've carried, or that a recipe they know makes (unless
+//!   it's `hidden`, which only analysing an item teaches): worked
 //!   out to a fixpoint, so carrying stone opens the stone pickaxe once
 //!   sticks are known to be makeable from logs carried before. Fluid and
 //!   energy inputs don't count against it.
@@ -110,7 +111,8 @@ pub fn known_recipes(
     loop {
         let mut grew = false;
         for recipe in &content.recipes {
-            if known.contains(&recipe.id) {
+            // A hidden recipe only by learning it.
+            if recipe.hidden || known.contains(&recipe.id) {
                 continue;
             }
             let makeable = recipe.inputs.iter().all(|input| match input {
@@ -183,6 +185,19 @@ mod tests {
         // Learned outright, with nothing carried.
         let learned = known_recipes(content, &BTreeSet::new(), &[PICKAXE.to_owned()].into());
         assert!(learned.contains(PICKAXE));
+    }
+
+    /// A hidden recipe isn't known from its ingredients, only learned.
+    #[test]
+    fn hidden_recipes_are_only_learned() {
+        let content = fixture();
+        let log = item("fixture:log", &[("wood", "fixture:oak")]);
+        let split = "fixture:split_planks[wood=fixture:oak]";
+        let carried = known_recipes(content, &[log].into(), &BTreeSet::new());
+        assert!(carried.contains("fixture:planks[wood=fixture:oak]"));
+        assert!(!carried.contains(split));
+        let learned = known_recipes(content, &[log].into(), &[split.to_owned()].into());
+        assert!(learned.contains(split));
     }
 
     /// Carrying notes each new item once, by name, and the knowledge
