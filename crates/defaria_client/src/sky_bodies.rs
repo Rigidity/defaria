@@ -483,6 +483,28 @@ fn color_the_horizon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Underground, where the fog darkens, the sky's bodies are hidden,
+    /// and shown again out of it.
+    #[test]
+    fn the_sky_hides_underground() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_systems(Update, hide_underground);
+        let dome = app.world_mut().spawn(SkyDome).id();
+        let visibility = |app: &App| *app.world().get::<Visibility>(dome).unwrap();
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Inherited);
+        app.insert_resource(crate::fog::ChunkFog {
+            under: 1.0,
+            ..default()
+        });
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Hidden);
+        app.world_mut().resource_mut::<crate::fog::ChunkFog>().under = 0.0;
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Inherited);
+    }
     use bevy::{mesh::VertexAttributeValues, state::app::StatesPlugin};
     use defaria_core::{
         content::{Moon, SkyBody, fixture},

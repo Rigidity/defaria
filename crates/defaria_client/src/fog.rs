@@ -58,6 +58,9 @@ pub const OPEN_SECONDS: f32 = 0.6;
 /// How quickly the fog closes in and darkens underground, and opens up
 /// again out of it: the time constant, in seconds.
 pub const UNDER_SECONDS: f32 = 0.4;
+/// How far up through a fluid the eyes are in the fog looks for what's
+/// over it, in blocks.
+const MAX_FLUID_DEPTH: usize = 256;
 /// The fog counts as having reached its size within this fraction of it,
 /// and snaps there.
 const SNAP: f32 = 0.002;
@@ -82,7 +85,12 @@ impl Plugin for FogPlugin {
                 .in_set(FogSystems)
                 .after(TransformSystems::Propagate),
         )
-        .add_systems(PostUpdate, fog_inside_fluid.after(FogSystems));
+        .add_systems(PostUpdate, fog_inside_fluid.after(FogSystems))
+        // Each world starts with the fog closed and over ground.
+        .add_systems(
+            OnEnter(crate::session::GameState::Playing),
+            |mut fog: ResMut<ChunkFog>| *fog = default(),
+        );
     }
 }
 
@@ -299,6 +307,7 @@ fn follow_the_drawn_world(
     mut unmeshed: RemovedComponents<Meshed>,
     time: Res<Time>,
     lights: Query<&ChunkLight>,
+    fluids: FluidView,
     mut fog: ResMut<ChunkFog>,
     mut last_chunk: Local<Option<IVec3>>,
 ) {
@@ -310,9 +319,18 @@ fn follow_the_drawn_world(
         .0;
     let removed = unmeshed.read().count() > 0;
     let moved = last_chunk.replace(chunk) != Some(chunk);
-    // Underground: no sky light where the eyes are (once it's lit).
-    let (_, local) = ChunkCoord::split(camera.translation().floor().as_ivec3());
-    let underground = (map.get(ChunkCoord(chunk)))
+    // Underground: no sky light where the eyes are (once it's lit), or in
+    // a fluid, over it: the sea dims the sky light it's under, but it's
+    // still under the sky, where a flooded cave isn't.
+    let mut eyes = camera.translation().floor().as_ivec3();
+    for _ in 0..MAX_FLUID_DEPTH {
+        if fluids.surface(eyes).is_none() {
+            break;
+        }
+        eyes.y += 1;
+    }
+    let (over, local) = ChunkCoord::split(eyes);
+    let underground = (map.get(over))
         .and_then(|entity| lights.get(entity).ok())
         .is_some_and(|light| light.at(local).get(SKY) == 0);
     let under = if underground { 1.0 } else { 0.0 };
@@ -422,7 +440,7 @@ mod tests {
         content::{FULL_FLUID, block, fixture},
         light::Light,
         testing::insert_chunk,
-        world::{Chunk, VoxelFluid},
+        world::{CHUNK_VOLUME, Chunk, VoxelFluid},
     };
 
     fn settings() -> StreamingSettings {
@@ -579,6 +597,42 @@ mod tests {
         let fog = *app.world().resource::<ChunkFog>();
         assert_eq!((fog.under, fog.shape), (0.0, open));
         assert_eq!(view_fog(&app, view).0, Color::srgb(0.1, 0.2, 0.3));
+    }
+
+    /// Deep in the sea, which dims the sky light, the eyes are still under
+    /// the sky: the fog stays open. In a flooded cave, with no sky over the
+    /// water, it closes in.
+    #[test]
+    fn under_the_sea_isnt_underground() {
+        let settings = StreamingSettings {
+            surface: 10,
+            ..settings()
+        };
+        let (mut app, _) = fog_app(settings.clone());
+        let mut water = Chunk::default();
+        for i in 0..CHUNK_VOLUME {
+            water.fill_fluid_at(Chunk::position_of(i), block("water"));
+        }
+        let dark = ChunkLight::uniform(Light::new(0, [0; 3]));
+        insert_chunk(&mut app, IVec3::ZERO, (water, dark.clone(), Meshed));
+        let above = insert_chunk(
+            &mut app,
+            IVec3::Y,
+            (
+                Chunk::default(),
+                ChunkLight::uniform(Light::new(15, [0; 3])),
+                Meshed,
+            ),
+        );
+        for _ in 0..300 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<ChunkFog>().under, 0.0);
+        app.world_mut().entity_mut(above).insert(dark);
+        for _ in 0..300 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<ChunkFog>().under, 1.0);
     }
 
     #[test]

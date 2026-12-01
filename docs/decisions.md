@@ -4294,8 +4294,10 @@ flooded pit opens in a beach): a wall of ground always stands between
 the sea and a dry cave, so no water sits beside air and nothing flows
 or wakes as chunks load. Underground only the box around the player is
 loaded below the land, so a cave running past it would open onto the
-sky colour: where no sky light reaches the eyes, the fog closes in to
-the box and darkens (`defaria_client::fog`, `ChunkFog::under`). Spans keep two floors: `full_below` (all rock,
+sky colour: where no sky light reaches the eyes (or, in water, the
+first voxel over it), the fog closes in to the box and darkens, the
+background with it, and the sun and moons are hidden
+(`defaria_client::fog`, `ChunkFog::under`). Spans keep two floors: `full_below` (all rock,
 under the caves) for skipping generation, and `surface_below` (under
 the soil, as before) for how deep the land is loaded, so caves don't
 make streaming load any deeper. Measured with the start, summit and far
