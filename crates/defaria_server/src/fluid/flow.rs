@@ -276,23 +276,58 @@ fn fall(
 /// fills it: sinking part full, it would leave a gap under the lighter
 /// one, and a trickle lifted a pool of the lighter one up the stream a
 /// cell a drop.
-fn sink(cells: &impl CellView, pos: IVec3) -> Option<[(IVec3, Cell); 2]> {
-    let Some(Cell::Fluid(kind, amount, room)) = cells.cell(pos) else {
+fn sink(
+    cells: &impl CellView,
+    pos: IVec3,
+    moved: impl Fn(IVec3) -> bool,
+) -> Option<[(IVec3, Cell); 2]> {
+    let Some(Cell::Fluid(kind, FULL_FLUID, FULL_FLUID)) = cells.cell(pos) else {
         return None;
     };
+    floats_under(cells, kind, pos)?;
     let below = pos - IVec3::Y;
-    let Some(Cell::Fluid(other, there, other_room)) = cells.cell(below) else {
+    // Not into a voxel this step has moved already: a falling stream,
+    // each voxel of it full, lifted one of the lighter fluid all the way
+    // up it in one step.
+    if moved(below) {
+        return None;
+    }
+    let Some(Cell::Fluid(other, there, room)) = cells.cell(below) else {
+        unreachable!("it floats on a fluid");
+    };
+    Some([
+        (pos, Cell::Fluid(other, there, room)),
+        (below, Cell::Fluid(kind, FULL_FLUID, FULL_FLUID)),
+    ])
+}
+
+/// The lighter fluid that the voxel of `kind` at `pos`, a whole voxel's
+/// room, lies on, in a whole voxel's room too, and doesn't react with:
+/// where it may sink (see [`sink`]), and until its voxel is full waits
+/// rather than spreading (see [`stack::Plan::plan_stack`]). In a slab's
+/// room, either of them, it rests on the slab as on ground; and on a
+/// voxel of the lighter fluid lying on more of `kind` it rests as on
+/// ground too, spreading over it: otherwise the lighter voxel, lifted a
+/// voxel each time, was pumped up a falling stream of `kind` all the way
+/// to its spout.
+pub(super) fn floats_under(
+    cells: &impl CellView,
+    kind: BlockState,
+    pos: IVec3,
+) -> Option<BlockState> {
+    let Some(Cell::Fluid(k, _, FULL_FLUID)) = cells.cell(pos) else {
         return None;
     };
-    let sinks = other != kind
-        && amount == room
-        && other_room == room
+    let Some(Cell::Fluid(other, _, FULL_FLUID)) = cells.cell(pos - IVec3::Y) else {
+        return None;
+    };
+    let on_ours = matches!(cells.cell(pos - IVec3::Y * 2), Some(Cell::Fluid(k, ..)) if k == kind);
+    let floats = k == kind
+        && other != kind
+        && !on_ours
         && cells.reaction(kind, other).is_none()
         && cells.density(kind)? > cells.density(other)?;
-    sinks.then_some([
-        (pos, Cell::Fluid(other, there, room)),
-        (below, Cell::Fluid(kind, amount, room)),
-    ])
+    floats.then_some(other)
 }
 
 /// Notes each side of the fluid at `pos` that holds a different fluid,
@@ -625,7 +660,7 @@ pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3, plan: &mut P
         return false;
     };
     let mut meetings = Vec::new();
-    if fall(cells, fluid, pos, &mut meetings).is_some() || sink(cells, pos).is_some() {
+    if fall(cells, fluid, pos, &mut meetings).is_some() || sink(cells, pos, |_| false).is_some() {
         return true;
     }
     meet_sides(cells, pos, &mut meetings);
@@ -993,7 +1028,9 @@ impl Simulation {
                     };
                     if let Some(falls) = fall(&layer, flow, pos, &mut step.meetings) {
                         apply(&*cells, &mut step.changes, falls);
-                    } else if let Some(swap) = sink(&layer, pos) {
+                    } else if let Some(swap) =
+                        sink(&layer, pos, |at| step.changes.contains_key(&at))
+                    {
                         for (at, cell) in swap {
                             change(&*cells, &mut step.changes, at, cell);
                         }
@@ -1459,10 +1496,25 @@ pub mod tests {
     pub fn fluids(state: BlockState) -> Option<&'static Fluid> {
         static WATER_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(water);
         static LAVA_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(lava);
+        static OIL_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(oil);
         match state {
             WATER => Some(&WATER_FLOW),
             LAVA => Some(&LAVA_FLOW),
+            OIL => Some(&OIL_FLOW),
             _ => None,
+        }
+    }
+
+    /// A fluid lighter than water, that reacts with nothing.
+    pub const OIL: BlockState = BlockState(5);
+
+    pub fn oil() -> Fluid {
+        Fluid {
+            rate: 10.0,
+            speed: 8.0,
+            fall: 500,
+            density: 850.0,
+            ..water()
         }
     }
 
@@ -2528,6 +2580,81 @@ pub mod tests {
         // a voxel of it sinking lifts one of water, a voxel above that.)
         assert!(highest <= 4, "water rose to {highest}");
         assert_eq!(grid.total(WATER), 75 * FULL_FLUID as u64);
+    }
+
+    /// A stream of water, each voxel of it full (water falls a whole
+    /// block a step), poured into a pool of oil sinks through it, but
+    /// never pumps the oil up the stream: the oil rises at most a voxel
+    /// above its pool, and spreads off sideways (#158).
+    #[test]
+    fn a_full_stream_of_a_heavier_fluid_pumps_no_lighter_one_up() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(6, 14, 6));
+        for x in 0..7 {
+            for z in 0..7 {
+                for y in 0..2 {
+                    grid.set(
+                        IVec3::new(x, y, z),
+                        Cell::Fluid(OIL, FULL_FLUID, FULL_FLUID),
+                    );
+                }
+            }
+        }
+        let oil_total = grid.total(OIL);
+        let mut sim = Simulation::default();
+        let spout = IVec3::new(3, 14, 3);
+        let mut highest = 0;
+        for tick in 0..1200 {
+            if tick < 300 && grid.amount(spout) == 0 {
+                pour(&mut grid, &mut sim, spout, WATER, FULL_FLUID);
+            }
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+            for (pos, cell) in &grid.cells {
+                if matches!(cell, Cell::Fluid(OIL, ..)) {
+                    highest = highest.max(pos.y);
+                }
+            }
+        }
+        assert_eq!(grid.total(OIL), oil_total);
+        // (Water under it raises the oil's surface; a voxel over that.)
+        let water_layers = grid.total(WATER) / (49 * FULL_FLUID as u64);
+        assert!(
+            highest as u64 <= 2 + water_layers + 1,
+            "oil rose to {highest} over {water_layers} layers of water"
+        );
+    }
+
+    /// Water poured onto oil lying in bottom slabs (a room of half a
+    /// block) rests on the slabs as on ground, and spreads: it neither
+    /// sinks into a room unlike its own nor stands as a pillar.
+    #[test]
+    fn a_heavier_fluid_over_a_lighter_one_in_slabs_spreads() {
+        let half = FULL_FLUID / 2;
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(0, 1, 0), IVec3::new(6, 3, 6));
+        for x in 0..7 {
+            for z in 0..7 {
+                grid.cells
+                    .insert(IVec3::new(x, 0, z), Cell::Fluid(OIL, half, half));
+            }
+        }
+        let mut sim = Simulation::default();
+        let spout = IVec3::new(3, 3, 3);
+        let mut poured = 0;
+        for _ in 0..2000 {
+            if poured < 4 && grid.amount(spout) == 0 {
+                pour(&mut grid, &mut sim, spout, WATER, FULL_FLUID);
+                poured += 1;
+            }
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+        }
+        assert_eq!(grid.total(WATER), 4 * FULL_FLUID as u64);
+        let wet = (0..7)
+            .flat_map(|x| (0..7).map(move |z| IVec3::new(x, 1, z)))
+            .filter(|&pos| grid.amount(pos) > 0)
+            .count();
+        assert!(wet > 9, "spread over {wet} columns");
+        assert_eq!(grid.amount(IVec3::new(3, 3, 3)), 0, "no pillar");
     }
 
     /// Water (lighter) poured onto a pool of lava it doesn't react with

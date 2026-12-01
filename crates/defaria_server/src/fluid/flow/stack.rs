@@ -350,11 +350,7 @@ impl Plan {
         // fill its bottom cell and sink through it (see `flow::sink`)
         // rather than spreading over it: a trickle of water onto oil spread
         // as a film over the oil.
-        if let Some(Cell::Fluid(other, ..)) = below_here
-            && other != kind
-            && cells.reaction(kind, other).is_none()
-            && cells.density(kind) > cells.density(other)
-        {
+        if super::floats_under(cells, kind, floor).is_some() {
             return;
         }
         let mut below_there = SIDES.map(|side| cells.cell(floor - IVec3::Y + side));

@@ -3237,7 +3237,13 @@ than a field of its own (provisional, for the user: a `density` in
 can't fall (nothing below has room) and lies on a lighter fluid it
 doesn't react with, both in the same room, changes places with it,
 whole (`flow::sink`): neither is made or lost, and the lighter rises a
-voxel a step until it floats. Only a full voxel of the heavier sinks:
+voxel a step until it floats. Both must have a whole voxel's room (in
+a slab's, fluid rests on the slab as on ground), the lighter voxel must
+not lie on more of the heavier (it floats there: otherwise a falling
+stream of the heavier pumped one voxel of the lighter up to its spout, a
+voxel each time), and a step doesn't sink into a voxel it has moved
+already (a stream of full voxels lifted one all the way up in one step).
+Only a full voxel of the heavier sinks:
 one part full rests on the lighter, not spreading over it (its stack
 plans no links), until what falls onto it fills it (sinking part full, a
 trickle of water into oil lifted the oil up the stream a voxel a drop, a
@@ -3256,7 +3262,9 @@ stays put rather than sliding under it, since links carry fluid only into
 open voxels or its own. Less than a block of the heavier stays on the
 lighter, a part-full voxel where it landed, until more falls on it. A
 lighter fluid under a slab's room above it doesn't rise into it (the
-rooms differ). `CellView` gained `density`, beside `reaction`.
+rooms differ). A heavier fluid on a thin layer of a lighter one lying
+on more of the heavier spreads over the layer rather than sinking
+through it. `CellView` gained `density`, beside `reaction`.
 
 ## Fluid on a full voxel of itself is drawn at its nearest height (2026-11-29)
 
