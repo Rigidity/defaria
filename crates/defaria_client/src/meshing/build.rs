@@ -162,8 +162,16 @@ impl Neighborhood {
     /// piece's sides near the surface are drawn whatever's beside them
     /// (skirts, closing the step to land at another level of detail),
     /// while those deeper in the ground and in the sea aren't.
-    /// `sky` gives each cell's sky light, by its position in the tile.
-    pub fn of_piece(cells: &Chunk, min: IVec3, max: IVec3, sky: impl Fn(IVec3) -> u8) -> Self {
+    /// `sky` gives each cell's sky light, by its position in the tile,
+    /// and `beside` whether a cell just outside the tile is solid, where
+    /// that's known: where it's open the tile's face there is drawn.
+    pub fn of_piece(
+        cells: &Chunk,
+        min: IVec3,
+        max: IVec3,
+        sky: impl Fn(IVec3) -> u8,
+        beside: impl Fn(IVec3) -> Option<bool>,
+    ) -> Self {
         let size = CHUNK_SIZE as i32;
         let solid = |pos: IVec3| !cells.at(pos).is_air();
         // Within SKIRT cells of the air above (the space over the tile
@@ -175,7 +183,8 @@ impl Neighborhood {
             let at = if inside { pos } else { pos.clamp(min, max - 1) };
             let fluid = (cells.fluid_at(at), cells.fluid_step_at(at));
             let light = Light::new(sky(at), [0; 3]);
-            if inside || fluid.0.is_some() || solid(at) && !near_air(at) {
+            let open_beside = !inside && beside(pos) == Some(false);
+            if inside || fluid.0.is_some() || solid(at) && !near_air(at) && !open_beside {
                 (cells.at(at), light, fluid)
             } else {
                 (BlockState::AIR, light, (None, 0))

@@ -22,10 +22,10 @@ use crate::{
     streaming::{ChunkLoader, WorldSource, loader_chunk},
 };
 use defaria_core::{
-    far::{self, Tile},
+    far::{self, Tile, TileCells},
     net::ServerMessage,
     streaming::StreamingSettings,
-    world::{CHUNK_SIZE, Chunk},
+    world::CHUNK_SIZE,
 };
 
 /// Columns of tiles being made at once for each client.
@@ -52,9 +52,9 @@ pub struct FarLand {
     /// The columns wanted that aren't made yet, the nearest first.
     queue: VecDeque<Column>,
     /// The columns being made.
-    making: Vec<(Column, Task<Vec<(Tile, Chunk)>>)>,
+    making: Vec<(Column, Task<Vec<TileCells>>)>,
     /// The columns made, waiting for room to be sent.
-    made: VecDeque<(Column, Vec<(Tile, Chunk)>)>,
+    made: VecDeque<(Column, Vec<TileCells>)>,
     /// The tiles the client has, by column.
     sent: HashMap<Column, Vec<Tile>>,
 }
@@ -153,9 +153,10 @@ fn send_far_land(
             if !far.wanted.contains(&column) {
                 continue;
             }
-            let sent = tiles.iter().map(|(tile, _)| *tile).collect();
-            for (tile, cells) in tiles {
-                connection.send(ServerMessage::FarTile { tile, cells });
+            let sent = tiles.iter().map(|tile| tile.tile).collect();
+            // A column at once, so the client can show it whole.
+            if !tiles.is_empty() {
+                connection.send(ServerMessage::FarColumn(tiles));
             }
             // (Tiles all of one thing aren't made into `tiles`: the
             // coarser level draws them the same.)
@@ -165,7 +166,7 @@ fn send_far_land(
 }
 
 /// Makes the tiles of `column` that hold its land.
-fn make(terrain: &crate::worldgen::Terrain, (level, column): Column) -> Vec<(Tile, Chunk)> {
+fn make(terrain: &crate::worldgen::Terrain, (level, column): Column) -> Vec<TileCells> {
     let (low, high) = terrain.far_band(level, column);
     let size = (CHUNK_SIZE as i32) << level;
     (low.div_euclid(size)..=high.div_euclid(size))
@@ -174,12 +175,13 @@ fn make(terrain: &crate::worldgen::Terrain, (level, column): Column) -> Vec<(Til
                 level,
                 coord: IVec3::new(column.x, y, column.y),
             };
-            (tile, terrain.far_tile(tile))
+            terrain.far_tile(tile)
         })
         // All sky, all rock or all sea: the coarser level draws it the
         // same, and the client takes a tile that isn't there as one to
         // draw coarser.
-        .filter(|(_, cells)| {
+        .filter(|tile| {
+            let cells = &tile.cells;
             cells.voxels().uniform().is_none() || cells.fluid_layer().uniform().is_none()
         })
         .collect()
@@ -190,7 +192,7 @@ mod tests {
     use super::*;
 
     use crate::testing::world_app;
-    use defaria_core::{content::fixture, net::link};
+    use defaria_core::{content::fixture, net::link, world::Chunk};
 
     /// A client gets the distant land's tiles around its player, each
     /// once, every wanted column's, and is told to drop those it no
@@ -234,8 +236,13 @@ mod tests {
             }
             for message in client.receive() {
                 match message {
-                    ServerMessage::FarTile { tile, cells } => {
-                        assert!(tiles.insert(tile, cells).is_none(), "{tile:?} twice");
+                    ServerMessage::FarColumn(column) => {
+                        let level = column[0].tile.level;
+                        let place = column[0].tile.coord.xz();
+                        for TileCells { tile, cells, .. } in column {
+                            assert_eq!((tile.level, tile.coord.xz()), (level, place), "one column");
+                            assert!(tiles.insert(tile, cells).is_none(), "{tile:?} twice");
+                        }
                     }
                     ServerMessage::FarDrop(tile) => {
                         assert!(tiles.remove(&tile).is_some(), "{tile:?} dropped unsent");
@@ -322,11 +329,11 @@ mod tests {
         }
         let far_tiles = |client: &mut defaria_core::net::ClientLink| {
             (client.receive().into_iter())
-                .filter(|m| matches!(m, ServerMessage::FarTile { .. }))
-                .map(|m| match m {
-                    ServerMessage::FarTile { tile, .. } => tile,
-                    _ => unreachable!(),
+                .flat_map(|m| match m {
+                    ServerMessage::FarColumn(column) => column,
+                    _ => Vec::new(),
                 })
+                .map(|tile| tile.tile)
                 .collect::<Vec<_>>()
         };
         assert!(far_tiles(&mut client).is_empty(), "sent without room");

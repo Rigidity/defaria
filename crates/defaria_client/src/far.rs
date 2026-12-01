@@ -29,11 +29,11 @@ use crate::{
 };
 use defaria_core::{
     content::Content,
-    far::{Child, Tile},
+    far::{Child, Tile, TileCells},
     light::MAX_LIGHT,
     net::ServerMessage,
     streaming::{StreamingStatus, StreamingStatusSystems},
-    world::{CHUNK_SIZE, Chunk, ChunkMap},
+    world::{CHUNK_SIZE, ChunkMap},
 };
 
 pub struct FarLandPlugin;
@@ -49,6 +49,7 @@ impl Plugin for FarLandPlugin {
                     receive_far_land,
                     remesh_on_new_content,
                     show_far_meshes,
+                    show_whole_columns,
                     hide_covered_pieces,
                 )
                     .chain()
@@ -81,9 +82,16 @@ pub const RETIRE_SECONDS: f32 = 2.0;
 pub struct FarTile {
     #[reflect(ignore)]
     pub tile: Tile,
+    /// Its cells and what's beside it.
     #[reflect(ignore)]
-    cells: Arc<Chunk>,
+    data: Arc<TileCells>,
 }
+
+/// A tile shown only once every tile of its column the server sent with
+/// it has been meshed, so a column's land appears whole (not the sea
+/// floor before the sea over it): the column's tiles.
+#[derive(Component, Debug, Clone)]
+pub struct FarWaiting(Vec<Entity>);
 
 /// A tile's meshes being built: whole, or in eighths.
 #[derive(Component)]
@@ -126,27 +134,35 @@ fn receive_far_land(
     }
     for FromServer(message) in messages.read() {
         match message {
-            ServerMessage::FarTile { tile, cells } => {
-                let old = (tiles.0.remove(tile))
-                    .into_iter()
-                    .chain(retiring.0.remove(tile).map(|(entity, _)| entity));
-                for old in old {
-                    commands.entity(old).despawn();
-                }
-                let cells = Arc::new(cells.clone());
+            ServerMessage::FarColumn(column) => {
                 let content = shared.get_or_insert_with(|| Arc::new(content.clone()));
-                let entity = commands
-                    .spawn((
-                        Name::new("Far tile"),
-                        Transform::from_translation(tile.origin().as_vec3())
-                            .with_scale(Vec3::splat(tile.cell() as f32)),
-                        Visibility::default(),
-                        mesh_task(*tile, &cells, content, &faces, false),
-                        FarTile { tile: *tile, cells },
-                        DespawnOnExit(GameState::Playing),
-                    ))
-                    .id();
-                tiles.0.insert(*tile, entity);
+                let mut entities = Vec::new();
+                for data in column {
+                    let tile = data.tile;
+                    let old = (tiles.0.remove(&tile))
+                        .into_iter()
+                        .chain(retiring.0.remove(&tile).map(|(entity, _)| entity));
+                    for old in old {
+                        commands.entity(old).despawn();
+                    }
+                    let data = Arc::new(data.clone());
+                    let entity = commands
+                        .spawn((
+                            Name::new("Far tile"),
+                            Transform::from_translation(tile.origin().as_vec3())
+                                .with_scale(Vec3::splat(tile.cell() as f32)),
+                            Visibility::Hidden,
+                            mesh_task(&data, content, &faces, false),
+                            FarTile { tile, data },
+                            DespawnOnExit(GameState::Playing),
+                        ))
+                        .id();
+                    tiles.0.insert(tile, entity);
+                    entities.push(entity);
+                }
+                for &entity in &entities {
+                    commands.entity(entity).insert(FarWaiting(entities.clone()));
+                }
             }
             ServerMessage::FarDrop(tile) => {
                 if let Some(entity) = tiles.0.remove(tile) {
@@ -160,14 +176,14 @@ fn receive_far_land(
 
 /// Meshes `tile`'s `cells` on the async task pool: whole, or in eighths.
 fn mesh_task(
-    tile: Tile,
-    cells: &Arc<Chunk>,
+    data: &Arc<TileCells>,
     content: &Arc<Content>,
     faces: &ModelFaces,
     split: bool,
 ) -> FarMeshTask {
-    let (cells, content, faces) = (cells.clone(), content.clone(), faces.index.clone());
+    let (data, content, faces) = (data.clone(), content.clone(), faces.index.clone());
     let task = AsyncComputeTaskPool::get().spawn(async move {
+        let (tile, cells) = (data.tile, &data.cells);
         let size = CHUNK_SIZE as i32;
         let boxes: Vec<(IVec3, IVec3)> = match split {
             false => vec![(IVec3::ZERO, IVec3::splat(size))],
@@ -190,7 +206,10 @@ fn mesh_task(
             _ => MAX_LIGHT,
         };
         (boxes.into_iter())
-            .map(|(min, max)| meshing::far_piece_meshes(&cells, min, max, sky, &content, &faces))
+            .map(|(min, max)| {
+                let beside = |pos| data.sides.solid(pos);
+                meshing::far_piece_meshes(cells, min, max, sky, beside, &content, &faces)
+            })
             .collect()
     });
     FarMeshTask { task, split }
@@ -211,7 +230,7 @@ fn remesh_on_new_content(
         let split = matches!(pieces, Some(FarPieces::Eighths(_)));
         commands
             .entity(entity)
-            .insert(mesh_task(tile.tile, &tile.cells, &content, &faces, split));
+            .insert(mesh_task(&tile.data, &content, &faces, split));
     }
 }
 
@@ -277,7 +296,7 @@ fn hide_covered_pieces(
     time: Res<Time>,
     map: Res<ChunkMap>,
     drawn: Query<(), With<Meshed>>,
-    meshed: Query<(), With<FarPieces>>,
+    meshed: Query<(), (With<FarPieces>, Without<FarWaiting>)>,
     far: Query<(Entity, &FarTile, &FarPieces, Has<FarMeshTask>)>,
     mut visibility: Query<&mut Visibility>,
     content: Res<Content>,
@@ -286,6 +305,7 @@ fn hide_covered_pieces(
     newly_drawn: Query<(), Added<Meshed>>,
     newly_meshed: Query<(), Changed<FarPieces>>,
     mut undrawn: RemovedComponents<Meshed>,
+    mut shown: RemovedComponents<FarWaiting>,
 ) {
     if content.is_changed() {
         *shared = None;
@@ -295,7 +315,8 @@ fn hide_covered_pieces(
         || !retiring.0.is_empty()
         || !newly_drawn.is_empty()
         || !newly_meshed.is_empty()
-        || undrawn.read().count() > 0;
+        || undrawn.read().count() > 0
+        || shown.read().count() > 0;
     if !changed {
         return;
     }
@@ -335,13 +356,9 @@ fn hide_covered_pieces(
                 show(*whole, !covered.iter().all(|&c| c));
                 if covered.iter().any(|&c| c) && !meshing {
                     let content = shared.get_or_insert_with(|| Arc::new(content.clone()));
-                    commands.entity(entity).insert(mesh_task(
-                        tile.tile,
-                        &tile.cells,
-                        content,
-                        &faces,
-                        true,
-                    ));
+                    commands
+                        .entity(entity)
+                        .insert(mesh_task(&tile.data, content, &faces, true));
                 }
             }
         }
@@ -349,6 +366,28 @@ fn hide_covered_pieces(
     for (tile, entity) in gone {
         if retiring.0.remove(&tile).is_some() {
             commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// Shows a column's tiles once every one of them has been meshed (or
+/// gone).
+fn show_whole_columns(
+    mut commands: Commands,
+    waiting: Query<(Entity, &FarWaiting)>,
+    meshed: Query<Has<FarPieces>>,
+    mut visibility: Query<&mut Visibility>,
+) {
+    for (entity, column) in &waiting {
+        let ready = column
+            .0
+            .iter()
+            .all(|&tile| meshed.get(tile).unwrap_or(true));
+        if ready {
+            commands.entity(entity).remove::<FarWaiting>();
+            if let Ok(mut visibility) = visibility.get_mut(entity) {
+                *visibility = Visibility::Inherited;
+            }
         }
     }
 }
@@ -480,10 +519,7 @@ mod tests {
         };
         send(
             &mut app,
-            ServerMessage::FarTile {
-                tile,
-                cells: terrain().far_tile(tile),
-            },
+            ServerMessage::FarColumn(vec![terrain().far_tile(tile)]),
         );
         mesh(&mut app);
         let entity = tile_entity(&app, tile).expect("the tile");
@@ -501,10 +537,9 @@ mod tests {
                 .all(|at| at.cmpge(Vec3::ZERO).all() && at.cmple(Vec3::splat(16.0)).all())
         );
         // Split, as finer land coming would have it.
-        let cells = app.world().get::<FarTile>(entity).unwrap().cells.clone();
+        let data = app.world().get::<FarTile>(entity).unwrap().data.clone();
         let task = mesh_task(
-            tile,
-            &cells,
+            &data,
             &Arc::new(fixture().clone()),
             app.world().resource::<ModelFaces>(),
             true,
@@ -558,10 +593,7 @@ mod tests {
             level: 1,
             coord: IVec3::new(1, 0, 0),
         };
-        let tile_message = |tile: Tile| ServerMessage::FarTile {
-            tile,
-            cells: terrain.far_tile(tile),
-        };
+        let tile_message = |tile: Tile| ServerMessage::FarColumn(vec![terrain.far_tile(tile)]);
         send(&mut app, tile_message(coarse));
         mesh(&mut app);
         // The fine tile arrives: until it's meshed, the coarse one draws
@@ -622,10 +654,7 @@ mod tests {
         };
         send(
             &mut app,
-            ServerMessage::FarTile {
-                tile: coarse,
-                cells: terrain.far_tile(coarse),
-            },
+            ServerMessage::FarColumn(vec![terrain.far_tile(coarse)]),
         );
         mesh(&mut app);
         let entity = tile_entity(&app, coarse).unwrap();
@@ -645,5 +674,46 @@ mod tests {
         }
         assert!(app.world().get_entity(entity).is_err(), "never gone");
         assert!(app.world().resource::<RetiringTiles>().0.is_empty());
+    }
+
+    /// A column's tiles show together, once all are meshed: not the sea
+    /// floor before the sea over it.
+    #[test]
+    fn a_column_shows_whole() {
+        let mut app = app();
+        let terrain = terrain();
+        let column: Vec<TileCells> = (-1..=1)
+            .map(|y| {
+                terrain.far_tile(Tile {
+                    level: 1,
+                    coord: IVec3::new(0, y, 0),
+                })
+            })
+            .collect();
+        let tiles: Vec<Tile> = column.iter().map(|tile| tile.tile).collect();
+        send(&mut app, ServerMessage::FarColumn(column));
+        app.update();
+        let shown = |app: &App, tile: Tile| {
+            *app.world()
+                .get::<Visibility>(tile_entity(app, tile).unwrap())
+                .unwrap()
+                != Visibility::Hidden
+        };
+        let meshed = tiles
+            .iter()
+            .filter(|&&t| {
+                app.world()
+                    .get::<FarPieces>(tile_entity(&app, t).unwrap())
+                    .is_some()
+            })
+            .count();
+        if meshed < tiles.len() {
+            assert!(
+                tiles.iter().all(|&t| !shown(&app, t)),
+                "shown before the column's meshed"
+            );
+        }
+        mesh(&mut app);
+        assert!(tiles.iter().all(|&t| shown(&app, t)));
     }
 }

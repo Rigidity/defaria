@@ -34,6 +34,60 @@ pub struct Tile {
     pub coord: IVec3,
 }
 
+/// Which cells just outside a tile's six faces are solid: the land beside
+/// it, so its faces against open land there (a cliff dropping away past
+/// its edge) are drawn. By face (`-x`, `+x`, `-y`, `+y`, `-z`, `+z`),
+/// each 16 rows of 16 bits, by the face's other two axes in order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sides(pub [[u16; 16]; 6]);
+
+impl Sides {
+    /// The face a position just outside a tile is beside, and its place
+    /// on it; None inside the tile, or past an edge or corner.
+    fn place(outside: IVec3) -> Option<(usize, usize, usize)> {
+        let size = crate::world::CHUNK_SIZE as i32;
+        let out: Vec<usize> = (0..3)
+            .filter(|&axis| !(0..size).contains(&outside[axis]))
+            .collect();
+        let [axis] = out[..] else {
+            return None;
+        };
+        let face = axis * 2 + (outside[axis] >= size) as usize;
+        if outside[axis] != -1 && outside[axis] != size {
+            return None;
+        }
+        let (a, b) = match axis {
+            0 => (outside.y, outside.z),
+            1 => (outside.x, outside.z),
+            _ => (outside.x, outside.y),
+        };
+        Some((face, a as usize, b as usize))
+    }
+
+    /// Whether the cell at `outside`, just outside a face, is solid; None
+    /// where that isn't known (inside the tile, or past an edge).
+    pub fn solid(&self, outside: IVec3) -> Option<bool> {
+        let (face, a, b) = Self::place(outside)?;
+        Some(self.0[face][a] >> b & 1 == 1)
+    }
+
+    /// Records whether the cell at `outside`, just outside a face, is
+    /// solid.
+    pub fn set(&mut self, outside: IVec3, solid: bool) {
+        if let Some((face, a, b)) = Self::place(outside) {
+            self.0[face][a] = self.0[face][a] & !(1 << b) | (solid as u16) << b;
+        }
+    }
+}
+
+/// A tile as the server sends it: its cells and what's beside it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TileCells {
+    pub tile: Tile,
+    pub cells: crate::world::Chunk,
+    pub sides: Sides,
+}
+
 /// What covers an eighth of a tile at a finer level: a chunk (under a
 /// level 1 tile) or a finer tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -222,6 +276,25 @@ mod tests {
         );
         assert!(wanted.iter().any(|&(level, _)| level == 2));
         assert!(wanted_columns(IVec2::ZERO, 0, 3).is_empty());
+    }
+
+    /// What's beside a tile is read back as it was set, on each face.
+    #[test]
+    fn sides_keep_whats_beside_each_face() {
+        let mut sides = Sides::default();
+        for outside in [
+            IVec3::new(-1, 3, 4),
+            IVec3::new(16, 0, 15),
+            IVec3::new(5, 16, 9),
+            IVec3::new(2, 7, -1),
+        ] {
+            assert_eq!(sides.solid(outside), Some(false));
+            sides.set(outside, true);
+            assert_eq!(sides.solid(outside), Some(true), "{outside}");
+        }
+        assert_eq!(sides.solid(IVec3::new(-1, 3, 5)), Some(false));
+        assert_eq!(sides.solid(IVec3::new(3, 3, 3)), None);
+        assert_eq!(sides.solid(IVec3::new(-1, -1, 3)), None);
     }
 
     /// A tile's eighths are covered by its children: chunks under level

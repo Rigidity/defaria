@@ -4367,7 +4367,14 @@ server makes each cell from the density at its middle, layered as the
 voxels are, with trees at level 1 (`worldgen/far.rs`), a column of tiles
 at a time on the task pool, and sends them after the client has its
 chunks (`far.rs`); tiles all of one thing aren't sent, since the coarser
-level draws them the same. The client draws a tile whole until finer
+level draws them the same. Each tile comes with which cells just
+outside its faces are solid, so a cliff dropping away past its edge is
+drawn, and a column's tiles come together and are shown together once
+all are meshed. Sea cells are filled up to the sea's level, so the sea's
+surface is level at every level of detail. A tile the server drops is
+still drawn until finer land covers it (at most two seconds), and
+columns are kept a margin (the chunks' `unload_margin`) past their
+reach. The client draws a tile whole until finer
 land covers any of its eighths, then meshes it again by eighths and
 hides each eighth while it's covered (a drawn chunk, or a meshed finer
 tile), so finer land replaces coarser an eighth at a time with nothing

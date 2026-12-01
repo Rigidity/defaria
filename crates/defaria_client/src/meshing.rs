@@ -312,10 +312,11 @@ pub fn far_piece_meshes(
     min: IVec3,
     max: IVec3,
     sky: impl Fn(IVec3) -> u8,
+    beside: impl Fn(IVec3) -> Option<bool>,
     content: &Content,
     faces: &model_faces::FaceIndex,
 ) -> [Mesh; 3] {
-    let built = Neighborhood::of_piece(cells, min, max, sky).build(content, faces);
+    let built = Neighborhood::of_piece(cells, min, max, sky, beside).build(content, faces);
     [built.opaque, built.cutout, built.translucent].map(render_only)
 }
 

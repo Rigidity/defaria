@@ -14,9 +14,9 @@ use bevy::prelude::*;
 
 use super::{Density, Terrain, density::Band};
 use defaria_core::{
-    content::BlockState,
-    far::Tile,
-    world::{CHUNK_SIZE, Chunk},
+    content::{BlockState, FULL_FLUID},
+    far::{Sides, Tile, TileCells},
+    world::{CHUNK_SIZE, Chunk, VoxelFluid},
 };
 
 const SIZE: i32 = CHUNK_SIZE as i32;
@@ -31,37 +31,50 @@ struct FarColumn {
 }
 
 impl Terrain {
+    /// The column of a tile of `level` whose middle is at `at` (a block
+    /// position, `x` and `z`): its ground.
+    fn far_column(&self, at: IVec2) -> FarColumn {
+        match &self.density {
+            Density::Land { shape, .. } => {
+                let (surface, rugged) = shape.sample(at.x, at.y);
+                let around = super::NEIGHBOURS.map(|(dx, dz)| shape.sample(at.x + dx, at.y + dz).0);
+                FarColumn {
+                    at,
+                    band: Band::Land {
+                        height: surface.round() as i32,
+                        amount: self.density.amount(rugged),
+                    },
+                    steep: shape.is_steep(around),
+                }
+            }
+            Density::Masses { floor, ceiling, .. } => FarColumn {
+                at,
+                band: Band::Masses {
+                    floor: *floor,
+                    ceiling: *ceiling,
+                },
+                steep: false,
+            },
+        }
+    }
+
+    /// The middle of cell column `cell` (in cells, from the tile's first)
+    /// of the tiles of `level` at `column` (in tiles).
+    fn far_middle(level: u8, column: IVec2, cell: IVec2) -> IVec2 {
+        let size = 1 << level;
+        column * SIZE * size + size / 2 + cell * size
+    }
+
     /// The columns of tiles of `level` at `column` (in tiles): where its
     /// cells' middles are, and their ground.
     fn far_columns(&self, level: u8, column: IVec2) -> Vec<FarColumn> {
-        let cell = 1 << level;
-        let origin = column * SIZE * cell + cell / 2;
         (0..SIZE * SIZE)
             .map(|i| {
-                let at = origin + IVec2::new(i % SIZE, i / SIZE) * cell;
-                match &self.density {
-                    Density::Land { shape, .. } => {
-                        let (surface, rugged) = shape.sample(at.x, at.y);
-                        let around =
-                            super::NEIGHBOURS.map(|(dx, dz)| shape.sample(at.x + dx, at.y + dz).0);
-                        FarColumn {
-                            at,
-                            band: Band::Land {
-                                height: surface.round() as i32,
-                                amount: self.density.amount(rugged),
-                            },
-                            steep: shape.is_steep(around),
-                        }
-                    }
-                    Density::Masses { floor, ceiling, .. } => FarColumn {
-                        at,
-                        band: Band::Masses {
-                            floor: *floor,
-                            ceiling: *ceiling,
-                        },
-                        steep: false,
-                    },
-                }
+                self.far_column(Self::far_middle(
+                    level,
+                    column,
+                    IVec2::new(i % SIZE, i / SIZE),
+                ))
             })
             .collect()
     }
@@ -81,8 +94,8 @@ impl Terrain {
         (low.min(sea) - cell, high.max(sea) + trees + cell)
     }
 
-    /// The cells of `tile`: see the module docs.
-    pub fn far_tile(&self, tile: Tile) -> Chunk {
+    /// The cells of `tile` and what's beside it: see the module docs.
+    pub fn far_tile(&self, tile: Tile) -> TileCells {
         let columns = self.far_columns(tile.level, tile.coord.xz());
         let cell = tile.cell();
         let origin = tile.origin();
@@ -120,8 +133,12 @@ impl Terrain {
                             ground.soil
                         };
                         chunk.set_at(local, state);
-                    } else if middle(y) < sea {
-                        chunk.fill_fluid_at(local, self.blocks.sea.fluid);
+                    } else if origin.y + y * cell < sea {
+                        // Up to the sea's level, at every level of detail.
+                        let deep = (sea - origin.y - y * cell).min(cell);
+                        let amount = (FULL_FLUID as i32 * deep / cell) as u16;
+                        let fluid = VoxelFluid::of(self.blocks.sea.fluid, amount);
+                        chunk.start_fluid_at(local, fluid, FULL_FLUID);
                     }
                 }
                 run = if here {
@@ -134,7 +151,36 @@ impl Terrain {
         if tile.level == 1 {
             self.far_trees(tile, &mut chunk);
         }
-        chunk
+        TileCells {
+            tile,
+            cells: chunk,
+            sides: self.far_sides(tile, &columns),
+        }
+    }
+
+    /// Which cells just outside `tile`'s faces are solid, from the
+    /// density at their middles; `columns` are the tile's own.
+    fn far_sides(&self, tile: Tile, columns: &[FarColumn]) -> Sides {
+        let (cell, origin) = (tile.cell(), tile.origin());
+        let mut sides = Sides::default();
+        let middle = |pos: IVec3| origin + pos * cell + cell / 2;
+        for a in 0..SIZE {
+            for b in 0..SIZE {
+                // Above and below: the tile's own columns.
+                let column = columns[(b * SIZE + a) as usize].band;
+                for y in [-1, SIZE] {
+                    let pos = IVec3::new(a, y, b);
+                    sides.set(pos, self.solid_at(column, middle(pos)));
+                }
+                // Beside: the columns next to the tile's.
+                for (x, z, y) in [(-1, b, a), (SIZE, b, a), (a, -1, b), (a, SIZE, b)] {
+                    let pos = IVec3::new(x, y, z);
+                    let at = Self::far_middle(tile.level, tile.coord.xz(), IVec2::new(x, z));
+                    sides.set(pos, self.solid_at(self.far_column(at).band, middle(pos)));
+                }
+            }
+        }
+        sides
     }
 
     /// Whether the voxel at `pos`, in a column of `band`, is solid: the
@@ -202,7 +248,7 @@ mod tests {
             level: 1,
             coord: IVec3::new(1, 0, 2),
         };
-        let cells = terrain.far_tile(tile);
+        let cells = terrain.far_tile(tile).cells;
         let (mut same, mut checked) = (0, 0);
         for (x, y, z) in Chunk::positions() {
             let local = IVec3::new(x as i32, y as i32, z as i32);
@@ -240,14 +286,71 @@ mod tests {
                 level,
                 coord: column.extend(y).xzy(),
             };
-            assert_eq!(terrain.far_tile(tile(top)), Chunk::default());
-            let rock = terrain.far_tile(tile(bottom));
+            assert_eq!(terrain.far_tile(tile(top)).cells, Chunk::default());
+            let rock = terrain.far_tile(tile(bottom)).cells;
             assert!((0..4096).all(|i| rock.at(Chunk::position_of(i)) == block("stone")));
-            let land = (bottom + 1..top).map(|y| terrain.far_tile(tile(y)));
+            let land = (bottom + 1..top).map(|y| terrain.far_tile(tile(y)).cells);
             assert!(land.into_iter().any(|cells| (0..4096).any(|i| {
                 let state = cells.at(Chunk::position_of(i));
                 state == grass() || state == block("soil")
             })));
         }
+    }
+
+    /// What's beside a tile is what the tiles beside it hold at their
+    /// edges: a cliff dropping away past its edge reads as open there.
+    #[test]
+    fn sides_are_the_neighbours_edges() {
+        let terrain = terrain();
+        let tile = Tile {
+            level: 1,
+            coord: IVec3::new(2, 0, 1),
+        };
+        let here = terrain.far_tile(tile);
+        // The ground, not trees' leaves (which a tile's sides leave out).
+        let solid = |state: BlockState| terrain.blocks.rank(state) == 3;
+        let (mut open, mut ground) = (0, 0);
+        type Place = fn(i32, i32) -> IVec3;
+        let faces: [(IVec3, Place, Place); 4] = [
+            (
+                IVec3::X,
+                |a, b| IVec3::new(0, a, b),
+                |a, b| IVec3::new(16, a, b),
+            ),
+            (
+                IVec3::NEG_X,
+                |a, b| IVec3::new(15, a, b),
+                |a, b| IVec3::new(-1, a, b),
+            ),
+            (
+                IVec3::Z,
+                |a, b| IVec3::new(a, b, 0),
+                |a, b| IVec3::new(a, b, 16),
+            ),
+            (
+                IVec3::Y,
+                |a, b| IVec3::new(a, 0, b),
+                |a, b| IVec3::new(a, 16, b),
+            ),
+        ];
+        for (step, inside, outside) in faces {
+            let next = terrain.far_tile(Tile {
+                coord: tile.coord + step,
+                ..tile
+            });
+            for a in 0..16 {
+                for b in 0..16 {
+                    let beside = solid(next.cells.at(inside(a, b)));
+                    assert_eq!(
+                        here.sides.solid(outside(a, b)),
+                        Some(beside),
+                        "{step} {a} {b}"
+                    );
+                    open += !beside as u32;
+                    ground += beside as u32;
+                }
+            }
+        }
+        assert!(open > 0 && ground > 0, "{open} open, {ground} ground");
     }
 }
