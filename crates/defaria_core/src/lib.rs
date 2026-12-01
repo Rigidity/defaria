@@ -15,6 +15,7 @@ pub mod chat;
 pub mod content;
 pub mod crafting;
 pub mod day;
+pub mod effect;
 pub mod fluid;
 pub mod fluid_container;
 pub mod game_mode;
