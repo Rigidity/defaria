@@ -356,16 +356,17 @@ pub fn push_aside(
 pub const STACK_REACH: usize = 64;
 
 /// Whether what's pushed up a stack of `kind` goes through the voxel at
-/// `at`: it's full of `kind`, for its room (flow joins a full slab's
-/// water to the voxel under it), or one of the blocks `placed` into
-/// `kind` with this one.
+/// `at`: it's a whole voxel full of `kind`, or one of the blocks `placed`
+/// into `kind` with this one. Not a slab, even full of water: flow never
+/// moves fluid up through one (a cell a block takes part of starts a
+/// stack), so a waterlogged slab roof holds what's under it.
 fn push_through(
     cells: &(impl CellView + ?Sized),
     kind: BlockState,
     placed: &HashSet<IVec3>,
     at: IVec3,
 ) -> bool {
-    matches!(cells.cell(at), Some(Cell::Fluid(k, amount, room)) if k == kind && amount == room)
+    matches!(cells.cell(at), Some(Cell::Fluid(k, FULL_FLUID, FULL_FLUID)) if k == kind)
         || placed.contains(&at)
 }
 
@@ -2739,24 +2740,32 @@ pub mod tests {
         }
     }
 
-    /// A full pond under a deck of slabs (cells with half a block's room)
-    /// has no room above it: a block placed in it pushes none up through
-    /// the slabs.
+    /// A full pond under a deck of slabs (cells with half a block's room),
+    /// dry or full of water, open air above, has no room above it: a block
+    /// placed in it pushes none up through the slabs, from its own column
+    /// or one beside it.
     #[test]
     fn pushing_aside_goes_through_no_slab() {
-        let mut grid = Grid::default();
-        grid.open(IVec3::ZERO, IVec3::new(4, 2, 4));
-        flood(&mut grid, IVec3::ZERO, IVec3::new(4, 2, 4));
-        for x in 0..5 {
-            for z in 0..5 {
-                grid.cells
-                    .insert(IVec3::new(x, 3, z), Cell::Open(FULL_FLUID / 2));
+        let half = FULL_FLUID / 2;
+        for deck in [Cell::Open(half), Cell::Fluid(WATER, half, half)] {
+            for ledge in [false, true] {
+                let mut grid = Grid::default();
+                grid.open(IVec3::ZERO, IVec3::new(4, 5, 4));
+                flood(&mut grid, IVec3::ZERO, IVec3::new(4, 2, 4));
+                for x in 0..5 {
+                    for z in 0..5 {
+                        grid.cells.insert(IVec3::new(x, 3, z), deck);
+                    }
+                }
+                let pos = IVec3::new(2, 0, 2);
+                grid.cells.insert(pos, Cell::Closed);
+                if ledge {
+                    grid.cells.insert(pos + IVec3::Y, Cell::Closed);
+                }
+                let (left, into) = push_aside(&mut grid, pos, WATER, 1000, &HashSet::new());
+                assert_eq!((left, into), (1000, vec![]), "{deck:?} {ledge}");
             }
         }
-        let pos = IVec3::new(2, 0, 2);
-        grid.cells.insert(pos, Cell::Closed);
-        let (left, into) = push_aside(&mut grid, pos, WATER, 1000, &HashSet::new());
-        assert_eq!((left, into), (1000, vec![]));
     }
 
     /// A block placed at the bottom of a full column pushes its water up

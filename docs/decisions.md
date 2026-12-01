@@ -3286,9 +3286,10 @@ voxels beside the block were full):
    water) climbs the stacks beside it instead, reached through the fluid
    on its level (and through the pillar's blocks, so a wide pillar's
    inner columns reach the pond around it), to the body's surface,
-   `STACK_REACH` twice over in all. A voxel full of the fluid for its
-   own room (a waterlogged slab) is climbed through, as flow joins it to
-   the voxel under it. Never through a wall: a sealed room's water
+   `STACK_REACH` twice over in all. Only whole voxels are climbed
+   through: a slab, even full of water, caps a stack (flow never moves
+   fluid up through one), so a waterlogged slab roof holds what's under
+   it. Never through a wall: a sealed room's water
    doesn't come out through its roof, even one changed the same frame
    (climbing through every block edited that frame let it), and none
    goes up into a slab over a full stack (only into voxels with a whole
