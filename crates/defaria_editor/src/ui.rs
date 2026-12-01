@@ -1347,7 +1347,7 @@ mod tests {
         };
         // Wide: beside the form.
         let ctx = Context::default();
-        let mut frame = |input: egui::RawInput, editor: &mut Editor, ui_state: &mut EditorUi| {
+        let frame = |input: egui::RawInput, editor: &mut Editor, ui_state: &mut EditorUi| {
             let mut output = ctx.run_ui(input, |ui| draw(ui.ctx(), editor, ui_state, 0.0));
             output.textures_delta.clear();
             output.shapes
