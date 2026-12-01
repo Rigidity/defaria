@@ -4,8 +4,8 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
-    Chunk, ChunkCache, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, VoxelBlock,
-    VoxelChanged, VoxelFluid,
+    Chunk, ChunkCache, ChunkCoord, ChunkMap, FlowRedraws, FluidChanged, PropertiesUpdated,
+    VoxelBlock, VoxelChanged, VoxelFluid,
 };
 use crate::content::{BlockState, Content, FULL_FLUID};
 
@@ -27,6 +27,9 @@ pub struct Voxels<'w, 's> {
     fluid_changes: MessageWriter<'w, FluidChanged>,
     updates: MessageWriter<'w, PropertiesUpdated>,
     content: Res<'w, Content>,
+    /// Where there is one (the server), the chunks flow redrew go here
+    /// rather than being marked changed at once (see [`FlowRedraws`]).
+    flow_redraws: Option<ResMut<'w, FlowRedraws>>,
 }
 
 impl Voxels<'_, '_> {
@@ -147,7 +150,7 @@ impl Voxels<'_, '_> {
         if self.redraw(pos, true, None) {
             self.touched_within(pos, MARGIN);
         }
-        self.redraw_above(pos, lay_above);
+        self.redraw_above(pos, lay_above, false);
         self.changes.write(VoxelChanged {
             pos,
             before,
@@ -293,9 +296,9 @@ impl Voxels<'_, '_> {
         if drawn || redrawn {
             // A fluid voxel decides the flow on faces further away than
             // its own neighbours' (see `meshing::scroll`).
-            self.touched_within(pos, MARGIN);
+            self.redrawn_within(pos, MARGIN, by_flow);
         }
-        self.redraw_above(pos, lay_above);
+        self.redraw_above(pos, lay_above, by_flow);
         self.fluid_changes.write(FluidChanged {
             pos,
             by_flow,
@@ -322,11 +325,22 @@ impl Voxels<'_, '_> {
     /// lies: afresh if it lay on its own fluid before (`lay`) and no longer
     /// does, or the other way round, since the height it was drawn at then
     /// says nothing about how it lies now.
-    fn redraw_above(&mut self, pos: IVec3, lay: bool) {
+    fn redraw_above(&mut self, pos: IVec3, lay: bool, by_flow: bool) {
         let above = pos + IVec3::Y;
         let fresh = self.lies_on_its_own(above) != lay;
         if self.redraw(above, fresh, None) {
-            self.touched_within(above, MARGIN);
+            self.redrawn_within(above, MARGIN, by_flow);
+        }
+    }
+
+    /// Marks the chunks within `reach` of `pos` changed, as
+    /// [`Voxels::touched_within`] does; or if flow redrew `pos` and there
+    /// are [`FlowRedraws`], notes them there instead, for the server to
+    /// mark within its budget.
+    fn redrawn_within(&mut self, pos: IVec3, reach: i32, by_flow: bool) {
+        match &mut self.flow_redraws {
+            Some(redraws) if by_flow => redraws.0.extend(ChunkCoord::within(pos, reach)),
+            _ => self.touched_within(pos, reach),
         }
     }
 
@@ -405,6 +419,51 @@ mod tests {
             .insert_resource(fixture().clone());
         let entity = insert_chunk(&mut app, IVec3::ZERO, chunk);
         (app, entity)
+    }
+
+    /// Where there are [`FlowRedraws`], fluid flow draws differently notes
+    /// its chunks there rather than marking them changed; fluid set by
+    /// anything else marks them at once, as does flow without them.
+    #[test]
+    fn flow_notes_the_chunks_it_redraws_where_theres_a_budget() {
+        let water = block("water");
+        for budget in [true, false] {
+            let (mut app, entity) = voxels_app(Chunk::default());
+            if budget {
+                app.init_resource::<FlowRedraws>();
+            }
+            app.update();
+            app.world_mut().clear_trackers();
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.flow_fluid(IVec3::new(4, 4, 4), VoxelFluid::of(water, FULL_FLUID))
+                })
+                .unwrap();
+            let changed = app
+                .world_mut()
+                .query_filtered::<Entity, Changed<Chunk>>()
+                .iter(app.world())
+                .any(|e| e == entity);
+            let noted = app
+                .world()
+                .get_resource::<FlowRedraws>()
+                .is_some_and(|redraws| redraws.0.contains(&ChunkCoord(IVec3::ZERO)));
+            assert_eq!((changed, noted), (!budget, budget), "budget: {budget}");
+            if budget {
+                app.world_mut().clear_trackers();
+                app.world_mut()
+                    .run_system_once(move |mut voxels: Voxels| {
+                        voxels.set_fluid(IVec3::new(6, 4, 4), VoxelFluid::of(water, FULL_FLUID))
+                    })
+                    .unwrap();
+                let changed = app
+                    .world_mut()
+                    .query_filtered::<Entity, Changed<Chunk>>()
+                    .iter(app.world())
+                    .any(|e| e == entity);
+                assert!(changed, "set by something else: at once");
+            }
+        }
     }
 
     /// Setting fluid draws it as it lies: a sliver on a full voxel of its

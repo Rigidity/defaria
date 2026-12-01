@@ -150,6 +150,17 @@ impl VoxelChanged {
     }
 }
 
+/// The chunks whose fluid flow has drawn differently, not yet marked
+/// changed (so not yet remeshed or sent to clients). Where this resource
+/// is (the server's world), [`Voxels`] notes them here rather than marking
+/// them at once, and the server marks them within a budget a frame,
+/// nearest a player first (`defaria_server::fluid::redraw_flowed_chunks`),
+/// so however busy the water is, what's remeshed and sent stays bounded.
+/// The voxels themselves always hold what flow left in them: only showing
+/// it waits.
+#[derive(Resource, Debug, Default)]
+pub struct FlowRedraws(pub bevy::platform::collections::HashSet<ChunkCoord>);
+
 /// The fluid in a voxel changed, without its block changing, through
 /// [`Voxels::set_fluid`] or flow.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]

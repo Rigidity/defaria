@@ -73,6 +73,8 @@ impl Plugin for FluidPlugin {
             .init_resource::<LoadedToWake>()
             .init_resource::<SeaBalance>()
             .register_type::<SeaBalance>()
+            .init_resource::<defaria_core::world::FlowRedraws>()
+            .init_resource::<RedrawTimes>()
             .init_resource::<evaporation::Films>()
             .init_resource::<evaporation::EvaporationSpeed>()
             .register_type::<evaporation::EvaporationSpeed>()
@@ -86,6 +88,7 @@ impl Plugin for FluidPlugin {
                     wake_loaded_chunks,
                     redraw_loaded_faces,
                     evaporation::note_films,
+                    redraw_flowed_chunks,
                 )
                     .chain(),
             )
@@ -106,6 +109,13 @@ pub struct FluidSettings {
     /// may look at a frame (see [`wake_loaded_chunks`]): past it, the
     /// chunks left wait for the next frame.
     pub wake_looks_per_frame: usize,
+    /// The most chunks flow has drawn differently that are marked changed
+    /// (remeshed and sent to clients) a frame, nearest a player first; the
+    /// rest wait (see [`redraw_flowed_chunks`]).
+    pub redraws_per_frame: usize,
+    /// The least seconds between two markings of one chunk for flow, so a
+    /// chunk flowing busily is remeshed and sent at most so often.
+    pub redraw_interval: f32,
 }
 
 impl Default for FluidSettings {
@@ -113,6 +123,8 @@ impl Default for FluidSettings {
         Self {
             cells_per_tick: 4096,
             wake_looks_per_frame: 100_000,
+            redraws_per_frame: 16,
+            redraw_interval: 0.1,
         }
     }
 }
@@ -153,6 +165,14 @@ pub struct FluidStats {
     /// Films waiting to evaporate: [`evaporation::Films`]'s length, kept
     /// here too so `inspect FluidStats` shows it.
     pub films: usize,
+    /// Chunks flow drew differently, marked changed since the start (see
+    /// [`redraw_flowed_chunks`]); the most in one frame; and how many wait.
+    pub redrawn: u64,
+    pub most_redrawn: usize,
+    pub redraws_waiting: usize,
+    /// The most chunks flow drew differently in one frame (before the
+    /// budget), for measuring what it would remesh and send unbudgeted.
+    pub most_flowed_chunks: usize,
 }
 
 /// The flow simulation over the loaded world.
@@ -308,6 +328,65 @@ pub fn run_flow(
         stats.millis += millis;
         stats.worst_millis = stats.worst_millis.max(millis);
     }
+}
+
+/// When each chunk was last marked changed for flow, by the clock's
+/// elapsed seconds (see [`redraw_flowed_chunks`]).
+#[derive(Resource, Debug, Default)]
+pub struct RedrawTimes(bevy::platform::collections::HashMap<ChunkCoord, f32>);
+
+/// Marks changed (so remeshed and sent to clients) the chunks flow has
+/// drawn differently ([`FlowRedraws`](defaria_core::world::FlowRedraws)),
+/// at most [`FluidSettings::redraws_per_frame`] a frame, nearest a player
+/// first, each at most once every [`FluidSettings::redraw_interval`]; the
+/// rest wait for the frames after (#259). The voxels hold what flow left
+/// in them all along, so everything that reads them (buckets, pumps,
+/// saving, `fluids`) reads it exactly; only drawing it waits.
+fn redraw_flowed_chunks(
+    time: Res<Time>,
+    settings: Res<FluidSettings>,
+    mut pending: ResMut<defaria_core::world::FlowRedraws>,
+    mut times: ResMut<RedrawTimes>,
+    mut stats: ResMut<FluidStats>,
+    mut left_before: Local<usize>,
+    players: Query<&Transform, With<defaria_core::player::Player>>,
+    map: Res<defaria_core::world::ChunkMap>,
+    mut chunks: Query<&mut Chunk>,
+) {
+    stats.most_flowed_chunks = stats
+        .most_flowed_chunks
+        .max(pending.0.len().saturating_sub(*left_before));
+    let now = time.elapsed_secs();
+    let interval = settings.redraw_interval;
+    times.0.retain(|_, &mut at| now - at < interval);
+    // Gone since: nothing to show.
+    pending.0.retain(|&coord| map.get(coord).is_some());
+    let size = CHUNK_SIZE as f32;
+    let distance = |coord: ChunkCoord| {
+        let centre = (coord.0.as_vec3() + 0.5) * size;
+        players
+            .iter()
+            .map(|player| player.translation.distance_squared(centre))
+            .fold(f32::INFINITY, f32::min)
+    };
+    let mut ready: Vec<(u32, [i32; 3])> = (pending.0.iter())
+        .filter(|&coord| !times.0.contains_key(coord))
+        .map(|&coord| (distance(coord).to_bits(), coord.0.to_array()))
+        .collect();
+    ready.sort_unstable();
+    let marked = ready.len().min(settings.redraws_per_frame);
+    for &(_, at) in &ready[..marked] {
+        let coord = ChunkCoord(IVec3::from_array(at));
+        pending.0.remove(&coord);
+        times.0.insert(coord, now);
+        if let Some(mut chunk) = map.get(coord).and_then(|e| chunks.get_mut(e).ok()) {
+            chunk.set_changed();
+        }
+    }
+    *left_before = pending.0.len();
+    stats.redrawn += marked as u64;
+    stats.most_redrawn = stats.most_redrawn.max(marked);
+    stats.redraws_waiting = pending.0.len();
 }
 
 /// Wakes the fluid that might move because a voxel was set to another
@@ -1761,6 +1840,67 @@ mod tests {
         woken.sort();
         assert_eq!(woken, [0, 1, 2]);
         assert!(app.world().resource::<LoadedToWake>().0.is_empty());
+    }
+
+    /// The chunks marked changed this frame, by x.
+    #[derive(Resource, Default)]
+    struct Marked(Vec<i32>);
+
+    fn record_marked(chunks: Query<&ChunkCoord, Changed<Chunk>>, mut marked: ResMut<Marked>) {
+        marked.0 = chunks.iter().map(|coord| coord.0.x).collect();
+        marked.0.sort();
+    }
+
+    /// Chunks flow drew differently are marked changed (to be remeshed
+    /// and sent) at most the budget a frame, nearest a player first, each
+    /// at most once an interval; the rest wait, and unloaded ones are
+    /// dropped (#259).
+    #[test]
+    fn flowed_chunks_are_redrawn_within_a_budget() {
+        let mut app = chunk_app(fixture().clone(), Duration::from_millis(20));
+        app.insert_resource(FluidSettings {
+            redraws_per_frame: 2,
+            redraw_interval: 0.1,
+            ..default()
+        })
+        .init_resource::<FluidStats>()
+        .init_resource::<defaria_core::world::FlowRedraws>()
+        .init_resource::<RedrawTimes>()
+        .init_resource::<Marked>()
+        .add_systems(Update, (redraw_flowed_chunks, record_marked).chain());
+        app.world_mut().spawn((
+            defaria_core::player::Player::default(),
+            Transform::from_xyz(8.0, 8.0, 8.0),
+        ));
+        for x in 0..4 {
+            insert_chunk(&mut app, IVec3::new(x, 0, 0), Chunk::filled(block("stone")));
+        }
+        app.update();
+        let changed = |app: &mut App| -> Vec<i32> { app.world().resource::<Marked>().0.clone() };
+        let note = |app: &mut App, xs: &[i32]| {
+            let mut redraws = app
+                .world_mut()
+                .resource_mut::<defaria_core::world::FlowRedraws>();
+            redraws
+                .0
+                .extend(xs.iter().map(|&x| ChunkCoord(IVec3::new(x, 0, 0))));
+        };
+        // Four noted, and one that isn't loaded: two a frame, nearest first.
+        note(&mut app, &[3, 2, 1, 0, 9]);
+        app.update();
+        assert_eq!(changed(&mut app), [0, 1]);
+        app.update();
+        assert_eq!(changed(&mut app), [2, 3]);
+        assert_eq!(app.world().resource::<FluidStats>().redraws_waiting, 0);
+        // Noted again at once: they wait out the interval.
+        note(&mut app, &[0]);
+        app.update();
+        assert_eq!(changed(&mut app), Vec::<i32>::new());
+        for _ in 0..6 {
+            app.update();
+        }
+        let stats = app.world().resource::<FluidStats>().clone();
+        assert_eq!((stats.redrawn, stats.redraws_waiting), (5, 0));
     }
 
     /// Reading through the chunks around one gives what reading by
