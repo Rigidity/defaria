@@ -616,6 +616,18 @@ impl Form {
             && !members.iter().any(|(k, _)| *k == new)
             && let Some(member) = members.iter_mut().find(|(k, _)| *k == old)
         {
+            // The entry stays as open as it was under its old name.
+            let mut id_at = |key: &str| {
+                path.push(Step::Key(key.to_string()));
+                let id = self.id_of(path);
+                path.pop();
+                id
+            };
+            let (old_id, new_id) = (id_at(&old), id_at(&new));
+            if let Some(state) = CollapsingState::load(ui.ctx(), old_id) {
+                CollapsingState::load_with_default_open(ui.ctx(), new_id, state.is_open())
+                    .store(ui.ctx());
+            }
             member.0 = new;
             self.changed = true;
         }
@@ -669,12 +681,18 @@ fn key_field(ui: &mut Ui, id: Id, key: &str, taken: &[String]) -> Option<String>
     let fits = |text: &str| text == key || (!text.is_empty() && !taken.iter().any(|k| k == text));
     let mut edit = TextEdit::singleline(&mut text).id(id.with("text"));
     if held.is_some() {
-        edit = edit.text_color(ERROR);
+        edit = edit
+            .text_color(ERROR)
+            .background_color(ERROR.gamma_multiply(0.25))
+            .hint_text(RichText::new("a name").color(ERROR));
     }
     let response = ui.add_sized([LABEL_WIDTH, ui.spacing().interact_size.y], edit);
-    if fits(&text) || response.lost_focus() {
+    // Held text is taken only once it's typed to fit, not when something
+    // else (an undo) frees its name.
+    let typed = held.is_none() || response.changed();
+    if (typed && fits(&text)) || response.lost_focus() {
         ui.data_mut(|data| data.remove::<(String, u64)>(id));
-        return (fits(&text) && text != key).then_some(text);
+        return (typed && fits(&text) && text != key).then_some(text);
     }
     ui.data_mut(|data| data.insert_temp(id, (text, pass)));
     None
