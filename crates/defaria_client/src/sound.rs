@@ -12,14 +12,19 @@
 //!
 //! [`play_sounds`] picks one of the sound's variants at random and varies
 //! its pitch a little, and plays it at its place, heard from the camera
-//! ([`SpatialListener`]), at the player's volume (`settings`). Every
+//! ([`SpatialListener`]), fading with distance ([`SPATIAL_SCALE`]), at the
+//! player's volume (`settings`). Every
 //! sound counts in the [`SoundLog`], whether or not it plays: a sound
 //! with no files plays nothing, and neither does anything where there's
 //! no audio (headless runs and tests leave Bevy's `AudioPlugin` out), so
 //! the log is how they see what would have played (the headless `sounds`
 //! command).
 
-use bevy::{audio::Volume, platform::collections::HashMap, prelude::*};
+use bevy::{
+    audio::{SpatialScale, Volume},
+    platform::collections::HashMap,
+    prelude::*,
+};
 use std::collections::BTreeMap;
 
 use crate::{
@@ -32,7 +37,7 @@ use defaria_core::{
     net::ServerMessage,
     player::{LocalPlayer, Player},
     replication::Kind,
-    world::{Chunk, ChunkCoord, ChunkMap},
+    world::{Chunk, ChunkCoord, ChunkMap, VoxelBlock},
 };
 
 /// How far a player walks between footsteps, in blocks.
@@ -42,6 +47,13 @@ pub const STRIDE: f32 = 1.8;
 const TELEPORT: f32 = 4.0;
 /// How far apart the listener's ears are, in blocks.
 const EAR_GAP: f32 = 0.3;
+/// Blocks a unit of distance is to the audio: sounds fade with the
+/// square of the distance past one unit, so they play at full volume
+/// within 4 blocks, a sixteenth at 16 and a sixty-fourth at 32.
+pub const SPATIAL_SCALE: f32 = 0.25;
+/// Farther from the listener than this, in blocks, a sound isn't played
+/// (it'd be too quiet to hear), though it's still counted.
+pub const HEARD_WITHIN: f32 = 48.0;
 
 pub struct SoundPlugin;
 
@@ -189,8 +201,11 @@ fn block_sound(content: &Content, state: BlockState, event: BlockSound) -> Optio
     content.states.get(state.0 as usize)?.sounds.get(event)
 }
 
-/// Each player drawn steps every [`STRIDE`] it walks on the ground: as
-/// far across, whatever it climbs or falls. Flying, a player makes none.
+/// Each player drawn steps every [`STRIDE`] it goes across, sounding
+/// like what it stands on: the distance counts in the air too (a jump, a
+/// step down a stair), and the step falls when it's next on the ground,
+/// so running downhill or hopping along still steps, landing included.
+/// Flying, or a jump to somewhere else, starts the stride again.
 fn footsteps(
     content: Res<Content>,
     map: Res<ChunkMap>,
@@ -198,6 +213,11 @@ fn footsteps(
     mut walkers: Query<(&Transform, &mut Strides, Option<&Player>)>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
+    let block = |at: IVec3| {
+        let (coord, local) = ChunkCoord::split(at);
+        let chunk = chunks.get(map.get(coord)?).ok()?;
+        Some(chunk.block_at(local))
+    };
     for (transform, mut strides, player) in &mut walkers {
         let feet = transform.translation - Vec3::Y * strides.feet_below;
         let last = strides.last.replace(feet);
@@ -205,32 +225,62 @@ fn footsteps(
             continue;
         };
         let moved = (feet - last).xz().length();
-        if moved > TELEPORT {
+        if moved > TELEPORT || player.is_some_and(|player| player.flying) {
             strides.walked = 0.0;
             continue;
         }
-        let flying = player.is_some_and(|player| player.flying);
-        // What it stands on: the block its feet are in or just above.
-        let under = (feet - Vec3::Y * 0.05).floor().as_ivec3();
-        let (coord, local) = ChunkCoord::split(under);
-        let ground = map
-            .get(coord)
-            .and_then(|chunk| chunks.get(chunk).ok())
-            .map(|chunk| chunk.at(local))
-            .filter(|&block| !content.state(block).collision.is_empty());
-        let Some(ground) = ground.filter(|_| !flying) else {
-            // In the air, the next step comes a full stride after landing.
-            strides.walked = 0.0;
+        strides.walked += moved;
+        if strides.walked < STRIDE {
+            continue;
+        }
+        let Some(ground) = ground_under(&content, feet, block) else {
             continue;
         };
-        strides.walked += moved;
-        if strides.walked >= STRIDE {
-            strides.walked -= STRIDE;
-            if let Some(sound) = block_sound(&content, ground, BlockSound::Step) {
-                sounds.write(PlaySound { sound, at: feet });
-            }
+        // A long way through the air steps once, as it lands.
+        strides.walked = (strides.walked - STRIDE) % STRIDE;
+        if let Some(sound) = ground {
+            sounds.write(PlaySound { sound, at: feet });
         }
     }
+}
+
+/// What a player with its feet at `feet` stands on, if it stands on
+/// anything: the step sound (if any) of the block under the middle of its
+/// feet, or else under a corner of them, the first that has something to
+/// stand on (`block` reads the voxels). A body hanging over an edge, or
+/// half way up a step, still stands.
+pub fn ground_under(
+    content: &Content,
+    feet: Vec3,
+    block: impl Fn(IVec3) -> Option<VoxelBlock>,
+) -> Option<Option<u32>> {
+    let half = defaria_core::player::SIZE.x as f32 / 2.0;
+    let probes = [
+        Vec2::ZERO,
+        Vec2::new(-half, -half),
+        Vec2::new(half, -half),
+        Vec2::new(-half, half),
+        Vec2::new(half, half),
+    ];
+    probes.into_iter().find_map(|offset| {
+        let at = (feet + Vec3::new(offset.x, -0.05, offset.y))
+            .floor()
+            .as_ivec3();
+        let parts = match block(at)? {
+            VoxelBlock::One(state) => vec![state],
+            // The upper (or either) half first.
+            VoxelBlock::Halves([low, high]) => vec![high, low],
+        };
+        let solid: Vec<BlockState> = parts
+            .into_iter()
+            .filter(|&state| !content.state(state).collision.is_empty())
+            .collect();
+        (!solid.is_empty()).then(|| {
+            solid
+                .iter()
+                .find_map(|&state| block_sound(content, state, BlockSound::Step))
+        })
+    })
 }
 
 /// Plays each [`PlaySound`]: one of its variants at random, its pitch
@@ -243,6 +293,7 @@ fn play_sounds(
     mut handles: ResMut<SoundHandles>,
     assets: Option<Res<AssetServer>>,
     mut audio: Option<ResMut<Assets<AudioSource>>>,
+    listeners: Query<&GlobalTransform, With<SpatialListener>>,
     mut dice: Local<Dice>,
     mut commands: Commands,
 ) {
@@ -255,7 +306,10 @@ fn play_sounds(
         let (Some(assets), Some(audio)) = (&assets, &mut audio) else {
             continue;
         };
-        if sound.files.is_empty() {
+        let far = listeners
+            .iter()
+            .all(|ear| ear.translation().distance(request.at) > HEARD_WITHIN);
+        if sound.files.is_empty() || far {
             continue;
         }
         let path = &sound.files[dice.index(sound.files.len())];
@@ -276,6 +330,7 @@ fn play_sounds(
             AudioPlayer(handle),
             PlaybackSettings::DESPAWN
                 .with_spatial(true)
+                .with_spatial_scale(SpatialScale::new(SPATIAL_SCALE))
                 .with_volume(Volume::Linear(sound.volume))
                 .with_speed(pitch),
             Transform::from_translation(request.at),

@@ -5,6 +5,7 @@
 
 use std::{io, path::Path};
 
+use bevy::reflect::Reflect;
 use serde::{Deserialize, Serialize};
 
 use crate::save::write_replacing;
@@ -13,7 +14,7 @@ use crate::save::write_replacing;
 pub const SETTINGS_FILE: &str = "settings.json5";
 
 /// `settings.json5`. What it leaves out is the default.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Reflect)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     /// How loud everything is, 0 (silent) to 1.

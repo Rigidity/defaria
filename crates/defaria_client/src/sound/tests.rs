@@ -159,3 +159,183 @@ fn the_log_reports_what_played_since_last() {
     assert_eq!(log.report(), "fixture:wood 1 (1, 4 since the start)");
     assert_eq!(log.report(), "none (4 since the start)");
 }
+
+/// The distance counts in the air too, and the step falls on landing:
+/// a stride up while in the air steps as it lands, once however far it
+/// went.
+#[test]
+fn a_hop_steps_as_it_lands() {
+    let mut app = app();
+    let player = walker(&mut app, Vec3::new(2.5, 16.0, 2.5), Some(false));
+    app.update();
+    walk(&mut app, player, Vec3::X * 0.1, 17);
+    assert_eq!(steps(&app), 0);
+    // Up in the air and across: past a stride, but no ground to step on.
+    walk(&mut app, player, Vec3::new(0.2, 2.0, 0.0), 1);
+    walk(&mut app, player, Vec3::X * 1.0, 3);
+    assert_eq!(steps(&app), 0);
+    // Landing steps, once.
+    walk(&mut app, player, Vec3::new(0.0, -2.0, 0.0), 1);
+    assert_eq!(steps(&app), 1);
+    walk(&mut app, player, Vec3::ZERO, 3);
+    assert_eq!(steps(&app), 1);
+}
+
+/// What the feet stand on: under their middle, or under a corner of
+/// them, hanging over an edge or half way up a step; a block with nothing
+/// to stand on (a plant) doesn't count; in a voxel of two halves, the
+/// upper's sound.
+#[test]
+fn the_ground_is_under_any_part_of_the_feet() {
+    let content = fixture();
+    let stone = block("stone");
+    let step = content.sound("fixture:stone");
+    let only = |at: IVec3, state: BlockState| {
+        move |pos: IVec3| {
+            Some(VoxelBlock::One(if pos == at {
+                state
+            } else {
+                BlockState::AIR
+            }))
+        }
+    };
+    // Right over it.
+    assert_eq!(
+        ground_under(content, Vec3::new(0.5, 1.0, 0.5), only(IVec3::ZERO, stone)),
+        Some(step)
+    );
+    // The middle over air, a corner over the stone.
+    assert_eq!(
+        ground_under(content, Vec3::new(1.2, 1.0, 0.5), only(IVec3::ZERO, stone)),
+        Some(step)
+    );
+    assert_eq!(
+        ground_under(content, Vec3::new(1.5, 1.0, 0.5), only(IVec3::ZERO, stone)),
+        None
+    );
+    // A plant, which nothing stands on.
+    assert_eq!(
+        ground_under(
+            content,
+            Vec3::new(0.5, 1.0, 0.5),
+            only(IVec3::ZERO, block("tuft"))
+        ),
+        None
+    );
+    // A voxel of two halves: the upper half's step.
+    let halves = |_: IVec3| {
+        Some(VoxelBlock::Halves([
+            defaria_core::content::slab("slab(stone)", "bottom"),
+            defaria_core::content::slab("slab(planks)", "top"),
+        ]))
+    };
+    assert_eq!(
+        ground_under(content, Vec3::new(0.5, 1.0, 0.5), halves),
+        Some(content.sound("fixture:wood"))
+    );
+}
+
+/// Where sounds play: what plays, and how, once there's audio to play
+/// it on (no audio device: only Bevy's assets for it).
+mod playing {
+    use super::*;
+    use defaria_core::testing::test_content;
+
+    const BYTES: &str = "OggS in memory";
+
+    fn app() -> App {
+        let content = test_content(&[
+            ("sounds/ring.ogg", BYTES),
+            (
+                "sounds/ring.json5",
+                r#"{ files: ["ring"], volume: 0.5, pitch: 0.2 }"#,
+            ),
+            ("sounds/hush.json5", r#"{ files: [] }"#),
+        ]);
+        let mut app = chunk_app(content, Duration::from_millis(50));
+        app.add_plugins((StatesPlugin, AssetPlugin::default()))
+            .init_asset::<AudioSource>()
+            .init_resource::<GlobalVolume>()
+            .init_state::<GameState>()
+            .add_message::<FromServer>()
+            .add_plugins((SettingsPlugin, SoundPlugin));
+        // The listener, at the origin.
+        app.world_mut()
+            .spawn((SpatialListener::new(0.3), GlobalTransform::IDENTITY));
+        app.update();
+        app
+    }
+
+    fn play(app: &mut App, id: &str, at: Vec3) {
+        let sound = app.world().resource::<Content>().sound(id).unwrap();
+        app.world_mut().write_message(PlaySound { sound, at });
+        app.update();
+    }
+
+    fn players(app: &mut App) -> Vec<(Handle<AudioSource>, PlaybackSettings, Vec3)> {
+        let mut query = app
+            .world_mut()
+            .query::<(&AudioPlayer, &PlaybackSettings, &Transform)>();
+        query
+            .iter(app.world())
+            .map(|(player, settings, transform)| {
+                (player.0.clone(), *settings, transform.translation)
+            })
+            .collect()
+    }
+
+    /// A sound plays where it happens, spatial and fading with distance,
+    /// at its volume and a pitch within its range, from its file's bytes
+    /// in memory (a server's mod).
+    #[test]
+    fn a_sound_plays_where_it_happens() {
+        let mut app = app();
+        let at = Vec3::new(3.0, 1.0, -2.0);
+        play(&mut app, "test:ring", at);
+        let playing = players(&mut app);
+        assert_eq!(playing.len(), 1);
+        let (handle, settings, position) = &playing[0];
+        assert_eq!(*position, at);
+        assert!(settings.spatial);
+        assert_eq!(
+            settings.spatial_scale.map(|scale| scale.0),
+            Some(Vec3::splat(SPATIAL_SCALE))
+        );
+        assert_eq!(settings.volume, Volume::Linear(0.5));
+        assert!((0.8..=1.2).contains(&settings.speed), "{}", settings.speed);
+        let source = app
+            .world()
+            .resource::<Assets<AudioSource>>()
+            .get(handle)
+            .unwrap();
+        assert_eq!(&source.bytes[..], BYTES.as_bytes());
+        // Played again, the same audio.
+        play(&mut app, "test:ring", at);
+        let again = players(&mut app);
+        assert!(again.iter().all(|(h, _, _)| h == handle));
+    }
+
+    /// A sound with no files, or too far off to hear, plays nothing, but
+    /// counts.
+    #[test]
+    fn silent_and_distant_sounds_only_count() {
+        let mut app = app();
+        play(&mut app, "test:hush", Vec3::ZERO);
+        play(&mut app, "test:ring", Vec3::X * (HEARD_WITHIN + 1.0));
+        assert!(players(&mut app).is_empty());
+        let log = app.world().resource::<SoundLog>();
+        assert_eq!((log.count("test:hush"), log.count("test:ring")), (1, 1));
+    }
+
+    /// Everything plays at the player's volume.
+    #[test]
+    fn the_volume_setting_is_the_global_volume() {
+        let mut app = app();
+        app.world_mut().resource_mut::<PlayerSettings>().0.volume = 0.3;
+        app.update();
+        assert_eq!(
+            app.world().resource::<GlobalVolume>().volume,
+            Volume::Linear(0.3)
+        );
+    }
+}

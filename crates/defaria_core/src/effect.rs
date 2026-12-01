@@ -25,46 +25,14 @@ pub enum BlockEffectKind {
     Broken,
     /// A player placed it: a puff around it.
     Placed,
-    /// A blow of a player mining it: one every [`HIT_INTERVAL`] seconds
-    /// from when they start, for its sound.
+    /// A blow of a player mining it: one as they start, and every
+    /// [`HIT_INTERVAL`] seconds while they hold on, whatever they aim at,
+    /// for its sound.
     Hit,
 }
 
 /// Seconds between the blows of mining a block ([`BlockEffectKind::Hit`]).
 pub const HIT_INTERVAL: f32 = 0.25;
-
-/// Whether mining that has gone on for `elapsed` seconds, `delta` of them
-/// this frame, struck a blow this frame: at the start, and each
-/// [`HIT_INTERVAL`] after.
-pub fn struck(elapsed: f32, delta: f32) -> bool {
-    if elapsed <= 0.0 {
-        return true;
-    }
-    ((elapsed - delta) / HIT_INTERVAL).floor() < (elapsed / HIT_INTERVAL).floor()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Mining at 60 frames a second strikes on its first frame and every
-    /// quarter second after, and never twice in a frame.
-    #[test]
-    fn blows_come_at_the_start_and_then_evenly() {
-        let delta = 1.0 / 60.0;
-        let blows: Vec<usize> = (0..120)
-            .filter(|&frame| struck(frame as f32 * delta, delta))
-            .collect();
-        // Two seconds: eight blows, a quarter second (15 frames, give or
-        // take rounding) apart.
-        assert_eq!(blows.len(), 8, "{blows:?}");
-        assert_eq!(blows[0], 0);
-        assert!(
-            blows.windows(2).all(|w| (14..=16).contains(&(w[1] - w[0]))),
-            "{blows:?}"
-        );
-    }
-}
 
 /// A mod's particle effect ([`Content::particles`](crate::content::Content::particles))
 /// shown at a place: written where it happens (a reaction), and sent to

@@ -122,11 +122,6 @@ impl BlockSounds {
             step: self.step.or(other.step),
         }
     }
-
-    /// Whether it has a sound for everything.
-    pub fn is_full(&self) -> bool {
-        self.broken.is_some() && self.place.is_some() && self.hit.is_some() && self.step.is_some()
-    }
 }
 
 /// Bakes a material's or block's `sounds`: each a sound that must be

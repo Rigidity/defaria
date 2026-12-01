@@ -82,6 +82,29 @@ fn teaches(
 
 #[cfg(test)]
 mod test_util;
+/// Bakes every sound file into [`Content::sounds`], reporting what's
+/// wrong in each by its file.
+fn add_sounds(
+    defs: &[Def<SoundDef>],
+    dirs: &HashMap<String, String>,
+    files: &BTreeSet<String>,
+    content: &mut Content,
+    report: &mut impl FnMut(&str, Result<(), String>),
+) {
+    for def in defs {
+        match super::sound::bake_sound(&def.id, &def.def, &def.namespace, dirs, files) {
+            Ok((sound, problems)) => {
+                for problem in problems {
+                    report(&def.file, Err(problem));
+                }
+                (content.sound_index).insert(def.id.clone(), content.sounds.len() as u32);
+                content.sounds.push(sound);
+            }
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -349,18 +372,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     add_categories(&defs.categories, &mut content);
     add_networks(&defs.networks, &mut content);
     // Before materials and blocks, which name them.
-    for def in &defs.sounds {
-        match super::sound::bake_sound(&def.id, &def.def, &def.namespace, &dirs, &sound_files) {
-            Ok((sound, problems)) => {
-                for problem in problems {
-                    report(&def.file, Err(problem));
-                }
-                (content.sound_index).insert(def.id.clone(), content.sounds.len() as u32);
-                content.sounds.push(sound);
-            }
-            Err(error) => report(&def.file, Err(error)),
-        }
-    }
+    add_sounds(&defs.sounds, &dirs, &sound_files, &mut content, &mut report);
     for def in &defs.materials {
         let result = material(def).and_then(|mut material| {
             if let Some(sounds) = &def.def.sounds {

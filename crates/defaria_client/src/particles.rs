@@ -222,11 +222,8 @@ fn block_burst(
     effect: &BlockEffect,
     rng: &mut Dice,
 ) -> Option<Burst> {
-    if effect.kind == BlockEffectKind::Hit {
-        return None;
-    }
     let middle = effect.pos.as_vec3() + Vec3::splat(0.5);
-    let colors = block_colors(content, tiles, effect.state, 8, rng);
+    let mut colors = || block_colors(content, tiles, effect.state, 8, rng);
     Some(match effect.kind {
         BlockEffectKind::Hit => return None,
         BlockEffectKind::Broken => Burst {
@@ -234,7 +231,7 @@ fn block_burst(
             spread: Vec3::splat(0.35),
             ring: 0.0,
             count: 24,
-            colors,
+            colors: colors(),
             speed: 2.5,
             lift: 2.0,
             gravity: 18.0,
@@ -247,7 +244,7 @@ fn block_burst(
             spread: Vec3::Y * 0.08,
             ring: 0.6,
             count: 16,
-            colors,
+            colors: colors(),
             speed: 1.2,
             lift: 0.3,
             gravity: 0.5,

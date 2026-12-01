@@ -18,6 +18,7 @@ pub struct SettingsPlugin;
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<VolumeLabel>()
+            .register_type::<PlayerSettings>()
             .init_resource::<PlayerSettings>()
             .add_systems(PreStartup, load_settings)
             .add_systems(
@@ -28,7 +29,8 @@ impl Plugin for SettingsPlugin {
 }
 
 /// The player's settings.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq)]
+#[reflect(Resource)]
 pub struct PlayerSettings(pub Settings);
 
 /// The text showing the volume.
@@ -188,6 +190,19 @@ mod tests {
         assert_eq!(volume(&app), 0.6);
         let mut labels = app.world_mut().query_filtered::<&Text, With<VolumeLabel>>();
         assert_eq!(labels.single(app.world()).unwrap().0, "Volume 60%");
+    }
+
+    /// Starting without a settings file writes none: only a change does.
+    #[test]
+    fn starting_writes_no_settings() {
+        let folder = defaria_core::testing::temp_folder("client-settings-none");
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(DataFolder(folder.clone()))
+            .add_plugins(SettingsPlugin);
+        app.update();
+        app.update();
+        assert!(!folder.join(defaria_core::settings::SETTINGS_FILE).exists());
     }
 
     /// Settings come from the data folder at startup, and a change is

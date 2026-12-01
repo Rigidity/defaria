@@ -23,10 +23,11 @@ fn mining_a_block_sounds() {
     run_more(&mut app, "fill 40 120 40 40 120 40 stone\nwait 2");
     run_more(&mut app, "hold MouseLeft 1  # lock the cursor\nwait 5");
     let before = played(&app, "fixture:stone");
-    // Half a second of mining: the first blow and one more at least.
+    // Half a second of mining: a blow at the start and every quarter
+    // second after.
     run_more(&mut app, "press MouseLeft\nwait 30");
     let mining = played(&app, "fixture:stone") - before;
-    assert!(mining >= 2, "{mining} blows");
+    assert!((2..=3).contains(&mining), "{mining} blows");
     // Held until it breaks.
     run_more(&mut app, "wait 240\nrelease MouseLeft\nwait 2");
     let broken = played(&app, "fixture:stone") - before;
