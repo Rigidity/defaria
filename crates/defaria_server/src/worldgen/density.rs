@@ -20,7 +20,7 @@
 
 use bevy::prelude::*;
 
-use super::shape::STRETCH;
+use super::shape::{STRETCH, TerrainShape};
 use defaria_core::{
     content::{Masses, Noise3, Overhangs},
     perlin::Perlin,
@@ -112,6 +112,8 @@ impl Lattice {
 /// How a planet's ground is solid: see the module docs.
 pub enum Density {
     Land {
+        /// The land's surface.
+        shape: Box<TerrainShape>,
         /// The overhangs' noise and depth.
         overhangs: Option<(Field, f32)>,
     },
@@ -128,8 +130,9 @@ pub enum Density {
 }
 
 impl Density {
-    pub fn land(seed: u64, overhangs: Option<Overhangs>) -> Self {
+    pub fn land(seed: u64, shape: TerrainShape, overhangs: Option<Overhangs>) -> Self {
         Self::Land {
+            shape: Box::new(shape),
             overhangs: overhangs.map(|o| (Field::new(seed ^ 0x0E4A_4C35, o.noise), o.depth)),
         }
     }
@@ -289,7 +292,13 @@ mod tests {
     /// moves it, and only within its amount of it otherwise.
     #[test]
     fn land_bands_are_solid_below_and_air_above() {
-        let density = Density::land(1, None);
+        let land = defaria_core::content::fixture()
+            .planet()
+            .unwrap()
+            .shape
+            .land()
+            .unwrap();
+        let density = Density::land(1, TerrainShape::new(1, land), None);
         let flat = Band::Land {
             height: 10,
             amount: 0.0,

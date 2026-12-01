@@ -134,8 +134,6 @@ pub struct Terrain {
     seed: u64,
     blocks: TerrainBlocks,
     density: Density,
-    /// The land shape, for `land` planets: their columns' surfaces.
-    shape: Option<TerrainShape>,
     /// Ground whose top is at this height or higher is bare rock.
     rock_line: i32,
     forests: Option<Forests>,
@@ -149,14 +147,13 @@ pub struct Terrain {
 
 impl Terrain {
     pub fn new(seed: u64, planet: &Planet) -> Self {
-        let (density, shape, rock_line) = match &planet.shape {
+        let (density, rock_line) = match &planet.shape {
             Shape::Land(land) => {
-                let density = Density::land(seed, land.overhangs);
                 let shape = TerrainShape::new(seed, land);
                 let rock_line = shape.rock_line();
-                (density, Some(shape), rock_line)
+                (Density::land(seed, shape, land.overhangs), rock_line)
             }
-            Shape::Masses(masses) => (Density::masses(seed, masses), None, i32::MAX),
+            Shape::Masses(masses) => (Density::masses(seed, masses), i32::MAX),
         };
         Self {
             seed,
@@ -166,7 +163,6 @@ impl Terrain {
                 .map(|structures| Settlements::new(seed, structures.clone())),
             lodes: Lodes::new(seed, planet.veins.clone()),
             density,
-            shape,
             rock_line,
             blocks: TerrainBlocks::new(planet),
             grounds: Cache::new(GROUNDS_KEPT),
@@ -195,6 +191,14 @@ impl Terrain {
         self.forests.as_ref().map_or_else(Vec::new, |forests| {
             forests.reaching(min, max, |x, z| self.top_height(x, z))
         })
+    }
+
+    /// The height of the highest top the generator makes in the column at
+    /// `(x, z)`: its highest solid voxel is at `top - 1`. Where new players
+    /// are put on the ground from (`spawn`), so they start on the highest
+    /// land, not under it.
+    pub fn top(&self, x: i32, z: i32) -> i32 {
+        self.column_at(x, z).top
     }
 
     /// The height trees and structures stand on in the column at
@@ -304,8 +308,8 @@ impl Terrain {
                 .cover
                 .is_some_and(|cover| hash(self.seed, x, z) % 1000 < cover.per_thousand)
         };
-        let mut columns: Vec<Column> = match (&self.shape, &self.density) {
-            (Some(shape), _) => {
+        let mut columns: Vec<Column> = match &self.density {
+            Density::Land { shape, .. } => {
                 // One noise lookup per column, not per voxel, with a column
                 // more on each side for telling cliffs.
                 let padded = size + 2;
@@ -333,7 +337,7 @@ impl Terrain {
                     })
                     .collect()
             }
-            (None, Density::Masses { floor, ceiling, .. }) => (0..size * size)
+            Density::Masses { floor, ceiling, .. } => (0..size * size)
                 .map(|i| Column {
                     band: Band::Masses {
                         floor: *floor,
@@ -344,19 +348,10 @@ impl Terrain {
                     top: *ceiling,
                 })
                 .collect(),
-            (None, Density::Land { .. }) => unreachable!("land without its shape"),
         };
         // Where the ground is 3D, its top is the highest solid voxel.
-        let (low, high) = columns
-            .iter()
-            .filter(|c| c.band.is_3d())
-            .fold(None, |range: Option<(i32, i32)>, c| {
-                let (floor, ceiling) = (c.band.floor(), c.band.ceiling());
-                Some(range.map_or((floor, ceiling), |(l, h)| (l.min(floor), h.max(ceiling))))
-            })
-            .unwrap_or((0, -1));
         let max = origin + IVec2::splat(size - 1);
-        if let Some(lattice) = self.lattice(&columns, origin, max, low, high) {
+        if let Some(lattice) = self.lattice(&columns, origin, max, i32::MIN, i32::MAX) {
             for (i, column) in columns.iter_mut().enumerate() {
                 if !column.band.is_3d() {
                     continue;
@@ -1113,6 +1108,69 @@ mod tests {
         by_height
     }
 
+    /// Each voxel of ground is layered by how deep it is under the air
+    /// above it, not under its column's top: on ledges below the top and
+    /// under overhangs too. The top (or the shore at the sea's edge), then
+    /// `depth` of soil, then rock, and rock where it's bare; the cover only
+    /// on a grassy top.
+    #[test]
+    fn layers_go_by_depth_under_the_air_above() {
+        for (id, chunks) in [
+            (
+                "fixture:rugged",
+                [IVec3::new(-28, 7, 8), IVec3::new(-28, 7, 9)],
+            ),
+            ("fixture:masses", [IVec3::new(0, 4, 0), IVec3::new(1, 5, 0)]),
+        ] {
+            let terrain = showcase(id);
+            let blocks = terrain.blocks.clone();
+            let (ground, sea, depth) = (blocks.ground, blocks.sea.level, blocks.ground.depth);
+            let mut at = generated(&terrain);
+            let mut solid = |pos: IVec3| {
+                let state = at(pos);
+                blocks.rank(state) == 3 && state != blocks.sea.fluid
+            };
+            let (mut lower_tops, mut undersides) = (0, 0);
+            for coord in chunks {
+                for (x, y, z) in Chunk::positions() {
+                    let pos = ChunkCoord(coord).origin() + IVec3::new(x as i32, y as i32, z as i32);
+                    let column = terrain.column_at(pos.x, pos.z);
+                    let state = generated(&terrain)(pos);
+                    if !solid(pos) {
+                        if blocks.cover.is_some_and(|cover| cover.block == state) {
+                            assert_eq!(
+                                generated(&terrain)(pos - IVec3::Y),
+                                ground.top,
+                                "{id}: {pos}"
+                            );
+                        }
+                        continue;
+                    }
+                    let run = (1..=depth + 1)
+                        .take_while(|&up| solid(pos + IVec3::Y * up))
+                        .count() as i32;
+                    let top = pos.y + run;
+                    let expected = if run > depth || column.bare(top + 1, terrain.rock_line) {
+                        ground.rock
+                    } else if top < sea {
+                        ground.shore
+                    } else if run == 0 {
+                        ground.top
+                    } else {
+                        ground.soil
+                    };
+                    assert_eq!(state, expected, "{id}: {pos}, {run} solid above");
+                    lower_tops += (run == 0 && top + 1 < column.top) as u32;
+                    undersides += !solid(pos - IVec3::Y) as u32;
+                }
+            }
+            assert!(
+                lower_tops > 20 && undersides > 20,
+                "{id}: {lower_tops} lower tops, {undersides} undersides"
+            );
+        }
+    }
+
     /// The rugged planet's mountains have overhangs, solid ground over
     /// air over more ground, and sheer cliffs, many blocks between
     /// neighbouring columns, with grass on their ledges.
@@ -1134,10 +1192,9 @@ mod tests {
             }
         }
         let heights = solid_by_height(&terrain, IVec3::new(-28, 2, 8), IVec3::new(-21, 12, 15));
-        for (y, &(solid, over_air)) in heights.iter().enumerate() {
+        for &(solid, over_air) in &heights {
             if solid > 0 && solid < 128 * 128 {
                 overhangs += over_air;
-                let _ = y;
             }
         }
         assert!(

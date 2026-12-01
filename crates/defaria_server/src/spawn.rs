@@ -6,6 +6,9 @@
 //! dropped from where they are (or from the first place above with room,
 //! out of a hill or the sea) onto whatever it covers, or onto the top of
 //! the water on the way, so nobody starts in the air or inside a hill.
+//! Where the generator's land is higher than they are (a floating mass
+//! over the start), they're dropped from its top instead, so they start
+//! on the highest land rather than under it.
 //! Until then their falls don't count. A player put somewhere else meanwhile (a
 //! `tp`, a scenario's `camera`) stays there instead.
 //!
@@ -17,6 +20,7 @@ use bevy::{math::DVec3, prelude::*};
 use crate::{
     server::{PlayerInputs, ReceiveSystems, TurnClient},
     stats::fall::Fall,
+    streaming::WorldSource,
 };
 use defaria_core::{
     fluid::FluidView,
@@ -159,6 +163,14 @@ pub fn find_ground(shapes: &impl Shapes, is_fluid: impl Fn(IVec3) -> bool, feet:
     Ground::At(rest)
 }
 
+/// Where a player with its feet at `feet` is dropped onto the ground
+/// from: there, or the generator's `top` of its column if that's higher.
+fn dropped_from(feet: DVec3, top: Option<i32>) -> DVec3 {
+    top.map_or(feet, |top| {
+        DVec3::new(feet.x, feet.y.max(top as f64), feet.z)
+    })
+}
+
 /// Puts each player waiting for the ground on it once it's loaded; until
 /// then, their falls don't count.
 fn place_on_ground(
@@ -166,7 +178,9 @@ fn place_on_ground(
     shapes: WorldShapes,
     fluids: FluidView,
     mut players: Query<(Entity, &Body, Option<&mut Fall>), With<PlaceOnGround>>,
+    source: Option<Res<WorldSource>>,
 ) {
+    let terrain = source.as_ref().and_then(|source| source.terrain.as_ref());
     for (entity, body, fall) in &mut players {
         if let Some(mut fall) = fall {
             fall.reset();
@@ -174,7 +188,9 @@ fn place_on_ground(
         let is_fluid = |pos: IVec3| fluids.surface(pos).is_some();
         // With no ground within reach, they wait until there is (they
         // fall meanwhile, unhurt).
-        if let Ground::At(feet) = find_ground(&shapes, is_fluid, body.position) {
+        let at = body.position.floor().as_ivec3();
+        let from = dropped_from(body.position, terrain.map(|t| t.top(at.x, at.z)));
+        if let Ground::At(feet) = find_ground(&shapes, is_fluid, from) {
             commands
                 .entity(entity)
                 .queue(move |mut entity: EntityWorldMut| {
@@ -260,6 +276,64 @@ mod tests {
 
     fn at(x: f64, y: f64, z: f64) -> Ground {
         Ground::At(DVec3::new(x, y, z))
+    }
+
+    /// Players are dropped from the generator's top of their column where
+    /// it's over them, and from where they are where it's under them.
+    #[test]
+    fn dropped_from_the_highest_land() {
+        let feet = DVec3::new(8.5, 40.0, 8.5);
+        assert_eq!(dropped_from(feet, None), feet);
+        assert_eq!(dropped_from(feet, Some(12)), feet);
+        assert_eq!(dropped_from(feet, Some(90)), DVec3::new(8.5, 90.0, 8.5));
+    }
+
+    /// On a planet of floating masses, a new player under a mass is put on
+    /// the top of the highest one, not on the floor below it.
+    #[test]
+    fn a_new_player_starts_on_the_highest_mass() {
+        use crate::{testing::world_app, worldgen::Terrain};
+        let mut content = fixture().clone();
+        content.set_planet("fixture:masses").unwrap();
+        let terrain = Terrain::new(
+            crate::worldgen::TerrainSettings::default().seed,
+            content.planet().unwrap(),
+        );
+        // A column with a mass over air over the floor.
+        let (x, z) = (0..64)
+            .flat_map(|x| (0..64).map(move |z| (x, z)))
+            .find(|&(x, z)| {
+                let top = terrain.top(x, z);
+                (1..20).any(|below| {
+                    terrain
+                        .ground_voxel(IVec3::new(x, top - 1 - below, z))
+                        .is_air()
+                }) && top > 60
+            })
+            .expect("a mass over air near the start");
+        let top = terrain.top(x, z);
+        let mut app = world_app(content)
+            .resource(defaria_core::save::NewWorldPlanet("fixture:masses".into()))
+            .plugins(SpawnPlugin)
+            .home(Vec3::new(x as f32, top as f32, z as f32))
+            .build();
+        let player = app
+            .world_mut()
+            .spawn((
+                Player::default(),
+                Body::new(DVec3::new(x as f64 + 0.5, 30.0, z as f64 + 0.5), SIZE, 0.6),
+                Transform::default(),
+                PlaceOnGround,
+            ))
+            .id();
+        app.update();
+        let world = app.world_mut();
+        let feet = world.get::<Body>(player).unwrap().position;
+        assert!(
+            world.get::<PlaceOnGround>(player).is_none(),
+            "placed: {feet}, top {top}"
+        );
+        assert!(feet.y >= top as f64, "at {feet}, under the top at {top}");
     }
 
     /// High in the air, the ground is the top of what's below.
