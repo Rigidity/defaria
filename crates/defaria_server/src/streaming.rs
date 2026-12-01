@@ -1381,10 +1381,16 @@ mod tests {
     /// goes up, and lights them again when it's taken down.
     #[test]
     fn building_above_whats_loaded_shades_it() {
-        let mut app = app(None, Vec3::new(8.0, 17.5 * 16.0, 8.0));
-        // The top of what's loaded, chunk 19.
+        // From higher up first, so chunks above the probe's have loaded and
+        // gone again: what's loaded is known as it is now.
+        let mut app = app(None, Vec3::new(8.0, 23.5 * 16.0, 8.0));
+        move_loader(&mut app, Vec3::new(8.0, 17.5 * 16.0, 8.0));
+        // The top of what's loaded: chunk 21, kept in the margin, with 22
+        // gone.
+        assert!(get(&mut app, IVec3::new(8, 21 * 16, 8)).is_some());
+        assert!(get(&mut app, IVec3::new(8, 22 * 16, 8)).is_none());
         let probe = |app: &App| {
-            light(app, IVec3::new(0, 19, 0))
+            light(app, IVec3::new(0, 21, 0))
                 .at(IVec3::new(8, 15, 8))
                 .sky()
         };

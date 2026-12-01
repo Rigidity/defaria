@@ -3952,9 +3952,11 @@ changed before it spawned is put right as it spawns (`SkyAtLoad`).
   which is short while a column holds a few chunks that stop the sky, as
   terrain does, but a column mined out through hundreds of saved chunks
   walks them all, once per edit that takes its top away.
-- The tracker keeps every leaf it's learned until the world closes; a long
-  session flying far keeps a leaf for every chunk loaded, a few bytes for
-  most, 256 for those at the surface.
+- The tracker keeps everything it's learned until the world closes: for
+  each chunk column it's touched about 1 KiB of tops and a sorted map, and
+  a leaf for every chunk loaded there (empty ones too), a few bytes each
+  for most and 256 for those at the surface. A long session flying far
+  keeps all of it.
 - Generated chunks it reads leaves from aren't saved or kept, so a chunk
   at the surface is generated once for the tracker and again when it
   loads. Only when a chunk column is first asked about above what's

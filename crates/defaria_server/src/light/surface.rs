@@ -432,7 +432,7 @@ impl SurfaceTracker {
             .collect()
     }
 
-    /// Whether the leaf the tracker has for `coord` is `leaf`: for tests.
+    /// The leaf the tracker has for `coord`, if any: for tests.
     #[cfg(test)]
     fn leaf_of(&self, coord: IVec3) -> Option<Leaf> {
         let column = self.column(coord.xz());
@@ -585,6 +585,20 @@ mod tests {
         // is what's below; the sky shines into the chunk just over it.
         let surface = span.empty_above.div_euclid(SIZE);
         assert!(tracker.shines_into(IVec3::new(0, surface, 0), 3, 3));
+        // In the lowest column, under its ground's top, it's stopped by
+        // the leaf of the generated chunk that top is in.
+        let (x, z) = (0..SIZE)
+            .flat_map(|x| (0..SIZE).map(move |z| (x, z)))
+            .min_by_key(|&(x, z)| terrain.height(x, z))
+            .unwrap();
+        let top = terrain.height(x, z) - 1;
+        let chunk = top.div_euclid(SIZE);
+        assert!(!tracker.shines_into(IVec3::new(0, chunk - 1, 0), x, z));
+        let generated = Leaf::of(
+            &terrain.chunk(ChunkCoord(IVec3::new(0, chunk, 0))),
+            &tracker.table,
+        );
+        assert_eq!(tracker.leaf_of(IVec3::new(0, chunk, 0)), Some(generated));
         assert_eq!(
             tracker.leaf_of(IVec3::new(0, high, 0)).unwrap().get(2, 2),
             1

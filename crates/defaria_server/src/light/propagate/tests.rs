@@ -1801,3 +1801,49 @@ fn random_edits_above_whats_loaded_under_the_surface_tracker_keep_the_light_righ
         }
     }
 }
+
+/// The sky from outside coming back into a top voxel (its roof far above
+/// taken down) comes in from above, as sky from outside does: water there
+/// dims it as it comes in, and it falls on at full strength below a voxel
+/// of air; taken away again, it goes. Checked against a fresh fill.
+#[test]
+fn the_outside_sky_changing_comes_and_goes_from_above() {
+    use crate::light::{
+        queue_moved_top,
+        surface::{Leaf, SurfaceTracker},
+    };
+    use crate::save::WorldStore;
+    let table = TestWorld::table();
+    let store = Arc::new(WorldStore::new(None, fixture()));
+    let tracker = Arc::new(SurfaceTracker::new(store, None, Arc::new(table.clone())));
+    let mut world = TestWorld {
+        chunks: default(),
+        sky: tracker.clone(),
+    };
+    let mut queue = LightQueue::default();
+    let (water, air) = (IVec3::new(5, 15, 5), IVec3::new(9, 15, 9));
+    world.load(&mut queue, IVec3::ZERO, |pos| {
+        if pos == water {
+            block("water")
+        } else {
+            BlockState::AIR
+        }
+    });
+    world.run(&mut queue);
+    assert_eq!(world.light(water).sky(), 13);
+    let loaded: std::collections::BTreeSet<i32> = [0].into_iter().collect();
+    for (height, expected) in [(16, (0, 0)), (0, (13, MAX_LIGHT))] {
+        let leaf = Leaf::Uniform(height);
+        for moved in tracker.set_leaf(IVec3::new(0, 5, 0), leaf) {
+            queue_moved_top(moved, Some(&loaded), &*world.sky, &mut queue);
+        }
+        world.run(&mut queue);
+        let below = |pos: IVec3| world.light(pos - IVec3::Y * 4).sky();
+        assert_eq!(
+            (world.light(water).sky(), below(air)),
+            expected,
+            "roof {height}"
+        );
+        world.assert_matches_reference();
+    }
+}

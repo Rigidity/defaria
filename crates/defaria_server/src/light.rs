@@ -734,6 +734,61 @@ mod tests {
         assert_eq!(light.at(IVec3::new(3, 15, 3)).sky(), 0);
     }
 
+    /// A chunk lit on a task with the sky it saw then spawns at the top of
+    /// what's loaded with the sky as it is now: under a roof built while it
+    /// waited it's dark at its top, and where a roof went it's lit.
+    #[test]
+    fn a_chunk_spawning_at_the_top_takes_the_sky_as_it_is_now() {
+        let open = sky::AssumeOpenSky;
+        for (lit_with, now, expected) in [
+            (
+                &open as &dyn sky::OutsideSky,
+                Sky(std::sync::Arc::new(NoSky)),
+                0,
+            ),
+            (&NoSky as &dyn sky::OutsideSky, Sky::default(), MAX_LIGHT),
+        ] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(fixture().clone())
+                .add_plugins((ChunkMapPlugin, LightPlugin))
+                .add_message::<VoxelChanged>()
+                .add_message::<PropertiesUpdated>()
+                .add_message::<FluidChanged>()
+                .insert_resource(now);
+            let table = LightTable::new(fixture());
+            let chunk = Chunk::default();
+            let light = light_alone(&[(IVec3::ZERO, &chunk)], &table, lit_with)
+                .pop()
+                .unwrap();
+            let mask = sky::SkyMask::of(lit_with, IVec3::ZERO);
+            app.world_mut()
+                .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
+                    let extra = (light.clone(), Prelit, SkyAtLoad(mask));
+                    let coord = ChunkCoord(IVec3::ZERO);
+                    defaria_core::world::spawn_chunk(
+                        &mut commands,
+                        &mut map,
+                        coord,
+                        chunk.clone(),
+                        extra,
+                    );
+                })
+                .unwrap();
+            app.update();
+            crate::testing::settle_light(&mut app);
+            let entity = app
+                .world()
+                .resource::<ChunkMap>()
+                .get(ChunkCoord(IVec3::ZERO))
+                .unwrap();
+            let light = app.world().get::<ChunkLight>(entity).unwrap();
+            for y in [15, 0] {
+                assert_eq!(light.at(IVec3::new(3, y, 3)).sky(), expected, "y {y}");
+            }
+        }
+    }
+
     /// The fixture and a lamp lit in one state only.
     fn with_switched_lamp() -> Content {
         test_content(&[(

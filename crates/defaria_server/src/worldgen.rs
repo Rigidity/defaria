@@ -274,7 +274,7 @@ impl Terrain {
         let trees = self.trees_in(&plan);
         Span {
             full_below: plan.full_below(&self.blocks),
-            empty_above: plan.top(&trees).max(self.blocks.sea.level - 1),
+            empty_above: plan.empty_above(&trees, &self.blocks),
             rock: self.blocks.ground.rock,
         }
     }
@@ -298,7 +298,7 @@ impl Terrain {
         }
         // The trees reaching in, with the columns inside from above.
         let trees = self.trees_in(&plan);
-        if origin.y > plan.top(&trees) && origin.y >= self.blocks.sea.level {
+        if origin.y > plan.empty_above(&trees, &self.blocks) {
             return Chunk::default();
         }
         let mut chunk = Chunk::default();
@@ -406,6 +406,12 @@ impl Plan {
     fn full_below(&self, blocks: &TerrainBlocks) -> i32 {
         let deepest = self.structures.iter().map(Placed::bottom).min();
         (self.lowest - 1 - blocks.ground.depth).min(deepest.unwrap_or(i32::MAX))
+    }
+
+    /// Chunks wholly above this, with `trees`, are all air: over the
+    /// highest anything stands and the sea.
+    fn empty_above(&self, trees: &[Tree], blocks: &TerrainBlocks) -> i32 {
+        self.top(trees).max(blocks.sea.level - 1)
     }
 
     /// The highest anything stands with `trees`: the columns (the cover
