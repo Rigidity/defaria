@@ -1618,7 +1618,7 @@ chunk storage now.
   server keeping several players' areas): the palette;
 - the meshes' main-world copy is already due, and tracked in #161.
 
-## Greedy meshing merges only evenly lit tops and bottoms (2026-12-01)
+## Greedy meshing merges only evenly lit faces (2026-12-01)
 
 **Context.** #321 asked for neighbouring faces that look the same to be
 merged into larger quads, expecting several times fewer vertices on
@@ -1632,39 +1632,35 @@ corners, are merged in each layer of the chunk, rows first, then
 rectangles (`meshing::build`, `Merger`); a vertex carries the quad's
 size in place of a fluid's height, and the shader moves the far corners
 out and wraps the texture once a voxel, before its pixel-art snap, so
-each voxel's texels land where its own face's would. For now only faces
-looking up or down are merged.
+each voxel's texels land where its own face's would. It wraps texture
+coordinates taken with centroid interpolation: with multisampling, a
+pixel on a quad's edge runs with its centre off the quad, where the
+coordinates run on past its last voxel, and wrapping those sampled the
+texture's far edge (specks of grass along soil, seen from far off).
 
 Measured with `memory` at the views of `scenarios/terrain.txt` and
 `scenarios/mountains.txt` (base game, default radius):
 
-- The start: 3,575,228 vertices (78.4 MiB) → 3,450,636 (75.7 MiB), 3.5%
+- The start: 3,575,228 vertices (78.4 MiB) → 3,447,152 (75.6 MiB), 3.6%
   fewer.
 - The mountain range from the foothills: 3,137,632 (68.8 MiB) →
-  3,044,112 (66.8 MiB), 3% fewer.
-- The summit: 1,372,800 (30.1 MiB) → 1,367,728 (30.0 MiB).
+  3,005,400 (65.9 MiB), 4.2% fewer.
+- The summit: 1,372,800 (30.1 MiB) → 1,245,728 (27.3 MiB), 9.3% fewer.
 - Screenshots of the four views differ only in single pixels on texel
-  edges (rounding across the larger triangles): at most 19 pixels of
+  edges (rounding across the larger triangles): at most 29 pixels of
   921,600 by more than 10%.
 
-So far fewer than the issue hoped: only about one face in six on this
-terrain is lit evenly. The sky light under and beside trees varies a
-fraction of a level from voxel to voxel, and the terraced hills put
-ambient occlusion on most faces' edges.
-
-**What's wrong with it.** Side faces merged the same way drew specks of
-what's behind them from far off (sky through stone, grass through soil
-on the mountains' south and east faces, at 150 blocks and more), which a
-seal pushing merged edges out by a share of a pixel didn't cure; the
-cause wasn't found. And merging only evenly lit faces saves little.
+**What's wrong with it.** It saves far less than the issue hoped: only
+about one face in six on this terrain is lit evenly. The sky light
+under and beside trees varies a fraction of a level from voxel to
+voxel, and the terraced hills put ambient occlusion on most faces'
+edges.
 
 **What should replace it.** Merging faces whose light varies linearly
-along a row (a cave mouth's falloff), and finding what the merged sides'
-specks are, if fewer vertices are still wanted; or, since the gain is
-small, dropping greedy meshing for culling (#325) and the like.
+along a row (a cave mouth's falloff), if fewer vertices are still
+wanted; culling (#325) does more where it applies.
 
-**When to revisit.** Vertex counts limit the view distance, or the
-merged sides' specks are understood.
+**When to revisit.** Vertex counts limit the view distance.
 
 ## Chunk storage: mixed chunks rest as a palette, and are written dense (2026-12-01)
 

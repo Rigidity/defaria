@@ -543,6 +543,10 @@ mod tests {
             "out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);",
             "out.uv = select(model_uv, uv_at(normal, position), wrapped);",
             "let model_uv = vec2<f32>(model.w, v[corner])",
+            // A merged face's wrapped coordinates are taken where the
+            // face is (see `packed`, "Merged faces").
+            "@location(11) @interpolate(perspective, centroid) merged_uv: vec2<f32>,",
+            "fract(in.merged_uv)",
             "local += (corners[1].xyz - corners[0].xyz) * at.x * size.x + (corners[3].xyz - corners[0].xyz) * at.y * size.y;",
             "out.light = unpack4x8unorm(field(words, LIGHT)) * MAX_LIGHT;",
             ") / 255.0 * MAX_LIGHT;",

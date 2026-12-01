@@ -15,8 +15,7 @@
 //! (greedy meshing): in each layer of the chunk facing each way, faces of
 //! one model face (so one texture, turned the same way) whose four corners
 //! all have the same light and ambient occlusion, the same as each other's,
-//! are joined in rows, then the rows into rectangles ([`Merger`]), for
-//! now only faces looking up or down (see `docs/decisions.md`). A face
+//! are joined in rows, then the rows into rectangles ([`Merger`]). A face
 //! lit unevenly (a shadow's edge, a corner's occlusion) stays on its own,
 //! so smooth lighting looks as it did. The quad names its first voxel's
 //! face and its size, and the shader tiles the texture across it (see
@@ -1011,9 +1010,7 @@ impl Merger {
     /// block, its texture laid square on it and lit evenly. Returns
     /// whether it took it.
     fn take(&mut self, pos: IVec3, id: u16, face: &BakedFace, shading: &FaceShading) -> bool {
-        // Tops and bottoms only, for now: merged sides draw specks of
-        // what's behind them from far off (see `docs/decisions.md`).
-        let Some(side @ (Direction::Up | Direction::Down)) = face.cull else {
+        let Some(side) = face.cull else {
             return false;
         };
         if !whole_side(face, side) {

@@ -1717,17 +1717,16 @@ fn extent(corners: [Vec3; 4]) -> (Vec3, Vec3) {
     (min, max)
 }
 
-/// Faces of one block, lit alike all over, are merged into one quad for
-/// the top and one for the bottom, which covers them all and runs its
-/// texture on across them (the shader wraps it every voxel); the voxel
-/// faces drawn are the same. Sides stay a face a voxel, for now.
+/// Faces of one block, lit alike all over, are merged into one quad a
+/// side, which covers them all and runs its texture on across them (the
+/// shader wraps it every voxel); the voxel faces drawn are the same.
 #[test]
 fn merged_faces_cover_the_faces_they_replace() {
     let blocks = floor(IVec3::new(2, 5, 3), IVec3::new(5, 5, 6));
     let mesh = neighborhood(&blocks, |_| OPEN_SKY).mesh(fixture());
     // 16 tops, 16 bottoms and four sides of four.
     assert_eq!(faces(&mesh), 16 + 16 + 4 * 4);
-    assert_eq!(quads(&mesh), 2 + 4 * 4);
+    assert_eq!(quads(&mesh), 6);
     let tops = quads_facing(&mesh, IVec3::Y);
     assert_eq!(tops.len(), 1);
     let (corners, uvs, light) = tops[0];
@@ -1748,7 +1747,12 @@ fn merged_faces_cover_the_faces_they_replace() {
         extent(bottoms[0].0),
         (Vec3::new(2.0, 5.0, 3.0), Vec3::new(6.0, 5.0, 7.0))
     );
-    assert_eq!(quads_facing(&mesh, IVec3::X).len(), 4);
+    let sides = quads_facing(&mesh, IVec3::X);
+    assert_eq!(sides.len(), 1);
+    assert_eq!(
+        extent(sides[0].0),
+        (Vec3::new(6.0, 5.0, 3.0), Vec3::new(6.0, 6.0, 7.0))
+    );
 }
 
 /// Faces whose corners are lit differently stay apart, so smooth lighting

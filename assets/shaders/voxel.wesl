@@ -198,6 +198,13 @@ struct VertexOutput {
     @location(9) flow: vec2<f32>,
     // The voxel the face is lit from, in the world.
     @location(10) @interpolate(flat) lit_voxel: vec3<i32>,
+    // A merged face's texture coordinates and world position again, but
+    // taken at a sample the face covers: with multisampling, a pixel on
+    // its edge runs with its centre off the face, where `uv` runs on past
+    // the face's last voxel, and wrapping that would sample the texture's
+    // far edge. A face drawn a voxel at a time clamps instead.
+    @location(11) @interpolate(perspective, centroid) merged_uv: vec2<f32>,
+    @location(12) @interpolate(perspective, centroid) merged_position: vec3<f32>,
 };
 
 // The horizontal axis along a side facing `normal`, a quarter turn from
@@ -260,6 +267,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_position = world_position.xyz;
     out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);
     out.uv = select(model_uv, uv_at(normal, position), wrapped);
+    out.merged_uv = out.uv;
+    out.merged_position = world_position.xyz;
     out.corner = at;
     out.light = unpack4x8unorm(field(words, LIGHT)) * MAX_LIGHT;
     out.light_twist = vec4<f32>(
@@ -504,7 +513,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // face would be drawn: its edge texels go to its edge, rather than
         // blending into the next voxel's.
         let merged = (in.face.y & MERGED) != 0u;
-        let snapped = pixel_art_uv(select(in.uv, fract(in.uv), merged), size, texels_per_pixel);
+        let snapped = pixel_art_uv(select(in.uv, fract(in.merged_uv), merged), size, texels_per_pixel);
         let wrapped = (in.face.y & WRAPS) != 0u;
         texel = sample_frame(select(snapped, fract(snapped), wrapped), frame, ddx, ddy);
     }
@@ -518,7 +527,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var lit_voxel = in.lit_voxel;
     if (in.face.y & MERGED) != 0u {
         let half = select(-0.5, 0.5, (in.face.y & LIT_FRONT) != 0u);
-        lit_voxel = vec3<i32>(floor(in.world_position + round(normal) * half));
+        lit_voxel = vec3<i32>(floor(in.merged_position + round(normal) * half));
     }
     let block = max(baked.yzw, dynamic_light(in.world_position, normal, lit_voxel));
     let sky = lighting.sky.rgb * brightness(vec3<f32>(baked.x));
