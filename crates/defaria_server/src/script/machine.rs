@@ -31,7 +31,7 @@ use mlua::Lua;
 
 use super::{
     api::{MachineRef, ScriptWorld},
-    hooks::{DropWarning, HookSettings, HookSystems, ON_RECIPE_FINISHED, ON_TICK, ScriptIndex},
+    hooks::{DropWarning, HookSettings, HookSystems, ScriptIndex},
 };
 use crate::{
     block_entity::{BlockEntities, BlockEntity},
@@ -43,7 +43,10 @@ use crate::{
 use defaria_core::{
     content::Content,
     machine::MachineActive,
-    script::{Caller, ScriptRuntime},
+    script::{
+        Caller, ScriptRuntime,
+        hook::{ON_RECIPE_FINISHED, ON_TICK},
+    },
 };
 
 pub struct MachineScriptPlugin;

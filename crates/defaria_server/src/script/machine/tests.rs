@@ -65,7 +65,7 @@ function on_tick(m)
 end
 
 -- Making energy outside `on_tick` makes none.
-function on_used(m)
+function on_use(m)
     m.data.used = m.energy:generate(1e9)
     m.data.max = m.energy.max_generate
 end

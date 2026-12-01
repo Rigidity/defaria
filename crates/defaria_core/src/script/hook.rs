@@ -1,0 +1,112 @@
+//! The names of the hooks the engine calls, on either side, in one
+//! place: what each side's systems call scripts by, and what the runtime
+//! checks a script's `on_*` functions against as it loads, so a misspelt
+//! hook (`on_tik`) is warned about rather than never called.
+//!
+//! A new hook gets its name here, and a place in [`ALL`].
+
+/// A block's: a player used it (right click on it). An item's: a player
+/// used it in hand and the click didn't use the block it's on.
+pub const ON_USE: &str = "on_use";
+/// A block was put in its voxel.
+pub const ON_PLACED: &str = "on_placed";
+/// A block was replaced by another (air, when broken).
+pub const ON_BROKEN: &str = "on_broken";
+/// The block on one face of a block changed.
+pub const ON_NEIGHBOUR_CHANGED: &str = "on_neighbour_changed";
+/// A block's random tick.
+pub const ON_RANDOM_TICK: &str = "on_random_tick";
+/// A machine's network tick.
+pub const ON_TICK: &str = "on_tick";
+/// A recipe machine finished a recipe.
+pub const ON_RECIPE_FINISHED: &str = "on_recipe_finished";
+/// A client joined a world (the client's).
+pub const ON_JOIN: &str = "on_join";
+/// The same mod's scripts on the other side sent a message (both sides').
+pub const ON_MESSAGE: &str = "on_message";
+
+/// Every hook the engine calls, on either side.
+pub const ALL: &[&str] = &[
+    ON_USE,
+    ON_PLACED,
+    ON_BROKEN,
+    ON_NEIGHBOUR_CHANGED,
+    ON_RANDOM_TICK,
+    ON_TICK,
+    ON_RECIPE_FINISHED,
+    ON_JOIN,
+    ON_MESSAGE,
+];
+
+/// Whether `name` is a hook the engine calls.
+pub fn is_hook(name: &str) -> bool {
+    ALL.contains(&name)
+}
+
+/// The most edits a name may be from a hook's for a warning to suggest
+/// that hook: further off, it's more likely a helper than a misspelling.
+const NEAR: usize = 3;
+
+/// The hook whose name is nearest `name` (by edits: letters added,
+/// removed or changed), if one is near enough to be what was meant, for
+/// a warning about a misspelt one.
+pub fn nearest(name: &str) -> Option<&'static str> {
+    ALL.iter()
+        .map(|&hook| (edits(name, hook), hook))
+        .min()
+        .filter(|&(edits, _)| edits <= NEAR)
+        .map(|(_, hook)| hook)
+}
+
+/// The Levenshtein distance between `a` and `b`, by characters.
+fn edits(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (above + 1)
+                .min(row[j] + 1)
+                .min(diagonal + usize::from(ca != *cb));
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_edits() {
+        assert_eq!(edits("", ""), 0);
+        assert_eq!(edits("on_tick", "on_tick"), 0);
+        assert_eq!(edits("on_tik", "on_tick"), 1);
+        assert_eq!(edits("on_used", "on_use"), 1);
+        assert_eq!(edits("kitten", "sitting"), 3);
+    }
+
+    #[test]
+    fn finds_the_nearest_hook() {
+        assert_eq!(nearest("on_used"), Some(ON_USE));
+        assert_eq!(nearest("on_tik"), Some(ON_TICK));
+        assert_eq!(nearest("on_place"), Some(ON_PLACED));
+        assert_eq!(nearest("on_neighbor_changed"), Some(ON_NEIGHBOUR_CHANGED));
+        assert_eq!(nearest("on_mesage"), Some(ON_MESSAGE));
+        // Nothing like a hook: a helper, not a misspelling.
+        assert_eq!(nearest("on_ground"), None);
+    }
+
+    #[test]
+    fn knows_every_hook_and_nothing_else() {
+        for hook in ALL {
+            assert!(is_hook(hook));
+            assert!(hook.starts_with("on_"));
+        }
+        assert!(!is_hook("on_used"));
+        assert!(!is_hook("use"));
+    }
+}

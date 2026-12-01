@@ -23,7 +23,7 @@
 //!   happens then (see `use_action`).
 //! - Right click is a use (see `use_action`), and placing is its last
 //!   step ([`UseStep::Place`](crate::use_action::UseStep::Place)): a block that does something when used (a
-//!   machine opens its screen, a script's `on_used` runs) or an item that
+//!   machine opens its screen, a script's `on_use` runs) or an item that
 //!   does (the wrench, a script's `on_use`) claims the use first, so
 //!   nothing is placed.
 //!

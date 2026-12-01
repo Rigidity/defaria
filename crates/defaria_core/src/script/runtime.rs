@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bevy::{
-    log::error,
+    log::{error, warn},
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
@@ -14,6 +14,7 @@ use super::{
     ScriptSettings, Side,
     channel::Outbox,
     error::{self, CallError, ErrorKind, ScriptError},
+    hook,
     sandbox::{self, LogHistory, LogLine, Meter, Shared},
     source::ScriptSources,
 };
@@ -86,6 +87,8 @@ pub struct ScriptRuntime {
     mods: Vec<ModRuntime>,
     scripts: HashMap<String, Script>,
     load_errors: Vec<ScriptError>,
+    /// What loading warned about: `on_*` functions that aren't hooks.
+    load_warnings: Vec<String>,
     disabled: HashSet<Caller>,
     log: Arc<LogHistory>,
     /// What the scripts sent (`net.send`), until the engine takes it.
@@ -124,6 +127,7 @@ impl ScriptRuntime {
             mods: Vec::new(),
             scripts: HashMap::default(),
             load_errors: Vec::new(),
+            load_warnings: Vec::new(),
             disabled: HashSet::default(),
             log: shared.log.clone(),
             outbox: shared.outbox.clone(),
@@ -154,9 +158,18 @@ impl ScriptRuntime {
                     .map_err(|error| {
                         script_error(&scripts.id, id, None, &error, meter.overran(), &runtime)
                     });
-                if let Err(error) = &hooks {
-                    error!("{error}");
-                    runtime.load_errors.push(error.clone());
+                match &hooks {
+                    Ok(hooks) => {
+                        let file = sources.get(id).map_or(id.as_str(), |s| s.file.as_str());
+                        for warning in unknown_hooks(file, id, shared.side, hooks) {
+                            warn!("{warning}");
+                            runtime.load_warnings.push(warning);
+                        }
+                    }
+                    Err(error) => {
+                        error!("{error}");
+                        runtime.load_errors.push(error.clone());
+                    }
                 }
                 runtime
                     .scripts
@@ -234,6 +247,13 @@ impl ScriptRuntime {
     /// The scripts that didn't load this generation.
     pub fn load_errors(&self) -> &[ScriptError] {
         &self.load_errors
+    }
+
+    /// What loading warned about this generation: each function a
+    /// script defines whose name starts with `on_` but isn't a hook the
+    /// engine calls (see [`super::hook`]), so it's never called.
+    pub fn load_warnings(&self) -> &[String] {
+        &self.load_warnings
     }
 
     /// Whether script `id` exists and loaded.
@@ -419,6 +439,34 @@ fn hooks_of(env: mlua::Table) -> mlua::Result<HashMap<String, Function>> {
         }
     }
     Ok(hooks)
+}
+
+/// A warning for each of a script's `on_*` functions that isn't a hook,
+/// naming the nearest hook, in name order.
+fn unknown_hooks(
+    file: &str,
+    id: &str,
+    side: Side,
+    hooks: &HashMap<String, Function>,
+) -> Vec<String> {
+    let mut names: Vec<&str> = (hooks.keys())
+        .map(String::as_str)
+        .filter(|name| !hook::is_hook(name))
+        .collect();
+    names.sort_unstable();
+    names
+        .into_iter()
+        .map(|name| {
+            let hint = match hook::nearest(name) {
+                Some(hook) => format!("did you mean `{hook}`?"),
+                None => "name helpers without `on_`, or make them `local`".into(),
+            };
+            format!(
+                "{file}: `{name}` isn't a hook, so nothing calls it; {hint} (`{id}`, on the {})",
+                side.name()
+            )
+        })
+        .collect()
 }
 
 fn script_error(

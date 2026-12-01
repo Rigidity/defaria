@@ -794,8 +794,9 @@ relative path.
   `api/` adds what the server's hooks are handed (changing blocks,
   players, items, blocks' `data`, machines' handles) and
   `ScriptWorld::call`, which calls a hook with it; `hooks.rs` calls
-  blocks' and items' scripts (`on_used`, `on_placed`, `on_broken`,
-  `on_neighbour_changed`, items' `on_use`) and `random_tick.rs` gives
+  blocks' and items' scripts (`on_use`, `on_placed`, `on_broken`,
+  `on_neighbour_changed`; the names of every hook are
+  `defaria_core::script::hook`) and `random_tick.rs` gives
   blocks random ticks; `using.rs` is the steps of a use (see
   `use_action`) for scripted blocks and items (after every block use);
   `message.rs` runs `on_message` for what clients send and sends what

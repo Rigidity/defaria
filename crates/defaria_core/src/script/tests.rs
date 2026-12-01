@@ -493,3 +493,35 @@ fn a_huge_allocation_fails_on_either_side() {
         );
     }
 }
+
+#[test]
+fn loading_warns_about_on_functions_that_arent_hooks() {
+    let sources = ScriptSources::from_mods(&crate::content::load::order(
+        vec![crate::content::load::ModFiles::new(
+            "mods/m",
+            "{ id: \"m\", name: \"M\" }",
+            &[(
+                "scripts/lamp.luau",
+                "function on_used(block) end\n\
+                 function on_tik() end\n\
+                 function on_use(block) end\n\
+                 function on_ground() end\n\
+                 local function on_helper() end\n\
+                 function helper() end",
+            )],
+        )],
+        &mut Vec::new(),
+    ));
+    let runtime = ScriptRuntime::new(Side::Server, sources, ScriptSettings::untimed());
+    assert_eq!(
+        runtime.load_warnings(),
+        [
+            "mods/m/scripts/lamp.luau: `on_ground` isn't a hook, so nothing calls it; name helpers without `on_`, or make them `local` (`m:lamp`, on the server)",
+            "mods/m/scripts/lamp.luau: `on_tik` isn't a hook, so nothing calls it; did you mean `on_tick`? (`m:lamp`, on the server)",
+            "mods/m/scripts/lamp.luau: `on_used` isn't a hook, so nothing calls it; did you mean `on_use`? (`m:lamp`, on the server)",
+        ]
+    );
+    // It still loads, and its real hook is still a hook.
+    assert!(runtime.is_loaded("m:lamp"));
+    assert!(runtime.has_hook("m:lamp", "on_use"));
+}

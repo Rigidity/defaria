@@ -1,6 +1,6 @@
 //! Calling the scripts of blocks and items as things happen to them:
 //!
-//! - `on_used(block, player)`: a player used the block (right click on
+//! - `on_use(block, player)`: a player used the block (right click on
 //!   it). Using a block that defines it doesn't place a block; sneaking
 //!   with an item in hand places instead.
 //! - `on_placed(block)`: the block was put in its voxel (by anyone: the
@@ -37,18 +37,15 @@ use defaria_core::{
     content::{BlockState, Content, Direction, ItemState},
     game_mode::{GameMode, use_up},
     inventory::Inventory,
-    script::{Caller, ScriptRuntime, ScriptsReloaded},
+    script::{
+        Caller, ScriptRuntime, ScriptsReloaded,
+        hook::{
+            ON_BROKEN, ON_NEIGHBOUR_CHANGED, ON_PLACED, ON_RANDOM_TICK, ON_RECIPE_FINISHED,
+            ON_TICK, ON_USE,
+        },
+    },
     world::{Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, VoxelChanged},
 };
-
-pub const ON_USED: &str = "on_used";
-pub const ON_PLACED: &str = "on_placed";
-pub const ON_BROKEN: &str = "on_broken";
-pub const ON_NEIGHBOUR_CHANGED: &str = "on_neighbour_changed";
-pub const ON_RANDOM_TICK: &str = "on_random_tick";
-pub const ON_USE: &str = "on_use";
-pub const ON_TICK: &str = "on_tick";
-pub const ON_RECIPE_FINISHED: &str = "on_recipe_finished";
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ScriptIndex>()
@@ -92,7 +89,7 @@ pub enum HookSystems {
     Run,
 }
 
-/// A player used the block at `pos` (whose script defines `on_used`).
+/// A player used the block at `pos` (whose script defines `on_use`).
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub struct BlockUsed {
     pub pos: IVec3,
@@ -171,7 +168,7 @@ pub struct BlockHooks {
 impl BlockHooks {
     fn has(&self, hook: &str) -> bool {
         match hook {
-            ON_USED => self.used,
+            ON_USE => self.used,
             ON_PLACED => self.placed,
             ON_BROKEN => self.broken,
             ON_NEIGHBOUR_CHANGED => self.neighbour_changed,
@@ -234,7 +231,7 @@ impl ScriptIndex {
                 let script = block.script.as_ref()?;
                 check("block", &block.id, script).then(|| BlockHooks {
                     script: script.clone(),
-                    used: runtime.has_hook(script, ON_USED),
+                    used: runtime.has_hook(script, ON_USE),
                     placed: runtime.has_hook(script, ON_PLACED),
                     broken: runtime.has_hook(script, ON_BROKEN),
                     neighbour_changed: runtime.has_hook(script, ON_NEIGHBOUR_CHANGED),
@@ -285,9 +282,9 @@ impl ScriptIndex {
             .map(|hooks| hooks.script.as_str())
     }
 
-    /// Whether using `state` calls its script's `on_used`.
+    /// Whether using `state` calls its script's `on_use`.
     pub fn is_usable(&self, content: &Content, state: BlockState) -> bool {
-        self.block_hook(content, state, ON_USED).is_some()
+        self.block_hook(content, state, ON_USE).is_some()
     }
 
     /// Whether `state`'s script has an `on_random_tick`.
@@ -540,7 +537,7 @@ pub(super) fn run_block_hook(
     hook: Hook,
 ) -> bool {
     let (pos, name, state) = match hook {
-        Hook::Used { pos, .. } => (pos, ON_USED, None),
+        Hook::Used { pos, .. } => (pos, ON_USE, None),
         Hook::Placed(pos) => (pos, ON_PLACED, None),
         Hook::Broken { pos, before } => (pos, ON_BROKEN, Some(before)),
         Hook::NeighbourChanged { pos, .. } => (pos, ON_NEIGHBOUR_CHANGED, None),

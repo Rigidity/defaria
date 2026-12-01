@@ -24,7 +24,7 @@ use defaria_core::{
 
 const SWITCH: &str = r#"
 -- Using it turns it on and off, and counts the uses in its data.
-function on_used(block, player)
+function on_use(block, player)
     block:set_state { lit = not block.state.lit }
     block.data.uses = (block.data.uses or 0) + 1
     block.data.by = if player then player.mode else "nobody"
@@ -70,14 +70,14 @@ end
 "#;
 
 const FAULTY: &str = r#"
-function on_used(block)
+function on_use(block)
     error("boom")
 end
 "#;
 
 const GREEDY: &str = r#"
 -- Reaches further than a hook may.
-function on_used(block)
+function on_use(block)
     world.block(block.pos + vector.create(3, 0, 0)):set("fixture:glass")
 end
 "#;
@@ -85,7 +85,7 @@ end
 const KEEPER: &str = r#"
 local kept
 
-function on_used(block)
+function on_use(block)
     if kept then
         kept:set_state { lit = true }
     end
@@ -95,7 +95,7 @@ end
 
 const READER: &str = r#"
 -- Reads the world and the content, and logs it.
-function on_used(block)
+function on_use(block)
     local below = world.block(block.pos - vector.create(0, 1, 0))
     local glass = world.block_def("fixture:glass")
     local fluid = below.fluid and (below.fluid.id .. " " .. below.fluid.amount)
@@ -105,7 +105,7 @@ end
 
 const FAR: &str = r#"
 -- Asks for blocks at positions no world reaches, and logs what it's told.
-function on_used(block)
+function on_use(block)
     local far = pcall(world.block, vector.create(-3e9, 0, 0))
     local three = pcall(world.block, 3e9, 0, 0)
     local nan = pcall(world.block, vector.create(0 / 0, 0, 0))
@@ -119,7 +119,7 @@ const SETTER: &str = r#"
 -- room, a slab only half, a stair full of water turned into a corner a
 -- half), replace a block with a block entity, and make one from air; logs
 -- whether each worked, and what it was told.
-function on_used(block)
+function on_use(block)
     local up, down, east = block:neighbour("up"), block:neighbour("down"), block:neighbour("east")
     local west, north = block:neighbour("west"), block:neighbour("north")
     local cornered = pcall(north.set_state, north, { shape = "inner_left" })
@@ -136,7 +136,7 @@ end
 
 const PEEKER: &str = r#"
 -- Reads the data of a block out of its reach, and tries to change it.
-function on_used(block)
+function on_use(block)
     local data = world.block(block.pos + vector.create(3, 0, 0)).data
     local wrote = pcall(function()
         data.uses = 999
@@ -150,7 +150,7 @@ end
 
 const SPOILER: &str = r#"
 -- Changes its own data, then leaves a function in its neighbour's.
-function on_used(block)
+function on_use(block)
     block.data.uses = 1
     block:neighbour("east").data.f = function() end
 end
@@ -352,7 +352,7 @@ fn the_index_knows_each_blocks_hooks() {
 }
 
 #[test]
-fn using_a_block_runs_on_used_which_changes_its_state_and_data() {
+fn using_a_block_runs_on_use_which_changes_its_state_and_data() {
     let mut app = app();
     place(&mut app, AT, state("test:switch", &[]));
     use_block(&mut app, AT);

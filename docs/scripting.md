@@ -44,6 +44,17 @@ script's top level keep their values between calls, but they're shared by
 everything that uses the script and they're lost when the scripts reload,
 so state that belongs to one block goes in its saved data ([Data](#data)).
 
+A global function whose name starts with `on_` but isn't one of the
+engine's hooks is never called, so loading warns about it, naming the
+hook it's nearest to, if one is near (a `both` mod's scripts load on
+the server and the client, so each warns):
+
+```text
+WARN mods/mymod/scripts/lamp.luau: `on_used` isn't a hook, so nothing calls it; did you mean `on_use`? (`mymod:lamp`, on the server)
+```
+
+Name helper functions without the `on_` prefix, or make them `local`.
+
 The hooks themselves and what they're passed are below, for
 [blocks and items](#block-and-item-hooks), for
 [machines](#machines) and for [the client](#the-client).
@@ -78,20 +89,23 @@ A block's script (`script` in its file) can define:
 
 | Hook | When |
 |---|---|
-| `on_used(block, player)` | A player used the block: right click on it. Using a block whose script defines this doesn't place a block against it; sneaking with something in hand does. On a machine it takes the click from the machine's screen, and with a wrench in hand the wrench takes it. `player` may be nil for uses that aren't a player's. |
+| `on_use(block, player)` | A player used the block: right click on it. Using a block whose script defines this doesn't place a block against it; sneaking with something in hand does. On a machine it takes the click from the machine's screen, and with a wrench in hand the wrench takes it. `player` may be nil for uses that aren't a player's. |
 | `on_placed(block)` | The block was put in its voxel, by anyone: a player, a script, a scenario. |
 | `on_broken(block, old)` | It was replaced by another block (air, when broken). `block` is the voxel as it is now, and `old` what was there: `{ id, name, state }`. Its block entity, and with it its `data`, is already gone (a machine's too: it gets a block handle, not its machine handle). |
 | `on_neighbour_changed(block, face)` | The block on that face of it (`"up"`, `"north"`, ...) changed, or its properties did. |
 | `on_random_tick(block)` | Now and then, at random: about once a minute on average. For things that grow or spread at their own pace. |
 
-An item's script can define `on_use(item, player)`: a player used the
-item in hand (right click) and the click didn't use the block it's on
-(a block whose script defines `on_used`, a machine's screen, a wrench on
-a conduit). Returning `true` uses one of it up, in survival.
+An item's script can define `on_use(item, player)` too: a player used
+the item in hand (right click) and the click didn't use the block it's
+on (a block whose script defines `on_use`, a machine's screen, a wrench
+on a conduit). Returning `true` uses one of it up, in survival. A
+script that both a block and an item name gets both uses in its one
+`on_use`: its first argument is a block handle for the block's and an
+item table (`{ id, name, state }`) for the item's.
 
 ```lua
 -- scripts/switch_lamp.luau: using it turns it on and off.
-function on_used(block, player)
+function on_use(block, player)
 	block:set_state({ lit = not block.state.lit })
 	block.data.switched += 1
 end
@@ -206,7 +220,7 @@ time the size of block hooks'; those that don't fit run on the next
 network tick. A machine broken or replaced before its hook runs doesn't
 get it.
 
-In every hook of a machine, `on_used` and `on_placed` too, the block
+In every hook of a machine, `on_use` and `on_placed` too, the block
 handle is the machine's own **machine handle**, `m`: everything a
 [block handle](#blocks) has, and
 
@@ -370,7 +384,7 @@ block hooks get in a tick (250,000 steps, 4 ms, `HookSettings`), and
 the rest run on the next frame, oldest first. At most 1,024 wait, and
 80 from one player; past that new ones are dropped. The server's `on_message` reads the world
 but has no block to change: it's about a player, not a block. Any hook
-on the server can send (an `on_used` telling the player's client
+on the server can send (an `on_use` telling the player's client
 something).
 
 Limits ([Limits](#limits) has the rest):
