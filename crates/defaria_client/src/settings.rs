@@ -63,7 +63,7 @@ fn load_settings(folder: Option<Res<DataFolder>>, mut settings: ResMut<PlayerSet
     };
     let (loaded, error) = Settings::load(&folder.0);
     if let Some(error) = error {
-        warn!("{error}; using the default settings");
+        warn!("{error}");
     }
     // Loading isn't a change to save.
     *settings.bypass_change_detection() = PlayerSettings(loaded);

@@ -91,7 +91,10 @@ impl Settings {
                 ),
                 None => (
                     Self::default(),
-                    Some(format!("{}: {error}", path.display())),
+                    Some(format!(
+                        "{}: {error}; using the default settings",
+                        path.display()
+                    )),
                 ),
             },
         }

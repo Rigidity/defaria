@@ -51,14 +51,23 @@ pub enum Action {
     Command,
     GameMode,
     Pause,
+    #[serde(rename = "hotbar_1")]
     Hotbar1,
+    #[serde(rename = "hotbar_2")]
     Hotbar2,
+    #[serde(rename = "hotbar_3")]
     Hotbar3,
+    #[serde(rename = "hotbar_4")]
     Hotbar4,
+    #[serde(rename = "hotbar_5")]
     Hotbar5,
+    #[serde(rename = "hotbar_6")]
     Hotbar6,
+    #[serde(rename = "hotbar_7")]
     Hotbar7,
+    #[serde(rename = "hotbar_8")]
     Hotbar8,
+    #[serde(rename = "hotbar_9")]
     Hotbar9,
 }
 
@@ -515,6 +524,11 @@ mod tests {
         );
         assert_eq!(Binding::Typed('/').keys().count(), 0);
         assert_eq!(bindings.get(Action::Drop).label(), "Ctrl");
+        bindings.set(Action::Hotbar2, Binding::Key(KeyCode::KeyZ));
+        let text = json5::to_string(&bindings).unwrap();
+        assert!(text.contains("hotbar_2: \"KeyZ\""), "{text}");
+        assert_eq!(json5::from_str::<Bindings>(&text).unwrap(), bindings);
+        bindings.reset(Action::Hotbar2);
         let text = json5::to_string(&bindings).unwrap();
         assert_eq!(text, "{\n  jump: \"KeyE\",\n  drop: \"ControlLeft\",\n}");
         assert_eq!(json5::from_str::<Bindings>(&text).unwrap(), bindings);
