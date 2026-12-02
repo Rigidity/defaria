@@ -806,6 +806,7 @@ mod tests {
             velocity: bevy::math::DVec3::new(0.0, -3.0, 0.25),
             on_ground: false,
             flying: true,
+            noclip: false,
             sneaking: false,
             sprinting: true,
             eye_height: 1.5,

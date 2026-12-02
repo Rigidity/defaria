@@ -1,5 +1,6 @@
 //! The keys moving the local player: WASD, Space to jump (twice quickly to
-//! start or stop flying), Shift to sneak, F to sprint. They set its
+//! start or stop flying), Shift to sneak, F to sprint, N to fly through
+//! blocks while flying in creative. They set its
 //! [`Controls`] (see `player`), which move it the same way any player's
 //! do.
 
@@ -12,7 +13,7 @@ pub struct MovementInputPlugin;
 
 impl Plugin for MovementInputPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, toggle_flying.run_if(playing))
+        app.add_systems(Update, (toggle_flying, toggle_noclip).run_if(playing))
             .add_systems(FixedUpdate, read_the_keys.in_set(ReadControls));
     }
 }
@@ -39,6 +40,20 @@ fn toggle_flying(
     }
 }
 
+/// N asks for the local player to start or stop flying through blocks
+/// ([`Controls::toggle_noclip`]); the physics step allows it only while
+/// flying.
+fn toggle_noclip(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut players: Query<&mut Controls, With<LocalPlayer>>,
+) {
+    if keys.just_pressed(KeyCode::KeyN) {
+        for mut controls in &mut players {
+            controls.toggle_noclip = true;
+        }
+    }
+}
+
 /// The keys held, as the local player's [`Controls`].
 fn read_the_keys(
     keys: Res<ButtonInput<KeyCode>>,
@@ -61,6 +76,7 @@ fn read_the_keys(
             sneak: held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight),
             sprint: held(KeyCode::KeyF),
             toggle_fly: player.toggle_fly,
+            toggle_noclip: player.toggle_noclip,
         };
         player.set_if_neq(controls);
     }
@@ -149,6 +165,32 @@ mod tests {
         run(&mut app, 3.0);
         assert!(!self::player(&app, player).flying);
         assert_eq!(body(&app, player).position.y, 4.0);
+    }
+
+    /// N while flying flies through blocks: Shift sinks through the floor.
+    /// N again stops it. On the ground N does nothing.
+    #[test]
+    fn n_flies_through_blocks_while_flying() {
+        let mut app = keyboard_app();
+        let player = spawn(&mut app, DVec3::new(8.5, 4.0, 8.5));
+        run(&mut app, 0.1);
+        hold(&mut app, &[KeyCode::KeyN]);
+        run(&mut app, 0.1);
+        assert!(!self::player(&app, player).noclip, "on the ground");
+        app.world_mut().get_mut::<Player>(player).unwrap().flying = true;
+        hold(&mut app, &[KeyCode::KeyN]);
+        run(&mut app, 0.1);
+        assert!(self::player(&app, player).noclip);
+        hold(&mut app, &[KeyCode::ShiftLeft]);
+        run(&mut app, 1.0);
+        assert!(
+            body(&app, player).position.y < 0.0,
+            "{}",
+            body(&app, player).position
+        );
+        hold(&mut app, &[KeyCode::KeyN]);
+        run(&mut app, 0.1);
+        assert!(!self::player(&app, player).noclip);
     }
 
     /// Two taps further apart than [`DOUBLE_TAP`] are two jumps, not a flight.

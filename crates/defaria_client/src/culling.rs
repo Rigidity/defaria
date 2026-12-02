@@ -32,6 +32,10 @@
 //! depth test. Chunks whose openings aren't known yet count as open
 //! throughout.
 //!
+//! While the local player flies through blocks ([`Player::noclip`]) the
+//! camera may be inside rock, where no opening leads anywhere, so every
+//! chunk is drawn then.
+//!
 //! Bevy's own occlusion culling (on the GPU, against a depth prepass)
 //! wasn't used: the chunk material has no prepass, since Bevy's prepass
 //! shader can't read its packed vertices, and it would only save the
@@ -44,6 +48,7 @@ use bevy::prelude::*;
 use crate::fly_camera::FlyCamera;
 use defaria_core::{
     content::Content,
+    player::{LocalPlayer, Player},
     world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkCoord},
 };
 
@@ -196,11 +201,12 @@ const LOADS_WAIT_FRAMES: u32 = 10;
 /// [`LOADS_WAIT_FRAMES`] after chunks load or unload.
 fn cull_hidden_chunks(
     camera: Option<Single<&GlobalTransform, With<FlyCamera>>>,
+    players: Query<&Player, With<LocalPlayer>>,
     opened: Query<Ref<ChunkOpenings>, Changed<ChunkOpenings>>,
     added: Query<(), Added<Chunk>>,
     mut removed: RemovedComponents<Chunk>,
     mut chunks: Query<(&ChunkCoord, Option<&ChunkOpenings>, &mut Visibility), With<Chunk>>,
-    mut last: Local<Option<IVec3>>,
+    mut last: Local<Option<(IVec3, bool)>>,
     mut loads_waiting: Local<Option<u32>>,
     mut stats: ResMut<CullingStats>,
 ) {
@@ -210,29 +216,31 @@ fn cull_hidden_chunks(
     let eye = ChunkCoord::split(camera.translation().floor().as_ivec3())
         .0
         .0;
+    let through_walls = players.iter().any(|player| player.noclip);
     if !added.is_empty() || removed.read().count() > 0 {
         loads_waiting.get_or_insert(0);
     }
     let loads_due = loads_waiting.is_some_and(|frames| frames >= LOADS_WAIT_FRAMES);
     // Openings found for a chunk that's just loaded wait with its load.
     let opened = opened.iter().any(|openings| !openings.is_added());
-    if *last == Some(eye) && !opened && !loads_due {
+    if *last == Some((eye, through_walls)) && !opened && !loads_due {
         if let Some(frames) = &mut *loads_waiting {
             *frames += 1;
         }
         return;
     }
-    *last = Some(eye);
+    *last = Some((eye, through_walls));
     *loads_waiting = None;
-    let grid =
+    let grid = (!through_walls).then(|| {
         Grid::of(chunks.iter().map(|(coord, openings, _)| {
             (coord.0, openings.copied().unwrap_or(ChunkOpenings::OPEN))
-        }));
-    let reached = grid.reach(eye);
+        }))
+    });
+    let reached = grid.as_ref().map(|grid| grid.reach(eye));
     let mut hidden = 0;
     let mut count = 0;
     for (coord, _, mut visibility) in &mut chunks {
-        let shown = if reached.get(coord.0) {
+        let shown = if reached.as_ref().is_none_or(|reached| reached.get(coord.0)) {
             count += 1;
             Visibility::Inherited
         } else {
@@ -673,6 +681,55 @@ mod tests {
         assert!(shown(&app, IVec3::new(3, 0, 0)));
         assert!(shown(&app, IVec3::new(4, 0, 1)), "on and to the side");
         assert_eq!(app.world().resource::<CullingStats>().hidden, 0);
+    }
+
+    /// While the local player flies through blocks, every chunk is
+    /// drawn, even from inside a solid one, and culling comes back when
+    /// it stops.
+    #[test]
+    fn flying_through_blocks_draws_every_chunk() {
+        use bevy::math::DVec3;
+        use defaria_core::player::{Look, local_player};
+        use defaria_core::testing::{ChunkMapPlugin, insert_chunk};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, ChunkMapPlugin, ChunkCullingPlugin))
+            .insert_resource(fixture().clone());
+        // The camera inside a wall of rock, air either side of it.
+        app.world_mut().spawn((
+            FlyCamera::default(),
+            GlobalTransform::from_translation(Vec3::new(40.0, 8.0, 8.0)),
+        ));
+        let player = app
+            .world_mut()
+            .spawn(local_player(DVec3::ZERO, Look::default()))
+            .id();
+        let mut entities = Vec::new();
+        for x in 0..5 {
+            let block = if (1..4).contains(&x) {
+                block("stone")
+            } else {
+                BlockState::AIR
+            };
+            entities.push(insert_chunk(
+                &mut app,
+                IVec3::new(x, 0, 0),
+                (Chunk::filled(block), Visibility::default()),
+            ));
+        }
+        app.update();
+        let hidden = |app: &App| {
+            entities
+                .iter()
+                .filter(|&&e| *app.world().get::<Visibility>(e).unwrap() == Visibility::Hidden)
+                .count()
+        };
+        assert_eq!(hidden(&app), 2, "the air beyond the rock either side");
+        app.world_mut().get_mut::<Player>(player).unwrap().noclip = true;
+        app.update();
+        assert_eq!(hidden(&app), 0);
+        app.world_mut().get_mut::<Player>(player).unwrap().noclip = false;
+        app.update();
+        assert_eq!(hidden(&app), 2);
     }
 
     /// A chunk that loads behind a wall is shown until the walk runs again,

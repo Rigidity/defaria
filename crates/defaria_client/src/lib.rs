@@ -25,6 +25,7 @@ pub mod machine_screen;
 pub mod menu;
 pub mod meshing;
 pub mod net;
+pub mod noclip_hud;
 pub mod particles;
 pub mod pause;
 pub mod prediction;

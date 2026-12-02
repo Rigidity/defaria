@@ -105,6 +105,7 @@ impl Plugin for ClientPlugin {
             defaria_client::weather::WeatherPlugin,
             defaria_client::rain::RainPlugin,
             defaria_client::far::FarLandPlugin,
+            defaria_client::noclip_hud::NoclipHudPlugin,
         ));
     }
 }

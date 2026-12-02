@@ -642,7 +642,7 @@ relative path.
   builds (`crates/defaria_client/src/ui/gallery.rs`), for working on how they look.
 - `crates/defaria_client/src/input.rs` (and `input/`): the local player's
   keys and mouse as its intents: `movement` (WASD, jump, sneak, sprint,
-  double-tap to fly, into `Controls`), `using` (right click into a
+  double-tap to fly, N to fly through blocks, into `Controls`), `using` (right click into a
   `UseAction`), `mining` (left click into `Mining::holding`) and
   `game_mode` (C). `input/tests/` drives editing with the mouse end to
   end.

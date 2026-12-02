@@ -328,6 +328,7 @@ mod tests {
             velocity: DVec3::ZERO,
             on_ground: false,
             flying: true,
+            noclip: false,
             sneaking: false,
             sprinting: false,
             eye_height: defaria_core::player::EYE_HEIGHT,

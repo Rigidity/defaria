@@ -192,3 +192,43 @@ fn a_slab_and_its_other_half_placed_at_once() {
     assert_eq!(voxel(&mut game.clients[0], placed), Some(whole));
     assert_eq!(edits(&game, 0), (0, 0));
 }
+
+/// Flying through blocks (N, flying in creative) down through the ground
+/// over a slow, lossy connection: the server steps it the same way, so
+/// they agree on where the player is, deep in the rock, without the
+/// client being put right.
+#[test]
+fn flying_through_blocks_agrees_with_the_server() {
+    use defaria_core::player::Player;
+    let mut game = test_multiplayer_over(
+        1,
+        Conditions {
+            delay: 6,
+            loss: 0.25,
+        },
+    );
+    game.settle();
+    game.run(0, "camera 64.5 66 88.5 0 0\nwait 2\nsettle");
+    let before = corrections(&game);
+    game.run(0, "hold KeyN 1\nwait 1\nhold ShiftLeft 120\nwait 90");
+    let client = client_body(&mut game, 0);
+    let server = server_body(&mut game);
+    assert!(
+        client.position.y < 50.0,
+        "under the ground: {}",
+        client.position
+    );
+    assert!(
+        client.position.distance(server.position) < 1e-3,
+        "client {} server {}",
+        client.position,
+        server.position
+    );
+    let world = game.server.world_mut();
+    let mut players = world.query_filtered::<&Player, With<PlayerInputs>>();
+    assert!(
+        players.single(world).unwrap().noclip,
+        "the server allowed it"
+    );
+    assert_eq!(corrections(&game), before, "the client was put right");
+}

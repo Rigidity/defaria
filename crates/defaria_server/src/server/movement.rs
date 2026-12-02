@@ -722,6 +722,7 @@ mod tests {
                 velocity: bevy::math::DVec3::ZERO,
                 on_ground: false,
                 flying: true,
+                noclip: false,
                 sneaking: false,
                 sprinting: false,
                 eye_height: player::EYE_HEIGHT,

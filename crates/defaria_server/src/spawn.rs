@@ -69,6 +69,7 @@ pub fn put_player(entity: &mut EntityWorldMut, feet: DVec3, flying: bool, look: 
     }
     if let Some(mut player) = entity.get_mut::<Player>() {
         player.flying = flying;
+        player.noclip &= flying;
         player.eye_height = EYE_HEIGHT;
         player.previous_eye_height = EYE_HEIGHT;
         player.drawn_eye_height = EYE_HEIGHT;
