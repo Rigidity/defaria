@@ -271,7 +271,8 @@ fn footsteps(
             continue;
         };
         let moved = (feet - last).xz().length();
-        // Flying or swimming flat isn't walking.
+        // Flying or swimming flat isn't walking (nor is crawling in the
+        // swim pose on land, through a low gap: silent for now).
         let swimming = player.is_some_and(|player| player.swimming)
             || drawn.is_some_and(|drawn| drawn.0.swimming);
         if moved > TELEPORT || player.is_some_and(|player| player.flying) || swimming {
