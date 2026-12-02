@@ -31,8 +31,11 @@ pub struct StreamingSettings {
     /// surface, from just under it to the top of what's on it, whatever
     /// its height; 0 for none, only the box around the player.
     pub surface: i32,
-    /// Levels of distant land drawn beyond the land's chunks, each
-    /// reaching twice as far at half the detail (see `far`); 0 for none.
+    /// The most levels of distant land the server makes for a player
+    /// beyond the land's chunks, each reaching twice as far at half the
+    /// detail (see `far`); 0 for none. Each player asks for as many as
+    /// their settings say, none by default; the client's copy is unused
+    /// (it draws what the server says it sends).
     pub far: u8,
     /// How much further out a chunk can get before it unloads.
     pub unload_margin: i32,

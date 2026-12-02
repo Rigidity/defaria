@@ -78,6 +78,9 @@ pub enum ClientMessage {
     CloseScreen(IVec3),
     /// The player paused (its pause menu is open), or stopped.
     Paused(bool),
+    /// How many levels of distant land (`far`) the player wants drawn: 0
+    /// for none. The server answers with [`ServerMessage::FarLevels`].
+    DistantLand(u8),
     /// A mod's client script sent its server's scripts a message
     /// (`net.send`, see `script::channel`).
     Script(ScriptMessage),
@@ -176,6 +179,10 @@ pub enum ServerMessage {
     FarColumn(Vec<crate::far::TileCells>),
     /// A tile of distant land left the client's range.
     FarDrop(crate::far::Tile),
+    /// How many levels of distant land the server sends the client: what
+    /// it asked for ([`ClientMessage::DistantLand`]), at most what the
+    /// server allows. At 0 the client drops every tile it has.
+    FarLevels(u8),
     /// The client's player, as the server keeps it: what it carries, its
     /// hotbar and game mode.
     PlayerState(PlayerState),
@@ -910,6 +917,7 @@ mod tests {
             ClientMessage::ToggleGameMode,
             ClientMessage::Respawn,
             ClientMessage::Paused(true),
+            ClientMessage::DistantLand(3),
             ClientMessage::Script(ScriptMessage {
                 value: None,
                 ..script_message()

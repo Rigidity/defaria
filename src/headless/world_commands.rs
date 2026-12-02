@@ -3,8 +3,9 @@
 //! somewhere (as the mouse and keys move it), `lookups`, which times
 //! reading the server's voxels here, `reload-mods`, which loads the
 //! mods again as editing them does in the windowed game,
-//! `player-light`, which puts a light in the player's hand, and `light`,
-//! which puts one anywhere. The scene-building ones (`fill`,
+//! `player-light`, which puts a light in the player's hand, `light`,
+//! which puts one anywhere, and `distant-land`, which draws that many
+//! levels of distant land. The scene-building ones (`fill`,
 //! `give`, ...) and the `fluids` and `network` reports are server
 //! commands (`defaria_server::command`), which the runner sends.
 
@@ -64,6 +65,10 @@ pub(super) fn apply_world_commands(world: &mut World) {
             Command::Light(light) => world
                 .run_system_cached_with(place_light, light)
                 .map_err(|error| error.to_string()),
+            Command::DistantLand(levels) => {
+                world.insert_resource(defaria_client::far::FarOverride(levels));
+                Ok(())
+            }
             _ => Ok(()),
         };
         if let Err(error) = result {

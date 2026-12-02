@@ -354,7 +354,8 @@ player), until it's fixed.
 ```
 
 `settings.json5`: the player's settings, read as the game starts and
-written whenever they change (the pause menu's volume). Left out, a
+written whenever they change (the pause menu's volume and distant
+land). Left out, a
 setting is its default; a file that doesn't parse is reported, and the
 defaults are used (and written over it at the next change). It has no
 format version: settings are added with defaults.
@@ -362,6 +363,8 @@ format version: settings are added with defaults.
 ```json5
 {
   volume: 0.8,        // how loud everything is, 0 (silent) to 1
+  distant_land: 0,    // levels of distant land past the loaded chunks,
+                      // 0 (none) to 5, each reaching twice as far
 }
 ```
 

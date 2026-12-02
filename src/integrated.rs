@@ -53,6 +53,7 @@ use defaria_client::{
 };
 use defaria_core::{
     content::Content,
+    far::MAX_LEVELS,
     net::link,
     save::{NewWorldPlanet, WorldFolder},
     script::ScriptSettings,
@@ -269,6 +270,11 @@ pub fn start_server(world: &mut World) {
             forward(app);
         }
         crate::server::build_server(app);
+        // The player's own server makes as much distant land as they ask
+        // for (see `far::FarLevels`).
+        if let Some(mut settings) = app.world_mut().get_resource_mut::<StreamingSettings>() {
+            settings.far = MAX_LEVELS;
+        }
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
         // In single player, pausing pauses the game, and the player may run
         // commands.

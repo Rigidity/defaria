@@ -1,5 +1,7 @@
 //! Sending each client the distant land around its player (see
-//! `defaria_core::far`): the tiles of the columns wanted around the
+//! `defaria_core::far`), as many levels of it as the client asks for
+//! (`ClientMessage::DistantLand`, none until it does) and the server's
+//! [`StreamingSettings::far`] allows: the tiles of the columns wanted around the
 //! player's chunk ([`far::wanted_columns`]), made by the generator on the
 //! async task pool a column at a time, the nearest first, and sent once
 //! the client has its chunks (nothing held back) and the network has room;
@@ -23,7 +25,7 @@ use crate::{
 };
 use defaria_core::{
     far::{self, Tile, TileCells},
-    net::ServerMessage,
+    net::{ClientMessage, ServerMessage},
     streaming::StreamingSettings,
     world::CHUNK_SIZE,
 };
@@ -35,7 +37,10 @@ pub struct FarPlugin;
 
 impl Plugin for FarPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Last, (start_far_land, send_far_land).chain());
+        app.add_systems(
+            Last,
+            (start_far_land, note_far_levels, send_far_land).chain(),
+        );
     }
 }
 
@@ -45,6 +50,11 @@ type Column = (u8, IVec2);
 /// What a client has of the distant land, and what's on its way.
 #[derive(Component, Default)]
 pub struct FarLand {
+    /// The levels the client asked for.
+    asked: u8,
+    /// The levels it was told it gets: what it asked for, at most what
+    /// the settings allow.
+    levels: Option<u8>,
     /// The chunk column the wanted columns were worked out around.
     center: Option<IVec2>,
     /// The columns wanted, for telling which are still wanted.
@@ -70,6 +80,11 @@ impl FarLand {
     pub fn tiles_sent(&self) -> usize {
         self.sent.values().map(Vec::len).sum()
     }
+
+    /// How many levels the client gets.
+    pub fn levels(&self) -> u8 {
+        self.levels.unwrap_or(0)
+    }
 }
 
 /// Gives each connection its record of the distant land.
@@ -79,6 +94,37 @@ fn start_far_land(
 ) {
     for entity in &new {
         commands.entity(entity).insert(FarLand::default());
+    }
+}
+
+/// Takes the levels each client asks for, and tells it how many it gets
+/// when that changes. Its land is worked out again then, in
+/// [`send_far_land`]: at none, it has none, and the client drops what it
+/// had without being told each tile.
+fn note_far_levels(
+    settings: Res<StreamingSettings>,
+    mut connections: Query<(&mut Connection, &mut FarLand)>,
+) {
+    for (mut connection, mut far) in &mut connections {
+        let asked = (connection.inbox().iter().rev()).find_map(|message| match message {
+            ClientMessage::DistantLand(levels) => Some(*levels),
+            _ => None,
+        });
+        if let Some(asked) = asked {
+            far.asked = asked;
+        }
+        let levels = far.asked.min(settings.far).min(far::MAX_LEVELS);
+        if far.levels != Some(levels) {
+            far.levels = Some(levels);
+            // Worked out again.
+            far.center = None;
+            if levels == 0 {
+                far.sent.clear();
+                far.queue.clear();
+                far.made.clear();
+            }
+            connection.send(ServerMessage::FarLevels(levels));
+        }
     }
 }
 
@@ -100,9 +146,9 @@ fn send_far_land(
         let center = loader_chunk(transform).xz();
         if far.center != Some(center) || settings.is_changed() {
             far.center = Some(center);
-            let wanted = far::wanted_columns(center, settings.surface, settings.far);
+            let (surface, levels) = (settings.surface, far.levels());
+            let wanted = far::wanted_columns(center, surface, levels);
             // Kept: what's wanted with the chunks' margin to spare.
-            let (surface, levels) = (settings.surface, settings.far);
             let margin = settings.unload_margin;
             far.wanted = far::wanted_within(center, surface, levels, margin)
                 .into_iter()
@@ -194,6 +240,14 @@ mod tests {
     use crate::testing::world_app;
     use defaria_core::{content::fixture, net::link, world::Chunk};
 
+    /// A client's record that has asked for `levels`.
+    fn asking(levels: u8) -> FarLand {
+        FarLand {
+            asked: levels,
+            ..default()
+        }
+    }
+
     /// Steps the app (a few frames at least, so a moved loader is seen)
     /// until `player`'s distant land is `done`, however busy the machine.
     fn run_until(app: &mut App, player: Entity, done: impl Fn(&FarLand) -> bool) {
@@ -228,7 +282,7 @@ mod tests {
         let (mut client, server) = link();
         let player = app
             .world_mut()
-            .spawn((Connection::new(server), Transform::default()))
+            .spawn((Connection::new(server), Transform::default(), asking(2)))
             .id();
         let loader = app
             .world_mut()
@@ -310,7 +364,7 @@ mod tests {
         client.backlog().carried(0, 1);
         let player = app
             .world_mut()
-            .spawn((Connection::new(server), Transform::default()))
+            .spawn((Connection::new(server), Transform::default(), asking(2)))
             .id();
         let loader = app
             .world_mut()
@@ -377,7 +431,7 @@ mod tests {
         let (mut client, server) = link();
         let player = app
             .world_mut()
-            .spawn((Connection::new(server), Transform::default()))
+            .spawn((Connection::new(server), Transform::default(), asking(2)))
             .id();
         let loader = app
             .world_mut()
@@ -410,5 +464,73 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    /// A client gets no distant land until it asks, then as many levels as
+    /// it asks for, at most the settings', and told so; asking for none,
+    /// it's told so and has none, without being told each tile.
+    #[test]
+    fn levels_follow_what_the_client_asks() {
+        let settings = StreamingSettings {
+            radius: 2,
+            above: 1,
+            below: 1,
+            surface: 3,
+            far: 2,
+            ..default()
+        };
+        let mut app = world_app(fixture().clone())
+            .resource(settings)
+            .plugins(FarPlugin)
+            .build();
+        let (mut client, server) = link();
+        let player = app
+            .world_mut()
+            .spawn((Connection::new(server), Transform::default()))
+            .id();
+        app.world_mut().spawn((
+            ChunkLoader::default(),
+            Transform::from_xyz(8.0, 40.0, 8.0),
+            ChildOf(player),
+        ));
+        let mut ask = |app: &mut App, levels: Option<u8>| {
+            if let Some(levels) = levels {
+                let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+                connection.set_inbox(vec![ClientMessage::DistantLand(levels)]);
+            }
+            run_until(app, player, FarLand::done);
+            client.receive()
+        };
+        let told = |messages: &[ServerMessage]| {
+            (messages.iter())
+                .filter_map(|message| match message {
+                    ServerMessage::FarLevels(levels) => Some(*levels),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let columns = |messages: &[ServerMessage]| {
+            (messages.iter())
+                .filter(|message| matches!(message, ServerMessage::FarColumn(_)))
+                .count()
+        };
+        // Not asked: none.
+        let messages = ask(&mut app, None);
+        assert_eq!(told(&messages), [0]);
+        assert_eq!(columns(&messages), 0);
+        // More than the settings allow: theirs.
+        let messages = ask(&mut app, Some(5));
+        assert_eq!(told(&messages), [2]);
+        assert!(columns(&messages) > 0);
+        let far = app.world().get::<FarLand>(player).unwrap();
+        assert!(far.tiles_sent() > 0 && far.levels() == 2);
+        // None: told so, and nothing dropped one by one.
+        let messages = ask(&mut app, Some(0));
+        assert_eq!(told(&messages), [0]);
+        assert!(
+            !(messages.iter())
+                .any(|m| matches!(m, ServerMessage::FarDrop(_) | ServerMessage::FarColumn(_)))
+        );
+        assert_eq!(app.world().get::<FarLand>(player).unwrap().tiles_sent(), 0);
     }
 }

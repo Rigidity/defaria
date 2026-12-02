@@ -205,8 +205,10 @@ changes.
    `grain` are skipped), and `--radius <chunks>` to load a smaller world
    (the default is 16); CI runs every scenario in `scenarios/` that way,
    with `--radius 4`, so they must keep working with a small world.
-   `--far <levels>` draws that many levels of distant land (0 for none,
-   as before it), for measuring what it costs.
+   `--far <levels>` draws that many levels of distant land (none by
+   default, as the player's settings have it), for screenshots and
+   measuring what it costs; a scenario's `distant-land <levels>` does
+   the same from that line on.
    `--size <width>x<height>` renders frames bigger than 1280×720. Write screenshots under `target/`. Keep reusable scenarios in
    `scenarios/`; put one-off ones in your scratch directory.
 

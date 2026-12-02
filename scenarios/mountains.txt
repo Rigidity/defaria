@@ -17,7 +17,8 @@ settle
 screenshot target/scenarios/mountains/2-valleys-below.png
 wait 1
 camera 1576 330 -352 315 -8        # and out to the horizon: distant land beyond the loaded chunks
-wait 30
+distant-land 3                     # (off by default, as the settings have it)
+settle
 memory
 screenshot target/scenarios/mountains/2b-horizon.png
 wait 1

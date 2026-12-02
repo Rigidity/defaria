@@ -420,7 +420,8 @@ fn run_script(
             | Command::Lookups { .. }
             | Command::ReloadMods
             | Command::PlayerLight(_)
-            | Command::Light(_) => runner.world_commands.push(command),
+            | Command::Light(_)
+            | Command::DistantLand(_) => runner.world_commands.push(command),
             Command::Server { line, command } => runner.to_send.push((line, command)),
             Command::Memory => runner.memory_report = true,
             Command::Sounds => runner.sounds_report = true,

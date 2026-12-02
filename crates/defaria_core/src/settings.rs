@@ -19,11 +19,17 @@ pub const SETTINGS_FILE: &str = "settings.json5";
 pub struct Settings {
     /// How loud everything is, 0 (silent) to 1.
     pub volume: f32,
+    /// Levels of distant land drawn beyond the loaded chunks (see
+    /// [`crate::far`]), 0 (none, the default) to [`crate::far::MAX_LEVELS`].
+    pub distant_land: u8,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { volume: 0.8 }
+        Self {
+            volume: 0.8,
+            distant_land: 0,
+        }
     }
 }
 
@@ -68,6 +74,7 @@ impl Settings {
             } else {
                 Self::default().volume
             },
+            distant_land: self.distant_land.min(crate::far::MAX_LEVELS),
         }
     }
 }
@@ -78,16 +85,25 @@ mod tests {
 
     /// Settings saved come back the same; a folder without them gives the
     /// defaults, and a file that doesn't parse gives them too, with an
-    /// error; a volume out of range is brought into it.
+    /// error; a volume or distant land out of range is brought into
+    /// it.
     #[test]
     fn settings_round_trip_and_fall_back() {
         let folder = crate::testing::temp_folder("settings");
         assert_eq!(Settings::load(&folder), (Settings::default(), None));
-        let quiet = Settings { volume: 0.25 };
+        let quiet = Settings {
+            volume: 0.25,
+            distant_land: 2,
+        };
         quiet.save(&folder).unwrap();
         assert_eq!(Settings::load(&folder), (quiet, None));
         std::fs::write(folder.join(SETTINGS_FILE), "{ volume: 7 }").unwrap();
         assert_eq!(Settings::load(&folder).0.volume, 1.0);
+        std::fs::write(folder.join(SETTINGS_FILE), "{ distant_land: 9 }").unwrap();
+        assert_eq!(
+            Settings::load(&folder).0.distant_land,
+            crate::far::MAX_LEVELS
+        );
         std::fs::write(folder.join(SETTINGS_FILE), "{ loudness: 1 }").unwrap();
         let (settings, error) = Settings::load(&folder);
         assert_eq!(settings, Settings::default());

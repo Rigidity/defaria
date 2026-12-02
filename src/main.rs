@@ -138,12 +138,11 @@ fn main() -> AppExit {
         ));
     }
 
-    if cli.radius.is_some() || cli.far.is_some() {
-        let mut settings = cli
-            .radius
-            .map_or_else(StreamingSettings::default, StreamingSettings::out_to);
-        settings.far = cli.far.unwrap_or(settings.far);
-        app.insert_resource(settings);
+    if let Some(radius) = cli.radius {
+        app.insert_resource(StreamingSettings::out_to(radius));
+    }
+    if let Some(levels) = cli.far {
+        app.insert_resource(defaria_client::far::FarOverride(levels));
     }
 
     let exit = app.run();
