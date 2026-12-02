@@ -4,9 +4,9 @@
 //! pixel deep ([`mesh`]).
 //!
 //! The hand is a child of the [`EyeView`], so it turns and bobs with the
-//! view. It's drawn small and close, everything within a few tenths of a
-//! block of the eyes, which is inside the player's own body: the body
-//! keeps walls at least that far away, so the hand never reaches into
+//! view. It's drawn small and close, everything within [`MAX_REACH`] of
+//! the eyes, which is inside the player's own body: the body keeps walls
+//! and ceilings at least that far away, so the hand never reaches into
 //! one, with no pass of its own to draw it in. (Flying through blocks,
 //! it's inside them anyway.)
 //!
@@ -44,7 +44,10 @@ use defaria_core::{
 
 /// Where the hand rests and how it swings: every number of its look, in
 /// one place to retune by eye. Positions are in blocks from the eyes:
-/// x right, y up, z back (the view looks down −Z).
+/// x right, y up, z back (the view looks down −Z). Everything stays
+/// within [`MAX_REACH`] of the eyes, swing included (a test checks), so
+/// it's inside the body whichever way the player looks: scale the whole
+/// pose up or down together, which looks the same from the eyes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HandPose {
     /// Where the hand (the end of the arm, where it holds things) rests.
@@ -71,19 +74,24 @@ pub struct HandPose {
     pub swing_twist: f32,
 }
 
+/// The furthest any of the hand may reach from the eyes, in blocks:
+/// less than the body's least room around them, above the eyes when it
+/// stands (0.18) or swims flat (0.2), less a little for the view's sway.
+pub const MAX_REACH: f32 = 0.17;
+
 /// The hand's look.
 pub const POSE: HandPose = HandPose {
-    rest: Vec3::new(0.12, -0.1, -0.2),
+    rest: Vec3::new(0.06, -0.05, -0.1),
     rest_turn: Vec3::new(0.25, 0.1, 0.0),
-    arm_size: Vec3::new(0.05, 0.05, 0.2),
-    arm_offset: Vec3::new(0.0, -0.01, 0.1),
-    held_size: 0.06,
-    block_offset: Vec3::new(-0.005, 0.035, -0.02),
+    arm_size: Vec3::new(0.025, 0.025, 0.1),
+    arm_offset: Vec3::new(0.0, -0.005, 0.05),
+    held_size: 0.03,
+    block_offset: Vec3::new(-0.0025, 0.0175, -0.01),
     block_turn: Vec3::new(0.7, 0.0, 0.0),
-    item_offset: Vec3::new(-0.01, 0.045, -0.015),
+    item_offset: Vec3::new(-0.005, 0.0225, -0.0075),
     item_turn: Vec3::new(1.2, -0.15, 0.25),
     swing_seconds: 0.28,
-    swing_reach: Vec3::new(-0.03, 0.015, -0.035),
+    swing_reach: Vec3::new(-0.015, 0.0075, -0.0175),
     swing_tip: 0.65,
     swing_twist: 0.3,
 };
@@ -576,6 +584,50 @@ mod tests {
         assert_eq!(swing(&mut app).elapsed, None, "held, not pressed again");
     }
 
+    /// Every corner of the arm and of what the hand holds stays within
+    /// [`MAX_REACH`] of the eyes all through a swing, and that's inside
+    /// the body standing and swimming flat.
+    #[test]
+    fn the_hand_stays_inside_the_body() {
+        use defaria_core::player::{EYE_HEIGHT, SIZE, SWIM};
+        let room = (SIZE.y - EYE_HEIGHT)
+            .min(SWIM.pose_height - SWIM.pose_eye_height)
+            .min(SIZE.x / 2.0) as f32;
+        assert!(MAX_REACH < room, "{MAX_REACH} against {room}");
+        let corners = |size: Vec3| {
+            (0..8).map(move |i| {
+                let sign = Vec3::new(
+                    if i & 1 == 0 { -0.5 } else { 0.5 },
+                    if i & 2 == 0 { -0.5 } else { 0.5 },
+                    if i & 4 == 0 { -0.5 } else { 0.5 },
+                );
+                sign * size
+            })
+        };
+        let posed = |offset: Vec3, turn: Vec3| {
+            let [yaw, pitch, roll] = turn.to_array();
+            Transform::from_translation(offset)
+                .with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll))
+                .with_scale(Vec3::splat(POSE.held_size))
+        };
+        let parts = [
+            (Transform::from_translation(POSE.arm_offset), POSE.arm_size),
+            (posed(POSE.block_offset, POSE.block_turn), Vec3::ONE),
+            (posed(POSE.item_offset, POSE.item_turn), Vec3::ONE),
+        ];
+        let mut furthest: f32 = 0.0;
+        for step in 0..=100 {
+            let hand = swung(step as f32 / 100.0);
+            for (part, size) in parts {
+                for corner in corners(size) {
+                    let at = hand.transform_point(part.transform_point(corner));
+                    furthest = furthest.max(at.length());
+                }
+            }
+        }
+        assert!(furthest <= MAX_REACH, "reaches {furthest}");
+    }
+
     /// The swing starts and ends at rest, reaches out in the middle.
     #[test]
     fn a_swing_goes_out_and_back() {
@@ -583,7 +635,7 @@ mod tests {
         assert!(swung(0.0).translation.distance(rest.translation) < 1e-6);
         assert!(swung(1.0).translation.distance(rest.translation) < 1e-6);
         let middle = swung(0.4);
-        assert!(middle.translation.distance(rest.translation) > 0.02);
+        assert!(middle.translation.distance(rest.translation) > 0.01);
         assert!(middle.rotation.angle_between(rest.rotation) > 0.3);
     }
 }
