@@ -111,13 +111,13 @@
   // top, and trees.
   features: [
     // PLACEHOLDER ores for the content pass, in 16-block cells of
-    // columns: coal near the top and most common (about 1 in 110 voxels
-    // of rock between its depths), copper and iron deeper (about 1 in
-    // 300 and 1 in 230), gold rare and deep (about 1 in 1300).
-    { feature: "coal_ore", placement: { type: "depth", depth: [4, 48], cell: 16, count: 8 } },
-    { feature: "copper_ore", placement: { type: "depth", depth: [8, 64], cell: 16, count: 6 } },
-    { feature: "iron_ore", placement: { type: "depth", depth: [16, 96], cell: 16, count: 12 } },
-    { feature: "gold_ore", placement: { type: "depth", depth: [40, 128], cell: 16, count: 4 } },
+    // columns: coal near the top and densest (about 1 in 130 voxels of
+    // rock between its depths), copper and iron deeper (about 1 in 360
+    // and 1 in 280), gold rare and deepest (about 1 in 1400).
+    { feature: "coal_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 5 } },
+    { feature: "copper_ore", placement: { type: "depth", depth: [10, 70], cell: 16, count: 4 } },
+    { feature: "iron_ore", placement: { type: "depth", depth: [24, 110], cell: 16, count: 9 } },
+    { feature: "gold_ore", placement: { type: "depth", depth: [60, 160], cell: 16, count: 5 } },
     // Tufts of grass on one column of the top in about twelve.
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
     {

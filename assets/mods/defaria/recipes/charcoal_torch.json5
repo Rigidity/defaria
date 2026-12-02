@@ -1,7 +1,8 @@
-// Four torches from a stick of any wood and a lump of charcoal, by hand.
+// Five torches from two sticks of any wood and a lump of charcoal, by
+// hand.
 {
   tags: ["hand"],
-  inputs: [{ item: "stick" }, { item: "charcoal" }],
-  outputs: [{ item: "torch", count: 4 }],
+  inputs: [{ item: "stick", count: 2 }, { item: "charcoal" }],
+  outputs: [{ item: "torch", count: 5 }],
   time: 0.5,
 }

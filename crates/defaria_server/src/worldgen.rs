@@ -1728,8 +1728,8 @@ mod tests {
     }
 
     /// The base game's placeholder ores are all there, in the rock around
-    /// the start, and as common as their placements mean them to be:
-    /// coal most, then iron and copper, and gold least.
+    /// the start, as dense as their placements mean them to be: coal the
+    /// densest between its depths, then iron and copper, and gold rare.
     #[test]
     fn the_base_game_has_its_ores() {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
@@ -1746,12 +1746,19 @@ mod tests {
         let named: Vec<_> = (kinds.iter().zip(&placed))
             .map(|(kind, n)| (base.state(kind.vein.block).name.clone(), *n))
             .collect();
-        let [coal, copper, iron, gold] = placed[..] else {
+        // Ore blocks to a voxel of the columns' rock between its depths.
+        let density: Vec<f32> = (kinds.iter().zip(&placed))
+            .map(|(kind, &n)| {
+                let (shallow, deep) = kind.depth;
+                n as f32 / (128.0 * 128.0 * (deep - shallow) as f32)
+            })
+            .collect();
+        let [coal, copper, iron, gold] = density[..] else {
             panic!("{named:?}");
         };
         assert!(
-            coal > iron && iron > gold && copper > gold && gold > 0,
-            "{named:?}"
+            coal > iron && iron > copper && copper > 2.0 * gold && gold > 0.0002,
+            "{named:?}: {density:?}"
         );
     }
 
