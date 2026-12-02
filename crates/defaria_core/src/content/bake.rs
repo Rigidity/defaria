@@ -1,6 +1,6 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
-//! models, blocks (the shapes' with them), items, recipes, reactions, features, planets,
+//! models, blocks (the shapes' with them), items, recipes, reactions, features, biomes, planets,
 //! kits, stats and quests.
 //!
 //! Each definition that fails is reported once, naming its file, and left
@@ -119,7 +119,7 @@ use super::{
     load::LoadedMod,
     machine::{bake_machine_items, check_tank_fluids},
     next,
-    planet::bake_planet,
+    planet::{bake_biome, bake_planet},
     quest::bake_quests,
     reaction::bake_reaction,
     recipe::bake_recipe,
@@ -169,6 +169,7 @@ struct Defs {
     structures: Vec<Def<StructureDef>>,
     particles: Vec<Def<ParticlesDef>>,
     features: Vec<Def<FeatureDef>>,
+    biomes: Vec<Def<BiomeDef>>,
     planets: Vec<Def<PlanetDef>>,
     kits: Vec<Def<KitDef>>,
     cracks: Vec<Def<CracksDef>>,
@@ -341,6 +342,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         sounds: Vec::new(),
         sound_index: HashMap::new(),
         features: BTreeMap::new(),
+        biomes: BTreeMap::new(),
         structures: BTreeMap::new(),
         planets: Vec::new(),
         world_planet: 0,
@@ -549,6 +551,14 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         match bake_feature(&def.id, &def.def, &def.namespace, &content) {
             Ok(feature) => {
                 content.features.insert(def.id.clone(), feature);
+            }
+            Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    for def in &defs.biomes {
+        match bake_biome(&def.def, &def.namespace, &content) {
+            Ok(biome) => {
+                content.biomes.insert(def.id.clone(), biome);
             }
             Err(error) => report(&def.file, Err(error)),
         }

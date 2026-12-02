@@ -578,8 +578,9 @@ start position.
 order, not from the world. A planet can only vary the recipe's numbers
 and blocks, not its steps: no caves, no 3D terrain (the far planet in
 the design is 3D), no planet without a sea, no second cover block, no
-features but trees, and trees only on the top. There are no biomes:
-which tree grows where is a noise and the height. A planet's sky is
+features but trees, and trees only on the top. Biomes change only the
+ground and the land's shape, not features: which tree grows where is
+still a noise and the height (#464). A planet's sky is
 flat colours through its day (see the day and night entry); the space
 above isn't per planet.
 
@@ -4929,3 +4930,27 @@ off.
 nearest open voxel, so it stays on while flying through blocks; saving
 the flag with the player (a player format bump) if rejoining in rock
 is a nuisance.
+
+## Biomes: boxes in a climate, blended land, the planet's rock (2026-12-02)
+
+**Decision.** A planet's biomes (`biomes/`) each sit in a box in its
+climate (a range along each noise they name: the planet's own noises,
+named by the planet, and the land's `inland` and `smooth`), and a
+column is the nearest box's biome. Its land is a blend of the biomes
+within `blend` of the nearest, so the ground's height, hills and
+ruggedness change continuously across borders; its ground (top, soil,
+depth, shore) is the nearest biome's alone, so a border is a sharp line
+of blocks. The rock under everything stays the planet's, since the
+generator fills whole chunks of it without looking at their columns
+(`Span::rock`, the surface tracker). Biomes don't place features yet:
+the planet's features go everywhere (#464). A biome's grass colour is a
+turf material on its top, not a tint.
+
+**What's wrong with it.** A border between two grounds is a straight
+change of blocks, with no dithering. Rock can't differ by biome, and
+neither can the sea, caves or the land's curves beyond the three
+factors and the height. Biomes with different features need #464.
+
+**When to revisit.** When the designer's biomes need more than the
+three factors, rock of their own, or softer borders.
+

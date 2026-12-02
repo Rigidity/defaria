@@ -1,0 +1,5 @@
+// The planet's own ground and land, where it's neither hot nor cold, wet
+// nor dry.
+{
+  climate: { warmth: [-0.3, 0.3], damp: [-0.3, 0.3] },
+}

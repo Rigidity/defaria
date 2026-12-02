@@ -28,7 +28,10 @@
 #[cfg(test)]
 use std::f32::consts::SQRT_2;
 
-use crate::worldgen::spline::{Spline, knot};
+use crate::worldgen::{
+    biome::{Blend, Climate},
+    spline::{Spline, knot},
+};
 use defaria_core::{
     content::{Cliffs, Knot, Land, MAX_HEIGHT, Noise},
     perlin::Perlin,
@@ -59,6 +62,19 @@ pub struct TerrainShape {
     /// Peaks-and-valleys noise (0 in valleys, 1 on crests) to height, at full
     /// ruggedness.
     peak_height: Spline,
+    /// The planet's biomes, which change the land where they are.
+    climate: Option<Climate>,
+}
+
+/// A column of the land: see [`TerrainShape::sample`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sample {
+    /// The ground's height before it's rounded.
+    pub surface: f32,
+    /// How rugged the land is, 0 to 1.
+    pub rugged: f32,
+    /// Which of the planet's biomes it is (0 without biomes).
+    pub biome: u8,
 }
 
 /// The spline through a curve's knots.
@@ -77,7 +93,8 @@ pub(super) fn stretched(perlin: &Perlin, noise: Noise, x: f32, z: f32) -> f32 {
 }
 
 impl TerrainShape {
-    pub fn new(seed: u64, shape: &Land) -> Self {
+    /// The land of `shape`, changed by `climate`'s biomes if it's given.
+    pub fn new(seed: u64, shape: &Land, climate: Option<Climate>) -> Self {
         Self {
             // The hills keep the world's own seed, so they're as they were.
             hills: Perlin::new(seed),
@@ -90,6 +107,7 @@ impl TerrainShape {
             ruggedness: spline(&shape.ruggedness),
             peak_height: spline(&shape.peak_height),
             shape: shape.clone(),
+            climate,
         }
     }
 
@@ -105,14 +123,15 @@ impl TerrainShape {
     /// for measuring slopes smoothly.
     #[cfg(test)]
     pub fn surface(&self, x: i32, z: i32) -> f32 {
-        self.sample(x, z).0
+        self.sample(x, z).surface
     }
 
     /// The ground's height at `(x, z)` before it's rounded (see
-    /// [`Self::surface`]), and how rugged the land is there, 0 to 1: its
-    /// erosion's ruggedness times its continents' mountains, faded out
-    /// over the calm land around the start.
-    pub fn sample(&self, x: i32, z: i32) -> (f32, f32) {
+    /// [`Self::surface`]), how rugged the land is there, 0 to 1 (its
+    /// erosion's ruggedness times its continents' mountains, times its
+    /// biomes', faded out over the calm land around the start), and its
+    /// biome.
+    pub fn sample(&self, x: i32, z: i32) -> Sample {
         let s = &self.shape;
         // Sample at voxel centers so lattice points (where noise is 0) don't
         // line up with voxel edges.
@@ -123,14 +142,22 @@ impl TerrainShape {
         let continents = stretched(&self.continents, s.continents, x, z);
         let erosion = stretched(&self.erosion, s.erosion, x, z);
         let ridges = 1.0 - stretched(&self.peaks, s.peaks, x, z).abs();
+        let blend = self.blend(x, z, continents, erosion);
+        let biome = blend.land;
 
-        let rugged = self.ruggedness.at(erosion).clamp(0.0, 1.0)
-            * self.mountainous.at(continents).clamp(0.0, 1.0);
-        let shaped = self.continental_height.at(continents) + rugged * self.peak_height.at(ridges);
+        let rugged = (self.ruggedness.at(erosion).clamp(0.0, 1.0)
+            * self.mountainous.at(continents).clamp(0.0, 1.0)
+            * biome.rugged)
+            .clamp(0.0, 1.0);
+        let shaped = self.continental_height.at(continents)
+            + rugged * self.peak_height.at(ridges)
+            + biome.height;
         let calm = s.calm.map_or(1.0, |calm| {
             smoothstep(calm.radius, calm.radius + calm.edge, x.hypot(z))
         });
-        let mut height = s.height + calm * shaped + hills * s.hill_height;
+        // The biomes' hills fade in with the rest, so the start is as it was.
+        let hill_height = s.hill_height * (1.0 + (biome.hills - 1.0) * calm);
+        let mut height = s.height + calm * shaped + hills * hill_height;
         let rugged = rugged * calm;
         if let Some(cliffs) = s.cliffs {
             let offset = self.steps.fbm(x / cliffs.scale, z / cliffs.scale, 2) * STRETCH;
@@ -140,7 +167,29 @@ impl TerrainShape {
         // knots, so keep the ground where adding a tree or a chunk to its
         // height can't overflow.
         let limit = 4.0 * MAX_HEIGHT;
-        (height.clamp(-limit, limit), rugged)
+        Sample {
+            surface: height.clamp(-limit, limit),
+            rugged,
+            biome: blend.biome,
+        }
+    }
+
+    /// What the biomes make of the column at `(x, z)` (its middle), with
+    /// the land's continents and erosion there.
+    fn blend(&self, x: f32, z: f32, continents: f32, erosion: f32) -> Blend {
+        (self.climate.as_ref()).map_or(Blend::PLANET, |climate| {
+            climate.at(x, z, continents, erosion)
+        })
+    }
+
+    /// What the biomes make of the column at `(x, z)`.
+    #[cfg(test)]
+    pub fn blend_at(&self, x: i32, z: i32) -> Blend {
+        let s = &self.shape;
+        let (x, z) = (x as f32 + 0.5, z as f32 + 0.5);
+        let continents = stretched(&self.continents, s.continents, x, z);
+        let erosion = stretched(&self.erosion, s.erosion, x, z);
+        self.blend(x, z, continents, erosion)
     }
 
     /// Whether a column `height` tall is bare rock: high up, or a cliff.
@@ -197,7 +246,7 @@ mod tests {
     }
 
     fn shape() -> TerrainShape {
-        TerrainShape::new(seed(), planet())
+        TerrainShape::new(seed(), planet(), None)
     }
 
     /// Columns sampled every `step` blocks over a square `size` blocks
@@ -350,13 +399,13 @@ mod tests {
     #[test]
     fn cliffs_make_sheer_faces() {
         let mut land = planet().clone();
-        let plain = TerrainShape::new(seed(), &land);
+        let plain = TerrainShape::new(seed(), &land, None);
         land.cliffs = Some(Cliffs {
             step: 16.0,
             ledge: 0.8,
             scale: 120.0,
         });
-        let cliffy = TerrainShape::new(seed(), &land);
+        let cliffy = TerrainShape::new(seed(), &land, None);
         let steepest = |shape: &TerrainShape| {
             let mut steepest = 0;
             for (x, z) in sample(1500, -400, 600, 2) {

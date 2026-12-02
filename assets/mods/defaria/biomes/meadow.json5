@@ -1,0 +1,5 @@
+// Placeholder (the designer names and designs the biomes): the planet's
+// own grassy ground and land, wherever it's warm enough.
+{
+  climate: { warmth: [-0.2, 1] },
+}

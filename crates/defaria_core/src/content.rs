@@ -80,8 +80,9 @@ use palette::Palette;
 pub use particles::ParticleEffect;
 pub use place::Placement;
 pub use planet::{
-    Caverns, Caves, Cliffs, Cover, Ground, Grow, Knot, Land, MAX_HEIGHT, Masses, Noise, Noise3,
-    Overhangs, Planet, Ring, Sea, Shape, Structures, Trees, Veins,
+    Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Ground, Grow, Knot, LAND_CLIMATE,
+    Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Noise, Noise3, Overhangs, Planet, PlanetBiome, Ring,
+    Sea, Shape, Structures, Trees, Veins,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
@@ -1078,6 +1079,8 @@ pub struct Content {
     sound_index: HashMap<String, u32>,
     /// Terrain features, by id, which planets name.
     pub features: BTreeMap<String, Feature>,
+    /// Biomes, by id, which planets list.
+    pub biomes: BTreeMap<String, Biome>,
     /// Saved boxes of blocks, by id, which structure features place.
     pub structures: BTreeMap<String, Structure>,
     /// The planets, in load order. The world is on the one its

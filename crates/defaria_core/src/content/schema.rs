@@ -1484,6 +1484,10 @@ pub struct PlanetDef {
     /// ground, trees and the like, each a feature and its placement.
     #[serde(default)]
     pub features: Vec<PlacedFeatureDef>,
+    /// Its biomes (`biomes/`), and the climate that picks among them.
+    /// Left out, one: the planet's own `ground` and `shape` everywhere.
+    #[serde(default)]
+    pub biomes: Option<PlanetBiomesDef>,
     /// How the planet's air, temperature, radiation and the like change
     /// survival players' stats: each a stat's change a second, while
     /// where they are (how deep, how much sky they see, the time of day)
@@ -1751,6 +1755,104 @@ pub struct GroundDef {
     pub rock: StateDef,
     /// The top and the soil at the sea's edge and under it.
     pub shore: StateDef,
+}
+
+/// A planet's `biomes`: the climate that picks among them, and which it
+/// has. Each column is the biome whose place in the climate is nearest
+/// its own, and its land blends between the biomes near it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlanetBiomesDef {
+    /// The planet's own climate, as noises by any names it likes
+    /// (`warmth`, `damp`), each -1 to 1 across the land. Biomes place
+    /// themselves in these and in the land's own two: `inland` (how far
+    /// inland and high the land is overall, the `continents` noise) and
+    /// `smooth` (how worn smooth it is, the `erosion` noise).
+    #[serde(default)]
+    pub climate: BTreeMap<String, ClimateNoiseDef>,
+    /// How much further off in the climate than the nearest biome another
+    /// may be and still shape the land: wider for slower changes across
+    /// borders. More than 0, at most 4.
+    pub blend: f32,
+    /// The biomes, by id; where two are as near, the first listed wins.
+    #[schemars(extend("x-ref" = "biomes"))]
+    pub list: Vec<String>,
+}
+
+/// One of a planet's climate noises.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClimateNoiseDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+}
+
+/// `biomes/<name>.json5`: a kind of land a planet's climate picks, with
+/// its own ground and shape. A planet lists the biomes it has.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BiomeDef {
+    /// Where it is in the climate: for each of the planet's climate
+    /// noises (or the land's `inland` and `smooth`), the range from the
+    /// first to the second (-1 to 1) it's in. Left out, the biome is
+    /// anywhere along that one.
+    #[serde(default)]
+    pub climate: BTreeMap<String, [f32; 2]>,
+    /// Its ground, where it differs from the planet's: any left out are
+    /// the planet's. The rock under it all is always the planet's.
+    #[serde(default)]
+    pub ground: BiomeGroundDef,
+    /// How it changes the shape of the planet's `land`, blended with the
+    /// biomes near it so there's no step at its edge.
+    #[serde(default)]
+    pub land: BiomeLandDef,
+}
+
+/// A biome's ground: each left out is the planet's.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct BiomeGroundDef {
+    /// The top, where it's above the sea and not bare rock.
+    #[serde(default)]
+    pub top: Option<StateDef>,
+    /// Under the top.
+    #[serde(default)]
+    pub soil: Option<StateDef>,
+    /// How many blocks of soil are under the top.
+    #[serde(default)]
+    pub depth: Option<u32>,
+    /// The top and the soil at the sea's edge and under it.
+    #[serde(default)]
+    pub shore: Option<StateDef>,
+}
+
+/// How a biome changes the planet's `land`.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BiomeLandDef {
+    /// Blocks added to the land's height. Default 0.
+    #[serde(default)]
+    pub height: f32,
+    /// What the hills' height is multiplied by, 0 to 16. Default 1.
+    #[serde(default = "default_one")]
+    pub hills: f32,
+    /// What the land's ruggedness (how much of the peaks, overhangs and
+    /// cliffs show) is multiplied by, 0 to 16, the result kept within 0
+    /// to 1. Default 1.
+    #[serde(default = "default_one")]
+    pub rugged: f32,
+}
+
+impl Default for BiomeLandDef {
+    fn default() -> Self {
+        Self {
+            height: 0.0,
+            hills: 1.0,
+            rugged: 1.0,
+        }
+    }
 }
 
 /// A planet's seas: the hollows below a level, filled.

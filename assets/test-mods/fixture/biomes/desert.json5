@@ -1,0 +1,10 @@
+// Hot and dry: deep sand, flat and low, never rugged.
+{
+  climate: { warmth: [0.3, 1], damp: [-1, 0] },
+  ground: {
+    top: { block: "soil", properties: { soil: "sand", turf: "none" } },
+    soil: { block: "soil", properties: { soil: "sand", turf: "none" } },
+    depth: 6,
+  },
+  land: { height: -4, hills: 0.3, rugged: 0 },
+}

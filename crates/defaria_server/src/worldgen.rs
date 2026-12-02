@@ -22,12 +22,13 @@ use std::sync::{Arc, Mutex};
 
 use bevy::platform::collections::HashMap;
 use defaria_core::{
-    content::{self, BlockState, Cover, Planet, Sea, Shape, VEIN_REACH},
+    content::{self, Biomes, BlockState, Cover, Planet, Sea, Shape, VEIN_REACH},
     perlin::splitmix64,
     save::GENERATOR,
     world::{CHUNK_SIZE, Chunk, ChunkCoord},
 };
 
+mod biome;
 mod caves;
 mod density;
 mod far;
@@ -37,9 +38,10 @@ pub mod structures;
 pub mod trees;
 pub mod veins;
 
+use biome::Climate;
 use caves::{Carver, CaveNoise};
 use density::{Band, Density, Lattice};
-use shape::{NEIGHBOURS, TerrainShape};
+use shape::{NEIGHBOURS, Sample, TerrainShape};
 use structures::{Placed, Settlements};
 use trees::{Forests, Part, Tree};
 use veins::{Lodes, PlacedVein};
@@ -68,7 +70,13 @@ impl Default for TerrainSettings {
 /// and its trees'.
 #[derive(Debug, Clone)]
 struct TerrainBlocks {
+    /// The planet's ground: its rock is every biome's.
     ground: content::Ground,
+    /// Each biome's ground, by its index (the planet's alone without
+    /// biomes).
+    grounds: Vec<content::Ground>,
+    /// The most blocks of soil any of them has under its top.
+    deepest: i32,
     sea: Sea,
     cover: Option<Cover>,
     /// The log and leaves of each of the planet's trees, in the order of
@@ -77,14 +85,24 @@ struct TerrainBlocks {
 }
 
 impl TerrainBlocks {
-    fn new(planet: &Planet) -> Self {
+    fn new(planet: &Planet, biomes: Option<&Biomes>) -> Self {
         let grow = planet.trees.iter().flat_map(|trees| &trees.grow);
+        let grounds: Vec<content::Ground> = biomes.map_or(vec![planet.ground], |biomes| {
+            biomes.list.iter().map(|biome| biome.ground).collect()
+        });
         Self {
             ground: planet.ground,
+            deepest: grounds.iter().map(|g| g.depth).max().unwrap_or(0),
+            grounds,
             sea: planet.sea,
             cover: planet.cover,
             trees: grow.map(|grow| (grow.tree.log, grow.tree.leaves)).collect(),
         }
+    }
+
+    /// The ground of biome `biome`.
+    fn ground_of(&self, biome: u8) -> &content::Ground {
+        &self.grounds[biome as usize]
     }
 
     /// The block of a tree's part.
@@ -142,6 +160,10 @@ pub struct Terrain {
     carver: Option<Carver>,
     /// Ground whose top is at this height or higher is bare rock.
     rock_line: i32,
+    /// The biomes of a `masses` planet in its climate, if it has them
+    /// and the world's generator makes them. A `land` planet's shape
+    /// picks its columns' biomes itself.
+    climate: Option<Climate>,
     forests: Option<Forests>,
     settlements: Option<Settlements>,
     lodes: Lodes,
@@ -153,6 +175,8 @@ pub struct Terrain {
 
 /// The first generator version with caves.
 const CAVES_SINCE: u32 = 2;
+/// The first generator version with biomes.
+const BIOMES_SINCE: u32 = 3;
 /// How many blocks under the sea a column and those next to it are for
 /// its caves under the sea's level to be carved, flooded.
 const FLOODED_UNDER: i32 = 3;
@@ -171,9 +195,11 @@ impl Terrain {
             .and_then(|land| land.caves)
             .filter(|_| generator >= CAVES_SINCE)
             .map(|caves| Carver::new(seed, caves));
+        let biomes = (planet.biomes.as_ref()).filter(|_| generator >= BIOMES_SINCE);
+        let climate = || biomes.map(|biomes| Climate::new(seed, biomes));
         let (density, rock_line) = match &planet.shape {
             Shape::Land(land) => {
-                let shape = TerrainShape::new(seed, land);
+                let shape = TerrainShape::new(seed, land, climate());
                 let rock_line = shape.rock_line();
                 (Density::land(seed, shape, land.overhangs), rock_line)
             }
@@ -189,10 +215,21 @@ impl Terrain {
             density,
             carver,
             rock_line,
-            blocks: TerrainBlocks::new(planet),
+            climate: matches!(planet.shape, Shape::Masses(_))
+                .then(climate)
+                .flatten(),
+            blocks: TerrainBlocks::new(planet, biomes),
             grounds: Cache::new(GROUNDS_KEPT),
             plans: Cache::new(PLANS_KEPT),
         }
+    }
+
+    /// The biome of a `masses` column at `(x, z)`, which has none of the
+    /// land's own climate: it's taken to be 0.
+    fn masses_biome(&self, x: i32, z: i32) -> u8 {
+        (self.climate.as_ref()).map_or(0, |climate| {
+            climate.at(x as f32 + 0.5, z as f32 + 0.5, 0.0, 0.0).biome
+        })
     }
 
     /// The structures reaching into the columns from `min` to `max`.
@@ -269,7 +306,7 @@ impl Terrain {
     #[cfg(any(test, feature = "test-support"))]
     pub fn ground_voxel(&self, pos: IVec3) -> BlockState {
         let column = self.column_at(pos.x, pos.z);
-        let (low, high) = (pos.y - 1, pos.y + 1 + self.blocks.ground.depth);
+        let (low, high) = (pos.y - 1, pos.y + 1 + self.blocks.deepest);
         let fields = self.fields(&[column], pos.xz(), pos.xz(), low, high);
         let mut found = BlockState::AIR;
         self.column_voxels(&column, pos.xz(), pos.y, pos.y + 1, &fields, |_, state| {
@@ -332,14 +369,14 @@ impl Terrain {
                 // One noise lookup per column, not per voxel, with a column
                 // more on each side for telling cliffs.
                 let padded = size + 2;
-                let samples: Vec<(f32, f32)> = (0..padded * padded)
+                let samples: Vec<Sample> = (0..padded * padded)
                     .map(|i| shape.sample(origin.x + i % padded - 1, origin.y + i / padded - 1))
                     .collect();
                 let sample = |x: i32, z: i32| {
                     samples[((z - origin.y + 1) * padded + x - origin.x + 1) as usize]
                 };
                 let sea = self.blocks.sea.level;
-                let height = |x: i32, z: i32| sample(x, z).0.round() as i32;
+                let height = |x: i32, z: i32| sample(x, z).surface.round() as i32;
                 let wet = |x: i32, z: i32| height(x, z) <= sea;
                 let sunk = |x: i32, z: i32| height(x, z) <= sea - FLOODED_UNDER;
                 // Under the sea, only well under it with its neighbours,
@@ -355,8 +392,8 @@ impl Terrain {
                 (0..size * size)
                     .map(|i| {
                         let (x, z) = (origin.x + i % size, origin.y + i / size);
-                        let (surface, rugged) = sample(x, z);
-                        let height = surface.round() as i32;
+                        let here = sample(x, z);
+                        let height = here.surface.round() as i32;
                         let caves = self.carver.as_ref().map(|_| ColumnCaves {
                             surface: height,
                             wet: wet(x, z),
@@ -367,10 +404,12 @@ impl Terrain {
                             caves,
                             band: Band::Land {
                                 height,
-                                amount: self.density.amount(rugged),
+                                amount: self.density.amount(here.rugged),
                             },
-                            steep: shape
-                                .is_steep(NEIGHBOURS.map(|(dx, dz)| sample(x + dx, z + dz).0)),
+                            steep: shape.is_steep(
+                                NEIGHBOURS.map(|(dx, dz)| sample(x + dx, z + dz).surface),
+                            ),
+                            biome: here.biome,
                             cover: cover(x, z),
                             top: height,
                         }
@@ -378,15 +417,17 @@ impl Terrain {
                     .collect()
             }
             Density::Masses { floor, ceiling, .. } => (0..size * size)
-                .map(|i| Column {
+                .map(|i| (origin.x + i % size, origin.y + i / size))
+                .map(|(x, z)| Column {
                     band: Band::Masses {
                         floor: *floor,
                         ceiling: *ceiling,
                     },
                     steep: false,
-                    cover: cover(origin.x + i % size, origin.y + i / size),
+                    cover: cover(x, z),
                     top: *ceiling,
                     caves: None,
+                    biome: self.masses_biome(x, z),
                 })
                 .collect(),
         };
@@ -515,7 +556,8 @@ impl Terrain {
         fields: &Fields,
         mut out: impl FnMut(i32, BlockState),
     ) {
-        let (ground, sea, blocks) = (&self.blocks.ground, self.blocks.sea.level, &self.blocks);
+        let (sea, blocks) = (self.blocks.sea.level, &self.blocks);
+        let ground = blocks.ground_of(column.biome);
         let depth = ground.depth;
         let high = y1 + depth;
         let pos = |y: i32| IVec3::new(at.x, y, at.y);
@@ -638,7 +680,7 @@ impl Terrain {
         let columns = &plan.ground.columns;
         let (y0, y1) = (origin.y, origin.y + size);
         let (min, max) = (plan.ground.min(), plan.ground.max());
-        let fields = self.fields(columns, min, max, y0 - 1, y1 + self.blocks.ground.depth);
+        let fields = self.fields(columns, min, max, y0 - 1, y1 + self.blocks.deepest);
         let mut chunk = Chunk::default();
         for (i, column) in columns.iter().enumerate() {
             let (x, z) = (i % CHUNK_SIZE, i / CHUNK_SIZE);
@@ -820,7 +862,7 @@ impl Plan {
             .unwrap_or(0);
         let deepest = self.structures.iter().map(Placed::bottom).min();
         // Solid at the floor and below, so rock `depth` under it.
-        (floor - blocks.ground.depth).min(deepest.unwrap_or(i32::MAX))
+        (floor - blocks.deepest).min(deepest.unwrap_or(i32::MAX))
     }
 
     /// Chunks wholly below this have no caves.
@@ -861,6 +903,8 @@ struct Column {
     top: i32,
     /// Where caves may be carved in it, if the planet has them.
     caves: Option<ColumnCaves>,
+    /// Which of the planet's biomes it is (0 without biomes).
+    biome: u8,
 }
 
 /// Where caves may be carved in a column.
@@ -1165,22 +1209,65 @@ mod tests {
         let mut planet = planet().clone();
         planet.veins.clear();
         let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
-        spans_bound_chunks(&terrain, true);
+        spans_bound_chunks(&terrain, true, &[]);
+        // With biomes, deeper soil in the desert: one of its columns too.
+        let varied = varied();
+        let desert = biome_column(&varied, DESERT);
+        spans_bound_chunks(&varied, true, &[desert]);
+        // Under each column's soil, its own biome's, however deep.
+        let plan = varied.plan(desert);
+        let span = varied.span_of(&plan);
+        for column in &plan.ground.columns {
+            let depth = varied.blocks.ground_of(column.biome).depth;
+            assert!(span.surface_below <= column.band.floor() - depth);
+        }
         // Overhangs and masses can leave a chunk between all rock.
-        spans_bound_chunks(&showcase("fixture:rugged"), false);
-        spans_bound_chunks(&showcase("fixture:masses"), false);
+        spans_bound_chunks(&showcase("fixture:rugged"), false, &[]);
+        spans_bound_chunks(&showcase("fixture:masses"), false, &[]);
+    }
+
+    /// The terrain of the test mods' `varied` planet, with its biomes,
+    /// without its veins.
+    fn varied() -> Terrain {
+        let mut planet = (fixture().planets.iter())
+            .find(|p| p.id == "fixture:varied")
+            .unwrap()
+            .clone();
+        planet.veins.clear();
+        Terrain::new(TerrainSettings::default().seed, &planet)
+    }
+
+    /// The `varied` planet's desert, whose soil is deeper than the
+    /// planet's.
+    const DESERT: u8 = 1;
+
+    /// A chunk column (chunk coordinates) whose middle column is biome
+    /// `biome`, on dry land, near the origin.
+    fn biome_column(terrain: &Terrain, biome: u8) -> IVec2 {
+        let size = CHUNK_SIZE as i32;
+        (0..200)
+            .flat_map(|r| (-r..=r).map(move |i| IVec2::new(i, r - i.abs())))
+            .find(|column| {
+                let middle = column * size + size / 2;
+                let c = terrain.column_at(middle.x, middle.y);
+                c.biome == biome && c.top > terrain.blocks.sea.level + 4 && !c.steep
+            })
+            .expect("a column of the biome")
     }
 
     /// Checks `terrain`'s spans, and with `tight` that every chunk between
     /// holds more than rock.
-    fn spans_bound_chunks(terrain: &Terrain, tight: bool) {
+    fn spans_bound_chunks(terrain: &Terrain, tight: bool, more: &[IVec2]) {
         let size = CHUNK_SIZE as i32;
-        for column in [
+        for &column in [
             IVec2::ZERO,
             IVec2::new(3, -2),
             IVec2::new(-40, 17),
             IVec2::new(-25, 12),
-        ] {
+        ]
+        .iter()
+        .chain(more)
+        {
             let span = terrain.span(column);
             assert!(span.full_below < span.empty_above);
             let low = span.full_below.div_euclid(size) - 1;
@@ -1221,7 +1308,7 @@ mod tests {
     /// column: the 3D noise is the same whichever chunk asks.
     #[test]
     fn the_same_seed_gives_the_same_chunks() {
-        for id in ["fixture:rugged", "fixture:masses"] {
+        for id in ["fixture:rugged", "fixture:masses", "fixture:varied"] {
             let (a, b) = (showcase(id), showcase(id));
             let coords: Vec<_> =
                 chunks_in(IVec3::new(-26, 0, 11), IVec3::new(-25, 4, 12)).collect();
@@ -1274,19 +1361,34 @@ mod tests {
     /// above it, not under its column's top: on ledges below the top and
     /// under overhangs too. The top (or the shore at the sea's edge), then
     /// `depth` of soil, then rock, and rock where it's bare; the cover only
-    /// on a grassy top.
+    /// on a grassy top. Each column by its biome's ground, where it has
+    /// one.
     #[test]
     fn layers_go_by_depth_under_the_air_above() {
-        for (id, chunks) in [
+        let desert = biome_column(&varied(), DESERT);
+        let top = varied().column_at(desert.x * 16 + 8, desert.y * 16 + 8).top;
+        let desert = IVec3::new(desert.x, (top - 1).div_euclid(16), desert.y);
+        for (id, chunks, overhangs) in [
             (
                 "fixture:rugged",
                 [IVec3::new(-28, 7, 8), IVec3::new(-28, 7, 9)],
+                true,
             ),
-            ("fixture:masses", [IVec3::new(0, 4, 0), IVec3::new(1, 5, 0)]),
+            (
+                "fixture:masses",
+                [IVec3::new(0, 4, 0), IVec3::new(1, 5, 0)],
+                true,
+            ),
+            ("fixture:varied", [desert, desert - IVec3::Y], false),
         ] {
-            let terrain = showcase(id);
+            let terrain = if id == "fixture:varied" {
+                varied()
+            } else {
+                showcase(id)
+            };
             let blocks = terrain.blocks.clone();
-            let (ground, sea, depth) = (blocks.ground, blocks.sea.level, blocks.ground.depth);
+            let sea = blocks.sea.level;
+            let (mut biomes, mut deep_soil) = (HashSet::new(), 0);
             let mut at = generated(&terrain);
             let mut solid = |pos: IVec3| {
                 let state = at(pos);
@@ -1297,6 +1399,9 @@ mod tests {
                 for (x, y, z) in Chunk::positions() {
                     let pos = ChunkCoord(coord).origin() + IVec3::new(x as i32, y as i32, z as i32);
                     let column = terrain.column_at(pos.x, pos.z);
+                    let ground = *blocks.ground_of(column.biome);
+                    let depth = ground.depth;
+                    biomes.insert(column.biome);
                     let state = generated(&terrain)(pos);
                     if !solid(pos) {
                         if blocks.cover.is_some_and(|cover| cover.block == state) {
@@ -1322,14 +1427,23 @@ mod tests {
                         ground.soil
                     };
                     assert_eq!(state, expected, "{id}: {pos}, {run} solid above");
+                    deep_soil += (run > blocks.ground.depth && state == ground.soil) as u32;
                     lower_tops += (run == 0 && top + 1 < column.top) as u32;
                     undersides += !solid(pos - IVec3::Y) as u32;
                 }
             }
-            assert!(
-                lower_tops > 20 && undersides > 20,
-                "{id}: {lower_tops} lower tops, {undersides} undersides"
-            );
+            if overhangs {
+                assert!(
+                    lower_tops > 20 && undersides > 20,
+                    "{id}: {lower_tops} lower tops, {undersides} undersides"
+                );
+            } else {
+                // Soil deeper than the planet's, where the biome says.
+                assert!(
+                    biomes.contains(&DESERT) && deep_soil > 20,
+                    "{id}: {deep_soil}"
+                );
+            }
         }
     }
 
@@ -1446,7 +1560,7 @@ mod tests {
         }
         let mut no_veins = planet.clone();
         no_veins.veins.clear();
-        spans_bound_chunks(&Terrain::new(seed, &no_veins), false);
+        spans_bound_chunks(&Terrain::new(seed, &no_veins), false, &[]);
         let span = caves.span(IVec2::ZERO);
         assert!(span.full_below < span.surface_below, "{span:?}");
         assert_eq!(span.surface_below, terrain().span(IVec2::ZERO).full_below);
@@ -1586,7 +1700,7 @@ mod tests {
                 .contains(&("soil".into(), "fixture:dirt".into()))
         };
         assert!(dirt(soil.default_state()));
-        let blocks = TerrainBlocks::new(content.planet().unwrap());
+        let blocks = TerrainBlocks::new(content.planet().unwrap(), None);
         assert!(dirt(blocks.ground.soil) && dirt(blocks.ground.top));
     }
 

@@ -60,6 +60,7 @@ assets/mods/<folder>/
   particles/         bursts of particles other files name: steam
   sounds/            sound effects, and their .ogg files
   features/          things the terrain generator puts in the world: blocks, trees and structures
+  biomes/            kinds of land a planet's climate picks: their ground and shape
   planets/           worlds: their ground, seas, land, sky, weather, and the features they place
   structures/        saved boxes of blocks that structure features place
   kits/              what a new player starts with
@@ -2581,6 +2582,9 @@ is under [Hazards](#hazards).
 }
 ```
 
+A planet can also have biomes, each with its own ground and land
+(see [Biomes](#biomes)).
+
 Each block is a block state: a `block` and the values of the
 `properties` it doesn't leave at their defaults. A material property's
 value is a material id, which can leave out the mod when it's the
@@ -2871,6 +2875,74 @@ column, and the cover grows on every top. The test mods' `masses` planet shows i
 
 The world records the version of the generator that made it (see
 `docs/world-format.md`), so it keeps generating as it did.
+
+### Biomes
+
+A planet can have **`biomes`**: kinds of land, each with its own ground
+and shape, picked column by column by the planet's climate. Each biome
+is a file of its own, `biomes/<name>.json5`, which the planets that have
+it list by id:
+
+```json5
+// planets/home.json5
+biomes: {
+  // The planet's own climate: noises by any names it likes, each -1 to 1.
+  climate: {
+    warmth: { scale: 700, octaves: 3 },
+    damp: { scale: 500, octaves: 3 },
+  },
+  blend: 0.4,                       // how far apart in the climate biomes blend
+  list: ["grassland", "desert"],    // where two are as near, the first wins
+}
+
+// biomes/desert.json5
+{
+  // Where it is: a range of each climate noise, -1 to 1.
+  climate: { warmth: [0.3, 1], damp: [-1, 0] },
+  // Optional: its ground, where it isn't the planet's.
+  ground: {
+    top: { block: "soil", properties: { soil: "sand", turf: "none" } },
+    soil: { block: "soil", properties: { soil: "sand", turf: "none" } },
+    depth: 6,
+  },
+  // Optional: how it changes the planet's `land`.
+  land: { height: -4, hills: 0.3, rugged: 0 },
+}
+```
+
+Every column has a place in the climate: the value of each of the
+planet's `climate` noises there (`scale` and `octaves` as for `land`'s
+noises, at most 8 of them, any names but these two), and two of the
+land's own: **`inland`**, how far inland and high the land is overall
+(`continents`' noise), and **`smooth`**, how worn smooth it is
+(`erosion`'s). A biome's `climate` is a range, `[low, high]` within -1
+to 1, along each it names; along any it leaves out it's anywhere. A
+column is the biome whose ranges it's nearest (outside a range, by how
+far; inside all of them, 0), the first listed of those as near. A
+biome naming a climate its planet doesn't have is an error, as is a
+planet listing a biome that isn't there.
+
+A biome's **`ground`** gives any of `top`, `soil`, `depth` and `shore`
+(as the planet's); those it leaves out are the planet's. The `rock`
+under every biome is the planet's. Grass of another colour is a turf
+of another material on the top (the base game's cool uplands have
+`bluish_grass`).
+
+A biome's **`land`** changes a `land` shape: `height` adds blocks to the
+land's height (default 0), `hills` multiplies how high the hills are
+(default 1, 0 to 16) and `rugged` how rugged the land is (default 1, 0
+to 16; the result is kept within 0 to 1), which is how much of the peaks, overhangs and
+cliffs show. The land isn't one biome's but a blend of every biome
+within `blend` (more than 0, at most 4) of the nearest in the climate,
+the nearer the more, so it changes gradually across a border and never
+steps: a wider `blend` makes the changes slower. Near the start the
+biomes' land fades out with the rest of the shape (`calm`). A `masses`
+planet's biomes change only its ground, picked by its own climate
+(`inland` and `smooth` are 0 there).
+
+Biomes come with version 3 of the generator: a world made before keeps
+generating without them, as its planet's own ground and shape. The test
+mods' `varied` planet shows four (`scenarios/biomes.txt`).
 
 ### Trees
 

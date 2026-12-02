@@ -27,6 +27,7 @@ pub enum DefKind {
     Structures,
     Particles,
     Features,
+    Biomes,
     Planets,
     Kits,
     Cracks,
@@ -36,7 +37,7 @@ pub enum DefKind {
 
 impl DefKind {
     /// Every kind, in the order the loader parses them.
-    pub const ALL: [DefKind; 19] = [
+    pub const ALL: [DefKind; 20] = [
         DefKind::Categories,
         DefKind::Networks,
         DefKind::Sounds,
@@ -51,6 +52,7 @@ impl DefKind {
         DefKind::Structures,
         DefKind::Particles,
         DefKind::Features,
+        DefKind::Biomes,
         DefKind::Planets,
         DefKind::Kits,
         DefKind::Cracks,
@@ -75,6 +77,7 @@ impl DefKind {
             DefKind::Structures => "structures",
             DefKind::Particles => "particles",
             DefKind::Features => "features",
+            DefKind::Biomes => "biomes",
             DefKind::Planets => "planets",
             DefKind::Kits => "kits",
             DefKind::Cracks => "cracks",
@@ -114,6 +117,7 @@ impl DefKind {
             DefKind::Structures => "structure",
             DefKind::Particles => "particles",
             DefKind::Features => "feature",
+            DefKind::Biomes => "biome",
             DefKind::Planets => "planet",
             DefKind::Kits => "kit",
             DefKind::Cracks => "cracks",
@@ -139,6 +143,7 @@ impl DefKind {
             DefKind::Structures => schema_of::<StructureDef>(),
             DefKind::Particles => schema_of::<ParticlesDef>(),
             DefKind::Features => schema_of::<FeatureDef>(),
+            DefKind::Biomes => schema_of::<BiomeDef>(),
             DefKind::Planets => schema_of::<PlanetDef>(),
             DefKind::Kits => schema_of::<KitDef>(),
             DefKind::Cracks => schema_of::<CracksDef>(),

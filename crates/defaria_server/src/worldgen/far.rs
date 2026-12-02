@@ -28,6 +28,8 @@ struct FarColumn {
     band: Band,
     /// Bare rock: a cliff.
     steep: bool,
+    /// Which of the planet's biomes it is.
+    biome: u8,
 }
 
 impl Terrain {
@@ -36,15 +38,17 @@ impl Terrain {
     fn far_column(&self, at: IVec2) -> FarColumn {
         match &self.density {
             Density::Land { shape, .. } => {
-                let (surface, rugged) = shape.sample(at.x, at.y);
-                let around = super::NEIGHBOURS.map(|(dx, dz)| shape.sample(at.x + dx, at.y + dz).0);
+                let here = shape.sample(at.x, at.y);
+                let around =
+                    super::NEIGHBOURS.map(|(dx, dz)| shape.sample(at.x + dx, at.y + dz).surface);
                 FarColumn {
                     at,
                     band: Band::Land {
-                        height: surface.round() as i32,
-                        amount: self.density.amount(rugged),
+                        height: here.surface.round() as i32,
+                        amount: self.density.amount(here.rugged),
                     },
                     steep: shape.is_steep(around),
+                    biome: here.biome,
                 }
             }
             Density::Masses { floor, ceiling, .. } => FarColumn {
@@ -54,6 +58,7 @@ impl Terrain {
                     ceiling: *ceiling,
                 },
                 steep: false,
+                biome: self.masses_biome(at.x, at.y),
             },
         }
     }
@@ -99,17 +104,15 @@ impl Terrain {
         let columns = self.far_columns(tile.level, tile.coord.xz());
         let cell = tile.cell();
         let origin = tile.origin();
-        let (ground, sea, depth) = (
-            &self.blocks.ground,
-            self.blocks.sea.level,
-            self.blocks.ground.depth,
-        );
+        let (sea, deepest) = (self.blocks.sea.level, self.blocks.deepest);
         let mut chunk = Chunk::default();
         // A cell's middle, by its height in the tile (up to one past the
         // top, and as many as soil needs to be told).
         let middle = |y: i32| origin.y + y * cell + cell / 2;
-        let above = depth / cell + 2;
+        let above = deepest / cell + 2;
         for (i, column) in columns.iter().enumerate() {
+            let ground = self.blocks.ground_of(column.biome);
+            let depth = ground.depth;
             let (x, z) = (i as i32 % SIZE, i as i32 / SIZE);
             let solid = |y: i32| {
                 let pos = IVec3::new(column.at.x, middle(y), column.at.y);
