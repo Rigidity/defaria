@@ -1,0 +1,8 @@
+// A block of rock knocked into cobbles of it, by hand.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}" } }],
+  outputs: [{ item: "cobblestone", properties: { rock: "{rock}" } }],
+  time: 0.5,
+}

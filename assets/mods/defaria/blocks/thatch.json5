@@ -1,0 +1,11 @@
+// Bundled straw, for roofs: soft and light.
+{
+  name: "Thatch",
+  model: "cube",
+  textures: { all: "thatch" },
+  hardness: 0.4,
+  weight: 0.3,
+  category: "building",
+  // Cut into slabs and stairs (`shapes/`).
+  tags: ["cuttable"],
+}

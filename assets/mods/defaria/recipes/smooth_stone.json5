@@ -1,0 +1,9 @@
+// Cobbles of any rock fire into smooth stone of it in a furnace: three
+// seconds of its burning (500 W).
+{
+  tags: ["smelting"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "cobblestone", when: { rock: "{rock}" } }, { energy: 1500 }],
+  outputs: [{ item: "smooth_stone", properties: { rock: "{rock}" } }],
+  time: 3,
+}

@@ -1857,7 +1857,7 @@ tags: ["cuttable"],
 The base game and the test mods have the same three: `slab` and
 `vertical_slab` (each half a [half](#halves), so two share a voxel) and
 `stairs`, which turn [corners](#corners), all made from the blocks tagged
-`cuttable` (in the base game, only its rock).
+`cuttable` (in the base game, its rock, planks, cobbled and smooth stone, bricks and thatch).
 
 ## Items
 

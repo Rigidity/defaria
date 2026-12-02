@@ -1,0 +1,8 @@
+// Three blocks of smooth rock cut into four stairs, by hand.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "smooth_stone", when: { rock: "{rock}" }, count: 3 }],
+  outputs: [{ item: "stairs(smooth_stone)", properties: { rock: "{rock}" }, count: 4 }],
+  time: 1,
+}

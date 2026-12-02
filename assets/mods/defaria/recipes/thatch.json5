@@ -1,0 +1,7 @@
+// Four tufts of grass bundled into thatch, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "tuft", count: 4 }],
+  outputs: [{ item: "thatch" }],
+  time: 1,
+}
