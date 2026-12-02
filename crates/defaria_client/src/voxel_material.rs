@@ -78,6 +78,7 @@ pub struct BlockTiles(pub Vec<Vec<u8>>);
 /// per [`Content`] texture) and lights it. Bindings must match
 /// `assets/shaders/voxel.wesl`.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[bind_group_data(VoxelMaterialKey)]
 pub struct VoxelMaterial {
     #[texture(0, dimension = "2d_array")]
     #[sampler(1)]
@@ -98,6 +99,24 @@ pub struct VoxelMaterial {
     /// Opaque, cut out (alpha to coverage, with holes where the texture is
     /// transparent) or blended.
     pub alpha_mode: AlphaMode,
+    /// Drawn by meshes fading in or out over other land (`far::fade`):
+    /// the shader dithers them by their tag (its `FADING`), which costs
+    /// a `discard` other meshes shouldn't pay for.
+    pub fading: bool,
+}
+
+/// What a [`VoxelMaterial`]'s pipeline differs by beyond its alpha mode.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VoxelMaterialKey {
+    fading: bool,
+}
+
+impl From<&VoxelMaterial> for VoxelMaterialKey {
+    fn from(material: &VoxelMaterial) -> Self {
+        Self {
+            fading: material.fading,
+        }
+    }
 }
 
 /// The light that isn't baked into chunk meshes. Kept up to date by
@@ -166,8 +185,13 @@ impl Material for VoxelMaterial {
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.fading
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader_defs.push("FADING".into());
+        }
         let inputs: Vec<_> = VERTEX_INPUTS
             .iter()
             .enumerate()
@@ -186,14 +210,17 @@ const VERTEX_INPUTS: [(MeshVertexAttribute, &str); 2] = [
 ];
 
 /// The materials chunk meshes are drawn with, one per
-/// [`Render`](defaria_core::content::Render), and the images behind them. They
-/// differ only in how they blend: whatever changes one's texture or
-/// lighting changes all three (see [`BlockMaterial::all`]).
+/// [`Render`](defaria_core::content::Render), each with a copy for meshes
+/// fading (see [`VoxelMaterial::fading`]), and the images behind them.
+/// They differ only in how they blend: whatever changes one's texture or
+/// lighting changes all six (see [`BlockMaterial::all`]).
 #[derive(Resource, Debug, Clone)]
 pub struct BlockMaterial {
     pub material: Handle<VoxelMaterial>,
     pub cutout: Handle<VoxelMaterial>,
     pub translucent: Handle<VoxelMaterial>,
+    /// The fading copies of `material`, `cutout` and `translucent`.
+    pub fading: [Handle<VoxelMaterial>; 3],
     /// The grayscale layer images as loaded, by asset path. The material's
     /// texture is built from them.
     pub layers: HashMap<String, Handle<Image>>,
@@ -301,7 +328,7 @@ impl FromWorld for BlockMaterial {
                 RenderAssetUsages::RENDER_WORLD,
             ));
         let mut materials = world.resource_mut::<Assets<VoxelMaterial>>();
-        let mut add = |alpha_mode| {
+        let mut add = |alpha_mode, fading| {
             materials.add(VoxelMaterial {
                 blocks: blocks.clone(),
                 lighting: default(),
@@ -309,21 +336,44 @@ impl FromWorld for BlockMaterial {
                 faces: faces.clone(),
                 reach: reach.clone(),
                 alpha_mode,
+                fading,
             })
         };
+        let modes = [
+            AlphaMode::Opaque,
+            AlphaMode::AlphaToCoverage,
+            AlphaMode::Blend,
+        ];
         Self {
-            material: add(AlphaMode::Opaque),
-            cutout: add(AlphaMode::AlphaToCoverage),
-            translucent: add(AlphaMode::Blend),
+            material: add(modes[0], false),
+            cutout: add(modes[1], false),
+            translucent: add(modes[2], false),
+            fading: modes.map(|mode| add(mode, true)),
             layers,
         }
     }
 }
 
 impl BlockMaterial {
-    /// Every material: opaque, cut-out and translucent.
-    pub fn all(&self) -> [&Handle<VoxelMaterial>; 3] {
-        [&self.material, &self.cutout, &self.translucent]
+    /// Every material: opaque, cut-out and translucent, then their fading
+    /// copies.
+    pub fn all(&self) -> [&Handle<VoxelMaterial>; 6] {
+        let [a, b, c] = &self.fading;
+        [&self.material, &self.cutout, &self.translucent, a, b, c]
+    }
+
+    /// The fading copy of `material`, or the material a fading copy is
+    /// of: the other of the pair; None if it isn't one of them.
+    pub fn swapped(
+        &self,
+        material: &Handle<VoxelMaterial>,
+        fading: bool,
+    ) -> Option<Handle<VoxelMaterial>> {
+        let plain = [&self.material, &self.cutout, &self.translucent];
+        match fading {
+            true => (plain.iter().position(|m| *m == material)).map(|i| self.fading[i].clone()),
+            false => (self.fading.iter().position(|m| m == material)).map(|i| plain[i].clone()),
+        }
     }
 
     /// Materials with nothing behind them, for tests that don't draw.
@@ -333,6 +383,7 @@ impl BlockMaterial {
             material,
             cutout: Handle::default(),
             translucent: Handle::default(),
+            fading: default(),
             layers: default(),
         }
     }
@@ -958,15 +1009,27 @@ mod tests {
         let app = app();
         let block = app.world().resource::<BlockMaterial>();
         let materials = app.world().resource::<Assets<VoxelMaterial>>();
-        let modes = block.all().map(|h| materials.get(h).unwrap().alpha_mode);
-        assert_eq!(
-            modes,
-            [
-                AlphaMode::Opaque,
-                AlphaMode::AlphaToCoverage,
-                AlphaMode::Blend
-            ]
-        );
+        let modes = block
+            .all()
+            .map(|h| materials.get(h).map(|m| (m.alpha_mode, m.fading)).unwrap());
+        let plain = [
+            AlphaMode::Opaque,
+            AlphaMode::AlphaToCoverage,
+            AlphaMode::Blend,
+        ];
+        let expected: Vec<_> = (plain.iter().map(|&m| (m, false)))
+            .chain(plain.iter().map(|&m| (m, true)))
+            .collect();
+        assert_eq!(modes.to_vec(), expected);
+        // Each fading copy pairs with its plain one, both ways.
+        for (plain, fading) in [&block.material, &block.cutout, &block.translucent]
+            .into_iter()
+            .zip(&block.fading)
+        {
+            assert_eq!(block.swapped(plain, true).as_ref(), Some(fading));
+            assert_eq!(block.swapped(fading, false).as_ref(), Some(plain));
+            assert_eq!(block.swapped(fading, true), None);
+        }
     }
 
     /// Once built, nothing is rebuilt until a layer changes.

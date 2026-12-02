@@ -46,7 +46,7 @@
 // the loaded world: `be` holds how far it reaches sideways, up and down, and
 // `bi.x` where it starts thickening, as a fraction of that.
 
-import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_world, mesh_normal_local_to_world};
+import bevy_pbr::render::mesh_functions::{get_tag, get_world_from_local, mesh_position_local_to_world, mesh_normal_local_to_world};
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
 const MAX_DYNAMIC_LIGHTS: u32 = 16u;
@@ -208,6 +208,9 @@ struct VertexOutput {
     @location(9) flow: vec2<f32>,
     // The voxel the face is lit from, in the world.
     @location(10) @interpolate(flat) lit_voxel: vec3<i32>,
+    // Where the mesh is in fading in or out over other land (its tag; see
+    // `fade_out_pixel`): 0 if it isn't.
+    @location(11) @interpolate(flat) fade: u32,
 };
 
 // The horizontal axis along a side facing `normal`, a quarter turn from
@@ -283,7 +286,33 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let lit = mesh_position_local_to_world(world_from_local, vec4<f32>(voxel + 0.5 + front, 1.0));
     out.lit_voxel = vec3<i32>(floor(lit.xyz));
     out.flow = vertex.flow;
+    out.fade = get_tag(vertex.instance_index);
     return out;
+}
+
+// Discards a pixel at `position` (in the framebuffer) of a mesh whose tag
+// is `fade` that its fade leaves out: as `far::fade::drawn` decides,
+// against a 4x4 ordered dither's threshold, so a mesh fading in and one
+// fading out at the same point between them draw every pixel once. Only
+// the fading materials (FADING) do: a `discard` anywhere in a shader costs
+// every pixel drawn with it, on some GPUs.
+const FADING_OUT: u32 = 256u;
+@if(FADING)
+fn fade_out_pixel(fade: u32, position: vec2<f32>) {
+    if fade == 0u {
+        return;
+    }
+    var bayer = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+    let at = vec2<u32>(position) % vec2<u32>(4u);
+    let threshold = (bayer[at.y * 4u + at.x] + 0.5) / 16.0;
+    let progress = f32((fade & 255u) - 1u) / 254.0;
+    let out = (fade & FADING_OUT) != 0u;
+    if (threshold < progress) == out {
+        discard;
+    }
+}
+@if(!FADING)
+fn fade_out_pixel(fade: u32, position: vec2<f32>) {
 }
 
 // The bilinear blend of a face's four corners at `corner`, from the value
@@ -496,6 +525,7 @@ fn fogged(color: vec3<f32>, position: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    fade_out_pixel(in.fade, in.position.xy);
     let size = vec2<f32>(textureDimensions(blocks));
     let time = bevy_pbr::render::mesh_view_bindings::globals.time;
     let texture = in.face.x;

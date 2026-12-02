@@ -4421,6 +4421,20 @@ is made again once changes there have stopped for two seconds, and sent
 again; the client keeps drawing the old tile until the new one is
 meshed (`Replaced`).
 
+Finer land comes in over coarser with a dithered cross-fade (#451,
+`defaria_client::far::fade`): a chunk drawn for the first time over a
+tile's eighth that's drawn, a tile shown over its coarser parent's
+eighth, and a tile sent again over the old one fade in over half a
+second while what they cover fades out in step, by the same 4×4 ordered
+dither, so between them every pixel is drawn once (the mesh's `MeshTag`
+carries where it is in its fade). A tile drawn whole that finer land
+starts covering is meshed again by eighths meanwhile, and its new eighth
+picks up the fade where the finer land is in its own. Only the fading
+copies of the chunk materials dither (`VoxelMaterial::fading`, swapped
+onto a mesh while it fades), since a `discard` in a shader costs every
+pixel drawn with it on some GPUs. Uncovered land (finer land unloading)
+shows at once: what covered it is already gone.
+
 **What's wrong with it.** A cell is the voxel at its middle, so a build
 thinner than a cell shows only where it crosses a cell's middle, and
 anything that isn't a full block (slabs, torches, plants) not at all.
@@ -4437,6 +4451,10 @@ shaded. The client keeps every tile's cells (for meshing again with
 other content). Uniform tiles not sent means a coarser tile's piece
 draws them, a little differently from what a finer tile would. Settling
 waits longer: about twice the frames at the start.
+
+The cross-fade shows as a dither pattern for its half second, and
+nothing morphs the coarse land's shape into the fine one's (geomorphing
+would need each vertex's height at both levels in the meshes).
 
 **What should replace it.** A downsampling that keeps thin builds (any
 solid voxel on a cell's top face) if they matter; the save's surface
