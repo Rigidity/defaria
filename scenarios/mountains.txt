@@ -2,6 +2,7 @@
 # stress testing rendering and streaming. Compare the `timing` lines between
 # runs on the same machine.
 # Run: cargo headless scenarios/mountains.txt
+distant-land 3                     # distant land throughout (off by default); --far doesn't override this line
 camera 1700 40 -230 45 20          # in the foothills, looking north-west up at the highest peak
 settle
 timing                             # loading it all
@@ -17,7 +18,6 @@ settle
 screenshot target/scenarios/mountains/2-valleys-below.png
 wait 1
 camera 1576 330 -352 315 -8        # and out to the horizon: distant land beyond the loaded chunks
-distant-land 3                     # (off by default, as the settings have it)
 settle
 memory
 screenshot target/scenarios/mountains/2b-horizon.png

@@ -39,7 +39,10 @@ impl Plugin for FarPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Last,
-            (start_far_land, note_far_levels, send_far_land).chain(),
+            (start_far_land, note_far_levels, send_far_land)
+                .chain()
+                // So a change of levels unsettles the client the same frame.
+                .before(crate::server::send_status),
         );
     }
 }
@@ -99,8 +102,8 @@ fn start_far_land(
 
 /// Takes the levels each client asks for, and tells it how many it gets
 /// when that changes. Its land is worked out again then, in
-/// [`send_far_land`]: at none, it has none, and the client drops what it
-/// had without being told each tile.
+/// [`send_far_land`]; the client drops the levels it no longer gets
+/// without being told each tile.
 fn note_far_levels(
     settings: Res<StreamingSettings>,
     mut connections: Query<(&mut Connection, &mut FarLand)>,
@@ -116,13 +119,11 @@ fn note_far_levels(
         let levels = far.asked.min(settings.far).min(far::MAX_LEVELS);
         if far.levels != Some(levels) {
             far.levels = Some(levels);
-            // Worked out again.
+            // Worked out again; what's of a level it no longer gets, the
+            // client drops on being told.
             far.center = None;
-            if levels == 0 {
-                far.sent.clear();
-                far.queue.clear();
-                far.made.clear();
-            }
+            far.sent.retain(|&(level, _), _| level <= levels);
+            far.made.retain(|&((level, _), _)| level <= levels);
             connection.send(ServerMessage::FarLevels(levels));
         }
     }
@@ -524,6 +525,13 @@ mod tests {
         assert!(columns(&messages) > 0);
         let far = app.world().get::<FarLand>(player).unwrap();
         assert!(far.tiles_sent() > 0 && far.levels() == 2);
+        // Fewer: told so, and the finer level's tiles kept, none dropped
+        // one by one.
+        let messages = ask(&mut app, Some(1));
+        assert_eq!(told(&messages), [1]);
+        assert!(!(messages.iter()).any(|m| matches!(m, ServerMessage::FarDrop(_))));
+        let far = app.world().get::<FarLand>(player).unwrap();
+        assert!(far.tiles_sent() > 0 && far.sent.keys().all(|&(level, _)| level == 1));
         // None: told so, and nothing dropped one by one.
         let messages = ask(&mut app, Some(0));
         assert_eq!(told(&messages), [0]);

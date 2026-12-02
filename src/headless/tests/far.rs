@@ -59,7 +59,8 @@ fn distant_land_comes_with_the_world_and_follows_the_player() {
 }
 
 /// Distant land is off unless the player turns it on, and turning it on
-/// and off while playing brings it and takes it all away.
+/// and off while playing brings it and takes it all away; fewer levels
+/// take the coarser ones away. In single player every level can be had.
 #[test]
 fn distant_land_is_off_by_default_and_follows_the_setting() {
     let mut app = crate::headless::test_game(crate::headless::Script::parse("settle\n").unwrap());
@@ -76,6 +77,13 @@ fn distant_land_is_off_by_default_and_follows_the_setting() {
         let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
         settings.0.distant_land = levels;
     };
+    // The most: the player's own server makes them all.
+    set(&mut app, defaria_core::far::MAX_LEVELS);
+    crate::headless::run_more(&mut app, "wait 5\n");
+    assert_eq!(
+        app.world().resource::<FarLevels>().0,
+        defaria_core::far::MAX_LEVELS
+    );
     set(&mut app, 1);
     crate::headless::run_more(&mut app, "wait 5\nsettle\n");
     assert_eq!(app.world().resource::<FarLevels>().0, 1);

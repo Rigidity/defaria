@@ -844,7 +844,7 @@ fn send_particles(
 /// until streaming has planned around where the player is now: on the
 /// frame a player joins or moves to another chunk, the status is still
 /// the one worked out before.
-fn send_status(
+pub(crate) fn send_status(
     status: Res<StreamingStatus>,
     chunks: Res<Chunks>,
     mut connections: Query<(&mut Connection, Option<&crate::far::FarLand>)>,

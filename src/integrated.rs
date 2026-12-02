@@ -271,7 +271,7 @@ pub fn start_server(world: &mut World) {
         }
         crate::server::build_server(app);
         // The player's own server makes as much distant land as they ask
-        // for (see `far::FarLevels`).
+        // for (see `defaria_server::far`).
         if let Some(mut settings) = app.world_mut().get_resource_mut::<StreamingSettings>() {
             settings.far = MAX_LEVELS;
         }
