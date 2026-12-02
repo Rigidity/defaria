@@ -38,7 +38,7 @@ use crate::{
     streaming::SaveNow,
 };
 use defaria_core::{
-    chat::{ChatKind, ChatLine, CommandReply, MAX_MESSAGE, clean_text},
+    chat::{ChatKind, ChatLine, CommandReply, Filled, MAX_MESSAGE, clean_text},
     identity::PlayerId,
     net::{ClientMessage, ServerMessage},
     save::WorldFolder,
@@ -256,13 +256,25 @@ fn execute(
     let text = match command {
         ServerCommand::Fill { min, max, block } => {
             let start = Instant::now();
-            let set = world
+            let (set, unsupported) = world
                 .run_system_cached_with(scene::fill, (min, max, block))
                 .map_err(|error| error.to_string())??;
             let took = start.elapsed();
+            let mut text = format!("filled {set} voxel{}", if set == 1 { "" } else { "s" });
+            if unsupported > 0 {
+                text += &format!(
+                    "; {unsupported} of them {} nothing to rest on and break, \
+                     unless a fill on the same frame gives them something",
+                    if unsupported == 1 { "has" } else { "have" }
+                );
+            }
             return Ok(CommandReply {
-                filled: Some((set as u64, took.as_nanos() as u64)),
-                ..CommandReply::ok(format!("filled {set} voxels"))
+                filled: Some(Filled {
+                    voxels: set as u64,
+                    nanos: took.as_nanos() as u64,
+                    unsupported: unsupported as u64,
+                }),
+                ..CommandReply::ok(text)
             });
         }
         ServerCommand::Pour { pos, fluid, amount } => {

@@ -891,7 +891,11 @@ mod tests {
                 id: 7,
                 ok: true,
                 text: "filled 8 voxels".into(),
-                filled: Some((8, 1200)),
+                filled: Some(crate::chat::Filled {
+                    voxels: 8,
+                    nanos: 1200,
+                    unsupported: 2,
+                }),
             }),
             ServerMessage::Time(86_400),
             ServerMessage::Planet("fixture:home".into()),

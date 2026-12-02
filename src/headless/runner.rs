@@ -491,7 +491,8 @@ fn send_server_commands(
 /// Takes what the server answered the commands sent: one that failed
 /// fails the run; the reports (`fluids`, `network`, `list`, `help`,
 /// `time`, `health`, `stat`, `quests`, `quest`) are
-/// printed; `fill`s count towards `timing`.
+/// printed; `fill`s count towards `timing`, and one that put blocks with
+/// nothing to rest on, which break, says so.
 fn take_replies(
     mut runner: ResMut<ScriptRunner>,
     mut messages: MessageReader<FromServer>,
@@ -513,9 +514,14 @@ fn take_replies(
             exit.write(AppExit::error());
             continue;
         }
-        if let Some((voxels, nanos)) = reply.filled {
-            runner.filled.0 += voxels as usize;
-            runner.filled.1 += Duration::from_nanos(nanos);
+        if let Some(filled) = reply.filled {
+            runner.filled.0 += filled.voxels as usize;
+            runner.filled.1 += Duration::from_nanos(filled.nanos);
+            // Blocks that break as soon as they're put are worth a line:
+            // a wire filled into the air leaves no network.
+            if filled.unsupported > 0 {
+                println!("[frame {frame}] {}", reply.text);
+            }
         }
         let reports = matches!(
             command,

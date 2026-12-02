@@ -113,13 +113,17 @@ pub fn fill_state(content: &Content, name: &str) -> Result<BlockState, String> {
 pub use super::parse::{MAX_BOX, box_volume};
 
 /// Sets every voxel between `min` and `max` to `id`. Returns how many it
-/// changed: not ones already as it leaves them, nor ones in chunks that
-/// aren't loaded.
+/// changed (not ones already as it leaves them, nor ones in chunks that
+/// aren't loaded), and how many of the blocks it put need something to
+/// rest on and have nothing ([`crate::support::unsupported`]): a wire
+/// filled into the air, which breaks as soon as support is next checked,
+/// after the commands, unless a later `fill` gives it something to rest
+/// on.
 pub(super) fn fill(
     In((min, max, id)): In<(IVec3, IVec3, String)>,
     content: Res<Content>,
     mut voxels: Voxels,
-) -> Result<usize, String> {
+) -> Result<(usize, usize), String> {
     if box_volume(min, max) > MAX_BOX {
         return Err(format!("fill: that's more than {MAX_BOX} voxels"));
     }
@@ -147,7 +151,22 @@ pub(super) fn fill(
             }
         }
     }
-    Ok(set)
+    // Once the whole box is set, since what one rests on may be set after
+    // it.
+    let unsupported = match block {
+        VoxelBlock::One(state) if content.support_side(state).is_some() => (min.x..=max.x)
+            .flat_map(|x| {
+                (min.y..=max.y).flat_map(move |y| (min.z..=max.z).map(move |z| (x, y, z)))
+            })
+            .map(IVec3::from)
+            .filter(|&pos| {
+                voxels.get(pos) == Some(state)
+                    && crate::support::unsupported(&content, &voxels, pos).is_some()
+            })
+            .count(),
+        _ => 0,
+    };
+    Ok((set, unsupported))
 }
 
 /// Puts `amount` blocks of the fluid `id` in the voxel at `pos`.
