@@ -569,3 +569,53 @@ fn the_base_games_sounds_play() {
         }
     }
 }
+
+/// A button clicks on a left click, once; not on another button, nor
+/// while it's disabled; and something that isn't a button doesn't.
+#[test]
+fn buttons_click() {
+    use bevy::{
+        camera::NormalizedRenderTarget,
+        picking::{
+            backend::HitData,
+            events::{Pointer, PointerClick},
+            pointer::{Location, PointerButton, PointerId},
+        },
+        ui::InteractionDisabled,
+    };
+    let mut app = app();
+    let button = app
+        .world_mut()
+        .spawn(crate::ui::button(&crate::ui::UiTheme::default(), "Go"))
+        .id();
+    let panel = app.world_mut().spawn(Node::default()).id();
+    app.update();
+    let click = |app: &mut App, entity: Entity, button: PointerButton| {
+        app.world_mut().trigger(PointerClick {
+            entity,
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: NormalizedRenderTarget::None {
+                        width: 1280,
+                        height: 720,
+                    },
+                    position: Vec2::ZERO,
+                },
+            ),
+            button,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            duration: Duration::ZERO,
+            count: 1,
+        });
+        app.update();
+        app.world().resource::<SoundLog>().count("fixture:click")
+    };
+    assert_eq!(click(&mut app, button, PointerButton::Primary), 1);
+    assert_eq!(click(&mut app, button, PointerButton::Secondary), 1);
+    assert_eq!(click(&mut app, panel, PointerButton::Primary), 1);
+    app.world_mut()
+        .entity_mut(button)
+        .insert(InteractionDisabled);
+    assert_eq!(click(&mut app, button, PointerButton::Primary), 1);
+}

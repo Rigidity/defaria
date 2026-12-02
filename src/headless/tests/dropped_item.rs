@@ -9,13 +9,14 @@ use defaria_server::dropped_item::DroppedItem;
 
 use crate::headless::{Script, run_more, server, settle, test_game};
 
-/// What the player carries of `item`, on the server.
+/// How many times the sound `id` has played on the client.
 fn played(app: &App, id: &str) -> usize {
     app.world()
         .resource::<defaria_client::sound::SoundLog>()
         .count(id)
 }
 
+/// What the player carries of `item`, on the server.
 fn carried(app: &mut App, item: defaria_core::content::ItemState) -> u32 {
     let world = server(app);
     let mut players = world.query_filtered::<&Inventory, With<Player>>();
