@@ -2,7 +2,8 @@
 //! (a screen, so the cursor's free); Escape again or **Resume** closes it,
 //! and **Main menu** leaves the world (the server saves it) for the main
 //! menu, or on a server **Disconnect** leaves it for the Multiplayer
-//! screen. It has the volume and distant land too (`settings`).
+//! screen. It has the volume, the music's and distant land too
+//! (`settings`).
 //!
 //! While it's open the player is [`Paused`], which the server is told: a
 //! server in the game's own process pauses the game while every player
@@ -18,7 +19,7 @@ use crate::{
     connecting::ConnectStatus,
     net::ToServer,
     session::GameState,
-    settings::{PlayerSettings, distant_land_row, volume_row},
+    settings::{PlayerSettings, distant_land_row, music_row, volume_row},
     ui::{UiScreen, UiTheme, button, playing, screen::CloseOnEscapeSystems, typing},
 };
 
@@ -126,6 +127,7 @@ pub fn spawn_pause_menu(
                     .spawn((Name::new("Resume"), button(theme, "Resume")))
                     .observe(resume);
                 volume_row(panel, theme, settings.volume);
+                music_row(panel, theme, settings.music);
                 distant_land_row(panel, theme, settings.distant_land);
                 panel
                     .spawn((Name::new(leave_label), button(theme, leave_label)))

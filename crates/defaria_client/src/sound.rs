@@ -120,7 +120,8 @@ pub struct SoundLog {
 }
 
 impl SoundLog {
-    fn note(&mut self, id: &str) {
+    /// Counts the sound `id` as played.
+    pub fn note(&mut self, id: &str) {
         *self.total.entry(id.into()).or_default() += 1;
         *self.recent.entry(id.into()).or_default() += 1;
     }
@@ -161,7 +162,17 @@ impl SoundLog {
 /// file that doesn't (not Ogg Vorbis, or cut short), so only those that
 /// do are played.
 #[derive(Resource, Debug, Default)]
-struct SoundFiles(HashMap<String, SoundFile>);
+pub struct SoundFiles(HashMap<String, SoundFile>);
+
+impl SoundFiles {
+    /// The audio of the file at asset path `path`, if it's loaded and
+    /// decodes.
+    pub fn playable(&self, path: &str) -> Option<Handle<AudioSource>> {
+        (self.0.get(path))
+            .filter(|file| file.decodes == Some(true))
+            .map(|file| file.handle.clone())
+    }
+}
 
 #[derive(Debug)]
 struct SoundFile {
@@ -485,17 +496,15 @@ fn play_sounds(
         let path = &sound.files[dice.index(sound.files.len())];
         // Not there without Bevy's audio (headless, tests), and not played
         // until it's loaded and decodes.
-        let Some(file) = files.0.get(path).filter(|file| file.decodes == Some(true)) else {
+        let Some(audio) = files.playable(path) else {
             continue;
         };
         let pitch = 1.0 + dice.between(-sound.pitch, sound.pitch);
         let settings = PlaybackSettings::DESPAWN
             .with_volume(Volume::Linear(sound.volume))
             .with_speed(pitch);
-        let mut playing = commands.spawn((
-            Name::new(format!("Sound {}", sound.id)),
-            AudioPlayer(file.handle.clone()),
-        ));
+        let mut playing =
+            commands.spawn((Name::new(format!("Sound {}", sound.id)), AudioPlayer(audio)));
         match request.at {
             Some(at) => playing.insert((
                 settings

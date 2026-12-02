@@ -159,4 +159,15 @@
     blend: 0.2,
     list: ["meadow", "cool_upland"],
   },
+  // Now and then a track, with minutes of silence between: in the open
+  // by day or by night, and under cover (caves, deep water, indoors).
+  music: {
+    silence: [120, 360],
+    tracks: [
+      { sound: "music/calm_theme", when: { time: [0.25, 0.75], sky_light: [8, 15] } },
+      { sound: "music/ambient_track", when: { time: [0.25, 0.75], sky_light: [8, 15] } },
+      { sound: "music/ice_shine_bells", when: { time: [0.75, 0.25], sky_light: [8, 15] } },
+      { sound: "music/dungeon_ambience", when: { sky_light: [0, 7] } },
+    ],
+  },
 }

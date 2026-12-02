@@ -1,0 +1,5 @@
+// "Feel good slow ambient track with a beat", for the day. A placeholder (see ../CREDITS.md), played by the planets' `music`.
+{
+  files: ["music/ambient_track"],
+  volume: 0.6,
+}

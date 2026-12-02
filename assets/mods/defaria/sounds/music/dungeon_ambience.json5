@@ -1,0 +1,5 @@
+// "Dungeon Ambience", for underground. A placeholder (see ../CREDITS.md), played by the planets' `music`.
+{
+  files: ["music/dungeon_ambience"],
+  volume: 0.8,
+}

@@ -1,0 +1,5 @@
+// "Calm Theme", for the day. A placeholder (see ../CREDITS.md), played by the planets' `music`.
+{
+  files: ["music/calm_theme"],
+  volume: 0.8,
+}

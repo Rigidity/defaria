@@ -1528,6 +1528,44 @@ pub struct PlanetDef {
     /// is as it says. Left out, nothing.
     #[serde(default)]
     pub atmosphere: Vec<AtmosphereDef>,
+    /// The music played here: a track now and then, with silence between.
+    /// Left out, none.
+    #[serde(default)]
+    pub music: Option<MusicDef>,
+}
+
+/// A planet's `music`: its tracks, and how long the silences between
+/// them are.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MusicDef {
+    /// Seconds of silence between one track and the next, from the first
+    /// to the second, picked at random each time. Default `[120, 360]`.
+    #[serde(default = "default_silence")]
+    pub silence: [f32; 2],
+    /// What may play. When a silence ends, one of those whose `when`
+    /// holds for the player plays; with none, the silence goes on.
+    pub tracks: Vec<TrackDef>,
+}
+
+fn default_silence() -> [f32; 2] {
+    [120.0, 360.0]
+}
+
+/// One of a planet's music tracks.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TrackDef {
+    /// The sound (`sounds/`) it plays: one of its files, at its volume
+    /// (and the player's music volume) and its own pitch (the sound's
+    /// `pitch` isn't used).
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub sound: String,
+    /// Where and when it may play, as an atmosphere's `when`: underground
+    /// is a low `sky_light`, the night a `time` through midnight. Left
+    /// out, anywhere and any time.
+    #[serde(default)]
+    pub when: AtmosphereWhenDef,
 }
 
 /// A block's or fluid's `contact`: what it does each second to a
@@ -1566,7 +1604,8 @@ pub struct AtmosphereDef {
     pub when: AtmosphereWhenDef,
 }
 
-/// Where and when an atmosphere effect holds: every one given must.
+/// Where and when an atmosphere effect holds, or a music track may play:
+/// every one given must.
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct AtmosphereWhenDef {
