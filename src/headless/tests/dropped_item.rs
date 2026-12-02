@@ -1,6 +1,7 @@
 //! Dropped items through the whole game: Q throws one of the item in
-//! hand, and walking up to it picks it up again; the `drop` command puts
-//! one in the world for the client to draw.
+//! hand, walking onto it leaves it lying, and right clicking it picks it
+//! up again (rather than placing the block in hand); the `drop` command
+//! puts one in the world for the client to draw.
 
 use bevy::prelude::*;
 use defaria_client::replication::Replica;
@@ -42,14 +43,16 @@ fill 0 46 0 16 52 16 air
 wait 2
 ";
 
-/// Q throws one lamp out in front; it lands a way off, and isn't picked
-/// up while the player stands back. Walking onto it picks it up.
+/// Q throws one lamp out in front; it lands a way off. Standing on it
+/// leaves it lying; right clicking it from beside it picks it up, and
+/// places no lamp (the one in hand) in its place.
 #[test]
 fn a_thrown_item_lands_and_is_picked_up_again() {
     let lamp = fixture().default_item("fixture:lamp").unwrap();
     let mut app = test_game(Script::parse(SETUP).unwrap());
     settle(&mut app);
-    run_more(&mut app, "hotbar 1 lamp\nwait 2");
+    // Locking the cursor now, looking level at nothing, mines nothing.
+    run_more(&mut app, "hold MouseLeft 1\nwait 2\nhotbar 1 lamp\nwait 2");
     let had = carried(&mut app, lamp);
     assert!(had > 0, "the kit has lamps");
     run_more(&mut app, "hold KeyQ 1\nwait 120");
@@ -75,8 +78,39 @@ fn a_thrown_item_lands_and_is_picked_up_again() {
         &mut app,
         &format!("camera {} {} {} 0 0\nwait 10", at.x, at.y + 1.62, at.z),
     );
+    assert_eq!(
+        carried(&mut app, lamp),
+        had - 1,
+        "walking onto it isn't picking it up"
+    );
+    assert_eq!(dropped(&mut app).len(), 1);
+
+    // From a block and a half south, looking down at it.
+    let pitch = (1.62f32 - 0.12).atan2(1.5).to_degrees();
+    run_more(
+        &mut app,
+        &format!(
+            "camera {} {} {} 0 -{pitch}\nwait 5\nhold MouseRight 1\nwait 5",
+            at.x,
+            at.y + 1.62,
+            at.z + 1.5
+        ),
+    );
     assert_eq!(carried(&mut app, lamp), had, "picked up");
     assert_eq!(played(&app, "fixture:pickup"), 1, "picking up sounds");
+    let floor_top = at.floor().as_ivec3();
+    let placed = app
+        .world_mut()
+        .run_system_cached_with(
+            |In(pos): In<IVec3>, voxels: defaria_core::world::Voxels| voxels.get(pos),
+            floor_top,
+        )
+        .unwrap();
+    assert_eq!(
+        placed,
+        Some(defaria_core::content::BlockState::AIR),
+        "no lamp placed"
+    );
     assert!(dropped(&mut app).is_empty());
     let world = app.world_mut();
     assert_eq!(world.query::<&Replica>().iter(world).count(), 0, "gone");

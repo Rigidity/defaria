@@ -1,6 +1,6 @@
 //! Dropped items over a small streamed world: falling, merging, being
-//! picked up, going after their lifetime, and being saved with their
-//! chunk.
+//! picked up by using them, going after their lifetime, and being saved
+//! with their chunk.
 
 use std::time::Duration;
 
@@ -54,7 +54,7 @@ fn drop(app: &mut App, stack: ItemStack, at: DVec3) -> Entity {
     let entity = app
         .world_mut()
         .run_system_once(move |mut commands: Commands| {
-            drop_item(&mut commands, stack.clone(), at, DVec3::ZERO, 0.0)
+            drop_item(&mut commands, stack.clone(), at, DVec3::ZERO)
         })
         .unwrap();
     app.update();
@@ -139,80 +139,119 @@ fn nearby_stacks_of_a_kind_merge() {
     );
 }
 
-/// A player near an item takes as much as it can carry, once the item
-/// can be picked up; the rest stays lying there.
-#[test]
-fn a_player_picks_up_what_it_can_carry() {
-    let mut app = app(None);
-    let stack_weight = ItemStack::new(lamp(), 1).weight(fixture());
-    let feet = DVec3::new(4.5, 45.0, 4.5);
-    let player = app
-        .world_mut()
+/// A use this frame by `player`, its eyes at `eyes` looking at `at`.
+fn use_at(app: &mut App, player: Entity, eyes: Vec3, at: Vec3) {
+    let eyes = Transform::from_translation(eyes).looking_at(at, Vec3::Y);
+    app.world_mut().get_mut::<UseAction>(player).unwrap().0 = Some(defaria_core::use_action::Use {
+        eyes,
+        target: None,
+        sneak: false,
+    });
+}
+
+/// A player standing at `feet` carrying `inventory`.
+fn player_at(app: &mut App, feet: DVec3, inventory: Inventory) -> Entity {
+    app.world_mut()
         .spawn((
             Player::default(),
             Body::new(feet, defaria_core::player::SIZE, 0.6),
-            Inventory::new().with_max_weight(stack_weight * 3.5),
+            Transform::from_translation(feet.as_vec3()),
+            inventory,
         ))
-        .id();
-    let item = app
-        .world_mut()
-        .run_system_once(move |mut commands: Commands| {
-            drop_item(
-                &mut commands,
-                ItemStack::new(lamp(), 5),
-                DVec3::new(5.5, 45.0, 4.5),
-                DVec3::ZERO,
-                0.5,
-            )
-        })
-        .unwrap();
+        .id()
+}
+
+/// A player using an item it looks at takes as much as it can carry,
+/// and the use is the pickup's; the rest stays lying there, and using it
+/// again with room takes the rest.
+#[test]
+fn using_an_item_picks_up_what_it_can_carry() {
+    let mut app = app(None);
+    let stack_weight = ItemStack::new(lamp(), 1).weight(fixture());
+    let feet = DVec3::new(4.5, 45.0, 4.5);
+    let player = player_at(
+        &mut app,
+        feet,
+        Inventory::new().with_max_weight(stack_weight * 3.5),
+    );
+    let item = drop(
+        &mut app,
+        ItemStack::new(lamp(), 5),
+        DVec3::new(4.5, 45.0, 2.5),
+    );
     frames(&mut app, 5);
     let held = |app: &App| app.world().get::<Inventory>(player).unwrap().count(lamp());
-    assert_eq!(held(&app), 0, "not before its delay");
-    frames(&mut app, 10);
+    assert_eq!(held(&app), 0, "lying near isn't picking up");
+    let eyes = Vec3::new(4.5, 46.62, 4.5);
+    let on_it = Vec3::new(4.5, 45.1, 2.5);
+    use_at(&mut app, player, eyes, on_it);
+    app.update();
     assert_eq!(held(&app), 3, "as many as it can carry");
     assert_eq!(app.world().get::<DroppedItem>(item).unwrap().stack.count, 2);
+    assert_eq!(
+        app.world().get::<UseAction>(player).unwrap().0,
+        None,
+        "claimed"
+    );
     // With room, the rest.
     app.world_mut()
         .get_mut::<Inventory>(player)
         .unwrap()
         .max_weight = None;
-    frames(&mut app, 2);
+    use_at(&mut app, player, eyes, on_it);
+    app.update();
     assert_eq!(held(&app), 5);
     assert!(app.world().get_entity(item).is_err(), "all taken: gone");
 }
 
-/// A player too far away takes nothing, nor does a dead one.
+/// Using with the crosshair off the item, or beyond reach, or when dead,
+/// takes nothing, and leaves the use for the steps after.
 #[test]
-fn only_players_near_and_alive_pick_up() {
+fn only_using_the_item_itself_picks_it_up() {
     let mut app = app(None);
-    let player = app
-        .world_mut()
-        .spawn((
-            Player::default(),
-            Body::new(DVec3::new(4.5, 45.0, 4.5), defaria_core::player::SIZE, 0.6),
-            Inventory::new(),
-        ))
-        .id();
+    let player = player_at(&mut app, DVec3::new(4.5, 45.0, 4.5), Inventory::new());
     drop(
         &mut app,
         ItemStack::new(lamp(), 1),
-        DVec3::new(8.5, 45.0, 4.5),
+        DVec3::new(4.5, 45.0, 2.5),
     );
-    frames(&mut app, 3);
-    assert_eq!(
-        app.world().get::<Inventory>(player).unwrap().count(lamp()),
-        0
+    let eyes = Vec3::new(4.5, 46.62, 4.5);
+    let held = |app: &App| app.world().get::<Inventory>(player).unwrap().count(lamp());
+    // Looking the other way.
+    use_at(&mut app, player, eyes, Vec3::new(4.5, 45.1, 8.5));
+    app.update();
+    assert_eq!(held(&app), 0);
+    assert!(app.world().get::<UseAction>(player).unwrap().0.is_some());
+    // Out of reach.
+    use_at(
+        &mut app,
+        player,
+        Vec3::new(4.5, 46.62, 14.5),
+        Vec3::new(4.5, 45.1, 2.5),
     );
+    app.update();
+    assert_eq!(held(&app), 0);
+    // From eyes the client says are in reach, but the server has far.
+    app.world_mut()
+        .get_mut::<Transform>(player)
+        .unwrap()
+        .translation
+        .z = 14.5;
+    use_at(&mut app, player, eyes, Vec3::new(4.5, 45.1, 2.5));
+    app.update();
+    assert_eq!(held(&app), 0, "out of the server's reach");
+    app.world_mut()
+        .get_mut::<Transform>(player)
+        .unwrap()
+        .translation
+        .z = 4.5;
+    // Dead.
     app.world_mut()
         .entity_mut(player)
         .insert(Dead("test".into()));
-    app.world_mut().get_mut::<Body>(player).unwrap().position = DVec3::new(8.5, 45.0, 4.5);
-    frames(&mut app, 3);
-    assert_eq!(
-        app.world().get::<Inventory>(player).unwrap().count(lamp()),
-        0
-    );
+    use_at(&mut app, player, eyes, Vec3::new(4.5, 45.1, 2.5));
+    app.update();
+    assert_eq!(held(&app), 0);
 }
 
 /// One left lying long enough is gone.
@@ -341,7 +380,7 @@ fn a_thrown_item_stays_this_side_of_a_wall() {
         .get_mut::<Connection>(player)
         .unwrap()
         .set_inbox(vec![]);
-    // Landed, and not yet picked up again.
+    // Landed.
     frames(&mut app, 30);
     std::mem::drop(link);
     let [(at, _)] = &items(&mut app)[..] else {

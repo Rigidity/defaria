@@ -4780,10 +4780,11 @@ what they break, and mining could then do the same through
 `dropped_item::drop_item` in place of the inventory insert in
 `defaria_server::mining`.
 
-**Also provisional.** A dropped item is drawn as its icon on a small,
-unlit, turning square (placeholder art). It lasts five minutes of loaded
-time (`LIFETIME`), and a thrown one can't be picked up for 2 seconds.
-It's lit by the block and sky light where it lies, as blocks are, but
+**Also provisional.** A dropped item lies flat on the ground, a block as
+a small copy of its model and an item as its tile extruded (#460),
+turned its own way. It lasts five minutes of loaded time (`LIFETIME`),
+and is picked up only by right clicking it (#460, settled with the
+designer), so walking over items leaves them. It's lit by the block and sky light where it lies, as blocks are, but
 not by dynamic lights (a lamp in a player's hand), and it ignores the
 fog (whose falloff tinted it red).
 

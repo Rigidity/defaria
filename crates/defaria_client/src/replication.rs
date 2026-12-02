@@ -15,20 +15,27 @@
 //!
 //! A player is drawn as a box as tall and wide as its body, turned the way
 //! it looks, lower while it sneaks and lying flat, head first, while it
-//! swims fast: placeholder art. A dropped item is
-//! drawn as its icon on a small square, turning and bobbing.
+//! swims fast: placeholder art. A dropped item lies on the ground, each
+//! turned its own way: a block as a small copy of its model, an item as
+//! its tile extruded a pixel deep, lying flat, as the hand holds them
+//! (`hand::mesh`); until the block texture's tiles are built, its icon
+//! lies there flat instead. An item in a tube is its icon, small and
+//! turning.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, f32::consts::FRAC_PI_2};
 
 use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::{
-    content::ItemState,
+    content::{Content, ItemState},
     net::ServerMessage,
     player::{EYE_HEIGHT, SIZE, SNEAK_EYE_HEIGHT, SWIM},
     replication::{HandLight, Kind, Pose, SNAPSHOT_INTERVAL},
 };
 
-use crate::{lighting::lit_color, net::FromServer, session::GameState, ui::icon::ItemIcons};
+use crate::{
+    lighting::lit_color, net::FromServer, session::GameState, ui::icon::ItemIcons,
+    voxel_material::BlockTiles,
+};
 
 /// The least replicas are drawn behind the server's clock: a snapshot's
 /// time and half again, so on a steady connection the next snapshot is
@@ -69,7 +76,10 @@ impl Plugin for ReplicationPlugin {
             .init_resource::<Replicas>()
             .init_resource::<Looks>()
             .add_systems(OnExit(GameState::Playing), forget)
-            .add_systems(Update, (take_entities, play_back, light_items).chain());
+            .add_systems(
+                Update,
+                (take_entities, shape_items, play_back, light_items).chain(),
+            );
     }
 }
 
@@ -397,8 +407,11 @@ fn take_entities(
 struct Looks {
     /// Every player's figure: a box, placeholder art.
     player: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
-    /// The square every dropped item is drawn on.
+    /// The square every item in a tube is drawn on.
     item: Option<Handle<Mesh>>,
+    /// The square a dropped item's icon lies on, until it has a model
+    /// ([`shape_items`]).
+    flat: Option<Handle<Mesh>>,
     /// Each dropped item's icon, as a material, by item state.
     items: HashMap<ItemState, Handle<StandardMaterial>>,
 }
@@ -426,10 +439,19 @@ impl Looks {
             ),
             Kind::Item(item) | Kind::Carried(item) => {
                 let icon = icons?.get(item)?.clone();
-                let mesh = self
-                    .item
-                    .get_or_insert_with(|| meshes.add(Rectangle::new(ITEM_SIZE, ITEM_SIZE)))
-                    .clone();
+                let mesh = if matches!(kind, Kind::Item(_)) {
+                    self.flat.get_or_insert_with(|| {
+                        meshes.add(
+                            Mesh::from(Rectangle::new(DROPPED_SIZE, DROPPED_SIZE))
+                                .rotated_by(Quat::from_rotation_x(-FRAC_PI_2))
+                                .translated_by(Vec3::Y * 0.01),
+                        )
+                    })
+                } else {
+                    self.item
+                        .get_or_insert_with(|| meshes.add(Rectangle::new(ITEM_SIZE, ITEM_SIZE)))
+                }
+                .clone();
                 let material = self
                     .items
                     .entry(item)
@@ -453,6 +475,89 @@ impl Looks {
         }
     }
 }
+
+/// The model a dropped item lies as, made to stand on its feet: a block
+/// [`DROPPED_BLOCK_SIZE`] across, its bottom on the ground; an item
+/// [`DROPPED_SIZE`] across, lying flat. `None` until there are tiles, or
+/// for an item with nothing to draw.
+fn dropped_model(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Option<(Mesh, Image)> {
+    let (built, is_block) = crate::hand::mesh::item(content, tiles, item)?;
+    let image = built.image();
+    let mesh = if is_block {
+        built
+            .mesh
+            .scaled_by(Vec3::splat(DROPPED_BLOCK_SIZE))
+            .translated_by(Vec3::Y * DROPPED_BLOCK_SIZE / 2.0)
+    } else {
+        // Its face up, a pixel thick, resting on the ground.
+        built
+            .mesh
+            .rotated_by(Quat::from_rotation_x(-FRAC_PI_2))
+            .scaled_by(Vec3::splat(DROPPED_SIZE))
+            .translated_by(Vec3::Y * DROPPED_SIZE / 32.0)
+    };
+    Some((mesh, image))
+}
+
+/// Gives each dropped item replica its model ([`dropped_model`]) once
+/// the block texture's tiles are built, and again when they're built
+/// anew (other content, or images reloaded). One with no model keeps its
+/// icon, lying flat. Each gets a material of its own, which
+/// [`light_items`] tints.
+fn shape_items(
+    mut commands: Commands,
+    content: Res<Content>,
+    tiles: Option<Res<BlockTiles>>,
+    items: Query<(Entity, &Replica, Has<Shaped>)>,
+    mut models: Local<HashMap<ItemState, Option<(Handle<Mesh>, Handle<Image>)>>>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut images: Option<ResMut<Assets<Image>>>,
+) {
+    let Some(tiles) = tiles.filter(|tiles| !tiles.0.is_empty()) else {
+        return;
+    };
+    let anew = tiles.is_changed() || content.is_changed();
+    if anew {
+        models.clear();
+    }
+    let (Some(meshes), Some(materials), Some(images)) = (&mut meshes, &mut materials, &mut images)
+    else {
+        return;
+    };
+    for (entity, replica, shaped) in &items {
+        let Kind::Item(item) = replica.kind else {
+            continue;
+        };
+        if shaped && !anew {
+            continue;
+        }
+        let model = models.entry(item).or_insert_with(|| {
+            dropped_model(&content, &tiles.0, item)
+                .map(|(mesh, image)| (meshes.add(mesh), images.add(image)))
+        });
+        let mut replica = commands.entity(entity);
+        replica.insert(Shaped);
+        if let Some((mesh, image)) = model {
+            replica.insert((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    base_color_texture: Some(image.clone()),
+                    alpha_mode: AlphaMode::Mask(0.5),
+                    unlit: true,
+                    // As the icons': the fog tints StandardMaterial red
+                    // up close.
+                    fog_enabled: false,
+                    ..default()
+                })),
+            ));
+        }
+    }
+}
+
+/// A dropped item replica that's been given its model, if it has one.
+#[derive(Component, Debug, Default)]
+struct Shaped;
 
 /// Lights each dropped item by the light where it lies, as the chunk
 /// shader lights blocks: the brighter of the sky light, coloured by the
@@ -488,15 +593,17 @@ fn light_items(
     }
 }
 
-/// How big a dropped item is drawn, in blocks.
+/// How big an item in a tube is drawn, in blocks, before
+/// [`CARRIED_SCALE`].
 const ITEM_SIZE: f32 = 0.4;
+/// How big a dropped item lying flat is across, in blocks, and a dropped
+/// block, as wide and tall as the item's box.
+const DROPPED_SIZE: f32 = 0.4;
+const DROPPED_BLOCK_SIZE: f32 = defaria_core::dropped_item::SIZE as f32;
 /// How big an item in a tube is drawn, against a dropped one.
 const CARRIED_SCALE: f32 = 0.7;
 /// How fast a dropped item turns, in radians a second.
 const ITEM_TURN: f64 = 1.5;
-/// How far a dropped item bobs up and down, in blocks, and how fast, in
-/// radians a second.
-const ITEM_BOB: (f64, f64) = (0.05, 2.0);
 
 /// The pose a replica is drawn in this frame, between its snapshots:
 /// where its feet are, and whether it's crouched or swimming, for what
@@ -541,18 +648,16 @@ fn play_back(
 /// Where a replica's figure is drawn at `time`: for a player, its body's
 /// middle, turned with its look and lowered as much as its eyes are while
 /// it sneaks, or lying flat along its look while it swims fast; for a
-/// dropped item, a little above where it lies, bobbing
+/// dropped item, where it lies, turned its own way
 /// and turning; for an item in a tube, where it is, smaller.
 fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
     match kind {
         Kind::Item(_) => {
-            // Each its own way round, so a floor of them doesn't turn in
-            // step.
-            let time = time + (id % 997) as f64 * 0.37;
-            let bob = ITEM_BOB.0 * (1.0 + (time * ITEM_BOB.1).sin());
-            let middle = pose.feet + bevy::math::DVec3::Y * (ITEM_SIZE as f64 / 2.0 + bob);
-            Transform::from_translation(middle.as_vec3())
-                .with_rotation(Quat::from_rotation_y((time * ITEM_TURN) as f32))
+            // Lying where it is, each its own way round, so a floor of
+            // them doesn't line up.
+            let turn = (id % 997) as f32 * 2.399;
+            Transform::from_translation(pose.feet.as_vec3())
+                .with_rotation(Quat::from_rotation_y(turn))
         }
         Kind::Carried(_) => {
             // At the middle of the tube, turning slowly, each its own way

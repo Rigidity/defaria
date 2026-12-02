@@ -104,7 +104,8 @@ mod tests {
         }
     }
 
-    const STEPS: [UseStep; 7] = [
+    const STEPS: [UseStep; 8] = [
+        UseStep::PickUp,
         UseStep::Wrench,
         UseStep::Container,
         UseStep::Block,

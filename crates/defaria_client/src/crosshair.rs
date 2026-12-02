@@ -1,7 +1,8 @@
 //! The crosshair in the middle of the screen (hidden while a screen is
 //! open), and an outline around the block it targets (see `block_edit`):
 //! around its shape as one, even where it's made of several boxes (see
-//! `outline`).
+//! `outline`). A dropped item in front of the block is outlined instead
+//! (`item_target`).
 
 mod outline;
 
@@ -60,9 +61,10 @@ fn outline_target(
     player: Option<Single<(&Hotbar, &ActiveSlot), With<LocalPlayer>>>,
     content: Res<Content>,
     voxels: Voxels,
+    item: Option<Res<crate::item_target::TargetedItem>>,
 ) {
     let camera = eyes.transform();
-    if cursor.grab_mode == CursorGrabMode::None {
+    if cursor.grab_mode == CursorGrabMode::None || item.is_some_and(|item| item.0.is_some()) {
         return;
     }
     let at_fluid = player.is_some_and(|player| {

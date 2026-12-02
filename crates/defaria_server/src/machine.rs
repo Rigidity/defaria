@@ -175,7 +175,6 @@ pub fn spill_broken_machines(
                 stack.clone(),
                 at,
                 bevy::math::DVec3::ZERO,
-                0.0,
             );
         }
     }

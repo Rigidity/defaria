@@ -11,8 +11,8 @@
 //! What a use does is decided in one place, the order of [`UseStep`]:
 //! each step runs only while the use is unclaimed, and claims it
 //! ([`UseAction::claim`]) if it's the step's, so nothing after it acts on
-//! it too. In order, the wrench (an item's action, in
-//! hand), a fluid container in hand, a block's script's `on_use`, a
+//! it too. In order, picking up the dropped item under the crosshair,
+//! the wrench (an item's action, in hand), a fluid container in hand, a block's script's `on_use`, a
 //! machine's screen, an item's script's `on_use`, eating the food in
 //! hand, and last placing the block in hand.
 //!
@@ -35,6 +35,7 @@ impl Plugin for UseActionPlugin {
                 // checked as the step comes up, so none runs after a claim.
                 (
                     UseStep::Input,
+                    UseStep::PickUp.run_if(pending),
                     UseStep::Wrench.run_if(pending),
                     UseStep::Container.run_if(pending),
                     UseStep::Block.run_if(pending),
@@ -59,6 +60,9 @@ pub struct UseSystems;
 pub enum UseStep {
     /// Right click becomes a [`Use`] (`input::using`).
     Input,
+    /// The dropped item under the crosshair, in front of any block, is
+    /// picked up (`dropped_item`; see [`crate::dropped_item`]).
+    PickUp,
     /// The wrench in hand (`wrench`): every use with it in hand is its.
     Wrench,
     /// A fluid container in hand (`fluid_container`).
