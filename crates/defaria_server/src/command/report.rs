@@ -11,7 +11,7 @@ use crate::{
 };
 use defaria_core::{
     content::Content,
-    streaming::StreamingSettings,
+    streaming::{Reach, StreamingSettings},
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
 
@@ -42,23 +42,28 @@ impl FluidRegion {
                 (chunks, Some((min, max)))
             }
             Self::Window(player) => {
-                let loaders: Vec<(IVec3, Option<Entity>)> = world
+                let settings = world.resource::<StreamingSettings>().clone();
+                let loaders: Vec<(IVec3, Option<Entity>, Reach)> = world
                     .query::<(&GlobalTransform, Option<&ChildOf>, &ChunkLoader)>()
                     .iter(world)
                     .filter(|(_, _, loader)| loader.reach.is_none())
-                    .map(|(transform, parent, _)| {
-                        (loader_chunk(transform), parent.map(ChildOf::parent))
+                    .map(|(transform, parent, loader)| {
+                        let parent = parent.map(ChildOf::parent);
+                        (
+                            loader_chunk(transform),
+                            parent,
+                            loader.reach_with(&settings),
+                        )
                     })
                     .collect();
-                let center = loaders
+                let (center, reach) = loaders
                     .iter()
-                    .find(|(_, parent)| player.is_some() && *parent == player)
+                    .find(|(_, parent, _)| player.is_some() && *parent == player)
                     .or(loaders.first())
-                    .map(|(center, _)| *center)
-                    .unwrap_or_default();
+                    .map(|(center, _, reach)| (*center, *reach))
+                    .unwrap_or((IVec3::ZERO, settings.reach()));
                 // The box around the camera, not the land beyond it, which
                 // is loaded wherever it is and so compares badly.
-                let reach = world.resource::<StreamingSettings>().reach();
                 (reach.window(center).collect(), None)
             }
         }

@@ -5242,3 +5242,33 @@ each chunk.
 
 **When to revisit.** When caves open to the surface get big, or cliffs
 show gaps at their feet.
+
+## The box around a player widens underground (2026-12-02)
+
+**Context.** Below the land only the box of chunks around the player is
+loaded (`StreamingSettings::radius`, 4 chunks), and underground the fog
+closes in to it: about 25 blocks sideways, so a cavern's far side, or a
+tunnel a little way on, was lost in the fog.
+
+**Decision.** While a player's eyes are underground (no sky light there,
+`light::underground`, the fog's own rule), the server widens their box
+sideways to `StreamingSettings::underground` (8 chunks; the fog then
+reaches about 90 blocks), and narrows it again once the eyes have been
+under the sky for five seconds
+(`defaria_server::streaming::underground`), so walking in and out of a
+cave's mouth doesn't load and unload the ring between each time. Up and
+down it stays as it was. The client sizes the underground fog by the
+same setting.
+
+**What's wrong with it.** Going underground loads about four times the
+chunks around the player at once, nearest first, while the fog closes in
+and opens as they come; and the wider box is rock as much as cave. The
+client sizes the fog from its own copy of the settings, so a server with
+another `underground` than the client's makes the fog the wrong size.
+
+**What should replace it.** Loading the caves themselves (what's open
+around the player) rather than a box of rock; and the server telling the
+client the box it loads.
+
+**When to revisit.** If going underground hitches, or caves get bigger
+than the box.

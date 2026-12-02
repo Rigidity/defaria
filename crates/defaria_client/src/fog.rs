@@ -79,9 +79,6 @@ pub const OPEN_SECONDS: f32 = 0.6;
 /// How quickly the fog closes in and darkens underground, and opens up
 /// again out of it: the time constant, in seconds.
 pub const UNDER_SECONDS: f32 = 0.4;
-/// How far up through a fluid the eyes are in the fog looks for what's
-/// over it, in blocks.
-const MAX_FLUID_DEPTH: usize = 256;
 /// The fog counts as having reached its size within this fraction of it,
 /// and snaps there.
 const SNAP: f32 = 0.002;
@@ -172,10 +169,11 @@ impl FogShape {
         let levels = settings.drawn_levels();
         if underground && settings.surface > 0 {
             // The box, without the chunk to spare: underground the player
-            // moves slowly enough for the chunks to keep up, and the box is
-            // small.
+            // moves slowly enough for the chunks to keep up. The server
+            // widens it there (`StreamingSettings::underground`).
+            let radius = settings.reach_underground().radius;
             return Self {
-                sideways: (settings.radius as f32 - 1.0 - SQRT_2).max(1.0) * size,
+                sideways: (radius as f32 - 1.0 - SQRT_2).max(1.0) * size,
                 up: (*levels.end() as f32).max(1.0) * size,
                 down: (-*levels.start() as f32).max(1.0) * size,
             };
@@ -307,8 +305,15 @@ impl LoadedAround {
     /// chunks of `around`'s column; a point `d` blocks from the middle of
     /// that is in a column at most `d + 8√2` blocks (half a chunk's
     /// diagonal) from it.
-    /// With `land_only`, how far the land is, by `land`.
+    /// With `land_only`, how far the land is, by `land`. The box is
+    /// around the player's level, so its word holds only with the camera
+    /// within a level of `around` (after a jump up or down, nothing's
+    /// known yet); the land is loaded whatever its height.
     pub fn reach(&self, camera: Vec3, land_only: bool) -> f32 {
+        let level = ChunkCoord::split(camera.floor().as_ivec3()).0.0.y;
+        if !land_only && (level - self.around.y).abs() > 1 {
+            return f32::NEG_INFINITY;
+        }
         let size = CHUNK_SIZE as f32;
         let middle = (self.around.xz().as_vec2() + 0.5) * size;
         let radius = if land_only { self.land } else { self.radius };
@@ -442,24 +447,17 @@ fn follow_the_drawn_world(
     let Some(camera) = camera.iter().next() else {
         return;
     };
-    // Underground: no sky light where the eyes are (once it's lit), nor,
-    // in a fluid, anywhere up through it or just over it. The sea dims the
-    // sky light it's under, but it's still under the sky (and a block
-    // floating over it is lit around), where a flooded cave isn't.
+    // Underground: no sky light where the eyes are (see
+    // `light::underground`).
     let sky_at = |pos: IVec3| {
         let (coord, local) = ChunkCoord::split(pos);
         let light = map.get(coord).and_then(|entity| lights.get(entity).ok())?;
         Some(light.at(local).get(SKY))
     };
-    let mut eyes = camera.translation().floor().as_ivec3();
-    let mut underground = sky_at(eyes) == Some(0);
-    for _ in 0..MAX_FLUID_DEPTH {
-        if !underground || fluids.voxel(eyes).is_none() {
-            break;
-        }
-        eyes.y += 1;
-        underground = sky_at(eyes) == Some(0);
-    }
+    let underground =
+        defaria_core::light::underground(camera.translation().floor().as_ivec3(), sky_at, |pos| {
+            fluids.voxel(pos).is_some()
+        });
     let under = if underground { 1.0 } else { 0.0 };
     fog.under += (under - fog.under) * (1.0 - (-time.delta_secs() / UNDER_SECONDS).exp());
     if (fog.under - under).abs() < SNAP {
@@ -521,6 +519,10 @@ fn follow_the_drawn_world(
         let sent = (loaded.reach(camera, land_only) / fog.shape.sideways).min(1.0);
         undrawn_reach(camera, &fog.shape, undrawn).min(sent)
     };
+    // The eyes' own chunk not here (a jump, as it loads): nothing around
+    // is known.
+    let eyes = ChunkCoord::split(camera.floor().as_ivec3()).0;
+    let reach = if map.get(eyes).is_some() { reach } else { 0.0 };
     fog.approach(reach.max(MIN_SCALE), time.delta_secs());
 }
 
@@ -728,6 +730,12 @@ mod tests {
         }
         // Past it, nothing.
         assert!(loaded.reach(Vec3::new(56.0 + 6.0 * size, 0.0, -24.0), false) < 0.0);
+        // Up or down more than a level, the box's word doesn't hold; the
+        // land's does.
+        let below = Vec3::new(56.0, -2.0 * size, -24.0);
+        assert_eq!(loaded.reach(below, false), f32::NEG_INFINITY);
+        assert!(loaded.reach(below, true) > 0.0);
+        assert!(loaded.reach(Vec3::new(56.0, -size, -24.0), false) > 0.0);
     }
 
     /// Crossing into the next chunk keeps the word on the last one until
@@ -889,12 +897,21 @@ mod tests {
         let settings = StreamingSettings {
             surface: 10,
             far: 0,
+            underground: 7,
             ..settings()
         };
         let (open, closed) = (FogShape::new(&settings), FogShape::of(&settings, true));
         assert!(closed.sideways < open.sideways && closed.up < open.up);
         let size = CHUNK_SIZE as f32;
-        assert_eq!(closed.sideways, (6.0 - 1.0 - SQRT_2) * size);
+        // The box the server widens underground.
+        assert_eq!(closed.sideways, (7.0 - 1.0 - SQRT_2) * size);
+        // Never narrower than the box above ground.
+        let narrow = StreamingSettings {
+            underground: 2,
+            ..settings.clone()
+        };
+        let narrow = FogShape::of(&narrow, true).sideways;
+        assert_eq!(narrow, (6.0 - 1.0 - SQRT_2) * size);
         assert_eq!((closed.up, closed.down), (3.0 * size, 4.0 * size));
         let (mut app, view) = fog_app(settings.clone());
         app.insert_resource(all_loaded(&settings));
@@ -1167,6 +1184,21 @@ mod tests {
         (app, view)
     }
 
+    /// With the camera's own chunk not loaded (just after a jump), the fog
+    /// closes in, whatever the server last said.
+    #[test]
+    fn without_the_cameras_chunk_the_fog_closes_in() {
+        let (mut app, view) = opened(&settings());
+        let eyes = app.world().get::<ChildOf>(view).unwrap().parent();
+        app.world_mut()
+            .get_mut::<Transform>(eyes)
+            .unwrap()
+            .translation
+            .y += 300.0;
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().scale, MIN_SCALE);
+    }
+
     /// Moving on faster than the world loads: three chunks east, nothing
     /// there is drawn, and the fog closes in.
     #[test]
@@ -1262,6 +1294,8 @@ mod tests {
         let mut loaded = LoadedLand::default();
         loaded.hear(IVec3::ZERO, 3.0, 3.0, false);
         app.insert_resource(loaded);
+        // The camera's own chunk, drawn; one beside it not.
+        draw(&mut app, [IVec3::ZERO]);
         insert_chunk(&mut app, IVec3::new(1, 0, 0), Chunk::filled(block("stone")));
         for _ in 0..600 {
             app.update();

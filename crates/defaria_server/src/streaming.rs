@@ -46,6 +46,7 @@
 //! they keep for them elsewhere, such as the fluid a network's pipes hold.
 
 mod bands;
+pub mod underground;
 
 use std::sync::Arc;
 
@@ -103,7 +104,9 @@ impl Plugin for StreamingPlugin {
                 // After edits and meshing, so this frame's edits are marked
                 // before their chunks can unload.
                 (
-                    (plan_chunks, plan_saves).chain().before(BeforeChunkSave),
+                    (plan_chunks.in_set(PlanChunks), plan_saves)
+                        .chain()
+                        .before(BeforeChunkSave),
                     (
                         mark_edited_chunks,
                         unload_chunks.in_set(UnloadChunks),
@@ -225,6 +228,9 @@ pub struct ChunkLoader {
     /// Whether what it loads is drawn, so streaming isn't settled until
     /// it's all loaded.
     pub drawn: bool,
+    /// Whether a player's loader is underground, where its box widens to
+    /// [`StreamingSettings::underground`] (see `underground`).
+    pub underground: bool,
 }
 
 impl Default for ChunkLoader {
@@ -233,6 +239,7 @@ impl Default for ChunkLoader {
         Self {
             reach: None,
             drawn: true,
+            underground: false,
         }
     }
 }
@@ -243,6 +250,16 @@ impl ChunkLoader {
         Self {
             reach: Some(reach),
             drawn: false,
+            underground: false,
+        }
+    }
+
+    /// What it loads with `settings`: its own reach, or a player's.
+    pub fn reach_with(&self, settings: &StreamingSettings) -> Reach {
+        match (self.reach, self.underground) {
+            (Some(reach), _) => reach,
+            (None, false) => settings.reach(),
+            (None, true) => settings.reach_underground(),
         }
     }
 }
@@ -724,6 +741,10 @@ fn mark_edited_chunks(
     }
 }
 
+/// Where the chunks loaders want are worked out, in [`Update`].
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PlanChunks;
+
 /// Works out which chunks to load, when a loader has moved to another
 /// chunk (or come, gone or changed its reach), or where the land is
 /// around one has come in, and asks where the land is in the columns
@@ -739,7 +760,7 @@ fn plan_chunks(
         .iter()
         .map(|(transform, loader)| Center {
             chunk: loader_chunk(transform),
-            reach: loader.reach.unwrap_or_else(|| settings.reach()),
+            reach: loader.reach_with(&settings),
             drawn: loader.drawn,
         })
         .collect();

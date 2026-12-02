@@ -12,12 +12,24 @@ use defaria_client::{
 };
 use defaria_core::{
     content::BlockState,
-    streaming::StreamingSettings,
+    streaming::{Reach, StreamingSettings},
     world::{AwaitingNeighbours, CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
-use defaria_server::streaming::Chunks;
+use defaria_server::streaming::{ChunkLoader, Chunks};
 
 use crate::headless::{Script, run_more, runner::ScriptRunner, server, test_game};
+
+/// What the player's loader reaches on the server: wider underground.
+fn players_reach(app: &mut App) -> Reach {
+    let settings = app.world().resource::<StreamingSettings>().clone();
+    let server = server(app);
+    let mut loaders = server.query::<&ChunkLoader>();
+    let loader = loaders
+        .iter(server)
+        .find(|loader| loader.reach.is_none())
+        .expect("the player's loader");
+    loader.reach_with(&settings)
+}
 
 /// Chunks the server loads around the camera (its land, and the box but
 /// for its edge), in columns inside the fog,
@@ -26,7 +38,6 @@ use crate::headless::{Script, run_more, runner::ScriptRunner, server, test_game}
 /// Under the sky, with the eyes out of the land, but for chunks under the
 /// land too, which can't be seen from there.
 fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
-    let settings = app.world().resource::<StreamingSettings>().clone();
     let camera = app
         .world_mut()
         .query_filtered::<&GlobalTransform, With<EyeView>>()
@@ -36,9 +47,10 @@ fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
     let fog = *app.world().resource::<ChunkFog>();
     let end = fog.scale * fog.shape.sideways;
     let center = ChunkCoord::split(camera.floor().as_ivec3()).0.0;
+    let reach = players_reach(app);
     let window = server(app)
         .resource::<Chunks>()
-        .player_window(settings.reach(), center);
+        .player_window(reach, center);
     let wanted: bevy::platform::collections::HashSet<IVec3> = window.iter().copied().collect();
     let size = CHUNK_SIZE as f32;
     let world = app.world();
@@ -56,7 +68,7 @@ fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
         // in the land's bands.
         .filter(|&chunk| {
             let offset = chunk - center;
-            !settings.reaches(offset, 0) || settings.reaches(offset, -2)
+            !reach.reaches(offset, 0) || reach.reaches(offset, -2)
         })
         .filter(|&chunk| !(above_the_land && under_the_land(chunk)))
         .filter(|chunk| {
@@ -234,6 +246,40 @@ fn the_fog_stays_open_bobbing_across_a_chunk_top() {
     }
     let scales = run_checking(&mut app, &script);
     assert_stays_open(&scales);
+}
+
+/// Underground, the server widens the box around the player, and the
+/// fog opens out to it once it has loaded, with nothing missing inside;
+/// back under the sky, the box narrows again after a while.
+#[test]
+fn underground_the_box_widens_and_the_fog_with_it() {
+    let mut app = test_game(Script::parse("wait 1\n").unwrap());
+    let settings = StreamingSettings {
+        far: 0,
+        underground: 7,
+        ..StreamingSettings::out_to(8)
+    };
+    assert!(settings.radius < settings.underground);
+    app.insert_resource(settings.clone());
+    run_more(&mut app, "camera 8.5 90 8.5 0 0\nsettle\n");
+    assert_eq!(players_reach(&mut app), settings.reach());
+    // Deep in the rock: it closes in to the wider box, then opens as it
+    // comes, never over a gap.
+    let scales = run_checking(&mut app, "camera 8.5 -60 8.5 0 0\nsettle\nwait 120\n");
+    assert_eq!(players_reach(&mut app), settings.reach_underground());
+    let fog = *app.world().resource::<ChunkFog>();
+    assert_eq!(fog.under, 1.0);
+    assert_eq!(fog.shape, FogShape::of(&settings, true));
+    assert_eq!(*scales.last().unwrap(), 1.0, "{fog:?}");
+    // The wider box is the client's: a chunk six columns off.
+    let far_off = ChunkCoord::split(IVec3::new(8 + 6 * 16, -60, 8)).0;
+    assert!(app.world().resource::<ChunkMap>().get(far_off).is_some());
+    // Out under the sky again, it narrows once it's been there a while.
+    run_checking(&mut app, "camera 8.5 90 8.5 0 0\nsettle\n");
+    assert_eq!(players_reach(&mut app), settings.reach_underground());
+    let frames = (defaria_server::streaming::underground::LINGER_SECONDS * 60.0) as usize;
+    run_checking(&mut app, &format!("wait {}\n", frames + 30));
+    assert_eq!(players_reach(&mut app), settings.reach());
 }
 
 /// With distant land, a jump past it closes the fog in until the new

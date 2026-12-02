@@ -39,7 +39,7 @@ use defaria_core::{
     player::{Look, MovedByInputs, player},
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
-    streaming::{StreamingSettings, StreamingStatus},
+    streaming::{Reach, StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, Use, UseAction, UseStep},
     world::{Chunk, ChunkCoord, ChunkMap, Voxels},
 };
@@ -174,6 +174,9 @@ pub struct Connection {
     loaded_stale: bool,
     /// The chunk the player's range was last worked out around.
     center: Option<IVec3>,
+    /// What its loader reached then: wider underground (see
+    /// `streaming::underground`).
+    reach: Option<Reach>,
     /// Chunks in range held back while the network is behind with the
     /// client's chunks (its link's `Backlog`), nearest first.
     waiting: Vec<IVec3>,
@@ -202,6 +205,7 @@ impl Connection {
             land_unknown: HashSet::new(),
             loaded_stale: true,
             center: None,
+            reach: None,
             waiting: Vec::new(),
             paused: false,
             uses: default(),
@@ -613,20 +617,24 @@ fn send_chunks(
     >,
     added: Query<&ChunkCoord, Added<Chunk>>,
     mut unloaded: MessageReader<ChunkUnloaded>,
-    loaders: Query<(&GlobalTransform, &ChildOf), With<ChunkLoader>>,
+    loaders: Query<(&GlobalTransform, &ChildOf, &ChunkLoader)>,
     mut connections: Query<&mut Connection>,
 ) {
     let unloaded: Vec<IVec3> = unloaded.read().map(|unloaded| unloaded.0.0).collect();
     let added: Vec<IVec3> = added.iter().map(|coord| coord.0).collect();
-    let (reach, margin) = (settings.reach(), settings.unload_margin);
-    for (transform, parent) in &loaders {
+    let margin = settings.unload_margin;
+    for (transform, parent, loader) in &loaders {
         let Ok(mut connection) = connections.get_mut(parent.parent()) else {
             continue;
         };
         let connection = &mut *connection;
         let center = loader_chunk(transform);
-        let moved = connection.center != Some(center);
+        let reach = loader.reach_with(&settings);
+        // Moved, or its reach changed (wider underground): the whole range
+        // is worked out again.
+        let moved = connection.center != Some(center) || connection.reach != Some(reach);
         connection.center = Some(center);
+        connection.reach = Some(reach);
         let send = |connection: &mut Connection, message| connection.link.send(message);
         // Gone, or (once it's moved) out of range past the margin: dropped.
         let mut dropped: Vec<IVec3> = unloaded
@@ -957,7 +965,8 @@ pub(crate) fn send_status(
         {
             connection.loaded_stale = false;
             let sent = &connection.sent;
-            let complete = chunks.player_complete(settings.reach(), center, |c| sent.contains(&c));
+            let reach = connection.reach.unwrap_or_else(|| settings.reach());
+            let complete = chunks.player_complete(reach, center, |c| sent.contains(&c));
             let loaded = LoadedWord {
                 around: center,
                 complete,

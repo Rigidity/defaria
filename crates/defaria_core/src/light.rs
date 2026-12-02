@@ -142,6 +142,34 @@ pub fn part_full_dim(filter: u8, amount: u16, room: u16) -> u8 {
     ((2 * filter * amount + room) / (2 * room)) as u8
 }
 
+/// How far up through a fluid the eyes are in [`underground`] looks for
+/// what's over it, in blocks.
+const MAX_FLUID_DEPTH: usize = 256;
+
+/// Whether eyes at `eyes` are underground: no sky light there (once it's
+/// lit: `sky_at` is `None` where the light isn't known), nor, in a fluid
+/// (`in_fluid`), anywhere up through it or just over it. The sea dims the
+/// sky light it's under, but it's still under the sky (and a block
+/// floating over it is lit around), where a flooded cave isn't. The fog
+/// closes in to the box of chunks around the player there, and the server
+/// widens that box.
+pub fn underground(
+    eyes: IVec3,
+    sky_at: impl Fn(IVec3) -> Option<u8>,
+    in_fluid: impl Fn(IVec3) -> bool,
+) -> bool {
+    let mut eyes = eyes;
+    let mut underground = sky_at(eyes) == Some(0);
+    for _ in 0..MAX_FLUID_DEPTH {
+        if !underground || !in_fluid(eyes) {
+            break;
+        }
+        eyes.y += 1;
+        underground = sky_at(eyes) == Some(0);
+    }
+    underground
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +182,21 @@ mod tests {
         assert_eq!((light.sky(), light.block()), (15, [1, 9, 3]));
         light.set(SKY, 0);
         assert_eq!(light, Light::new(0, [1, 9, 3]));
+    }
+
+    /// Underground where no sky light reaches the eyes, but not where it
+    /// isn't known yet, nor under a fluid with sky light over it.
+    #[test]
+    fn underground_is_where_no_sky_reaches_the_eyes() {
+        let lit = |pos: IVec3| Some(if pos.y >= 10 { 15 } else { 0 });
+        let dry = |_: IVec3| false;
+        assert!(underground(IVec3::new(0, 5, 0), lit, dry));
+        assert!(!underground(IVec3::new(0, 12, 0), lit, dry));
+        assert!(!underground(IVec3::ZERO, |_| None, dry));
+        // Water up to y 9, dark through it: lit just over it.
+        let water = |pos: IVec3| pos.y < 10;
+        assert!(!underground(IVec3::new(0, 5, 0), lit, water));
+        // A flooded cave: dark over the water too.
+        assert!(underground(IVec3::new(0, 5, 0), |_| Some(0), water));
     }
 }

@@ -174,6 +174,7 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::hazard::HazardPlugin)
             .add_plugins(defaria_server::catch_up::CatchUpPlugin)
             .add_plugins(defaria_server::simulation::SimulationPlugin)
+            .add_plugins(defaria_server::streaming::underground::UndergroundPlugin)
             .add_plugins(defaria_server::durability::DurabilityPlugin)
             .add_plugins(defaria_server::recipe_knowledge::RecipeKnowledgePlugin)
             .add_plugins(defaria_server::weather::WeatherPlugin)
