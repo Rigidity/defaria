@@ -2660,7 +2660,8 @@ a block of water moves it a sixteen-millionth of a block). Fluid below
 where the sea stands, anywhere from its level now to `sea.level`, rises
 to it, and fluid above falls to it, so the sea in voxels stays where it
 was generated however its level moves, and a cut breached from it fills
-to its level now.
+to its level now. Where the start is under the sea, players start on the
+nearest land above `sea.level` instead.
 
 ### Placing features
 

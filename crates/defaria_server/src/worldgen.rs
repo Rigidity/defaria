@@ -319,6 +319,34 @@ impl Terrain {
         self.column_at(x, z).top
     }
 
+    /// Whether the column at `(x, z)` is dry land: its highest top above
+    /// the sea's level, not the shore level with it.
+    pub fn dry(&self, x: i32, z: i32) -> bool {
+        self.top(x, z) > self.blocks.sea.level
+    }
+
+    /// The dry column ([`Terrain::dry`]) nearest `at`, by straight-line
+    /// distance, within `reach` columns along each axis: `at` itself if
+    /// it's dry. Ties go to the first in a fixed order, so it's the same
+    /// every time. `None` if there's only sea that far.
+    pub fn nearest_dry(&self, at: IVec2, reach: i32) -> Option<IVec2> {
+        let mut best: Option<(i64, IVec2)> = None;
+        for ring in 0..=reach {
+            // Nothing on this ring or beyond is nearer than `ring`.
+            if best.is_some_and(|(d, _)| d < i64::from(ring) * i64::from(ring)) {
+                break;
+            }
+            for offset in ring_offsets(ring) {
+                let column = at + offset;
+                let d = i64::from(offset.x).pow(2) + i64::from(offset.y).pow(2);
+                if best.is_none_or(|(best, _)| d < best) && self.dry(column.x, column.y) {
+                    best = Some((d, column));
+                }
+            }
+        }
+        best.map(|(_, column)| column)
+    }
+
     /// The height trees and structures stand on in the column at
     /// `(x, z)`, if they can: see [`Column::top_height`].
     fn top_height(&self, x: i32, z: i32) -> Option<i32> {
@@ -1273,6 +1301,16 @@ pub mod testing {
             )
             .unwrap();
     }
+}
+
+/// The offsets of the columns on the square ring `ring` columns out from
+/// a column (the column itself for 0), in a fixed order.
+fn ring_offsets(ring: i32) -> impl Iterator<Item = IVec2> {
+    (-ring..=ring).flat_map(move |x| {
+        (-ring..=ring)
+            .filter(move |&z| x.abs() == ring || z.abs() == ring)
+            .map(move |z| IVec2::new(x, z))
+    })
 }
 
 #[cfg(test)]
