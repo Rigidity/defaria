@@ -248,6 +248,10 @@ pub fn list_worlds(worlds: &Path) -> Vec<SavedWorld> {
         .flatten()
         .filter_map(|entry| {
             let folder = entry.path();
+            // One being deleted.
+            if entry.file_name().to_string_lossy().starts_with(DELETING) {
+                return None;
+            }
             let path = folder.join(WORLD_FILE);
             let text = std::fs::read_to_string(&path).ok()?;
             let info: WorldInfo = json5::from_str(&text).ok()?;
@@ -317,7 +321,33 @@ pub fn delete_world(worlds: &Path, folder: &Path) -> Result<(), String> {
     if !real.join(WORLD_FILE).is_file() {
         return Err(format!("{shown} isn't a world (it has no {WORLD_FILE})"));
     }
-    std::fs::remove_dir_all(&real).map_err(|error| format!("can't delete {shown}: {error}"))
+    // Out of the list in one step, so a delete stopped partway (a file
+    // held open) leaves no half a world there, and is finished next time.
+    let name = real
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let doomed = worlds.join(format!("{DELETING}{}", name.unwrap_or_default()));
+    std::fs::rename(&real, &doomed).map_err(|error| format!("can't delete {shown}: {error}"))?;
+    let removed = std::fs::remove_dir_all(&doomed);
+    clear_deleted(&worlds);
+    removed.map_err(|error| format!("can't delete all of {shown}: {error}"))
+}
+
+/// What a world's folder is renamed to start with while it's deleted.
+const DELETING: &str = ".deleting-";
+
+/// Finishes deleting worlds a delete left partway.
+fn clear_deleted(worlds: &Path) {
+    let Ok(entries) = std::fs::read_dir(worlds) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let deleting = entry.file_name().to_string_lossy().starts_with(DELETING);
+        let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if deleting && folder {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// The seed a new world's seed field means: a number as it is, other
@@ -442,8 +472,17 @@ mod tests {
         std::fs::create_dir_all(doomed.join("region")).unwrap();
         std::fs::write(doomed.join("region/r.0.0.0"), "chunks").unwrap();
 
+        // A delete stopped partway is out of the list, and finished by
+        // the next.
+        let stopped = worlds.join(format!("{DELETING}Old"));
+        std::fs::create_dir_all(stopped.join("region")).unwrap();
+        std::fs::write(stopped.join(WORLD_FILE), "{ format: 1, seed: 5 }").unwrap();
+        assert_eq!(list_worlds(&worlds).len(), 3);
+
         delete_world(&worlds, &doomed).unwrap();
         assert!(!doomed.exists());
+        assert!(!stopped.exists());
+        assert!(!worlds.join(format!("{DELETING}Doomed")).exists());
         assert!(kept.join(WORLD_FILE).is_file());
         assert!(prefix.join(WORLD_FILE).is_file());
         assert!(data.join("identity.pem").is_file());
