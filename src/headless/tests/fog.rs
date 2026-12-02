@@ -183,12 +183,23 @@ fn a_jump_past_the_distant_land_closes_the_fog() {
         scales[..3].iter().all(|&s| s < 1.0),
         "it stayed open over the new place: {scales:?}"
     );
+    // Settled, with the last of the distant land's tiles meshing: the fog
+    // opens out to it once they're drawn.
+    let mut frames = 0;
+    while !app.world().resource::<ChunkFog>().far && frames < 600 {
+        run_more(&mut app, "wait 1\n");
+        frames += 1;
+    }
+    run_more(&mut app, "settle\n");
     let fog = *app.world().resource::<ChunkFog>();
     // What the fog went by, if it didn't open out to the distant land.
     let loaded = *app.world().resource::<defaria_client::fog::LoadedLand>();
     let meshing = app
         .world_mut()
-        .query::<&defaria_client::far::FarMeshTask>()
+        .query_filtered::<(), (
+            With<defaria_client::far::FarTile>,
+            Without<defaria_client::far::FarPieces>,
+        )>()
         .iter(app.world())
         .count();
     let mut far_lands = server(&mut app).query::<&defaria_server::far::FarLand>();
@@ -197,7 +208,7 @@ fn a_jump_past_the_distant_land_closes_the_fog() {
         .iter(server)
         .map(|far| (far.done(), far.levels()))
         .collect();
-    let why = format!("{fog:?}, {loaded:?}, {meshing} tiles meshing, server's {far:?}");
+    let why = format!("{fog:?}, {loaded:?}, {meshing} tiles not drawn yet, server's {far:?}");
     assert_eq!(fog.scale, 1.0, "{why}");
     assert_eq!(fog.shape, FogShape::new(&settings), "{why}");
 }

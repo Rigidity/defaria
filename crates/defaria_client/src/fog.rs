@@ -40,7 +40,7 @@ use std::f32::consts::SQRT_2;
 use bevy::{pbr::FogFalloff, prelude::*};
 
 use crate::{
-    far::{FarLevels, FarMeshTask},
+    far::{FarLevels, FarPieces, FarTile},
     fly_camera::EyeView,
     meshing::Meshed,
     net::FromServer,
@@ -404,7 +404,8 @@ fn follow_the_drawn_world(
     map: Res<ChunkMap>,
     undrawn: Query<(&ChunkCoord, &Chunk), (Without<Meshed>, Without<AwaitingNeighbours>)>,
     loaded: Res<LoadedLand>,
-    far_meshing: Query<(), With<FarMeshTask>>,
+    // Distant land not drawn yet: tiles never meshed.
+    far_unmeshed: Query<(), (With<FarTile>, Without<FarPieces>)>,
     time: Res<Time>,
     lights: Query<&ChunkLight>,
     fluids: FluidView,
@@ -445,13 +446,13 @@ fn follow_the_drawn_world(
     // Out to the distant land once it has all come, and to the chunks
     // till then: the fog's least is a share of the chunks' reach, so it
     // closes in on the camera while the chunks load.
-    // It opens out once the distant land's tiles are drawn too, then stays
-    // out while new ones mesh at its edge. (Going underground, it eases in
+    // It opens out once the distant land's tiles have all been drawn too,
+    // then stays out while new ones mesh at its edge. (Going underground, it eases in
     // from the distant land, as from the chunks.)
     let far = loaded.far_around(camera)
         && settings.far > 0
         && settings.surface > 0
-        && (fog.far || far_meshing.is_empty());
+        && (fog.far || far_unmeshed.is_empty());
     let open = match far {
         true => FogShape::new(settings),
         false => FogShape::new(&StreamingSettings {

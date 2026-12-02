@@ -122,7 +122,7 @@ pub struct FarWaiting(Vec<Entity>);
 
 /// A tile's meshes being built: whole, or in eighths.
 #[derive(Component)]
-pub struct FarMeshTask {
+struct FarMeshTask {
     task: Task<Vec<[Mesh; 3]>>,
     split: bool,
 }
