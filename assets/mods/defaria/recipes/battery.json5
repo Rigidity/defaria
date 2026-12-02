@@ -1,0 +1,7 @@
+// A battery: a casing and three copper ingots, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "machine_casing" }, { item: "ingot", when: { metal: "copper" }, count: 3 }],
+  outputs: [{ item: "battery" }],
+  time: 3,
+}

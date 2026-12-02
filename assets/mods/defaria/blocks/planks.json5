@@ -8,6 +8,8 @@
   hardness: { materials: { wood: 1 } },
   weight: { materials: { wood: 1 } },
   category: "building",
+  // An axe is faster, but a hand does.
+  tool: { kind: "axe" },
   // Seconds it burns in a furnace: three make a little less than their
   // log. Its slabs and stairs burn for their share of it.
   stats: { fuel: 4.5 },

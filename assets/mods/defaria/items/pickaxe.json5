@@ -1,8 +1,9 @@
-// A wooden or rock head on a wooden handle; each pair is its own item.
+// A wooden, rock or metal head on a wooden handle; each pair is its own
+// item.
 {
   name: "{head} Pickaxe",
   properties: {
-    head: { materials: ["#wood", "#rock"], default: "stone" },
+    head: { materials: ["#wood", "#rock", "#metal"], default: "stone" },
     handle: { materials: "#wood", default: "oak" },
   },
   texture: { texture: "pickaxe", materials: { head: "{head}", handle: "{handle}" } },
@@ -20,7 +21,7 @@
     speed: { materials: { head: 1 }, default: 2 },
     level: { materials: { head: 1 }, default: 0 },
     // Its head's `tool_durability` blocks before it breaks; a wooden
-    // head (which has none) 60.
+    // head (wood has none) 60.
     durability: { materials: { head: 1 }, default: 60 },
   },
   category: "tools",

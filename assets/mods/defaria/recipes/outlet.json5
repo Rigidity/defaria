@@ -1,0 +1,7 @@
+// An outlet: a casing and a pipe of any metal, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "machine_casing" }, { item: "pipe" }],
+  outputs: [{ item: "outlet" }],
+  time: 3,
+}

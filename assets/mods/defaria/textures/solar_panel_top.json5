@@ -1,0 +1,8 @@
+// A solar panel's top: the iron casing with a grid of dark cells (the test mods' slate palette)
+// over its panel; see images/SOURCES.md.
+{
+  layers: [
+    { image: "machine_side", material: "iron" },
+    { image: "solar_cell", palette: ["#1e2228", "#30363e", "#424a54", "#56606a"] },
+  ],
+}

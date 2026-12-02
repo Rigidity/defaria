@@ -1,0 +1,7 @@
+// A powered lamp: a lamp and a wire of any metal, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "lamp" }, { item: "wire" }],
+  outputs: [{ item: "powered_lamp" }],
+  time: 1,
+}

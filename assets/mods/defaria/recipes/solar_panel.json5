@@ -1,0 +1,8 @@
+// A solar panel: a casing under two glass, with a gold ingot for its
+// cells, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "machine_casing" }, { item: "glass", count: 2 }, { item: "ingot", when: { metal: "gold" } }],
+  outputs: [{ item: "solar_panel" }],
+  time: 3,
+}

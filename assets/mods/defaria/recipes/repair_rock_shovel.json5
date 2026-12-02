@@ -1,0 +1,9 @@
+// A worn rock-headed shovel mended by hand with a block of its head's
+// rock: half its durability back.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}" } }],
+  repair: { item: "shovel", when: { head: "{rock}" }, share: 0.5 },
+  time: 1,
+}

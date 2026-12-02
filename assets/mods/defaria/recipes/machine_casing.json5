@@ -1,0 +1,7 @@
+// The plain casing every machine is built in: five iron ingots, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "ingot", when: { metal: "iron" }, count: 5 }],
+  outputs: [{ item: "machine_casing" }],
+  time: 3,
+}

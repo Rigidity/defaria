@@ -1,0 +1,12 @@
+// A pickaxe with a metal head, from 3 ingots of the metal and a stick
+// handle, by hand: one for each metal and wood.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal", wood: "#wood" },
+  inputs: [
+    { item: "ingot", when: { metal: "{metal}" }, count: 3 },
+    { item: "stick", when: { wood: "{wood}" } },
+  ],
+  outputs: [{ item: "pickaxe", properties: { head: "{metal}", handle: "{wood}" } }],
+  time: 1.5,
+}

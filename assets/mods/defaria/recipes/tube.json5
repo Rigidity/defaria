@@ -1,0 +1,9 @@
+// Three item tubes from a glass and an ingot of a metal for their
+// frames, by hand.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "glass" }, { item: "ingot", when: { metal: "{metal}" } }],
+  outputs: [{ item: "tube", properties: { frame: "{metal}" }, count: 3 }],
+  time: 1,
+}

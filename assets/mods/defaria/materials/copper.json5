@@ -7,4 +7,9 @@
   palette: ["#6a3614", "#6a3614", "#874921", "#925925", "#a0652e", "#c58040", "#f4a760", "#f4a760"],
   hardness: 2,
   weight: 3,
+  // Placeholder numbers, from the test mods' copper, for what's made of
+  // it: conducts best of the metals.
+  // As a tool head, placeholder numbers between stone and iron.
+  stats: { conductivity: 1, throughput: 1.25, max_temperature: 1358, tool_speed: 5, tool_level: 1, tool_durability: 180 },
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
 }
