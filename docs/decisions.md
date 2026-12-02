@@ -4352,6 +4352,60 @@ versions pile up, drop the oldest and say so when such a world opens.
 
 **When to revisit.** When a generator change can't be a switch.
 
+## Distant land: coarse tiles from the generator, drawn whole or by eighths (2026-12-01)
+
+**Context.** Beyond the loaded chunks there was only fog (#326). The
+designer decided distant land is coarse voxel meshes, each level merging
+2×2×2 voxels, sent by the server, so overhangs and cliffs survive.
+
+**Decision.** Distant land is cut into tiles, a chunk's 16³ cells at a
+level of detail (`defaria_core::far`): level 1's cells are 2 blocks,
+level 2's 4 and so on, each level reaching twice as far as the one
+before, from the land's own radius out (3 levels by default,
+`StreamingSettings::far`, so 2048 blocks for the default 16 chunks). The
+server makes each cell from the density at its middle, layered as the
+voxels are, with trees at level 1 (`worldgen/far.rs`), a column of tiles
+at a time on the task pool, and sends them after the client has its
+chunks (`far.rs`); tiles all of one thing aren't sent, since the coarser
+level draws them the same. Each tile comes with which cells just
+outside its faces are solid, so a cliff dropping away past its edge is
+drawn, and a column's tiles come together and are shown together once
+all are meshed. Sea cells are filled up to the sea's level, so the sea's
+surface is level at every level of detail. A tile the server drops is
+still drawn until finer land covers it (at most two seconds), and
+columns are kept a margin (the chunks' `unload_margin`) past their
+reach. The client draws a tile whole until finer
+land covers any of its eighths, then meshes it again by eighths and
+hides each eighth while it's covered (a drawn chunk, or a meshed finer
+tile), so finer land replaces coarser an eighth at a time with nothing
+drawn twice and no gap. Each piece's sides are drawn down to two cells
+under the surface whatever's beside it (skirts), which closes the step
+where neighbouring land is at another level. Cells are lit by full sky
+light but in the sea, dimmed by depth. The fog moves out to the furthest
+level, and `settle` waits for the distant land. Measured at the
+mountains' summit (`memory`, the same chunks loaded): 4187 tiles, 6975
+meshes, 10.4 million vertices and 229 MiB on the GPU beside the chunks'
+113 MiB; `scenarios/mountains.txt` against `--far 0` (as before it):
+flying across the range 8.0 ms a frame against 7.0, hovering 4.4
+against 3.7, and the first view settling in 516 frames against 238.
+
+**What's wrong with it.** It's the generator's answer: land someone has
+changed shows from afar as it was generated, until it's loaded. Caves,
+ore, the cover and structures aren't drawn far off, nor trees past level
+1. A tile's cells are lit as if under open sky (but the sea), so
+overhangs aren't shaded. The client keeps every tile's cells (for
+meshing again with other content). Uniform tiles not sent means a
+coarser tile's piece draws them, a little differently from what a finer
+tile would. Settling waits longer: about twice the frames at the start.
+
+**What should replace it.** Downsampled saved chunks (or the surface
+tracker's record) where the land has changed; shading from a coarse sky
+light; and, if the GPU's memory matters, greedy meshing of the coarse
+tiles, which are mostly flat runs of the same cell.
+
+**When to revisit.** When players build things meant to be seen from
+afar, or when the GPU memory or frame time matters.
+
 ## The land is loaded down to its surface, and a box around the player (2026-11-24, 2026-12-01)
 
 **Context.** Until #324, chunks within 16 sideways and 12 above and

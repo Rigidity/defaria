@@ -13,6 +13,7 @@ pub mod culling;
 pub mod death;
 pub mod dynamic_light;
 pub mod edit_prediction;
+pub mod far;
 pub mod fly_camera;
 pub mod fog;
 pub mod fov;

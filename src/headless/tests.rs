@@ -9,6 +9,7 @@ mod day;
 mod dropped_item;
 mod durability;
 mod editing;
+mod far;
 mod fluid_container;
 mod game_mode;
 mod grave;

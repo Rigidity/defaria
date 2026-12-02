@@ -302,6 +302,24 @@ fn show_meshes(
         .insert((translucent_faces, SortedFrom::default()));
 }
 
+/// The meshes of a piece of a tile of distant land (see `far`), its
+/// `cells` from `min` to `max` (excluded): opaque, cut-out and
+/// translucent, as a chunk's are, with its sides near the surface drawn
+/// whatever's beside them (skirts, which close the gaps between levels of
+/// detail; see [`build::Neighborhood::of_piece`]).
+pub fn far_piece_meshes(
+    cells: &Chunk,
+    min: IVec3,
+    max: IVec3,
+    sky: impl Fn(IVec3) -> u8,
+    beside: impl Fn(IVec3) -> Option<bool>,
+    content: &Content,
+    faces: &model_faces::FaceIndex,
+) -> [Mesh; 3] {
+    let built = Neighborhood::of_piece(cells, min, max, sky, beside).build(content, faces);
+    [built.opaque, built.cutout, built.translucent].map(render_only)
+}
+
 /// `mesh`, with its data handed to the GPU and dropped from the main
 /// world once it's drawn. Until then (and always, in an app that doesn't
 /// render) it's readable as any mesh.
@@ -323,7 +341,7 @@ pub struct MeshSize {
 }
 
 impl MeshSize {
-    fn of(mesh: &Mesh) -> Self {
+    pub fn of(mesh: &Mesh) -> Self {
         Self {
             vertices: mesh.count_vertices(),
             vertex_bytes: mesh.get_vertex_buffer_size(),

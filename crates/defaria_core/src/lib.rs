@@ -21,6 +21,7 @@ pub mod crafting;
 pub mod day;
 pub mod durability;
 pub mod effect;
+pub mod far;
 pub mod fluid;
 pub mod fluid_container;
 pub mod game_mode;

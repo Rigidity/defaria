@@ -31,6 +31,9 @@ pub struct StreamingSettings {
     /// surface, from just under it to the top of what's on it, whatever
     /// its height; 0 for none, only the box around the player.
     pub surface: i32,
+    /// Levels of distant land drawn beyond the land's chunks, each
+    /// reaching twice as far at half the detail (see `far`); 0 for none.
+    pub far: u8,
     /// How much further out a chunk can get before it unloads.
     pub unload_margin: i32,
     /// Chunks being loaded or generated at once.
@@ -55,6 +58,7 @@ impl Default for StreamingSettings {
             above: 4,
             below: 4,
             surface: 16,
+            far: 3,
             unload_margin: 2,
             max_loading: 64,
             spawns_per_frame: 24,
@@ -81,6 +85,18 @@ impl StreamingSettings {
     /// box's if that's wider.
     pub fn view_radius(&self) -> i32 {
         self.radius.max(self.surface)
+    }
+
+    /// How far out the land is drawn at all, in chunks: to the furthest
+    /// level of distant land ([`crate::far`]), or [`Self::view_radius`]
+    /// without.
+    pub fn far_radius(&self) -> i32 {
+        match (self.surface, self.far) {
+            (surface, far) if surface > 0 && far > 0 => {
+                crate::far::radius(surface, far.min(crate::far::MAX_LEVELS))
+            }
+            _ => self.view_radius(),
+        }
     }
 
     /// How many of `waiting` chunks out of reach unload this frame.

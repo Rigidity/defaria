@@ -170,6 +170,12 @@ pub enum ServerMessage {
     },
     /// A chunk left the client's range.
     Unload(ChunkCoord),
+    /// A column of tiles of distant land in the client's range (see
+    /// `far`): each tile's cells, each a block's state (and the sea's
+    /// fluid) at its level of detail, and what's beside it.
+    FarColumn(Vec<crate::far::TileCells>),
+    /// A tile of distant land left the client's range.
+    FarDrop(crate::far::Tile),
     /// The client's player, as the server keeps it: what it carries, its
     /// hotbar and game mode.
     PlayerState(PlayerState),

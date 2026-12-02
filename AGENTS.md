@@ -174,7 +174,8 @@ changes.
    how many are one block or light throughout, the bytes of their blocks,
    light, fluid and meshes, what the meshes sent the GPU (bytes a face
    and a chunk), how many chunks of one value are still kept
-   dense, and how many are drawn or hidden behind terrain) and `sounds`
+   dense, how many are drawn or hidden behind terrain, and the
+   distant land's tiles, meshes and vertices) and `sounds`
    (the sounds that would have played since the last `sounds`: headless
    runs play none) and `lookups` (time reading every voxel in a box of at
    most 256³ by world position, through a `ChunkReader` and a chunk at a time) and `random-ticks` (pick more
@@ -204,6 +205,8 @@ changes.
    `grain` are skipped), and `--radius <chunks>` to load a smaller world
    (the default is 16); CI runs every scenario in `scenarios/` that way,
    with `--radius 4`, so they must keep working with a small world.
+   `--far <levels>` draws that many levels of distant land (0 for none,
+   as before it), for measuring what it costs.
    `--size <width>x<height>` renders frames bigger than 1280×720. Write screenshots under `target/`. Keep reusable scenarios in
    `scenarios/`; put one-off ones in your scratch directory.
 
@@ -783,6 +786,12 @@ relative path.
   player's settings (`defaria_core::settings`, `settings.json5` in the
   data folder), with the volume on the pause menu.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
+- Distant land: `crates/defaria_core/src/far.rs` is its tiles (coarse
+  chunks, each level of detail reaching twice as far) and which are
+  wanted around a player; `crates/defaria_server/src/worldgen/far.rs`
+  makes them from the generator, `crates/defaria_server/src/far.rs`
+  sends them to each client, and `crates/defaria_client/src/far.rs`
+  draws them, hiding each eighth where finer land is drawn.
 - `crates/defaria_client/src/culling.rs`: chunks hidden behind terrain
   aren't drawn: each chunk's openings (which faces see each other
   through it), and a walk from the camera's chunk through them.

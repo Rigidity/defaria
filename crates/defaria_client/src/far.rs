@@ -1,0 +1,927 @@
+//! Drawing the distant land the server sends (see `defaria_core::far`):
+//! each tile an entity, at its place and scaled by its cells' size, its
+//! cells meshed on the async task pool.
+//!
+//! A tile is drawn whole until finer land (a drawn chunk under a level 1
+//! tile, or a finer tile that's been meshed) covers any of its eighths;
+//! then it's meshed again in eight pieces, one an eighth, and each piece
+//! is hidden while what covers its eighth is drawn. So finer land
+//! replaces coarser as it comes, an eighth at a time, with nothing drawn
+//! twice (but for the frames the pieces take to mesh) and no gap. Each
+//! piece's sides near the surface are drawn whatever is beside them
+//! (`meshing::far_piece_meshes`), so where land beside it is at another
+//! level of detail, its ground a little higher or lower, the step between
+//! them is closed rather than open to the sky.
+
+use std::sync::Arc;
+
+use bevy::{
+    platform::collections::HashMap,
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+};
+
+use crate::{
+    meshing::{self, Meshed, ModelFaces},
+    net::FromServer,
+    session::GameState,
+    voxel_material::BlockMaterial,
+};
+use defaria_core::{
+    content::Content,
+    far::{Child, Tile, TileCells},
+    light::MAX_LIGHT,
+    net::ServerMessage,
+    streaming::{StreamingStatus, StreamingStatusSystems},
+    world::{CHUNK_SIZE, ChunkMap},
+};
+
+pub struct FarLandPlugin;
+
+impl Plugin for FarLandPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<FarTiles>()
+            .init_resource::<RetiringTiles>()
+            .register_type::<FarTile>()
+            .add_systems(
+                Update,
+                (
+                    receive_far_land,
+                    remesh_on_new_content,
+                    show_far_meshes,
+                    show_whole_columns,
+                    hide_covered_pieces,
+                )
+                    .chain()
+                    .after(meshing::RemeshChunks)
+                    .run_if(in_state(GameState::Playing)),
+            )
+            .add_systems(
+                PostUpdate,
+                unsettle_while_meshing.after(StreamingStatusSystems),
+            )
+            .add_systems(OnExit(GameState::Playing), forget_far_land);
+    }
+}
+
+/// The tiles of distant land the client has, by tile.
+#[derive(Resource, Default)]
+pub struct FarTiles(pub HashMap<Tile, Entity>);
+
+/// Tiles the server has dropped, still drawn until finer land covers
+/// them (so there's no hole while it comes), or until the world around
+/// the player has settled (what replaces them has come) and
+/// [`RETIRE_SECONDS`] have passed, or [`MAX_RETIRE_SECONDS`].
+#[derive(Resource, Default)]
+pub struct RetiringTiles(pub HashMap<Tile, (Entity, f32)>);
+
+/// The least a dropped tile not yet covered is still drawn.
+pub const RETIRE_SECONDS: f32 = 2.0;
+/// The longest a dropped tile is still drawn, settled or not.
+pub const MAX_RETIRE_SECONDS: f32 = 30.0;
+
+/// A tile of distant land: its cells, as the server sent them.
+#[derive(Component, Reflect)]
+#[reflect(Component, from_reflect = false)]
+pub struct FarTile {
+    #[reflect(ignore)]
+    pub tile: Tile,
+    /// Its cells and what's beside it.
+    #[reflect(ignore)]
+    data: Arc<TileCells>,
+}
+
+/// A tile shown only once every tile of its column the server sent with
+/// it has been meshed, so a column's land appears whole (not the sea
+/// floor before the sea over it): the column's tiles.
+#[derive(Component, Debug, Clone)]
+pub struct FarWaiting(Vec<Entity>);
+
+/// A tile's meshes being built: whole, or in eighths.
+#[derive(Component)]
+struct FarMeshTask {
+    task: Task<Vec<[Mesh; 3]>>,
+    split: bool,
+}
+
+/// A tile that's been meshed: the entities drawing it (their children
+/// hold its meshes), whole or by eighth.
+#[derive(Component, Debug, Clone)]
+pub enum FarPieces {
+    Whole(Entity),
+    Eighths([Entity; 8]),
+}
+
+impl FarPieces {
+    /// Every entity drawing it.
+    pub fn entities(&self) -> &[Entity] {
+        match self {
+            Self::Whole(whole) => std::slice::from_ref(whole),
+            Self::Eighths(eighths) => eighths,
+        }
+    }
+}
+
+/// Spawns, replaces and drops the tiles the server says.
+fn receive_far_land(
+    mut commands: Commands,
+    mut messages: MessageReader<FromServer>,
+    mut tiles: ResMut<FarTiles>,
+    mut retiring: ResMut<RetiringTiles>,
+    time: Res<Time>,
+    content: Res<Content>,
+    faces: Res<ModelFaces>,
+    mut shared: Local<Option<Arc<Content>>>,
+) {
+    if content.is_changed() {
+        *shared = None;
+    }
+    for FromServer(message) in messages.read() {
+        match message {
+            ServerMessage::FarColumn(column) => {
+                let content = shared.get_or_insert_with(|| Arc::new(content.clone()));
+                let mut entities = Vec::new();
+                for data in column {
+                    let tile = data.tile;
+                    let old = (tiles.0.remove(&tile))
+                        .into_iter()
+                        .chain(retiring.0.remove(&tile).map(|(entity, _)| entity));
+                    for old in old {
+                        commands.entity(old).despawn();
+                    }
+                    let data = Arc::new(data.clone());
+                    let entity = commands
+                        .spawn((
+                            Name::new("Far tile"),
+                            Transform::from_translation(tile.origin().as_vec3())
+                                .with_scale(Vec3::splat(tile.cell() as f32)),
+                            Visibility::Hidden,
+                            mesh_task(&data, content, &faces, false),
+                            FarTile { tile, data },
+                            DespawnOnExit(GameState::Playing),
+                        ))
+                        .id();
+                    tiles.0.insert(tile, entity);
+                    entities.push(entity);
+                }
+                for &entity in &entities {
+                    commands.entity(entity).insert(FarWaiting(entities.clone()));
+                }
+            }
+            ServerMessage::FarDrop(tile) => {
+                if let Some(entity) = tiles.0.remove(tile) {
+                    retiring.0.insert(*tile, (entity, time.elapsed_secs()));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Meshes `tile`'s `cells` on the async task pool: whole, or in eighths.
+fn mesh_task(
+    data: &Arc<TileCells>,
+    content: &Arc<Content>,
+    faces: &ModelFaces,
+    split: bool,
+) -> FarMeshTask {
+    let (data, content, faces) = (data.clone(), content.clone(), faces.index.clone());
+    let task = AsyncComputeTaskPool::get().spawn(async move {
+        let (tile, cells) = (data.tile, &data.cells);
+        let size = CHUNK_SIZE as i32;
+        let boxes: Vec<(IVec3, IVec3)> = match split {
+            false => vec![(IVec3::ZERO, IVec3::splat(size))],
+            true => (0..8)
+                .map(|piece| {
+                    let min = Tile::piece_min(piece);
+                    (min, min + size / 2)
+                })
+                .collect(),
+        };
+        // Sky light: full but in the sea, where it dims with depth as the
+        // sea's fluid dims it.
+        let sea = content.planet().map(|planet| planet.sea);
+        let sky = |at: IVec3| match (sea, cells.fluid_at(at)) {
+            (Some(sea), Some(_)) => {
+                let y = tile.origin().y + at.y * tile.cell() + tile.cell() / 2;
+                let dim = content.state(sea.fluid).light_filter as i32;
+                (MAX_LIGHT as i32 - dim * (sea.level - y)).clamp(0, MAX_LIGHT as i32) as u8
+            }
+            _ => MAX_LIGHT,
+        };
+        (boxes.into_iter())
+            .map(|(min, max)| {
+                let beside = |pos| data.sides.solid(pos);
+                meshing::far_piece_meshes(cells, min, max, sky, beside, &content, &faces)
+            })
+            .collect()
+    });
+    FarMeshTask { task, split }
+}
+
+/// With other content (a server's mods), every tile is meshed again.
+fn remesh_on_new_content(
+    mut commands: Commands,
+    content: Res<Content>,
+    faces: Res<ModelFaces>,
+    tiles: Query<(Entity, &FarTile, Option<&FarPieces>)>,
+) {
+    if !content.is_changed() || content.is_added() {
+        return;
+    }
+    let content = Arc::new(content.clone());
+    for (entity, tile, pieces) in &tiles {
+        let split = matches!(pieces, Some(FarPieces::Eighths(_)));
+        commands
+            .entity(entity)
+            .insert(mesh_task(&tile.data, &content, &faces, split));
+    }
+}
+
+/// Shows each tile's meshes once they're built, in place of any before.
+fn show_far_meshes(
+    mut commands: Commands,
+    mut tasks: Query<(Entity, &mut FarMeshTask, Option<&FarPieces>)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    material: Res<BlockMaterial>,
+) {
+    for (entity, mut task, old) in &mut tasks {
+        let Some(built) = check_ready(&mut task.task) else {
+            continue;
+        };
+        let split = task.split;
+        commands.entity(entity).remove::<FarMeshTask>();
+        if let Some(old) = old {
+            for &piece in old.entities() {
+                commands.entity(piece).despawn();
+            }
+        }
+        let materials = [&material.material, &material.cutout, &material.translucent];
+        let pieces: Vec<Entity> = (built.into_iter())
+            .map(|parts| {
+                let piece = commands
+                    .spawn((
+                        Name::new("Far piece"),
+                        Transform::default(),
+                        Visibility::default(),
+                        ChildOf(entity),
+                    ))
+                    .id();
+                for (mesh, material) in parts.into_iter().zip(materials) {
+                    if mesh.count_vertices() > 0 {
+                        commands.spawn((
+                            meshing::MeshSize::of(&mesh),
+                            Mesh3d(meshes.add(mesh)),
+                            MeshMaterial3d(material.clone()),
+                            Transform::default(),
+                            ChildOf(piece),
+                        ));
+                    }
+                }
+                piece
+            })
+            .collect();
+        let pieces = match split {
+            false => FarPieces::Whole(pieces[0]),
+            true => FarPieces::Eighths(pieces.try_into().expect("eight pieces")),
+        };
+        commands.entity(entity).insert(pieces);
+    }
+}
+
+/// Hides what finer land draws: each eighth of a tile that's split
+/// whose eighth is drawn finer, by a drawn chunk or a meshed finer tile;
+/// a whole tile once all its eighths are, and splits a whole one when
+/// any of them is.
+fn hide_covered_pieces(
+    mut commands: Commands,
+    tiles: Res<FarTiles>,
+    mut retiring: ResMut<RetiringTiles>,
+    time: Res<Time>,
+    map: Res<ChunkMap>,
+    drawn: Query<(), With<Meshed>>,
+    meshed: Query<(), (With<FarPieces>, Without<FarWaiting>)>,
+    far: Query<(Entity, &FarTile, &FarPieces, Has<FarMeshTask>)>,
+    mut visibility: Query<&mut Visibility>,
+    content: Res<Content>,
+    faces: Res<ModelFaces>,
+    mut shared: Local<Option<Arc<Content>>>,
+    // What can change what covers what.
+    (newly_drawn, newly_meshed, mut undrawn, mut shown): (
+        Query<(), Added<Meshed>>,
+        Query<(), Changed<FarPieces>>,
+        RemovedComponents<Meshed>,
+        RemovedComponents<FarWaiting>,
+    ),
+    status: Option<Res<StreamingStatus>>,
+    mut again: Local<bool>,
+) {
+    if content.is_changed() {
+        *shared = None;
+    }
+    // Only when what covers what may have changed: a tile that went last
+    // time uncovers what it covered.
+    let changed = std::mem::take(&mut *again)
+        || tiles.is_changed()
+        || !retiring.0.is_empty()
+        || !newly_drawn.is_empty()
+        || !newly_meshed.is_empty()
+        || undrawn.read().count() > 0
+        || shown.read().count() > 0;
+    if !changed {
+        return;
+    }
+    // Dropped a while ago, with what replaces it come: gone, covered or
+    // not, before anything is worked out from it.
+    let now = time.elapsed_secs();
+    let settled = status.is_some_and(|status| status.settled);
+    let timed_out: Vec<(Tile, Entity)> = (retiring.0.iter())
+        .filter(|(_, (_, since))| {
+            let waited = now - since;
+            waited > MAX_RETIRE_SECONDS || settled && waited > RETIRE_SECONDS
+        })
+        .map(|(tile, (entity, _))| (*tile, *entity))
+        .collect();
+    for &(tile, entity) in &timed_out {
+        retiring.0.remove(&tile);
+        commands.entity(entity).despawn();
+    }
+    let mut gone = Vec::new();
+    let mut show = |entity: Entity, shown: bool| {
+        if let Ok(mut visibility) = visibility.get_mut(entity) {
+            visibility.set_if_neq(match shown {
+                true => Visibility::Inherited,
+                false => Visibility::Hidden,
+            });
+        }
+    };
+    for (entity, tile, pieces, meshing) in &far {
+        if timed_out.iter().any(|&(_, gone)| gone == entity) {
+            continue;
+        }
+        // Drawn finer: by a drawn chunk, a meshed finer tile, or where
+        // there's no finer tile, by what's finer still under it all.
+        fn drawn_finer(
+            child: Child,
+            map: &ChunkMap,
+            drawn: &Query<(), With<Meshed>>,
+            tile_at: &impl Fn(Tile) -> Option<Entity>,
+            meshed: &Query<(), (With<FarPieces>, Without<FarWaiting>)>,
+        ) -> bool {
+            match child {
+                Child::Chunk(coord) => map.get(coord).is_some_and(|chunk| drawn.contains(chunk)),
+                Child::Tile(child) => match tile_at(child) {
+                    Some(entity) => meshed.contains(entity),
+                    // No level 1 tile: the chunks under it, each column
+                    // drawn if any chunk of it there is. The chunks at the
+                    // edges of the land's band are never drawn (they wait
+                    // for neighbours that aren't loaded), and are open sky
+                    // over the land or rock under it, with nothing to see.
+                    None if child.level == 1 => {
+                        let chunk_drawn = |piece: usize| {
+                            drawn_finer(child.child(piece), map, drawn, tile_at, meshed)
+                        };
+                        // An eighth's second bit is its layer: 0, 1, 4 and
+                        // 5 are the lower, each 2 under the upper.
+                        [0, 1, 4, 5]
+                            .into_iter()
+                            .all(|column| chunk_drawn(column) || chunk_drawn(column + 2))
+                    }
+                    None => (0..8)
+                        .all(|piece| drawn_finer(child.child(piece), map, drawn, tile_at, meshed)),
+                },
+            }
+        }
+        let tile_at = |tile: Tile| {
+            (tiles.0.get(&tile).copied()).or(retiring.0.get(&tile).map(|&(entity, _)| entity))
+        };
+        let covered: [bool; 8] = std::array::from_fn(|piece| {
+            drawn_finer(tile.tile.child(piece), &map, &drawn, &tile_at, &meshed)
+        });
+        // A dropped tile goes once covered.
+        if retiring.0.contains_key(&tile.tile) && covered.iter().all(|&c| c) {
+            gone.push((tile.tile, entity));
+            continue;
+        }
+        match pieces {
+            FarPieces::Eighths(eighths) => {
+                for (piece, &eighth) in eighths.iter().enumerate() {
+                    show(eighth, !covered[piece]);
+                }
+            }
+            FarPieces::Whole(whole) => {
+                show(*whole, !covered.iter().all(|&c| c));
+                if covered.iter().any(|&c| c) && !meshing {
+                    let content = shared.get_or_insert_with(|| Arc::new(content.clone()));
+                    commands
+                        .entity(entity)
+                        .insert(mesh_task(&tile.data, content, &faces, true));
+                }
+            }
+        }
+    }
+    let went = !gone.is_empty();
+    for (tile, entity) in gone {
+        if retiring.0.remove(&tile).is_some() {
+            commands.entity(entity).despawn();
+        }
+    }
+    *again = !timed_out.is_empty() || went;
+}
+
+/// Shows a column's tiles once every one of them has been meshed (or
+/// gone).
+fn show_whole_columns(
+    mut commands: Commands,
+    waiting: Query<(Entity, &FarWaiting)>,
+    meshed: Query<Has<FarPieces>>,
+    mut visibility: Query<&mut Visibility>,
+) {
+    for (entity, column) in &waiting {
+        let ready = column
+            .0
+            .iter()
+            .all(|&tile| meshed.get(tile).unwrap_or(true));
+        if ready {
+            commands.entity(entity).remove::<FarWaiting>();
+            if let Ok(mut visibility) = visibility.get_mut(entity) {
+                *visibility = Visibility::Inherited;
+            }
+        }
+    }
+}
+
+/// Streaming isn't settled while a tile of distant land is being meshed.
+fn unsettle_while_meshing(
+    tasks: Query<(), With<FarMeshTask>>,
+    status: Option<ResMut<StreamingStatus>>,
+) {
+    if let Some(mut status) = status
+        && status.settled
+        && !tasks.is_empty()
+    {
+        status.settled = false;
+    }
+}
+
+/// Leaving the world, its distant land goes with it.
+fn forget_far_land(mut tiles: ResMut<FarTiles>, mut retiring: ResMut<RetiringTiles>) {
+    tiles.0.clear();
+    retiring.0.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use bevy::{ecs::system::RunSystemOnce, state::app::StatesPlugin};
+    use defaria_core::{
+        content::fixture,
+        world::{AwaitingNeighbours, WorldPlugin, spawn_chunk},
+    };
+    use defaria_server::worldgen::{Terrain, TerrainSettings};
+
+    use crate::meshing::{MeshingPlugin, testing::positions};
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin))
+            .insert_resource(fixture().clone())
+            .add_plugins((AssetPlugin::default(), WorldPlugin, MeshingPlugin))
+            .init_asset::<Mesh>()
+            .insert_resource(BlockMaterial::unloaded(Handle::default()))
+            .init_state::<GameState>()
+            .add_message::<FromServer>()
+            .add_plugins(FarLandPlugin);
+        app.update();
+        app
+    }
+
+    fn terrain() -> Terrain {
+        Terrain::new(TerrainSettings::default().seed, fixture().planet().unwrap())
+    }
+
+    fn send(app: &mut App, message: ServerMessage) {
+        app.world_mut().write_message(FromServer(message));
+    }
+
+    /// Steps until every tile's been meshed.
+    fn mesh(app: &mut App) {
+        for _ in 0..2000 {
+            app.update();
+            let mut tasks = app.world_mut().query::<&FarMeshTask>();
+            if tasks.iter(app.world()).next().is_none() {
+                app.update();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("never meshed");
+    }
+
+    fn tile_entity(app: &App, tile: Tile) -> Option<Entity> {
+        app.world().resource::<FarTiles>().0.get(&tile).copied()
+    }
+
+    /// The meshes drawing a piece, and their positions in the tile.
+    fn piece_positions(app: &App, piece: Entity) -> Vec<Vec<Vec3>> {
+        let children = (app.world().get::<Children>(piece))
+            .map(|c| c.to_vec())
+            .unwrap_or_default();
+        children
+            .into_iter()
+            .map(|child| {
+                let mesh = app.world().get::<Mesh3d>(child).unwrap();
+                let mesh = app.world().resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+                positions(app, mesh)
+            })
+            .collect()
+    }
+
+    /// The entity drawing a tile's eighth `piece`: its own, or the whole
+    /// tile's.
+    fn drawing(app: &App, tile: Tile, piece: usize) -> Entity {
+        match app
+            .world()
+            .get::<FarPieces>(tile_entity(app, tile).unwrap())
+            .unwrap()
+        {
+            FarPieces::Whole(whole) => *whole,
+            FarPieces::Eighths(eighths) => eighths[piece],
+        }
+    }
+
+    fn visible(app: &App, tile: Tile, piece: usize) -> bool {
+        *app.world()
+            .get::<Visibility>(drawing(app, tile, piece))
+            .unwrap()
+            != Visibility::Hidden
+    }
+
+    fn split(app: &App, tile: Tile) -> bool {
+        let entity = tile_entity(app, tile).unwrap();
+        matches!(
+            app.world().get::<FarPieces>(entity),
+            Some(FarPieces::Eighths(_))
+        )
+    }
+
+    /// A level 1 tile with land in it is drawn whole at the tile's place
+    /// and scale, its faces in its box; split, each eighth's faces are in
+    /// its eighth; a dropped tile goes.
+    #[test]
+    fn tiles_are_drawn_whole_or_in_eighths_at_their_scale() {
+        let mut app = app();
+        let tile = Tile {
+            level: 1,
+            coord: IVec3::new(1, 0, 2),
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain().far_tile(tile)]),
+        );
+        mesh(&mut app);
+        let entity = tile_entity(&app, tile).expect("the tile");
+        let transform = app.world().get::<Transform>(entity).unwrap();
+        assert_eq!(transform.translation, tile.origin().as_vec3());
+        assert_eq!(transform.scale, Vec3::splat(2.0));
+        assert!(!split(&app, tile));
+        let whole = drawing(&app, tile, 0);
+        let meshes = piece_positions(&app, whole);
+        assert!(!meshes.is_empty());
+        assert!(
+            meshes
+                .iter()
+                .flatten()
+                .all(|at| at.cmpge(Vec3::ZERO).all() && at.cmple(Vec3::splat(16.0)).all())
+        );
+        // Split, as finer land coming would have it.
+        let data = app.world().get::<FarTile>(entity).unwrap().data.clone();
+        let task = mesh_task(
+            &data,
+            &Arc::new(fixture().clone()),
+            app.world().resource::<ModelFaces>(),
+            true,
+        );
+        app.world_mut().entity_mut(entity).insert(task);
+        mesh(&mut app);
+        assert!(split(&app, tile));
+        assert!(app.world().get_entity(whole).is_err(), "the whole one gone");
+        let mut drawn = 0;
+        for piece in 0..8 {
+            let min = Tile::piece_min(piece).as_vec3();
+            for at in piece_positions(&app, drawing(&app, tile, piece))
+                .iter()
+                .flatten()
+            {
+                assert!(
+                    at.cmpge(min).all() && at.cmple(min + 8.0).all(),
+                    "{at} in piece {piece}"
+                );
+            }
+            drawn += !piece_positions(&app, drawing(&app, tile, piece)).is_empty() as u32;
+        }
+        assert!(drawn >= 4, "{drawn} eighths drawn");
+        // Dropped: kept drawing until replaced (see below).
+        send(&mut app, ServerMessage::FarDrop(tile));
+        app.update();
+        app.update();
+        assert!(tile_entity(&app, tile).is_none());
+        assert!(
+            app.world()
+                .resource::<RetiringTiles>()
+                .0
+                .contains_key(&tile)
+        );
+    }
+
+    /// A tile is split once finer land covers any of its eighths, and
+    /// each piece is hidden where its eighth is drawn finer: a level 2
+    /// tile's under a level 1 tile once it's meshed (not before), a level
+    /// 1 tile's under a chunk once it's drawn (not just loaded); shown
+    /// again when that goes.
+    #[test]
+    fn pieces_hide_where_finer_land_is_drawn() {
+        let mut app = app();
+        let terrain = terrain();
+        let coarse = Tile {
+            level: 2,
+            coord: IVec3::new(0, 0, 0),
+        };
+        let fine = Tile {
+            level: 1,
+            coord: IVec3::new(1, 0, 0),
+        };
+        let tile_message = |tile: Tile| ServerMessage::FarColumn(vec![terrain.far_tile(tile)]);
+        send(&mut app, tile_message(coarse));
+        mesh(&mut app);
+        // The fine tile arrives: until it's meshed, the coarse one draws
+        // its eighth.
+        send(&mut app, tile_message(fine));
+        app.update();
+        assert!(
+            app.world()
+                .get::<FarPieces>(tile_entity(&app, fine).unwrap())
+                .is_none()
+        );
+        assert!(visible(&app, coarse, 1));
+        // Covered by the fine tile in its eighth 1, the coarse one splits.
+        assert_eq!(coarse.child(1), Child::Tile(fine));
+        mesh(&mut app);
+        mesh(&mut app);
+        assert!(split(&app, coarse) && !split(&app, fine));
+        assert!(!visible(&app, coarse, 1));
+        assert!((0..8).filter(|&p| p != 1).all(|p| visible(&app, coarse, p)));
+        assert!((0..8).all(|p| visible(&app, fine, p)));
+        // A chunk under the fine tile's eighth 0: loaded, not yet drawn,
+        // then drawn.
+        let Child::Chunk(chunk) = fine.child(0) else {
+            panic!("level 1's children are chunks");
+        };
+        let cells = terrain.chunk(chunk);
+        let loaded = app
+            .world_mut()
+            .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
+                // Not meshed until the test says.
+                spawn_chunk(
+                    &mut commands,
+                    &mut map,
+                    chunk,
+                    cells.clone(),
+                    AwaitingNeighbours,
+                )
+            })
+            .unwrap();
+        mesh(&mut app);
+        assert!(
+            !split(&app, fine) && visible(&app, fine, 0),
+            "covered by an undrawn chunk"
+        );
+        app.world_mut()
+            .entity_mut(loaded)
+            .remove::<AwaitingNeighbours>()
+            .insert(Meshed);
+        mesh(&mut app);
+        mesh(&mut app);
+        assert!(split(&app, fine));
+        assert!(!visible(&app, fine, 0));
+        assert!((1..8).all(|p| visible(&app, fine, p)));
+    }
+
+    /// A dropped tile is still drawn while what replaces it comes, and
+    /// goes once covered or after [`RETIRE_SECONDS`].
+    #[test]
+    fn dropped_tiles_wait_for_what_replaces_them() {
+        let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        let terrain = terrain();
+        let coarse = Tile {
+            level: 2,
+            coord: IVec3::new(0, 0, 0),
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(coarse)]),
+        );
+        mesh(&mut app);
+        let entity = tile_entity(&app, coarse).unwrap();
+        send(&mut app, ServerMessage::FarDrop(coarse));
+        app.update();
+        app.update();
+        assert!(tile_entity(&app, coarse).is_none());
+        assert!(app.world().get_entity(entity).is_ok(), "gone at once");
+        assert!(
+            app.world()
+                .resource::<RetiringTiles>()
+                .0
+                .contains_key(&coarse)
+        );
+        // Still there while the rest of the world comes.
+        for _ in 0..30 {
+            app.update();
+        }
+        assert!(
+            app.world().get_entity(entity).is_ok(),
+            "gone before settling"
+        );
+        app.world_mut().insert_resource(StreamingStatus {
+            settled: true,
+            ..default()
+        });
+        app.update();
+        app.update();
+        assert!(app.world().get_entity(entity).is_err(), "never gone");
+        assert!(app.world().resource::<RetiringTiles>().0.is_empty());
+    }
+
+    /// A column's tiles show together, once all are meshed: not the sea
+    /// floor before the sea over it.
+    #[test]
+    fn a_column_shows_whole() {
+        let mut app = app();
+        let terrain = terrain();
+        let column: Vec<TileCells> = (-1..=1)
+            .map(|y| {
+                terrain.far_tile(Tile {
+                    level: 1,
+                    coord: IVec3::new(0, y, 0),
+                })
+            })
+            .collect();
+        let tiles: Vec<Tile> = column.iter().map(|tile| tile.tile).collect();
+        send(&mut app, ServerMessage::FarColumn(column));
+        app.update();
+        let shown = |app: &App, tile: Tile| {
+            *app.world()
+                .get::<Visibility>(tile_entity(app, tile).unwrap())
+                .unwrap()
+                != Visibility::Hidden
+        };
+        let meshed = tiles
+            .iter()
+            .filter(|&&t| {
+                app.world()
+                    .get::<FarPieces>(tile_entity(&app, t).unwrap())
+                    .is_some()
+            })
+            .count();
+        if meshed < tiles.len() {
+            assert!(
+                tiles.iter().all(|&t| !shown(&app, t)),
+                "shown before the column's meshed"
+            );
+        }
+        mesh(&mut app);
+        assert!(tiles.iter().all(|&t| shown(&app, t)));
+    }
+
+    /// A dropped tile still covers its coarser parent's eighth while it
+    /// retires; once it's gone (timed out), the parent draws that eighth
+    /// again; and a dropped tile that finer land covers goes at once.
+    #[test]
+    fn retiring_tiles_hand_back_to_coarser_land() {
+        let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        let terrain = terrain();
+        let coarse = Tile {
+            level: 2,
+            coord: IVec3::new(0, 0, 0),
+        };
+        let fine = Tile {
+            level: 1,
+            coord: IVec3::new(1, 0, 0),
+        };
+        for tile in [coarse, fine] {
+            send(
+                &mut app,
+                ServerMessage::FarColumn(vec![terrain.far_tile(tile)]),
+            );
+            mesh(&mut app);
+        }
+        mesh(&mut app);
+        assert!(!visible(&app, coarse, 1));
+        send(&mut app, ServerMessage::FarDrop(fine));
+        app.update();
+        app.update();
+        assert!(!visible(&app, coarse, 1), "a hole while it retires");
+        for _ in 0..(MAX_RETIRE_SECONDS as usize * 10 + 5) {
+            app.update();
+        }
+        assert!(app.world().resource::<RetiringTiles>().0.is_empty());
+        assert!(visible(&app, coarse, 1), "a hole once it's gone");
+
+        // Covered by finer land: gone at once.
+        send(&mut app, ServerMessage::FarDrop(coarse));
+        app.update();
+        let entity = app.world().resource::<RetiringTiles>().0[&coarse].0;
+        for piece in 0..8 {
+            if let Child::Tile(child) = coarse.child(piece) {
+                send(
+                    &mut app,
+                    ServerMessage::FarColumn(vec![terrain.far_tile(child)]),
+                );
+            }
+        }
+        mesh(&mut app);
+        mesh(&mut app);
+        assert!(app.world().get_entity(entity).is_err(), "kept once covered");
+    }
+
+    /// A column whose tile is sent again before it's meshed still shows.
+    #[test]
+    fn a_column_with_a_tile_sent_again_shows() {
+        let mut app = app();
+        let terrain = terrain();
+        let tiles: Vec<Tile> = (-1..=1)
+            .map(|y| Tile {
+                level: 1,
+                coord: IVec3::new(0, y, 0),
+            })
+            .collect();
+        send(
+            &mut app,
+            ServerMessage::FarColumn(tiles.iter().map(|&t| terrain.far_tile(t)).collect()),
+        );
+        app.update();
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(tiles[1])]),
+        );
+        mesh(&mut app);
+        for &tile in &tiles {
+            let entity = tile_entity(&app, tile).unwrap();
+            assert_ne!(
+                *app.world().get::<Visibility>(entity).unwrap(),
+                Visibility::Hidden
+            );
+        }
+    }
+
+    /// Where no finer tile is wanted (inside the loaded chunks), a coarse
+    /// tile's eighth is covered by the chunks under it, each column drawn
+    /// if any chunk of it there is (the band's edges never are): after a
+    /// jump, old coarse land there doesn't draw over the real land.
+    #[test]
+    fn coverage_reaches_down_to_the_chunks() {
+        let mut app = app();
+        let terrain = terrain();
+        let coarse = Tile {
+            level: 2,
+            coord: IVec3::new(0, 0, 0),
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(coarse)]),
+        );
+        mesh(&mut app);
+        // Every chunk under its eighth 0 (a level 1 tile's eight), drawn.
+        let Child::Tile(fine) = coarse.child(0) else {
+            panic!("level 2's children are tiles");
+        };
+        let chunks: Vec<_> = (0..8)
+            .map(|piece| match fine.child(piece) {
+                Child::Chunk(chunk) => chunk,
+                Child::Tile(_) => panic!("level 1's children are chunks"),
+            })
+            .collect();
+        // Only the lower layer drawn: the upper is a band's edge.
+        let chunks: Vec<_> = chunks.into_iter().filter(|c| c.0.y == 0).collect();
+        assert_eq!(chunks.len(), 4);
+        let cells: Vec<_> = chunks.iter().map(|&c| terrain.chunk(c)).collect();
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, mut map: ResMut<ChunkMap>| {
+                for (&chunk, cells) in chunks.iter().zip(&cells) {
+                    spawn_chunk(&mut commands, &mut map, chunk, cells.clone(), Meshed);
+                }
+            })
+            .unwrap();
+        mesh(&mut app);
+        mesh(&mut app);
+        assert!(split(&app, coarse) && !visible(&app, coarse, 0));
+        assert!((1..8).all(|p| visible(&app, coarse, p)));
+    }
+}

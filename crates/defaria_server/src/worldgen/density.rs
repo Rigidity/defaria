@@ -44,7 +44,7 @@ impl Field {
     }
 
     /// The noise at a point, stretched and clamped to -1 to 1.
-    fn at(&self, pos: IVec3) -> f32 {
+    pub(super) fn at(&self, pos: IVec3) -> f32 {
         let Noise3 {
             scale,
             squash,

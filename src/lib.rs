@@ -104,6 +104,7 @@ impl Plugin for ClientPlugin {
         .add_plugins((
             defaria_client::weather::WeatherPlugin,
             defaria_client::rain::RainPlugin,
+            defaria_client::far::FarLandPlugin,
         ));
     }
 }
@@ -164,6 +165,7 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::catch_up::CatchUpPlugin)
             .add_plugins(defaria_server::durability::DurabilityPlugin)
             .add_plugins(defaria_server::recipe_knowledge::RecipeKnowledgePlugin)
-            .add_plugins(defaria_server::weather::WeatherPlugin);
+            .add_plugins(defaria_server::weather::WeatherPlugin)
+            .add_plugins(defaria_server::far::FarPlugin);
     }
 }

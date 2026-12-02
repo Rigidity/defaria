@@ -205,6 +205,12 @@ impl Connection {
     pub fn held_back(&self) -> usize {
         self.waiting.len()
     }
+
+    /// How many more bytes may go to the client now (see `Backlog::room`):
+    /// unlimited with no budget.
+    pub fn room(&self) -> usize {
+        self.link.backlog().room()
+    }
 }
 
 /// Each new connection joins as a player where new players start, moved
@@ -841,10 +847,11 @@ fn send_particles(
 fn send_status(
     status: Res<StreamingStatus>,
     chunks: Res<Chunks>,
-    mut connections: Query<&mut Connection>,
+    mut connections: Query<(&mut Connection, Option<&crate::far::FarLand>)>,
 ) {
-    for mut connection in &mut connections {
-        let held_back = !connection.waiting.is_empty();
+    for (mut connection, far) in &mut connections {
+        // Held back: chunks, or distant land still to go.
+        let held_back = !connection.waiting.is_empty() || far.is_some_and(|far| !far.done());
         let around = connection
             .center
             .filter(|&center| status.settled && !held_back && chunks.plans_around(center));
