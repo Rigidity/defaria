@@ -46,8 +46,26 @@ pub(super) fn logical_key(key_code: KeyCode) -> (Key, Option<String>) {
     (named, None)
 }
 
-/// The letter or digit a key types, unshifted.
+/// The punctuation keys a US layout types, and what each types unshifted.
+const PUNCTUATION: [(KeyCode, char); 11] = [
+    (KeyCode::Slash, '/'),
+    (KeyCode::Backslash, '\\'),
+    (KeyCode::Period, '.'),
+    (KeyCode::Comma, ','),
+    (KeyCode::Minus, '-'),
+    (KeyCode::Equal, '='),
+    (KeyCode::Semicolon, ';'),
+    (KeyCode::Quote, '\''),
+    (KeyCode::BracketLeft, '['),
+    (KeyCode::BracketRight, ']'),
+    (KeyCode::Backquote, '`'),
+];
+
+/// The letter, digit or punctuation a key types, unshifted.
 fn character_for(key_code: KeyCode) -> Option<char> {
+    if let Some(&(_, character)) = PUNCTUATION.iter().find(|(key, _)| *key == key_code) {
+        return Some(character);
+    }
     let name = format!("{key_code:?}");
     let character = name
         .strip_prefix("Key")
@@ -58,10 +76,13 @@ fn character_for(key_code: KeyCode) -> Option<char> {
     Some(character.to_ascii_lowercase())
 }
 
-/// The key that types `character`, for the letters and digits; others
-/// are unidentified.
+/// The key that types `character`, for the letters, digits and
+/// unshifted punctuation; others are unidentified.
 pub(super) fn key_for(character: char) -> KeyCode {
     use bevy::input::keyboard::NativeKeyCode;
+    if let Some(&(key, _)) = PUNCTUATION.iter().find(|(_, typed)| *typed == character) {
+        return key;
+    }
     let name = if character.is_ascii_alphabetic() {
         format!("Key{}", character.to_ascii_uppercase())
     } else if character.is_ascii_digit() {
@@ -89,5 +110,27 @@ pub(super) fn pointer_target(
     match image {
         Some(image) => RenderTarget::Image(image.0.clone().into()).normalize(None),
         None => RenderTarget::Window(WindowRef::Primary).normalize(Some(window)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Punctuation keys type what they do on a US layout, both ways
+    /// round, so a scenario can hold Slash or type a `/`.
+    #[test]
+    fn punctuation_keys_type_their_characters() {
+        assert_eq!(
+            logical_key(KeyCode::Slash),
+            (Key::Character("/".into()), Some("/".into()))
+        );
+        assert_eq!(key_for('/'), KeyCode::Slash);
+        for (key, character) in PUNCTUATION {
+            assert_eq!(key_for(character), key);
+            assert_eq!(character_for(key), Some(character));
+        }
+        assert_eq!(key_for('a'), KeyCode::KeyA);
+        assert_eq!(character_for(KeyCode::Digit7), Some('7'));
     }
 }

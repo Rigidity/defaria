@@ -551,7 +551,7 @@ relative path.
   `crates/defaria_client/src/net.rs`: the client's side: the chunks
   spawned, changed and dropped, the player's state applied, and its
   uses, mining and hotbar sent.
-- Chat and commands: T opens the chat line
+- Chat and commands: T opens the chat line (a slash opens it with `/` typed)
   (`crates/defaria_client/src/chat.rs`), which sends what's typed as
   `ClientMessage::Chat`, or a line starting with `/` as
   `ClientMessage::Command`, and shows the `ServerMessage::Chat` lines and

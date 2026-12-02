@@ -4,7 +4,9 @@
 //!   opens the chat line: a text field at the bottom left, with the
 //!   keyboard. It's a screen ([`UiScreen`]), so the cursor is free and the
 //!   keys type rather than move the player. Enter sends what's typed and
-//!   closes it; Escape closes it.
+//!   closes it; Escape closes it. A slash (`/`, whichever key types it
+//!   on the player's layout) opens it with the slash typed, to start a
+//!   command.
 //! - A line starting with `/` is a server command
 //!   ([`ClientMessage::Command`], without the `/`); anything else is said
 //!   to everyone ([`ClientMessage::Chat`]). The server checks and cleans
@@ -18,6 +20,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use bevy::{
+    input::keyboard::Key,
     input_focus::{FocusCause, InputFocus},
     prelude::*,
 };
@@ -26,7 +29,11 @@ use crate::{
     hotbar_ui::hotbar_height,
     net::{FromServer, ToServer},
     session::GameState,
-    ui::{TextField, UiScreen, UiTheme, playing, text_field, text_field::TextFieldInput, typing},
+    ui::{
+        TextField, UiScreen, UiTheme, playing,
+        text_field::{TextFieldInput, text_field_holding},
+        typing,
+    },
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine, MAX_MESSAGE},
@@ -203,24 +210,41 @@ fn receive_lines(
     }
 }
 
-/// T opens the chat line.
+/// T opens the chat line empty; a slash opens it with the slash typed.
 fn open_chat(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
+    characters: Res<ButtonInput<Key>>,
     theme: Res<UiTheme>,
     root: Option<Single<Entity, With<ChatRoot>>>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyT) {
+    let Some(typed) = opening_text(&keys, &characters) else {
         return;
-    }
+    };
     let Some(root) = root else {
         return;
     };
     commands.entity(*root).with_child((
         Name::new("Chat line"),
         ChatScreen,
-        text_field(&theme, WIDTH, "Say something, or /help", MAX_MESSAGE),
+        text_field_holding(&theme, WIDTH, "Say something, or /help", MAX_MESSAGE, typed),
     ));
+}
+
+/// What the chat line opens holding, if the keys pressed this frame open
+/// it: nothing for T, a slash for the key that types one (by what it
+/// types, so it's the same key on any layout).
+pub fn opening_text(
+    keys: &ButtonInput<KeyCode>,
+    characters: &ButtonInput<Key>,
+) -> Option<&'static str> {
+    if characters.just_pressed(Key::Character("/".into())) {
+        Some("/")
+    } else if keys.just_pressed(KeyCode::KeyT) {
+        Some("")
+    } else {
+        None
+    }
 }
 
 /// Enter sends what's typed: a command if it starts with `/`; and closes
