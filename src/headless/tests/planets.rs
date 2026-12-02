@@ -123,8 +123,21 @@ fn a_player_moves_between_planets_each_saved_apart() {
         .collect();
     assert_eq!(times[0], times[1]);
 
-    // Saved apart, and the player as being there.
-    run_more(&mut app, "save\nwait 2");
+    // Saved apart, and the player as being there: a block placed there
+    // is saved in that planet's own regions. (Saving writes what was
+    // edited; the rest is generated again.)
+    let here = {
+        let world = server(&mut app);
+        let mut bodies = world.query_filtered::<&Transform, With<Connection>>();
+        bodies.single(world).unwrap().translation.floor().as_ivec3() + IVec3::Y * 4
+    };
+    run_more(
+        &mut app,
+        &format!(
+            "fill {0} {1} {2} {0} {1} {2} stone\nwait 2\nsave\nwait 2",
+            here.x, here.y, here.z
+        ),
+    );
     let (_, home) = open_planet(&folder, HOME).unwrap();
     let (masses_folder, masses) = open_planet(&folder, MASSES).unwrap();
     assert_eq!(
