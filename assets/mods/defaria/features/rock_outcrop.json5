@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass. An outcrop of stone: a ridge of three to five lumps in a line,
+// tallest in the middle.
+{
+  type: "rock",
+  block: { block: "stone" },
+  form: "outcrop",
+  size: [2, 4],
+  height: [3, 7],
+  rough: 0.4,
+}

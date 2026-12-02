@@ -1,0 +1,23 @@
+# The base game's placeholder rock formations: an outcrop, a spire and
+# an arch of stone where the seed put them near the start, and the
+# boulders scattered about, each its own size and roughened by noise.
+# Run: cargo headless scenarios/base-rocks.txt
+camera 77.5 30 118.5 0 -25          # south of an outcrop, looking north
+settle
+wait 3
+screenshot target/scenarios/base-rocks/outcrop.png
+wait 1
+camera 99.5 30 158.5 0 -12          # south of a spire, looking north
+settle
+wait 3
+screenshot target/scenarios/base-rocks/spire.png
+wait 1
+camera 65.5 28 -204.5 0 -8          # south of an arch, looking north
+settle
+wait 3
+screenshot target/scenarios/base-rocks/arch.png
+wait 1
+camera 120.5 60 40.5 0 -30          # high over the hills, looking north
+settle
+wait 3
+screenshot target/scenarios/base-rocks/over-the-hills.png

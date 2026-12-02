@@ -495,6 +495,11 @@ impl Call<'_, '_, '_> {
                     "`{id}` is a pool, which scripts can't place yet"
                 )));
             }
+            defaria_core::content::Feature::Rock(_) => {
+                return Err(mlua::Error::runtime(format!(
+                    "`{id}` is a rock formation, which scripts can't place yet"
+                )));
+            }
         };
         charge_steps(lua, blocks.len() as u64)?;
         if let Some((_, state)) =

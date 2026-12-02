@@ -33,6 +33,7 @@ mod caves;
 mod density;
 mod far;
 pub mod pools;
+pub mod rocks;
 mod shape;
 mod spline;
 pub mod structures;
@@ -43,6 +44,7 @@ use biome::Climate;
 use caves::{Carver, CaveNoise};
 use density::{Band, Density, Lattice};
 use pools::{PlacedPool, Ponds};
+use rocks::{Outcrops, PlacedRock};
 use shape::{NEIGHBOURS, Sample, TerrainShape};
 use structures::{Placed, Settlements};
 use trees::{Forests, Part, Tree};
@@ -176,6 +178,7 @@ pub struct Terrain {
     settlements: Option<Settlements>,
     lodes: Lodes,
     ponds: Ponds,
+    outcrops: Outcrops,
     /// Chunk columns' ground, worked out lately.
     grounds: Cache<Ground>,
     /// Chunk columns' plans, worked out lately.
@@ -220,6 +223,7 @@ impl Terrain {
             structures: None,
             veins: planet.veins.clone(),
             pools: Vec::new(),
+            rocks: Vec::new(),
         };
         let mut features = vec![&planet_features];
         if generator >= BIOME_FEATURES_SINCE {
@@ -250,6 +254,7 @@ impl Terrain {
                     .collect(),
             ),
             ponds: Ponds::new(seed, planet.pools.clone()),
+            outcrops: Outcrops::new(seed, planet.rocks.clone()),
             density,
             carver,
             rock_line,
@@ -688,14 +693,19 @@ impl Terrain {
             // whose rims, a block outside them, reach in.
             let reach = IVec2::splat(defaria_core::content::MAX_TREE_REACH.max(1));
             let pools = self.pools_reaching(min - reach, max + reach);
+            // And the rock formations, which no tree grows out of.
+            let rocks = self.rocks_reaching(min - reach, max + reach);
             let mut trees = self.reaching(min, max);
             trees.retain(|tree| {
-                !(pools.iter()).any(|pool| pool.open && pool.covers(tree.root.x, tree.root.z))
+                let (x, z) = (tree.root.x, tree.root.z);
+                !(pools.iter()).any(|pool| pool.open && pool.covers(x, z))
+                    && !rocks.iter().any(|rock| rock.covers(x, z))
             });
             Plan {
                 structures: self.settled(min, max),
                 trees,
                 pools,
+                rocks,
                 ground,
             }
         })
@@ -743,6 +753,48 @@ impl Terrain {
         self.pools_reaching(min, max)
     }
 
+    /// The rock formations reaching into the columns from `min` to `max`,
+    /// both included, in the order they're placed.
+    fn rocks_reaching(&self, min: IVec2, max: IVec2) -> Vec<PlacedRock> {
+        if self.outcrops.is_empty() {
+            return Vec::new();
+        }
+        // A formation in a pool sunk into the land would rest on its
+        // fluid, and one in a structure would stand through it. Every box a
+        // formation reaching in may ask about is within twice its reach.
+        let reach = IVec2::splat(2 * defaria_core::content::ROCK_REACH);
+        let basins: std::collections::HashSet<IVec2> =
+            (self.pools_reaching(min - reach, max + reach).iter())
+                .filter(|pool| pool.open)
+                .flat_map(|pool| pool.fluid.iter().chain(&pool.air).map(|pos| pos.xz()))
+                .collect();
+        let structures = self.settled(min - reach, max + reach);
+        let blocked = |low: IVec2, high: IVec2| {
+            // What's asked about is within what was worked out.
+            debug_assert!((min - reach).cmple(low).all() && high.cmple(max + reach).all());
+            let inside = |at: &IVec2| at.cmpge(low).all() && at.cmple(high).all();
+            basins.iter().any(inside)
+                || (structures.iter()).any(|placed| {
+                    let (from, to) = (placed.min.xz(), placed.min.xz() + placed.size.xz() - 1);
+                    from.cmple(high).all() && to.cmpge(low).all()
+                })
+        };
+        let sea = self.blocks.sea.level;
+        // Nothing stands over a cave's mouth.
+        let top = |x: i32, z: i32| {
+            let column = self.column_at(x, z);
+            (!column.caves.is_some_and(|caves| caves.open)).then_some(column.top)
+        };
+        (self.outcrops).reaching(min, max, top, sea, blocked)
+    }
+
+    /// Every rock formation reaching into the columns from `min` to
+    /// `max`, both included, in the order they're placed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn rocks(&self, min: IVec2, max: IVec2) -> Vec<PlacedRock> {
+        self.rocks_reaching(min, max)
+    }
+
     /// Below the result's `full_below`, every chunk of the chunk column
     /// `column` the terrain fills is all its rock (`rock`), but for the
     /// veins in it (whose blocks the tracker takes to stop the sky as the
@@ -780,6 +832,7 @@ impl Terrain {
             let mut chunk = Chunk::filled(self.blocks.ground.rock);
             self.put_veins(&mut chunk, &plan.ground, origin);
             self.put_pools(&mut chunk, &plan, origin);
+            self.put_rocks(&mut chunk, &plan, origin);
             return chunk;
         }
         if origin.y > plan.empty_above(&self.blocks) {
@@ -810,6 +863,9 @@ impl Terrain {
         // Pools in the ground and its veins, before the trees, which
         // stand clear of them.
         self.put_pools(&mut chunk, &plan, origin);
+        // Rock formations on the ground, before the trees, which stand
+        // clear of them.
+        self.put_rocks(&mut chunk, &plan, origin);
         for tree in &plan.trees {
             for &(pos, part) in &tree.parts {
                 let local = pos - origin;
@@ -931,6 +987,26 @@ impl Terrain {
     }
 }
 
+impl Terrain {
+    /// Puts the rock formations of `plan` reaching into the chunk at
+    /// `origin` in it, over anything but a fluid.
+    fn put_rocks(&self, chunk: &mut Chunk, plan: &Plan, origin: IVec3) {
+        let size = CHUNK_SIZE as i32;
+        for rock in &plan.rocks {
+            let block = self.outcrops.rocks()[rock.kind].rock.block;
+            for &pos in &rock.blocks {
+                let local = pos - origin;
+                if plan.ground.inside(pos.x, pos.z)
+                    && (0..size).contains(&local.y)
+                    && chunk.fluid_at(local).is_none()
+                {
+                    chunk.set_at(local, block);
+                }
+            }
+        }
+    }
+}
+
 /// Chunk columns' worked-out ground or plans, kept a while, since every
 /// chunk of a column and the trees and structures of the columns around
 /// it ask again. It keeps up to its `size`, then starts again.
@@ -1021,6 +1097,8 @@ struct Plan {
     trees: Vec<Tree>,
     /// The pools reaching in.
     pools: Vec<PlacedPool>,
+    /// The rock formations reaching in.
+    rocks: Vec<PlacedRock>,
 }
 
 impl Plan {
@@ -1059,13 +1137,15 @@ impl Plan {
     }
 
     /// The highest anything stands: the columns (the cover can stand on
-    /// the highest, at its top), trees, structures and pools, whose rims
+    /// the highest, at its top), trees, structures, rock formations and
+    /// pools, whose rims
     /// may stand beside their fluid over lower ground.
     fn top(&self) -> i32 {
         let pools = (self.pools.iter()).flat_map(|pool| pool.fluid.iter().map(|pos| pos.y + 1));
         (self.ground.columns.iter().map(|c| c.top))
             .chain(self.trees.iter().map(Tree::top))
             .chain(self.structures.iter().map(Placed::top))
+            .chain(self.rocks.iter().map(PlacedRock::top))
             .chain(pools)
             .max()
             .unwrap_or(0)
@@ -2201,6 +2281,162 @@ mod tests {
             }
         }
         (open, pockets, gaps, split)
+    }
+
+    /// The base game's placeholder rock formations are there, every form,
+    /// but none near the start.
+    #[test]
+    fn the_base_game_has_its_rocks() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        assert!(base.errors.is_empty(), "{:#?}", base.errors);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let rocks = terrain.rocks(IVec2::splat(-512), IVec2::splat(511));
+        let kinds = terrain.outcrops.rocks();
+        let mut of_kind = vec![0; kinds.len()];
+        for rock in &rocks {
+            of_kind[rock.kind] += 1;
+            let clearing = kinds[rock.kind].clearing as f32;
+            for column in &rock.columns {
+                assert!(column.as_vec2().length() > clearing, "{column}");
+            }
+        }
+        assert!(of_kind.iter().all(|&n| n > 0), "{of_kind:?}");
+    }
+
+    /// Every chunk column works out the same rock formations as a wide
+    /// window does: whether one is left out (in a basin, by a structure,
+    /// over the sea or a cave's mouth) never depends on what else is
+    /// looked at, so none is cut at a chunk border.
+    #[test]
+    fn rocks_agree_whatever_window() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let wide = terrain.rocks(IVec2::splat(-768), IVec2::splat(767));
+        for cx in -44..44 {
+            for cz in -44..44 {
+                let min = IVec2::new(cx, cz) * 16;
+                let max = min + 15;
+                let reaches = |rock: &&PlacedRock| {
+                    (rock.columns.iter()).any(|c| c.cmpge(min).all() && c.cmple(max).all())
+                };
+                let small = terrain.rocks(min, max);
+                let expected: Vec<_> = wide.iter().filter(reaches).collect();
+                let found: Vec<_> = small.iter().filter(reaches).collect();
+                assert_eq!(found, expected, "at {min}");
+            }
+        }
+    }
+
+    /// No rock formation stands over a cave's mouth, as no tree does.
+    #[test]
+    fn rocks_stay_off_cave_mouths() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let rocks = terrain.rocks(IVec2::splat(-768), IVec2::splat(767));
+        assert!(rocks.len() >= 200, "{}", rocks.len());
+        for rock in &rocks {
+            for pos in &rock.blocks {
+                if pos.y <= rock.base.y + 1 {
+                    let column = terrain.column_at(pos.x, pos.z);
+                    assert!(
+                        !column.caves.is_some_and(|caves| caves.open),
+                        "{pos} over a cave"
+                    );
+                }
+            }
+        }
+    }
+
+    /// No rock formation rests on a fluid: none is placed in a pool sunk
+    /// into the land, nor with a part out over the sea.
+    #[test]
+    fn rocks_stay_out_of_pools() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let (min, max) = (IVec2::splat(-1024), IVec2::splat(1023));
+        let basins: Vec<_> = (terrain.pools(min, max).into_iter())
+            .filter(|pool| pool.open)
+            .collect();
+        assert!(basins.len() >= 5, "{} basins", basins.len());
+        let fluid: HashSet<IVec3> = basins.iter().flat_map(|pool| pool.fluid.clone()).collect();
+        let columns: HashSet<IVec2> = (basins.iter())
+            .flat_map(|pool| pool.fluid.iter().chain(&pool.air).map(|pos| pos.xz()))
+            .collect();
+        let sea = terrain.blocks.sea.level;
+        for rock in terrain.rocks(min, max) {
+            assert!(
+                rock.columns.iter().all(|column| !columns.contains(column)),
+                "{} in a basin",
+                rock.base
+            );
+            // Nor on the sea's water, by the shore.
+            for pos in &rock.blocks {
+                if pos.y <= rock.base.y + 1 {
+                    assert!(terrain.top(pos.x, pos.z) > sea, "{pos} over the sea");
+                }
+            }
+            for pos in &rock.blocks {
+                assert!(!fluid.contains(&(*pos - IVec3::Y)), "{pos} on a pool");
+            }
+        }
+    }
+
+    /// Rock formations are whole across chunk borders and stand on the
+    /// ground: every chunk one reaches works out its share alone, its
+    /// voxels are its rock (but where a fluid is), each column of it that
+    /// reaches down to the ground has rock or ground under it, and no
+    /// tree's trunk stands in any of its columns.
+    #[test]
+    fn rocks_are_whole_and_stand_on_the_ground() {
+        let terrain = showcase("fixture:rocks");
+        let stone = block("stone");
+        let mut at = generated(&terrain);
+        let rocks = terrain.rocks(IVec2::splat(-128), IVec2::splat(127));
+        let (mut split, mut tall, mut kept_off) = (0, 0, 0);
+        // Trees that would grow out of a formation if they weren't kept
+        // off it: the check means something only if there are some.
+        let trees = terrain.trees(IVec2::splat(-128), IVec2::splat(127));
+        for rock in &rocks {
+            kept_off += (trees.iter())
+                .filter(|tree| rock.covers(tree.root.x, tree.root.z))
+                .count() as u32;
+            let chunks: HashSet<_> = (rock.blocks.iter())
+                .map(|&pos| ChunkCoord::split(pos).0)
+                .collect();
+            split += (chunks.len() > 1) as u32;
+            tall += (rock.top() - rock.base.y >= 8) as u32;
+            let mut lowest = HashMap::<IVec2, i32>::new();
+            for &pos in &rock.blocks {
+                let here = at(pos);
+                assert!(
+                    here == stone || fixture().state(here).fluid.is_some(),
+                    "{here:?} at {pos}"
+                );
+                let low = lowest.entry(pos.xz()).or_insert(pos.y);
+                *low = (*low).min(pos.y);
+            }
+            // Under each column's lowest voxel, near the ground, is
+            // something solid: the ground, or more rock; and over it no
+            // tree's trunk.
+            for (column, y) in lowest {
+                if y <= rock.base.y + 1 {
+                    let under = at(IVec3::new(column.x, y - 1, column.y));
+                    assert!(
+                        terrain.blocks.rank(under) == 3 && fixture().state(under).fluid.is_none(),
+                        "{under:?} under {column} at {y}"
+                    );
+                }
+                for y in rock.base.y - 4..=rock.top() + 16 {
+                    let here = at(IVec3::new(column.x, y, column.y));
+                    assert!(!terrain.blocks.is_log(here), "a log at {column} {y}");
+                }
+            }
+        }
+        assert!(
+            rocks.len() >= 30 && split >= 10 && tall >= 5 && kept_off >= 3,
+            "{} rocks, {split} split, {tall} tall, {kept_off} trees kept off",
+            rocks.len()
+        );
     }
 
     /// A vein goes only where the ground is a block it replaces: one

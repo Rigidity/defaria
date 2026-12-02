@@ -5076,3 +5076,28 @@ the hand is inside them like the eyes.
 the world with its own depth and fixed field of view, if the hand needs
 to reach further or look the same at every field of view; the
 designer's arm art in place of the box.
+
+## Rock formations are shapes roughened by noise, and only their chunks know they're there (2026-12-02)
+
+**Decision.** A `rock` feature (`worldgen::rocks`) is one of four forms
+(boulder, outcrop, spire, arch), each a shape worked out voxel by voxel
+from a few numbers picked from the seed, its surface pushed in and out
+by 3D noise. It stands on the ground's top in the column it's placed in,
+and parts on the ground reach down to it where it falls away. Formations
+may overlap one another and go over anything that isn't a fluid, but
+none is placed where it would rest on a pool's basin or the sea, stand
+over a cave's mouth or through a structure. They're the planet's, not a
+biome's, until biomes place them too.
+
+**What's wrong with it.** The forms are fixed in code: a mod can size and
+roughen them, not draw new ones (a structure can, but can't vary). Like
+basins, the surface tracker (`light::surface`) and distant land
+(`worldgen::far`) don't know about them, so an unloaded column under an
+arch or beside a spire takes the sky as the generator's ground has it
+until it loads. Distant land draws trees and structures where no chunk
+has been changed, but no formations or pools, and its trees aren't kept
+off them as the chunks' are.
+
+**What would replace it.** Forms as data (a list of lumps, columns and
+rings in a feature file), and the surface tracker and distant land
+asking the plan, formations and all.

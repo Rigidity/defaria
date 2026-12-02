@@ -118,7 +118,7 @@
     plateaus: { scale: 450, octaves: 2, threshold: 0.5, edge: 0.1, height: 34 },
   },
   // What's placed on the land: ore in the rock, pools of lava and oil,
-  // tufts of grass on its top, and trees.
+  // rock formations, tufts of grass on its top, and trees.
   features: [
     // PLACEHOLDER ores for the content pass, in 16-block cells of
     // columns: coal near the top and densest (about 1 in 130 voxels of
@@ -137,6 +137,14 @@
     { feature: "lava_pool", placement: { type: "pools", cell: 384, count: 1, clearing: 96 } },
     { feature: "oil_pocket", placement: { type: "pools", depth: [16, 80], cell: 96, count: 1.5, clearing: 96 } },
     { feature: "oil_seep", placement: { type: "pools", cell: 256, count: 1, clearing: 96 } },
+    // PLACEHOLDER rock formations for the content pass, none within 48
+    // blocks of the start: a boulder or two in each 64-block square,
+    // outcrops about one in each 128-block square, spires one in each
+    // 256 and arches one in each 512.
+    { feature: "rock_boulder", placement: { type: "rocks", cell: 64, count: 1.5, clearing: 48 } },
+    { feature: "rock_outcrop", placement: { type: "rocks", cell: 128, count: 1, clearing: 48 } },
+    { feature: "rock_spire", placement: { type: "rocks", cell: 256, count: 1, clearing: 48 } },
+    { feature: "rock_arch", placement: { type: "rocks", cell: 512, count: 1, clearing: 48 } },
     // Tufts of grass on one column of the top in about twelve, in every
     // biome. Each biome grows its own trees and flowers (biomes/).
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },

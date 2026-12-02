@@ -1625,6 +1625,25 @@ pub enum PlacementDef {
     /// A number in each cell of a grid, sunk into the ground's top or
     /// within a range of depths under it: `pool` features.
     Pools(PoolsPlacementDef),
+    /// A number in each cell of a grid, standing on the ground: `rock`
+    /// features.
+    Rocks(RocksPlacementDef),
+}
+
+/// A `rocks` placement: the world is split into square columns of
+/// cells, each with `count` of the feature, standing on the ground.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RocksPlacementDef {
+    /// The cells' size, in blocks across: 16 to 1024.
+    pub cell: u32,
+    /// How many in each cell, 0 to 16: the whole number in every one,
+    /// and one more in a share of them, the fraction.
+    pub count: f32,
+    /// None within this many blocks of the world's start (`x` and `z`
+    /// 0), where new players are put, sideways: 0 to 4096. Left out, 0.
+    #[serde(default)]
+    pub clearing: u32,
 }
 
 /// A `pools` placement: the world is split into square columns of
@@ -2292,6 +2311,42 @@ pub enum FeatureDef {
     Structure(StructureFeatureDef),
     Vein(VeinDef),
     Pool(PoolDef),
+    Rock(RockDef),
+}
+
+/// A feature that stands a formation of one block (rock) on the ground:
+/// a boulder, an outcrop, a spire or an arch, each its own size and
+/// roughened by noise. A `rocks` placement places it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RockDef {
+    /// The block it's made of.
+    pub block: StateDef,
+    pub form: RockFormDef,
+    /// How wide, in blocks: a boulder's or an outcrop's lumps' reach
+    /// sideways, a spire's at its foot, an arch's thickness. From the
+    /// first to the second, 1 to 8.
+    pub size: [u32; 2],
+    /// How tall, in blocks: from the first to the second, 1 to 24.
+    pub height: [u32; 2],
+    /// How much noise roughens its surface: 0 (smooth) to 1. Left out,
+    /// 0.3.
+    #[serde(default)]
+    pub rough: Option<f32>,
+}
+
+/// A rock formation's form.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RockFormDef {
+    /// A squashed lump, sunk a little into the ground.
+    Boulder,
+    /// A ridge of lumps in a line, tallest in the middle.
+    Outcrop,
+    /// A column narrowing to its top, leaning a little.
+    Spire,
+    /// Two legs and the half ring joining them over an opening.
+    Arch,
 }
 
 /// A feature that puts a body of a fluid in the ground, still, its open

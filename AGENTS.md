@@ -634,7 +634,9 @@ relative path.
   `worldgen/trees.rs` where trees grow and their shapes,
   `worldgen/veins.rs` the veins of ore in the rock, and
   `worldgen/pools.rs` pools of a fluid (lava, oil) sunk into the land
-  or in pockets under it, closed so they're still when they load.
+  or in pockets under it, closed so they're still when they load, and
+  `worldgen/rocks.rs` rock formations (boulders, outcrops, spires,
+  arches) standing on it.
   Only `streaming`, which runs it, uses it outside tests.
 - `crates/defaria_client/src/ui.rs` (and `crates/defaria_client/src/ui/`): the UI toolkit that the HUD and screens are
   built from: the theme, screens (`UiScreen`, and the `playing` run

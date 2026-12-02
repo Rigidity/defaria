@@ -59,7 +59,7 @@ assets/mods/<folder>/
   reactions/         what fluids do where they meet
   particles/         bursts of particles other files name: steam
   sounds/            sound effects, and their .ogg files
-  features/          things the terrain generator puts in the world: blocks, trees, structures, veins and pools
+  features/          things the terrain generator puts in the world: blocks, trees, structures, veins, pools and rocks
   biomes/            kinds of land a planet's climate picks: their ground and shape
   planets/           worlds: their ground, seas, land, sky, weather, and the features they place
   structures/        saved boxes of blocks that structure features place
@@ -2651,12 +2651,14 @@ saying where, by its `type`:
 - **`pools`**: a `pool` feature, a number to a cell of a grid, sunk into
   the top of the ground or within a range of depths under it (see
   [Pools](#pools)).
+- **`rocks`**: a `rock` feature, a number to a cell of a grid, standing
+  on the ground (see [Rock formations](#rock-formations)).
 
 For now the generator places one `surface` feature, one `cells`
 placement and one `structures` placement on a planet; more of any is
-an error. It places any number of `depth` and `pools` placements, in
-the order they're listed. A [biome](#biomes) has `features` of its
-own, placed only in it.
+an error. It places any number of `depth`, `pools` and `rocks`
+placements, in the order they're listed. A [biome](#biomes) has
+`features` of its own, placed only in it.
 
 ### Days and the sky
 
@@ -2983,7 +2985,7 @@ planet listing a biome that isn't there.
 A biome's **`features`** are written as a planet's and placed only in
 the biome, beside the planet's own, which go everywhere: one `surface`
 feature, one `cells` placement and any `depth` placements (no
-`structures` or `pools` yet). Where a column could grow both a biome's cover and
+`structures`, `pools` or `rocks` yet). Where a column could grow both a biome's cover and
 the planet's, the biome's has the first chance. A tree or vein belongs
 to the biome of the column it stands in or starts from, so a tree by a
 border can lean over it. Biomes place features from version 5 of the
@@ -3066,7 +3068,8 @@ nothing goes into the ground or the sea.
 `features/<name>.json5`: something the terrain generator puts in the
 world, which a planet places (see [Placing features](#placing-features)),
 by its `type`: a `block`, a `tree`, a `structure` (see [Structures](#structures)),
-a `vein` (see [Veins](#veins)) or a `pool` (see [Pools](#pools)).
+a `vein` (see [Veins](#veins)), a `pool` (see [Pools](#pools)) or a
+`rock` (see [Rock formations](#rock-formations)).
 
 ```json5
 // features/tuft.json5: a block state, as a planet's ground names them
@@ -3206,6 +3209,60 @@ load. A pool that would come within 2 blocks of one before it (earlier
 in `features`, then by cell, whether that one was placed or not), or of
 a structure, is left out, so pools never meet. Pools go in after veins, so they take the place of
 ore too.
+
+### Rock formations
+
+A `rock` feature is a formation of one block standing on the land: a
+boulder, an outcrop, a spire or an arch.
+
+```json5
+// features/rock_spire.json5
+{
+  type: "rock",
+  block: { block: "stone" },  // what it's made of: a block, not air or a fluid
+  form: "spire",              // "boulder", "outcrop", "spire" or "arch"
+  size: [1, 3],               // how wide, 1 to 8
+  height: [7, 16],            // how tall, 1 to 24
+  rough: 0.3,                 // optional: how much noise roughens it, 0 to 1 (default 0.3)
+}
+```
+
+- **`boulder`**: a squashed lump `size` across and `height` tall, a
+  little longer one way than the other, sunk a sixth of its height into
+  the ground.
+- **`outcrop`**: a ridge of three to five lumps in a line, which way
+  picked at random, tallest in the middle.
+- **`spire`**: a column `size` wide at its foot, narrowing to its top
+  `height` up, leaning a little.
+- **`arch`**: two legs and the half ring joining them over an opening,
+  about `size` thick and `height` tall, facing any way. Its opening is
+  always wide enough that roughening never shuts it, so a thick arch
+  asked to be short stands taller.
+
+Each one's sizes, turn and lean are picked from the world's seed, and
+3D noise pushes its surface in and out (at `rough` 1, by up to half its
+size), so no two look alike. A planet places them with a `rocks`
+placement in its `features`:
+
+```json5
+{
+  feature: "rock_boulder",
+  placement: {
+    type: "rocks",
+    cell: 64,      // the world is split into columns of cells this many blocks across, 16 to 1024
+    count: 1.5,    // formations in each cell, 0 to 16: the whole number in every one, one more in a share of them
+    clearing: 48,  // optional: none within this many blocks of the start (x and z 0), 0 to 4096
+  },
+}
+```
+
+A formation stands on the top of the ground in the column it's placed
+in; where the ground falls away under a part that stands on it (a
+lump's foot, a leg), that part reaches down to the ground, so nothing
+floats, while an arch's span stays up. It's left out where the ground is
+at or under the sea's level. Formations go in over the ground, veins
+and pools (but never into a fluid), and before trees, none of which
+grow out of one. Formations may meet one another.
 
 ### Structures
 
