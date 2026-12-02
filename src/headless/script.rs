@@ -108,11 +108,12 @@ impl Script {
                     return Err(at(format!("`mods` takes one folder of assets/: {line}")));
                 }
                 mods = Some(folder.to_owned());
-            } else if let Some(id) = line.strip_prefix("planet ").map(str::trim) {
-                // The world opens on it before the script starts.
-                if !commands.is_empty() {
-                    return Err(at("`planet` comes before every command".into()));
-                }
+            } else if let Some(id) =
+                (line.strip_prefix("planet ").map(str::trim)).filter(|_| commands.is_empty())
+            {
+                // The world opens on it before the script starts. (After
+                // a command, it's the server's `planet`, which sends the
+                // player to another.)
                 if id.is_empty() || id.contains(char::is_whitespace) {
                     return Err(at(format!("`planet` takes one planet's id: {line}")));
                 }
@@ -390,18 +391,18 @@ mod tests {
     }
 
     /// `planet` names the planet a new world is put on, before any
-    /// command.
+    /// command; after one, it's the server's command, which sends the
+    /// player to another.
     #[test]
     fn planet_comes_before_the_commands() {
         let script = Script::parse("mods test-mods\nplanet fixture:masses\nwait 1").unwrap();
         assert_eq!(script.planet.as_deref(), Some("fixture:masses"));
         assert_eq!(script.commands, [Command::Wait(1)]);
         assert_eq!(Script::parse("wait 1").unwrap().planet, None);
-        for bad in [
-            "wait 1\nplanet fixture:masses",
-            "planet a b",
-            "planet fixture:masses\nmods x",
-        ] {
+        let hop = Script::parse("wait 1\nplanet fixture:masses").unwrap();
+        assert_eq!(hop.planet, None);
+        assert_eq!(hop.commands.len(), 2);
+        for bad in ["planet a b", "planet fixture:masses\nmods x"] {
             assert!(Script::parse(bad).is_err(), "{bad}");
         }
     }

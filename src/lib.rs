@@ -20,6 +20,7 @@ pub mod identity;
 pub mod integrated;
 pub mod mod_reload;
 pub mod mod_transfer;
+pub mod planets;
 pub mod quic;
 pub mod server;
 
@@ -174,6 +175,7 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::durability::DurabilityPlugin)
             .add_plugins(defaria_server::recipe_knowledge::RecipeKnowledgePlugin)
             .add_plugins(defaria_server::weather::WeatherPlugin)
-            .add_plugins(defaria_server::far::FarPlugin);
+            .add_plugins(defaria_server::far::FarPlugin)
+            .add_plugins(defaria_server::planet::PlanetPlugin);
     }
 }

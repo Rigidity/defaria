@@ -53,6 +53,15 @@ impl Plugin for RespawnPointPlugin {
 #[reflect(Component)]
 pub struct RespawnPoint(pub IVec3);
 
+/// A player's respawn point on another planet than the one they're on:
+/// it doesn't count here, but is kept, and saved with them, for when
+/// they're back there. One set here takes its place.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct RespawnElsewhere {
+    pub planet: String,
+    pub point: IVec3,
+}
+
 impl RespawnPoint {
     /// Where a player respawning at it starts: on top of it, to be put on
     /// the ground from there.

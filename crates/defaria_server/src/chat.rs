@@ -17,6 +17,7 @@ pub struct ChatPlugin;
 impl Plugin for ChatPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Said>()
+            .init_resource::<ChatRelay>()
             .add_observer(announce_joining)
             .add_observer(announce_leaving)
             .configure_sets(
@@ -28,7 +29,7 @@ impl Plugin for ChatPlugin {
             )
             .add_systems(
                 PreUpdate,
-                (refill_allowances, relay_chat, send_said)
+                (refill_allowances, relay_chat, send_said, send_relayed)
                     .chain()
                     .after(ReceiveSystems)
                     .in_set(ChatSystems),
@@ -57,9 +58,19 @@ pub struct Said(pub Vec<(Entity, ChatLine)>);
 #[derive(Component, Debug, Default)]
 pub struct ChatAllowance(pub Allowance);
 
+/// What was said to everyone on this planet, to pass on to the players
+/// on the world's others (`out`, which `defaria::planets` takes), and
+/// what was said on those (`incoming`, which it puts here).
+#[derive(Resource, Debug, Default)]
+pub struct ChatRelay {
+    pub out: Vec<ChatLine>,
+    pub incoming: Vec<ChatLine>,
+}
+
 /// Sends every player `line`, and logs it.
 pub fn broadcast(world: &mut World, line: ChatLine) {
     log_line(&line);
+    world.resource_mut::<ChatRelay>().out.push(line.clone());
     let mut connections = world.query::<&mut Connection>();
     for mut connection in connections.iter_mut(world) {
         connection.send(ServerMessage::Chat(line.clone()));
@@ -128,9 +139,23 @@ fn relay_chat(
 }
 
 /// Sends what was said this frame (and not dropped) to every player.
-fn send_said(mut said: ResMut<Said>, mut connections: Query<&mut Connection>) {
+fn send_said(
+    mut said: ResMut<Said>,
+    mut relay: ResMut<ChatRelay>,
+    mut connections: Query<&mut Connection>,
+) {
     for (_, line) in said.0.drain(..) {
         log_line(&line);
+        relay.out.push(line.clone());
+        for mut connection in &mut connections {
+            connection.send(ServerMessage::Chat(line.clone()));
+        }
+    }
+}
+
+/// Sends every player what was said on the world's other planets.
+fn send_relayed(mut relay: ResMut<ChatRelay>, mut connections: Query<&mut Connection>) {
+    for line in relay.incoming.drain(..) {
         for mut connection in &mut connections {
             connection.send(ServerMessage::Chat(line.clone()));
         }

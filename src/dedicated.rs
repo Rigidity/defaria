@@ -1,6 +1,7 @@
 //! A dedicated server: `defaria server [--port N] [--world DIR] [--radius
-//! N] [--simulation N] [--data DIR]`. The server app on its own, with no window, sixty
-//! frames a second, listening for clients over the network (`quic`). It
+//! N] [--simulation N] [--data DIR]`. The server's apps on their own, one
+//! for each planet played (`planets`), with no window, sixty frames a
+//! second, listening for clients over the network (`quic`). It
 //! plays the world in `--world`, or the `server-world` folder in the
 //! game's data folder, and saves it as the game does: as chunks unload,
 //! every so often, and when it stops, its players with it (each as they
@@ -8,7 +9,8 @@
 //!
 //! Its standard input is a console: each line is a server command
 //! (`defaria_server::command`; a `/` before it is fine), run as the
-//! console, which may run any, and what it answers is printed. `stop`
+//! console, which may run any, on the planet the world starts on, and
+//! what it answers is printed. `stop`
 //! saves the world and stops it; `say` talks to the players; `op` lets a
 //! player run commands too (the world's `ops.json5`).
 //!
@@ -32,7 +34,7 @@ use std::{
 use bevy::{app::TerminalCtrlCHandlerPlugin, log::LogPlugin, prelude::*};
 use defaria_core::{
     content::{Content, ModsFolder},
-    save::WorldFolder,
+    save::{PlanetToPlay, WorldFolder},
     streaming::StreamingSettings,
 };
 use defaria_server::{
@@ -43,6 +45,7 @@ use defaria_server::{
 use crate::{
     identity::{Identity, SERVER_KEY_FILE},
     mod_transfer::Offer,
+    planets::{BuildPlanet, Planets},
     quic::{self, DEFAULT_PORT, Listener},
 };
 
@@ -62,53 +65,66 @@ pub struct DedicatedSettings {
 
 /// Runs a dedicated server until it's stopped.
 pub fn run(settings: DedicatedSettings) -> AppExit {
-    let mut app = App::new();
-    if let Some(mods) = settings.mods {
-        app.insert_resource(ModsFolder(mods));
-    }
-    app.add_plugins((LogPlugin::default(), TerminalCtrlCHandlerPlugin));
     let folder = settings
         .world
-        .or_else(|| Some(settings.data?.join("server-world")));
+        .clone()
+        .or_else(|| Some(settings.data.clone()?.join("server-world")));
     let identity = match &folder {
-        Some(folder) => {
-            info!("the world is {}", folder.display());
-            app.insert_resource(WorldFolder(folder.clone()));
-            match server_identity(Some(folder)) {
-                Ok(identity) => identity,
-                Err(error) => {
-                    error!("{error}");
-                    return AppExit::error();
+        Some(folder) => match server_identity(Some(folder)) {
+            Ok(identity) => identity,
+            Err(error) => {
+                eprintln!("{error}");
+                return AppExit::error();
+            }
+        },
+        None => Identity::generate(),
+    };
+    let build: BuildPlanet = Box::new(move |app: &mut App, planet: Option<&str>| {
+        if let Some(mods) = &settings.mods {
+            app.insert_resource(ModsFolder(mods.clone()));
+        }
+        match planet {
+            Some(planet) => {
+                app.insert_resource(PlanetToPlay(planet.into()));
+            }
+            // Once a process: the log and Ctrl-C, which stops every
+            // planet's app with the first's.
+            None => {
+                app.add_plugins((LogPlugin::default(), TerminalCtrlCHandlerPlugin));
+                match &folder {
+                    Some(folder) => info!("the world is {}", folder.display()),
+                    None => warn!(
+                        "there's no folder to save the world in; it's kept in memory, and \
+                         the server's key is new"
+                    ),
                 }
             }
         }
-        None => {
-            warn!(
-                "there's no folder to save the world in; it's kept in memory, and the \
-                 server's key is new"
-            );
-            Identity::generate()
+        if let Some(folder) = &folder {
+            app.insert_resource(WorldFolder(folder.clone()));
         }
-    };
-    if let Some(radius) = settings.radius {
-        app.insert_resource(StreamingSettings::out_to(radius));
-    }
-    if let Some(simulation) = settings.simulation {
-        app.world_mut()
-            .get_resource_or_insert_with(StreamingSettings::default)
-            .simulation = simulation.clamp(
-            *defaria_core::settings::SIMULATION_DISTANCES.start(),
-            *defaria_core::settings::SIMULATION_DISTANCES.end(),
-        );
-    }
-    crate::server::build_server(&mut app);
+        if let Some(radius) = settings.radius {
+            app.insert_resource(StreamingSettings::out_to(radius));
+        }
+        if let Some(simulation) = settings.simulation {
+            app.world_mut()
+                .get_resource_or_insert_with(StreamingSettings::default)
+                .simulation = simulation.clamp(
+                *defaria_core::settings::SIMULATION_DISTANCES.start(),
+                *defaria_core::settings::SIMULATION_DISTANCES.end(),
+            );
+        }
+        crate::server::build_server(app);
+    });
+    let mut planets = Planets::start(build);
     // What clients are sent: every `both` mod. One that can't be sent
     // (too big, a file with an odd name) stops the server, rather than
     // turn every client away.
-    let offer = match Offer::new(app.world().resource::<Content>()) {
+    let offer = match Offer::new(planets.first().world().resource::<Content>()) {
         Ok(offer) => offer,
         Err(error) => {
             error!("{error}");
+            planets.stop();
             return AppExit::error();
         }
     };
@@ -117,20 +133,43 @@ pub fn run(settings: DedicatedSettings) -> AppExit {
         Ok(listener) => listener,
         Err(error) => {
             error!("can't listen on {address}: {error}");
+            planets.stop();
             return AppExit::error();
         }
     };
-    take_clients_from(&mut app, listener);
-    app.insert_resource(Console(Mutex::new(console())))
-        .add_systems(PreUpdate, read_console)
-        .add_systems(Last, print_console_replies);
-    let exit = app.run();
+    let console = console();
+    let exit = loop {
+        let start = std::time::Instant::now();
+        for joining in listener.accept() {
+            planets.join(joining);
+        }
+        // The console's commands run on the planet the world starts on.
+        let first = planets.first_mut().world_mut();
+        let lines = console.try_iter().filter(|line| !line.trim().is_empty());
+        first.resource_mut::<command::Console>().lines.extend(lines);
+        planets.update(None);
+        let replies = std::mem::take(
+            &mut planets
+                .first_mut()
+                .world_mut()
+                .resource_mut::<command::Console>()
+                .replies,
+        );
+        print_replies(replies);
+        if let Some(exit) = planets.should_exit() {
+            planets.stop();
+            break exit;
+        }
+        std::thread::sleep(FRAME.saturating_sub(start.elapsed()));
+    };
     // The world's saved; tell the players.
-    if let Some(network) = app.world_mut().remove_resource::<Network>() {
-        network.close();
-    }
+    listener.close();
     exit
 }
+
+/// How long a frame of the dedicated server takes at least: sixty a
+/// second.
+const FRAME: std::time::Duration = std::time::Duration::from_nanos(1_000_000_000 / 60);
 
 /// The key of the server for the world in `folder`: its `server.pem`,
 /// made the first time. A world in memory has a new one each time.
@@ -161,16 +200,13 @@ impl Network {
 
     /// Closes every connection (see [`Listener::close`]), and returns the
     /// address it listened at.
+    #[cfg(test)]
     pub(crate) fn close(self) -> SocketAddr {
         let listener = self.0.into_inner().unwrap_or_else(|e| e.into_inner());
         listener.close();
         listener.address
     }
 }
-
-/// Lines typed at the server's console.
-#[derive(Resource)]
-struct Console(Mutex<mpsc::Receiver<String>>);
 
 /// Reads the console's lines on a thread of their own.
 fn console() -> mpsc::Receiver<String> {
@@ -192,20 +228,9 @@ fn accept_clients(network: Res<Network>, mut incoming: ResMut<Incoming>) {
     incoming.0.extend(listener.accept());
 }
 
-/// Hands the lines typed at the console to the server's commands, which
-/// run them this frame.
-fn read_console(console: Res<Console>, mut commands: ResMut<command::Console>) {
-    let lines = console.0.lock().unwrap_or_else(|e| e.into_inner());
-    for line in lines.try_iter() {
-        if !line.trim().is_empty() {
-            commands.lines.push(line);
-        }
-    }
-}
-
 /// Prints what the console's commands answered.
-fn print_console_replies(mut commands: ResMut<command::Console>) {
-    for reply in commands.replies.drain(..) {
+fn print_replies(replies: Vec<defaria_core::chat::CommandReply>) {
+    for reply in replies {
         if reply.text.is_empty() {
             continue;
         }

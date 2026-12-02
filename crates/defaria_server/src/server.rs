@@ -10,8 +10,8 @@
 //! movement: the client predicts it, and the server steps it from the
 //! client's inputs ([`movement`]).
 
-mod movement;
-mod replication;
+pub(crate) mod movement;
+pub(crate) mod replication;
 
 pub use movement::PlayerInputs;
 
@@ -54,6 +54,7 @@ impl Plugin for ServerNetPlugin {
             .add_message::<SoundAt>()
             .init_resource::<Incoming>()
             .init_resource::<PauseWithPlayers>()
+            .init_resource::<PausedElsewhere>()
             .add_systems(
                 PreUpdate,
                 (
@@ -110,6 +111,12 @@ pub struct ReceiveSystems;
 /// game's own process, for single player, does; a dedicated one doesn't.
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct PauseWithPlayers(pub bool);
+
+/// Whether the players on the world's other planets (`defaria::planets`)
+/// are all paused, and there are some: a server with no players of its
+/// own pauses with them, if it pauses with its players.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct PausedElsewhere(pub bool);
 
 /// New connections, which join as players on the next frame.
 #[derive(Resource, Default)]
@@ -203,6 +210,22 @@ impl Connection {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_inbox(&mut self, inbox: Vec<ClientMessage>) {
         self.inbox = inbox;
+    }
+
+    /// The chunks the client has.
+    pub fn sent(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.sent.iter().copied()
+    }
+
+    /// The link to the client, the connection done with (the player going
+    /// to another planet's server, `planet`).
+    pub fn into_link(self) -> ServerLink {
+        self.link
+    }
+
+    /// Whether the player is paused.
+    pub fn paused(&self) -> bool {
+        self.paused
     }
 
     /// How many chunks the client has.
@@ -472,10 +495,15 @@ fn note_pauses(mut connections: Query<&mut Connection>) {
 /// the game is: time stands still, so nothing moves or grows.
 fn pause_with_players(
     pause: Res<PauseWithPlayers>,
+    elsewhere: Res<PausedElsewhere>,
     connections: Query<&Connection>,
     mut time: ResMut<Time<Virtual>>,
 ) {
-    let paused = pause.0 && !connections.is_empty() && connections.iter().all(|c| c.paused);
+    let paused = pause.0
+        && match connections.is_empty() {
+            true => elsewhere.0,
+            false => connections.iter().all(|c| c.paused),
+        };
     if paused != time.is_paused() {
         if paused {
             time.pause();

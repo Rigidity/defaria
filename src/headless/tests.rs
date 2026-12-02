@@ -25,6 +25,7 @@ mod menus;
 mod mod_reload;
 mod mod_transfer;
 mod multiplayer;
+mod planets;
 mod player_save;
 mod prediction;
 mod quests;

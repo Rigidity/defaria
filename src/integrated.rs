@@ -54,8 +54,9 @@ use defaria_client::{
 use defaria_core::{
     content::Content,
     far::MAX_LEVELS,
+    identity::PlayerId,
     net::link,
-    save::{NewWorldPlanet, WorldFolder},
+    save::{NewWorldPlanet, PlanetToPlay, WorldFolder},
     script::ScriptSettings,
     server_list::{Fingerprint, ServerList, normalize_address},
     streaming::StreamingSettings,
@@ -65,7 +66,7 @@ use defaria_server::{
     fluid::FluidSettings,
     inventory::player::NewPlayerMode,
     script::{hooks::HookSettings, random_tick::RandomTicks},
-    server::{Incoming, Joining, PauseWithPlayers},
+    server::{Joining, PauseWithPlayers},
     worldgen::TerrainSettings,
 };
 
@@ -73,6 +74,7 @@ use crate::{
     connecting::{RemoteServer, leave_the_server},
     identity::{LocalIdentity, local_identity},
     mod_transfer::Library,
+    planets::{BuildPlanet, Planets},
     quic::{ConnectError, ConnectOptions, Connected},
 };
 
@@ -109,46 +111,65 @@ struct StopServerOnExit;
 #[derive(Resource, Debug, Default, Clone, Copy)]
 pub struct ServerThread;
 
-/// The server app this client plays on.
-pub struct IntegratedServer(Running);
+/// The server this client plays on: an app for each of the world's
+/// planets being played ([`Planets`]).
+pub struct IntegratedServer {
+    running: Running,
+    /// The client's player.
+    local: PlayerId,
+}
 
 enum Running {
     /// Stepped in step with the client.
-    InStep(Box<App>),
+    InStep(Box<Planets>),
     /// On its own thread.
     Thread(Threaded),
 }
 
 impl IntegratedServer {
-    /// The server's app, when it runs in step with the client (not on its
-    /// own thread).
+    /// The app of the planet the client's player is on, when the server
+    /// runs in step with the client (not on its own thread).
     pub fn app(&self) -> Option<&App> {
-        match &self.0 {
-            Running::InStep(app) => Some(app),
+        match &self.running {
+            Running::InStep(planets) => Some(planets.app_of(self.local)),
             Running::Thread(_) => None,
         }
     }
 
     /// [`Self::app`], to change.
     pub fn app_mut(&mut self) -> Option<&mut App> {
-        match &mut self.0 {
-            Running::InStep(app) => Some(app),
+        match &mut self.running {
+            Running::InStep(planets) => Some(planets.app_of_mut(self.local)),
+            Running::Thread(_) => None,
+        }
+    }
+
+    /// `planet`'s app, if it runs, when the server runs in step with the
+    /// client.
+    pub fn planet_mut(&mut self, planet: &str) -> Option<&mut App> {
+        match &mut self.running {
+            Running::InStep(planets) => planets.app_mut(planet),
+            Running::Thread(_) => None,
+        }
+    }
+
+    /// Every planet's app, when the server runs in step with the client.
+    pub fn planets(&self) -> Option<&Planets> {
+        match &self.running {
+            Running::InStep(planets) => Some(planets),
             Running::Thread(_) => None,
         }
     }
 
     /// Whether it runs on its own thread.
     pub fn on_a_thread(&self) -> bool {
-        matches!(self.0, Running::Thread(_))
+        matches!(self.running, Running::Thread(_))
     }
 
     /// Saves the world and stops, waiting for it to.
     fn stop(&mut self) {
-        match &mut self.0 {
-            Running::InStep(app) => {
-                app.world_mut().write_message(AppExit::Success);
-                app.update();
-            }
+        match &mut self.running {
+            Running::InStep(planets) => planets.stop(),
             Running::Thread(thread) => thread.stop(),
         }
     }
@@ -168,15 +189,14 @@ struct Threaded {
 }
 
 impl Threaded {
-    fn spawn(setup: Setup) -> Self {
+    fn spawn(build: BuildPlanet, joining: Joining) -> Self {
         let (stop, stopping) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("integrated server".into())
             .spawn(move || {
-                let mut app = App::new();
-                setup(&mut app);
-                app.insert_resource(TimeUpdateStrategy::Automatic);
-                run_until_stopped(&mut app, &stopping);
+                let mut planets = Planets::start(build);
+                planets.join(joining);
+                run_until_stopped(&mut planets, &stopping);
             })
             .expect("a thread for the server");
         Self {
@@ -217,28 +237,27 @@ impl Drop for Threaded {
 
 /// The server's frames, sixty a second at most, until it stops on its own
 /// or is told to (or its client goes), when it saves the world.
-fn run_until_stopped(app: &mut App, stopping: &mpsc::Receiver<()>) {
+fn run_until_stopped(planets: &mut Planets, stopping: &mpsc::Receiver<()>) {
     loop {
         let start = Instant::now();
-        app.update();
-        if app.should_exit().is_some() {
+        planets.update(None);
+        if planets.should_exit().is_some() {
+            planets.stop();
             return;
         }
         let rest = THREAD_FRAME.saturating_sub(start.elapsed());
         match stopping.recv_timeout(rest) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                app.world_mut().write_message(AppExit::Success);
-                app.update();
+                planets.stop();
                 return;
             }
         }
     }
 }
 
-/// What builds the server app: the client's settings and content copied
-/// over, the plugins, and the player joining.
-type Setup = Box<dyn FnOnce(&mut App) + Send>;
+/// Copies one of the client's settings to a server app as it's built.
+type Forward = Box<dyn Fn(&mut App) + Send>;
 
 /// The client's own content, while it plays with a server's: put back
 /// when it leaves.
@@ -278,7 +297,7 @@ pub fn start_server(world: &mut World) {
     }
     let local = local_identity(world);
     apply_distance_settings(world);
-    let mut forwarded: Vec<Setup> = Vec::new();
+    let mut forwarded: Vec<Forward> = Vec::new();
     forward::<Content>(world, &mut forwarded);
     forward::<WorldFolder>(world, &mut forwarded);
     forward::<NewWorldPlanet>(world, &mut forwarded);
@@ -290,9 +309,14 @@ pub fn start_server(world: &mut World) {
     forward::<FluidSettings>(world, &mut forwarded);
     forward::<NewPlayerMode>(world, &mut forwarded);
     let (client, server) = link();
-    let setup: Setup = Box::new(move |app: &mut App| {
-        for forward in forwarded {
+    let threaded = world.contains_resource::<ServerThread>();
+    let host = local.identity.id;
+    let build: BuildPlanet = Box::new(move |app: &mut App, planet: Option<&str>| {
+        for forward in &forwarded {
             forward(app);
+        }
+        if let Some(planet) = planet {
+            app.insert_resource(PlanetToPlay(planet.into()));
         }
         crate::server::build_server(app);
         // The player's own server makes as much distant land as they ask
@@ -300,27 +324,33 @@ pub fn start_server(world: &mut World) {
         if let Some(mut settings) = app.world_mut().get_resource_mut::<StreamingSettings>() {
             settings.far = MAX_LEVELS;
         }
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+        app.insert_resource(match threaded {
+            true => TimeUpdateStrategy::Automatic,
+            false => TimeUpdateStrategy::ManualDuration(Duration::ZERO),
+        });
         // In single player, pausing pauses the game, and the player may run
         // commands.
         app.insert_resource(PauseWithPlayers(true))
-            .insert_resource(Host(local.identity.id));
-        app.world_mut().resource_mut::<Incoming>().0.push(Joining {
-            id: local.identity.id,
-            name: local.name,
-            link: server,
-            in_process: true,
-        });
+            .insert_resource(Host(host));
     });
-    let running = if world.contains_resource::<ServerThread>() {
-        Running::Thread(Threaded::spawn(setup))
+    let joining = Joining {
+        id: host,
+        name: local.name,
+        link: server,
+        in_process: true,
+    };
+    let running = if threaded {
+        Running::Thread(Threaded::spawn(build, joining))
     } else {
-        let mut app = App::new();
-        setup(&mut app);
-        Running::InStep(Box::new(app))
+        let mut planets = Planets::start(build);
+        planets.join(joining);
+        Running::InStep(Box::new(planets))
     };
     world.insert_resource(ServerConnection(client));
-    world.insert_non_send(IntegratedServer(running));
+    world.insert_non_send(IntegratedServer {
+        running,
+        local: host,
+    });
 }
 
 /// Connects to the server at `address` (normalized, as the server list
@@ -407,13 +437,13 @@ pub fn connect_remembering_with(
     Ok(connected)
 }
 
-/// Copies the client's `R`, if it has one, to the server app, as it's
+/// Copies the client's `R`, if it has one, to each server app, as it's
 /// built.
-fn forward<R: Resource + Clone>(client: &World, server: &mut Vec<Setup>) {
+fn forward<R: Resource + Clone>(client: &World, server: &mut Vec<Forward>) {
     if let Some(resource) = client.get_resource::<R>() {
         let resource = resource.clone();
         server.push(Box::new(move |app: &mut App| {
-            app.insert_resource(resource);
+            app.insert_resource(resource.clone());
         }));
     }
 }
@@ -427,11 +457,10 @@ fn step_server(world: &mut World) {
     let Some(mut server) = world.remove_non_send::<IntegratedServer>() else {
         return;
     };
-    let stopped = match &mut server.0 {
-        Running::InStep(app) => {
-            app.insert_resource(TimeUpdateStrategy::ManualDuration(delta));
-            app.update();
-            app.should_exit().is_some()
+    let stopped = match &mut server.running {
+        Running::InStep(planets) => {
+            planets.update(Some(delta));
+            planets.should_exit().is_some()
         }
         Running::Thread(thread) => {
             let finished = thread.finished();

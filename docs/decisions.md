@@ -3,6 +3,64 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## A world's planets are server apps of their own, one a planet played (2026-12-02)
+
+**Context.** #487: a world holds several planets, each with its own
+chunks and saves, and a player on one at a time, the base for ships
+(#484) and the second planet. Nearly everything the server keeps (the
+chunk map, light, fluids, networks, loaders, the surface record,
+distant land, weather) assumed one world.
+
+**Decision.**
+
+- *An app a planet.* Each planet played is a whole server app
+  (`ServerPlugin`), playing the planet in its `PlanetToPlay`, with its
+  folder in the world's `planets/`. `src/planets.rs` (`Planets`) holds
+  them, steps them together and does what's between them, rather than
+  keying every resource and system by planet. The planet the world
+  starts on always runs; others run while they have players or chunk
+  loaders, and stop 10 seconds after (`IDLE_SECONDS`), their machines
+  catching up when they're back as unloaded chunks' do.
+- *What's the world's is kept in step from outside:* the time (the app
+  whose clock moved most from the last shared value wins, so a `time`
+  set anywhere is everyone's), mods' `storage` (each mod's table, last
+  writer wins), chat (relayed) and pausing in single player. Players'
+  files and `ops.json5` are read from disk where needed.
+- *Moving a player* is leaving one app and joining another: saved as on
+  the new planet with no position (they arrive where new players do),
+  their client sent drops for everything of the old planet on the
+  streams it came by (so no stale chunk arrives after), and their
+  connection handed over with what the client asked there (distant
+  land's levels). The client only sees the new planet's `Planet`
+  message, as it does on joining.
+- *Which planets a world has* is every planet the loaded mods define;
+  the first loaded (or the one a new world is asked for) is where it
+  starts. A respawn point counts only on its planet.
+- *The console and tools* talk to the first planet's app: the console's
+  commands run there, and `list`, `say` to a player, `op`'s names and
+  `planet <id> <player>` see only its players.
+- *An older world* has its one planet's regions and files moved into
+  that planet's folder as it opens (a few renames), rather than being
+  regenerated.
+
+**What's wrong with it.** Each running planet costs a whole app: its
+schedules, a copy of the content and its own script runtime, so the
+mods' scripts on two planets don't share globals, only `storage`.
+Commands and the console are per planet (`list` lists one planet's
+players). A world in memory keeps each planet's chunks only while it
+runs. Stopping after idle saves and drops the planet's memory, so
+going back and forth often starts it again. The region format is
+unchanged (only where it's kept moved).
+
+**What should replace it.** If several planets' apps cost too much,
+or scripts need to see across planets: one app whose chunk maps,
+networks and other per-world state are keyed by planet. A console and
+`list` that span the world. Which planets a world has as data of its
+own (a star system), and a ship's travel, when ships land (#488–#491).
+
+**When to revisit.** With ships, with a modpack of many planets, or
+when a script needs another planet's state.
+
 ## Machines alone catch up on missed time, by their own rules, for an hour at most; the world doesn't (2026-12-01)
 
 **Context.** A machine whose chunk unloads stops, and starts again where

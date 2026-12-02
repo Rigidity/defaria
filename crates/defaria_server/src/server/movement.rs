@@ -228,6 +228,12 @@ impl Default for PlayerInputs {
 }
 
 impl PlayerInputs {
+    /// Whether they're the integrated server's own client's (see
+    /// `Joining::in_process`).
+    pub fn in_process(&self) -> bool {
+        self.in_process
+    }
+
     /// A remote client's player's inputs, or (`in_process`) the integrated
     /// server's own client's.
     pub fn new(in_process: bool) -> Self {

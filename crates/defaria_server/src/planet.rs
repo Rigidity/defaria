@@ -1,0 +1,205 @@
+//! A world of several planets, on the server's side. Each planet a world
+//! plays is a server app of its own (`defaria::planets` runs them, one
+//! for each planet with players or chunk loaders on it): its own chunks,
+//! saves, light, fluids, networks and weather, with the world's time and
+//! players' files shared.
+//!
+//! A player moves to another planet by leaving this one's app
+//! ([`Departures`], which the `planet` command asks for): they're saved,
+//! as being on the new planet with no position there (so they arrive
+//! where new players do), their client is told to drop what it has of
+//! this planet (its chunks, the entities it sees and the distant land,
+//! each on the stream it came by, so nothing of this planet arrives
+//! after), and their connection goes, in [`Departed`], for
+//! `defaria::planets` to hand to the new planet's app, with what the
+//! client asked of this one that it won't ask again ([`Arrival`]).
+
+use bevy::{platform::collections::HashMap, prelude::*};
+
+use crate::{
+    far::FarLand,
+    inventory::player::{KeepSavedPlayer, LeftPlayers, Saved, saved_player},
+    save::player::{self as file, PlayerFile},
+    server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
+};
+use defaria_core::{
+    content::Content, identity::PlayerId, net::ServerMessage, save::WorldFolder, world::ChunkCoord,
+};
+
+pub struct PlanetPlugin;
+
+impl Plugin for PlanetPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Departures>()
+            .init_resource::<Departed>()
+            .init_resource::<Arrivals>()
+            .init_resource::<SaveEverywhere>()
+            .add_systems(PreUpdate, arrive.after(ReceiveSystems))
+            // After everything else of the frame was sent, so it's the
+            // last the client hears of this planet.
+            .add_systems(Last, depart.after(crate::server::send_status));
+    }
+}
+
+/// Players to send to another planet at the end of the frame: each by
+/// entity, and the planet, by id.
+#[derive(Resource, Debug, Default)]
+pub struct Departures(pub Vec<(Entity, String)>);
+
+/// A player gone to another planet: their connection, what was saved of
+/// them, the planet and what their client asked here.
+pub struct Departure {
+    pub joining: Joining,
+    pub file: PlayerFile,
+    pub to: String,
+    pub arrival: Arrival,
+}
+
+/// The players who left for another planet, for `defaria::planets` to
+/// take and hand on.
+#[derive(Resource, Default)]
+pub struct Departed(pub Vec<Departure>);
+
+/// Whether the `save` command ran here: `defaria::planets` saves the
+/// world's other planets too, and clears it.
+#[derive(Resource, Debug, Default)]
+pub struct SaveEverywhere(pub bool);
+
+/// What a client asked one planet's server that it won't ask the next:
+/// the levels of distant land it wants.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Arrival {
+    pub far_levels: u8,
+}
+
+/// The players arriving from another planet, by id, with what their
+/// clients asked there: put there with their [`Joining`].
+#[derive(Resource, Debug, Default)]
+pub struct Arrivals(pub HashMap<PlayerId, Arrival>);
+
+/// The planets a player may be sent to: those of the loaded mods, but
+/// the one this server plays. Checks `to` is one, and returns the error
+/// to answer if not.
+pub fn check_destination(content: &Content, to: &str) -> Result<(), String> {
+    if !content.planets.iter().any(|planet| planet.id == to) {
+        return Err(format!("there's no planet `{to}`; `planet` lists them"));
+    }
+    if content.planet().is_some_and(|planet| planet.id == to) {
+        return Err(format!("already on {to}"));
+    }
+    Ok(())
+}
+
+/// What `planet` says: the planet this is, and the world's others.
+pub fn report(content: &Content) -> String {
+    let here = content.planet().map(|planet| planet.id.as_str());
+    let others: Vec<&str> = (content.planets.iter())
+        .map(|planet| planet.id.as_str())
+        .filter(|id| Some(*id) != here)
+        .collect();
+    let here = here.unwrap_or("no planet");
+    match others.is_empty() {
+        true => format!("on {here}; the world has no other planets"),
+        false => format!(
+            "on {here}; the world's other planets: {}",
+            others.join(", ")
+        ),
+    }
+}
+
+/// Takes what arriving players' clients asked of the planet they came
+/// from.
+fn arrive(
+    mut arrivals: ResMut<Arrivals>,
+    mut players: Query<(Entity, &PlayerId, Option<&mut FarLand>), Added<Connection>>,
+    mut commands: Commands,
+) {
+    if arrivals.0.is_empty() {
+        return;
+    }
+    for (entity, id, far) in &mut players {
+        let Some(arrival) = arrivals.0.remove(id) else {
+            continue;
+        };
+        match far {
+            Some(mut far) => *far = FarLand::asking(arrival.far_levels),
+            None => {
+                commands
+                    .entity(entity)
+                    .insert(FarLand::asking(arrival.far_levels));
+            }
+        }
+    }
+}
+
+/// Sends the players in [`Departures`] on: saved, their clients told to
+/// drop this planet, and their connections in [`Departed`].
+fn depart(world: &mut World) {
+    let asked = std::mem::take(&mut world.resource_mut::<Departures>().0);
+    for (entity, to) in asked {
+        if let Some(departure) = send_off(world, entity, to) {
+            world.resource_mut::<Departed>().0.push(departure);
+        }
+    }
+}
+
+fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departure> {
+    let mut saved = world.query::<Saved>();
+    let player = saved.get(world, entity).ok()?;
+    let id = *player.0;
+    let name = player
+        .1
+        .map(|name| name.as_str().to_owned())
+        .unwrap_or_default();
+    let mut file = saved_player(player, world.resource::<Content>());
+    // On the new planet, where they arrive as new players do.
+    file.planet = Some(to.clone());
+    file.position = None;
+    let mut entity = world.entity_mut(entity);
+    let in_process = entity.get::<PlayerInputs>()?.in_process();
+    let arrival = Arrival {
+        far_levels: entity.get::<FarLand>().map_or(0, FarLand::asked),
+    };
+    // What the client has of this planet goes: the chunks on the world's
+    // stream, the rest on the other, each after what came before it.
+    let known: Vec<u64> = entity
+        .get::<Interest>()
+        .map(|interest| interest.known().collect())
+        .unwrap_or_default();
+    let tiles: Vec<_> = entity
+        .get::<FarLand>()
+        .map(|far| far.tiles().collect())
+        .unwrap_or_default();
+    let mut connection = entity.take::<Connection>()?;
+    let chunks: Vec<IVec3> = connection.sent().collect();
+    for coord in chunks {
+        connection.send(ServerMessage::Unload(ChunkCoord(coord)));
+    }
+    for id in known {
+        connection.send(ServerMessage::Despawn(id));
+    }
+    for tile in tiles {
+        connection.send(ServerMessage::FarDrop(tile));
+    }
+    // Saved here as being there; not again as they go.
+    entity.insert(KeepSavedPlayer);
+    entity.despawn();
+    if let Some(folder) = world.get_resource::<WorldFolder>()
+        && let Err(error) = file::write(&folder.0, id, &file)
+    {
+        error!("{error}");
+    }
+    world.resource_mut::<LeftPlayers>().0.remove(&id);
+    info!("{name} ({id}) went to {to}");
+    Some(Departure {
+        joining: Joining {
+            id,
+            name,
+            link: connection.into_link(),
+            in_process,
+        },
+        file,
+        to,
+        arrival,
+    })
+}

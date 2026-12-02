@@ -188,7 +188,7 @@ changes.
    the hand gives off too) and `light` (a dynamic light anywhere, to
    see its shadows from elsewhere) and `command <line>` (any server
    command, a mod's own too). `fill`, `pour`, `put`, `hotbar`, `give`, `drop`,
-   `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `weather`, `health`, `stat`, `quests`, `quest`, `clues` and `clue` (and `tp`,
+   `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `weather`, `planet`, `health`, `stat`, `quests`, `quest`, `clues` and `clue` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as
    a player typing `/fill ...` would, a failure fails the run, and a
@@ -532,6 +532,16 @@ relative path.
 - `src/main.rs`: CLI flags and `App` setup only.
 - `src/lib.rs`: `GamePlugin`, `ClientPlugin` and `ServerPlugin`, which
   register one plugin per feature on each side.
+- `src/planets.rs`: a world's planets, each a server app of its own
+  (`Planets`, which `integrated` and `dedicated` run): who's on which,
+  which run (the first always; others while they have players or chunk
+  loaders), and what's shared between them (the time, mods' `storage`,
+  chat, pausing). A planet's app plays the planet in its `PlanetToPlay`,
+  saved in the world's `planets/<id>/`; `defaria_server::planet` sends a
+  player off to another (`Departures`, which the `planet` command fills)
+  and takes them in (`Arrivals`). So a server app is one planet: what's
+  the world's (players' files, `ops.json5`, `storage.json5`, the time)
+  is read and written by each, kept in step by `Planets`.
 - `src/integrated.rs`: the server in the game's own process, unless the
   client plays on a remote one (`connecting::RemoteServer`, joined in the
   background by `src/connecting.rs`, its key checked against the saved

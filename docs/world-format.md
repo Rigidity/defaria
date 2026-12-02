@@ -17,20 +17,37 @@ run, unless they're given `--data`.
 
 ```text
 world/
-  world.json5          the world's seed, planet and format version
+  world.json5          the world's seed, time, first planet and format version
   server.pem           a dedicated server's key (see "Identity" below)
   ops.json5            the players allowed to run server commands
-  loaders.json5        where the world's chunk loader blocks are
-  built.json5          the chunks blocks have changed in, for distant land
-  conduits.json5       every conduit of the world's networks, and their fluid
   storage.json5        what mods' scripts keep (`storage`), if any
   players/
-    3f9a…c2.json5      each player's things and where they were, by id
-  regions/
-    r.0.0.0.dfr        chunks 0..16 on every axis
-    r.-1.0.0.dfr       chunks -16..0 in X, 0..16 in Y and Z
-    ...
+    3f9a…c2.json5      each player's things, and the planet they're on, by id
+  planets/
+    defaria.home/      each planet played, named by its id (`:` as `.`)
+      planet.json5     the planet's id, sea balance and weather
+      loaders.json5    where its chunk loader blocks are
+      built.json5      the chunks blocks have changed in, for distant land
+      conduits.json5   every conduit of its networks, and their fluid
+      regions/
+        r.0.0.0.dfr    chunks 0..16 on every axis
+        r.-1.0.0.dfr   chunks -16..0 in X, 0..16 in Y and Z
+        ...
 ```
+
+A world holds several planets: every planet the loaded mods define
+(`planets/` in a mod) is one of its, and the world starts on one
+(`world.json5`'s `planet`). Each planet played has a folder of its own
+in `planets/`, made the first time a player arrives there, with its own
+chunks, chunk loaders, distant land, networks, sea and weather; the
+world's time, players, operators and mods' `storage` are shared. A
+player is on one planet at a time: the server plays each planet with
+players or chunk loaders on it (`src/planets.rs`), and sends a player
+only their planet's chunks. The `planet` server command lists the
+world's planets and sends a player to another (see
+`crates/defaria_server/src/planet.rs`). A planet's folder is named by its
+id, `:` written `.` and anything a folder name can't have everywhere `_`;
+its `planet.json5` says whose it is.
 
 The code is in `crates/defaria_core/src/save.rs` (folders and `world.json5`),
 `crates/defaria_server/src/save.rs` (the store), `crates/defaria_server/src/save/region.rs`,
@@ -46,15 +63,23 @@ can't read at all is treated the same way.
 
 ```json5
 {
-  format: 7,          // this file's format
-  seed: 233808922,    // the terrain's seed
+  format: 8,          // this file's format
+  seed: 233808922,    // the terrain's seed, every planet's
   generator: 1,       // the version of the terrain generator that made it
-  planet: "defaria:home",  // the planet it's on, by id
+  planet: "defaria:home",  // the planet it starts on, by id
   time: 52000,        // the world's time, once it's been played
-  sea: -184000,       // what the sea holds over what it started with, once it's moved any
-  weather: { rain: 0.6, until: 61000 },  // the weather, once it's been played
 }
 ```
+
+Format 8 holds several planets, each in its folder in `planets/`, with
+its own regions, `loaders.json5`, `built.json5`, `conduits.json5` and
+`planet.json5` (its sea's balance and weather, which `world.json5` kept
+before); `planet` names the one the world starts on, where new players
+arrive. A world of an older format had one planet: as it opens, its
+regions and those files are moved into that planet's folder, with the
+sea's balance and weather its `world.json5` kept, and `world.json5` is
+written as format 8. Every planet is generated with the world's `seed`
+and `generator`, and shares its `time`.
 
 Format 7 keeps the weather, `weather`: how hard it's raining, `rain`
 (0 for not at all, up to 1), and the world's time it changes next,
@@ -128,9 +153,34 @@ once. A file it can't read, or of a newer format, allows nobody until
 it's fixed, and `op` and `deop` won't write over it. The code is in
 `crates/defaria_server/src/command/ops.rs`.
 
-## `built.json5`
+## `planets/<planet>/planet.json5`
 
-The chunks a block has ever changed in (placed, broken, filled), so
+What's saved of a planet beside its chunks: written the first time it's
+played, and again with the time whenever its chunks are saved.
+
+```json5
+{
+  format: 1,          // this file's format
+  planet: "defaria:home",  // whose folder this is, by id
+  sea: -184000,       // what its sea holds over what it started with, once it's moved any
+  weather: { rain: 0.6, until: 61000 },  // its weather, once it's been played
+}
+```
+
+`sea` is what the planet's sea has taken in (fluid poured into it) less
+what it's given (to a cut breached from it, a pump), in thousandths of
+a block (`fluid::SeaBalance`): it moves the sea's level, spread over
+the planet's `sea.area`. A planet with none (one not yet played) has
+its sea where the planet puts it. `weather` is how hard it's raining,
+`rain`, and the world's time that changes next, `until` (see format 7
+of `world.json5`); a planet without it starts dry. A folder whose file
+names another planet, or is of a newer format, isn't played as it is:
+the world is played without saving. The code is in
+`crates/defaria_core/src/save.rs`.
+
+## `planets/<planet>/built.json5`
+
+The chunks of the planet a block has ever changed in (placed, broken, filled), so
 distant land there is made from the saved chunks rather than the
 generator, without reading every chunk a player has been near (see
 `crates/defaria_server/src/far/built.rs`). A fluid moving doesn't count.
@@ -148,13 +198,13 @@ before it shows from afar as generated until it's written again.
 }
 ```
 
-## `loaders.json5`
+## `planets/<planet>/loaders.json5`
 
-Where the world's chunk loader blocks (blocks with `loads_chunks`) are,
-so their chunks load as the world opens, before anyone goes near. There's
+Where the planet's chunk loader blocks (blocks with `loads_chunks`) are,
+so their chunks load as the world opens (and the planet with them), before anyone goes near. There's
 no file until one is placed. It's written (through `loaders.json5.tmp`)
 whenever a loader is placed or broken, and lists only those that load:
-at most 16.
+at most 16 on a planet.
 
 ```json5
 {
@@ -175,9 +225,9 @@ now, the file takes the block's. A file the server can't read, or of a
 newer format, loads no loaders, and is written over once one is placed
 or broken. The code is in `crates/defaria_server/src/loader_block.rs`.
 
-## `conduits.json5`
+## `planets/<planet>/conduits.json5`
 
-Every conduit (wire, pipe, tube) of the world's networks, loaded or
+Every conduit (wire, pipe, tube) of the planet's networks, loaded or
 not, and what each fluid network holds, so networks run through chunks
 nobody has loaded since the world opened: a power line between two
 chunk loaders' patches works before anyone goes near its middle. It's
@@ -219,8 +269,11 @@ player and on any server.
 
 ```json5
 {
-  format: 12,         // this file's format
+  format: 13,         // this file's format
   name: "Player",     // what they were called, for people reading this
+  // The planet they're on, by id: they join there, and `position` is on
+  // it.
+  planet: "defaria:home",
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
   // a player who's never been anywhere, or who left before they were put
@@ -263,6 +316,8 @@ player and on any server.
   // they've used one: they come back there when they die, while it
   // stands. Left out when they haven't.
   respawn: [41, 101, 41],
+  // The planet that block's on: it counts only there.
+  respawn_planet: "defaria:home",
   // What decides the recipes they know: every item they've carried, by
   // saved name, and recipes learned otherwise, by id. Left out when
   // they've neither.
@@ -319,7 +374,10 @@ nothing, and knows what their inventory opens once they join. An item
 or recipe no mod defines any more is kept, and counts again if the mod
 does. Format 12 added `clues`; an earlier file's player has found none.
 A clue no mod defines any more is kept, unseen, and comes back if the
-mod does.
+mod does. Format 13 added `planet` and `respawn_planet`; an earlier
+file's are the planet the world starts on. A player sent to another
+planet is saved there with no `position`, and arrives where new players
+do; one whose `planet` no loaded mod has joins the world's first.
 
 ## `storage.json5`
 
@@ -480,8 +538,8 @@ all there is to it.
 
 ## Chunks and regions
 
-The world has no edges, up and down included. It's stored a **chunk** at a
-time: 16×16×16 voxels, chunk `(cx, cy, cz)` covering voxels `16·cx ..= 16·cx +
+Each planet has no edges, up and down included. It's stored a **chunk** at a
+time, in its folder's `regions/`: 16×16×16 voxels, chunk `(cx, cy, cz)` covering voxels `16·cx ..= 16·cx +
 15` on X and the same on Y and Z.
 
 Chunks are grouped into **regions** of 16×16×16 chunks, one file per region:

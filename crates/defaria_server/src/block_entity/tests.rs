@@ -409,7 +409,8 @@ fn loading_matches_block_entities_to_blocks() {
             },
         );
         chunk.set_block_entity_at(local + IVec3::Z, old_data);
-        let store = crate::save::WorldStore::new(Some(&folder), content());
+        let store =
+            crate::save::WorldStore::new(Some(&crate::testing::planet_folder(&folder)), content());
         store.save(coord.0, saved(&chunk, &names), 0);
         store.flush();
     }
@@ -429,7 +430,8 @@ fn what_loading_drops_leaves_the_save() {
     let folder = temp_folder("block-entities-dropped");
     let names = StateNames::new(content());
     let (coord, local) = ChunkCoord::split(POS);
-    let store = || crate::save::WorldStore::new(Some(&folder), content());
+    let store =
+        || crate::save::WorldStore::new(Some(&crate::testing::planet_folder(&folder)), content());
     {
         let mut chunk = Chunk::default();
         chunk.set_block_entity_at(
@@ -571,6 +573,7 @@ fn stopping_saves_chunks_with_block_entities_at_the_time() {
         app.world_mut().write_message(AppExit::Success);
         app.update();
     }
-    let store = crate::save::WorldStore::new(Some(&folder), content());
+    let store =
+        crate::save::WorldStore::new(Some(&crate::testing::planet_folder(&folder)), content());
     assert_eq!(store.load(coord.0).map(|(_, ticks)| ticks), Some(7_000));
 }

@@ -111,6 +111,14 @@ impl WorldApp {
     }
 }
 
+/// Where a test world in `folder` keeps its first planet's chunks and
+/// files (`defaria_core::save::planet_folder`): the fixture's first
+/// planet, which the test worlds start on.
+pub fn planet_folder(folder: &Path) -> std::path::PathBuf {
+    let planet = &defaria_core::content::fixture().planets[0].id;
+    defaria_core::save::planet_folder(folder, planet)
+}
+
 /// Steps the app until streaming has settled: nothing left to load,
 /// generate or save. Panics if it never does within
 /// [`SETTLE_TIMEOUT_FRAMES`]. It doesn't wait for the fog to open, as a

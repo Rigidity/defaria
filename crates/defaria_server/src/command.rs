@@ -426,6 +426,10 @@ fn execute(
                 chunks: true,
                 players: true,
             };
+            if let Some(mut everywhere) = world.get_resource_mut::<crate::planet::SaveEverywhere>()
+            {
+                everywhere.0 = true;
+            }
             "saving the world".into()
         }
         ServerCommand::Stop => {
@@ -456,6 +460,10 @@ fn execute(
             );
             String::new()
         }
+        ServerCommand::Planet(None) => {
+            crate::planet::report(world.resource::<defaria_core::content::Content>())
+        }
+        ServerCommand::Planet(Some((to, who))) => send_to_planet(world, source, to, who)?,
         ServerCommand::Op(player) => set_operator(world, &player, true)?,
         ServerCommand::Deop(player) => set_operator(world, &player, false)?,
     };
@@ -486,30 +494,73 @@ fn list(world: &mut World, source: Source) -> String {
     }
 }
 
+/// The player playing called `who`: the one called exactly that, or else
+/// the one called that in any case; two of either is too many to guess
+/// between.
+fn playing_named(
+    world: &mut World,
+    who: &str,
+) -> Result<Option<(String, PlayerId, Entity)>, String> {
+    let playing: Vec<(String, PlayerId, Entity)> = world
+        .query_filtered::<(&Name, &PlayerId, Entity), With<Connection>>()
+        .iter(world)
+        .map(|(name, id, entity)| (name.to_string(), *id, entity))
+        .collect();
+    let exact: Vec<_> = playing.iter().filter(|(name, ..)| name == who).collect();
+    let loose: Vec<_> = (playing.iter())
+        .filter(|(name, ..)| name.eq_ignore_ascii_case(who))
+        .collect();
+    match (exact.as_slice(), loose.as_slice()) {
+        ([one], _) | ([], [one]) => Ok(Some((*one).clone())),
+        ([], []) => Ok(None),
+        _ => Err(format!(
+            "more than one player playing is called `{who}`; give their id \
+             (`list` shows it)"
+        )),
+    }
+}
+
+/// Sends a player (`who`, by name or id, or the one running it) to
+/// another planet of the world.
+fn send_to_planet(
+    world: &mut World,
+    source: Source,
+    to: String,
+    who: Option<String>,
+) -> Result<String, String> {
+    crate::planet::check_destination(world.resource::<defaria_core::content::Content>(), &to)?;
+    let player = match who {
+        Some(who) => match playing_named(world, &who)? {
+            Some((_, _, entity)) => entity,
+            None => {
+                let id: PlayerId = who
+                    .parse()
+                    .map_err(|_| format!("no player called `{who}` is on this planet"))?;
+                world
+                    .query::<(Entity, &PlayerId)>()
+                    .iter(world)
+                    .find(|(_, playing)| **playing == id)
+                    .map(|(entity, _)| entity)
+                    .ok_or(format!("no player with id {id} is on this planet"))?
+            }
+        },
+        None => source.player("planet")?,
+    };
+    let name = world
+        .get::<Name>(player)
+        .map_or("the player".into(), Name::to_string);
+    let mut departures = world.resource_mut::<crate::planet::Departures>();
+    if let Some((_, going)) = departures.0.iter().find(|(going, _)| *going == player) {
+        return Err(format!("{name} is already going to {going}"));
+    }
+    departures.0.push((player, to.clone()));
+    Ok(format!("sending {name} to {to}"))
+}
+
 /// Lets `who` (an online player's name, or an id) run commands, or stops
 /// letting them, saving the list in the world's `ops.json5`.
 fn set_operator(world: &mut World, who: &str, allow: bool) -> Result<String, String> {
-    let playing: Vec<(String, PlayerId)> = world
-        .query_filtered::<(&Name, &PlayerId), With<Connection>>()
-        .iter(world)
-        .map(|(name, id)| (name.to_string(), *id))
-        .collect();
-    // The one called exactly that, or else the one called that in any
-    // case; two of either is too many to guess between.
-    let exact: Vec<_> = playing.iter().filter(|(name, _)| name == who).collect();
-    let loose: Vec<_> = (playing.iter())
-        .filter(|(name, _)| name.eq_ignore_ascii_case(who))
-        .collect();
-    let named = match (exact.as_slice(), loose.as_slice()) {
-        ([one], _) | ([], [one]) => Some((*one).clone()),
-        ([], []) => None,
-        _ => {
-            return Err(format!(
-                "more than one player playing is called `{who}`; give their id \
-                 (`list` shows it)"
-            ));
-        }
-    };
+    let named = playing_named(world, who)?.map(|(name, id, _)| (name, id));
     let (name, id) = match named {
         Some(found) => found,
         None => {

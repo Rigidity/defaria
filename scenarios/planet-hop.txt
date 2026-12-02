@@ -1,0 +1,20 @@
+# A world of several planets: the player goes from the test mods' first
+# planet to their floating masses and back, each planet's own chunks,
+# sky and save. `planet` (a server command) lists the world's planets,
+# or sends the player to one.
+# Run: cargo headless scenarios/planet-hop.txt
+mods test-mods
+wait 5
+settle
+screenshot target/scenarios/planet-hop/0-home.png
+wait 1
+planet                    # where the player is, and the world's other planets
+planet fixture:masses     # off to the floating masses
+wait 10
+settle
+screenshot target/scenarios/planet-hop/1-masses.png
+wait 1
+planet fixture:home       # and back, where the world starts
+wait 10
+settle
+screenshot target/scenarios/planet-hop/2-home-again.png
