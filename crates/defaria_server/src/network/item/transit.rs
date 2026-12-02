@@ -314,10 +314,18 @@ pub(super) fn move_carried(
     networks: Res<Networks>,
     ports: Res<MachinePorts>,
     index: Res<BlockEntities>,
-    mut slots: Query<&mut Slots>,
+    mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
     mut carried: Query<(Entity, &mut Carried, &mut Transform)>,
+    frozen: Option<Res<crate::simulation::FrozenChunks>>,
     mut commands: Commands,
 ) {
+    // Items in tubes out of the simulation's reach wait there (and
+    // machines there take none: `slots` leaves them out).
+    let frozen_at = |pos: IVec3| {
+        frozen
+            .as_ref()
+            .is_some_and(|frozen| frozen.contains(ChunkCoord::split(pos).0.0))
+    };
     freed.0.clear();
     let mut tubes = Tubes {
         content: &content,
@@ -346,6 +354,9 @@ pub(super) fn move_carried(
         let Ok((_, mut item, mut transform)) = carried.get_mut(entity) else {
             continue;
         };
+        if frozen_at(item.tube) {
+            continue;
+        }
         // Waiting again below, if it still is.
         if waiting
             .get(&item.tube)
@@ -456,7 +467,7 @@ fn pass_on(item: &mut Carried) {
 fn deliver(
     content: &Content,
     index: &BlockEntities,
-    slots: &mut Query<&mut Slots>,
+    slots: &mut Query<&mut Slots, Without<crate::simulation::Frozen>>,
     to: Destination,
     stack: &ItemStack,
 ) -> bool {
@@ -482,7 +493,7 @@ fn reroute(
     tubes: &Tubes,
     ports: &MachinePorts,
     index: &BlockEntities,
-    slots: &Query<&mut Slots>,
+    slots: &Query<&mut Slots, Without<crate::simulation::Frozen>>,
     item: &mut Carried,
 ) {
     let (content, networks) = (tubes.content, tubes.networks);

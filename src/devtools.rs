@@ -81,6 +81,10 @@ pub struct Cli {
     /// player instead of the default. CI runs scenarios with a small one,
     /// so they don't spend most of their time loading the world.
     pub radius: Option<i32>,
+    /// `--simulation <chunks>`: simulate the world (fluid, machines,
+    /// random ticks) only this many chunks around the player, instead of
+    /// the default; further out it's loaded but frozen.
+    pub simulation: Option<i32>,
     /// `--far <levels>`: draw this many levels of distant land beyond the
     /// loaded chunks, whatever the settings say (0 for none, the
     /// settings' default), for screenshots and measuring what it costs.
@@ -122,6 +126,7 @@ impl Cli {
         let mut world = None;
         let mut no_vsync = false;
         let mut radius = None;
+        let mut simulation = None;
         let mut far = None;
         let mut size = None;
         let mut port = None;
@@ -161,6 +166,14 @@ impl Cli {
                             .and_then(|n| n.parse().ok())
                             .filter(|&n: &i32| n > 0)
                             .expect("--radius needs a positive number of chunks"),
+                    );
+                }
+                "--simulation" => {
+                    simulation = Some(
+                        args.next()
+                            .and_then(|n| n.parse().ok())
+                            .filter(|&n: &i32| n > 0)
+                            .expect("--simulation needs a positive number of chunks"),
                     );
                 }
                 "--far" => {
@@ -237,6 +250,7 @@ impl Cli {
             world,
             no_vsync,
             radius,
+            simulation,
             far,
             size,
             server,
@@ -321,6 +335,9 @@ mod tests {
         assert_eq!(Cli::from_args(args(&[])).radius, None);
         let cli = Cli::from_args(args(&["--headless", "a.txt", "--radius", "4"]));
         assert_eq!(cli.radius, Some(4));
+        assert_eq!(cli.simulation, None);
+        let cli = Cli::from_args(args(&["server", "--simulation", "3"]));
+        assert_eq!(cli.simulation, Some(3));
     }
 
     #[test]

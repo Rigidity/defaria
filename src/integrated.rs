@@ -245,6 +245,30 @@ type Setup = Box<dyn FnOnce(&mut App) + Send>;
 #[derive(Resource)]
 pub struct SinglePlayerContent(pub Content);
 
+/// The windowed game, run without `--radius` or `--simulation`: the
+/// player's settings (`settings.json5`) say how far the world is loaded
+/// and drawn, and simulated, in single player, from the next world they
+/// enter.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct DistancesFromSettings;
+
+/// Puts the player's render and simulation distances in the streaming
+/// settings the server is built with, if they say so.
+fn apply_distance_settings(world: &mut World) {
+    if !world.contains_resource::<DistancesFromSettings>() {
+        return;
+    }
+    let Some(settings) = world
+        .get_resource::<defaria_client::settings::PlayerSettings>()
+        .map(|settings| settings.0)
+    else {
+        return;
+    };
+    let mut streaming = world.get_resource_or_insert_with(StreamingSettings::default);
+    streaming.surface = settings.render_distance;
+    streaming.simulation = settings.simulation_distance;
+}
+
 /// Builds the server, connects to it, and lets its first frame run;
 /// unless the client is playing on a [`RemoteServer`], already connected.
 /// With [`ServerThread`], it's built and runs on a thread of its own.
@@ -253,6 +277,7 @@ pub fn start_server(world: &mut World) {
         return;
     }
     let local = local_identity(world);
+    apply_distance_settings(world);
     let mut forwarded: Vec<Setup> = Vec::new();
     forward::<Content>(world, &mut forwarded);
     forward::<WorldFolder>(world, &mut forwarded);

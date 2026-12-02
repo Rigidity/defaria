@@ -31,6 +31,13 @@ pub struct StreamingSettings {
     /// surface, from just under it to the top of what's on it, whatever
     /// its height; 0 for none, only the box around the player.
     pub surface: i32,
+    /// How far sideways (chunks, a circle) from a player the world is
+    /// simulated: fluid flows, machines and networks run, blocks get
+    /// their random and scheduled ticks. Further out, the chunks are
+    /// loaded and drawn but frozen, as if unloaded, until a player comes
+    /// near (see `defaria_server::simulation`); chunk loader blocks keep
+    /// their own patches simulated wherever they are.
+    pub simulation: i32,
     /// The most levels of distant land the server makes for a player
     /// beyond the land's chunks, each reaching twice as far at half the
     /// detail (see `far`); 0 for none. Each player asks for as many as
@@ -60,7 +67,8 @@ impl Default for StreamingSettings {
             radius: 4,
             above: 4,
             below: 4,
-            surface: 16,
+            surface: 24,
+            simulation: 8,
             far: 3,
             unload_margin: 2,
             max_loading: 64,
@@ -80,6 +88,7 @@ impl StreamingSettings {
         Self {
             radius: default.radius.min(radius),
             surface: radius,
+            simulation: default.simulation.min(radius),
             ..default
         }
     }
@@ -100,6 +109,14 @@ impl StreamingSettings {
             }
             _ => self.view_radius(),
         }
+    }
+
+    /// Whether a chunk `offset` from a player's loader's chunk is within
+    /// its simulation distance ([`Self::simulation`]): sideways, at any
+    /// height.
+    pub fn simulates(&self, offset: IVec3) -> bool {
+        let (x, z, r) = (offset.x as i64, offset.z as i64, self.simulation as i64);
+        x * x + z * z <= r * r
     }
 
     /// How many of `waiting` chunks out of reach unload this frame.
@@ -235,10 +252,13 @@ mod tests {
     #[test]
     fn out_to_sets_the_lands_radius() {
         let wide = StreamingSettings::out_to(16);
-        assert_eq!((wide.radius, wide.surface), (4, 16));
+        assert_eq!((wide.radius, wide.surface, wide.simulation), (4, 16, 8));
         assert_eq!(wide.view_radius(), 16);
         let narrow = StreamingSettings::out_to(2);
-        assert_eq!((narrow.radius, narrow.surface), (2, 2));
+        assert_eq!(
+            (narrow.radius, narrow.surface, narrow.simulation),
+            (2, 2, 2)
+        );
         let none = Reach::round(3);
         assert_eq!(none.surface, 0);
     }

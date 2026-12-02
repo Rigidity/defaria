@@ -111,14 +111,17 @@ pub fn run_recipes(
     content: Res<Content>,
     mut report: ResMut<EnergyReport>,
     mut finished: MessageWriter<RecipeFinished>,
-    mut machines: Query<(
-        &BlockEntity,
-        &mut RecipeProgress,
-        Option<&mut Slots>,
-        Option<&mut Tanks>,
-        Option<&mut EnergyBuffer>,
-        Option<&mut MachineActive>,
-    )>,
+    mut machines: Query<
+        (
+            &BlockEntity,
+            &mut RecipeProgress,
+            Option<&mut Slots>,
+            Option<&mut Tanks>,
+            Option<&mut EnergyBuffer>,
+            Option<&mut MachineActive>,
+        ),
+        Without<crate::simulation::Frozen>,
+    >,
     mut rng: ResMut<DropRng>,
 ) {
     for (block, mut progress, slots, tanks, energy, active) in &mut machines {
@@ -268,7 +271,10 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
 
 /// Tells the energy solver what each recipe machine needs on the next
 /// tick ([`RecipeProgress::energy_need`]).
-fn ask_for_energy(content: Res<Content>, mut machines: Query<(&RecipeProgress, &mut EnergyNeed)>) {
+fn ask_for_energy(
+    content: Res<Content>,
+    mut machines: Query<(&RecipeProgress, &mut EnergyNeed), Without<crate::simulation::Frozen>>,
+) {
     for (progress, mut need) in &mut machines {
         need.set_if_neq(EnergyNeed(progress.energy_need(&content)));
     }

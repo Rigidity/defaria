@@ -155,7 +155,7 @@ pub fn take(
 pub(super) fn run_pumps_and_outlets(
     clock: Res<NetworkClock>,
     content: Res<Content>,
-    mut machines: Query<(&BlockEntity, &mut Tanks)>,
+    mut machines: Query<(&BlockEntity, &mut Tanks), Without<crate::simulation::Frozen>>,
     mut voxels: Voxels,
 ) {
     for (block, mut tanks) in &mut machines {

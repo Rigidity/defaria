@@ -22,7 +22,9 @@
 //! Add `--no-render` to run without a GPU at all: everything works except
 //! `screenshot` and `grain`, which are skipped. `--radius <chunks>` loads
 //! a smaller world than the default, so the script starts sooner. CI runs
-//! every scenario with both (`--no-render --radius 4`). `--far <levels>`
+//! every scenario with both (`--no-render --radius 4`). `--simulation
+//! <chunks>` simulates the world (fluid, machines, random ticks) only that
+//! far around the player, freezing what's beyond. `--far <levels>`
 //! draws that many levels of distant land beyond the loaded chunks (0 for
 //! none), and `settle` waits for it too.
 //!

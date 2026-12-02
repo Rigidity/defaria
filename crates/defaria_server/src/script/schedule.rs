@@ -44,9 +44,10 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<ScheduleQueue>()
         .add_message::<ChunkEdited>()
         .add_observer(load_scheduled)
+        .add_message::<crate::simulation::ChunkThawed>()
         .add_systems(
             FixedUpdate,
-            (drop_replaced, queue_due)
+            (drop_replaced, queue_thawed, queue_due)
                 .chain()
                 // After the edits, uses and random ticks, so the queue's
                 // order is fixed.
@@ -157,7 +158,7 @@ fn drop_replaced(
 fn queue_due(
     time: Res<WorldTime>,
     map: Res<ChunkMap>,
-    chunks: Query<&ScheduledTicks>,
+    chunks: Query<(&ScheduledTicks, Has<crate::simulation::Frozen>)>,
     mut queue: ResMut<ScheduleQueue>,
     mut pending: ResMut<PendingHooks>,
 ) {
@@ -166,17 +167,42 @@ fn queue_due(
             break;
         }
         queue.0.pop_first();
-        let pos = IVec3::from_array(pos);
-        let (coord, local) = ChunkCoord::split(pos);
-        let Some(ticks) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
+        let at = IVec3::from_array(pos);
+        let (coord, local) = ChunkCoord::split(at);
+        let Some((ticks, frozen)) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
             // Unloaded: queued again if it loads.
             continue;
         };
+        // Out of the simulation's reach: queued again when it thaws.
+        if frozen {
+            continue;
+        }
+        let pos = at;
         let index = Chunk::index_of(local) as u16;
         if ticks.0.get(&index).is_none_or(|tick| tick.due != due) {
             continue;
         }
         pending.push(Hook::Scheduled { pos, due });
+    }
+}
+
+/// Queues again the scheduled ticks of chunks that thawed (see
+/// `simulation`), as those of chunks that load are.
+fn queue_thawed(
+    mut thawed: MessageReader<crate::simulation::ChunkThawed>,
+    map: Res<ChunkMap>,
+    chunks: Query<&ScheduledTicks>,
+    mut queue: ResMut<ScheduleQueue>,
+) {
+    for thawed in thawed.read() {
+        let Some(ticks) = map.get(thawed.0).and_then(|chunk| chunks.get(chunk).ok()) else {
+            continue;
+        };
+        let origin = thawed.0.origin();
+        for (&index, tick) in &ticks.0 {
+            let pos = origin + Chunk::position_of(index as usize);
+            queue.0.insert((tick.due, pos.to_array()));
+        }
     }
 }
 

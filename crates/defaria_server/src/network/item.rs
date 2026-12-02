@@ -187,7 +187,10 @@ impl BlockEntityPart for ItemSource {
 }
 
 /// Tops up every [`ItemSource`]'s slot group.
-fn emit_items(content: Res<Content>, mut sources: Query<(&ItemSource, &mut Slots)>) {
+fn emit_items(
+    content: Res<Content>,
+    mut sources: Query<(&ItemSource, &mut Slots), Without<crate::simulation::Frozen>>,
+) {
     for (source, mut slots) in &mut sources {
         let Some(item) = content.default_item(&source.item) else {
             continue;
@@ -213,7 +216,7 @@ fn move_items(
     rates: Res<ItemRates>,
     index: Res<BlockEntities>,
     mut routing: ResMut<NetworkMap<ItemRouting>>,
-    mut slots: Query<&mut Slots>,
+    mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
     carried: Query<&Carried>,
     freed: Res<transit::Freed>,
     map: Res<ChunkMap>,
@@ -368,7 +371,7 @@ pub struct Move {
 fn gather<'a>(
     content: &'a Content,
     ports: &[MachinePortRef],
-    slots: &Query<&mut Slots>,
+    slots: &Query<&mut Slots, Without<crate::simulation::Frozen>>,
 ) -> (Vec<(Entity, usize)>, Vec<SlotGroup>, Vec<Endpoint<'a>>) {
     let mut keys: Vec<(Entity, usize)> = Vec::new();
     let mut groups = Vec::new();

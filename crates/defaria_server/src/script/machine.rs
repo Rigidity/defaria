@@ -141,7 +141,10 @@ fn run_machine_ticks(
     mut phase: ResMut<MachineTickPhase>,
     index: Res<ScriptIndex>,
     networks: Res<Networks>,
-    machines: Query<(&BlockEntity, Option<&Ports>), With<MachineActive>>,
+    machines: Query<
+        (&BlockEntity, Option<&Ports>),
+        (With<MachineActive>, Without<crate::simulation::Frozen>),
+    >,
     mut runtime: ResMut<ScriptRuntime>,
     mut world: ScriptWorld,
 ) {

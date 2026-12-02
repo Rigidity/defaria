@@ -22,13 +22,28 @@ pub struct Settings {
     /// Levels of distant land drawn beyond the loaded chunks (see
     /// [`crate::far`]), 0 (none, the default) to [`crate::far::MAX_LEVELS`].
     pub distant_land: u8,
+    /// How far out the land is loaded and drawn in full, in chunks
+    /// sideways, in single player ([`RENDER_DISTANCES`]); beyond it is
+    /// distant land, if any.
+    pub render_distance: i32,
+    /// How far out the world is simulated in single player, in chunks
+    /// sideways ([`SIMULATION_DISTANCES`]): fluid flows and machines run
+    /// only so near the player. At most the render distance.
+    pub simulation_distance: i32,
 }
+
+/// The render distances a player may pick, in chunks.
+pub const RENDER_DISTANCES: std::ops::RangeInclusive<i32> = 6..=48;
+/// The simulation distances a player may pick, in chunks.
+pub const SIMULATION_DISTANCES: std::ops::RangeInclusive<i32> = 2..=32;
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             volume: 0.8,
             distant_land: 0,
+            render_distance: crate::streaming::StreamingSettings::default().surface,
+            simulation_distance: crate::streaming::StreamingSettings::default().simulation,
         }
     }
 }
@@ -68,6 +83,9 @@ impl Settings {
 
     /// With every value in its range.
     pub fn checked(self) -> Self {
+        let render_distance = self
+            .render_distance
+            .clamp(*RENDER_DISTANCES.start(), *RENDER_DISTANCES.end());
         Self {
             volume: if self.volume.is_finite() {
                 self.volume.clamp(0.0, 1.0)
@@ -75,6 +93,11 @@ impl Settings {
                 Self::default().volume
             },
             distant_land: self.distant_land.min(crate::far::MAX_LEVELS),
+            render_distance,
+            simulation_distance: self
+                .simulation_distance
+                .clamp(*SIMULATION_DISTANCES.start(), *SIMULATION_DISTANCES.end())
+                .min(render_distance),
         }
     }
 }
@@ -85,8 +108,8 @@ mod tests {
 
     /// Settings saved come back the same; a folder without them gives the
     /// defaults, and a file that doesn't parse gives them too, with an
-    /// error; a volume or distant land out of range is brought into
-    /// it.
+    /// error; a volume, distant land or distance out of range is brought
+    /// into it.
     #[test]
     fn settings_round_trip_and_fall_back() {
         let folder = crate::testing::temp_folder("settings");
@@ -94,6 +117,8 @@ mod tests {
         let quiet = Settings {
             volume: 0.25,
             distant_land: 2,
+            render_distance: 12,
+            simulation_distance: 4,
         };
         quiet.save(&folder).unwrap();
         assert_eq!(Settings::load(&folder), (quiet, None));
@@ -104,6 +129,21 @@ mod tests {
             Settings::load(&folder).0.distant_land,
             crate::far::MAX_LEVELS
         );
+        // Distances in range, and simulated no further than drawn.
+        std::fs::write(
+            folder.join(SETTINGS_FILE),
+            "{ render_distance: 1000, simulation_distance: 1 }",
+        )
+        .unwrap();
+        let far = Settings::load(&folder).0;
+        assert_eq!((far.render_distance, far.simulation_distance), (48, 2));
+        std::fs::write(
+            folder.join(SETTINGS_FILE),
+            "{ render_distance: 8, simulation_distance: 20 }",
+        )
+        .unwrap();
+        let near = Settings::load(&folder).0;
+        assert_eq!((near.render_distance, near.simulation_distance), (8, 8));
         std::fs::write(folder.join(SETTINGS_FILE), "{ loudness: 1 }").unwrap();
         let (settings, error) = Settings::load(&folder);
         assert_eq!(settings, Settings::default());

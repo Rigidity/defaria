@@ -13,7 +13,7 @@ A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 | Lint (must be clean) | `cargo clippy --all-targets -- -D warnings` |
 | Format | `cargo fmt` |
 | Play a scripted scenario, no window | `cargo headless <script> [--mods FOLDER]` |
-| Run a dedicated server, no window | `cargo server [--port N] [--world DIR] [--radius N] [--data DIR] [--mods FOLDER]` |
+| Run a dedicated server, no window | `cargo server [--port N] [--world DIR] [--radius N] [--simulation N] [--data DIR] [--mods FOLDER]` |
 | Check a mods folder, no window | `cargo content-check [--mods FOLDER]` |
 | JSON Schema of the mod formats | `cargo content-schema [FOLDER]` |
 | Content editor, headless (a copy of the mods) | `cargo editor --headless <script> [--mods FOLDER]` |
@@ -202,7 +202,8 @@ changes.
    fails to compile.
    Keys are `KeyCode` names; mouse buttons are `MouseLeft`/`MouseRight`/
    `MouseMiddle`. Add `--no-render` to run without a GPU (`screenshot` and
-   `grain` are skipped), and `--radius <chunks>` to load a smaller world
+   `grain` are skipped), `--simulation <chunks>` to run the world only
+   that far around the player, and `--radius <chunks>` to load a smaller world
    (the default is 16); CI runs every scenario in `scenarios/` that way,
    with `--radius 4`, so they must keep working with a small world.
    `--far <levels>` draws that many levels of distant land (none by
@@ -892,6 +893,15 @@ relative path.
   `crates/defaria_core/src/machine/exchange.rs`: moving items between the player and a
   machine. Using a block (right click) is
   its step of a use (`use_action::UseStep::Screen`), before placing.
+- `crates/defaria_server/src/simulation.rs`: the simulation distance.
+  Chunks further than `StreamingSettings::simulation` from every player,
+  and outside every chunk loader block's patch, are `Frozen`, as if
+  unloaded: flow reads them as unloaded (`FrozenChunks`), machine and
+  network systems skip frozen block entities (`Without<Frozen>`), and
+  random and scheduled ticks wait. A frozen chunk saves as simulated
+  until it froze, and thawing gives it `SimulatedUntil` and a
+  `ChunkThawed`, so it catches up and wakes as a chunk just loaded does.
+  A new system that runs the world over time skips frozen chunks too.
 - `crates/defaria_server/src/catch_up.rs`: machines catching up on the
   time their chunk was unloaded (`SimulatedUntil`), capped at
   `CatchUpSettings::max_seconds`: machines on no network replay the

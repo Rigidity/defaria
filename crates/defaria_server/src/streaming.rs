@@ -497,7 +497,7 @@ impl LoadedChunk {
             return;
         }
         if let Some(chunk) = data.chunk(self.entity) {
-            store.save(coord, chunk, ticks);
+            store.save(coord, chunk, data.simulated_until(self.entity, ticks));
         }
         self.edited = false;
         self.saved = true;

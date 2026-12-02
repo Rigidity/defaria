@@ -1,5 +1,5 @@
 //! A dedicated server: `defaria server [--port N] [--world DIR] [--radius
-//! N] [--data DIR]`. The server app on its own, with no window, sixty
+//! N] [--simulation N] [--data DIR]`. The server app on its own, with no window, sixty
 //! frames a second, listening for clients over the network (`quic`). It
 //! plays the world in `--world`, or the `server-world` folder in the
 //! game's data folder, and saves it as the game does: as chunks unload,
@@ -51,6 +51,9 @@ pub struct DedicatedSettings {
     pub port: Option<u16>,
     pub world: Option<PathBuf>,
     pub radius: Option<i32>,
+    /// How far around each player the world is simulated, in chunks, if
+    /// not the default.
+    pub simulation: Option<i32>,
     /// The game's data folder, where the default world is.
     pub data: Option<PathBuf>,
     /// The folder of `assets/` to load mods from, if not `mods`.
@@ -89,6 +92,14 @@ pub fn run(settings: DedicatedSettings) -> AppExit {
     };
     if let Some(radius) = settings.radius {
         app.insert_resource(StreamingSettings::out_to(radius));
+    }
+    if let Some(simulation) = settings.simulation {
+        app.world_mut()
+            .get_resource_or_insert_with(StreamingSettings::default)
+            .simulation = simulation.clamp(
+            *defaria_core::settings::SIMULATION_DISTANCES.start(),
+            *defaria_core::settings::SIMULATION_DISTANCES.end(),
+        );
     }
     crate::server::build_server(&mut app);
     // What clients are sent: every `both` mod. One that can't be sent

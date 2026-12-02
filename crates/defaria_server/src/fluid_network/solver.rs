@@ -204,7 +204,7 @@ pub(super) fn run_networks(
     content: Res<Content>,
     mut nets: ResMut<NetworkMap<FluidNet>>,
     mut limits: ResMut<FluidLimits>,
-    mut machines: Query<&mut Tanks>,
+    mut machines: Query<&mut Tanks, Without<crate::simulation::Frozen>>,
 ) {
     // A pipe placed, broken or changed in place (another metal) may have
     // changed a network's limits without changing its size.
