@@ -371,8 +371,8 @@ above the start, or on the top of a fluid on the way down; their falls
 don't count until then, and with no ground within reach they wait.
 Where the generator puts the start's column under the planet's sea,
 they start in the nearest column whose land is above it instead, within
-256 columns (`Terrain::nearest_dry`), and only with none that near on
-the water's top.
+256 columns (`spawn::Start`, worked out as the planet's world opens), and
+only with none that near on the water's top.
 
 **What's wrong with it.**
 - The numbers (most health, the safe fall, damage a block, regeneration)
@@ -388,7 +388,7 @@ the water's top.
   someone built, a lake or flooded hole the generator doesn't call sea,
   or what the player's world has changed there since (and in lava, once
   lava hurts, they'd die). The nearest dry column is looked for each
-  time a player starts, by the generator's columns, not remembered. A
+  time the world opens, by the generator's columns, not saved. A
   world should pick a spawn point that suits a new player, and
   remember it.
 - A player saved dead is told only that they died, not how: the cause
