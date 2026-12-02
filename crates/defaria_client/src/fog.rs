@@ -21,6 +21,15 @@
 //! opens out to its furthest level, and the chunks still loading are
 //! under the distant land rather than in the fog.
 //!
+//! Under the sky, the fog waits only for the land: the box of chunks
+//! around the player reaches under it, and moves with the player, so each
+//! chunk crossed into loads a slice of rock under the land a few chunks
+//! off sideways (and a layer under the player going down), which can't
+//! be seen from above it, but which the fog, open up and down, would
+//! close in to till it's drawn. The server says which chunks those are
+//! ([`UnderTheLand`]) and how far out it has the land without them
+//! ([`LoadedAround::land`]), as it loads only the land beyond the box.
+//!
 //! Underground, where no sky light reaches the eyes, only the box of
 //! chunks around the player is loaded below the land (see `streaming`), so
 //! the fog closes in to that box, and darkens, rather than leave the edge
@@ -43,7 +52,7 @@ use crate::{
     far::{FarLevels, FarPieces, FarTile},
     fly_camera::EyeView,
     meshing::Meshed,
-    net::FromServer,
+    net::{FromServer, UnderTheLand},
 };
 use defaria_core::{
     content::BlockState,
@@ -280,11 +289,13 @@ pub struct LoadedLand {
 }
 
 /// Every chunk column nearer than `radius` chunks to chunk `around`'s has
-/// all its chunks.
+/// all its chunks, and nearer than `land` all its land: all but the box
+/// around the player under the land, which can't be seen from above it.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct LoadedAround {
     pub around: IVec3,
     pub radius: f32,
+    pub land: f32,
 }
 
 impl LoadedAround {
@@ -294,22 +305,31 @@ impl LoadedAround {
     /// chunks of `around`'s column; a point `d` blocks from the middle of
     /// that is in a column at most `d + 8√2` blocks (half a chunk's
     /// diagonal) from it.
-    pub fn reach(&self, camera: Vec3) -> f32 {
+    /// With `land_only`, how far the land is, by `land`.
+    pub fn reach(&self, camera: Vec3, land_only: bool) -> f32 {
         let size = CHUNK_SIZE as f32;
         let middle = (self.around.xz().as_vec2() + 0.5) * size;
-        (self.radius - 1.5 * SQRT_2) * size - camera.xz().distance(middle)
+        let radius = if land_only { self.land } else { self.radius };
+        (radius - 1.5 * SQRT_2) * size - camera.xz().distance(middle)
     }
 }
 
 impl LoadedLand {
     /// Takes in the server's word.
-    pub fn hear(&mut self, around: IVec3, radius: f32, far: bool) {
-        let mut heard = LoadedAround { around, radius };
+    pub fn hear(&mut self, around: IVec3, radius: f32, land: f32, far: bool) {
+        let mut heard = LoadedAround {
+            around,
+            radius,
+            land,
+        };
         match self.now {
             // While the player stays in its chunk, nothing it had goes:
             // a column whose land grew into a new chunk still has what it
             // had, drawn.
-            Some(now) if now.around == around => heard.radius = radius.max(now.radius),
+            Some(now) if now.around == around => {
+                heard.radius = radius.max(now.radius);
+                heard.land = land.max(now.land);
+            }
             Some(now) if (now.around - around).abs().max_element() <= 1 => {
                 self.before = Some(now);
             }
@@ -335,12 +355,13 @@ impl LoadedLand {
                 .is_some_and(|now| (now.around - chunk).xz().abs().max_element() <= 1)
     }
 
-    /// How far sideways from `camera` everything is drawn, in blocks.
-    pub fn reach(&self, camera: Vec3) -> f32 {
+    /// How far sideways from `camera` everything is drawn, in blocks, or
+    /// with `land_only` the land (see [`LoadedAround`]).
+    pub fn reach(&self, camera: Vec3, land_only: bool) -> f32 {
         [self.now, self.before]
             .into_iter()
             .flatten()
-            .map(|loaded| loaded.reach(camera))
+            .map(|loaded| loaded.reach(camera, land_only))
             .fold(f32::NEG_INFINITY, f32::max)
     }
 }
@@ -384,10 +405,11 @@ fn hear_what_is_loaded(mut messages: MessageReader<FromServer>, mut loaded: ResM
         if let ServerMessage::Loaded {
             around,
             radius,
+            land,
             far,
         } = *message
         {
-            loaded.hear(around, radius, far);
+            loaded.hear(around, radius, land, far);
         }
     }
 }
@@ -402,7 +424,10 @@ fn follow_the_drawn_world(
     settings: Res<StreamingSettings>,
     far: Option<Res<FarLevels>>,
     map: Res<ChunkMap>,
-    undrawn: Query<(&ChunkCoord, &Chunk), (Without<Meshed>, Without<AwaitingNeighbours>)>,
+    undrawn: Query<
+        (&ChunkCoord, &Chunk, Has<UnderTheLand>),
+        (Without<Meshed>, Without<AwaitingNeighbours>),
+    >,
     loaded: Res<LoadedLand>,
     // Distant land not drawn yet: tiles never meshed.
     far_unmeshed: Query<(), (With<FarTile>, Without<FarPieces>)>,
@@ -470,17 +495,21 @@ fn follow_the_drawn_world(
     let reach = if far {
         1.0
     } else {
+        // Under the sky, the box of chunks around the player under the
+        // land can't be seen: its rock is hidden by the land over it.
+        let land_only = fog.under == 0.0;
         // Loaded and all air counts as drawn: there's nothing in it to
         // hide (flying, the sky around the player loads ahead of its
         // meshes).
         let undrawn = undrawn
             .iter()
-            .filter(|(_, chunk)| {
-                !(chunk.voxels().uniform() == Some(BlockState::AIR)
-                    && (chunk.fluid_layer().uniform()).is_some_and(|(kind, _)| kind.is_air()))
+            .filter(|(_, chunk, under_the_land)| {
+                !(land_only && *under_the_land)
+                    && !(chunk.voxels().uniform() == Some(BlockState::AIR)
+                        && (chunk.fluid_layer().uniform()).is_some_and(|(kind, _)| kind.is_air()))
             })
-            .map(|(coord, _)| coord.0);
-        let sent = (loaded.reach(camera) / fog.shape.sideways).min(1.0);
+            .map(|(coord, ..)| coord.0);
+        let sent = (loaded.reach(camera, land_only) / fog.shape.sideways).min(1.0);
         undrawn_reach(camera, &fog.shape, undrawn).min(sent)
     };
     fog.approach(reach.max(MIN_SCALE), time.delta_secs());
@@ -633,7 +662,8 @@ mod tests {
     /// with `settings`.
     fn all_loaded(settings: &StreamingSettings) -> LoadedLand {
         let mut loaded = LoadedLand::default();
-        loaded.hear(IVec3::ZERO, settings.view_radius() as f32 + 1.0, true);
+        let radius = settings.view_radius() as f32 + 1.0;
+        loaded.hear(IVec3::ZERO, radius, radius, true);
         loaded
     }
 
@@ -660,7 +690,7 @@ mod tests {
                 Vec3::new(size + 15.99, 8.0, -15.99),
                 Vec3::new(8.0, 8.0, size + 15.99),
             ] {
-                assert!(loaded.reach(camera) >= shape.sideways, "{camera}");
+                assert!(loaded.reach(camera, false) >= shape.sideways, "{camera}");
             }
         }
     }
@@ -673,10 +703,11 @@ mod tests {
         let loaded = LoadedAround {
             around: IVec3::new(3, 0, -2),
             radius: 6.0,
+            land: 6.0,
         };
         let size = CHUNK_SIZE as f32;
         for camera in [Vec3::new(56.0, 0.0, -24.0), Vec3::new(50.0, 3.0, -30.0)] {
-            let reach = loaded.reach(camera);
+            let reach = loaded.reach(camera, false);
             assert!(reach > 0.0);
             for step in 0..256 {
                 let angle = step as f32 / 256.0 * std::f32::consts::TAU;
@@ -687,7 +718,7 @@ mod tests {
             }
         }
         // Past it, nothing.
-        assert!(loaded.reach(Vec3::new(56.0 + 6.0 * size, 0.0, -24.0)) < 0.0);
+        assert!(loaded.reach(Vec3::new(56.0 + 6.0 * size, 0.0, -24.0), false) < 0.0);
     }
 
     /// Crossing into the next chunk keeps the word on the last one until
@@ -695,23 +726,32 @@ mod tests {
     #[test]
     fn the_word_before_holds_only_next_door() {
         let mut loaded = LoadedLand::default();
-        assert_eq!(loaded.reach(Vec3::ZERO), f32::NEG_INFINITY);
-        loaded.hear(IVec3::ZERO, 10.0, true);
-        loaded.hear(IVec3::X, 3.0, false);
+        assert_eq!(loaded.reach(Vec3::ZERO, false), f32::NEG_INFINITY);
+        loaded.hear(IVec3::ZERO, 10.0, 10.0, true);
+        loaded.hear(IVec3::X, 3.0, 3.0, false);
         let camera = Vec3::new(17.0, 8.0, 8.0);
         assert_eq!(loaded.before.unwrap().radius, 10.0);
         assert!(loaded.far, "the distant land isn't gone for a step");
         assert_eq!(
-            loaded.reach(camera),
-            loaded.before.unwrap().reach(camera),
+            loaded.reach(camera, false),
+            loaded.before.unwrap().reach(camera, false),
             "the better of the two"
         );
         assert!(loaded.far_around(camera));
         assert!(!loaded.far_around(camera + Vec3::X * 2000.0), "jumped");
         // In the same chunk, the radius never shrinks: what was there stays.
-        loaded.hear(IVec3::X, 2.0, false);
+        loaded.hear(IVec3::X, 2.0, 2.0, false);
         assert_eq!(loaded.now.unwrap().radius, 3.0);
-        loaded.hear(IVec3::new(5, 0, 0), 10.0, false);
+        // The land's likewise, and apart from the box.
+        loaded.hear(IVec3::X, 2.0, 9.0, false);
+        loaded.hear(IVec3::X, 1.0, 4.0, false);
+        assert_eq!(
+            (loaded.now.unwrap().radius, loaded.now.unwrap().land),
+            (3.0, 9.0)
+        );
+        let now = loaded.now.unwrap();
+        assert!(now.reach(camera, true) > now.reach(camera, false));
+        loaded.hear(IVec3::new(5, 0, 0), 10.0, 10.0, false);
         assert_eq!(loaded.before, None);
         assert!(!loaded.far);
     }
@@ -757,6 +797,57 @@ mod tests {
         };
         assert!(opens(Chunk::default()));
         assert!(!opens(Chunk::filled(block("stone"))));
+    }
+
+    /// Under the sky, a chunk not drawn yet under the land (rock the box
+    /// around the player takes in as it crosses into another chunk)
+    /// doesn't close the fog, nor do chunks of the box under the land the
+    /// server hasn't sent: the land over them hides them. Any other chunk
+    /// not drawn does; and underground, those under the land do too.
+    #[test]
+    fn under_the_sky_the_rock_under_the_land_doesnt_close_the_fog() {
+        let settings = StreamingSettings {
+            surface: 10,
+            ..settings()
+        };
+        let gap = IVec3::new(2, -1, 0);
+        // Whether the fog opens all the way with `gap` not drawn (marked
+        // under the land or not), the server's word `loaded`, and the
+        // camera's chunk lit by the sky or not.
+        let opens = |under_the_land: bool, loaded: LoadedLand, sky: u8| {
+            let (mut app, _) = fog_app(settings.clone());
+            app.insert_resource(loaded);
+            draw(
+                &mut app,
+                everything(&settings, IVec3::ZERO)
+                    .into_iter()
+                    .filter(|c| *c != gap && *c != IVec3::ZERO),
+            );
+            let light = ChunkLight::uniform(Light::new(sky, [0; 3]));
+            insert_chunk(&mut app, IVec3::ZERO, (light, Meshed));
+            let entity = insert_chunk(&mut app, gap, Chunk::filled(block("stone")));
+            if under_the_land {
+                app.world_mut().entity_mut(entity).insert(UnderTheLand);
+            }
+            for _ in 0..600 {
+                app.update();
+            }
+            app.world().resource::<ChunkFog>().scale == 1.0
+        };
+        let all = all_loaded(&settings);
+        assert!(opens(true, all, 15));
+        assert!(!opens(false, all, 15));
+        assert!(!opens(true, all, 0), "underground");
+        // The box isn't all there, but the land is.
+        let mut land_only = LoadedLand::default();
+        let radius = settings.view_radius() as f32 + 1.0;
+        land_only.hear(IVec3::ZERO, 1.0, radius, true);
+        assert!(opens(true, land_only, 15));
+        assert!(!opens(true, land_only, 0), "underground");
+        // Nor the land.
+        let mut neither = LoadedLand::default();
+        neither.hear(IVec3::ZERO, 1.0, 1.0, true);
+        assert!(!opens(true, neither, 15));
     }
 
     /// Where no sky light reaches the eyes, the fog eases in to the box
@@ -1138,7 +1229,7 @@ mod tests {
         let (mut app, _) = fog_app(settings.clone());
         app.insert_resource(crate::far::FarLevels(settings.far));
         let mut loaded = LoadedLand::default();
-        loaded.hear(IVec3::ZERO, 3.0, false);
+        loaded.hear(IVec3::ZERO, 3.0, 3.0, false);
         app.insert_resource(loaded);
         insert_chunk(&mut app, IVec3::new(1, 0, 0), Chunk::filled(block("stone")));
         for _ in 0..600 {

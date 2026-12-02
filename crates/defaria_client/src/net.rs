@@ -27,6 +27,12 @@ use defaria_core::{
     world::{AwaitingNeighbours, ChunkCoord, ChunkMap, spawn_chunk},
 };
 
+/// On a chunk the server says is under the land, loaded only in the box
+/// around the player: out of sight from above the land (see `fog`).
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct UnderTheLand;
+
 pub struct ClientNetPlugin;
 
 impl Plugin for ClientNetPlugin {
@@ -181,17 +187,21 @@ fn receive(
                 coord,
                 chunk,
                 light,
+                under_the_land,
             } => {
                 if let Some(old) = map.remove(coord) {
                     commands.entity(old).despawn();
                 }
-                spawn_chunk(
+                let entity = spawn_chunk(
                     &mut commands,
                     &mut map,
                     coord,
                     chunk,
                     (light, DespawnOnExit(GameState::Playing)),
                 );
+                if under_the_land {
+                    commands.entity(entity).insert(UnderTheLand);
+                }
                 touched.insert(coord.0);
                 received.write(ChunkReceived(coord.0));
             }
@@ -204,6 +214,11 @@ fn receive(
             ServerMessage::LightChanged { coord, light } => {
                 if let Some(entity) = map.get(coord) {
                     commands.entity(entity).insert(light);
+                }
+            }
+            ServerMessage::UnderTheLand(coord) => {
+                if let Some(entity) = map.get(coord) {
+                    commands.entity(entity).insert(UnderTheLand);
                 }
             }
             ServerMessage::Unload(coord) => {
@@ -414,6 +429,7 @@ mod tests {
             coord: ChunkCoord(coord),
             chunk: Chunk::default(),
             light: ChunkLight::default(),
+            under_the_land: false,
         }
     }
 
@@ -443,6 +459,32 @@ mod tests {
         assert_eq!(awaiting(&app, IVec3::X), None);
         assert_eq!(awaiting(&app, IVec3::ZERO), Some(true));
         assert_eq!(app.world().resource::<StreamingStatus>().loaded_chunks, 26);
+    }
+
+    /// Chunks the server says are under the land are marked so, as they
+    /// come or later.
+    #[test]
+    fn chunks_under_the_land_are_marked() {
+        let (mut app, mut server) = client();
+        let under = |app: &App, coord: IVec3| {
+            let entity = app.world().resource::<ChunkMap>().get(ChunkCoord(coord));
+            app.world().get::<UnderTheLand>(entity.unwrap()).is_some()
+        };
+        server.send(ServerMessage::Chunk {
+            coord: ChunkCoord(IVec3::NEG_Y),
+            chunk: Chunk::default(),
+            light: ChunkLight::default(),
+            under_the_land: true,
+        });
+        server.send(chunk(IVec3::ZERO));
+        app.update();
+        assert!(under(&app, IVec3::NEG_Y));
+        assert!(!under(&app, IVec3::ZERO));
+        server.send(ServerMessage::UnderTheLand(ChunkCoord(IVec3::ZERO)));
+        // Not loaded: nothing to mark.
+        server.send(ServerMessage::UnderTheLand(ChunkCoord(IVec3::X)));
+        app.update();
+        assert!(under(&app, IVec3::ZERO));
     }
 
     fn state(hotbar: Hotbar, active: usize, game_mode: GameMode) -> ServerMessage {

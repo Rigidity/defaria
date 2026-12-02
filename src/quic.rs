@@ -1605,6 +1605,7 @@ mod tests {
             coord: ChunkCoord(IVec3::new(1, -2, 3)),
             chunk,
             light: ChunkLight::default(),
+            under_the_land: false,
         };
         assert!(encode(&big).len() > COMPRESS_OVER);
         server.send(ServerMessage::Settled(None));
@@ -1666,6 +1667,7 @@ mod tests {
             coord: ChunkCoord(IVec3::new(seed as i32, 0, 0)),
             chunk,
             light: ChunkLight::default(),
+            under_the_land: false,
         }
     }
 

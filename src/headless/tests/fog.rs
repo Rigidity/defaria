@@ -167,6 +167,29 @@ fn the_fog_holds_still_crossing_chunks() {
     }
 }
 
+/// Moving on over the land into chunks not visited yet, sideways and up
+/// and down, the fog stays open: the box of chunks around the player
+/// moves with it, and the rock it takes in, buried under the land, is out
+/// of sight however near it is sideways.
+#[test]
+fn the_fog_stays_open_moving_on_over_the_land() {
+    let mut app = test_game(Script::parse("wait 1\n").unwrap());
+    app.insert_resource(StreamingSettings {
+        far: 0,
+        ..StreamingSettings::out_to(6)
+    });
+    run_more(&mut app, "camera 8.5 40 8.5 0 0\nsettle\n");
+    let mut script = String::new();
+    for step in 1..=6 {
+        let x = 8.5 + 16.0 * step as f32;
+        // Up a level and back down, then on east.
+        let y = if step % 2 == 0 { 40.0 } else { 56.0 };
+        script.push_str(&format!("camera {x} {y} 8.5 0 0\nwait 30\n"));
+    }
+    let scales = run_checking(&mut app, &script);
+    assert!(scales.iter().all(|&s| s == 1.0), "{scales:?}");
+}
+
 /// With distant land, a jump past it closes the fog in until the new
 /// place's distant land has come, then opens it out to it.
 #[test]
