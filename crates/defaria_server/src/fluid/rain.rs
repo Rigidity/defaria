@@ -333,6 +333,7 @@ mod tests {
             wet: 20..=40,
             strength: 1.0..=1.0,
             gloom: 0.0,
+            sound: None,
         });
         content
     }

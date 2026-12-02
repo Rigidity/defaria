@@ -51,6 +51,7 @@ pub mod model_faces;
 pub mod packed;
 pub mod scroll;
 
+pub use build::DRAWN_FLOW;
 use build::{ChunkMeshes, Neighborhood, TranslucentFaces};
 pub use defaria_core::world::{AwaitingNeighbours, RemeshChunks};
 pub use model_faces::ModelFaces;

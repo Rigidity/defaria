@@ -99,6 +99,8 @@ pub struct Planet {
     pub atmosphere: Vec<super::hazard::Atmosphere>,
     /// The music played here, if any.
     pub music: Option<Music>,
+    /// Its background sounds: each looped while its `when` holds.
+    pub ambience: Vec<Track>,
 }
 
 /// A biome as it's defined (`biomes/`), its blocks worked out: a planet
@@ -593,12 +595,32 @@ pub fn bake_planet(
                     content.block_of(fluid).id
                 ));
             }
-            bake_climate(weather, fluid)
+            let sound = (weather.sound.as_ref())
+                .map(|sound| super::sound::sound_ref("weather.sound", sound, namespace, content))
+                .transpose()?;
+            bake_climate(weather, fluid, sound)
         })
         .transpose()?;
+    let ambience = (def.ambience.iter().enumerate())
+        .map(|(i, ambience)| {
+            let field = format!("ambience[{i}]");
+            let sound = super::sound::sound_ref(
+                &format!("{field}.sound"),
+                &ambience.sound,
+                namespace,
+                content,
+            )?;
+            super::hazard::check_when(&format!("{field}.when"), &ambience.when)?;
+            Ok(Track {
+                sound,
+                when: ambience.when,
+            })
+        })
+        .collect::<Result<_, String>>()?;
     Ok(Planet {
         atmosphere,
         music,
+        ambience,
         id: id.into(),
         kit,
         cracks,
@@ -2125,7 +2147,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 84 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 85 column 35",
             ),
             (
                 "    { feature",

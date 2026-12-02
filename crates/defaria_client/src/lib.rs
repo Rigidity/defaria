@@ -3,6 +3,7 @@
 //! into the local player's intents, and mods' client scripts. Built on
 //! `defaria_core`.
 
+pub mod ambience;
 pub mod block_texture;
 pub mod chat;
 pub mod connecting;

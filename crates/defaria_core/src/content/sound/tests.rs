@@ -159,3 +159,73 @@ fn sounds_play_for_game_events() {
     let wrong = sounding(&[("sounds/odd.json5", r#"{ plays: ["sneeze"] }"#)]);
     assert!(!wrong.errors.is_empty());
 }
+
+/// What loops: a machine's `sound` in its active state only, and a
+/// fluid's; a machine's `sound` needs an `active_state`, and each must
+/// name a sound that's there.
+#[test]
+fn machines_and_fluids_name_their_loops() {
+    let content = sounding(&[
+        (
+            "blocks/engine.json5",
+            r#"{ model: "quad", textures: { all: "a" }, properties: { on: ["false", "true"] },
+                machine: { active_state: { on: "true" }, sound: "rock" } }"#,
+        ),
+        (
+            "blocks/mute.json5",
+            r#"{ textures: { all: "a" }, machine: { sound: "rock" } }"#,
+        ),
+        (
+            "blocks/wrong.json5",
+            r#"{ model: "quad", textures: { all: "a" }, properties: { on: ["false", "true"] },
+                machine: { active_state: { on: "true" }, sound: "nothing" } }"#,
+        ),
+        (
+            "blocks/goo.json5",
+            r##"{ textures: { all: "a" }, fluid: { rate: 4, speed: 1, fall: 1, film: 0.25,
+                ripple: 0.05, move_speed: 0.5, view: { color: "#000000", distance: 2 },
+                sound: "thud" } }"##,
+        ),
+        (
+            "blocks/sludge.json5",
+            r##"{ textures: { all: "a" }, fluid: { rate: 4, speed: 1, fall: 1, film: 0.25,
+                ripple: 0.05, move_speed: 0.5, view: { color: "#000000", distance: 2 },
+                sound: "nothing" } }"##,
+        ),
+    ]);
+    let rock = content.sound("test:rock");
+    assert!(
+        content.block("test:engine").is_some(),
+        "{:?}",
+        content.errors
+    );
+    let on = state(&content, "engine", &[("on", "true")]);
+    let off = state(&content, "engine", &[("on", "false")]);
+    assert_eq!(content.running_sound(on), rock);
+    assert_eq!(content.running_sound(off), None);
+    let goo = content.state(state(&content, "goo", &[])).fluid.as_ref();
+    assert_eq!(goo.unwrap().sound, content.sound("test:thud"));
+    let errors = content.errors.join("\n");
+    for expected in [
+        "mute.json5: a machine's `sound` plays while it works, so it needs an `active_state`",
+        "wrong.json5: `machine.sound`: no sound `test:nothing`",
+        "sludge.json5: `fluid.sound`: no sound `test:nothing`",
+    ] {
+        assert!(errors.contains(expected), "{expected}\n{errors}");
+    }
+}
+
+/// The test mods' planet loops its rain and wind.
+#[test]
+fn planets_name_their_rain_and_ambience() {
+    let content = crate::content::fixture();
+    let planet = content.planet().unwrap();
+    let weather = planet.weather.as_ref().unwrap();
+    assert_eq!(weather.sound, content.sound("fixture:rain"));
+    assert_eq!(planet.ambience.len(), 1);
+    assert_eq!(
+        Some(planet.ambience[0].sound),
+        content.sound("fixture:wind")
+    );
+    assert_eq!(planet.ambience[0].when.above, Some(40.0));
+}

@@ -1,0 +1,4 @@
+// Rain, for tests: no audio, it only counts.
+{
+  files: [],
+}

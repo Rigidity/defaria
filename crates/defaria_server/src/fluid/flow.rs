@@ -1418,6 +1418,7 @@ pub mod tests {
             view_color: Color::BLACK,
             view_distance: 10.0,
             evaporation: 0.0,
+            sound: None,
         }
     }
 

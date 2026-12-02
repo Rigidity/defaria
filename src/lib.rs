@@ -112,6 +112,7 @@ impl Plugin for ClientPlugin {
             defaria_client::notice::NoticePlugin,
             defaria_client::journal::JournalPlugin,
             defaria_client::music::MusicPlugin,
+            defaria_client::ambience::AmbiencePlugin,
         ));
     }
 }

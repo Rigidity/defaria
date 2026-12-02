@@ -68,7 +68,7 @@ use defaria_core::{
 /// The smallest difference in level between two neighbouring voxels of a
 /// fluid, in units, that its surface is drawn flowing across: smaller,
 /// and it's level enough to look still.
-const DRAWN_FLOW: u16 = 8;
+pub const DRAWN_FLOW: u16 = 8;
 
 /// What lies outside every loaded chunk, as the mesh sees it: open air in
 /// full sky light, so faces at the edge of the world are lit.

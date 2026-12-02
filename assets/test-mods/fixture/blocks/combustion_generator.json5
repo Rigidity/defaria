@@ -46,5 +46,6 @@
     tanks: { fuel: { capacity: 4, accepts: ["lava"] } },
     recipes: { tags: "combustion", inputs: ["fuel"] },
     active_state: { lit: "true" },
+    sound: "hum",
   },
 }

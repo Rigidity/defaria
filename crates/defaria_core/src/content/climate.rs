@@ -33,6 +33,9 @@ pub struct Climate {
     pub strength: RangeInclusive<f32>,
     /// How much the heaviest rain darkens the sky, 0 to 1.
     pub gloom: f32,
+    /// The rain's sound, looped while it rains, by its index in
+    /// [`Content::sounds`](super::Content::sounds).
+    pub sound: Option<u32>,
 }
 
 impl Climate {
@@ -64,8 +67,13 @@ pub fn overcast(color: Color, gloom: f32) -> Color {
     Color::from(Oklaba::from(color).mix(&Oklaba::from(grey), gloom.min(1.0)))
 }
 
-/// Bakes a planet's `weather`, its rain being `fluid`.
-pub fn bake_climate(def: &WeatherDef, fluid: BlockState) -> Result<Climate, String> {
+/// Bakes a planet's `weather`, its rain being `fluid` and sounding like
+/// `sound`.
+pub fn bake_climate(
+    def: &WeatherDef,
+    fluid: BlockState,
+    sound: Option<u32>,
+) -> Result<Climate, String> {
     if !(def.rate > 0.0 && def.rate <= MAX_RATE) {
         return Err(format!(
             "`weather.rate` of {}: it's more than 0 and at most {MAX_RATE} blocks a second",
@@ -99,6 +107,7 @@ pub fn bake_climate(def: &WeatherDef, fluid: BlockState) -> Result<Climate, Stri
         wet: spell("wet", def.wet)?,
         strength: soft as f32..=hard as f32,
         gloom: def.gloom as f32,
+        sound,
     })
 }
 
@@ -118,12 +127,13 @@ mod tests {
             wet: [10.0, 30.0],
             strength: [0.5, 1.0],
             gloom: 0.4,
+            sound: None,
         }
     }
 
     #[test]
     fn spells_and_strengths_are_picked_between_their_two() {
-        let climate = bake_climate(&def(), BlockState::AIR).unwrap();
+        let climate = bake_climate(&def(), BlockState::AIR, None).unwrap();
         assert_eq!(climate.dry, 1200..=2400);
         assert_eq!(climate.spell(false, 0.0), 1200);
         assert_eq!(climate.spell(false, 1.0), 2400);
@@ -137,7 +147,10 @@ mod tests {
         let fails = |change: fn(&mut WeatherDef), error: &str| {
             let mut def = def();
             change(&mut def);
-            assert_eq!(bake_climate(&def, BlockState::AIR).unwrap_err(), error);
+            assert_eq!(
+                bake_climate(&def, BlockState::AIR, None).unwrap_err(),
+                error
+            );
         };
         fails(
             |def| def.rate = 0.0,

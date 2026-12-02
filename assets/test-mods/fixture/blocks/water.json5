@@ -18,6 +18,7 @@
     view: { color: "#1d3f73", distance: 14 },
     // A film under open sky dries up in about four minutes.
     evaporation: 0.00025,
+    sound: "flow",
   },
   textures: { all: "water" },
   weight: 1,

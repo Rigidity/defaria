@@ -1,0 +1,3 @@
+// A cave's hush, heard deep under cover (the first planet's `ambience`).
+// A placeholder (see ../CREDITS.md).
+{ files: ["loops/cave"], volume: 0.4, pitch: 0 }

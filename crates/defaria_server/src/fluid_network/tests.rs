@@ -305,6 +305,15 @@ fn tanks_at(app: &App, pos: IVec3) -> Tanks {
     app.world().get::<Tanks>(entity).unwrap().clone()
 }
 
+/// Whether the machine at `pos` is working.
+fn active_at(app: &App, pos: IVec3) -> bool {
+    let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
+    (app.world()
+        .get::<defaria_core::machine::MachineActive>(entity))
+    .unwrap()
+    .0
+}
+
 fn edit_tank(app: &mut App, pos: IVec3, change: impl FnOnce(&mut Tank)) {
     let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
     change(&mut app.world_mut().get_mut::<Tanks>(entity).unwrap().0[0]);
@@ -385,11 +394,12 @@ fn pond_and_pump(app: &mut App) -> (IVec3, IVec3) {
 }
 
 /// A pump draws a pond dry into a tank, and the water in the world, the
-/// pipes and the tank adds up to the pond's all the while.
+/// pipes and the tank adds up to the pond's all the while. It's active
+/// while it draws, and stops once the pond is dry.
 #[test]
 fn a_pump_draws_a_pond_into_a_tank() {
     let mut app = app(None);
-    let (_, tank) = pond_and_pump(&mut app);
+    let (pump, tank) = pond_and_pump(&mut app);
     let start = sum(totals(&mut app));
     assert_eq!(start, 9 * FULL_FLUID as u64);
     let pipe = IVec3::new(-1, Y, 2);
@@ -398,13 +408,17 @@ fn a_pump_draws_a_pond_into_a_tank() {
     let mut roles: Vec<PortRole> = ports.on(id).iter().map(|port| port.role).collect();
     roles.sort_by_key(|role| role.name());
     assert_eq!(roles, [PortRole::Output, PortRole::Store]);
-    for _ in 0..30 {
+    for i in 0..30 {
         run(&mut app, 0.5);
         let now = totals(&mut app);
         assert_eq!(sum(now), start, "{now:?}");
+        if i == 0 {
+            assert!(active_at(&app, pump), "drawing");
+        }
     }
     let (world, pipes, tanks) = totals(&mut app);
     assert_eq!((world, pipes), (0, 0), "pumped dry");
+    assert!(!active_at(&app, pump), "stopped");
     assert_eq!(tanks, start);
     assert_eq!(tanks_at(&app, tank).total(WATER), start);
     // The tank shows it's over half full.
@@ -459,13 +473,17 @@ fn an_outlet_pours_a_tank_into_a_pit() {
     });
     let start = sum(totals(&mut app));
     assert_eq!(start, 3500);
-    for _ in 0..16 {
+    for i in 0..16 {
         run(&mut app, 0.5);
         let now = totals(&mut app);
         assert_eq!(sum(now), start, "{now:?}");
+        if i == 0 {
+            assert!(active_at(&app, outlet), "pouring");
+        }
     }
     let (world, pipes, tanks) = totals(&mut app);
     assert_eq!((world, pipes, tanks), (start, 0, 0));
+    assert!(!active_at(&app, outlet), "poured out");
     // All in the pit.
     let pit = app
         .world_mut()

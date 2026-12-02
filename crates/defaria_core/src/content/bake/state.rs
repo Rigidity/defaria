@@ -47,7 +47,9 @@ pub(super) fn bake_state(
             "light_filter {light_filter} is too much; the most is {MAX_LIGHT}"
         ));
     }
-    let fluid = def.fluid.as_ref().map(bake_fluid).transpose()?;
+    let fluid = (def.fluid.as_ref())
+        .map(|fluid| bake_fluid(fluid, namespace, content))
+        .transpose()?;
     let fluid_room = fluid_room(def)?;
     let mut state = State {
         block,
