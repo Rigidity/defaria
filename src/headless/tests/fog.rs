@@ -8,6 +8,7 @@ use defaria_client::{
     fly_camera::EyeView,
     fog::{ChunkFog, FogShape},
     meshing::Meshed,
+    net::UnderTheLand,
 };
 use defaria_core::{
     content::BlockState,
@@ -22,6 +23,8 @@ use crate::headless::{Script, run_more, runner::ScriptRunner, server, test_game}
 /// for its edge), in columns inside the fog,
 /// that the client hasn't drawn: missing, or loaded and not meshed (but
 /// for all air, and those waiting on a neighbour the server never loads).
+/// Under the sky, with the eyes out of the land, but for chunks under the
+/// land too, which can't be seen from there.
 fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
     let settings = app.world().resource::<StreamingSettings>().clone();
     let camera = app
@@ -40,6 +43,11 @@ fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
     let size = CHUNK_SIZE as f32;
     let world = app.world();
     let map = world.resource::<ChunkMap>();
+    let under_the_land = |chunk: IVec3| {
+        map.get(ChunkCoord(chunk))
+            .is_some_and(|entity| world.entity(entity).contains::<UnderTheLand>())
+    };
+    let above_the_land = fog.under == 0.0 && !under_the_land(center);
     wanted
         .iter()
         .copied()
@@ -50,6 +58,7 @@ fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
             let offset = chunk - center;
             !settings.reaches(offset, 0) || settings.reaches(offset, -2)
         })
+        .filter(|&chunk| !(above_the_land && under_the_land(chunk)))
         .filter(|chunk| {
             let low = chunk.xz().as_vec2() * size;
             let nearest = camera.xz().clamp(low, low + size);
@@ -185,6 +194,29 @@ fn the_fog_stays_open_moving_on_over_the_land() {
         // Up a level and back down, then on east.
         let y = if step % 2 == 0 { 40.0 } else { 56.0 };
         script.push_str(&format!("camera {x} {y} 8.5 0 0\nwait 30\n"));
+    }
+    let scales = run_checking(&mut app, &script);
+    assert!(scales.iter().all(|&s| s == 1.0), "{scales:?}");
+}
+
+/// Jumping over bumps while walking on, the eyes cross a chunk's top and
+/// back every few frames while the box around the player is still
+/// loading under the land: the server's word on what's loaded counts only
+/// the land, so the fog stays open.
+#[test]
+fn the_fog_stays_open_bobbing_across_a_chunk_top() {
+    let mut app = test_game(Script::parse("wait 1\n").unwrap());
+    app.insert_resource(StreamingSettings {
+        far: 0,
+        ..StreamingSettings::out_to(6)
+    });
+    run_more(&mut app, "camera 8.5 47 8.5 0 0\nsettle\n");
+    let mut script = String::new();
+    for step in 0..48 {
+        let x = 8.5 + 2.0 * step as f32;
+        // Either side of the top of chunk level 2, at y 48.
+        let y = if step % 2 == 0 { 49.0 } else { 47.0 };
+        script.push_str(&format!("camera {x} {y} 8.5 0 0\nwait 2\n"));
     }
     let scales = run_checking(&mut app, &script);
     assert!(scales.iter().all(|&s| s == 1.0), "{scales:?}");

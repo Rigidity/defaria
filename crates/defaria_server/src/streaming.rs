@@ -280,6 +280,16 @@ impl Center {
     }
 }
 
+/// How far out a player has what it loads ([`Chunks::player_complete`]),
+/// in chunks sideways.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Complete {
+    /// Everything: its land and the box around it.
+    pub all: f32,
+    /// Its land alone.
+    pub land: f32,
+}
+
 /// Whether `chunk` is within `reach` of a loader in chunk `center`,
 /// `extra` chunks further out than what's loaded: in its box, or in the
 /// land of a column within its surface's radius, as far as `bands` know.
@@ -448,44 +458,52 @@ impl Chunks {
     /// its land's included (a column whose land isn't known yet hasn't).
     /// One more than the furthest column's distance when every one has.
     ///
-    /// With `land_only`, only its land counts, not the box around it:
-    /// what's seen from above the land (see [`Self::under_the_land`]).
-    /// Without land loaded wherever it is, the box is the land.
+    /// Beside it, how far out it has the land alone, not the box around
+    /// the loader: what's seen from above the land (see
+    /// [`Self::under_the_land`]). Without land loaded wherever it is, the
+    /// box is the land, and the two are the same.
     pub fn player_complete(
         &self,
         reach: Reach,
         center: IVec3,
-        land_only: bool,
         has: impl Fn(IVec3) -> bool,
-    ) -> f32 {
-        let check_box = !land_only || reach.surface == 0;
+    ) -> Complete {
         let radius = reach.radius.max(reach.surface);
         let mut columns: Vec<IVec2> = (-radius..=radius)
             .flat_map(|x| (-radius..=radius).map(move |z| IVec2::new(x, z)))
             .filter(|&offset| within(offset, radius))
             .collect();
         columns.sort_by_key(|offset| offset.length_squared());
+        let mut all = None;
         for offset in columns {
             let column = center.xz() + offset;
             let at = |y: i32| IVec3::new(column.x, y, column.y);
             let distance = offset.as_vec2().length();
-            if check_box
+            let land_missing = reach.surface > 0
+                && within(offset, reach.surface)
+                && match self.bands.levels(column) {
+                    None => true,
+                    Some(Some((low, high))) => !(low..=high).all(|y| has(at(y))),
+                    Some(None) => false,
+                };
+            let box_missing = all.is_none()
                 && reach.reaches(IVec3::new(offset.x, 0, offset.y), 0)
-                && !(-reach.below..=reach.above).all(|y| has(at(center.y + y)))
-            {
-                return distance;
+                && !(-reach.below..=reach.above).all(|y| has(at(center.y + y)));
+            if land_missing || (box_missing && reach.surface == 0) {
+                return Complete {
+                    all: all.unwrap_or(distance),
+                    land: distance,
+                };
             }
-            if reach.surface > 0 && within(offset, reach.surface) {
-                match self.bands.levels(column) {
-                    None => return distance,
-                    Some(Some((low, high))) if !(low..=high).all(|y| has(at(y))) => {
-                        return distance;
-                    }
-                    _ => {}
-                }
+            if box_missing {
+                all = Some(distance);
             }
         }
-        radius as f32 + 1.0
+        let past = radius as f32 + 1.0;
+        Complete {
+            all: all.unwrap_or(past),
+            land: past,
+        }
     }
 
     /// Whether `chunk` is under the land: it isn't drawn without the box
@@ -1253,28 +1271,24 @@ mod tests {
         };
         let center = IVec3::new(10, -4, 2);
         let all: HashSet<IVec3> = reach.window(center).collect();
-        assert_eq!(
-            chunks.player_complete(reach, center, false, |c| all.contains(&c)),
-            4.0
-        );
+        let complete = |reach: Reach, has: &dyn Fn(IVec3) -> bool| {
+            let complete = chunks.player_complete(reach, center, has);
+            (complete.all, complete.land)
+        };
+        assert_eq!(complete(reach, &|c| all.contains(&c)), (4.0, 4.0));
+        // Without land loaded wherever it is, the box is the land.
         let gap = center + IVec3::new(-2, 1, 0);
         assert_eq!(
-            chunks.player_complete(reach, center, false, |c| c != gap && all.contains(&c)),
-            2.0
+            complete(reach, &|c| c != gap && all.contains(&c)),
+            (2.0, 2.0)
         );
-        // Without land loaded wherever it is, the box is the land.
-        assert_eq!(
-            chunks.player_complete(reach, center, true, |c| c != gap && all.contains(&c)),
-            2.0
-        );
-        assert_eq!(chunks.player_complete(reach, center, false, |_| false), 0.0);
+        assert_eq!(complete(reach, &|_| false), (0.0, 0.0));
         // The land's columns: none known yet, so nothing is there for sure.
         let land = Reach {
             surface: 5,
             ..reach
         };
-        assert_eq!(chunks.player_complete(land, center, false, |_| true), 0.0);
-        assert_eq!(chunks.player_complete(land, center, true, |_| true), 0.0);
+        assert_eq!(complete(land, &|_| true), (0.0, 0.0));
     }
 
     /// Sideways a circle, and up and down the set number of chunks, around
@@ -1878,13 +1892,12 @@ mod tests {
         let loaded = loaded(&app);
         let gap = center + IVec3::X;
         let has = |c: IVec3| c != gap && loaded.contains(&c);
-        assert_eq!(chunks.player_complete(reach, center, false, has), 1.0);
-        let land = chunks.player_complete(reach, center, true, has);
-        assert_eq!(
-            land,
-            chunks.player_complete(reach, center, false, |c| loaded.contains(&c))
-        );
-        assert!(land > 3.0, "{land}");
+        let complete = chunks.player_complete(reach, center, has);
+        assert_eq!(complete.all, 1.0);
+        let whole = chunks.player_complete(reach, center, |c| loaded.contains(&c));
+        assert_eq!(complete.land, whole.land);
+        assert_eq!(whole.all, whole.land);
+        assert!(complete.land > 3.0, "{complete:?}");
     }
 
     /// A tower built up from the land stays loaded once the player walks

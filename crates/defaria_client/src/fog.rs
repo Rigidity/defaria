@@ -29,6 +29,8 @@
 //! close in to till it's drawn. The server says which chunks those are
 //! ([`UnderTheLand`]) and how far out it has the land without them
 //! ([`LoadedAround::land`]), as it loads only the land beyond the box.
+//! With the eyes in such a chunk (a little way into a cave, lit faintly
+//! from its mouth), the fog waits for the whole box, as underground.
 //!
 //! Underground, where no sky light reaches the eyes, only the box of
 //! chunks around the player is loaded below the land (see `streaming`), so
@@ -433,6 +435,7 @@ fn follow_the_drawn_world(
     far_unmeshed: Query<(), (With<FarTile>, Without<FarPieces>)>,
     time: Res<Time>,
     lights: Query<&ChunkLight>,
+    under_the_land: Query<(), With<UnderTheLand>>,
     fluids: FluidView,
     mut fog: ResMut<ChunkFog>,
 ) {
@@ -496,8 +499,14 @@ fn follow_the_drawn_world(
         1.0
     } else {
         // Under the sky, the box of chunks around the player under the
-        // land can't be seen: its rock is hidden by the land over it.
-        let land_only = fog.under == 0.0;
+        // land can't be seen: its rock is hidden by the land over it. Not
+        // with the eyes in it, though, a way into a cave whose mouth
+        // lets in a little of the sky: what's around them is in view.
+        let eyes = ChunkCoord::split(camera.floor().as_ivec3()).0;
+        let eyes_under_the_land = map
+            .get(eyes)
+            .is_some_and(|entity| under_the_land.contains(entity));
+        let land_only = fog.under == 0.0 && !eyes_under_the_land;
         // Loaded and all air counts as drawn: there's nothing in it to
         // hide (flying, the sky around the player loads ahead of its
         // meshes).
@@ -844,6 +853,28 @@ mod tests {
         land_only.hear(IVec3::ZERO, 1.0, radius, true);
         assert!(opens(true, land_only, 15));
         assert!(!opens(true, land_only, 0), "underground");
+        // The eyes in a chunk under the land, lit a little from a cave's
+        // mouth: as underground.
+        {
+            let (mut app, _) = fog_app(settings.clone());
+            app.insert_resource(all_loaded(&settings));
+            draw(
+                &mut app,
+                everything(&settings, IVec3::ZERO)
+                    .into_iter()
+                    .filter(|c| *c != gap && *c != IVec3::ZERO),
+            );
+            let light = ChunkLight::uniform(Light::new(2, [0; 3]));
+            insert_chunk(&mut app, IVec3::ZERO, (light, Meshed, UnderTheLand));
+            let entity = insert_chunk(&mut app, gap, Chunk::filled(block("stone")));
+            app.world_mut().entity_mut(entity).insert(UnderTheLand);
+            for _ in 0..600 {
+                app.update();
+            }
+            let fog = *app.world().resource::<ChunkFog>();
+            assert_eq!(fog.under, 0.0, "the eyes see a little of the sky");
+            assert!(fog.scale < 1.0, "{fog:?}");
+        }
         // Nor the land.
         let mut neither = LoadedLand::default();
         neither.hear(IVec3::ZERO, 1.0, 1.0, true);

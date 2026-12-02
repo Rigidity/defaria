@@ -136,6 +136,15 @@ pub struct Joining {
     pub in_process: bool,
 }
 
+/// What a client was last told is loaded around it: the fields of
+/// [`ServerMessage::Loaded`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LoadedWord {
+    around: IVec3,
+    complete: crate::streaming::Complete,
+    far: bool,
+}
+
 /// A player's connection to its client, and what the client has been sent.
 #[derive(Component)]
 pub struct Connection {
@@ -157,7 +166,7 @@ pub struct Connection {
     /// What the client was last told of how far out it has everything
     /// (see [`ServerMessage::Loaded`]), and whether that may have changed
     /// since: chunks were sent or dropped, or the player moved.
-    loaded: Option<(IVec3, f32, f32, bool)>,
+    loaded: Option<LoadedWord>,
     /// Chunks sent before where the land around them was known: whether
     /// they're under it is still to say (see
     /// [`ServerMessage::UnderTheLand`]).
@@ -942,20 +951,24 @@ pub(crate) fn send_status(
             .is_some_and(|center| far.is_none_or(|far| far.done_around(center.xz())));
         if let Some(center) = connection.center
             && (connection.loaded_stale
-                || connection.loaded.is_none_or(|(.., far)| far != far_done))
+                || connection
+                    .loaded
+                    .is_none_or(|loaded| loaded.far != far_done))
         {
             connection.loaded_stale = false;
             let sent = &connection.sent;
-            let has = |c| sent.contains(&c);
-            let radius = chunks.player_complete(settings.reach(), center, false, has);
-            let land = chunks.player_complete(settings.reach(), center, true, has);
-            let loaded = (center, radius, land, far_done);
+            let complete = chunks.player_complete(settings.reach(), center, |c| sent.contains(&c));
+            let loaded = LoadedWord {
+                around: center,
+                complete,
+                far: far_done,
+            };
             if connection.loaded != Some(loaded) {
                 connection.loaded = Some(loaded);
                 connection.send(ServerMessage::Loaded {
                     around: center,
-                    radius,
-                    land,
+                    radius: complete.all,
+                    land: complete.land,
                     far: far_done,
                 });
             }
