@@ -1868,6 +1868,11 @@ pub struct BiomeDef {
     /// biomes near it so there's no step at its edge.
     #[serde(default)]
     pub land: BiomeLandDef,
+    /// What the generator places in it, beside what its planet places
+    /// everywhere: plants on the ground, trees, veins (no structures or pools yet),
+    /// as a planet's `features` are written.
+    #[serde(default)]
+    pub features: Vec<PlacedFeatureDef>,
 }
 
 /// A biome's ground: each left out is the planet's.

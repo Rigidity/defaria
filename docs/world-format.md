@@ -65,8 +65,8 @@ Format 6 records the version of the terrain generator that made the
 world, `generator` (`GENERATOR` in `crates/defaria_core/src/save.rs`;
 version 2 added caves, so a version 1 world has none where it's still
 generated, version 3 biomes, so a world from before has its
-planet's own ground and shape everywhere, and version 4 rivers and
-plateaus):
+planet's own ground and shape everywhere, version 4 rivers and
+plateaus, and version 5 biomes' own features):
 the world keeps generating as that version did, so a change to how
 planets generate doesn't leave seams where saved land meets new. A
 world with no `generator` (of an older format) was made by version 1.

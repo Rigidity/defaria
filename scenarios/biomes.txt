@@ -1,12 +1,14 @@
 # Biomes: the test mods' `varied` planet, whose grassland, sandy desert,
-# gravelly highlands and loamy wetlands meet without a step in the land.
+# gravelly highlands and loamy wetlands meet without a step in the land,
+# each with its own plants and trees: tufts and mixed forest, dead
+# bushes and no trees, a spruce here and there, ferns and birch woods.
 # Run: cargo headless scenarios/biomes.txt
 mods test-mods
 planet fixture:varied
-camera -700 260 -100 0 -45         # high over where all four meet
+camera -1500 220 1150 0 -40        # high over where all four meet
 settle
 screenshot target/scenarios/biomes/0-above.png
 wait 1
-camera -560 110 -460 30 -20        # lower, along a border
+camera -1450 140 1050 20 -25       # lower: desert, grassland and highlands
 settle
 screenshot target/scenarios/biomes/1-border.png

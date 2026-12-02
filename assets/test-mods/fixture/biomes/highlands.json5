@@ -6,4 +6,26 @@
     soil: { block: "soil", properties: { soil: "gravel", turf: "none" } },
   },
   land: { height: 25, hills: 1.5, rugged: 2 },
+  features: [
+    {
+      feature: [
+        { feature: "spruce" },
+      ],
+      placement: {
+        type: "cells",
+        cell: 6,
+        // Spruces here and there.
+        forests: {
+          scale: 160,
+          octaves: 3,
+          // Sparse: never a forest.
+          chance: [[-1, 0.02, 0], [1, 0.1, 0]],
+        },
+        // A meadow where players start.
+        clearing: { radius: 40, edge: 24 },
+        kinds: { scale: 300, octaves: 2, altitude: 80 },
+        strays: 8,
+      },
+    },
+  ],
 }

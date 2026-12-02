@@ -137,33 +137,13 @@
     { feature: "lava_pool", placement: { type: "pools", cell: 384, count: 1, clearing: 96 } },
     { feature: "oil_pocket", placement: { type: "pools", depth: [16, 80], cell: 96, count: 1.5, clearing: 96 } },
     { feature: "oil_seep", placement: { type: "pools", cell: 256, count: 1, clearing: 96 } },
-    // Tufts of grass on one column of the top in about twelve.
+    // Tufts of grass on one column of the top in about twelve, in every
+    // biome. Each biome grows its own trees and flowers (biomes/).
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
-    {
-      feature: [
-        { feature: "oak", from: -0.25, to: 0.3 },
-        { feature: "birch", to: -0.25 },
-        { feature: "spruce", from: 0.3 },
-      ],
-      placement: {
-        type: "cells",
-        cell: 6,
-        // Thick forests, a tree here and there between them.
-        forests: {
-          scale: 160,
-          octaves: 3,
-          chance: [[-0.45, 0, 0], [-0.25, 0.05, 0], [0.05, 0.05, 0], [0.35, 0.85, 0]],
-        },
-        // A meadow where players start.
-        clearing: { radius: 40, edge: 24 },
-        // Birch low down, oak in the middle, spruce up high.
-        kinds: { scale: 300, octaves: 2, altitude: 80 },
-        strays: 8,
-      },
-    },
   ],
   // Two placeholder biomes, picked by how warm the land is: meadows of
-  // the planet's own ground, and cooler uplands of bluish grass. Warmth
+  // the planet's own ground, oaks and birches and daisies, and cooler
+  // uplands of bluish grass, spruces and ferns. Warmth
   // changes over a thousand blocks or so, and the land blends between
   // them over a fifth of its range.
   biomes: {

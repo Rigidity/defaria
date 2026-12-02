@@ -360,6 +360,98 @@ mod tests {
         assert!(differ, "the biomes changed nothing");
     }
 
+    /// Each biome's trees grow only in it, of the kinds it says: the
+    /// grassland's oak, birch and spruce, the highlands' spruce, the
+    /// wetlands' birch, and none in the desert.
+    #[test]
+    fn biomes_grow_their_own_trees() {
+        let terrain = Terrain::new(seed(), varied());
+        let log = |id: &str| {
+            let wood = format!("fixture:{id}");
+            defaria_core::content::block_with("log", &[("wood", &wood), ("axis", "y")])
+        };
+        let (oak, birch, spruce) = (log("oak"), log("birch"), log("spruce"));
+        let mut seen = [0; 4];
+        let trees = terrain.trees(IVec2::splat(-1500), IVec2::splat(1500));
+        for tree in &trees {
+            let biome = terrain.column_at(tree.root.x, tree.root.z).biome;
+            let trunk = terrain
+                .blocks
+                .tree_part(tree.kind, crate::worldgen::trees::Part::Log);
+            let allowed: &[_] = match biome {
+                0 => &[oak, birch, spruce],
+                2 => &[spruce],
+                3 => &[birch],
+                _ => &[],
+            };
+            assert!(
+                allowed.contains(&trunk),
+                "a tree in biome {biome} at {}",
+                tree.root
+            );
+            seen[biome as usize] += 1;
+        }
+        assert!(seen[0] > 50 && seen[2] > 5 && seen[3] > 50, "{seen:?}");
+    }
+
+    /// Each biome's cover grows only in it: tufts in the grassland, dead
+    /// bushes in the desert, ferns in the wetlands, none in the
+    /// highlands.
+    #[test]
+    fn biomes_grow_their_own_cover() {
+        let terrain = Terrain::new(seed(), varied());
+        let block = |id: &str| fixture().default_state(&format!("fixture:{id}")).unwrap();
+        let expected = [
+            Some(block("tuft")),
+            Some(block("dead_bush")),
+            None,
+            Some(block("fern")),
+        ];
+        let mut seen = [0; 4];
+        for (x, z) in columns(4000, 7) {
+            let column = terrain.column_at(x, z);
+            if let Some(cover) = column.cover {
+                assert_eq!(Some(cover), expected[column.biome as usize], "({x}, {z})");
+                seen[column.biome as usize] += 1;
+            }
+        }
+        assert!(seen[0] > 100 && seen[1] > 10 && seen[3] > 100, "{seen:?}");
+    }
+
+    /// A biome's veins start only in it.
+    #[test]
+    fn biomes_place_their_own_veins() {
+        let terrain = Terrain::new(seed(), varied());
+        let kinds = terrain.lodes.veins();
+        let desert = kinds.iter().position(|v| v.biome == Some(1)).unwrap();
+        let (mut theirs, mut others) = (0, 0);
+        for vein in terrain.veins(IVec2::splat(-600), IVec2::splat(600)) {
+            if vein.kind == desert {
+                assert_eq!(terrain.column_at(vein.start.x, vein.start.z).biome, 1);
+                theirs += 1;
+            } else {
+                others += 1;
+            }
+        }
+        assert!(
+            theirs > 20 && others > 100,
+            "{theirs} desert, {others} others"
+        );
+    }
+
+    /// A world made before biomes placed features has none of theirs: the
+    /// `varied` planet's own are only ore.
+    #[test]
+    fn worlds_from_before_biome_features_have_none() {
+        let since = super::super::BIOME_FEATURES_SINCE;
+        let old = Terrain::with_generator(seed(), since - 1, varied());
+        assert!(old.trees(IVec2::splat(-800), IVec2::splat(800)).is_empty());
+        for (x, z) in columns(2000, 31) {
+            assert_eq!(old.column_at(x, z).cover, None);
+        }
+        assert!(old.lodes.veins().iter().all(|v| v.biome.is_none()));
+    }
+
     /// A world made before rivers and plateaus keeps generating without
     /// them.
     #[test]

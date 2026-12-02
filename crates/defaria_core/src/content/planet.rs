@@ -16,8 +16,8 @@ use super::{
     qualify,
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
-        LandDef, MassesDef, PlacementDef, PlanetBiomesDef, PlanetDef, PoolsPlacementDef, RingDef,
-        ShapeDef, StateDef, StructuresPlacementDef, SurfaceDef,
+        LandDef, MassesDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef, PlanetDef,
+        PoolsPlacementDef, RingDef, ShapeDef, StateDef, StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
@@ -107,6 +107,8 @@ pub struct Biome {
     pub depth: Option<i32>,
     pub shore: Option<BlockState>,
     pub land: BiomeLand,
+    /// What it places, beside what its planet does: no structures.
+    pub features: Features,
 }
 
 /// How a biome changes the planet's `land`.
@@ -159,6 +161,8 @@ pub struct PlanetBiome {
     /// Its ground: its own, and the planet's where it says none.
     pub ground: Ground,
     pub land: BiomeLand,
+    /// What it places, beside what its planet does, each only in it.
+    pub features: Features,
 }
 
 /// Where a planet's veins of one kind are: in square columns of cells
@@ -173,6 +177,9 @@ pub struct Veins {
     /// How many in each cell: the whole number, and one more in this
     /// many thousandths of them.
     pub count: (u32, u64),
+    /// Only in this of the planet's biomes (where the vein starts), if
+    /// it's a biome's.
+    pub biome: Option<u8>,
 }
 
 /// Where a planet's pools of one kind are: in square columns of cells
@@ -234,6 +241,8 @@ pub struct Cover {
     pub block: BlockState,
     /// How many columns in a thousand it grows on.
     pub per_thousand: u64,
+    /// Only in this of the planet's biomes, if it's a biome's.
+    pub biome: Option<u8>,
 }
 
 /// A noise's size and layers.
@@ -433,6 +442,8 @@ pub struct Trees {
     pub strays: u64,
     /// At least one.
     pub grow: Vec<Grow>,
+    /// Only in this of the planet's biomes, if it's a biome's.
+    pub biome: Option<u8>,
 }
 
 impl Trees {
@@ -523,65 +534,13 @@ pub fn bake_planet(
         ));
     }
     let shape = bake_shape(&def.shape)?;
-    let (mut cover, mut trees, mut structures) = (None, None, None);
-    let mut veins = Vec::new();
-    let mut pools = Vec::new();
-    for (i, placed) in def.features.iter().enumerate() {
-        let at = |error: String| format!("`features` {}: {error}", i + 1);
-        match &placed.placement {
-            PlacementDef::Surface(surface) => {
-                if cover.is_some() {
-                    return Err(at(
-                        "the generator places one `surface` feature for now".into()
-                    ));
-                }
-                cover = Some(bake_cover(&placed.feature, surface, namespace, content).map_err(at)?);
-            }
-            PlacementDef::Cells(cells) => {
-                if trees.is_some() {
-                    return Err(at(
-                        "the generator places one `cells` placement for now".into()
-                    ));
-                }
-                let FeatureChoiceDef::Choices(grow) = &placed.feature else {
-                    return Err(at(
-                        "a `cells` placement chooses among features: give `feature` as a list of \
-                         `{ feature, from, to }`"
-                            .into(),
-                    ));
-                };
-                trees = Some(bake_trees(cells, grow, namespace, content).map_err(at)?);
-            }
-            PlacementDef::Structures(placement) => {
-                if structures.is_some() {
-                    return Err(at(
-                        "the generator places one `structures` placement for now".into(),
-                    ));
-                }
-                let ids: Vec<&str> = match &placed.feature {
-                    FeatureChoiceDef::One(id) => vec![id.as_str()],
-                    FeatureChoiceDef::Choices(choices) => {
-                        if choices.iter().any(|c| c.from.is_some() || c.to.is_some()) {
-                            return Err(at(
-                                "a `structures` placement picks among its features evenly: \
-                                 leave out `from` and `to`"
-                                    .into(),
-                            ));
-                        }
-                        choices.iter().map(|c| c.feature.as_str()).collect()
-                    }
-                };
-                structures =
-                    Some(bake_structures(placement, &ids, namespace, content).map_err(at)?);
-            }
-            PlacementDef::Depth(placement) => {
-                veins.push(bake_veins(&placed.feature, placement, namespace, content).map_err(at)?);
-            }
-            PlacementDef::Pools(placement) => {
-                pools.push(bake_pools(&placed.feature, placement, namespace, content).map_err(at)?);
-            }
-        }
-    }
+    let Features {
+        cover,
+        trees,
+        structures,
+        veins,
+        pools,
+    } = bake_features(&def.features, namespace, content)?;
     let kit = def
         .kit
         .as_ref()
@@ -672,7 +631,15 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
         }
         Ok(value)
     };
+    let features = bake_features(&def.features, namespace, content)?;
+    if features.structures.is_some() || !features.pools.is_empty() {
+        return Err(
+            "`features`: a biome places no `structures` or `pools` yet: put them in its planet's"
+                .into(),
+        );
+    }
     Ok(Biome {
+        features,
         climate,
         top: state("ground.top", &def.ground.top)?,
         soil: state("ground.soil", &def.ground.soil)?,
@@ -686,6 +653,22 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
             plateaus: multiplier("land.plateaus", land.plateaus)?,
         },
     })
+}
+
+/// `features` placed only in the planet's biome `biome`.
+fn only_in(features: &Features, biome: u8) -> Features {
+    let mut features = features.clone();
+    let biome = Some(biome);
+    if let Some(cover) = &mut features.cover {
+        cover.biome = biome;
+    }
+    if let Some(trees) = &mut features.trees {
+        trees.biome = biome;
+    }
+    for veins in &mut features.veins {
+        veins.biome = biome;
+    }
+    features
 }
 
 /// A planet's `biomes`, each filled in from the planet's `ground`.
@@ -758,6 +741,7 @@ fn planet_biomes(
                     shore: biome.shore.unwrap_or(ground.shore),
                 },
                 land: biome.land,
+                features: only_in(&biome.features, i as u8),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -840,6 +824,92 @@ fn bake_pools(
     })
 }
 
+/// What a planet's or a biome's `features` place, baked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Features {
+    pub cover: Option<Cover>,
+    pub trees: Option<Trees>,
+    pub structures: Option<Structures>,
+    /// Its `depth` placements, in the order it lists them.
+    pub veins: Vec<Veins>,
+    /// Its `pools` placements, in the order it lists them.
+    pub pools: Vec<Pools>,
+}
+
+/// Bakes a list of placed features, from mod `namespace`.
+fn bake_features(
+    features: &[PlacedFeatureDef],
+    namespace: &str,
+    content: &Content,
+) -> Result<Features, String> {
+    let (mut cover, mut trees, mut structures) = (None, None, None);
+    let mut veins = Vec::new();
+    let mut pools = Vec::new();
+    for (i, placed) in features.iter().enumerate() {
+        let at = |error: String| format!("`features` {}: {error}", i + 1);
+        match &placed.placement {
+            PlacementDef::Surface(surface) => {
+                if cover.is_some() {
+                    return Err(at(
+                        "the generator places one `surface` feature for now".into()
+                    ));
+                }
+                cover = Some(bake_cover(&placed.feature, surface, namespace, content).map_err(at)?);
+            }
+            PlacementDef::Cells(cells) => {
+                if trees.is_some() {
+                    return Err(at(
+                        "the generator places one `cells` placement for now".into()
+                    ));
+                }
+                let FeatureChoiceDef::Choices(grow) = &placed.feature else {
+                    return Err(at(
+                        "a `cells` placement chooses among features: give `feature` as a list of \
+                         `{ feature, from, to }`"
+                            .into(),
+                    ));
+                };
+                trees = Some(bake_trees(cells, grow, namespace, content).map_err(at)?);
+            }
+            PlacementDef::Structures(placement) => {
+                if structures.is_some() {
+                    return Err(at(
+                        "the generator places one `structures` placement for now".into(),
+                    ));
+                }
+                let ids: Vec<&str> = match &placed.feature {
+                    FeatureChoiceDef::One(id) => vec![id.as_str()],
+                    FeatureChoiceDef::Choices(choices) => {
+                        if choices.iter().any(|c| c.from.is_some() || c.to.is_some()) {
+                            return Err(at(
+                                "a `structures` placement picks among its features evenly: \
+                                 leave out `from` and `to`"
+                                    .into(),
+                            ));
+                        }
+                        choices.iter().map(|c| c.feature.as_str()).collect()
+                    }
+                };
+                structures =
+                    Some(bake_structures(placement, &ids, namespace, content).map_err(at)?);
+            }
+            PlacementDef::Depth(placement) => {
+                veins.push(bake_veins(&placed.feature, placement, namespace, content).map_err(at)?);
+            }
+            PlacementDef::Pools(placement) => {
+                pools.push(bake_pools(&placed.feature, placement, namespace, content).map_err(at)?);
+            }
+        }
+    }
+    Ok(Features {
+        cover,
+        trees,
+        structures,
+        veins,
+        pools,
+    })
+}
+
 /// A `depth` placement of a `vein` feature.
 fn bake_veins(
     feature: &FeatureChoiceDef,
@@ -890,6 +960,7 @@ fn bake_veins(
         depth: (low, high),
         cell,
         count: (whole as u32, ((def.count - whole) * 1000.0).round() as u64),
+        biome: None,
     })
 }
 
@@ -1154,6 +1225,7 @@ fn bake_cover(
     Ok(Cover {
         block,
         per_thousand: (def.chance * 1000.0).round() as u64,
+        biome: None,
     })
 }
 
@@ -1215,6 +1287,7 @@ fn bake_trees(
         altitude: def.kinds.altitude,
         strays: def.strays.into(),
         grow,
+        biome: None,
     })
 }
 
@@ -2088,5 +2161,40 @@ mod tests {
             "{{ {river}, width: 0.1, banks: 0.1, reach: 20 }}"
         )));
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    }
+
+    /// A biome's features are baked as a planet's are, each placed only
+    /// in its biome; a biome can't place structures yet.
+    #[test]
+    fn biomes_place_their_own_features() {
+        let content = fixture();
+        let varied = (content.planets.iter())
+            .find(|p| p.id == "fixture:varied")
+            .unwrap();
+        assert!(varied.cover.is_none() && varied.trees.is_none());
+        let list = &varied.biomes.as_ref().unwrap().list;
+        let desert = &list[1].features;
+        assert_eq!(desert.cover.unwrap().block, block("dead_bush"));
+        assert_eq!(desert.cover.unwrap().biome, Some(1));
+        assert!(desert.trees.is_none());
+        assert_eq!(desert.veins[0].biome, Some(1));
+        let wetlands = list[3].features.trees.as_ref().unwrap();
+        assert_eq!(wetlands.biome, Some(3));
+        assert_eq!(wetlands.grow.len(), 1);
+        let content = load_biomes(
+            r#"{ blend: 0.2, list: ["test:b"] }"#,
+            &[(
+                "biomes/b.json5",
+                r#"{ features: [{ feature: "fixture:hut", placement: { type: "structures", cell: 64, chance: 0.1 } }] }"#,
+            )],
+        );
+        assert!(
+            content
+                .errors
+                .iter()
+                .any(|e| e.contains("a biome places no `structures` or `pools` yet")),
+            "{:#?}",
+            content.errors
+        );
     }
 }

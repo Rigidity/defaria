@@ -72,6 +72,7 @@ impl Lodes {
         min: IVec2,
         max: IVec2,
         height: impl Fn(i32, i32) -> i32,
+        biome: impl Fn(i32, i32) -> u8,
     ) -> Vec<PlacedVein> {
         let mut placed = Vec::new();
         let (low, high) = (
@@ -82,7 +83,7 @@ impl Lodes {
             let cell = veins.cell;
             for cx in low.x.div_euclid(cell)..=high.x.div_euclid(cell) {
                 for cz in low.y.div_euclid(cell)..=high.y.div_euclid(cell) {
-                    self.in_cell(kind, cx, cz, &height, &mut placed, min, max);
+                    self.in_cell(kind, cx, cz, &height, &biome, &mut placed, min, max);
                 }
             }
         }
@@ -97,6 +98,7 @@ impl Lodes {
         cx: i32,
         cz: i32,
         height: &impl Fn(i32, i32) -> i32,
+        biome: &impl Fn(i32, i32) -> u8,
         placed: &mut Vec<PlacedVein>,
         min: IVec2,
         max: IVec2,
@@ -126,6 +128,10 @@ impl Lodes {
             if (start - IVec2::splat(VEIN_REACH)).cmpgt(max).any()
                 || (start + IVec2::splat(VEIN_REACH)).cmplt(min).any()
             {
+                continue;
+            }
+            // A biome's, only where it starts in that biome.
+            if veins.biome.is_some_and(|only| biome(x, z) != only) {
                 continue;
             }
             let start = IVec3::new(x, height(x, z) - 1 - depth, z);
