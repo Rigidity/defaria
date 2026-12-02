@@ -208,6 +208,16 @@ pub enum ServerMessage {
     /// went (a teleport, or a player that has just joined) can't settle it
     /// early.
     Settled(Option<IVec3>),
+    /// How far out around the chunk `around` (its player's eyes') the
+    /// client has everything in its range, in chunks sideways: every chunk
+    /// column nearer than `radius` to `around`'s has all its chunks, and
+    /// whether the distant land is all sent too (`far`, always with none).
+    /// Sent as that changes, after the chunks; the fog follows it.
+    Loaded {
+        around: IVec3,
+        radius: f32,
+        far: bool,
+    },
     /// The server has acted on the use that carried this edit and the
     /// ones before it, and the chunks it changed were sent before this:
     /// the client's world is the server's there now. Sent with the chunks,
@@ -304,6 +314,7 @@ impl ServerMessage {
                 | ServerMessage::LightChanged { .. }
                 | ServerMessage::Unload(_)
                 | ServerMessage::Settled(_)
+                | ServerMessage::Loaded { .. }
                 | ServerMessage::EditDone(_)
         )
     }

@@ -11,9 +11,15 @@
 //!
 //! When chunks inside the cylinder aren't drawn (after a jump, at the start,
 //! or moving faster than the world loads), the fog shrinks the cylinder
-//! until the nearest one is just outside it, and opens back up as they
-//! arrive. Chunks load nearest first, so it opens up steadily. It closes in
-//! quickly and opens up slowly ([`CLOSE_SECONDS`], [`OPEN_SECONDS`]).
+//! until they're just outside it, and opens back up as they arrive. What
+//! the client can't know for itself, which chunks the land around it has
+//! and whether they've all come, the server says ([`LoadedLand`]: every
+//! column out to a radius has all its chunks); then the fog waits for the
+//! chunks it has to be drawn. Chunks load nearest first, so it opens up
+//! steadily. It closes in at once and opens up smoothly
+//! ([`OPEN_SECONDS`]). With distant land, once it has all come the fog
+//! opens out to its furthest level, and the chunks still loading are
+//! under the distant land rather than in the fog.
 //!
 //! Underground, where no sky light reaches the eyes, only the box of
 //! chunks around the player is loaded below the land (see `streaming`), so
@@ -33,13 +39,19 @@ use std::f32::consts::SQRT_2;
 
 use bevy::{pbr::FogFalloff, prelude::*};
 
-use crate::{far::FarLevels, fly_camera::EyeView, meshing::Meshed};
+use crate::{
+    far::{FarLevels, FarMeshTask},
+    fly_camera::EyeView,
+    meshing::Meshed,
+    net::FromServer,
+};
 use defaria_core::{
     content::BlockState,
     fluid::FluidView,
     light::{ChunkLight, SKY},
+    net::ServerMessage,
     streaming::StreamingSettings,
-    world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
+    world::{AwaitingNeighbours, CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
 
 /// How far up and down the fog reaches, in blocks, when the land is loaded
@@ -51,9 +63,6 @@ pub const FOG_START: f32 = 0.7;
 /// The fog never shrinks below this fraction of its full size, so what's
 /// right around the camera stays visible while the world loads.
 pub const MIN_SCALE: f32 = 0.15;
-/// How quickly the fog closes in on chunks that aren't drawn: the time
-/// constant of its approach, in seconds.
-pub const CLOSE_SECONDS: f32 = 0.1;
 /// How quickly the fog opens up as chunks are drawn, likewise.
 pub const OPEN_SECONDS: f32 = 0.6;
 /// How quickly the fog closes in and darkens underground, and opens up
@@ -77,6 +86,13 @@ impl Plugin for FogPlugin {
             ..default()
         })
         .init_resource::<ChunkFog>()
+        .init_resource::<LoadedLand>()
+        .add_message::<FromServer>()
+        .register_type::<LoadedLand>()
+        .add_systems(
+            PreUpdate,
+            hear_what_is_loaded.after(crate::net::ReceiveSystems),
+        )
         .add_systems(
             PostUpdate,
             // After transforms propagate, so the fog is measured from
@@ -90,7 +106,10 @@ impl Plugin for FogPlugin {
         // Each world starts with the fog closed and over ground.
         .add_systems(
             OnEnter(crate::session::GameState::Playing),
-            |mut fog: ResMut<ChunkFog>| *fog = default(),
+            |mut fog: ResMut<ChunkFog>, mut loaded: ResMut<LoadedLand>| {
+                *fog = default();
+                *loaded = default();
+            },
         );
     }
 }
@@ -202,6 +221,9 @@ pub struct ChunkFog {
     /// How far it's closed in and darkened for being underground: 0 under
     /// the sky, 1 underground.
     pub under: f32,
+    /// Whether it reaches out to the distant land ([`LoadedLand::far`]),
+    /// or only to the chunks.
+    pub far: bool,
 }
 
 impl Default for ChunkFog {
@@ -212,39 +234,123 @@ impl Default for ChunkFog {
             scale: MIN_SCALE,
             target: MIN_SCALE,
             under: 0.0,
+            far: false,
         }
     }
 }
 
 impl ChunkFog {
-    /// Whether the fog has reached the edge of the drawn world.
+    /// Whether the fog has reached the edge of the drawn world, and that
+    /// edge isn't right at the camera (nothing drawn, or not known yet).
     pub fn settled(&self) -> bool {
-        self.scale == self.target
+        self.scale == self.target && self.target > MIN_SCALE
     }
 
-    /// Moves the fog toward `target` over `seconds`.
+    /// Moves the fog toward `target` over `seconds`: in at once, so what
+    /// isn't drawn is never seen, and out smoothly.
     pub fn approach(&mut self, target: f32, seconds: f32) {
         self.target = target;
-        let tau = if target < self.scale {
-            CLOSE_SECONDS
-        } else {
-            OPEN_SECONDS
-        };
-        self.scale += (target - self.scale) * (1.0 - (-seconds / tau).exp());
+        if target < self.scale {
+            self.scale = target;
+            return;
+        }
+        self.scale += (target - self.scale) * (1.0 - (-seconds / OPEN_SECONDS).exp());
         if (self.scale - target).abs() < SNAP {
             self.scale = target;
         }
     }
 }
 
-/// How far the drawn world reaches from `camera`, as a fraction of `shape`
-/// (at most 1): how far through it the nearest chunk that the settings draw
-/// but isn't drawn yet is (by its nearest point).
-pub fn drawn_reach(
+/// How far around the player the server last said the client has every
+/// chunk in its range ([`ServerMessage::Loaded`]), and before that from
+/// the chunk next to it, which still holds while the player crosses into
+/// the next chunk: what was loaded around the chunk it left only unloads
+/// past the margin.
+#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq)]
+#[reflect(Resource)]
+pub struct LoadedLand {
+    /// The last word.
+    pub now: Option<LoadedAround>,
+    /// The one before, if it was around a chunk next to `now`'s.
+    pub before: Option<LoadedAround>,
+    /// Whether the distant land has all come since the player last
+    /// jumped (moved further than the next chunk): once it has, the fog
+    /// opens out to it, and new tiles at its far edge come inside the fog.
+    pub far: bool,
+}
+
+/// Every chunk column nearer than `radius` chunks to chunk `around`'s has
+/// all its chunks.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct LoadedAround {
+    pub around: IVec3,
+    pub radius: f32,
+}
+
+impl LoadedAround {
+    /// How far sideways from `camera` everything is drawn, in blocks
+    /// (negative when the camera's past it). A column is drawn once its
+    /// neighbours have all their chunks too, so within `radius - √2`
+    /// chunks of `around`'s column; a point `d` blocks from the middle of
+    /// that is in a column at most `d + 8√2` blocks (half a chunk's
+    /// diagonal) from it.
+    pub fn reach(&self, camera: Vec3) -> f32 {
+        let size = CHUNK_SIZE as f32;
+        let middle = (self.around.xz().as_vec2() + 0.5) * size;
+        (self.radius - 1.5 * SQRT_2) * size - camera.xz().distance(middle)
+    }
+}
+
+impl LoadedLand {
+    /// Takes in the server's word.
+    pub fn hear(&mut self, around: IVec3, radius: f32, far: bool) {
+        let mut heard = LoadedAround { around, radius };
+        match self.now {
+            // While the player stays in its chunk, nothing it had goes:
+            // a column whose land grew into a new chunk still has what it
+            // had, drawn.
+            Some(now) if now.around == around => heard.radius = radius.max(now.radius),
+            Some(now) if (now.around - around).abs().max_element() <= 1 => {
+                self.before = Some(now);
+            }
+            _ => {
+                // A jump: what was loaded around the old place is going,
+                // and the distant land is the new place's to send.
+                self.before = None;
+                self.far = false;
+            }
+        }
+        self.now = Some(heard);
+        self.far |= far;
+    }
+
+    /// Whether the distant land has all come around `camera`: the last
+    /// word was from its chunk or one next to it (until the server hears
+    /// of a jump, the word is the old place's).
+    pub fn far_around(&self, camera: Vec3) -> bool {
+        let chunk = ChunkCoord::split(camera.floor().as_ivec3()).0.0;
+        self.far
+            && self
+                .now
+                .is_some_and(|now| (now.around - chunk).xz().abs().max_element() <= 1)
+    }
+
+    /// How far sideways from `camera` everything is drawn, in blocks.
+    pub fn reach(&self, camera: Vec3) -> f32 {
+        [self.now, self.before]
+            .into_iter()
+            .flatten()
+            .map(|loaded| loaded.reach(camera))
+            .fold(f32::NEG_INFINITY, f32::max)
+    }
+}
+
+/// How far through `shape` from `camera` the nearest of the `undrawn`
+/// chunks is, by its nearest point: at most 1.
+pub fn undrawn_reach(
     camera: Vec3,
     shape: &FogShape,
-    settings: &StreamingSettings,
-    drawn: impl Fn(IVec3) -> bool,
+    undrawn: impl IntoIterator<Item = IVec3>,
 ) -> f32 {
     let size = CHUNK_SIZE as f32;
     // How far `at` is from chunk `low`'s span along one axis: negative
@@ -259,69 +365,54 @@ pub fn drawn_reach(
             0.0
         }
     };
-    let (center, _) = ChunkCoord::split(camera.floor().as_ivec3());
-    let mut reach = 1.0f32;
-    let radius = settings.radius;
-    // With the land loaded beyond the box around the camera, the fog
-    // reaches past the box, so only the box's chunks with every chunk
-    // around them in it count: those on its edge, or a chunk in from it
-    // on the diagonals, may have neighbours that are never loaded.
-    let inset = if settings.surface > 0 { 2 } else { 1 };
-    let counts = |offset: IVec3| settings.reaches(offset, -inset);
-    for x in -radius..=radius {
-        for z in -radius..=radius {
-            if !counts(IVec3::new(x, 0, z)) {
-                continue;
-            }
-            let column = center.0 + IVec3::new(x, 0, z);
-            let sideways = Vec2::new(gap(column.x, camera.x), gap(column.z, camera.z));
-            if shape.depth(sideways.extend(0.0).xzy()) >= reach {
-                continue;
-            }
-            for y in settings.drawn_levels() {
-                if !counts(IVec3::new(x, y, z)) {
-                    continue;
-                }
-                let chunk = column + IVec3::new(0, y, 0);
-                let offset = Vec3::new(sideways.x, gap(chunk.y, camera.y), sideways.y);
-                let depth = shape.depth(offset);
-                if depth < reach && !drawn(chunk) {
-                    reach = depth;
-                }
-            }
-        }
-    }
-    reach
+    undrawn
+        .into_iter()
+        .map(|chunk| {
+            let offset = Vec3::new(
+                gap(chunk.x, camera.x),
+                gap(chunk.y, camera.y),
+                gap(chunk.z, camera.z),
+            );
+            shape.depth(offset)
+        })
+        .fold(1.0, f32::min)
 }
 
-/// Moves [`ChunkFog`] toward the edge of the drawn world.
-///
-/// Once the fog is fully open it stays open until the camera moves into
-/// another chunk, a chunk goes or the streaming settings change (chunks
-/// are only ever drawn more, never less, while they're loaded), so the scan
-/// is skipped until then.
+/// Takes in what the server says is loaded around the player.
+fn hear_what_is_loaded(mut messages: MessageReader<FromServer>, mut loaded: ResMut<LoadedLand>) {
+    for FromServer(message) in messages.read() {
+        if let ServerMessage::Loaded {
+            around,
+            radius,
+            far,
+        } = *message
+        {
+            loaded.hear(around, radius, far);
+        }
+    }
+}
+
+/// Moves [`ChunkFog`] toward the edge of the drawn world: no further out
+/// than the server has sent everything ([`LoadedLand`]), nor than the
+/// nearest chunk the client has that could be drawn but isn't yet
+/// (waiting for its mesh). With the distant land all come, out to it,
+/// whatever the chunks: what isn't drawn yet is under the distant land.
 fn follow_the_drawn_world(
     camera: Query<&GlobalTransform, With<EyeView>>,
     settings: Res<StreamingSettings>,
     far: Option<Res<FarLevels>>,
     map: Res<ChunkMap>,
-    meshed: Query<(), With<Meshed>>,
-    chunks: Query<&Chunk>,
-    mut unmeshed: RemovedComponents<Meshed>,
+    undrawn: Query<(&ChunkCoord, &Chunk), (Without<Meshed>, Without<AwaitingNeighbours>)>,
+    loaded: Res<LoadedLand>,
+    far_meshing: Query<(), With<FarMeshTask>>,
     time: Res<Time>,
     lights: Query<&ChunkLight>,
     fluids: FluidView,
     mut fog: ResMut<ChunkFog>,
-    mut last_chunk: Local<Option<IVec3>>,
 ) {
     let Some(camera) = camera.iter().next() else {
         return;
     };
-    let chunk = ChunkCoord::split(camera.translation().floor().as_ivec3())
-        .0
-        .0;
-    let removed = unmeshed.read().count() > 0;
-    let moved = last_chunk.replace(chunk) != Some(chunk);
     // Underground: no sky light where the eyes are (once it's lit), nor,
     // in a fluid, anywhere up through it or just over it. The sea dims the
     // sky light it's under, but it's still under the sky (and a block
@@ -341,46 +432,56 @@ fn follow_the_drawn_world(
         underground = sky_at(eyes) == Some(0);
     }
     let under = if underground { 1.0 } else { 0.0 };
-    let easing = fog.under != under;
     fog.under += (under - fog.under) * (1.0 - (-time.delta_secs() / UNDER_SECONDS).exp());
     if (fog.under - under).abs() < SNAP {
         fog.under = under;
     }
-    let far_changed = far.as_ref().is_some_and(|far| far.is_changed());
-    if fog.scale == 1.0
-        && fog.settled()
-        && !moved
-        && !removed
-        && !easing
-        && !settings.is_changed()
-        && !far_changed
-    {
-        return;
-    }
+    let camera = camera.translation();
     // As far as the distant land the server sends, if any.
     let settings = &StreamingSettings {
         far: far.map_or(0, |far| far.0),
         ..settings.clone()
     };
-    fog.shape = FogShape::between(
-        FogShape::new(settings),
-        FogShape::of(settings, true),
-        fog.under,
-    );
-    // Drawn, or loaded and all air (nothing to draw, so nothing to hide:
-    // flying, the sky around the player loads ahead of its meshes).
-    let reach = drawn_reach(camera.translation(), &fog.shape, settings, |chunk| {
-        map.get(ChunkCoord(chunk)).is_some_and(|entity| {
-            meshed.contains(entity)
-                || chunks.get(entity).is_ok_and(|chunk| {
-                    chunk.voxels().uniform() == Some(BlockState::AIR)
-                        && chunk
-                            .fluid_layer()
-                            .uniform()
-                            .is_some_and(|(kind, _)| kind.is_air())
-                })
-        })
-    });
+    // Out to the distant land once it has all come, and to the chunks
+    // till then: the fog's least is a share of the chunks' reach, so it
+    // closes in on the camera while the chunks load.
+    // It opens out once the distant land's tiles are drawn too, then stays
+    // out while new ones mesh at its edge. (Going underground, it eases in
+    // from the distant land, as from the chunks.)
+    let far = loaded.far_around(camera)
+        && settings.far > 0
+        && settings.surface > 0
+        && (fog.far || far_meshing.is_empty());
+    let open = match far {
+        true => FogShape::new(settings),
+        false => FogShape::new(&StreamingSettings {
+            far: 0,
+            ..settings.clone()
+        }),
+    };
+    let shape = FogShape::between(open, FogShape::of(settings, true), fog.under);
+    if fog.far != far {
+        // Where it ends stays put as the shape switches.
+        fog.scale = (fog.scale * fog.shape.sideways / shape.sideways).min(1.0);
+        fog.far = far;
+    }
+    fog.shape = shape;
+    let reach = if far {
+        1.0
+    } else {
+        // Loaded and all air counts as drawn: there's nothing in it to
+        // hide (flying, the sky around the player loads ahead of its
+        // meshes).
+        let undrawn = undrawn
+            .iter()
+            .filter(|(_, chunk)| {
+                !(chunk.voxels().uniform() == Some(BlockState::AIR)
+                    && (chunk.fluid_layer().uniform()).is_some_and(|(kind, _)| kind.is_air()))
+            })
+            .map(|(coord, _)| coord.0);
+        let sent = (loaded.reach(camera) / fog.shape.sideways).min(1.0);
+        undrawn_reach(camera, &fog.shape, undrawn).min(sent)
+    };
     fog.approach(reach.max(MIN_SCALE), time.delta_secs());
 }
 
@@ -527,58 +628,108 @@ mod tests {
         }
     }
 
-    #[test]
-    fn with_everything_drawn_the_fog_is_full_size() {
-        let settings = settings();
-        let shape = FogShape::new(&settings);
-        let drawn = everything(&settings, IVec3::ZERO);
-        let reach = drawn_reach(Vec3::splat(8.0), &shape, &settings, |c| drawn.contains(&c));
-        assert_eq!(reach, 1.0);
+    /// Everything loaded around chunk (0, 0, 0), as the server would say
+    /// with `settings`.
+    fn all_loaded(settings: &StreamingSettings) -> LoadedLand {
+        let mut loaded = LoadedLand::default();
+        loaded.hear(IVec3::ZERO, settings.view_radius() as f32 + 1.0, true);
+        loaded
     }
 
+    /// With everything loaded, the fog fits wherever the camera is in its
+    /// chunk, and in the chunk next to it before the server's word on the
+    /// new chunk has come.
     #[test]
-    fn moving_into_the_next_chunk_doesnt_bring_the_fog_in() {
-        let settings = settings();
-        let shape = FogShape::new(&settings);
-        let size = CHUNK_SIZE as f32;
-        // Drawn around chunk (0, 0, 0), but the camera has just moved into
-        // the next chunk up, east, or down, where more is wanted.
-        let drawn = everything(&settings, IVec3::ZERO);
-        for camera in [
-            Vec3::new(8.0, size + 0.01, 8.0),
-            Vec3::new(size + 0.01, 8.0, 8.0),
-            Vec3::new(8.0, -0.01, 8.0),
+    fn with_everything_loaded_the_fog_is_full_size() {
+        for settings in [
+            settings(),
+            StreamingSettings {
+                surface: 16,
+                far: 0,
+                ..settings()
+            },
         ] {
-            let reach = drawn_reach(camera, &shape, &settings, |c| drawn.contains(&c));
-            assert_eq!(reach, 1.0, "at {camera}");
+            let shape = FogShape::new(&settings);
+            let loaded = all_loaded(&settings);
+            let size = CHUNK_SIZE as f32;
+            for camera in [
+                Vec3::ZERO,
+                Vec3::splat(8.0),
+                Vec3::splat(15.99),
+                Vec3::new(size + 15.99, 8.0, -15.99),
+                Vec3::new(8.0, 8.0, size + 15.99),
+            ] {
+                assert!(loaded.reach(camera) >= shape.sideways, "{camera}");
+            }
         }
+    }
+
+    /// The server's word on what's loaded holds out to the columns whose
+    /// neighbours have everything: a point closer than the reach is in a
+    /// column within `radius - √2` chunks.
+    #[test]
+    fn the_reach_stays_inside_the_drawn_columns() {
+        let loaded = LoadedAround {
+            around: IVec3::new(3, 0, -2),
+            radius: 6.0,
+        };
+        let size = CHUNK_SIZE as f32;
+        for camera in [Vec3::new(56.0, 0.0, -24.0), Vec3::new(50.0, 3.0, -30.0)] {
+            let reach = loaded.reach(camera);
+            assert!(reach > 0.0);
+            for step in 0..256 {
+                let angle = step as f32 / 256.0 * std::f32::consts::TAU;
+                let point = camera + Vec3::new(angle.cos(), 0.0, angle.sin()) * reach * 0.999;
+                let column = (point.xz() / size).floor().as_ivec2();
+                let offset = (column - loaded.around.xz()).as_vec2().length();
+                assert!(offset + SQRT_2 < loaded.radius, "{camera} {point}");
+            }
+        }
+        // Past it, nothing.
+        assert!(loaded.reach(Vec3::new(56.0 + 6.0 * size, 0.0, -24.0)) < 0.0);
+    }
+
+    /// Crossing into the next chunk keeps the word on the last one until
+    /// the next comes; a jump drops it, and the distant land with it.
+    #[test]
+    fn the_word_before_holds_only_next_door() {
+        let mut loaded = LoadedLand::default();
+        assert_eq!(loaded.reach(Vec3::ZERO), f32::NEG_INFINITY);
+        loaded.hear(IVec3::ZERO, 10.0, true);
+        loaded.hear(IVec3::X, 3.0, false);
+        let camera = Vec3::new(17.0, 8.0, 8.0);
+        assert_eq!(loaded.before.unwrap().radius, 10.0);
+        assert!(loaded.far, "the distant land isn't gone for a step");
+        assert_eq!(
+            loaded.reach(camera),
+            loaded.before.unwrap().reach(camera),
+            "the better of the two"
+        );
+        assert!(loaded.far_around(camera));
+        assert!(!loaded.far_around(camera + Vec3::X * 2000.0), "jumped");
+        // In the same chunk, the radius never shrinks: what was there stays.
+        loaded.hear(IVec3::X, 2.0, false);
+        assert_eq!(loaded.now.unwrap().radius, 3.0);
+        loaded.hear(IVec3::new(5, 0, 0), 10.0, false);
+        assert_eq!(loaded.before, None);
+        assert!(!loaded.far);
     }
 
     #[test]
     fn the_fog_stops_at_the_nearest_chunk_not_drawn() {
         let settings = settings();
         let shape = FogShape::new(&settings);
-        let mut drawn = everything(&settings, IVec3::ZERO);
-        // A chunk two columns east, at the camera's level, isn't drawn yet:
-        // 24 blocks away sideways.
-        drawn.remove(&IVec3::new(2, 0, 0));
         let camera = Vec3::splat(8.0);
-        let reach = drawn_reach(camera, &shape, &settings, |c| drawn.contains(&c));
+        assert_eq!(undrawn_reach(camera, &shape, []), 1.0);
+        // A chunk two columns east, at the camera's level: 24 blocks away
+        // sideways.
+        let reach = undrawn_reach(camera, &shape, [IVec3::new(2, 0, 0)]);
         assert_eq!(reach, 24.0 / shape.sideways);
-
-        // One straight above, a level up, is 8 blocks up.
-        drawn.insert(IVec3::new(2, 0, 0));
-        drawn.remove(&IVec3::new(0, 1, 0));
-        let reach = drawn_reach(camera, &shape, &settings, |c| drawn.contains(&c));
+        // One straight above, a level up, is 8 blocks up; the nearer wins.
+        let reach = undrawn_reach(camera, &shape, [IVec3::new(2, 0, 0), IVec3::new(0, 1, 0)]);
         assert_eq!(reach, 8.0 / shape.up);
-    }
-
-    #[test]
-    fn with_nothing_drawn_the_fog_is_at_the_camera() {
-        let settings = settings();
-        let shape = FogShape::new(&settings);
-        let reach = drawn_reach(Vec3::splat(8.0), &shape, &settings, |_| false);
-        assert_eq!(reach, 0.0);
+        // The camera's own: right here.
+        assert_eq!(undrawn_reach(camera, &shape, [IVec3::ZERO]), 0.0);
     }
 
     /// A loaded chunk that's all air counts as drawn though it isn't
@@ -590,6 +741,7 @@ mod tests {
         let gap = IVec3::new(1, 0, 0);
         let opens = |chunk: Chunk| {
             let (mut app, _) = fog_app(settings.clone());
+            app.insert_resource(all_loaded(&settings));
             draw(
                 &mut app,
                 everything(&settings, IVec3::ZERO)
@@ -622,6 +774,7 @@ mod tests {
         assert_eq!(closed.sideways, (6.0 - 1.0 - SQRT_2) * size);
         assert_eq!((closed.up, closed.down), (3.0 * size, 4.0 * size));
         let (mut app, view) = fog_app(settings.clone());
+        app.insert_resource(all_loaded(&settings));
         draw(&mut app, everything(&settings, IVec3::ZERO));
         let camera = app
             .world()
@@ -722,28 +875,30 @@ mod tests {
     }
 
     #[test]
-    fn the_fog_closes_quickly_and_opens_slowly() {
+    fn the_fog_closes_at_once_and_opens_slowly() {
         let shape = FogShape::new(&settings());
         let at = |scale: f32| ChunkFog {
             shape,
             scale,
             target: scale,
             under: 0.0,
+            far: false,
         };
 
-        // One step, against the exponential approach it should follow.
+        // In, at once: what's beyond it isn't drawn.
         let mut fog = at(1.0);
-        fog.approach(0.5, 0.1);
-        let closed = 1.0 - 0.5 * (1.0 - (-0.1 / CLOSE_SECONDS).exp());
-        assert!((fog.scale - closed).abs() < 1e-5, "{}", fog.scale);
-        assert!(!fog.settled());
+        fog.approach(0.5, 0.01);
+        assert_eq!(fog.scale, 0.5);
+        // Out, one step, against the exponential approach it should
+        // follow.
         let mut fog = at(0.5);
         fog.approach(1.0, 0.1);
         let opened = 0.5 + 0.5 * (1.0 - (-0.1 / OPEN_SECONDS).exp());
         assert!((fog.scale - opened).abs() < 1e-5, "{}", fog.scale);
 
         // The same however the time is split into frames.
-        for target in [0.5, 1.0] {
+        {
+            let target = 1.0;
             let (mut once, mut twice) = (at(0.75), at(0.75));
             once.approach(target, 0.1);
             twice.approach(target, 0.05);
@@ -752,6 +907,7 @@ mod tests {
         }
 
         // It gets there in the end, exactly.
+        assert!(!fog.settled());
         for _ in 0..600 {
             fog.approach(1.0, 1.0 / 60.0);
         }
@@ -833,9 +989,14 @@ mod tests {
         let full = Vec3::new(shape.sideways, shape.up, shape.down);
         assert_eq!(extinction, full * MIN_SCALE);
 
-        // Everything's drawn: it opens all the way, a little each frame,
-        // and the camera's fog follows.
+        // Drawn, but the server hasn't said it's all there: still closed.
         draw(&mut app, everything(&settings, IVec3::ZERO));
+        app.update();
+        assert_eq!(app.world().resource::<ChunkFog>().scale, MIN_SCALE);
+
+        // Everything's loaded and drawn: it opens all the way, a little
+        // each frame, and the camera's fog follows.
+        app.insert_resource(all_loaded(&settings));
         app.update();
         let first = app.world().resource::<ChunkFog>().scale;
         assert!(first > MIN_SCALE && first < 1.0, "{first}");
@@ -856,7 +1017,10 @@ mod tests {
             .resource::<ChunkMap>()
             .get(ChunkCoord(gap))
             .unwrap();
-        app.world_mut().entity_mut(entity).remove::<Meshed>();
+        app.world_mut()
+            .entity_mut(entity)
+            .remove::<Meshed>()
+            .insert(Chunk::filled(block("stone")));
         app.update();
         let fog = *app.world().resource::<ChunkFog>();
         assert_eq!(fog.target, 8.0 / shape.up);
@@ -871,6 +1035,7 @@ mod tests {
     /// Opens the fog all the way around a camera in chunk (0, 0, 0).
     fn opened(settings: &StreamingSettings) -> (App, Entity) {
         let (mut app, view) = fog_app(settings.clone());
+        app.insert_resource(all_loaded(settings));
         draw(&mut app, everything(settings, IVec3::ZERO));
         for _ in 0..600 {
             app.update();
@@ -920,35 +1085,87 @@ mod tests {
             ..settings.clone()
         });
         assert_eq!(far.sideways, (64.0 - 2.0 - SQRT_2) * CHUNK_SIZE as f32);
-        let camera = Vec3::splat(8.0);
-        let reach =
-            |undrawn: IVec3| drawn_reach(camera, &shape, &settings, |chunk| chunk != undrawn);
-        // On the box's edge, a chunk in on its diagonal, and over it.
-        for undrawn in [
-            IVec3::new(4, 0, 0),
-            IVec3::new(3, 0, 1),
-            IVec3::new(0, 3, 0),
-        ] {
-            assert_eq!(reach(undrawn), 1.0, "{undrawn}");
+        // Chunks waiting for neighbours that may never come (on the box's
+        // edge, over the land) aren't waited for.
+        let (mut app, _) = fog_app(settings.clone());
+        app.insert_resource(all_loaded(&settings));
+        draw(&mut app, everything(&settings, IVec3::ZERO));
+        insert_chunk(
+            &mut app,
+            IVec3::new(5, 0, 0),
+            (Chunk::filled(block("stone")), AwaitingNeighbours),
+        );
+        for _ in 0..600 {
+            app.update();
         }
-        assert!(reach(IVec3::new(2, 0, 0)) < 1.0);
-        assert!(reach(IVec3::new(0, 2, 0)) < 1.0);
+        assert_eq!(app.world().resource::<ChunkFog>().scale, 1.0);
     }
 
-    /// Loading further sends the fog further, once that's drawn.
+    /// Loading further sends the fog further, once the server says it's
+    /// loaded.
     #[test]
     fn the_fog_follows_the_settings() {
         let settings = settings();
         let (mut app, _) = opened(&settings);
         let further = StreamingSettings {
-            radius: settings.radius + 2,
+            radius: settings.radius + 4,
             ..settings
         };
         app.insert_resource(further.clone());
         app.update();
         let fog = *app.world().resource::<ChunkFog>();
         assert_eq!(fog.shape, FogShape::new(&further));
-        assert!(fog.target < 1.0, "the new ring isn't drawn yet: {fog:?}");
+        assert!(fog.target < 1.0, "the new ring isn't loaded yet: {fog:?}");
+        app.insert_resource(all_loaded(&further));
+        draw(&mut app, everything(&further, IVec3::ZERO));
+        for _ in 0..600 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<ChunkFog>().scale, 1.0);
+    }
+
+    /// Till the distant land has come, the fog is the chunks' size, so its
+    /// closest is close; once it has, the fog opens out to it, whatever
+    /// chunks are still on their way, without jumping.
+    #[test]
+    fn with_the_distant_land_come_the_fog_opens_out_to_it() {
+        let settings = StreamingSettings {
+            surface: 8,
+            far: 2,
+            ..settings()
+        };
+        let (mut app, _) = fog_app(settings.clone());
+        app.insert_resource(crate::far::FarLevels(settings.far));
+        let mut loaded = LoadedLand::default();
+        loaded.hear(IVec3::ZERO, 3.0, false);
+        app.insert_resource(loaded);
+        insert_chunk(&mut app, IVec3::new(1, 0, 0), Chunk::filled(block("stone")));
+        for _ in 0..600 {
+            app.update();
+        }
+        let near = FogShape::new(&StreamingSettings {
+            far: 0,
+            ..settings.clone()
+        });
+        let fog = *app.world().resource::<ChunkFog>();
+        assert_eq!((fog.shape, fog.far, fog.scale), (near, false, MIN_SCALE));
+        app.world_mut().resource_mut::<LoadedLand>().far = true;
+        app.update();
+        let fog = *app.world().resource::<ChunkFog>();
+        assert!(fog.far);
+        // From where it was, one frame's opening on.
+        let end = fog.scale * fog.shape.sideways;
+        let step = fog.shape.sideways * (1.0 - (-0.016f32 / OPEN_SECONDS).exp());
+        assert!(
+            end < MIN_SCALE * near.sideways + step * 1.01,
+            "it jumped out to {end}"
+        );
+        for _ in 0..600 {
+            app.update();
+        }
+        let fog = *app.world().resource::<ChunkFog>();
+        assert_eq!(fog.scale, 1.0);
+        assert_eq!(fog.shape, FogShape::new(&settings));
     }
 
     /// The fog reaches as far as the distant land the server sends, and

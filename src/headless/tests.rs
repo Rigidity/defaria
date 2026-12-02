@@ -11,6 +11,7 @@ mod durability;
 mod editing;
 mod far;
 mod fluid_container;
+mod fog;
 mod game_mode;
 mod grave;
 mod identity;
