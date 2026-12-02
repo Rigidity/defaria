@@ -100,6 +100,8 @@ fn escape_pauses_and_resumes() {
     run_more(&mut app, "hold Escape 1\nwait 3");
     assert_eq!(count::<PauseMenu>(&mut app), 0);
     assert!(!app.world().resource::<Time<Virtual>>().is_paused());
+    // Still in the world: Escape closed the menu, nothing left it.
+    assert_eq!(state(&app), GameState::Playing);
 }
 
 /// **Main menu** leaves the world for the main menu: the client keeps
@@ -110,6 +112,10 @@ fn escape_pauses_and_resumes() {
 fn worlds_are_created_left_and_played_again() {
     let (mut app, worlds) = game("menus-worlds");
     run_more(&mut app, "hold Escape 1\nwait 2");
+    // Paused a while, still in the world, until the click leaves it.
+    run_more(&mut app, "wait 40");
+    assert_eq!(state(&app), GameState::Playing);
+    assert_eq!(count::<PauseMenu>(&mut app), 1);
     let clicks = |app: &App| {
         (app.world().resource::<defaria_client::sound::SoundLog>()).count("fixture:click")
     };
@@ -145,6 +151,7 @@ fn worlds_are_created_left_and_played_again() {
     settle(&mut app);
     run_more(&mut app, "fill 64 70 64 64 70 64 glass\nwait 2");
     run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold Escape 1\nwait 2");
+    assert_eq!(state(&app), GameState::Playing);
     click(&mut app, "Main menu");
     assert_eq!(state(&app), GameState::Menu);
 
