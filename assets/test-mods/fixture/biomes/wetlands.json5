@@ -1,9 +1,10 @@
-// Damp: grass on dark loam, low and flat, so the sea floods its hollows.
+// Damp: grass on dark loam, low and flat, so the sea floods its hollows,
+// and its rivers cut wider.
 {
   climate: { damp: [0.3, 1] },
   ground: {
     top: { block: "soil", properties: { soil: "loam", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "loam", turf: "none" } },
   },
-  land: { height: -8, hills: 0.4, rugged: 0.5 },
+  land: { height: -8, hills: 0.4, rugged: 0.5, rivers: 2 },
 }

@@ -116,6 +116,10 @@ pub struct BiomeLand {
     pub hills: f32,
     /// What the ruggedness is multiplied by.
     pub rugged: f32,
+    /// How wide the rivers are.
+    pub rivers: f32,
+    /// How much of the land the plateaus take.
+    pub plateaus: f32,
 }
 
 impl BiomeLand {
@@ -124,6 +128,8 @@ impl BiomeLand {
         height: 0.0,
         hills: 1.0,
         rugged: 1.0,
+        rivers: 1.0,
+        plateaus: 1.0,
     };
 }
 
@@ -239,7 +245,7 @@ pub struct Ring {
 /// The shape of a planet's land, by the generator that makes it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
-    Land(Land),
+    Land(Box<Land>),
     Masses(Masses),
 }
 
@@ -343,6 +349,32 @@ pub struct Land {
     pub overhangs: Option<Overhangs>,
     pub cliffs: Option<Cliffs>,
     pub caves: Option<Caves>,
+    pub rivers: Option<Rivers>,
+    pub plateaus: Option<Plateaus>,
+}
+
+/// Rivers on `land`: see the schema's `RiversDef`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rivers {
+    pub noise: Noise,
+    /// More than 0, at most 1.
+    pub width: f32,
+    /// More than 0, at most 1.
+    pub banks: f32,
+    pub bed: f32,
+    /// More than 0.
+    pub reach: f32,
+}
+
+/// Plateaus on `land`: see the schema's `PlateausDef`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plateaus {
+    pub noise: Noise,
+    pub threshold: f32,
+    /// More than 0.
+    pub edge: f32,
+    /// Over the shape's `height`: more than 0.
+    pub height: f32,
 }
 
 /// Caves under `land`'s surface.
@@ -626,6 +658,8 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
             height: height("land.height", land.height)?,
             hills: multiplier("land.hills", land.hills)?,
             rugged: multiplier("land.rugged", land.rugged)?,
+            rivers: multiplier("land.rivers", land.rivers)?,
+            plateaus: multiplier("land.plateaus", land.plateaus)?,
         },
     })
 }
@@ -766,7 +800,7 @@ fn bake_veins(
 /// A planet's `shape`.
 fn bake_shape(def: &ShapeDef) -> Result<Shape, String> {
     match def {
-        ShapeDef::Land(s) => bake_land(s).map(Shape::Land),
+        ShapeDef::Land(s) => bake_land(s).map(|land| Shape::Land(Box::new(land))),
         ShapeDef::Masses(s) => bake_masses(s).map(Shape::Masses),
     }
 }
@@ -812,6 +846,50 @@ fn bake_land(s: &LandDef) -> Result<Land, String> {
         })
         .transpose()?;
     let caves = s.caves.as_ref().map(bake_caves).transpose()?;
+    let share = |field: &str, value: f32| {
+        if !(value > 0.0 && value <= 1.0) {
+            return Err(format!("`{field}` of {value}: it's more than 0, at most 1"));
+        }
+        Ok(value)
+    };
+    let rivers = s
+        .rivers
+        .as_ref()
+        .map(|r| {
+            let at = "shape.rivers";
+            let reach = height(&format!("{at}.reach"), r.reach)?;
+            if reach <= 0.0 {
+                return Err(format!("`{at}.reach` of {reach}: it's more than 0"));
+            }
+            Ok(Rivers {
+                noise: noise(at, r.scale, r.octaves)?,
+                width: share(&format!("{at}.width"), r.width)?,
+                banks: share(&format!("{at}.banks"), r.banks)?,
+                bed: height(&format!("{at}.bed"), r.bed)?,
+                reach,
+            })
+        })
+        .transpose()?;
+    let plateaus = s
+        .plateaus
+        .as_ref()
+        .map(|p| {
+            let at = "shape.plateaus";
+            if !(-1.0..=1.0).contains(&p.threshold) {
+                return Err(format!("`{at}.threshold` of {}: it's -1 to 1", p.threshold));
+            }
+            let rise = height(&format!("{at}.height"), p.height)?;
+            if rise <= 0.0 {
+                return Err(format!("`{at}.height` of {rise}: it's more than 0"));
+            }
+            Ok(Plateaus {
+                noise: noise(at, p.scale, p.octaves)?,
+                threshold: p.threshold,
+                edge: share(&format!("{at}.edge"), p.edge)?,
+                height: rise,
+            })
+        })
+        .transpose()?;
     Ok(Land {
         height: height("shape.height", s.height)?,
         hills: noise("shape.hills", s.hills.scale, s.hills.octaves)?,
@@ -829,6 +907,8 @@ fn bake_land(s: &LandDef) -> Result<Land, String> {
         overhangs,
         cliffs,
         caves,
+        rivers,
+        plateaus,
     })
 }
 
@@ -1750,6 +1830,51 @@ mod tests {
             planet,
             &[("biomes/b.json5", "{ climate: { inland: [0, 1] } }")],
         );
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    }
+
+    #[test]
+    fn bad_rivers_and_plateaus_fail_naming_what_is_wrong() {
+        let rivers = |r: &str| planet_with("    rock_line", &format!("100,\n    rivers: {r}"));
+        let plateaus = |p: &str| planet_with("    rock_line", &format!("100,\n    plateaus: {p}"));
+        let river = "scale: 600, octaves: 3, bed: 8";
+        let plateau = "scale: 400, octaves: 2, height: 30";
+        for (text, error) in [
+            (
+                rivers(&format!("{{ {river}, width: 0, banks: 0.1, reach: 20 }}")),
+                "`shape.rivers.width` of 0: it's more than 0, at most 1",
+            ),
+            (
+                rivers(&format!("{{ {river}, width: 0.1, banks: 2, reach: 20 }}")),
+                "`shape.rivers.banks` of 2: it's more than 0, at most 1",
+            ),
+            (
+                rivers(&format!("{{ {river}, width: 0.1, banks: 0.1, reach: 0 }}")),
+                "`shape.rivers.reach` of 0: it's more than 0",
+            ),
+            (
+                plateaus(&format!("{{ {plateau}, threshold: 2, edge: 0.1 }}")),
+                "`shape.plateaus.threshold` of 2: it's -1 to 1",
+            ),
+            (
+                plateaus(&format!("{{ {plateau}, threshold: 0.5, edge: 0 }}")),
+                "`shape.plateaus.edge` of 0: it's more than 0, at most 1",
+            ),
+            (
+                plateaus("{ scale: 400, octaves: 2, height: 0, threshold: 0.5, edge: 0.1 }"),
+                "`shape.plateaus.height` of 0: it's more than 0",
+            ),
+        ] {
+            let content = load(&text);
+            assert!(
+                content.errors.iter().any(|e| e.contains(error)),
+                "{text}: {:#?}",
+                content.errors
+            );
+        }
+        let content = load(&rivers(&format!(
+            "{{ {river}, width: 0.1, banks: 0.1, reach: 20 }}"
+        )));
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
     }
 }

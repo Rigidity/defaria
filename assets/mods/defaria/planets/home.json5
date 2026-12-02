@@ -111,6 +111,11 @@
       tunnels: { scale: 72, squash: 1.6, octaves: 2, width: 0.1 },
       caverns: { scale: 80, squash: 2, octaves: 2, threshold: 0.6, below: 40 },
     },
+    // Rivers of the sea's water, 4 blocks deep, winding through the
+    // lowlands and plains, and climbing out into valleys in the hills.
+    rivers: { scale: 700, octaves: 3, width: 0.035, banks: 0.1, bed: 8, reach: 40 },
+    // Now and then a flat-topped plateau, 34 blocks over the plains.
+    plateaus: { scale: 450, octaves: 2, threshold: 0.5, edge: 0.1, height: 34 },
   },
   // What's placed on the land: ore in the rock, tufts of grass on its
   // top, and trees.

@@ -2835,6 +2835,34 @@ can shape it, each optional and each as much as it's rugged:
   cliffs: { step: 14, ledge: 0.8, scale: 160 },
 ```
 
+Rivers and plateaus, each optional too, change the land everywhere
+(not only where it's rugged):
+
+```json5
+  // Channels where a noise is within `width` of 0, their beds at `bed`
+  // (under the sea's level, they fill with the sea's fluid), banks
+  // rising to the land within `banks` more. Land up to `reach` blocks
+  // over the bed is cut down to it; higher, a valley up to `reach` deep,
+  // shallowing to nothing where the land is three times `reach` over the
+  // bed. So rivers run through lowlands and plains, climb out of the
+  // water into valleys in the hills, and cut canyons through plateaus.
+  rivers: { scale: 700, octaves: 3, width: 0.035, banks: 0.1, bed: 8, reach: 40 },
+  // Where a noise is over `threshold`, the land rises to a flat top
+  // `height` blocks over the shape's `height`, reaching it `edge` more
+  // over: smaller for steeper sides. Only land no further below the top
+  // than `height` rises all the way; it fades out by twice that, so no
+  // plateau stands up out of a basin. Higher land is left as it is. The
+  // hills wobble the edge, and a tenth of them stays on the top.
+  plateaus: { scale: 450, octaves: 2, threshold: 0.5, edge: 0.1, height: 34 },
+```
+
+`width`, `banks` and `edge` are more than 0, at most 1; `threshold` is
+-1 to 1, and `reach` and `plateaus.height` more than 0. Inside a river the land is smooth: no
+overhangs or cliffs. Neither changes the calm land around the start.
+They come with version 4 of the generator: a world made before keeps
+generating without them. The base game's planet has both
+(`scenarios/rivers-and-plateaus.txt`).
+
 Caves, also optional, are carved out of `land`'s ground under its
 surface, wherever it is (not only where it's rugged):
 
@@ -2953,7 +2981,11 @@ A biome's **`land`** changes a `land` shape: `height` adds blocks to the
 land's height (default 0), `hills` multiplies how high the hills are
 (default 1, 0 to 16) and `rugged` how rugged the land is (default 1, 0
 to 16; the result is kept within 0 to 1), which is how much of the peaks, overhangs and
-cliffs show. The land isn't one biome's but a blend of every biome
+cliffs show. `rivers` and `plateaus` (default 1, 0 to 16) change the
+planet's rivers and plateaus there: under 1, rivers cut and plateaus
+rise only that share of the way (0, none); over 1, rivers are that many
+times as wide, banks and all, and plateaus more and wider, sides and
+all. Neither makes them steeper. The land isn't one biome's but a blend of every biome
 within `blend` (more than 0, at most 4) of the nearest in the climate,
 the nearer the more, so it changes gradually across a border and never
 steps: a wider `blend` makes the changes slower. Near the start the
