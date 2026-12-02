@@ -97,7 +97,11 @@ fn add_sounds(
                 for problem in problems {
                     report(&def.file, Err(problem));
                 }
-                (content.sound_index).insert(def.id.clone(), content.sounds.len() as u32);
+                let index = content.sounds.len() as u32;
+                (content.sound_index).insert(def.id.clone(), index);
+                for &event in &def.def.plays {
+                    content.game_sounds.insert(event, index);
+                }
                 content.sounds.push(sound);
             }
             Err(error) => report(&def.file, Err(error)),
@@ -340,6 +344,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         particles: Vec::new(),
         particle_index: HashMap::new(),
         sounds: Vec::new(),
+        game_sounds: BTreeMap::new(),
         sound_index: HashMap::new(),
         features: BTreeMap::new(),
         biomes: BTreeMap::new(),

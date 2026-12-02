@@ -87,6 +87,7 @@ pub use planet::{
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
+pub use schema::GameSound;
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use sky::{MAX_DAY, MAX_MOONS, MAX_STARS, Moon, Sky, SkyBodies, SkyBody, SkyColors, Stars};
 pub use sound::{BlockSound, BlockSounds, MAX_PITCH, Sound};
@@ -1077,6 +1078,9 @@ pub struct Content {
     /// Sound effects (`sounds/`), by index.
     pub sounds: Vec<Sound>,
     sound_index: HashMap<String, u32>,
+    /// The sound each [`GameSound`] plays, by its index in
+    /// [`Self::sounds`]: the last that `plays` it.
+    pub game_sounds: BTreeMap<GameSound, u32>,
     /// Terrain features, by id, which planets name.
     pub features: BTreeMap<String, Feature>,
     /// Biomes, by id, which planets list.
@@ -1513,6 +1517,11 @@ impl Content {
     /// The sound with id `id`, as an index into [`Content::sounds`].
     pub fn sound(&self, id: &str) -> Option<u32> {
         self.sound_index.get(id).copied()
+    }
+
+    /// The sound `event` plays, if a sound `plays` it.
+    pub fn game_sound(&self, event: GameSound) -> Option<u32> {
+        self.game_sounds.get(&event).copied()
     }
 
     /// The mods' files whose scripts load on `side`, in load order.

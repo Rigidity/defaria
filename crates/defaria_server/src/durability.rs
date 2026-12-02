@@ -7,12 +7,14 @@ use bevy::prelude::*;
 
 use crate::mining::BlockMined;
 use defaria_core::{
-    content::{Content, ItemState},
+    content::{Content, GameSound, ItemState},
     durability::{Wore, wear},
+    effect::SoundAt,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     mining::MiningSystems,
+    physics::Body,
 };
 
 pub struct DurabilityPlugin;
@@ -20,7 +22,13 @@ pub struct DurabilityPlugin;
 impl Plugin for DurabilityPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ToolBroke>()
-            .add_systems(Update, wear_tools.after(MiningSystems));
+            .add_message::<SoundAt>()
+            .add_systems(
+                Update,
+                (wear_tools, sound_broken_tools)
+                    .chain()
+                    .after(MiningSystems),
+            );
     }
 }
 
@@ -29,6 +37,22 @@ impl Plugin for DurabilityPlugin {
 pub struct ToolBroke {
     pub player: Entity,
     pub item: ItemState,
+}
+
+/// A tool breaking is heard where its player is.
+fn sound_broken_tools(
+    mut broke: MessageReader<ToolBroke>,
+    players: Query<&Body>,
+    mut sounds: MessageWriter<SoundAt>,
+) {
+    for broke in broke.read() {
+        if let Ok(body) = players.get(broke.player) {
+            sounds.write(SoundAt {
+                at: body.position.as_vec3() + Vec3::Y,
+                sound: GameSound::ToolBreak,
+            });
+        }
+    }
 }
 
 /// Wears the tool in hand of each survival player who mined a block.

@@ -110,8 +110,13 @@ fn escape_pauses_and_resumes() {
 fn worlds_are_created_left_and_played_again() {
     let (mut app, worlds) = game("menus-worlds");
     run_more(&mut app, "hold Escape 1\nwait 2");
+    let clicks = |app: &App| {
+        (app.world().resource::<defaria_client::sound::SoundLog>()).count("fixture:click")
+    };
+    assert_eq!(clicks(&app), 0);
     click(&mut app, "Main menu");
     assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(clicks(&app), 1, "a button clicks");
     assert_eq!(page(&mut app), Some(MenuPage::Main));
     assert_eq!(count::<LocalPlayer>(&mut app), 0);
     assert_eq!(app.world().resource::<ChunkMap>().len(), 0);
@@ -123,6 +128,7 @@ fn worlds_are_created_left_and_played_again() {
 
     click(&mut app, "Singleplayer");
     assert_eq!(page(&mut app), Some(MenuPage::Worlds));
+    assert_eq!(clicks(&app), 2, "on the main menu too");
     click(&mut app, "New world");
     type_into::<NameField>(&mut app, "Alps");
     type_into::<SeedField>(&mut app, "42");

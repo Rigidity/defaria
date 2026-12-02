@@ -1,0 +1,6 @@
+// An item picked up. A placeholder (see CREDITS.md).
+{
+  files: ["pluck_001", "pluck_002"],
+  volume: 0.5,
+  plays: ["pickup"],
+}

@@ -1,0 +1,5 @@
+// What the engine plays for `eat` (no audio in the test mods: it only counts).
+{
+  files: [],
+  plays: ["eat"],
+}

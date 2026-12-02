@@ -70,6 +70,8 @@ fn mining_wears_the_pickaxe_until_it_breaks() {
     );
     let shown = first_slot(&mut app).durability.unwrap();
     assert_eq!(shown.left, most - 1, "the client sees the wear");
+    let log = app.world().resource::<defaria_client::sound::SoundLog>();
+    assert_eq!(log.count("fixture:tool_break"), 0, "wearing is quiet");
 
     // One use left: the next block breaks it.
     {
@@ -83,6 +85,8 @@ fn mining_wears_the_pickaxe_until_it_breaks() {
     );
     assert!(voxel(&mut app, at).is_air());
     assert_eq!(server_inventory(&mut app).count(pickaxe), 0);
+    let log = app.world().resource::<defaria_client::sound::SoundLog>();
+    assert_eq!(log.count("fixture:tool_break"), 1, "breaking sounds");
     let slot = first_slot(&mut app);
     assert!(slot.dimmed && slot.durability.is_none(), "{slot:?}");
 }

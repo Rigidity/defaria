@@ -165,6 +165,40 @@ pub struct SoundDef {
     /// plays it from 10% lower to 10% higher. 0 to 0.5.
     #[serde(default = "default_pitch")]
     pub pitch: f32,
+    /// What the engine plays it for, besides the blocks and materials
+    /// that name it: clicking a button, picking an item up, and so on.
+    /// If two sounds play for one, the later mod's does.
+    #[serde(default)]
+    pub plays: Vec<GameSound>,
+}
+
+/// Something in the game, not a block's, that makes a sound: a sound's
+/// `plays` says which it plays for.
+#[derive(
+    serde::Serialize,
+    Deserialize,
+    JsonSchema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GameSound {
+    /// A button on a screen or menu clicked.
+    Click,
+    /// A player picking a dropped item up.
+    Pickup,
+    /// A player throwing an item.
+    Drop,
+    /// A player eating one of a food.
+    Eat,
+    /// A tool wearing out and breaking in a player's hand.
+    ToolBreak,
 }
 
 fn full_volume() -> f32 {

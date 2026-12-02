@@ -10,6 +10,12 @@ use defaria_server::dropped_item::DroppedItem;
 use crate::headless::{Script, run_more, server, settle, test_game};
 
 /// What the player carries of `item`, on the server.
+fn played(app: &App, id: &str) -> usize {
+    app.world()
+        .resource::<defaria_client::sound::SoundLog>()
+        .count(id)
+}
+
 fn carried(app: &mut App, item: defaria_core::content::ItemState) -> u32 {
     let world = server(app);
     let mut players = world.query_filtered::<&Inventory, With<Player>>();
@@ -47,6 +53,8 @@ fn a_thrown_item_lands_and_is_picked_up_again() {
     assert!(had > 0, "the kit has lamps");
     run_more(&mut app, "hold KeyQ 1\nwait 120");
     assert_eq!(carried(&mut app, lamp), had - 1);
+    assert_eq!(played(&app, "fixture:drop"), 1, "throwing sounds");
+    assert_eq!(played(&app, "fixture:pickup"), 0);
     let [(at, 1)] = dropped(&mut app)[..] else {
         panic!("one lamp lying: {:?}", dropped(&mut app));
     };
@@ -67,6 +75,7 @@ fn a_thrown_item_lands_and_is_picked_up_again() {
         &format!("camera {} {} {} 0 0\nwait 10", at.x, at.y + 1.62, at.z),
     );
     assert_eq!(carried(&mut app, lamp), had, "picked up");
+    assert_eq!(played(&app, "fixture:pickup"), 1, "picking up sounds");
     assert!(dropped(&mut app).is_empty());
     let world = app.world_mut();
     assert_eq!(world.query::<&Replica>().iter(world).count(), 0, "gone");

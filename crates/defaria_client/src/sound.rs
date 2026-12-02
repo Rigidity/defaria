@@ -8,7 +8,11 @@
 //! broken, placed and each blow of mining) and for footsteps: every
 //! player drawn (the local one and other players' replicas) steps every
 //! [`STRIDE`] blocks it walks on the ground, sounding like the block
-//! under its feet.
+//! under its feet. And the engine's own events: those the server says
+//! were heard somewhere (`defaria_core::effect::SoundAt`: an item picked
+//! up or thrown, eating, a tool breaking), and a button clicked, which
+//! plays where the player is, not from a place. Each plays the sound
+//! whose `plays` names it, if any.
 //!
 //! Every sound file loads as the content does, and plays only once it's
 //! been checked to decode ([`decodes`]): Bevy's decoder panics on a file
@@ -28,15 +32,16 @@ use bevy::{
     audio::{SpatialScale, Volume},
     platform::collections::HashMap,
     prelude::*,
+    ui_widgets::Activate,
 };
 use std::collections::BTreeMap;
 
 use crate::{
     fly_camera::FlyCamera, net::FromServer, particles::Dice, replication::Replica,
-    session::GameState, settings::PlayerSettings,
+    session::GameState, settings::PlayerSettings, ui::UiButton,
 };
 use defaria_core::{
-    content::{BlockSound, BlockState, Content},
+    content::{BlockSound, BlockState, Content, GameSound},
     effect::BlockEffectKind,
     net::ServerMessage,
     player::{LocalPlayer, Player},
@@ -69,12 +74,17 @@ impl Plugin for SoundPlugin {
             .init_resource::<SoundFiles>()
             .init_resource::<DecodeCheck>()
             .add_observer(listen_from_the_camera)
+            .add_observer(click_buttons)
             .add_observer(stride_the_local_player)
             .add_observer(stride_other_players)
             .add_systems(
                 Update,
                 (
-                    (sounds_of_block_effects, footsteps),
+                    (
+                        sounds_of_block_effects,
+                        game_sounds_from_the_server,
+                        footsteps,
+                    ),
                     // Only with Bevy's audio (not headless, nor in tests).
                     (
                         load_sound_files.run_if(resource_changed::<Content>),
@@ -91,11 +101,12 @@ impl Plugin for SoundPlugin {
 }
 
 /// A sound to play this frame: one of [`Content::sounds`], by index, at a
-/// place in the world.
+/// place in the world, or with no place (a button's click), heard as it
+/// is.
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub struct PlaySound {
     pub sound: u32,
-    pub at: Vec3,
+    pub at: Option<Vec3>,
 }
 
 /// Every sound played (or that would have been, with nothing to play it
@@ -228,9 +239,45 @@ fn sounds_of_block_effects(
         if let Some(sound) = block_sound(&content, effect.state, event) {
             sounds.write(PlaySound {
                 sound,
-                at: effect.pos.as_vec3() + Vec3::splat(0.5),
+                at: Some(effect.pos.as_vec3() + Vec3::splat(0.5)),
             });
         }
+    }
+}
+
+/// The sound of what the server says was heard somewhere (an item
+/// picked up, a tool breaking): the sound that `plays` it, if any.
+fn game_sounds_from_the_server(
+    mut messages: MessageReader<FromServer>,
+    content: Res<Content>,
+    mut sounds: MessageWriter<PlaySound>,
+) {
+    for FromServer(message) in messages.read() {
+        let ServerMessage::Sound(heard) = message else {
+            continue;
+        };
+        if let Some(sound) = content.game_sound(heard.sound) {
+            sounds.write(PlaySound {
+                sound,
+                at: Some(heard.at),
+            });
+        }
+    }
+}
+
+/// A button clicked (or pressed with Enter or Space) clicks, wherever
+/// it is: on a screen, the pause menu or the main menu.
+fn click_buttons(
+    activate: On<Activate>,
+    buttons: Query<(), With<UiButton>>,
+    content: Option<Res<Content>>,
+    mut sounds: MessageWriter<PlaySound>,
+) {
+    if !buttons.contains(activate.entity) {
+        return;
+    }
+    if let Some(sound) = content.and_then(|content| content.game_sound(GameSound::Click)) {
+        sounds.write(PlaySound { sound, at: None });
     }
 }
 
@@ -289,7 +336,10 @@ fn footsteps(
         // A long way through the air steps once, as it lands.
         strides.walked = (strides.walked - STRIDE) % STRIDE;
         if let Some(sound) = ground {
-            sounds.write(PlaySound { sound, at: feet });
+            sounds.write(PlaySound {
+                sound,
+                at: Some(feet),
+            });
         }
     }
 }
@@ -418,9 +468,11 @@ fn play_sounds(
             continue;
         };
         log.note(&sound.id);
-        let far = listeners
-            .iter()
-            .all(|ear| ear.translation().distance(request.at) > HEARD_WITHIN);
+        let far = request.at.is_some_and(|at| {
+            listeners
+                .iter()
+                .all(|ear| ear.translation().distance(at) > HEARD_WITHIN)
+        });
         if sound.files.is_empty() || far {
             continue;
         }
@@ -431,17 +483,24 @@ fn play_sounds(
             continue;
         };
         let pitch = 1.0 + dice.between(-sound.pitch, sound.pitch);
-        commands.spawn((
+        let settings = PlaybackSettings::DESPAWN
+            .with_volume(Volume::Linear(sound.volume))
+            .with_speed(pitch);
+        let mut playing = commands.spawn((
             Name::new(format!("Sound {}", sound.id)),
             AudioPlayer(file.handle.clone()),
-            PlaybackSettings::DESPAWN
-                .with_spatial(true)
-                .with_spatial_scale(SpatialScale::new(SPATIAL_SCALE))
-                .with_volume(Volume::Linear(sound.volume))
-                .with_speed(pitch),
-            Transform::from_translation(request.at),
-            DespawnOnExit(GameState::Playing),
         ));
+        match request.at {
+            Some(at) => playing.insert((
+                settings
+                    .with_spatial(true)
+                    .with_spatial_scale(SpatialScale::new(SPATIAL_SCALE)),
+                Transform::from_translation(at),
+                DespawnOnExit(GameState::Playing),
+            )),
+            // A click, which may be on the menu.
+            None => playing.insert(settings),
+        };
     }
 }
 

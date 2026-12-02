@@ -23,7 +23,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content},
-    effect::{BlockEffect, ParticlesAt},
+    effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
@@ -51,6 +51,7 @@ impl Plugin for ServerNetPlugin {
         app.register_type::<PlayerId>()
             .add_message::<BlockEffect>()
             .add_message::<ParticlesAt>()
+            .add_message::<SoundAt>()
             .init_resource::<Incoming>()
             .init_resource::<PauseWithPlayers>()
             .add_systems(
@@ -93,6 +94,7 @@ impl Plugin for ServerNetPlugin {
                     send_machine_contents,
                     send_status,
                     send_block_effects,
+                    send_sounds,
                     send_particles,
                 )
                     .chain(),
@@ -807,6 +809,19 @@ fn send_block_effects(
         for mut connection in &mut connections {
             if connection.sent.contains(&chunk) {
                 connection.send(ServerMessage::BlockEffect(*effect));
+            }
+        }
+    }
+}
+
+/// Lets each client hear the sounds in the chunks it has (see
+/// `defaria_core::effect`).
+fn send_sounds(mut sounds: MessageReader<SoundAt>, mut connections: Query<&mut Connection>) {
+    for sound in sounds.read() {
+        let chunk = ChunkCoord::split(sound.at.floor().as_ivec3()).0.0;
+        for mut connection in &mut connections {
+            if connection.sent.contains(&chunk) {
+                connection.send(ServerMessage::Sound(*sound));
             }
         }
     }

@@ -294,7 +294,10 @@ mod playing {
 
     fn play(app: &mut App, id: &str, at: Vec3) {
         let sound = app.world().resource::<Content>().sound(id).unwrap();
-        app.world_mut().write_message(PlaySound { sound, at });
+        app.world_mut().write_message(PlaySound {
+            sound,
+            at: Some(at),
+        });
         app.update();
     }
 

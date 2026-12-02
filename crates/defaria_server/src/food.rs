@@ -10,19 +10,25 @@ use bevy::prelude::*;
 
 use crate::stats::Dead;
 use defaria_core::{
-    content::{Content, Food, ItemState},
+    content::{Content, Food, GameSound, ItemState},
+    effect::SoundAt,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
+    physics::Body,
     stats::Stats,
     use_action::{HoldingUse, UseAction, UseStep, UseSystems},
 };
+
+/// How far above a player's feet its eating is heard from, in blocks.
+const MOUTH: f32 = 1.5;
 
 pub struct FoodPlugin;
 
 impl Plugin for FoodPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Eating>()
+            .add_message::<SoundAt>()
             .add_systems(Update, start_eating.in_set(UseStep::Food))
             .add_systems(Update, eat.after(UseSystems));
     }
@@ -91,8 +97,10 @@ fn eat(
     mut commands: Commands,
     time: Res<Time>,
     content: Res<Content>,
+    mut sounds: MessageWriter<SoundAt>,
     mut players: Query<(
         Entity,
+        Option<&Body>,
         &mut Eating,
         &HoldingUse,
         &Hotbar,
@@ -103,7 +111,7 @@ fn eat(
         Has<Dead>,
     )>,
 ) {
-    for (entity, mut eating, holding, hotbar, active, mut inventory, mut stats, mode, dead) in
+    for (entity, body, mut eating, holding, hotbar, active, mut inventory, mut stats, mode, dead) in
         &mut players
     {
         let food = content
@@ -121,6 +129,12 @@ fn eat(
         }
         commands.entity(entity).remove::<Eating>();
         if inventory.remove(eating.item, 1) {
+            if let Some(body) = body {
+                sounds.write(SoundAt {
+                    at: body.position.as_vec3() + Vec3::Y * MOUTH,
+                    sound: GameSound::Eat,
+                });
+            }
             for (id, amount) in &food.feeds {
                 if let Some(stat) = stats.get_mut(id) {
                     stat.change(*amount);

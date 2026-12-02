@@ -36,7 +36,8 @@ use crate::{
 };
 use defaria_core::{
     block_entity::Value,
-    content::Content,
+    content::{Content, GameSound},
+    effect::SoundAt,
     fluid_container::saved_data,
     game_mode::GameMode,
     inventory::{
@@ -82,6 +83,7 @@ pub struct DroppedItemPlugin;
 impl Plugin for DroppedItemPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<DroppedItem>()
+            .add_message::<SoundAt>()
             .add_observer(spawn_saved_items)
             .add_systems(FixedUpdate, fall)
             .add_systems(
@@ -181,6 +183,7 @@ fn fall(
 fn throw(
     mut commands: Commands,
     content: Res<Content>,
+    mut sounds: MessageWriter<SoundAt>,
     shapes: WorldShapes,
     mut players: Query<
         (&Connection, &mut Inventory, Option<&GameMode>, Eyes),
@@ -220,6 +223,10 @@ fn throw(
                 ..stack.clone()
             };
             drop_item(&mut commands, stack, body.position, velocity, THROWN_DELAY);
+            sounds.write(SoundAt {
+                at: body.position.as_vec3(),
+                sound: GameSound::Drop,
+            });
         }
     }
 }
@@ -287,6 +294,7 @@ fn merge(
 fn pick_up(
     content: Res<Content>,
     mut commands: Commands,
+    mut sounds: MessageWriter<SoundAt>,
     mut players: Query<
         (&Body, &mut Inventory),
         (With<Player>, Without<Dead>, Without<DroppedItem>),
@@ -300,12 +308,19 @@ fn pick_up(
             if item.pickup_delay > 0.0 || item.stack.count == 0 || !reach.intersects(&body.aabb()) {
                 continue;
             }
+            let had = item.stack.count;
             match inventory.add(&content, item.stack.clone()) {
                 None => {
                     item.stack.count = 0;
                     commands.entity(entity).despawn();
                 }
                 Some(left) => item.stack.count = left.count,
+            }
+            if item.stack.count < had {
+                sounds.write(SoundAt {
+                    at: body.position.as_vec3(),
+                    sound: GameSound::Pickup,
+                });
             }
         }
     }

@@ -45,3 +45,14 @@ pub struct ParticlesAt {
     /// Which effect, by its index in `Content::particles`.
     pub effect: u32,
 }
+
+/// A [`GameSound`](crate::content::GameSound) heard at a place: written
+/// where it happens on the server (an item picked up, a tool breaking)
+/// and sent to the clients that have the chunk
+/// ([`ServerMessage::Sound`](crate::net::ServerMessage::Sound)), which
+/// play the sound that `plays` it.
+#[derive(Message, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SoundAt {
+    pub at: Vec3,
+    pub sound: crate::content::GameSound,
+}

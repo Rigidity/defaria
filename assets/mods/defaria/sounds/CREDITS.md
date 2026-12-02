@@ -4,10 +4,17 @@ Where each of the base game's sound files came from, and the name it had there. 
 
 | File | Original | Author and pack | Licence | Source |
 |---|---|---|---|---|
+| `click_001.ogg` | `click_001.ogg` | Kenney, Interface Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/interface-sounds |
+| `click_002.ogg` | `click_002.ogg` | Kenney, Interface Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/interface-sounds |
+| `click_003.ogg` | `click_003.ogg` | Kenney, Interface Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/interface-sounds |
 | `cloth1.ogg` | `cloth1.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
 | `cloth2.ogg` | `cloth2.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
 | `cloth3.ogg` | `cloth3.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
 | `cloth4.ogg` | `cloth4.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
+| `crunch_1.ogg` | `crunch_1_0.ogg` | cogitollc, "Crunch sounds (cucumber)" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/crunch-sounds-cucumber |
+| `crunch_2.ogg` | `crunch_2_0.ogg` | cogitollc, "Crunch sounds (cucumber)" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/crunch-sounds-cucumber |
+| `crunch_3.ogg` | `crunch_3_0.ogg` | cogitollc, "Crunch sounds (cucumber)" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/crunch-sounds-cucumber |
+| `drop_leather.ogg` | `dropLeather.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
 | `footstep_carpet_000.ogg` | `footstep_carpet_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `footstep_carpet_001.ogg` | `footstep_carpet_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `footstep_carpet_002.ogg` | `footstep_carpet_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
@@ -28,6 +35,8 @@ Where each of the base game's sound files came from, and the name it had there. 
 | `footstep_wood_001.ogg` | `footstep_wood_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `footstep_wood_002.ogg` | `footstep_wood_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `footstep_wood_003.ogg` | `footstep_wood_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `handle_small_leather.ogg` | `handleSmallLeather.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
+| `handle_small_leather_2.ogg` | `handleSmallLeather2.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
 | `impact_glass_heavy_000.ogg` | `impactGlass_heavy_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `impact_glass_heavy_001.ogg` | `impactGlass_heavy_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `impact_glass_heavy_002.ogg` | `impactGlass_heavy_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
@@ -56,6 +65,9 @@ Where each of the base game's sound files came from, and the name it had there. 
 | `impact_plank_medium_001.ogg` | `impactPlank_medium_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `impact_plank_medium_002.ogg` | `impactPlank_medium_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `impact_plank_medium_003.ogg` | `impactPlank_medium_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_plate_light_000.ogg` | `impactPlate_light_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_plate_light_001.ogg` | `impactPlate_light_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_plate_light_002.ogg` | `impactPlate_light_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `impact_soft_heavy_000.ogg` | `impactSoft_heavy_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `impact_soft_heavy_001.ogg` | `impactSoft_heavy_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `impact_soft_heavy_002.ogg` | `impactSoft_heavy_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
@@ -72,3 +84,5 @@ Where each of the base game's sound files came from, and the name it had there. 
 | `impact_wood_medium_001.ogg` | `impactWood_medium_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `impact_wood_medium_002.ogg` | `impactWood_medium_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `impact_wood_medium_003.ogg` | `impactWood_medium_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `pluck_001.ogg` | `pluck_001.ogg` | Kenney, Interface Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/interface-sounds |
+| `pluck_002.ogg` | `pluck_002.ogg` | Kenney, Interface Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/interface-sounds |
