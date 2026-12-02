@@ -1,0 +1,19 @@
+# The simulation distance: water poured four chunks out, past a
+# simulation distance of two, stays where it was put, a frozen block of
+# it on a ledge; flying over to it thaws it, and it runs off.
+# Run: cargo headless scenarios/simulation-distance.txt --simulation 2
+mods test-mods
+camera 8.5 75 8.5 0 0
+settle
+fill 72 70 4 80 70 12 stone          # a ledge four chunks east
+wait 2
+pour 76 71 8 water 1
+camera 30.5 80 8.5 -90 -20           # three chunks off, looking east at it
+wait 300                             # five seconds: frozen, it hasn't moved
+screenshot target/scenarios/simulation-distance/0-frozen.png
+fluids 72 70 4 80 72 12
+camera 60.5 80 8.5 -90 -30            # nearer: it thaws
+settle
+wait 240
+screenshot target/scenarios/simulation-distance/1-thawed.png
+fluids 72 70 4 80 72 12

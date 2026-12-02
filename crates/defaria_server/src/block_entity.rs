@@ -446,10 +446,19 @@ pub struct ChunkSaver<'w, 's> {
         ),
     >,
     entities: Query<'w, 's, (&'static BlockEntity, &'static SavedParts)>,
+    frozen: Query<'w, 's, &'static crate::simulation::Frozen>,
     content: Res<'w, Content>,
 }
 
 impl ChunkSaver<'_, '_> {
+    /// The world's time the chunk of entity `chunk` was simulated until,
+    /// `now` unless it's frozen: then when it froze.
+    pub fn simulated_until(&self, chunk: Entity, now: u64) -> u64 {
+        self.frozen
+            .get(chunk)
+            .map_or(now, |frozen| frozen.since.min(now))
+    }
+
     /// A copy of the chunk of entity `chunk`, block entities, scheduled
     /// ticks (and its [`SavedEntities`](crate::streaming::SavedEntities))
     /// and all, to save. `None` if it isn't a chunk.

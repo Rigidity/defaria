@@ -131,7 +131,7 @@ pub(super) fn pick_random_ticks(
     mut settings: ResMut<RandomTicks>,
     mut ticking: ResMut<TickingChunks>,
     map: Res<ChunkMap>,
-    chunks: Query<&Chunk>,
+    chunks: Query<(&Chunk, Has<crate::simulation::Frozen>)>,
     content: Res<Content>,
     index: Res<ScriptIndex>,
     mut pending: ResMut<PendingHooks>,
@@ -145,10 +145,15 @@ pub(super) fn pick_random_ticks(
     let settings = &mut *settings;
     let mut picked = Vec::new();
     ticking.0.retain(|&coord| {
-        let Some(chunk) = map.get(coord).and_then(|entity| chunks.get(entity).ok()) else {
+        let Some((chunk, frozen)) = map.get(coord).and_then(|entity| chunks.get(entity).ok())
+        else {
             // Unloaded: it's looked through again if it loads.
             return false;
         };
+        // Out of the simulation's reach: kept for when it thaws.
+        if frozen {
+            return true;
+        }
         for _ in 0..settings.per_chunk {
             let voxel = settings.below(CHUNK_VOLUME);
             if index.ticks_randomly(&content, chunk.voxels()[voxel]) {

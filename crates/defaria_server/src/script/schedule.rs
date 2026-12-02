@@ -157,27 +157,36 @@ fn drop_replaced(
 fn queue_due(
     time: Res<WorldTime>,
     map: Res<ChunkMap>,
-    chunks: Query<&ScheduledTicks>,
+    chunks: Query<(&ScheduledTicks, Has<crate::simulation::Frozen>)>,
     mut queue: ResMut<ScheduleQueue>,
     mut pending: ResMut<PendingHooks>,
 ) {
+    // Due in chunks out of the simulation's reach: they wait for it to
+    // thaw.
+    let mut waiting = Vec::new();
     while let Some(&(due, pos)) = queue.0.first() {
         if due > time.ticks {
             break;
         }
         queue.0.pop_first();
-        let pos = IVec3::from_array(pos);
-        let (coord, local) = ChunkCoord::split(pos);
-        let Some(ticks) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
+        let at = IVec3::from_array(pos);
+        let (coord, local) = ChunkCoord::split(at);
+        let Some((ticks, frozen)) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
             // Unloaded: queued again if it loads.
             continue;
         };
+        if frozen {
+            waiting.push((due, pos));
+            continue;
+        }
+        let pos = at;
         let index = Chunk::index_of(local) as u16;
         if ticks.0.get(&index).is_none_or(|tick| tick.due != due) {
             continue;
         }
         pending.push(Hook::Scheduled { pos, due });
     }
+    queue.0.extend(waiting);
 }
 
 #[cfg(test)]

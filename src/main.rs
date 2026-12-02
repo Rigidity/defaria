@@ -34,6 +34,7 @@ fn main() -> AppExit {
             port: cli.port,
             world: cli.world,
             radius: cli.radius,
+            simulation: cli.simulation,
             data: cli.data.or_else(save::data_dir),
             mods: cli.mods,
         });
@@ -85,6 +86,7 @@ fn main() -> AppExit {
     if cli.server_thread || (cli.headless.is_none() && cli.screenshot.is_none()) {
         app.insert_resource(ServerThread);
     }
+    let windowed = cli.headless.is_none();
     if let Some(path) = cli.headless {
         let script = match Script::load(&path) {
             Ok(script) => script,
@@ -140,6 +142,17 @@ fn main() -> AppExit {
 
     if let Some(radius) = cli.radius {
         app.insert_resource(StreamingSettings::out_to(radius));
+    }
+    if let Some(simulation) = cli.simulation {
+        let mut settings = app
+            .world_mut()
+            .get_resource_or_insert_with(StreamingSettings::default);
+        settings.simulation = simulation;
+    }
+    // Played in a window, without either: the player's settings say how
+    // far.
+    if windowed && cli.radius.is_none() && cli.simulation.is_none() {
+        app.insert_resource(defaria::integrated::DistancesFromSettings);
     }
     if let Some(levels) = cli.far {
         app.insert_resource(defaria_client::far::FarOverride(levels));

@@ -148,6 +148,9 @@ pub(super) fn note_films(
     mut changes: MessageReader<VoxelChanged>,
     mut fluid_changes: MessageReader<FluidChanged>,
     added: Query<(&ChunkCoord, &Chunk), Added<Chunk>>,
+    thawed: Option<MessageReader<crate::simulation::ChunkThawed>>,
+    chunks: Query<(&ChunkCoord, &Chunk)>,
+    map: Res<ChunkMap>,
     mut films: ResMut<Films>,
     cells: FluidView,
 ) {
@@ -158,8 +161,18 @@ pub(super) fn note_films(
             films.note(pos);
         }
     }
+    // Thawed chunks (see `simulation`) are looked through as if loaded.
+    let thawed: Vec<Entity> = thawed
+        .into_iter()
+        .flat_map(|mut thawed| {
+            thawed
+                .read()
+                .filter_map(|t| map.get(t.0))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     // Read from the chunk's fluid, without looking each voxel up.
-    for (coord, chunk) in &added {
+    for (coord, chunk) in added.iter().chain(chunks.iter_many(&thawed).flatten()) {
         let origin = coord.origin();
         for (index, fluid) in chunk.fluids() {
             if evaporating(content, fluid.kind).is_some_and(|f| fluid.amount < f.film) {

@@ -4983,3 +4983,28 @@ beside it would seep into it.
 noise hollowing a basin and the rim made of the ground around it (soil
 by the soil, rock under it), and the surface tracker and distant land
 asking the plan, pools and all, as they would for structures and trees.
+## The simulation distance freezes chunks as if unloaded (2026-12-02)
+
+Past `StreamingSettings::simulation` from every player (8 chunks by
+default; the land loads out to 24), chunks stay loaded and drawn but are
+`Frozen` (`defaria_server::simulation`), and do what an unloaded chunk
+does: fluid stops at their edge, their machines and their share of
+networks stop, their random and scheduled ticks wait. Thawing reuses
+loading's machinery: the chunk catches up from when it froze
+(`SimulatedUntil`, `catch_up`), with catch-up's limits (machines on a
+network, and fluid, random and scheduled ticks, don't make up the time),
+and its fluid is woken.
+
+Shortcuts to revisit:
+
+- Only chunks and their block entities freeze. Dropped items and other
+  entities in a frozen chunk still move and expire, and fluid already
+  flowing toward a frozen chunk waits at its edge as at an unloaded one.
+- The distances are global on a server (`--radius`, `--simulation`); a
+  player's `settings.json5` sets them only in single player, and only
+  from the next world entered (there are no pause menu rows for them
+  yet). Per-player distances would need each player's reach on the
+  server, as distant land's levels are.
+- Whether a chunk is simulated is worked out for every loaded chunk
+  each time a player crosses into another chunk: a few thousand checks,
+  cheap now, but a spatial index would do it for the changed ring only.

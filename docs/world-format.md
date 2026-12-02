@@ -367,8 +367,17 @@ format version: settings are added with defaults.
   volume: 0.8,        // how loud everything is, 0 (silent) to 1
   distant_land: 0,    // levels of distant land past the loaded chunks,
                       // 0 (none) to 5, each reaching twice as far
+  render_distance: 24,     // chunks out the land is loaded and drawn in full,
+                           // 6 to 48, in single player
+  simulation_distance: 8,  // chunks out the world runs (fluid, machines,
+                           // random ticks), 2 to 32 and at most the render
+                           // distance, in single player; past it, frozen
 }
 ```
+
+The distances apply to single player, from the next world entered; a
+dedicated server sets its own (`--radius` and `--simulation`), and
+`--radius` or `--simulation` on the game's command line override them.
 
 `servers.json5`: the saved servers, as the Multiplayer screen lists them
 (in the file's order, new ones last), each with its name (only shown;

@@ -59,14 +59,17 @@ fn burn_fuel(
     content: Res<Content>,
     voxels: Voxels,
     mut report: ResMut<EnergyReport>,
-    mut machines: Query<(
-        &BlockEntity,
-        &mut Burning,
-        &mut Slots,
-        &mut EnergyBuffer,
-        Option<&RecipeProgress>,
-        Option<&mut MachineActive>,
-    )>,
+    mut machines: Query<
+        (
+            &BlockEntity,
+            &mut Burning,
+            &mut Slots,
+            &mut EnergyBuffer,
+            Option<&RecipeProgress>,
+            Option<&mut MachineActive>,
+        ),
+        Without<crate::simulation::Frozen>,
+    >,
 ) {
     for (block, mut burning, mut slots, mut energy, progress, active) in &mut machines {
         let Some(burns) = voxels

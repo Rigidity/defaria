@@ -296,7 +296,7 @@ pub struct EnergyNeed(pub u64);
 /// Fills machines that generate.
 fn generate(
     clock: Res<NetworkClock>,
-    mut buffers: Query<&mut EnergyBuffer>,
+    mut buffers: Query<&mut EnergyBuffer, Without<crate::simulation::Frozen>>,
     mut report: ResMut<EnergyReport>,
 ) {
     for mut buffer in &mut buffers {
@@ -316,8 +316,8 @@ fn solve(
     content: Res<Content>,
     ports: Res<MachinePorts>,
     limits: Res<EnergyLimits>,
-    mut buffers: Query<&mut EnergyBuffer>,
-    needs: Query<&EnergyNeed>,
+    mut buffers: Query<&mut EnergyBuffer, Without<crate::simulation::Frozen>>,
+    needs: Query<&EnergyNeed, Without<crate::simulation::Frozen>>,
     mut report: ResMut<EnergyReport>,
 ) {
     let slot = (clock.ticks.saturating_sub(1) % TICKS_PER_SECOND as u64) as usize;
@@ -426,7 +426,10 @@ fn solve(
 /// Machines that use energy pay for the tick, and work while they can.
 fn use_energy(
     clock: Res<NetworkClock>,
-    mut machines: Query<(&mut EnergyBuffer, Option<&mut MachineActive>)>,
+    mut machines: Query<
+        (&mut EnergyBuffer, Option<&mut MachineActive>),
+        Without<crate::simulation::Frozen>,
+    >,
     mut report: ResMut<EnergyReport>,
 ) {
     for (mut buffer, active) in &mut machines {

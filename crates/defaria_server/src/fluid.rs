@@ -209,10 +209,19 @@ pub struct WorldCells<'w, 's> {
     content: Res<'w, Content>,
     /// Where reactions show their particles; none in tests without it.
     particles: Option<ResMut<'w, Messages<ParticlesAt>>>,
+    /// Chunks out of the simulation's reach, which flow sees as unloaded;
+    /// none in tests without it.
+    frozen: Option<Res<'w, crate::simulation::FrozenChunks>>,
 }
 
 impl CellView for WorldCells<'_, '_> {
     fn cell(&self, pos: IVec3) -> Option<Cell> {
+        if let Some(frozen) = &self.frozen
+            && !frozen.is_empty()
+            && frozen.contains(ChunkCoord::split(pos).0.0)
+        {
+            return None;
+        }
         let (state, fluid) = self.voxels.get_with_fluid(pos)?;
         Some(cell_of(&self.content, state, fluid))
     }
@@ -576,12 +585,17 @@ fn redraw_loaded_faces(mut chunks: ParamSet<(Query<&ChunkCoord, Added<Chunk>>, V
 #[derive(Resource, Debug, Default)]
 pub(crate) struct LoadedToWake(Vec<ChunkCoord>);
 
-/// Notes each chunk that's just loaded, for [`wake_loaded_chunks`].
+/// Notes each chunk that's just loaded, or thawed (see `simulation`), for
+/// [`wake_loaded_chunks`].
 pub(crate) fn note_loaded_chunks(
     added: Query<&ChunkCoord, Added<Chunk>>,
+    thawed: Option<MessageReader<crate::simulation::ChunkThawed>>,
     mut waiting: ResMut<LoadedToWake>,
 ) {
     waiting.0.extend(added.iter().copied());
+    if let Some(mut thawed) = thawed {
+        waiting.0.extend(thawed.read().map(|thawed| thawed.0));
+    }
 }
 
 /// Wakes the fluid that might move in chunks that have loaded, and along
