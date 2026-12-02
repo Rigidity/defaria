@@ -13,7 +13,7 @@ wait 5
 fill 20 45 20 30 45 30 planks       # the platform
 fill 24 46 24 24 46 24 stone        # a block to mine
 fill 26 46 24 26 46 24 slab(stone)   # and a slab
-camera 24.5 47.62 26.8 0 -35        # on the platform, looking down at the block
+camera 24.5 47.56 26.8 0 -35        # on the platform, looking down at the block
 wait 2
 hold MouseLeft 1                    # lock the cursor; this click mines nothing
 wait 1
@@ -39,7 +39,7 @@ inspect Cracks
 wait 1
 screenshot target/scenarios/mining/3-block-broken.png
 wait 1
-camera 26.5 47.62 26.6 0 -30        # by the slab
+camera 26.5 47.56 26.6 0 -30        # by the slab
 wait 30
 press MouseLeft
 wait 10

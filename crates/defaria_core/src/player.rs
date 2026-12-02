@@ -23,11 +23,12 @@
 //!   and the eyes low, so it fits through a gap a block high. It stands
 //!   up again once it stops and there's room.
 //!
-//! Every number swimming uses is in [`SWIM`], to retune together.
+//! Every number the body, its movement and swimming use is in
+//! [`FEEL`](crate::feel::FEEL), to retune together.
 //!
 //! The player is an entity of its own, [`LocalPlayer`] for the one this
-//! game is played as: a [`Body`] 0.6 blocks wide and 1.8 tall that climbs
-//! steps up to 0.6 (a slab) and collides with blocks as `physics`
+//! game is played as: a [`Body`] [`SIZE`] big that climbs steps up to
+//! [`STEP_HEIGHT`] (a slab, not a block) and collides with blocks as `physics`
 //! describes, flying included. Its [`Transform`] is at its feet, turned to
 //! face its [`Look`]'s yaw; its eyes ([`Eyes`]) are [`Player::eye_height`]
 //! above, looking along the [`Look`]. Gameplay (the crosshair, mining,
@@ -44,10 +45,6 @@
 //! Moving is a top speed and how quickly it's reached ([`Rule`]).
 //! Velocities change exactly as they would continuously between steps, so
 //! the step rate barely matters.
-//!
-//! Walking, sneaking, sprinting, gravity, the jump and the eye heights are
-//! tuned to Minecraft's: its values are written per 50 ms [`TICK`] and
-//! converted here, so the constants below say where they came from.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -58,7 +55,9 @@ use bevy::{
     transform::TransformSystems,
 };
 
+pub use crate::feel::SwimTuning;
 use crate::{
+    feel::{BodyTuning, FEEL, MoveTuning, Rule, ease},
     fluid::FluidView,
     physics::{self, Body, Shapes, WorldShapes, collides, guard_edges},
 };
@@ -73,149 +72,27 @@ pub const START_TARGET: Vec3 = Vec3::new(64.0, 28.0, 56.0);
 pub const MAX_PITCH: f32 = FRAC_PI_2 - 0.01;
 
 /// Width, height and depth.
-pub const SIZE: DVec3 = DVec3::new(0.6, 1.8, 0.6);
+pub const SIZE: DVec3 = DVec3::new(BODY.width, BODY.height, BODY.width);
 /// How high the eyes (the camera) are above the feet.
-pub const EYE_HEIGHT: f64 = 1.62;
+pub const EYE_HEIGHT: f64 = BODY.eye_height;
 /// How high they are while sneaking.
-pub const SNEAK_EYE_HEIGHT: f64 = 1.27;
-/// How much of the way the eyes move to their new height each tick, when
-/// the player starts or stops sneaking.
-const EYE_EASING: f64 = 0.5;
+pub const SNEAK_EYE_HEIGHT: f64 = BODY.sneak_eye_height;
 /// The tallest step the player walks up without jumping: a slab, not a
 /// block.
-pub const STEP_HEIGHT: f64 = 0.6;
+pub const STEP_HEIGHT: f64 = BODY.step_height;
+/// The jump's speed straight up, in blocks per second.
+pub const JUMP_SPEED: f64 = MOVE.jump_speed;
 /// Two presses of Space within this many seconds start or stop flying.
 pub const DOUBLE_TAP: f32 = 0.35;
+/// Swimming's numbers.
+pub const SWIM: SwimTuning = FEEL.swim;
 
-/// The tick the reference values are written per.
-pub const TICK: f64 = 0.05;
-/// Friction on the ground, a tick: a block's slipperiness, 0.6, times 0.91.
-pub const GROUND_FRICTION: f64 = 0.6 * 0.91;
-/// The walking push, a tick: 0.1, times 0.98 for the input.
-const WALK_PUSH: f64 = 0.1 * 0.98;
-
-/// How the player moves in one situation: the speed it settles at with a
-/// key held, and how quickly it gets there or stops. Velocity closes
-/// `1 − 1/e` (63%) of the gap to its target every `response` seconds, so
-/// it's 95% of the way after three.
-#[derive(Debug, Clone, Copy)]
-struct Rule {
-    /// Blocks per second.
-    speed: f64,
-    /// Seconds.
-    response: f64,
-}
-
-/// How much of the way to a target a value moves in `dt` seconds, when it
-/// moves `fraction` of the way each tick.
-pub fn per_tick(fraction: f64, dt: f64) -> f64 {
-    1.0 - (1.0 - fraction).powf(dt / TICK)
-}
-
-/// How quickly velocity decays, per second, with `friction` a tick.
-fn decay(friction: f64) -> f64 {
-    -friction.ln() / TICK
-}
-
-impl Rule {
-    /// How quickly velocity decays, per second.
-    fn decay(self) -> f64 {
-        1.0 / self.response
-    }
-
-    /// The acceleration, in blocks per second per second, that settles at
-    /// [`Rule::speed`].
-    fn accel(self) -> f64 {
-        self.speed / self.response
-    }
-}
-
-/// On the ground: the push and friction settle at 4.317 blocks a second,
-/// and friction closes 1 − 0.546 of the gap each tick, which is a response
-/// of −[`TICK`] / ln 0.546 (checked in a test).
-const WALK: Rule = Rule {
-    speed: WALK_PUSH / (1.0 - GROUND_FRICTION) / TICK,
-    response: 0.082_626_012_904_068_79,
-};
-/// In the air, steering is looser, but the top speed is the same, so a
-/// running jump keeps its speed.
+const BODY: BodyTuning = FEEL.body;
+const MOVE: MoveTuning = FEEL.moving;
+const WALK: Rule = MOVE.walk;
 const AIR: Rule = Rule {
     speed: WALK.speed,
-    response: 0.25,
-};
-const FLY: Rule = Rule {
-    speed: 12.0,
-    response: 0.06,
-};
-/// Up and down, flying.
-const FLY_VERTICAL: Rule = Rule {
-    speed: 10.0,
-    response: 0.06,
-};
-/// Sprinting multiplies walking and air speed by this, and doubles flying.
-const SPRINT: f64 = 1.3;
-/// Sneaking multiplies walking speed by this.
-const SNEAK: f64 = 0.3;
-/// Falling: 0.08 a tick of gravity with friction 0.98 settles at 3.92
-/// blocks a tick.
-const TERMINAL_SPEED: f64 = 3.92 / TICK;
-const FALL_FRICTION: f64 = 0.98;
-/// The jump's speed straight up, in blocks per second: with
-/// [`TERMINAL_SPEED`]'s gravity it peaks 1.2522 blocks up, as 0.42 a tick
-/// does. Enough for a block, not a block and a half.
-pub const JUMP_SPEED: f64 = 9.2474;
-/// A sprinting jump's push forward: 0.2 a tick.
-const SPRINT_JUMP_BOOST: f64 = 0.2 / TICK;
-/// How swimming feels: every number it uses, in one place to retune
-/// after a playtest. Speeds are in blocks per second in a fluid with a
-/// `move_speed` of 1; slower fluids scale them down.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SwimTuning {
-    /// How much of the body must be under a fluid to swim, rather than
-    /// walk or fall: about chest deep.
-    pub depth: f64,
-    /// How much must be under to keep swimming up with Space held, or to
-    /// keep swimming lying flat: less, so you rise until your feet are
-    /// near enough the surface to step out onto a shore level with it,
-    /// and a fast swim along the surface stays a swim.
-    pub keep_depth: f64,
-    /// Sinking, with nothing held: slow, so you drift down rather than
-    /// drop.
-    pub sink: f64,
-    /// Swimming up, Space held.
-    pub rise: f64,
-    /// Diving, Shift held.
-    pub dive: f64,
-    /// Seconds to reach those speeds.
-    pub response: f64,
-    /// Sprinting while swimming: this fast the way you look.
-    pub sprint: f64,
-    /// Seconds to reach it, and to turn.
-    pub sprint_response: f64,
-    /// How tall the body is lying flat, sprint-swimming: under a block,
-    /// so it fits through a gap a block high.
-    pub pose_height: f64,
-    /// How high the eyes are above the feet then.
-    pub pose_eye_height: f64,
-    /// Swimming up against a wall pushes up this fast while any of the
-    /// body is in the fluid: enough to climb out onto a side a block
-    /// above the surface.
-    pub climb_out: f64,
-}
-
-/// Swimming's numbers.
-pub const SWIM: SwimTuning = SwimTuning {
-    depth: 0.6,
-    keep_depth: 0.25,
-    sink: 0.9,
-    rise: 3.2,
-    dive: 3.6,
-    response: 0.3,
-    sprint: 8.0,
-    sprint_response: 0.35,
-    pose_height: 0.7,
-    pose_eye_height: 0.5,
-    climb_out: JUMP_SPEED,
+    response: MOVE.air_response,
 };
 
 pub struct PlayerPlugin;
@@ -698,17 +575,24 @@ fn move_player(
     let wish = (forward * forward_input + right * right_input).normalize_or_zero();
 
     let (rule, mut boost) = if player.flying {
-        (FLY, if player.sprinting { 2.0 } else { 1.0 })
+        (
+            MOVE.fly,
+            if player.sprinting {
+                MOVE.sprint_flying
+            } else {
+                1.0
+            },
+        )
     } else if body.on_ground {
         (WALK, 1.0)
     } else {
         (AIR, 1.0)
     };
     if player.sneaking {
-        boost *= SNEAK;
+        boost *= MOVE.sneak;
     }
     if player.sprinting && !player.flying {
-        boost *= SPRINT;
+        boost *= MOVE.sprint;
     }
     if let Some((move_speed, depth)) = immersion {
         boost *= 1.0 - (1.0 - move_speed) * (depth * 2.0).min(1.0);
@@ -718,7 +602,7 @@ fn move_player(
     if player.jumped {
         velocity.y = JUMP_SPEED;
         if player.sprinting {
-            velocity += forward * SPRINT_JUMP_BOOST;
+            velocity += forward * MOVE.sprint_jump_boost;
         }
     }
     let mut motion = DVec3::ZERO;
@@ -752,7 +636,7 @@ fn move_player(
         }
         (velocity.y, motion.y) = if player.flying {
             let rise = jump as i8 as f64 - shift as i8 as f64;
-            let rule = FLY_VERTICAL;
+            let rule = MOVE.fly_vertical;
             drift(velocity.y, rule.accel() * rise, rule.decay(), dt)
         } else if let Some(move_speed) = swim {
             let target = if jump {
@@ -764,8 +648,8 @@ fn move_player(
             } * move_speed;
             drift(velocity.y, target / SWIM.response, 1.0 / SWIM.response, dt)
         } else {
-            let decay = decay(FALL_FRICTION);
-            drift(velocity.y, -TERMINAL_SPEED * decay, decay, dt)
+            let decay = MOVE.gravity / MOVE.terminal_speed;
+            drift(velocity.y, -MOVE.gravity, decay, dt)
         };
     }
 
@@ -814,10 +698,9 @@ fn lie_flat(player: &mut Player, body: &mut Body, flat: bool, shapes: &WorldShap
 }
 
 /// Moves the eyes part of the way to where they should be: lower when
-/// sneaking, and low lying flat. [`EYE_EASING`] is per tick, so it's
-/// spread over the steps.
+/// sneaking, and low lying flat, over [`BodyTuning::eye_response`].
 fn ease_eye_height(dt: f64, player: &mut Player) {
-    let ease = per_tick(EYE_EASING, dt);
+    let ease = ease(BODY.eye_response, dt);
     let target = if player.swimming {
         SWIM.pose_eye_height
     } else if player.sneaking {
@@ -1053,8 +936,11 @@ pub mod tests {
     fn walking_sprinting_and_sneaking_speeds() {
         for (keys, speed) in [
             (&[KeyCode::KeyW][..], WALK.speed),
-            (&[KeyCode::KeyW, KeyCode::KeyF], WALK.speed * SPRINT),
-            (&[KeyCode::KeyW, KeyCode::ShiftLeft], WALK.speed * SNEAK),
+            (&[KeyCode::KeyW, KeyCode::KeyF], WALK.speed * MOVE.sprint),
+            (
+                &[KeyCode::KeyW, KeyCode::ShiftLeft],
+                WALK.speed * MOVE.sneak,
+            ),
         ] {
             let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
             let player = spawn(&mut app, DVec3::new(8.5, 4.0, 15.0));
@@ -1069,12 +955,16 @@ pub mod tests {
         }
     }
 
-    /// Flying settles at its speed, and twice that sprinting. Ctrl with S isn't sprinting.
+    /// Flying settles at its speed, and faster sprinting. Ctrl with S isn't sprinting.
     #[test]
     fn flying_and_backwards_speeds() {
         for (flying, keys, speed) in [
-            (true, &[KeyCode::KeyW][..], -FLY.speed),
-            (true, &[KeyCode::KeyW, KeyCode::KeyF], -FLY.speed * 2.0),
+            (true, &[KeyCode::KeyW][..], -MOVE.fly.speed),
+            (
+                true,
+                &[KeyCode::KeyW, KeyCode::KeyF],
+                -MOVE.fly.speed * MOVE.sprint_flying,
+            ),
             (false, &[KeyCode::KeyS, KeyCode::KeyF], WALK.speed),
         ] {
             let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
@@ -1104,13 +994,28 @@ pub mod tests {
         }
     }
 
-    /// Walking settles at the push and friction's top speed, with the
-    /// response that friction gives.
+    /// Walking through a doorway a block wide and two high, in a wall.
     #[test]
-    fn walking_matches_its_push_and_friction() {
-        assert!((WALK.speed - 4.317).abs() < 1e-3, "{}", WALK.speed);
-        let response = -TICK / GROUND_FRICTION.ln();
-        assert!((WALK.response - response).abs() < 1e-12, "{response}");
+    fn walking_fits_a_doorway_a_block_wide_and_two_high() {
+        // A wall at z = 5, its doorway at x = 8, y 4 and 5.
+        let world = |pos: IVec3| match pos {
+            IVec3 { y: ..4, .. } => block("stone"),
+            IVec3 {
+                x: 8,
+                y: 4..=5,
+                z: 5,
+            } => BlockState::AIR,
+            IVec3 { y: 4..=6, z: 5, .. } => block("stone"),
+            _ => BlockState::AIR,
+        };
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, world);
+        let player = spawn(&mut app, DVec3::new(8.5, 4.0, 8.5));
+        run(&mut app, 0.1);
+        hold(&mut app, &[KeyCode::KeyW]);
+        run(&mut app, 1.5);
+        let through = body(&app, player).position;
+        assert!(through.z < 4.0, "{through}");
+        assert_eq!(through.y, 4.0);
     }
 
     /// Sneaking lowers the eyes, easing down over a few ticks rather than
@@ -1123,7 +1028,7 @@ pub mod tests {
         let eye = |app: &App| eye(app, player).y;
         assert!((eye(&app) - (4.0 + EYE_HEIGHT as f32)).abs() < 1e-4);
         hold(&mut app, &[KeyCode::ShiftLeft]);
-        run(&mut app, TICK);
+        run(&mut app, 0.05);
         let partway = eye(&app);
         assert!(
             partway < 4.0 + EYE_HEIGHT as f32 && partway > 4.0 + SNEAK_EYE_HEIGHT as f32 + 0.1,
@@ -1136,11 +1041,11 @@ pub mod tests {
         assert!((eye(&app) - (4.0 + EYE_HEIGHT as f32)).abs() < 1e-3);
     }
 
-    /// Letting go stops the player quickly: within two fifths of a block
-    /// walking and a block flying.
+    /// Letting go stops the player quickly: within three fifths of a
+    /// block walking and a block flying.
     #[test]
     fn letting_go_stops_quickly() {
-        for (flying, limit) in [(false, 0.4), (true, 1.0)] {
+        for (flying, limit) in [(false, 0.6), (true, 1.0)] {
             let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
             let player = spawn(
                 &mut app,
@@ -1176,9 +1081,9 @@ pub mod tests {
         run(&mut app, 0.25);
         let body = body(&app, player);
         assert!(!body.on_ground);
-        // Air: 4.317 × (1 − e^(−0.25 / 0.25)) ≈ 2.73; the ground would be
-        // 4.317 × (1 − e^(−0.25 / 0.0826)) ≈ 4.10.
-        assert!((2.5..3.0).contains(&-body.velocity.z), "{}", body.velocity);
+        // Air: 4.6 × (1 − e^(−0.25 / 0.3)) ≈ 2.6; the ground would be
+        // 4.6 × (1 − e^(−0.25 / 0.12)) ≈ 4.0.
+        assert!((2.4..2.8).contains(&-body.velocity.z), "{}", body.velocity);
     }
 
     /// Sprint-jumping gets a push forward, so it's faster than sprinting.
@@ -1201,7 +1106,7 @@ pub mod tests {
     /// down, rather than sticking to it.
     #[test]
     fn ceilings_stop_jumps() {
-        // Floor top at 4, ceiling from 6: 0.2 above the head.
+        // Floor top at 4, ceiling from 6: a little above the head.
         let world = |pos: IVec3| match pos.y {
             ..4 | 6 => block("stone"),
             _ => BlockState::AIR,
@@ -1217,17 +1122,18 @@ pub mod tests {
             run(&mut app, STEP.as_secs_f64());
             let body = body(&app, player);
             peak = peak.max(body.position.y);
-            if body.position.y > 4.2 - 1e-9 {
+            if body.position.y > 6.0 - SIZE.y - 1e-9 {
                 assert!(body.velocity.y <= 0.0, "{}", body.velocity);
             }
         }
-        assert!((peak - 4.2).abs() < 1e-9, "{peak}");
+        assert!((peak - (6.0 - SIZE.y)).abs() < 1e-9, "{peak}");
         assert!(body(&app, player).on_ground, "back down within 0.2 s");
     }
 
-    /// A jump peaks at 1.25 blocks: onto a block, not two.
+    /// A jump peaks at about 1.3 blocks: onto a block, not a block and a
+    /// half.
     #[test]
-    fn jumps_are_a_block_and_a_quarter_high() {
+    fn jumps_clear_a_block_not_a_block_and_a_half() {
         let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
         let player = spawn(&mut app, DVec3::new(8.5, 4.0, 8.5));
         run(&mut app, 0.1);
@@ -1239,7 +1145,7 @@ pub mod tests {
             peak = peak.max(body(&app, player).position.y - 4.0);
             jumps += self::player(&app, player).jumped as u32;
         }
-        assert!((1.22..=1.2523).contains(&peak), "{peak}");
+        assert!((1.27..=1.31).contains(&peak), "{peak}");
         // Half a second: the one jump, said by the step that made it.
         assert_eq!(jumps, 1);
     }
@@ -1268,7 +1174,7 @@ pub mod tests {
             stopped.position
         );
         assert!(
-            (stopped.position.z - 4.3).abs() < 1e-9,
+            (stopped.position.z - (4.0 + SIZE.z / 2.0)).abs() < 1e-9,
             "{}",
             stopped.position
         );
@@ -1300,7 +1206,11 @@ pub mod tests {
         // Held at the edge, it doesn't build up speed to fly off with.
         assert_eq!(sneaking.velocity.z, 0.0);
         assert_eq!(sneaking.position.y, 4.0);
-        assert!(sneaking.position.z + 0.3 > 6.0, "{}", sneaking.position);
+        assert!(
+            sneaking.position.z + SIZE.z / 2.0 > 6.0,
+            "{}",
+            sneaking.position
+        );
         // A sneaking jump carries on over the edge.
         hold(
             &mut app,
@@ -1309,7 +1219,7 @@ pub mod tests {
         run(&mut app, 0.3);
         // All of the body past the edge at z = 6.
         let past = body(&app, player).position;
-        assert!(past.z + 0.3 < 6.0, "{past}");
+        assert!(past.z + SIZE.z / 2.0 < 6.0, "{past}");
     }
 
     /// Without sneaking, the player walks off.

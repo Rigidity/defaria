@@ -2,7 +2,7 @@
 # block placed puffs. In survival, where mining takes time (creative
 # breaks at once, with no chips).
 mods test-mods
-camera 8.5 47.62 12.5 0 -30
+camera 8.5 47.56 12.5 0 -30
 settle
 fill 0 45 0 16 45 16 stone
 fill 0 46 0 16 52 16 air

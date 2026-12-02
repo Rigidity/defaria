@@ -5,7 +5,7 @@
 # closed, dark room it's dim, and a lamp in hand lights it blue.
 # Run: cargo headless scenarios/hand.txt
 mods test-mods                                  # the engine's test content
-camera 40.5 101.62 44.5 0 -10                   # on a platform in the air
+camera 40.5 101.56 44.5 0 -10                   # on a platform in the air
 settle
 fill 34 99 34 46 99 46 planks                   # the platform
 fill 40 100 40 40 102 40 stone                  # a pillar to mine
@@ -16,11 +16,11 @@ hold MouseLeft 1                                # lock the cursor
 wait 2
 screenshot target/scenarios/hand/0-block.png
 wait 1
-camera 40.5 101.62 35.31 0 0                    # face to face with the wall
+camera 40.5 101.56 35.36 0 0                    # face to face with the wall
 wait 5
 screenshot target/scenarios/hand/5-at-a-wall.png
 wait 1
-camera 40.5 101.62 44.5 0 -10                   # back
+camera 40.5 101.56 44.5 0 -10                   # back
 wait 5
 hotbar 1 slab(stone)
 wait 5
@@ -40,7 +40,7 @@ screenshot target/scenarios/hand/4-empty.png
 wait 1
 fill 50 99 50 56 104 56 stone                   # a closed room,
 fill 51 100 51 55 103 55 air                    # dark inside
-camera 53.5 101.62 53.5 0 -10
+camera 53.5 101.56 53.5 0 -10
 wait 20
 screenshot target/scenarios/hand/6-dark.png
 wait 1

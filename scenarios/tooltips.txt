@@ -3,7 +3,7 @@
 # apart; the name gives the head), and its description.
 # Run: cargo headless scenarios/tooltips.txt
 mods test-mods                   # the engine's test content
-camera 41.5 102.62 41.5 0 -20
+camera 41.5 102.56 41.5 0 -20
 wait 5
 hotbar 1 pickaxe[head=fixture:stone,handle=fixture:birch]
 wait 2

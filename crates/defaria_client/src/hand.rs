@@ -74,7 +74,7 @@ pub struct HandPose {
 
 /// The furthest any of the hand may reach from the eyes, in blocks:
 /// less than the body's least room around them, above the eyes when it
-/// stands (0.18) or swims flat (0.2), less a little for the view's sway.
+/// stands (0.19) or swims flat (0.2), less a little for the view's sway.
 pub const MAX_REACH: f32 = 0.17;
 
 /// The hand's look.

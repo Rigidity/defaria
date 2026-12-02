@@ -7,7 +7,7 @@
 # side, where letting go stands the player up again.
 # Run: cargo headless scenarios/swimming.txt
 mods test-mods                                  # the engine's test content
-camera 35.5 43.62 41.5 0 -10                    # in the water, facing the wall (north)
+camera 35.5 43.56 41.5 0 -10                    # in the water, facing the wall (north)
 settle
 fill 29 39 29 41 47 45 glass                    # the tank,
 fill 30 40 30 40 47 44 air                      # open at the top,

@@ -3,7 +3,7 @@
 # six times as fast and goes into the inventory.
 # Run: cargo headless scenarios/tool-mining.txt
 mods test-mods                   # the engine's test content
-camera 41.5 102.62 38.5 0 -30    # on the platform, facing the wall
+camera 41.5 102.56 38.5 0 -30    # on the platform, facing the wall
 wait 5
 fill 36 100 36 46 100 46 stone   # a platform in the air, its top at 101
 fill 39 101 36 44 102 36 cobblestone

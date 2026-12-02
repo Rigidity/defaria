@@ -6,7 +6,7 @@
 # placing the block in hand. One lying in a tuft is found through it.
 # Walking onto one leaves it lying.
 mods test-mods
-camera 8.5 47.62 12.5 0 -20
+camera 8.5 47.56 12.5 0 -20
 settle
 fill 0 45 0 16 45 16 stone
 fill 0 46 0 16 52 16 air
@@ -25,7 +25,7 @@ wait 10
 screenshot target/scenarios/dropped-items/thrown.png
 wait 60
 inspect DroppedItem
-camera 8.5 47.62 10.0 0 -46         # beside the stone, the crosshair on it
+camera 8.5 47.56 10.0 0 -46         # beside the stone, the crosshair on it
 wait 5
 screenshot target/scenarios/dropped-items/targeted.png
 wait 1
@@ -34,7 +34,7 @@ wait 5
 inspect DroppedItem
 screenshot target/scenarios/dropped-items/picked-up.png
 wait 1
-camera 10.5 47.62 10.0 0 -46        # at the pickaxe: a thin outline
+camera 10.5 47.56 10.0 0 -46        # at the pickaxe: a thin outline
 wait 5
 screenshot target/scenarios/dropped-items/flat-targeted.png
 wait 1
@@ -42,7 +42,7 @@ fill 6 45 6 6 45 6 soil            # soil, a tuft on it,
 fill 6 46 6 6 46 6 tuft            # and a stone dropped into it
 drop 6.5 46 6.5 stone
 wait 20
-camera 6.5 47.62 8.0 0 -46
+camera 6.5 47.56 8.0 0 -46
 wait 5
 screenshot target/scenarios/dropped-items/in-a-tuft.png
 wait 1
@@ -50,7 +50,7 @@ hold MouseRight 1                   # picked up through the tuft
 wait 5
 inspect DroppedItem
 # Lit as blocks are: dim at night.
-camera 8.5 47.62 12.5 0 -20
+camera 8.5 47.56 12.5 0 -20
 time set midnight
 wait 5
 screenshot target/scenarios/dropped-items/night.png

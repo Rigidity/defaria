@@ -3,6 +3,7 @@
 
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_client::replication::{MIN_DELAY, Playback, Replica};
+use defaria_core::player::{EYE_HEIGHT, SIZE};
 use defaria_core::{
     content::{BlockState, block},
     physics::Body,
@@ -50,9 +51,11 @@ fn an_edit_by_one_client_reaches_the_other() {
     let mut views = world.query::<(&Replica, &Transform)>();
     let (_, at) = views.single(world).unwrap();
     assert!(
-        at.translation
-            .distance(Vec3::new(64.5, 66.0 - 1.62 + 0.9, 88.5))
-            < 0.01,
+        at.translation.distance(Vec3::new(
+            64.5,
+            66.0 - (EYE_HEIGHT - SIZE.y / 2.0) as f32,
+            88.5,
+        )) < 0.01,
         "{}",
         at.translation
     );
@@ -449,7 +452,7 @@ fn the_light_in_another_players_hand_shows() {
     let eyes = lights.single(world).unwrap().translation();
     let figure = other_player(&mut game, 1);
     assert!(
-        (eyes - figure - Vec3::Y * (1.62 - 0.9)).length() < 0.01,
+        (eyes - figure - Vec3::Y * (EYE_HEIGHT - SIZE.y / 2.0) as f32).length() < 0.01,
         "{eyes} {figure}"
     );
 

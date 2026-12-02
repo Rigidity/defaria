@@ -6,7 +6,7 @@
 # on. `inspect Player` shows `noclip`.
 # Run: cargo headless scenarios/noclip.txt
 mods test-mods                                  # the engine's test content
-camera 40.5 101.62 52.5 0 0                     # in the air, facing the room (north)
+camera 40.5 101.56 52.5 0 0                     # in the air, facing the room (north)
 settle
 fill 36 98 40 46 106 50 stone                   # the room's walls,
 fill 37 99 41 45 105 49 air                     # hollow
