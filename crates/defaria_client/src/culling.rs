@@ -231,11 +231,12 @@ fn cull_hidden_chunks(
     }
     *last = Some((eye, through_walls));
     *loads_waiting = None;
-    let grid =
+    let reached = (!through_walls).then(|| {
         Grid::of(chunks.iter().map(|(coord, openings, _)| {
             (coord.0, openings.copied().unwrap_or(ChunkOpenings::OPEN))
-        }));
-    let reached = (!through_walls).then(|| grid.reach(eye));
+        }))
+        .reach(eye)
+    });
     let mut hidden = 0;
     let mut count = 0;
     for (coord, _, mut visibility) in &mut chunks {
