@@ -264,7 +264,7 @@ fn execute(
             if unsupported > 0 {
                 text += &format!(
                     "; {unsupported} of them {} nothing to rest on and break, \
-                     unless a fill in the same tick gives them something",
+                     unless a fill on the same frame gives them something",
                     if unsupported == 1 { "has" } else { "have" }
                 );
             }

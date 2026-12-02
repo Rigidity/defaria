@@ -114,10 +114,11 @@ pub use super::parse::{MAX_BOX, box_volume};
 
 /// Sets every voxel between `min` and `max` to `id`. Returns how many it
 /// changed (not ones already as it leaves them, nor ones in chunks that
-/// aren't loaded), and how many of those need something to rest on and
-/// have nothing ([`crate::support::unsupported`]): a wire filled into the
-/// air, which breaks as soon as support is next checked, after the
-/// commands, unless a later `fill` gives it something to rest on.
+/// aren't loaded), and how many of the blocks it put need something to
+/// rest on and have nothing ([`crate::support::unsupported`]): a wire
+/// filled into the air, which breaks as soon as support is next checked,
+/// after the commands, unless a later `fill` gives it something to rest
+/// on.
 pub(super) fn fill(
     In((min, max, id)): In<(IVec3, IVec3, String)>,
     content: Res<Content>,
@@ -131,14 +132,7 @@ pub(super) fn fill(
     } else {
         fill_block(&content, &id).map_err(|error| format!("fill: {error}"))?
     };
-    let needs_support = match block {
-        VoxelBlock::One(state) => content.support_side(state).is_some(),
-        VoxelBlock::Halves(_) => false,
-    };
     let mut set = 0;
-    // Checked once the whole box is set: what one rests on may be set
-    // after it.
-    let mut to_check = Vec::new();
     for x in min.x..=max.x {
         for y in min.y..=max.y {
             for z in min.z..=max.z {
@@ -153,16 +147,25 @@ pub(super) fn fill(
                 }
                 if before.is_some() && now(&voxels) != before {
                     set += 1;
-                    if needs_support {
-                        to_check.push(pos);
-                    }
                 }
             }
         }
     }
-    let unsupported = (to_check.into_iter())
-        .filter(|&pos| crate::support::unsupported(&content, &voxels, pos).is_some())
-        .count();
+    // Once the whole box is set, since what one rests on may be set after
+    // it.
+    let unsupported = match block {
+        VoxelBlock::One(state) if content.support_side(state).is_some() => (min.x..=max.x)
+            .flat_map(|x| {
+                (min.y..=max.y).flat_map(move |y| (min.z..=max.z).map(move |z| (x, y, z)))
+            })
+            .map(IVec3::from)
+            .filter(|&pos| {
+                voxels.get(pos) == Some(state)
+                    && crate::support::unsupported(&content, &voxels, pos).is_some()
+            })
+            .count(),
+        _ => 0,
+    };
     Ok((set, unsupported))
 }
 

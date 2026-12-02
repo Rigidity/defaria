@@ -1406,8 +1406,9 @@ For a matcher or a rule:
   scenario's `fill` puts where it can't rest breaks the same way, once
   the commands of that frame have run (so a later `fill` on the same
   frame can still give it something to rest on); `fill` says how many
-  of the blocks it put had nothing to rest on. A wire filled into the
-  air breaks so, and leaves no network.
+  of the blocks it put had nothing to rest on (not those resting on
+  what it replaced). A wire filled into the air breaks so, and leaves
+  no network.
 - It isn't checked while the block it rests on is in a chunk that isn't
   loaded, nor when chunks load: terrain only grows plants where they
   stand.
