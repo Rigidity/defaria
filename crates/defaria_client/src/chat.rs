@@ -20,7 +20,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use bevy::{
-    input::keyboard::Key,
+    input::keyboard::{Key, KeyboardInput},
     input_focus::{FocusCause, InputFocus},
     prelude::*,
 };
@@ -214,11 +214,11 @@ fn receive_lines(
 fn open_chat(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
-    characters: Res<ButtonInput<Key>>,
+    mut presses: MessageReader<KeyboardInput>,
     theme: Res<UiTheme>,
     root: Option<Single<Entity, With<ChatRoot>>>,
 ) {
-    let Some(typed) = opening_text(&keys, &characters) else {
+    let Some(typed) = opening_text(&keys, presses.read()) else {
         return;
     };
     let Some(root) = root else {
@@ -233,12 +233,23 @@ fn open_chat(
 
 /// What the chat line opens holding, if the keys pressed this frame open
 /// it: nothing for T, a slash for the key that types one (by what it
-/// types, so it's the same key on any layout).
-pub fn opening_text(
+/// types, so it's the same key on any layout). The slash is read from the
+/// presses themselves, not `ButtonInput<Key>`: where it takes Shift, its
+/// release can come as another character (Shift let go first), which
+/// would leave `/` held there for good.
+fn opening_text<'a>(
     keys: &ButtonInput<KeyCode>,
-    characters: &ButtonInput<Key>,
+    presses: impl IntoIterator<Item = &'a KeyboardInput>,
 ) -> Option<&'static str> {
-    if characters.just_pressed(Key::Character("/".into())) {
+    let slash = Key::Character("/".into());
+    // A press read late (the system skipped a frame) isn't this frame's.
+    let slashed = presses.into_iter().any(|press| {
+        press.state.is_pressed()
+            && !press.repeat
+            && press.logical_key == slash
+            && keys.just_pressed(press.key_code)
+    });
+    if slashed {
         Some("/")
     } else if keys.just_pressed(KeyCode::KeyT) {
         Some("")
@@ -417,6 +428,54 @@ fn hide_out_of_play(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::input::ButtonState;
+
+    fn press(key_code: KeyCode, character: &str, state: ButtonState) -> KeyboardInput {
+        KeyboardInput {
+            key_code,
+            logical_key: Key::Character(character.into()),
+            state,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        }
+    }
+
+    /// T opens the chat line empty, and whatever key types a slash opens
+    /// it with the slash, every time, even when the slash's release came
+    /// as another character (Shift let go first, on a layout where `/`
+    /// is Shift+7).
+    #[test]
+    fn t_and_slash_open_the_chat_line() {
+        let mut keys = ButtonInput::<KeyCode>::default();
+        assert_eq!(opening_text(&keys, []), None);
+        keys.press(KeyCode::KeyT);
+        assert_eq!(opening_text(&keys, []), Some(""));
+
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let shift_seven = press(KeyCode::Digit7, "/", ButtonState::Pressed);
+        keys.press(KeyCode::Digit7);
+        assert_eq!(opening_text(&keys, [&shift_seven]), Some("/"));
+        // Released as a 7, then pressed as a slash again.
+        keys.clear();
+        keys.release(KeyCode::Digit7);
+        let released = press(KeyCode::Digit7, "7", ButtonState::Released);
+        assert_eq!(opening_text(&keys, [&released]), None);
+        keys.clear();
+        keys.press(KeyCode::Digit7);
+        assert_eq!(opening_text(&keys, [&shift_seven]), Some("/"));
+        // A slash pressed on an earlier frame, read late, isn't one now.
+        keys.clear();
+        assert_eq!(opening_text(&keys, [&shift_seven]), None);
+        // Nor is a key held down repeating.
+        keys.release(KeyCode::Digit7);
+        keys.press(KeyCode::Digit7);
+        let repeat = KeyboardInput {
+            repeat: true,
+            ..shift_seven.clone()
+        };
+        assert_eq!(opening_text(&keys, [&repeat]), None);
+    }
 
     #[test]
     fn a_typed_line_is_chat_or_a_command() {
