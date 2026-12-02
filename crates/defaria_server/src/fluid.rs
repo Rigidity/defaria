@@ -96,7 +96,10 @@ impl Plugin for FluidPlugin {
                     evaporation::note_films,
                     redraw_flowed_chunks,
                 )
-                    .chain(),
+                    .chain()
+                    // Chunks that load out of the simulation's reach are
+                    // frozen first, so they aren't woken.
+                    .after(crate::simulation::SimulationSystems),
             )
             .add_systems(
                 FixedUpdate,
@@ -615,6 +618,7 @@ fn wake_loaded_chunks(
     settings: Res<FluidSettings>,
     mut sim: ResMut<FluidSim>,
     balance: Res<SeaBalance>,
+    frozen: Option<Res<crate::simulation::FrozenChunks>>,
     cells: FluidView,
 ) {
     if waiting.0.is_empty() {
@@ -647,6 +651,13 @@ fn wake_loaded_chunks(
     while looked < settings.wake_looks_per_frame
         && let Some(coord) = waiting.0.pop()
     {
+        // Frozen (see `simulation`): it's woken when it thaws.
+        if frozen
+            .as_ref()
+            .is_some_and(|frozen| frozen.contains(coord.0))
+        {
+            continue;
+        }
         let near = NearChunks::around(&cells, coord);
         let Some(chunk) = near.chunk(coord) else {
             // Unloaded again.

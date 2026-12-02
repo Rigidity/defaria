@@ -106,6 +106,7 @@ pub(super) fn rain(
     content: Res<Content>,
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
+    frozen: Option<Res<crate::simulation::FrozenChunks>>,
     mut voxels: Voxels,
 ) {
     let Some(rain) = weather
@@ -157,6 +158,14 @@ pub(super) fn rain(
         let Some(landing) = landing(column, player.y, &content, &map, &lights, &voxels) else {
             continue;
         };
+        // Not into a chunk out of the simulation's reach: it couldn't
+        // flow there.
+        if frozen
+            .as_ref()
+            .is_some_and(|frozen| frozen.contains(ChunkCoord::split(landing).0.0))
+        {
+            continue;
+        }
         // The sea keeps its own level (`SeaBalance`), and rain on it
         // would only wake its surface: it's let go. The sea's surface is
         // a full voxel of its fluid just under its level, on more of it.

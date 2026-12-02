@@ -96,7 +96,10 @@ pub fn run(settings: DedicatedSettings) -> AppExit {
     if let Some(simulation) = settings.simulation {
         app.world_mut()
             .get_resource_or_insert_with(StreamingSettings::default)
-            .simulation = simulation;
+            .simulation = simulation.clamp(
+            *defaria_core::settings::SIMULATION_DISTANCES.start(),
+            *defaria_core::settings::SIMULATION_DISTANCES.end(),
+        );
     }
     crate::server::build_server(&mut app);
     // What clients are sent: every `both` mod. One that can't be sent

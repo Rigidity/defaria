@@ -44,9 +44,10 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<ScheduleQueue>()
         .add_message::<ChunkEdited>()
         .add_observer(load_scheduled)
+        .add_message::<crate::simulation::ChunkThawed>()
         .add_systems(
             FixedUpdate,
-            (drop_replaced, queue_due)
+            (drop_replaced, queue_thawed, queue_due)
                 .chain()
                 // After the edits, uses and random ticks, so the queue's
                 // order is fixed.
@@ -161,9 +162,6 @@ fn queue_due(
     mut queue: ResMut<ScheduleQueue>,
     mut pending: ResMut<PendingHooks>,
 ) {
-    // Due in chunks out of the simulation's reach: they wait for it to
-    // thaw.
-    let mut waiting = Vec::new();
     while let Some(&(due, pos)) = queue.0.first() {
         if due > time.ticks {
             break;
@@ -175,8 +173,8 @@ fn queue_due(
             // Unloaded: queued again if it loads.
             continue;
         };
+        // Out of the simulation's reach: queued again when it thaws.
         if frozen {
-            waiting.push((due, pos));
             continue;
         }
         let pos = at;
@@ -186,7 +184,26 @@ fn queue_due(
         }
         pending.push(Hook::Scheduled { pos, due });
     }
-    queue.0.extend(waiting);
+}
+
+/// Queues again the scheduled ticks of chunks that thawed (see
+/// `simulation`), as those of chunks that load are.
+fn queue_thawed(
+    mut thawed: MessageReader<crate::simulation::ChunkThawed>,
+    map: Res<ChunkMap>,
+    chunks: Query<&ScheduledTicks>,
+    mut queue: ResMut<ScheduleQueue>,
+) {
+    for thawed in thawed.read() {
+        let Some(ticks) = map.get(thawed.0).and_then(|chunk| chunks.get(chunk).ok()) else {
+            continue;
+        };
+        let origin = thawed.0.origin();
+        for (&index, tick) in &ticks.0 {
+            let pos = origin + Chunk::position_of(index as usize);
+            queue.0.insert((tick.due, pos.to_array()));
+        }
+    }
 }
 
 #[cfg(test)]

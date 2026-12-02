@@ -147,7 +147,10 @@ fn main() -> AppExit {
         let mut settings = app
             .world_mut()
             .get_resource_or_insert_with(StreamingSettings::default);
-        settings.simulation = simulation;
+        settings.simulation = simulation.clamp(
+            *defaria_core::settings::SIMULATION_DISTANCES.start(),
+            *defaria_core::settings::SIMULATION_DISTANCES.end(),
+        );
     }
     // Played in a window, without either: the player's settings say how
     // far.
