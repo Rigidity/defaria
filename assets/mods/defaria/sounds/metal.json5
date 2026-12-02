@@ -1,0 +1,5 @@
+// Metal placed. A placeholder (see CREDITS.md).
+{
+  files: ["impact_metal_medium_000", "impact_metal_medium_001", "impact_metal_medium_002", "impact_metal_medium_003"],
+  volume: 0.6,
+}

@@ -1,0 +1,5 @@
+// Stone broken, placed and mined. A placeholder (see CREDITS.md).
+{
+  files: ["impact_mining_000", "impact_mining_001", "impact_mining_002", "impact_mining_003"],
+  volume: 0.7,
+}

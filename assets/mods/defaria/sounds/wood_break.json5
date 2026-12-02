@@ -1,0 +1,5 @@
+// Wood broken. A placeholder (see CREDITS.md).
+{
+  files: ["impact_wood_heavy_000", "impact_wood_heavy_001", "impact_wood_heavy_002", "impact_wood_heavy_003"],
+  volume: 0.7,
+}

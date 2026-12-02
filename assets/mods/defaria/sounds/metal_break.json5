@@ -1,0 +1,5 @@
+// Metal broken. A placeholder (see CREDITS.md).
+{
+  files: ["impact_metal_heavy_000", "impact_metal_heavy_001", "impact_metal_heavy_002", "impact_metal_heavy_003"],
+  volume: 0.7,
+}

@@ -1,0 +1,5 @@
+// Glass broken. A placeholder (see CREDITS.md).
+{
+  files: ["impact_glass_heavy_000", "impact_glass_heavy_001", "impact_glass_heavy_002", "impact_glass_heavy_003"],
+  volume: 0.7,
+}

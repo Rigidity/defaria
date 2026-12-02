@@ -1,0 +1,5 @@
+// Each blow mining wood. A placeholder (see CREDITS.md).
+{
+  files: ["impact_wood_medium_000", "impact_wood_medium_001", "impact_wood_medium_002", "impact_wood_medium_003"],
+  volume: 0.6,
+}

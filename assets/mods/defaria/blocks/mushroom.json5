@@ -17,4 +17,5 @@
     { block: "stone" },
     { block: "mossy_stone" },
   ],
+  sounds: { all: "leaves", step: "soil_step" },
 }

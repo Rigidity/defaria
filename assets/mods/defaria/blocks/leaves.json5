@@ -19,4 +19,5 @@
     { item: "stick", properties: { wood: "{wood}" }, chance: 0.1 },
     { item: "sapling", properties: { wood: "{wood}" }, chance: 0.06 },
   ],
+  sounds: { all: "leaves", step: "soil_step" },
 }

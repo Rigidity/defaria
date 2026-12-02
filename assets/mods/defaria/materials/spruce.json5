@@ -11,4 +11,5 @@
   hardness: 0.8,
   weight: 1,
   stats: { throughput: 0.5, max_temperature: 570 },
+  sounds: { break: "wood_break", place: "wood_place", hit: "wood_hit", step: "wood_step" },
 }

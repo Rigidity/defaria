@@ -1,0 +1,5 @@
+// Leaves and plants broken, placed and mined. A placeholder (see CREDITS.md).
+{
+  files: ["cloth1", "cloth2", "cloth3", "cloth4"],
+  volume: 0.6,
+}

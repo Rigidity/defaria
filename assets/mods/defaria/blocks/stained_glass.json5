@@ -10,4 +10,5 @@
   hardness: { materials: { color: 1 } },
   weight: { materials: { color: 1 } },
   category: "building",
+  sounds: { break: "glass_break", place: "glass", hit: "glass", step: "stone_step" },
 }

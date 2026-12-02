@@ -38,4 +38,5 @@
     recipes: "smelting",
     active_state: { lit: "true" },
   },
+  sounds: { all: "stone", step: "stone_step" },
 }

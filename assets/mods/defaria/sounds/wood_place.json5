@@ -1,0 +1,5 @@
+// Wood placed. A placeholder (see CREDITS.md).
+{
+  files: ["impact_plank_medium_000", "impact_plank_medium_001", "impact_plank_medium_002", "impact_plank_medium_003"],
+  volume: 0.7,
+}

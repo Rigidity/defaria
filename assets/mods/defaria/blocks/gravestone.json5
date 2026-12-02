@@ -12,4 +12,5 @@
   // Never mined (it goes once emptied), but as heavy and hard as stone.
   hardness: 1.5,
   weight: 2,
+  sounds: { all: "stone", step: "stone_step" },
 }

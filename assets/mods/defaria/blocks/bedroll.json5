@@ -10,4 +10,5 @@
   hardness: 0.5,
   weight: 1,
   category: "tools",
+  sounds: { all: "leaves", step: "cloth_step" },
 }

@@ -8,4 +8,5 @@
   category: "building",
   // Cut into slabs and stairs (`shapes/`).
   tags: ["cuttable"],
+  sounds: { all: "leaves", step: "soil_step" },
 }
