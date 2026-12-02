@@ -79,6 +79,13 @@ impl FarLand {
         self.queue.is_empty() && self.making.is_empty() && self.made.is_empty()
     }
 
+    /// Whether it's [`Self::done`] around chunk column `center`: not
+    /// before what's wanted there has been worked out (the frame a player
+    /// jumps, it's still the old place's).
+    pub fn done_around(&self, center: IVec2) -> bool {
+        self.center == Some(center) && self.done()
+    }
+
     /// How many tiles the client has.
     pub fn tiles_sent(&self) -> usize {
         self.sent.values().map(Vec::len).sum()
@@ -137,6 +144,13 @@ fn send_far_land(
     mut connections: Query<(&mut Connection, &mut FarLand)>,
 ) {
     let Some(terrain) = source.as_ref().and_then(|source| source.terrain.clone()) else {
+        // No land to show from afar: there's none to make wherever the
+        // players are, so it's all sent around each.
+        for (transform, parent) in &loaders {
+            if let Ok((_, mut far)) = connections.get_mut(parent.parent()) {
+                far.center = Some(loader_chunk(transform).xz());
+            }
+        }
         return;
     };
     for (transform, parent) in &loaders {

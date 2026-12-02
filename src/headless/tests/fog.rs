@@ -1,0 +1,214 @@
+//! The fog through the whole game: whatever's inside it is drawn, every
+//! frame, while the world loads after a jump and while the player flies
+//! on, so nothing pops in where it can be seen; and once the world has
+//! loaded, the fog stays open.
+
+use bevy::prelude::*;
+use defaria_client::{
+    fly_camera::EyeView,
+    fog::{ChunkFog, FogShape},
+    meshing::Meshed,
+};
+use defaria_core::{
+    content::BlockState,
+    streaming::StreamingSettings,
+    world::{AwaitingNeighbours, CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
+};
+use defaria_server::streaming::Chunks;
+
+use crate::headless::{Script, run_more, runner::ScriptRunner, server, test_game};
+
+/// Chunks the server loads around the camera (its land, and the box but
+/// for its edge), in columns inside the fog,
+/// that the client hasn't drawn: missing, or loaded and not meshed (but
+/// for all air, and those waiting on a neighbour the server never loads).
+fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
+    let settings = app.world().resource::<StreamingSettings>().clone();
+    let camera = app
+        .world_mut()
+        .query_filtered::<&GlobalTransform, With<EyeView>>()
+        .single(app.world())
+        .unwrap()
+        .translation();
+    let fog = *app.world().resource::<ChunkFog>();
+    let end = fog.scale * fog.shape.sideways;
+    let center = ChunkCoord::split(camera.floor().as_ivec3()).0.0;
+    let window = server(app)
+        .resource::<Chunks>()
+        .player_window(settings.reach(), center);
+    let wanted: bevy::platform::collections::HashSet<IVec3> = window.iter().copied().collect();
+    let size = CHUNK_SIZE as f32;
+    let world = app.world();
+    let map = world.resource::<ChunkMap>();
+    wanted
+        .iter()
+        .copied()
+        // The box around the player moves with it, under the land too:
+        // the chunks its edge takes in are out of sight, in the rock, or
+        // in the land's bands.
+        .filter(|&chunk| {
+            let offset = chunk - center;
+            !settings.reaches(offset, 0) || settings.reaches(offset, -2)
+        })
+        .filter(|chunk| {
+            let low = chunk.xz().as_vec2() * size;
+            let nearest = camera.xz().clamp(low, low + size);
+            nearest.distance(camera.xz()) < end
+        })
+        .filter(|&chunk| {
+            let Some(entity) = map.get(ChunkCoord(chunk)) else {
+                return true;
+            };
+            let entity = world.entity(entity);
+            if entity.contains::<Meshed>() {
+                return false;
+            }
+            let air = entity
+                .get::<Chunk>()
+                .is_some_and(|c| c.voxels().uniform() == Some(BlockState::AIR));
+            let never = entity.contains::<AwaitingNeighbours>()
+                && ChunkCoord(chunk)
+                    .neighbours()
+                    .any(|n| !wanted.contains(&n.0));
+            !(air || never)
+        })
+        .collect()
+}
+
+/// Runs `script` a frame at a time, checking that nothing inside the fog
+/// is missing each frame; returns the fog's scale each frame.
+fn run_checking(app: &mut App, script: &str) -> Vec<f32> {
+    let script = Script::parse(script).unwrap();
+    app.world_mut()
+        .resource_mut::<ScriptRunner>()
+        .commands
+        .extend(script.commands);
+    let mut scales = Vec::new();
+    while !app.world().resource::<ScriptRunner>().finished() {
+        app.update();
+        let undrawn = undrawn_in_fog(app);
+        let fog = *app.world().resource::<ChunkFog>();
+        let settings = app.world().resource::<StreamingSettings>().clone();
+        let near = FogShape::new(&StreamingSettings { far: 0, ..settings });
+        if fog.far {
+            // Out to the distant land only once it has all come.
+            let mut far_lands = server(app).query::<&defaria_server::far::FarLand>();
+            let server = server(app);
+            assert!(
+                far_lands.iter(server).all(|far| far.done()),
+                "frame {}: open to distant land still coming",
+                scales.len()
+            );
+        } else {
+            assert!(
+                fog.scale * fog.shape.sideways <= near.sideways * 1.001,
+                "frame {}: past the chunks before the distant land came ({fog:?})",
+                scales.len()
+            );
+        }
+        // The fog's at its least: there's nothing nearer to show. Out
+        // to the distant land, it's under that.
+        if fog.scale > defaria_client::fog::MIN_SCALE && !fog.far {
+            assert!(
+                undrawn.is_empty(),
+                "frame {}: {undrawn:?} inside the fog ({fog:?})",
+                scales.len()
+            );
+        }
+        scales.push(fog.scale);
+        assert!(scales.len() < 20_000, "the script never finished");
+    }
+    scales
+}
+
+#[test]
+fn nothing_pops_in_inside_the_fog() {
+    let mut app = test_game(Script::parse("wait 1\n").unwrap());
+    let settings = StreamingSettings {
+        far: 0,
+        ..StreamingSettings::out_to(6)
+    };
+    app.insert_resource(settings.clone());
+    run_more(&mut app, "camera 8.5 60 8.5 0 0\nsettle\n");
+    // A jump: it closes in, then opens as the land comes, never past it.
+    let scales = run_checking(&mut app, "camera 3000.5 60 -2000.5 0 0\nsettle\n");
+    assert_eq!(*scales.last().unwrap(), 1.0, "it opened all the way");
+    assert_eq!(
+        app.world().resource::<ChunkFog>().shape,
+        FogShape::new(&settings)
+    );
+    // Opening, it doesn't close again (more than a meshing hiccup): the
+    // land loads nearest first.
+    let least = (0..scales.len())
+        .min_by(|&a, &b| scales[a].total_cmp(&scales[b]))
+        .unwrap();
+    for pair in scales[least..].windows(2) {
+        assert!(pair[1] > pair[0] - 0.05, "{pair:?}");
+    }
+    // Flying on over loaded land and beyond, nothing pops in either.
+    run_checking(&mut app, "hold MouseLeft 1\nhold KeyW 240\n");
+}
+
+/// Crossing chunks back and forth in a loaded world, the fog doesn't
+/// move at all.
+#[test]
+fn the_fog_holds_still_crossing_chunks() {
+    let mut app = test_game(Script::parse("wait 1\n").unwrap());
+    app.insert_resource(StreamingSettings {
+        far: 0,
+        ..StreamingSettings::out_to(6)
+    });
+    run_more(&mut app, "camera 15.5 60 15.5 0 0\nsettle\n");
+    for _ in 0..3 {
+        for script in ["camera 16.5 60 16.5 0 0\n", "camera 15.5 60 15.5 0 0\n"] {
+            let scales = run_checking(&mut app, &format!("{script}wait 20\n"));
+            assert!(scales.iter().all(|&s| s == 1.0), "{scales:?}");
+        }
+    }
+}
+
+/// With distant land, a jump past it closes the fog in until the new
+/// place's distant land has come, then opens it out to it.
+#[test]
+fn a_jump_past_the_distant_land_closes_the_fog() {
+    let mut app = test_game(Script::parse("wait 1\n").unwrap());
+    run_more(&mut app, "distant-land 2\ncamera 8.5 60 8.5 0 0\nsettle\n");
+    let settings = StreamingSettings {
+        far: app.world().resource::<defaria_client::far::FarLevels>().0,
+        ..app.world().resource::<StreamingSettings>().clone()
+    };
+    assert_eq!(settings.far, 2);
+    let scales = run_checking(&mut app, "camera 20000.5 90 -230.5 0 0\nsettle\n");
+    assert!(
+        scales[..3].iter().all(|&s| s < 1.0),
+        "it stayed open over the new place: {scales:?}"
+    );
+    // Settled, with the last of the distant land's tiles meshing: the fog
+    // opens out to it once they're drawn.
+    let mut frames = 0;
+    while !app.world().resource::<ChunkFog>().far && frames < 600 {
+        run_more(&mut app, "wait 1\n");
+        frames += 1;
+    }
+    run_more(&mut app, "settle\n");
+    let fog = *app.world().resource::<ChunkFog>();
+    // What the fog went by, if it didn't open out to the distant land.
+    let loaded = *app.world().resource::<defaria_client::fog::LoadedLand>();
+    let meshing = app
+        .world_mut()
+        .query_filtered::<(), (
+            With<defaria_client::far::FarTile>,
+            Without<defaria_client::far::FarPieces>,
+        )>()
+        .iter(app.world())
+        .count();
+    let mut far_lands = server(&mut app).query::<&defaria_server::far::FarLand>();
+    let server = server(&mut app);
+    let far: Vec<(bool, u8)> = far_lands
+        .iter(server)
+        .map(|far| (far.done(), far.levels()))
+        .collect();
+    let why = format!("{fog:?}, {loaded:?}, {meshing} tiles not drawn yet, server's {far:?}");
+    assert_eq!(fog.scale, 1.0, "{why}");
+    assert_eq!(fog.shape, FogShape::new(&settings), "{why}");
+}

@@ -145,6 +145,11 @@ pub struct Connection {
     /// What the client was last told of whether everything around it is
     /// loaded (see [`ServerMessage::Settled`]).
     settled: Option<Option<IVec3>>,
+    /// What the client was last told of how far out it has everything
+    /// (see [`ServerMessage::Loaded`]), and whether that may have changed
+    /// since: chunks were sent or dropped, or the player moved.
+    loaded: Option<(IVec3, f32, bool)>,
+    loaded_stale: bool,
     /// The chunk the player's range was last worked out around.
     center: Option<IVec3>,
     /// Chunks in range held back while the network is behind with the
@@ -171,6 +176,8 @@ impl Connection {
             mining: None,
             machine: None,
             settled: None,
+            loaded: None,
+            loaded_stale: true,
             center: None,
             waiting: Vec::new(),
             paused: false,
@@ -590,7 +597,9 @@ fn send_chunks(
                     .filter(|&coord| !streamed.player_reaches(reach, center, coord, margin)),
             );
         }
+        connection.loaded_stale |= moved || streamed.banded();
         for coord in dropped {
+            connection.loaded_stale = true;
             if connection.sent.remove(&coord) {
                 send(connection, ServerMessage::Unload(ChunkCoord(coord)));
             }
@@ -644,6 +653,7 @@ fn send_chunks(
                 continue;
             };
             connection.sent.insert(coord);
+            connection.loaded_stale = true;
             fresh.insert(coord);
             send(
                 connection,
@@ -845,13 +855,38 @@ fn send_particles(
 /// frame a player joins or moves to another chunk, the status is still
 /// the one worked out before.
 pub(crate) fn send_status(
+    settings: Res<StreamingSettings>,
     status: Res<StreamingStatus>,
     chunks: Res<Chunks>,
     mut connections: Query<(&mut Connection, Option<&crate::far::FarLand>)>,
 ) {
     for (mut connection, far) in &mut connections {
+        // Distant land all sent around where the player is now, not
+        // where it was: the frame it jumps, that's still to be planned.
+        let far_done = connection
+            .center
+            .is_some_and(|center| far.is_none_or(|far| far.done_around(center.xz())));
+        if let Some(center) = connection.center
+            && (connection.loaded_stale
+                || connection.loaded.is_none_or(|(_, _, far)| far != far_done))
+        {
+            connection.loaded_stale = false;
+            let sent = &connection.sent;
+            let radius = chunks.player_complete(settings.reach(), center, |c| sent.contains(&c));
+            let loaded = (center, radius, far_done);
+            if connection.loaded != Some(loaded) {
+                connection.loaded = Some(loaded);
+                connection.send(ServerMessage::Loaded {
+                    around: center,
+                    radius,
+                    far: far_done,
+                });
+            }
+        }
         // Held back: chunks, or distant land still to go.
-        let held_back = !connection.waiting.is_empty() || far.is_some_and(|far| !far.done());
+        // (The same word on the distant land as `Loaded` gives, so the
+        // client is never settled before the fog can open out to it.)
+        let held_back = !connection.waiting.is_empty() || !far_done;
         let around = connection
             .center
             .filter(|&center| status.settled && !held_back && chunks.plans_around(center));

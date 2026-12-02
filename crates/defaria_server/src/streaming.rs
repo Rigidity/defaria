@@ -435,6 +435,40 @@ impl Chunks {
         window(reach, center, &self.bands)
     }
 
+    /// How far out from a player's loader in chunk `center` (with the
+    /// settings' `reach`) `has` every chunk it loads, in chunks sideways:
+    /// every chunk column nearer than this to `center`'s has all of them,
+    /// its land's included (a column whose land isn't known yet hasn't).
+    /// One more than the furthest column's distance when every one has.
+    pub fn player_complete(&self, reach: Reach, center: IVec3, has: impl Fn(IVec3) -> bool) -> f32 {
+        let radius = reach.radius.max(reach.surface);
+        let mut columns: Vec<IVec2> = (-radius..=radius)
+            .flat_map(|x| (-radius..=radius).map(move |z| IVec2::new(x, z)))
+            .filter(|&offset| within(offset, radius))
+            .collect();
+        columns.sort_by_key(|offset| offset.length_squared());
+        for offset in columns {
+            let column = center.xz() + offset;
+            let at = |y: i32| IVec3::new(column.x, y, column.y);
+            let distance = offset.as_vec2().length();
+            if reach.reaches(IVec3::new(offset.x, 0, offset.y), 0)
+                && !(-reach.below..=reach.above).all(|y| has(at(center.y + y)))
+            {
+                return distance;
+            }
+            if reach.surface > 0 && within(offset, reach.surface) {
+                match self.bands.levels(column) {
+                    None => return distance,
+                    Some(Some((low, high))) if !(low..=high).all(|y| has(at(y))) => {
+                        return distance;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        radius as f32 + 1.0
+    }
+
     /// Whether `chunk` is loaded, loading, or loaded and waiting to spawn.
     fn has(&self, chunk: IVec3) -> bool {
         self.loaded.contains_key(&chunk)
@@ -1146,6 +1180,37 @@ mod tests {
             .get(ChunkCoord(coord))
             .unwrap();
         app.world().get::<ChunkLight>(entity).unwrap().clone()
+    }
+
+    /// How far out a player has everything: up to the nearest column
+    /// missing a chunk of its box, or whose land isn't known yet.
+    #[test]
+    fn how_far_a_player_has_everything() {
+        let chunks = Chunks::default();
+        let reach = Reach {
+            radius: 3,
+            above: 1,
+            below: 1,
+            surface: 0,
+        };
+        let center = IVec3::new(10, -4, 2);
+        let all: HashSet<IVec3> = reach.window(center).collect();
+        assert_eq!(
+            chunks.player_complete(reach, center, |c| all.contains(&c)),
+            4.0
+        );
+        let gap = center + IVec3::new(-2, 1, 0);
+        assert_eq!(
+            chunks.player_complete(reach, center, |c| c != gap && all.contains(&c)),
+            2.0
+        );
+        assert_eq!(chunks.player_complete(reach, center, |_| false), 0.0);
+        // The land's columns: none known yet, so nothing is there for sure.
+        let land = Reach {
+            surface: 5,
+            ..reach
+        };
+        assert_eq!(chunks.player_complete(land, center, |_| true), 0.0);
     }
 
     /// Sideways a circle, and up and down the set number of chunks, around

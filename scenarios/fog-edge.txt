@@ -1,0 +1,26 @@
+# The fog hides the edge of what's drawn: right after a jump it closes in
+# on the camera, opens as the land comes (nearest first), and once it's
+# all there stays put while flying on, so nothing pops in where it can
+# be seen. Without distant land (the default) the fog hides the edge of
+# the loaded chunks; `--far 3` adds distant land, which the fog opens out
+# to once it has come.
+# Run: cargo headless scenarios/fog-edge.txt
+camera 64 56 92 -60 -20            # the start, looking east
+settle
+screenshot target/scenarios/fog-edge/0-start.png
+wait 1
+camera 1700 40 -230 45 20          # a jump to the foothills, looking up at the mountains
+wait 5
+screenshot target/scenarios/fog-edge/1-just-after-the-jump.png
+inspect ChunkFog
+wait 40
+screenshot target/scenarios/fog-edge/2-opening.png
+inspect ChunkFog
+settle
+screenshot target/scenarios/fog-edge/3-open.png
+wait 1
+hold MouseLeft 1                   # lock the cursor
+hold Space 60                      # up over the hills
+hold KeyW 240                      # four seconds toward the mountains
+screenshot target/scenarios/fog-edge/4-flying.png
+inspect ChunkFog
