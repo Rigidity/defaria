@@ -37,7 +37,7 @@ fn dropped(app: &mut App) -> Vec<(Vec3, u32)> {
 
 /// On a stone floor at y 45, the camera above it.
 const SETUP: &str = "\
-camera 8.5 47.62 8.5 0 0
+camera 8.5 47.56 8.5 0 0
 settle
 fill 0 45 0 16 45 16 stone
 fill 0 46 0 16 52 16 air

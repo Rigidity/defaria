@@ -91,10 +91,10 @@ pub struct MoveTuning {
 pub struct ViewTuning {
     /// Steps a block walked: a sway left and right is two steps.
     pub steps_per_block: f64,
-    /// How far the view sways to each side, and dips each step, in
+    /// How far the view sways to each side, and lifts at each step, in
     /// blocks, at full sway.
     pub bob_side: f64,
-    pub bob_dip: f64,
+    pub bob_lift: f64,
     /// How far it rolls and nods each step, in degrees, at full sway.
     pub bob_roll: f64,
     pub bob_nod: f64,
@@ -191,7 +191,7 @@ pub const FEEL: Feel = Feel {
     view: ViewTuning {
         steps_per_block: 0.55,
         bob_side: 0.04,
-        bob_dip: 0.05,
+        bob_lift: 0.05,
         bob_roll: 0.4,
         bob_nod: 0.3,
         bob_response: 0.12,

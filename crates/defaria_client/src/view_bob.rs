@@ -5,9 +5,10 @@
 //!
 //! It counts distance walked in steps (`walked`, [`ViewTuning`]'s
 //! `steps_per_block`), and eases the sway's size towards how fast the
-//! player walks on the ground, full at walking speed. Each step the view
-//! dips and nods smoothly and rises again between steps, swaying to one
-//! side and rolling with it on one step and to the other on the next.
+//! player walks on the ground, full at walking speed. At each step the
+//! view lifts and nods down, smoothly, and it's level between steps,
+//! swaying to one side and rolling with it on one step and to the other
+//! on the next.
 //! Both are kept per physics step and drawn between steps like the
 //! player's position. Every number is in [`FEEL`]'s `view`.
 //!
@@ -76,13 +77,14 @@ impl ViewBob {
 /// The sway, `amount` big, `walked` along: a move and turn of what's
 /// seen, in view space, so the camera moves and turns the other way.
 pub fn sway(walked: f64, amount: f64) -> Transform {
-    // The phase runs backwards. Wrapped, as `walked` only grows. The dip
-    // and nod are cos², smooth through each step.
+    // The phase runs backwards. Wrapped, as `walked` only grows. The lift
+    // and nod are cos², smooth through each step. What's seen moves the
+    // other way: the view lifts, so the world dips.
     let phase = -walked.rem_euclid(2.0) * PI;
     let dip = phase.cos().powi(2) * amount;
     let offset = DVec3::new(
         phase.sin() * amount * VIEW.bob_side,
-        -dip * VIEW.bob_dip,
+        -dip * VIEW.bob_lift,
         0.0,
     );
     let roll = (phase.sin() * amount * VIEW.bob_roll).to_radians();
@@ -162,7 +164,7 @@ mod tests {
         assert_eq!(sway(3.7, 0.0), Transform::IDENTITY);
     }
 
-    /// At full sway the eyes bob up `bob_dip` at each whole step and are
+    /// At full sway the eyes bob up `bob_lift` at each whole step and are
     /// level between steps, where they sway `bob_side` to one side on one
     /// step and the other on the next.
     #[test]
@@ -173,7 +175,7 @@ mod tests {
         let next_step = sway(1.0, amount).translation;
         let mid_right = sway(1.5, amount).translation;
         for at in [step, next_step] {
-            assert!((at.y - VIEW.bob_dip as f32).abs() < 1e-4, "{at}");
+            assert!((at.y - VIEW.bob_lift as f32).abs() < 1e-4, "{at}");
             assert!(at.x.abs() < 1e-4, "{at}");
         }
         for mid in [mid_left, mid_right] {
