@@ -94,7 +94,10 @@ pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::GameSound;
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
-pub use sky::{MAX_DAY, MAX_MOONS, MAX_STARS, Moon, Sky, SkyBodies, SkyBody, SkyColors, Stars};
+pub use sky::{
+    MAX_DAY, MAX_MOONS, MAX_SKY_PLANETS, MAX_STARS, Moon, Sky, SkyBodies, SkyBody, SkyColors,
+    SkyPlanet, Stars,
+};
 pub use sound::{BlockSound, BlockSounds, MAX_PITCH, Sound};
 pub use stat::{Activity, AtNone, Food, Heals, StatKind};
 pub use state_name::StateName;

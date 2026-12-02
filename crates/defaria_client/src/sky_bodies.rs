@@ -1,7 +1,9 @@
 //! What's in the sky: the planet's star and moons, plain discs going
-//! round it by the time of day, and stars that turn with it and show
-//! as it darkens (`star`, `moons` and `stars` in a planet's `sky`; see
-//! "Days and the sky" in `docs/modding.md`).
+//! round it by the time of day, the world's other planets, going round
+//! as moons do and lit by the star from where it is, and stars that
+//! turn with it and show as it darkens (`star`, `moons`, `planets` and
+//! `stars` in a planet's `sky`; see "Days and the sky" in
+//! `docs/modding.md`).
 //!
 //! They hang far out around the local player, on a [`SkyDome`] that
 //! follows it, much further than any terrain is drawn, so the land is
@@ -10,8 +12,10 @@
 //! nearest: the [`InTheSky::Horizon`], an opaque skirt in the sky's
 //! colour below eye level that the rest set behind, since the land
 //! beyond the fog isn't drawn to hide them; the moons, each nearer than
-//! the one after it, so it passes in front; the star; and the stars,
-//! furthest of all.
+//! the one after it, so it passes in front; the star; the other planets,
+//! whose dark side is clear (blended by how lit each point is, so it
+//! shows the sky and stars behind, as a crescent moon does), the first
+//! nearest; and the stars, furthest of all.
 //!
 //! The stars are added to the colour behind them. They're cut into
 //! patches by direction, each sorted by its own middle, far out, so
@@ -32,7 +36,7 @@ use bevy::{
 
 use crate::{sky::SkyClock, weather::Clouds};
 use defaria_core::{
-    content::{Content, MAX_MOONS, SkyBodies, Stars},
+    content::{Content, MAX_MOONS, MAX_SKY_PLANETS, Sky, SkyBodies, Stars},
     player::LocalPlayer,
 };
 
@@ -44,6 +48,15 @@ pub const STAR_DISTANCE: f32 = 9_000.0;
 pub const MOON_STEP: f32 = 100.0;
 /// How far out the horizon's skirt is: nearer than the nearest moon.
 pub const HORIZON_DISTANCE: f32 = STAR_DISTANCE - MOON_STEP * (MAX_MOONS + 2) as f32;
+/// How far out the first of the other planets is, and how much further
+/// each after it: between the star and the stars.
+pub const PLANET_DISTANCE: f32 = STAR_DISTANCE + PLANET_STEP;
+/// How much further each of the other planets is than the one before.
+pub const PLANET_STEP: f32 = 50.0;
+const _: () = assert!(
+    PLANET_DISTANCE + PLANET_STEP * (MAX_SKY_PLANETS as f32) < STARS_DISTANCE,
+    "the planets are in front of the stars"
+);
 /// How many sides a disc, and the horizon, has round.
 const SIDES: u32 = 48;
 /// How many rings a disc, and the horizon, has from its middle out, so
@@ -58,6 +71,7 @@ pub struct SkyBodiesPlugin;
 impl Plugin for SkyBodiesPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<SkyDome>()
+            .register_type::<LitFrom>()
             .register_type::<InTheSky>()
             .init_resource::<DrawnSky>()
             .add_systems(Update, build_the_sky.run_if(resource_changed::<Content>))
@@ -70,6 +84,7 @@ impl Plugin for SkyBodiesPlugin {
                     color_the_horizon,
                     hide_underground,
                     cloud_the_discs,
+                    light_the_planets.after(turn_the_sky),
                 )
                     .before(TransformSystems::Propagate),
             );
@@ -102,17 +117,26 @@ pub struct SkyDome;
 /// One of the things in the sky.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
-#[require(Transform, Visibility, NoFrustumCulling)]
+#[require(Transform, Visibility, NoFrustumCulling, LitFrom)]
 pub enum InTheSky {
     /// The planet's star.
     Star,
     /// The planet's moon of this index in its `moons`.
     Moon(usize),
+    /// The other planet of this index in its sky's `planets`.
+    Planet(usize),
     /// All the stars: their patches are its children.
     Stars,
     /// What hides everything else below eye level.
     Horizon,
 }
+
+/// Which way the star lit a lit planet in the sky from when its colours
+/// were last worked out, in the disc's own frame (its middle +Z): it's
+/// coloured again only when that's moved.
+#[derive(Component, Reflect, Debug, Default, Clone, Copy)]
+#[reflect(Component)]
+pub struct LitFrom(pub Option<Vec3>);
 
 /// A patch of the stars.
 #[derive(Component, Reflect, Debug, Default)]
@@ -193,6 +217,20 @@ fn build_the_sky(
             ),
         );
     }
+    for (i, planet) in bodies.planets.iter().enumerate() {
+        let (mesh, material) = match planet.lit {
+            // Coloured by how lit each point is (`light_the_planets`).
+            true => (
+                planet_disc(planet_distance(i), planet.orbit.body.size / 2.0),
+                unlit(planet.orbit.body.color, AlphaMode::Blend),
+            ),
+            false => (
+                sphere_cap(planet_distance(i), planet.orbit.body.size / 2.0),
+                unlit(planet.orbit.body.color, AlphaMode::Opaque),
+            ),
+        };
+        hang(InTheSky::Planet(i), looks(mesh, material));
+    }
     let Some(stars) = bodies.stars else {
         return;
     };
@@ -266,6 +304,90 @@ fn sphere_cap(radius: f32, angle: f32) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_indices(Indices::U32(indices))
+}
+
+/// A [`sphere_cap`] with a colour at each vertex, all white: what
+/// [`light_the_planets`] makes as lit as the star leaves it.
+fn planet_disc(radius: f32, angle: f32) -> Mesh {
+    let mesh = sphere_cap(radius, angle);
+    let count = mesh.count_vertices();
+    mesh.with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; count])
+}
+
+/// How far across a lit planet's disc its rim is taken to be, for its
+/// light (see [`planet_light`]).
+const RIM: f32 = 0.97;
+
+/// How lit each vertex of a lit planet's disc ([`planet_disc`], `angle`
+/// its half width) is, as vertex colours (white, its alpha the light),
+/// with the star at `star` in the disc's own frame (its middle +Z, the
+/// viewer at the origin). Each point of the disc is the point of a ball
+/// that faces the viewer there, so the light falls on it as on a moon.
+fn planet_light(positions: &[[f32; 3]], angle: f32, star: Vec3) -> Vec<[f32; 4]> {
+    positions
+        .iter()
+        .map(|position| {
+            let point = Vec3::from(*position).normalize();
+            // How far across the disc, 0 in the middle to its edge, taken
+            // a little inside it: the rim's own normal is edge on, neither
+            // towards the star nor away, and would dim a full disc's rim
+            // and ring a new one's.
+            let across = (point.truncate().length() / angle.sin()).min(RIM);
+            let sideways = point.truncate().normalize_or_zero() * across;
+            let normal = Vec3::new(
+                sideways.x,
+                sideways.y,
+                -(1.0 - across * across).max(0.0).sqrt(),
+            );
+            [1.0, 1.0, 1.0, Sky::lit(star, normal)]
+        })
+        .collect()
+}
+
+/// Colours each lit planet's disc by how the star lights it from where
+/// it is, when that's moved by more than a little.
+fn light_the_planets(
+    content: Res<Content>,
+    clock: Res<SkyClock>,
+    mut planets: Query<(&InTheSky, &Transform, &Mesh3d, &mut LitFrom)>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+) {
+    let Some(planet) = content.planet() else {
+        return;
+    };
+    let sky = &planet.sky;
+    let star = sky.star_direction(clock.ticks_on(sky));
+    let Some(meshes) = meshes.as_deref_mut() else {
+        return;
+    };
+    for (body, transform, mesh, mut lit) in &mut planets {
+        let InTheSky::Planet(i) = *body else {
+            continue;
+        };
+        let Some(other) = sky.bodies.planets.get(i).filter(|other| other.lit) else {
+            continue;
+        };
+        let from = transform.rotation.inverse() * star;
+        if lit
+            .0
+            .is_some_and(|before| before.angle_between(from) < 0.002)
+        {
+            continue;
+        }
+        lit.0 = Some(from);
+        let Some(mut mesh) = meshes.get_mut(&mesh.0) else {
+            continue;
+        };
+        let Some(positions) = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|positions| positions.as_float3())
+            .map(<[_]>::to_vec)
+        else {
+            continue;
+        };
+        let colors = planet_light(&positions, other.orbit.body.size / 2.0, from);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    }
 }
 
 /// Every star as a small square facing the middle, [`STARS_DISTANCE`]
@@ -390,6 +512,11 @@ fn turn_the_sky(
                 .moons
                 .get(i)
                 .map(|moon| towards(sky.moon_direction(moon, ticks))),
+            InTheSky::Planet(i) => sky
+                .bodies
+                .planets
+                .get(i)
+                .map(|planet| towards(sky.moon_direction(&planet.orbit, ticks))),
             InTheSky::Stars => Some(Transform::from_rotation(
                 sky.turning(clock.time_of_day(sky)),
             )),
@@ -405,6 +532,11 @@ fn turn_the_sky(
 /// often the smaller and further, pass behind it.
 fn moon_distance(i: usize) -> f32 {
     STAR_DISTANCE - MOON_STEP * (MAX_MOONS - i) as f32
+}
+
+/// How far out the other planet `i` in the sky is: the first nearest.
+fn planet_distance(i: usize) -> f32 {
+    PLANET_DISTANCE + PLANET_STEP * i as f32
 }
 
 /// Turns a disc around +Z ([`sphere_cap`]) to `direction`.
@@ -481,17 +613,23 @@ fn cloud_the_discs(
     let rain = clouds.map_or(0.0, |clouds| clouds.rain);
     let alpha = ((1.0 - rain) * 255.0).round() / 255.0;
     for (body, material) in &discs {
-        let color = match *body {
-            InTheSky::Star => planet.sky.bodies.star.map(|star| star.color),
-            InTheSky::Moon(i) => planet.sky.bodies.moons.get(i).map(|moon| moon.body.color),
-            InTheSky::Stars | InTheSky::Horizon => None,
+        let bodies = &planet.sky.bodies;
+        let (color, lit) = match *body {
+            InTheSky::Star => (bodies.star.map(|star| star.color), false),
+            InTheSky::Moon(i) => (bodies.moons.get(i).map(|moon| moon.body.color), false),
+            InTheSky::Planet(i) => match bodies.planets.get(i) {
+                Some(other) => (Some(other.orbit.body.color), other.lit),
+                None => (None, false),
+            },
+            InTheSky::Stars | InTheSky::Horizon => (None, false),
         };
         let Some(color) = color else {
             continue;
         };
         // Opaque in a clear sky, so it hides the stars behind it; blended
-        // only while it's fading.
-        let alpha_mode = if alpha < 1.0 {
+        // only while it's fading. A lit planet is always blended, by how
+        // lit each point is.
+        let alpha_mode = if alpha < 1.0 || lit {
             AlphaMode::Blend
         } else {
             AlphaMode::Opaque
@@ -551,7 +689,7 @@ mod tests {
     }
     use bevy::{mesh::VertexAttributeValues, state::app::StatesPlugin};
     use defaria_core::{
-        content::{Moon, SkyBody, fixture},
+        content::{Moon, SkyBody, SkyPlanet, fixture},
         net::ServerMessage,
         network::TICKS_PER_SECOND,
     };
@@ -584,6 +722,15 @@ mod tests {
             ],
             stars: Some(stars(10)),
             tilt: 0.0,
+            planets: vec![SkyPlanet {
+                planet: "fixture:masses".into(),
+                orbit: Moon {
+                    body: disc(6.0),
+                    period: 1.0,
+                    phase: 0.5,
+                },
+                lit: true,
+            }],
         };
         content
     }
@@ -682,6 +829,7 @@ mod tests {
                 InTheSky::Horizon,
                 InTheSky::Moon(0),
                 InTheSky::Moon(1),
+                InTheSky::Planet(0),
                 InTheSky::Star,
                 InTheSky::Stars
             ]
@@ -741,6 +889,100 @@ mod tests {
         let sky = &app.world().resource::<Content>().planet().unwrap().sky;
         let expected = sky.moon_direction(&sky.bodies.moons[1], 5500.0);
         assert!(close(direction(&second), expected), "{second:?}");
+        // The other planet goes round opposite the star: rising in the
+        // east as it sets, and full, lit all over from behind the viewer.
+        let (planet, ..) = body(&mut app, InTheSky::Planet(0));
+        assert!(close(direction(&planet), Vec3::X), "{planet:?}");
+        app.update();
+        let lit = lit_share(&mut app);
+        assert!(lit > 0.99, "full: {lit}");
+        // One that keeps its own pace, half a day a trip: lit otherwise a
+        // quarter of a day on, and coloured only when it's moved.
+        let mut paced = content();
+        let planets = &mut paced.planets.first_mut().unwrap().sky.bodies.planets;
+        planets[0].orbit.period = 0.5;
+        app.insert_resource(paced);
+        app.update();
+        tell_the_time(&mut app, 4 * 2000);
+        app.update();
+        let before = lit_share(&mut app);
+        tell_the_time(&mut app, 4 * 2000 + 500);
+        app.update();
+        let after = lit_share(&mut app);
+        assert!((before - after).abs() > 0.3, "{before} then {after}");
+        set_lit_share(&mut app, 0.5);
+        app.update();
+        assert_eq!(lit_share(&mut app), 0.5, "not coloured again unmoved");
+        // A planet beside the star is new: dark all over.
+        let mut new = content();
+        let planets = &mut new.planets.first_mut().unwrap().sky.bodies.planets;
+        planets[0].orbit.phase = 0.0;
+        app.insert_resource(new);
+        app.update();
+        tell_the_time(&mut app, 3 * 2000 + 1000);
+        app.update();
+        let lit = lit_share(&mut app);
+        assert!(lit < 0.01, "new: {lit}");
+    }
+
+    /// How much of the other planet's disc is lit: its vertices' mean
+    /// alpha.
+    fn lit_share(app: &mut App) -> f32 {
+        let mut planets = app.world_mut().query::<(&InTheSky, &Mesh3d)>();
+        let handle = planets
+            .iter(app.world())
+            .find(|(kind, _)| **kind == InTheSky::Planet(0))
+            .map(|(_, mesh)| mesh.0.clone())
+            .unwrap();
+        let mesh = app.world().resource::<Assets<Mesh>>().get(&handle).unwrap();
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("no colours");
+        };
+        colors.iter().map(|color| color[3]).sum::<f32>() / colors.len() as f32
+    }
+
+    /// Sets every vertex of the other planet's disc to alpha `alpha`.
+    fn set_lit_share(app: &mut App, alpha: f32) {
+        let mut planets = app.world_mut().query::<(&InTheSky, &Mesh3d)>();
+        let handle = planets
+            .iter(app.world())
+            .find(|(kind, _)| **kind == InTheSky::Planet(0))
+            .map(|(_, mesh)| mesh.0.clone())
+            .unwrap();
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        let mut mesh = meshes.get_mut(&handle).unwrap();
+        let count = mesh.count_vertices();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0, 1.0, 1.0, alpha]; count]);
+    }
+
+    /// A planet's disc is lit as a ball facing the viewer would be: all
+    /// of it with the star behind the viewer, none with the star behind
+    /// it, and the half towards the star with the star to one side.
+    #[test]
+    fn a_planet_is_lit_from_the_star() {
+        let angle = 5_f32.to_radians();
+        let disc = planet_disc(PLANET_DISTANCE, angle);
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            disc.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("no positions");
+        };
+        let share = |star: Vec3| {
+            let colors = planet_light(positions, angle, star);
+            colors.iter().map(|color| color[3]).sum::<f32>() / colors.len() as f32
+        };
+        assert!(share(-Vec3::Z) > 0.99, "full");
+        assert!(share(Vec3::Z) < 0.01, "new");
+        let colors = planet_light(positions, angle, Vec3::X);
+        for (position, color) in positions.iter().zip(&colors) {
+            let x = position[0] / (PLANET_DISTANCE * angle.sin());
+            if x > 0.3 {
+                assert!(color[3] > 0.9, "{position:?} lit");
+            } else if x < -0.3 {
+                assert_eq!(color[3], 0.0, "{position:?} dark");
+            }
+        }
     }
 
     /// The stars turn with the sky, shine at night and hide by day.
@@ -849,13 +1091,15 @@ mod tests {
         assert!(patch_of(-Vec3::ONE.normalize()) < 6 * PATCHES_ACROSS * PATCHES_ACROSS);
     }
 
-    /// From the nearest: the horizon, the moons in order, the star and
-    /// the stars.
+    /// From the nearest: the horizon, the moons in order, the star, the
+    /// other planets in order and the stars.
     #[test]
     fn the_sky_is_layered() {
         let mut out = vec![HORIZON_DISTANCE];
         out.extend((0..MAX_MOONS).map(moon_distance));
-        out.extend([STAR_DISTANCE, STARS_DISTANCE]);
+        out.push(STAR_DISTANCE);
+        out.extend((0..MAX_SKY_PLANETS).map(planet_distance));
+        out.push(STARS_DISTANCE);
         assert!(out.windows(2).all(|pair| pair[0] < pair[1]), "{out:?}");
     }
 

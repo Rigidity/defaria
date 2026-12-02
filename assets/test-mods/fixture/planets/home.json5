@@ -19,6 +19,15 @@
     star: { color: "#fff4d0", size: 8 },
     moons: [{ color: "#d0d4e0", size: 4, period: 1, phase: 0.5 }],
     stars: { count: 500, color: "#ffffff", size: 0.4 },
+    // The test mods' other planets, each its own size and colour, at
+    // their own places round the sky from the star (`phase`, 0 beside
+    // it, 0.5 opposite), lit by it from there.
+    planets: [
+      { planet: "masses", color: "#b48ce6", size: 6, period: 1.02, phase: 0.13 },
+      { planet: "rugged", color: "#d27850", size: 3, period: 1.05, phase: 0.3 },
+      { planet: "pools", color: "#9cc4e8", size: 9, period: 1.01, phase: 0.6 },
+      { planet: "varied", color: "#e8e4c8", size: 2, period: 0.97, phase: 0.85, lit: false },
+    ],
   },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },

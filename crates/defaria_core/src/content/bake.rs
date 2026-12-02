@@ -629,10 +629,29 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         .find_map(|(field, id)| Some((field, id?)));
         match missing {
             Some((field, id)) => report(&def.file, Err(format!("`{field}`: no {field} `{id}`"))),
-            None => kept.push(planet),
+            None => kept.push((planet, def)),
         }
     }
-    content.planets = kept;
+    // The planets in each one's sky are the others that loaded. (One
+    // dropped for that leaves the others' skies as they are.)
+    let loaded: Vec<String> = kept.iter().map(|(planet, _)| planet.id.clone()).collect();
+    let mut shown = Vec::new();
+    for (planet, def) in kept {
+        let unknown = (planet.sky.bodies.planets.iter().enumerate())
+            .find(|(_, other)| !loaded.contains(&other.planet));
+        match unknown {
+            Some((i, other)) => report(
+                &def.file,
+                Err(format!(
+                    "`sky.planets` {}: `planet`: no planet `{}`",
+                    i + 1,
+                    other.planet
+                )),
+            ),
+            None => shown.push(planet),
+        }
+    }
+    content.planets = shown;
     content.cracks = content.planets_cracks();
     bake_quests(
         (defs.quests.iter()).map(|def| {
