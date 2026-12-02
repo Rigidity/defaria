@@ -4388,7 +4388,18 @@ player turns it on (#448): the setting (`settings.json5`'s
 the server for, which makes at most `StreamingSettings::far` (3 on a
 dedicated server, every level in single player) and says how many it
 sends (`ServerMessage::FarLevels`), and off it makes, sends and draws
-none, and the fog is as it was before. Measured at the
+none, and the fog is as it was before. Far water (#449) is flat at the
+sea's level at every level, its texture wraps every block of the world
+whatever the cells' size, and its sea bed is lit as deep as the cell's
+bottom, as the real bed is. Past the loaded land it turns opaque with
+distance (from 1.25 to 2 times the loaded land's reach, in the shader),
+drawn as deep water over nothing, since a sea bed of coarse cells seen
+through it showed as big pale steps; level 1 starts translucent, so it
+meets the loaded water without a seam. Far off, shallows and beaches'
+pale fringe go with it. The reach comes from the client's own streaming
+settings, which a remote server doesn't send (the fog assumes the same),
+so on a server loading less than the client's default, far water near
+the loaded edge stays translucent further out. Measured at the
 mountains' summit (`memory`, the same chunks loaded): 4187 tiles, 6975
 meshes, 10.4 million vertices and 229 MiB on the GPU beside the chunks'
 113 MiB; `scenarios/mountains.txt` against `--far 0` (as before it):

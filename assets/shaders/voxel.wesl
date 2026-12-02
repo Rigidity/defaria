@@ -33,7 +33,8 @@
 // animating needs no remeshing or uploads.
 //
 // Fluid faces take their texture coordinates from where they are, wrapping
-// every block (WRAPPED), and flowing ones (FLOWING) move their texture by a
+// every block (WRAPPED, at the mesh's scale: a block of the world, however
+// big its voxels), and flowing ones (FLOWING) move their texture by a
 // flow map: a flow vector at each vertex, which the mesher averages over
 // the voxels sharing the corner (see crates/defaria_client/src/meshing/scroll.rs), blended across
 // the face, so the flow runs on continuously from tile to tile. Two
@@ -59,7 +60,8 @@ struct DynamicLight {
 };
 
 struct Lighting {
-    // Sky light's linear colour at full strength.
+    // Sky light's linear colour at full strength; `w` how far out the
+    // loaded land reaches, in blocks (see FAR_WATER_FROM).
     sky: vec4<f32>,
     dynamic_count: u32,
     dynamic: array<DynamicLight, MAX_DYNAMIC_LIGHTS>,
@@ -163,8 +165,18 @@ const BACK_DEPTH_BIAS: f32 = 2e-5;
 // every block, and a flowing one's move.
 const WRAPS: u32 = 1u;
 const FLOWS: u32 = 2u;
+// A face of distant land (a mesh whose voxels are bigger than a block).
+const FAR: u32 = 4u;
 // Where a connected face's pieces start in its flags: 3 bits a quarter.
-const PIECES_SHIFT: u32 = 2u;
+const PIECES_SHIFT: u32 = 3u;
+// Distant land's water turns from translucent to opaque between these
+// many times the loaded land's reach (`lighting.sky.w`) from the camera:
+// its sea bed is too coarse to look like the real one through it (its
+// steps and shallows are cells 2 to 32 blocks across), so further out it's
+// drawn as deep water is, over nothing. Level 1's starts at the loaded
+// land's edge, so where it meets the loaded water it's as translucent.
+const FAR_WATER_FROM: f32 = 1.25;
+const FAR_WATER_TO: f32 = 2.0;
 // Seconds each of the flow map's two phases takes to push its sample along
 // and start again.
 const FLOW_CYCLE: f32 = 1.0;
@@ -246,7 +258,12 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     }
     out.world_position = world_position.xyz;
     out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);
-    out.uv = select(vec2<f32>(model.w, faces[face].v[corner]), uv_at(normal, position), wrapped);
+    // A fluid's texture wraps every block of the world, however big the
+    // mesh's voxels are (a tile of distant land's are 2 or more blocks).
+    // Its origin is a whole number of blocks, so the wrap lines up without
+    // it, and the numbers stay small.
+    let scale = length(world_from_local[0].xyz);
+    out.uv = select(vec2<f32>(model.w, faces[face].v[corner]), uv_at(normal, position * scale), wrapped);
     out.corner = corner_position(corner);
     out.light = unpack4x8unorm(field(words, LIGHT)) * MAX_LIGHT;
     out.light_twist = vec4<f32>(
@@ -259,7 +276,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.occlusion_twist = signed_field(words, AO_TWIST);
     // HEIGHT's bits hold the pieces on every face but a fluid's.
     let pieces = select(field(words, PIECES), 0u, wrapped);
-    let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u) | (pieces << PIECES_SHIFT);
+    let far = select(0u, FAR, scale > 1.5);
+    let flags = select(0u, WRAPS, wrapped) | select(0u, FLOWS, field(words, FLOWING) != 0u) | far | (pieces << PIECES_SHIFT);
     out.face = vec2<u32>(faces[face].texture, flags);
     let front = select(vec3<f32>(0.0), round(normal), field(words, LIT_FROM_FRONT) != 0u);
     let lit = mesh_position_local_to_world(world_from_local, vec4<f32>(voxel + 0.5 + front, 1.0));
@@ -515,6 +533,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let light = max(max(sky, brightness(block)), vec3<f32>(AMBIENT));
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);
-    let alpha = cut_out(texel.a);
-    return vec4<f32>(fogged(texel.rgb * light * ao, in.world_position), alpha);
+    var alpha = cut_out(texel.a);
+    var color = texel.rgb * light * ao;
+    let reach = lighting.sky.w;
+    if (in.face.y & (FAR | WRAPS)) == (FAR | WRAPS) && reach > 0.0 {
+        // Far water: deep water's colour, the surface over the dark under
+        // it, more and more opaque with distance (see FAR_WATER_FROM).
+        let away = length(in.world_position.xz - bevy_pbr::render::mesh_view_bindings::view.world_position.xz);
+        let opaque = smoothstep(FAR_WATER_FROM * reach, FAR_WATER_TO * reach, away);
+        color = color * mix(1.0, alpha, opaque);
+        alpha = mix(alpha, 1.0, opaque);
+    }
+    return vec4<f32>(fogged(color, in.world_position), alpha);
 }

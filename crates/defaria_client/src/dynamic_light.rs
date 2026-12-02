@@ -45,7 +45,8 @@ use defaria_core::{
     light::{LightTable, Lit, SkyLight},
     player::{EYE_HEIGHT, LocalPlayer, SIZE},
     replication::HandLight,
-    world::{Chunk, ChunkCoord, ChunkMap},
+    streaming::StreamingSettings,
+    world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
 
 pub struct DynamicLightPlugin;
@@ -286,6 +287,7 @@ fn update_lighting(
     mut kept: Local<Kept>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut materials: ResMut<Assets<VoxelMaterial>>,
+    settings: Option<Res<StreamingSettings>>,
 ) {
     let viewer = camera.iter().next().map_or(Vec3::ZERO, |t| t.translation());
     let drawn = nearest(
@@ -299,13 +301,18 @@ fn update_lighting(
         .iter()
         .map(|(entity, ..)| &kept.spreads[entity])
         .collect();
-    let uniform = lighting_uniform(
+    let mut uniform = lighting_uniform(
         sky.0,
         drawn
             .iter()
             .zip(&spreads)
             .map(|((_, light, position), spread)| (*light, *position, spread.reach.origin)),
     );
+    // Where the loaded land ends: distant land's water turns opaque past
+    // it (see `voxel.wesl`).
+    uniform.sky.w = settings.map_or(0.0, |settings| {
+        (settings.view_radius() * CHUNK_SIZE as i32) as f32
+    });
     // The detours, rebuilt only when the lights drawn or their reaches
     // change: uploading them is half a megabyte with every light drawn.
     let in_buffer: Vec<u64> = spreads.iter().map(|spread| spread.generation).collect();
