@@ -1,0 +1,27 @@
+# Creative breaks at once: a click breaks the block under the crosshair
+# on the frame it goes down, with no cracks, and holding on breaks the
+# next block behind it every fifth of a second (CREATIVE_REPEAT, 12
+# frames). Holding for 40 frames digs four blocks into a row of cobblestone,
+# which needs a pickaxe in survival. `inspect Mining` shows progress 0
+# throughout.
+# Run: cargo headless scenarios/creative-mining.txt
+mods test-mods                                  # the engine's test content
+wait 5
+fill 20 45 20 30 45 30 planks                   # a platform in the air
+fill 24 46 20 24 46 27 cobblestone              # a row of eight to dig into
+fill 23 47 20 25 47 27 stone                    # a roof over it, to see the tunnel
+camera 24.5 46.5 29.5 0 0                       # level with the row, facing it
+wait 2
+hold MouseLeft 1                                # lock the cursor; this click mines nothing
+wait 2
+screenshot target/scenarios/creative-mining/0-before.png
+wait 1
+press MouseLeft                                 # breaks the first at once
+wait 1
+inspect Mining
+screenshot target/scenarios/creative-mining/1-click.png
+wait 39                                         # three more, a fifth of a second apart
+release MouseLeft
+inspect Mining
+wait 1
+screenshot target/scenarios/creative-mining/2-held.png

@@ -1,5 +1,6 @@
 # Bits of a block fly off while it's mined and when it breaks, and a
-# block placed puffs.
+# block placed puffs. In survival, where mining takes time (creative
+# breaks at once, with no chips).
 mods test-mods
 camera 8.5 47.62 12.5 0 -30
 settle
@@ -8,7 +9,9 @@ fill 0 46 0 16 52 16 air
 fill 8 46 9 8 46 9 stone
 wait 5
 hold MouseLeft 1
-wait 2
+wait 1
+hold KeyC 1          # survival, standing on the floor
+wait 30
 press MouseLeft
 wait 30
 screenshot target/scenarios/particles/mining.png

@@ -7,7 +7,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 
 use defaria_core::effect::{BlockEffect, BlockEffectKind, HIT_INTERVAL};
-use defaria_core::mining::{BREAK_DELAY, Mining, MiningSystems, mining_rule};
+use defaria_core::mining::{BREAK_DELAY, CREATIVE_REPEAT, Mining, MiningSystems, mining_rule};
 
 use crate::{
     block_edit::{BlockEditSystems, DropRng},
@@ -108,7 +108,9 @@ fn mine(
     mut effects: MessageWriter<BlockEffect>,
 ) {
     for (player, eyes, mut mining, blows, carrier, hand) in &mut miners {
-        let creative = carrier.as_ref().is_none_or(|(_, mode)| mode.is_creative());
+        // A miner with no game mode (some tests' bare players) mines by
+        // survival's rules, giving nothing.
+        let creative = carrier.as_ref().is_some_and(|(_, mode)| mode.is_creative());
         // The hotbar names kinds of item: in hand is one the player has
         // (a creative player has everything).
         let held = hand
@@ -241,7 +243,11 @@ fn mine_one(
         }
         **mining = Mining {
             holding: true,
-            delay: BREAK_DELAY,
+            delay: if creative {
+                CREATIVE_REPEAT
+            } else {
+                BREAK_DELAY
+            },
             ..default()
         };
         Some(target)
@@ -777,23 +783,49 @@ mod tests {
         }
     }
 
-    /// A creative player mines what needs a tool at its usual pace, with
-    /// or without it.
+    /// A creative player breaks what it targets at once, even what needs
+    /// a tool it doesn't have, on the frame the button goes down; holding
+    /// on breaks the next block every [`CREATIVE_REPEAT`], no sooner.
     #[test]
-    fn creative_players_mine_without_tools() {
+    fn creative_players_break_at_once() {
         let cobble = block("cobblestone");
         let mut app = app();
-        let at_pos = IVec3::new(5, 1, 5);
-        set(&mut app, at_pos, cobble);
+        let (first, second, third) = (
+            IVec3::new(5, 1, 5),
+            IVec3::new(6, 1, 5),
+            IVec3::new(7, 1, 5),
+        );
+        set(&mut app, first, cobble);
+        set(&mut app, second, cobble);
+        set(&mut app, third, cobble);
         let player = defaria_core::player::tests::local(&mut app);
         app.world_mut()
             .entity_mut(player)
             .insert((Inventory::new(), GameMode::Creative));
         frame(&mut app, true);
-        for _ in 0..frames_to_break(cobble) {
+        assert_eq!(at(&mut app, first), BlockState::AIR, "broke on the click");
+        assert_eq!(at(&mut app, second), cobble);
+        assert_eq!(mining(&mut app).progress, 0.0, "no cracks in between");
+        let delay = (CREATIVE_REPEAT.as_secs_f32() / STEP).round() as usize;
+        for next in [second, third] {
+            for i in 1..delay {
+                frame(&mut app, false);
+                assert_eq!(at(&mut app, next), cobble, "broke at frame {i}");
+            }
             frame(&mut app, false);
+            assert_eq!(at(&mut app, next), BlockState::AIR);
         }
-        assert_eq!(at(&mut app, at_pos), BlockState::AIR);
+        // Nothing given: creative breaking takes nothing in.
+        assert_eq!(
+            app.world().get::<Inventory>(player).unwrap(),
+            &Inventory::new()
+        );
+        // Let go and click again: the next goes at once, without waiting.
+        set(&mut app, first, cobble);
+        release(&mut app);
+        frame(&mut app, false);
+        frame(&mut app, true);
+        assert_eq!(at(&mut app, first), BlockState::AIR);
     }
 
     /// In survival, a plant whose item doesn't fit breaks anyway, giving

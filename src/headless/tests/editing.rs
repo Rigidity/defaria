@@ -62,12 +62,14 @@ fn holding_the_locking_click_mines_nothing() {
 }
 
 /// Through the real game: the click that locks the cursor edits
-/// nothing, holding the next one breaks the block under the crosshair,
-/// and a right click puts the active block (stone) back.
+/// nothing, the next breaks the block under the crosshair at once (the
+/// test game plays in creative), and a right click puts the active block
+/// (stone) back.
 #[test]
 fn locking_click_edits_nothing_then_clicks_break_and_place() {
-    // Long enough to break the grass, but not the block under it too.
-    let hold = grass_frames() + 2;
+    // Held for less than the delay before the next block, so the block
+    // under the grass stays.
+    let hold = (defaria_core::mining::CREATIVE_REPEAT.as_secs_f32() * 60.0) as u32 / 2;
     let (mut app, top, below_before) = run_over_grass(&format!(
         "wait 2\n\
          hold MouseLeft 1  # lock the cursor\n\

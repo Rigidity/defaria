@@ -15,6 +15,9 @@ fn holding_left_click_cracks_the_block_in_the_game() {
     settle(&mut app);
     run_more(&mut app, "fill 40 120 40 40 120 40 stone\nwait 2");
     run_more(&mut app, "hold MouseLeft 1  # lock the cursor\nwait 1");
+    // In survival, which mines for a time (creative breaks at once): the
+    // player falls onto the stone and looks down at it.
+    run_more(&mut app, "hold KeyC 1\nwait 40");
     // About half way through breaking the stone.
     run_more(&mut app, "press MouseLeft\nwait 30");
     let (stage, at, visibility, points, _) = overlay(&mut app);

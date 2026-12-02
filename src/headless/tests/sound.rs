@@ -16,12 +16,20 @@ fn played(app: &App, id: &str) -> usize {
 /// server shows both to the client, which plays them.
 #[test]
 fn mining_a_block_sounds() {
-    // Glass in the air, the camera two blocks over it looking down.
-    let script = Script::parse("camera 40.5 123 40.5 0 -90\nwait 2").unwrap();
+    // Glass in the air, and a stone beside it to stand on, looking down
+    // at the glass.
+    let script = Script::parse("camera 40.5 122.62 41.5 0 -58\nwait 2").unwrap();
     let mut app = test_game(script);
     settle(&mut app);
-    run_more(&mut app, "fill 40 120 40 40 120 40 glass\nwait 2");
-    run_more(&mut app, "hold MouseLeft 1  # lock the cursor\nwait 5");
+    run_more(
+        &mut app,
+        "fill 40 120 40 40 120 40 glass\nfill 40 120 41 40 120 41 stone\nwait 2",
+    );
+    // In survival, which mines for a time (creative breaks at once).
+    run_more(
+        &mut app,
+        "hold MouseLeft 1  # lock the cursor\nwait 1\nhold KeyC 1\nwait 30",
+    );
     let before = played(&app, "fixture:stone");
     // A sixth of a second of mining (glass breaks in under a quarter):
     // the first blow.
