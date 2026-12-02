@@ -2,7 +2,7 @@
 # stone platform built in the air. Front row, west to east: a stair of
 # stone, planks, thatch and granite bricks facing each way, then one
 # hanging from its top half the same. Behind them two rings of stairs
-# turn corners as Minecraft's do: the left one faces out, its tall backs
+# turn corners: the left one faces out, its tall backs
 # a rim with inner corners; the right one faces in, a little pyramid with
 # outer corners. Behind those, a flight climbs to a landing.
 # The last view places stairs by hand: the first faces the way the

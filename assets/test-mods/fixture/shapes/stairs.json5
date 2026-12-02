@@ -1,7 +1,7 @@
 // Stairs: a slab with a step on it, facing the way you look as you place
 // them, so you walk up them going forward, and hanging from the block
 // above in the upper half of a block's side or under a ceiling. They turn
-// corners with the stairs around them, as Minecraft's do.
+// corners with the stairs around them.
 {
   name: "{block} Stairs",
   blocks: "#cuttable",

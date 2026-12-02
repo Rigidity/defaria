@@ -1,4 +1,4 @@
-//! Axis-aligned box physics against the voxel world, Minecraft-style.
+//! Axis-aligned box physics against the voxel world.
 //!
 //! A [`Body`] is a box that moves through the world's block shapes (each
 //! block state's collision boxes, see `content`). Moving one ([`move_box`])

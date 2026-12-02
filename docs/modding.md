@@ -1222,7 +1222,9 @@ properties: {
 
 ### Corners
 
-Stairs turn corners with the stairs around them, as Minecraft's do. A
+Stairs turn corners with the stairs around them: a stair with another
+across its back or front turns to meet it, making an inner or outer
+corner. A
 property with `corners` is set by the engine to how the block turns:
 
 ```json5
@@ -2788,7 +2790,7 @@ into floating masses and arches.
 #### `land`
 
 The ground's height in each column is the sum of a few noises, each
-mapped through a curve, as in Minecraft:
+mapped through a curve:
 
 ```json5
 shape: {

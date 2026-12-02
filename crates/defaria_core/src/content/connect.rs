@@ -71,7 +71,7 @@ const OUTER_LEFT: usize = 3;
 const OUTER_RIGHT: usize = 4;
 
 /// A block's `corners` property: the engine sets it from the blocks
-/// around with the same rule, as Minecraft's stairs turn corners.
+/// around with the same rule, as stairs turn corners.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Corners {
     /// The rule's name, as `mod:name`: blocks with the same rule turn
@@ -175,7 +175,7 @@ impl Content {
 
     /// The corner `state` (which turns corners by `corners`) makes with
     /// the blocks around it, as an index into [`CORNERS`], or `None` if a
-    /// block it needs to see isn't loaded. As Minecraft's stairs: a stair
+    /// block it needs to see isn't loaded. The rule: a stair
     /// facing the way its tall back is, with a stair across its back
     /// facing across it, turns an outer corner toward that one; with one
     /// in front of it facing across it, an inner corner. Only stairs of
@@ -672,7 +672,7 @@ mod tests {
         shape.clone()
     }
 
-    /// Stairs turn corners as Minecraft's do: with a stair across their
+    /// Stairs turn corners with a stair across their
     /// back facing across them, an outer corner toward that stair's
     /// facing; with one in front facing across, an inner corner. Only
     /// stairs in the same half count, and not where the stair beside
