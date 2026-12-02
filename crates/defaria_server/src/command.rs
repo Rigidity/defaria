@@ -260,11 +260,12 @@ fn execute(
                 .run_system_cached_with(scene::fill, (min, max, block))
                 .map_err(|error| error.to_string())??;
             let took = start.elapsed();
-            let mut text = format!("filled {set} voxels");
+            let mut text = format!("filled {set} voxel{}", if set == 1 { "" } else { "s" });
             if unsupported > 0 {
                 text += &format!(
-                    "; {unsupported} of them have nothing to rest on and break, \
-                     unless a fill in the same tick gives them something"
+                    "; {unsupported} of them {} nothing to rest on and break, \
+                     unless a fill in the same tick gives them something",
+                    if unsupported == 1 { "has" } else { "have" }
                 );
             }
             return Ok(CommandReply {

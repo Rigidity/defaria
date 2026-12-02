@@ -136,7 +136,9 @@ pub(super) fn fill(
         VoxelBlock::Halves(_) => false,
     };
     let mut set = 0;
-    let mut unsupported = 0;
+    // Checked once the whole box is set: what one rests on may be set
+    // after it.
+    let mut to_check = Vec::new();
     for x in min.x..=max.x {
         for y in min.y..=max.y {
             for z in min.z..=max.z {
@@ -151,15 +153,16 @@ pub(super) fn fill(
                 }
                 if before.is_some() && now(&voxels) != before {
                     set += 1;
-                    if needs_support
-                        && crate::support::unsupported(&content, &voxels, pos).is_some()
-                    {
-                        unsupported += 1;
+                    if needs_support {
+                        to_check.push(pos);
                     }
                 }
             }
         }
     }
+    let unsupported = (to_check.into_iter())
+        .filter(|&pos| crate::support::unsupported(&content, &voxels, pos).is_some())
+        .count();
     Ok((set, unsupported))
 }
 

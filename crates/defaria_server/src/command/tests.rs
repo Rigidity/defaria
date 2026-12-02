@@ -310,4 +310,22 @@ fn a_fill_says_when_what_it_put_has_nothing_to_rest_on() {
     assert_eq!(wires.filled.unwrap().unsupported, 0);
     assert_eq!(wires.text, "filled 16 voxels");
     assert_eq!(network_at(&app, on), Some(16));
+
+    // Wires on a ceiling, two deep: each lower one is put where stone is
+    // still above it, which the same fill then replaces with a wire
+    // (which gives nothing to rest on): those count as unsupported too.
+    fill(&mut app, "fill 0 52 8 15 52 8 stone");
+    fill(&mut app, "fill 0 50 8 15 51 8 stone");
+    let ceiling = fill(&mut app, "fill 0 50 8 15 51 8 wire[on=up]");
+    assert_eq!(ceiling.filled.unwrap().unsupported, 16, "{}", ceiling.text);
+    assert_eq!(network_at(&app, IVec3::new(4, 51, 8)), Some(16));
+    assert_eq!(network_at(&app, IVec3::new(4, 50, 8)), None);
+    // And one alone says so in the singular.
+    let one = fill(&mut app, "fill 4 48 12 4 48 12 wire");
+    assert!(
+        one.text
+            .starts_with("filled 1 voxel; 1 of them has nothing to rest on"),
+        "{}",
+        one.text
+    );
 }

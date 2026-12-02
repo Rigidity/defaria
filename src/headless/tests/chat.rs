@@ -83,7 +83,7 @@ fn the_chat_line_opens_types_and_sends() {
     let said = lines(&app);
     assert_eq!(
         said.last().map(|line| line.text.as_str()),
-        Some("filled 1 voxels")
+        Some("filled 1 voxel")
     );
     // E typed into the field didn't open the inventory.
     let inventories = app
