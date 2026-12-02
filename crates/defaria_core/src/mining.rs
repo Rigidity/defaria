@@ -8,8 +8,10 @@
 //!   that suits it, which mines it [its speed](crate::content::ToolStats)
 //!   times faster, and a level it needs. A block that needs a tool takes
 //!   [`UNSUITED`] times as long without one of its kind and level, and
-//!   gives nothing (in survival: creative players mine it at its usual
-//!   pace).
+//!   gives nothing.
+//! - Creative players break any block at once, with or without a tool:
+//!   a click breaks the target, and holding on breaks the next every
+//!   [`CREATIVE_REPEAT`].
 //! - Releasing the button, looking at another block, the block changing
 //!   (say, to another state), unlocking the cursor or opening a screen
 //!   starts over.
@@ -37,6 +39,12 @@ pub const SECONDS_PER_HARDNESS: f32 = 0.75;
 /// How long after a block breaks holding on starts on the next one.
 pub const BREAK_DELAY: Duration = Duration::from_millis(250);
 
+/// How often holding the button breaks the next block in creative,
+/// where blocks break at once. Short enough to clear a wall quickly,
+/// long enough that a quick click breaks one block, not two. Tuned by
+/// feel; retune after a playtest.
+pub const CREATIVE_REPEAT: Duration = Duration::from_millis(200);
+
 /// How many times as long a block that needs a tool takes to mine
 /// without it.
 pub const UNSUITED: f32 = 3.0;
@@ -57,13 +65,20 @@ pub struct MiningRule {
 
 /// How mining `state` goes with `held` in hand: faster with a tool of the
 /// kind it names, and, if it needs a level, slow and giving nothing
-/// without a tool of that kind and level, unless `creative`.
+/// without a tool of that kind and level. A `creative` player breaks
+/// anything at once.
 pub fn mining_rule(
     content: &Content,
     state: BlockState,
     held: Option<ItemState>,
     creative: bool,
 ) -> MiningRule {
+    if creative {
+        return MiningRule {
+            seconds: 0.0,
+            drops: true,
+        };
+    }
     let seconds = break_time(content.state(state).hardness);
     let Some(wants) = content.block_of(state).tool.as_ref() else {
         return MiningRule {
@@ -80,10 +95,6 @@ pub fn mining_rule(
             drops: true,
         },
         (_, None) => MiningRule {
-            seconds,
-            drops: true,
-        },
-        (_, Some(_)) if creative => MiningRule {
             seconds,
             drops: true,
         },
@@ -111,7 +122,7 @@ pub struct Mining {
     pub target: Option<(IVec3, BlockState)>,
     /// From 0 when mining starts to 1 when the block breaks.
     pub progress: f32,
-    /// What's left of [`BREAK_DELAY`].
+    /// What's left of [`BREAK_DELAY`] (or [`CREATIVE_REPEAT`]).
     pub delay: Duration,
     /// How long the target has been mined; `progress` is this over its
     /// break time.
@@ -183,14 +194,16 @@ mod tests {
         assert_eq!(rule(cobble, None), slow);
         assert_eq!(rule(cobble, Some(axe())), slow);
         assert_eq!(rule(cobble, Some(pickaxe("copper"))), slow, "level 0");
-        // Creative players aren't held up.
-        assert_eq!(
-            mining_rule(content, cobble, None, true),
-            MiningRule {
-                seconds: base,
-                drops: true
-            }
-        );
+        // Creative players break anything at once, with anything.
+        for held in [None, Some(axe()), Some(pickaxe("iron"))] {
+            assert_eq!(
+                mining_rule(content, cobble, held, true),
+                MiningRule {
+                    seconds: 0.0,
+                    drops: true
+                }
+            );
+        }
 
         let log = block("log");
         let base = break_time(content.state(log).hardness);
