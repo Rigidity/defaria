@@ -1263,6 +1263,7 @@ mod tests {
             noclip: false,
             sneaking: false,
             sprinting: false,
+            swimming: false,
             eye_height: EYE_HEIGHT,
         };
         client.send(ClientMessage::Inputs {
@@ -1315,6 +1316,7 @@ mod tests {
             noclip: false,
             sneaking: false,
             sprinting: false,
+            swimming: false,
             eye_height: EYE_HEIGHT,
         };
         client.send(ClientMessage::Inputs {
@@ -1361,6 +1363,7 @@ mod tests {
             noclip: false,
             sneaking: false,
             sprinting: false,
+            swimming: false,
             eye_height: EYE_HEIGHT,
         };
         let inputs = [

@@ -1,36 +1,49 @@
-# Swimming in a pool built in the air, six blocks deep, with its surface
-# level with the stone around it. Underwater the view is fogged blue and
-# the surface shows from below. The player sinks slowly, swims up with
-# Space, floats at the surface, and swims out onto the side.
+# Swimming, in survival: a glass tank in the air, water six deep, split
+# by a stone wall with a gap a block high at the bottom. Idle, the
+# player sinks slowly (`inspect Body`: velocity -0.45, water's half of
+# the 0.9 sink); Space swims up to the surface; Shift dives to the
+# bottom; W with F sprint-swims, lying flat (`inspect Player`:
+# swimming, eye_height easing to 0.5), through the gap and out the far
+# side, where letting go stands the player up again.
 # Run: cargo headless scenarios/swimming.txt
-mods test-mods                                            # the engine's test content
-camera 27 60 40 0 -30
+mods test-mods                                  # the engine's test content
+camera 35.5 43.62 41.5 0 -10                    # in the water, facing the wall (north)
 settle
-fill 19 40 19 35 46 35 stone
-fill 20 41 20 34 46 34 water
-fill 19 47 19 35 47 35 air
+fill 29 39 29 41 47 45 glass                    # the tank,
+fill 30 40 30 40 47 44 air                      # open at the top,
+fill 30 40 30 40 45 44 water                    # water to 46,
+fill 30 40 36 40 45 36 stone                    # a wall across it,
+fill 35 40 36 35 40 36 water                    # with a gap at the bottom
+wait 2
+hold MouseLeft 1                                # lock the cursor
 wait 1
-screenshot target/scenarios/swimming/0-pool.png
+hold KeyC 1                                     # survival: swimming, not flying
+wait 60
+inspect Body                                    # sinking slowly
+screenshot target/scenarios/swimming/0-sinking.png
 wait 1
-# Into the water, eyes three blocks under, and stop flying.
-camera 27 44 27 0 0
-hold Space 2
-wait 3
-hold Space 2
-wait 30
-screenshot target/scenarios/swimming/1-underwater.png
+hold Space 180                                  # up to the surface
+wait 1
+inspect Body
+screenshot target/scenarios/swimming/1-surface.png
+wait 1
+hold ShiftLeft 200                              # dive to the bottom
+wait 1
+inspect Body
+mouse 0 60                                      # look a little lower, at the gap
+wait 2
+screenshot target/scenarios/swimming/2-bottom.png
+wait 1
+press KeyW
+press KeyF                                      # sprint-swim at the gap
+wait 70
 inspect Player
 inspect Body
-# Swim up and float.
-press Space
-wait 240
-inspect Body
-screenshot target/scenarios/swimming/3-floating.png
-# Swim north and out onto the side.
-press KeyW
-wait 170
+screenshot target/scenarios/swimming/3-in-the-gap.png
+wait 60
+release KeyF
 release KeyW
-release Space
-wait 30
+wait 40
+inspect Player                                  # through, and standing again
 inspect Body
-screenshot target/scenarios/swimming/4-out.png
+screenshot target/scenarios/swimming/4-through.png

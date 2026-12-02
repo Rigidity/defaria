@@ -809,6 +809,7 @@ mod tests {
             noclip: false,
             sneaking: false,
             sprinting: true,
+            swimming: false,
             eye_height: 1.5,
         };
         let pose = Pose {
@@ -818,6 +819,7 @@ mod tests {
                 pitch: -0.5,
             },
             crouched: true,
+            swimming: true,
         };
         let mut inventory = Inventory::new();
         inventory.add(fixture(), ItemStack::new(stone, 12));

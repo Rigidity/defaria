@@ -84,6 +84,7 @@ pub(super) fn send_entities(
                     feet,
                     look: look.copied().unwrap_or_default(),
                     crouched: player.is_some_and(|player| player.sneaking),
+                    swimming: player.is_some_and(|player| player.swimming),
                 };
                 Shown {
                     id: entity.to_bits(),

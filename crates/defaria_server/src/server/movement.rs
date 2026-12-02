@@ -725,6 +725,7 @@ mod tests {
                 noclip: false,
                 sneaking: false,
                 sprinting: false,
+                swimming: false,
                 eye_height: player::EYE_HEIGHT,
             }),
             ..plain(over + 5)
