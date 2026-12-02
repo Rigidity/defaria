@@ -1172,6 +1172,75 @@ mod tests {
         assert!(missing.is_empty(), "never sent: {missing:?}");
     }
 
+    /// A joining player's client is told which chunks are under the land:
+    /// on the chunk, or once the land around it is known if it came first
+    /// (the box loads before the land's bands do). Once it's settled, the
+    /// chunks told so are exactly those under the land.
+    #[test]
+    fn clients_are_told_which_chunks_are_under_the_land() {
+        use crate::streaming::Chunks;
+        use defaria_core::streaming::StreamingSettings;
+        let settings = StreamingSettings {
+            radius: 2,
+            above: 1,
+            below: 4,
+            surface: 4,
+            ..default()
+        };
+        let mut app = world_app(fixture().clone())
+            .plugins((
+                ServerNetPlugin,
+                BlockEntityPlugin,
+                InventoryPlugin,
+                HotbarPlugin,
+                GameModePlugin,
+                MiningPlugin,
+                UseActionPlugin,
+            ))
+            .resource(settings)
+            .build();
+        let (mut client, server) = link();
+        app.world_mut().resource_mut::<Incoming>().0.push(Joining {
+            id: PlayerId([1; 32]),
+            name: "Tester".into(),
+            link: server,
+            in_process: false,
+        });
+        let sent = until(&mut app, &mut client, |message| {
+            matches!(message, ServerMessage::Settled(Some(_)))
+        });
+        let mut chunks = HashSet::new();
+        let mut told = HashSet::new();
+        let mut later = 0;
+        for message in &sent {
+            match message {
+                ServerMessage::Chunk {
+                    coord,
+                    under_the_land,
+                    ..
+                } => {
+                    chunks.insert(coord.0);
+                    if *under_the_land {
+                        told.insert(coord.0);
+                    }
+                }
+                ServerMessage::UnderTheLand(coord) => {
+                    assert!(chunks.contains(&coord.0), "told before it came: {coord:?}");
+                    told.insert(coord.0);
+                    later += 1;
+                }
+                _ => {}
+            }
+        }
+        let streamed = app.world().resource::<Chunks>();
+        let under: HashSet<IVec3> = (chunks.iter().copied())
+            .filter(|&coord| streamed.under_the_land(coord) == Some(true))
+            .collect();
+        assert!(!under.is_empty(), "the box reaches under the land");
+        assert!(later > 0, "some came before the land around them was known");
+        assert_eq!(told, under);
+    }
+
     /// Updates the app until the client is sent a message `done` says is
     /// the one, and returns everything sent up to it.
     fn until(
