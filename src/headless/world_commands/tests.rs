@@ -839,3 +839,45 @@ fn camera_resets_sneaking_eyes_and_the_sway() {
     let bob = *world.query::<&ViewBob>().single(world).unwrap();
     assert_eq!(bob.amount, 0.0, "{bob:?}");
 }
+
+/// Each `camera` turns the view, not only the first: after each, the
+/// drawn eye view faces its way, and the server's player looks it.
+#[test]
+fn each_camera_turns_the_view() {
+    use defaria_core::player::{Look, Player};
+    let mut app = crate::headless::test_game(Script::parse("wait 2").unwrap());
+    crate::headless::settle(&mut app);
+    for (yaw, pitch) in [
+        (0.0f32, 80.0f32),
+        (180.0, -30.0),
+        (90.0, 0.0),
+        (270.0, 35.0),
+    ] {
+        run_more(
+            &mut app,
+            &format!("camera 64 50 92 {yaw} {pitch}\nwait 20\n"),
+        );
+        let look = Look {
+            yaw: yaw.to_radians(),
+            pitch: pitch.to_radians(),
+        };
+        let want = look.yaw_rotation() * look.pitch_rotation() * Vec3::NEG_Z;
+        let drawn = {
+            let world = app.world_mut();
+            let mut views = world.query_filtered::<&GlobalTransform, With<Camera>>();
+            views.single(world).unwrap().forward()
+        };
+        assert!(
+            drawn.dot(want) > 0.9999,
+            "camera {yaw} {pitch}: drawn facing {drawn}, not {want}"
+        );
+        let world = server(&mut app);
+        let mut looks = world.query_filtered::<&Look, With<Player>>();
+        let server_look = *looks.single(world).unwrap();
+        assert!(
+            (server_look.yaw - look.yaw).abs() < 1e-5
+                && (server_look.pitch - look.pitch).abs() < 1e-5,
+            "camera {yaw} {pitch}: the server's player looks {server_look:?}"
+        );
+    }
+}
