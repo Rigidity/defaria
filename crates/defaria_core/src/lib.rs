@@ -19,6 +19,7 @@ pub mod chat;
 pub mod content;
 pub mod crafting;
 pub mod day;
+pub mod dropped_item;
 pub mod durability;
 pub mod effect;
 pub mod far;

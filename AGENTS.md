@@ -819,9 +819,14 @@ relative path.
   stats it names.
 - Dropped items: `crates/defaria_server/src/dropped_item.rs`, items
   lying in the world as replicated entities with a `Body`: they fall,
-  merge with their kind nearby, are picked up by players near them, go
-  after `LIFETIME`, and are saved with their chunk (the chunk's
-  `SavedEntities`, written in `BeforeChunkSave`). Q throws one of the
+  merge with their kind nearby, are picked up by right clicking them
+  (the first step of a use, `UseStep::PickUp`; which item the crosshair
+  is on is `defaria_core::dropped_item::targeted_item`, and
+  `crates/defaria_client/src/item_target.rs` outlines it), go after
+  `LIFETIME`, and are saved with their chunk (the chunk's
+  `SavedEntities`, written in `BeforeChunkSave`). Clients draw them
+  lying flat, a block as a small model and an item as its tile extruded
+  (`replication`, with `hand::mesh`). Q throws one of the
   item in hand (`crates/defaria_client/src/input/dropping.rs`), Ctrl+Q
   the stack, and dragging an entry out of the inventory screen's panel
   throws it (`ClientMessage::Drop`).

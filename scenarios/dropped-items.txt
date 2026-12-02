@@ -1,5 +1,10 @@
-# Dropped items lying on a floor, drawn as their icons, small and
-# turning; one thrown with Q.
+# Dropped items lying on a floor: lamps and stone as small blocks, a
+# pickaxe as its tile extruded, lying flat, each turned its own way; one
+# thrown with Q. The crosshair on an item outlines it (thin for a flat
+# one), with the block behind, which left click would mine; right click
+# picks it up (`inspect DroppedItem` shows one fewer), rather than
+# placing the block in hand. One lying in a tuft is found through it.
+# Walking onto one leaves it lying.
 mods test-mods
 camera 8.5 47.62 12.5 0 -20
 settle
@@ -9,7 +14,10 @@ drop 6.5 46 8.5 lamp 3
 drop 8.5 46 8.5 stone
 drop 10.5 47 8.5 pickaxe
 wait 30
+hold MouseLeft 1                    # lock the cursor, looking at nothing
+wait 2
 screenshot target/scenarios/dropped-items/lying.png
+wait 1
 hotbar 1 lamp
 wait 2
 hold KeyQ 1
@@ -17,7 +25,32 @@ wait 10
 screenshot target/scenarios/dropped-items/thrown.png
 wait 60
 inspect DroppedItem
+camera 8.5 47.62 10.0 0 -46         # beside the stone, the crosshair on it
+wait 5
+screenshot target/scenarios/dropped-items/targeted.png
+wait 1
+hold MouseRight 1                   # picks it up
+wait 5
+inspect DroppedItem
+screenshot target/scenarios/dropped-items/picked-up.png
+wait 1
+camera 10.5 47.62 10.0 0 -46        # at the pickaxe: a thin outline
+wait 5
+screenshot target/scenarios/dropped-items/flat-targeted.png
+wait 1
+fill 6 45 6 6 45 6 soil            # soil, a tuft on it,
+fill 6 46 6 6 46 6 tuft            # and a stone dropped into it
+drop 6.5 46 6.5 stone
+wait 20
+camera 6.5 47.62 8.0 0 -46
+wait 5
+screenshot target/scenarios/dropped-items/in-a-tuft.png
+wait 1
+hold MouseRight 1                   # picked up through the tuft
+wait 5
+inspect DroppedItem
 # Lit as blocks are: dim at night.
+camera 8.5 47.62 12.5 0 -20
 time set midnight
 wait 5
 screenshot target/scenarios/dropped-items/night.png

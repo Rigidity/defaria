@@ -1,7 +1,9 @@
 //! The crosshair in the middle of the screen (hidden while a screen is
 //! open), and an outline around the block it targets (see `block_edit`):
 //! around its shape as one, even where it's made of several boxes (see
-//! `outline`).
+//! `outline`). A dropped item in front of it is outlined too
+//! (`item_target`): right click takes the item, left click still mines
+//! the block.
 
 mod outline;
 

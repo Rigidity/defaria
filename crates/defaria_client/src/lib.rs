@@ -21,6 +21,7 @@ pub mod hand;
 pub mod hotbar_ui;
 pub mod input;
 pub mod inventory_screen;
+pub mod item_target;
 pub mod lighting;
 pub mod machine_screen;
 pub mod menu;

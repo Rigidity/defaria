@@ -400,7 +400,7 @@ pub(super) fn drop_items(
         vec![ItemStack::new(item, count)]
     };
     for stack in stacks {
-        crate::dropped_item::drop_item(&mut commands, stack, at.as_dvec3(), default(), 0.0);
+        crate::dropped_item::drop_item(&mut commands, stack, at.as_dvec3(), default());
     }
     Ok(())
 }

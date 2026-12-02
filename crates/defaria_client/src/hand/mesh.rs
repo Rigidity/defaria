@@ -17,13 +17,15 @@
 
 use bevy::{
     asset::RenderAssetUsages,
+    image::{ImageSampler, ImageSamplerDescriptor},
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
 use crate::block_texture::TILE_SIZE;
 use crate::ui::icon::raster::shade;
-use defaria_core::content::BakedFace;
+use defaria_core::content::{BakedFace, Content, ItemState};
 
 /// A mesh and the texture it samples: `width` by `height` sRGB RGBA8
 /// pixels, rows top first.
@@ -33,6 +35,40 @@ pub struct Textured {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+}
+
+impl Textured {
+    /// The texture, sampled nearest so its pixels stay crisp.
+    pub fn image(&self) -> Image {
+        let mut image = Image::new(
+            Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            self.pixels.clone(),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::nearest());
+        image
+    }
+}
+
+/// How `item` is drawn as a thing in the world, from the block texture's
+/// `tiles`: an item with a texture of its own is that tile [`extruded`];
+/// one that places a block is the block's model ([`block`]), and `true`
+/// says so. `None` for one with neither, or whose tiles aren't there.
+/// (The same rule as item icons.)
+pub fn item(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Option<(Textured, bool)> {
+    let info = content.item_states.get(item.0 as usize)?;
+    if let Some(layer) = info.texture {
+        Some((extruded(tiles.get(layer as usize)?)?, false))
+    } else {
+        let block = info.block?;
+        Some((self::block(&content.state(block).faces, tiles)?, true))
+    }
 }
 
 /// Collects triangles' corners.

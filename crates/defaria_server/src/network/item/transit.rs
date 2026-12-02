@@ -567,7 +567,7 @@ pub(super) fn spill_broken_tubes(
     for (entity, item) in &carried {
         if broken.contains(&item.tube) {
             let at = item.tube.as_dvec3() + DVec3::new(0.5, 0.25, 0.5);
-            drop_item(&mut commands, item.stack.clone(), at, DVec3::ZERO, 0.0);
+            drop_item(&mut commands, item.stack.clone(), at, DVec3::ZERO);
             commands.entity(entity).despawn();
         }
     }

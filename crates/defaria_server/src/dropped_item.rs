@@ -2,14 +2,14 @@
 //!
 //! A [`DroppedItem`] has a small [`Body`] that falls and comes to rest on
 //! blocks, as the player's does. Stacks of the same kind close together
-//! merge into one, and a player that comes near one picks up as much of
-//! it as they can carry (after a moment, for one they've just thrown, so
-//! it isn't picked up again at once). One left lying for
+//! merge into one. A player picks one up by using it (right click on it,
+//! the first step of a use, [`UseStep::PickUp`]), taking as much of it as
+//! they can carry; walking past leaves it lying. One left lying for
 //! [`LIFETIME`] seconds of loaded time is gone.
 //!
 //! The server owns them and shows them to clients as
-//! [`Replicated`] entities of [`Kind::Item`], which they draw as the
-//! item's icon, small and turning (`defaria_client::replication`).
+//! [`Replicated`] entities of [`Kind::Item`], which they draw lying flat
+//! (`defaria_client::replication`), and outline under the crosshair.
 //!
 //! They're saved with the chunk they're in (`SavedEntities`, written in
 //! `BeforeChunkSave`), despawn when it unloads and come back when it
@@ -35,8 +35,10 @@ use crate::{
     streaming::{BeforeChunkSave, ChunkUnloaded, ChunksSaving, SaveOnExit, SavedEntities},
 };
 use defaria_core::{
+    block_edit::{REACH, solid_target},
     block_entity::Value,
     content::{Content, GameSound},
+    dropped_item::{SIZE, targeted_item},
     effect::SoundAt,
     fluid_container::saved_data,
     game_mode::GameMode,
@@ -45,26 +47,20 @@ use defaria_core::{
         model::{ItemData, is_unique},
     },
     net::ClientMessage,
-    physics::{Aabb, Body, WorldShapes, collides},
+    physics::{Body, WorldShapes, collides},
     player::{Eyes, Player},
     replication::{Kind, Replicated},
-    world::{Chunk, ChunkCoord, SavedEntity},
+    use_action::{UseAction, UseStep},
+    world::{Chunk, ChunkCoord, SavedEntity, Voxels},
 };
 
 /// The kind dropped items are saved as with their chunk.
 pub const KIND: &str = "item";
-/// How wide and tall a dropped item's box is, in blocks.
-pub const SIZE: f64 = 0.25;
 /// How long one lies before it's gone, in seconds of loaded time.
 pub const LIFETIME: f32 = 300.0;
-/// How long after it's thrown before anyone can pick one up.
-pub const THROWN_DELAY: f32 = 2.0;
 /// How far apart (between their middles) two stacks of a kind can be and
 /// merge.
 pub const MERGE_DISTANCE: f64 = 1.0;
-/// How much further than its own box a player reaches for items: sideways
-/// and up and down.
-pub const PICKUP_REACH: DVec3 = DVec3::new(1.0, 0.5, 1.0);
 /// How fast one falls faster, in blocks a second each second.
 const GRAVITY: f64 = 32.0;
 /// The fastest one falls, in blocks a second.
@@ -89,7 +85,8 @@ impl Plugin for DroppedItemPlugin {
             .add_systems(
                 Update,
                 (
-                    (throw, age, merge, pick_up).chain(),
+                    (throw, age, merge).chain(),
+                    pick_up.in_set(UseStep::PickUp),
                     record_items.in_set(BeforeChunkSave),
                     despawn_unloaded.after(crate::streaming::UnloadChunks),
                 ),
@@ -105,30 +102,13 @@ pub struct DroppedItem {
     pub stack: ItemStack,
     /// Seconds it's lain, loaded.
     pub age: f32,
-    /// Seconds until it can be picked up.
-    pub pickup_delay: f32,
 }
 
 /// Puts `stack` in the world as a dropped item, the middle of the bottom
-/// of its box at `at`, moving at `velocity`, to be picked up no sooner
-/// than `pickup_delay` seconds from now.
-pub fn drop_item(
-    commands: &mut Commands,
-    stack: ItemStack,
-    at: DVec3,
-    velocity: DVec3,
-    pickup_delay: f32,
-) -> Entity {
+/// of its box at `at`, moving at `velocity`.
+pub fn drop_item(commands: &mut Commands, stack: ItemStack, at: DVec3, velocity: DVec3) -> Entity {
     commands
-        .spawn(item_bundle(
-            DroppedItem {
-                stack,
-                age: 0.0,
-                pickup_delay,
-            },
-            at,
-            velocity,
-        ))
+        .spawn(item_bundle(DroppedItem { stack, age: 0.0 }, at, velocity))
         .id()
 }
 
@@ -222,7 +202,7 @@ fn throw(
                 count,
                 ..stack.clone()
             };
-            drop_item(&mut commands, stack, body.position, velocity, THROWN_DELAY);
+            drop_item(&mut commands, stack, body.position, velocity);
             sounds.write(SoundAt {
                 at: body.position.as_vec3(),
                 sound: GameSound::Drop,
@@ -236,7 +216,6 @@ fn age(time: Res<Time>, mut commands: Commands, mut items: Query<(Entity, &mut D
     let dt = time.delta_secs();
     for (entity, mut item) in &mut items {
         item.age += dt;
-        item.pickup_delay = (item.pickup_delay - dt).max(0.0);
         if item.age >= LIFETIME {
             commands.entity(entity).despawn();
         }
@@ -279,7 +258,6 @@ fn merge(
             };
             kept.stack.count = count;
             kept.age = first.age.min(second.age);
-            kept.pickup_delay = first.pickup_delay.max(second.pickup_delay);
             // Not saved again before it's gone (as one picked up isn't).
             if let Ok((_, _, mut lost)) = items.get_mut(lose) {
                 lost.stack.count = 0;
@@ -290,38 +268,61 @@ fn merge(
     }
 }
 
-/// Players near an item take as much of it as they can carry.
+/// A player using the item under its crosshair (in front of any block)
+/// takes as much of it as it can carry, and the use is the pickup's:
+/// even when none fits, so it doesn't place a block over the item. The
+/// use aims from where the client says the eyes were; the item must be
+/// in reach of where the server has them too.
 fn pick_up(
     content: Res<Content>,
     mut commands: Commands,
     mut sounds: MessageWriter<SoundAt>,
     mut players: Query<
-        (&Body, &mut Inventory),
+        (&mut UseAction, &mut Inventory, Eyes),
         (With<Player>, Without<Dead>, Without<DroppedItem>),
     >,
     mut items: Query<(Entity, &Body, &mut DroppedItem)>,
+    voxels: Voxels,
 ) {
-    for (player, mut inventory) in &mut players {
-        let reach = player.aabb();
-        let reach = Aabb::new(reach.min - PICKUP_REACH, reach.max + PICKUP_REACH);
-        for (entity, body, mut item) in &mut items {
-            if item.pickup_delay > 0.0 || item.stack.count == 0 || !reach.intersects(&body.aabb()) {
-                continue;
+    for (mut action, mut inventory, eyes) in &mut players {
+        let Some(using) = action.pending() else {
+            continue;
+        };
+        let solid = solid_target(&using.eyes, &content, &voxels);
+        let lying = items
+            .iter()
+            .filter(|(_, _, item)| item.stack.count > 0)
+            .map(|(entity, body, _)| (entity, body.position));
+        let Some(target) = targeted_item(&using.eyes, solid.as_ref(), lying) else {
+            continue;
+        };
+        action.claim();
+        let Ok((entity, body, mut item)) = items.get_mut(target) else {
+            continue;
+        };
+        let reach = f64::from(REACH) + 1.0;
+        if eyes
+            .transform()
+            .translation
+            .as_dvec3()
+            .distance(body.position)
+            > reach
+        {
+            continue;
+        }
+        let had = item.stack.count;
+        match inventory.add(&content, item.stack.clone()) {
+            None => {
+                item.stack.count = 0;
+                commands.entity(entity).despawn();
             }
-            let had = item.stack.count;
-            match inventory.add(&content, item.stack.clone()) {
-                None => {
-                    item.stack.count = 0;
-                    commands.entity(entity).despawn();
-                }
-                Some(left) => item.stack.count = left.count,
-            }
-            if item.stack.count < had {
-                sounds.write(SoundAt {
-                    at: body.position.as_vec3(),
-                    sound: GameSound::Pickup,
-                });
-            }
+            Some(left) => item.stack.count = left.count,
+        }
+        if item.stack.count < had {
+            sounds.write(SoundAt {
+                at: body.position.as_vec3(),
+                sound: GameSound::Pickup,
+            });
         }
     }
 }
@@ -451,7 +452,6 @@ fn load(content: &Content, names: &ItemNames, data: &Value) -> Option<(DroppedIt
     let item = DroppedItem {
         stack: ItemStack { item, data, count },
         age: if age.is_finite() { age.max(0.0) } else { 0.0 },
-        pickup_delay: 0.0,
     };
     Some((item, pos))
 }

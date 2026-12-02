@@ -23,10 +23,8 @@ pub mod mesh;
 use std::f32::consts::PI;
 
 use bevy::{
-    image::{ImageSampler, ImageSamplerDescriptor},
     light::{NotShadowCaster, NotShadowReceiver},
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
 use crate::{fly_camera::EyeView, lighting::lit_color, voxel_material::BlockTiles};
@@ -317,17 +315,7 @@ fn hold_the_item(
         }
         model.item = item;
         model.built = true;
-        let built = item.and_then(|item| {
-            let info = content.item_states.get(item.0 as usize)?;
-            let tiles = &tiles.as_ref()?.0;
-            if let Some(layer) = info.texture {
-                let built = mesh::extruded(tiles.get(layer as usize)?)?;
-                Some((built, false))
-            } else {
-                let block = info.block?;
-                Some((mesh::block(&content.state(block).faces, tiles)?, true))
-            }
-        });
+        let built = item.and_then(|item| mesh::item(&content, &tiles.as_ref()?.0, item));
         let Some((built, is_block)) = built else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
@@ -347,19 +335,7 @@ fn hold_the_item(
         else {
             continue;
         };
-        let mut image = Image::new(
-            Extent3d {
-                width: built.width,
-                height: built.height,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            built.pixels,
-            TextureFormat::Rgba8UnormSrgb,
-            default(),
-        );
-        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::nearest());
-        let texture = images.add(image);
+        let texture = images.add(built.image());
         let tint = material
             .and_then(|material| materials.get(&material.0))
             .map_or(Color::WHITE, |material| material.base_color);
