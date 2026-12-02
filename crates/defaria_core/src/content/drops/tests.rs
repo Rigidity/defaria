@@ -215,7 +215,7 @@ fn every_base_wood_has_a_tree_for_its_saplings() {
 }
 
 /// The base game's rock drops itself; ore in it drops what's in it, not
-/// the rock: raw metal, or one or two lumps of coal.
+/// the rock: a lump of metal ore, or one or two lumps of coal.
 #[test]
 fn base_ores_drop_what_is_in_them() {
     let content = Content::load(crate::content::MODS_DIR);
@@ -233,10 +233,10 @@ fn base_ores_drop_what_is_in_them() {
         [(plain, 1)]
     );
     for metal in ["defaria:iron", "defaria:copper", "defaria:gold"] {
-        let raw = item("defaria:raw_ore", &[("metal", metal)]);
+        let lump = item("defaria:ore_lump", &[("metal", metal)]);
         assert_eq!(
             content.roll_drops(rock(metal), &mut 0),
-            [(raw, 1)],
+            [(lump, 1)],
             "{metal}"
         );
     }

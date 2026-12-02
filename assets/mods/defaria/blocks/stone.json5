@@ -4,8 +4,8 @@
   name: "{rock}",
   properties: {
     rock: { materials: "#rock", default: "stone" },
-    // Ore in the rock, as veins in the terrain place it. Its slabs and
-    // stairs are of the rock alone.
+    // Ore in the rock, as veins in the terrain place it (PLACEHOLDER ores
+    // for the content pass). Its slabs and stairs are of the rock alone.
     ore: { materials: "#ore", optional: true, shaped: false },
   },
   model: "cube",
@@ -24,10 +24,11 @@
   // Needs a pickaxe, of any level: by hand it's slow and gives nothing.
   tool: { kind: "pickaxe", level: 0 },
   // Mined, plain rock gives itself; ore gives what's in it, not the rock:
-  // raw metal to smelt, or lumps of coal.
+  // a lump of metal ore to smelt, or lumps of coal. An `#ore` that isn't
+  // a `#metal` needs a rule of its own here, or it gives nothing.
   drops: [
     { item: "stone", properties: { rock: "{rock}" }, when: { ore: "none" } },
-    { item: "raw_ore", properties: { metal: "{ore}" }, when: { ore: "#metal" } },
+    { item: "ore_lump", properties: { metal: "{ore}" }, when: { ore: "#metal" } },
     { item: "coal", count: [1, 2], when: { ore: "coal" } },
   ],
   // Cut into slabs and stairs (`shapes/`).

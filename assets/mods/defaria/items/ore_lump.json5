@@ -1,10 +1,10 @@
-// PLACEHOLDER for the content pass. Raw metal ore, as mining an ore out
-// of the rock gives it: a furnace smelts it into an ingot.
+// PLACEHOLDER for the content pass. A lump of metal ore, as mining an ore
+// out of the rock gives it: a furnace smelts it into an ingot.
 {
-  name: "Raw {metal}",
+  name: "{metal} Ore",
   description: "Smelts into an ingot",
   properties: { metal: { materials: "#metal", default: "iron" } },
-  texture: { texture: "raw_ore", materials: { metal: "{metal}" } },
+  texture: { texture: "ore_lump", materials: { metal: "{metal}" } },
   hardness: { materials: { metal: 1 } },
   // A quarter of a block of the metal.
   weight: { base: 0.25, materials: { metal: 1 } },

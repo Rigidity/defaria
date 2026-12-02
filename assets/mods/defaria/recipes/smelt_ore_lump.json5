@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass. A lump of any metal's ore smelts
+// into an ingot of it: one recipe per `#metal` material, twelve seconds of a
+// furnace's burning (500 W).
+{
+  tags: ["smelting"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "ore_lump", when: { metal: "{metal}" } }, { energy: 6000 }],
+  outputs: [{ item: "ingot", properties: { metal: "{metal}" } }],
+  time: 12,
+}
