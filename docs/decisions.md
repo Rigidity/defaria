@@ -317,8 +317,7 @@ don't count until then, and with no ground within reach they wait.
   are Rust constants, not data: a mod can't change them, a planet's
   gravity doesn't change falls, and gear can't raise the most or soften
   a landing.
-- Health comes back for free. With hunger it should cost food, as
-  Minecraft's does.
+- Health comes back for free. With hunger it should cost food.
 - Dying costs nothing: what the player carried stays with them, since
   there are no dropped items to leave behind. And they respawn where new
   players start, not at a bed or a base.
@@ -407,8 +406,8 @@ so items, recipes, kits, saves and commands take it by id with nothing
 new. Shapes' models are made of boxes, whose faces the engine makes
 after turning them, so one model per shape serves every facing and lines
 up with the blocks beside it. Stairs turn corners by a `corners`
-property the engine sets from the stairs around (Minecraft's rule), as
-it sets connections.
+property the engine sets from the stairs around (a stair across
+its back or front turns it), as it sets connections.
 
 **What's wrong with it.** Every shaped block is all its states: stairs
 are 40 states in each material, so a shape over many blocks of many
@@ -1954,7 +1953,7 @@ chunk storage now.
 **Context.** Every loaded chunk in the view frustum was drawn, including
 those hidden behind hills or under the ground (#325).
 
-**Decision.** Minecraft's "advanced culling", on the CPU
+**Decision.** Occlusion culling by a walk through chunks, on the CPU
 (`crates/defaria_client/src/culling.rs`): each chunk's openings (which
 of its faces see each other through open voxels, worked out when its
 blocks change), and a walk from the camera's chunk through them that
@@ -1981,7 +1980,7 @@ went from 1.5 to 1.9 ms to 1.1 to 1.3 ms.
 open terrain (a hill hides a chunk only if the chunk is shut off from
 the camera's side through solid chunks), and the walk's rule against
 stepping back can in principle hide a chunk seen along a path that
-winds back; Minecraft lives with that. Underground it's most of what's
+winds back; that's rare enough to live with. Underground it's most of what's
 loaded.
 
 **When to revisit.** Drawing open terrain at a much larger radius,
@@ -2292,7 +2291,7 @@ happens when loaded, and the disagreement would show the moment the
 player returns. Catching up covers the useful part of it, per machine,
 with the real rules.
 
-**What's wrong with it.** Loaders are Minecraft's answer, with its
+**What's wrong with it.** Loader blocks have known
 problems: a player who wants a far base running has to place one, and a
 spread-out base needs several. Each loader's patch is simulated in full
 (fluid, random ticks, scripts) though nobody sees it, so a world with
@@ -2983,7 +2982,7 @@ reading each network's port faces and the block there. Energy is counted
 in whole integer units, rates per second, with no physical meaning yet
 (#110 decides the units). A machine with a `facing` faces whoever
 places it (`place: { from: "look", values: { north: "south", ... } }`),
-so you see its front as you place it, as in Minecraft. *Provisional, for
+so you see its front as you place it. *Provisional, for
 the user to confirm*: the other way, facing the way you look, aims a
 pump or an outlet at what you're looking at, but shows you every
 machine's back.
@@ -3803,8 +3802,8 @@ it, as it would if air beside a corner pulled it down. And when a thin
 voxel empties, it stops counting toward its corners, so they jump up to
 the average of what's left: a draining edge can step up a little before
 going on down. Counting air as empty (height 0) would fix both, but on
-its own it turns a lone block of water into a low tent; Minecraft weights
-nearly full voxels far more heavily to avoid that. The eyes can be a hair
+its own it turns a lone block of water into a low tent; weighting
+nearly full voxels far more heavily would avoid that. The eyes can be a hair
 above or below the drawn surface right at it. A slope isn't shaded as
 one.
 
@@ -3845,7 +3844,7 @@ sky light.
 plants 0) is how many levels light loses coming into it, on top of the
 level per block, for block and sky light (`LightTable::entering` in
 `crates/defaria_server/src/light/propagate.rs`). Sky light straight down keeps full strength
-only through unfiltered blocks, as in Minecraft. The sky that comes into
+only through unfiltered blocks. The sky that comes into
 the loaded chunks from above (`OutsideSky`) is full strength; only loaded
 voxels filter it.
 
@@ -4074,7 +4073,7 @@ to see far across, or if flying high should keep the ground in view
 ## Walking is smoothed, not stepped per tick (2026-11-24)
 
 **Context.** Walking's top speed (4.317 blocks a second) and how quickly
-it's reached and lost come from a per-tick model, Minecraft's: each 50 ms
+it's reached and lost come from a per-tick model: each 50 ms
 tick adds a fixed push, moves, then applies ground friction of 0.546.
 `WALK` in `crates/defaria_core/src/player.rs` turns that into a smooth response time, so it
 works the same at any physics step rate.
@@ -4228,7 +4227,7 @@ faces now cull by texture, would remove most of them.
 
 **Context.** The ground's height in each column comes from
 continentalness, erosion and ridged peaks noise, each mapped through a
-spline as Minecraft's terrain is, with the old rolling hills on top
+spline, with the old rolling hills on top
 (`crates/defaria_server/src/worldgen/shape.rs`). The land near the
 origin is kept to the old hills. Until #327 that height was all there
 was: a heightmap, with no overhangs, arches or floating land, and
@@ -4322,7 +4321,7 @@ in from the side to nothing, the open sea counts as underground and the
 sky past it darkens. Whether a place is under the land would be better
 told by the surface tracker than by light; the client doesn't have it.
 
-**What should replace it.** Aquifers, as in Minecraft: water levels
+**What should replace it.** Aquifers: water levels
 picked per region of the underground, so caves flood by where they
 are, with the sea's where they connect to it.
 
@@ -4785,7 +4784,7 @@ between releases while worlds keep playing.
 **Context.** #301 added dropped items: entities that fall, merge with
 their kind, are picked up by walking near them and are saved with their
 chunk. It left open whether breaking a block should drop it into the
-world (as in Minecraft) or still put it straight into the inventory.
+world or still put it straight into the inventory.
 
 **Decision (provisional, for the designer).** Breaking still puts the
 block in the inventory. Dropped items come only from throwing (Q, Ctrl+Q,

@@ -1,4 +1,4 @@
-//! Minecraft-style first-person camera: what the local player sees.
+//! The first-person camera: what the local player sees.
 //!
 //! - Left click locks and hides the cursor; Escape releases it.
 //! - While locked, the mouse turns the player (yaw) and looks up/down

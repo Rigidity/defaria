@@ -383,8 +383,8 @@ pub struct PropertySpec {
     pub connections: Option<ConnectionsDef>,
     /// A stair's corners: the property's values are `straight`,
     /// `inner_left`, `inner_right`, `outer_left` and `outer_right`, set by
-    /// the engine from the blocks around with the same rule, as
-    /// Minecraft's stairs turn corners. Nothing else goes with it. Only for
+    /// the engine from the blocks around: a stair with another across its
+    /// back or front turns to meet it. Nothing else goes with it. Only for
     /// blocks, once per block.
     #[serde(default)]
     pub corners: Option<CornersDef>,

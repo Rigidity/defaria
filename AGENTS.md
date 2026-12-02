@@ -751,7 +751,7 @@ relative path.
   player has, and picks the slot with the number keys and wheel.
 - `crates/defaria_core/src/physics.rs`: boxes colliding with block shapes (swept, sliding,
   stepping up), in `FixedUpdate`. `crates/defaria_core/src/player.rs`: the player's
-  Minecraft-style walking, jumping, sneaking, sprinting and flying: a
+  walking, jumping, sneaking, sprinting and flying: a
   physics body on its own entity (the `LocalPlayer` one is this game's
   player), its `Transform` at its feet, moved by its `Controls` (the
   keys fill the local player's) and facing its `Look` (yaw turns the
