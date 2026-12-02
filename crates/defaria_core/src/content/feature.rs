@@ -7,7 +7,9 @@
 
 use super::{
     BlockState, Content, block_state, matcher,
-    schema::{CrownDef, FeatureDef, PoolDef, StateDef, TopDef, TreeDef, VeinDef},
+    schema::{
+        CrownDef, FeatureDef, PoolDef, RockDef, RockFormDef, StateDef, TopDef, TreeDef, VeinDef,
+    },
 };
 
 /// The most blocks a tree's leaves may reach sideways from its trunk.
@@ -32,6 +34,15 @@ pub const POOL_REACH: i32 = 2 * MAX_POOL_SIZE;
 pub const MAX_POOL_LOBES: i32 = 6;
 /// The most air a pocket may keep over its fluid.
 pub const MAX_POOL_GAP: i32 = 8;
+/// The widest a rock formation may be (a lump's reach sideways).
+pub const MAX_ROCK_SIZE: i32 = 8;
+/// The most a rock formation's `height` may be (a thick arch, kept
+/// open, may stand a little taller).
+pub const MAX_ROCK_HEIGHT: i32 = 24;
+/// The furthest a rock formation's voxels may be from where it stands,
+/// sideways: an outcrop's widest, roughest lumps reach about 28 along its
+/// line. Each chunk looks for formations this far around it.
+pub const ROCK_REACH: i32 = 32;
 
 /// A feature, baked.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +53,21 @@ pub enum Feature {
     Structure(StructureFeature),
     Vein(Vein),
     Pool(Pool),
+    Rock(Rock),
+}
+
+/// A rock feature: a formation of one block standing on the ground.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rock {
+    pub id: String,
+    pub block: BlockState,
+    pub form: RockFormDef,
+    /// How wide: 1 to [`MAX_ROCK_SIZE`].
+    pub size: (i32, i32),
+    /// How tall: 1 to [`MAX_ROCK_HEIGHT`].
+    pub height: (i32, i32),
+    /// How much noise roughens it: 0 to 1.
+    pub rough: f32,
 }
 
 /// A pool feature: a body of fluid in the ground, its open sides closed
@@ -194,7 +220,35 @@ pub fn bake_feature(
         }
         FeatureDef::Vein(def) => bake_vein(id, def, namespace, content).map(Feature::Vein),
         FeatureDef::Pool(def) => bake_pool(id, def, namespace, content).map(Feature::Pool),
+        FeatureDef::Rock(def) => bake_rock(id, def, namespace, content).map(Feature::Rock),
     }
+}
+
+fn bake_rock(id: &str, def: &RockDef, namespace: &str, content: &Content) -> Result<Rock, String> {
+    let block = block_state(&def.block.block, &def.block.properties, namespace, content)
+        .map_err(|error| format!("`block`: {error}"))?;
+    if block.is_air() || content.state(block).fluid.is_some() {
+        return Err(format!(
+            "`block`: `{}` isn't solid: a rock formation is made of a block, not air or a fluid",
+            content.block_of(block).id
+        ));
+    }
+    let numbers = |n: [u32; 2]| n.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
+    let size = range(numbers(def.size), 1, MAX_ROCK_SIZE).map_err(|e| format!("`size` {e}"))?;
+    let height =
+        range(numbers(def.height), 1, MAX_ROCK_HEIGHT).map_err(|e| format!("`height` {e}"))?;
+    let rough = def.rough.unwrap_or(0.3);
+    if !(0.0..=1.0).contains(&rough) {
+        return Err(format!("`rough` of {rough}: it's 0 to 1"));
+    }
+    Ok(Rock {
+        id: id.into(),
+        block,
+        form: def.form,
+        size,
+        height,
+        rough,
+    })
 }
 
 fn bake_pool(id: &str, def: &PoolDef, namespace: &str, content: &Content) -> Result<Pool, String> {

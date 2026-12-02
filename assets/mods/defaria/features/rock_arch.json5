@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass. An arch of stone: two legs and the half ring joining them over
+// an opening.
+{
+  type: "rock",
+  block: { block: "stone" },
+  form: "arch",
+  size: [1, 3],
+  height: [8, 16],
+  rough: 0.25,
+}

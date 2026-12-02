@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass. A spire of stone: a column narrowing to its top, leaning a
+// little.
+{
+  type: "rock",
+  block: { block: "stone" },
+  form: "spire",
+  size: [2, 3],
+  height: [7, 16],
+  rough: 0.45,
+}

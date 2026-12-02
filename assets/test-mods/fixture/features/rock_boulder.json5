@@ -1,0 +1,10 @@
+// A boulder of stone, sunk a little into the ground: a squashed
+// lump, roughened by noise.
+{
+  type: "rock",
+  block: { block: "stone" },
+  form: "boulder",
+  size: [1, 3],
+  height: [2, 5],
+  rough: 0.35,
+}

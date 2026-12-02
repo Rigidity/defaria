@@ -12,12 +12,13 @@ use bevy::prelude::*;
 use super::{
     BlockState, Content, block_state,
     climate::{Climate, bake_climate},
-    feature::{Feature, Pool, StructureFeature, Tree, Vein},
+    feature::{Feature, Pool, Rock, StructureFeature, Tree, Vein},
     qualify,
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
         LandDef, MassesDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef, PlanetDef,
-        PoolsPlacementDef, RingDef, ShapeDef, StateDef, StructuresPlacementDef, SurfaceDef,
+        PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, StateDef, StructuresPlacementDef,
+        SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
@@ -91,6 +92,8 @@ pub struct Planet {
     pub biomes: Option<Biomes>,
     /// Its `pools` placements, in the order it lists them.
     pub pools: Vec<Pools>,
+    /// Its `rocks` placements, in the order it lists them.
+    pub rocks: Vec<Rocks>,
     /// How its air, temperature and the like change survival players'
     /// stats, by where they are.
     pub atmosphere: Vec<super::hazard::Atmosphere>,
@@ -191,6 +194,19 @@ pub struct Pools {
     /// How far under the top of the ground their middles are, from the
     /// first to the second; `None` for pools sunk into the top.
     pub depth: Option<(i32, i32)>,
+    pub cell: i32,
+    /// How many in each cell: the whole number, and one more in this
+    /// many thousandths of them.
+    pub count: (u32, u64),
+    /// None within this many blocks of the world's start, sideways.
+    pub clearing: i32,
+}
+
+/// Where a planet's rock formations of one kind stand: in square
+/// columns of cells `cell` blocks across, `count` in each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rocks {
+    pub rock: Rock,
     pub cell: i32,
     /// How many in each cell: the whole number, and one more in this
     /// many thousandths of them.
@@ -540,6 +556,7 @@ pub fn bake_planet(
         structures,
         veins,
         pools,
+        rocks,
     } = bake_features(&def.features, namespace, content)?;
     let kit = def
         .kit
@@ -597,6 +614,55 @@ pub fn bake_planet(
         veins,
         biomes,
         pools,
+        rocks,
+    })
+}
+
+/// A `rocks` placement of a `rock` feature.
+fn bake_rocks(
+    feature: &FeatureChoiceDef,
+    def: &RocksPlacementDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<Rocks, String> {
+    let FeatureChoiceDef::One(feature) = feature else {
+        return Err("a `rocks` placement places one feature".into());
+    };
+    let id = qualify(feature, namespace)?;
+    let rock = match content.feature(&id) {
+        Some(Feature::Rock(rock)) => rock.clone(),
+        Some(_) => {
+            return Err(format!(
+                "`{id}` isn't a `rock` feature, which a `rocks` placement places"
+            ));
+        }
+        None => return Err(format!("no feature `{id}`")),
+    };
+    let cell = def.cell.min(POOL_CELL.1 as u32 + 1) as i32;
+    if !(POOL_CELL.0..=POOL_CELL.1).contains(&cell) {
+        return Err(format!(
+            "`placement.cell` of {}: it's {} to {}",
+            def.cell, POOL_CELL.0, POOL_CELL.1
+        ));
+    }
+    if !(0.0..=MAX_POOLS_PER_CELL).contains(&def.count) {
+        return Err(format!(
+            "`placement.count` of {}: it's 0 to {MAX_POOLS_PER_CELL}",
+            def.count
+        ));
+    }
+    if def.clearing > MAX_VEIN_DEPTH as u32 {
+        return Err(format!(
+            "`placement.clearing` of {}: it's 0 to {MAX_VEIN_DEPTH}",
+            def.clearing
+        ));
+    }
+    let whole = def.count.floor();
+    Ok(Rocks {
+        rock,
+        cell,
+        count: (whole as u32, ((def.count - whole) * 1000.0).round() as u64),
+        clearing: def.clearing as i32,
     })
 }
 
@@ -632,9 +698,10 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
         Ok(value)
     };
     let features = bake_features(&def.features, namespace, content)?;
-    if features.structures.is_some() || !features.pools.is_empty() {
+    if features.structures.is_some() || !features.pools.is_empty() || !features.rocks.is_empty() {
         return Err(
-            "`features`: a biome places no `structures` or `pools` yet: put them in its planet's"
+            "`features`: a biome places no `structures`, `pools` or `rocks` yet: put them in its \
+             planet's"
                 .into(),
         );
     }
@@ -834,6 +901,8 @@ pub struct Features {
     pub veins: Vec<Veins>,
     /// Its `pools` placements, in the order it lists them.
     pub pools: Vec<Pools>,
+    /// Its `rocks` placements, in the order it lists them.
+    pub rocks: Vec<Rocks>,
 }
 
 /// Bakes a list of placed features, from mod `namespace`.
@@ -845,6 +914,7 @@ fn bake_features(
     let (mut cover, mut trees, mut structures) = (None, None, None);
     let mut veins = Vec::new();
     let mut pools = Vec::new();
+    let mut rocks = Vec::new();
     for (i, placed) in features.iter().enumerate() {
         let at = |error: String| format!("`features` {}: {error}", i + 1);
         match &placed.placement {
@@ -899,6 +969,9 @@ fn bake_features(
             PlacementDef::Pools(placement) => {
                 pools.push(bake_pools(&placed.feature, placement, namespace, content).map_err(at)?);
             }
+            PlacementDef::Rocks(placement) => {
+                rocks.push(bake_rocks(&placed.feature, placement, namespace, content).map_err(at)?);
+            }
         }
     }
     Ok(Features {
@@ -907,6 +980,7 @@ fn bake_features(
         structures,
         veins,
         pools,
+        rocks,
     })
 }
 
@@ -1662,6 +1736,70 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_bad_rock_fails_naming_what_is_wrong() {
+        let rock = |block: &str, numbers: &str| {
+            format!(
+                r#"{{ type: "rock", block: {{ block: "{block}" }}, form: "spire", {numbers} }}"#
+            )
+        };
+        let ok = "size: [1, 3], height: [4, 8]";
+        for (text, error) in [
+            (
+                rock("fixture:water", ok),
+                "`block`: `fixture:water` isn't solid: a rock formation is made of a block, not air or a fluid",
+            ),
+            (
+                rock("fixture:stone", "size: [0, 3], height: [4, 8]"),
+                "`size` of 0 to 3: it's within 1 to 8",
+            ),
+            (
+                rock("fixture:stone", "size: [1, 3], height: [4, 25]"),
+                "`height` of 4 to 25: it's within 1 to 24",
+            ),
+            (
+                rock("fixture:stone", "size: [1, 3], height: [8, 4]"),
+                "`height` of 8 to 4: the first is the lowest",
+            ),
+            (
+                rock("fixture:stone", "size: [1, 3], height: [4, 8], rough: 1.5"),
+                "`rough` of 1.5: it's 0 to 1",
+            ),
+        ] {
+            let content = Content::from_mods(test_mods(&[("features/mine.json5", &text)]));
+            assert!(
+                content.errors.iter().any(|e| e.contains(error)),
+                "{text}: {:#?}",
+                content.errors
+            );
+            assert!(content.feature("test:mine").is_none());
+        }
+        let placed = |feature: &str, placement: &str| {
+            format!(r#"[{{ feature: "{feature}", placement: {{ type: "rocks", {placement} }} }}]"#)
+        };
+        for (features, error) in [
+            (
+                placed("fixture:lava_pool", "cell: 32, count: 1"),
+                "`features` 1: `fixture:lava_pool` isn't a `rock` feature, which a `rocks` placement places",
+            ),
+            (
+                placed("fixture:rock_spire", "cell: 8, count: 1"),
+                "`features` 1: `placement.cell` of 8: it's 16 to 1024",
+            ),
+            (
+                placed("fixture:rock_spire", "cell: 32, count: 17"),
+                "`features` 1: `placement.count` of 17: it's 0 to 16",
+            ),
+        ] {
+            let content = load(&planet_with_features(&features));
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{features}: {:#?}",
+                content.errors
+            );
+        }
+    }
+
     /// The fixture's planet with `shape` in place of its own.
     fn planet_shaped(shape: &str) -> String {
         let text = planet_with("    rock", r#"{ block: "fixture:stone" }"#);
@@ -2192,7 +2330,7 @@ mod tests {
             content
                 .errors
                 .iter()
-                .any(|e| e.contains("a biome places no `structures` or `pools` yet")),
+                .any(|e| e.contains("a biome places no `structures`, `pools` or `rocks` yet")),
             "{:#?}",
             content.errors
         );
