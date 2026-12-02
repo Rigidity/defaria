@@ -63,7 +63,8 @@
     area: 16777216,
   },
   // Plains, rolling hills everywhere, and away from the start, lowlands,
-  // plateaus and mountains. Each curve's knots are [x, y, slope].
+  // plateaus and mountains, whose rugged sides climb in grassy ledges and
+  // sheer cliffs, with overhangs. Each curve's knots are [x, y, slope].
   shape: {
     type: "land",
     height: 22,
@@ -87,10 +88,16 @@
       // The crest is steep on both sides, so it comes to a point.
       height: [[0, -35, 0], [0.4, -10, 50], [0.7, 30, 150], [1, 150, 350]],
     },
-    rock_line: 100,
+    // Bare rock from 130 blocks over `height`: below it, the ledges
+    // between the cliffs are grassy.
+    rock_line: 130,
     cliff: 4.5,
     // The plain hills the start was built on, out to 200 blocks.
     calm: { radius: 200, edge: 300 },
+    // Where it's rugged, ledges and overhangs up to 12 blocks deep, ...
+    overhangs: { scale: 40, squash: 4, octaves: 3, depth: 12 },
+    // ... and steps of a flat ledge and a sheer cliff, 12 blocks tall.
+    cliffs: { step: 12, ledge: 0.75, scale: 160 },
     // Mostly winding tunnels, down to 96 blocks under the surface, and
     // now and then a large cavern from 40 blocks down. Dry above the
     // sea's level; below it, flooded only under the sea.
