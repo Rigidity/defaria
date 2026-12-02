@@ -54,9 +54,22 @@ pub struct CommandReply {
     pub ok: bool,
     /// What it says: its output, or why it didn't run.
     pub text: String,
-    /// For a `fill`, how many voxels it changed and how many nanoseconds
-    /// setting them took (for a scenario's `timing`).
-    pub filled: Option<(u64, u64)>,
+    /// For a `fill`, what it did.
+    pub filled: Option<Filled>,
+}
+
+/// What a `fill` did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Filled {
+    /// How many voxels it changed.
+    pub voxels: u64,
+    /// How many nanoseconds setting them took (for a scenario's
+    /// `timing`).
+    pub nanos: u64,
+    /// How many of the blocks it put need something to rest on (a
+    /// block's `support`) and had nothing: unless what they rest on is
+    /// put there before the server next checks, they break.
+    pub unsupported: u64,
 }
 
 impl CommandReply {

@@ -433,7 +433,11 @@ fn the_network_report_describes_the_conduits_network() {
     );
     assert_eq!(
         network_report(world, IVec3::new(50, 21, 50)),
-        "network at 50 21 50: none"
+        "network at 50 21 50: none, the voxel holds air"
+    );
+    assert_eq!(
+        network_report(world, IVec3::new(9000, 21, 50)),
+        "network at 9000 21 50: none, its chunk isn't loaded"
     );
 }
 

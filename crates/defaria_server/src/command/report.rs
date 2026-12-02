@@ -186,10 +186,32 @@ pub fn fluid_report(world: &mut World, region: FluidRegion) -> String {
     line
 }
 
-/// The `network` report for the conduit at `pos`.
+/// The `network` report for the conduit at `pos`. With none there, it
+/// says what is: a block that isn't a conduit (often air, where a block
+/// put with nothing to rest on broke), or a chunk that isn't loaded.
 pub fn network_report(world: &World, pos: IVec3) -> String {
     let ports = world.resource::<crate::machine::MachinePorts>();
     let networks = world.resource::<crate::network::Networks>();
+    if networks.at(pos).is_none() {
+        let content = world.resource::<Content>();
+        let (coord, local) = ChunkCoord::split(pos);
+        let there = (world.resource::<ChunkMap>().get(coord))
+            .and_then(|entity| world.get::<Chunk>(entity))
+            .map(|chunk| chunk.at(local));
+        return match there {
+            Some(state) => format!(
+                "network at {} {} {}: none, the voxel holds {}",
+                pos.x,
+                pos.y,
+                pos.z,
+                content.block_of(state).id
+            ),
+            None => format!(
+                "network at {} {} {}: none, its chunk isn't loaded",
+                pos.x, pos.y, pos.z
+            ),
+        };
+    }
     let mut line = crate::network::describe(
         networks,
         world.resource::<crate::network::RememberedConduits>(),

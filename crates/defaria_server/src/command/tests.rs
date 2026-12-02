@@ -1,7 +1,7 @@
 use super::*;
 use crate::{block_entity::BlockEntityPlugin, chat::ChatPlugin, server::ServerNetPlugin};
 use defaria_core::{
-    content::{block, fixture},
+    content::{BlockState, block, fixture},
     net::{ClientLink, link},
     world::Voxels,
 };
@@ -53,7 +53,7 @@ fn the_host_operators_and_console_may_run_commands_and_others_may_not() {
 
     let host = run(world, Source::Player(players[0].0), &fill(40));
     assert!(host.ok, "{}", host.text);
-    assert_eq!(host.filled.map(|(set, _)| set), Some(1));
+    assert_eq!(host.filled.map(|filled| filled.voxels), Some(1));
     let op = run(world, Source::Player(players[1].0), &fill(41));
     assert!(op.ok, "{}", op.text);
     let console = run(world, Source::Console, &fill(42));
@@ -252,4 +252,62 @@ fn op_by_a_shared_name_is_refused() {
         ambiguous.text
     );
     assert!(run(world, Source::Console, "op Ada").ok);
+}
+
+/// Wires filled into the air (#520): a wire rests on a solid face, so
+/// with nothing under it, it breaks as soon as support is checked and
+/// leaves no network. The fill says so; on a floor, the same line in the
+/// open forms one network.
+#[test]
+fn a_fill_says_when_what_it_put_has_nothing_to_rest_on() {
+    let mut app = crate::testing::world_app(fixture().clone())
+        .plugins((
+            ServerNetPlugin,
+            BlockEntityPlugin,
+            ChatPlugin,
+            CommandPlugin,
+            crate::support::SupportPlugin,
+            crate::connections::ConnectionsPlugin,
+            crate::network::NetworkCorePlugin,
+        ))
+        .build();
+    let network_at = |app: &App, pos: IVec3| {
+        let networks = app.world().resource::<crate::network::Networks>();
+        networks
+            .at(pos)
+            .map(|id| networks.get(id).unwrap().conduits().len())
+    };
+    let fill = |app: &mut App, line: &str| {
+        let reply = run(app.world_mut(), Source::Console, line);
+        assert!(reply.ok, "{}", reply.text);
+        for _ in 0..3 {
+            app.update();
+        }
+        reply
+    };
+    let on = IVec3::new(4, 50, 4);
+
+    fill(&mut app, "fill 0 47 0 15 52 15 air");
+    let wires = fill(&mut app, "fill 0 50 4 15 50 4 wire");
+    let filled = wires.filled.unwrap();
+    assert_eq!((filled.voxels, filled.unsupported), (16, 16));
+    assert!(
+        wires.text.contains("16 of them have nothing to rest on"),
+        "{}",
+        wires.text
+    );
+    let there = app
+        .world_mut()
+        .run_system_cached_with(|In(pos): In<IVec3>, voxels: Voxels| voxels.get(pos), on)
+        .unwrap();
+    assert_eq!(there, Some(BlockState::AIR), "they broke");
+    assert_eq!(network_at(&app, on), None);
+
+    // A floor, in the open air all the same.
+    let floor = fill(&mut app, "fill 0 49 4 15 49 4 stone");
+    assert_eq!(floor.filled.unwrap().unsupported, 0);
+    let wires = fill(&mut app, "fill 0 50 4 15 50 4 wire");
+    assert_eq!(wires.filled.unwrap().unsupported, 0);
+    assert_eq!(wires.text, "filled 16 voxels");
+    assert_eq!(network_at(&app, on), Some(16));
 }
