@@ -1,7 +1,8 @@
 // A sapling of any wood: on a random tick it grows into that wood's tree,
 // as the terrain grows them (`world.place_feature`, scripts/sapling.luau).
-// Leaves drop one now and then. Placeholder look: the fern, in the wood's
-// leaves.
+// Leaves drop one now and then. A wood needs a tree feature of its own
+// id (features/oak.json5 for oak) for its saplings to grow. Placeholder
+// look: the fern, in the wood's leaves.
 {
   name: "{wood} Sapling",
   properties: { wood: { materials: "#wood", default: "oak" } },

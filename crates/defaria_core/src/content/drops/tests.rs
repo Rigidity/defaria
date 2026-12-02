@@ -190,3 +190,26 @@ fn base_leaves_drop_sticks_and_saplings() {
     assert_eq!((drops[1].item, drops[1].chance), (stick, 0.1));
     assert_eq!((drops[2].item, drops[2].chance), (sapling, 0.06));
 }
+
+/// Every wood in the base game has a tree feature of the same id, which
+/// its saplings grow into (`scripts/sapling.luau`): a wood without one
+/// would drop saplings that never grow.
+#[test]
+fn every_base_wood_has_a_tree_for_its_saplings() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let woods: Vec<&str> = (content.materials.values())
+        .filter(|material| material.tags.iter().any(|tag| tag == "wood"))
+        .map(|material| material.id.as_str())
+        .collect();
+    assert!(woods.len() >= 3, "{woods:?}");
+    for wood in woods {
+        assert!(
+            matches!(
+                content.feature(wood),
+                Some(crate::content::Feature::Tree(_))
+            ),
+            "no tree feature `{wood}`"
+        );
+    }
+}
