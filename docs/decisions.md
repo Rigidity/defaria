@@ -4395,7 +4395,11 @@ bottom, as the real bed is. Past the loaded land it turns opaque with
 distance (from 1.25 to 2 times the loaded land's reach, in the shader),
 drawn as deep water over nothing, since a sea bed of coarse cells seen
 through it showed as big pale steps; level 1 starts translucent, so it
-meets the loaded water without a seam. Measured at the
+meets the loaded water without a seam. Far off, shallows and beaches'
+pale fringe go with it. The reach comes from the client's own streaming
+settings, which a remote server doesn't send (the fog assumes the same),
+so on a server loading less than the client's default, far water near
+the loaded edge stays translucent further out. Measured at the
 mountains' summit (`memory`, the same chunks loaded): 4187 tiles, 6975
 meshes, 10.4 million vertices and 229 MiB on the GPU beside the chunks'
 113 MiB; `scenarios/mountains.txt` against `--far 0` (as before it):
