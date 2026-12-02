@@ -279,13 +279,13 @@ fn apply_distance_settings(world: &mut World) {
     }
     let Some(settings) = world
         .get_resource::<defaria_client::settings::PlayerSettings>()
-        .map(|settings| settings.0)
+        .map(|settings| (settings.0.render_distance, settings.0.simulation_distance))
     else {
         return;
     };
     let mut streaming = world.get_resource_or_insert_with(StreamingSettings::default);
-    streaming.surface = settings.render_distance;
-    streaming.simulation = settings.simulation_distance;
+    streaming.surface = settings.0;
+    streaming.simulation = settings.1;
 }
 
 /// Builds the server, connects to it, and lets its first frame run;

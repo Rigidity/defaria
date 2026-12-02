@@ -3,9 +3,10 @@
 //! and **Main menu** leaves the world (the server saves it) for the main
 //! menu, or on a server **Disconnect** leaves it for the Multiplayer
 //! screen. It has the volume, the music's and distant land too
-//! (`settings`).
+//! (`settings`), and **Controls** opens the Controls screen in its place
+//! (`controls_screen`). The pause key (Escape unless rebound) opens it.
 //!
-//! While it's open the player is [`Paused`], which the server is told: a
+//! While it or the Controls screen is open the player is [`Paused`], which the server is told: a
 //! server in the game's own process pauses the game while every player
 //! is (see `defaria_server::server::PauseWithPlayers`).
 
@@ -13,10 +14,12 @@ use bevy::{
     picking::{events::PointerClick, pointer::PointerButton},
     prelude::*,
 };
-use defaria_core::{net::ClientMessage, settings::Settings};
+use defaria_core::{net::ClientMessage, settings::Action, settings::Settings};
 
 use crate::{
     connecting::ConnectStatus,
+    controls_screen::{ControlsScreen, spawn_controls_screen},
+    input::actions::Actions,
     net::ToServer,
     session::GameState,
     settings::{PlayerSettings, distant_land_row, music_row, volume_row},
@@ -40,6 +43,11 @@ impl Plugin for PausePlugin {
                         .run_if(playing)
                         .run_if(not(typing))
                         .before_ignore_deferred(CloseOnEscapeSystems),
+                    // Before opening, without a sync point, so the press
+                    // that closes it doesn't open it again.
+                    close_with_the_pause_key
+                        .run_if(not(typing))
+                        .before_ignore_deferred(open_pause_menu),
                     note_paused.after(CloseOnEscapeSystems),
                 ),
             )
@@ -58,16 +66,33 @@ pub struct PauseMenu;
 pub struct Paused(pub bool);
 
 fn open_pause_menu(
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     mut commands: Commands,
     theme: Res<UiTheme>,
     status: Option<Res<ConnectStatus>>,
     settings: Option<Res<PlayerSettings>>,
 ) {
-    if keys.just_pressed(KeyCode::Escape) {
+    if actions.just_pressed(Action::Pause) {
         let on_a_server = status.is_some_and(|status| status.is_on_a_server());
-        let settings = settings.map_or_else(Settings::default, |s| s.0);
+        let settings = settings.map_or_else(Settings::default, |s| s.0.clone());
         spawn_pause_menu(&mut commands, &theme, on_a_server, &settings);
+    }
+}
+
+/// The pause key closes the pause menu, or the Controls screen in its
+/// place, as Escape does: so a pause key other than Escape opens and
+/// closes it alike. (While the Controls screen waits for a key, the key
+/// is used up before this.)
+fn close_with_the_pause_key(
+    actions: Actions,
+    mut commands: Commands,
+    open: Query<Entity, Or<(With<PauseMenu>, With<ControlsScreen>)>>,
+) {
+    if actions.just_pressed(Action::Pause) {
+        for screen in &open {
+            // Escape may close it this frame too.
+            commands.entity(screen).try_despawn();
+        }
     }
 }
 
@@ -130,6 +155,9 @@ pub fn spawn_pause_menu(
                 music_row(panel, theme, settings.music);
                 distant_land_row(panel, theme, settings.distant_land);
                 panel
+                    .spawn((Name::new("Controls"), button(theme, "Controls")))
+                    .observe(open_controls);
+                panel
                     .spawn((Name::new(leave_label), button(theme, leave_label)))
                     .observe(leave);
             });
@@ -146,16 +174,34 @@ fn resume(click: On<PointerClick>, mut commands: Commands, menus: Query<Entity, 
     }
 }
 
+/// Opens the Controls screen in the pause menu's place.
+fn open_controls(
+    click: On<PointerClick>,
+    mut commands: Commands,
+    theme: Res<UiTheme>,
+    menus: Query<Entity, With<PauseMenu>>,
+) {
+    if click.button != PointerButton::Primary {
+        return;
+    }
+    // The new screen first, so no frame is without one (which would lock
+    // the cursor) or unpaused.
+    spawn_controls_screen(&mut commands, &theme);
+    for menu in &menus {
+        commands.entity(menu).try_despawn();
+    }
+}
+
 fn leave(click: On<PointerClick>, mut next: ResMut<NextState<GameState>>) {
     if click.button == PointerButton::Primary {
         next.set(GameState::Menu);
     }
 }
 
-/// The player's paused while the pause menu's open; the server is told
-/// when that changes.
+/// The player's paused while the pause menu's open, or the Controls
+/// screen; the server is told when that changes.
 fn note_paused(
-    menus: Query<(), With<PauseMenu>>,
+    menus: Query<(), Or<(With<PauseMenu>, With<ControlsScreen>)>>,
     mut paused: ResMut<Paused>,
     mut to_server: MessageWriter<ToServer>,
 ) {

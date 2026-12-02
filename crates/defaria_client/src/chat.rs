@@ -1,12 +1,12 @@
 //! Chat on screen: the chat line (T) and the messages over the game.
 //!
-//! - T, while playing with no screen open and no text field typing,
-//!   opens the chat line: a text field at the bottom left, with the
+//! - T (the chat key, as bound: see `input::actions`), while playing
+//!   with no screen open and no text field typing, opens the chat line: a text field at the bottom left, with the
 //!   keyboard. It's a screen ([`UiScreen`]), so the cursor is free and the
 //!   keys type rather than move the player. Enter sends what's typed and
-//!   closes it; Escape closes it. A slash (`/`, whichever key types it
-//!   on the player's layout) opens it with the slash typed, to start a
-//!   command.
+//!   closes it; Escape closes it. The command key (by default
+//!   whichever key types a slash on the player's layout) opens it with
+//!   the slash typed, to start a command.
 //! - A line starting with `/` is a server command
 //!   ([`ClientMessage::Command`], without the `/`); anything else is said
 //!   to everyone ([`ClientMessage::Chat`]). The server checks and cleans
@@ -20,13 +20,13 @@
 use std::collections::{HashSet, VecDeque};
 
 use bevy::{
-    input::keyboard::{Key, KeyboardInput},
     input_focus::{FocusCause, InputFocus},
     prelude::*,
 };
 
 use crate::{
     hotbar_ui::hotbar_height,
+    input::actions::Actions,
     net::{FromServer, ToServer},
     session::GameState,
     ui::{
@@ -38,6 +38,7 @@ use crate::{
 use defaria_core::{
     chat::{ChatKind, ChatLine, MAX_MESSAGE},
     net::{ClientMessage, ServerMessage},
+    settings::Action,
 };
 
 /// The most lines kept.
@@ -210,15 +211,20 @@ fn receive_lines(
     }
 }
 
-/// T opens the chat line empty; a slash opens it with the slash typed.
+/// The chat key (T unless rebound) opens the chat line empty; the
+/// command key (whichever key types a slash, unless rebound) opens it
+/// with the slash typed.
 fn open_chat(
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut presses: MessageReader<KeyboardInput>,
+    actions: Actions,
     theme: Res<UiTheme>,
     root: Option<Single<Entity, With<ChatRoot>>>,
 ) {
-    let Some(typed) = opening_text(&keys, presses.read()) else {
+    let typed = if actions.just_pressed(Action::Command) {
+        "/"
+    } else if actions.just_pressed(Action::Chat) {
+        ""
+    } else {
         return;
     };
     let Some(root) = root else {
@@ -229,33 +235,6 @@ fn open_chat(
         ChatScreen,
         text_field_holding(&theme, WIDTH, "Say something, or /help", MAX_MESSAGE, typed),
     ));
-}
-
-/// What the chat line opens holding, if the keys pressed this frame open
-/// it: nothing for T, a slash for the key that types one (by what it
-/// types, so it's the same key on any layout). The slash is read from the
-/// presses themselves, not `ButtonInput<Key>`: where it takes Shift, its
-/// release can come as another character (Shift let go first), which
-/// would leave `/` held there for good.
-fn opening_text<'a>(
-    keys: &ButtonInput<KeyCode>,
-    presses: impl IntoIterator<Item = &'a KeyboardInput>,
-) -> Option<&'static str> {
-    let slash = Key::Character("/".into());
-    // A press read late (the system skipped a frame) isn't this frame's.
-    let slashed = presses.into_iter().any(|press| {
-        press.state.is_pressed()
-            && !press.repeat
-            && press.logical_key == slash
-            && keys.just_pressed(press.key_code)
-    });
-    if slashed {
-        Some("/")
-    } else if keys.just_pressed(KeyCode::KeyT) {
-        Some("")
-    } else {
-        None
-    }
 }
 
 /// Enter sends what's typed: a command if it starts with `/`; and closes
@@ -428,54 +407,6 @@ fn hide_out_of_play(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::input::ButtonState;
-
-    fn press(key_code: KeyCode, character: &str, state: ButtonState) -> KeyboardInput {
-        KeyboardInput {
-            key_code,
-            logical_key: Key::Character(character.into()),
-            state,
-            text: None,
-            repeat: false,
-            window: Entity::PLACEHOLDER,
-        }
-    }
-
-    /// T opens the chat line empty, and whatever key types a slash opens
-    /// it with the slash, every time, even when the slash's release came
-    /// as another character (Shift let go first, on a layout where `/`
-    /// is Shift+7).
-    #[test]
-    fn t_and_slash_open_the_chat_line() {
-        let mut keys = ButtonInput::<KeyCode>::default();
-        assert_eq!(opening_text(&keys, []), None);
-        keys.press(KeyCode::KeyT);
-        assert_eq!(opening_text(&keys, []), Some(""));
-
-        let mut keys = ButtonInput::<KeyCode>::default();
-        let shift_seven = press(KeyCode::Digit7, "/", ButtonState::Pressed);
-        keys.press(KeyCode::Digit7);
-        assert_eq!(opening_text(&keys, [&shift_seven]), Some("/"));
-        // Released as a 7, then pressed as a slash again.
-        keys.clear();
-        keys.release(KeyCode::Digit7);
-        let released = press(KeyCode::Digit7, "7", ButtonState::Released);
-        assert_eq!(opening_text(&keys, [&released]), None);
-        keys.clear();
-        keys.press(KeyCode::Digit7);
-        assert_eq!(opening_text(&keys, [&shift_seven]), Some("/"));
-        // A slash pressed on an earlier frame, read late, isn't one now.
-        keys.clear();
-        assert_eq!(opening_text(&keys, [&shift_seven]), None);
-        // Nor is a key held down repeating.
-        keys.release(KeyCode::Digit7);
-        keys.press(KeyCode::Digit7);
-        let repeat = KeyboardInput {
-            repeat: true,
-            ..shift_seven.clone()
-        };
-        assert_eq!(opening_text(&keys, [&repeat]), None);
-    }
 
     #[test]
     fn a_typed_line_is_chat_or_a_command() {

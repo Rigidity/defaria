@@ -48,10 +48,10 @@ fn notices(app: &mut App) -> usize {
 
 fn press_l(app: &mut App) {
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-    keys.press(JOURNAL_KEY);
+    keys.press(KeyCode::KeyL);
     app.update();
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-    keys.release(JOURNAL_KEY);
+    keys.release(KeyCode::KeyL);
     keys.clear();
 }
 

@@ -23,10 +23,11 @@ use super::{
 };
 use crate::{
     hotbar_ui::hotbar_height,
+    input::actions::Actions,
     ui::{UiScreen, UiTheme, text_field, typing},
 };
 use defaria_core::inventory::Inventory;
-use defaria_core::{content::Content, game_mode::GameMode, player::LocalPlayer};
+use defaria_core::{content::Content, game_mode::GameMode, player::LocalPlayer, settings::Action};
 
 /// The catalog's rows that show at once; more scroll.
 pub const CATALOG_ROWS: usize = 4;
@@ -75,13 +76,13 @@ pub struct WeightLabel;
 
 pub fn toggle_inventory(
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     inventories: Query<Entity, With<InventoryScreen>>,
     screens: Query<(), With<UiScreen>>,
     theme: Res<UiTheme>,
     player: Option<Single<&GameMode, With<LocalPlayer>>>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyE) {
+    if !actions.just_pressed(Action::Inventory) {
         return;
     }
     if let Some(inventory) = inventories.iter().next() {

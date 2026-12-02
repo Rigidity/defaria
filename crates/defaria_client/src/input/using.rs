@@ -7,11 +7,14 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 
-use crate::{fly_camera::FlyCameraSystems, hotbar_ui::HotbarInput, ui::playing};
+use crate::{
+    fly_camera::FlyCameraSystems, hotbar_ui::HotbarInput, input::actions::Actions, ui::playing,
+};
 use defaria_core::{
     block_edit::crosshair_target,
     content::Content,
     player::{Eyes, LocalPlayer},
+    settings::Action,
     use_action::{HoldingUse, Use, UseAction, UseStep, UseSystems},
     world::Voxels,
 };
@@ -50,8 +53,7 @@ fn let_go(mut players: Query<&mut HoldingUse, With<LocalPlayer>>) {
 /// Right click as the local player's use this frame, and no use without
 /// one; and whether it's held.
 fn read_use(
-    mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     // Optional, so a frame with no window still clears the last use.
     cursor: Option<Single<&CursorOptions, With<PrimaryWindow>>>,
     content: Res<Content>,
@@ -59,8 +61,8 @@ fn read_use(
     mut players: Query<(Eyes, &mut UseAction, &mut HoldingUse), With<LocalPlayer>>,
 ) {
     let locked = cursor.is_some_and(|cursor| cursor.grab_mode != CursorGrabMode::None);
-    let clicked = locked && mouse.just_pressed(MouseButton::Right);
-    let held = locked && mouse.pressed(MouseButton::Right);
+    let clicked = locked && actions.just_pressed(Action::Use);
+    let held = locked && actions.pressed(Action::Use);
     for (eyes, mut action, mut holding) in &mut players {
         holding.set_if_neq(HoldingUse(held));
         let using = clicked.then(|| {
@@ -68,7 +70,7 @@ fn read_use(
             Use {
                 eyes,
                 target: crosshair_target(&eyes, &content, &voxels),
-                sneak: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+                sneak: actions.pressed(Action::Sneak),
             }
         });
         action.set_if_neq(UseAction(using));

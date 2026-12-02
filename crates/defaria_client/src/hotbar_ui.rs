@@ -1,7 +1,7 @@
 //! The hotbar on screen (see `hotbar`), and picking its active slot.
 //!
-//! - The number keys 1–9 pick the active slot, in game or in a screen
-//!   (unless a text field has the keyboard).
+//! - The hotbar keys (1–9 unless rebound) pick the active slot, in game
+//!   or in a screen (unless a text field has the keyboard).
 //! - The mouse wheel steps through the slots while playing: away from you
 //!   is the slot to the left, toward you the one to the right, wrapping.
 //! - Switching slots shows the item's name above the hotbar for a moment.
@@ -17,6 +17,7 @@ use bevy::{
 };
 
 use crate::{
+    input::actions::Actions,
     session::GameState,
     ui::slot::hotbar_fluid,
     ui::{ItemSlot, PointerTravel, UiTheme, item_slot, playing, typing},
@@ -27,19 +28,8 @@ use defaria_core::{
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, step_slot},
     inventory::Inventory,
     player::LocalPlayer,
+    settings::Action,
 };
-
-pub const HOTBAR_KEYS: [KeyCode; HOTBAR_SLOTS] = [
-    KeyCode::Digit1,
-    KeyCode::Digit2,
-    KeyCode::Digit3,
-    KeyCode::Digit4,
-    KeyCode::Digit5,
-    KeyCode::Digit6,
-    KeyCode::Digit7,
-    KeyCode::Digit8,
-    KeyCode::Digit9,
-];
 
 /// Wheel movement in logical pixels (from a touchpad) that counts as one
 /// notch.
@@ -75,10 +65,12 @@ impl Plugin for HotbarUiPlugin {
 pub struct HotbarInput;
 
 pub fn select_with_keys(
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     mut active: Option<Single<&mut ActiveSlot, With<LocalPlayer>>>,
 ) {
-    if let Some(index) = HOTBAR_KEYS.iter().position(|&key| keys.just_pressed(key))
+    if let Some(index) = Action::HOTBAR
+        .iter()
+        .position(|&action| actions.just_pressed(action))
         && let Some(active) = &mut active
     {
         active.set_if_neq(ActiveSlot(index));

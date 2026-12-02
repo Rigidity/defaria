@@ -8,6 +8,7 @@ pub mod block_texture;
 pub mod chat;
 pub mod connecting;
 pub mod content_swap;
+pub mod controls_screen;
 pub mod cracks;
 pub mod crosshair;
 pub mod culling;

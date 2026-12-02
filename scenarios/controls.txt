@@ -1,0 +1,34 @@
+# The Controls screen, from the pause menu: rebinding jump to V by
+# clicking its binding and pressing the key, sneak to V too (shown as
+# shared, in red, and said below the list), and an action waiting for
+# its key.
+# Run: cargo headless scenarios/controls.txt
+wait 5
+hold MouseLeft 1                   # lock the cursor, playing
+wait 1
+hold Escape 1                      # the pause menu
+wait 3
+cursor 640 443                     # Controls
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/controls/0-controls.png
+wait 1
+cursor 704 330                     # Jump's binding: waits for a key
+wait 2
+hold MouseLeft 1
+wait 2
+hold KeyV 1                        # V jumps now
+wait 2
+cursor 704 370                     # Sneak's binding, on V too
+wait 2
+hold MouseLeft 1
+wait 2
+hold KeyV 1
+wait 2
+cursor 704 530                     # Use's binding, waiting
+wait 2
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/controls/1-rebound.png
+inspect PlayerSettings

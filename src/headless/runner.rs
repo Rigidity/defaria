@@ -365,10 +365,12 @@ fn run_script(
                             state,
                             window: window_entity,
                         });
+                        // Picking knows only the three main buttons.
                         let button = match button {
+                            MouseButton::Left => PointerButton::Primary,
                             MouseButton::Right => PointerButton::Secondary,
                             MouseButton::Middle => PointerButton::Middle,
-                            _ => PointerButton::Primary,
+                            _ => continue,
                         };
                         let action = if state == ButtonState::Pressed {
                             PointerAction::Press(button)

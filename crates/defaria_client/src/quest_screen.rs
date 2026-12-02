@@ -23,6 +23,7 @@ use bevy::{
 };
 
 use crate::{
+    input::actions::Actions,
     net::FromServer,
     notice::NoticeQueue,
     session::GameState,
@@ -32,6 +33,7 @@ use defaria_core::{
     content::{Content, Quest},
     net::ServerMessage,
     quest::QuestLog,
+    settings::Action,
 };
 
 /// How wide the list of quests is, in logical pixels.
@@ -281,7 +283,7 @@ fn show_hud(
 
 pub fn toggle_quest_screen(
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     open: Query<Entity, With<QuestScreen>>,
     screens: Query<(), With<UiScreen>>,
     theme: Res<UiTheme>,
@@ -290,7 +292,7 @@ pub fn toggle_quest_screen(
     tracked: Res<TrackedQuest>,
     mut picked: ResMut<PickedQuest>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyJ) {
+    if !actions.just_pressed(Action::Quests) {
         return;
     }
     if let Some(screen) = open.iter().next() {

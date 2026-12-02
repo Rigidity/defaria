@@ -441,7 +441,7 @@ player), until it's fixed.
 
 `settings.json5`: the player's settings, read as the game starts and
 written whenever they change (the pause menu's volume, music and
-distant land). Left out, a
+distant land, and the Controls screen's bindings). Left out, a
 setting is its default; a file that doesn't parse is reported, and the
 defaults are used (and written over it at the next change). It has no
 format version: settings are added with defaults.
@@ -457,8 +457,22 @@ format version: settings are added with defaults.
   simulation_distance: 8,  // chunks out the world runs (fluid, machines,
                            // random ticks), 2 to 32 and at most the render
                            // distance, in single player; past it, frozen
+  bindings: {              // the actions rebound; the rest are the defaults
+    jump: "KeyV",          // a KeyCode name (either side's Shift, Ctrl, Alt
+    use: "MouseMiddle",    // or Super is the Left one), MouseLeft, MouseRight,
+    command: "/",          // MouseMiddle, MouseBack, MouseForward, or one
+  },                       // character: whichever key types it
 }
 ```
+
+The actions are `forward`, `back`, `left`, `right`, `jump` (twice
+quickly: fly), `sneak`, `sprint`, `noclip`, `mine`, `use`, `drop`,
+`inventory`, `recipe_book`, `quests`, `journal`, `chat`, `command`,
+`game_mode`, `pause` and `hotbar_1` to `hotbar_9`
+(`defaria_core::settings::bindings`). An unknown action or key is an
+error, as above; a function key, Enter, left click for `pause` or an
+action's default isn't kept. A single letter or digit is that key
+(`"V"` is `KeyV`); any other character is whichever key types it.
 
 The distances apply to single player, from the next world entered; a
 dedicated server sets its own (`--radius` and `--simulation`), and

@@ -1,15 +1,17 @@
-//! C switches the local player between creative and survival while
+//! The game mode key (C unless rebound) switches the local player between creative and survival while
 //! playing (see `game_mode`).
 
 use bevy::prelude::*;
 
 use crate::{
+    input::actions::Actions,
     net::ToServer,
     ui::{playing, typing},
 };
 use defaria_core::{
     game_mode::{GameModeSystems, ground_in_survival},
     net::ClientMessage,
+    settings::Action,
 };
 
 pub struct GameModeInputPlugin;
@@ -33,9 +35,10 @@ impl Plugin for GameModeInputPlugin {
     }
 }
 
-/// C asks the server to switch between creative and survival.
-fn switch_mode(keys: Res<ButtonInput<KeyCode>>, mut to_server: MessageWriter<ToServer>) {
-    if keys.just_pressed(KeyCode::KeyC) {
+/// The game mode key (C unless rebound) asks the server to switch
+/// between creative and survival.
+fn switch_mode(actions: Actions, mut to_server: MessageWriter<ToServer>) {
+    if actions.just_pressed(Action::GameMode) {
         to_server.write(ToServer(ClientMessage::ToggleGameMode));
     }
 }

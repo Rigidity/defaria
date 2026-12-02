@@ -24,15 +24,14 @@ use bevy::{
 };
 
 use crate::{
+    input::actions::Actions,
     net::FromServer,
     notice::NoticeQueue,
     session::GameState,
     ui::{UiScreen, UiTheme, scroll_panel, typing},
 };
-use defaria_core::{clue::ClueLog, content::Content, net::ServerMessage};
+use defaria_core::{clue::ClueLog, content::Content, net::ServerMessage, settings::Action};
 
-/// The key that opens and closes the journal.
-pub const JOURNAL_KEY: KeyCode = KeyCode::KeyL;
 /// What a notice of a clue found says above its title.
 pub const NOTICE_HEADING: &str = "Clue found";
 /// How wide the list of clues is, in logical pixels.
@@ -211,7 +210,7 @@ fn open_at_read(
 
 fn toggle_journal(
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     open: Query<Entity, With<Journal>>,
     screens: Query<(), With<UiScreen>>,
     theme: Res<UiTheme>,
@@ -220,7 +219,7 @@ fn toggle_journal(
     seen: Res<JournalSeen>,
     mut picked: ResMut<PickedClue>,
 ) {
-    if !keys.just_pressed(JOURNAL_KEY) {
+    if !actions.just_pressed(Action::Journal) {
         return;
     }
     if let Some(journal) = open.iter().next() {
