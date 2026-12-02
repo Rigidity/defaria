@@ -1,0 +1,5 @@
+// Each blow mining soil. A placeholder (see CREDITS.md).
+{
+  files: ["impact_soft_medium_000", "impact_soft_medium_001", "impact_soft_medium_002", "impact_soft_medium_003"],
+  volume: 0.6,
+}

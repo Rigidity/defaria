@@ -8,4 +8,5 @@
   // As a tool's head: four times as fast as a hand, level 1, and 130
   // blocks before it breaks.
   stats: { tool_speed: 4, tool_level: 1, tool_durability: 130 },
+  sounds: { all: "stone", step: "stone_step" },
 }

@@ -1,0 +1,5 @@
+// Each blow mining metal. A placeholder (see CREDITS.md).
+{
+  files: ["impact_metal_light_000", "impact_metal_light_001", "impact_metal_light_002", "impact_metal_light_003"],
+  volume: 0.6,
+}

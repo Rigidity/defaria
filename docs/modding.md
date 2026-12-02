@@ -2531,6 +2531,10 @@ off, at the volume the player sets on the pause menu. Headless runs and
 tests play nothing, but count what would have played (the headless
 `sounds` command).
 
+The base game's sounds are placeholders, credited (file, author,
+licence and source) in its `sounds/CREDITS.md`; a mod using others'
+sounds should credit them the same way.
+
 ## Planets
 
 `planets/<name>.json5`: a world the engine's terrain generator builds,

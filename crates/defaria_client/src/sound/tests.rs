@@ -425,3 +425,41 @@ mod playing {
         );
     }
 }
+
+/// The base game's sounds are all there and all play: each has files,
+/// and every file decodes (Bevy's decoder would panic on one that
+/// doesn't). Its ground, wood and plants sound like something.
+#[test]
+fn the_base_games_sounds_play() {
+    let base = Content::load("mods");
+    assert!(base.errors.is_empty(), "{:#?}", base.errors);
+    assert!(!base.sounds.is_empty());
+    for sound in &base.sounds {
+        assert!(!sound.files.is_empty(), "{} has no files", sound.id);
+        for file in &sound.files {
+            let path = defaria_core::content::assets_dir().join(file);
+            let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{file}: {error}"));
+            assert!(decodes(&bytes), "{file} doesn't decode");
+        }
+    }
+    for (id, values) in [
+        ("defaria:stone", &[][..]),
+        ("defaria:soil", &[][..]),
+        ("defaria:soil", &[("soil", "defaria:sand")][..]),
+        ("defaria:log", &[][..]),
+        ("defaria:leaves", &[][..]),
+    ] {
+        let state = base.block_state(id, values).unwrap();
+        for event in [
+            BlockSound::Break,
+            BlockSound::Place,
+            BlockSound::Hit,
+            BlockSound::Step,
+        ] {
+            assert!(
+                block_sound(&base, state, event).is_some(),
+                "{id} {values:?} is silent when {event:?}"
+            );
+        }
+    }
+}

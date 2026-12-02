@@ -1,0 +1,5 @@
+// A footstep on stone. A placeholder (see CREDITS.md).
+{
+  files: ["footstep_concrete_000", "footstep_concrete_001", "footstep_concrete_002", "footstep_concrete_003"],
+  volume: 0.4,
+}

@@ -1,0 +1,74 @@
+# Sound credits
+
+Where each of the base game's sound files came from, and the name it had there. They're placeholders, to be replaced in a content pass. Only CC0 (public domain) and CC-BY files go here, each checked on its source page; a CC-BY file must stay credited here.
+
+| File | Original | Author and pack | Licence | Source |
+|---|---|---|---|---|
+| `cloth1.ogg` | `cloth1.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
+| `cloth2.ogg` | `cloth2.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
+| `cloth3.ogg` | `cloth3.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
+| `cloth4.ogg` | `cloth4.ogg` | Kenney, RPG Audio | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/rpg-audio |
+| `footstep_carpet_000.ogg` | `footstep_carpet_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_carpet_001.ogg` | `footstep_carpet_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_carpet_002.ogg` | `footstep_carpet_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_carpet_003.ogg` | `footstep_carpet_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_concrete_000.ogg` | `footstep_concrete_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_concrete_001.ogg` | `footstep_concrete_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_concrete_002.ogg` | `footstep_concrete_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_concrete_003.ogg` | `footstep_concrete_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_grass_000.ogg` | `footstep_grass_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_grass_001.ogg` | `footstep_grass_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_grass_002.ogg` | `footstep_grass_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_grass_003.ogg` | `footstep_grass_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_snow_000.ogg` | `footstep_snow_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_snow_001.ogg` | `footstep_snow_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_snow_002.ogg` | `footstep_snow_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_snow_003.ogg` | `footstep_snow_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_wood_000.ogg` | `footstep_wood_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_wood_001.ogg` | `footstep_wood_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_wood_002.ogg` | `footstep_wood_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `footstep_wood_003.ogg` | `footstep_wood_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_glass_heavy_000.ogg` | `impactGlass_heavy_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_glass_heavy_001.ogg` | `impactGlass_heavy_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_glass_heavy_002.ogg` | `impactGlass_heavy_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_glass_heavy_003.ogg` | `impactGlass_heavy_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_glass_light_000.ogg` | `impactGlass_light_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_glass_light_001.ogg` | `impactGlass_light_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_glass_light_002.ogg` | `impactGlass_light_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_glass_light_003.ogg` | `impactGlass_light_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_heavy_000.ogg` | `impactMetal_heavy_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_heavy_001.ogg` | `impactMetal_heavy_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_heavy_002.ogg` | `impactMetal_heavy_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_heavy_003.ogg` | `impactMetal_heavy_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_light_000.ogg` | `impactMetal_light_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_light_001.ogg` | `impactMetal_light_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_light_002.ogg` | `impactMetal_light_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_light_003.ogg` | `impactMetal_light_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_medium_000.ogg` | `impactMetal_medium_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_medium_001.ogg` | `impactMetal_medium_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_medium_002.ogg` | `impactMetal_medium_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_metal_medium_003.ogg` | `impactMetal_medium_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_mining_000.ogg` | `impactMining_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_mining_001.ogg` | `impactMining_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_mining_002.ogg` | `impactMining_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_mining_003.ogg` | `impactMining_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_plank_medium_000.ogg` | `impactPlank_medium_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_plank_medium_001.ogg` | `impactPlank_medium_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_plank_medium_002.ogg` | `impactPlank_medium_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_plank_medium_003.ogg` | `impactPlank_medium_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_soft_heavy_000.ogg` | `impactSoft_heavy_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_soft_heavy_001.ogg` | `impactSoft_heavy_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_soft_heavy_002.ogg` | `impactSoft_heavy_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_soft_heavy_003.ogg` | `impactSoft_heavy_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_soft_medium_000.ogg` | `impactSoft_medium_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_soft_medium_001.ogg` | `impactSoft_medium_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_soft_medium_002.ogg` | `impactSoft_medium_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_soft_medium_003.ogg` | `impactSoft_medium_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_wood_heavy_000.ogg` | `impactWood_heavy_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_wood_heavy_001.ogg` | `impactWood_heavy_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_wood_heavy_002.ogg` | `impactWood_heavy_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_wood_heavy_003.ogg` | `impactWood_heavy_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_wood_medium_000.ogg` | `impactWood_medium_000.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_wood_medium_001.ogg` | `impactWood_medium_001.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_wood_medium_002.ogg` | `impactWood_medium_002.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
+| `impact_wood_medium_003.ogg` | `impactWood_medium_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |

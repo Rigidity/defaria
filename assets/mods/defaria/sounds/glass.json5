@@ -1,0 +1,5 @@
+// Glass placed and mined. A placeholder (see CREDITS.md).
+{
+  files: ["impact_glass_light_000", "impact_glass_light_001", "impact_glass_light_002", "impact_glass_light_003"],
+  volume: 0.6,
+}

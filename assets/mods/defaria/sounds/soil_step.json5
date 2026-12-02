@@ -1,0 +1,5 @@
+// A footstep on soil or turf. A placeholder (see CREDITS.md).
+{
+  files: ["footstep_grass_000", "footstep_grass_001", "footstep_grass_002", "footstep_grass_003"],
+  volume: 0.4,
+}

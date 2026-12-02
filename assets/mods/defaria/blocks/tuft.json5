@@ -17,4 +17,5 @@
     { block: "soil", when: { soil: "dirt" } },
     { block: "soil", when: { turf: "grass" } },
   ],
+  sounds: { all: "leaves" },
 }
