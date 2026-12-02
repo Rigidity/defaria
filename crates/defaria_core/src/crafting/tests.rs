@@ -254,6 +254,66 @@ fn the_base_game_crafts_from_the_terrain() {
     }
 }
 
+/// The base game's stained glass and lamps are made by hand from glass,
+/// a torch and the flowers that colour them, and moss from tufts.
+#[test]
+fn the_base_games_glass_and_lamps_take_their_colours_from_plants() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let one = |id: &str| content.default_item(id).unwrap();
+    let carried = have(&[
+        (one("defaria:glass"), 4),
+        (one("defaria:torch"), 1),
+        (
+            item(
+                &content,
+                "defaria:tulip",
+                &[("petals", "defaria:petals/red")],
+            ),
+            2,
+        ),
+        (one("defaria:bluebell"), 1),
+        (one("defaria:tuft"), 2),
+    ]);
+    for id in [
+        "defaria:stained_glass/red",
+        "defaria:stained_glass/blue",
+        "defaria:lamp",
+        "defaria:moss",
+    ] {
+        assert_eq!(
+            craftable(&content, &carried, recipe(&content, id)),
+            Craftable::Now,
+            "{id}"
+        );
+    }
+    // A coloured lamp makes its lamp first.
+    assert_eq!(
+        craftable(&content, &carried, recipe(&content, "defaria:red_lamp")),
+        Craftable::WithIntermediates
+    );
+    // A yellow tulip doesn't stain glass red.
+    let yellow = have(&[
+        (one("defaria:glass"), 3),
+        (
+            item(
+                &content,
+                "defaria:tulip",
+                &[("petals", "defaria:petals/yellow")],
+            ),
+            1,
+        ),
+    ]);
+    assert_eq!(
+        craftable(
+            &content,
+            &yellow,
+            recipe(&content, "defaria:stained_glass/red")
+        ),
+        Craftable::No
+    );
+}
+
 /// Mod `test`'s `carve`: a knife, kept, and a plank make two sticks, and
 /// a stick more half the time.
 fn carving() -> Content {

@@ -1,0 +1,10 @@
+// Gives off warm white light: red, green and blue levels, out of 15.
+{
+  name: "Lamp",
+  model: "cube",
+  textures: { all: "lamp" },
+  light: [15, 14, 12],
+  hardness: 0.3,
+  weight: 1,
+  category: "lighting",
+}

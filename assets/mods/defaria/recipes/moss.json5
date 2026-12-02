@@ -1,0 +1,8 @@
+// A clump of moss from two tufts of grass, by hand: used on bare stone,
+// it makes the stone mossy.
+{
+  tags: ["hand"],
+  inputs: [{ item: "tuft", count: 2 }],
+  outputs: [{ item: "moss" }],
+  time: 0.5,
+}

@@ -1,0 +1,6 @@
+// A pane of any color: `$color` is the material. It joins panes of the
+// same color, as glass does, keeping its frame against other colors.
+{
+  layers: [{ image: "stained_glass", material: "$color" }],
+  connect: { border: 1 },
+}

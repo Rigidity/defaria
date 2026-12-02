@@ -1,0 +1,7 @@
+// A lamp tinted red with a red tulip, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "lamp" }, { item: "tulip", when: { petals: "petals/red" } }],
+  outputs: [{ item: "red_lamp" }],
+  time: 0.5,
+}

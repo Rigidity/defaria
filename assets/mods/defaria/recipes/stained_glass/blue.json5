@@ -1,0 +1,7 @@
+// Three glass stained blue with a bluebell, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "glass", count: 3 }, { item: "bluebell" }],
+  outputs: [{ item: "stained_glass", properties: { color: "blue_glass" }, count: 3 }],
+  time: 1,
+}

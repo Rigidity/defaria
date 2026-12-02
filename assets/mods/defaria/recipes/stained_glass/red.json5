@@ -1,0 +1,7 @@
+// Three glass stained red with a red tulip, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "glass", count: 3 }, { item: "tulip", when: { petals: "petals/red" } }],
+  outputs: [{ item: "stained_glass", properties: { color: "red_glass" }, count: 3 }],
+  time: 1,
+}
