@@ -272,6 +272,22 @@ pub fn crosshair_target(transform: &Transform, content: &Content, voxels: &Voxel
     })
 }
 
+/// The first block under the crosshair of a camera at `transform`, within
+/// [`REACH`], that a thing lying in the world could be behind: the first
+/// box the ray meets that collides (`Content::collision`), so a plant or
+/// a tuft, which it passes through, doesn't hide what lies in it.
+pub fn solid_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
+    raycast(camera_ray(transform), REACH, |pos| {
+        voxels.get(pos).map_or(Cow::Borrowed(&[][..]), |state| {
+            if content.reads_around(state) {
+                content.collision(state, &around(voxels, pos))
+            } else {
+                content.collision(state, &Around::AIR)
+            }
+        })
+    })
+}
+
 /// What placing the block in hand does for `using`, if it can: where it
 /// goes, the voxel's new state and what it replaces. Not into the eyes,
 /// outside the world, over another block (but over one placing replaces:

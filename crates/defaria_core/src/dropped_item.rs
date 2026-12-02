@@ -5,7 +5,9 @@
 //! A player picks one up by using it (right click), the first step of a
 //! use ([`UseStep::PickUp`](crate::use_action::UseStep::PickUp)): the
 //! nearest item the crosshair runs into within
-//! [`REACH`](crate::block_edit::REACH), before any block it hits. The
+//! [`REACH`](crate::block_edit::REACH), before any solid block it hits
+//! ([`solid_target`](crate::block_edit::solid_target): a plant an item
+//! lies in doesn't hide it). The
 //! server takes it; the client claims the use too, so it doesn't predict
 //! placing a block, and outlines the item.
 
@@ -70,8 +72,9 @@ fn block_distance(eyes: &Transform, block: Option<&Hit>) -> f64 {
 
 /// The item the crosshair of eyes at `eyes` is on: the nearest of
 /// `items` (each a key and where its feet are) that its ray meets within
-/// [`REACH`](crate::block_edit::REACH), and before `block`, the block it
-/// hits, if any.
+/// [`REACH`](crate::block_edit::REACH), and before `block`, the solid
+/// block it hits, if any
+/// ([`solid_target`](crate::block_edit::solid_target)).
 pub fn targeted_item<T>(
     eyes: &Transform,
     block: Option<&Hit>,

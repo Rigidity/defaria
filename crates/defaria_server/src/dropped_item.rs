@@ -35,7 +35,7 @@ use crate::{
     streaming::{BeforeChunkSave, ChunkUnloaded, ChunksSaving, SaveOnExit, SavedEntities},
 };
 use defaria_core::{
-    block_edit::REACH,
+    block_edit::{REACH, solid_target},
     block_entity::Value,
     content::{Content, GameSound},
     dropped_item::{SIZE, targeted_item},
@@ -51,7 +51,7 @@ use defaria_core::{
     player::{Eyes, Player},
     replication::{Kind, Replicated},
     use_action::{UseAction, UseStep},
-    world::{Chunk, ChunkCoord, SavedEntity},
+    world::{Chunk, ChunkCoord, SavedEntity, Voxels},
 };
 
 /// The kind dropped items are saved as with their chunk.
@@ -282,16 +282,18 @@ fn pick_up(
         (With<Player>, Without<Dead>, Without<DroppedItem>),
     >,
     mut items: Query<(Entity, &Body, &mut DroppedItem)>,
+    voxels: Voxels,
 ) {
     for (mut action, mut inventory, eyes) in &mut players {
         let Some(using) = action.pending() else {
             continue;
         };
+        let solid = solid_target(&using.eyes, &content, &voxels);
         let lying = items
             .iter()
             .filter(|(_, _, item)| item.stack.count > 0)
             .map(|(entity, body, _)| (entity, body.position));
-        let Some(target) = targeted_item(&using.eyes, using.target.as_ref(), lying) else {
+        let Some(target) = targeted_item(&using.eyes, solid.as_ref(), lying) else {
             continue;
         };
         action.claim();

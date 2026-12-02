@@ -478,9 +478,13 @@ impl Looks {
 
 /// The model a dropped item lies as, made to stand on its feet: a block
 /// [`DROPPED_BLOCK_SIZE`] across, its bottom on the ground; an item
-/// [`DROPPED_SIZE`] across, lying flat. `None` until there are tiles, or
-/// for an item with nothing to draw.
-fn dropped_model(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Option<(Mesh, Image)> {
+/// [`DROPPED_SIZE`] across, lying flat, and `true` for flat. `None`
+/// until there are tiles, or for an item with nothing to draw.
+fn dropped_model(
+    content: &Content,
+    tiles: &[Vec<u8>],
+    item: ItemState,
+) -> Option<(Mesh, Image, bool)> {
     let (built, is_block) = crate::hand::mesh::item(content, tiles, item)?;
     let image = built.image();
     let mesh = if is_block {
@@ -496,7 +500,7 @@ fn dropped_model(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Optio
             .scaled_by(Vec3::splat(DROPPED_SIZE))
             .translated_by(Vec3::Y * DROPPED_SIZE / 32.0)
     };
-    Some((mesh, image))
+    Some((mesh, image, !is_block))
 }
 
 /// Gives each dropped item replica its model ([`dropped_model`]) once
@@ -506,15 +510,15 @@ fn dropped_model(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Optio
 /// [`light_items`] tints.
 fn shape_items(
     mut commands: Commands,
-    content: Res<Content>,
+    content: Option<Res<Content>>,
     tiles: Option<Res<BlockTiles>>,
-    items: Query<(Entity, &Replica, Has<Shaped>)>,
-    mut models: Local<HashMap<ItemState, Option<(Handle<Mesh>, Handle<Image>)>>>,
+    items: Query<(Entity, &Replica, Has<ItemModel>)>,
+    mut models: Local<HashMap<ItemState, Option<(Handle<Mesh>, Handle<Image>, bool)>>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut images: Option<ResMut<Assets<Image>>>,
 ) {
-    let Some(tiles) = tiles.filter(|tiles| !tiles.0.is_empty()) else {
+    let (Some(content), Some(tiles)) = (content, tiles.filter(|tiles| !tiles.0.is_empty())) else {
         return;
     };
     let anew = tiles.is_changed() || content.is_changed();
@@ -534,11 +538,13 @@ fn shape_items(
         }
         let model = models.entry(item).or_insert_with(|| {
             dropped_model(&content, &tiles.0, item)
-                .map(|(mesh, image)| (meshes.add(mesh), images.add(image)))
+                .map(|(mesh, image, flat)| (meshes.add(mesh), images.add(image), flat))
         });
         let mut replica = commands.entity(entity);
-        replica.insert(Shaped);
-        if let Some((mesh, image)) = model {
+        // With no model, its icon lies flat.
+        let flat = model.as_ref().is_none_or(|(.., flat)| *flat);
+        replica.insert(ItemModel { flat });
+        if let Some((mesh, image, _)) = model {
             replica.insert((
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(materials.add(StandardMaterial {
@@ -555,9 +561,13 @@ fn shape_items(
     }
 }
 
-/// A dropped item replica that's been given its model, if it has one.
-#[derive(Component, Debug, Default)]
-struct Shaped;
+/// A dropped item replica that's been given its model, if it has one,
+/// and whether it lies flat (an item's tile) rather than standing as a
+/// block (`item_target` outlines it so).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ItemModel {
+    pub flat: bool,
+}
 
 /// Lights each dropped item by the light where it lies, as the chunk
 /// shader lights blocks: the brighter of the sky light, coloured by the
@@ -596,9 +606,11 @@ fn light_items(
 /// How big an item in a tube is drawn, in blocks, before
 /// [`CARRIED_SCALE`].
 const ITEM_SIZE: f32 = 0.4;
-/// How big a dropped item lying flat is across, in blocks, and a dropped
-/// block, as wide and tall as the item's box.
-const DROPPED_SIZE: f32 = 0.4;
+/// How big a dropped item lying flat is across, in blocks: as wide as
+/// the box the crosshair finds it in. A dropped block is as wide and tall
+/// as the item's box.
+const DROPPED_SIZE: f32 =
+    (defaria_core::dropped_item::SIZE + 2.0 * defaria_core::dropped_item::TARGET_MARGIN) as f32;
 const DROPPED_BLOCK_SIZE: f32 = defaria_core::dropped_item::SIZE as f32;
 /// How big an item in a tube is drawn, against a dropped one.
 const CARRIED_SCALE: f32 = 0.7;

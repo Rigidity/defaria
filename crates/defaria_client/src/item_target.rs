@@ -1,7 +1,9 @@
 //! The dropped item under the local player's crosshair
 //! ([`defaria_core::dropped_item::targeted_item`]): the nearest item
-//! replica its ray meets, before the block it hits. It's outlined, in
-//! place of the block, and right click picks it up: the server takes it
+//! replica its ray meets, before the solid block it hits (an item lying
+//! in a tuft is found). It's outlined, flat items with a thin box, as is
+//! the block behind it, which left click still mines; right click picks
+//! it up: the server takes it
 //! (`defaria_server::dropped_item`). The use still goes to the server, as
 //! every use does; this side notes in its [`UseStep::PickUp`] that it's
 //! on an item ([`UseOnItem`]), so it doesn't predict placing a block
@@ -15,12 +17,12 @@ use bevy::{
 use crate::{
     crosshair::BlockOutlineSystems,
     fly_camera::FlyCameraSystems,
-    replication::{DrawnPose, Replica},
+    replication::{DrawnPose, ItemModel, Replica},
 };
 use defaria_core::{
-    block_edit::crosshair_target,
+    block_edit::solid_target,
     content::Content,
-    dropped_item::{item_box, targeted_item},
+    dropped_item::{target_box, targeted_item},
     player::{Eyes, LocalPlayer},
     replication::Kind,
     use_action::{UseAction, UseStep},
@@ -78,26 +80,33 @@ fn target_items(
 ) {
     let found = eyes.and_then(|eyes| {
         let eyes = eyes.transform();
-        let block = crosshair_target(&eyes, &content, &voxels);
+        let block = solid_target(&eyes, &content, &voxels);
         targeted_item(&eyes, block.as_ref(), lying(&replicas))
     });
     targeted.set_if_neq(TargetedItem(found));
 }
 
-/// Outlines the targeted item's box while the cursor is locked.
+/// How tall the outline of a flat item is, in blocks.
+const FLAT_OUTLINE: f64 = 0.05;
+
+/// Outlines the box the targeted item is found in while the cursor is
+/// locked: a thin one for an item lying flat.
 fn outline_the_item(
     mut gizmos: Gizmos,
     cursor: Option<Single<&CursorOptions, With<PrimaryWindow>>>,
     targeted: Res<TargetedItem>,
-    poses: Query<&DrawnPose>,
+    poses: Query<(&DrawnPose, Option<&ItemModel>)>,
 ) {
     if cursor.is_none_or(|cursor| cursor.grab_mode == CursorGrabMode::None) {
         return;
     }
-    let Some(pose) = targeted.0.and_then(|item| poses.get(item).ok()) else {
+    let Some((pose, model)) = targeted.0.and_then(|item| poses.get(item).ok()) else {
         return;
     };
-    let aabb = item_box(pose.0.feet);
+    let mut aabb = target_box(pose.0.feet);
+    if model.is_some_and(|model| model.flat) {
+        aabb.max.y = pose.0.feet.y + FLAT_OUTLINE;
+    }
     let (min, max) = (aabb.min.as_vec3(), aabb.max.as_vec3());
     let out = Vec3::splat(0.004);
     gizmos.cube(
@@ -109,6 +118,8 @@ fn outline_the_item(
 /// Notes whether the local player's use is on an item, as the server
 /// will find it (`defaria_server::dropped_item`).
 fn note_a_use_on_an_item(
+    content: Res<Content>,
+    voxels: Voxels,
     players: Query<&UseAction, With<LocalPlayer>>,
     replicas: Query<(Entity, &Replica, &DrawnPose)>,
     mut on_item: ResMut<UseOnItem>,
@@ -116,7 +127,10 @@ fn note_a_use_on_an_item(
     let found = players
         .iter()
         .filter_map(|action| action.pending())
-        .any(|using| targeted_item(&using.eyes, using.target.as_ref(), lying(&replicas)).is_some());
+        .any(|using| {
+            let block = solid_target(&using.eyes, &content, &voxels);
+            targeted_item(&using.eyes, block.as_ref(), lying(&replicas)).is_some()
+        });
     on_item.set_if_neq(UseOnItem(found));
 }
 
@@ -135,8 +149,11 @@ mod tests {
     /// server; one aimed past it isn't.
     #[test]
     fn a_use_on_an_item_is_noted() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, UseActionPlugin))
+        let mut app = defaria_core::testing::chunk_app(
+            fixture().clone(),
+            std::time::Duration::from_millis(16),
+        );
+        app.add_plugins(UseActionPlugin)
             .init_resource::<UseOnItem>()
             .add_systems(Update, note_a_use_on_an_item.in_set(UseStep::PickUp));
         let item = fixture().default_item("fixture:stone").unwrap();

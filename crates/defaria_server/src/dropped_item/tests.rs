@@ -139,12 +139,19 @@ fn nearby_stacks_of_a_kind_merge() {
     );
 }
 
-/// A use this frame by `player`, its eyes at `eyes` looking at `at`.
+/// A use this frame by `player`, its eyes at `eyes` looking at `at`,
+/// with the block under its crosshair as a client finds it.
 fn use_at(app: &mut App, player: Entity, eyes: Vec3, at: Vec3) {
     let eyes = Transform::from_translation(eyes).looking_at(at, Vec3::Y);
+    let target = app
+        .world_mut()
+        .run_system_once(move |content: Res<Content>, voxels: Voxels| {
+            defaria_core::block_edit::crosshair_target(&eyes, &content, &voxels)
+        })
+        .unwrap();
     app.world_mut().get_mut::<UseAction>(player).unwrap().0 = Some(defaria_core::use_action::Use {
         eyes,
-        target: None,
+        target,
         sneak: false,
     });
 }
@@ -202,6 +209,42 @@ fn using_an_item_picks_up_what_it_can_carry() {
     app.update();
     assert_eq!(held(&app), 5);
     assert!(app.world().get_entity(item).is_err(), "all taken: gone");
+}
+
+/// An item lying in a tuft (a plant, which bodies pass through) is
+/// found through it and picked up, and the tuft stays.
+#[test]
+fn an_item_in_a_plant_is_picked_up_through_it() {
+    let mut app = app(None);
+    let tuft = fixture().default_state("fixture:tuft").unwrap();
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            assert!(voxels.set(IVec3::new(4, 45, 2), tuft));
+        })
+        .unwrap();
+    let player = player_at(&mut app, DVec3::new(4.5, 45.0, 4.5), Inventory::new());
+    drop(
+        &mut app,
+        ItemStack::new(lamp(), 1),
+        DVec3::new(4.5, 45.0, 2.5),
+    );
+    frames(&mut app, 5);
+    use_at(
+        &mut app,
+        player,
+        Vec3::new(4.5, 46.62, 4.5),
+        Vec3::new(4.5, 45.1, 2.5),
+    );
+    app.update();
+    assert_eq!(
+        app.world().get::<Inventory>(player).unwrap().count(lamp()),
+        1
+    );
+    let kept = app
+        .world_mut()
+        .run_system_once(|voxels: Voxels| voxels.get(IVec3::new(4, 45, 2)))
+        .unwrap();
+    assert_eq!(kept, Some(tuft));
 }
 
 /// Using with the crosshair off the item, or beyond reach, or when dead,
