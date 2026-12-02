@@ -1,0 +1,13 @@
+// A metal bucket, made of iron. It holds one block of one fluid: right click takes it
+// from a pond or a machine's tank and pours it out again (see
+// `fluid_container` in docs/modding.md). Filled buckets count together
+// only with ones holding the same fluid and amount.
+{
+  name: "Bucket",
+  texture: "bucket",
+  fluid_container: { capacity: 1 },
+  hardness: 3,
+  // As much as a block of wood; the fluid in it adds its own weight.
+  weight: 1,
+  category: "tools",
+}

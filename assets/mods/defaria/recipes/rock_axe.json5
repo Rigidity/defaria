@@ -1,0 +1,12 @@
+// An axe with a rock head knapped from two stones, bound to a stick
+// handle, by hand: one for each rock and wood.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock", wood: "#wood" },
+  inputs: [
+    { item: "stone", when: { rock: "{rock}" }, count: 2 },
+    { item: "stick", when: { wood: "{wood}" } },
+  ],
+  outputs: [{ item: "axe", properties: { head: "{rock}", handle: "{wood}" } }],
+  time: 1,
+}

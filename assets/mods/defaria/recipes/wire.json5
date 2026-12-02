@@ -1,0 +1,9 @@
+// Six wires drawn from an ingot of a metal, by hand: one recipe per
+// metal, and wires of any metal carry power (copper best).
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "ingot", when: { metal: "{metal}" } }],
+  outputs: [{ item: "wire", properties: { metal: "{metal}" }, count: 6 }],
+  time: 1,
+}

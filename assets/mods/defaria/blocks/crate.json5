@@ -1,0 +1,18 @@
+// Nine slots of items. Tubes put items in through its top and take them
+// out of its bottom: the gold sockets.
+{
+  name: "Crate",
+  model: "cube",
+  textures: { side: "crate_side", end: "item_port" },
+  hardness: 1.5,
+  weight: 3,
+  category: "machines",
+  sounds: { break: "wood_break", place: "wood_place", hit: "wood_hit", step: "wood_step" },
+  machine: {
+    ports: [
+      { faces: ["up"], network: "item", role: "input" },
+      { faces: ["down"], network: "item", role: "output" },
+    ],
+    slots: { items: 9 },
+  },
+}

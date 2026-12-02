@@ -1,0 +1,7 @@
+// A bucket hammered from two iron ingots, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "ingot", when: { metal: "iron" }, count: 2 }],
+  outputs: [{ item: "bucket" }],
+  time: 2,
+}

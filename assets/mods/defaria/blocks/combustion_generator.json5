@@ -1,0 +1,49 @@
+// Burns fuel into electricity: anything with a `fuel` stat (logs,
+// planks, sticks, charcoal, coal) in its fuel slot, 1 kW for the fuel's
+// seconds, as the furnace burns it for heat. Its front faces you as you
+// place it; wires join its back, and tubes put fuel in through its top.
+// It glows while it burns, and waits (keeping what's burning) while its
+// buffer is full.
+{
+  name: "Combustion Generator",
+  properties: {
+    lit: ["false", "true"],
+    // Facing you: the opposite of the way you look.
+    facing: {
+      values: ["north", "south", "east", "west"],
+      place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
+    },
+  },
+  model: "cube",
+  // The cube's north face is the front.
+  textures: {
+    side: "combustion_generator_side",
+    up: "item_port",
+    down: "machine_top",
+    north: "combustion_generator_front",
+    south: "energy_port",
+  },
+  variants: [
+    { when: { lit: "true" }, textures: { north: "combustion_generator_front_lit" }, light: [12, 7, 3] },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+  ],
+  hardness: 2,
+  weight: 4,
+  category: "machines",
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+  machine: {
+    facing: "facing",
+    ports: [
+      { faces: ["back"], network: "electric", role: "produce" },
+      { faces: ["up"], network: "item", role: "input" },
+    ],
+    // Joules, and watts: it gives at most what a copper wire carries.
+    energy: { capacity: 10000, max_out: 1000 },
+    slots: { fuel: 1 },
+    // Watts while fuel burns: a log's 15 seconds make 15 kJ.
+    burns: { power: 1000 },
+    active_state: { lit: "true" },
+  },
+}

@@ -25,4 +25,6 @@
   hardness: { materials: { soil: 3, turf: 1 } },
   weight: { materials: { soil: 3, turf: 1 } },
   category: "natural",
+  // A shovel is faster, but a hand does.
+  tool: { kind: "shovel" },
 }

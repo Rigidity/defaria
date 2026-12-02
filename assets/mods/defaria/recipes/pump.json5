@@ -1,0 +1,7 @@
+// A pump: a casing and two pipes of any metal, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "machine_casing" }, { item: "pipe", count: 2 }],
+  outputs: [{ item: "pump" }],
+  time: 3,
+}

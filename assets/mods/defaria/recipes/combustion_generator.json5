@@ -1,0 +1,8 @@
+// A combustion generator: a casing round a furnace, with a copper ingot for its
+// coil, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "machine_casing" }, { item: "furnace" }, { item: "ingot", when: { metal: "copper" } }],
+  outputs: [{ item: "combustion_generator" }],
+  time: 3,
+}

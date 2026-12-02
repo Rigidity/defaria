@@ -1,0 +1,4 @@
+// The bucket item's icon, in iron.
+{
+  layers: [{ image: "items/bucket", material: "iron" }],
+}

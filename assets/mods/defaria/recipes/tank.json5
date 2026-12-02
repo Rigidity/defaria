@@ -1,0 +1,7 @@
+// A tank: a casing and three glass for its sight glass, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "machine_casing" }, { item: "glass", count: 3 }],
+  outputs: [{ item: "tank" }],
+  time: 3,
+}
