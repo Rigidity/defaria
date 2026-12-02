@@ -294,7 +294,7 @@ fn pipes_the_file_doesnt_list_give_their_copies_back() {
     app.world_mut().write_message(AppExit::Success);
     app.update();
     drop(app);
-    std::fs::remove_file(folder.join(CONDUITS_FILE)).unwrap();
+    std::fs::remove_file(crate::testing::planet_folder(&folder).join(CONDUITS_FILE)).unwrap();
 
     let mut app = self::app(Some(&folder), HOME);
     ticks(&mut app, 10);
@@ -368,7 +368,7 @@ fn exiting_as_unlisted_pipes_load_doubles_nothing() {
     app.world_mut().write_message(AppExit::Success);
     app.update();
     drop(app);
-    std::fs::remove_file(folder.join(CONDUITS_FILE)).unwrap();
+    std::fs::remove_file(crate::testing::planet_folder(&folder).join(CONDUITS_FILE)).unwrap();
 
     // Opened far away, then home: it exits on the frame the pipes' chunk
     // spawns.

@@ -1,0 +1,439 @@
+//! A world's planets: each one played is a server app of its own (built
+//! by `server::build_server`, playing the planet in its
+//! [`PlanetToPlay`]), with its own chunks, saves, light, fluids,
+//! networks, loaders and weather (`defaria_server::planet`). [`Planets`]
+//! holds them, steps them together, and does what's between them:
+//!
+//! - **Who's where.** A player joining goes to the planet their file
+//!   names (or, this run, the one they were last on), and new players to
+//!   the planet the world starts on. One sent to another planet
+//!   (`defaria_server::planet::Departed`) joins that planet's app.
+//! - **Which run.** The planet the world starts on always runs (new
+//!   players arrive there, and the console and tools talk to it). Others
+//!   start when a player arrives, or as the world opens if they have
+//!   chunk loaders, and stop (saving) once they've had neither players
+//!   nor loaders for [`IDLE_SECONDS`]; their machines catch up when
+//!   they're next loaded, as unloaded chunks' do.
+//! - **The world's time** is one clock: every app's is kept the same, and
+//!   one set on any planet (the `time` command) is set on all.
+//! - **Mods' `storage`** is the world's: what a script changes on one
+//!   planet is put in the others' copies.
+//! - **Chat** said on one planet reaches the players on all.
+//! - **Pausing** (single player): a planet with no players pauses while
+//!   the players on the others are all paused.
+
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+
+use bevy::{platform::collections::HashMap, prelude::*, time::TimeUpdateStrategy};
+use defaria_core::{
+    content::Content,
+    day::WorldTime,
+    identity::PlayerId,
+    save::{NewWorldPlanet, WorldFolder},
+};
+use defaria_server::{
+    chat::ChatRelay,
+    inventory::player::LeftPlayers,
+    planet::{Arrivals, Departed},
+    script::storage::{ScriptStorage, Table},
+    server::{Connection, Incoming, Joining, PausedElsewhere},
+    streaming::ChunkLoader,
+};
+
+/// How long a planet other than the one the world starts on runs with
+/// no players or chunk loaders on it before it stops.
+pub const IDLE_SECONDS: f32 = 10.0;
+
+/// Builds a planet's server app: the world's settings, the plugins (see
+/// `server::build_server`) and, for a planet other than the one the
+/// world starts on (`Some`), the [`PlanetToPlay`].
+pub type BuildPlanet = Box<dyn Fn(&mut App, Option<&str>) + Send>;
+
+/// A planet's app.
+struct Planet {
+    id: String,
+    app: App,
+    /// Seconds with no players or loaders.
+    idle: f32,
+}
+
+/// The server apps of the planets of a world being played.
+pub struct Planets {
+    /// The planet the world starts on first.
+    planets: Vec<Planet>,
+    build: BuildPlanet,
+    /// The planet each player who's joined since the server started is
+    /// on, by id.
+    on: HashMap<PlayerId, String>,
+    /// The world's folder, if it's saved.
+    folder: Option<PathBuf>,
+    /// The world's time, as last put in step.
+    time: Option<u64>,
+    /// The mods' storage, as last put in step: none before the first
+    /// frame, which reads it.
+    storage: Option<BTreeMap<String, Table>>,
+    /// The planets with chunk loaders, to start after the first frame (once
+    /// the world's time and storage are known).
+    loading: Vec<String>,
+}
+
+impl Planets {
+    /// Builds the app of the planet the world starts on, and those of the
+    /// planets with chunk loaders.
+    pub fn start(build: BuildPlanet) -> Self {
+        let mut app = App::new();
+        build(&mut app, None);
+        let id = starting_planet(app.world()).unwrap_or_default();
+        let folder = (app.world().get_resource::<WorldFolder>()).map(|f| f.0.clone());
+        let loading: Vec<String> = folder
+            .iter()
+            .flat_map(|folder| defaria_core::save::played_planets(folder))
+            .filter(|(planet, folder)| {
+                *planet != id
+                    && defaria_server::loader_block::read(folder).is_ok_and(|l| !l.is_empty())
+            })
+            .map(|(id, _)| id)
+            .collect();
+        Self {
+            planets: vec![Planet { id, app, idle: 0.0 }],
+            build,
+            on: HashMap::new(),
+            folder,
+            time: None,
+            storage: None,
+            loading,
+        }
+    }
+
+    /// The app of the planet the world starts on.
+    pub fn first(&self) -> &App {
+        &self.planets[0].app
+    }
+
+    /// [`Self::first`], to change.
+    pub fn first_mut(&mut self) -> &mut App {
+        &mut self.planets[0].app
+    }
+
+    /// The app of the planet player `id` is on (that the world starts on
+    /// if they haven't joined).
+    pub fn app_of(&self, id: PlayerId) -> &App {
+        let planet = self.on.get(&id);
+        let index = self.index(planet.map(String::as_str)).unwrap_or(0);
+        &self.planets[index].app
+    }
+
+    /// [`Self::app_of`], to change.
+    pub fn app_of_mut(&mut self, id: PlayerId) -> &mut App {
+        let planet = self.on.get(&id).cloned();
+        let index = self.index(planet.as_deref()).unwrap_or(0);
+        &mut self.planets[index].app
+    }
+
+    /// The planets running, by id, the one the world starts on first.
+    pub fn running(&self) -> impl Iterator<Item = &str> {
+        self.planets.iter().map(|planet| planet.id.as_str())
+    }
+
+    /// The app of `planet`, if it runs.
+    pub fn app(&self, planet: &str) -> Option<&App> {
+        let index = self.index(Some(planet))?;
+        Some(&self.planets[index].app)
+    }
+
+    fn index(&self, planet: Option<&str>) -> Option<usize> {
+        let planet = planet?;
+        self.planets.iter().position(|p| p.id == planet)
+    }
+
+    /// The index of `planet`'s app, started if it isn't running; the
+    /// first planet's for one no mod has.
+    fn planet(&mut self, planet: &str) -> usize {
+        if let Some(index) = self.index(Some(planet)) {
+            return index;
+        }
+        let known = self.planets[0]
+            .app
+            .world()
+            .resource::<Content>()
+            .planets
+            .iter()
+            .any(|p| p.id == planet);
+        if !known {
+            warn!("there's no planet `{planet}`: the player goes to the world's first");
+            return 0;
+        }
+        info!("starting planet {planet}");
+        let mut app = App::new();
+        (self.build)(&mut app, Some(planet));
+        // Its first frame opens the planet, with the time and storage it
+        // read: the world's are put in their place.
+        app.update();
+        let world = app.world_mut();
+        if let (Some(ticks), Some(mut time)) = (self.time, world.get_resource_mut::<WorldTime>()) {
+            time.ticks = ticks;
+        }
+        if let (Some(shared), Some(mut storage)) =
+            (&self.storage, world.get_resource_mut::<ScriptStorage>())
+        {
+            storage.0 = shared.clone();
+        }
+        self.planets.push(Planet {
+            id: planet.into(),
+            app,
+            idle: 0.0,
+        });
+        self.planets.len() - 1
+    }
+
+    /// Has `joining` join the planet they're on: the one they were last
+    /// on this run, or the one their file names, or the world's first.
+    pub fn join(&mut self, joining: Joining) {
+        let planet = self.on.get(&joining.id).cloned().or_else(|| {
+            let folder = self.folder.as_ref()?;
+            let file = defaria_server::save::player::read(folder, joining.id).ok()??;
+            file.planet
+        });
+        let index = match planet {
+            Some(planet) => self.planet(&planet),
+            None => 0,
+        };
+        let planet = &mut self.planets[index];
+        self.on.insert(joining.id, planet.id.clone());
+        planet.idle = 0.0;
+        planet
+            .app
+            .world_mut()
+            .resource_mut::<Incoming>()
+            .0
+            .push(joining);
+    }
+
+    /// Runs a frame of every planet's app, `delta` long (or as long as
+    /// they each measure, with `None`), then does what's between them.
+    pub fn update(&mut self, delta: Option<Duration>) {
+        for planet in &mut self.planets {
+            if let Some(delta) = delta {
+                planet
+                    .app
+                    .insert_resource(TimeUpdateStrategy::ManualDuration(delta));
+            }
+            planet.app.update();
+        }
+        let seconds = delta.map_or_else(
+            || {
+                (self.planets[0].app.world())
+                    .resource::<Time<Real>>()
+                    .delta_secs()
+            },
+            |delta| delta.as_secs_f32(),
+        );
+        if self.storage.is_none() {
+            // The first frame read the world's.
+            let world = self.planets[0].app.world();
+            self.storage = Some(
+                (world.get_resource::<ScriptStorage>())
+                    .map(|storage| storage.0.clone())
+                    .unwrap_or_default(),
+            );
+            self.time = world.get_resource::<WorldTime>().map(|time| time.ticks);
+            for planet in std::mem::take(&mut self.loading) {
+                self.planet(&planet);
+            }
+        }
+        self.move_players();
+        self.keep_time();
+        self.keep_storage();
+        self.pass_chat();
+        self.pause();
+        self.stop_idle(seconds);
+    }
+
+    /// Whether the world's server has stopped (a planet's app was told
+    /// to: `/stop`, or the console's).
+    pub fn should_exit(&self) -> Option<AppExit> {
+        self.planets
+            .iter()
+            .find_map(|planet| planet.app.should_exit())
+    }
+
+    /// Saves every planet and stops them.
+    pub fn stop(&mut self) {
+        for planet in &mut self.planets {
+            planet.app.world_mut().write_message(AppExit::Success);
+            planet.app.update();
+        }
+    }
+
+    /// Hands the players who left a planet for another to that one's app.
+    fn move_players(&mut self) {
+        let mut departed = Vec::new();
+        for planet in &mut self.planets {
+            if let Some(mut gone) = planet.app.world_mut().get_resource_mut::<Departed>() {
+                departed.append(&mut gone.0);
+            }
+        }
+        for departure in departed {
+            let index = self.planet(&departure.to);
+            let planet = &mut self.planets[index];
+            let world = planet.app.world_mut();
+            let id = departure.joining.id;
+            world
+                .resource_mut::<LeftPlayers>()
+                .0
+                .insert(id, departure.file);
+            world
+                .resource_mut::<Arrivals>()
+                .0
+                .insert(id, departure.arrival);
+            world.resource_mut::<Incoming>().0.push(departure.joining);
+            planet.idle = 0.0;
+            self.on.insert(id, planet.id.clone());
+        }
+    }
+
+    /// Keeps the world's time the same on every planet: what one changed
+    /// by more than the others (set by a command, or run on while the
+    /// others were paused) is everyone's.
+    fn keep_time(&mut self) {
+        let times: Vec<u64> = (self.planets.iter())
+            .filter_map(|planet| Some(planet.app.world().get_resource::<WorldTime>()?.ticks))
+            .collect();
+        let last = self.time.or(times.first().copied());
+        let Some(last) = last else {
+            return;
+        };
+        let now = (times.iter().copied())
+            .max_by_key(|ticks| ticks.abs_diff(last))
+            .unwrap_or(last);
+        self.time = Some(now);
+        for planet in &mut self.planets {
+            if let Some(mut time) = planet.app.world_mut().get_resource_mut::<WorldTime>()
+                && time.ticks != now
+            {
+                time.ticks = now;
+            }
+        }
+    }
+
+    /// Keeps the mods' storage the same on every planet: a mod's that a
+    /// planet's scripts changed is everyone's.
+    fn keep_storage(&mut self) {
+        let Some(shared) = &mut self.storage else {
+            return;
+        };
+        for planet in &self.planets {
+            let Some(storage) = planet.app.world().get_resource::<ScriptStorage>() else {
+                continue;
+            };
+            let mods = (storage.0.keys()).chain(shared.keys());
+            let changed: Vec<String> = mods
+                .filter(|id| storage.0.get(*id) != shared.get(*id))
+                .cloned()
+                .collect();
+            for id in changed {
+                match storage.0.get(&id) {
+                    Some(table) => shared.insert(id, table.clone()),
+                    None => shared.remove(&id),
+                };
+            }
+        }
+        for planet in &mut self.planets {
+            if let Some(mut storage) = planet.app.world_mut().get_resource_mut::<ScriptStorage>()
+                && storage.0 != *shared
+            {
+                storage.0 = shared.clone();
+            }
+        }
+    }
+
+    /// Passes what was said on each planet to the others.
+    fn pass_chat(&mut self) {
+        let said: Vec<_> = (self.planets.iter_mut())
+            .map(|planet| {
+                (planet.app.world_mut().get_resource_mut::<ChatRelay>())
+                    .map(|mut relay| std::mem::take(&mut relay.out))
+                    .unwrap_or_default()
+            })
+            .collect();
+        if self.planets.len() < 2 {
+            return;
+        }
+        for (from, lines) in said.into_iter().enumerate() {
+            for (to, planet) in self.planets.iter_mut().enumerate() {
+                if from != to
+                    && let Some(mut relay) = planet.app.world_mut().get_resource_mut::<ChatRelay>()
+                {
+                    relay.incoming.extend(lines.iter().cloned());
+                }
+            }
+        }
+    }
+
+    /// Tells each planet whether the players on the others are all paused.
+    fn pause(&mut self) {
+        let players: Vec<Option<bool>> = (self.planets.iter_mut())
+            .map(|planet| {
+                let world = planet.app.world_mut();
+                let mut connections = world.query::<&Connection>();
+                let mut any = false;
+                let mut all = true;
+                for connection in connections.iter(world) {
+                    any = true;
+                    all &= connection.paused();
+                }
+                any.then_some(all)
+            })
+            .collect();
+        for (index, planet) in self.planets.iter_mut().enumerate() {
+            let others: Vec<bool> = (players.iter().enumerate())
+                .filter(|(other, _)| *other != index)
+                .filter_map(|(_, paused)| *paused)
+                .collect();
+            let paused = !others.is_empty() && others.iter().all(|paused| *paused);
+            if let Some(mut elsewhere) =
+                planet.app.world_mut().get_resource_mut::<PausedElsewhere>()
+                && elsewhere.0 != paused
+            {
+                elsewhere.0 = paused;
+            }
+        }
+    }
+
+    /// Stops the planets (but the first) that have had no players or
+    /// chunk loaders for [`IDLE_SECONDS`].
+    fn stop_idle(&mut self, seconds: f32) {
+        let mut index = 1;
+        while index < self.planets.len() {
+            let planet = &mut self.planets[index];
+            let world = planet.app.world_mut();
+            let busy = world.query::<&ChunkLoader>().iter(world).next().is_some()
+                || !world.resource::<Incoming>().0.is_empty();
+            planet.idle = if busy { 0.0 } else { planet.idle + seconds };
+            if planet.idle < IDLE_SECONDS {
+                index += 1;
+                continue;
+            }
+            let mut planet = self.planets.remove(index);
+            info!("stopping planet {}, with nobody on it", planet.id);
+            planet.app.world_mut().write_message(AppExit::Success);
+            planet.app.update();
+        }
+    }
+}
+
+/// The planet the world a server app (not yet run) opens starts on, by
+/// id, as it will open it (`defaria_server::streaming`): the one its
+/// `world.json5` names, or for a new world the one asked for
+/// ([`NewWorldPlanet`]) or the first loaded.
+fn starting_planet(world: &World) -> Option<String> {
+    let content = world.get_resource::<Content>()?;
+    let saved = (world.get_resource::<WorldFolder>())
+        .and_then(|folder| defaria_core::save::read_world_info(&folder.0)?.planet);
+    let asked = (world.get_resource::<NewWorldPlanet>())
+        .map(|planet| planet.0.clone())
+        .filter(|planet| content.planets.iter().any(|p| p.id == *planet));
+    saved
+        .or(asked)
+        .or_else(|| content.planets.first().map(|planet| planet.id.clone()))
+}

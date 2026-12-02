@@ -82,6 +82,9 @@ pub enum ServerCommand {
     /// Say the weather, or set how hard it rains (0 for dry) and, if
     /// given, for how many seconds.
     Weather(Option<(f32, Option<f64>)>),
+    /// Say which planet this is and the world's others; or send a
+    /// player (the one running it, or one named, or by id) to another.
+    Planet(Option<(String, Option<String>)>),
     /// Save the world now.
     Save,
     /// Save the world and stop the server.
@@ -133,6 +136,7 @@ random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
 time [set <midnight|sunrise|noon|sunset|HH:MM|0-1>], \
 weather [clear [<seconds>] | rain [<strength 0-1> [<seconds>]]], \
+planet [<planet> [<player>]], \
 save, stop, list, say <text>, op <player>, deop <player>, help";
 
 /// The words commands start with, for a scenario's parser to tell its
@@ -159,6 +163,7 @@ pub const NAMES: &[&str] = &[
     "network",
     "time",
     "weather",
+    "planet",
     "save",
     "stop",
     "list",
@@ -179,6 +184,7 @@ impl ServerCommand {
                 | ServerCommand::Help
                 | ServerCommand::Time(None)
                 | ServerCommand::Weather(None)
+                | ServerCommand::Planet(None)
                 | ServerCommand::Health(None)
                 | ServerCommand::Stat { value: None, .. }
                 | ServerCommand::Quests
@@ -455,6 +461,11 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
                 }
             })
         }
+        "planet" => ServerCommand::Planet(match args {
+            [] => None,
+            [planet] => Some((planet.to_string(), None)),
+            [planet, who @ ..] => Some((planet.to_string(), Some(who.join(" ")))),
+        }),
         "save" => {
             expect(0)?;
             ServerCommand::Save
@@ -662,6 +673,15 @@ mod tests {
                 ServerCommand::Network(IVec3::new(1, -2, 3)),
             ),
             ("time", ServerCommand::Time(None)),
+            ("planet", ServerCommand::Planet(None)),
+            (
+                "planet fixture:masses",
+                ServerCommand::Planet(Some(("fixture:masses".into(), None))),
+            ),
+            (
+                "planet fixture:masses Some One",
+                ServerCommand::Planet(Some(("fixture:masses".into(), Some("Some One".into())))),
+            ),
             ("time set noon", ServerCommand::Time(Some(0.5))),
             ("time set 18:00", ServerCommand::Time(Some(0.75))),
             ("time set 0.1", ServerCommand::Time(Some(0.1))),

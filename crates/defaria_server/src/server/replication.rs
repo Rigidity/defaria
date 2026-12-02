@@ -46,6 +46,13 @@ pub struct Interest {
     next_snapshot: f64,
 }
 
+impl Interest {
+    /// The entities the client's been told of, by id.
+    pub fn known(&self) -> impl Iterator<Item = u64> + '_ {
+        self.known.iter().copied()
+    }
+}
+
 /// A replicated entity as clients are told of it.
 struct Shown {
     id: u64,

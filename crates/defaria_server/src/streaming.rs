@@ -75,7 +75,7 @@ use defaria_core::{
     day::WorldTime,
     light::{ChunkLight, LightTable},
     player::{EYE_HEIGHT, Player},
-    save::{NewWorldPlanet, WorldFolder},
+    save::{NewWorldPlanet, PlanetToPlay, WorldFolder},
     world::{
         AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated,
         RemeshChunks, VoxelChanged, spawn_chunk,
@@ -355,8 +355,15 @@ pub struct WorldSource {
     pub sky: Sky,
     /// Where the land is, loaded or not: the same as `sky`.
     pub surface: Arc<SurfaceTracker>,
-    /// The world's folder, if it's saved: where `world.json5` goes.
+    /// The folder of the planet this app plays, if it's saved: where its
+    /// regions, `planet.json5` and the rest of what's saved of the planet
+    /// alone go (`defaria_core::save::planet_folder`).
     pub folder: Option<std::path::PathBuf>,
+    /// The world's folder, if it's saved: where `world.json5` goes.
+    pub world: Option<std::path::PathBuf>,
+    /// The planet the world starts on, by id (`world.json5`'s `planet`):
+    /// none without a planet.
+    pub start: Option<String>,
 }
 
 /// The chunks that are loaded or on their way.
@@ -527,13 +534,16 @@ fn distance_squared(centers: &[Center], chunk: IVec3) -> i64 {
         .unwrap_or(i64::MAX)
 }
 
-/// Opens the world in [`WorldFolder`] (keeping its seed, time and sea
-/// balance), or one in memory without it, which starts at its planet's
-/// `start`, its sea where its planet puts it.
+/// Opens the world in [`WorldFolder`] (keeping its seed and time) and the
+/// planet of it this app plays ([`PlanetToPlay`], or the world's first),
+/// keeping that one's sea balance and weather; or one in memory without
+/// a folder, which starts at its planet's `start`, its sea where its
+/// planet puts it.
 fn open_world(
     mut commands: Commands,
     folder: Option<Res<WorldFolder>>,
     new_planet: Option<Res<NewWorldPlanet>>,
+    to_play: Option<Res<PlanetToPlay>>,
     mut settings: ResMut<TerrainSettings>,
     mut content: ResMut<Content>,
     light: Res<LightTable>,
@@ -555,31 +565,45 @@ fn open_world(
     if first.is_none() {
         error!("no mod has a planet that loaded: the world is air, and won't be saved");
     }
+    let to_play = to_play.map(|planet| planet.0.clone());
     // The content may come from a client that played on another planet:
-    // a world that names none (one in memory) is on the first.
-    if let Some(first) = &first {
-        let _ = content.bypass_change_detection().set_planet(first);
+    // a world that names none (one in memory) is on the first, or the one
+    // this app plays.
+    if let Some(playing) = to_play.as_ref().or(first.as_ref())
+        && let Err(error) = content.bypass_change_detection().set_planet(playing)
+    {
+        error!("{error}");
     }
+    let mut start = first.clone();
     let mut time = None;
     let mut sea = 0;
     let mut weather = None;
+    let mut world = None;
     let folder = folder.zip(first).and_then(|(folder, first)| {
         let opened =
             defaria_core::save::open_world(&folder.0, settings.seed, &first).and_then(|info| {
-                // A world is on its own planet, or isn't played as it is.
-                let planet = info.planet.as_deref().unwrap_or(&first);
-                content.bypass_change_detection().set_planet(planet)?;
-                Ok(info)
+                // A world is on its own planets, or isn't played as it is.
+                let begins = info.planet.clone().unwrap_or(first);
+                let playing = to_play.clone().unwrap_or_else(|| begins.clone());
+                content.bypass_change_detection().set_planet(&playing)?;
+                let planet = defaria_core::save::open_planet(&folder.0, &playing)?;
+                Ok((info, begins, planet))
             });
         match opened {
-            Ok(info) => {
-                info!("playing the world in {}", folder.0.display());
+            Ok((info, begins, (planet_folder, planet))) => {
+                info!(
+                    "playing planet {} of the world in {}",
+                    planet.planet,
+                    folder.0.display()
+                );
                 settings.seed = info.seed;
                 settings.generator = info.generator.unwrap_or(1);
                 time = info.time;
-                sea = info.sea.unwrap_or(0);
-                weather = info.weather;
-                Some(folder.0.clone())
+                sea = planet.sea.unwrap_or(0);
+                weather = planet.weather;
+                start = Some(begins);
+                world = Some(folder.0.clone());
+                Some(planet_folder)
             }
             Err(error) => {
                 error!("{error}; playing a world that won't be saved");
@@ -614,6 +638,8 @@ fn open_world(
         sky,
         surface,
         folder,
+        world,
+        start,
     });
     commands.insert_resource(WorldTime {
         ticks: time.unwrap_or(0),
@@ -1490,10 +1516,11 @@ mod tests {
         }
         let info = std::fs::read_to_string(folder.join("world.json5")).unwrap();
         assert!(info.contains(&format!("seed: {}", TerrainSettings::default().seed)));
-        let regions: Vec<_> = std::fs::read_dir(folder.join("regions"))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
+        let regions: Vec<_> =
+            std::fs::read_dir(crate::testing::planet_folder(&folder).join("regions"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
         // Chunks -3..=3 sideways and 0..=4 up straddle four regions.
         assert_eq!(regions.len(), 4, "{regions:?}");
 
@@ -1531,7 +1558,9 @@ mod tests {
         set(&mut app, pos, block("blue_lamp"));
         let on_disk = || {
             let (coord, local) = ChunkCoord::split(pos);
-            let (saved, _) = WorldStore::new(Some(&folder), fixture()).load(coord.0)?;
+            let (saved, _) =
+                WorldStore::new(Some(&crate::testing::planet_folder(&folder)), fixture())
+                    .load(coord.0)?;
             Some(saved.at(local))
         };
         // The write is on the IO pool, which other tests share: wait for

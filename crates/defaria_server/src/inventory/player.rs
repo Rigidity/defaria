@@ -22,7 +22,7 @@ use defaria_core::inventory::{
 
 use crate::{
     crafting::{CraftingQueue, give_back},
-    respawn_point::{CheckingRespawnPoint, RespawnPoint},
+    respawn_point::{CheckingRespawnPoint, RespawnElsewhere, RespawnPoint},
     save::player::{
         self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
         SavedStack,
@@ -30,7 +30,7 @@ use crate::{
     script::storage::PlayerScriptData,
     spawn::{PlaceOnGround, put_player},
     stats::Dead,
-    streaming::SaveOnExit,
+    streaming::{SaveOnExit, WorldSource},
 };
 use defaria_core::{
     clue::ClueLog,
@@ -91,11 +91,13 @@ fn equip_new_player(
     ids: Query<(&PlayerId, Option<&Name>)>,
     content: Res<Content>,
     folder: Option<Res<WorldFolder>>,
+    source: Option<Res<WorldSource>>,
     left: Res<LeftPlayers>,
     mode: Res<NewPlayerMode>,
     mut commands: Commands,
 ) {
     let entity = add.entity;
+    let planets = WhichPlanet::new(&content, source.as_deref());
     let saved = match ids.get(entity) {
         Ok((id, name)) => match left.0.get(id) {
             Some(saved) => Some(saved.clone()),
@@ -140,7 +142,19 @@ fn equip_new_player(
         saved.recipes.clone(),
         saved.clues.clone(),
     ));
-    if let Some(point) = saved.respawn {
+    // A respawn point counts only on its own planet.
+    let respawn = match saved.respawn {
+        Some(point) if planets.here(&saved.respawn_planet) => Some(point),
+        Some(point) => {
+            player.insert(RespawnElsewhere {
+                planet: planets.named(&saved.respawn_planet),
+                point: IVec3::from_array(point),
+            });
+            None
+        }
+        None => None,
+    };
+    if let Some(point) = respawn {
         player.insert(RespawnPoint(IVec3::from_array(point)));
     }
     if stats.is_dead() {
@@ -149,7 +163,10 @@ fn equip_new_player(
     }
     // Over the full stats every player is given (`stats`).
     player.insert(stats);
-    match saved.position {
+    // Where they were counts only on the planet they were on: arriving on
+    // another, they start where new players do.
+    let position = saved.position.filter(|_| planets.here(&saved.planet));
+    match position {
         Some(position) => {
             player.queue(move |mut entity: EntityWorldMut| {
                 put_at(&mut entity, position);
@@ -157,7 +174,7 @@ fn equip_new_player(
         }
         // Saved while respawning at their respawn point, waiting for its
         // chunk: they go on doing so.
-        None => match saved.respawn {
+        None => match respawn {
             Some(point) => {
                 let point = RespawnPoint(IVec3::from_array(point));
                 player
@@ -170,6 +187,36 @@ fn equip_new_player(
                 player.insert(PlaceOnGround);
             }
         },
+    }
+}
+
+/// The planet this server plays and the one its world starts on, which a
+/// player's file names none of before format 13.
+struct WhichPlanet {
+    this: Option<String>,
+    start: Option<String>,
+}
+
+impl WhichPlanet {
+    fn new(content: &Content, source: Option<&WorldSource>) -> Self {
+        let this = content.planet().map(|planet| planet.id.clone());
+        let start = source
+            .and_then(|source| source.start.clone())
+            .or_else(|| this.clone());
+        Self { this, start }
+    }
+
+    /// Whether a file's `planet` (or `respawn_planet`) is this one.
+    fn here(&self, planet: &Option<String>) -> bool {
+        planet.as_ref().or(self.start.as_ref()) == self.this.as_ref()
+    }
+
+    /// The planet a file's `planet` names, by id.
+    fn named(&self, planet: &Option<String>) -> String {
+        planet
+            .clone()
+            .or_else(|| self.start.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -264,6 +311,7 @@ pub fn save(
     PlayerFile {
         format: PLAYER_FORMAT,
         name: String::new(),
+        planet: None,
         position: None,
         game_mode: mode,
         active_slot: active.0,
@@ -273,13 +321,14 @@ pub fn save(
         script_data: default(),
         quests: default(),
         respawn: None,
+        respawn_planet: None,
         recipes: default(),
         clues: default(),
     }
 }
 
 /// What's saved of a player.
-type Saved<'a> = (
+pub(crate) type Saved<'a> = (
     &'a PlayerId,
     Option<&'a Name>,
     &'a Inventory,
@@ -292,13 +341,13 @@ type Saved<'a> = (
     Option<&'a PlaceOnGround>,
     Option<&'a PlayerScriptData>,
     Option<&'a QuestLog>,
-    Option<&'a RespawnPoint>,
+    (Option<&'a RespawnPoint>, Option<&'a RespawnElsewhere>),
     Option<&'a RecipeKnowledge>,
     Option<&'a ClueLog>,
 );
 
 /// A player's file, as they are now.
-fn saved_player(
+pub(crate) fn saved_player(
     (
         _,
         name,
@@ -312,12 +361,21 @@ fn saved_player(
         placing,
         script_data,
         quests,
-        respawn,
+        (respawn, elsewhere),
         recipes,
         clues,
     ): Saved,
     content: &Content,
 ) -> PlayerFile {
+    let planet = content.planet().map(|planet| planet.id.clone());
+    let (respawn, respawn_planet) = match (respawn, elsewhere) {
+        (Some(point), _) => (Some(point.0.to_array()), planet.clone()),
+        (None, Some(elsewhere)) => (
+            Some(elsewhere.point.to_array()),
+            Some(elsewhere.planet.clone()),
+        ),
+        (None, None) => (None, None),
+    };
     // What's queued isn't saved: what it took is, as if it were cancelled.
     let mut inventory = inventory.clone();
     if let Some(crafting) = crafting {
@@ -338,7 +396,9 @@ fn saved_player(
         stats: stats.map(Stats::values).unwrap_or_default(),
         script_data: script_data.map(|data| data.0.clone()).unwrap_or_default(),
         quests: quests.cloned().unwrap_or_default(),
-        respawn: respawn.map(|point| point.0.to_array()),
+        planet,
+        respawn,
+        respawn_planet,
         recipes: recipes.cloned().unwrap_or_default(),
         clues: clues.cloned().unwrap_or_default(),
         ..save(&inventory, hotbar, *active, *mode, content)
@@ -480,6 +540,57 @@ mod tests {
             world.get::<Body>(back).unwrap().position,
             RespawnPoint(point).feet()
         );
+    }
+
+    /// A file saying the player's on another planet, with their respawn
+    /// point there: they start where new players do, and the point
+    /// doesn't count here, but is kept; leaving saves them as on this
+    /// planet, with their point still on the other.
+    #[test]
+    fn a_player_from_another_planet_starts_anew_here() {
+        let mut app = app(None);
+        let id = PlayerId([5; 32]);
+        let here = fixture().planet().unwrap().id.clone();
+        let file = PlayerFile {
+            planet: Some("fixture:elsewhere".into()),
+            position: Some(SavedPosition {
+                feet: [7.0, 8.0, 9.0],
+                flying: false,
+                look: None,
+            }),
+            respawn: Some([1, 2, 3]),
+            respawn_planet: Some("fixture:elsewhere".into()),
+            ..save(
+                &Inventory::new(),
+                &Hotbar::default(),
+                ActiveSlot(0),
+                GameMode::Creative,
+                fixture(),
+            )
+        };
+        app.world_mut()
+            .resource_mut::<LeftPlayers>()
+            .0
+            .insert(id, file);
+        let player = join(&mut app, Some(id));
+        app.update();
+        let world = app.world();
+        assert!(world.get::<PlaceOnGround>(player).is_some());
+        assert!(world.get::<RespawnPoint>(player).is_none());
+        assert_eq!(
+            world.get::<RespawnElsewhere>(player),
+            Some(&RespawnElsewhere {
+                planet: "fixture:elsewhere".into(),
+                point: IVec3::new(1, 2, 3),
+            })
+        );
+        let world = app.world_mut();
+        world.entity_mut(player).remove::<PlaceOnGround>();
+        world.despawn(player);
+        let saved = app.world().resource::<LeftPlayers>().0[&id].clone();
+        assert_eq!(saved.planet, Some(here));
+        assert_eq!(saved.respawn, Some([1, 2, 3]));
+        assert_eq!(saved.respawn_planet.as_deref(), Some("fixture:elsewhere"));
     }
 
     /// A player who leaves is kept, and comes back as they were: what they
@@ -652,6 +763,7 @@ mod tests {
         let saved = PlayerFile {
             format: PLAYER_FORMAT,
             name: String::new(),
+            planet: None,
             position: None,
             game_mode: GameMode::Creative,
             active_slot: 40,
@@ -676,6 +788,7 @@ mod tests {
             script_data: default(),
             quests: default(),
             respawn: None,
+            respawn_planet: None,
             recipes: default(),
             clues: default(),
         };

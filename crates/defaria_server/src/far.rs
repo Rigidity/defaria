@@ -96,6 +96,25 @@ pub struct FarLand {
 }
 
 impl FarLand {
+    /// A client's that asks for `levels` levels already (one arriving from
+    /// another planet's server, `planet`, which asked there).
+    pub fn asking(levels: u8) -> Self {
+        Self {
+            asked: levels,
+            ..default()
+        }
+    }
+
+    /// The levels the client asked for.
+    pub fn asked(&self) -> u8 {
+        self.asked
+    }
+
+    /// The tiles the client has.
+    pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
+        self.sent.values().flatten().copied()
+    }
+
     /// Whether every wanted column the client lacks has been sent: nothing
     /// to make, being made or waiting to go.
     pub fn done(&self) -> bool {

@@ -1,7 +1,8 @@
 //! The world's time ([`WorldTime`]) on the server: counted out of fixed
 //! time ([`TICKS_PER_SECOND`] ticks a second, so it stops while the game
 //! is paused), saved in `world.json5` whenever the chunks are (`streaming`
-//! opens it with the world), and sent to every client, which draws its
+//! opens it with the world; a world's planets share it, `defaria::planets`
+//! keeping their apps' in step), and sent to every client, which draws its
 //! sky by it. The `time` command reads and sets it ([`report`], [`set`]).
 
 use std::time::Duration;
@@ -76,10 +77,10 @@ fn send_planet(content: Res<Content>, mut connections: Query<&mut Connection, Ad
     }
 }
 
-/// Writes the time (and the sea's balance, `fluid::SeaBalance`, and the
-/// weather, `weather`) to
-/// `world.json5` whenever the chunks are saved (an autosave, the `save`
-/// command, or the game stopping).
+/// Writes the time to `world.json5`, and the planet's sea balance
+/// (`fluid::SeaBalance`) and weather (`weather`) to its `planet.json5`,
+/// whenever the chunks are saved (an autosave, the `save` command, or the
+/// game stopping).
 fn save_time(
     saving: Res<ChunksSaving>,
     source: Option<Res<WorldSource>>,
@@ -92,22 +93,32 @@ fn save_time(
     if !saving.loaded {
         return;
     }
-    let Some(folder) = source.as_ref().and_then(|source| source.folder.as_ref()) else {
+    let Some(source) = source else {
         return;
     };
-    let sea = sea.map_or(0, |sea| sea.0);
+    let (Some(world), Some(folder), Some(start)) = (&source.world, &source.folder, &source.start)
+    else {
+        return;
+    };
     let Some(planet) = content.planet() else {
         return;
     };
-    if let Err(error) = defaria_core::save::save_world_info(
-        folder,
+    let saved = defaria_core::save::save_world_info(
+        world,
         settings.seed,
         settings.generator,
-        &planet.id,
+        start,
         world_time.ticks,
-        sea,
-        weather.map_or_else(Weather::default, |weather| *weather),
-    ) {
+    )
+    .and_then(|()| {
+        defaria_core::save::save_planet_info(
+            folder,
+            &planet.id,
+            sea.map_or(0, |sea| sea.0),
+            weather.map_or_else(Weather::default, |weather| *weather),
+        )
+    });
+    if let Err(error) = saved {
         error!("{error}");
     }
 }
@@ -278,8 +289,9 @@ mod tests {
         app(content)
     }
 
-    /// Saving the chunks writes the time and the sea's balance to
-    /// `world.json5`, which opens with them again.
+    /// Saving the chunks writes the time to `world.json5`, and the sea's
+    /// balance and the weather to the planet's `planet.json5`, which open
+    /// with them again.
     #[test]
     fn the_time_the_sea_and_the_weather_are_saved_with_the_world() {
         let folder = temp_folder("day-save");
@@ -314,7 +326,9 @@ mod tests {
         app.update();
         let info = defaria_core::save::open_world(&folder, 0, "fixture:home").unwrap();
         let saved = info.time.unwrap();
-        assert_eq!((saved, info.sea), (12_345, Some(-777)));
+        assert_eq!(saved, 12_345);
+        let (_, planet) = defaria_core::save::open_planet(&folder, "fixture:home").unwrap();
+        assert_eq!((planet.sea, planet.weather), (Some(-777), Some(rain)));
         // And it opens with it.
         let app = crate::testing::world_app(content_with_days(60))
             .plugins(DayPlugin)

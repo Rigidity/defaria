@@ -31,8 +31,9 @@ use defaria_core::{
 /// added their stats; 6 what scripts keep for them; 7 a unique item's
 /// data; 8 their quests; 9 their respawn point; 10 a tool's wear; 11
 /// what they've carried and learned, for the recipes they know; 12 the
-/// clues they've found.
-pub const PLAYER_FORMAT: u32 = 12;
+/// clues they've found; 13 the planet they're on, and the one their
+/// respawn point is on.
+pub const PLAYER_FORMAT: u32 = 13;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -50,6 +51,11 @@ pub struct PlayerFile {
     /// reading the file (who they are is the file's name).
     #[serde(default)]
     pub name: String,
+    /// The planet they're on, by id: they join there, and `position` is
+    /// on it. None in a file from before format 13: the planet the world
+    /// starts on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planet: Option<String>,
     /// Where they were, if they've been anywhere (and been put on the
     /// ground at the start): otherwise they start where new players do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +85,10 @@ pub struct PlayerFile {
     /// they've set one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub respawn: Option<[i32; 3]>,
+    /// The planet `respawn` is on, by id: it counts only there. None in a
+    /// file from before format 13: the planet the world starts on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub respawn_planet: Option<String>,
     /// What they've carried and learned, which decides the recipes they
     /// know (`recipe_knowledge`).
     #[serde(default, skip_serializing_if = "RecipeKnowledge::is_empty")]
@@ -281,6 +291,7 @@ mod tests {
         let file = PlayerFile {
             format: PLAYER_FORMAT,
             name: "Ada".into(),
+            planet: Some("fixture:masses".into()),
             position: Some(SavedPosition {
                 feet: [1.5, -2.0, 1e9],
                 flying: true,
@@ -331,6 +342,7 @@ mod tests {
                 progress: [("fixture:gather".to_string(), vec![1, 3])].into(),
             },
             respawn: Some([4, -70, 1_000_000]),
+            respawn_planet: Some("fixture:home".into()),
             recipes: {
                 let mut recipes = RecipeKnowledge::default();
                 recipes

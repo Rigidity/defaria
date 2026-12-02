@@ -6,9 +6,10 @@
 //! The game's own folder is [`data_dir`]: `Defaria` in Application Support
 //! on macOS (`%APPDATA%` on Windows, `$XDG_DATA_HOME` on Linux), which
 //! also holds the install's identity (`defaria::identity`). Each world is
-//! a folder in its `worlds` folder holding `world.json5` (the seed and
-//! format version), a `regions` folder of region files and a `players`
-//! folder of players' files.
+//! a folder in its `worlds` folder holding `world.json5` (the seed,
+//! format version and time), a `planets` folder with a folder for each
+//! planet played (its `planet.json5` and a `regions` folder of region
+//! files) and a `players` folder of players' files.
 
 use std::{
     io,
@@ -21,8 +22,11 @@ use serde::Deserialize;
 /// The `world.json5` format this build writes. 2 keeps players by id, in
 /// `players/` (a format 1 world's `player.json5` is left alone, unread);
 /// 3 keeps the world's time; 4 the sea's balance; 5 names the world's
-/// planet; 6 the terrain generator's version; 7 keeps the weather.
-pub const WORLD_FORMAT: u32 = 7;
+/// planet; 6 the terrain generator's version; 7 keeps the weather; 8
+/// holds several planets, each in its own folder in `planets/` with its
+/// own regions, sea and weather ([`PlanetInfo`]), and names the one it
+/// starts on.
+pub const WORLD_FORMAT: u32 = 8;
 /// The version of the terrain generator (the server's `worldgen`) this
 /// build generates new worlds with. A world records the version that
 /// made it, and a world made by a newer one than this build knows is
@@ -32,7 +36,7 @@ pub const WORLD_FORMAT: u32 = 7;
 pub const GENERATOR: u32 = 5;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
-/// The folder of region files, in the world's.
+/// The folder of region files, in each planet's ([`planet_folder`]).
 pub const REGIONS_DIR: &str = "regions";
 
 /// The game's folder for saves and settings, or `None` if the system
@@ -79,29 +83,28 @@ pub struct WorldFolder(pub PathBuf);
 pub struct WorldInfo {
     pub format: u32,
     pub seed: u64,
-    /// The planet the world is on, by id, picked when it's made. A world
-    /// saved before format 5 has none, and is put on the first planet
-    /// loaded when it's next played.
+    /// The planet the world starts on, by id, picked when it's made: new
+    /// players arrive there. A world saved before format 5 has none, and
+    /// is put on the first planet loaded when it's next played.
     #[serde(default)]
     pub planet: Option<String>,
-    /// The world's time (`day::WorldTime`), once it's been played: a world
-    /// not yet played, or saved before format 3, starts at its planet's
-    /// `start`.
+    /// The world's time (`day::WorldTime`), shared by its planets, once
+    /// it's been played: a world not yet played, or saved before format
+    /// 3, starts at its first planet's `start`.
     #[serde(default)]
     pub time: Option<u64>,
-    /// What the sea has taken in, less what it's given, in thousandths of
-    /// a block (`fluid::SeaBalance`), once it's moved any: it sets the
-    /// sea's level. None for a world saved before format 4, whose sea
-    /// starts where its planet says.
-    #[serde(default)]
-    pub sea: Option<i64>,
     /// The version of the generator that made it ([`GENERATOR`]): 1 for a
     /// world saved before format 6, whose terrain was the heightmap that
-    /// version 1 still generates.
+    /// version 1 still generates. Every planet of the world is generated
+    /// by it.
     #[serde(default)]
     pub generator: Option<u32>,
-    /// The weather (`weather::Weather`), once it's been played: a world
-    /// not yet played, or saved before format 7, starts dry.
+    /// The sea's balance of a world saved before format 8, which had one
+    /// planet: moved to that planet's `planet.json5` ([`PlanetInfo`]) as
+    /// the world opens, and never written here again.
+    #[serde(default)]
+    pub sea: Option<i64>,
+    /// The weather of a world saved before format 8: moved as `sea` is.
     #[serde(default)]
     pub weather: Option<crate::weather::Weather>,
 }
@@ -111,9 +114,6 @@ impl WorldInfo {
         let time = self
             .time
             .map_or(String::new(), |time| format!("  time: {time},\n"));
-        let sea = self
-            .sea
-            .map_or(String::new(), |sea| format!("  sea: {sea},\n"));
         let planet = self.planet.as_ref().map_or(String::new(), |planet| {
             // Ids are letters, digits and `_:-./()`: nothing to escape.
             format!("  planet: \"{planet}\",\n")
@@ -121,15 +121,9 @@ impl WorldInfo {
         let generator = self.generator.map_or(String::new(), |generator| {
             format!("  generator: {generator},\n")
         });
-        let weather = self.weather.map_or(String::new(), |weather| {
-            let until = weather
-                .until
-                .map_or(String::new(), |until| format!(", until: {until}"));
-            format!("  weather: {{ rain: {}{until} }},\n", weather.rain)
-        });
         format!(
-            "// A Defaria world. Its chunks are in regions/; see docs/world-format.md.\n\
-             {{\n  format: {},\n  seed: {},\n{generator}{planet}{time}{sea}{weather}}}\n",
+            "// A Defaria world. Each planet's chunks are in planets/; see docs/world-format.md.\n\
+             {{\n  format: {},\n  seed: {},\n{generator}{planet}{time}}}\n",
             self.format, self.seed
         )
     }
@@ -143,32 +137,31 @@ impl WorldInfo {
 }
 
 /// Writes the world's `world.json5`, as this build's format, keeping the
-/// world's `seed`, `generator`, `planet`, `time`, `sea` balance and
-/// `weather` (the server's, as it saves).
+/// world's `seed`, `generator`, the planet it starts on and its `time`
+/// (the server's, as it saves).
 pub fn save_world_info(
     folder: &Path,
     seed: u64,
     generator: u32,
     planet: &str,
     time: u64,
-    sea: i64,
-    weather: crate::weather::Weather,
 ) -> Result<(), String> {
     WorldInfo {
         format: WORLD_FORMAT,
         seed,
         planet: Some(planet.into()),
         time: Some(time),
-        sea: Some(sea),
         generator: Some(generator),
-        weather: Some(weather),
+        sea: None,
+        weather: None,
     }
     .write(folder)
 }
 
 /// Reads the world's `world.json5`, or writes a new one with `seed` for a
 /// new world. A world that names no planet is put on `planet`. Returns
-/// what it says.
+/// what it says. A world of a format before 8, which had one planet, has
+/// that planet's files moved into its folder in `planets/` first.
 pub fn open_world(folder: &Path, seed: u64, planet: &str) -> Result<WorldInfo, String> {
     let path = folder.join(WORLD_FILE);
     match std::fs::read_to_string(&path) {
@@ -190,28 +183,34 @@ pub fn open_world(folder: &Path, seed: u64, planet: &str) -> Result<WorldInfo, S
                     path.display()
                 ));
             }
+            let planet = info.planet.clone().unwrap_or_else(|| planet.into());
+            if info.format < 8 {
+                move_into_planet(folder, &planet, &info)?;
+            }
             // Written again, so when it was last written is when the world
             // was last played (see `list_worlds`), and as this build's
             // format, which it's now played as.
             let info = WorldInfo {
                 format: WORLD_FORMAT,
-                planet: info.planet.or_else(|| Some(planet.into())),
+                planet: Some(planet),
                 generator: Some(generator),
+                sea: None,
+                weather: None,
                 ..info
             };
             info.write(folder)?;
             Ok(info)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            std::fs::create_dir_all(folder.join(REGIONS_DIR))
+            std::fs::create_dir_all(folder)
                 .map_err(|error| format!("can't create {}: {error}", folder.display()))?;
             let info = WorldInfo {
                 format: WORLD_FORMAT,
                 seed,
                 planet: Some(planet.into()),
                 time: None,
-                sea: None,
                 generator: Some(GENERATOR),
+                sea: None,
                 weather: None,
             };
             info.write(folder)?;
@@ -219,6 +218,205 @@ pub fn open_world(folder: &Path, seed: u64, planet: &str) -> Result<WorldInfo, S
         }
         Err(error) => Err(format!("can't read {}: {error}", path.display())),
     }
+}
+
+/// What the `world.json5` in `folder` says, without writing it: none if
+/// there's none, or it can't be read.
+pub fn read_world_info(folder: &Path) -> Option<WorldInfo> {
+    let text = std::fs::read_to_string(folder.join(WORLD_FILE)).ok()?;
+    json5::from_str(&text).ok()
+}
+
+/// What a world kept in its own folder before format 8, when it had one
+/// planet, and keeps in each planet's since: the regions, and the
+/// server's `loaders.json5`, `built.json5` and `conduits.json5`.
+const PLANET_FILES: [&str; 4] = [
+    REGIONS_DIR,
+    "loaders.json5",
+    "built.json5",
+    "conduits.json5",
+];
+
+/// Moves what a world of a format before 8 kept for its one planet into
+/// that planet's folder, with the sea's balance and the weather its
+/// `world.json5` held. What's there already is left as it is.
+fn move_into_planet(folder: &Path, planet: &str, info: &WorldInfo) -> Result<(), String> {
+    let target = planet_folder(folder, planet);
+    std::fs::create_dir_all(&target)
+        .map_err(|error| format!("can't create {}: {error}", target.display()))?;
+    for name in PLANET_FILES {
+        let (from, to) = (folder.join(name), target.join(name));
+        if from.exists() && !to.exists() {
+            std::fs::rename(&from, &to)
+                .map_err(|error| format!("can't move {}: {error}", from.display()))?;
+        }
+    }
+    if !target.join(PLANET_FILE).exists() {
+        PlanetInfo {
+            format: PLANET_FORMAT,
+            planet: planet.into(),
+            sea: info.sea,
+            weather: info.weather,
+        }
+        .write(&target)?;
+    }
+    Ok(())
+}
+
+/// The folder of a world's planets, each in a folder of its own
+/// ([`planet_folder`]).
+pub const PLANETS_DIR: &str = "planets";
+/// A planet's file, in its folder: [`PlanetInfo`].
+pub const PLANET_FILE: &str = "planet.json5";
+/// The `planet.json5` format this build writes.
+pub const PLANET_FORMAT: u32 = 1;
+
+/// The planet a server app plays, of its world's (`defaria::planets`
+/// runs one app a planet). Without it, the world's own: the planet it
+/// starts on.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct PlanetToPlay(pub String);
+
+/// The folder in `world`'s where `planet` (an id) is kept: its regions,
+/// its `planet.json5` and the rest of what's saved of it alone.
+pub fn planet_folder(world: &Path, planet: &str) -> PathBuf {
+    world.join(PLANETS_DIR).join(planet_folder_name(planet))
+}
+
+/// The name of `planet`'s folder: its id, with `.` for the `:` between
+/// its mod and its name, and `_` for anything else folder names can't
+/// have everywhere.
+pub fn planet_folder_name(planet: &str) -> String {
+    planet
+        .chars()
+        .map(|c| match c {
+            ':' => '.',
+            c if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '(' | ')') => c,
+            _ => '_',
+        })
+        .collect()
+}
+
+/// A planet's `planet.json5`: what's saved of it beside its chunks.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanetInfo {
+    pub format: u32,
+    /// The planet, by id.
+    pub planet: String,
+    /// What its sea has taken in, less what it's given, in thousandths of
+    /// a block (`fluid::SeaBalance`), once it's moved any: it sets the
+    /// sea's level.
+    #[serde(default)]
+    pub sea: Option<i64>,
+    /// Its weather (`weather::Weather`), once it's been played: a planet
+    /// not yet played starts dry.
+    #[serde(default)]
+    pub weather: Option<crate::weather::Weather>,
+}
+
+impl PlanetInfo {
+    fn to_json5(&self) -> String {
+        let sea = self
+            .sea
+            .map_or(String::new(), |sea| format!("  sea: {sea},\n"));
+        let weather = self.weather.map_or(String::new(), |weather| {
+            let until = weather
+                .until
+                .map_or(String::new(), |until| format!(", until: {until}"));
+            format!("  weather: {{ rain: {}{until} }},\n", weather.rain)
+        });
+        format!(
+            "// A planet of a Defaria world. Its chunks are in regions/; see docs/world-format.md.\n\
+             {{\n  format: {},\n  planet: \"{}\",\n{sea}{weather}}}\n",
+            self.format, self.planet
+        )
+    }
+
+    /// Writes it as `folder`'s `planet.json5`.
+    fn write(&self, folder: &Path) -> Result<(), String> {
+        let path = folder.join(PLANET_FILE);
+        write_atomically(&path, self.to_json5().as_bytes())
+            .map_err(|error| format!("can't write {}: {error}", path.display()))
+    }
+}
+
+/// Reads `planet`'s `planet.json5` in the world in `world`, or makes the
+/// planet's folder (with its `regions`) and file the first time it's
+/// played. Returns its folder and what the file says.
+pub fn open_planet(world: &Path, planet: &str) -> Result<(PathBuf, PlanetInfo), String> {
+    let folder = planet_folder(world, planet);
+    let path = folder.join(PLANET_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let info: PlanetInfo =
+                json5::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+            if info.format > PLANET_FORMAT {
+                return Err(format!(
+                    "{} is planet format {}, newer than this build's {PLANET_FORMAT}",
+                    path.display(),
+                    info.format
+                ));
+            }
+            if info.planet != planet {
+                return Err(format!(
+                    "{} is planet `{}`'s, not `{planet}`'s",
+                    path.display(),
+                    info.planet
+                ));
+            }
+            Ok((folder, info))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(folder.join(REGIONS_DIR))
+                .map_err(|error| format!("can't create {}: {error}", folder.display()))?;
+            let info = PlanetInfo {
+                format: PLANET_FORMAT,
+                planet: planet.into(),
+                sea: None,
+                weather: None,
+            };
+            info.write(&folder)?;
+            Ok((folder, info))
+        }
+        Err(error) => Err(format!("can't read {}: {error}", path.display())),
+    }
+}
+
+/// Writes the `planet.json5` of `planet` in its `folder`, with its sea's
+/// balance and weather (the server's, as it saves).
+pub fn save_planet_info(
+    folder: &Path,
+    planet: &str,
+    sea: i64,
+    weather: crate::weather::Weather,
+) -> Result<(), String> {
+    PlanetInfo {
+        format: PLANET_FORMAT,
+        planet: planet.into(),
+        sea: Some(sea),
+        weather: Some(weather),
+    }
+    .write(folder)
+}
+
+/// The planets of the world in `world` that have been played: those with
+/// a folder and a readable `planet.json5`, by id, with their folders.
+pub fn played_planets(world: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(world.join(PLANETS_DIR)) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let folder = entry.path();
+            let text = std::fs::read_to_string(folder.join(PLANET_FILE)).ok()?;
+            let info: PlanetInfo = json5::from_str(&text).ok()?;
+            Some((info.planet, folder))
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// The folder of saved worlds, in the game's folder ([`data_dir`]).
@@ -552,33 +750,88 @@ mod tests {
         );
     }
 
-    /// A world not yet played has no time, sea balance or weather; once
-    /// saved with them, it opens with them, and keeps its seed.
+    /// A world not yet played has no time; once saved with it, it opens
+    /// with it, and keeps its seed and the planet it starts on.
     #[test]
-    fn world_info_keeps_the_time_the_sea_and_the_weather() {
+    fn world_info_keeps_the_time() {
         let folder = temp_folder("info-time");
         let info = open_world(&folder, 42, "a:home").unwrap();
-        assert_eq!((info.time, info.sea), (None, None));
-        assert_eq!(info.weather, None);
+        assert_eq!(info.time, None);
+        save_world_info(&folder, 42, 1, "a:mars", 12_345).unwrap();
+        let info = open_world(&folder, 7, "a:home").unwrap();
+        assert_eq!((info.seed, info.time), (42, Some(12_345)));
+        // The planet it was saved on wins over the one asked for.
+        assert_eq!(info.planet.as_deref(), Some("a:mars"));
+    }
+
+    /// Each planet keeps its own sea balance and weather in its own
+    /// folder: none until it's played, then what it was saved with.
+    #[test]
+    fn planets_keep_their_sea_and_weather() {
+        let world = temp_folder("planet-info");
+        open_world(&world, 1, "a:home").unwrap();
+        let (folder, info) = open_planet(&world, "a:home").unwrap();
+        assert_eq!(folder, world.join("planets").join("a.home"));
+        assert!(folder.join(REGIONS_DIR).is_dir());
+        assert_eq!((info.sea, info.weather), (None, None));
         let rain = crate::weather::Weather {
             rain: 0.75,
             until: Some(20_000),
         };
-        save_world_info(&folder, 42, 1, "a:mars", 12_345, -6_789, rain).unwrap();
-        let info = open_world(&folder, 7, "a:home").unwrap();
+        save_planet_info(&folder, "a:home", -6_789, rain).unwrap();
+        let (moon, _) = open_planet(&world, "b:moon").unwrap();
+        save_planet_info(&moon, "b:moon", 5, crate::weather::Weather::default()).unwrap();
+        let (_, info) = open_planet(&world, "a:home").unwrap();
+        assert_eq!((info.sea, info.weather), (Some(-6_789), Some(rain)));
+        let (_, info) = open_planet(&world, "b:moon").unwrap();
+        assert_eq!(info.sea, Some(5));
+        let played: Vec<String> = played_planets(&world)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(played, ["a:home", "b:moon"]);
+        // A file of another planet's in a planet's folder isn't taken.
+        std::fs::write(folder.join(PLANET_FILE), "{ format: 1, planet: \"c:x\" }").unwrap();
+        assert!(open_planet(&world, "a:home").is_err());
+    }
+
+    /// A world of a format before 8, which had one planet, has that
+    /// planet's regions, files, sea balance and weather moved into the
+    /// planet's folder as it opens.
+    #[test]
+    fn an_older_world_moves_into_its_planet() {
+        let world = temp_folder("info-move");
+        std::fs::create_dir_all(world.join(REGIONS_DIR)).unwrap();
+        std::fs::write(world.join(REGIONS_DIR).join("r.0.0.0.dfr"), "chunks").unwrap();
+        std::fs::write(world.join("conduits.json5"), "conduits").unwrap();
+        std::fs::write(
+            world.join(WORLD_FILE),
+            "{ format: 7, seed: 5, planet: \"a:home\", time: 9, sea: -3, \
+             weather: { rain: 0.5, until: 70 } }",
+        )
+        .unwrap();
+        let info = open_world(&world, 1, "b:other").unwrap();
         assert_eq!(
-            (info.seed, info.time, info.sea),
-            (42, Some(12_345), Some(-6_789))
+            (info.format, info.planet.as_deref(), info.time),
+            (WORLD_FORMAT, Some("a:home"), Some(9))
         );
-        assert_eq!(info.weather, Some(rain));
-        let info = open_world(&folder, 7, "a:home").unwrap();
-        assert_eq!((info.time, info.sea), (Some(12_345), Some(-6_789)));
-        // The planet it was saved on wins over the one asked for.
-        assert_eq!(info.planet.as_deref(), Some("a:mars"));
-        // Undecided weather is kept as such.
-        let dry = crate::weather::Weather::default();
-        save_world_info(&folder, 42, 1, "a:mars", 12_345, 0, dry).unwrap();
-        assert_eq!(open_world(&folder, 7, "a:home").unwrap().weather, Some(dry));
+        let planet = planet_folder(&world, "a:home");
+        assert!(planet.join(REGIONS_DIR).join("r.0.0.0.dfr").is_file());
+        assert!(planet.join("conduits.json5").is_file());
+        assert!(!world.join(REGIONS_DIR).exists());
+        let (_, moved) = open_planet(&world, "a:home").unwrap();
+        assert_eq!(moved.sea, Some(-3));
+        assert_eq!(moved.weather.map(|weather| weather.until), Some(Some(70)));
+        let text = std::fs::read_to_string(world.join(WORLD_FILE)).unwrap();
+        assert!(!text.contains("sea"), "{text}");
+    }
+
+    /// Planets' folders are named for their ids, with nothing a folder
+    /// name can't have.
+    #[test]
+    fn planet_folders_are_named_for_their_ids() {
+        assert_eq!(planet_folder_name("fixture:rugged"), "fixture.rugged");
+        assert_eq!(planet_folder_name("a:b/c d"), "a.b_c_d");
     }
 
     /// A new world records this build's generator; one saved before

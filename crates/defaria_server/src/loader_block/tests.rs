@@ -175,7 +175,10 @@ fn a_loader_loads_its_patch_when_the_world_opens() {
     let mut app = app(Some(&folder), HOME, default());
     set(&mut app, &[(LOADER, block("chunk_loader"))]);
     let lamp = build_machines(&mut app);
-    assert_eq!(read(&folder), Ok(vec![(LOADER, Reach::round(1))]));
+    assert_eq!(
+        read(&crate::testing::planet_folder(&folder)),
+        Ok(vec![(LOADER, Reach::round(1))])
+    );
     app.world_mut().write_message(AppExit::Success);
     app.update();
     drop(app);
@@ -200,7 +203,11 @@ fn app_far(folder: &Path) -> App {
 #[test]
 fn a_loader_whose_block_is_gone_is_forgotten() {
     let folder = temp_folder("loader-gone");
-    write(&folder, &[(LOADER, Reach::round(1))]).unwrap();
+    write(
+        &crate::testing::planet_folder(&folder),
+        &[(LOADER, Reach::round(1))],
+    )
+    .unwrap();
     // Its chunk is in the player's area: generated, with no loader.
     let mut app = app(Some(&folder), HOME, default());
     until(&mut app, "forgot it", |app| {
@@ -208,7 +215,10 @@ fn a_loader_whose_block_is_gone_is_forgotten() {
     });
     app.update();
     assert!(loader_entities(&mut app).is_empty());
-    assert_eq!(read(&folder), Ok(Vec::new()));
+    assert_eq!(
+        read(&crate::testing::planet_folder(&folder)),
+        Ok(Vec::new())
+    );
 }
 
 /// Past the cap, a loader block is placed but doesn't load.
@@ -226,7 +236,10 @@ fn loaders_past_the_cap_dont_load() {
     );
     assert_eq!(app.world().resource::<LoaderBlocks>().len(), 1);
     assert_eq!(loader_entities(&mut app).len(), 1);
-    assert_eq!(read(&folder).unwrap().len(), 1);
+    assert_eq!(
+        read(&crate::testing::planet_folder(&folder)).unwrap().len(),
+        1
+    );
     // The block's there all the same.
     let state = app
         .world_mut()
@@ -245,10 +258,14 @@ fn a_remembered_loader_takes_its_blocks_reach() {
     app.world_mut().write_message(AppExit::Success);
     app.update();
     drop(app);
-    write(&folder, &[(LOADER, Reach::round(2))]).unwrap();
+    write(
+        &crate::testing::planet_folder(&folder),
+        &[(LOADER, Reach::round(2))],
+    )
+    .unwrap();
     let mut app = self::app(Some(&folder), HOME, default());
     until(&mut app, "took the block's reach", |_| {
-        read(&folder) == Ok(vec![(LOADER, Reach::round(1))])
+        read(&crate::testing::planet_folder(&folder)) == Ok(vec![(LOADER, Reach::round(1))])
     });
     app.update();
     let mut query = app.world_mut().query::<(&LoaderBlock, &ChunkLoader)>();
@@ -270,7 +287,10 @@ fn a_world_opens_with_no_more_loaders_than_the_cap() {
             (second, block("chunk_loader")),
         ],
     );
-    assert_eq!(read(&folder).unwrap().len(), 2);
+    assert_eq!(
+        read(&crate::testing::planet_folder(&folder)).unwrap().len(),
+        2
+    );
     app.world_mut().write_message(AppExit::Success);
     app.update();
     drop(app);
