@@ -184,6 +184,20 @@ fn a_jump_past_the_distant_land_closes_the_fog() {
         "it stayed open over the new place: {scales:?}"
     );
     let fog = *app.world().resource::<ChunkFog>();
-    assert_eq!(fog.scale, 1.0);
-    assert_eq!(fog.shape, FogShape::new(&settings));
+    // What the fog went by, if it didn't open out to the distant land.
+    let loaded = *app.world().resource::<defaria_client::fog::LoadedLand>();
+    let meshing = app
+        .world_mut()
+        .query::<&defaria_client::far::FarMeshTask>()
+        .iter(app.world())
+        .count();
+    let mut far_lands = server(&mut app).query::<&defaria_server::far::FarLand>();
+    let server = server(&mut app);
+    let far: Vec<(bool, u8)> = far_lands
+        .iter(server)
+        .map(|far| (far.done(), far.levels()))
+        .collect();
+    let why = format!("{fog:?}, {loaded:?}, {meshing} tiles meshing, server's {far:?}");
+    assert_eq!(fog.scale, 1.0, "{why}");
+    assert_eq!(fog.shape, FogShape::new(&settings), "{why}");
 }
