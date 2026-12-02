@@ -1,5 +1,5 @@
-// The fixture's home with biomes, to show them off: grassland, a sandy
-// desert, gravelly highlands and loamy wetlands, picked by two climate
+// The fixture's home with biomes, rivers and plateaus, to show them off:
+// grassland, a sandy desert, gravelly highlands and loamy wetlands, picked by two climate
 // noises of the planet's own and how far inland the land is. See
 // "Biomes" in docs/modding.md and scenarios/biomes.txt (it comes after
 // home, so it isn't the planet worlds start on).
@@ -77,6 +77,11 @@
     cliff: 4.5,
     // The plain hills the start was built on, out to 200 blocks.
     calm: { radius: 200, edge: 300 },
+    // Rivers of the sea's water through the lowlands, fading into
+    // valleys in the hills, and plateaus here and there (the desert's
+    // and the wetlands' biomes have more of each).
+    rivers: { scale: 600, octaves: 3, width: 0.04, banks: 0.1, bed: 8, reach: 20 },
+    plateaus: { scale: 400, octaves: 2, threshold: 0.55, edge: 0.1, height: 30 },
   },
   // What's placed on the land: tufts of grass on its top, and trees.
   features: [

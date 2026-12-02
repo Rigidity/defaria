@@ -33,13 +33,16 @@ use crate::worldgen::{
     spline::{Spline, knot},
 };
 use defaria_core::{
-    content::{Cliffs, Knot, Land, MAX_HEIGHT, Noise},
+    content::{Cliffs, Knot, Land, MAX_HEIGHT, Noise, Rivers},
     perlin::Perlin,
 };
 
 /// How much the continentalness, erosion and peaks noise are stretched:
 /// fractal noise's spread is about ±0.19, and this brings it to about ±0.5.
 pub const STRETCH: f32 = 2.6;
+/// How much the hills (-1 to 1, about) move a plateau's edge, in its
+/// noise.
+const PLATEAU_WOBBLE: f32 = 0.25;
 /// The columns next to one, in the order [`TerrainShape::is_rock`] takes
 /// their heights: east, west, south, north.
 pub const NEIGHBOURS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -50,6 +53,10 @@ pub struct TerrainShape {
     hills: Perlin,
     /// Moves the cliffs' steps up and down.
     steps: Perlin,
+    /// Near 0 where rivers run.
+    rivers: Perlin,
+    /// High where plateaus stand.
+    plateaus: Perlin,
     continents: Perlin,
     erosion: Perlin,
     peaks: Perlin,
@@ -102,6 +109,8 @@ impl TerrainShape {
             erosion: Perlin::new(seed ^ 0xE205_1011),
             peaks: Perlin::new(seed ^ 0x9EA6_5A11),
             steps: Perlin::new(seed ^ 0x57E9_5000),
+            rivers: Perlin::new(seed ^ 0x2177_E250),
+            plateaus: Perlin::new(seed ^ 0x9A7E_A005),
             continental_height: spline(&shape.continental_height),
             mountainous: spline(&shape.mountains),
             ruggedness: spline(&shape.ruggedness),
@@ -158,7 +167,35 @@ impl TerrainShape {
         // The biomes' hills fade in with the rest, so the start is as it was.
         let hill_height = s.hill_height * (1.0 + (biome.hills - 1.0) * calm);
         let mut height = s.height + calm * shaped + hills * hill_height;
-        let rugged = rugged * calm;
+        let mut rugged = rugged * calm;
+        // The land as it lies, before plateaus: what rivers run through.
+        let lying = height;
+        if let Some(plateaus) = s.plateaus {
+            // The hills wobble the edge, so it isn't a smooth line. A
+            // biome's factor over 1 spreads the noise's highs out,
+            // widening its plateaus and their sides alike; under 1, they
+            // rise less of the way, to nothing at 0.
+            let at =
+                (stretched(&self.plateaus, plateaus.noise, x, z) + hills * PLATEAU_WOBBLE).min(1.0);
+            let at = 1.0 - (1.0 - at) / biome.plateaus.max(1.0);
+            let across = smoothstep(plateaus.threshold, plateaus.threshold + plateaus.edge, at);
+            // A flat top, with a little of the hills left on it, rising
+            // only from land no further below than its height, fading out
+            // by twice that: never a tower out of a basin.
+            let top = s.height + plateaus.height + hills * hill_height * 0.1;
+            let below = top - height;
+            let from = 1.0 - smoothstep(plateaus.height, 2.0 * plateaus.height, below);
+            let rise = across * from * biome.plateaus.min(1.0) * calm;
+            height += below.max(0.0) * rise;
+        }
+        if let Some(rivers) = s.rivers {
+            let (across, floor) = self.river(rivers, x, z, lying, biome.rivers);
+            let cut = across * biome.rivers.min(1.0) * calm;
+            height -= (height - floor).max(0.0) * cut;
+            // Smooth along the river: no overhangs or cliffs in it, and
+            // fewer up its banks.
+            rugged *= 1.0 - cut;
+        }
         if let Some(cliffs) = s.cliffs {
             let offset = self.steps.fbm(x / cliffs.scale, z / cliffs.scale, 2) * STRETCH;
             height += (terraced(height, offset, cliffs) - height) * rugged;
@@ -172,6 +209,27 @@ impl TerrainShape {
             rugged,
             biome: blend.biome,
         }
+    }
+
+    /// Where a river is at `(x, z)` (its middle), where the land lies
+    /// `height` high (before plateaus, which it cuts through): how far
+    /// into it the column is, 1 in its channel easing to 0 up its banks,
+    /// and the floor it's cut down to. The floor is the bed where the
+    /// land lies up to `reach` over it; higher, a valley up to `reach`
+    /// deep, shallowing to nothing by three times `reach`, so it climbs
+    /// out of the water rather than ending in a wall. A biome's `factor`
+    /// over 1 widens it and its banks alike.
+    fn river(&self, rivers: Rivers, x: f32, z: f32, height: f32, factor: f32) -> (f32, f32) {
+        let near = stretched(&self.rivers, rivers.noise, x, z).abs() / factor.max(1.0);
+        let across = 1.0 - smoothstep(rivers.width, rivers.width + rivers.banks, near);
+        let above = height - rivers.bed;
+        let reach = rivers.reach;
+        let floor = if above <= reach {
+            rivers.bed
+        } else {
+            height - reach * (1.0 - smoothstep(reach, 3.0 * reach, above))
+        };
+        (across, floor)
     }
 
     /// What the biomes make of the column at `(x, z)` (its middle), with
@@ -234,7 +292,7 @@ mod tests {
     use super::*;
 
     use crate::worldgen::TerrainSettings;
-    use defaria_core::content::fixture;
+    use defaria_core::content::{Plateaus, fixture};
 
     /// The fixture planet's shape.
     fn planet() -> &'static Land {
@@ -429,5 +487,191 @@ mod tests {
         assert_eq!(smoothstep(1.0, 3.0, 0.0), 0.0);
         assert_eq!(smoothstep(1.0, 3.0, 2.0), 0.5);
         assert_eq!(smoothstep(1.0, 3.0, 5.0), 1.0);
+    }
+
+    fn rivers() -> Rivers {
+        Rivers {
+            noise: Noise {
+                scale: 600.0,
+                octaves: 3,
+            },
+            width: 0.04,
+            banks: 0.1,
+            bed: 8.0,
+            reach: 20.0,
+        }
+    }
+
+    /// Rivers cut channels down to their bed through the low land, never
+    /// raise it, and leave the high land alone.
+    #[test]
+    fn rivers_cut_channels_through_the_low_land() {
+        let plain = shape();
+        let mut land = planet().clone();
+        land.rivers = Some(rivers());
+        let rivered = TerrainShape::new(seed(), &land, None);
+        let bed = rivers().bed;
+        let (mut cut, mut channel) = (0, 0);
+        for (x, z) in sample(1200, 800, 3000, 5) {
+            let (before, after) = (plain.surface(x, z), rivered.surface(x, z));
+            assert!(after <= before + 1e-3, "raised at ({x}, {z})");
+            if before > bed + 3.0 * rivers().reach {
+                assert_eq!(before, after, "high land cut at ({x}, {z})");
+            }
+            cut += (after < before - 1.0) as u32;
+            // Land over the sea, now a river's bed under it.
+            channel += (before > 14.0 && after <= bed + 0.5) as u32;
+        }
+        assert!(
+            cut > 2000 && channel > 500,
+            "{cut} cut, {channel} in a channel"
+        );
+        // And none in the calm land around the start.
+        for (x, z) in sample(0, 0, 200, 9) {
+            assert_eq!(plain.height(x, z), rivered.height(x, z));
+        }
+    }
+
+    /// A river winds: its channel isn't a blob but a line, whose columns
+    /// mostly have land within a few dozen blocks on both sides.
+    #[test]
+    fn rivers_are_narrow() {
+        let mut land = planet().clone();
+        land.rivers = Some(rivers());
+        let rivered = TerrainShape::new(seed(), &land, None);
+        let bed = rivers().bed + 0.5;
+        let (mut channel, mut banked) = (0, 0);
+        let plain = shape();
+        for (x, z) in sample(1200, 800, 3000, 37) {
+            // Where there was land.
+            if rivered.surface(x, z) > bed || plain.surface(x, z) < 14.0 {
+                continue;
+            }
+            channel += 1;
+            let land_within =
+                |dx: i32, dz: i32| (1..=40).any(|d| rivered.surface(x + dx * d, z + dz * d) > bed);
+            banked += ((land_within(1, 0) && land_within(-1, 0))
+                || (land_within(0, 1) && land_within(0, -1))) as u32;
+        }
+        assert!(channel > 20, "{channel}");
+        assert!(banked * 10 > channel * 7, "{banked} of {channel} banked");
+    }
+
+    /// Plateaus raise the land to flat tops, and never lower it.
+    #[test]
+    fn plateaus_have_flat_tops() {
+        let plain = shape();
+        let mut land = planet().clone();
+        land.plateaus = Some(Plateaus {
+            noise: Noise {
+                scale: 400.0,
+                octaves: 2,
+            },
+            threshold: 0.55,
+            edge: 0.06,
+            height: 30.0,
+        });
+        let raised = TerrainShape::new(seed(), &land, None);
+        let top = land.height + 30.0;
+        let (mut flat, mut higher) = (0, 0);
+        for (x, z) in sample(1200, 800, 3000, 5) {
+            let (before, after) = (plain.surface(x, z), raised.surface(x, z));
+            assert!(after >= before - 1e-3, "lowered at ({x}, {z})");
+            higher += (after > before + 1.0) as u32;
+            // On top: the hills' fifth either way.
+            flat += (before < top - 10.0 && (after - top).abs() <= land.hill_height * 0.2) as u32;
+        }
+        assert!(higher > 1000 && flat > 500, "{higher} higher, {flat} flat");
+    }
+
+    /// Rivers and plateaus together, on the rugged planet's mountains
+    /// and over its basins, make steep banks and sides but never walls:
+    /// no step between neighbouring columns is much steeper than its
+    /// cliffs make without them.
+    #[test]
+    fn rivers_and_plateaus_make_no_walls() {
+        let plain = (fixture().planets.iter())
+            .find(|p| p.id == "fixture:rugged")
+            .unwrap()
+            .shape
+            .land()
+            .unwrap()
+            .clone();
+        let mut land = plain.clone();
+        land.rivers = Some(rivers());
+        let varied = (fixture().planets.iter())
+            .find(|p| p.id == "fixture:varied")
+            .unwrap();
+        land.plateaus = varied.shape.land().unwrap().plateaus;
+        let steepest = |land: &Land| {
+            let shape = TerrainShape::new(seed(), land, None);
+            let mut steepest = 0.0f32;
+            for (x, z) in sample(1500, 0, 3000, 3) {
+                let here = shape.surface(x, z);
+                for (nx, nz) in [(x + 1, z), (x, z + 1)] {
+                    steepest = steepest.max((shape.surface(nx, nz) - here).abs());
+                }
+            }
+            steepest
+        };
+        let (before, after) = (steepest(&plain), steepest(&land));
+        assert!(after < before + 4.0, "a step of {after}, {before} without");
+    }
+
+    /// With biomes changing them, rivers and plateaus are wider, fewer or
+    /// lower, never steeper: the `varied` planet as it is (its desert has
+    /// three times the plateaus, its wetlands twice the rivers), and with
+    /// its highlands at none of either and its grassland at half, so
+    /// borders run from 0 to 3.
+    #[test]
+    fn biomes_change_rivers_and_plateaus_without_walls() {
+        let varied = (fixture().planets.iter())
+            .find(|p| p.id == "fixture:varied")
+            .unwrap();
+        let land = varied.shape.land().unwrap();
+        let biomes = varied.biomes.as_ref().unwrap();
+        let with = |factors: &[(f32, f32)]| {
+            let mut biomes = biomes.clone();
+            for (biome, &(rivers, plateaus)) in biomes.list.iter_mut().zip(factors) {
+                (biome.land.rivers, biome.land.plateaus) = (rivers, plateaus);
+            }
+            let climate = crate::worldgen::biome::Climate::new(seed(), &biomes);
+            TerrainShape::new(seed(), land, Some(climate))
+        };
+        let steepest = |shape: &TerrainShape| {
+            let mut steepest = 0.0f32;
+            for (x, z) in sample(0, 0, 4000, 3) {
+                let here = shape.surface(x, z);
+                assert!(here.is_finite(), "({x}, {z})");
+                for (nx, nz) in [(x + 1, z), (x, z + 1)] {
+                    steepest = steepest.max((shape.surface(nx, nz) - here).abs());
+                }
+            }
+            steepest
+        };
+        let plain = steepest(&with(&[(1.0, 1.0); 4]));
+        for factors in [
+            [(1.0, 1.0), (1.0, 3.0), (1.0, 1.0), (2.0, 1.0)],
+            [(0.5, 0.5), (1.0, 3.0), (0.0, 0.0), (2.0, 1.0)],
+        ] {
+            let after = steepest(&with(&factors));
+            // A little steeper at most, from more of them.
+            assert!(
+                after < plain * 1.25,
+                "{factors:?}: a step of {after}, {plain} without"
+            );
+        }
+        // None at all: as if the planet had neither.
+        let none = with(&[(0.0, 0.0); 4]);
+        let mut bare = land.clone();
+        (bare.rivers, bare.plateaus) = (None, None);
+        let bare = TerrainShape::new(
+            seed(),
+            &bare,
+            Some(crate::worldgen::biome::Climate::new(seed(), biomes)),
+        );
+        for (x, z) in sample(0, 0, 4000, 23) {
+            assert_eq!(none.surface(x, z), bare.surface(x, z), "({x}, {z})");
+        }
     }
 }

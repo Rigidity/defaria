@@ -92,7 +92,8 @@ impl Climate {
                 (nearest, least) = (i, d);
             }
         }
-        let (mut total, mut height, mut hills, mut rugged) = (0.0, 0.0, 0.0, 0.0);
+        let mut total = 0.0;
+        let mut sum = [0.0; 5];
         for (i, land) in self.lands.iter().enumerate() {
             let d = if i == nearest {
                 least
@@ -102,20 +103,34 @@ impl Climate {
             let weight = smoothstep(0.0, 1.0, 1.0 - (d - least) / self.blend);
             if weight > 0.0 {
                 total += weight;
-                height += weight * land.height;
-                hills += weight * land.hills;
-                rugged += weight * land.rugged;
+                for (sum, value) in sum.iter_mut().zip(factors(land)) {
+                    *sum += weight * value;
+                }
             }
         }
+        let [height, hills, rugged, rivers, plateaus] = sum.map(|sum| sum / total);
         Blend {
             biome: nearest as u8,
             land: BiomeLand {
-                height: height / total,
-                hills: hills / total,
-                rugged: rugged / total,
+                height,
+                hills,
+                rugged,
+                rivers,
+                plateaus,
             },
         }
     }
+}
+
+/// What a biome's land says, to blend.
+fn factors(land: &BiomeLand) -> [f32; 5] {
+    [
+        land.height,
+        land.hills,
+        land.rugged,
+        land.rivers,
+        land.plateaus,
+    ]
 }
 
 /// A well-mixed number from a climate noise's name.
@@ -279,10 +294,12 @@ mod tests {
     #[test]
     fn biomes_make_no_steps_at_their_borders() {
         let planet = varied();
-        let land = planet.shape.land().unwrap();
+        // Without the rivers and plateaus, whose own sides are steep.
+        let mut land = planet.shape.land().unwrap().clone();
+        (land.rivers, land.plateaus) = (None, None);
         let climate = Climate::new(seed(), planet.biomes.as_ref().unwrap());
-        let shape = TerrainShape::new(seed(), land, Some(climate));
-        let plain = TerrainShape::new(seed(), land, None);
+        let shape = TerrainShape::new(seed(), &land, Some(climate));
+        let plain = TerrainShape::new(seed(), &land, None);
         let (mut borders, mut height, mut factor) = (0, 0.0f32, 0.0f32);
         let mut step = f32::NEG_INFINITY;
         for (x, z) in columns(4000, 7) {
@@ -341,6 +358,29 @@ mod tests {
             }
         }
         assert!(differ, "the biomes changed nothing");
+    }
+
+    /// A world made before rivers and plateaus keeps generating without
+    /// them.
+    #[test]
+    fn worlds_from_before_rivers_generate_without_them() {
+        let mut plain = varied().clone();
+        let land = plain.shape.land_mut().unwrap();
+        assert!(land.rivers.is_some() && land.plateaus.is_some());
+        (land.rivers, land.plateaus) = (None, None);
+        let since = super::super::RIVERS_SINCE;
+        let old = Terrain::with_generator(seed(), since - 1, varied());
+        let without = Terrain::with_generator(seed(), since - 1, &plain);
+        let new = Terrain::new(seed(), varied());
+        let differ = (-3000..3000)
+            .step_by(37)
+            .flat_map(|x| (-3000..3000).step_by(41).map(move |z| (x, z)))
+            .filter(|&(x, z)| {
+                assert_eq!(old.top(x, z), without.top(x, z), "({x}, {z})");
+                old.top(x, z) != new.top(x, z)
+            })
+            .count();
+        assert!(differ > 100, "rivers and plateaus changed {differ} columns");
     }
 
     /// How long chunks take to generate, with and without biomes: run by

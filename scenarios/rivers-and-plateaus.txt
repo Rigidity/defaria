@@ -1,0 +1,15 @@
+# Rivers and plateaus on the base game's first planet: a river winding
+# through the land to the sea, and a flat-topped plateau with a sheer
+# side, rivers around it. Distant land on, to see them run on.
+# Run: cargo headless scenarios/rivers-and-plateaus.txt --far 3
+camera -975 330 -380 0 -70         # high over a river winding to the sea
+settle
+screenshot target/scenarios/rivers-and-plateaus/0-river.png
+wait 1
+camera 130 75 -250 0 -12           # a plateau, rivers either side
+settle
+screenshot target/scenarios/rivers-and-plateaus/1-plateau.png
+wait 1
+camera 130 160 -300 0 -50          # its flat top from above
+settle
+screenshot target/scenarios/rivers-and-plateaus/2-plateau-top.png

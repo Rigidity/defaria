@@ -1,4 +1,5 @@
-// Hot and dry: deep sand, flat and low, never rugged.
+// Hot and dry: deep sand, flat and low, never rugged, with more
+// plateaus: mesas.
 {
   climate: { warmth: [0.3, 1], damp: [-1, 0] },
   ground: {
@@ -6,5 +7,5 @@
     soil: { block: "soil", properties: { soil: "sand", turf: "none" } },
     depth: 6,
   },
-  land: { height: -4, hills: 0.3, rugged: 0 },
+  land: { height: -4, hills: 0.3, rugged: 0, plateaus: 3 },
 }
