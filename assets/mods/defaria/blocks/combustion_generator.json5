@@ -45,5 +45,7 @@
     // Watts while fuel burns: a log's 15 seconds make 15 kJ.
     burns: { power: 1000 },
     active_state: { lit: "true" },
+    // Hums while it works.
+    sound: "loops/machine",
   },
 }

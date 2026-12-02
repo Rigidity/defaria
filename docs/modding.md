@@ -684,6 +684,7 @@ blocks (1 is a full block):
     move_speed: 0.5,   // how fast you move in it, as a fraction of walking
     view: { color: "#1d3f73", distance: 14 }, // the fog with your eyes in it
     evaporation: 0.00025, // how fast a film of it dries up under open sky
+    sound: "loops/water", // optional: what it sounds like where it flows
   },
   textures: { all: "water" },
 }
@@ -721,6 +722,13 @@ blocks (1 is a full block):
   and stays. A film in a
   block's room (a slab's half) dries too, leaving the block. It's gone
   for good: nothing brings it back as rain.
+- **`sound`**: a [sound](#sounds-1) heard where it flows, looped:
+  where it falls into a voxel with room for it, or (at least a `film`
+  deep) runs across onto dry ground or into the same fluid lower by a
+  `ripple`. Still fluid (a pond, the sea) is silent. Each chunk's flowing
+  voxels of it sound as one, from their middle, louder the more of them
+  there are (full at 12). Left out, it's silent. See [Looped
+  sounds](#looped-sounds).
 
 #### Room for fluid
 
@@ -1656,6 +1664,8 @@ machine does with what it holds.
     slots: { input: 1, output: 1 },
     // Its state while it works; the defaults when it stops.
     active_state: { lit: "true" },
+    // What it sounds like while it works, looped.
+    sound: "loops/machine",
     // The recipes it runs, by tag (see Recipes).
     recipes: "baking",
   },
@@ -1705,7 +1715,11 @@ Every field is optional; `machine: {}` is a machine with nothing.
   holds up to 64 of one item, or one of a `unique` item.
 - **`active_state`**: property values, other than their defaults, the
   machine has while working, set by the engine and undone when it stops. Its
-  other properties (`facing`) stay as they are.
+  other properties (`facing`) stay as they are. A pump or outlet works
+  while it moves fluid.
+- **`sound`**: a [sound](#sounds-1) it makes while it works, looped from
+  where it is (see [Looped sounds](#looped-sounds)). It needs an
+  `active_state`, which is how everyone sees it's working.
 - **`recipes`**: makes it a recipe machine, running the
   [recipes](#recipes) with any of these tags: a tag, or a list of them
   (`["smelting", "baking"]`). The short forms take inputs from the slot
@@ -2561,6 +2575,18 @@ off, at the volume the player sets on the pause menu. Headless runs and
 tests play nothing, but count what would have played (the headless
 `sounds` command).
 
+### Looped sounds
+
+Some sounds go on while something lasts rather than once: a machine's
+`sound` while it works, a fluid's where it flows, the rain's
+(`weather.sound`) and a planet's `ambience`. Each loops its sound's
+first file (make it one that loops without a click) at its `volume`
+(its `pitch` isn't used), fading in over a second as it starts and out
+as it stops. Machines and flowing fluid are heard from where they are,
+fading with distance as other sounds do; only the 8 nearest within 24
+blocks play. Headless runs and tests count each as it starts (the
+`sounds` command).
+
 The base game's sounds are placeholders, credited (file, author,
 licence and source) in its `sounds/CREDITS.md`; a mod using others'
 sounds should credit them the same way.
@@ -2758,6 +2784,7 @@ weather: {
   wet: [180, 600],                  // a rain's length, likewise
   strength: [0.4, 1],               // how hard a rain falls: from, to (each more than 0, at most 1)
   gloom: 0.55,                      // optional: how much the heaviest rain greys and darkens the sky, 0 (default) to 1
+  sound: "loops/rain",              // optional: the rain's sound, looped while it rains
 }
 ```
 
@@ -2775,7 +2802,11 @@ the heaviest). Rain on the sea (full water at its surface) is
 let go. What rain makes is counted: the `fluids` command says it, as
 `made: rained`. While it rains the sky and sky light grey and darken by
 `gloom` times its strength, the star, moons and stars fade behind the
-clouds, and raindrops fall around the camera.
+clouds, and raindrops fall around the camera. Its `sound` loops while
+it rains, as loud as the rain is hard, and quieter under cover: as
+loud as the sky light at the eyes is of full, but at least 0.3 under a
+roof with open sky within 12 blocks above, and silent deeper under
+cover than that.
 
 The `weather` server command says the weather (`raining, 0.80 hard, for
 4m 10s`, or `dry for 25m 03s`); `weather rain [<strength> [<seconds>]]`
@@ -2815,6 +2846,21 @@ command). Left out, the planet has no music.
     ],
   },
 }
+```
+
+### Ambience
+
+A planet's **`ambience`** is background sounds, each looped while its
+`when` holds for the player (the same conditions as music's), fading
+in over a second as it starts to and out as it stops: wind up high, a
+cave's hush deep down. Each plays its sound's first file at its
+`volume`. Left out, none.
+
+```json5
+ambience: [
+  { sound: "loops/wind", when: { above: 60, sky_light: [13, 15] } },
+  { sound: "loops/cave", when: { below: 0, sky_light: [0, 2] } },
+],
 ```
 
 Sound files can be in folders under `sounds/` (`"music/calm_theme"` is
@@ -3798,9 +3844,11 @@ are in use; your own reloaded content waits until you leave.
 - Fluids that don't react don't float on each other (a lighter one
   spreading over a heavier one), and reactions show no steam.
 - Models are block-only so far: no bones or animation for entities.
-- Sounds are blocks', a few of the engine's (`plays`) and planets'
-  music: no machines' running sounds or sounds of one item rather than
-  another yet, no music on the menus, and walls don't muffle them.
+- Sounds are blocks', a few of the engine's (`plays`), machines'
+  running sounds, fluids' flowing, rain and planets' music and ambience:
+  no sounds of one item rather than another yet, no music on the menus,
+  and walls don't muffle them (rain is only quieter under cover, not
+  muffled). A block that isn't a machine can't loop a sound.
 - A wire carrying more than it can doesn't burn out; it caps what the
   network moves. Wires lose nothing over distance, and there are no
   voltages.

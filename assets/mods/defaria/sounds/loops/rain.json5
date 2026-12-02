@@ -1,0 +1,3 @@
+// Rain falling, looped while it rains on the first planet (its
+// `weather.sound`). A placeholder (see ../CREDITS.md).
+{ files: ["loops/rain"], volume: 0.7, pitch: 0 }

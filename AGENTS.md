@@ -817,7 +817,13 @@ relative path.
   command prints it). `crates/defaria_client/src/music.rs` plays a
   planet's `music` (`content::Music`): a track whose `when` holds for
   the local player now and then, with silences between, at the music
-  volume. `crates/defaria_client/src/settings.rs` is the
+  volume. `crates/defaria_client/src/ambience.rs` plays the looped
+  sounds (`Loops`): machines working (`Content::running_sound`, a
+  machine's `sound` in its active state) and fluid flowing, found per
+  chunk as it changes (`ChunkSounds`), the nearest few heard from where
+  they are; the rain's; and a planet's `ambience`, each fading in and
+  out and counted in the `SoundLog` as it starts.
+  `crates/defaria_client/src/settings.rs` is the
   player's settings (`defaria_core::settings`, `settings.json5` in the
   data folder), with the volume and the music's on the pause menu.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.

@@ -94,3 +94,26 @@ fn music_plays_now_and_then() {
     let heard = tunes(&app);
     assert!((2..=6).contains(&heard), "{heard} tunes in ten seconds");
 }
+
+/// Through the real game, the looped sounds: a generator burning a log
+/// hums, water poured into the air falls with its flowing sound, and rain
+/// in the open plays its own, each counted once as it starts
+/// (`defaria_client::ambience`).
+#[test]
+fn machines_flowing_water_and_rain_loop() {
+    let script = Script::parse("camera 40.5 122.62 41.5 0 -30\nwait 2").unwrap();
+    let mut app = test_game(script);
+    settle(&mut app);
+    assert_eq!(played(&app, "fixture:hum"), 0);
+    run_more(
+        &mut app,
+        "fill 44 118 40 44 118 40 combustion_generator\nwait 2\n\
+         put 44 118 40 fuel 1 log[wood=oak]\nwait 30",
+    );
+    assert_eq!(played(&app, "fixture:hum"), 1, "the generator hums");
+    run_more(&mut app, "pour 38 126 42 water 1\nwait 30");
+    assert!(played(&app, "fixture:flow") >= 1, "falling water flows");
+    run_more(&mut app, "weather rain 1\nwait 60");
+    assert_eq!(played(&app, "fixture:rain"), 1, "it rains");
+    assert_eq!(played(&app, "fixture:hum"), 1, "still the one hum");
+}

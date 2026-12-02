@@ -1,0 +1,4 @@
+// A machine's running hum: furnaces, generators, pumps and outlets while
+// they work (their `machine.sound`), looped where they are. A placeholder
+// (see ../CREDITS.md).
+{ files: ["loops/machine"], volume: 0.5, pitch: 0 }

@@ -15,7 +15,7 @@ use super::solver::units_this_tick;
 use crate::{block_entity::BlockEntity, network::NetworkClock};
 use defaria_core::{
     content::{BlockState, Content, Direction, FULL_FLUID},
-    machine::Tanks,
+    machine::{MachineActive, Tanks},
     world::Voxels,
 };
 
@@ -151,14 +151,20 @@ pub fn take(
     tank.fill(&fluid, taken.amount as u64)
 }
 
-/// Runs the pumps and outlets for this network tick.
+/// Runs the pumps and outlets for this network tick. One is active
+/// ([`MachineActive`], which puts it in its `active_state`) while it moves
+/// fluid: on a tick it moves none, it stops, but a tick its rate leaves
+/// nothing to move (a slow one, between its units) leaves it as it was.
 pub(super) fn run_pumps_and_outlets(
     clock: Res<NetworkClock>,
     content: Res<Content>,
-    mut machines: Query<(&BlockEntity, &mut Tanks), Without<crate::simulation::Frozen>>,
+    mut machines: Query<
+        (&BlockEntity, &mut Tanks, Option<&mut MachineActive>),
+        Without<crate::simulation::Frozen>,
+    >,
     mut voxels: Voxels,
 ) {
-    for (block, mut tanks) in &mut machines {
+    for (block, mut tanks, active) in &mut machines {
         let Some(state) = voxels.get(block.pos) else {
             continue;
         };
@@ -172,6 +178,7 @@ pub(super) fn run_pumps_and_outlets(
             continue;
         };
         let target = block.pos + side.normal();
+        let (mut wanted, mut moved) = (false, false);
         for (mover, pumps) in [(machine.pump, true), (machine.outlet, false)] {
             let Some(mover) = mover else {
                 continue;
@@ -181,14 +188,20 @@ pub(super) fn run_pumps_and_outlets(
             };
             let mut tank = tank.clone();
             let want = units_this_tick(&clock, mover.rate as f64);
-            if pumps {
-                draw(&mut voxels, &content, target, want, &mut tank);
+            wanted |= want > 0;
+            moved |= if pumps {
+                draw(&mut voxels, &content, target, want, &mut tank)
             } else {
-                pour(&mut voxels, &content, target, want, &mut tank);
-            }
+                pour(&mut voxels, &content, target, want, &mut tank)
+            } > 0;
             if tanks.0[mover.tank] != tank {
                 tanks.0[mover.tank] = tank;
             }
+        }
+        if let Some(mut active) = active
+            && wanted
+        {
+            active.set_if_neq(MachineActive(moved));
         }
     }
 }

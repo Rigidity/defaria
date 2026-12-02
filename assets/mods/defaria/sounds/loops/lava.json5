@@ -1,0 +1,3 @@
+// Lava creeping or falling (lava's `fluid.sound`), a slow bubbling, looped
+// where it flows. A placeholder (see ../CREDITS.md).
+{ files: ["loops/lava"], volume: 0.6, pitch: 0 }

@@ -985,6 +985,11 @@ pub struct MachineDef {
     /// sets.
     #[serde(default)]
     pub gauge: Option<GaugeDef>,
+    /// The sound (`sounds/`) it makes while it's working, looped from
+    /// where it is: while it's in its `active_state`, which it needs.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub sound: Option<String>,
 }
 
 /// A machine's `pump` or `outlet`: how fast, and which tank.
@@ -1421,6 +1426,12 @@ pub struct FluidDef {
     /// second, from 0 (it doesn't, the default) to 1.
     #[serde(default)]
     pub evaporation: f32,
+    /// The sound (`sounds/`) it makes where it's flowing (falling, or
+    /// running downhill), looped, louder the more of it flows nearby.
+    /// Still fluid is silent.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub sound: Option<String>,
 }
 
 /// `particles/<name>.json5`: a burst of particles, which other content
@@ -1532,6 +1543,25 @@ pub struct PlanetDef {
     /// Left out, none.
     #[serde(default)]
     pub music: Option<MusicDef>,
+    /// Background sounds, each looped while its `when` holds for the
+    /// player (wind up high, a cave's hush underground), fading in and
+    /// out. Left out, none.
+    #[serde(default)]
+    pub ambience: Vec<AmbienceDef>,
+}
+
+/// One of a planet's `ambience`: a sound looped while the player is
+/// where `when` says.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AmbienceDef {
+    /// The sound (`sounds/`) it loops: its first file, at its volume.
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub sound: String,
+    /// Where and when it plays, as an atmosphere's `when`. Left out,
+    /// anywhere and any time.
+    #[serde(default)]
+    pub when: AtmosphereWhenDef,
 }
 
 /// A planet's `music`: its tracks, and how long the silences between
@@ -1857,6 +1887,12 @@ pub struct WeatherDef {
     /// light, 0 (not at all) to 1.
     #[serde(default)]
     pub gloom: f64,
+    /// The sound (`sounds/`) of the rain, looped while it rains, louder
+    /// the harder it rains and quieter under cover. Left out, rain is
+    /// silent.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub sound: Option<String>,
 }
 
 /// What a planet's ground is made of, from the top down.

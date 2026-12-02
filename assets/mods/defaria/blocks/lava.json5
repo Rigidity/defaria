@@ -13,6 +13,8 @@
     ripple: 0.05,
     move_speed: 0.25,
     view: { color: "#c2460c", distance: 2 },
+    // Heard where it creeps or falls.
+    sound: "loops/lava",
   },
   double_sided: true,
   textures: { all: "lava" },

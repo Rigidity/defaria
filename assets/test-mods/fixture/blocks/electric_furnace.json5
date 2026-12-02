@@ -42,5 +42,6 @@
     slots: { input: 1, output: 1 },
     recipes: "smelting",
     active_state: { lit: "true" },
+    sound: "hum",
   },
 }

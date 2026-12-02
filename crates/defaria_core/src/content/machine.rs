@@ -53,6 +53,9 @@ pub struct Machine {
     pub gauge: Option<Gauge>,
     /// It burns fuel for energy.
     pub burns: Option<Burns>,
+    /// The sound it makes while it works, looped, by its index in
+    /// [`Content::sounds`].
+    pub sound: Option<u32>,
 }
 
 /// The stat of an item (or the block it places) that says it burns, and
@@ -205,6 +208,15 @@ impl Content {
         self.state(state).machine.as_deref()
     }
 
+    /// The sound `state` makes, looped, if it's a machine with a `sound`
+    /// in its active state: working.
+    pub fn running_sound(&self, state: BlockState) -> Option<u32> {
+        let machine = self.machine(state)?;
+        (machine.active == state && machine.active != machine.idle)
+            .then_some(machine.sound)
+            .flatten()
+    }
+
     /// Whether `state` has a port on network kind `kind` on its `side`, so
     /// conduits of that kind join it there and it's on their network.
     pub fn has_port(&self, state: BlockState, kind: usize, side: Direction) -> bool {
@@ -263,6 +275,7 @@ pub(super) struct MachineMix {
     outlet: Option<FluidMover>,
     gauge: Option<Gauge>,
     burns: Option<Burns>,
+    sound: Option<u32>,
 }
 
 struct PortMix {
@@ -522,6 +535,16 @@ impl MachineMix {
             }
             active.push((p, v));
         }
+        let sound = (def.sound.as_ref())
+            .map(|sound| {
+                if active.is_empty() {
+                    return Err("a machine's `sound` plays while it works, so it needs an \
+                         `active_state` to show it"
+                        .to_string());
+                }
+                crate::content::sound::sound_ref("machine.sound", sound, namespace, content)
+            })
+            .transpose()?;
 
         let recipes = def
             .recipes
@@ -598,6 +621,7 @@ impl MachineMix {
             outlet,
             gauge,
             burns,
+            sound,
         })
     }
 
@@ -705,6 +729,7 @@ impl MachineMix {
             outlet: self.outlet,
             gauge: self.gauge,
             burns: self.burns,
+            sound: self.sound,
         })
     }
 }

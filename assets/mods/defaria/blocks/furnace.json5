@@ -38,6 +38,8 @@
     burns: { power: 500 },
     recipes: "smelting",
     active_state: { lit: "true" },
+    // Hums while it works.
+    sound: "loops/machine",
   },
   sounds: { all: "stone", step: "stone_step" },
 }

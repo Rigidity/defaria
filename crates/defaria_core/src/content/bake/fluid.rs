@@ -3,9 +3,10 @@
 use bevy::prelude::*;
 
 use super::{Def, model::model};
+use crate::content::sound::sound_ref;
 use crate::{
     content::{
-        FULL_FLUID, Fluid, Model,
+        Content, FULL_FLUID, Fluid, Model,
         schema::{BlockDef, FluidDef, ModelDef},
     },
     fluid::MIN_RIPPLE,
@@ -46,7 +47,11 @@ pub(super) fn fluid_room(def: &BlockDef) -> Result<u16, String> {
 
 /// A block's `fluid`, with its amounts turned from blocks into
 /// [`FULL_FLUID`] units.
-pub(super) fn bake_fluid(def: &FluidDef) -> Result<Fluid, String> {
+pub(super) fn bake_fluid(
+    def: &FluidDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<Fluid, String> {
     let units = |name: &str, blocks: f32| -> Result<u16, String> {
         if !(0.0..=1.0).contains(&blocks) {
             return Err(format!(
@@ -102,6 +107,9 @@ pub(super) fn bake_fluid(def: &FluidDef) -> Result<Fluid, String> {
         view_color: color.into(),
         view_distance: def.view.distance,
         evaporation: def.evaporation,
+        sound: (def.sound.as_ref())
+            .map(|sound| sound_ref("fluid.sound", sound, namespace, content))
+            .transpose()?,
     })
 }
 

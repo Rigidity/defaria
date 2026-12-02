@@ -51,6 +51,8 @@
     wet: [180, 600],
     strength: [0.4, 1],
     gloom: 0.55,
+    // Heard while it rains, quieter under cover.
+    sound: "loops/rain",
   },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
@@ -170,4 +172,10 @@
       { sound: "music/dungeon_ambience", when: { sky_light: [0, 7] } },
     ],
   },
+  // Wind in the open up high, well above the sea, and a hush deep under
+  // cover, each fading in and out as the player goes.
+  ambience: [
+    { sound: "loops/wind", when: { above: 60, sky_light: [13, 15] } },
+    { sound: "loops/cave", when: { below: 0, sky_light: [0, 2] } },
+  ],
 }

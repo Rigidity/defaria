@@ -172,6 +172,7 @@ mod tests {
             wet: 200..=400,
             strength: 0.5..=1.0,
             gloom: 0.5,
+            sound: None,
         });
         content
     }

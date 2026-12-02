@@ -5158,3 +5158,36 @@ off them as the chunks' are.
 **What would replace it.** Forms as data (a list of lumps, columns and
 rings in a feature file), and the surface tracker and distant land
 asking the plan, formations and all.
+
+## Looped sounds are worked out by each client, from what it's sent (2026-12-02)
+
+**Decision.** Machines' running sounds, flowing fluid, rain and a
+planet's ambience (#336) loop on the client
+(`defaria_client::ambience`), from what it already has: a machine is
+heard while its voxel is in its active state, so a machine's `sound`
+needs an `active_state` (pumps and outlets gained a `running` property
+for it, and are active while they move fluid); fluid is heard where the
+amounts say it falls or runs (as the mesher judges its faces' flow),
+each chunk's flowing voxels of a fluid as one loop from their middle,
+found again whenever the chunk changes; rain is as loud as the client's
+eased rain, and quieter by the sky light at the eyes (at least 0.3 with
+open sky within 12 blocks above, silent deeper); ambience goes by the
+same `when` as music. Only the 8 nearest machine and fluid loops within
+24 blocks play. Each loop plays its sound's first file, faded in and out
+over a second.
+
+**What's wrong with it.** Nothing muffles: rain under a roof and a
+machine behind a wall are only quieter (rain) or not at all (machines),
+with no filtering. A machine without an `active_state` can't sound,
+and a block that isn't a machine can't loop. Fluid flow is judged from
+the amounts the client was last sent, so water that has nearly levelled
+can sound for a moment after it looks still, and flowing water across a
+chunk's edge into one not loaded is still there. The chunks within
+hearing are scanned whole each time they change, which in heavy rain is
+most of the surface chunks near the player, several times a second.
+
+**What should replace it.** A low-pass filter for muffling (walls
+between the sound and the listener, cover over rain) once the audio
+backend has one; the server saying where fluid flows, if the client's
+guess proves wrong; and a block's own `loop` sound, beside a machine's,
+if blocks other than machines need one.

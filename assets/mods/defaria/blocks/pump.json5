@@ -6,6 +6,8 @@
 {
   name: "Pump",
   properties: {
+    // Whether it's moving fluid now: it hums while it is.
+    running: ["false", "true"],
     // Facing you: the opposite of the way you look.
     facing: {
       values: ["north", "south", "east", "west"],
@@ -27,6 +29,8 @@
   machine: {
     facing: "facing",
     pump: { rate: 1 },
+    active_state: { running: "true" },
+    sound: "loops/machine",
     ports: [
       { faces: ["back", "left", "right", "up", "down"], network: "fluid", role: "output" },
     ],

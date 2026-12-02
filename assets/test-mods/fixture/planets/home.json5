@@ -44,6 +44,7 @@
     wet: [600, 1200],
     strength: [1, 1],
     gloom: 0.5,
+    sound: "rain",
   },
   // Plains, rolling hills everywhere, and away from the start, lowlands,
   // plateaus and mountains. Each curve's knots are [x, y, slope].
@@ -115,4 +116,6 @@
       { sound: "deep_tune", when: { sky_light: [0, 7] } },
     ],
   },
+  // Wind well above the sea, in the open.
+  ambience: [{ sound: "wind", when: { above: 40, sky_light: [13, 15] } }],
 }

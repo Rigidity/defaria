@@ -81,6 +81,15 @@ pub fn bake_sound(
     ))
 }
 
+/// The sound `id` names, from mod `namespace`, for the field `field`
+/// (in errors): it must be loaded.
+pub fn sound_ref(field: &str, id: &str, namespace: &str, content: &Content) -> Result<u32, String> {
+    let id = qualify(id, namespace).map_err(|error| format!("`{field}`: {error}"))?;
+    content
+        .sound(&id)
+        .ok_or_else(|| format!("`{field}`: no sound `{id}`"))
+}
+
 /// Something that happens to a block that makes a sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BlockSound {

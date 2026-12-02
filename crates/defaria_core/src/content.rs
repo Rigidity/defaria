@@ -826,6 +826,9 @@ pub struct Fluid {
     /// Blocks a second a film of it loses under open sky (see
     /// `fluid::evaporation`); 0 if it doesn't evaporate.
     pub evaporation: f32,
+    /// The sound it makes where it flows, looped, by its index in
+    /// [`Content::sounds`].
+    pub sound: Option<u32>,
 }
 
 impl State {

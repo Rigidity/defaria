@@ -1,6 +1,6 @@
 # Sound credits
 
-Where each of the base game's sound files came from, and the name it had there. The music in `music/` was re-encoded smaller (Ogg Vorbis, quality 0) but for `ice_shine_bells.ogg`, which is as it came. They're placeholders, to be replaced in a content pass. Only CC0 (public domain) and CC-BY files go here, each checked on its source page; a CC-BY file must stay credited here.
+Where each of the base game's sound files came from, and the name it had there. The music in `music/` was re-encoded smaller (Ogg Vorbis, quality 0) but for `ice_shine_bells.ogg`, which is as it came. The loops in `loops/` were made mono and re-encoded smaller (Ogg Vorbis, quality 0; `cave.ogg` at quality -1 and 22 kHz); `machine.ogg` and `water.ogg` came as MP3 and were decoded with macOS's `afconvert` first. They're placeholders, to be replaced in a content pass. Only CC0 (public domain) and CC-BY files go here, each checked on its source page; a CC-BY file must stay credited here.
 
 | File | Original | Author and pack | Licence | Source |
 |---|---|---|---|---|
@@ -90,3 +90,9 @@ Where each of the base game's sound files came from, and the name it had there. 
 | `music/calm_theme.ogg` | `calm_theme.ogg` | pebonius, "calm theme" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/calm-theme |
 | `music/dungeon_ambience.ogg` | `dungeon002.ogg` | yd, "Dungeon Ambience" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/dungeon-ambience |
 | `music/ice_shine_bells.ogg` | `Ice-Shine-Bells_0.ogg` | hc, "Ice Shine Bells" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (also offered under [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/)) | https://opengameart.org/content/ice-shine-bells |
+| `loops/cave.ogg` | `dungeon_ambient_1_0.ogg` | JaggedStone, "Loopable Dungeon Ambience" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/loopable-dungeon-ambience |
+| `loops/lava.ogg` | `cooking_without_cover_01_0.ogg` | TinyWorlds, "Boiling water loops" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/boiling-water-loops |
+| `loops/machine.ogg` | `loop_generator_1.mp3` | YCbCr, "Generator (loop)" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/generator-loop |
+| `loops/rain.ogg` | `1.ogg (in Rain OGG.zip)` | Ylmir, "Rain (loopable)" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/rain-loopable |
+| `loops/water.ogg` | `waterflow.mp3` | TyberiusGames, "Waterflow sound" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/waterflow-sound |
+| `loops/wind.ogg` | `wind woosh loop.ogg` | SketchMan3, "Wind whoosh loop" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/wind-whoosh-loop |
