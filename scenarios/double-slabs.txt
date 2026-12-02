@@ -67,6 +67,6 @@ hold MouseRight 1                  # and a planks one into its top half
 wait 20
 screenshot target/scenarios/double-slabs/3-placed.png
 wait 1
-hold MouseLeft 90                  # mine the top half, the planks, and
-wait 2                             # not long enough for the stone
+hold MouseLeft 5                   # break the top half, the planks, at once
+wait 2                             # (creative), and let go before the next
 screenshot target/scenarios/double-slabs/4-mined.png
