@@ -800,8 +800,10 @@ relative path.
   chunks, each level of detail reaching twice as far) and which are
   wanted around a player; `crates/defaria_server/src/worldgen/far.rs`
   makes them from the generator, `crates/defaria_server/src/far.rs`
-  sends them to each client, and `crates/defaria_client/src/far.rs`
-  draws them, hiding each eighth where finer land is drawn.
+  from the world's chunks where it has them (`from_chunks`), sends them
+  to each client and makes them again after edits, and
+  `crates/defaria_client/src/far.rs` draws them, hiding each eighth
+  where finer land is drawn.
 - `crates/defaria_client/src/culling.rs`: chunks hidden behind terrain
   aren't drawn: each chunk's openings (which faces see each other
   through it), and a walk from the camera's chunk through them.

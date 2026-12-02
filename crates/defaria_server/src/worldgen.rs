@@ -177,7 +177,7 @@ pub struct Terrain {
 }
 
 /// The first generator version with caves.
-const CAVES_SINCE: u32 = 2;
+pub(crate) const CAVES_SINCE: u32 = 2;
 /// The first generator version with biomes.
 const BIOMES_SINCE: u32 = 3;
 /// The first generator version with rivers and plateaus.

@@ -75,12 +75,43 @@ impl Carver {
     /// Whether the voxel at `pos`, `depth` blocks under its column's
     /// surface (1 for the top voxel), is carved out, with `noise` over it.
     pub fn carved(&self, noise: &CaveNoise, pos: IVec3, depth: i32) -> bool {
+        self.carved_by(
+            depth,
+            || noise.tunnels.as_ref().map(|(a, b)| (a.at(pos), b.at(pos))),
+            || noise.caverns.as_ref().map(|lattice| lattice.at(pos)),
+        )
+    }
+
+    /// [`Self::carved`], with the noise worked out at `pos` alone rather
+    /// than blended from a lattice around it: for a far cell, where a
+    /// lattice over its whole tile would cost far more than the few
+    /// voxels asked.
+    pub fn carved_at(&self, pos: IVec3, depth: i32) -> bool {
+        self.carved_by(
+            depth,
+            || {
+                self.tunnels
+                    .as_ref()
+                    .map(|(a, b, _)| (a.at(pos), b.at(pos)))
+            },
+            || self.caverns.as_ref().map(|(field, _)| field.at(pos)),
+        )
+    }
+
+    /// Whether a voxel `depth` blocks under the surface is carved out,
+    /// with the tunnels' two noises and the caverns' there.
+    fn carved_by(
+        &self,
+        depth: i32,
+        tunnels: impl FnOnce() -> Option<(f32, f32)>,
+        caverns: impl FnOnce() -> Option<f32>,
+    ) -> bool {
         if depth < 1 || depth > self.caves.depth {
             return false;
         }
         let depth = depth as f32;
         let tunnel = || {
-            let (Some((_, _, width)), Some((a, b))) = (&self.tunnels, &noise.tunnels) else {
+            let (Some((_, _, width)), Some((a, b))) = (&self.tunnels, tunnels()) else {
                 return false;
             };
             // Narrowing to nothing over the last blocks of the caves' depth.
@@ -90,18 +121,19 @@ impl Carver {
                     self.caves.depth as f32 - FADE,
                     depth,
                 );
-            let (a, b) = (a.at(pos), b.at(pos));
             a * a + b * b < width * width
         };
         let cavern = || {
-            let (Some((_, caverns)), Some(lattice)) = (&self.caverns, &noise.caverns) else {
+            let Some((_, caverns_def)) = &self.caverns else {
                 return false;
             };
-            let below = caverns.below as f32;
+            let below = caverns_def.below as f32;
             let fade = smoothstep(below, below + FADE, depth);
             // At the edge the noise has to be at its very highest.
             fade > 0.0
-                && lattice.at(pos) > caverns.threshold + (1.0 - fade) * (1.0 - caverns.threshold)
+                && caverns().is_some_and(|noise| {
+                    noise > caverns_def.threshold + (1.0 - fade) * (1.0 - caverns_def.threshold)
+                })
         };
         tunnel() || cavern()
     }
@@ -184,5 +216,28 @@ mod tests {
         for y in -8..=0 {
             assert!(!carver.carved(&noise, IVec3::new(0, y, 0), -y));
         }
+    }
+
+    /// Worked out at a point alone, the caves are carved where the lattice
+    /// carves them but for a few voxels on their edges.
+    #[test]
+    fn carved_at_a_point_is_carved_in_the_lattice() {
+        let carver = Carver::new(3, caves());
+        let (min, max) = (IVec3::new(0, -90, 0), IVec3::new(47, 0, 47));
+        let noise = carver.sample(min, max);
+        let (mut carved, mut differ) = (0, 0);
+        for x in min.x..=max.x {
+            for y in min.y..=max.y {
+                for z in min.z..=max.z {
+                    let pos = IVec3::new(x, y, z);
+                    let lattice = carver.carved(&noise, pos, -y + 1);
+                    let point = carver.carved_at(pos, -y + 1);
+                    carved += lattice as u32;
+                    differ += (lattice != point) as u32;
+                }
+            }
+        }
+        assert!(carved > 1000, "{carved} carved");
+        assert!(differ * 5 < carved, "{differ} of {carved} differ");
     }
 }

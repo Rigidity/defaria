@@ -249,6 +249,19 @@ impl WorldStore {
         }
     }
 
+    /// [`Self::load`]'s chunk, without reading or holding a region
+    /// nothing's been saved in: for looking over far more of the world
+    /// than is ever loaded (distant land), most of it never saved.
+    pub fn load_if_saved(&self, coord: IVec3) -> Option<Chunk> {
+        let (region, _) = region::split(coord);
+        if !self.on_disk.lock().unwrap().contains(&region)
+            && !self.regions.lock().unwrap().contains_key(&region)
+        {
+            return None;
+        }
+        self.load(coord).map(|(chunk, _)| chunk)
+    }
+
     /// Saves a chunk, simulated until `ticks` of the world's time (now).
     /// It's written out by the next [`WorldStore::flush`].
     pub fn save(&self, coord: IVec3, chunk: Chunk, ticks: u64) {
@@ -398,6 +411,31 @@ mod tests {
         let mut chunk = Chunk::default();
         chunk.set(1, 2, 3, state);
         chunk
+    }
+
+    /// Looking for a chunk where nothing was ever saved holds no region
+    /// for it; a saved one is found, flushed to disk or not.
+    #[test]
+    fn load_if_saved_holds_no_region_for_nothing() {
+        let folder = temp_folder("load-if-saved");
+        let store = WorldStore::new(Some(&folder), fixture());
+        assert!(store.load_if_saved(IVec3::new(40, 0, -40)).is_none());
+        assert_eq!(store.regions_held(), 0);
+        let coord = IVec3::new(1, 2, 3);
+        store.save(coord, chunk_with(block("stone")), 0);
+        assert_eq!(store.load_if_saved(coord), Some(chunk_with(block("stone"))));
+        store.flush();
+        let reopened = WorldStore::new(Some(&folder), fixture());
+        assert_eq!(
+            reopened.load_if_saved(coord),
+            Some(chunk_with(block("stone")))
+        );
+        assert!(
+            reopened
+                .load_if_saved(coord + IVec3::new(64, 0, 0))
+                .is_none()
+        );
+        assert_eq!(reopened.regions_held(), 1);
     }
 
     #[test]

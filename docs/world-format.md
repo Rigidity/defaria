@@ -21,6 +21,7 @@ world/
   server.pem           a dedicated server's key (see "Identity" below)
   ops.json5            the players allowed to run server commands
   loaders.json5        where the world's chunk loader blocks are
+  built.json5          the chunks blocks have changed in, for distant land
   conduits.json5       every conduit of the world's networks, and their fluid
   storage.json5        what mods' scripts keep (`storage`), if any
   players/
@@ -126,6 +127,26 @@ an operator, so an edit by hand (adding or removing someone) counts at
 once. A file it can't read, or of a newer format, allows nobody until
 it's fixed, and `op` and `deop` won't write over it. The code is in
 `crates/defaria_server/src/command/ops.rs`.
+
+## `built.json5`
+
+The chunks a block has ever changed in (placed, broken, filled), so
+distant land there is made from the saved chunks rather than the
+generator, without reading every chunk a player has been near (see
+`crates/defaria_server/src/far/built.rs`). A fluid moving doesn't count.
+There's no file until a block changes; it's written (through
+`built.json5.tmp`) with the autosaves and as the game stops, when it's
+changed. A file that can't be read is reported, and what was built
+before it shows from afar as generated until it's written again.
+
+```json5
+{
+  format: 1,          // this file's format
+  chunks: [
+    [2, 4, -1],       // a chunk's coordinates, in chunks
+  ],
+}
+```
 
 ## `loaders.json5`
 
