@@ -22,4 +22,6 @@
   // Seconds it burns in a furnace.
   stats: { fuel: 15 },
   category: "natural",
+  // An axe is faster, but a hand does.
+  tool: { kind: "axe" },
 }

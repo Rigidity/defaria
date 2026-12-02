@@ -1,0 +1,10 @@
+// The middle of a pipe or tube: nothing drawn, the box of the 6-pixel
+// cube in the middle of the block, to bump into and aim at. Its faces
+// are `pipe_cap`'s, on the sides it isn't joined on.
+// Written by scripts/pipe-models.py; change it there.
+{
+  slots: {},
+  occludes: [],
+  collision: [{ from: [0.3125, 0.3125, 0.3125], to: [0.6875, 0.6875, 0.6875] }],
+  faces: [],
+}

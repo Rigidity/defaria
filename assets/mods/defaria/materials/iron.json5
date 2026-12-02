@@ -8,4 +8,7 @@
   palette: ["#62625e", "#62625e", "#7c7b76", "#a09e97", "#bab7ae", "#ccc9c3", "#dedcd8", "#dedcd8"],
   hardness: 3,
   weight: 3,
+  // Placeholder numbers, from the test mods' iron, for what's made of it:
+  // conducts poorly, but takes great heat; a hard tool head.
+  stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_speed: 6, tool_level: 2, tool_durability: 250 },
 }

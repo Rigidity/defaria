@@ -1,0 +1,8 @@
+// Three pipes rolled from two ingots of a metal, by hand.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "ingot", when: { metal: "{metal}" }, count: 2 }],
+  outputs: [{ item: "pipe", properties: { metal: "{metal}" }, count: 3 }],
+  time: 1,
+}

@@ -1,0 +1,56 @@
+// A wire lying on the floor, from its core (`wire_core`) to the
+// north side, along the floor. It has no face against the core; its
+// end is hidden when the neighbour covers the north side.
+// Written by scripts/wire-models.py; change it there.
+{
+  slots: { wire: null },
+  occludes: [],
+  collision: [{ from: [0.375, 0, 0], to: [0.625, 0.125, 0.375] }],
+  faces: [
+    {
+      texture: "wire",
+      vertices: [
+        { pos: [0.375, 0.125, 0.375], uv: [0.375, 0.625] },
+        { pos: [0.625, 0.125, 0.375], uv: [0.375, 0.375] },
+        { pos: [0.625, 0.125, 0], uv: [0, 0.375] },
+        { pos: [0.375, 0.125, 0], uv: [0, 0.625] },
+      ],
+    },
+    {
+      texture: "wire",
+      vertices: [
+        { pos: [0.625, 0, 0], uv: [1, 1] },
+        { pos: [0.625, 0.125, 0], uv: [1, 0.875] },
+        { pos: [0.625, 0.125, 0.375], uv: [0.625, 0.875] },
+        { pos: [0.625, 0, 0.375], uv: [0.625, 1] },
+      ],
+    },
+    {
+      texture: "wire",
+      vertices: [
+        { pos: [0.375, 0, 0.375], uv: [0.375, 1] },
+        { pos: [0.375, 0.125, 0.375], uv: [0.375, 0.875] },
+        { pos: [0.375, 0.125, 0], uv: [0, 0.875] },
+        { pos: [0.375, 0, 0], uv: [0, 1] },
+      ],
+    },
+    {
+      texture: "wire", cull: "down",
+      vertices: [
+        { pos: [0.375, 0, 0], uv: [1, 0.625] },
+        { pos: [0.625, 0, 0], uv: [1, 0.375] },
+        { pos: [0.625, 0, 0.375], uv: [0.625, 0.375] },
+        { pos: [0.375, 0, 0.375], uv: [0.625, 0.625] },
+      ],
+    },
+    {
+      texture: "wire", cull: "north",
+      vertices: [
+        { pos: [0.375, 0.125, 0], uv: [0.625, 0.875] },
+        { pos: [0.625, 0.125, 0], uv: [0.375, 0.875] },
+        { pos: [0.625, 0, 0], uv: [0.375, 1] },
+        { pos: [0.375, 0, 0], uv: [0.625, 1] },
+      ],
+    },
+  ],
+}

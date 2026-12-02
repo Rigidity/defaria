@@ -1,0 +1,12 @@
+// A shovel with a metal head, from 1 ingot of the metal and a stick
+// handle, by hand: one for each metal and wood.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal", wood: "#wood" },
+  inputs: [
+    { item: "ingot", when: { metal: "{metal}" } },
+    { item: "stick", when: { wood: "{wood}" } },
+  ],
+  outputs: [{ item: "shovel", properties: { head: "{metal}", handle: "{wood}" } }],
+  time: 1.5,
+}

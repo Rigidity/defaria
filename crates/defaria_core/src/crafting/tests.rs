@@ -314,6 +314,66 @@ fn the_base_games_glass_and_lamps_take_their_colours_from_plants() {
     );
 }
 
+/// The base game's tools, conduits and machines are made by hand from
+/// ingots, glass, planks, sticks and a furnace: the machines from a casing
+/// made first.
+#[test]
+fn the_base_games_machines_are_made_from_ingots() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let one = |id: &str| content.default_item(id).unwrap();
+    let ingot = |metal: &str| item(&content, "defaria:ingot", &[("metal", metal)]);
+    let carried = have(&[
+        (ingot("defaria:iron"), 12),
+        (ingot("defaria:copper"), 4),
+        (ingot("defaria:gold"), 1),
+        (one("defaria:glass"), 4),
+        (one("defaria:furnace"), 1),
+        (
+            item(&content, "defaria:planks", &[("wood", "defaria:oak")]),
+            5,
+        ),
+        (
+            item(&content, "defaria:stick", &[("wood", "defaria:oak")]),
+            2,
+        ),
+        (one("defaria:stone"), 2),
+    ]);
+    for id in [
+        "defaria:wire[metal=defaria:copper]",
+        "defaria:pipe[metal=defaria:iron]",
+        "defaria:tube[metal=defaria:iron]",
+        "defaria:wrench[metal=defaria:iron,wood=defaria:oak]",
+        "defaria:bucket",
+        "defaria:metal_pickaxe[metal=defaria:iron,wood=defaria:oak]",
+        "defaria:rock_axe[rock=defaria:stone,wood=defaria:oak]",
+        "defaria:rock_shovel[rock=defaria:stone,wood=defaria:oak]",
+        "defaria:machine_casing",
+        "defaria:crate",
+    ] {
+        assert_eq!(
+            craftable(&content, &carried, recipe(&content, id)),
+            Craftable::Now,
+            "{id}"
+        );
+    }
+    for id in [
+        "defaria:battery",
+        "defaria:combustion_generator",
+        "defaria:electric_furnace",
+        "defaria:solar_panel",
+        "defaria:pump",
+        "defaria:outlet",
+        "defaria:tank",
+    ] {
+        assert_eq!(
+            craftable(&content, &carried, recipe(&content, id)),
+            Craftable::WithIntermediates,
+            "{id}"
+        );
+    }
+}
+
 /// Mod `test`'s `carve`: a knife, kept, and a plank make two sticks, and
 /// a stick more half the time.
 fn carving() -> Content {

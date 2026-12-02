@@ -1,0 +1,7 @@
+// A crate: five planks of any wood braced with an iron ingot, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "planks", count: 5 }, { item: "ingot", when: { metal: "iron" } }],
+  outputs: [{ item: "crate" }],
+  time: 2,
+}

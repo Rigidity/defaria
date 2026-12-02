@@ -1,0 +1,32 @@
+// A metal or rock head on a wooden handle; each pair is its own item. A
+// rock head is knapped stone, drawn chunkier than a metal one.
+{
+  name: "{head} Shovel",
+  properties: {
+    head: { materials: ["#metal", "#rock"], default: "stone" },
+    handle: { materials: "#wood", default: "oak" },
+  },
+  texture: { texture: "shovel", materials: { head: "{head}", handle: "{handle}" } },
+  variants: [
+    {
+      when: { head: "#rock" },
+      texture: { texture: "shovel_rock", materials: { head: "{head}", handle: "{handle}" } },
+    },
+  ],
+  unique: true,
+  // Mostly as hard as its head.
+  hardness: { materials: { head: 3, handle: 1 } },
+  // A tool weighs about as much as a block of its materials; head to handle 1 to 4.
+  weight: { base: 1, materials: { head: 1, handle: 4 } },
+  // Its head's `tool_speed` times as fast as a hand on what suits it, at
+  // its head's `tool_level`.
+  tool: {
+    kind: "shovel",
+    speed: { materials: { head: 1 }, default: 2 },
+    level: { materials: { head: 1 }, default: 0 },
+    // Its head's `tool_durability` blocks before it breaks; a head without
+    // one (copper, gold) 100.
+    durability: { materials: { head: 1 }, default: 100 },
+  },
+  category: "tools",
+}

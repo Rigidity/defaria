@@ -1,0 +1,6 @@
+// A wire, in its metal: dull metal.
+{
+  layers: [
+    { image: "wire", material: "$metal" },
+  ],
+}

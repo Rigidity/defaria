@@ -1,0 +1,8 @@
+// An electric furnace: a casing round a furnace, with two copper ingots
+// for its heating coils, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "machine_casing" }, { item: "furnace" }, { item: "ingot", when: { metal: "copper" }, count: 2 }],
+  outputs: [{ item: "electric_furnace" }],
+  time: 3,
+}

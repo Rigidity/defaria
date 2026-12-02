@@ -1,8 +1,9 @@
-// A wooden or rock head on a wooden handle; each pair is its own item.
+// A wooden, rock or metal head on a wooden handle; each pair is its own
+// item.
 {
   name: "{head} Pickaxe",
   properties: {
-    head: { materials: ["#wood", "#rock"], default: "stone" },
+    head: { materials: ["#wood", "#rock", "#metal"], default: "stone" },
     handle: { materials: "#wood", default: "oak" },
   },
   texture: { texture: "pickaxe", materials: { head: "{head}", handle: "{handle}" } },
