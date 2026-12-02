@@ -167,10 +167,10 @@ fn drop_materials_need_no_mod() {
     assert_eq!(local.roll_drops(chips, &mut 0), [(ash, 1)]);
 }
 
-/// The base game's leaves drop themselves and, a tenth of the time, a
-/// stick of their wood.
+/// The base game's leaves drop themselves and, now and then, a stick and
+/// a sapling of their wood.
 #[test]
-fn base_leaves_drop_sticks() {
+fn base_leaves_drop_sticks_and_saplings() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     let leaves = content.default_state("defaria:leaves").unwrap();
@@ -180,7 +180,13 @@ fn base_leaves_drop_sticks() {
         .unwrap()
         .state(&[("wood", wood)])
         .unwrap();
+    let sapling = content
+        .item("defaria:sapling")
+        .unwrap()
+        .state(&[("wood", wood)])
+        .unwrap();
     let drops = content.state(leaves).drops.as_ref().unwrap();
-    assert_eq!(drops.len(), 2);
+    assert_eq!(drops.len(), 3);
     assert_eq!((drops[1].item, drops[1].chance), (stick, 0.1));
+    assert_eq!((drops[2].item, drops[2].chance), (sapling, 0.06));
 }

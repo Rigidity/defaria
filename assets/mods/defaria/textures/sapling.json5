@@ -1,0 +1,4 @@
+// A sapling of any wood: the fern's fronds in the wood's leaves.
+{
+  layers: [{ image: "fern", material: "$wood", role: "leaves" }],
+}

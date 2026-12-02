@@ -1,0 +1,7 @@
+// Three glass stained green with a fern, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "glass", count: 3 }, { item: "fern" }],
+  outputs: [{ item: "stained_glass", properties: { color: "green_glass" }, count: 3 }],
+  time: 1,
+}

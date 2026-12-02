@@ -1,0 +1,7 @@
+// A lamp tinted blue with a bluebell, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "lamp" }, { item: "bluebell" }],
+  outputs: [{ item: "blue_lamp" }],
+  time: 0.5,
+}

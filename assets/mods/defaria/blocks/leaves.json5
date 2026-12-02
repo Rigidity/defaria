@@ -13,9 +13,10 @@
   hardness: 0.2,
   weight: 0.2,
   category: "natural",
-  // Themselves, and now and then a stick of their wood.
+  // Themselves, and now and then a stick or a sapling of their wood.
   drops: [
     { item: "leaves", properties: { wood: "{wood}" } },
     { item: "stick", properties: { wood: "{wood}" }, chance: 0.1 },
+    { item: "sapling", properties: { wood: "{wood}" }, chance: 0.06 },
   ],
 }

@@ -1,0 +1,7 @@
+// Three glass stained white with a daisy, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "glass", count: 3 }, { item: "daisy" }],
+  outputs: [{ item: "stained_glass", properties: { color: "white_glass" }, count: 3 }],
+  time: 1,
+}

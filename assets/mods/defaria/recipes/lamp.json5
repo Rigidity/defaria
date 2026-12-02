@@ -1,0 +1,7 @@
+// A lamp from a glass and a torch, by hand: the flame kept in the glass.
+{
+  tags: ["hand"],
+  inputs: [{ item: "glass" }, { item: "torch" }],
+  outputs: [{ item: "lamp" }],
+  time: 1,
+}

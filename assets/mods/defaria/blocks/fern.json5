@@ -1,0 +1,20 @@
+// A fern, drawn as two crossed quads like the grass tuft. It stands on
+// grass, or bare dirt.
+{
+  name: "Fern",
+  model: "cross",
+  render: "cutout",
+  textures: { all: "fern" },
+  hardness: 0.05,
+  weight: 0.05,
+  // It takes up no room: water and lava fill its cell as they would air.
+  fluid_room: 1,
+  // Building over it replaces it, as it would air.
+  replaceable: true,
+  category: "natural",
+  // Dirt, grassy or bare, and any soil under grass.
+  support: [
+    { block: "soil", when: { soil: "dirt" } },
+    { block: "soil", when: { turf: "grass" } },
+  ],
+}

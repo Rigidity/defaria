@@ -1,0 +1,7 @@
+// Three glass stained brown with a dead bush, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "glass", count: 3 }, { item: "dead_bush" }],
+  outputs: [{ item: "stained_glass", properties: { color: "brown_glass" }, count: 3 }],
+  time: 1,
+}
