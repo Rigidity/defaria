@@ -17,6 +17,7 @@ pub mod far;
 pub mod fly_camera;
 pub mod fog;
 pub mod fov;
+pub mod hand;
 pub mod hotbar_ui;
 pub mod input;
 pub mod inventory_screen;

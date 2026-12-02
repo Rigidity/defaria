@@ -1,0 +1,397 @@
+//! The meshes the hand and what it holds are drawn with, built on the CPU
+//! from the block texture's tiles: plain data in, a [`Mesh`] and the
+//! pixels of the texture it samples out.
+//!
+//! - A block is its default state's baked model (any shape: a slab, a
+//!   plant's crossed faces), textured from an atlas of the tiles its
+//!   faces use, side by side.
+//! - An item with a texture of its own is that tile extruded: the tile on
+//!   the front and back, and an edge a pixel deep around each opaque
+//!   pixel where it meets a clear one or the tile's edge, coloured by that
+//!   pixel.
+//! - The arm is a box.
+//!
+//! Each face is shaded by which way it faces, in its vertex colours, as
+//! item icons are (`ui::icon::raster::shade`); the light where the player
+//! stands tints the whole material (`hand`).
+
+use bevy::{
+    asset::RenderAssetUsages,
+    mesh::{Indices, PrimitiveTopology},
+    prelude::*,
+};
+
+use crate::block_texture::TILE_SIZE;
+use crate::ui::icon::raster::shade;
+use defaria_core::content::BakedFace;
+
+/// A mesh and the texture it samples: `width` by `height` sRGB RGBA8
+/// pixels, rows top first.
+#[derive(Debug, Clone)]
+pub struct Textured {
+    pub mesh: Mesh,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// Collects triangles' corners.
+#[derive(Default)]
+struct Builder {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    colors: Vec<[f32; 4]>,
+    indices: Vec<u32>,
+}
+
+impl Builder {
+    /// A flat polygon (a fan from its first corner), wound counter-clockwise
+    /// seen from the side `normal` points to.
+    fn polygon(&mut self, corners: &[(Vec3, Vec2)], normal: Vec3) {
+        if corners.len() < 3 {
+            return;
+        }
+        let first = self.positions.len() as u32;
+        let brightness = shade(normal);
+        for &(pos, uv) in corners {
+            self.positions.push(pos.to_array());
+            self.normals.push(normal.to_array());
+            self.uvs.push(uv.to_array());
+            self.colors.push([brightness, brightness, brightness, 1.0]);
+        }
+        // Wound the way the normal says, whichever way the corners go.
+        let a = Vec3::from(self.positions[first as usize]);
+        let b = Vec3::from(self.positions[first as usize + 1]);
+        let c = Vec3::from(self.positions[first as usize + 2]);
+        let flip = (b - a).cross(c - a).dot(normal) < 0.0;
+        for i in 1..corners.len() as u32 - 1 {
+            if flip {
+                self.indices.extend([first, first + i + 1, first + i]);
+            } else {
+                self.indices.extend([first, first + i, first + i + 1]);
+            }
+        }
+    }
+
+    fn mesh(self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_indices(Indices::U32(self.indices))
+    }
+}
+
+/// How far into a tile of the atlas its uvs are kept, so nearest sampling
+/// at a tile's edge never reads its neighbour's.
+const INSET: f32 = 1e-3;
+
+/// A block's model, from its `faces` (block coordinates, 0 to 1), centred
+/// on the origin, a block across, textured from an atlas of the `tiles`
+/// its faces' layers name. `None` if no face has a tile.
+pub fn block(faces: &[BakedFace], tiles: &[Vec<u8>]) -> Option<Textured> {
+    let mut layers: Vec<u32> = Vec::new();
+    for face in faces {
+        if tiles.get(face.layer as usize).is_some() && !layers.contains(&face.layer) {
+            layers.push(face.layer);
+        }
+    }
+    if layers.is_empty() {
+        return None;
+    }
+    let count = layers.len() as f32;
+    let mut builder = Builder::default();
+    for face in faces {
+        let Some(slot) = layers.iter().position(|&layer| layer == face.layer) else {
+            continue;
+        };
+        let corners: Vec<(Vec3, Vec2)> = face
+            .vertices
+            .iter()
+            .map(|v| {
+                let uv = v.uv.clamp(Vec2::splat(INSET), Vec2::splat(1.0 - INSET));
+                (
+                    v.pos - Vec3::splat(0.5),
+                    Vec2::new((slot as f32 + uv.x) / count, uv.y),
+                )
+            })
+            .collect();
+        builder.polygon(&corners, face.normal);
+    }
+    let tile = TILE_SIZE as usize;
+    let width = tile * layers.len();
+    let mut pixels = vec![0; width * tile * 4];
+    for (slot, &layer) in layers.iter().enumerate() {
+        let source = &tiles[layer as usize];
+        for row in 0..tile {
+            let from = row * tile * 4;
+            let to = (row * width + slot * tile) * 4;
+            if let Some(line) = source.get(from..from + tile * 4) {
+                pixels[to..to + tile * 4].copy_from_slice(line);
+            }
+        }
+    }
+    Some(Textured {
+        mesh: builder.mesh(),
+        width: width as u32,
+        height: TILE_SIZE,
+        pixels,
+    })
+}
+
+/// Whether a texel (sRGB RGBA8) is solid enough to draw.
+fn opaque(alpha: u8) -> bool {
+    alpha >= 128
+}
+
+/// A tile (sRGB RGBA8, `TILE_SIZE` square) extruded a pixel deep: a block
+/// across, centred on the origin, facing +Z, its top up. `None` if no
+/// pixel of it is opaque.
+pub fn extruded(tile: &[u8]) -> Option<Textured> {
+    let size = TILE_SIZE as i32;
+    let alpha = |x: i32, y: i32| -> u8 {
+        if x < 0 || y < 0 || x >= size || y >= size {
+            return 0;
+        }
+        tile.get(((y * size + x) * 4 + 3) as usize)
+            .copied()
+            .unwrap_or(0)
+    };
+    let pixel = 1.0 / size as f32;
+    let half = pixel / 2.0;
+    let mut builder = Builder::default();
+    let mut any = false;
+    // Texel (x, y) spans x/16 - 0.5 to (x+1)/16 - 0.5 across, and from
+    // 0.5 - y/16 down to 0.5 - (y+1)/16 (rows go down).
+    let corner = |x: f32, y: f32, z: f32| Vec3::new(x * pixel - 0.5, 0.5 - y * pixel, z);
+    let uv = |x: f32, y: f32| Vec2::new(x * pixel, y * pixel);
+    for y in 0..size {
+        for x in 0..size {
+            if !opaque(alpha(x, y)) {
+                continue;
+            }
+            any = true;
+            let (fx, fy) = (x as f32, y as f32);
+            // The middle of the texel, so its edges take its colour.
+            let middle = uv(fx + 0.5, fy + 0.5);
+            let edges = [
+                // Left, right, up and down: the neighbour, and the edge's
+                // corners (x, y) on the tile.
+                (IVec2::new(-1, 0), Vec3::NEG_X, [(fx, fy), (fx, fy + 1.0)]),
+                (
+                    IVec2::new(1, 0),
+                    Vec3::X,
+                    [(fx + 1.0, fy), (fx + 1.0, fy + 1.0)],
+                ),
+                (IVec2::new(0, -1), Vec3::Y, [(fx, fy), (fx + 1.0, fy)]),
+                (
+                    IVec2::new(0, 1),
+                    Vec3::NEG_Y,
+                    [(fx, fy + 1.0), (fx + 1.0, fy + 1.0)],
+                ),
+            ];
+            for (step, normal, [(ax, ay), (bx, by)]) in edges {
+                if opaque(alpha(x + step.x, y + step.y)) {
+                    continue;
+                }
+                builder.polygon(
+                    &[
+                        (corner(ax, ay, half), middle),
+                        (corner(bx, by, half), middle),
+                        (corner(bx, by, -half), middle),
+                        (corner(ax, ay, -half), middle),
+                    ],
+                    normal,
+                );
+            }
+        }
+    }
+    if !any {
+        return None;
+    }
+    // The whole tile, front and back; its clear texels are cut away.
+    for (z, normal) in [(half, Vec3::Z), (-half, Vec3::NEG_Z)] {
+        builder.polygon(
+            &[
+                (corner(0.0, 0.0, z), uv(0.0, 0.0)),
+                (corner(16.0, 0.0, z), uv(16.0, 0.0)),
+                (corner(16.0, 16.0, z), uv(16.0, 16.0)),
+                (corner(0.0, 16.0, z), uv(0.0, 16.0)),
+            ],
+            normal,
+        );
+    }
+    Some(Textured {
+        mesh: builder.mesh(),
+        width: TILE_SIZE,
+        height: TILE_SIZE,
+        pixels: tile.to_vec(),
+    })
+}
+
+/// A box `size` across, centred on the origin, shaded face by face, with
+/// no texture worth sampling (every uv is 0).
+pub fn cuboid(size: Vec3) -> Mesh {
+    let h = size / 2.0;
+    let mut builder = Builder::default();
+    for normal in [
+        Vec3::X,
+        Vec3::NEG_X,
+        Vec3::Y,
+        Vec3::NEG_Y,
+        Vec3::Z,
+        Vec3::NEG_Z,
+    ] {
+        // Two axes across the face.
+        let (u, v) = normal.any_orthonormal_pair();
+        let middle = normal * h;
+        let corners: Vec<(Vec3, Vec2)> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .into_iter()
+            .map(|(a, b): (f32, f32)| (middle + (u * a + v * b) * h, Vec2::ZERO))
+            .collect();
+        builder.polygon(&corners, normal);
+    }
+    builder.mesh()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::mesh::VertexAttributeValues;
+    use defaria_core::content::{block as fixture_block, fixture};
+
+    fn positions(mesh: &Mesh) -> Vec<Vec3> {
+        match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(p)) => p.iter().map(|&p| p.into()).collect(),
+            _ => panic!("no positions"),
+        }
+    }
+
+    fn triangles(mesh: &Mesh) -> Vec<[Vec3; 3]> {
+        let p = positions(mesh);
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("no indices")
+        };
+        indices
+            .chunks(3)
+            .map(|t| [p[t[0] as usize], p[t[1] as usize], p[t[2] as usize]])
+            .collect()
+    }
+
+    /// Every triangle faces the way its normal says (counter-clockwise
+    /// seen from outside).
+    fn faces_outward(mesh: &Mesh) {
+        let Some(VertexAttributeValues::Float32x3(normals)) =
+            mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+        else {
+            panic!("no normals")
+        };
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!()
+        };
+        for (t, i) in triangles(mesh).iter().zip(indices.chunks(3)) {
+            let normal = Vec3::from(normals[i[0] as usize]);
+            let facing = (t[1] - t[0]).cross(t[2] - t[0]);
+            assert!(facing.dot(normal) > 0.0, "{t:?} against {normal}");
+        }
+    }
+
+    fn solid_tiles(count: usize) -> Vec<Vec<u8>> {
+        (0..count)
+            .map(|i| [i as u8, 0, 0, 255].repeat((TILE_SIZE * TILE_SIZE) as usize))
+            .collect()
+    }
+
+    /// A full block: six faces of two triangles, a block across, centred,
+    /// facing outward, its atlas a tile per layer its faces use.
+    #[test]
+    fn a_block_is_its_model_centred() {
+        let content = fixture();
+        let stone = content.state(fixture_block("stone"));
+        let tiles = solid_tiles(content.textures.len());
+        let built = block(&stone.faces, &tiles).unwrap();
+        assert_eq!(triangles(&built.mesh).len(), 12);
+        let points = positions(&built.mesh);
+        let min = points.iter().fold(Vec3::MAX, |a, &b| a.min(b));
+        let max = points.iter().fold(Vec3::MIN, |a, &b| a.max(b));
+        assert_eq!((min, max), (Vec3::splat(-0.5), Vec3::splat(0.5)));
+        faces_outward(&built.mesh);
+        let mut layers: Vec<u32> = stone.faces.iter().map(|f| f.layer).collect();
+        layers.sort();
+        layers.dedup();
+        assert_eq!(built.width, TILE_SIZE * layers.len() as u32);
+        assert_eq!(built.pixels.len() as u32, built.width * built.height * 4);
+    }
+
+    /// A slab is half a block high.
+    #[test]
+    fn a_slab_is_half_height() {
+        let content = fixture();
+        let slab = fixture_block("slab(stone)");
+        let tiles = solid_tiles(content.textures.len());
+        let built = block(&content.state(slab).faces, &tiles).unwrap();
+        let top = positions(&built.mesh)
+            .iter()
+            .fold(f32::MIN, |a, p| a.max(p.y));
+        assert_eq!(top, 0.0);
+    }
+
+    /// No tiles, nothing to draw.
+    #[test]
+    fn a_block_without_tiles_is_none() {
+        let content = fixture();
+        let stone = content.state(fixture_block("stone"));
+        assert!(block(&stone.faces, &[]).is_none());
+    }
+
+    /// A tile with one opaque pixel: its front and back (the whole tile,
+    /// cut out by the texture) and four edges a pixel long, facing out.
+    #[test]
+    fn one_pixel_extrudes_into_a_little_box() {
+        let mut tile = vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize];
+        let (x, y) = (3, 5);
+        tile[((y * TILE_SIZE + x) * 4 + 3) as usize] = 255;
+        let built = extruded(&tile).unwrap();
+        assert_eq!(triangles(&built.mesh).len(), (4 + 2) * 2);
+        faces_outward(&built.mesh);
+        // The edges are around that pixel: x from 3/16 to 4/16 across.
+        let pixel = 1.0 / 16.0;
+        let edges: Vec<Vec3> = positions(&built.mesh)[..16].to_vec();
+        for p in &edges {
+            assert!(p.x >= 3.0 * pixel - 0.5 - 1e-6 && p.x <= 4.0 * pixel - 0.5 + 1e-6);
+            assert!(p.z.abs() <= pixel / 2.0 + 1e-6);
+        }
+    }
+
+    /// Two opaque pixels side by side share no edge between them.
+    #[test]
+    fn neighbouring_pixels_share_no_inner_edge() {
+        let mut tile = vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize];
+        for x in [3, 4] {
+            tile[((5 * TILE_SIZE + x) * 4 + 3) as usize] = 255;
+        }
+        let built = extruded(&tile).unwrap();
+        // Six edges (two long sides of two each, two ends), front, back.
+        assert_eq!(triangles(&built.mesh).len(), (6 + 2) * 2);
+    }
+
+    /// A clear tile extrudes into nothing.
+    #[test]
+    fn a_clear_tile_is_none() {
+        assert!(extruded(&vec![0; (TILE_SIZE * TILE_SIZE * 4) as usize]).is_none());
+    }
+
+    #[test]
+    fn a_cuboid_faces_outward() {
+        let mesh = cuboid(Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(triangles(&mesh).len(), 12);
+        faces_outward(&mesh);
+        let max = positions(&mesh).iter().fold(Vec3::MIN, |a, &b| a.max(b));
+        assert_eq!(max, Vec3::new(0.5, 1.0, 1.5));
+    }
+}

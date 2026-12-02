@@ -1,0 +1,49 @@
+# The hand in first person: the placeholder arm, with a block in hand
+# (a small copy of its model), a slab, then an item with a texture of
+# its own (its tile extruded a pixel deep), then an empty hand. Mining
+# swings it. Face to face with a wall it stays clear of the wall. In a
+# closed, dark room it's dim, and a lamp in hand lights it blue.
+# Run: cargo headless scenarios/hand.txt
+mods test-mods                                  # the engine's test content
+camera 40.5 101.62 44.5 0 -10                   # on a platform in the air
+settle
+fill 34 99 34 46 99 46 planks                   # the platform
+fill 40 100 40 40 102 40 stone                  # a pillar to mine
+fill 34 100 34 46 103 34 cobblestone            # a wall at the far side
+hotbar 1 stone
+wait 5
+hold MouseLeft 1                                # lock the cursor
+wait 2
+screenshot target/scenarios/hand/0-block.png
+wait 1
+camera 40.5 101.62 35.31 0 0                    # face to face with the wall
+wait 5
+screenshot target/scenarios/hand/5-at-a-wall.png
+wait 1
+camera 40.5 101.62 44.5 0 -10                   # back
+wait 5
+hotbar 1 slab(stone)
+wait 5
+screenshot target/scenarios/hand/1-slab.png
+wait 1
+hotbar 1 pickaxe
+wait 5
+screenshot target/scenarios/hand/2-item.png
+wait 1
+hold MouseLeft 5                                # mid-swing, mining
+wait 2
+screenshot target/scenarios/hand/3-swing.png
+wait 30
+hotbar 1 none
+wait 5
+screenshot target/scenarios/hand/4-empty.png
+wait 1
+fill 50 99 50 56 104 56 stone                   # a closed room,
+fill 51 100 51 55 103 55 air                    # dark inside
+camera 53.5 101.62 53.5 0 -10
+wait 20
+screenshot target/scenarios/hand/6-dark.png
+wait 1
+hotbar 1 blue_lamp
+wait 5
+screenshot target/scenarios/hand/7-lamp.png

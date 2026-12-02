@@ -324,7 +324,7 @@ fn every_scenario_parses_and_fills_with_real_blocks() {
 }
 
 /// `hotbar` puts an item in a slot and makes it the one in hand,
-/// with the properties it's given.
+/// with the properties it's given, or empties it.
 #[test]
 fn hotbar_puts_an_item_in_hand() {
     assert_eq!(
@@ -354,6 +354,16 @@ fn hotbar_puts_an_item_in_hand() {
         .unwrap();
     assert_eq!(*active, ActiveSlot(2));
     assert_eq!(hotbar.item(*active), Some(copper));
+
+    // `none` empties the hand.
+    let (mut app, exit) = run_game("wait 2\nhotbar 4 none\nwait 1\n");
+    assert!(!exit.is_error());
+    let (hotbar, active) = app
+        .world_mut()
+        .query_filtered::<(&Hotbar, &ActiveSlot), With<LocalPlayer>>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!((*active, hotbar.item(*active)), (ActiveSlot(3), None));
 
     let (_, exit) = run_game("wait 2\nhotbar 1 nonsense\nwait 1\n");
     assert!(exit.is_error());
