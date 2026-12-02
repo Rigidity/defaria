@@ -220,6 +220,14 @@ impl CellView for WorldCells<'_, '_> {
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(&self.content, a, b)
     }
+
+    fn density(&self, kind: BlockState) -> Option<f32> {
+        self.content
+            .state(kind)
+            .fluid
+            .as_ref()
+            .map(|fluid| fluid.density)
+    }
 }
 
 impl CellView for FluidReader<'_, '_, '_> {
@@ -231,6 +239,14 @@ impl CellView for FluidReader<'_, '_, '_> {
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(self.content, a, b)
     }
+
+    fn density(&self, kind: BlockState) -> Option<f32> {
+        self.content
+            .state(kind)
+            .fluid
+            .as_ref()
+            .map(|fluid| fluid.density)
+    }
 }
 
 impl CellView for FluidView<'_, '_> {
@@ -241,6 +257,14 @@ impl CellView for FluidView<'_, '_> {
 
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(&self.content, a, b)
+    }
+
+    fn density(&self, kind: BlockState) -> Option<f32> {
+        self.content
+            .state(kind)
+            .fluid
+            .as_ref()
+            .map(|fluid| fluid.density)
     }
 }
 
@@ -742,6 +766,15 @@ impl CellView for NearChunks<'_, '_, '_> {
 
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
         reaction_of(&self.view.content, a, b)
+    }
+
+    fn density(&self, kind: BlockState) -> Option<f32> {
+        self.view
+            .content
+            .state(kind)
+            .fluid
+            .as_ref()
+            .map(|fluid| fluid.density)
     }
 }
 

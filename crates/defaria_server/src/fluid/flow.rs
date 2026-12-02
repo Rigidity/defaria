@@ -130,6 +130,10 @@ pub trait CellView {
     /// What happens where fluid `a` touches fluid `b`, another fluid;
     /// `None` if they don't react, and just stop where they meet.
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<Reaction>;
+
+    /// How heavy fluid `kind` is (see `Fluid::density`); `None` if it isn't
+    /// a fluid.
+    fn density(&self, kind: BlockState) -> Option<f32>;
 }
 
 /// A grid of cells that fluid flows through.
@@ -268,6 +272,69 @@ fn fall(
         to: below,
         amount: amount.min(space).min(fluid.fall),
     })
+}
+
+/// Whether the fluid at `pos`, full, sinks into the cell below, which
+/// holds a lighter fluid that it doesn't
+/// react with, in the same room: the two change places, whole, so neither
+/// is made or lost, and the lighter one rises a cell a step until it
+/// floats on the heavier one. The two cells as they'd be, if it does. A
+/// cell of it not full rests on the lighter one until what falls onto it
+/// fills it: sinking part full, it would leave a gap under the lighter
+/// one, and a trickle lifted a pool of the lighter one up the stream a
+/// cell a drop.
+fn sink(
+    cells: &impl CellView,
+    pos: IVec3,
+    moved: impl Fn(IVec3) -> bool,
+) -> Option<[(IVec3, Cell); 2]> {
+    let Some(Cell::Fluid(kind, FULL_FLUID, FULL_FLUID)) = cells.cell(pos) else {
+        return None;
+    };
+    floats_under(cells, kind, pos)?;
+    let below = pos - IVec3::Y;
+    // Not into a voxel this step has moved already: a falling stream,
+    // each voxel of it full, lifted one of the lighter fluid all the way
+    // up it in one step.
+    if moved(below) {
+        return None;
+    }
+    let Some(Cell::Fluid(other, there, room)) = cells.cell(below) else {
+        unreachable!("it floats on a fluid");
+    };
+    Some([
+        (pos, Cell::Fluid(other, there, room)),
+        (below, Cell::Fluid(kind, FULL_FLUID, FULL_FLUID)),
+    ])
+}
+
+/// The lighter fluid that the voxel of `kind` at `pos`, a whole voxel's
+/// room, lies on, in a whole voxel's room too, and doesn't react with:
+/// where it may sink (see [`sink`]), and until its voxel is full waits
+/// rather than spreading (see [`stack::Plan::plan_stack`]). In a slab's
+/// room, either of them, it rests on the slab as on ground; and on a
+/// voxel of the lighter fluid lying on more of `kind` it rests as on
+/// ground too, spreading over it: otherwise the lighter voxel, lifted a
+/// voxel each time, was pumped up a falling stream of `kind` all the way
+/// to its spout.
+pub(super) fn floats_under(
+    cells: &impl CellView,
+    kind: BlockState,
+    pos: IVec3,
+) -> Option<BlockState> {
+    let Some(Cell::Fluid(k, _, FULL_FLUID)) = cells.cell(pos) else {
+        return None;
+    };
+    let Some(Cell::Fluid(other, _, FULL_FLUID)) = cells.cell(pos - IVec3::Y) else {
+        return None;
+    };
+    let on_ours = matches!(cells.cell(pos - IVec3::Y * 2), Some(Cell::Fluid(k, ..)) if k == kind);
+    let floats = k == kind
+        && other != kind
+        && !on_ours
+        && cells.reaction(kind, other).is_none()
+        && cells.density(kind)? > cells.density(other)?;
+    floats.then_some(other)
 }
 
 /// Notes each side of the fluid at `pos` that holds a different fluid,
@@ -601,7 +668,7 @@ pub fn might_move(cells: &impl CellView, fluid: &Fluid, pos: IVec3, plan: &mut P
         return false;
     };
     let mut meetings = Vec::new();
-    if fall(cells, fluid, pos, &mut meetings).is_some() {
+    if fall(cells, fluid, pos, &mut meetings).is_some() || sink(cells, pos, |_| false).is_some() {
         return true;
     }
     meet_sides(cells, pos, &mut meetings);
@@ -790,6 +857,10 @@ impl<C: CellView> CellView for Layer<'_, C> {
 
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<Reaction> {
         self.world.reaction(a, b)
+    }
+
+    fn density(&self, kind: BlockState) -> Option<f32> {
+        self.world.density(kind)
     }
 }
 
@@ -1018,6 +1089,12 @@ impl Simulation {
                     };
                     if let Some(falls) = fall(&layer, flow, pos, &mut step.meetings) {
                         apply(&*cells, &mut step.changes, falls);
+                    } else if let Some(swap) =
+                        sink(&layer, pos, |at| step.changes.contains_key(&at))
+                    {
+                        for (at, cell) in swap {
+                            change(&*cells, &mut step.changes, at, cell);
+                        }
                     }
                 } else {
                     let pos = step.cells[step.visited % count];
@@ -1418,6 +1495,7 @@ pub mod tests {
             view_color: Color::BLACK,
             view_distance: 10.0,
             evaporation: 0.0,
+            density: 1000.0,
         }
     }
 
@@ -1428,6 +1506,7 @@ pub mod tests {
             fall: 500,
             film: 250,
             ripple: 50,
+            density: 3100.0,
             ..water()
         }
     }
@@ -1457,6 +1536,10 @@ pub mod tests {
                 .iter()
                 .find(|&&(x, y, _)| (x, y) == (a, b) || (y, x) == (a, b))
                 .map(|&(_, _, reaction)| reaction)
+        }
+
+        fn density(&self, kind: BlockState) -> Option<f32> {
+            fluids(kind).map(|fluid| fluid.density)
         }
     }
 
@@ -1520,10 +1603,25 @@ pub mod tests {
     pub fn fluids(state: BlockState) -> Option<&'static Fluid> {
         static WATER_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(water);
         static LAVA_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(lava);
+        static OIL_FLOW: std::sync::LazyLock<Fluid> = std::sync::LazyLock::new(oil);
         match state {
             WATER => Some(&WATER_FLOW),
             LAVA => Some(&LAVA_FLOW),
+            OIL => Some(&OIL_FLOW),
             _ => None,
+        }
+    }
+
+    /// A fluid lighter than water, that reacts with nothing.
+    pub const OIL: BlockState = BlockState(5);
+
+    pub fn oil() -> Fluid {
+        Fluid {
+            rate: 10.0,
+            speed: 8.0,
+            fall: 500,
+            density: 850.0,
+            ..water()
         }
     }
 
@@ -2531,6 +2629,195 @@ pub mod tests {
             [grid.amount(IVec3::ZERO), grid.amount(IVec3::X)],
             [250, 250]
         );
+    }
+
+    /// Lava (heavier) above water it doesn't react with sinks through it,
+    /// a cell a step, changing places, and ends under it; neither is made
+    /// or lost (#158).
+    #[test]
+    fn a_heavier_fluid_sinks_through_a_lighter_one() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(0, 5, 0));
+        for y in 0..3 {
+            grid.set(
+                IVec3::new(0, y, 0),
+                Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID),
+            );
+        }
+        grid.set(
+            IVec3::new(0, 3, 0),
+            Cell::Fluid(LAVA, FULL_FLUID, FULL_FLUID),
+        );
+        let mut plan = Plan::default();
+        assert!(might_move(&grid, &lava(), IVec3::new(0, 3, 0), &mut plan));
+        let mut sim = Simulation::default();
+        sim.wake(&grid, IVec3::new(0, 3, 0));
+        settle(&mut grid, &mut sim, 2000);
+        let column: Vec<Option<Cell>> = (0..4).map(|y| grid.cell(IVec3::new(0, y, 0))).collect();
+        let (lava_cell, water_cell) = (
+            Some(Cell::Fluid(LAVA, FULL_FLUID, FULL_FLUID)),
+            Some(Cell::Fluid(WATER, FULL_FLUID, FULL_FLUID)),
+        );
+        assert_eq!(column, [lava_cell, water_cell, water_cell, water_cell]);
+        // Settled: nothing would move.
+        assert!(!might_move(
+            &grid,
+            &water(),
+            IVec3::new(0, 3, 0),
+            &mut Plan::default()
+        ));
+    }
+
+    /// A trickle of lava (a tenth of a block at a time) into a pool of
+    /// water it doesn't react with gathers on the water until a cell of it
+    /// is full, and sinks, lifting the water a voxel at a time as it does,
+    /// never up the stream.
+    #[test]
+    fn a_trickle_of_a_heavier_fluid_lifts_no_lighter_one() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(4, 12, 4));
+        flood(&mut grid, IVec3::ZERO, IVec3::new(4, 2, 4));
+        let mut sim = Simulation::default();
+        let spout = IVec3::new(2, 12, 2);
+        let mut highest = 0;
+        for tick in 0..2000 {
+            if tick % 4 == 0 && tick < 400 && grid.amount(spout) == 0 {
+                pour(&mut grid, &mut sim, spout, LAVA, 100);
+            }
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+            for (pos, cell) in &grid.cells {
+                if matches!(cell, Cell::Fluid(WATER, ..)) {
+                    highest = highest.max(pos.y);
+                }
+            }
+        }
+        // (The lava gathered under it lifts the pool to 3.4 blocks deep;
+        // a voxel of it sinking lifts one of water, a voxel above that.)
+        assert!(highest <= 4, "water rose to {highest}");
+        assert_eq!(grid.total(WATER), 75 * FULL_FLUID as u64);
+    }
+
+    /// A stream of water, each voxel of it full (water falls a whole
+    /// block a step), poured into a pool of oil sinks through it, but
+    /// never pumps the oil up the stream: the oil rises at most a voxel
+    /// above its pool, and spreads off sideways (#158).
+    #[test]
+    fn a_full_stream_of_a_heavier_fluid_pumps_no_lighter_one_up() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(6, 14, 6));
+        for x in 0..7 {
+            for z in 0..7 {
+                for y in 0..2 {
+                    grid.set(
+                        IVec3::new(x, y, z),
+                        Cell::Fluid(OIL, FULL_FLUID, FULL_FLUID),
+                    );
+                }
+            }
+        }
+        let oil_total = grid.total(OIL);
+        let mut sim = Simulation::default();
+        let spout = IVec3::new(3, 14, 3);
+        let mut highest = 0;
+        for tick in 0..1200 {
+            if tick < 300 && grid.amount(spout) == 0 {
+                pour(&mut grid, &mut sim, spout, WATER, FULL_FLUID);
+            }
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+            for (pos, cell) in &grid.cells {
+                if matches!(cell, Cell::Fluid(OIL, ..)) {
+                    highest = highest.max(pos.y);
+                }
+            }
+        }
+        assert_eq!(grid.total(OIL), oil_total);
+        // (Water under it raises the oil's surface; a voxel over that.)
+        let water_layers = grid.total(WATER) / (49 * FULL_FLUID as u64);
+        assert!(
+            highest as u64 <= 2 + water_layers + 1,
+            "oil rose to {highest} over {water_layers} layers of water"
+        );
+    }
+
+    /// Water poured onto oil lying in bottom slabs (a room of half a
+    /// block) rests on the slabs as on ground, and spreads: it neither
+    /// sinks into a room unlike its own nor stands as a pillar.
+    #[test]
+    fn a_heavier_fluid_over_a_lighter_one_in_slabs_spreads() {
+        let half = FULL_FLUID / 2;
+        let mut grid = Grid::default();
+        grid.open(IVec3::new(0, 1, 0), IVec3::new(6, 3, 6));
+        for x in 0..7 {
+            for z in 0..7 {
+                grid.cells
+                    .insert(IVec3::new(x, 0, z), Cell::Fluid(OIL, half, half));
+            }
+        }
+        let mut sim = Simulation::default();
+        let spout = IVec3::new(3, 3, 3);
+        let mut poured = 0;
+        for _ in 0..2000 {
+            if poured < 4 && grid.amount(spout) == 0 {
+                pour(&mut grid, &mut sim, spout, WATER, FULL_FLUID);
+                poured += 1;
+            }
+            sim.tick(&mut grid, fluids, 1.0 / 64.0, usize::MAX);
+        }
+        assert_eq!(grid.total(WATER), 4 * FULL_FLUID as u64);
+        let wet = (0..7)
+            .flat_map(|x| (0..7).map(move |z| IVec3::new(x, 1, z)))
+            .filter(|&pos| grid.amount(pos) > 0)
+            .count();
+        assert!(wet > 9, "spread over {wet} columns");
+        assert_eq!(grid.amount(IVec3::new(3, 3, 3)), 0, "no pillar");
+    }
+
+    /// Water (lighter) poured onto a pool of lava it doesn't react with
+    /// spreads over it, a layer on its surface, and a block of lava put
+    /// in a pool of water sinks to its bed and spreads there: none mixes,
+    /// and none is made or lost.
+    #[test]
+    fn a_lighter_fluid_floats_on_a_heavier_one() {
+        let pool = |bottom: BlockState| {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(5, 4, 5));
+            for x in 0..6 {
+                for z in 0..6 {
+                    grid.set(
+                        IVec3::new(x, 0, z),
+                        Cell::Fluid(bottom, FULL_FLUID, FULL_FLUID),
+                    );
+                }
+            }
+            grid
+        };
+        // Water on lava.
+        let mut grid = pool(LAVA);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(2, 3, 2), WATER, FULL_FLUID);
+        settle(&mut grid, &mut sim, 4000);
+        assert_eq!(grid.total(WATER), FULL_FLUID as u64);
+        assert_eq!(grid.total(LAVA), 36 * FULL_FLUID as u64);
+        let water_on: usize = (0..6)
+            .flat_map(|x| (0..6).map(move |z| IVec3::new(x, 1, z)))
+            .filter(|&pos| matches!(grid.cell(pos), Some(Cell::Fluid(WATER, ..))))
+            .count();
+        assert!(water_on > 10, "spread over the lava: {water_on}");
+        // A block of lava into water, at its surface (lava falls half a
+        // block a step, so from higher it'd arrive in halves, and a half
+        // rests on the water until more fills it).
+        let mut grid = pool(WATER);
+        let mut sim = Simulation::default();
+        pour(&mut grid, &mut sim, IVec3::new(2, 1, 2), LAVA, FULL_FLUID);
+        settle(&mut grid, &mut sim, 8000);
+        assert_eq!(grid.total(WATER), 36 * FULL_FLUID as u64);
+        assert_eq!(grid.total(LAVA), FULL_FLUID as u64);
+        let above: u64 = (1..5)
+            .flat_map(|y| (0..6).flat_map(move |x| (0..6).map(move |z| IVec3::new(x, y, z))))
+            .filter(|&pos| matches!(grid.cell(pos), Some(Cell::Fluid(LAVA, ..))))
+            .map(|pos| grid.amount(pos) as u64)
+            .sum();
+        assert_eq!(above, 0, "the lava sank to the bed");
     }
 
     /// The surface of a still lake along the edge of what's loaded is

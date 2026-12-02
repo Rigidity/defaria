@@ -658,7 +658,13 @@ by that spread over its area. What spills
 over a ledge falls from it as a stream. Fluid only flows into the room
 blocks leave (all of air's voxel, half a slab's) and into the same fluid:
 two different fluids that touch stop there, unless they react (see
-[Reactions](#reactions)).
+[Reactions](#reactions)), or one floats on the other. A fluid's block's
+`weight` (see [Hardness, weight and stats](#hardness-weight-and-stats))
+is its density: a full voxel of one heavier than a fluid below it that
+it doesn't react with sinks through it, the two changing places a voxel
+a step, so the lighter one ends on top (less than a voxel waits on top
+for more); a lighter one spreads over a heavier one as over ground (oil
+on water). A fluid with no `weight` is lighter than any.
 A fluid has no `model` (nor `rotate`): the engine draws it as a box as
 high as it's full, its sides cut to fit with their texture cut off rather
 than squashed. Give it textures as for a full block: `all`, or `side` and

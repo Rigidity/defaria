@@ -1,0 +1,102 @@
+# Fluids that don't react float by density (#158): oil, lighter than
+# water, poured onto a pond spreads over it as a layer; water poured onto a
+# pool of oil sinks through it to the bed, the oil rising over it. Then a
+# trickle of water, a tenth of a block at a time, into the oil gathers on
+# it until a voxel of it is full and sinks: the oil never climbs the
+# stream. `fluids` on each pool's box shows neither made nor lost.
+# Run: cargo headless scenarios/fluids-float.txt
+mods test-mods                                            # the engine's test content
+camera 56.5 53 32.5 0 -40
+settle
+# A stone platform, clear sky above, and two pits 6 by 6 and 4 deep: one
+# with water 2 deep, one with oil 2 deep.
+fill 40 30 10 80 47 40 stone
+fill 40 48 10 80 70 40 air
+fill 48 44 20 53 47 25 air
+fill 48 44 20 53 45 25 water
+fill 58 44 20 63 47 25 air
+fill 58 44 20 63 45 25 oil
+wait 120
+fluids 48 44 20 53 47 25
+fluids 58 44 20 63 47 25
+screenshot target/scenarios/fluids-float/0-before.png
+wait 1
+# Oil onto the water, water onto the oil: four blocks each.
+pour 50 47 22 oil 1
+pour 51 47 22 oil 1
+pour 50 47 23 oil 1
+pour 51 47 23 oil 1
+pour 60 47 22 water 1
+pour 61 47 22 water 1
+pour 60 47 23 water 1
+pour 61 47 23 water 1
+wait 600
+fluids 48 44 20 53 47 25
+fluids 58 44 20 63 47 25
+screenshot target/scenarios/fluids-float/1-after.png
+wait 1
+
+# A trickle of water from above into the oil.
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+pour 62 52 24 water 0.1
+wait 4
+wait 600
+fluids 58 44 20 63 52 25
+screenshot target/scenarios/fluids-float/2-trickle.png

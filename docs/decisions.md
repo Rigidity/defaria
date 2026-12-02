@@ -2182,14 +2182,13 @@ that runs off a ledge into water lands in slivers too thin for stone, so a
 lava fall into a lake boils away (using a quarter of its amount of water)
 for as long as it pours, and never builds stone up. A lava voxel next to
 two water voxels reacts with only one of them. Lava in a slab's room
-turns the slab itself to stone. Fluids that don't react can't float on each other (#158), and the
+turns the slab itself to stone. The
 water used up vanishes with nothing to show for it (#159, steam). A
 reaction always makes the same block, whatever the amounts, and can't
 make fluid (obsidian from still lava, cobble from flowing, steam as a
 gas).
 
-**What should replace it.** Density, so lighter fluids spread over
-heavier ones (#158), and a cosmetic steam effect named in the
+**What should replace it.** A cosmetic steam effect named in the
 reaction (#159). If mods need it, let a reaction pick its block by how
 much of each fluid there was, or make a fluid.
 
@@ -3643,6 +3642,47 @@ settles, and agrees with `might_move`.
   and stays active for a minute or so as it thins.
 - **Jumps.** A column's drawn height moves a sixteenth at a time as it
   levels; nothing smooths it between steps.
+
+## Fluids float by their block's weight, sinking a voxel at a time (2026-12-01)
+
+**Context.** Two fluids that don't react stopped where they touched, as at
+a wall (#158): water poured on oil sat on it.
+
+**Decision.** A fluid's density is its block's `weight` (kilograms a
+block), which every fluid has already for buckets and inventories, rather
+than a field of its own (provisional, for the user: a `density` in
+`fluid` would let a mod set them apart). In a step, a fluid whose voxel
+can't fall (nothing below has room) and lies on a lighter fluid it
+doesn't react with, both in the same room, changes places with it,
+whole (`flow::sink`): neither is made or lost, and the lighter rises a
+voxel a step until it floats. Both must have a whole voxel's room (in
+a slab's, fluid rests on the slab as on ground), the lighter voxel must
+not lie on more of the heavier (it floats there: otherwise a falling
+stream of the heavier pumped one voxel of the lighter up to its spout, a
+voxel each time), and a step doesn't sink into a voxel it has moved
+already (a stream of full voxels lifted one all the way up in one step).
+Only a full voxel of the heavier sinks:
+one part full rests on the lighter, not spreading over it (its stack
+plans no links), until what falls onto it fills it (sinking part full, a
+trickle of water into oil lifted the oil up the stream a voxel a drop, a
+fountain of oil over its pit, and left water in pockets under it; and
+spreading, the trickle lay over the oil as a film of water). So a
+voxel of the heavier sinking lifts one of the lighter, never more. A lighter fluid needed nothing new to
+float: it falls onto the heavier one, which has no room for it, and
+spreads over it as over ground, its stacks' openings being the open
+voxels above the heavier one's top. `might_move` asks the same, so a
+loaded chunk wakes it. `scenarios/fluids-float.txt` shows oil (the test
+mods', 850) on water and water sinking under oil.
+
+**What's wrong with it.** Only up and down: a heavier body beside a
+lighter one on the same level, as when a wall between them is broken,
+stays put rather than sliding under it, since links carry fluid only into
+open voxels or its own. Less than a block of the heavier stays on the
+lighter, a part-full voxel where it landed, until more falls on it. A
+lighter fluid under a slab's room above it doesn't rise into it (the
+rooms differ). A heavier fluid on a thin layer of a lighter one lying
+on more of the heavier spreads over the layer rather than sinking
+through it. `CellView` gained `density`, beside `reaction`.
 
 ## Fluid on a full voxel of itself is drawn at its nearest height (2026-11-29)
 

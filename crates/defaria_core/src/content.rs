@@ -819,6 +819,10 @@ pub struct Fluid {
     /// Blocks a second a film of it loses under open sky (see
     /// `fluid::evaporation`); 0 if it doesn't evaporate.
     pub evaporation: f32,
+    /// How heavy it is: its block's `weight`, a block of it in kilograms.
+    /// A heavier fluid sinks through a lighter one it doesn't react with,
+    /// which floats on it.
+    pub density: f32,
 }
 
 impl State {
