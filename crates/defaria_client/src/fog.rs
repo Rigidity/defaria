@@ -33,7 +33,7 @@ use std::f32::consts::SQRT_2;
 
 use bevy::{pbr::FogFalloff, prelude::*};
 
-use crate::{fly_camera::EyeView, meshing::Meshed};
+use crate::{far::FarLevels, fly_camera::EyeView, meshing::Meshed};
 use defaria_core::{
     content::BlockState,
     fluid::FluidView,
@@ -303,6 +303,7 @@ pub fn drawn_reach(
 fn follow_the_drawn_world(
     camera: Query<&GlobalTransform, With<EyeView>>,
     settings: Res<StreamingSettings>,
+    far: Option<Res<FarLevels>>,
     map: Res<ChunkMap>,
     meshed: Query<(), With<Meshed>>,
     chunks: Query<&Chunk>,
@@ -345,18 +346,30 @@ fn follow_the_drawn_world(
     if (fog.under - under).abs() < SNAP {
         fog.under = under;
     }
-    if fog.scale == 1.0 && fog.settled() && !moved && !removed && !easing && !settings.is_changed()
+    let far_changed = far.as_ref().is_some_and(|far| far.is_changed());
+    if fog.scale == 1.0
+        && fog.settled()
+        && !moved
+        && !removed
+        && !easing
+        && !settings.is_changed()
+        && !far_changed
     {
         return;
     }
+    // As far as the distant land the server sends, if any.
+    let settings = &StreamingSettings {
+        far: far.map_or(0, |far| far.0),
+        ..settings.clone()
+    };
     fog.shape = FogShape::between(
-        FogShape::new(&settings),
-        FogShape::of(&settings, true),
+        FogShape::new(settings),
+        FogShape::of(settings, true),
         fog.under,
     );
     // Drawn, or loaded and all air (nothing to draw, so nothing to hide:
     // flying, the sky around the player loads ahead of its meshes).
-    let reach = drawn_reach(camera.translation(), &fog.shape, &settings, |chunk| {
+    let reach = drawn_reach(camera.translation(), &fog.shape, settings, |chunk| {
         map.get(ChunkCoord(chunk)).is_some_and(|entity| {
             meshed.contains(entity)
                 || chunks.get(entity).is_ok_and(|chunk| {
@@ -597,8 +610,10 @@ mod tests {
     /// around the player and darkens, and back out under the sky.
     #[test]
     fn underground_the_fog_closes_in_to_the_box_and_darkens() {
+        // No distant land: the client hasn't been sent any.
         let settings = StreamingSettings {
             surface: 10,
+            far: 0,
             ..settings()
         };
         let (open, closed) = (FogShape::new(&settings), FogShape::of(&settings, true));
@@ -934,6 +949,32 @@ mod tests {
         let fog = *app.world().resource::<ChunkFog>();
         assert_eq!(fog.shape, FogShape::new(&further));
         assert!(fog.target < 1.0, "the new ring isn't drawn yet: {fog:?}");
+    }
+
+    /// The fog reaches as far as the distant land the server sends, and
+    /// without any, only as far as the chunks.
+    #[test]
+    fn the_fog_reaches_the_distant_land_sent() {
+        let settings = StreamingSettings {
+            surface: 6,
+            far: 3,
+            ..settings()
+        };
+        let (mut app, _) = opened(&settings);
+        let none = StreamingSettings {
+            far: 0,
+            ..settings.clone()
+        };
+        assert_eq!(
+            app.world().resource::<ChunkFog>().shape,
+            FogShape::new(&none)
+        );
+        app.insert_resource(FarLevels(2));
+        app.update();
+        let two = StreamingSettings { far: 2, ..settings };
+        let shape = app.world().resource::<ChunkFog>().shape;
+        assert_eq!(shape, FogShape::new(&two));
+        assert!(shape.sideways > FogShape::new(&none).sideways);
     }
 
     /// Fog between two distances ends at the far one in every direction,

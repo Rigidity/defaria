@@ -4382,7 +4382,13 @@ drawn twice and no gap. Each piece's sides are drawn down to two cells
 under the surface whatever's beside it (skirts), which closes the step
 where neighbouring land is at another level. Cells are lit by full sky
 light but in the sea, dimmed by depth. The fog moves out to the furthest
-level, and `settle` waits for the distant land. Measured at the
+level, and `settle` waits for the distant land. It's off unless the
+player turns it on (#448): the setting (`settings.json5`'s
+`distant_land`, on the pause menu) says how many levels the client asks
+the server for, which makes at most `StreamingSettings::far` (3 on a
+dedicated server, every level in single player) and says how many it
+sends (`ServerMessage::FarLevels`), and off it makes, sends and draws
+none, and the fog is as it was before. Measured at the
 mountains' summit (`memory`, the same chunks loaded): 4187 tiles, 6975
 meshes, 10.4 million vertices and 229 MiB on the GPU beside the chunks'
 113 MiB; `scenarios/mountains.txt` against `--far 0` (as before it):

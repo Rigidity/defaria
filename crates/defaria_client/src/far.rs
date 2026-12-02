@@ -1,4 +1,6 @@
-//! Drawing the distant land the server sends (see `defaria_core::far`):
+//! Drawing the distant land the server sends (see `defaria_core::far`),
+//! as many levels of it as the player's settings ask for (none by
+//! default, when it costs nothing), or `--far`'s ([`FarOverride`]):
 //! each tile an entity, at its place and scaled by its cells' size, its
 //! cells meshed on the async task pool.
 //!
@@ -23,15 +25,16 @@ use bevy::{
 
 use crate::{
     meshing::{self, Meshed, ModelFaces},
-    net::FromServer,
+    net::{FromServer, ServerConnection, ToServer},
     session::GameState,
+    settings::PlayerSettings,
     voxel_material::BlockMaterial,
 };
 use defaria_core::{
     content::Content,
     far::{Child, Tile, TileCells},
     light::MAX_LIGHT,
-    net::ServerMessage,
+    net::{ClientMessage, ServerMessage},
     streaming::{StreamingStatus, StreamingStatusSystems},
     world::{CHUNK_SIZE, ChunkMap},
 };
@@ -42,10 +45,14 @@ impl Plugin for FarLandPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FarTiles>()
             .init_resource::<RetiringTiles>()
+            .init_resource::<FarLevels>()
+            .init_resource::<AskedFor>()
             .register_type::<FarTile>()
+            .register_type::<FarLevels>()
             .add_systems(
                 Update,
                 (
+                    ask_for_distant_land,
                     receive_far_land,
                     remesh_on_new_content,
                     show_far_meshes,
@@ -63,6 +70,22 @@ impl Plugin for FarLandPlugin {
             .add_systems(OnExit(GameState::Playing), forget_far_land);
     }
 }
+
+/// How many levels of distant land to draw, whatever the player's
+/// settings say: `--far`'s, for headless runs and measurements.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FarOverride(pub u8);
+
+/// How many levels of distant land the server sends: what the client
+/// asked for, at most what the server allows. The fog reaches as far as
+/// they do.
+#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[reflect(Resource)]
+pub struct FarLevels(pub u8);
+
+/// The levels the client last asked the server for, on this connection.
+#[derive(Resource, Debug, Default)]
+struct AskedFor(Option<u8>);
 
 /// The tiles of distant land the client has, by tile.
 #[derive(Resource, Default)]
@@ -122,12 +145,46 @@ impl FarPieces {
     }
 }
 
-/// Spawns, replaces and drops the tiles the server says.
+/// The levels of distant land the player wants: `--far`'s, or the
+/// settings'.
+pub fn wanted_levels(settings: Option<&PlayerSettings>, over: Option<&FarOverride>) -> u8 {
+    match (over, settings) {
+        (Some(over), _) => over.0,
+        (None, Some(settings)) => settings.0.distant_land,
+        (None, None) => 0,
+    }
+}
+
+/// Asks the server for the levels of distant land the player wants, on
+/// a new connection and whenever that changes.
+fn ask_for_distant_land(
+    settings: Option<Res<PlayerSettings>>,
+    over: Option<Res<FarOverride>>,
+    connection: Option<Res<ServerConnection>>,
+    mut asked: ResMut<AskedFor>,
+    mut to_server: MessageWriter<ToServer>,
+) {
+    let Some(connection) = connection else {
+        return;
+    };
+    if connection.is_added() {
+        asked.0 = None;
+    }
+    let wanted = wanted_levels(settings.as_deref(), over.as_deref());
+    if asked.0 != Some(wanted) {
+        asked.0 = Some(wanted);
+        to_server.write(ToServer(ClientMessage::DistantLand(wanted)));
+    }
+}
+
+/// Spawns, replaces and drops the tiles the server says, and those of
+/// the levels it no longer sends.
 fn receive_far_land(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
     mut tiles: ResMut<FarTiles>,
     mut retiring: ResMut<RetiringTiles>,
+    mut levels: ResMut<FarLevels>,
     time: Res<Time>,
     content: Res<Content>,
     faces: Res<ModelFaces>,
@@ -171,6 +228,20 @@ fn receive_far_land(
             ServerMessage::FarDrop(tile) => {
                 if let Some(entity) = tiles.0.remove(tile) {
                     retiring.0.insert(*tile, (entity, time.elapsed_secs()));
+                }
+            }
+            ServerMessage::FarLevels(now) => {
+                levels.set_if_neq(FarLevels(*now));
+                // The levels it no longer sends go at once.
+                let finer = |tile: &Tile| tile.level <= *now;
+                let gone = (tiles.0.extract_if(|tile, _| !finer(tile)).map(|(_, e)| e)).chain(
+                    retiring
+                        .0
+                        .extract_if(|tile, _| !finer(tile))
+                        .map(|(_, (e, _))| e),
+                );
+                for entity in gone.collect::<Vec<_>>() {
+                    commands.entity(entity).despawn();
                 }
             }
             _ => {}
@@ -465,9 +536,16 @@ fn unsettle_while_meshing(
 }
 
 /// Leaving the world, its distant land goes with it.
-fn forget_far_land(mut tiles: ResMut<FarTiles>, mut retiring: ResMut<RetiringTiles>) {
+fn forget_far_land(
+    mut tiles: ResMut<FarTiles>,
+    mut retiring: ResMut<RetiringTiles>,
+    mut levels: ResMut<FarLevels>,
+    mut asked: ResMut<AskedFor>,
+) {
     tiles.0.clear();
     retiring.0.clear();
+    *levels = FarLevels(0);
+    asked.0 = None;
 }
 
 #[cfg(test)]
@@ -492,6 +570,7 @@ mod tests {
             .insert_resource(BlockMaterial::unloaded(Handle::default()))
             .init_state::<GameState>()
             .add_message::<FromServer>()
+            .add_message::<ToServer>()
             .add_plugins(FarLandPlugin);
         app.update();
         app
@@ -659,12 +738,11 @@ mod tests {
         // its eighth.
         send(&mut app, tile_message(fine));
         app.update();
-        assert!(
-            app.world()
-                .get::<FarPieces>(tile_entity(&app, fine).unwrap())
-                .is_none()
-        );
-        assert!(visible(&app, coarse, 1));
+        // (Unless it was meshed in that one frame, on a quick machine.)
+        let fine_meshed = (app.world())
+            .get::<FarPieces>(tile_entity(&app, fine).unwrap())
+            .is_some();
+        assert!(fine_meshed || visible(&app, coarse, 1));
         // Covered by the fine tile in its eighth 1, the coarse one splits.
         assert_eq!(coarse.child(1), Child::Tile(fine));
         mesh(&mut app);

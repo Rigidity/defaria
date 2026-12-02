@@ -82,8 +82,8 @@ pub struct Cli {
     /// so they don't spend most of their time loading the world.
     pub radius: Option<i32>,
     /// `--far <levels>`: draw this many levels of distant land beyond the
-    /// loaded chunks instead of the default (0 for none), for measuring
-    /// what it costs.
+    /// loaded chunks, whatever the settings say (0 for none, the
+    /// settings' default), for screenshots and measuring what it costs.
     pub far: Option<u8>,
     /// `--size <width>x<height>`: render headless frames this many pixels
     /// big instead of 1280×720.

@@ -72,6 +72,8 @@ pub enum Command {
     /// the world, standing still, beside any others; or, with none, take
     /// them all away.
     Light(Option<(Vec3, Vec3)>),
+    /// Draw this many levels of distant land, whatever the settings say.
+    DistantLand(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -271,6 +273,13 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
             expect(0)?;
             commands.push(Command::ReloadMods);
         }
+        "distant-land" => {
+            expect(1)?;
+            let levels = (args[0].parse::<u8>().ok())
+                .filter(|&levels| levels <= defaria_core::far::MAX_LEVELS)
+                .ok_or_else(|| format!("`distant-land` takes 0 to 5 levels: {line}"))?;
+            commands.push(Command::DistantLand(levels));
+        }
         "player-light" => {
             let light = match args {
                 ["off"] => None,
@@ -434,6 +443,7 @@ mod tests {
              reload-mods\n\
              player-light 15 14 12\n\
              player-light off\n\
+             distant-land 2\n\
              light 1.5 2 -3 14 12 8\n\
              light off\n\
              lookups 5 0 -1 1 2 3\n\
@@ -482,6 +492,7 @@ mod tests {
                 Command::ReloadMods,
                 Command::PlayerLight(Some(Vec3::new(15.0, 14.0, 12.0))),
                 Command::PlayerLight(None),
+                Command::DistantLand(2),
                 Command::Light(Some((
                     Vec3::new(1.5, 2.0, -3.0),
                     Vec3::new(14.0, 12.0, 8.0)
@@ -505,6 +516,8 @@ mod tests {
         assert!(Script::parse("type").is_err());
         assert!(Script::parse("player-light 16 0 0").is_err());
         assert!(Script::parse("player-light 1 2").is_err());
+        assert!(Script::parse("distant-land 6").is_err());
+        assert!(Script::parse("distant-land").is_err());
         assert!(Script::parse("light 0 0 0 16 0 0").is_err());
         assert!(Script::parse("light 0 0 0").is_err());
         assert!(Script::parse("reload-mods now").is_err());

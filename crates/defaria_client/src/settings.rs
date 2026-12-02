@@ -1,6 +1,7 @@
 //! The player's settings (`defaria_core::settings`), read from the data
 //! folder as the game starts and written back whenever they change, and
-//! the controls that change them: the volume, on the pause menu.
+//! the controls that change them: the volume and distant land, on the
+//! pause menu.
 
 use bevy::{
     picking::{events::PointerClick, pointer::PointerButton},
@@ -8,7 +9,7 @@ use bevy::{
 };
 
 use crate::ui::{UiTheme, button};
-use defaria_core::{save::DataFolder, settings::Settings};
+use defaria_core::{far::MAX_LEVELS, save::DataFolder, settings::Settings};
 
 /// How much each press of the volume buttons changes it.
 pub const VOLUME_STEP: f32 = 0.1;
@@ -18,12 +19,14 @@ pub struct SettingsPlugin;
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<VolumeLabel>()
+            .register_type::<DistantLandLabel>()
             .register_type::<PlayerSettings>()
             .init_resource::<PlayerSettings>()
             .add_systems(PreStartup, load_settings)
             .add_systems(
                 Update,
-                (save_settings, show_the_volume).run_if(resource_changed::<PlayerSettings>),
+                (save_settings, show_the_volume, show_distant_land)
+                    .run_if(resource_changed::<PlayerSettings>),
             );
     }
 }
@@ -37,6 +40,11 @@ pub struct PlayerSettings(pub Settings);
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct VolumeLabel;
+
+/// The text showing how many levels of distant land are drawn.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct DistantLandLabel;
 
 fn load_settings(folder: Option<Res<DataFolder>>, mut settings: ResMut<PlayerSettings>) {
     let Some(folder) = folder else {
@@ -77,6 +85,49 @@ pub fn step_volume(volume: f32, steps: i32) -> f32 {
 
 /// A row of the volume, with buttons turning it down and up, for a menu.
 pub fn volume_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, volume: f32) {
+    let label = (VolumeLabel, Text::new(volume_text(volume)));
+    stepper_row(panel, theme, ["Quieter", "Louder"], label, turn_volume);
+}
+
+/// A row of how many levels of distant land are drawn, with buttons for
+/// fewer and more, for a menu.
+pub fn distant_land_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, levels: u8) {
+    let label = (DistantLandLabel, Text::new(distant_land_text(levels)));
+    stepper_row(
+        panel,
+        theme,
+        ["Nearer", "Further"],
+        label,
+        step_distant_land,
+    );
+}
+
+/// Distant land as the pause menu shows it: `Distant land off`, or how
+/// many levels.
+pub fn distant_land_text(levels: u8) -> String {
+    match levels {
+        0 => "Distant land off".into(),
+        levels => format!("Distant land {levels}"),
+    }
+}
+
+/// A row of a setting: its `label` between a button named `names[0]`
+/// that steps it down (`step(settings, -1)`) and one named `names[1]`
+/// that steps it up (`step(settings, 1)`), on the left button.
+fn stepper_row(
+    panel: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    names: [&'static str; 2],
+    label: impl Bundle,
+    step: fn(&mut Settings, i32),
+) {
+    let on_click = move |steps: i32| {
+        move |click: On<PointerClick>, mut settings: ResMut<PlayerSettings>| {
+            if click.button == PointerButton::Primary {
+                step(&mut settings.0, steps);
+            }
+        }
+    };
     panel
         .spawn(Node {
             flex_direction: FlexDirection::Row,
@@ -86,24 +137,29 @@ pub fn volume_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, volume: f32
             ..default()
         })
         .with_children(|row| {
-            row.spawn((Name::new("Quieter"), button(theme, "-")))
-                .observe(turn_volume(-1));
-            row.spawn((
-                VolumeLabel,
-                Text::new(volume_text(volume)),
-                theme.text_font(),
-                TextColor(theme.text),
-            ));
-            row.spawn((Name::new("Louder"), button(theme, "+")))
-                .observe(turn_volume(1));
+            row.spawn((Name::new(names[0]), button(theme, "-")))
+                .observe(on_click(-1));
+            row.spawn((label, theme.text_font(), TextColor(theme.text)));
+            row.spawn((Name::new(names[1]), button(theme, "+")))
+                .observe(on_click(1));
         });
 }
 
-fn turn_volume(steps: i32) -> impl Fn(On<PointerClick>, ResMut<PlayerSettings>) {
-    move |click: On<PointerClick>, mut settings: ResMut<PlayerSettings>| {
-        if click.button == PointerButton::Primary {
-            settings.0.volume = step_volume(settings.0.volume, steps);
-        }
+fn turn_volume(settings: &mut Settings, steps: i32) {
+    settings.volume = step_volume(settings.volume, steps);
+}
+
+fn step_distant_land(settings: &mut Settings, steps: i32) {
+    let levels = (settings.distant_land as i32 + steps).clamp(0, MAX_LEVELS as i32);
+    settings.distant_land = levels as u8;
+}
+
+fn show_distant_land(
+    settings: Res<PlayerSettings>,
+    mut labels: Query<&mut Text, With<DistantLandLabel>>,
+) {
+    for mut text in &mut labels {
+        text.0 = distant_land_text(settings.0.distant_land);
     }
 }
 
@@ -127,10 +183,11 @@ mod tests {
         assert_eq!(volume_text(0.9), "Volume 90%");
     }
 
-    /// The volume row's buttons turn it down and up a step, and its label
-    /// follows.
+    /// The volume row's buttons turn it down and up a step, and the
+    /// distant land row's give a level fewer or more, in range; their
+    /// labels follow.
     #[test]
-    fn the_buttons_turn_the_volume() {
+    fn the_buttons_turn_the_volume_and_distant_land() {
         use bevy::{
             camera::NormalizedRenderTarget,
             picking::{
@@ -146,6 +203,7 @@ mod tests {
             .spawn(Node::default())
             .with_children(|panel| {
                 volume_row(panel, &UiTheme::default(), 0.8);
+                distant_land_row(panel, &UiTheme::default(), 0);
             });
         app.update();
         let named = |app: &mut App, name: &str| {
@@ -190,6 +248,24 @@ mod tests {
         assert_eq!(volume(&app), 0.6);
         let mut labels = app.world_mut().query_filtered::<&Text, With<VolumeLabel>>();
         assert_eq!(labels.single(app.world()).unwrap().0, "Volume 60%");
+        let levels = |app: &App| app.world().resource::<PlayerSettings>().0.distant_land;
+        let further = named(&mut app, "Further");
+        let nearer = named(&mut app, "Nearer");
+        let mut label = app
+            .world_mut()
+            .query_filtered::<&Text, With<DistantLandLabel>>();
+        assert_eq!(label.single(app.world()).unwrap().0, "Distant land off");
+        click(&mut app, nearer, PointerButton::Primary);
+        assert_eq!(levels(&app), 0);
+        for _ in 0..(MAX_LEVELS + 2) {
+            click(&mut app, further, PointerButton::Primary);
+        }
+        assert_eq!(levels(&app), MAX_LEVELS);
+        click(&mut app, nearer, PointerButton::Primary);
+        let fewer = MAX_LEVELS - 1;
+        assert_eq!(levels(&app), fewer);
+        let text = format!("Distant land {fewer}");
+        assert_eq!(label.single(app.world()).unwrap().0, text);
     }
 
     /// Starting without a settings file writes none: only a change does.
@@ -210,7 +286,12 @@ mod tests {
     #[test]
     fn settings_load_and_save_in_the_data_folder() {
         let folder = defaria_core::testing::temp_folder("client-settings");
-        Settings { volume: 0.3 }.save(&folder).unwrap();
+        Settings {
+            volume: 0.3,
+            ..default()
+        }
+        .save(&folder)
+        .unwrap();
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(DataFolder(folder.clone()))
