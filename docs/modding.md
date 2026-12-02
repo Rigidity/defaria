@@ -2634,8 +2634,8 @@ sky: {
   day: 1440,                        // optional: seconds from one midnight to the next, 1 to 10000000
   start: 0.3,                       // optional: the time of day a new world starts at (0, the default: midnight)
   colors: [                         // at least one, in order of `time`, each once
-    { time: 0.2, color: "#070b1c", light: "#5a6a94" },
-    { time: 0.25, color: "#e9a06a", light: "#ffc49a" },
+    { time: 0.21, color: "#070b1c", light: "#44506f" },
+    { time: 0.255, color: "#e9a06a", light: "#b88a78" },
     { time: 0.3, color: "#87bff2", light: "#ffffff" },
     // ...
   ],
@@ -2661,7 +2661,7 @@ day it names: `midnight`, `sunrise`, `noon`, `sunset`, a clock's `HH:MM`,
 or a number from 0 to 1. It never takes the world's time back.
 
 How bright the day is, its daylight (0 to 1), is the luminance of the
-`light` colour: 1 for white, about 0.06 for the base game's night blue.
+`light` colour: 1 for white, about 0.08 for the base game's night blue.
 Gameplay goes by it, since sky light's levels in the voxels are the same
 by night as by day: films of fluid evaporate as much slower, and scripts
 read it as `world.time().daylight` (see `docs/scripting.md`), as the

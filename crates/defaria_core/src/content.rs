@@ -1881,7 +1881,7 @@ mod tests {
             0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue
         };
         let night = sky.daylight(0.0);
-        assert!((0.03..0.08).contains(&night), "night's light {night}");
+        assert!((0.04..0.12).contains(&night), "night's light {night}");
         let steps = 2000;
         for i in 0..=steps {
             let time = i as f64 / steps as f64;
@@ -1891,6 +1891,15 @@ mod tests {
             }
             if up > 0.0 {
                 assert_eq!(sky.starlight(time), 0.0, "stars at {time}, {up} degrees up");
+            } else {
+                // Gone, and the ground with it, well short of day.
+                assert!(sky.daylight(time) <= 0.35, "lit at {time}, {up} degrees");
+            }
+            if sky.starlight(time) > 0.0 {
+                assert!(
+                    sky.daylight(time) <= 2.5 * night,
+                    "lit under the stars at {time}"
+                );
             }
             if up < -14.0 {
                 assert!(
