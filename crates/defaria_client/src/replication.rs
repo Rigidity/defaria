@@ -338,6 +338,7 @@ fn take_entities(
                         kind: *kind,
                     },
                     Snapshots(VecDeque::from([(since, *pose)])),
+                    DrawnPose(*pose),
                     figure(*kind, pose, now, *id),
                     Visibility::default(),
                     DespawnOnExit(GameState::Playing),
@@ -497,17 +498,23 @@ const ITEM_TURN: f64 = 1.5;
 /// radians a second.
 const ITEM_BOB: (f64, f64) = (0.05, 2.0);
 
+/// The pose a replica is drawn in this frame, between its snapshots:
+/// where its feet are, and whether it's crouched or swimming, for what
+/// follows it (its footsteps).
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct DrawnPose(pub Pose);
+
 /// Moves the playback clock on and draws each replica at it.
 fn play_back(
     time: Res<Time>,
     mut playback: ResMut<Playback>,
-    mut replicas: Query<(&Replica, &mut Snapshots, &mut Transform)>,
+    mut replicas: Query<(&Replica, &mut Snapshots, &mut DrawnPose, &mut Transform)>,
 ) {
     playback.advance(time.elapsed_secs_f64(), time.delta_secs_f64());
     let Some(now) = playback.time else {
         return;
     };
-    for (replica, mut snapshots, mut transform) in &mut replicas {
+    for (replica, mut snapshots, mut drawn, mut transform) in &mut replicas {
         let snapshots = &mut snapshots.0;
         // Only the last before now is needed of those already past.
         while snapshots.len() > 2 && snapshots[1].0 <= now {
@@ -527,6 +534,7 @@ fn play_back(
             (None, _) => continue,
         };
         *transform = figure(replica.kind, &pose, now, replica.id);
+        drawn.0 = pose;
     }
 }
 

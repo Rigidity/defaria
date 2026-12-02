@@ -181,14 +181,12 @@ pub fn decodes(bytes: &[u8]) -> bool {
 }
 
 /// How far a player has walked since its last footstep, and where its
-/// feet were last frame.
+/// feet were last frame: the local player's at its [`Transform`], a
+/// replica's where its [`DrawnPose`](crate::replication::DrawnPose)
+/// says.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq)]
 #[reflect(Component)]
 pub struct Strides {
-    /// How far its feet are below its [`Transform`]: none for the local
-    /// player, whose transform is at its feet; half its height for a
-    /// replica, drawn about its middle.
-    pub feet_below: f32,
     pub last: Option<Vec3>,
     pub walked: f32,
 }
@@ -208,10 +206,7 @@ fn stride_other_players(add: On<Add<Replica>>, replicas: Query<&Replica>, mut co
         .get(add.entity)
         .is_ok_and(|r| r.kind == Kind::Player)
     {
-        commands.entity(add.entity).insert(Strides {
-            feet_below: defaria_core::player::SIZE.y as f32 / 2.0,
-            ..default()
-        });
+        commands.entity(add.entity).insert(Strides::default());
     }
 }
 
@@ -248,12 +243,18 @@ fn block_sound(content: &Content, state: BlockState, event: BlockSound) -> Optio
 /// like what it stands on: the distance counts in the air too (a jump, a
 /// step down a stair), and the step falls when it's next on the ground,
 /// so running downhill or hopping along still steps, landing included.
-/// Flying, or a jump to somewhere else, starts the stride again.
+/// Flying, swimming flat, or a jump to somewhere else, starts the stride
+/// again.
 fn footsteps(
     content: Res<Content>,
     map: Res<ChunkMap>,
     chunks: Query<&Chunk>,
-    mut walkers: Query<(&Transform, &mut Strides, Option<&Player>)>,
+    mut walkers: Query<(
+        &Transform,
+        &mut Strides,
+        Option<&Player>,
+        Option<&crate::replication::DrawnPose>,
+    )>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
     let block = |at: IVec3| {
@@ -261,14 +262,19 @@ fn footsteps(
         let chunk = chunks.get(map.get(coord)?).ok()?;
         Some(chunk.block_at(local))
     };
-    for (transform, mut strides, player) in &mut walkers {
-        let feet = transform.translation - Vec3::Y * strides.feet_below;
+    for (transform, mut strides, player, drawn) in &mut walkers {
+        // A replica's feet are where its pose says, whatever its figure's
+        // shape.
+        let feet = drawn.map_or(transform.translation, |drawn| drawn.0.feet.as_vec3());
         let last = strides.last.replace(feet);
         let Some(last) = last else {
             continue;
         };
         let moved = (feet - last).xz().length();
-        if moved > TELEPORT || player.is_some_and(|player| player.flying) {
+        // Flying or swimming flat isn't walking.
+        let swimming = player.is_some_and(|player| player.swimming)
+            || drawn.is_some_and(|drawn| drawn.0.swimming);
+        if moved > TELEPORT || player.is_some_and(|player| player.flying) || swimming {
             strides.walked = 0.0;
             continue;
         }

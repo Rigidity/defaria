@@ -726,6 +726,12 @@ fn move_player(
         // The way it looks, up and down too; Space and Shift still rise
         // and dive past it.
         let mut target = look.rotation().as_dquat() * DVec3::NEG_Z * SWIM.sprint;
+        // Looking up at the surface swims along it rather than out of it,
+        // which would end the swim and drop it back in.
+        let depth = immersion.map_or(0.0, |(_, depth)| depth);
+        if depth < SWIM.depth {
+            target.y = target.y.min(0.0);
+        }
         if jump {
             target.y = target.y.max(SWIM.rise);
         }
@@ -1545,6 +1551,37 @@ pub mod tests {
         assert!(!swimmer.swimming);
         assert_eq!(body(&app, player).size, SIZE);
         assert!((swimmer.eye_height - EYE_HEIGHT).abs() < 0.01);
+    }
+
+    /// Sprint-swimming at the surface looking a little up swims along
+    /// it, lying flat all the way, rather than out of the water and back
+    /// in.
+    #[test]
+    fn sprint_swimming_up_at_the_surface_stays_a_swim() {
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, pool(0, 12));
+        let player = spawn(&mut app, DVec3::new(8.5, 11.0, 15.0));
+        *app.world_mut().get_mut::<Look>(player).unwrap() = Look {
+            yaw: 0.0,
+            pitch: 0.1,
+        };
+        hold(&mut app, &[KeyCode::KeyW, KeyCode::KeyF]);
+        run(&mut app, 0.5);
+        for _ in 0..(3.0 / FRAME.as_secs_f64()) as usize {
+            run(&mut app, FRAME.as_secs_f64());
+            assert!(
+                self::player(&app, player).swimming,
+                "{}",
+                body(&app, player).position
+            );
+            // Back where it started now and then, to stay in the loaded
+            // world.
+            let mut body = app.world_mut().get_mut::<Body>(player).unwrap();
+            if body.position.z < 2.0 {
+                body.position.z = 15.0;
+            }
+        }
+        let feet = body(&app, player).position.y;
+        assert!((11.0..12.0).contains(&feet), "at the surface: {feet}");
     }
 
     /// Lying flat, the swimmer fits through a gap a block high in an
