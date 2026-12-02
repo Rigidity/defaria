@@ -808,7 +808,7 @@ relative path.
   from the world's chunks where it has them (`from_chunks`), sends them
   to each client and makes them again after edits, and
   `crates/defaria_client/src/far.rs` draws them, hiding each eighth
-  where finer land is drawn.
+  where finer land is drawn, which fades in over it (`far/fade.rs`).
 - `crates/defaria_client/src/culling.rs`: chunks hidden behind terrain
   aren't drawn: each chunk's openings (which faces see each other
   through it), and a walk from the camera's chunk through them.

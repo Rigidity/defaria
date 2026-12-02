@@ -23,12 +23,16 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 
+pub mod fade;
+
+use fade::{Fade, FadedIn};
+
 use crate::{
     meshing::{self, Meshed, ModelFaces},
     net::{FromServer, ServerConnection, ToServer},
     session::GameState,
     settings::PlayerSettings,
-    voxel_material::BlockMaterial,
+    voxel_material::{BlockMaterial, VoxelMaterial},
 };
 use defaria_core::{
     content::Content,
@@ -57,7 +61,9 @@ impl Plugin for FarLandPlugin {
                     remesh_on_new_content,
                     show_far_meshes,
                     show_whole_columns,
+                    fade_in_chunks,
                     hide_covered_pieces,
+                    fade::advance_fades,
                 )
                     .chain()
                     .after(meshing::RemeshChunks)
@@ -411,6 +417,12 @@ fn hide_covered_pieces(
     ),
     status: Option<Res<StreamingStatus>>,
     mut again: Local<bool>,
+    (fading, children, materials, material): (
+        Query<&Fade>,
+        Query<&Children>,
+        Query<&MeshMaterial3d<VoxelMaterial>>,
+        Res<BlockMaterial>,
+    ),
 ) {
     if content.is_changed() {
         *shared = None;
@@ -443,14 +455,9 @@ fn hide_covered_pieces(
         commands.entity(entity).despawn();
     }
     let mut gone = Vec::new();
-    let mut show = |entity: Entity, shown: bool| {
-        if let Ok(mut visibility) = visibility.get_mut(entity) {
-            visibility.set_if_neq(match shown {
-                true => Visibility::Inherited,
-                false => Visibility::Hidden,
-            });
-        }
-    };
+    // Each piece to show or not, and when what covers it started fading
+    // in, if it's fading in.
+    let mut shows: Vec<(Entity, bool, Option<f32>)> = Vec::new();
     for (entity, tile, pieces, meshing) in &far {
         if timed_out.iter().any(|&(_, gone)| gone == entity) {
             continue;
@@ -494,6 +501,17 @@ fn hide_covered_pieces(
         let covered: [bool; 8] = std::array::from_fn(|piece| {
             drawn_finer(tile.tile.child(piece), &map, &drawn, &tile_at, &meshed)
         });
+        // When what covers each eighth started fading in, if it's fading
+        // in.
+        let fading_in = |entity: Option<Entity>| {
+            let fade = fading.get(entity?).ok()?;
+            (!fade.out).then_some(fade.start)
+        };
+        let cover_start: [Option<f32>; 8] =
+            std::array::from_fn(|piece| match tile.tile.child(piece) {
+                Child::Chunk(coord) => fading_in(map.get(coord)),
+                Child::Tile(child) => fading_in(tile_at(child)),
+            });
         // A dropped tile goes once covered.
         if retiring.0.contains_key(&tile.tile) && covered.iter().all(|&c| c) {
             gone.push((tile.tile, entity));
@@ -502,11 +520,12 @@ fn hide_covered_pieces(
         match pieces {
             FarPieces::Eighths(eighths) => {
                 for (piece, &eighth) in eighths.iter().enumerate() {
-                    show(eighth, !covered[piece]);
+                    shows.push((eighth, !covered[piece], cover_start[piece]));
                 }
             }
             FarPieces::Whole(whole) => {
-                show(*whole, !covered.iter().all(|&c| c));
+                let start = cover_start.iter().flatten().copied().reduce(f32::min);
+                shows.push((*whole, !covered.iter().all(|&c| c), start));
                 if covered.iter().any(|&c| c) && !meshing {
                     let content = shared.get_or_insert_with(|| Arc::new(content.clone()));
                     commands
@@ -514,6 +533,33 @@ fn hide_covered_pieces(
                         .insert(mesh_task(&tile.data, content, &faces, true));
                 }
             }
+        }
+    }
+    // Covered: faded out as what covers it fades in, in step with it, so
+    // between them every pixel's drawn (see `fade`); hidden at once if
+    // what covers it is already whole. Uncovered: shown at once, whole.
+    for (entity, shown, cover_start) in shows {
+        let Ok(mut visible) = visibility.get_mut(entity) else {
+            continue;
+        };
+        let fading_out = fading.get(entity).is_ok_and(|fade| fade.out);
+        match (shown, *visible == Visibility::Hidden, cover_start) {
+            (true, true, _) => {
+                *visible = Visibility::Inherited;
+            }
+            (true, false, _) if fading_out => {
+                fade::stop_fading(&mut commands, entity, &children, &materials, &material);
+            }
+            (false, false, _) if fading_out => {}
+            (false, false, Some(start)) => {
+                commands.entity(entity).insert(Fade {
+                    start,
+                    out: true,
+                    despawn: false,
+                });
+            }
+            (false, false, None) => *visible = Visibility::Hidden,
+            _ => {}
         }
     }
     let went = !gone.is_empty();
@@ -530,6 +576,53 @@ fn hide_covered_pieces(
     *again = !timed_out.is_empty() || went;
 }
 
+/// Fades in each chunk drawn for the first time over distant land that's
+/// drawn there, which fades out as it does (see `hide_covered_pieces`).
+/// One drawn where there's none (near the player, as the world loads)
+/// shows at once: fading in, the sky would show through it.
+fn fade_in_chunks(
+    mut commands: Commands,
+    levels: Res<FarLevels>,
+    time: Res<Time>,
+    drawn: Query<(Entity, &defaria_core::world::ChunkCoord), (Added<Meshed>, Without<FadedIn>)>,
+    tiles: Res<FarTiles>,
+    pieces: Query<&FarPieces, Without<FarWaiting>>,
+    visibility: Query<&Visibility>,
+) {
+    if levels.0 == 0 {
+        return;
+    }
+    for (chunk, coord) in &drawn {
+        // The finest tile drawing land where the chunk is, if any.
+        let under = (1..=levels.0).any(|level| {
+            let tile = Tile::of_chunk(level, coord.0);
+            let Some(pieces) = tiles.0.get(&tile).and_then(|&e| pieces.get(e).ok()) else {
+                return false;
+            };
+            let entity = match pieces {
+                FarPieces::Whole(whole) => *whole,
+                FarPieces::Eighths(eighths) => {
+                    let half = 1 << (level - 1);
+                    let at = (coord.0 - tile.coord * (1 << level)) / half;
+                    eighths[(at.x + at.y * 2 + at.z * 4) as usize]
+                }
+            };
+            visibility
+                .get(entity)
+                .is_ok_and(|v| *v != Visibility::Hidden)
+        });
+        let mut entity = commands.entity(chunk);
+        entity.insert(FadedIn);
+        if under {
+            entity.insert(Fade {
+                start: time.elapsed_secs(),
+                out: false,
+                despawn: false,
+            });
+        }
+    }
+}
+
 /// Shows a column's tiles once every one of them has been meshed (or
 /// gone), and drops what they replace.
 fn show_whole_columns(
@@ -538,6 +631,7 @@ fn show_whole_columns(
     meshed: Query<Has<FarPieces>>,
     replaced: Query<(), With<Replaced>>,
     mut visibility: Query<&mut Visibility>,
+    time: Res<Time>,
 ) {
     for (entity, column, children) in &waiting {
         let ready = column
@@ -549,9 +643,20 @@ fn show_whole_columns(
             if let Ok(mut visibility) = visibility.get_mut(entity) {
                 *visibility = Visibility::Inherited;
             }
+            // Faded in, over what it replaces fading out.
+            let start = time.elapsed_secs();
+            commands.entity(entity).insert(Fade {
+                start,
+                out: false,
+                despawn: false,
+            });
             for &child in children.into_iter().flatten() {
                 if replaced.contains(child) {
-                    commands.entity(child).despawn();
+                    commands.entity(child).insert(Fade {
+                        start,
+                        out: true,
+                        despawn: true,
+                    });
                 }
             }
         }
@@ -607,9 +712,24 @@ mod tests {
             .init_state::<GameState>()
             .add_message::<FromServer>()
             .add_message::<ToServer>()
-            .add_plugins(FarLandPlugin);
+            .add_plugins(FarLandPlugin)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ));
         app.update();
         app
+    }
+
+    /// Steps until every fade under way is done.
+    fn fades(app: &mut App) {
+        for _ in 0..100_000 {
+            let mut fading = app.world_mut().query::<&Fade>();
+            if fading.iter(app.world()).next().is_none() {
+                return;
+            }
+            app.update();
+        }
+        panic!("never done fading");
     }
 
     fn terrain() -> Terrain {
@@ -621,8 +741,12 @@ mod tests {
     }
 
     /// Steps until every tile's been meshed.
+    /// Steps until every tile's been meshed, and a frame more for what
+    /// that changes: however long the meshing takes on a busy machine (a
+    /// count of frames ran out under load, failing tests now and then).
     fn mesh(app: &mut App) {
-        for _ in 0..2000 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while std::time::Instant::now() < deadline {
             app.update();
             let mut tasks = app.world_mut().query::<&FarMeshTask>();
             if tasks.iter(app.world()).next().is_none() {
@@ -784,6 +908,8 @@ mod tests {
         mesh(&mut app);
         mesh(&mut app);
         assert!(split(&app, coarse) && !split(&app, fine));
+        // Faded out as the fine tile fades in.
+        fades(&mut app);
         assert!(!visible(&app, coarse, 1));
         assert!((0..8).filter(|&p| p != 1).all(|p| visible(&app, coarse, p)));
         assert!((0..8).all(|p| visible(&app, fine, p)));
@@ -937,6 +1063,7 @@ mod tests {
             mesh(&mut app);
         }
         mesh(&mut app);
+        fades(&mut app);
         assert!(!visible(&app, coarse, 1));
         send(&mut app, ServerMessage::FarDrop(fine));
         app.update();
@@ -1110,10 +1237,14 @@ mod tests {
     }
 
     /// A tile sent again (made again after an edit) replaces the old one
-    /// only once it's meshed: until then the old one still draws.
+    /// only once it's meshed: until then the old one still draws, and then
+    /// it fades out as the new one fades in.
     #[test]
     fn a_tile_sent_again_replaces_the_old_once_meshed() {
         let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
         let terrain = terrain();
         let tile = Tile {
             level: 1,
@@ -1143,6 +1274,15 @@ mod tests {
             );
         }
         mesh(&mut app);
+        let fade = app.world().get::<Fade>(old).copied();
+        assert!(
+            fade.is_some_and(|fade| fade.out && fade.despawn),
+            "not fading out"
+        );
+        assert!(app.world().get::<Fade>(new).is_some_and(|fade| !fade.out));
+        for _ in 0..(fade::FADE_SECONDS * 10.0) as usize + 2 {
+            app.update();
+        }
         assert!(app.world().get_entity(old).is_err(), "kept once replaced");
         assert_ne!(
             *app.world().get::<Visibility>(new).unwrap(),
@@ -1184,5 +1324,110 @@ mod tests {
         let mut tiles = app.world_mut().query::<&FarTile>();
         assert_eq!(tiles.iter(app.world()).count(), 0, "a tile left drawing");
         assert!(app.world().resource::<RetiringTiles>().0.is_empty());
+    }
+
+    /// An eighth of a tile already drawn by eighths fades out as finer land
+    /// comes in over it, which fades in, and is hidden once it has; a chunk
+    /// drawn for the first time fades in while there's distant land.
+    #[test]
+    fn covered_eighths_fade_out_as_finer_land_fades_in() {
+        let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        app.insert_resource(FarLevels(2));
+        let terrain = terrain();
+        let coarse = Tile {
+            level: 2,
+            coord: IVec3::new(0, 0, 0),
+        };
+        let fine = |piece: usize| match coarse.child(piece) {
+            Child::Tile(tile) => tile,
+            Child::Chunk(_) => panic!("level 2's children are tiles"),
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(coarse)]),
+        );
+        mesh(&mut app);
+        fades(&mut app);
+        // A finer tile over the coarse one drawn whole: the coarse one is
+        // drawn by eighths again, and the new eighth under the finer tile
+        // fades out in step with it, so there's no hole to the sky. (Time
+        // slowed, so the fades outlast the meshing.)
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_micros(100),
+        ));
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(fine(1))]),
+        );
+        mesh(&mut app);
+        mesh(&mut app);
+        assert!(split(&app, coarse));
+        let finer = app
+            .world()
+            .get::<Fade>(tile_entity(&app, fine(1)).unwrap())
+            .copied();
+        let under = app.world().get::<Fade>(drawing(&app, coarse, 1)).copied();
+        assert!(finer.is_some_and(|fade| !fade.out), "{finer:?}");
+        assert!(under.is_some_and(|fade| fade.out), "{under:?}");
+        assert_eq!(finer.unwrap().start, under.unwrap().start, "out of step");
+        // Its meshes are tagged fading out, not in with their tile.
+        let piece = drawing(&app, coarse, 1);
+        let meshes = app.world().get::<Children>(piece).unwrap().to_vec();
+        assert!(!meshes.is_empty());
+        for mesh in meshes {
+            let tag = app
+                .world()
+                .get::<bevy::mesh::MeshTag>(mesh)
+                .map(|t| t.value);
+            assert!(
+                tag.is_some_and(|tag| tag & fade::FADING_OUT != 0),
+                "{tag:?}"
+            );
+        }
+        fades(&mut app);
+        assert!(!visible(&app, coarse, 1));
+        // Another finer tile over an eighth already drawn on its own.
+        let eighth = drawing(&app, coarse, 3);
+        assert!(visible(&app, coarse, 3));
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(fine(3))]),
+        );
+        mesh(&mut app);
+        let fading = app.world().get::<Fade>(eighth).copied();
+        assert!(
+            fading.is_some_and(|fade| fade.out),
+            "not fading out: {fading:?}"
+        );
+        assert!(
+            visible(&app, coarse, 3),
+            "gone before the finer land faded in"
+        );
+        let finer = tile_entity(&app, fine(3)).unwrap();
+        assert!(app.world().get::<Fade>(finer).is_some_and(|fade| !fade.out));
+        fades(&mut app);
+        assert!(!visible(&app, coarse, 3));
+        assert!(app.world().get::<Fade>(eighth).is_none());
+        // A chunk drawn under a tile's eighth that's drawn: faded in, once;
+        // one where no distant land is drawn: at once.
+        let Child::Chunk(under) = fine(5).child(0) else {
+            panic!("level 1's children are chunks");
+        };
+        assert!(visible(&app, coarse, 5));
+        let spawn = |app: &mut App, coord: IVec3| {
+            app.world_mut()
+                .spawn((meshing::Meshed, defaria_core::world::ChunkCoord(coord)))
+                .id()
+        };
+        let chunk = spawn(&mut app, under.0);
+        let alone = spawn(&mut app, IVec3::new(500, 0, 500));
+        app.update();
+        assert!(app.world().get::<Fade>(chunk).is_some_and(|fade| !fade.out));
+        assert!(app.world().get::<fade::FadedIn>(chunk).is_some());
+        assert!(app.world().get::<Fade>(alone).is_none());
+        assert!(app.world().get::<fade::FadedIn>(alone).is_some());
     }
 }

@@ -560,7 +560,7 @@ mod tests {
         .init_asset::<VoxelMaterial>()
         .init_asset::<ShaderBuffer>();
         let mut materials = app.world_mut().resource_mut::<Assets<VoxelMaterial>>();
-        let mut add = |alpha_mode| {
+        let mut add = |alpha_mode, fading| {
             materials.add(VoxelMaterial {
                 blocks: Handle::default(),
                 lighting: default(),
@@ -568,19 +568,27 @@ mod tests {
                 faces: Handle::default(),
                 reach: Handle::default(),
                 alpha_mode,
+                fading,
             })
         };
+        let modes = [
+            AlphaMode::Opaque,
+            AlphaMode::AlphaToCoverage,
+            AlphaMode::Blend,
+        ];
         let block = BlockMaterial {
-            cutout: add(AlphaMode::AlphaToCoverage),
-            translucent: add(AlphaMode::Blend),
-            ..BlockMaterial::unloaded(add(AlphaMode::Opaque))
+            cutout: add(modes[1], false),
+            translucent: add(modes[2], false),
+            fading: modes.map(|mode| add(mode, true)),
+            ..BlockMaterial::unloaded(add(modes[0], false))
         };
         app.insert_resource(block);
         app
     }
 
-    /// The chunk materials' lighting: the same in all three (opaque,
-    /// cut-out and translucent), so see-through blocks are lit alike.
+    /// The chunk materials' lighting: the same in all of them (opaque,
+    /// cut-out and translucent, and their fading copies), so see-through
+    /// and fading blocks are lit alike.
     fn lighting(app: &App) -> LightingUniform {
         let block = app.world().resource::<BlockMaterial>();
         let materials = app.world().resource::<Assets<VoxelMaterial>>();
