@@ -309,7 +309,9 @@ fn every_scenario_parses_and_fills_with_real_blocks() {
                     check(fill_block(content, &block).map(drop))
                 }
                 ServerCommand::Pour { fluid, .. } => check(fill_state(content, &fluid).map(drop)),
-                ServerCommand::Hotbar { item, .. } => check(item_state(content, &item).map(drop)),
+                ServerCommand::Hotbar { item, .. } if item != "none" => {
+                    check(item_state(content, &item).map(drop))
+                }
                 ServerCommand::Give { item, fluid, .. } => {
                     check(item_state(content, &item).map(drop));
                     if let Some((fluid, _)) = fluid {
