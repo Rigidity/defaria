@@ -754,3 +754,34 @@ fn items_teach_hidden_recipes() {
         "{warnings:?}"
     );
 }
+
+/// The base game's furnace smelts a lump of each metal's ore into its ingot.
+#[test]
+fn the_base_game_smelts_ore_into_ingots() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    for metal in ["defaria:copper", "defaria:gold", "defaria:iron"] {
+        let recipe = content
+            .recipe(&format!("defaria:smelt_ore_lump[metal={metal}]"))
+            .unwrap();
+        let lump = |metal: &str| item(&content, "defaria:ore_lump", &[("metal", metal)]);
+        assert!(recipe.inputs[0].takes(lump(metal)));
+        assert!(!recipe.inputs[0].takes(lump(if metal == "defaria:iron" {
+            "defaria:gold"
+        } else {
+            "defaria:iron"
+        })));
+        assert_eq!(
+            recipe.outputs,
+            [RecipeOutput::Item(ItemOutput::exactly(
+                item(&content, "defaria:ingot", &[("metal", metal)]),
+                1
+            ))]
+        );
+    }
+    assert!(
+        content
+            .recipe("defaria:smelt_ore_lump[metal=defaria:coal]")
+            .is_none()
+    );
+}

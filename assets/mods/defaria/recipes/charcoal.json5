@@ -1,8 +1,8 @@
-// A log of any wood smelts into charcoal: ten seconds of a furnace's
-// burning (500 W).
+// Two logs of any wood smelt into three lumps of charcoal: sixteen
+// seconds of a furnace's burning (500 W).
 {
   tags: ["smelting"],
-  inputs: [{ item: "log" }, { energy: 5000 }],
-  outputs: [{ item: "charcoal" }],
-  time: 10,
+  inputs: [{ item: "log", count: 2 }, { energy: 8000 }],
+  outputs: [{ item: "charcoal", count: 3 }],
+  time: 16,
 }

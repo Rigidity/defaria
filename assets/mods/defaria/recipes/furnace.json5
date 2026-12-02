@@ -1,7 +1,9 @@
-// A furnace from eight stones of any rock, by hand.
+// A furnace from six stones of any rock around a log to start its fire,
+// by hand. (Tier 1's counts are Defaria's own; the content pass may
+// change them.)
 {
   tags: ["hand"],
-  inputs: [{ item: "stone", count: 8 }],
+  inputs: [{ item: "stone", count: 6 }, { item: "log" }],
   outputs: [{ item: "furnace" }],
-  time: 2,
+  time: 3,
 }

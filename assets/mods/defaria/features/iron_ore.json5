@@ -1,0 +1,7 @@
+// PLACEHOLDER for the content pass. Iron: clusters of 5 to 12, deeper still. In plain rock only.
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "iron" } },
+  size: [5, 12],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

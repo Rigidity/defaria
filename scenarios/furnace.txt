@@ -1,7 +1,7 @@
 # The base game's furnace burning wood: four logs to smelt into charcoal,
-# and two logs to burn. Each burning log's fifteen seconds smelts one and
-# a half, so three come out as charcoal and the fourth waits for more
-# fuel ("Needs energy"). Its screen shows its input, fuel
+# two at a time, and two logs to burn. The two burning logs' thirty
+# seconds smelt the first pair into three charcoal in sixteen, and the
+# second pair waits for more fuel ("Needs energy"). Its screen shows its input, fuel
 # and output slots, the fuel burning, its progress and its energy.
 # Run: cargo headless scenarios/furnace.txt
 camera 48.5 82.5 47.5 0 -15         # in front of it, looking north

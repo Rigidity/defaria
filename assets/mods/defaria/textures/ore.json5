@@ -1,0 +1,8 @@
+// PLACEHOLDER for the content pass. Flecks of `$ore` in `$rock`: new-defaria's ore overlay over the rock
+// (see images/SOURCES.md).
+{
+  layers: [
+    { image: "stone", material: "$rock" },
+    { image: "ore_overlay", material: "$ore" },
+  ],
+}

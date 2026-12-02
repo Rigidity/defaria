@@ -1,16 +1,36 @@
-// Any rock. Each rock is its own item.
+// Any rock, with or without ore in it. Each rock is its own item, and
+// so is each ore in each rock (for building in creative).
 {
   name: "{rock}",
   properties: {
     rock: { materials: "#rock", default: "stone" },
+    // Ore in the rock, as veins in the terrain place it (PLACEHOLDER ores
+    // for the content pass). Its slabs and stairs are of the rock alone.
+    ore: { materials: "#ore", optional: true, shaped: false },
   },
   model: "cube",
   textures: { all: { texture: "stone", materials: { rock: "{rock}" } } },
-  hardness: { materials: { rock: 1 } },
+  variants: [
+    {
+      when: { ore: { not: "none" } },
+      name: "{rock} {ore} Ore",
+      textures: { all: { texture: "ore", materials: { rock: "{rock}", ore: "{ore}" } } },
+    },
+  ],
+  // Half rock, half ore: iron ore is harder to mine than plain stone.
+  hardness: { materials: { rock: 1, ore: 1 } },
   weight: { materials: { rock: 1 } },
   category: "natural",
   // Needs a pickaxe, of any level: by hand it's slow and gives nothing.
   tool: { kind: "pickaxe", level: 0 },
+  // Mined, plain rock gives itself; ore gives what's in it, not the rock:
+  // a lump of metal ore to smelt, or lumps of coal. An `#ore` that isn't
+  // a `#metal` needs a rule of its own here, or it gives nothing.
+  drops: [
+    { item: "stone", properties: { rock: "{rock}" }, when: { ore: "none" } },
+    { item: "ore_lump", properties: { metal: "{ore}" }, when: { ore: "#metal" } },
+    { item: "coal", count: [1, 2], when: { ore: "coal" } },
+  ],
   // Cut into slabs and stairs (`shapes/`).
   tags: ["cuttable"],
 }

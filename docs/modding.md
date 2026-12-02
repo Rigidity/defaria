@@ -3223,8 +3223,8 @@ What protects from a hazard (gear, worn or carried) isn't built yet.
 
 A mod changes another mod's definitions with patches:
 `patches/<mod>/<kind>/<name>.json5` changes `<mod>:<name>` in that
-kind's folder, so `patches/defaria/recipes/smelt_ore.json5` changes the
-base game's `defaria:smelt_ore` recipe:
+kind's folder, so `patches/defaria/recipes/smelt_ore_lump.json5` changes
+the base game's `defaria:smelt_ore_lump` recipe:
 
 ```json5
 // patches/defaria/materials/iron.json5: iron, harder and conducting less

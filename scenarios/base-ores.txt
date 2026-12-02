@@ -1,0 +1,31 @@
+# The base game's placeholder ores in the rock, on the walls of two rooms
+# dug out underground and lit by lights hung in them: one 20 to 30
+# blocks down, whose veins (coal's black flecks, copper's orange) are
+# wherever the seed put them, and one about 80 down, where veins are
+# rare enough that it shows a strip of each ore set in its far wall:
+# coal, copper, iron (pale gray) and gold (yellow), left to right.
+# Run: cargo headless scenarios/base-ores.txt
+camera 0.5 0 -8.5 0 -10             # the upper room, looking north at its wall
+settle
+fill -24 -6 -24 24 6 -6 air
+light -12 2 -16 15 15 15
+light 12 2 -16 15 15 15
+light 0 2 -10 15 15 15
+light 0 -3 -16 15 15 15
+wait 3
+screenshot target/scenarios/base-ores/upper.png
+wait 1
+light off
+camera 0.5 -60 -8.5 0 -10           # the lower room, looking north at its wall
+settle
+fill -24 -66 -24 24 -54 -6 air
+light -12 -58 -16 15 15 15
+light 12 -58 -16 15 15 15
+light 0 -58 -10 15 15 15
+light 0 -63 -16 15 15 15
+fill -7 -62 -24 -5 -57 -24 stone[ore=coal]
+fill -3 -62 -24 -1 -57 -24 stone[ore=copper]
+fill 1 -62 -24 3 -57 -24 stone[ore=iron]
+fill 5 -62 -24 7 -57 -24 stone[ore=gold]
+wait 3
+screenshot target/scenarios/base-ores/lower.png

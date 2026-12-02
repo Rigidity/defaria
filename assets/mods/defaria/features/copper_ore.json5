@@ -1,0 +1,7 @@
+// PLACEHOLDER for the content pass. Copper: clusters of 6 to 14, under the coal. In plain rock only.
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "copper" } },
+  size: [6, 14],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

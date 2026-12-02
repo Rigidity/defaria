@@ -1,0 +1,11 @@
+// PLACEHOLDER for the content pass: a stand-in ore and metal until the
+// designer decides the first planet's ores (#305). The palette is
+// new-defaria's iron, lightest last; the ore overlay shows its three
+// lightest shades as flecks in the rock.
+{
+  name: "Iron",
+  tags: ["metal", "ore"],
+  palette: ["#62625e", "#62625e", "#7c7b76", "#a09e97", "#bab7ae", "#ccc9c3", "#dedcd8", "#dedcd8"],
+  hardness: 3,
+  weight: 3,
+}

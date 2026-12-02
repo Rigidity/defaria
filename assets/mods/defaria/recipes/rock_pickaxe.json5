@@ -1,11 +1,11 @@
-// A pickaxe with a rock head on a stick handle, by hand: one for each
-// rock and wood.
+// A pickaxe with a rock head knapped from two stones, bound to a stick
+// handle, by hand: one for each rock and wood.
 {
   tags: ["hand"],
   materials: { rock: "#rock", wood: "#wood" },
   inputs: [
-    { item: "stone", when: { rock: "{rock}" }, count: 3 },
-    { item: "stick", when: { wood: "{wood}" }, count: 2 },
+    { item: "stone", when: { rock: "{rock}" }, count: 2 },
+    { item: "stick", when: { wood: "{wood}" } },
   ],
   outputs: [{ item: "pickaxe", properties: { head: "{rock}", handle: "{wood}" } }],
   time: 1,

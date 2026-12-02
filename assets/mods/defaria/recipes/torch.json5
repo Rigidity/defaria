@@ -1,6 +1,6 @@
 // Two torches from a stick of any wood and a bundle of leaves of any
-// wood, by hand: before there's charcoal, which makes four
-// (`charcoal_torch.json5`).
+// wood, by hand: before there's charcoal, which makes five from two
+// sticks (`charcoal_torch.json5`).
 {
   tags: ["hand"],
   inputs: [{ item: "stick" }, { item: "leaves" }],

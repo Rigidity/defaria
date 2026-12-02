@@ -1,0 +1,5 @@
+// PLACEHOLDER: a lump of ore's icon is the ore overlay's flecks alone, in the
+// metal's colors, until it has art of its own.
+{
+  layers: [{ image: "ore_overlay", material: "$metal" }],
+}

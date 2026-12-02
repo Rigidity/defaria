@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass. A lump of coal, mined out of the
+// rock: a fuel that burns longer than charcoal.
+{
+  name: "Coal",
+  description: "Burns for 60 seconds",
+  texture: "coal",
+  weight: 0.2,
+  category: "materials",
+  stats: { fuel: 60 },
+}
