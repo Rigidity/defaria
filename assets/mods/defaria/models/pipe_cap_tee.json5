@@ -2,7 +2,8 @@
 // position, the band running top to bottom (up and down) with a
 // branch to the right (west).
 // Its box is `pipe_core`'s.
-// Written by scripts/pipe-models.py; change it there.
+// A copy of the test mods' model, which scripts/pipe-models.py writes;
+// change it there and copy it again.
 {
   slots: { tee: null },
   occludes: [],

@@ -5,8 +5,9 @@
 // middle of the far side when it's joined that way. Joined toward what it
 // rests on, nothing more is drawn: the wire already touches it. A wire
 // joined to one resting on another side bends to meet it, by the parts
-// drawn by their neighbours (`next`): see scripts/wire-models.py, which
-// writes the models and this list of parts. You bump into a wire and aim
+// drawn by their neighbours (`next`): the models and this list of parts
+// are a copy of the test mods', which scripts/wire-models.py writes
+// (copy them again after running it). You bump into a wire and aim
 // at it as it's drawn, bends too; aimed at, a part is the wrench's for
 // the side its `when` joins.
 // Wires join wires (any conduit on the electric network), not pipes.

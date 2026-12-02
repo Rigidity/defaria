@@ -8,5 +8,6 @@
   hardness: 1.2,
   weight: 4,
   // Placeholder numbers, from the test mods' gold, for what's made of it.
-  stats: { conductivity: 0.7, throughput: 1.5, max_temperature: 1337 },
+  // As a tool head, placeholder numbers: fast but soft.
+  stats: { conductivity: 0.7, throughput: 1.5, max_temperature: 1337, tool_speed: 8, tool_level: 1, tool_durability: 80 },
 }

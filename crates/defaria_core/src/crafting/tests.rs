@@ -338,6 +338,7 @@ fn the_base_games_machines_are_made_from_ingots() {
             2,
         ),
         (one("defaria:stone"), 2),
+        (one("defaria:lamp"), 1),
     ]);
     for id in [
         "defaria:wire[metal=defaria:copper]",
@@ -346,6 +347,8 @@ fn the_base_games_machines_are_made_from_ingots() {
         "defaria:wrench[metal=defaria:iron,wood=defaria:oak]",
         "defaria:bucket",
         "defaria:metal_pickaxe[metal=defaria:iron,wood=defaria:oak]",
+        "defaria:metal_axe[metal=defaria:copper,wood=defaria:oak]",
+        "defaria:metal_shovel[metal=defaria:gold,wood=defaria:oak]",
         "defaria:rock_axe[rock=defaria:stone,wood=defaria:oak]",
         "defaria:rock_shovel[rock=defaria:stone,wood=defaria:oak]",
         "defaria:machine_casing",
@@ -365,12 +368,23 @@ fn the_base_games_machines_are_made_from_ingots() {
         "defaria:pump",
         "defaria:outlet",
         "defaria:tank",
+        "defaria:powered_lamp",
     ] {
         assert_eq!(
             craftable(&content, &carried, recipe(&content, id)),
             Craftable::WithIntermediates,
             "{id}"
         );
+    }
+    // Every tool head mends with its own rock or metal.
+    for id in [
+        "defaria:repair_rock_axe[rock=defaria:stone]",
+        "defaria:repair_rock_shovel[rock=defaria:stone]",
+        "defaria:repair_metal_pickaxe[metal=defaria:iron]",
+        "defaria:repair_metal_axe[metal=defaria:copper]",
+        "defaria:repair_metal_shovel[metal=defaria:gold]",
+    ] {
+        assert!(recipe(&content, id).repair.is_some(), "{id}");
     }
 }
 

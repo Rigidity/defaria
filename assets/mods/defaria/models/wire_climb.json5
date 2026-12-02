@@ -2,7 +2,8 @@
 // side: from the core along the floor to the north side, then up it
 // to the top, where the other's arm comes down the same side. Drawn
 // where that wire is (a part's `next`).
-// Written by scripts/wire-models.py; change it there.
+// A copy of the test mods' model, which scripts/wire-models.py writes;
+// change it there and copy it again.
 {
   slots: { wire: null },
   occludes: [],

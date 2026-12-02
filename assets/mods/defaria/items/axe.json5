@@ -24,9 +24,8 @@
     kind: "axe",
     speed: { materials: { head: 1 }, default: 2 },
     level: { materials: { head: 1 }, default: 0 },
-    // Its head's `tool_durability` blocks before it breaks; a head without
-    // one (copper, gold) 100.
-    durability: { materials: { head: 1 }, default: 100 },
+    // Its head's `tool_durability` blocks before it breaks.
+    durability: { materials: { head: 1 } },
   },
   category: "tools",
 }

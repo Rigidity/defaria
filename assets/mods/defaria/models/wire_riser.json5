@@ -1,7 +1,8 @@
 // A wire lying on the floor, joined up: from the top of its core
 // (`wire_core`) straight up to the middle of the block's top side.
 // Drawn unless the wire above rests across it (a part's `next`).
-// Written by scripts/wire-models.py; change it there.
+// A copy of the test mods' model, which scripts/wire-models.py writes;
+// change it there and copy it again.
 {
   slots: { wire: null },
   occludes: [],

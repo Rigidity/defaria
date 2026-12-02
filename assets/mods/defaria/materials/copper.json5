@@ -9,5 +9,6 @@
   weight: 3,
   // Placeholder numbers, from the test mods' copper, for what's made of
   // it: conducts best of the metals.
-  stats: { conductivity: 1, throughput: 1.25, max_temperature: 1358 },
+  // As a tool head, placeholder numbers between stone and iron.
+  stats: { conductivity: 1, throughput: 1.25, max_temperature: 1358, tool_speed: 5, tool_level: 1, tool_durability: 180 },
 }

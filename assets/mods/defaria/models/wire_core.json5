@@ -1,7 +1,8 @@
 // The middle of a wire lying on the floor: a box 4 pixels wide and 2
 // high in the middle of the bottom of the block. Turned to the side
 // the wire rests on by the block's parts.
-// Written by scripts/wire-models.py; change it there.
+// A copy of the test mods' model, which scripts/wire-models.py writes;
+// change it there and copy it again.
 {
   slots: { wire: null },
   occludes: [],

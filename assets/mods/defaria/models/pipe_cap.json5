@@ -2,7 +2,8 @@
 // east to west, as on an arm running that way, so an arm passing
 // it reads as one rod.
 // Its box is `pipe_core`'s.
-// Written by scripts/pipe-models.py; change it there.
+// A copy of the test mods' model, which scripts/pipe-models.py writes;
+// change it there and copy it again.
 {
   slots: { side: null },
   occludes: [],

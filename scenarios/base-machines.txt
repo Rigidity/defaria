@@ -2,7 +2,7 @@
 # generator burning logs powers an electric furnace down a copper wire,
 # with a battery and a solar panel on the same network. A crate feeds
 # the furnace lumps of iron ore through a tube. A pump draws from a
-# walled pool into a tank, and an outlet above the tank pours it out.
+# walled pool into a tank, and an outlet given water pours it out.
 # `network` reports what the energy and fluid networks hold, and
 # `inspect Slots` the furnace's ingots.
 # Run: cargo headless scenarios/base-machines.txt
@@ -22,14 +22,14 @@ fill 22 46 32 22 46 32 solar_panel
 # Items: a crate over the furnace, a tube between.
 fill 24 47 34 24 47 34 tube
 fill 24 48 34 24 48 34 crate
-# Fluid: a walled pool, a pump in its wall, pipes to a tank, an outlet.
+# Fluid: a walled pool, a pump in its wall, pipes to a tank; an outlet
+# on its own, given water.
 fill 35 46 23 41 47 29 stone
 fill 36 46 24 40 47 28 water
 fill 38 46 29 38 46 29 pump
 fill 38 46 30 38 46 32 pipe
 fill 38 47 32 38 47 32 tank
-fill 38 48 32 38 48 32 pipe
-fill 38 49 32 38 49 32 outlet[facing=south]
+fill 34 46 34 34 46 34 outlet[facing=south]
 fill 30 46 26 30 46 26 machine_casing
 fill 31 46 26 31 46 26 powered_lamp
 fill 30 46 27 31 46 27 wire                               # the lamp on the network
@@ -39,6 +39,7 @@ fill 25 46 30 25 46 31 wire
 wait 2
 put 24 46 30 fuel 8 log
 put 24 48 34 items 3 ore_lump[metal=iron]
+put 34 46 34 fluid 1 water
 wait 30
 screenshot target/scenarios/base-machines/0-running.png
 wait 1

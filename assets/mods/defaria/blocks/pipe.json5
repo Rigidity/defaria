@@ -7,8 +7,9 @@
 // next to and form one network. The middle cube's faces are drawn only on
 // the sides it isn't joined on: the band running along an arm that passes
 // them, or turning to each arm passing them where it bends, tees or
-// crosses, or the pipe's end. scripts/pipe-models.py writes the models
-// and this list of parts. Its layers are transparent around the pipe, so
+// crosses, or the pipe's end. The models and this list of parts are
+// a copy of the test mods', which scripts/pipe-models.py writes (copy
+// them again after running it). Its layers are transparent around the pipe, so
 // its faces are cut out.
 {
   name: "{metal} Pipe",

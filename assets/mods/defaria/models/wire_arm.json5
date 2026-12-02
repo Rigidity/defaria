@@ -1,7 +1,8 @@
 // A wire lying on the floor, from its core (`wire_core`) to the
 // north side, along the floor. It has no face against the core; its
 // end is hidden when the neighbour covers the north side.
-// Written by scripts/wire-models.py; change it there.
+// A copy of the test mods' model, which scripts/wire-models.py writes;
+// change it there and copy it again.
 {
   slots: { wire: null },
   occludes: [],

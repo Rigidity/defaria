@@ -1,7 +1,8 @@
 // The north face of a pipe's middle cube at a cross: `cross`, at its
 // own position, the band running to every edge.
 // Its box is `pipe_core`'s.
-// Written by scripts/pipe-models.py; change it there.
+// A copy of the test mods' model, which scripts/pipe-models.py writes;
+// change it there and copy it again.
 {
   slots: { cross: null },
   occludes: [],
