@@ -13,6 +13,7 @@
   hardness: 0.3,
   weight: 1,
   category: "lighting",
+  sounds: { break: "glass_break", place: "glass", hit: "glass", step: "stone_step" },
   machine: {
     ports: [
       { faces: ["up", "down", "north", "south", "east", "west"], network: "electric", role: "consume" },

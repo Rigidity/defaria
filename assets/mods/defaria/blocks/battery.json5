@@ -30,6 +30,7 @@
   hardness: 2,
   weight: 4,
   category: "machines",
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
   machine: {
     facing: "facing",
     ports: [{ faces: ["front", "back"], network: "electric", role: "store" }],

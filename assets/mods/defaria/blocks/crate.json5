@@ -7,6 +7,7 @@
   hardness: 1.5,
   weight: 3,
   category: "machines",
+  sounds: { break: "wood_break", place: "wood_place", hit: "wood_hit", step: "wood_step" },
   machine: {
     ports: [
       { faces: ["up"], network: "item", role: "input" },

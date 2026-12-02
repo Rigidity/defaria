@@ -22,6 +22,7 @@
   hardness: 2,
   weight: 3,
   category: "machines",
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
   // Blocks of fluid a second.
   machine: {
     facing: "facing",

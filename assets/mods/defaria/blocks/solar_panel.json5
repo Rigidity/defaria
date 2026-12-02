@@ -14,6 +14,7 @@
   hardness: 2,
   weight: 3,
   category: "machines",
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
   block_entity: { data: { made: 0, carry: 0 } },
   script: "solar_panel",
   machine: {
