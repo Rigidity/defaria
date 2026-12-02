@@ -32,6 +32,7 @@ mod biome;
 mod caves;
 mod density;
 mod far;
+pub mod pools;
 mod shape;
 mod spline;
 pub mod structures;
@@ -41,6 +42,7 @@ pub mod veins;
 use biome::Climate;
 use caves::{Carver, CaveNoise};
 use density::{Band, Density, Lattice};
+use pools::{PlacedPool, Ponds};
 use shape::{NEIGHBOURS, Sample, TerrainShape};
 use structures::{Placed, Settlements};
 use trees::{Forests, Part, Tree};
@@ -167,6 +169,7 @@ pub struct Terrain {
     forests: Option<Forests>,
     settlements: Option<Settlements>,
     lodes: Lodes,
+    ponds: Ponds,
     /// Chunk columns' ground, worked out lately.
     grounds: Cache<Ground>,
     /// Chunk columns' plans, worked out lately.
@@ -212,6 +215,7 @@ impl Terrain {
             settlements: (planet.structures.as_ref())
                 .map(|structures| Settlements::new(seed, structures.clone())),
             lodes: Lodes::new(seed, planet.veins.clone()),
+            ponds: Ponds::new(seed, planet.pools.clone()),
             density,
             carver,
             rock_line,
@@ -618,9 +622,18 @@ impl Terrain {
         self.plans.get_or_make(column, || {
             let ground = self.ground(column);
             let (min, max) = (ground.min(), ground.max());
+            // The pools any tree reaching in might stand in too, and those
+            // whose rims, a block outside them, reach in.
+            let reach = IVec2::splat(defaria_core::content::MAX_TREE_REACH.max(1));
+            let pools = self.pools_reaching(min - reach, max + reach);
+            let mut trees = self.reaching(min, max);
+            trees.retain(|tree| {
+                !(pools.iter()).any(|pool| pool.open && pool.covers(tree.root.x, tree.root.z))
+            });
             Plan {
                 structures: self.settled(min, max),
-                trees: self.reaching(min, max),
+                trees,
+                pools,
                 ground,
             }
         })
@@ -634,6 +647,34 @@ impl Terrain {
         }
         self.lodes
             .reaching(ground.min(), ground.max(), |x, z| self.top(x, z))
+    }
+
+    /// The pools reaching into the columns from `min` to `max`, both
+    /// included, in the order they're placed.
+    fn pools_reaching(&self, min: IVec2, max: IVec2) -> Vec<PlacedPool> {
+        if self.ponds.is_empty() {
+            return Vec::new();
+        }
+        let blocked = |low: IVec2, high: IVec2| {
+            (self.settled(low, high).iter()).any(|placed| {
+                let (from, to) = (placed.min.xz(), placed.min.xz() + placed.size.xz() - 1);
+                from.cmple(high).all() && to.cmpge(low).all()
+            })
+        };
+        self.ponds.reaching(
+            min,
+            max,
+            |x, z| self.top(x, z),
+            self.blocks.sea.level,
+            blocked,
+        )
+    }
+
+    /// Every pool reaching into the columns from `min` to `max`, both
+    /// included, in the order they're placed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pools(&self, min: IVec2, max: IVec2) -> Vec<PlacedPool> {
+        self.pools_reaching(min, max)
     }
 
     /// Below the result's `full_below`, every chunk of the chunk column
@@ -672,6 +713,7 @@ impl Terrain {
         if origin.y + size <= self.span_of(&plan).full_below {
             let mut chunk = Chunk::filled(self.blocks.ground.rock);
             self.put_veins(&mut chunk, &plan.ground, origin);
+            self.put_pools(&mut chunk, &plan, origin);
             return chunk;
         }
         if origin.y > plan.empty_above(&self.blocks) {
@@ -699,6 +741,9 @@ impl Terrain {
         // Veins in what they replace, before the trees, which never go
         // into the ground anyway.
         self.put_veins(&mut chunk, &plan.ground, origin);
+        // Pools in the ground and its veins, before the trees, which
+        // stand clear of them.
+        self.put_pools(&mut chunk, &plan, origin);
         for tree in &plan.trees {
             for &(pos, part) in &tree.parts {
                 let local = pos - origin;
@@ -755,6 +800,65 @@ impl Terrain {
                     && kind.replaces(chunk.at(local))
                 {
                     chunk.set_at(local, kind.block);
+                }
+            }
+        }
+    }
+}
+
+impl Terrain {
+    /// Puts the pools of `plan` reaching into the chunk at `origin` in it,
+    /// and closes them: a voxel beside one that would let its fluid out
+    /// (one with a fluid, or one beside or under its fluid, or over it
+    /// below its surface, that isn't the ground) becomes its rim.
+    fn put_pools(&self, chunk: &mut Chunk, plan: &Plan, origin: IVec3) {
+        let size = CHUNK_SIZE as i32;
+        let local = |pos: IVec3| {
+            let local = pos - origin;
+            (plan.ground.inside(pos.x, pos.z) && (0..size).contains(&local.y)).then_some(local)
+        };
+        const SIDES: [IVec3; 6] = [
+            IVec3::X,
+            IVec3::NEG_X,
+            IVec3::Z,
+            IVec3::NEG_Z,
+            IVec3::NEG_Y,
+            IVec3::Y,
+        ];
+        for pool in &plan.pools {
+            let kind = &self.ponds.pools()[pool.kind].pool;
+            for &pos in &pool.air {
+                if let Some(at) = local(pos) {
+                    chunk.set_at(at, BlockState::AIR);
+                    chunk.set_fluid_at(at, None, 0);
+                }
+            }
+            for &pos in &pool.fluid {
+                if let Some(at) = local(pos) {
+                    chunk.set_at(at, BlockState::AIR);
+                    chunk.fill_fluid_at(at, kind.fluid);
+                }
+            }
+            for (&pos, is_fluid) in (pool.fluid.iter().map(|pos| (pos, true)))
+                .chain(pool.air.iter().map(|pos| (pos, false)))
+            {
+                for side in SIDES {
+                    let next = pos + side;
+                    if pool.contains(next) {
+                        continue;
+                    }
+                    let Some(at) = local(next) else {
+                        continue;
+                    };
+                    // Over its fluid, below its surface, the fluid would
+                    // rise to level with the rest.
+                    let holds = side != IVec3::Y || pos.y < pool.surface;
+                    let open = chunk.fluid_at(at).is_some()
+                        || (is_fluid && holds && self.blocks.rank(chunk.at(at)) < 3);
+                    if open {
+                        chunk.set_at(at, kind.rim);
+                        chunk.set_fluid_at(at, None, 0);
+                    }
                 }
             }
         }
@@ -847,8 +951,10 @@ struct Plan {
     ground: Arc<Ground>,
     /// The structures reaching in.
     structures: Vec<Placed>,
-    /// The trees reaching in.
+    /// The trees reaching in, but those that would stand in a pool.
     trees: Vec<Tree>,
+    /// The pools reaching in.
+    pools: Vec<PlacedPool>,
 }
 
 impl Plan {
@@ -861,8 +967,15 @@ impl Plan {
             .min()
             .unwrap_or(0);
         let deepest = self.structures.iter().map(Placed::bottom).min();
+        // A pool sunk into the top is open to the sky down to its floor.
+        let basin = (self.pools.iter())
+            .filter(|pool| pool.open)
+            .flat_map(|pool| pool.fluid.iter().map(|pos| pos.y - 1))
+            .min();
         // Solid at the floor and below, so rock `depth` under it.
-        (floor - blocks.deepest).min(deepest.unwrap_or(i32::MAX))
+        (floor - blocks.deepest)
+            .min(deepest.unwrap_or(i32::MAX))
+            .min(basin.unwrap_or(i32::MAX))
     }
 
     /// Chunks wholly below this have no caves.
@@ -880,11 +993,14 @@ impl Plan {
     }
 
     /// The highest anything stands: the columns (the cover can stand on
-    /// the highest, at its top), trees and structures.
+    /// the highest, at its top), trees, structures and pools, whose rims
+    /// may stand beside their fluid over lower ground.
     fn top(&self) -> i32 {
+        let pools = (self.pools.iter()).flat_map(|pool| pool.fluid.iter().map(|pos| pos.y + 1));
         (self.ground.columns.iter().map(|c| c.top))
             .chain(self.trees.iter().map(Tree::top))
             .chain(self.structures.iter().map(Placed::top))
+            .chain(pools)
             .max()
             .unwrap_or(0)
     }
@@ -1874,6 +1990,119 @@ mod tests {
             coal > iron && iron > copper && copper > 2.0 * gold && gold > 0.0002,
             "{named:?}: {density:?}"
         );
+    }
+
+    /// The base game's placeholder pools are there, each kind, but none
+    /// near the start, where new players are put.
+    #[test]
+    fn the_base_game_has_its_pools() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        assert!(base.errors.is_empty(), "{:#?}", base.errors);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let pools = terrain.pools(IVec2::splat(-768), IVec2::splat(767));
+        let kinds = terrain.ponds.pools();
+        let mut of_kind = vec![0; kinds.len()];
+        for pool in &pools {
+            of_kind[pool.kind] += 1;
+            assert_eq!(pool.open, kinds[pool.kind].depth.is_none());
+            let clearing = kinds[pool.kind].clearing;
+            for pos in pool.fluid.iter().chain(&pool.air) {
+                assert!(pos.xz().as_vec2().length() > clearing as f32, "{pos}");
+            }
+        }
+        assert!(of_kind.iter().all(|&n| n > 0), "{of_kind:?}");
+    }
+
+    /// Pools are whole across chunk borders and closed: every chunk a
+    /// pool reaches works out its share alone, its fluid is the pool's,
+    /// and beside or under it is only more of it or the ground (no air,
+    /// plant or other fluid), over it below its surface the same, and no
+    /// other fluid touches its air either, so nothing flows when it loads.
+    /// Pools sunk into the top are open to the sky over their basins,
+    /// pockets closed over, some with air, and no tree stands in a basin.
+    #[test]
+    fn pools_are_closed_and_whole_across_chunk_borders() {
+        let counts = assert_pools_closed(&showcase("fixture:pools"), fixture(), 192);
+        let (open, pockets, gaps, split) = counts;
+        assert!(
+            open >= 5 && pockets >= 20 && gaps >= 5 && split >= 5,
+            "{counts:?}: open, pockets, pockets with air, split"
+        );
+    }
+
+    /// The base game's pools are closed, lava and oil both, as
+    /// [`pools_are_closed_and_whole_across_chunk_borders`] checks.
+    #[test]
+    fn the_base_game_pools_are_closed() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let (open, pockets, _, _) = assert_pools_closed(&terrain, &base, 512);
+        assert!(open >= 2 && pockets >= 30, "{open} open, {pockets} pockets");
+    }
+
+    /// Checks every pool within `reach` of the start is closed (see
+    /// [`pools_are_closed_and_whole_across_chunk_borders`]), and counts
+    /// those open to the sky, the pockets, the pockets with air and those
+    /// split across chunks.
+    fn assert_pools_closed(
+        terrain: &Terrain,
+        content: &defaria_core::content::Content,
+        reach: i32,
+    ) -> (u32, u32, u32, u32) {
+        let mut at = generated(terrain);
+        let pools = terrain.pools(IVec2::splat(-reach), IVec2::splat(reach - 1));
+        let (mut open, mut pockets, mut gaps, mut split) = (0, 0, 0, 0);
+        let sides = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y];
+        let dry = |state: BlockState| content.state(state).fluid.is_none();
+        for pool in &pools {
+            let own = terrain.ponds.pools()[pool.kind].pool.fluid;
+            assert!(!pool.fluid.is_empty(), "{:?}", pool.middle);
+            let chunks: HashSet<_> = (pool.fluid.iter())
+                .map(|&pos| ChunkCoord::split(pos).0)
+                .collect();
+            split += (chunks.len() > 1) as u32;
+            if pool.open {
+                open += 1;
+            } else {
+                pockets += 1;
+                gaps += !pool.air.is_empty() as u32;
+            }
+            let solid = |state: BlockState| terrain.blocks.rank(state) == 3 && dry(state);
+            for &pos in &pool.fluid {
+                assert_eq!(at(pos), own, "{pos} of the pool at {}", pool.middle);
+                for side in sides {
+                    let next = at(pos + side);
+                    assert!(
+                        next == own || solid(next),
+                        "{next:?} beside the fluid at {pos}"
+                    );
+                    if next != own {
+                        assert!(!pool.contains(pos + side), "{pos}");
+                    }
+                }
+                // Air only over its surface: lower, the fluid would rise
+                // into it to level with the rest.
+                let over = at(pos + IVec3::Y);
+                assert!(
+                    over == own || over.is_air() && pos.y == pool.surface || solid(over),
+                    "{over:?} over the fluid at {pos}, under the surface at {}",
+                    pool.surface
+                );
+            }
+            for &pos in &pool.air {
+                let here = at(pos);
+                assert!(
+                    here.is_air() || terrain.blocks.is_leaves(here),
+                    "{here:?} in the air of the pool at {}",
+                    pool.middle
+                );
+                for side in sides.into_iter().chain([IVec3::Y]) {
+                    let next = at(pos + side);
+                    assert!(next == own || dry(next), "{pos}");
+                }
+            }
+        }
+        (open, pockets, gaps, split)
     }
 
     /// A vein goes only where the ground is a block it replaces: one

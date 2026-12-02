@@ -2,11 +2,12 @@
 //! terrain generator puts in a planet's world, which its planet file names
 //! (see "Features" in `docs/modding.md`): trees, which the server's
 //! `worldgen::trees` grows, structures, which `worldgen::structures`
-//! places, and veins, which `worldgen::veins` puts in the ground.
+//! places, veins, which `worldgen::veins` puts in the ground, and pools,
+//! which `worldgen::pools` sinks into it.
 
 use super::{
     BlockState, Content, block_state, matcher,
-    schema::{CrownDef, FeatureDef, StateDef, TopDef, TreeDef, VeinDef},
+    schema::{CrownDef, FeatureDef, PoolDef, StateDef, TopDef, TreeDef, VeinDef},
 };
 
 /// The most blocks a tree's leaves may reach sideways from its trunk.
@@ -20,6 +21,17 @@ pub const MAX_VEIN_SIZE: i32 = 64;
 /// The furthest a vein's blocks may be from where it starts, each way:
 /// a vein grows within the box this far around its start.
 pub const VEIN_REACH: i32 = 3;
+/// The furthest a pool's lobes may reach sideways from its middle, and
+/// how deep one may be.
+pub const MAX_POOL_SIZE: i32 = 8;
+/// The furthest a pool's voxels may be from its middle, each way
+/// sideways: a lobe's middle is within [`MAX_POOL_SIZE`] of it, and its
+/// edge within that again. Each chunk looks for pools this far around it.
+pub const POOL_REACH: i32 = 2 * MAX_POOL_SIZE;
+/// The most lobes a pool may have.
+pub const MAX_POOL_LOBES: i32 = 6;
+/// The most air a pocket may keep over its fluid.
+pub const MAX_POOL_GAP: i32 = 8;
 
 /// A feature, baked.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +41,26 @@ pub enum Feature {
     Block(BlockState),
     Structure(StructureFeature),
     Vein(Vein),
+    Pool(Pool),
+}
+
+/// A pool feature: a body of fluid in the ground, its open sides closed
+/// with `rim`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pool {
+    pub id: String,
+    /// The fluid, a fluid block's state.
+    pub fluid: BlockState,
+    /// How far each lobe reaches sideways: 1 to [`MAX_POOL_SIZE`].
+    pub size: (i32, i32),
+    /// How deep each lobe is: 1 to [`MAX_POOL_SIZE`].
+    pub depth: (i32, i32),
+    /// How many lobes: 1 to [`MAX_POOL_LOBES`].
+    pub lobes: (i32, i32),
+    /// The air a pocket keeps over its fluid: 0 to [`MAX_POOL_GAP`].
+    pub gap: (i32, i32),
+    /// What closes it where the ground beside it isn't solid.
+    pub rim: BlockState,
 }
 
 /// A vein feature: a cluster of one block, in place of what it replaces.
@@ -161,7 +193,45 @@ pub fn bake_feature(
             }))
         }
         FeatureDef::Vein(def) => bake_vein(id, def, namespace, content).map(Feature::Vein),
+        FeatureDef::Pool(def) => bake_pool(id, def, namespace, content).map(Feature::Pool),
     }
+}
+
+fn bake_pool(id: &str, def: &PoolDef, namespace: &str, content: &Content) -> Result<Pool, String> {
+    let state = |field: &str, def: &StateDef| {
+        block_state(&def.block, &def.properties, namespace, content)
+            .map_err(|error| format!("`{field}`: {error}"))
+    };
+    let fluid = state("fluid", &def.fluid)?;
+    if content.state(fluid).fluid.is_none() {
+        return Err(format!(
+            "`fluid`: block `{}` isn't a fluid",
+            content.block_of(fluid).id
+        ));
+    }
+    let rim = state("rim", &def.rim)?;
+    if rim.is_air() || content.state(rim).fluid.is_some() {
+        return Err(format!(
+            "`rim`: `{}` doesn't close a pool: it's air or a fluid",
+            content.block_of(rim).id
+        ));
+    }
+    let numbers = |n: [u32; 2]| n.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
+    let size = range(numbers(def.size), 1, MAX_POOL_SIZE).map_err(|e| format!("`size` {e}"))?;
+    let depth = range(numbers(def.depth), 1, MAX_POOL_SIZE).map_err(|e| format!("`depth` {e}"))?;
+    let lobes = range(numbers(def.lobes.unwrap_or([1, 3])), 1, MAX_POOL_LOBES)
+        .map_err(|e| format!("`lobes` {e}"))?;
+    let gap = range(numbers(def.gap.unwrap_or([0, 0])), 0, MAX_POOL_GAP)
+        .map_err(|e| format!("`gap` {e}"))?;
+    Ok(Pool {
+        id: id.into(),
+        fluid,
+        size,
+        depth,
+        lobes,
+        gap,
+        rim,
+    })
 }
 
 fn bake_vein(id: &str, def: &VeinDef, namespace: &str, content: &Content) -> Result<Vein, String> {

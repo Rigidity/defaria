@@ -1,0 +1,8 @@
+// PLACEHOLDER: oil, until it has art of its own, is water's rippling
+// image (a strip of 16 frames) in oil's colours, slowed: a quarter of a
+// second a frame, and where it flows it creeps along at a third of a
+// block a second.
+{
+  layers: [{ image: "water", material: "oil" }],
+  animation: { frame_time: 0.25, blend: true, scroll: 0.3 },
+}

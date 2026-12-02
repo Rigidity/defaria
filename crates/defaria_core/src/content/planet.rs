@@ -12,12 +12,12 @@ use bevy::prelude::*;
 use super::{
     BlockState, Content, block_state,
     climate::{Climate, bake_climate},
-    feature::{Feature, StructureFeature, Tree, Vein},
+    feature::{Feature, Pool, StructureFeature, Tree, Vein},
     qualify,
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
-        LandDef, MassesDef, PlacementDef, PlanetBiomesDef, PlanetDef, RingDef, ShapeDef, StateDef,
-        StructuresPlacementDef, SurfaceDef,
+        LandDef, MassesDef, PlacementDef, PlanetBiomesDef, PlanetDef, PoolsPlacementDef, RingDef,
+        ShapeDef, StateDef, StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
@@ -89,6 +89,8 @@ pub struct Planet {
     pub veins: Vec<Veins>,
     /// Its biomes; none, the planet's ground and shape everywhere.
     pub biomes: Option<Biomes>,
+    /// Its `pools` placements, in the order it lists them.
+    pub pools: Vec<Pools>,
     /// How its air, temperature and the like change survival players'
     /// stats, by where they are.
     pub atmosphere: Vec<super::hazard::Atmosphere>,
@@ -165,6 +167,23 @@ pub struct Veins {
     /// How many in each cell: the whole number, and one more in this
     /// many thousandths of them.
     pub count: (u32, u64),
+}
+
+/// Where a planet's pools of one kind are: in square columns of cells
+/// `cell` blocks across, `count` in each, sunk into the top of the
+/// ground or `depth` under it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pools {
+    pub pool: Pool,
+    /// How far under the top of the ground their middles are, from the
+    /// first to the second; `None` for pools sunk into the top.
+    pub depth: Option<(i32, i32)>,
+    pub cell: i32,
+    /// How many in each cell: the whole number, and one more in this
+    /// many thousandths of them.
+    pub count: (u32, u64),
+    /// None within this many blocks of the world's start, sideways.
+    pub clearing: i32,
 }
 
 /// Where a planet's structures stand: in square cells `cell` blocks
@@ -474,6 +493,7 @@ pub fn bake_planet(
     let shape = bake_shape(&def.shape)?;
     let (mut cover, mut trees, mut structures) = (None, None, None);
     let mut veins = Vec::new();
+    let mut pools = Vec::new();
     for (i, placed) in def.features.iter().enumerate() {
         let at = |error: String| format!("`features` {}: {error}", i + 1);
         match &placed.placement {
@@ -524,6 +544,9 @@ pub fn bake_planet(
             }
             PlacementDef::Depth(placement) => {
                 veins.push(bake_veins(&placed.feature, placement, namespace, content).map_err(at)?);
+            }
+            PlacementDef::Pools(placement) => {
+                pools.push(bake_pools(&placed.feature, placement, namespace, content).map_err(at)?);
             }
         }
     }
@@ -582,6 +605,7 @@ pub fn bake_planet(
         structures,
         veins,
         biomes,
+        pools,
     })
 }
 
@@ -707,6 +731,78 @@ fn planet_biomes(
         climate,
         blend: def.blend,
         list,
+    })
+}
+
+/// The smallest and largest a cell pools are placed in may be, in
+/// blocks.
+pub const POOL_CELL: (i32, i32) = (16, 1024);
+/// The most pools a cell may have.
+pub const MAX_POOLS_PER_CELL: f32 = 16.0;
+
+/// A `pools` placement of a `pool` feature.
+fn bake_pools(
+    feature: &FeatureChoiceDef,
+    def: &PoolsPlacementDef,
+    namespace: &str,
+    content: &Content,
+) -> Result<Pools, String> {
+    let FeatureChoiceDef::One(feature) = feature else {
+        return Err("a `pools` placement places one feature".into());
+    };
+    let id = qualify(feature, namespace)?;
+    let pool = match content.feature(&id) {
+        Some(Feature::Pool(pool)) => pool.clone(),
+        Some(_) => {
+            return Err(format!(
+                "`{id}` isn't a `pool` feature, which a `pools` placement places"
+            ));
+        }
+        None => return Err(format!("no feature `{id}`")),
+    };
+    let depth = def
+        .depth
+        .map(|depth| {
+            let [low, high] = depth.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
+            if low > high {
+                return Err(format!(
+                    "`placement.depth` of {low} to {high}: the first is the shallowest"
+                ));
+            }
+            if high > MAX_VEIN_DEPTH {
+                return Err(format!(
+                    "`placement.depth` of {low} to {high}: it's within 0 to {MAX_VEIN_DEPTH}"
+                ));
+            }
+            Ok((low, high))
+        })
+        .transpose()?;
+    let cell = def.cell.min(POOL_CELL.1 as u32 + 1) as i32;
+    if !(POOL_CELL.0..=POOL_CELL.1).contains(&cell) {
+        return Err(format!(
+            "`placement.cell` of {}: it's {} to {}",
+            def.cell, POOL_CELL.0, POOL_CELL.1
+        ));
+    }
+    if !(0.0..=MAX_POOLS_PER_CELL).contains(&def.count) {
+        return Err(format!(
+            "`placement.count` of {}: it's 0 to {MAX_POOLS_PER_CELL}",
+            def.count
+        ));
+    }
+    if def.clearing > MAX_VEIN_DEPTH as u32 {
+        return Err(format!(
+            "`placement.clearing` of {}: it's 0 to {MAX_VEIN_DEPTH}",
+            def.clearing
+        ));
+    }
+    let whole = def.count.floor();
+    Ok(Pools {
+        pool,
+        depth,
+        cell,
+        count: (whole as u32, ((def.count - whole) * 1000.0).round() as u64),
+        clearing: def.clearing as i32,
     })
 }
 
@@ -1285,6 +1381,122 @@ mod tests {
             (
                 vein("[1, 2]", r#"["fixture:stone", "fixture:water"]"#),
                 "`replaces` matches `fixture:water`: a vein goes only into blocks, not air or fluids",
+            ),
+        ] {
+            let content = Content::from_mods(test_mods(&[("features/mine.json5", &text)]));
+            assert!(
+                content.errors.iter().any(|e| e.contains(error)),
+                "{text}: {:#?}",
+                content.errors
+            );
+            assert!(content.feature("test:mine").is_none());
+        }
+    }
+
+    #[test]
+    fn a_bad_pools_placement_fails_naming_what_is_wrong() {
+        let placed = |feature: &str, placement: &str| {
+            format!(r#"[{{ feature: "{feature}", placement: {{ type: "pools", {placement} }} }}]"#)
+        };
+        let ok = "cell: 32, count: 1";
+        for (features, error) in [
+            (
+                placed("fixture:iron_ore", ok),
+                "`features` 1: `fixture:iron_ore` isn't a `pool` feature, which a `pools` placement places",
+            ),
+            (
+                placed("fixture:nothing", ok),
+                "`features` 1: no feature `fixture:nothing`",
+            ),
+            (
+                placed("fixture:lava_pocket", "depth: [8, 4], cell: 32, count: 1"),
+                "`features` 1: `placement.depth` of 8 to 4: the first is the shallowest",
+            ),
+            (
+                placed(
+                    "fixture:lava_pocket",
+                    "depth: [0, 5000], cell: 32, count: 1",
+                ),
+                "`features` 1: `placement.depth` of 0 to 5000: it's within 0 to 4096",
+            ),
+            (
+                placed("fixture:lava_pool", "cell: 8, count: 1"),
+                "`features` 1: `placement.cell` of 8: it's 16 to 1024",
+            ),
+            (
+                placed("fixture:lava_pool", "cell: 32, count: 17"),
+                "`features` 1: `placement.count` of 17: it's 0 to 16",
+            ),
+            (
+                placed("fixture:lava_pool", "cell: 32, count: 1, clearing: 5000"),
+                "`features` 1: `placement.clearing` of 5000: it's 0 to 4096",
+            ),
+        ] {
+            let content = load(&planet_with_features(&features));
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{features}: {:#?}",
+                content.errors
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_pool_fails_naming_what_is_wrong() {
+        let pool = |fluid: &str, rim: &str, numbers: &str| {
+            format!(
+                r#"{{ type: "pool", fluid: {{ block: "{fluid}" }}, rim: {{ block: "{rim}" }}, {numbers} }}"#
+            )
+        };
+        let ok = "size: [2, 4], depth: [1, 3]";
+        for (text, error) in [
+            (
+                pool("fixture:stone", "fixture:stone", ok),
+                "`fluid`: block `fixture:stone` isn't a fluid",
+            ),
+            (
+                pool("fixture:lava", "fixture:water", ok),
+                "`rim`: `fixture:water` doesn't close a pool: it's air or a fluid",
+            ),
+            (
+                pool(
+                    "fixture:lava",
+                    "fixture:stone",
+                    "size: [0, 4], depth: [1, 3]",
+                ),
+                "`size` of 0 to 4: it's within 1 to 8",
+            ),
+            (
+                pool(
+                    "fixture:lava",
+                    "fixture:stone",
+                    "size: [2, 4], depth: [3, 1]",
+                ),
+                "`depth` of 3 to 1: the first is the lowest",
+            ),
+            (
+                pool(
+                    "fixture:lava",
+                    "fixture:stone",
+                    "size: [2, 4], depth: [1, 9]",
+                ),
+                "`depth` of 1 to 9: it's within 1 to 8",
+            ),
+            (
+                pool(
+                    "fixture:lava",
+                    "fixture:stone",
+                    "size: [2, 4], depth: [1, 3], lobes: [1, 7]",
+                ),
+                "`lobes` of 1 to 7: it's within 1 to 6",
+            ),
+            (
+                pool(
+                    "fixture:lava",
+                    "fixture:stone",
+                    "size: [2, 4], depth: [1, 3], gap: [0, 9]",
+                ),
+                "`gap` of 0 to 9: it's within 0 to 8",
             ),
         ] {
             let content = Content::from_mods(test_mods(&[("features/mine.json5", &text)]));

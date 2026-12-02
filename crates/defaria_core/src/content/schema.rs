@@ -1622,6 +1622,32 @@ pub enum PlacementDef {
     /// Within a range of depths under the ground, a number in each cell
     /// of a grid: `vein` features.
     Depth(DepthPlacementDef),
+    /// A number in each cell of a grid, sunk into the ground's top or
+    /// within a range of depths under it: `pool` features.
+    Pools(PoolsPlacementDef),
+}
+
+/// A `pools` placement: the world is split into square columns of
+/// cells, each with `count` of the feature, sunk into the top of the
+/// ground, or with `depth` that far under it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PoolsPlacementDef {
+    /// How far under the top of the ground its middle is, in blocks, from
+    /// the first to the second: a pocket in the ground, closed over.
+    /// Left out, it's a pool sunk into the top, open to the sky. At most
+    /// 4096.
+    #[serde(default)]
+    pub depth: Option<[u32; 2]>,
+    /// The cells' size, in blocks across: 16 to 1024.
+    pub cell: u32,
+    /// How many in each cell, 0 to 16: the whole number in every one,
+    /// and one more in a share of them, the fraction.
+    pub count: f32,
+    /// None within this many blocks of the world's start (`x` and `z`
+    /// 0), where new players are put, sideways: 0 to 4096. Left out, 0.
+    #[serde(default)]
+    pub clearing: u32,
 }
 
 /// A `depth` placement: the world is split into square columns of
@@ -2193,6 +2219,36 @@ pub enum FeatureDef {
     Block(StateDef),
     Structure(StructureFeatureDef),
     Vein(VeinDef),
+    Pool(PoolDef),
+}
+
+/// A feature that puts a body of a fluid in the ground, still, its open
+/// sides closed with a block: a pool sunk into the top, or a pocket
+/// under it. A `pools` placement places it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PoolDef {
+    /// The fluid it holds: a fluid block.
+    pub fluid: StateDef,
+    /// How far each of its lobes reaches sideways from its middle, in
+    /// blocks: from the first to the second, 1 to 8.
+    pub size: [u32; 2],
+    /// How deep each lobe is, in blocks: from the first to the second, 1
+    /// to 8.
+    pub depth: [u32; 2],
+    /// How many lobes, overlapping, it's made of: from the first to the
+    /// second, 1 to 6. Left out, 1 to 3.
+    #[serde(default)]
+    pub lobes: Option<[u32; 2]>,
+    /// How many blocks of air a pocket under the ground keeps over its
+    /// fluid: from the first to the second, 0 to 8. Left out, none. A
+    /// pool sunk into the top is open above.
+    #[serde(default)]
+    pub gap: Option<[u32; 2]>,
+    /// What closes its sides and floor where the ground beside it isn't
+    /// solid (a cave, air on a slope, other fluid): a block that isn't a
+    /// fluid or air.
+    pub rim: StateDef,
 }
 
 /// A feature that puts a cluster of one block in the ground, in place

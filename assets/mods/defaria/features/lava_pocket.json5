@@ -1,0 +1,12 @@
+// PLACEHOLDER for the content pass. A pocket of lava deep in the rock,
+// with up to two blocks of air over it, closed with stone where a cave
+// would let it out.
+{
+  type: "pool",
+  fluid: { block: "lava" },
+  size: [2, 6],
+  depth: [2, 5],
+  lobes: [2, 4],
+  gap: [0, 2],
+  rim: { block: "stone" },
+}

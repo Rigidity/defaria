@@ -2198,4 +2198,56 @@ mod tests {
         }
         assert!(last.iter().sum::<u16>() < 72 * FLUID_STEPS, "it drained");
     }
+
+    /// Generated pools sit still: the pools planet's chunks around lava
+    /// pools sunk into the top and the pockets under them, loaded
+    /// together, leave nothing to flow, and hold as much lava, every voxel
+    /// of it full, for seconds after they load.
+    #[test]
+    fn generated_pools_sit_still() {
+        let planet = (fixture().planets.iter())
+            .find(|planet| planet.id == "fixture:pools")
+            .unwrap();
+        let terrain = crate::worldgen::Terrain::new(0x0DEF_A41A, planet);
+        let pools = terrain.pools(IVec2::new(-16, -16), IVec2::new(63, 63));
+        assert!(pools.iter().any(|pool| pool.open) && pools.iter().any(|pool| !pool.open));
+        let mut app = app();
+        let mut coords = Vec::new();
+        for x in -1..4 {
+            for y in -3..2 {
+                for z in -1..4 {
+                    let coord = IVec3::new(x, y, z);
+                    insert_chunk(&mut app, coord, terrain.chunk(ChunkCoord(coord)));
+                    coords.push(coord);
+                }
+            }
+        }
+        // How much lava, and in how many voxels that aren't full.
+        let lava = |app: &App| -> (u64, usize) {
+            let map = app.world().resource::<ChunkMap>();
+            let mut found = (0, 0);
+            for &coord in &coords {
+                let chunk = app
+                    .world()
+                    .get::<Chunk>(map.get(ChunkCoord(coord)).unwrap());
+                for (_, fluid) in chunk.unwrap().fluids() {
+                    if fluid.kind == block("lava") {
+                        found.0 += fluid.amount as u64;
+                        found.1 += (fluid.amount < FULL_FLUID) as usize;
+                    }
+                }
+            }
+            found
+        };
+        let before = lava(&app);
+        assert!(before.0 > 50 * FULL_FLUID as u64, "{before:?}");
+        assert_eq!(before.1, 0);
+        // A leak can start slowly, a pocket levelling into a cave over its
+        // edge: none, all the while.
+        for second in 1..=6 {
+            run(&mut app, 1.0);
+            let active = app.world().resource::<FluidStats>().active;
+            assert_eq!((active, lava(&app)), (0, before), "after {second} s");
+        }
+    }
 }

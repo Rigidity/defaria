@@ -1,0 +1,11 @@
+// PLACEHOLDER for the content pass. A pocket of oil in the rock, larger
+// than lava's and nearer the top, sometimes with a block of air over it.
+{
+  type: "pool",
+  fluid: { block: "oil" },
+  size: [3, 7],
+  depth: [3, 6],
+  lobes: [2, 5],
+  gap: [0, 1],
+  rim: { block: "stone" },
+}

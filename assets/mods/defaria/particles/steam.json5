@@ -1,0 +1,11 @@
+// A puff of steam that rises and fades: where lava and water react.
+{
+  count: 12,
+  colors: ["#f2f2f4", "#d9dce0", "#c4c8cc"],
+  spread: 0.35,
+  speed: 0.4,
+  lift: 1.5,
+  gravity: -1.0,
+  life: 1.6,
+  size: 0.35,
+}

@@ -112,8 +112,8 @@
       caverns: { scale: 80, squash: 2, octaves: 2, threshold: 0.6, below: 40 },
     },
   },
-  // What's placed on the land: ore in the rock, tufts of grass on its
-  // top, and trees.
+  // What's placed on the land: ore in the rock, pools of lava and oil,
+  // tufts of grass on its top, and trees.
   features: [
     // PLACEHOLDER ores for the content pass, in 16-block cells of
     // columns: coal near the top and densest (about 1 in 130 voxels of
@@ -123,6 +123,15 @@
     { feature: "copper_ore", placement: { type: "depth", depth: [10, 70], cell: 16, count: 4 } },
     { feature: "iron_ore", placement: { type: "depth", depth: [24, 110], cell: 16, count: 9 } },
     { feature: "gold_ore", placement: { type: "depth", depth: [60, 160], cell: 16, count: 5 } },
+    // PLACEHOLDER pools for the content pass, none within 96 blocks of
+    // the start: pockets of lava deep down, about one in each 96-block
+    // square, and now and then a small pool of it on the surface, about
+    // one in each 384-block square; pockets of oil nearer the top, and
+    // seeps of it on the surface a little more often than lava.
+    { feature: "lava_pocket", placement: { type: "pools", depth: [50, 150], cell: 96, count: 1, clearing: 96 } },
+    { feature: "lava_pool", placement: { type: "pools", cell: 384, count: 1, clearing: 96 } },
+    { feature: "oil_pocket", placement: { type: "pools", depth: [16, 80], cell: 96, count: 1.5, clearing: 96 } },
+    { feature: "oil_seep", placement: { type: "pools", cell: 256, count: 1, clearing: 96 } },
     // Tufts of grass on one column of the top in about twelve.
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
     {

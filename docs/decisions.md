@@ -4954,3 +4954,32 @@ factors and the height. Biomes with different features need #464.
 **When to revisit.** When the designer's biomes need more than the
 three factors, rock of their own, or softer borders.
 
+## Pools are closed with a rim, and only their chunks know they're there (2026-12-01)
+
+**Decision.** A generated pool of fluid (a `pool` feature, `worldgen::pools`)
+is made still by closing it: every voxel beside or under its fluid that
+isn't solid ground, and every voxel with another fluid touching it or its
+air, becomes the pool's `rim` block. Each chunk decides this for its own
+voxels from the pool's shape, which comes from the seed and its cell
+alone, so a pool split across chunks closes the same way in each. Pools
+that would come near an earlier one or a structure are left out rather
+than merged; a basin (a pool sunk into the top) is left out on a slope
+steeper than 4 blocks, or under the sea's level, and no tree grows in it.
+
+**What's wrong with it.** The rim shows: a pool by a cave or down a
+slope has a wall of stone where the ground fell away, rather than the
+ground shaped around it. Only a chunk's own generation knows about a
+basin: the surface tracker (`light::surface`) and distant land
+(`worldgen::far`) take the generator's tops, so an unloaded column over
+a basin is lit and drawn as if it were full until its chunks load
+(#450 covers features in distant land). Basins are a pool's lobes' lower
+halves cut to the lowest top over them, not shaped by the land's noise.
+The rim goes where the ground isn't solid by the generator's reckoning
+(air, the cover, another fluid): a mod's ground or vein block that
+leaves room for fluid (a porous gravel) counts as closed, and a pocket
+beside it would seep into it.
+
+**What would replace it.** Pools shaped with the land: the density
+noise hollowing a basin and the rim made of the ground around it (soil
+by the soil, rock under it), and the surface tracker and distant land
+asking the plan, pools and all, as they would for structures and trees.

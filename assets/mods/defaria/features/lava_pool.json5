@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass. A small pool of lava sunk into the
+// ground, closed with stone where the ground beside it falls away.
+{
+  type: "pool",
+  fluid: { block: "lava" },
+  size: [2, 4],
+  depth: [1, 3],
+  lobes: [1, 3],
+  rim: { block: "stone" },
+}

@@ -1,0 +1,26 @@
+# The base game's placeholder pools of lava and oil, still where the
+# terrain put them: a small lava pool sunk into a hillside, a seep of oil
+# by the shore, and from inside the air over a pocket of lava deep in the
+# rock. `fluids` after each view loads and again a while later shows the
+# same lava and oil, and around the lava pool nothing active (water by
+# the shore stirs near the seep with or without it).
+# Run: cargo headless scenarios/base-pools.txt
+camera -240.5 37 33.5 0 -50         # just south of the lava pool, under the trees, looking down
+settle
+fluids
+wait 300
+fluids
+screenshot target/scenarios/base-pools/lava-pool.png
+wait 1
+camera 151.5 19 176.5 0 -35         # south of the oil seep, looking north and down
+settle
+fluids
+wait 300
+fluids
+screenshot target/scenarios/base-pools/oil-seep.png
+wait 1
+camera 29.5 -65.4 127.5 -90 -30     # in the air over a pocket of lava, looking east
+settle
+wait 300
+fluids
+screenshot target/scenarios/base-pools/lava-pocket.png

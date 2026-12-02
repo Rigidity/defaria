@@ -1,0 +1,11 @@
+// A pocket of lava under the ground, with up to two blocks of air over
+// it.
+{
+  type: "pool",
+  fluid: { block: "lava" },
+  size: [2, 6],
+  depth: [2, 5],
+  lobes: [2, 4],
+  gap: [0, 2],
+  rim: { block: "stone" },
+}
