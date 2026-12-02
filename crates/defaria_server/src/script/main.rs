@@ -4,7 +4,7 @@
 //!
 //! - `on_player_joined(player)`, `on_player_left(player)` and
 //!   `on_player_died(player)`, `on_block_mined(block, player, old)` and
-//!   `on_quest_done(player, quest)`:
+//!   `on_quest_done(player, quest)` and `on_clue_found(player, clue)`:
 //!   queued as they happen ([`PendingMain`]) and run in `FixedUpdate`
 //!   with the block hooks, within a budget of their own as big as theirs
 //!   ([`HookSettings`]), the rest waiting for the next tick, oldest first.
@@ -30,6 +30,7 @@ use super::{
 };
 use crate::{
     chat::{ChatFilter, Said},
+    clue::ClueFound,
     mining::BlockMined,
     quest::{QuestDone, QuestSystems},
     server::Connection,
@@ -44,8 +45,8 @@ use defaria_core::{
     script::{
         Caller, ScriptRuntime,
         hook::{
-            ON_BLOCK_MINED, ON_CHAT, ON_DAMAGE, ON_PLAYER_DIED, ON_PLAYER_JOINED, ON_PLAYER_LEFT,
-            ON_QUEST_DONE,
+            ON_BLOCK_MINED, ON_CHAT, ON_CLUE_FOUND, ON_DAMAGE, ON_PLAYER_DIED, ON_PLAYER_JOINED,
+            ON_PLAYER_LEFT, ON_QUEST_DONE,
         },
     },
 };
@@ -59,11 +60,13 @@ pub(super) fn plugin(app: &mut App) {
         .add_message::<BlockMined>()
         .add_message::<PlayerDied>()
         .add_message::<QuestDone>()
+        .add_message::<ClueFound>()
         .add_observer(player_joined)
         .add_observer(player_left)
         .add_systems(Update, collect_mined.after(MiningSystems))
         .add_systems(Update, collect_deaths.after(StatSystems))
         .add_systems(Update, collect_quests_done.after(QuestSystems))
+        .add_systems(Update, collect_clues_found)
         .add_systems(
             FixedUpdate,
             run_main_hooks
@@ -98,6 +101,11 @@ enum MainEvent {
         player: PlayerView,
         /// Its id.
         quest: String,
+    },
+    ClueFound {
+        player: PlayerView,
+        /// Its id.
+        clue: String,
     },
 }
 
@@ -205,6 +213,27 @@ fn collect_quests_done(
     }
 }
 
+fn collect_clues_found(
+    mut found: MessageReader<ClueFound>,
+    players: Query<Body>,
+    content: Res<defaria_core::content::Content>,
+    runtime: Option<Res<ScriptRuntime>>,
+    mut pending: ResMut<PendingMain>,
+) {
+    for found in found.read() {
+        let (Ok((id, body, mode)), Some(clue)) =
+            (players.get(found.player), content.clues.get(found.clue))
+        else {
+            continue;
+        };
+        let event = MainEvent::ClueFound {
+            player: PlayerView::of(id, body, mode),
+            clue: clue.id.clone(),
+        };
+        pending.push(event, runtime.as_deref(), ON_CLUE_FOUND);
+    }
+}
+
 /// Calls the waiting mod-wide hooks, oldest first, until they've used
 /// [`HookSettings::steps_per_tick`] or [`HookSettings::time_per_tick`];
 /// the rest wait for the next tick.
@@ -247,6 +276,9 @@ fn run_main_hooks(
             MainEvent::QuestDone { player, quest } => {
                 (ON_QUEST_DONE, player, None, Some(quest.as_str()))
             }
+            MainEvent::ClueFound { player, clue } => {
+                (ON_CLUE_FOUND, player, None, Some(clue.as_str()))
+            }
         };
         let mains: Vec<String> = (runtime.mains_with_hook(hook).into_iter())
             .map(String::from)
@@ -261,7 +293,8 @@ fn run_main_hooks(
                 mined.map(|(pos, _)| pos),
                 |lua, content| {
                     // `(player)`, `(block, player, old)` for a block mined
-                    // or `(player, quest)` for a quest done.
+                    // or `(player, quest)` for a quest done, `(player,
+                    // clue)` for a clue found.
                     let mut args = MultiValue::new();
                     if let Some((pos, _)) = mined {
                         args.push_back(Value::UserData(handle(lua, pos, false)?));

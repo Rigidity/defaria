@@ -2658,6 +2658,44 @@ pub struct QuestDef {
     pub rewards: Vec<KitItemDef>,
 }
 
+/// `clues/<name>.json5`: something a player learns of the world's
+/// story, kept in their journal once found: a log, a note, what they
+/// made of a place. A script finds it for a player
+/// (`player:find_clue`), or reading a block or analysing an item does.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ClueDef {
+    /// What it's called in the journal.
+    pub title: String,
+    /// What it says in the journal.
+    #[serde(default)]
+    pub text: String,
+    /// The place or thread it's listed under in the journal. Default the
+    /// mod's name.
+    #[serde(default)]
+    pub thread: Option<String>,
+    /// The clues it leads to or follows from, as references: the journal
+    /// shows the links both ways, and those not found yet as unknown.
+    /// Default none.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "clues"))]
+    pub connects: Vec<String>,
+    /// The blocks reading finds it in: using (right click) one of those
+    /// this matcher matches finds it and opens the journal at it. Default
+    /// none. A block read can't also have a screen (a machine's, a
+    /// gravestone's); a block's script with `on_use` comes first.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub read: Option<MatcherDef>,
+    /// The items analysing finds it in: using (right click) one of those
+    /// this matcher matches, in hand, finds it, and keeps the item.
+    /// Default none. Like an item that `teaches`, such an item can't also
+    /// place a block, be eaten, or have a script or an action.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
+    pub analyse: Option<MatcherDef>,
+}
+
 /// One thing a quest asks for: exactly one of `have`, `make`, `place`,
 /// `reach` and `script`.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]

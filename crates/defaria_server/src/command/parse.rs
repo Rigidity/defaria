@@ -64,6 +64,10 @@ pub enum ServerCommand {
     /// Meet every goal of one of the player's open quests (by id), so
     /// it's done.
     Quest(String),
+    /// Say the clues the player has found.
+    Clues,
+    /// Have the player find a clue (by id), as a script can.
+    Clue(String),
     /// Voxels picked for random ticks in each chunk each tick.
     RandomTicks(u32),
     /// How many times faster than their rate films evaporate.
@@ -123,7 +127,7 @@ pour <x y z> <fluid> <amount>, \
 put <x y z> <slot group or tank> <amount> <item or fluid>, \
 hotbar <slot 1-9> <item>, \
 give <item> <count> [<fluid> <amount>], \
-tp <x y z>, loader <x y z> <radius>, health [<amount>], stat <stat> [<amount>], quests, quest <quest>, \
+tp <x y z>, loader <x y z> <radius>, health [<amount>], stat <stat> [<amount>], quests, quest <quest>, clues, clue <clue>, \
 drop <x y z> <item> [<count>], \
 random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
@@ -147,6 +151,8 @@ pub const NAMES: &[&str] = &[
     "stat",
     "quests",
     "quest",
+    "clues",
+    "clue",
     "random-ticks",
     "evaporation",
     "fluids",
@@ -163,7 +169,7 @@ pub const NAMES: &[&str] = &[
 ];
 
 impl ServerCommand {
-    /// Whether anyone may run it: only `list`, `help`, `quests`, and
+    /// Whether anyone may run it: only `list`, `help`, `quests`, `clues`, and
     /// `time`, `health` and `stat` without setting them, which change nothing and tell
     /// nothing secret. The rest are for those allowed (see `ops`).
     pub fn open_to_all(&self) -> bool {
@@ -176,6 +182,7 @@ impl ServerCommand {
                 | ServerCommand::Health(None)
                 | ServerCommand::Stat { value: None, .. }
                 | ServerCommand::Quests
+                | ServerCommand::Clues
         )
     }
 }
@@ -365,6 +372,14 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
         "quest" => {
             expect(1)?;
             ServerCommand::Quest(args[0].to_string())
+        }
+        "clues" => {
+            expect(0)?;
+            ServerCommand::Clues
+        }
+        "clue" => {
+            expect(1)?;
+            ServerCommand::Clue(args[0].to_string())
         }
         "random-ticks" => {
             expect(1)?;
@@ -606,6 +621,11 @@ mod tests {
                 "quest fixture:gather",
                 ServerCommand::Quest("fixture:gather".into()),
             ),
+            ("clues", ServerCommand::Clues),
+            (
+                "clue fixture:plaque",
+                ServerCommand::Clue("fixture:plaque".into()),
+            ),
             ("health 42.5", ServerCommand::Health(Some(42.5))),
             (
                 "stat hunger",
@@ -706,6 +726,9 @@ mod tests {
             "quests all",
             "quest",
             "quest a b",
+            "clues all",
+            "clue",
+            "clue a b",
             "drop 1 2 3",
             "drop 1 2 3 lamp 0",
             "drop 1 2 3 lamp many",

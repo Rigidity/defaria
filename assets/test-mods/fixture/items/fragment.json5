@@ -1,0 +1,11 @@
+// Something found to study: analysing it (right click) finds the clue
+// that names it (clues/fragment.json5). Drawn with the moss image until
+// it has art of its own.
+{
+  name: "Fragment",
+  texture: "moss",
+  description: "A test item that holds a clue.",
+  hardness: 0.1,
+  weight: 0.1,
+  category: "materials",
+}

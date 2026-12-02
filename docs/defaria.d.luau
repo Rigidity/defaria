@@ -141,6 +141,10 @@ declare class Player
 	function tell(self, text: string): ()
 	-- Completes the `script` goal `goal` of quest `quest` (an id).
 	function complete(self, quest: string, goal: string): ()
+	-- They find clue `clue` (an id), as the frame ends.
+	function find_clue(self, clue: string): ()
+	-- Whether they've found clue `clue` (an id).
+	function knows_clue(self, clue: string): boolean
 end
 
 export type OldState = {
@@ -253,6 +257,7 @@ export type on_damage = (player: Player, amount: number, cause: string) -> numbe
 export type on_block_mined = (block: Block, player: Player, old: OldState) -> ()
 export type on_chat = (player: Player, text: string) -> boolean?
 export type on_quest_done = (player: Player, quest: string) -> ()
+export type on_clue_found = (player: Player, clue: string) -> ()
 -- A client's:
 export type on_join = () -> ()
 -- Both sides':

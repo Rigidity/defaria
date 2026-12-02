@@ -1,4 +1,7 @@
 use super::*;
+use crate::notice::{
+    MAX_NOTICES, NOTICE_TIME, Notice, forget_notices, show_notices, spawn_notices,
+};
 use defaria_core::content::fixture;
 
 fn log(done: &[&str]) -> QuestLog {
@@ -130,7 +133,7 @@ fn send(app: &mut App, log: QuestLog) {
 }
 
 fn notices(app: &mut App) -> usize {
-    let mut notices = app.world_mut().query::<&QuestNotice>();
+    let mut notices = app.world_mut().query::<&Notice>();
     notices.iter(app.world()).count()
 }
 
@@ -277,11 +280,15 @@ fn j_waits_for_other_screens() {
     assert_eq!(screens(&mut app), 0);
 }
 
-/// Leaving a world forgets its quests: the HUD hides, and notices go.
+/// Leaving a world forgets its quests: the HUD hides, and (`notice`)
+/// notices go.
 #[test]
 fn leaving_forgets_the_quests() {
     let mut app = app();
-    app.add_systems(PostUpdate, forget_quests.run_if(resource_exists::<Leave>));
+    app.add_systems(
+        PostUpdate,
+        (forget_quests, forget_notices).run_if(resource_exists::<Leave>),
+    );
     send(&mut app, log(&["fixture:waystone"]));
     send(&mut app, log(&["fixture:waystone", "fixture:descend"]));
     assert_eq!(notices(&mut app), 1);

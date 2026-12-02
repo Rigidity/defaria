@@ -1,7 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
 //! models, blocks (the shapes' with them), items, recipes, reactions, features, biomes, planets,
-//! kits, stats and quests.
+//! kits, stats, quests and clues.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -57,20 +57,7 @@ fn teaches(
         }
     }
     if let Some(&index) = content.item_index.get(id) {
-        let item = &content.items[index];
-        let states = item.first_state..item.first_state + item.state_count;
-        let places = states
-            .filter_map(|state| content.item_states.get(state as usize))
-            .any(|info| info.block.is_some());
-        let other = [
-            (places, "places a block"),
-            (item.food.is_some(), "is food"),
-            (item.script.is_some(), "has a script"),
-            (item.action.is_some(), "has an action"),
-        ]
-        .into_iter()
-        .find(|(does, _)| *does);
-        if let Some((_, does)) = other {
+        if let Some(does) = used_otherwise(content, index) {
             return Err(format!(
                 "an item that `teaches` is analysed when used, but this one also {does}"
             ));
@@ -78,6 +65,28 @@ fn teaches(
         content.items[index].teaches = taught;
     }
     Ok(())
+}
+
+/// What item `index` does when used that analysing it would take the
+/// place of (or that would take analysing's), if anything: an item
+/// analysed (one that `teaches`, or a clue's `analyse`) can't also place
+/// a block, be eaten, hold fluid, or have a script or an action.
+pub(super) fn used_otherwise(content: &Content, index: usize) -> Option<&'static str> {
+    let item = &content.items[index];
+    let states = item.first_state..item.first_state + item.state_count;
+    let places = states
+        .filter_map(|state| content.item_states.get(state as usize))
+        .any(|info| info.block.is_some());
+    [
+        (places, "places a block"),
+        (item.food.is_some(), "is food"),
+        (item.fluid_capacity.is_some(), "holds fluid"),
+        (item.script.is_some(), "has a script"),
+        (item.action.is_some(), "has an action"),
+    ]
+    .into_iter()
+    .find(|(does, _)| *does)
+    .map(|(_, does)| does)
 }
 
 #[cfg(test)]
@@ -117,7 +126,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{
-    AIR, Block, Content, FULL_FLUID, ModInfo, State, combine, drops,
+    AIR, Block, Content, FULL_FLUID, ModInfo, State,
+    clue::bake_clues,
+    combine, drops,
     feature::bake_feature,
     kit::bake_kit,
     load::LoadedMod,
@@ -179,6 +190,7 @@ struct Defs {
     cracks: Vec<Def<CracksDef>>,
     stats: Vec<Def<StatDef>>,
     quests: Vec<Def<QuestDef>>,
+    clues: Vec<Def<ClueDef>>,
 }
 
 pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
@@ -356,6 +368,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         kits: BTreeMap::new(),
         stats: Vec::new(),
         quests: Vec::new(),
+        clues: Vec::new(),
+        clues_read: HashMap::new(),
+        clues_analysed: HashMap::new(),
         errors: Vec::new(),
         category_index: HashMap::new(),
         network_index: HashMap::new(),
@@ -367,6 +382,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         recipe_items: HashMap::new(),
         reaction_index: HashMap::new(),
         quest_index: HashMap::new(),
+        clue_index: HashMap::new(),
         combined: None,
     };
     content.block_index.insert(AIR.into(), 0);
@@ -620,6 +636,18 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     content.cracks = content.planets_cracks();
     bake_quests(
         (defs.quests.iter()).map(|def| {
+            (
+                def.id.as_str(),
+                def.namespace.as_str(),
+                def.file.as_str(),
+                &def.def,
+            )
+        }),
+        &mut content,
+        &mut report,
+    );
+    bake_clues(
+        (defs.clues.iter()).map(|def| {
             (
                 def.id.as_str(),
                 def.namespace.as_str(),

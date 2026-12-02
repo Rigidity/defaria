@@ -1,0 +1,8 @@
+// Found by a script: using a waystone (scripts/waystone.luau). Test text
+// only.
+{
+  title: "The Waystone",
+  text: "Test clue text: found by a script when a waystone is used. It connects to the plaque.",
+  thread: "Test Thread",
+  connects: ["plaque"],
+}

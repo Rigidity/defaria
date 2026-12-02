@@ -1,0 +1,7 @@
+// Found by analysing a fragment (items/fragment.json5). Test text only.
+{
+  title: "The Fragment",
+  text: "Test clue text: found by analysing a fragment.",
+  thread: "Test Site",
+  analyse: "fragment",
+}

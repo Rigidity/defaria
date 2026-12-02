@@ -3,6 +3,7 @@
 
 mod chat;
 mod chunk_loader;
+mod clues;
 mod cracks;
 mod crafting;
 mod day;

@@ -384,6 +384,14 @@ fn execute(
             let player = source.player("quest")?;
             crate::quest::complete_player(world, player, &quest)?
         }
+        ServerCommand::Clues => {
+            let player = source.player("clues")?;
+            crate::clue::report_player(world, player)?
+        }
+        ServerCommand::Clue(clue) => {
+            let player = source.player("clue")?;
+            crate::clue::find_player(world, player, &clue)?
+        }
         ServerCommand::RandomTicks(per_chunk) => {
             world
                 .get_resource_mut::<RandomTicks>()

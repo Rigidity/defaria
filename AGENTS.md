@@ -188,7 +188,7 @@ changes.
    the hand gives off too) and `light` (a dynamic light anywhere, to
    see its shadows from elsewhere) and `command <line>` (any server
    command, a mod's own too). `fill`, `pour`, `put`, `hotbar`, `give`, `drop`,
-   `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `weather`, `health`, `stat`, `quests` and `quest` (and `tp`,
+   `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `weather`, `health`, `stat`, `quests`, `quest`, `clues` and `clue` (and `tp`,
    `save`, `list`, ...) are server commands
    (`defaria_server::command`): the runner sends each to the server as
    a player typing `/fill ...` would, a failure fails the run, and a
@@ -654,8 +654,9 @@ relative path.
 - `crates/defaria_core/src/use_action.rs`: right click as a `UseAction` on the player (a
   `Use`: the eyes, the crosshair's block, Shift), set by `input::using` and
   acted on in order of precedence by the steps of `UseStep` (the wrench,
-  a fluid container, a block's script, a machine's screen, an item's
-  script, eating food, placing), each claiming the use when it's theirs. New things
+  a fluid container, a block's script, reading a block that holds a
+  clue, a machine's screen, an item's script or analysing the item,
+  eating food, placing), each claiming the use when it's theirs. New things
   that do something on right click add a step there, not another reader
   of the mouse.
 - `crates/defaria_core/src/block_edit.rs`: what the crosshair targets
@@ -733,8 +734,17 @@ relative path.
   `QuestLog` (done, and how far each open quest's goals are);
   `crates/defaria_server/src/quest.rs` counts goals, finishes quests,
   gives rewards and sends the log (`ServerMessage::Quests`);
-  `crates/defaria_client/src/quest_screen.rs` is the quest screen (J),
-  the tracked quest on the HUD and the notice when one is done.
+  `crates/defaria_client/src/quest_screen.rs` is the quest screen (J)
+  and the tracked quest on the HUD; `crates/defaria_client/src/notice.rs`
+  the notices at the top of the screen (a quest done, a clue found).
+- Clues: `crates/defaria_core/src/content/clue.rs` bakes `clues/` in a
+  mod (with the blocks reading finds each in, the items analysing does,
+  and their links); `crates/defaria_core/src/clue.rs` is a player's
+  `ClueLog`; `crates/defaria_server/src/clue.rs` finds clues (reading a
+  block, `UseStep::Read`; analysing an item; scripts'
+  `player:find_clue`; the `clue` command) through `FindClue`, and sends
+  the log (`ServerMessage::Clues`); `crates/defaria_client/src/journal.rs`
+  is the journal (L).
   `crates/defaria_core/src/hotbar.rs`: the hotbar (`Hotbar`, nine slots
   naming kinds of item) and `ActiveSlot`;
   `crates/defaria_client/src/hotbar_ui.rs` shows it, with how many the
