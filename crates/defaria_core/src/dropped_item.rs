@@ -8,8 +8,8 @@
 //! [`REACH`](crate::block_edit::REACH), before any solid block it hits
 //! ([`solid_target`](crate::block_edit::solid_target): a plant an item
 //! lies in doesn't hide it). The
-//! server takes it; the client claims the use too, so it doesn't predict
-//! placing a block, and outlines the item.
+//! server takes it; the client notes the use is on an item, so it
+//! doesn't predict placing a block, and outlines the item.
 
 use bevy::{math::DVec3, prelude::*};
 

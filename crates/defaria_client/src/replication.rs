@@ -665,9 +665,10 @@ fn play_back(
 fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
     match kind {
         Kind::Item(_) => {
-            // Lying where it is, each its own way round, so a floor of
-            // them doesn't line up.
-            let turn = (id % 997) as f32 * 2.399;
+            // Lying where it is, each a quarter turn its own way, so a
+            // floor of them doesn't look alike, and a flat one stays
+            // inside the box the crosshair finds it in.
+            let turn = (id % 4) as f32 * FRAC_PI_2;
             Transform::from_translation(pose.feet.as_vec3())
                 .with_rotation(Quat::from_rotation_y(turn))
         }

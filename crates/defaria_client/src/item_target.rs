@@ -169,6 +169,10 @@ mod tests {
                 swimming: false,
             }),
         ));
+        // A tuft in the voxel the item lies in: a plant doesn't hide it.
+        let mut chunk = defaria_core::world::Chunk::default();
+        chunk.set(0, 0, 14, fixture().default_state("fixture:tuft").unwrap());
+        defaria_core::testing::insert_chunk(&mut app, IVec3::new(0, 0, -1), chunk);
         let player = app
             .world_mut()
             .spawn((LocalPlayer, UseAction::default()))

@@ -85,6 +85,13 @@ fn a_thrown_item_lands_and_is_picked_up_again() {
     );
     assert_eq!(dropped(&mut app).len(), 1);
 
+    let rolled_back = |app: &App| {
+        let edits = app
+            .world()
+            .resource::<defaria_client::edit_prediction::PredictedEdits>();
+        (edits.pending(), edits.rolled_back)
+    };
+    let before = rolled_back(&app);
     // From a block and a half south, looking down at it.
     let pitch = (1.62f32 - 0.12).atan2(1.5).to_degrees();
     run_more(
@@ -111,6 +118,7 @@ fn a_thrown_item_lands_and_is_picked_up_again() {
         Some(defaria_core::content::BlockState::AIR),
         "no lamp placed"
     );
+    assert_eq!(rolled_back(&app), before, "nor predicted and taken back");
     assert!(dropped(&mut app).is_empty());
     let world = app.world_mut();
     assert_eq!(world.query::<&Replica>().iter(world).count(), 0, "gone");
