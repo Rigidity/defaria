@@ -17,4 +17,5 @@
   category: "natural",
   support: [{ block: "soil" }],
   script: "sapling",
+  sounds: { all: "leaves", step: "soil_step" },
 }

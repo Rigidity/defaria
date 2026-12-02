@@ -11,4 +11,5 @@
   // Needs a pickaxe, of any level, as stone does.
   tool: { kind: "pickaxe", level: 0 },
   script: "mossy_stone",
+  sounds: { all: "stone", step: "stone_step" },
 }

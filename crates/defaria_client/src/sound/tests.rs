@@ -428,10 +428,11 @@ mod playing {
 
 /// The base game's sounds are all there and all play: each has files,
 /// and every file decodes (Bevy's decoder would panic on one that
-/// doesn't). Its ground, wood and plants sound like something.
+/// doesn't). And nothing in it is silent: every block but its fluids
+/// (and the engine's own blocks) sounds for each of break, place, hit and step.
 #[test]
 fn the_base_games_sounds_play() {
-    let base = Content::load("mods");
+    let base = Content::load(defaria_core::content::MODS_DIR);
     assert!(base.errors.is_empty(), "{:#?}", base.errors);
     assert!(!base.sounds.is_empty());
     for sound in &base.sounds {
@@ -442,14 +443,13 @@ fn the_base_games_sounds_play() {
             assert!(decodes(&bytes), "{file} doesn't decode");
         }
     }
-    for (id, values) in [
-        ("defaria:stone", &[][..]),
-        ("defaria:soil", &[][..]),
-        ("defaria:soil", &[("soil", "defaria:sand")][..]),
-        ("defaria:log", &[][..]),
-        ("defaria:leaves", &[][..]),
-    ] {
-        let state = base.block_state(id, values).unwrap();
+    for block in base.blocks.iter().skip(1) {
+        let state = block.default_state();
+        // The engine's own (a double slab's `combined`) sound as their
+        // halves.
+        if !block.id.starts_with("defaria:") || base.states[state.0 as usize].is_fluid() {
+            continue;
+        }
         for event in [
             BlockSound::Break,
             BlockSound::Place,
@@ -458,7 +458,8 @@ fn the_base_games_sounds_play() {
         ] {
             assert!(
                 block_sound(&base, state, event).is_some(),
-                "{id} {values:?} is silent when {event:?}"
+                "{} is silent when {event:?}",
+                block.id
             );
         }
     }

@@ -8,4 +8,5 @@
   hardness: 0.3,
   weight: 2,
   category: "building",
+  sounds: { break: "glass_break", place: "glass", hit: "glass", step: "stone_step" },
 }
