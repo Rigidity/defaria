@@ -42,6 +42,7 @@ use bevy::{
 
 use crate::{
     hotbar_ui::hotbar_height,
+    input::actions::Actions,
     inventory_screen::{
         gesture::amount_of as amount,
         list::{ItemList, ListEntry, ListSource, Owner, item_list},
@@ -60,6 +61,7 @@ use defaria_core::{
     machine::{Burning, EnergyBuffer, MachineActive, Slots, Tanks, exchange::input_groups},
     net::{ClientMessage, MachineContents, ServerMessage, Transfer},
     recipe::{RecipeProgress, RecipeStatus},
+    settings::Action,
 };
 
 /// Space between the panel and the hotbar, in logical pixels.
@@ -279,13 +281,14 @@ pub fn close_on_server(
     }
 }
 
-/// E closes the screen, as it does the inventory.
+/// The inventory key (E unless rebound) closes the screen, as it does
+/// the inventory.
 pub fn close_machine_screen(
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     screens: Query<Entity, With<MachineScreen>>,
 ) {
-    if keys.just_pressed(KeyCode::KeyE) {
+    if actions.just_pressed(Action::Inventory) {
         for root in &screens {
             // Escape may close it this frame too.
             commands.entity(root).try_despawn();

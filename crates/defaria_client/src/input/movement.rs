@@ -1,13 +1,18 @@
-//! The keys moving the local player: WASD, Space to jump (twice quickly to
-//! start or stop flying), Shift to sneak, F to sprint, N to fly through
-//! blocks while flying in creative. They set its
+//! The keys moving the local player (as bound, see [`Actions`]; by
+//! default WASD, Space to jump (twice quickly to start or stop flying),
+//! Shift to sneak, F to sprint, N to fly through blocks while flying in
+//! creative). They set its
 //! [`Controls`] (see `player`), which move it the same way any player's
 //! do.
 
 use bevy::prelude::*;
 
-use crate::ui::{UiScreen, playing};
+use crate::{
+    input::actions::Actions,
+    ui::{UiScreen, playing},
+};
 use defaria_core::player::{Controls, DOUBLE_TAP, LocalPlayer, ReadControls};
+use defaria_core::settings::Action;
 
 pub struct MovementInputPlugin;
 
@@ -18,15 +23,15 @@ impl Plugin for MovementInputPlugin {
     }
 }
 
-/// Double-tapping Space asks for the local player to start or stop flying
+/// Double-tapping jump asks for the local player to start or stop flying
 /// ([`Controls::toggle_fly`]).
 fn toggle_flying(
     time: Res<Time<Real>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     mut last_tap: Local<Option<f32>>,
     mut players: Query<&mut Controls, With<LocalPlayer>>,
 ) {
-    if !keys.just_pressed(KeyCode::Space) {
+    if !actions.just_pressed(Action::Jump) {
         return;
     }
     let now = time.elapsed_secs();
@@ -40,14 +45,11 @@ fn toggle_flying(
     }
 }
 
-/// N asks for the local player to start or stop flying through blocks
+/// Noclip (N) asks for the local player to start or stop flying through blocks
 /// ([`Controls::toggle_noclip`]); the physics step allows it only while
 /// flying.
-fn toggle_noclip(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut players: Query<&mut Controls, With<LocalPlayer>>,
-) {
-    if keys.just_pressed(KeyCode::KeyN) {
+fn toggle_noclip(actions: Actions, mut players: Query<&mut Controls, With<LocalPlayer>>) {
+    if actions.just_pressed(Action::Noclip) {
         for mut controls in &mut players {
             controls.toggle_noclip = true;
         }
@@ -56,25 +58,25 @@ fn toggle_noclip(
 
 /// The keys held, as the local player's [`Controls`].
 fn read_the_keys(
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     screens: Query<(), With<UiScreen>>,
     mut players: Query<&mut Controls, With<LocalPlayer>>,
 ) {
     // With a screen open, keys are for it: the player stops pressing them
     // but still falls and slides.
     let playing = playing(screens);
-    let held = |key: KeyCode| playing && keys.pressed(key);
-    let axis = |positive: KeyCode, negative: KeyCode| {
+    let held = |action: Action| playing && actions.pressed(action);
+    let axis = |positive: Action, negative: Action| {
         held(positive) as i8 as f64 - held(negative) as i8 as f64
     };
     for mut player in &mut players {
         // A double tap's request stands until the step that takes it.
         let controls = Controls {
-            forward: axis(KeyCode::KeyW, KeyCode::KeyS),
-            right: axis(KeyCode::KeyD, KeyCode::KeyA),
-            jump: held(KeyCode::Space),
-            sneak: held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight),
-            sprint: held(KeyCode::KeyF),
+            forward: axis(Action::Forward, Action::Back),
+            right: axis(Action::Right, Action::Left),
+            jump: held(Action::Jump),
+            sneak: held(Action::Sneak),
+            sprint: held(Action::Sprint),
             toggle_fly: player.toggle_fly,
             toggle_noclip: player.toggle_noclip,
         };

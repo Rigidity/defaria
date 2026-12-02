@@ -105,6 +105,7 @@ impl Plugin for ClientPlugin {
         .add_plugins((
             defaria_client::weather::WeatherPlugin,
             defaria_client::rain::RainPlugin,
+            defaria_client::controls_screen::ControlsScreenPlugin,
             defaria_client::far::FarLandPlugin,
             defaria_client::item_target::ItemTargetPlugin,
             defaria_client::hand::HandPlugin,

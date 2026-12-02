@@ -18,7 +18,7 @@ use defaria_core::{
 use crate::headless::{Script, run_more, settle, test_game};
 
 /// A game whose world list is in a folder of its own, playing.
-fn game(name: &str) -> (App, std::path::PathBuf) {
+pub(super) fn game(name: &str) -> (App, std::path::PathBuf) {
     let worlds = temp_folder(name);
     let mut app = test_game(Script::parse("wait 1").unwrap());
     app.insert_resource(WorldsFolder(worlds.clone()));

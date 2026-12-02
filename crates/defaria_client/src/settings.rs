@@ -38,7 +38,7 @@ impl Plugin for SettingsPlugin {
 }
 
 /// The player's settings.
-#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Resource, Reflect, Debug, Clone, Default, PartialEq)]
 #[reflect(Resource)]
 pub struct PlayerSettings(pub Settings);
 

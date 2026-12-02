@@ -8,7 +8,7 @@ hold Escape 1                      # the pause menu
 wait 3
 screenshot target/scenarios/menus/0-paused.png
 wait 1
-cursor 640 398                     # Main menu: the world is saved and left
+cursor 640 489                     # Main menu: the world is saved and left
 wait 30
 hold MouseLeft 1
 wait 3
@@ -49,7 +49,7 @@ screenshot target/scenarios/menus/4-playing.png
 wait 1
 hold Escape 1                      # and back out: the list has it
 wait 3
-cursor 640 398
+cursor 640 489
 wait 30
 hold MouseLeft 1
 wait 3

@@ -10,11 +10,13 @@ use bevy::{
 use crate::{
     crosshair::BlockOutlineSystems,
     fly_camera::FlyCameraSystems,
+    input::actions::Actions,
     ui::{UiScreen, playing},
 };
 use defaria_core::{
     mining::{Mining, MiningSystems},
     player::LocalPlayer,
+    settings::Action,
 };
 
 pub struct MiningInputPlugin;
@@ -57,12 +59,12 @@ fn can_mine(cursor: &CursorOptions, screens: Query<(), With<UiScreen>>) -> bool 
 /// Arms mining on a left press made while the player can mine, before the
 /// fly camera can lock the cursor for it.
 fn arm(
-    mouse: Res<ButtonInput<MouseButton>>,
+    actions: Actions,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     screens: Query<(), With<UiScreen>>,
     mut armed: ResMut<Armed>,
 ) {
-    if mouse.just_pressed(MouseButton::Left) {
+    if actions.just_pressed(Action::Mine) {
         armed.0 = can_mine(&cursor, screens);
     }
 }
@@ -71,13 +73,13 @@ fn arm(
 /// and it can still mine. Once it doesn't, the button stays disarmed until
 /// pressed again.
 fn hold(
-    mouse: Res<ButtonInput<MouseButton>>,
+    actions: Actions,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     screens: Query<(), With<UiScreen>>,
     mut armed: ResMut<Armed>,
     mut mining: Single<&mut Mining, With<LocalPlayer>>,
 ) {
-    let holding = armed.0 && mouse.pressed(MouseButton::Left) && can_mine(&cursor, screens);
+    let holding = armed.0 && actions.pressed(Action::Mine) && can_mine(&cursor, screens);
     if !holding {
         armed.0 = false;
     }

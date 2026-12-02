@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::prelude::*;
 
 use crate::{
+    input::actions::Actions,
     inventory_screen::{
         crafting::{KnownByServer, output_text},
         list::ListFilter,
@@ -38,6 +39,7 @@ use defaria_core::{
     network::TICKS_PER_SECOND,
     player::LocalPlayer,
     recipe_knowledge::Known,
+    settings::Action,
 };
 
 /// How wide the book's panel is, in logical pixels.
@@ -118,14 +120,14 @@ fn book_known<'a>(known: &'a KnownByServer, mode: Option<&GameMode>) -> Known<'a
 
 fn toggle_book(
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     open: Query<Entity, With<RecipeBook>>,
     screens: Query<(), With<UiScreen>>,
     theme: Res<UiTheme>,
     known: Res<KnownByServer>,
     mut seen: ResMut<BookSeen>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyR) {
+    if !actions.just_pressed(Action::RecipeBook) {
         return;
     }
     if let Some(book) = open.iter().next() {

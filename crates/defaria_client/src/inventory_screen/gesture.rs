@@ -33,7 +33,8 @@ use bevy::{
 
 use super::list::{ItemList, ListEntry, ListSource, Owner};
 use crate::{
-    hotbar_ui::{HOTBAR_KEYS, HotbarInput, HotbarSlot},
+    hotbar_ui::{HotbarInput, HotbarSlot},
+    input::actions::Actions,
     net::ToServer,
     ui::{ItemIcon, PointerTravel, UiPointer, UiTheme, typing},
 };
@@ -43,6 +44,7 @@ use defaria_core::{
     inventory::{ItemStack, transfer::half},
     net::{ClientMessage, Transfer},
     player::LocalPlayer,
+    settings::{Action, Binding},
 };
 
 /// How many a shift-click takes from the catalog.
@@ -290,16 +292,25 @@ fn end_drag(
     *dragging = Dragging::Nothing;
 }
 
-/// A number key over an entry puts its item in that hotbar slot, and uses
+/// A hotbar key over an entry puts its item in that hotbar slot, and uses
 /// the key up so the hotbar doesn't also pick that slot.
 fn bind_with_keys(
-    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut input: ParamSet<(
+        Actions,
+        ResMut<ButtonInput<KeyCode>>,
+        Option<ResMut<ButtonInput<MouseButton>>>,
+    )>,
     entries: Query<(&ListEntry, &Hovered)>,
     mut players: Query<&mut Hotbar, With<LocalPlayer>>,
 ) {
-    let Some(slot) = HOTBAR_KEYS.iter().position(|&key| keys.just_pressed(key)) else {
+    let actions = input.p0();
+    let Some(slot) = Action::HOTBAR
+        .iter()
+        .position(|&action| actions.just_pressed(action))
+    else {
         return;
     };
+    let binding = actions.binding(Action::HOTBAR[slot]);
     let Some(entry) = entries
         .iter()
         .find(|(_, hovered)| hovered.get())
@@ -308,7 +319,18 @@ fn bind_with_keys(
         return;
     };
     if let Ok(mut hotbar) = players.single_mut() {
-        keys.clear_just_pressed(HOTBAR_KEYS[slot]);
+        match binding {
+            Binding::Mouse(button) => {
+                if let Some(mut mouse) = input.p2() {
+                    mouse.clear_just_pressed(button);
+                }
+            }
+            _ => {
+                for key in binding.keys() {
+                    input.p1().clear_just_pressed(key);
+                }
+            }
+        }
         hotbar.assign(slot, Some(entry.stack.item));
     }
 }

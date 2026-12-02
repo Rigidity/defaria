@@ -661,8 +661,10 @@ relative path.
   keys and mouse as its intents: `movement` (WASD, jump, sneak, sprint,
   double-tap to fly, N to fly through blocks, into `Controls`), `using` (right click into a
   `UseAction`), `mining` (left click into `Mining::holding`) and
-  `game_mode` (C). `input/tests/` drives editing with the mouse end to
-  end.
+  `game_mode` (C), all read through `actions` (the player's bindings,
+  `defaria_core::settings::bindings`, rebound on the Controls screen,
+  `crates/defaria_client/src/controls_screen.rs`). `input/tests/`
+  drives editing with the mouse end to end.
 - `crates/defaria_core/src/use_action.rs`: right click as a `UseAction` on the player (a
   `Use`: the eyes, the crosshair's block, Shift), set by `input::using` and
   acted on in order of precedence by the steps of `UseStep` (the wrench,
@@ -1045,6 +1047,13 @@ relative path.
   need Fn for them): bind gameplay actions to letters, digits and the like
   (C switches creative and survival, E opens the inventory). F-keys are
   only for developer tools, such as the widget gallery (F10, dev builds).
+  Gameplay reads its keys and buttons through `input::actions::Actions`
+  (`actions.just_pressed(Action::Inventory)`), never `ButtonInput`
+  directly, so the player can rebind them on the Controls screen
+  (`controls_screen`, from the pause menu; saved in `settings.json5`). A
+  new gameplay key is a new `Action` with its default in
+  `defaria_core::settings::bindings`. Escape and the UI's own keys
+  (Enter, Shift-click, the wheel) aren't actions.
 
 - Breaking changes are fine at this stage: to the mod file formats, the
   save formats, saved worlds, Rust APIs, anything. Don't add backwards

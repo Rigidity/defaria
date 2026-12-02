@@ -3,6 +3,8 @@
 //! it starts and writes when they change. The format is in
 //! `docs/world-format.md`.
 
+pub mod bindings;
+
 use std::{io, path::Path};
 
 use bevy::reflect::Reflect;
@@ -10,11 +12,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::save::write_replacing;
 
+pub use bindings::{Action, Binding, Bindings};
+
 /// The settings, in the data folder.
 pub const SETTINGS_FILE: &str = "settings.json5";
 
 /// `settings.json5`. What it leaves out is the default.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Reflect)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     /// How loud everything is, 0 (silent) to 1.
@@ -32,6 +36,9 @@ pub struct Settings {
     /// sideways ([`SIMULATION_DISTANCES`]): fluid flows and machines run
     /// only so near the player. At most the render distance.
     pub simulation_distance: i32,
+    /// The keys and buttons the player has rebound (see [`bindings`]):
+    /// only those, the rest are the defaults.
+    pub bindings: Bindings,
 }
 
 /// The render distances a player may pick, in chunks.
@@ -47,6 +54,7 @@ impl Default for Settings {
             distant_land: 0,
             render_distance: crate::streaming::StreamingSettings::default().surface,
             simulation_distance: crate::streaming::StreamingSettings::default().simulation,
+            bindings: Bindings::default(),
         }
     }
 }
@@ -106,6 +114,7 @@ impl Settings {
                 .simulation_distance
                 .clamp(*SIMULATION_DISTANCES.start(), *SIMULATION_DISTANCES.end())
                 .min(render_distance),
+            bindings: self.bindings.checked(),
         }
     }
 }
@@ -122,13 +131,18 @@ mod tests {
     fn settings_round_trip_and_fall_back() {
         let folder = crate::testing::temp_folder("settings");
         assert_eq!(Settings::load(&folder), (Settings::default(), None));
-        let quiet = Settings {
+        let mut quiet = Settings {
             volume: 0.25,
             music: 0.1,
             distant_land: 2,
             render_distance: 12,
             simulation_distance: 4,
+            bindings: Bindings::default(),
         };
+        quiet.bindings.set(
+            Action::Jump,
+            Binding::Mouse(bevy::input::mouse::MouseButton::Middle),
+        );
         quiet.save(&folder).unwrap();
         assert_eq!(Settings::load(&folder), (quiet, None));
         std::fs::write(folder.join(SETTINGS_FILE), "{ volume: 7 }").unwrap();
@@ -159,6 +173,21 @@ mod tests {
         let (settings, error) = Settings::load(&folder);
         assert_eq!(settings, Settings::default());
         assert!(error.unwrap().contains("settings.json5"));
+        // A function key, or a default, isn't kept as a binding; an
+        // unknown key is an error.
+        std::fs::write(
+            folder.join(SETTINGS_FILE),
+            "{ bindings: { jump: 'F3', sneak: 'ShiftRight', use: 'KeyV' } }",
+        )
+        .unwrap();
+        let bindings = Settings::load(&folder).0.bindings;
+        assert!(bindings.is_default(Action::Jump) && bindings.is_default(Action::Sneak));
+        assert_eq!(
+            bindings.get(Action::Use),
+            Binding::Key(bevy::input::keyboard::KeyCode::KeyV)
+        );
+        std::fs::write(folder.join(SETTINGS_FILE), "{ bindings: { jump: 'Nope' } }").unwrap();
+        assert!(Settings::load(&folder).1.is_some());
         // Left out, the default.
         std::fs::write(folder.join(SETTINGS_FILE), "{}").unwrap();
         assert_eq!(Settings::load(&folder).0, Settings::default());

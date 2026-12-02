@@ -1,9 +1,10 @@
-//! Q throws one of the item in hand out in front of the local player, and
-//! Ctrl+Q the whole stack of it (see `dropped_item` on the server).
+//! The drop key (Q unless rebound) throws one of the item in hand out in
+//! front of the local player, and with Ctrl the whole stack of it (see `dropped_item` on the server).
 
 use bevy::prelude::*;
 
 use crate::{
+    input::actions::Actions,
     net::ToServer,
     ui::{playing, typing},
 };
@@ -13,10 +14,8 @@ use defaria_core::{
     inventory::{Inventory, ItemStack},
     net::ClientMessage,
     player::LocalPlayer,
+    settings::Action,
 };
-
-/// The key that throws the item in hand.
-pub const DROP_KEY: KeyCode = KeyCode::KeyQ;
 
 pub struct DropInputPlugin;
 
@@ -51,6 +50,7 @@ pub fn held_drop(
 }
 
 fn drop_held(
+    actions: Actions,
     keys: Res<ButtonInput<KeyCode>>,
     players: Query<
         (&Hotbar, &ActiveSlot, Option<&Inventory>, Option<&GameMode>),
@@ -58,7 +58,7 @@ fn drop_held(
     >,
     mut to_server: MessageWriter<ToServer>,
 ) {
-    if !keys.just_pressed(DROP_KEY) {
+    if !actions.just_pressed(Action::Drop) {
         return;
     }
     let all = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
