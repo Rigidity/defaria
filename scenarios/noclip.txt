@@ -1,0 +1,34 @@
+# Flying through blocks: N, while flying in creative, lets the player
+# pass through walls. A closed stone room hangs in the air, with a log
+# inside. The player flies at its wall: first without noclip, and the
+# wall stops it; then with N, through the wall (seeing the room from
+# inside the rock) and into the room. A line at the top left says it's
+# on. `inspect Player` shows `noclip`.
+# Run: cargo headless scenarios/noclip.txt
+mods test-mods                                  # the engine's test content
+camera 40.5 101.62 52.5 0 0                     # in the air, facing the room (north)
+settle
+fill 36 98 40 46 106 50 stone                   # the room's walls,
+fill 37 99 41 45 105 49 air                     # hollow
+fill 41 100 44 41 101 44 log                    # and something inside
+wait 2
+hold MouseLeft 1                                # lock the cursor
+wait 2
+screenshot target/scenarios/noclip/0-outside.png
+hold KeyW 60                                    # into the wall: it stops there
+wait 2
+inspect Body
+screenshot target/scenarios/noclip/1-stopped.png
+hold KeyN 1                                     # fly through blocks
+wait 2
+inspect Player
+hold KeyW 7                                     # into the wall
+wait 10
+screenshot target/scenarios/noclip/2-in-the-wall.png
+hold KeyW 8                                     # on into the room
+wait 20
+inspect Body
+screenshot target/scenarios/noclip/3-in-the-room.png
+hold KeyN 1                                     # off again
+wait 2
+inspect Player

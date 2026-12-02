@@ -7,6 +7,9 @@
 //!   to start or stop flying. Landing on the ground stops flying too.
 //! - **Shift** sneaks: slower, and you don't walk off edges. Flying, Space
 //!   rises and Shift sinks.
+//! - **N**, flying in creative, flies through blocks (noclip): the body
+//!   passes through everything, for getting into caves and looking at
+//!   builds from inside. It stops when flying does, or creative.
 //! - **F** with W sprints, a little faster on foot and twice as fast
 //!   flying. A sprinting jump gets a push forward. Sprinting and flying
 //!   widen the view (see `fov`).
@@ -304,6 +307,9 @@ pub struct Controls {
     pub sprint: bool,
     /// Start or stop flying, on the next physics step, which clears it.
     pub toggle_fly: bool,
+    /// Start or stop flying through blocks ([`Player::noclip`]), on the
+    /// next physics step, which clears it.
+    pub toggle_noclip: bool,
 }
 
 /// Where a player is and how it's moving: all a physics step starts from
@@ -315,6 +321,7 @@ pub struct Motion {
     pub velocity: DVec3,
     pub on_ground: bool,
     pub flying: bool,
+    pub noclip: bool,
     pub sneaking: bool,
     pub sprinting: bool,
     pub eye_height: f64,
@@ -359,6 +366,7 @@ impl Motion {
             velocity: body.velocity,
             on_ground: body.on_ground,
             flying: player.flying,
+            noclip: player.noclip,
             sneaking: player.sneaking,
             sprinting: player.sprinting,
             eye_height: player.eye_height,
@@ -373,6 +381,7 @@ impl Motion {
         body.velocity = self.velocity;
         body.on_ground = self.on_ground;
         player.flying = self.flying;
+        player.noclip = self.noclip;
         player.sneaking = self.sneaking;
         player.sprinting = self.sprinting;
         player.eye_height = self.eye_height;
@@ -384,13 +393,19 @@ impl Motion {
         self.feet.distance(other.feet) <= MOTION_TOLERANCE
             && self.velocity.distance(other.velocity) <= MOTION_TOLERANCE
             && (self.eye_height - other.eye_height).abs() <= MOTION_TOLERANCE
-            && (self.on_ground, self.flying, self.sneaking, self.sprinting)
-                == (
-                    other.on_ground,
-                    other.flying,
-                    other.sneaking,
-                    other.sprinting,
-                )
+            && (
+                self.on_ground,
+                self.flying,
+                self.noclip,
+                self.sneaking,
+                self.sprinting,
+            ) == (
+                other.on_ground,
+                other.flying,
+                other.noclip,
+                other.sneaking,
+                other.sprinting,
+            )
     }
 }
 
@@ -456,6 +471,9 @@ pub struct Player {
     /// `game_mode::ground_in_survival`). Without it, it stops flying and
     /// can't start.
     pub can_fly: bool,
+    /// Flying through blocks: only while flying, and so only where it may
+    /// fly. The body moves with nothing in its way.
+    pub noclip: bool,
     pub sneaking: bool,
     pub sprinting: bool,
     /// Whether its last physics step jumped (off the ground: not swimming
@@ -476,6 +494,7 @@ impl Default for Player {
         Self {
             flying: false,
             can_fly: true,
+            noclip: false,
             sneaking: false,
             sprinting: false,
             jumped: false,
@@ -564,6 +583,13 @@ fn move_player(
     if player.flying && !player.can_fly {
         player.flying = false;
     }
+    if controls.toggle_noclip {
+        controls.toggle_noclip = false;
+        player.noclip = !player.noclip && player.flying;
+    }
+    if !player.flying {
+        player.noclip = false;
+    }
     let Controls {
         forward: forward_input,
         right: right_input,
@@ -571,6 +597,7 @@ fn move_player(
         sneak: shift,
         sprint,
         toggle_fly: _,
+        toggle_noclip: _,
     } = *controls;
     // In the unloaded world, wait for it to load.
     if shapes.shape(body.position.floor().as_ivec3()).is_none() {
@@ -647,6 +674,13 @@ fn move_player(
             }
         }
         motion = guarded;
+    }
+    if player.noclip {
+        // Nothing in the way, and nothing to land on.
+        body.position += motion;
+        body.velocity = velocity;
+        body.on_ground = false;
+        return;
     }
     let before = body.position;
     body.advance(motion, velocity, shapes);
@@ -856,6 +890,7 @@ pub mod tests {
                 sneak: held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight),
                 sprint: held(KeyCode::KeyF),
                 toggle_fly: controls.toggle_fly,
+                toggle_noclip: controls.toggle_noclip,
             };
             controls.set_if_neq(new);
         }
@@ -1507,6 +1542,141 @@ pub mod tests {
             .toggle_fly = true;
         run(&mut app, STEP.as_secs_f64());
         assert!(body(&app, other).velocity.y < falling, "still falling");
+    }
+
+    /// Asks `player` to toggle flying through blocks on its next step.
+    fn toggle_noclip(app: &mut App, player: Entity) {
+        app.world_mut()
+            .get_mut::<Controls>(player)
+            .unwrap()
+            .toggle_noclip = true;
+    }
+
+    /// A flying player asked to fly through blocks sinks through the
+    /// floor with Shift held, as far as it likes, and never lands; asked
+    /// again, it collides once more, here with the stone it's in.
+    #[test]
+    fn noclip_flies_through_blocks() {
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
+        let other = app
+            .world_mut()
+            .spawn((
+                Player {
+                    flying: true,
+                    ..default()
+                },
+                Body::new(DVec3::new(4.5, 6.0, 8.5), SIZE, STEP_HEIGHT),
+                Controls {
+                    toggle_noclip: true,
+                    sneak: true,
+                    ..default()
+                },
+            ))
+            .id();
+        run(&mut app, 1.0);
+        let player = self::player(&app, other);
+        assert!(player.noclip && player.flying);
+        assert!(!app.world().get::<Controls>(other).unwrap().toggle_noclip);
+        let sunk = body(&app, other);
+        assert!(
+            sunk.position.y < 0.0,
+            "through the floor: {}",
+            sunk.position
+        );
+        assert!(!sunk.on_ground);
+        // Sideways through the stone too.
+        app.world_mut().get_mut::<Controls>(other).unwrap().sneak = false;
+        app.world_mut().get_mut::<Controls>(other).unwrap().forward = 1.0;
+        run(&mut app, 0.5);
+        assert!(
+            body(&app, other).position.z < 6.0,
+            "{}",
+            body(&app, other).position
+        );
+        app.world_mut().get_mut::<Controls>(other).unwrap().forward = 0.0;
+        // Back up through the floor into the air, and off: sinking lands
+        // on the floor again, which stops flying.
+        let controls = &mut app.world_mut().get_mut::<Controls>(other).unwrap();
+        controls.forward = 0.0;
+        controls.jump = true;
+        run(&mut app, 1.5);
+        assert!(
+            body(&app, other).position.y > 5.0,
+            "{}",
+            body(&app, other).position
+        );
+        toggle_noclip(&mut app, other);
+        let controls = &mut app.world_mut().get_mut::<Controls>(other).unwrap();
+        controls.jump = false;
+        controls.sneak = true;
+        run(&mut app, 1.5);
+        assert!(!self::player(&app, other).noclip);
+        assert!(!self::player(&app, other).flying, "landed");
+        assert_eq!(body(&app, other).position.y, 4.0);
+    }
+
+    /// Flying through blocks needs flying: asked on the ground, or by a
+    /// player who can't fly, nothing happens, and it stops when flying
+    /// does or when the player loses the right to fly (leaves creative).
+    #[test]
+    fn noclip_only_while_flying() {
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
+        let other = app
+            .world_mut()
+            .spawn((
+                Player::default(),
+                Body::new(DVec3::new(4.5, 4.0, 8.5), SIZE, STEP_HEIGHT),
+                Controls {
+                    toggle_noclip: true,
+                    ..default()
+                },
+            ))
+            .id();
+        run(&mut app, 0.2);
+        assert!(!self::player(&app, other).noclip, "on the ground");
+        // A survival player asking to fly and noclip at once gets neither.
+        app.world_mut().get_mut::<Player>(other).unwrap().can_fly = false;
+        app.world_mut()
+            .get_mut::<Controls>(other)
+            .unwrap()
+            .toggle_fly = true;
+        toggle_noclip(&mut app, other);
+        run(&mut app, 0.2);
+        let player = self::player(&app, other);
+        assert!(!player.flying && !player.noclip);
+
+        // Flying, then through blocks; landing can't stop it, but
+        // stopping flying does.
+        app.world_mut().get_mut::<Player>(other).unwrap().can_fly = true;
+        app.world_mut()
+            .get_mut::<Controls>(other)
+            .unwrap()
+            .toggle_fly = true;
+        run(&mut app, STEP.as_secs_f64());
+        toggle_noclip(&mut app, other);
+        run(&mut app, STEP.as_secs_f64());
+        assert!(self::player(&app, other).noclip);
+        app.world_mut()
+            .get_mut::<Controls>(other)
+            .unwrap()
+            .toggle_fly = true;
+        run(&mut app, STEP.as_secs_f64());
+        let player = self::player(&app, other);
+        assert!(!player.flying && !player.noclip);
+
+        // Losing the right to fly stops both.
+        app.world_mut()
+            .get_mut::<Controls>(other)
+            .unwrap()
+            .toggle_fly = true;
+        run(&mut app, STEP.as_secs_f64());
+        toggle_noclip(&mut app, other);
+        run(&mut app, STEP.as_secs_f64());
+        assert!(self::player(&app, other).noclip);
+        app.world_mut().get_mut::<Player>(other).unwrap().can_fly = false;
+        run(&mut app, STEP.as_secs_f64());
+        let player = self::player(&app, other);
+        assert!(!player.flying && !player.noclip);
     }
 
     /// The local player's eyes look along its [`Look`], and only the yaw

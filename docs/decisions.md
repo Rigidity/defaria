@@ -4897,3 +4897,24 @@ budget. One weather for the whole world: no fronts, no biomes, no snow.
 biome's own climate) when biomes arrive; a water cycle (evaporation
 feeding clouds) if it's ever worth it; rain over chunks loaded by chunk
 loaders too, if ponds there should fill.
+
+## Flying through blocks isn't saved, and draws every chunk (2026-12-01)
+
+**What we did.** N, while flying in creative, flies through blocks
+(`Player::noclip`): the physics step moves the body with nothing in
+its way, and it stops when flying does. It's part of the `Motion` the
+client predicts and the server checks, but it isn't saved with the
+player: a player who leaves inside rock comes back flying there, and
+the rock holds them until they press N again. While it's on, chunk
+culling (`culling`) is off, since from inside rock no opening leads
+anywhere and the walk from the camera's chunk would hide everything.
+
+**What's wrong with it.** Drawing every loaded chunk costs frame time
+underground. Nothing shows the player they're inside a block (no
+overlay), and nothing pushes a player out of rock when they turn it
+off.
+
+**What should replace it.** Culling that starts its walk from the
+nearest open voxel, so it stays on while flying through blocks; saving
+the flag with the player (a player format bump) if rejoining in rock
+is a nuisance.
