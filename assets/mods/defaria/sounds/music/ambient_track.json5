@@ -2,5 +2,4 @@
 {
   files: ["music/ambient_track"],
   volume: 0.6,
-  pitch: 0,
 }

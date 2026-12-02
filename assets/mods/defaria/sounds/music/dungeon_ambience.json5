@@ -2,5 +2,4 @@
 {
   files: ["music/dungeon_ambience"],
   volume: 0.8,
-  pitch: 0,
 }

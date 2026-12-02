@@ -2795,8 +2795,9 @@ track comes sooner, after a sixth to a half of the shortest silence.
 When a silence ends, one of the tracks whose `when` holds for the
 player plays, at random; with none, it looks again a little later. A
 track plays to its end wherever the player goes. Tracks play as they
-are, not from a place, at their sound's `volume` times the player's
-music volume (on the pause menu), so give their sounds `pitch: 0`.
+are, not from a place and at their own pitch (a sound's `pitch` isn't
+used for music), at their sound's `volume` times the player's music
+volume and overall volume (on the pause menu).
 Headless runs and tests count each as it starts (the `sounds`
 command). Left out, the planet has no music.
 

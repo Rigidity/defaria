@@ -10,8 +10,9 @@
 //! random; with none, the silence goes on and it looks again after
 //! [`RETRY_SECONDS`]. A track plays to its end wherever the player goes.
 //!
-//! A track plays as it is (not from a place), at its sound's volume times
-//! the player's music volume (`settings`), under the overall volume. The
+//! A track plays as it is (not from a place, and at its own pitch: its
+//! sound's `pitch` isn't used), at its sound's volume times the player's
+//! music volume (`settings`) and the overall volume. The
 //! music volume at 0 plays nothing. Every track counts in the
 //! [`SoundLog`] by its sound's id as it starts, whether or not there's
 //! audio to play it on: headless runs and tests have none, so there a
@@ -63,8 +64,9 @@ impl Plugin for MusicPlugin {
 pub struct MusicPlayer {
     /// The track playing, if one is, and its entity while it has audio.
     pub playing: Option<Option<Entity>>,
-    /// When the silence ends, in seconds of the game's time.
-    pub quiet_until: f32,
+    /// When the silence ends, in seconds of the game's time: none until
+    /// the planet's music is known, when the first quiet starts.
+    pub quiet_until: Option<f32>,
 }
 
 /// A track playing, with its sound's own volume, which the player's music
@@ -75,19 +77,10 @@ pub struct MusicTrack {
     pub volume: f32,
 }
 
-/// Into a world: quiet a little while before the first track.
-fn start_quiet(
-    time: Res<Time>,
-    content: Res<Content>,
-    mut player: ResMut<MusicPlayer>,
-    mut dice: Local<Dice>,
-) {
-    let music = content.planet().and_then(|planet| planet.music.as_ref());
-    let (least, most) = music.map_or((0.0, 0.0), |music| first_silence(music.silence));
-    *player = MusicPlayer {
-        playing: None,
-        quiet_until: time.elapsed_secs() + dice.between(least, most),
-    };
+/// Into a world: quiet, for a while worked out once its planet is known
+/// (the client hears which it is after it's in the world).
+fn start_quiet(mut player: ResMut<MusicPlayer>) {
+    *player = MusicPlayer::default();
 }
 
 /// Where the local player is, for a track's `when`: its feet's height,
@@ -135,6 +128,11 @@ fn play_music(
         return;
     };
     let silence = |dice: &mut Dice| now + dice.between(music.silence.0, music.silence.1);
+    let Some(quiet_until) = player.quiet_until else {
+        let (least, most) = first_silence(music.silence);
+        player.quiet_until = Some(now + dice.between(least, most));
+        return;
+    };
     match player.playing {
         // Still playing.
         Some(Some(entity)) if tracks.contains(entity) => return,
@@ -142,11 +140,11 @@ fn play_music(
         Some(_) => {
             *player = MusicPlayer {
                 playing: None,
-                quiet_until: silence(&mut dice),
+                quiet_until: Some(silence(&mut dice)),
             };
             return;
         }
-        None if now < player.quiet_until => return,
+        None if now < quiet_until => return,
         None => {}
     }
     let (Ok(feet), Ok(eyes)) = (feet.single(), eyes.single()) else {
@@ -164,7 +162,7 @@ fn play_music(
     };
     let choices = playable(music, listening);
     if choices.is_empty() || settings.0.music <= 0.0 {
-        player.quiet_until = now + RETRY_SECONDS;
+        player.quiet_until = Some(now + RETRY_SECONDS);
         return;
     }
     let track = &music.tracks[choices[dice.index(choices.len())]];
@@ -192,13 +190,21 @@ fn play_music(
     player.playing = Some(entity);
 }
 
-/// A track playing follows the music volume as it changes.
+/// How loud a track whose sound's volume is `volume` plays, all told:
+/// times the music volume and the overall volume.
+pub fn track_volume(volume: f32, settings: &defaria_core::settings::Settings) -> f32 {
+    volume * settings.music * settings.volume
+}
+
+/// A track playing follows the volumes as they change. (Bevy applies the
+/// overall volume to a sound only as it starts, so setting its sink's
+/// volume afterwards takes it all.)
 fn follow_the_music_volume(
     settings: Res<PlayerSettings>,
     mut tracks: Query<(&MusicTrack, &mut AudioSink)>,
 ) {
     for (track, mut sink) in &mut tracks {
-        sink.set_volume(Volume::Linear(track.volume * settings.0.music));
+        sink.set_volume(Volume::Linear(track_volume(track.volume, &settings.0)));
     }
 }
 

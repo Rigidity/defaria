@@ -496,17 +496,15 @@ fn play_sounds(
         let path = &sound.files[dice.index(sound.files.len())];
         // Not there without Bevy's audio (headless, tests), and not played
         // until it's loaded and decodes.
-        let Some(file) = files.0.get(path).filter(|file| file.decodes == Some(true)) else {
+        let Some(audio) = files.playable(path) else {
             continue;
         };
         let pitch = 1.0 + dice.between(-sound.pitch, sound.pitch);
         let settings = PlaybackSettings::DESPAWN
             .with_volume(Volume::Linear(sound.volume))
             .with_speed(pitch);
-        let mut playing = commands.spawn((
-            Name::new(format!("Sound {}", sound.id)),
-            AudioPlayer(file.handle.clone()),
-        ));
+        let mut playing =
+            commands.spawn((Name::new(format!("Sound {}", sound.id)), AudioPlayer(audio)));
         match request.at {
             Some(at) => playing.insert((
                 settings

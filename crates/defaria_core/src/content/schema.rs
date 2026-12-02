@@ -1557,7 +1557,8 @@ fn default_silence() -> [f32; 2] {
 #[serde(deny_unknown_fields)]
 pub struct TrackDef {
     /// The sound (`sounds/`) it plays: one of its files, at its volume
-    /// (and the player's music volume). Give it `pitch: 0`.
+    /// (and the player's music volume) and its own pitch (the sound's
+    /// `pitch` isn't used).
     #[schemars(extend("x-ref" = "sounds"))]
     pub sound: String,
     /// Where and when it may play, as an atmosphere's `when`: underground

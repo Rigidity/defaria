@@ -2,5 +2,4 @@
 {
   files: ["music/ice_shine_bells"],
   volume: 0.8,
-  pitch: 0,
 }

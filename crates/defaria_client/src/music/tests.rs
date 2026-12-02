@@ -99,11 +99,17 @@ fn run(app: &mut App, seconds: f32) {
 fn tracks_play_with_silences_between() {
     let mut app = app(15, 0.5);
     assert_eq!(played(&app, "fixture:day_tune"), 0);
-    run(&mut app, 1.2);
-    assert_eq!(played(&app, "fixture:day_tune"), 1, "the first, soon");
-    run(&mut app, 1.5);
+    // The first, soon: within a second and a frame.
+    let mut waited = 0;
+    while played(&app, "fixture:day_tune") == 0 {
+        assert!(waited < 11, "no track after {waited} tenths");
+        run(&mut app, 0.1);
+        waited += 1;
+    }
+    // Then quiet for at least the shortest silence.
+    run(&mut app, 1.9);
     assert_eq!(played(&app, "fixture:day_tune"), 1, "then quiet");
-    run(&mut app, 17.3);
+    run(&mut app, 18.0 - waited as f32 / 10.0);
     let tracks = played(&app, "fixture:day_tune");
     assert!((4..=7).contains(&tracks), "{tracks} tracks in 20 seconds");
     let log = app.world().resource::<SoundLog>().total().clone();
@@ -139,4 +145,18 @@ fn music_waits_for_a_world() {
     assert_eq!(played(&app, "fixture:day_tune"), 0, "quiet first");
     run(&mut app, 1.2);
     assert_eq!(played(&app, "fixture:day_tune"), 1);
+}
+
+/// A track plays at its sound's volume times the music volume and the
+/// overall volume: turning either down turns it down.
+#[test]
+fn tracks_play_under_both_volumes() {
+    let settings = |volume, music| defaria_core::settings::Settings {
+        volume,
+        music,
+        ..Default::default()
+    };
+    assert_eq!(track_volume(0.8, &settings(1.0, 0.5)), 0.4);
+    assert_eq!(track_volume(0.8, &settings(0.5, 0.5)), 0.2);
+    assert_eq!(track_volume(0.8, &settings(0.0, 1.0)), 0.0);
 }
