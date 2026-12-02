@@ -4407,19 +4407,43 @@ meshes, 10.4 million vertices and 229 MiB on the GPU beside the chunks'
 flying across the range 8.0 ms a frame against 7.0, hovering 4.4
 against 3.7, and the first view settling in 516 frames against 238.
 
-**What's wrong with it.** It's the generator's answer: land someone has
-changed shows from afar as it was generated, until it's loaded. Caves,
-ore, the cover and structures aren't drawn far off, nor trees past level
-1. A tile's cells are lit as if under open sky (but the sea), so
-overhangs aren't shaded. The client keeps every tile's cells (for
-meshing again with other content). Uniform tiles not sent means a
-coarser tile's piece draws them, a little differently from what a finer
-tile would. Settling waits longer: about twice the frames at the start.
+Where blocks have changed (#450: the chunks in the world's
+`built.json5`, loaded or saved), a tile's cells come from the chunks:
+each solid where the voxel at its middle is a full block, showing the
+highest full block of its middle column, otherwise air with as much
+fluid as its middle column holds (`far::from_chunks`). Only those
+chunks are read, not every chunk a player has been near (all are saved
+as they unload), which doubled the time to settle on an explored world.
+Elsewhere the generator's cells have the trees and structures in them at
+levels 1 and 2 (a cell takes them where they fill an eighth of it, past
+level 1), and caves carved where they open to the sky. When a block
+changes in a column a client has (or one on its way to it), the column
+is made again once changes there have stopped for two seconds, and sent
+again; the client keeps drawing the old tile until the new one is
+meshed (`Replaced`).
 
-**What should replace it.** Downsampled saved chunks (or the surface
-tracker's record) where the land has changed; shading from a coarse sky
-light; and, if the GPU's memory matters, greedy meshing of the coarse
-tiles, which are mostly flat runs of the same cell.
+**What's wrong with it.** A cell is the voxel at its middle, so a build
+thinner than a cell shows only where it crosses a cell's middle, and
+anything that isn't a full block (slabs, torches, plants) not at all.
+Builds higher than the generated land's top plus 32 blocks are cut off
+from afar, as the tiles of a column are only made over the generated
+band. A fluid moving doesn't remake a column, so a lake drained shows
+from afar once a block changes there. Ore, the cover and caves that don't open to the sky aren't drawn
+far off, nor trees and structures past level 2 (working them out for a
+level 3 tile's 64 chunk columns took longer than the rest of the tile).
+Reading a built chunk that isn't loaded decodes it from its region, for
+each column of each level over it. A tile's
+cells are lit as if under open sky (but the sea), so overhangs aren't
+shaded. The client keeps every tile's cells (for meshing again with
+other content). Uniform tiles not sent means a coarser tile's piece
+draws them, a little differently from what a finer tile would. Settling
+waits longer: about twice the frames at the start.
+
+**What should replace it.** A downsampling that keeps thin builds (any
+solid voxel on a cell's top face) if they matter; the save's surface
+record to bound tall builds; shading from a coarse sky light; and, if the
+GPU's memory matters, greedy meshing of the coarse tiles, which are
+mostly flat runs of the same cell.
 
 **When to revisit.** When players build things meant to be seen from
 afar, or when the GPU memory or frame time matters.

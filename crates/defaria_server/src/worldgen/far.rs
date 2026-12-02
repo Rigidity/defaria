@@ -6,11 +6,15 @@
 //! The cells are layered as the voxels are, by how far under the air above
 //! each is (in blocks, so a level's thick cells keep their soil only where
 //! it's deeper than a cell), with the sea's fluid in the air under its
-//! level. Trees show at level 1 as the cells their logs and leaves fall
-//! in; further out they're left out, as are caves, ore, the cover and
-//! structures, too small to see.
+//! level. Caves are carved where they open to the sky: a cell whose middle
+//! a cave takes, with nothing but air (or other such cells) over it, the
+//! noise worked out at that point alone. Trees and structures show as the
+//! cells their blocks fall in, where enough of a cell's voxels are theirs
+//! ([`FEATURE_SHARE`]), out to [`FEATURE_LEVELS`]; ore, the cover and caves under the ground are left
+//! out, too small or hidden. Where the world has chunks (loaded or saved),
+//! `crate::far` takes cells from them instead.
 
-use bevy::prelude::*;
+use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{Density, Terrain, density::Band};
 use defaria_core::{
@@ -20,6 +24,29 @@ use defaria_core::{
 };
 
 const SIZE: i32 = CHUNK_SIZE as i32;
+
+/// The share of a cell's voxels a tree's or a structure's blocks must take
+/// for the cell to show them: any at level 1, so a tree there is its
+/// trunk and crown, an eighth from level 2 on, so a lone tree doesn't
+/// swell into a block 8 or more across but a forest's canopy shows.
+pub const FEATURE_SHARE: u32 = 8;
+
+/// The most levels trees and structures show at. Further out a cell is 8
+/// blocks or more, a tree hardly fills one, and working out the trees of a
+/// tile's 64 or more chunk columns costs more than the rest of the tile.
+pub const FEATURE_LEVELS: u8 = 2;
+
+/// The most blocks trees and structures stand over the ground, for the
+/// heights a column's tiles are made between.
+const FEATURES_HIGH: i32 = 32;
+
+/// What a column of tiles is made from: see [`Terrain::far_ground`].
+pub struct FarGround {
+    level: u8,
+    columns: Vec<FarColumn>,
+    trees: Vec<super::trees::Tree>,
+    structures: Vec<super::structures::Placed>,
+}
 
 /// A column of a tile: where its middle's ground is.
 struct FarColumn {
@@ -84,24 +111,57 @@ impl Terrain {
             .collect()
     }
 
+    /// What the tiles of `level` at `column` (in tiles) are made from,
+    /// worked out once for all of them: its cells' columns, and the trees
+    /// and structures reaching into it.
+    pub fn far_ground(&self, level: u8, column: IVec2) -> FarGround {
+        let size = SIZE << level;
+        let (min, max) = (column * size, column * size + size - 1);
+        let features = level <= FEATURE_LEVELS;
+        FarGround {
+            level,
+            columns: self.far_columns(level, column),
+            trees: if features {
+                self.reaching(min, max)
+            } else {
+                Vec::new()
+            },
+            structures: if features {
+                self.settled(min, max)
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
     /// The heights, in blocks, that the land of the tiles of `level` at
-    /// `column` (in tiles) is between: from under its lowest ground to
-    /// over its highest, and the sea's level, with room for trees.
+    /// `column` (in tiles) is between: see [`Self::far_band_of`].
     pub fn far_band(&self, level: u8, column: IVec2) -> (i32, i32) {
-        let columns = self.far_columns(level, column);
-        let cell = 1 << level;
+        self.far_band_of(&self.far_ground(level, column))
+    }
+
+    /// The heights, in blocks, that the land of `ground`'s tiles is
+    /// between: from under its lowest ground to over its highest, and the
+    /// sea's level, with room for trees and structures.
+    pub fn far_band_of(&self, ground: &FarGround) -> (i32, i32) {
+        let columns = &ground.columns;
+        let cell = 1 << ground.level;
         let low = columns.iter().map(|c| c.band.floor()).min().unwrap_or(0);
         let high = columns.iter().map(|c| c.band.ceiling()).max().unwrap_or(0);
         let sea = self.blocks.sea.level;
-        // Over the highest ground: the trees on it (at level 1), and a cell
-        // either way to be sure of the cells on the band's edges.
-        let trees = if level == 1 { 32 } else { 0 };
-        (low.min(sea) - cell, high.max(sea) + trees + cell)
+        // Over the highest ground: the trees and structures on it, and a
+        // cell either way to be sure of the cells on the band's edges.
+        (low.min(sea) - cell, high.max(sea) + FEATURES_HIGH + cell)
     }
 
     /// The cells of `tile` and what's beside it: see the module docs.
     pub fn far_tile(&self, tile: Tile) -> TileCells {
-        let columns = self.far_columns(tile.level, tile.coord.xz());
+        self.far_tile_on(tile, &self.far_ground(tile.level, tile.coord.xz()))
+    }
+
+    /// [`Self::far_tile`], on its column's `far` ground.
+    pub fn far_tile_on(&self, tile: Tile, far: &FarGround) -> TileCells {
+        let columns = &far.columns;
         let cell = tile.cell();
         let origin = tile.origin();
         let (sea, deepest) = (self.blocks.sea.level, self.blocks.deepest);
@@ -120,11 +180,19 @@ impl Terrain {
             };
             // The solid cells right above, in blocks, as many as matter.
             let mut run = (depth + 1).max(cell);
+            // Whether the cells above are open to the sky: air, or carved
+            // out of the ground by a cave opening there.
+            let mut open = true;
             for y in (0..SIZE + above).rev() {
                 let here = solid(y);
+                let at = IVec3::new(column.at.x, middle(y), column.at.y);
+                let carved = here && open && self.far_cave(column, at);
+                open = !here || carved;
                 if y < SIZE {
                     let local = IVec3::new(x, y, z);
-                    if here {
+                    if carved {
+                        // The cave's mouth: air, layered past as ground.
+                    } else if here {
                         let top = middle(y) + run;
                         let state = if run > depth || column.steep || top + 1 >= self.rock_line {
                             ground.rock
@@ -151,13 +219,11 @@ impl Terrain {
                 };
             }
         }
-        if tile.level == 1 {
-            self.far_trees(tile, &mut chunk);
-        }
+        self.far_features(tile, far, &mut chunk);
         TileCells {
             tile,
             cells: chunk,
-            sides: self.far_sides(tile, &columns),
+            sides: self.far_sides(tile, columns),
         }
     }
 
@@ -207,21 +273,75 @@ impl Terrain {
         }
     }
 
-    /// Puts the trees reaching into a level 1 tile in the cells their
-    /// parts' middles fall in, where nothing else is.
-    fn far_trees(&self, tile: Tile, chunk: &mut Chunk) {
+    /// Whether a cave takes the voxel at `pos`, in `column`, worked out
+    /// at that point alone: only over the sea's level and under land,
+    /// where caves are dry (see `caves`).
+    fn far_cave(&self, column: &FarColumn, pos: IVec3) -> bool {
+        let (Some(carver), Band::Land { height, .. }) = (&self.carver, column.band) else {
+            return false;
+        };
+        let sea = self.blocks.sea.level;
+        height > sea && pos.y >= sea && carver.carved_at(pos, height - pos.y)
+    }
+
+    /// Puts the trees and structures reaching into `tile` in the cells
+    /// their blocks fall in, where they take enough of a cell
+    /// ([`FEATURE_SHARE`]): a cell takes the block most of theirs in it
+    /// are. Trees only where nothing else is; structures over anything, as
+    /// they're placed in the chunks.
+    fn far_features(&self, tile: Tile, ground: &FarGround, chunk: &mut Chunk) {
         let (origin, cell) = (tile.origin(), tile.cell());
-        let size = SIZE * cell;
-        let (min, max) = (origin.xz(), origin.xz() + size - 1);
-        for tree in self.reaching(min, max) {
+        let least = match tile.level {
+            1 => 1,
+            _ => (cell * cell * cell) as u32 / FEATURE_SHARE,
+        };
+        let local = |pos: IVec3| {
+            let local = (pos - origin).div_euclid(IVec3::splat(cell));
+            (local.cmpge(IVec3::ZERO).all() && local.cmplt(IVec3::splat(SIZE)).all())
+                .then_some(local)
+        };
+        // How many of each block fall in each cell, trees' and structures'
+        // apart.
+        type Tally = HashMap<IVec3, HashMap<BlockState, u32>>;
+        let count = |tally: &mut Tally, pos: IVec3, state: BlockState| {
+            if let Some(local) = local(pos) {
+                *tally.entry(local).or_default().entry(state).or_default() += 1;
+            }
+        };
+        let (mut trees, mut structures) = (Tally::new(), Tally::new());
+        for tree in &ground.trees {
             for &(pos, part) in &tree.parts {
-                let local = (pos - origin).div_euclid(IVec3::splat(cell));
-                if local.cmplt(IVec3::ZERO).any() || local.cmpge(IVec3::splat(SIZE)).any() {
-                    continue;
-                }
-                if chunk.at(local) == BlockState::AIR && chunk.fluid_at(local).is_none() {
-                    chunk.set_at(local, self.blocks.tree_part(tree.kind, part));
-                }
+                count(&mut trees, pos, self.blocks.tree_part(tree.kind, part));
+            }
+        }
+        for structure in &ground.structures {
+            for (pos, state) in structure.blocks() {
+                count(&mut structures, pos, state);
+            }
+        }
+        let most = |states: &HashMap<BlockState, u32>| {
+            let total: u32 = states.values().sum();
+            (total >= least).then(|| {
+                // The commonest, the lowest state on a tie, so it's the
+                // same every time.
+                let (state, _) = (states.iter())
+                    .max_by_key(|&(state, n)| (*n, std::cmp::Reverse(*state)))
+                    .unwrap();
+                *state
+            })
+        };
+        for (local, states) in &trees {
+            if let Some(state) = most(states)
+                && chunk.at(*local) == BlockState::AIR
+                && chunk.fluid_at(*local).is_none()
+            {
+                chunk.set_at(*local, state);
+            }
+        }
+        for (local, states) in &structures {
+            if let Some(state) = most(states) {
+                chunk.set_at(*local, state);
+                chunk.start_fluid_at(*local, None, 0);
             }
         }
     }
@@ -355,5 +475,87 @@ mod tests {
             }
         }
         assert!(open > 0 && ground > 0, "{open} open, {ground} ground");
+    }
+
+    /// The base game's terrain, with its trees and caves.
+    fn base() -> (Terrain, defaria_core::content::Content) {
+        let content = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let terrain = Terrain::new(TerrainSettings::default().seed, content.planet().unwrap());
+        (terrain, content)
+    }
+
+    /// The cells of the tiles of `level` in the columns around the start.
+    fn cells_around(terrain: &Terrain, level: u8) -> Vec<(Tile, Chunk)> {
+        let mut tiles = Vec::new();
+        for x in -2..2 {
+            for z in -2..2 {
+                let column = IVec2::new(x, z);
+                let (low, high) = terrain.far_band(level, column);
+                let size = SIZE << level;
+                for y in low.div_euclid(size)..=high.div_euclid(size) {
+                    let tile = Tile {
+                        level,
+                        coord: IVec3::new(x, y, z),
+                    };
+                    tiles.push((tile, terrain.far_tile(tile).cells));
+                }
+            }
+        }
+        tiles
+    }
+
+    /// Trees show past level 1 too: a level 2 tile's cells hold leaves
+    /// where the forests are.
+    #[test]
+    fn trees_show_past_level_one() {
+        let (terrain, content) = base();
+        let leaves: Vec<BlockState> = (content.planet().unwrap().trees.iter())
+            .flat_map(|trees| &trees.grow)
+            .map(|grow| grow.tree.leaves)
+            .collect();
+        for level in 2..=FEATURE_LEVELS {
+            let cells = cells_around(&terrain, level);
+            let leafy = (cells.iter())
+                .flat_map(|(_, cells)| (0..4096).map(|i| cells.at(Chunk::position_of(i))))
+                .filter(|state| leaves.contains(state))
+                .count();
+            assert!(leafy > 0, "level {level}: no trees");
+        }
+    }
+
+    /// Caves open where they reach the sky: every cell a cave takes has
+    /// nothing over it but air, and most are open in the chunks too.
+    #[test]
+    fn caves_open_to_the_sky() {
+        let (terrain, content) = base();
+        let planet = content.planet().unwrap();
+        let without = Terrain::with_generator(
+            TerrainSettings::default().seed,
+            super::super::CAVES_SINCE - 1,
+            planet,
+        );
+        let (mut mouths, mut open) = (0, 0);
+        for ((tile, cells), (_, before)) in cells_around(&terrain, 1)
+            .into_iter()
+            .zip(cells_around(&without, 1))
+        {
+            for i in 0..4096 {
+                let at = Chunk::position_of(i);
+                let (now, then) = (cells.at(at), before.at(at));
+                if now == then || !now.is_air() || terrain.blocks.rank(then) != 3 {
+                    continue;
+                }
+                mouths += 1;
+                let above = at + IVec3::Y;
+                if above.y < SIZE {
+                    assert!(cells.at(above).is_air(), "{tile:?} {at}: buried");
+                }
+                let middle = tile.origin() + at * tile.cell() + tile.cell() / 2;
+                let (coord, local) = defaria_core::world::ChunkCoord::split(middle);
+                open += terrain.chunk(coord).at(local).is_air() as u32;
+            }
+        }
+        assert!(mouths > 0, "no cave mouths");
+        assert!(open * 2 > mouths, "{open} of {mouths} open in the chunks");
     }
 }

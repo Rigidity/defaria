@@ -120,6 +120,12 @@ pub struct FarTile {
 #[derive(Component, Debug, Clone)]
 pub struct FarWaiting(Vec<Entity>);
 
+/// A tile the server sent again (made again after an edit), drawn until
+/// the one sent in its place shows: a child of that one, at the same place,
+/// and shown whether it is or not.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct Replaced;
+
 /// A tile's meshes being built: whole, or in eighths.
 #[derive(Component)]
 struct FarMeshTask {
@@ -200,12 +206,10 @@ fn receive_far_land(
                 let mut entities = Vec::new();
                 for data in column {
                     let tile = data.tile;
-                    let old = (tiles.0.remove(&tile))
+                    let old: Vec<Entity> = (tiles.0.remove(&tile))
                         .into_iter()
-                        .chain(retiring.0.remove(&tile).map(|(entity, _)| entity));
-                    for old in old {
-                        commands.entity(old).despawn();
-                    }
+                        .chain(retiring.0.remove(&tile).map(|(entity, _)| entity))
+                        .collect();
                     let data = Arc::new(data.clone());
                     let entity = commands
                         .spawn((
@@ -218,6 +222,17 @@ fn receive_far_land(
                             DespawnOnExit(GameState::Playing),
                         ))
                         .id();
+                    // Sent again (made again after an edit): the old one draws
+                    // until the new one shows, in its place, and goes with
+                    // it (see `Replaced`).
+                    for old in old {
+                        commands.entity(old).insert((
+                            Replaced,
+                            ChildOf(entity),
+                            Transform::IDENTITY,
+                            Visibility::Visible,
+                        ));
+                    }
                     tiles.0.insert(tile, entity);
                     entities.push(entity);
                 }
@@ -380,7 +395,9 @@ fn hide_covered_pieces(
     map: Res<ChunkMap>,
     drawn: Query<(), With<Meshed>>,
     meshed: Query<(), (With<FarPieces>, Without<FarWaiting>)>,
-    far: Query<(Entity, &FarTile, &FarPieces, Has<FarMeshTask>)>,
+    // Not the tiles replaced, which only draw until their replacements
+    // show.
+    far: Query<(Entity, &FarTile, &FarPieces, Has<FarMeshTask>), Without<Replaced>>,
     mut visibility: Query<&mut Visibility>,
     content: Res<Content>,
     faces: Res<ModelFaces>,
@@ -501,7 +518,12 @@ fn hide_covered_pieces(
     }
     let went = !gone.is_empty();
     for (tile, entity) in gone {
-        if retiring.0.remove(&tile).is_some() {
+        if retiring
+            .0
+            .get(&tile)
+            .is_some_and(|&(retired, _)| retired == entity)
+        {
+            retiring.0.remove(&tile);
             commands.entity(entity).despawn();
         }
     }
@@ -509,14 +531,15 @@ fn hide_covered_pieces(
 }
 
 /// Shows a column's tiles once every one of them has been meshed (or
-/// gone).
+/// gone), and drops what they replace.
 fn show_whole_columns(
     mut commands: Commands,
-    waiting: Query<(Entity, &FarWaiting)>,
+    waiting: Query<(Entity, &FarWaiting, Option<&Children>)>,
     meshed: Query<Has<FarPieces>>,
+    replaced: Query<(), With<Replaced>>,
     mut visibility: Query<&mut Visibility>,
 ) {
-    for (entity, column) in &waiting {
+    for (entity, column, children) in &waiting {
         let ready = column
             .0
             .iter()
@@ -525,6 +548,11 @@ fn show_whole_columns(
             commands.entity(entity).remove::<FarWaiting>();
             if let Ok(mut visibility) = visibility.get_mut(entity) {
                 *visibility = Visibility::Inherited;
+            }
+            for &child in children.into_iter().flatten() {
+                if replaced.contains(child) {
+                    commands.entity(child).despawn();
+                }
             }
         }
     }
@@ -1079,5 +1107,82 @@ mod tests {
             }
             assert!(surface > 0, "level {level}: no surface at the sea's level");
         }
+    }
+
+    /// A tile sent again (made again after an edit) replaces the old one
+    /// only once it's meshed: until then the old one still draws.
+    #[test]
+    fn a_tile_sent_again_replaces_the_old_once_meshed() {
+        let mut app = app();
+        let terrain = terrain();
+        let tile = Tile {
+            level: 1,
+            coord: IVec3::new(1, 0, 2),
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(tile)]),
+        );
+        mesh(&mut app);
+        let old = tile_entity(&app, tile).unwrap();
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(tile)]),
+        );
+        app.update();
+        let new = tile_entity(&app, tile).unwrap();
+        assert_ne!(old, new);
+        if app.world().get::<FarWaiting>(new).is_some() {
+            assert!(
+                app.world().get_entity(old).is_ok(),
+                "gone before its replacement shows"
+            );
+            assert_eq!(
+                *app.world().get::<Visibility>(old).unwrap(),
+                Visibility::Visible
+            );
+        }
+        mesh(&mut app);
+        assert!(app.world().get_entity(old).is_err(), "kept once replaced");
+        assert_ne!(
+            *app.world().get::<Visibility>(new).unwrap(),
+            Visibility::Hidden
+        );
+    }
+
+    /// A tile sent again and then dropped before its replacement shows
+    /// leaves nothing behind once it's gone.
+    #[test]
+    fn a_tile_dropped_while_replaced_goes_whole() {
+        let mut app = app();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        let terrain = terrain();
+        let tile = Tile {
+            level: 1,
+            coord: IVec3::new(1, 0, 2),
+        };
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(tile)]),
+        );
+        mesh(&mut app);
+        send(
+            &mut app,
+            ServerMessage::FarColumn(vec![terrain.far_tile(tile)]),
+        );
+        send(&mut app, ServerMessage::FarDrop(tile));
+        mesh(&mut app);
+        app.world_mut().insert_resource(StreamingStatus {
+            settled: true,
+            ..default()
+        });
+        for _ in 0..(RETIRE_SECONDS * 10.0) as usize + 5 {
+            app.update();
+        }
+        let mut tiles = app.world_mut().query::<&FarTile>();
+        assert_eq!(tiles.iter(app.world()).count(), 0, "a tile left drawing");
+        assert!(app.world().resource::<RetiringTiles>().0.is_empty());
     }
 }
