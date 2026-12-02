@@ -12,8 +12,8 @@
 //! each step runs only while the use is unclaimed, and claims it
 //! ([`UseAction::claim`]) if it's the step's, so nothing after it acts on
 //! it too. In order, picking up the dropped item under the crosshair,
-//! the wrench (an item's action, in hand), a fluid container in hand, a block's script's `on_use`, a
-//! machine's screen, an item's script's `on_use`, eating the food in
+//! the wrench (an item's action, in hand), a fluid container in hand, a block's script's `on_use`,
+//! reading a block that holds a clue, a machine's screen, an item's script's `on_use`, eating the food in
 //! hand, and last placing the block in hand.
 //!
 //! Some uses last while right click is held (eating): [`HoldingUse`] is
@@ -39,6 +39,7 @@ impl Plugin for UseActionPlugin {
                     UseStep::Wrench.run_if(pending),
                     UseStep::Container.run_if(pending),
                     UseStep::Block.run_if(pending),
+                    UseStep::Read.run_if(pending),
                     UseStep::Screen.run_if(pending),
                     UseStep::Item.run_if(pending),
                     UseStep::Food.run_if(pending),
@@ -69,6 +70,9 @@ pub enum UseStep {
     Container,
     /// A block whose script has `on_use` (`script::using`).
     Block,
+    /// A block a clue's `read` matches is read, finding the clue
+    /// (`clue`).
+    Read,
     /// A machine's screen opens (`machine::screen`), or a gravestone
     /// gives back what it holds (`grave`).
     Screen,

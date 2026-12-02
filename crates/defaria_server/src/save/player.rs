@@ -1,6 +1,6 @@
 //! Players' files, `players/<id>.json5`: one per player who has played
 //! in the world, named by their id (`defaria_core::identity::PlayerId`),
-//! with what they carry, their hotbar, game mode, stats, quests and
+//! with what they carry, their hotbar, game mode, stats, quests, clues and
 //! where they were. See
 //! `docs/world-format.md`.
 //!
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::write_atomically;
 use defaria_core::{
+    clue::ClueLog,
     content::{Content, ItemState, StateName},
     game_mode::GameMode,
     identity::PlayerId,
@@ -29,8 +30,9 @@ use defaria_core::{
 /// and added the name and position; 4 added which way they looked; 5
 /// added their stats; 6 what scripts keep for them; 7 a unique item's
 /// data; 8 their quests; 9 their respawn point; 10 a tool's wear; 11
-/// what they've carried and learned, for the recipes they know.
-pub const PLAYER_FORMAT: u32 = 11;
+/// what they've carried and learned, for the recipes they know; 12 the
+/// clues they've found.
+pub const PLAYER_FORMAT: u32 = 12;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -81,6 +83,9 @@ pub struct PlayerFile {
     /// know (`recipe_knowledge`).
     #[serde(default, skip_serializing_if = "RecipeKnowledge::is_empty")]
     pub recipes: RecipeKnowledge,
+    /// The clues they've found, by id (`clue`).
+    #[serde(default, skip_serializing_if = "ClueLog::is_empty")]
+    pub clues: ClueLog,
 }
 
 /// Where a saved player was: their feet, whether they were flying and
@@ -336,6 +341,7 @@ mod tests {
                 );
                 recipes
             },
+            clues: ClueLog(["fixture:plaque".to_string()].into()),
         };
         write(&folder, id, &file).unwrap();
         assert_eq!(read(&folder, id), Ok(Some(file)));

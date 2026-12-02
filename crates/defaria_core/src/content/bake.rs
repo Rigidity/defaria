@@ -1,7 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
 //! models, blocks (the shapes' with them), items, recipes, reactions, features, biomes, planets,
-//! kits, stats and quests.
+//! kits, stats, quests and clues.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -117,7 +117,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{
-    AIR, Block, Content, FULL_FLUID, ModInfo, State, combine, drops,
+    AIR, Block, Content, FULL_FLUID, ModInfo, State,
+    clue::bake_clues,
+    combine, drops,
     feature::bake_feature,
     kit::bake_kit,
     load::LoadedMod,
@@ -179,6 +181,7 @@ struct Defs {
     cracks: Vec<Def<CracksDef>>,
     stats: Vec<Def<StatDef>>,
     quests: Vec<Def<QuestDef>>,
+    clues: Vec<Def<ClueDef>>,
 }
 
 pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
@@ -356,6 +359,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         kits: BTreeMap::new(),
         stats: Vec::new(),
         quests: Vec::new(),
+        clues: Vec::new(),
+        clues_read: HashMap::new(),
+        clues_analysed: HashMap::new(),
         errors: Vec::new(),
         category_index: HashMap::new(),
         network_index: HashMap::new(),
@@ -367,6 +373,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         recipe_items: HashMap::new(),
         reaction_index: HashMap::new(),
         quest_index: HashMap::new(),
+        clue_index: HashMap::new(),
         combined: None,
     };
     content.block_index.insert(AIR.into(), 0);
@@ -620,6 +627,18 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     content.cracks = content.planets_cracks();
     bake_quests(
         (defs.quests.iter()).map(|def| {
+            (
+                def.id.as_str(),
+                def.namespace.as_str(),
+                def.file.as_str(),
+                &def.def,
+            )
+        }),
+        &mut content,
+        &mut report,
+    );
+    bake_clues(
+        (defs.clues.iter()).map(|def| {
             (
                 def.id.as_str(),
                 def.namespace.as_str(),

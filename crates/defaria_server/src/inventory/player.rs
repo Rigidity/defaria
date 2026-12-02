@@ -33,6 +33,7 @@ use crate::{
     streaming::SaveOnExit,
 };
 use defaria_core::{
+    clue::ClueLog,
     content::Content,
     fluid_container::saved_data,
     game_mode::GameMode,
@@ -132,9 +133,13 @@ fn equip_new_player(
         saved.game_mode,
         PlayerScriptData(saved.script_data.clone()),
     ));
-    // Over the empty log every player is given (`quest`), and the empty
-    // knowledge (`recipe_knowledge`).
-    player.insert((saved.quests.clone(), saved.recipes.clone()));
+    // Over the empty logs every player is given (`quest`, `clue`), and
+    // the empty knowledge (`recipe_knowledge`).
+    player.insert((
+        saved.quests.clone(),
+        saved.recipes.clone(),
+        saved.clues.clone(),
+    ));
     if let Some(point) = saved.respawn {
         player.insert(RespawnPoint(IVec3::from_array(point)));
     }
@@ -269,6 +274,7 @@ pub fn save(
         quests: default(),
         respawn: None,
         recipes: default(),
+        clues: default(),
     }
 }
 
@@ -288,6 +294,7 @@ type Saved<'a> = (
     Option<&'a QuestLog>,
     Option<&'a RespawnPoint>,
     Option<&'a RecipeKnowledge>,
+    Option<&'a ClueLog>,
 );
 
 /// A player's file, as they are now.
@@ -307,6 +314,7 @@ fn saved_player(
         quests,
         respawn,
         recipes,
+        clues,
     ): Saved,
     content: &Content,
 ) -> PlayerFile {
@@ -332,6 +340,7 @@ fn saved_player(
         quests: quests.cloned().unwrap_or_default(),
         respawn: respawn.map(|point| point.0.to_array()),
         recipes: recipes.cloned().unwrap_or_default(),
+        clues: clues.cloned().unwrap_or_default(),
         ..save(&inventory, hotbar, *active, *mode, content)
     }
 }
@@ -503,6 +512,8 @@ mod tests {
                 &[(defaria_core::stats::HEALTH.to_string(), 37.0)].into(),
                 defaria_core::content::fixture(),
             ));
+            let clues = ClueLog(["fixture:plaque".to_string()].into());
+            world.entity_mut(first).insert(clues.clone());
             let had = world.get::<Inventory>(first).unwrap().count(lamp);
             world.despawn(first);
             assert!(
@@ -512,6 +523,7 @@ mod tests {
             if let Some(folder) = &folder {
                 let saved = file::read(folder, id).unwrap().unwrap();
                 assert_eq!(saved.game_mode, GameMode::Survival);
+                assert_eq!(saved.clues, clues);
             }
 
             let again = join(&mut app, Some(id));
@@ -528,6 +540,7 @@ mod tests {
             );
             assert!(world.get::<Player>(again).unwrap().flying);
             assert_eq!(world.get::<Stats>(again).unwrap().health(), 37.0);
+            assert_eq!(world.get::<ClueLog>(again), Some(&clues));
 
             assert!(
                 world.get::<PlaceOnGround>(again).is_none(),
@@ -664,6 +677,7 @@ mod tests {
             quests: default(),
             respawn: None,
             recipes: default(),
+            clues: default(),
         };
         let (inventory, hotbar, active) = load(&saved, content);
         assert_eq!(active, ActiveSlot(HOTBAR_SLOTS - 1));

@@ -1,0 +1,10 @@
+// A block with words on it: using it (right click) reads it, finding the
+// clue that names it (clues/plaque.json5).
+{
+  name: "Plaque",
+  model: "cube",
+  textures: { all: { texture: "smooth_stone", materials: { rock: "stone" } } },
+  hardness: 1.5,
+  weight: 4,
+  category: "building",
+}

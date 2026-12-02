@@ -1,18 +1,20 @@
 //! Players, as the server's hooks reach them: a player table's methods
 //! (`player:give`, `:take`, `:count`, `:damage`, `:teleport`, `:tell`,
-//! `:complete`) and
+//! `:complete`, `:find_clue`, `:knows_clue`) and
 //! `player.stats`, and `world.players()`. Each finds its player by id
 //! among those playing, so any hook can act on any player it's handed or
 //! finds. The inventory changes at once, within its weight limit (so
 //! `give` can say how many fit); damage, moving and telling are what
 //! happens to a player as the frame ends ([`PlayerActions`]), as the
-//! engine's own would, and so is completing a quest's goal.
+//! engine's own would, and so are completing a quest's goal and finding
+//! a clue.
 
 use bevy::{ecs::system::SystemParam, math::DVec3, prelude::*};
 use mlua::{Lua, MultiValue, Table, Value};
 
 use super::{PlayerView, player_table};
 use crate::{
+    clue::FindClue,
     quest::complete_script_goal,
     script::storage::PlayerScriptData,
     server::Connection,
@@ -21,6 +23,7 @@ use crate::{
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine, MAX_MESSAGE, clean_text},
+    clue::ClueLog,
     content::{Content, ItemState, matcher::item_matches, schema::MatcherDef},
     game_mode::{GameMode, use_up},
     identity::PlayerId,
@@ -35,6 +38,7 @@ use defaria_core::{
 pub(in crate::script) fn plugin(app: &mut App) {
     app.init_resource::<PlayerActions>()
         .add_message::<Damage>()
+        .add_message::<FindClue>()
         .add_systems(PostUpdate, apply_player_actions);
 }
 
@@ -48,6 +52,7 @@ type PlayerParts = (
     Option<&'static GameMode>,
     Option<&'static Stats>,
     Option<(&'static Transform, &'static Player, &'static Look)>,
+    Option<&'static ClueLog>,
 );
 
 /// The players hooks reach: by id, those playing.
@@ -78,6 +83,8 @@ pub enum PlayerAction {
         quest: String,
         goal: String,
     },
+    /// Find a clue, by its index in `Content::clues`.
+    FindClue(usize),
 }
 
 /// The most `give` puts in at once: a unique item is an entry per copy,
@@ -101,7 +108,7 @@ impl ScriptPlayers<'_, '_> {
     pub(super) fn script_data(&mut self, id: PlayerId) -> Option<Mut<'_, PlayerScriptData>> {
         (self.players.iter_mut())
             .find(|(_, player, ..)| *player == Some(&id))
-            .and_then(|(.., data, _, _, _)| data)
+            .and_then(|(.., data, _, _, _, _)| data)
     }
 
     /// Uses up one `item` that `player` used, in survival: whether they
@@ -196,7 +203,7 @@ impl ScriptPlayers<'_, '_> {
     /// `world.players()`: a table for every player playing, in id order.
     pub(super) fn list(&self, lua: &Lua) -> mlua::Result<Value> {
         let mut views: Vec<PlayerView> = (self.players.iter())
-            .filter_map(|(_, id, _, _, mode, _, body)| Some((*id?, mode, body)))
+            .filter_map(|(_, id, _, _, mode, _, body, _)| Some((*id?, mode, body)))
             .map(|(id, mode, body)| PlayerView {
                 id: Some(id),
                 pos: body.map_or(Vec3::ZERO, |(t, p, l)| eyes(t, p, l).translation),
@@ -229,13 +236,13 @@ impl ScriptPlayers<'_, '_> {
         let Some(entity) = self.find(&id) else {
             return match what.as_str() {
                 // Someone who's left has nothing to read.
-                "stats" | "count" => Ok(Value::Nil),
+                "stats" | "count" | "knows_clue" => Ok(Value::Nil),
                 _ => Err(mlua::Error::runtime(format!(
                     "`player:{what}`: that player isn't playing"
                 ))),
             };
         };
-        let Ok((_, _, inventory, _, _, stats, _)) = self.players.get_mut(entity) else {
+        let Ok((_, _, inventory, _, _, stats, _, clues)) = self.players.get_mut(entity) else {
             return Ok(Value::Nil);
         };
         Ok(match what.as_str() {
@@ -354,6 +361,16 @@ impl ScriptPlayers<'_, '_> {
                     .map_err(|error| mlua::Error::runtime(format!("`player:complete`: {error}")))?;
                 self.act(entity, PlayerAction::Complete { quest, goal })?
             }
+            "find_clue" => {
+                let id: String = lua.unpack(arg())?;
+                let clue = clue_index(content, &id, "find_clue")?;
+                self.act(entity, PlayerAction::FindClue(clue))?
+            }
+            "knows_clue" => {
+                let id: String = lua.unpack(arg())?;
+                clue_index(content, &id, "knows_clue")?;
+                Value::Boolean(clues.is_some_and(|log| log.knows(&id)))
+            }
             _ => return Err(mlua::Error::runtime(format!("a player has no `{what}`"))),
         })
     }
@@ -367,6 +384,13 @@ impl ScriptPlayers<'_, '_> {
         actions.0.push((entity, action));
         Ok(Value::Nil)
     }
+}
+
+/// Clue `id`'s index, or an error for `player:<method>`.
+fn clue_index(content: &Content, id: &str, method: &str) -> mlua::Result<usize> {
+    content
+        .clue_index(id)
+        .ok_or_else(|| mlua::Error::runtime(format!("`player:{method}`: there's no clue `{id}`")))
 }
 
 fn no_inventory() -> mlua::Error {
@@ -522,8 +546,8 @@ fn item_state(
 }
 
 /// Does what scripts asked for players this frame: damage (a `Damage`),
-/// moving them (`put_player`), telling them (a chat line) and completing
-/// quests' goals.
+/// moving them (`put_player`), telling them (a chat line), completing
+/// quests' goals and finding clues (a `FindClue`).
 fn apply_player_actions(
     mut actions: ResMut<PlayerActions>,
     mut damage: MessageWriter<Damage>,
@@ -531,6 +555,7 @@ fn apply_player_actions(
     players: Query<&Player>,
     mut logs: Query<&mut QuestLog>,
     content: Res<Content>,
+    mut find: MessageWriter<FindClue>,
     mut commands: Commands,
 ) {
     for (entity, action) in actions.0.drain(..) {
@@ -566,6 +591,12 @@ fn apply_player_actions(
                     // Checked when it was asked; the content is the same.
                     warn!("{error}");
                 }
+            }
+            PlayerAction::FindClue(clue) => {
+                find.write(FindClue {
+                    player: entity,
+                    clue,
+                });
             }
         }
     }

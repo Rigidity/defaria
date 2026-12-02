@@ -282,6 +282,12 @@ pub enum ServerMessage {
     Stats(Stats),
     /// The player's quests (`quest`): as it joins, and when they change.
     Quests(crate::quest::QuestLog),
+    /// The clues the player has found (`clue`): as it joins, and when
+    /// they change.
+    Clues(crate::clue::ClueLog),
+    /// The player read a block that holds clue `id` (found just now or
+    /// before): the client opens the journal at it.
+    ReadClue(String),
     /// The ids of the recipes the player knows (`recipe_knowledge`): as
     /// it joins, and when they change.
     KnownRecipes(Vec<String>),
@@ -905,6 +911,8 @@ mod tests {
                 done: ["fixture:waystone".to_string()].into(),
                 progress: [("fixture:gather".to_string(), vec![1, 3])].into(),
             }),
+            ServerMessage::Clues(crate::clue::ClueLog(["fixture:plaque".to_string()].into())),
+            ServerMessage::ReadClue("fixture:plaque".into()),
         ];
         for message in server {
             // Chat, command replies and the time must arrive (a time

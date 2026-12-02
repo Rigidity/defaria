@@ -1,0 +1,9 @@
+// A clue nothing finds but the `clue` command and scripts, linked from
+// the waystone's so the journal shows a link not found yet. Test text
+// only.
+{
+  title: "The Unread Clue",
+  text: "Test clue text: found only by a command or a script.",
+  thread: "Test Thread",
+  connects: ["waystone"],
+}

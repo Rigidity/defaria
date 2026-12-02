@@ -210,6 +210,7 @@ pub(super) fn parse_file(
         Kind::Cracks => push!(cracks),
         Kind::Stats => push!(stats),
         Kind::Quests => push!(quests),
+        Kind::Clues => push!(clues),
     }
     Ok(())
 }

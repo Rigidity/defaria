@@ -33,11 +33,12 @@ pub enum DefKind {
     Cracks,
     Stats,
     Quests,
+    Clues,
 }
 
 impl DefKind {
     /// Every kind, in the order the loader parses them.
-    pub const ALL: [DefKind; 20] = [
+    pub const ALL: [DefKind; 21] = [
         DefKind::Categories,
         DefKind::Networks,
         DefKind::Sounds,
@@ -58,6 +59,7 @@ impl DefKind {
         DefKind::Cracks,
         DefKind::Stats,
         DefKind::Quests,
+        DefKind::Clues,
     ];
 
     /// The folder of a mod its files are in.
@@ -83,6 +85,7 @@ impl DefKind {
             DefKind::Cracks => "cracks",
             DefKind::Stats => "stats",
             DefKind::Quests => "quests",
+            DefKind::Clues => "clues",
         }
     }
 
@@ -123,6 +126,7 @@ impl DefKind {
             DefKind::Cracks => "cracks",
             DefKind::Stats => "stat",
             DefKind::Quests => "quest",
+            DefKind::Clues => "clue",
         }
     }
 
@@ -149,6 +153,7 @@ impl DefKind {
             DefKind::Cracks => schema_of::<CracksDef>(),
             DefKind::Stats => schema_of::<StatDef>(),
             DefKind::Quests => schema_of::<QuestDef>(),
+            DefKind::Clues => schema_of::<ClueDef>(),
         }
     }
 }

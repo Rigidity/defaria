@@ -1,0 +1,47 @@
+# The journal with the test mods' clues. A clue found by command shows a
+# notice; reading a plaque (right click) opens the journal at its clue;
+# analysing a fragment in hand finds another, with a notice; L opens the
+# journal on it, new clues marked, its links below its text.
+# Run: cargo headless scenarios/journal.txt
+mods test-mods                                            # the engine's test content
+camera 28 50.5 38.5 0 -25
+settle
+wait 5
+fill 20 45 20 40 45 36 stone                              # a platform
+fill 21 46 20 39 52 36 air                                # cleared above it
+fill 28 46 30 28 46 30 plaque                             # a plaque on it
+wait 2
+clue fixture:waystone                                     # found: a notice
+wait 3
+screenshot target/scenarios/journal/0-notice.png
+wait 1
+hold MouseLeft 1                                          # lock the cursor
+camera 28.5 47.6 32.5 0 -25                               # facing the plaque
+wait 2
+hold MouseRight 1                                         # read it
+wait 3
+screenshot target/scenarios/journal/1-read.png            # open at The Plaque
+wait 1
+press KeyL                                                # closed
+wait 1
+release KeyL
+wait 1
+hold MouseLeft 1                                          # lock the cursor
+camera 28.5 47.6 32.5 0 30                                # up, at the sky
+hotbar 2 fragment
+wait 2
+hold MouseRight 1                                         # analyse it
+wait 3
+screenshot target/scenarios/journal/2-analysed.png        # a notice
+wait 1
+press KeyL                                                # the journal
+wait 3
+screenshot target/scenarios/journal/3-journal.png         # The Fragment, new
+wait 1
+release KeyL
+cursor 380 290                                            # The Waystone's row
+wait 1
+hold MouseLeft 1                                          # pick it
+wait 3
+screenshot target/scenarios/journal/4-waystone.png        # its links: one not found yet
+clues

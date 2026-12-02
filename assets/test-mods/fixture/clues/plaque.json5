@@ -1,0 +1,8 @@
+// Found by reading a plaque (blocks/plaque.json5). Test text only.
+{
+  title: "The Plaque",
+  text: "Test clue text: found by reading a plaque. It leads to the fragment.",
+  thread: "Test Site",
+  read: "plaque",
+  connects: ["fragment"],
+}

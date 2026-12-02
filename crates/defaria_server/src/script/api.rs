@@ -82,7 +82,8 @@ impl PlayerView {
 /// and `target` (the block they look at, a handle, or nil) with `face`,
 /// the face of it they look at. Its `data` (their saved table for the
 /// running mod), `stats` and methods (`give`, `take`, `count`, `damage`,
-/// `teleport`, `tell`; see [`ScriptPlayers`]) reach them through the
+/// `teleport`, `tell`, `complete`, `find_clue`, `knows_clue`; see
+/// [`ScriptPlayers`]) reach them through the
 /// call's world, by id.
 pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
     let table = lua.create_table()?;
@@ -103,7 +104,7 @@ pub fn player_table(lua: &Lua, player: &PlayerView) -> mlua::Result<Table> {
                         world_op(lua, serial, Op::Player, IVec3::ZERO, (id.as_str(), "stats"))
                     }
                     "give" | "take" | "count" | "items" | "damage" | "teleport" | "tell"
-                    | "complete" => {
+                    | "complete" | "find_clue" | "knows_clue" => {
                         let id = id.clone();
                         let method = lua.create_function(
                             move |lua, (_, args): (mlua::Value, MultiValue)| {

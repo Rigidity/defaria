@@ -68,6 +68,7 @@ assets/mods/<folder>/
   stats/             survival stats beside health
   patches/           changes to other mods' definitions, see Patches
   quests/            what players are guided to do, and what it gives
+  clues/             what players learn of the story, kept in their journal
   scripts/           Luau scripts, see scripting.md
 ```
 
@@ -3528,6 +3529,60 @@ first open one. Progress is per player, kept on the server and saved in their
 file (`docs/world-format.md`). The `quests` command says a player's
 open quests and their goals; `quest <id>` meets every goal of an open
 one (for operators).
+
+## Clues
+
+`clues/<name>.json5`: something a player learns of the world's story: a
+log, a note, what they made of a place. Once found, it's in their
+journal for good.
+
+```json5
+// clues/plaque.json5 (the test mods')
+{
+  title: "The Plaque",
+  text: "Test clue text: found by reading a plaque. It leads to the fragment.",
+  thread: "Test Site",
+  read: "plaque",
+  connects: ["fragment"],
+}
+```
+
+- `title`: what it's called in the journal.
+- `text`: what it says there. Default none.
+- `thread`: the place or thread it's listed under in the journal.
+  Default the mod's `name`.
+- `connects`: the clues it leads to or follows from, as references. The
+  journal shows links both ways (those a clue names and those naming
+  it), those not found yet as unknown. A clue linked to one that isn't
+  there (or failed to load) is reported and left out. Default none.
+- `read`: the blocks reading finds it in, as a
+  [matcher](#matching-blocks-and-items): using (right click) one finds
+  it and opens the journal at it, found before or not; Shift sneaks past
+  it, to place. A block with a screen of its own (a machine, a
+  gravestone) can't be read; a block's script with `on_use` comes
+  before reading. Default none.
+- `analyse`: the items analysing finds it in, as a matcher: using one
+  in hand finds it, keeping the item (in survival, only one carried).
+  As with `teaches` ([Crafting](#crafting)), such an item can't also
+  place a block, be eaten, or have a script or an action; one that
+  teaches recipes too does both. Default none.
+
+A script finds any clue for a player with
+[`player:find_clue`](scripting.md#players-and-items), and asks whether
+they have one with `player:knows_clue`; that's how anything else finds
+one, such as powering a structure (a machine's `on_tick` finding it
+for the players near it). Mods' main scripts hear of every clue a
+player finds for the first time
+([`on_clue_found`](scripting.md#mod-wide-hooks)). A new clue shows a
+notice at the top of the player's screen. Players read what they've
+found in their journal (L): the clues by thread, those found since it
+was last open marked new, and the one picked with its text and links.
+What each player has found is kept on the server and saved in their
+file (`docs/world-format.md`). The `clues` command says what a player
+has found; `clue <id>` finds one for them (for operators).
+
+The base game's clues and their words are the designer's: the test mods
+have a few, with test text, for the engine's tests.
 
 ## Tests and the test mods
 

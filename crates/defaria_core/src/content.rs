@@ -37,6 +37,7 @@ pub mod hazard;
 mod kind;
 pub use kind::{DefKind, manifest_schema};
 mod climate;
+pub mod clue;
 mod kit;
 pub mod load;
 mod machine;
@@ -64,6 +65,7 @@ use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, pre
 
 pub use bake::MAX_TILES;
 pub use climate::{Climate, overcast};
+pub use clue::Clue;
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
 pub use drops::ItemOutput;
@@ -1110,6 +1112,14 @@ pub struct Content {
     pub stats: Vec<StatKind>,
     /// The quests (`quests/`), in load order.
     pub quests: Vec<Quest>,
+    /// The clues (`clues/`), in load order.
+    pub clues: Vec<Clue>,
+    /// The clues reading each block state finds, as indices into
+    /// `clues`, in load order.
+    pub clues_read: HashMap<BlockState, Vec<usize>>,
+    /// The clues analysing each item state finds, as indices into
+    /// `clues`, in load order.
+    pub clues_analysed: HashMap<ItemState, Vec<usize>>,
     /// What went wrong while loading, one message per problem.
     pub errors: Vec<String>,
     category_index: HashMap<String, usize>,
@@ -1126,6 +1136,7 @@ pub struct Content {
     /// into `reactions`.
     reaction_index: HashMap<(usize, usize), usize>,
     quest_index: HashMap<String, usize>,
+    clue_index: HashMap<String, usize>,
     /// The [`COMBINED`] block's states, by axis (X, Y, Z): a voxel
     /// holding two halves. `None` if no mod has any halves.
     combined: Option<[BlockState; 3]>,
@@ -1384,6 +1395,21 @@ impl Content {
     /// Quest `id`.
     pub fn quest(&self, id: &str) -> Option<&Quest> {
         self.quest_index(id).map(|i| &self.quests[i])
+    }
+
+    /// Clue `id`'s index in [`Self::clues`].
+    pub fn clue_index(&self, id: &str) -> Option<usize> {
+        self.clue_index.get(id).copied()
+    }
+
+    /// Clue `id`.
+    pub fn clue(&self, id: &str) -> Option<&Clue> {
+        self.clue_index(id).map(|i| &self.clues[i])
+    }
+
+    fn add_clue(&mut self, clue: Clue) {
+        self.clue_index.insert(clue.id.clone(), self.clues.len());
+        self.clues.push(clue);
     }
 
     fn add_quest(&mut self, quest: Quest) {

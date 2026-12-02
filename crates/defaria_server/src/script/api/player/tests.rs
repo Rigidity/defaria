@@ -8,6 +8,7 @@ use bevy::ecs::system::RunSystemOnce;
 use super::*;
 use crate::{
     block_entity::BlockEntityPlugin,
+    clue::CluePlugin,
     script::{BlockUsed, ScriptPlugin, hooks::HookSettings, storage::ScriptStorage},
     server::PlayerInputs,
     stats::StatsPlugin,
@@ -91,6 +92,20 @@ function on_use(block, player)
 end
 "#;
 
+const CLUES: &str = r#"
+function on_use(block, player)
+    storage.before = player:knows_clue("fixture:plaque")
+    player:find_clue("fixture:plaque")
+    storage.after = player:knows_clue("fixture:plaque")
+end
+"#;
+
+const WRONG_CLUE: &str = r#"
+function on_use(block, player)
+    player:find_clue("fixture:nope")
+end
+"#;
+
 const GREEDY: &str = r#"
 function on_use(block, player)
     player:give("fixture:axe", 4294967295)
@@ -126,6 +141,13 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
             &block.replace("SCRIPT", "wrong_goal"),
         ),
         ("scripts/wrong_goal.luau", WRONG_GOAL),
+        ("blocks/clues.json5", &block.replace("SCRIPT", "clues")),
+        ("scripts/clues.luau", CLUES),
+        (
+            "blocks/wrong_clue.json5",
+            &block.replace("SCRIPT", "wrong_clue"),
+        ),
+        ("scripts/wrong_clue.luau", WRONG_CLUE),
     ])
 }
 
@@ -154,7 +176,7 @@ fn app() -> (App, Entity, ClientLink) {
         .insert_resource(ScriptSettings::untimed())
         .insert_resource(HookSettings::untimed())
         .insert_resource(runtime)
-        .add_plugins((BlockEntityPlugin, ScriptPlugin, StatsPlugin));
+        .add_plugins((BlockEntityPlugin, ScriptPlugin, StatsPlugin, CluePlugin));
     insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
     let (client, server) = link();
     let ada = app
@@ -461,4 +483,41 @@ fn scripts_complete_quest_goals() {
             .is_disabled(Caller::Block(AT))
     );
     assert!(app.world().get::<QuestLog>(ada).unwrap().is_empty());
+}
+
+/// `player:find_clue` finds a clue as the frame ends, so `knows_clue`
+/// says so only after it (the fixture's waystone finds one too); naming
+/// a clue that isn't there is an error.
+#[test]
+fn scripts_find_and_check_clues() {
+    let (mut app, ada, _client) = app();
+    use_block(&mut app, "test:clues");
+    assert!(
+        !app.world()
+            .resource::<ScriptRuntime>()
+            .is_disabled(Caller::Block(AT))
+    );
+    assert_eq!(stored(&app, "before"), Plain::Bool(false));
+    assert_eq!(
+        stored(&app, "after"),
+        Plain::Bool(false),
+        "as the frame ends"
+    );
+    let log = app.world().get::<ClueLog>(ada).unwrap();
+    assert!(log.knows("fixture:plaque"));
+    use_block(&mut app, "test:clues");
+    assert_eq!(stored(&app, "before"), Plain::Bool(true));
+
+    use_block(&mut app, "fixture:waystone");
+    let log = app.world().get::<ClueLog>(ada).unwrap();
+    assert!(log.knows("fixture:waystone"));
+
+    let (mut app, ada, _client) = self::app();
+    use_block(&mut app, "test:wrong_clue");
+    assert!(
+        app.world()
+            .resource::<ScriptRuntime>()
+            .is_disabled(Caller::Block(AT))
+    );
+    assert!(app.world().get::<ClueLog>(ada).unwrap().is_empty());
 }

@@ -74,7 +74,7 @@ fn learn_from_inventory(
 
 /// Analyses the item in hand of each player using one that teaches
 /// recipes, learning them, and claims the use.
-fn analyse_items(
+pub(crate) fn analyse_items(
     content: Res<Content>,
     mut players: Query<(
         &mut UseAction,

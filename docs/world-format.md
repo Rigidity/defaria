@@ -219,7 +219,7 @@ player and on any server.
 
 ```json5
 {
-  format: 11,         // this file's format
+  format: 12,         // this file's format
   name: "Player",     // what they were called, for people reading this
   // Where their feet were, whether they were flying and which way they
   // looked (radians: yaw turning left from north, pitch up). Left out for
@@ -270,6 +270,9 @@ player and on any server.
     carried: ["defaria:log[wood=defaria:oak]", "defaria:stone"],
     learned: [],
   },
+  // The clues they've found (`clues/` in a mod), by id. Left out when
+  // they've found none.
+  clues: ["fixture:plaque"],
 }
 ```
 
@@ -314,7 +317,9 @@ what the quest asks for now counts as all of it. Format 10 added a tool's
 `wear`, and format 11 `recipes`; an earlier file's player has carried
 nothing, and knows what their inventory opens once they join. An item
 or recipe no mod defines any more is kept, and counts again if the mod
-does.
+does. Format 12 added `clues`; an earlier file's player has found none.
+A clue no mod defines any more is kept, unseen, and comes back if the
+mod does.
 
 ## `storage.json5`
 

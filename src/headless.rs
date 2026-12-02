@@ -42,8 +42,8 @@
 //! The game is a client and a server (see `crate::integrated`); the script
 //! drives the client. The commands that set up the world (`fill`, `pour`,
 //! `put`, `hotbar`, `give`, `random-ticks`, `evaporation`, `time set`, `weather <...>`,
-//! `health <amount>`, `stat <stat> <amount>`, `quest <quest>`) and the `fluids`, `network`, `time`, `weather`, `health`, `stat`
-//! and `quests` reports are server commands
+//! `health <amount>`, `stat <stat> <amount>`, `quest <quest>`, `clue <clue>`) and the `fluids`, `network`, `time`, `weather`, `health`, `stat`,
+//! `quests` and `clues` reports are server commands
 //! (`defaria_server::command`, the same a player types after `/` in chat
 //! and a dedicated server's console takes): the runner sends each line to
 //! the server as the player, which runs it at the end of the frame, and
@@ -103,6 +103,8 @@
 //! | `stat <stat> [<amount>]` | Print one of the player's stats (`fixture:hunger 40 of 100`), or set it, kept between none and its most: `health`, or a stat a mod defines (`stats/`), by id or, with no mod, the first mod's so named (see `defaria_server::stats`). |
 //! | `quests` | Print the player's open quests, each goal and how far it is (`Gathering (fixture:gather): Have 2 ingots of any metal 0/2, ...`), and how many quests are done (see `defaria_server::quest`). |
 //! | `quest <quest>` | Meet every goal of one of the player's open quests, by id, so it's done this frame, its rewards given; one that's done or not open yet fails the run. |
+//! | `clues` | Print the clues the player has found, by title and id, and how many of all the clues that is (see `defaria_server::clue`). |
+//! | `clue <clue>` | The player finds a clue, by id, as a script's `player:find_clue` does: their journal gets it and shows a notice; one found already fails the run. |
 //! | `save`, `stop`, `list`, `help`, `say <text>`, `op <player>`, `deop <player>` | The rest of the server commands (see `defaria_server::command`): save the world, stop the server (back to the menu, for the server in the game's own process), print who's playing or the commands, say something to everyone, let a player run commands or stop letting them. |
 //! | `command <line>` | Send any server command, a mod's own (`commands.register`, in `docs/scripting.md`) too, whose names a script can't know before the scripts load: `command greet Ada`. A mod's command's answer is printed. |
 //! | `lookups <x0> <y0> <z0> <x1> <y1> <z1>` | Read every voxel in the box between the two corners three times, timing each: by world position as most systems do ([`Voxels::get`](defaria_core::world::Voxels::get), a query per voxel and a hash per voxel in another chunk than the last), by world position through a [`ChunkReader`](defaria_core::world::ChunkReader) (a hash and a query per run of voxels in one chunk), then a chunk at a time, and print all three. A box of more than 16,777,216 voxels (256 a side) fails the run. |

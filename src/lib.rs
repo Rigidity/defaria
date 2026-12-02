@@ -108,6 +108,8 @@ impl Plugin for ClientPlugin {
             defaria_client::item_target::ItemTargetPlugin,
             defaria_client::hand::HandPlugin,
             defaria_client::noclip_hud::NoclipHudPlugin,
+            defaria_client::notice::NoticePlugin,
+            defaria_client::journal::JournalPlugin,
         ));
     }
 }
@@ -160,6 +162,7 @@ impl Plugin for ServerPlugin {
                 defaria_server::spawn::SpawnPlugin,
             ))
             .add_plugins(defaria_server::quest::QuestPlugin)
+            .add_plugins(defaria_server::clue::CluePlugin)
             .add_plugins(defaria_server::dropped_item::DroppedItemPlugin)
             .add_plugins(defaria_server::loader_block::LoaderBlockPlugin)
             .add_plugins(defaria_server::grave::GravePlugin)

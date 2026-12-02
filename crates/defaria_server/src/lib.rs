@@ -11,6 +11,7 @@ pub mod block_entity;
 pub mod burner;
 pub mod catch_up;
 pub mod chat;
+pub mod clue;
 pub mod command;
 pub mod connections;
 pub mod crafting;

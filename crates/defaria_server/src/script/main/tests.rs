@@ -63,6 +63,11 @@ function on_quest_done(player, quest)
     storage.quester = player.id
 end
 
+function on_clue_found(player, clue)
+    storage.clue = clue
+    storage.finder = player.id
+end
+
 -- No shouting; and "boom" breaks the script.
 function on_chat(player, text)
     if text == "boom" then
@@ -324,4 +329,19 @@ fn on_quest_done_hears_quests_finished() {
         Some(Value::Text("fixture:waystone".into()))
     );
     assert_eq!(stored(&app, "quester"), Some(Value::Text(ADA.to_string())));
+}
+
+#[test]
+fn on_clue_found_hears_clues_found() {
+    let mut app = app();
+    let (ada, _client) = join(&mut app);
+    let clue = content().clue_index("fixture:plaque").unwrap();
+    app.world_mut()
+        .write_message(crate::clue::ClueFound { player: ada, clue });
+    frames(&mut app, 3);
+    assert_eq!(
+        stored(&app, "clue"),
+        Some(Value::Text("fixture:plaque".into()))
+    );
+    assert_eq!(stored(&app, "finder"), Some(Value::Text(ADA.to_string())));
 }
