@@ -201,6 +201,8 @@ pub enum ServerMessage {
     /// A mod's particle effect shows in the client's range (see
     /// `effect`).
     Particles(crate::effect::ParticlesAt),
+    /// A sound heard in the client's range (see `effect`).
+    Sound(crate::effect::SoundAt),
     /// Whether everything in the client's range is loaded and sent: the
     /// chunk (its player's eyes') the range was around, or `None` while
     /// it's still loading. The client is settled only once that's where
@@ -299,6 +301,7 @@ impl ServerMessage {
                 | ServerMessage::Snapshot { .. }
                 | ServerMessage::BlockEffect(_)
                 | ServerMessage::Particles(_)
+                | ServerMessage::Sound(_)
         )
     }
 

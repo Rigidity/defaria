@@ -1,0 +1,6 @@
+// A button clicked. A placeholder (see CREDITS.md).
+{
+  files: ["click_001", "click_002", "click_003"],
+  volume: 0.5,
+  plays: ["click"],
+}

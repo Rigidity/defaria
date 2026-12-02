@@ -1,5 +1,5 @@
 use super::*;
-use crate::content::{BlockState, test_mod};
+use crate::content::{BlockState, GameSound, test_mod};
 
 /// A test mod with sounds, a material and blocks that name them.
 fn sounding(extra: &[(&str, &str)]) -> Content {
@@ -119,4 +119,43 @@ fn sound_mistakes_are_reported() {
     assert_eq!(gone.files, ["mods/test/sounds/rock_1.ogg"]);
     assert!(content.sound("test:loud").is_none());
     assert!(content.block("test:odd").is_none());
+}
+
+/// A sound's `plays` makes it the sound of those game events; with two,
+/// the later one's; an event no sound plays is silent; and the test mods
+/// have one for each.
+#[test]
+fn sounds_play_for_game_events() {
+    let content = sounding(&[
+        (
+            "sounds/click.json5",
+            r#"{ files: [], plays: ["click", "pickup"] }"#,
+        ),
+        (
+            "sounds/zz_pickup.json5",
+            r#"{ files: [], plays: ["pickup"] }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let click = content.sound("test:click");
+    assert!(click.is_some());
+    assert_eq!(content.game_sound(GameSound::Click), click);
+    assert_eq!(
+        content.game_sound(GameSound::Pickup),
+        content.sound("test:zz_pickup")
+    );
+    assert_eq!(content.game_sound(GameSound::Eat), None);
+
+    let fixture = crate::content::fixture();
+    for event in [
+        GameSound::Click,
+        GameSound::Pickup,
+        GameSound::Drop,
+        GameSound::Eat,
+        GameSound::ToolBreak,
+    ] {
+        assert!(fixture.game_sound(event).is_some(), "{event:?}");
+    }
+    let wrong = sounding(&[("sounds/odd.json5", r#"{ plays: ["sneeze"] }"#)]);
+    assert!(!wrong.errors.is_empty());
 }

@@ -294,7 +294,10 @@ mod playing {
 
     fn play(app: &mut App, id: &str, at: Vec3) {
         let sound = app.world().resource::<Content>().sound(id).unwrap();
-        app.world_mut().write_message(PlaySound { sound, at });
+        app.world_mut().write_message(PlaySound {
+            sound,
+            at: Some(at),
+        });
         app.update();
     }
 
@@ -339,6 +342,75 @@ mod playing {
         play(&mut app, "test:ring", at);
         let again = players(&mut app);
         assert!(again.iter().all(|(h, _, _)| h == handle));
+    }
+
+    /// A sound with no place (a click) plays as it is, not spatial, even
+    /// with no listener anywhere (the main menu), and isn't despawned on
+    /// leaving a world.
+    #[test]
+    fn a_sound_with_no_place_plays_as_it_is() {
+        let mut app = app();
+        let listeners: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, With<SpatialListener>>()
+            .iter(app.world())
+            .collect();
+        for listener in listeners {
+            app.world_mut().despawn(listener);
+        }
+        let sound = app
+            .world()
+            .resource::<Content>()
+            .sound("test:ring")
+            .unwrap();
+        app.world_mut().write_message(PlaySound { sound, at: None });
+        app.update();
+        let mut query = app.world_mut().query::<(
+            &PlaybackSettings,
+            Has<Transform>,
+            Has<DespawnOnExit<GameState>>,
+        )>();
+        let playing: Vec<_> = query
+            .iter(app.world())
+            .map(|(s, t, d)| (*s, t, d))
+            .collect();
+        assert_eq!(playing.len(), 1);
+        let (settings, placed, despawns) = playing[0];
+        assert!(!settings.spatial && !placed && !despawns);
+        assert_eq!(settings.volume, Volume::Linear(0.5));
+    }
+
+    /// What the server says was heard plays the sound that `plays` it:
+    /// the test mod's for a pickup (over the fixture's, loaded first),
+    /// the fixture's for eating.
+    #[test]
+    fn game_sounds_play_what_plays_them() {
+        let content = test_content(&[
+            ("sounds/ring.ogg", BYTES),
+            (
+                "sounds/ring.json5",
+                r#"{ files: ["ring"], plays: ["pickup"] }"#,
+            ),
+        ]);
+        let mut app = chunk_app(content, Duration::from_millis(50));
+        app.add_plugins(StatesPlugin)
+            .init_state::<GameState>()
+            .add_message::<FromServer>()
+            .add_plugins((SettingsPlugin, SoundPlugin));
+        app.update();
+        for sound in [GameSound::Pickup, GameSound::Eat] {
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::Sound(
+                    defaria_core::effect::SoundAt {
+                        at: Vec3::ONE,
+                        sound,
+                    },
+                )));
+        }
+        app.update();
+        let log = app.world().resource::<SoundLog>().total().clone();
+        let expected = [("fixture:eat".to_string(), 1), ("test:ring".to_string(), 1)];
+        assert_eq!(log, BTreeMap::from(expected));
     }
 
     /// A sound with no files, or too far off to hear, plays nothing, but
@@ -450,7 +522,8 @@ mod playing {
 
 /// The base game's sounds are all there and all play: each has files,
 /// and every file decodes (Bevy's decoder would panic on one that
-/// doesn't). And nothing in it is silent: every block but its fluids
+/// doesn't). And nothing in it is silent: each of the engine's events
+/// has a sound, and every block but its fluids
 /// (and the engine's own blocks) sounds for each of break, place, hit and step.
 #[test]
 fn the_base_games_sounds_play() {
@@ -464,6 +537,16 @@ fn the_base_games_sounds_play() {
             let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{file}: {error}"));
             assert!(decodes(&bytes), "{file} doesn't decode");
         }
+    }
+    // The engine's own events each have one.
+    for event in [
+        GameSound::Click,
+        GameSound::Pickup,
+        GameSound::Drop,
+        GameSound::Eat,
+        GameSound::ToolBreak,
+    ] {
+        assert!(base.game_sound(event).is_some(), "nothing plays {event:?}");
     }
     for block in base.blocks.iter().skip(1) {
         let state = block.default_state();
@@ -485,4 +568,54 @@ fn the_base_games_sounds_play() {
             );
         }
     }
+}
+
+/// A button clicks on a left click, once; not on another button, nor
+/// while it's disabled; and something that isn't a button doesn't.
+#[test]
+fn buttons_click() {
+    use bevy::{
+        camera::NormalizedRenderTarget,
+        picking::{
+            backend::HitData,
+            events::{Pointer, PointerClick},
+            pointer::{Location, PointerButton, PointerId},
+        },
+        ui::InteractionDisabled,
+    };
+    let mut app = app();
+    let button = app
+        .world_mut()
+        .spawn(crate::ui::button(&crate::ui::UiTheme::default(), "Go"))
+        .id();
+    let panel = app.world_mut().spawn(Node::default()).id();
+    app.update();
+    let click = |app: &mut App, entity: Entity, button: PointerButton| {
+        app.world_mut().trigger(PointerClick {
+            entity,
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: NormalizedRenderTarget::None {
+                        width: 1280,
+                        height: 720,
+                    },
+                    position: Vec2::ZERO,
+                },
+            ),
+            button,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            duration: Duration::ZERO,
+            count: 1,
+        });
+        app.update();
+        app.world().resource::<SoundLog>().count("fixture:click")
+    };
+    assert_eq!(click(&mut app, button, PointerButton::Primary), 1);
+    assert_eq!(click(&mut app, button, PointerButton::Secondary), 1);
+    assert_eq!(click(&mut app, panel, PointerButton::Primary), 1);
+    app.world_mut()
+        .entity_mut(button)
+        .insert(InteractionDisabled);
+    assert_eq!(click(&mut app, button, PointerButton::Primary), 1);
 }

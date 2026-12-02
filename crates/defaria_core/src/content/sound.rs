@@ -1,8 +1,10 @@
 //! Sound effects as content: `sounds/<name>.json5`, a sound with
 //! variants (`.ogg` files in the mod) picked at random and its pitch
-//! varied a little, and what blocks sound like (`sounds` on materials and
-//! blocks). Clients play them (`defaria_client::sound`); nothing on the
-//! server makes a sound itself.
+//! varied a little, what blocks sound like (`sounds` on materials and
+//! blocks), and what the engine's own events sound like (a sound's
+//! `plays`, [`GameSound`](super::GameSound)). Clients play them
+//! (`defaria_client::sound`); the server only says where an event was
+//! heard (`effect::SoundAt`).
 
 use std::collections::BTreeSet;
 

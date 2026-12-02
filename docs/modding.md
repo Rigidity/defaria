@@ -2520,8 +2520,29 @@ little, so a run of footsteps doesn't sound mechanical.
   files: ["stone_1", "stone_2", "stone_3"],  // sounds/stone_1.ogg, ...
   volume: 0.8,   // how loud, 0 to 1 (default 1)
   pitch: 0.1,    // its pitch varies by up to this share each way, 0 to 0.5 (default 0.1)
+  plays: [],     // what else in the game it's the sound of (default none)
 }
 ```
+
+Besides blocks, a sound can be the sound of things the engine does,
+listed in `plays`:
+
+| Event | When |
+|---|---|
+| `click` | a button on a screen or menu is clicked (heard as it is, not from a place) |
+| `pickup` | a player picks a dropped item up, from where it lay |
+| `drop` | a player throws an item, from where it leaves their hand |
+| `eat` | a player eats one of a food |
+| `tool_break` | a tool wears out and breaks in a player's hand |
+
+```json5
+// sounds/click.json5
+{ files: ["click_1", "click_2"], volume: 0.5, plays: ["click"] }
+```
+
+If two sounds play for one event, the one loaded later does (a later
+mod's, or later in the same mod), so a mod can replace the base game's.
+An event no sound plays is silent.
 
 A file named `"other:stone_1"` is another mod's. A file that isn't
 there is reported, and the sound plays the others; a sound with no
@@ -3507,8 +3528,9 @@ are in use; your own reloaded content waits until you leave.
 - Fluids that don't react don't float on each other (a lighter one
   spreading over a heavier one), and reactions show no steam.
 - Models are block-only so far: no bones or animation for entities.
-- Sounds are blocks' only: no music, machines' running sounds or items'
-  sounds yet, and walls don't muffle them.
+- Sounds are blocks' and a few of the engine's (`plays`): no music,
+  machines' running sounds or sounds of one item rather than another
+  yet, and walls don't muffle them.
 - A wire carrying more than it can doesn't burn out; it caps what the
   network moves. Wires lose nothing over distance, and there are no
   voltages.

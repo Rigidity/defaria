@@ -239,9 +239,14 @@ fn holding_right_click_eats() {
     // A quick click: not eaten.
     run_more(&mut app, "hold MouseRight 10\nwait 120");
     assert_eq!(fed(&mut app).1, 3);
+    let eaten = |app: &App| {
+        (app.world().resource::<defaria_client::sound::SoundLog>()).count("fixture:eat")
+    };
+    assert_eq!(eaten(&app), 0);
     // Held past the ration's 1.5 seconds: one eaten, 30 back.
     run_more(&mut app, "hold MouseRight 110\nwait 10");
     let (now, rations) = fed(&mut app);
     assert_eq!(rations, 2);
     assert!((now - (hunger + 30.0)).abs() < 0.5, "{hunger} to {now}");
+    assert_eq!(eaten(&app), 1, "eating sounds");
 }

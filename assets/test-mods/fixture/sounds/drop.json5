@@ -1,0 +1,5 @@
+// What the engine plays for `drop` (no audio in the test mods: it only counts).
+{
+  files: [],
+  plays: ["drop"],
+}

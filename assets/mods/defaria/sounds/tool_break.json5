@@ -1,0 +1,6 @@
+// A tool breaking. A placeholder (see CREDITS.md).
+{
+  files: ["impact_plate_light_000", "impact_plate_light_001", "impact_plate_light_002"],
+  volume: 0.8,
+  plays: ["tool_break"],
+}

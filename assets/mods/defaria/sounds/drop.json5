@@ -1,0 +1,6 @@
+// An item thrown. A placeholder (see CREDITS.md).
+{
+  files: ["drop_leather", "handle_small_leather", "handle_small_leather_2"],
+  volume: 0.6,
+  plays: ["drop"],
+}

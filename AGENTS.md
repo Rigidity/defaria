@@ -781,8 +781,13 @@ relative path.
 - Sounds: `crates/defaria_client/src/sound.rs` plays a `PlaySound`
   (one of `Content::sounds`, mod data in `sounds/`, named by
   materials' and blocks' `sounds`) where it happens: for each
-  `BlockEffect` (broken, placed, and each blow of mining, `Hit`) and
-  every player's footsteps. It counts each in the `SoundLog`, which is
+  `BlockEffect` (broken, placed, and each blow of mining, `Hit`),
+  every player's footsteps, the engine's events a sound `plays`
+  (`content::GameSound`: the server writes a `defaria_core::effect::SoundAt`
+  where an item's picked up or thrown, food's eaten or a tool breaks,
+  sent as `ServerMessage::Sound`; a button's click is the client's own).
+  Something new that should sound writes a `SoundAt` with a new
+  `GameSound`. It counts each in the `SoundLog`, which is
   all headless runs and tests get (no `AudioPlugin`; the `sounds`
   command prints it). `crates/defaria_client/src/settings.rs` is the
   player's settings (`defaria_core::settings`, `settings.json5` in the

@@ -1,0 +1,6 @@
+// Eating one of a food. A placeholder (see CREDITS.md).
+{
+  files: ["crunch_1", "crunch_2", "crunch_3"],
+  volume: 0.7,
+  plays: ["eat"],
+}
