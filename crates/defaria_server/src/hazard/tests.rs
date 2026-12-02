@@ -176,13 +176,17 @@ fn a_block_burns_who_touches_it_and_changes_stats() {
         .collect::<Vec<_>>();
     set(&mut app, &floor);
     let (player, _) = spawn_player(&mut app, GameMode::Survival);
+    // From just after a stat tick, two seconds are two whole ones, and
+    // four hazard ticks.
+    next_stat_tick(&mut app, player, "fixture:hunger");
+    let health = stat(&app, player, "health");
     let hunger = stat(&app, player, "fixture:hunger");
     seconds(&mut app, 2.0);
-    let lost = MAX_HEALTH - stat(&app, player, "health");
-    assert!((3.0..=5.0).contains(&lost), "once, not per block: {lost}");
+    let lost = health - stat(&app, player, "health");
+    assert!((3.5..=4.5).contains(&lost), "once, not per block: {lost}");
     let eaten = hunger - stat(&app, player, "fixture:hunger");
     // Three a second, and hunger's own drain.
-    assert!((4.5..=8.0).contains(&eaten), "{eaten}");
+    assert!((5.9..=6.3).contains(&eaten), "{eaten}");
 }
 
 /// The planet's atmosphere changes a stat where it holds, and not where
@@ -227,6 +231,7 @@ fn atmosphere_changes_stats_where_it_holds(frames: usize) {
     let (player, _) = spawn_player(&mut app, GameMode::Survival);
     let (creative, _) = spawn_player(&mut app, GameMode::Creative);
     let full = stat(&app, creative, "fixture:hunger");
+    assert_eq!(full, 100.0, "{frames} frames in");
     // From just after a stat tick, two seconds are two whole ones.
     next_stat_tick(&mut app, player, "fixture:hunger");
     let before = stat(&app, player, "fixture:hunger");
