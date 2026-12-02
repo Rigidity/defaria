@@ -20,7 +20,7 @@ use defaria_core::{
 use super::*;
 use crate::{
     server::{Connection, PlayerInputs},
-    stats::StatsPlugin,
+    stats::{STAT_TICK, StatsPlugin},
     testing::world_app,
 };
 
@@ -186,9 +186,20 @@ fn a_block_burns_who_touches_it_and_changes_stats() {
 }
 
 /// The planet's atmosphere changes a stat where it holds, and not where
-/// it doesn't.
+/// it doesn't. Stats change once a [`STAT_TICK`] and hazards are looked
+/// at once a [`HAZARD_TICK`], each counted from when the app started, so
+/// how many frames the world took to load decided where in them the
+/// players came (#529): it's checked with them coming at each frame of a
+/// stat tick.
 #[test]
 fn the_atmosphere_changes_stats_where_it_holds() {
+    let frames_a_tick = (STAT_TICK / 0.05).round() as usize;
+    for frames in 0..frames_a_tick {
+        atmosphere_changes_stats_where_it_holds(frames);
+    }
+}
+
+fn atmosphere_changes_stats_where_it_holds(frames: usize) {
     let mut content = fixture().clone();
     let planet = content.planets.first_mut().unwrap();
     planet.atmosphere = vec![
@@ -210,14 +221,42 @@ fn the_atmosphere_changes_stats_where_it_holds() {
         },
     ];
     let mut app = app(content);
+    for _ in 0..frames {
+        app.update();
+    }
     let (player, _) = spawn_player(&mut app, GameMode::Survival);
     let (creative, _) = spawn_player(&mut app, GameMode::Creative);
+    let full = stat(&app, creative, "fixture:hunger");
+    // From just after a stat tick, two seconds are two whole ones.
+    next_stat_tick(&mut app, player, "fixture:hunger");
     let before = stat(&app, player, "fixture:hunger");
     seconds(&mut app, 2.0);
     let drained = before - stat(&app, player, "fixture:hunger");
-    // Ten a second, and hunger's own drain; not the effect high up.
-    assert!((15.0..=25.0).contains(&drained), "{drained}");
-    assert_eq!(stat(&app, creative, "fixture:hunger"), before);
+    // Ten a second, and hunger's own drain (0.05 a second); not the
+    // effect high up.
+    assert!(
+        (19.5..=20.5).contains(&drained),
+        "{frames} frames in: {drained}"
+    );
+    assert_eq!(
+        stat(&app, creative, "fixture:hunger"),
+        full,
+        "{frames} frames in"
+    );
+}
+
+/// Steps the app until the stat `id` of `player` changes: a stat tick,
+/// for a stat with a rate of its own. Panics if a whole tick goes by
+/// without one.
+fn next_stat_tick(app: &mut App, player: Entity, id: &str) {
+    let was = stat(app, player, id);
+    for _ in 0..=(STAT_TICK / 0.05).round() as usize {
+        app.update();
+        if stat(app, player, id) != was {
+            return;
+        }
+    }
+    panic!("`{id}` didn't change in a stat tick");
 }
 
 /// How many kinds of contact a player at `feet` touches.
@@ -363,8 +402,10 @@ fn the_atmosphere_goes_by_sky_light_and_time() {
     for _ in 0..20 {
         app.update();
     }
+    // From just after a stat tick, two seconds are two whole ones.
+    next_stat_tick(&mut app, player, "fixture:hunger");
     let roofed = drained(&mut app);
-    assert!((15.0..=25.0).contains(&roofed), "{roofed}");
+    assert!((19.5..=20.5).contains(&roofed), "{roofed}");
     // Noon: the second too.
     app.insert_resource(WorldTime { ticks: day / 2 });
     app.world_mut()
