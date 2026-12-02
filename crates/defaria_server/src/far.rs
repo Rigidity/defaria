@@ -194,6 +194,20 @@ mod tests {
     use crate::testing::world_app;
     use defaria_core::{content::fixture, net::link, world::Chunk};
 
+    /// Steps the app (a few frames at least, so a moved loader is seen)
+    /// until `player`'s distant land is `done`, however busy the machine.
+    fn run_until(app: &mut App, player: Entity, done: impl Fn(&FarLand) -> bool) {
+        for frame in 0..10_000 {
+            app.update();
+            let far = app.world().get::<FarLand>(player).unwrap();
+            if frame >= 5 && far.center.is_some() && done(far) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("the distant land never got there");
+    }
+
     /// A client gets the distant land's tiles around its player, each
     /// once, every wanted column's, and is told to drop those it no
     /// longer wants when the player moves far.
@@ -226,14 +240,7 @@ mod tests {
             .id();
         let mut tiles = HashMap::<Tile, Chunk>::new();
         let mut receive = |app: &mut App, tiles: &mut HashMap<Tile, Chunk>| {
-            for _ in 0..200 {
-                app.update();
-                std::thread::sleep(std::time::Duration::from_millis(2));
-                let far = app.world().get::<FarLand>(player).unwrap();
-                if far.queue.is_empty() && far.making.is_empty() && far.made.is_empty() {
-                    break;
-                }
-            }
+            run_until(app, player, FarLand::done);
             for message in client.receive() {
                 match message {
                     ServerMessage::FarColumn(column) => {
@@ -319,10 +326,10 @@ mod tests {
                 .unwrap()
                 .translation
                 .x = x;
-            for _ in 0..100 {
-                app.update();
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
+            // Until everything's made (and, with room, sent).
+            run_until(app, player, |far| {
+                far.queue.is_empty() && far.making.is_empty()
+            });
         };
         for x in [8.0, 24.0, 8.0, 24.0] {
             step(&mut app, x);
@@ -380,12 +387,7 @@ mod tests {
                 ChildOf(player),
             ))
             .id();
-        let settle = |app: &mut App| {
-            for _ in 0..200 {
-                app.update();
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-        };
+        let settle = |app: &mut App| run_until(app, player, FarLand::done);
         settle(&mut app);
         client.receive();
         for x in [17.0, 15.0, 17.0, 15.0] {
