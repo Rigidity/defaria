@@ -1,0 +1,8 @@
+// Bare sand melts into glass in a furnace: three seconds of its burning
+// (500 W).
+{
+  tags: ["smelting"],
+  inputs: [{ item: "soil", when: { soil: "sand", turf: "none" } }, { energy: 1500 }],
+  outputs: [{ item: "glass" }],
+  time: 3,
+}

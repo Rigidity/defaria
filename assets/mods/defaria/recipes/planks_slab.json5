@@ -1,0 +1,8 @@
+// A block of planks of any wood cuts into two slabs, by hand.
+{
+  tags: ["hand"],
+  materials: { wood: "#wood" },
+  inputs: [{ item: "planks", when: { wood: "{wood}" } }],
+  outputs: [{ item: "slab(planks)", properties: { wood: "{wood}" }, count: 2 }],
+  time: 0.5,
+}

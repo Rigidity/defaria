@@ -1,0 +1,8 @@
+// A log of any wood saws into three planks of it, by hand.
+{
+  tags: ["hand"],
+  materials: { wood: "#wood" },
+  inputs: [{ item: "log", when: { wood: "{wood}" } }],
+  outputs: [{ item: "planks", properties: { wood: "{wood}" }, count: 3 }],
+  time: 0.5,
+}

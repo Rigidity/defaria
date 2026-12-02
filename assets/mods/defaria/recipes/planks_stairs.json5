@@ -1,0 +1,8 @@
+// Three blocks of planks of any wood cut into four stairs, by hand.
+{
+  tags: ["hand"],
+  materials: { wood: "#wood" },
+  inputs: [{ item: "planks", when: { wood: "{wood}" }, count: 3 }],
+  outputs: [{ item: "stairs(planks)", properties: { wood: "{wood}" }, count: 4 }],
+  time: 1,
+}

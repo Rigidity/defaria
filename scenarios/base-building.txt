@@ -1,0 +1,52 @@
+# The base game's building blocks: a small house in the sky, with walls
+# of oak and birch planks, a row each of cobbled stone, stone bricks and
+# smooth stone, glass windows, a thatch roof of stairs and slabs and a
+# stone brick step. Then a close-up of the window and the inventory
+# filtered to building.
+# Run: cargo headless scenarios/base-building.txt
+camera 63.5 76 96 0 -8
+settle
+fill 55 66 78 72 84 86 air
+# The floor: smooth stone, and a stone brick step out of the door.
+fill 58 68 80 69 68 85 smooth_stone
+fill 62 68 86 65 68 86 stairs(stone_bricks)[facing=south]
+# The walls: cobbles at the foot, then bricks, then planks.
+fill 58 69 80 69 69 85 cobblestone
+fill 58 70 80 69 70 85 stone_bricks
+fill 58 71 80 69 73 85 planks
+fill 58 71 80 58 73 85 planks[wood=defaria:birch]
+fill 69 71 80 69 73 85 planks[wood=defaria:birch]
+fill 59 69 81 68 73 84 air
+# The door, and glass windows either side.
+fill 63 69 85 64 71 85 air
+fill 59 71 85 61 72 85 glass
+fill 66 71 85 68 72 85 glass
+# The roof: thatch stairs up from each long side, slabs along the ridge.
+fill 57 74 79 70 74 79 stairs(thatch)[facing=south]
+fill 57 74 86 70 74 86 stairs(thatch)[facing=north]
+fill 57 75 80 70 75 80 stairs(thatch)[facing=south]
+fill 57 75 85 70 75 85 stairs(thatch)[facing=north]
+fill 57 76 81 70 76 81 stairs(thatch)[facing=south]
+fill 57 76 84 70 76 84 stairs(thatch)[facing=north]
+fill 57 77 82 70 77 83 slab(thatch)
+wait 3
+screenshot target/scenarios/base-building/house.png
+wait 1
+camera 61 72 89 -10 -5     # close up, at the left window
+wait 3
+screenshot target/scenarios/base-building/window.png
+wait 1
+camera 61 72 89 -10 80     # at the sky, so a click breaks nothing
+wait 1
+hold MouseLeft 1           # lock the cursor
+wait 1
+hold KeyE 1                # open the inventory
+wait 3
+cursor 640 43              # the search box
+wait 1
+hold MouseLeft 1
+wait 1
+type category:building
+wait 2
+screenshot target/scenarios/base-building/inventory.png
+wait 1

@@ -205,8 +205,9 @@ fn inputs_are_named_by_what_their_items_share() {
 }
 
 /// The base game's hand recipes are made from what the terrain gives:
-/// oak logs and leaves and stone make every one, a stone pickaxe on an
-/// oak handle with its sticks first.
+/// oak logs and leaves, stone and grass tufts make every one, a stone
+/// pickaxe on an oak handle with its sticks first, and the building
+/// blocks' slabs and stairs with their blocks first.
 #[test]
 fn the_base_game_crafts_from_the_terrain() {
     let content = Content::load(crate::content::MODS_DIR);
@@ -216,6 +217,7 @@ fn the_base_game_crafts_from_the_terrain() {
         (item(&content, "defaria:log", &oak), 4),
         (item(&content, "defaria:leaves", &oak), 4),
         (content.default_item("defaria:stone").unwrap(), 8),
+        (content.default_item("defaria:tuft").unwrap(), 16),
     ]);
     for id in [
         "defaria:sticks[wood=defaria:oak]",
@@ -225,6 +227,14 @@ fn the_base_game_crafts_from_the_terrain() {
         "defaria:slab[rock=defaria:stone]",
         "defaria:stairs[rock=defaria:stone]",
         "defaria:vertical_slab[rock=defaria:stone]",
+        "defaria:planks[wood=defaria:oak]",
+        "defaria:cobblestone[rock=defaria:stone]",
+        "defaria:stone_bricks[rock=defaria:stone]",
+        "defaria:thatch",
+        "defaria:planks_stairs[wood=defaria:oak]",
+        "defaria:cobblestone_slab[rock=defaria:stone]",
+        "defaria:stone_bricks_vertical_slab[rock=defaria:stone]",
+        "defaria:thatch_stairs",
     ] {
         let recipe = recipe(&content, id);
         assert_ne!(craftable(&content, &have, recipe), Craftable::No, "{id}");
@@ -237,6 +247,11 @@ fn the_base_game_crafts_from_the_terrain() {
         craftable(&content, &have, pickaxe),
         Craftable::WithIntermediates
     );
+    // The furnace makes the rest: glass from sand, smooth stone from
+    // cobbles.
+    for id in ["defaria:glass", "defaria:smooth_stone[rock=defaria:stone]"] {
+        assert_eq!(recipe(&content, id).tags, ["smelting"], "{id}");
+    }
 }
 
 /// Mod `test`'s `carve`: a knife, kept, and a plank make two sticks, and

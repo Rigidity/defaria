@@ -1,0 +1,16 @@
+// Sawn boards of any wood, three from its log. Placeholder art,
+// from the test mods.
+{
+  name: "{wood} Planks",
+  properties: { wood: { materials: "#wood", default: "oak" } },
+  model: "cube",
+  textures: { all: { texture: "planks", materials: { wood: "{wood}" } } },
+  hardness: { materials: { wood: 1 } },
+  weight: { materials: { wood: 1 } },
+  category: "building",
+  // Seconds it burns in a furnace: three make a little less than their
+  // log. Its slabs and stairs burn for their share of it.
+  stats: { fuel: 4.5 },
+  // Cut into slabs and stairs (`shapes/`).
+  tags: ["cuttable"],
+}

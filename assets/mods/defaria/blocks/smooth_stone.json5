@@ -1,0 +1,14 @@
+// A polished face of any rock, bevelled at its edges.
+{
+  name: "Smooth {rock}",
+  properties: { rock: { materials: "#rock", default: "stone" } },
+  model: "cube",
+  textures: { all: { texture: "smooth_stone", materials: { rock: "{rock}" } } },
+  hardness: { materials: { rock: 1 } },
+  weight: { materials: { rock: 1 } },
+  category: "building",
+  // Needs a pickaxe, of any level, as its rock does.
+  tool: { kind: "pickaxe", level: 0 },
+  // Cut into slabs and stairs (`shapes/`).
+  tags: ["cuttable"],
+}

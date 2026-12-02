@@ -1,0 +1,9 @@
+// Three blocks of rock dressed into two bricks of it, by hand: the
+// trimming is lost.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}" }, count: 3 }],
+  outputs: [{ item: "stone_bricks", properties: { rock: "{rock}" }, count: 2 }],
+  time: 2,
+}

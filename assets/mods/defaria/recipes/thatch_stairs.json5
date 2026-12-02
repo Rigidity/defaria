@@ -1,0 +1,7 @@
+// Three blocks of thatch cut into four stairs, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "thatch", count: 3 }],
+  outputs: [{ item: "stairs(thatch)", count: 4 }],
+  time: 1,
+}

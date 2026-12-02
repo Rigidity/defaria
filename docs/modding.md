@@ -1819,7 +1819,8 @@ tags: ["cuttable"],
   `render`, hardness, stats, category and item, its name in the shape's
   `name`, and its block's variants that read only properties it keeps,
   for their textures, name, `light` and `render`. It weighs what its block
-  does times the share of its voxel its boxes fill, and leaves the rest
+  does times the share of its voxel its boxes fill, burns for that share
+  of its block's `fuel` (so cutting planks makes no fuel), and leaves the rest
   of the voxel as room for fluid (see [Room for fluid](#room-for-fluid)):
   a slab is half a block, a stair three quarters (for a model of faces
   rather than boxes, the share its collision boxes fill).
@@ -1857,7 +1858,7 @@ tags: ["cuttable"],
 The base game and the test mods have the same three: `slab` and
 `vertical_slab` (each half a [half](#halves), so two share a voxel) and
 `stairs`, which turn [corners](#corners), all made from the blocks tagged
-`cuttable` (in the base game, only its rock).
+`cuttable` (in the base game, its rock, planks, cobbled and smooth stone, bricks and thatch).
 
 ## Items
 

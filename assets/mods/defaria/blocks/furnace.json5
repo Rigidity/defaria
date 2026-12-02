@@ -1,5 +1,6 @@
-// A furnace: burns wood fuel (logs, sticks, charcoal) from its fuel slot
-// to smelt what's in its input (`smelting` recipes): a log into charcoal.
+// A furnace: burns wood fuel (logs, planks, sticks, charcoal) from its
+// fuel slot to smelt what's in its input (`smelting` recipes): a log into
+// charcoal, sand into glass, cobbles into smooth stone.
 // It burns only while it has something to smelt, and glows while it
 // works. Its front faces you as you place it. Placeholder look, from the
 // stone and torch images, until it has art of its own.

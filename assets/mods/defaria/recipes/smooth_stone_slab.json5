@@ -1,0 +1,8 @@
+// A block of smooth rock cuts into two slabs, by hand.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "smooth_stone", when: { rock: "{rock}" } }],
+  outputs: [{ item: "slab(smooth_stone)", properties: { rock: "{rock}" }, count: 2 }],
+  time: 0.5,
+}

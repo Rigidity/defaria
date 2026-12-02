@@ -1,0 +1,7 @@
+// A block of thatch cuts into two slabs, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "thatch" }],
+  outputs: [{ item: "slab(thatch)", count: 2 }],
+  time: 0.5,
+}
