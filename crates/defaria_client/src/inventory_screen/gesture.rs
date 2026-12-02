@@ -34,7 +34,7 @@ use bevy::{
 use super::list::{ItemList, ListEntry, ListSource, Owner};
 use crate::{
     hotbar_ui::{HotbarInput, HotbarSlot},
-    input::actions::Actions,
+    input::actions::{Actions, TypedKeys},
     net::ToServer,
     ui::{ItemIcon, PointerTravel, UiPointer, UiTheme, typing},
 };
@@ -299,6 +299,7 @@ fn bind_with_keys(
         Actions,
         ResMut<ButtonInput<KeyCode>>,
         Option<ResMut<ButtonInput<MouseButton>>>,
+        Option<ResMut<TypedKeys>>,
     )>,
     entries: Query<(&ListEntry, &Hovered)>,
     mut players: Query<&mut Hotbar, With<LocalPlayer>>,
@@ -325,7 +326,12 @@ fn bind_with_keys(
                     mouse.clear_just_pressed(button);
                 }
             }
-            _ => {
+            Binding::Typed(character) => {
+                if let Some(mut typed) = input.p3() {
+                    typed.use_up(character);
+                }
+            }
+            Binding::Key(_) => {
                 for key in binding.keys() {
                     input.p1().clear_just_pressed(key);
                 }
@@ -383,5 +389,84 @@ fn show_drag_icon(
             node.left = left;
             node.top = top;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::{input::keyboard::KeyboardInput, picking::hover::Hovered};
+    use defaria_core::{content::dirt_item, hotbar::ActiveSlot};
+
+    use super::*;
+    use crate::{
+        hotbar_ui::select_with_keys, input::actions::ActionsPlugin, settings::PlayerSettings,
+    };
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<PlayerSettings>()
+            .add_message::<KeyboardInput>()
+            .add_plugins(ActionsPlugin)
+            .add_systems(Update, (bind_with_keys, select_with_keys).chain());
+        app.world_mut()
+            .spawn((LocalPlayer, Hotbar::default(), ActiveSlot(0)));
+        app
+    }
+
+    fn hotbar(app: &mut App) -> (Hotbar, ActiveSlot) {
+        let mut players = app
+            .world_mut()
+            .query_filtered::<(&Hotbar, &ActiveSlot), With<LocalPlayer>>();
+        let (hotbar, active) = players.single(app.world()).unwrap();
+        (hotbar.clone(), *active)
+    }
+
+    /// A hotbar key over an entry puts its item in that slot and picks
+    /// nothing, whatever it's bound to (a digit, a mouse button); away
+    /// from any entry, it picks the slot.
+    #[test]
+    fn hotbar_keys_over_an_entry_bind_it() {
+        let mut app = app();
+        let entry = app
+            .world_mut()
+            .spawn((
+                ListEntry {
+                    source: ListSource::Catalog,
+                    stack: ItemStack::new(dirt_item(), 1),
+                },
+                Hovered(true),
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Digit3);
+        app.update();
+        let (bar, active) = hotbar(&mut app);
+        assert_eq!(bar.0[2], Some(dirt_item()));
+        assert_eq!(active, ActiveSlot(0));
+
+        app.world_mut()
+            .resource_mut::<PlayerSettings>()
+            .0
+            .bindings
+            .set(Action::Hotbar5, Binding::Mouse(MouseButton::Back));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Back);
+        app.update();
+        let (bar, active) = hotbar(&mut app);
+        assert_eq!(bar.0[4], Some(dirt_item()));
+        assert_eq!(active, ActiveSlot(0));
+
+        app.world_mut().entity_mut(entry).insert(Hovered(false));
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release_all();
+        keys.clear();
+        keys.press(KeyCode::Digit3);
+        app.update();
+        assert_eq!(hotbar(&mut app).1, ActiveSlot(2));
     }
 }

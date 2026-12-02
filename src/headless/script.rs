@@ -3,10 +3,7 @@
 
 use std::path::PathBuf;
 
-use bevy::{
-    prelude::*,
-    reflect::enums::{DynamicEnum, DynamicVariant},
-};
+use bevy::prelude::*;
 pub use defaria_server::command::ServerCommand;
 
 /// A parsed script. See the module docs for the format.
@@ -346,19 +343,18 @@ fn parse_number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
         .map_err(|_| format!("`{text}` isn't a valid number"))
 }
 
+/// A key or mouse button by the name settings save bindings by
+/// (`defaria_core::settings::Binding`): a `KeyCode`'s, or `MouseLeft`,
+/// `MouseRight`, `MouseMiddle`, `MouseBack`, `MouseForward`.
 pub(super) fn parse_button(name: &str) -> Result<Button, String> {
-    match name {
-        "MouseLeft" => return Ok(Button::Mouse(MouseButton::Left)),
-        "MouseRight" => return Ok(Button::Mouse(MouseButton::Right)),
-        "MouseMiddle" => return Ok(Button::Mouse(MouseButton::Middle)),
-        _ => {}
+    use defaria_core::settings::Binding;
+    let unknown =
+        || format!("unknown button `{name}` (use KeyCode names like `KeyW`, or `MouseLeft`)");
+    match Binding::parse(name).map_err(|_| unknown())? {
+        Binding::Key(key) => Ok(Button::Key(key)),
+        Binding::Mouse(button) => Ok(Button::Mouse(button)),
+        Binding::Typed(_) => Err(unknown()),
     }
-    // Any unit variant of KeyCode, by name, via reflection.
-    KeyCode::from_reflect(&DynamicEnum::new(name, DynamicVariant::Unit))
-        .map(Button::Key)
-        .ok_or_else(|| {
-            format!("unknown button `{name}` (use KeyCode names like `KeyW`, or `MouseLeft`)")
-        })
 }
 
 #[cfg(test)]

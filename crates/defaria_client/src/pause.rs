@@ -43,6 +43,11 @@ impl Plugin for PausePlugin {
                         .run_if(playing)
                         .run_if(not(typing))
                         .before_ignore_deferred(CloseOnEscapeSystems),
+                    // Before opening, without a sync point, so the press
+                    // that closes it doesn't open it again.
+                    close_with_the_pause_key
+                        .run_if(not(typing))
+                        .before_ignore_deferred(open_pause_menu),
                     note_paused.after(CloseOnEscapeSystems),
                 ),
             )
@@ -71,6 +76,23 @@ fn open_pause_menu(
         let on_a_server = status.is_some_and(|status| status.is_on_a_server());
         let settings = settings.map_or_else(Settings::default, |s| s.0.clone());
         spawn_pause_menu(&mut commands, &theme, on_a_server, &settings);
+    }
+}
+
+/// The pause key closes the pause menu, or the Controls screen in its
+/// place, as Escape does: so a pause key other than Escape opens and
+/// closes it alike. (While the Controls screen waits for a key, the key
+/// is used up before this.)
+fn close_with_the_pause_key(
+    actions: Actions,
+    mut commands: Commands,
+    open: Query<Entity, Or<(With<PauseMenu>, With<ControlsScreen>)>>,
+) {
+    if actions.just_pressed(Action::Pause) {
+        for screen in &open {
+            // Escape may close it this frame too.
+            commands.entity(screen).try_despawn();
+        }
     }
 }
 

@@ -45,6 +45,12 @@ impl TypedKeys {
     fn just_pressed(&self, character: char) -> bool {
         self.just_pressed.contains(&character)
     }
+
+    /// Uses up this frame's press of the key that types `character`, so
+    /// nothing after reads it as just pressed.
+    pub fn use_up(&mut self, character: char) {
+        self.just_pressed.retain(|&typed| typed != character);
+    }
 }
 
 /// Notes which keys pressed this frame typed a character, and forgets

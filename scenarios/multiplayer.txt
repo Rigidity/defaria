@@ -8,7 +8,7 @@ hold MouseLeft 1                   # lock the cursor, playing
 wait 1
 hold Escape 1                      # the pause menu
 wait 3
-cursor 640 398                     # Main menu
+cursor 640 489                     # Main menu
 wait 30
 hold MouseLeft 1
 wait 3

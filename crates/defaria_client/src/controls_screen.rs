@@ -2,7 +2,8 @@
 //! gameplay action (`defaria_core::settings::Action`) with the key or
 //! button it's bound to. Clicking one's binding waits for the next key
 //! or mouse button pressed and binds the action to it (Escape gives up
-//! waiting; function keys are for developer tools and aren't taken).
+//! waiting; function keys, Enter and keys with no name aren't taken, and
+//! the line under the list says why).
 //! Bindings two actions share are shown in red, and said below the list.
 //! **Default** puts one action back, **Reset all** every one, and
 //! **Back** returns to the pause menu. The bindings are the player's
@@ -27,7 +28,7 @@ use crate::{
 };
 
 /// How tall the list of actions is, in logical pixels.
-const LIST_HEIGHT: f32 = 420.0;
+const LIST_HEIGHT: f32 = 400.0;
 /// How wide each part of a row is.
 const NAME_WIDTH: f32 = 210.0;
 const BINDING_WIDTH: f32 = 150.0;
@@ -283,7 +284,7 @@ fn back(
 
 /// While an action waits, the next key or mouse button pressed is its
 /// binding, used up so it does nothing else this frame. Escape gives up
-/// waiting; a function key isn't taken.
+/// waiting; what can't be bound (`Binding::refusal`) isn't taken.
 fn take_the_next_press(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: Option<ResMut<ButtonInput<MouseButton>>>,
@@ -307,6 +308,7 @@ fn take_the_next_press(
             keys.clear_just_pressed(key);
             if key == KeyCode::Escape {
                 rebinding.waiting = None;
+                rebinding.refused = None;
                 return;
             }
             Binding::key(key)
@@ -320,8 +322,8 @@ fn take_the_next_press(
         }
         (None, None) => return,
     };
-    if binding.is_function_key() {
-        rebinding.refused = Some("Function keys are for developer tools.");
+    if let Some(refusal) = binding.refusal() {
+        rebinding.refused = Some(refusal);
         return;
     }
     rebinding.waiting = None;

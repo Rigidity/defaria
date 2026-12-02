@@ -4,9 +4,10 @@
 //! ([`Action::default_binding`]), so a change to a default reaches every
 //! player who hasn't chosen otherwise.
 //!
-//! Function keys are never bound: they're for developer tools. Escape
-//! and the UI's own keys (Enter, Shift-click, the wheel) aren't actions;
-//! they're the UI's.
+//! Function keys are never bound: they're for developer tools; nor are
+//! Enter (the chat line and text fields take it) or a key with no name,
+//! which couldn't be saved ([`Binding::refusal`]). Escape and the UI's
+//! own keys (Shift-click, the wheel) aren't actions; they're the UI's.
 
 use std::{collections::BTreeMap, fmt};
 
@@ -227,6 +228,20 @@ impl Binding {
         pair.into_iter().flatten()
     }
 
+    /// Why it can't be bound, if it can't: a function key (F1 and up)
+    /// is for developer tools; Enter is the chat line's and text
+    /// fields'; a key with no name couldn't be saved.
+    pub fn refusal(self) -> Option<&'static str> {
+        match self {
+            Binding::Key(KeyCode::Enter | KeyCode::NumpadEnter) => {
+                Some("Enter is for the chat line and text fields.")
+            }
+            Binding::Key(KeyCode::Unidentified(_)) => Some("That key has no name to save."),
+            _ if self.is_function_key() => Some("Function keys are for developer tools."),
+            _ => None,
+        }
+    }
+
     /// Whether it's a function key (F1 and up), which gameplay never
     /// binds: they're for developer tools.
     pub fn is_function_key(self) -> bool {
@@ -361,10 +376,10 @@ impl Bindings {
     }
 
     /// Binds `action` to `binding`: either side's modifier as the left's.
-    /// A function key isn't bound (see [`Binding::is_function_key`]).
+    /// What can't be bound isn't (see [`Binding::refusal`]).
     pub fn set(&mut self, action: Action, binding: Binding) {
         let binding = binding.canonical();
-        if binding.is_function_key() {
+        if binding.refusal().is_some() {
             return;
         }
         if binding == action.default_binding() {
@@ -398,7 +413,7 @@ impl Bindings {
             .collect()
     }
 
-    /// With what can't be bound (function keys) or needn't be saved
+    /// With what can't be bound ([`Binding::refusal`]) or needn't be saved
     /// (the defaults) left out.
     pub fn checked(self) -> Self {
         let mut checked = Bindings::default();
