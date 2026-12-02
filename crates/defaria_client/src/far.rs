@@ -269,14 +269,11 @@ fn mesh_task(
                 })
                 .collect(),
         };
-        // Sky light: full but in the sea, where it dims with depth as the
-        // sea's fluid dims it.
         let sea = content.planet().map(|planet| planet.sea);
         let sky = |at: IVec3| match (sea, cells.fluid_at(at)) {
             (Some(sea), Some(_)) => {
-                let y = tile.origin().y + at.y * tile.cell() + tile.cell() / 2;
-                let dim = content.state(sea.fluid).light_filter as i32;
-                (MAX_LIGHT as i32 - dim * (sea.level - y)).clamp(0, MAX_LIGHT as i32) as u8
+                let filter = content.state(sea.fluid).light_filter;
+                sea_light(tile, at.y, sea.level, filter)
             }
             _ => MAX_LIGHT,
         };
@@ -288,6 +285,17 @@ fn mesh_task(
             .collect()
     });
     FarMeshTask { task, split }
+}
+
+/// The sky light in a sea cell of `tile` at height `y` (in its cells),
+/// with the sea's surface at `level` and its fluid dimming light by
+/// `filter` a block: what the voxel at the cell's bottom has, where the
+/// sea bed it lights is. (Its middle would light a coarse cell's bed as
+/// if it were half a cell nearer the surface, paler than the real one.)
+fn sea_light(tile: Tile, y: i32, level: i32, filter: u8) -> u8 {
+    let bottom = tile.origin().y + y * tile.cell();
+    let depth = level - bottom;
+    (MAX_LIGHT as i32 - filter as i32 * depth).clamp(0, MAX_LIGHT as i32) as u8
 }
 
 /// With other content (a server's mods), every tile is meshed again.
@@ -1001,5 +1009,75 @@ mod tests {
         mesh(&mut app);
         assert!(split(&app, coarse) && !visible(&app, coarse, 0));
         assert!((1..8).all(|p| visible(&app, coarse, p)));
+    }
+
+    /// A sea cell is lit as the voxel at its bottom is, whatever its size:
+    /// the bed under a coarse cell is no paler than the real one.
+    #[test]
+    fn sea_cells_are_lit_as_deep_as_their_bed() {
+        let (level, filter) = (12, 2);
+        // The voxel just over a bed at `y` has the sky light the sea
+        // leaves after `level - y` blocks of it.
+        let voxel = |y: i32| (MAX_LIGHT as i32 - filter as i32 * (level - y)).clamp(0, 15) as u8;
+        for tile_level in 1..=3u8 {
+            let tile = Tile {
+                level: tile_level,
+                coord: IVec3::ZERO,
+            };
+            for y in 0..4 {
+                let bottom = y * tile.cell();
+                assert_eq!(sea_light(tile, y, level, filter), voxel(bottom));
+            }
+        }
+        // Over the sea's level (a cell part above it): full.
+        let tile = Tile {
+            level: 3,
+            coord: IVec3::new(0, 1, 0),
+        };
+        assert_eq!(sea_light(tile, 1, level, filter), MAX_LIGHT);
+    }
+
+    /// Far water is flat at the sea's level at every level of detail,
+    /// cells part above it included, as the loaded sea is: nothing of it
+    /// above the level, and its surface at it.
+    #[test]
+    fn far_water_is_flat_at_the_seas_level() {
+        let app = app();
+        let terrain = terrain();
+        let content = Arc::new(fixture().clone());
+        let sea = content.planet().unwrap().sea.level as f32;
+        let faces = app.world().resource::<ModelFaces>().index.clone();
+        for level in 1..=3u8 {
+            let mut surface = 0;
+            for x in -3..3 {
+                for z in -3..3 {
+                    for y in -1..=1 {
+                        let tile = Tile {
+                            level,
+                            coord: IVec3::new(x, y, z),
+                        };
+                        let data = terrain.far_tile(tile);
+                        let [_, _, water] = meshing::far_piece_meshes(
+                            &data.cells,
+                            IVec3::ZERO,
+                            IVec3::splat(16),
+                            |_| MAX_LIGHT,
+                            |pos| data.sides.solid(pos),
+                            &content,
+                            &faces,
+                        );
+                        if water.count_vertices() == 0 {
+                            continue;
+                        }
+                        for at in positions(&app, &water) {
+                            let y = tile.origin().y as f32 + at.y * tile.cell() as f32;
+                            assert!(y <= sea + 1e-3, "level {level}: water at {y}");
+                            surface += ((y - sea).abs() < 1e-3) as u32;
+                        }
+                    }
+                }
+            }
+            assert!(surface > 0, "level {level}: no surface at the sea's level");
+        }
     }
 }

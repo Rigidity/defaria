@@ -104,7 +104,9 @@ pub struct VoxelMaterial {
 /// `dynamic_light`.
 #[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
 pub struct LightingUniform {
-    /// Sky light's linear colour at full strength; `w` is unused.
+    /// Sky light's linear colour at full strength; `w` is how far out the
+    /// loaded land reaches, in blocks, past which distant land's water
+    /// turns opaque (0: it never does).
     pub sky: Vec4,
     /// How many of `dynamic` are in use.
     pub dynamic_count: u32,
