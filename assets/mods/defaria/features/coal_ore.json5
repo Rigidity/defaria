@@ -1,0 +1,7 @@
+// PLACEHOLDER for the content pass. Coal: big clusters, nearest the top. In plain rock only.
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "coal" } },
+  size: [8, 16],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

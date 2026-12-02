@@ -1,0 +1,17 @@
+# The base game's furnace smelting raw iron into ingots on coal: one
+# lump of coal's sixty seconds smelts six raw ores (ten seconds each),
+# so after twenty seconds two ingots are out and the coal still burns.
+# Run: cargo headless scenarios/smelting-ore.txt
+camera 48.5 82.5 47.5 0 -15         # in front of it, looking north
+settle
+wait 5
+fill 40 80 40 56 80 56 stone        # a floor in the air
+fill 40 81 40 56 87 56 air
+fill 48 81 44 48 81 44 furnace[facing=south]
+wait 2
+put 48 81 44 input 3 raw_ore[metal=iron]
+put 48 81 44 fuel 1 coal
+wait 1230                           # twenty seconds and a bit
+inspect Slots
+inspect Burning
+screenshot target/scenarios/smelting-ore/lit.png

@@ -107,8 +107,17 @@
       caverns: { scale: 80, squash: 2, octaves: 2, threshold: 0.6, below: 40 },
     },
   },
-  // What's placed on the land: tufts of grass on its top, and trees.
+  // What's placed on the land: ore in the rock, tufts of grass on its
+  // top, and trees.
   features: [
+    // PLACEHOLDER ores for the content pass, in 16-block cells of
+    // columns: coal near the top and most common (about 1 in 110 voxels
+    // of rock between its depths), copper and iron deeper (about 1 in
+    // 300 and 1 in 230), gold rare and deep (about 1 in 1300).
+    { feature: "coal_ore", placement: { type: "depth", depth: [4, 48], cell: 16, count: 8 } },
+    { feature: "copper_ore", placement: { type: "depth", depth: [8, 64], cell: 16, count: 6 } },
+    { feature: "iron_ore", placement: { type: "depth", depth: [16, 96], cell: 16, count: 12 } },
+    { feature: "gold_ore", placement: { type: "depth", depth: [40, 128], cell: 16, count: 4 } },
     // Tufts of grass on one column of the top in about twelve.
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
     {

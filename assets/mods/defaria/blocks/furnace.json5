@@ -1,12 +1,13 @@
-// A furnace: burns wood fuel (logs, planks, sticks, charcoal) from its
+// A furnace: burns fuel (logs, planks, sticks, charcoal, coal) from its
 // fuel slot to smelt what's in its input (`smelting` recipes): a log into
-// charcoal, sand into glass, cobbles into smooth stone.
+// charcoal, sand into glass, cobbles into smooth stone, raw ore into an
+// ingot.
 // It burns only while it has something to smelt, and glows while it
 // works. Its front faces you as you place it. Placeholder look, from the
 // stone and torch images, until it has art of its own.
 {
   name: "Furnace",
-  description: "Burns wood fuel to smelt",
+  description: "Burns fuel to smelt",
   properties: {
     lit: ["false", "true"],
     // Facing you: the opposite of the way you look.

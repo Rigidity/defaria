@@ -1,0 +1,7 @@
+// PLACEHOLDER for the content pass. Copper: middling clusters. In plain rock only.
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "copper" } },
+  size: [5, 10],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

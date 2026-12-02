@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass: a stand-in ore and metal until the
+// designer decides the first planet's ores (#305). The palette is
+// new-defaria's gold, lightest last.
+{
+  name: "Gold",
+  tags: ["metal", "ore"],
+  palette: ["#543301", "#543301", "#6a500a", "#957417", "#a88d0c", "#dbb60b", "#ffd612", "#ffd612"],
+  hardness: 1.2,
+  weight: 4,
+}

@@ -1,0 +1,5 @@
+// PLACEHOLDER: coal's icon is the ore overlay's flecks alone, in coal's
+// colors, until it has art of its own.
+{
+  layers: [{ image: "ore_overlay", material: "coal" }],
+}

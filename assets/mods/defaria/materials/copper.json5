@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass: a stand-in ore and metal until the
+// designer decides the first planet's ores (#305). The palette is
+// new-defaria's copper, lightest last.
+{
+  name: "Copper",
+  tags: ["metal", "ore"],
+  palette: ["#6a3614", "#6a3614", "#874921", "#925925", "#a0652e", "#c58040", "#f4a760", "#f4a760"],
+  hardness: 2,
+  weight: 3,
+}

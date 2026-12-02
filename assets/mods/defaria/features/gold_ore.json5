@@ -1,0 +1,7 @@
+// PLACEHOLDER for the content pass. Gold: small, rare clusters, deep down. In plain rock only.
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "gold" } },
+  size: [3, 6],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

@@ -1,0 +1,11 @@
+// PLACEHOLDER for the content pass. A bar of any metal, as a furnace
+// smelts out of raw ore.
+{
+  name: "{metal} Ingot",
+  properties: { metal: { materials: "#metal", default: "iron" } },
+  texture: { texture: "ingot", materials: { metal: "{metal}" } },
+  hardness: { materials: { metal: 1 } },
+  // A quarter of a block of the metal.
+  weight: { base: 0.25, materials: { metal: 1 } },
+  category: "materials",
+}

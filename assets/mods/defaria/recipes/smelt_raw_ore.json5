@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass. Raw ore of any metal smelts into an
+// ingot of it: one recipe per `#metal` material, ten seconds of a
+// furnace's burning (500 W).
+{
+  tags: ["smelting"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "raw_ore", when: { metal: "{metal}" } }, { energy: 5000 }],
+  outputs: [{ item: "ingot", properties: { metal: "{metal}" } }],
+  time: 10,
+}

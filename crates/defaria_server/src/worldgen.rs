@@ -1727,6 +1727,34 @@ mod tests {
         assert!(ore >= 500, "only {ore} ore");
     }
 
+    /// The base game's placeholder ores are all there, in the rock around
+    /// the start, and as common as their placements mean them to be:
+    /// coal most, then iron and copper, and gold least.
+    #[test]
+    fn the_base_game_has_its_ores() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        assert!(base.errors.is_empty(), "{:#?}", base.errors);
+        let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+        let kinds = terrain.lodes.veins();
+        let mut placed = vec![0; kinds.len()];
+        for vein in terrain.veins(IVec2::splat(-64), IVec2::splat(63)) {
+            let ore = kinds[vein.kind].vein.block;
+            placed[vein.kind] += (vein.blocks.iter())
+                .filter(|&&pos| terrain.voxel(pos) == ore)
+                .count();
+        }
+        let named: Vec<_> = (kinds.iter().zip(&placed))
+            .map(|(kind, n)| (base.state(kind.vein.block).name.clone(), *n))
+            .collect();
+        let [coal, copper, iron, gold] = placed[..] else {
+            panic!("{named:?}");
+        };
+        assert!(
+            coal > iron && iron > gold && copper > gold && gold > 0,
+            "{named:?}"
+        );
+    }
+
     /// A vein goes only where the ground is a block it replaces: one
     /// near the top that replaces the soil leaves the grass, the stone
     /// and the air alone.
