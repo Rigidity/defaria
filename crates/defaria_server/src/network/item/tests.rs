@@ -865,13 +865,9 @@ fn full_destination_backs_up_the_line(phase: u32) {
     }
     let line = line(&mut app, IVec3::new(0, 50, -5), 4);
     fill(&mut app, line.from, ItemStack::new(planks(), 6));
-    // Until two are on their way, before the first arrives.
-    for _ in 0..20 {
-        run_ticks(&mut app, 1);
-        if carried(&mut app).len() == 2 {
-            break;
-        }
-    }
+    // Two on their way after six ticks, at four a second (the line saved
+    // up most of an item's worth while it was built), and none arrived.
+    run_ticks(&mut app, 6);
     assert_eq!(carried(&mut app).len(), 2, "phase {phase}");
     assert_eq!(held(&app, &[line.to], planks()), 0, "phase {phase}");
     // Fill the destination by hand, with something else.
