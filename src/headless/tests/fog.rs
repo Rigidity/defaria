@@ -6,7 +6,7 @@
 use bevy::prelude::*;
 use defaria_client::{
     fly_camera::EyeView,
-    fog::{ChunkFog, FogShape},
+    fog::{ChunkFog, FogShape, LoadedLand},
     meshing::Meshed,
     net::UnderTheLand,
 };
@@ -38,6 +38,7 @@ fn players_reach(app: &mut App) -> Reach {
 /// Under the sky, with the eyes out of the land, but for chunks under the
 /// land too, which can't be seen from there.
 fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
+    let settings = app.world().resource::<StreamingSettings>().clone();
     let camera = app
         .world_mut()
         .query_filtered::<&GlobalTransform, With<EyeView>>()
@@ -47,7 +48,12 @@ fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
     let fog = *app.world().resource::<ChunkFog>();
     let end = fog.scale * fog.shape.sideways;
     let center = ChunkCoord::split(camera.floor().as_ivec3()).0.0;
-    let reach = players_reach(app);
+    // The box the client was last told of: what it can go by.
+    let told = app.world().resource::<LoadedLand>().now;
+    let reach = Reach {
+        radius: told.map_or(settings.radius, |now| now.box_radius),
+        ..settings.reach()
+    };
     let window = server(app)
         .resource::<Chunks>()
         .player_window(reach, center);
@@ -269,7 +275,12 @@ fn underground_the_box_widens_and_the_fog_with_it() {
     assert_eq!(players_reach(&mut app), settings.reach_underground());
     let fog = *app.world().resource::<ChunkFog>();
     assert_eq!(fog.under, 1.0);
-    assert_eq!(fog.shape, FogShape::of(&settings, true));
+    // The box the server says it loads, wider than the settings' radius.
+    let boxed = StreamingSettings {
+        radius: settings.reach_underground().radius,
+        ..settings.clone()
+    };
+    assert_eq!(fog.shape, FogShape::of(&boxed, true));
     assert_eq!(*scales.last().unwrap(), 1.0, "{fog:?}");
     // The wider box is the client's: a chunk six columns off.
     let far_off = ChunkCoord::split(IVec3::new(8 + 6 * 16, -60, 8)).0;
@@ -280,6 +291,29 @@ fn underground_the_box_widens_and_the_fog_with_it() {
     let frames = (defaria_server::streaming::underground::LINGER_SECONDS * 60.0) as usize;
     run_checking(&mut app, &format!("wait {}\n", frames + 30));
     assert_eq!(players_reach(&mut app), settings.reach());
+}
+
+/// Shut in where it stands (no other chunk), the player goes underground
+/// and the server widens its box: the fog never opens over the ring that's
+/// still coming, though the word on the narrow box said it was all there.
+#[test]
+fn shut_in_where_it_stands_the_fog_waits_for_the_wider_box() {
+    let mut app = test_game(Script::parse("wait 1\n").unwrap());
+    let settings = StreamingSettings {
+        far: 0,
+        underground: 7,
+        ..StreamingSettings::out_to(8)
+    };
+    app.insert_resource(settings.clone());
+    run_more(&mut app, "camera 8.5 45 8.5 0 0\nsettle\n");
+    let scales = run_checking(
+        &mut app,
+        "fill 5 41 5 12 50 12 stone\nfill 6 42 6 11 49 11 air\nwait 240\n",
+    );
+    assert_eq!(players_reach(&mut app), settings.reach_underground());
+    assert_eq!(app.world().resource::<ChunkFog>().under, 1.0);
+    assert!(scales.iter().any(|&s| s < 1.0), "it waited: {scales:?}");
+    assert_eq!(*scales.last().unwrap(), 1.0);
 }
 
 /// With distant land, a jump past it closes the fog in until the new

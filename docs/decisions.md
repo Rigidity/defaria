@@ -5257,18 +5257,18 @@ reaches about 90 blocks), and narrows it again once the eyes have been
 under the sky for five seconds
 (`defaria_server::streaming::underground`), so walking in and out of a
 cave's mouth doesn't load and unload the ring between each time. Up and
-down it stays as it was. The client sizes the underground fog by the
-same setting.
+down it stays as it was. The server's `Loaded` says the box it was
+worked out for (`box_radius`); the client sizes the underground fog by
+it, and doesn't carry the word on one box over to another. The land's
+unload margin reaches sideways and up but not down, so a narrowed box's
+ring under the land goes rather than staying while the player is near.
 
 **What's wrong with it.** Going underground loads about four times the
 chunks around the player at once, nearest first, while the fog closes in
-and opens as they come; and the wider box is rock as much as cave. The
-client sizes the fog from its own copy of the settings, so a server with
-another `underground` than the client's makes the fog the wrong size.
+and opens as they come; and the wider box is rock as much as cave.
 
 **What should replace it.** Loading the caves themselves (what's open
-around the player) rather than a box of rock; and the server telling the
-client the box it loads.
+around the player) rather than a box of rock.
 
 **When to revisit.** If going underground hitches, or caves get bigger
 than the box.

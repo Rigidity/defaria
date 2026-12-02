@@ -310,6 +310,9 @@ pub struct Complete {
 /// Whether `chunk` is within `reach` of a loader in chunk `center`,
 /// `extra` chunks further out than what's loaded: in its box, or in the
 /// land of a column within its surface's radius, as far as `bands` know.
+/// The land's margin is sideways and up, not down: the rock under the
+/// land is the box's, and a box that narrows (`underground`) lets its
+/// ring there go rather than keep it while the player stays near.
 fn reaches(reach: Reach, center: IVec3, chunk: IVec3, extra: i32, bands: &Bands) -> bool {
     if reach.reaches(chunk - center, extra) {
         return true;
@@ -318,7 +321,7 @@ fn reaches(reach: Reach, center: IVec3, chunk: IVec3, extra: i32, bands: &Bands)
         return false;
     }
     match bands.levels(chunk.xz()) {
-        Some(Some((low, high))) => (low - extra..=high + extra).contains(&chunk.y),
+        Some(Some((low, high))) => (low..=high + extra).contains(&chunk.y),
         _ => false,
     }
 }
@@ -1869,6 +1872,59 @@ mod tests {
             settle(&mut app);
             assert_eq!(super::tests::loaded(&app).len(), before);
         }
+    }
+
+    /// A player's box widened underground and narrowed again lets its
+    /// ring under the land go, though the land's margin is near: nothing
+    /// is left loaded there but what the narrow box keeps.
+    #[test]
+    fn a_narrowed_box_lets_its_ring_under_the_land_go() {
+        let settings = StreamingSettings {
+            underground: 5,
+            surface: 6,
+            ..surface_settings()
+        };
+        let ground = ground_chunk(IVec2::ZERO);
+        let mut app = world_app(fixture().clone())
+            .resource(settings.clone())
+            .home((ground * 16 + 8).as_vec3())
+            .build();
+        // Just under the land of the column five east, where the land's
+        // margin would keep it.
+        let column = IVec2::new(5, 0);
+        let Some(Some((low, _))) = app.world().resource::<Chunks>().bands.levels(column) else {
+            panic!("the land at {column} is known");
+        };
+        let center = IVec3::new(0, low - 1, 0);
+        let ring = column_chunk(column, low - 1);
+        move_loader(&mut app, (center * 16 + 8).as_vec3());
+        settle(&mut app);
+        for _ in 0..120 {
+            app.update();
+        }
+        let set_underground = |app: &mut App, underground: bool| {
+            let mut loaders = app.world_mut().query::<&mut ChunkLoader>();
+            for mut loader in loaders.iter_mut(app.world_mut()) {
+                loader.underground = underground;
+            }
+        };
+        assert!(!loaded(&app).contains(&ring));
+        set_underground(&mut app, true);
+        settle(&mut app);
+        assert!(loaded(&app).contains(&ring));
+        set_underground(&mut app, false);
+        settle(&mut app);
+        for _ in 0..120 {
+            app.update();
+        }
+        let chunks = app.world().resource::<Chunks>();
+        let reach = settings.reach();
+        let kept: Vec<IVec3> = loaded(&app)
+            .into_iter()
+            .filter(|&c| !reaches(reach, center, c, settings.unload_margin, &chunks.bands))
+            .collect();
+        assert!(kept.is_empty(), "left loaded: {kept:?}");
+        assert!(!loaded(&app).contains(&ring));
     }
 
     fn column_chunk(column: IVec2, y: i32) -> IVec3 {

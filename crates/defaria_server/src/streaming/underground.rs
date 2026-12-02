@@ -13,11 +13,7 @@
 use bevy::prelude::*;
 
 use super::ChunkLoader;
-use defaria_core::{
-    fluid::FluidView,
-    light::{ChunkLight, SKY, underground},
-    world::{ChunkCoord, ChunkMap},
-};
+use defaria_core::light::Underground;
 
 #[cfg(doc)]
 use defaria_core::streaming::StreamingSettings;
@@ -32,19 +28,10 @@ pub struct UndergroundPlugin;
 
 impl Plugin for UndergroundPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(time_players_loaders).add_systems(
-            Update,
-            follow_the_eyes
-                .before(super::PlanChunks)
-                .in_set(UndergroundSystems),
-        );
+        app.add_observer(time_players_loaders)
+            .add_systems(Update, follow_the_eyes.before(super::PlanChunks));
     }
 }
-
-/// Where players' loaders are marked underground or not, before the chunks
-/// they load are planned.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct UndergroundSystems;
 
 /// On a player's loader: how long its eyes have been under the sky.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
@@ -69,19 +56,11 @@ fn time_players_loaders(
 /// [`LINGER_SECONDS`] after.
 fn follow_the_eyes(
     time: Res<Time>,
-    map: Res<ChunkMap>,
-    lights: Query<&ChunkLight>,
-    fluids: FluidView,
+    underground: Underground,
     mut loaders: Query<(&GlobalTransform, &mut ChunkLoader, &mut UnderTheSky)>,
 ) {
-    let sky_at = |pos: IVec3| {
-        let (coord, local) = ChunkCoord::split(pos);
-        let light = map.get(coord).and_then(|entity| lights.get(entity).ok())?;
-        Some(light.at(local).get(SKY))
-    };
     for (transform, mut loader, mut under_the_sky) in &mut loaders {
-        let eyes = transform.translation().floor().as_ivec3();
-        let below = underground(eyes, sky_at, |pos| fluids.voxel(pos).is_some());
+        let below = underground.at(transform.translation().floor().as_ivec3());
         under_the_sky.0 = match below {
             true => 0.0,
             false => under_the_sky.0 + time.delta_secs(),
@@ -102,10 +81,10 @@ mod tests {
     use super::*;
     use defaria_core::{
         content::fixture,
-        light::Light,
+        light::{ChunkLight, Light},
         streaming::StreamingSettings,
         testing::insert_chunk,
-        world::{Chunk, WorldPlugin},
+        world::{Chunk, ChunkCoord, ChunkMap, WorldPlugin},
     };
 
     /// A player's loader at chunk (0, 0, 0)'s middle, whose light is

@@ -59,7 +59,7 @@ use crate::{
 use defaria_core::{
     content::BlockState,
     fluid::FluidView,
-    light::{ChunkLight, SKY},
+    light::Underground,
     net::ServerMessage,
     streaming::StreamingSettings,
     world::{AwaitingNeighbours, CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
@@ -169,11 +169,9 @@ impl FogShape {
         let levels = settings.drawn_levels();
         if underground && settings.surface > 0 {
             // The box, without the chunk to spare: underground the player
-            // moves slowly enough for the chunks to keep up. The server
-            // widens it there (`StreamingSettings::underground`).
-            let radius = settings.reach_underground().radius;
+            // moves slowly enough for the chunks to keep up.
             return Self {
-                sideways: (radius as f32 - 1.0 - SQRT_2).max(1.0) * size,
+                sideways: (settings.radius as f32 - 1.0 - SQRT_2).max(1.0) * size,
                 up: (*levels.end() as f32).max(1.0) * size,
                 down: (-*levels.start() as f32).max(1.0) * size,
             };
@@ -291,11 +289,13 @@ pub struct LoadedLand {
 /// Every chunk column nearer than `radius` chunks to chunk `around`'s has
 /// all its chunks, and nearer than `land` all its land: all but the box
 /// around the player under the land, which can't be seen from above it.
+/// `box_radius` is how wide that box is: wider underground.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct LoadedAround {
     pub around: IVec3,
     pub radius: f32,
     pub land: f32,
+    pub box_radius: i32,
 }
 
 impl LoadedAround {
@@ -323,13 +323,29 @@ impl LoadedAround {
 
 impl LoadedLand {
     /// Takes in the server's word.
-    pub fn hear(&mut self, around: IVec3, radius: f32, land: f32, far: bool) {
+    pub fn hear(&mut self, around: IVec3, radius: f32, land: f32, box_radius: i32, far: bool) {
         let mut heard = LoadedAround {
             around,
             radius,
             land,
+            box_radius,
         };
         match self.now {
+            Some(now) if (now.around - around).abs().max_element() > 1 => {
+                // A jump: what was loaded around the old place is going,
+                // and the distant land is the new place's to send.
+                self.before = None;
+                self.far = false;
+            }
+            // The box widened or narrowed (going underground or out): the
+            // words on the old one don't hold for it, though the land's
+            // still does.
+            Some(now) if now.box_radius != box_radius => {
+                self.before = None;
+                if now.around == around {
+                    heard.land = land.max(now.land);
+                }
+            }
             // While the player stays in its chunk, nothing it had goes:
             // a column whose land grew into a new chunk still has what it
             // had, drawn.
@@ -337,15 +353,8 @@ impl LoadedLand {
                 heard.radius = radius.max(now.radius);
                 heard.land = land.max(now.land);
             }
-            Some(now) if (now.around - around).abs().max_element() <= 1 => {
-                self.before = Some(now);
-            }
-            _ => {
-                // A jump: what was loaded around the old place is going,
-                // and the distant land is the new place's to send.
-                self.before = None;
-                self.far = false;
-            }
+            Some(now) => self.before = Some(now),
+            None => {}
         }
         self.now = Some(heard);
         self.far |= far;
@@ -413,10 +422,11 @@ fn hear_what_is_loaded(mut messages: MessageReader<FromServer>, mut loaded: ResM
             around,
             radius,
             land,
+            box_radius,
             far,
         } = *message
         {
-            loaded.hear(around, radius, land, far);
+            loaded.hear(around, radius, land, box_radius, far);
         }
     }
 }
@@ -439,9 +449,8 @@ fn follow_the_drawn_world(
     // Distant land not drawn yet: tiles never meshed.
     far_unmeshed: Query<(), (With<FarTile>, Without<FarPieces>)>,
     time: Res<Time>,
-    lights: Query<&ChunkLight>,
     under_the_land: Query<(), With<UnderTheLand>>,
-    fluids: FluidView,
+    underground: Underground,
     mut fog: ResMut<ChunkFog>,
 ) {
     let Some(camera) = camera.iter().next() else {
@@ -449,16 +458,10 @@ fn follow_the_drawn_world(
     };
     // Underground: no sky light where the eyes are (see
     // `light::underground`).
-    let sky_at = |pos: IVec3| {
-        let (coord, local) = ChunkCoord::split(pos);
-        let light = map.get(coord).and_then(|entity| lights.get(entity).ok())?;
-        Some(light.at(local).get(SKY))
+    let under = match underground.at(camera.translation().floor().as_ivec3()) {
+        true => 1.0,
+        false => 0.0,
     };
-    let underground =
-        defaria_core::light::underground(camera.translation().floor().as_ivec3(), sky_at, |pos| {
-            fluids.voxel(pos).is_some()
-        });
-    let under = if underground { 1.0 } else { 0.0 };
     fog.under += (under - fog.under) * (1.0 - (-time.delta_secs() / UNDER_SECONDS).exp());
     if (fog.under - under).abs() < SNAP {
         fog.under = under;
@@ -486,7 +489,13 @@ fn follow_the_drawn_world(
             ..settings.clone()
         }),
     };
-    let shape = FogShape::between(open, FogShape::of(settings, true), fog.under);
+    // Underground, the box the server says it loads: wider there (see
+    // `StreamingSettings::underground`), once it's widened.
+    let boxed = StreamingSettings {
+        radius: loaded.now.map_or(settings.radius, |now| now.box_radius),
+        ..settings.clone()
+    };
+    let shape = FogShape::between(open, FogShape::of(&boxed, true), fog.under);
     if fog.far != far {
         // Where it ends stays put as the shape switches.
         fog.scale = (fog.scale * fog.shape.sideways / shape.sideways).min(1.0);
@@ -609,7 +618,7 @@ mod tests {
     use super::*;
     use defaria_core::{
         content::{FULL_FLUID, block, fixture},
-        light::Light,
+        light::{ChunkLight, Light},
         testing::insert_chunk,
         world::{CHUNK_VOLUME, Chunk, VoxelFluid},
     };
@@ -674,7 +683,7 @@ mod tests {
     fn all_loaded(settings: &StreamingSettings) -> LoadedLand {
         let mut loaded = LoadedLand::default();
         let radius = settings.view_radius() as f32 + 1.0;
-        loaded.hear(IVec3::ZERO, radius, radius, true);
+        loaded.hear(IVec3::ZERO, radius, radius, 6, true);
         loaded
     }
 
@@ -715,6 +724,7 @@ mod tests {
             around: IVec3::new(3, 0, -2),
             radius: 6.0,
             land: 6.0,
+            box_radius: 6,
         };
         let size = CHUNK_SIZE as f32;
         for camera in [Vec3::new(56.0, 0.0, -24.0), Vec3::new(50.0, 3.0, -30.0)] {
@@ -744,8 +754,8 @@ mod tests {
     fn the_word_before_holds_only_next_door() {
         let mut loaded = LoadedLand::default();
         assert_eq!(loaded.reach(Vec3::ZERO, false), f32::NEG_INFINITY);
-        loaded.hear(IVec3::ZERO, 10.0, 10.0, true);
-        loaded.hear(IVec3::X, 3.0, 3.0, false);
+        loaded.hear(IVec3::ZERO, 10.0, 10.0, 6, true);
+        loaded.hear(IVec3::X, 3.0, 3.0, 6, false);
         let camera = Vec3::new(17.0, 8.0, 8.0);
         assert_eq!(loaded.before.unwrap().radius, 10.0);
         assert!(loaded.far, "the distant land isn't gone for a step");
@@ -757,18 +767,25 @@ mod tests {
         assert!(loaded.far_around(camera));
         assert!(!loaded.far_around(camera + Vec3::X * 2000.0), "jumped");
         // In the same chunk, the radius never shrinks: what was there stays.
-        loaded.hear(IVec3::X, 2.0, 2.0, false);
+        loaded.hear(IVec3::X, 2.0, 2.0, 6, false);
         assert_eq!(loaded.now.unwrap().radius, 3.0);
         // The land's likewise, and apart from the box.
-        loaded.hear(IVec3::X, 2.0, 9.0, false);
-        loaded.hear(IVec3::X, 1.0, 4.0, false);
+        loaded.hear(IVec3::X, 2.0, 9.0, 6, false);
+        loaded.hear(IVec3::X, 1.0, 4.0, 6, false);
         assert_eq!(
             (loaded.now.unwrap().radius, loaded.now.unwrap().land),
             (3.0, 9.0)
         );
         let now = loaded.now.unwrap();
         assert!(now.reach(camera, true) > now.reach(camera, false));
-        loaded.hear(IVec3::new(5, 0, 0), 10.0, 10.0, false);
+        // The box widened in place (underground): the word on the narrow
+        // one doesn't hold for it, and neither does the one before.
+        loaded.hear(IVec3::X, 1.0, 9.0, 8, false);
+        let now = loaded.now.unwrap();
+        assert_eq!((now.radius, now.land, now.box_radius), (1.0, 9.0, 8));
+        assert_eq!(loaded.before, None);
+        assert!(loaded.far, "the distant land isn't gone with it");
+        loaded.hear(IVec3::new(5, 0, 0), 10.0, 10.0, 8, false);
         assert_eq!(loaded.before, None);
         assert!(!loaded.far);
     }
@@ -858,7 +875,7 @@ mod tests {
         // The box isn't all there, but the land is.
         let mut land_only = LoadedLand::default();
         let radius = settings.view_radius() as f32 + 1.0;
-        land_only.hear(IVec3::ZERO, 1.0, radius, true);
+        land_only.hear(IVec3::ZERO, 1.0, radius, 6, true);
         assert!(opens(true, land_only, 15));
         assert!(!opens(true, land_only, 0), "underground");
         // The eyes in a chunk under the land, lit a little from a cave's
@@ -885,7 +902,7 @@ mod tests {
         }
         // Nor the land.
         let mut neither = LoadedLand::default();
-        neither.hear(IVec3::ZERO, 1.0, 1.0, true);
+        neither.hear(IVec3::ZERO, 1.0, 1.0, 6, true);
         assert!(!opens(true, neither, 15));
     }
 
@@ -897,21 +914,12 @@ mod tests {
         let settings = StreamingSettings {
             surface: 10,
             far: 0,
-            underground: 7,
             ..settings()
         };
         let (open, closed) = (FogShape::new(&settings), FogShape::of(&settings, true));
         assert!(closed.sideways < open.sideways && closed.up < open.up);
         let size = CHUNK_SIZE as f32;
-        // The box the server widens underground.
-        assert_eq!(closed.sideways, (7.0 - 1.0 - SQRT_2) * size);
-        // Never narrower than the box above ground.
-        let narrow = StreamingSettings {
-            underground: 2,
-            ..settings.clone()
-        };
-        let narrow = FogShape::of(&narrow, true).sideways;
-        assert_eq!(narrow, (6.0 - 1.0 - SQRT_2) * size);
+        assert_eq!(closed.sideways, (6.0 - 1.0 - SQRT_2) * size);
         assert_eq!((closed.up, closed.down), (3.0 * size, 4.0 * size));
         let (mut app, view) = fog_app(settings.clone());
         app.insert_resource(all_loaded(&settings));
@@ -1292,7 +1300,7 @@ mod tests {
         let (mut app, _) = fog_app(settings.clone());
         app.insert_resource(crate::far::FarLevels(settings.far));
         let mut loaded = LoadedLand::default();
-        loaded.hear(IVec3::ZERO, 3.0, 3.0, false);
+        loaded.hear(IVec3::ZERO, 3.0, 3.0, 6, false);
         app.insert_resource(loaded);
         // The camera's own chunk, drawn; one beside it not.
         draw(&mut app, [IVec3::ZERO]);

@@ -142,6 +142,7 @@ pub struct Joining {
 struct LoadedWord {
     around: IVec3,
     complete: crate::streaming::Complete,
+    box_radius: i32,
     far: bool,
 }
 
@@ -970,6 +971,7 @@ pub(crate) fn send_status(
             let loaded = LoadedWord {
                 around: center,
                 complete,
+                box_radius: reach.radius,
                 far: far_done,
             };
             if connection.loaded != Some(loaded) {
@@ -978,6 +980,7 @@ pub(crate) fn send_status(
                     around: center,
                     radius: complete.all,
                     land: complete.land,
+                    box_radius: reach.radius,
                     far: far_done,
                 });
             }
@@ -1248,6 +1251,75 @@ mod tests {
         assert!(!under.is_empty(), "the box reaches under the land");
         assert!(later > 0, "some came before the land around them was known");
         assert_eq!(told, under);
+    }
+
+    /// A player's box widening in place (going underground) sends the ring
+    /// it takes in, though those chunks were loaded already for another
+    /// loader; narrowing drops them from the client again.
+    #[test]
+    fn a_box_widening_in_place_sends_its_ring() {
+        use crate::streaming::ChunkLoader;
+        use defaria_core::streaming::{Reach, StreamingSettings};
+        let settings = StreamingSettings {
+            radius: 1,
+            above: 1,
+            below: 1,
+            underground: 4,
+            surface: 0,
+            ..default()
+        };
+        // Past the narrow box and the margin chunks stay loaded in.
+        assert!(1 + settings.unload_margin < 4);
+        let center = ChunkCoord::split(START_POSITION.floor().as_ivec3()).0.0;
+        let ring = center + IVec3::new(4, 0, 0);
+        let mut app = world_app(fixture().clone())
+            .plugins((
+                ServerNetPlugin,
+                BlockEntityPlugin,
+                InventoryPlugin,
+                HotbarPlugin,
+                GameModePlugin,
+                MiningPlugin,
+                UseActionPlugin,
+            ))
+            .resource(settings)
+            .build();
+        // Another loader keeps the ring loaded all along.
+        let at = (ring * 16 + 8).as_vec3();
+        app.world_mut().spawn((
+            ChunkLoader::patch(Reach::round(0)),
+            Transform::from_translation(at),
+            GlobalTransform::from_translation(at),
+        ));
+        crate::testing::settle(&mut app);
+        let (mut client, server) = link();
+        app.world_mut().resource_mut::<Incoming>().0.push(Joining {
+            id: PlayerId([1; 32]),
+            name: "Tester".into(),
+            link: server,
+            in_process: false,
+        });
+        let sent = until(&mut app, &mut client, |message| {
+            matches!(message, ServerMessage::Settled(Some(_)))
+        });
+        let ring_sent = |message: &ServerMessage| matches!(message, ServerMessage::Chunk { coord, .. } if coord.0 == ring);
+        assert!(!sent.iter().any(ring_sent), "out of the narrow box");
+        let set_underground = |app: &mut App, underground: bool| {
+            let mut loaders = app.world_mut().query::<&mut ChunkLoader>();
+            for mut loader in loaders.iter_mut(app.world_mut()) {
+                if loader.reach.is_none() {
+                    loader.underground = underground;
+                }
+            }
+        };
+        set_underground(&mut app, true);
+        until(&mut app, &mut client, ring_sent);
+        set_underground(&mut app, false);
+        until(
+            &mut app,
+            &mut client,
+            |message| matches!(message, ServerMessage::Unload(coord) if coord.0 == ring),
+        );
     }
 
     /// Updates the app until the client is sent a message `done` says is

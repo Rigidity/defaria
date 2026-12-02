@@ -142,6 +142,27 @@ pub fn part_full_dim(filter: u8, amount: u16, room: u16) -> u8 {
     ((2 * filter * amount + room) / (2 * room)) as u8
 }
 
+/// Whether eyes are underground ([`underground`]), by the chunks loaded
+/// on this side: what the fog and the server's box go by.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Underground<'w, 's> {
+    map: Res<'w, crate::world::ChunkMap>,
+    lights: Query<'w, 's, &'static ChunkLight>,
+    fluids: crate::fluid::FluidView<'w, 's>,
+}
+
+impl Underground<'_, '_> {
+    /// Whether eyes at `eyes` are underground.
+    pub fn at(&self, eyes: IVec3) -> bool {
+        let sky_at = |pos: IVec3| {
+            let (coord, local) = crate::world::ChunkCoord::split(pos);
+            let entity = self.map.get(coord)?;
+            Some(self.lights.get(entity).ok()?.at(local).get(SKY))
+        };
+        underground(eyes, sky_at, |pos| self.fluids.voxel(pos).is_some())
+    }
+}
+
 /// How far up through a fluid the eyes are in [`underground`] looks for
 /// what's over it, in blocks.
 const MAX_FLUID_DEPTH: usize = 256;
