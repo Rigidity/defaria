@@ -30,9 +30,10 @@
 
 use bevy::{
     audio::{SpatialScale, Volume},
+    picking::{events::PointerClick, pointer::PointerButton},
     platform::collections::HashMap,
     prelude::*,
-    ui_widgets::Activate,
+    ui::InteractionDisabled,
 };
 use std::collections::BTreeMap;
 
@@ -74,9 +75,9 @@ impl Plugin for SoundPlugin {
             .init_resource::<SoundFiles>()
             .init_resource::<DecodeCheck>()
             .add_observer(listen_from_the_camera)
-            .add_observer(click_buttons)
             .add_observer(stride_the_local_player)
             .add_observer(stride_other_players)
+            .add_observer(hear_buttons)
             .add_systems(
                 Update,
                 (
@@ -265,15 +266,20 @@ fn game_sounds_from_the_server(
     }
 }
 
-/// A button clicked (or pressed with Enter or Space) clicks, wherever
-/// it is: on a screen, the pause menu or the main menu.
-fn click_buttons(
-    activate: On<Activate>,
-    buttons: Query<(), With<UiButton>>,
+/// Every button clicks ([`click`]) when it's clicked.
+fn hear_buttons(add: On<Add<UiButton>>, mut commands: Commands) {
+    commands.entity(add.entity).observe(click);
+}
+
+/// A button clicked with the left button clicks, wherever it is: on a
+/// screen, the pause menu or the main menu; a disabled one doesn't.
+fn click(
+    click: On<PointerClick>,
+    disabled: Query<(), With<InteractionDisabled>>,
     content: Option<Res<Content>>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
-    if !buttons.contains(activate.entity) {
+    if click.button != PointerButton::Primary || disabled.contains(click.entity) {
         return;
     }
     if let Some(sound) = content.and_then(|content| content.game_sound(GameSound::Click)) {
