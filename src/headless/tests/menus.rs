@@ -155,6 +155,49 @@ fn worlds_are_created_left_and_played_again() {
     assert_eq!(there, Some(block("glass")));
 }
 
+/// A world's **Delete** asks first: **Cancel** keeps it, **Delete
+/// forever** deletes its folder and nothing else (the other worlds, and
+/// what's beside the worlds folder, stay), and the list no longer shows
+/// it.
+#[test]
+fn worlds_are_deleted_after_asking() {
+    let (mut app, worlds) = game("menus-delete");
+    let beside = worlds.join("..").join("menus-delete-beside.txt");
+    std::fs::write(&beside, "keep me").unwrap();
+    for name in ["Alps", "Alpine", "Coast"] {
+        defaria_core::save::create_world(&worlds, name, 1, "fixture:home").unwrap();
+    }
+    run_more(&mut app, "hold Escape 1\nwait 2");
+    click(&mut app, "Main menu");
+    click(&mut app, "Singleplayer");
+    // The current world (played from the temporary data folder) isn't in
+    // this list: only these three.
+    assert_eq!(count::<defaria_client::menu::WorldEntry>(&mut app), 3);
+
+    click(&mut app, "Delete: Alps");
+    assert_eq!(page(&mut app), Some(MenuPage::DeleteWorld));
+    click(&mut app, "Cancel");
+    assert_eq!(page(&mut app), Some(MenuPage::Worlds));
+    assert!(worlds.join("Alps/world.json5").is_file(), "cancelled");
+
+    click(&mut app, "Delete: Alps");
+    click(&mut app, "Delete forever");
+    assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(page(&mut app), Some(MenuPage::Worlds));
+    assert!(!worlds.join("Alps").exists());
+    assert!(worlds.join("Alpine/world.json5").is_file());
+    assert!(worlds.join("Coast/world.json5").is_file());
+    assert_eq!(std::fs::read_to_string(&beside).unwrap(), "keep me");
+    let mut names = app.world_mut().query::<&Name>();
+    let listed: Vec<String> = names
+        .iter(app.world())
+        .filter_map(|name| name.as_str().strip_prefix("World: ").map(str::to_string))
+        .collect();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(!listed.contains(&"Alps".to_string()));
+    let _ = std::fs::remove_file(beside);
+}
+
 /// Escape on a menu page leaves it open (its **Back** goes back), and a
 /// long world list scrolls rather than pushing its buttons off screen.
 /// (A second click right after **Main menu** lands on **Quit**, which
