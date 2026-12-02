@@ -1,7 +1,8 @@
 # The journal with the test mods' clues. A clue found by command shows a
 # notice; reading a plaque (right click) opens the journal at its clue;
 # analysing a fragment in hand finds another, with a notice; L opens the
-# journal on it, new clues marked, its links below its text.
+# journal on it, new clues marked, its links below its text (those not
+# found yet last).
 # Run: cargo headless scenarios/journal.txt
 mods test-mods                                            # the engine's test content
 camera 28 50.5 38.5 0 -25
@@ -29,7 +30,7 @@ wait 1
 hold MouseLeft 1                                          # lock the cursor
 camera 28.5 47.6 32.5 0 30                                # up, at the sky
 hotbar 2 fragment
-wait 2
+wait 250                                                  # the notices go
 hold MouseRight 1                                         # analyse it
 wait 3
 screenshot target/scenarios/journal/2-analysed.png        # a notice

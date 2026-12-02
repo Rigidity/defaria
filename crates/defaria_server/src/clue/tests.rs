@@ -22,7 +22,10 @@ use defaria_core::{
 const PLAQUE: IVec3 = IVec3::new(3, 4, 5);
 
 fn app() -> (App, Entity, ClientLink) {
-    let content = fixture();
+    app_with(fixture())
+}
+
+fn app_with(content: &Content) -> (App, Entity, ClientLink) {
     let mut app = chunk_app(content.clone(), Duration::from_millis(50));
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
         50,
@@ -111,6 +114,7 @@ fn reading_a_plaque_finds_its_clue() {
     sent(&mut client);
     use_at(&mut app, ada, Some(PLAQUE), true);
     assert!(log(&app, ada).is_empty(), "sneaking past");
+    assert!(!claimed(&app, ada), "left to place");
     use_at(&mut app, ada, Some(PLAQUE + IVec3::X), false);
     assert!(log(&app, ada).is_empty(), "air holds nothing");
     assert!(!claimed(&app, ada));
@@ -197,4 +201,34 @@ fn unknown_clues_are_kept() {
         report(&gone, fixture()),
         "no clues found; 0 of 4 clues found"
     );
+}
+
+/// An item that teaches recipes and holds a clue does both when
+/// analysed: the clue's step leaves the use to the recipes' step.
+#[test]
+fn analysing_teaches_and_finds_at_once() {
+    let content = defaria_core::testing::test_content(&[(
+        "clues/notes.json5",
+        r#"{ title: "Notes", analyse: "fixture:carpenters_notes" }"#,
+    )]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let (mut app, ada, mut client) = app_with(&content);
+    let notes = content.default_item("fixture:carpenters_notes").unwrap();
+    app.world_mut()
+        .get_mut::<Hotbar>(ada)
+        .unwrap()
+        .assign(0, Some(notes));
+    app.world_mut()
+        .get_mut::<Inventory>(ada)
+        .unwrap()
+        .add(&content, ItemStack::new(notes, 1));
+    sent(&mut client);
+    use_at(&mut app, ada, None, false);
+    assert!(claimed(&app, ada));
+    assert!(log(&app, ada).knows("test:notes"));
+    let knowledge = app
+        .world()
+        .get::<defaria_core::recipe_knowledge::RecipeKnowledge>(ada)
+        .unwrap();
+    assert!(!knowledge.learned.is_empty(), "taught too");
 }

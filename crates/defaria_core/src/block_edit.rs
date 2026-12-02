@@ -342,8 +342,9 @@ pub fn placing_for(
 /// Whether a step of a use before placing may claim `using` with `item`
 /// in hand, so that nothing's placed: an item that does something (the
 /// wrench, a fluid container, one with a script), a block with a script
-/// (unless sneaking with something in hand, which passes it by), or a
-/// machine with a screen (unless sneaking). A client predicting placing
+/// (unless sneaking with something in hand, which passes it by), a
+/// machine with a screen or a block holding a clue to read (unless
+/// sneaking). A client predicting placing
 /// goes by it: it doesn't know which hooks scripts have, so any script
 /// counts.
 pub fn claimed_before_placing(
@@ -364,7 +365,7 @@ pub fn claimed_before_placing(
         return false;
     };
     let scripted = content.blocks[content.state(target).block].script.is_some();
-    let screen = content.opens_on_use(target);
+    let screen = content.opens_on_use(target) || content.clues_read.contains_key(&target);
     (scripted && !(using.sneak && item.is_some())) || (screen && !using.sneak)
 }
 
@@ -749,5 +750,40 @@ mod tests {
         assert!(claimed(&mut app, IVec3::ONE, false));
         assert!(!claimed(&mut app, IVec3::ONE, true));
         assert!(!claimed(&mut app, IVec3::new(3, 1, 1), false));
+    }
+
+    /// Reading a block that holds a clue claims the use, so the client
+    /// doesn't predict a block placed against it, unless the player
+    /// sneaks.
+    #[test]
+    fn a_clue_is_read_not_placed_against() {
+        use bevy::ecs::system::RunSystemOnce;
+        let content = fixture().clone();
+        let plaque = content.default_state("fixture:plaque").unwrap();
+        let mut app = crate::testing::chunk_app(content.clone(), std::time::Duration::ZERO);
+        let mut chunk = crate::world::Chunk::filled(BlockState::AIR);
+        chunk.set(1, 1, 1, plaque);
+        crate::testing::insert_chunk(&mut app, IVec3::ZERO, chunk);
+        let stone = content.default_item("fixture:stone");
+        let claimed = |app: &mut App, sneak: bool| {
+            let content = content.clone();
+            app.world_mut()
+                .run_system_once(move |voxels: Voxels| {
+                    let using = Use {
+                        eyes: Transform::default(),
+                        target: Some(Hit {
+                            block: IVec3::ONE,
+                            normal: IVec3::Y,
+                            shape_box: 0,
+                            at: Vec3::ZERO,
+                        }),
+                        sneak,
+                    };
+                    claimed_before_placing(&content, &voxels, &using, stone)
+                })
+                .unwrap()
+        };
+        assert!(claimed(&mut app, false));
+        assert!(!claimed(&mut app, true));
     }
 }

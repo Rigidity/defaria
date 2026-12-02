@@ -106,6 +106,12 @@ function on_use(block, player)
 end
 "#;
 
+const UNKNOWN_CLUE: &str = r#"
+function on_use(block, player)
+    player:knows_clue("fixture:nope")
+end
+"#;
+
 const GREEDY: &str = r#"
 function on_use(block, player)
     player:give("fixture:axe", 4294967295)
@@ -148,6 +154,11 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
             &block.replace("SCRIPT", "wrong_clue"),
         ),
         ("scripts/wrong_clue.luau", WRONG_CLUE),
+        (
+            "blocks/unknown_clue.json5",
+            &block.replace("SCRIPT", "unknown_clue"),
+        ),
+        ("scripts/unknown_clue.luau", UNKNOWN_CLUE),
     ])
 }
 
@@ -520,4 +531,13 @@ fn scripts_find_and_check_clues() {
             .is_disabled(Caller::Block(AT))
     );
     assert!(app.world().get::<ClueLog>(ada).unwrap().is_empty());
+
+    let (mut app, _ada, _client) = self::app();
+    use_block(&mut app, "test:unknown_clue");
+    assert!(
+        app.world()
+            .resource::<ScriptRuntime>()
+            .is_disabled(Caller::Block(AT)),
+        "asking of a clue that isn't there"
+    );
 }

@@ -108,11 +108,16 @@ fn bake_clue(id: &str, namespace: &str, def: &ClueDef, content: &Content) -> Res
         None => Vec::new(),
     };
     for &state in &read {
-        if content.state(state).machine.is_some() || content.block_of(state).grave {
+        let does = if content.block_of(state).script.is_some() {
+            Some("has a script")
+        } else if content.opens_on_use(state) {
+            Some("does something else when used")
+        } else {
+            None
+        };
+        if let Some(does) = does {
             let name = &content.state(state).name;
-            return Err(format!(
-                "`read`: {name} has a screen of its own, so using it can't read it"
-            ));
+            return Err(format!("`read`: {name} {does}, so using it can't read it"));
         }
     }
     let analyse = match &def.analyse {
@@ -124,16 +129,7 @@ fn bake_clue(id: &str, namespace: &str, def: &ClueDef, content: &Content) -> Res
         let Some(info) = content.item_state(state) else {
             continue;
         };
-        let item = content.item_of(state).expect("a state is of an item");
-        let other = [
-            (info.block.is_some(), "places a block"),
-            (item.food.is_some(), "is food"),
-            (item.script.is_some(), "has a script"),
-            (item.action.is_some(), "has an action"),
-        ]
-        .into_iter()
-        .find(|(does, _)| *does);
-        if let Some((_, does)) = other {
+        if let Some(does) = super::bake::used_otherwise(content, info.item) {
             return Err(format!(
                 "`analyse`: {} is analysed when used, but it also {does}",
                 info.name

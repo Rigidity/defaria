@@ -83,11 +83,23 @@ fn broken_clues_are_left_out() {
         (r#"{ title: "X", read: "nothing" }"#, "`read`:"),
         (
             r#"{ title: "X", read: "fixture:electric_furnace" }"#,
-            "has a screen of its own",
+            "does something else when used",
         ),
         (
             r#"{ title: "X", read: "fixture:gravestone" }"#,
-            "has a screen of its own",
+            "does something else when used",
+        ),
+        (
+            r#"{ title: "X", read: "fixture:bedroll" }"#,
+            "does something else when used",
+        ),
+        (
+            r#"{ title: "X", read: "fixture:waystone" }"#,
+            "has a script",
+        ),
+        (
+            r#"{ title: "X", analyse: "fixture:bucket" }"#,
+            "but it also holds fluid",
         ),
         (
             r#"{ title: "X", analyse: "fixture:glass" }"#,

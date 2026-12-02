@@ -170,8 +170,7 @@ fn find_clues(
             continue;
         };
         // Only marked changed (and sent) when it's new.
-        if !log.knows(&def.id) {
-            log.find(&def.id);
+        if !log.knows(&def.id) && log.find(&def.id) {
             found.write(ClueFound { player, clue });
         }
     }

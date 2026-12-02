@@ -652,8 +652,9 @@ relative path.
 - `crates/defaria_core/src/use_action.rs`: right click as a `UseAction` on the player (a
   `Use`: the eyes, the crosshair's block, Shift), set by `input::using` and
   acted on in order of precedence by the steps of `UseStep` (the wrench,
-  a fluid container, a block's script, a machine's screen, an item's
-  script, eating food, placing), each claiming the use when it's theirs. New things
+  a fluid container, a block's script, reading a block that holds a
+  clue, a machine's screen, an item's script or analysing the item,
+  eating food, placing), each claiming the use when it's theirs. New things
   that do something on right click add a step there, not another reader
   of the mouse.
 - `crates/defaria_core/src/block_edit.rs`: what the crosshair targets

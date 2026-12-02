@@ -57,20 +57,7 @@ fn teaches(
         }
     }
     if let Some(&index) = content.item_index.get(id) {
-        let item = &content.items[index];
-        let states = item.first_state..item.first_state + item.state_count;
-        let places = states
-            .filter_map(|state| content.item_states.get(state as usize))
-            .any(|info| info.block.is_some());
-        let other = [
-            (places, "places a block"),
-            (item.food.is_some(), "is food"),
-            (item.script.is_some(), "has a script"),
-            (item.action.is_some(), "has an action"),
-        ]
-        .into_iter()
-        .find(|(does, _)| *does);
-        if let Some((_, does)) = other {
+        if let Some(does) = used_otherwise(content, index) {
             return Err(format!(
                 "an item that `teaches` is analysed when used, but this one also {does}"
             ));
@@ -78,6 +65,28 @@ fn teaches(
         content.items[index].teaches = taught;
     }
     Ok(())
+}
+
+/// What item `index` does when used that analysing it would take the
+/// place of (or that would take analysing's), if anything: an item
+/// analysed (one that `teaches`, or a clue's `analyse`) can't also place
+/// a block, be eaten, hold fluid, or have a script or an action.
+pub(super) fn used_otherwise(content: &Content, index: usize) -> Option<&'static str> {
+    let item = &content.items[index];
+    let states = item.first_state..item.first_state + item.state_count;
+    let places = states
+        .filter_map(|state| content.item_states.get(state as usize))
+        .any(|info| info.block.is_some());
+    [
+        (places, "places a block"),
+        (item.food.is_some(), "is food"),
+        (item.fluid_capacity.is_some(), "holds fluid"),
+        (item.script.is_some(), "has a script"),
+        (item.action.is_some(), "has an action"),
+    ]
+    .into_iter()
+    .find(|(does, _)| *does)
+    .map(|(_, does)| does)
 }
 
 #[cfg(test)]

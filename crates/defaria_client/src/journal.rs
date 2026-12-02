@@ -231,20 +231,19 @@ fn toggle_journal(
     if !screens.is_empty() {
         return;
     }
-    // What's picked stays picked while it's found; at first, the first
-    // clue new since it was last open, or else the first in the list.
+    // It opens on the first clue new since it was last open; with none,
+    // what was picked stays picked while it's found, or else the first
+    // in the list.
     let log = clues.0.clone().unwrap_or_default();
-    let found = |id: &&str| log.knows(id);
-    if picked.0.as_deref().filter(found).is_none() {
-        let seen = seen.0.clone().unwrap_or_default();
-        let listed: Vec<usize> = (threads(&log, &content).into_iter())
-            .flat_map(|(_, clues)| clues)
-            .collect();
-        let first = (listed.iter())
-            .find(|&&i| !seen.contains(&content.clues[i].id))
-            .or(listed.first());
-        picked.0 = first.map(|&i| content.clues[i].id.clone());
-    }
+    let seen = seen.0.clone().unwrap_or_default();
+    let listed: Vec<&str> = (threads(&log, &content).into_iter())
+        .flat_map(|(_, clues)| clues)
+        .map(|i| content.clues[i].id.as_str())
+        .collect();
+    let first_new = listed.iter().find(|id| !seen.contains(**id));
+    let kept = (picked.0.as_deref()).filter(|id| log.knows(id) && content.clue(id).is_some());
+    let pick = first_new.copied().or(kept).or(listed.first().copied());
+    picked.set_if_neq(PickedClue(pick.map(str::to_owned)));
     spawn_journal(&mut commands, &theme);
 }
 
@@ -524,7 +523,9 @@ fn clue_details(
     if !clue.text.is_empty() {
         details.spawn(text(clue.text.clone(), theme.text));
     }
-    let links = content.clue_links(i);
+    // Those found first.
+    let mut links = content.clue_links(i);
+    links.sort_by_key(|&link| !log.knows(&content.clues[link].id));
     if links.is_empty() {
         return;
     }

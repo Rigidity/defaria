@@ -200,7 +200,48 @@ fn the_journal_lists_and_shows_clues() {
         Some("fixture:waystone"),
         "what was picked stays picked"
     );
+
+    // One found since: it opens on that.
+    press_l(&mut app);
+    send(
+        &mut app,
+        ServerMessage::Clues(log(&[
+            "fixture:waystone",
+            "fixture:plaque",
+            "fixture:fragment",
+            "fixture:unread",
+        ])),
+    );
+    press_l(&mut app);
+    assert_eq!(
+        app.world().resource::<PickedClue>().0.as_deref(),
+        Some("fixture:unread")
+    );
 }
+
+/// Leaving a world forgets its clues: the next world's first log is what
+/// the player had there, so nothing in it is news.
+#[test]
+fn leaving_forgets_the_clues() {
+    let mut app = app();
+    app.add_systems(PostUpdate, forget_clues.run_if(resource_exists::<Leave>));
+    send(&mut app, ServerMessage::Clues(log(&["fixture:plaque"])));
+    app.world_mut().insert_resource(Leave);
+    app.update();
+    app.world_mut().remove_resource::<Leave>();
+    assert_eq!(app.world().resource::<Clues>().0, None);
+    assert_eq!(app.world().resource::<JournalSeen>().0, None);
+    send(
+        &mut app,
+        ServerMessage::Clues(log(&["fixture:waystone", "fixture:fragment"])),
+    );
+    assert_eq!(notices(&mut app), 0);
+    press_l(&mut app);
+    assert!(rows(&mut app).iter().all(|(_, new)| !new));
+}
+
+#[derive(Resource)]
+struct Leave;
 
 /// Reading a block opens the journal at its clue; one already open picks
 /// it.

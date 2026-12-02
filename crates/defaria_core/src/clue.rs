@@ -29,7 +29,7 @@ impl ClueLog {
 
     /// Finds clue `id`: whether it's new.
     pub fn find(&mut self, id: &str) -> bool {
-        !self.knows(id) && self.0.insert(id.to_owned())
+        self.0.insert(id.to_owned())
     }
 }
 
