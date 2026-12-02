@@ -84,8 +84,8 @@ pub use particles::ParticleEffect;
 pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Ground, Grow, Knot, LAND_CLIMATE,
-    Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Noise, Noise3, Overhangs, Planet, PlanetBiome, Pools,
-    Ring, Sea, Shape, Structures, Trees, Veins,
+    Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Noise, Noise3, Overhangs, Planet, PlanetBiome, Plateaus,
+    Pools, Ring, Rivers, Sea, Shape, Structures, Trees, Veins,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;

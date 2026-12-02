@@ -180,6 +180,8 @@ pub struct Terrain {
 const CAVES_SINCE: u32 = 2;
 /// The first generator version with biomes.
 const BIOMES_SINCE: u32 = 3;
+/// The first generator version with rivers and plateaus.
+const RIVERS_SINCE: u32 = 4;
 /// How many blocks under the sea a column and those next to it are for
 /// its caves under the sea's level to be carved, flooded.
 const FLOODED_UNDER: i32 = 3;
@@ -202,7 +204,11 @@ impl Terrain {
         let climate = || biomes.map(|biomes| Climate::new(seed, biomes));
         let (density, rock_line) = match &planet.shape {
             Shape::Land(land) => {
-                let shape = TerrainShape::new(seed, land, climate());
+                let mut land = land.clone();
+                if generator < RIVERS_SINCE {
+                    (land.rivers, land.plateaus) = (None, None);
+                }
+                let shape = TerrainShape::new(seed, &land, climate());
                 let rock_line = shape.rock_line();
                 (Density::land(seed, shape, land.overhangs), rock_line)
             }

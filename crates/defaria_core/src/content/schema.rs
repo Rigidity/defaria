@@ -1903,6 +1903,16 @@ pub struct BiomeLandDef {
     /// to 1. Default 1.
     #[serde(default = "default_one")]
     pub rugged: f32,
+    /// The planet's rivers here, 0 to 16: under 1 they cut that share
+    /// of the way down (0, none); over 1 they're that many times as wide,
+    /// banks and all. Default 1.
+    #[serde(default = "default_one")]
+    pub rivers: f32,
+    /// The planet's plateaus here, 0 to 16: under 1 they rise that share
+    /// of the way (0, none); over 1 there are more and wider ones, sides
+    /// and all. Default 1.
+    #[serde(default = "default_one")]
+    pub plateaus: f32,
 }
 
 impl Default for BiomeLandDef {
@@ -1911,6 +1921,8 @@ impl Default for BiomeLandDef {
             height: 0.0,
             hills: 1.0,
             rugged: 1.0,
+            rivers: 1.0,
+            plateaus: 1.0,
         }
     }
 }
@@ -1937,7 +1949,7 @@ pub enum ShapeDef {
     /// Land on a surface: the height of the ground in each column, from
     /// noise mapped through splines, with overhangs and sheer cliffs
     /// where it's rugged.
-    Land(LandDef),
+    Land(Box<LandDef>),
     /// Masses of land in three dimensions: solid where 3D noise and a
     /// curve by height say so, thinning out upwards into floating masses
     /// and arches.
@@ -1981,6 +1993,61 @@ pub struct LandDef {
     /// down. None: none.
     #[serde(default)]
     pub caves: Option<CavesDef>,
+    /// Winding rivers cut down through the lower land, in valleys that
+    /// fade out as the land rises. None: none.
+    #[serde(default)]
+    pub rivers: Option<RiversDef>,
+    /// Flat-topped plateaus standing out of the land, with steep sides.
+    /// None: none.
+    #[serde(default)]
+    pub plateaus: Option<PlateausDef>,
+}
+
+/// A `land` shape's rivers: channels where a noise is near 0, their beds
+/// at a height (below the sea's level, they fill with the sea's fluid),
+/// with banks rising to the land either side.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RiversDef {
+    /// The size of the noise's largest features, in blocks sideways:
+    /// how far apart the rivers are and how they wind.
+    pub scale: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// How near 0 the noise (-1 to 1) is along a river's bed: wider
+    /// rivers for more. More than 0, at most 1.
+    pub width: f32,
+    /// How much further from 0 its banks rise to the land, in the noise:
+    /// wider valleys for more. More than 0, at most 1.
+    pub banks: f32,
+    /// The height of the rivers' beds, in blocks: put it under the sea's
+    /// level for rivers of the sea's fluid.
+    pub bed: f32,
+    /// Land up to this many blocks over the bed is cut down to it;
+    /// higher, a valley up to this deep is cut, shallowing to nothing
+    /// where the land is three times this over the bed: rivers run
+    /// through lowlands and plains, and climb out into valleys in the
+    /// hills. More than 0.
+    pub reach: f32,
+}
+
+/// A `land` shape's plateaus: where a noise is high, the land is raised
+/// to a flat top, its sides climbing steeply.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlateausDef {
+    /// The size of the noise's largest features, in blocks sideways.
+    pub scale: f32,
+    /// The noise's layers, each with detail half the size of the last.
+    pub octaves: u32,
+    /// Over this the noise (-1 to 1) starts to raise the land.
+    pub threshold: f32,
+    /// How far over `threshold` the noise is where the land reaches the
+    /// top: smaller for steeper sides. More than 0.
+    pub edge: f32,
+    /// The plateaus' tops, in blocks over the shape's `height`: more
+    /// than 0. Land already higher is left as it is.
+    pub height: f32,
 }
 
 /// A `land` shape's caves, carved from 3D noise under the surface. Above
