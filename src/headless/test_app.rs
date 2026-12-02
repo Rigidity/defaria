@@ -38,7 +38,9 @@ pub fn test_game(script: Script) -> App {
 /// Runs `script` on a [`test_game`] app that has already finished its own,
 /// updating it until this one has finished too, so a test can look at the
 /// game between steps. Its ending (and, from now on, every script's)
-/// leaves the game playing: the server goes on, in the world.
+/// leaves the game playing: the server goes on, in the world. On a new
+/// app, `run_more(app, "")` runs the app's own script so. A command that
+/// fails, failing the run, fails the test.
 pub fn run_more(app: &mut App, script: &str) {
     let script = Script::parse(script).unwrap();
     let mut runner = app.world_mut().resource_mut::<ScriptRunner>();
@@ -46,6 +48,10 @@ pub fn run_more(app: &mut App, script: &str) {
     runner.commands.extend(script.commands);
     for _ in 0..SETTLE_TIMEOUT_FRAMES {
         app.update();
+        // No script's end exits now: an exit is a failure.
+        if let Some(exit) = app.should_exit() {
+            panic!("the script failed: {exit:?}");
+        }
         if app.world().resource::<ScriptRunner>().finished() {
             return;
         }
