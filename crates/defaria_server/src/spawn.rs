@@ -1,7 +1,7 @@
 //! Where players start, and putting them places.
 //!
-//! A new player, and one who respawns, starts at the start's column
-//! (`player::start_pose`) on the ground: they're [`PlaceOnGround`] until
+//! A new player, and one who respawns, starts at the [`Start`] on the
+//! ground: they're [`PlaceOnGround`] until
 //! what they'd stand on there has loaded, then put on it: their body
 //! dropped from where they are (or from the first place above with room,
 //! out of a hill or the sea) onto whatever it covers, or onto the top of
@@ -9,6 +9,11 @@
 //! Where the generator's land is higher than they are (a floating mass
 //! over the start), they're dropped from its top instead, so they start
 //! on the highest land rather than under it.
+//! The start is `player::start_pose`, but where its column is under the
+//! planet's sea, the nearest dry column ([`Terrain::nearest_dry`]), so
+//! nobody starts on the seabed or swimming; with no dry land within
+//! [`DRY_REACH`], on the top of the water. It's worked out once for the
+//! planet, as its world opens.
 //! Until then their falls don't count. A player put somewhere else meanwhile (a
 //! `tp`, a scenario's `camera`) stays there instead.
 //!
@@ -21,27 +26,81 @@ use crate::{
     server::{PlayerInputs, ReceiveSystems, TurnClient},
     stats::fall::Fall,
     streaming::WorldSource,
+    worldgen::Terrain,
 };
 use defaria_core::{
     fluid::FluidView,
     physics::{Aabb, Body, Shapes, WorldShapes, collides, move_box},
-    player::{EYE_HEIGHT, Look, Player, SIZE},
+    player::{EYE_HEIGHT, Look, Player, SIZE, start_pose},
 };
 
 /// How far above where a player is the ground is looked for, in blocks.
 pub const SEARCH_UP: i32 = 96;
 /// How far below.
 pub const SEARCH_DOWN: i32 = 160;
+/// How far from the start's column, along each axis, dry land is looked
+/// for when the start is under the sea, in columns.
+pub const DRY_REACH: i32 = 256;
 
 pub struct SpawnPlugin;
 
 impl Plugin for SpawnPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<PlaceOnGround>().add_systems(
-            PreUpdate,
-            place_on_ground.in_set(SpawnSystems).after(ReceiveSystems),
-        );
+        app.register_type::<PlaceOnGround>()
+            .init_resource::<Start>()
+            .add_systems(
+                PreUpdate,
+                (
+                    find_start
+                        .run_if(resource_exists_and_changed::<WorldSource>)
+                        .before(ReceiveSystems),
+                    place_on_ground.in_set(SpawnSystems).after(ReceiveSystems),
+                ),
+            );
     }
+}
+
+/// Where new players, and those who respawn with no respawn point, start
+/// on this planet, before they're put on the ground: see the module's
+/// docs.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct Start {
+    pub feet: DVec3,
+    pub look: Look,
+}
+
+impl Default for Start {
+    fn default() -> Self {
+        let (feet, look) = start_pose();
+        Self { feet, look }
+    }
+}
+
+impl Start {
+    /// The start on `terrain`: [`start_pose`]'s, or, where its column is
+    /// under the sea, the middle of the nearest dry column at its height.
+    pub fn on(terrain: &Terrain) -> Self {
+        let start = Self::default();
+        let column = start.feet.floor().as_ivec3().xz();
+        if terrain.dry(column.x, column.y) {
+            return start;
+        }
+        let Some(dry) = terrain.nearest_dry(column, DRY_REACH) else {
+            return start;
+        };
+        Self {
+            feet: DVec3::new(f64::from(dry.x) + 0.5, start.feet.y, f64::from(dry.y) + 0.5),
+            ..start
+        }
+    }
+}
+
+/// Works out the [`Start`] as the world opens.
+fn find_start(source: Res<WorldSource>, mut start: ResMut<Start>) {
+    *start = source
+        .terrain
+        .as_deref()
+        .map_or_else(Start::default, Start::on);
 }
 
 /// Where players waiting for the ground are put on it, in `PreUpdate`,
@@ -207,7 +266,7 @@ fn place_on_ground(
 mod tests {
     use std::borrow::Cow;
 
-    use bevy::platform::collections::HashSet;
+    use bevy::{ecs::system::RunSystemOnce, platform::collections::HashSet};
     use defaria_core::{
         content::{BlockBox, block, fixture},
         testing::insert_chunk,
@@ -295,7 +354,7 @@ mod tests {
     /// the top of the highest one, not on the floor below it.
     #[test]
     fn a_new_player_starts_on_the_highest_mass() {
-        use crate::{testing::world_app, worldgen::Terrain};
+        use crate::testing::world_app;
         let mut content = fixture().clone();
         content.set_planet("fixture:masses").unwrap();
         let terrain = Terrain::new(
@@ -337,6 +396,124 @@ mod tests {
             "placed: {feet}, top {top}"
         );
         assert!(feet.y >= top as f64, "at {feet}, under the top at {top}");
+    }
+
+    /// The fixture's `planet` and its terrain, and a world of it loaded
+    /// around `column`, from the start's height down to the land.
+    fn planet_app(planet: &str, column: impl Fn(&Terrain) -> IVec2) -> (App, Terrain) {
+        use crate::testing::world_app;
+        let mut content = fixture().clone();
+        content.set_planet(planet).unwrap();
+        let terrain = Terrain::new(
+            crate::worldgen::TerrainSettings::default().seed,
+            content.planet().unwrap(),
+        );
+        let at = column(&terrain);
+        let app = world_app(content)
+            .resource(defaria_core::save::NewWorldPlanet(planet.into()))
+            .plugins(SpawnPlugin)
+            .resource(defaria_core::streaming::StreamingSettings {
+                radius: 2,
+                above: 2,
+                below: 4,
+                surface: 0,
+                ..default()
+            })
+            .home(Vec3::new(at.x as f32, start_pose().0.y as f32, at.y as f32))
+            .build();
+        (app, terrain)
+    }
+
+    /// Puts a player waiting for the ground at `feet` on it, and returns
+    /// where they stand and whether they're in a fluid.
+    fn land(app: &mut App, feet: DVec3) -> (DVec3, bool) {
+        let look = Look::default();
+        let player = app
+            .world_mut()
+            .spawn((defaria_core::player::player(feet, look), PlaceOnGround))
+            .id();
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let feet = world.get::<Body>(player).unwrap().position;
+        assert!(
+            world.get::<PlaceOnGround>(player).is_none(),
+            "still waiting at {feet}"
+        );
+        let wet = world
+            .run_system_once(move |fluids: FluidView| {
+                blocks_of(feet).any(|block| fluids.surface(block).is_some())
+            })
+            .unwrap();
+        (feet, wet)
+    }
+
+    /// On every one of the test mods' planets, a new player starts on dry
+    /// land: where the start is under the sea (`fixture:rugged`'s), in
+    /// the nearest dry column, not on the seabed.
+    #[test]
+    fn new_players_start_on_dry_land() {
+        let start = start_pose().0;
+        let column = start.floor().as_ivec3().xz();
+        let mut moved = 0;
+        for planet in &fixture().planets {
+            let id = &planet.id;
+            let dry = |terrain: &Terrain| terrain.nearest_dry(column, DRY_REACH).unwrap();
+            let (mut app, terrain) = planet_app(id, dry);
+            let dry = dry(&terrain);
+            let found = *app.world().resource::<Start>();
+            assert_eq!(found, Start::on(&terrain), "{id}");
+            assert_eq!(found.feet.floor().as_ivec3().xz(), dry, "{id}");
+            moved += usize::from(dry != column);
+            let (feet, wet) = land(&mut app, found.feet);
+            assert_eq!(feet.floor().as_ivec3().xz(), dry, "{id}: at {feet}");
+            let top = terrain.top(dry.x, dry.y);
+            assert!(feet.y >= top as f64, "{id}: at {feet}, under the top {top}");
+            assert!(!wet, "{id}: in the water at {feet}");
+        }
+        assert!(moved >= 1, "a planet whose start is under the sea");
+    }
+
+    /// Only the start moves off the sea: a player waiting for the ground
+    /// anywhere else over it (a respawn point on a raft), even in the
+    /// start's own column, is put on the water's top where they are.
+    #[test]
+    fn only_the_start_moves_off_the_sea() {
+        let start = start_pose().0;
+        let (mut app, _) = planet_app("fixture:rugged", |_| start.floor().as_ivec3().xz());
+        assert_ne!(app.world().resource::<Start>().feet, start);
+        let (feet, _) = land(&mut app, start);
+        assert_eq!((feet.x, feet.z), (start.x, start.z), "at {feet}");
+        assert_eq!(feet.y, 12.0, "on the sea's top: {feet}");
+    }
+
+    /// The dry column nearest a place is the nearest there is: none nearer
+    /// is dry, and a dry one is its own.
+    #[test]
+    fn the_nearest_dry_column_is_the_nearest() {
+        let mut content = fixture().clone();
+        content.set_planet("fixture:rugged").unwrap();
+        let terrain = Terrain::new(
+            crate::worldgen::TerrainSettings::default().seed,
+            content.planet().unwrap(),
+        );
+        let start = start_pose().0.floor().as_ivec3().xz();
+        assert!(!terrain.dry(start.x, start.y), "rugged's start is at sea");
+        let found = terrain.nearest_dry(start, 64).unwrap();
+        assert!(terrain.dry(found.x, found.y));
+        let distance = |c: IVec2| (c - start).length_squared();
+        for x in -64..=64 {
+            for z in -64..=64 {
+                let column = start + IVec2::new(x, z);
+                if terrain.dry(column.x, column.y) {
+                    assert!(distance(column) >= distance(found), "{column} is nearer");
+                }
+            }
+        }
+        assert_eq!(terrain.nearest_dry(found, 64), Some(found));
+        // Nothing dry within reach.
+        assert_eq!(terrain.nearest_dry(start, 0), None);
     }
 
     /// High in the air, the ground is the top of what's below.

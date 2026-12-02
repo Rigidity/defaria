@@ -369,6 +369,10 @@ ground at the start once it loads (`defaria_server::spawn`): where
 their body comes to rest, dropped from the first place with room at or
 above the start, or on the top of a fluid on the way down; their falls
 don't count until then, and with no ground within reach they wait.
+Where the generator puts the start's column under the planet's sea,
+they start in the nearest column whose land is above it instead, within
+256 columns (`spawn::Start`, worked out as the planet's world opens), and
+only with none that near on the water's top.
 
 **What's wrong with it.**
 - The numbers (most health, the safe fall, damage a block, regeneration)
@@ -379,9 +383,12 @@ don't count until then, and with no ground within reach they wait.
 - Dying costs nothing: what the player carried stays with them, since
   there are no dropped items to leave behind. And they respawn where new
   players start, not at a bed or a base.
-- The start is a fixed place, and its ground is whatever is under it:
-  the top of a tree or a pillar someone built, or the sea's top, where
-  the player then sinks (and in lava, once lava hurts, would die). A
+- The start is a fixed place, moved only off the generator's sea, and
+  its ground is whatever is under it: the top of a tree or a pillar
+  someone built, a lake or flooded hole the generator doesn't call sea,
+  or what the player's world has changed there since (and in lava, once
+  lava hurts, they'd die). The nearest dry column is looked for each
+  time the world opens, by the generator's columns, not saved. A
   world should pick a spawn point that suits a new player, and
   remember it.
 - A player saved dead is told only that they died, not how: the cause

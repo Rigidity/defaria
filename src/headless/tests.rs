@@ -38,6 +38,7 @@ mod server_list;
 mod server_thread;
 mod simulation;
 mod sound;
+mod spawn;
 mod stats;
 mod support;
 mod ui;

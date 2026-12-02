@@ -17,14 +17,14 @@ use bevy::{math::DVec3, prelude::*};
 
 use crate::{
     server::{Connection, ReceiveSystems},
-    spawn::{PlaceOnGround, SpawnSystems, put_player},
+    spawn::{PlaceOnGround, SpawnSystems, Start, put_player},
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine},
     content::Content,
     net::ServerMessage,
     physics::{Aabb, Shapes, WorldShapes, collides},
-    player::{Look, SIZE, start_pose},
+    player::{Look, SIZE},
     use_action::{UseAction, UseStep},
     world::{Chunk, ChunkMap, Voxels},
 };
@@ -179,12 +179,13 @@ fn check_respawn_points(
 
 /// Puts a player on the ground where new players start.
 pub fn put_at_start(player: &mut EntityCommands) {
-    let (feet, look) = start_pose();
-    // Facing the start's way, but level: on the ground, the start's look
-    // (down from above the hills) would be at their feet.
-    let look = Look { pitch: 0.0, ..look };
     player
         .queue(move |mut entity: EntityWorldMut| {
+            let start = entity.world().get_resource::<Start>().copied();
+            let Start { feet, look } = start.unwrap_or_default();
+            // Facing the start's way, but level: on the ground, the start's
+            // look (down from above the hills) would be at their feet.
+            let look = Look { pitch: 0.0, ..look };
             put_player(&mut entity, feet, false, Some(look));
         })
         .insert(PlaceOnGround);
