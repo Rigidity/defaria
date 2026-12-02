@@ -434,11 +434,16 @@ fn state(id: &str) -> BlockState {
     content().default_state(id).unwrap()
 }
 
+/// Sets a voxel and runs one network tick. A tick, not a frame: the
+/// world's fixed step (64 Hz) doesn't divide a network tick (50 ms), so a
+/// 50 ms frame runs none, one or two of them by the clock's phase, which
+/// `build`'s wall-clock settling leaves to chance. Counted in ticks, a
+/// setup saves up the same credit every run.
 fn set(app: &mut App, pos: IVec3, state: BlockState) {
     app.world_mut()
         .run_system_once(move |mut voxels: Voxels| assert!(voxels.set(pos, state)))
         .unwrap();
-    app.update();
+    run_ticks(app, 1);
 }
 
 fn slots(app: &App, pos: IVec3) -> Slots {
@@ -538,10 +543,8 @@ fn fills_two_crates(frame: &str, rate: u64) {
     );
     // Start counting after a tick with both crates on the network. Until
     // then the network saves up the credit it can't spend (up to a tick
-    // and an item's worth), and how much is left over depends on how the
-    // setup's frames fell on ticks, which `build`'s wall-clock settling
-    // leaves to chance. After a tick that could move, less than an item's
-    // worth is left, the same at the end as at the start.
+    // and an item's worth). After a tick that could move, less than an
+    // item's worth is left, the same at the end as at the start.
     run_ticks(&mut app, 1);
     let credit = app
         .world()
@@ -841,13 +844,36 @@ fn items_travel_through_the_tubes_in_turn() {
 
 /// A destination that fills up while items are on their way holds them
 /// at the end of the line, which backs up a tube at a time; once it has
-/// room again they go in. None are made or lost.
+/// room again they go in. None are made or lost. The same whatever phase
+/// the clocks are in when the line is built.
 #[test]
 fn a_full_destination_backs_up_the_line() {
+    for phase in 0..5 {
+        full_destination_backs_up_the_line(phase);
+    }
+}
+
+/// [`a_full_destination_backs_up_the_line`], after `phase` frames of 10 ms
+/// that move the fixed step's and the network clock's phases.
+fn full_destination_backs_up_the_line(phase: u32) {
     let mut app = app();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        10,
+    )));
+    for _ in 0..phase {
+        app.update();
+    }
     let line = line(&mut app, IVec3::new(0, 50, -5), 4);
     fill(&mut app, line.from, ItemStack::new(planks(), 6));
-    run_ticks(&mut app, 6);
+    // Until two are on their way, before the first arrives.
+    for _ in 0..20 {
+        run_ticks(&mut app, 1);
+        if carried(&mut app).len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(carried(&mut app).len(), 2, "phase {phase}");
+    assert_eq!(held(&app, &[line.to], planks()), 0, "phase {phase}");
     // Fill the destination by hand, with something else.
     let stone = item("fixture:stone", &[]);
     let entity = app
@@ -859,8 +885,9 @@ fn a_full_destination_backs_up_the_line() {
     let left = slots_to.0[0].insert(content(), ItemStack::new(stone, 64 * 9));
     assert!(left.is_none());
     run_ticks(&mut app, 60);
+    // The two on their way, and no more: nothing leaves for a full crate.
     let now = carried(&mut app);
-    assert!(now.len() >= 2, "{now:?}");
+    assert_eq!(now.len(), 2, "phase {phase}: {now:?}");
     // Waiting, one a tube, from the end back.
     let mut tubes: Vec<IVec3> = now.iter().map(|item| item.tube).collect();
     tubes.sort_by_key(|pos| -pos.x);
@@ -870,14 +897,15 @@ fn a_full_destination_backs_up_the_line() {
             .iter()
             .rev()
             .copied()
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>(),
+        "phase {phase}"
     );
     assert_eq!(total(&mut app, &[line.from, line.to], planks()), 6);
     // Room again.
     let mut slots_to = app.world_mut().get_mut::<Slots>(entity).unwrap();
     slots_to.0[0].take(0, 64).unwrap();
     run_ticks(&mut app, 60);
-    assert_eq!(held(&app, &[line.to], planks()), 6);
+    assert_eq!(held(&app, &[line.to], planks()), 6, "phase {phase}");
     assert!(carried(&mut app).is_empty());
 }
 
