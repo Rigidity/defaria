@@ -339,7 +339,12 @@ impl Planets {
             Some(world.get_resource::<WorldTime>()?.ticks)
         });
         let first = (self.planets[0].app.world().get_resource::<WorldTime>()).map(|t| t.ticks);
-        let Some(now) = set.or(first) else {
+        // Never back: a follower's time is the first's of a frame ago.
+        let now = match (set, first) {
+            (Some(set), Some(first)) => Some(set.max(first)),
+            (set, first) => set.or(first),
+        };
+        let Some(now) = now else {
             return;
         };
         self.time = Some(now);
