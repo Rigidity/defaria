@@ -523,8 +523,9 @@ mod tests {
         // What the shader works out as the mesh tests' decoder does
         // (`meshing::build::decoded`): the bilinear blend as
         // `packed::untwist`, corners as `packed::corner_position`, a
-        // fluid's texture coordinates as `scroll::uv_at`, a back's normal,
-        // and light and its twist in the same levels.
+        // fluid's texture coordinates as `scroll::uv_at` (at a chunk's
+        // scale, 1: distant land's are bigger), a back's normal, and light
+        // and its twist in the same levels.
         for line in [
             "return interpolated - min(corner.x, corner.y) * (1.0 - max(corner.x, corner.y)) * twist;",
             "return vec2<f32>(select(0.0, 1.0, corner == 1u || corner == 2u), select(0.0, 1.0, corner >= 2u));",
@@ -534,7 +535,7 @@ mod tests {
             "local.y = local.y * f32(field(words, HEIGHT)) / HEIGHT_STEPS;",
             "let position = voxel + local;",
             "out.world_normal = mesh_normal_local_to_world(select(normal, -normal, back), vertex.instance_index);",
-            "out.uv = select(vec2<f32>(model.w, faces[face].v[corner]), uv_at(normal, position), wrapped);",
+            "out.uv = select(vec2<f32>(model.w, faces[face].v[corner]), uv_at(normal, position * scale), wrapped);",
             "out.light = unpack4x8unorm(field(words, LIGHT)) * MAX_LIGHT;",
             ") / 255.0 * MAX_LIGHT;",
             "let model = faces[face].corners[corner];",
