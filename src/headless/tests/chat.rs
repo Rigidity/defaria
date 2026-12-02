@@ -127,6 +127,33 @@ fn the_chat_line_opens_types_and_sends() {
     assert!(after.last().unwrap().text.contains("nonsense"));
 }
 
+/// A slash opens the chat line with the slash typed (and not typed
+/// twice), so what follows is a command.
+#[test]
+fn a_slash_opens_the_chat_line_for_a_command() {
+    let mut app = test_game(Script::default());
+    settle(&mut app);
+    run_more(&mut app, "hold Slash 1\nwait 2");
+    assert!(is_open(&mut app));
+    assert!(app.world_mut().run_system_cached(typing).unwrap());
+    assert_eq!(field_text(&mut app), Some("/".to_string()));
+
+    let at = IVec3::new(64, 70, 80);
+    run_more(
+        &mut app,
+        &format!(
+            "type fill {0} {1} {2} {0} {1} {2} stone\nwait 1\nhold Enter 1\nwait 3",
+            at.x, at.y, at.z
+        ),
+    );
+    assert!(!is_open(&mut app));
+    assert_eq!(voxel(&mut app, at), Some(block("stone")));
+
+    // A slash typed into the open chat line is only text.
+    run_more(&mut app, "hold KeyT 1\nwait 2\ntype a/b\nwait 2");
+    assert_eq!(field_text(&mut app), Some("a/b".to_string()));
+}
+
 /// What the chat line's field holds, while it's open.
 fn field_text(app: &mut App) -> Option<String> {
     let mut fields = app
