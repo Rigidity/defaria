@@ -38,6 +38,8 @@ impl Plugin for SimulationPlugin {
             .init_resource::<FrozenChunks>()
             .add_message::<ChunkThawed>()
             .add_message::<crate::streaming::ChunkUnloaded>()
+            .init_resource::<SimulatedAreas>()
+            .add_observer(freeze_new_chunks)
             .add_observer(freeze_new_block_entities)
             .add_systems(
                 Update,
@@ -84,6 +86,11 @@ impl FrozenChunks {
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChunkThawed(pub ChunkCoord);
 
+/// Where the world was last worked out to be simulated, for chunks that
+/// load in between.
+#[derive(Resource, Debug, Default)]
+struct SimulatedAreas(Option<Areas>);
+
 /// Where the world is simulated: around each player's loader out to the
 /// settings' simulation distance, and each chunk loader block's patch.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -121,7 +128,7 @@ fn freeze_and_thaw(
     block_entities: Query<(), With<BlockEntity>>,
     mut frozen: ResMut<FrozenChunks>,
     mut thawed: MessageWriter<ChunkThawed>,
-    mut last: Local<Option<Areas>>,
+    mut last: ResMut<SimulatedAreas>,
 ) {
     let mut areas = Areas {
         simulation: settings.simulation,
@@ -139,7 +146,7 @@ fn freeze_and_thaw(
     areas
         .patches
         .sort_by_key(|(c, r)| (c.to_array(), [r.radius, r.above, r.below, r.surface]));
-    let changed = last.as_ref() != Some(&areas);
+    let changed = last.0.as_ref() != Some(&areas);
     let now = time.map_or(0, |time| time.ticks);
     let mut visit = |(entity, coord, was, children): (
         Entity,
@@ -178,13 +185,33 @@ fn freeze_and_thaw(
     };
     if changed {
         chunks.iter().for_each(&mut visit);
-        *last = Some(areas);
+        last.0 = Some(areas);
     } else {
         for entity in &added {
             if let Ok(chunk) = chunks.get(entity) {
                 visit(chunk);
             }
         }
+    }
+}
+
+/// A chunk that loads out of reach is frozen as it spawns, so it doesn't
+/// run for the frame before [`freeze_and_thaw`] sees it.
+fn freeze_new_chunks(
+    add: On<Add<Chunk>>,
+    coords: Query<&ChunkCoord>,
+    areas: Res<SimulatedAreas>,
+    time: Option<Res<WorldTime>>,
+    mut frozen: ResMut<FrozenChunks>,
+    mut commands: Commands,
+) {
+    let (Some(areas), Ok(coord)) = (&areas.0, coords.get(add.entity)) else {
+        return;
+    };
+    if !areas.simulates(coord.0) {
+        let since = time.map_or(0, |time| time.ticks);
+        commands.entity(add.entity).insert(Frozen { since });
+        frozen.0.insert(coord.0);
     }
 }
 

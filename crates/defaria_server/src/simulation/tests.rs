@@ -148,3 +148,19 @@ fn frozen_chunks_save_as_simulated_until_they_froze() {
         .unwrap();
     assert_eq!(until, (7000, 1000));
 }
+
+/// A chunk that loads out of reach is frozen as it spawns, before any
+/// other system sees it.
+#[test]
+fn chunks_loading_out_of_reach_are_frozen_at_once() {
+    let (mut app, _) = app();
+    app.update();
+    let far = insert_chunk(&mut app, IVec3::new(5, 0, 0), Chunk::default());
+    app.world_mut().flush();
+    assert_eq!(frozen(&app, far), Some(Frozen { since: 1000 }));
+    assert!(
+        app.world()
+            .resource::<FrozenChunks>()
+            .contains(IVec3::new(5, 0, 0))
+    );
+}
