@@ -71,6 +71,7 @@ pub struct SkyBodiesPlugin;
 impl Plugin for SkyBodiesPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<SkyDome>()
+            .register_type::<LitFrom>()
             .register_type::<InTheSky>()
             .init_resource::<DrawnSky>()
             .add_systems(Update, build_the_sky.run_if(resource_changed::<Content>))
@@ -116,7 +117,7 @@ pub struct SkyDome;
 /// One of the things in the sky.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
-#[require(Transform, Visibility, NoFrustumCulling)]
+#[require(Transform, Visibility, NoFrustumCulling, LitFrom)]
 pub enum InTheSky {
     /// The planet's star.
     Star,
@@ -129,6 +130,13 @@ pub enum InTheSky {
     /// What hides everything else below eye level.
     Horizon,
 }
+
+/// Which way the star lit a lit planet in the sky from when its colours
+/// were last worked out, in the disc's own frame (its middle +Z): it's
+/// coloured again only when that's moved.
+#[derive(Component, Reflect, Debug, Default, Clone, Copy)]
+#[reflect(Component)]
+pub struct LitFrom(pub Option<Vec3>);
 
 /// A patch of the stars.
 #[derive(Component, Reflect, Debug, Default)]
@@ -338,15 +346,11 @@ fn planet_light(positions: &[[f32; 3]], angle: f32, star: Vec3) -> Vec<[f32; 4]>
 
 /// Colours each lit planet's disc by how the star lights it from where
 /// it is, when that's moved by more than a little.
-///
-/// `lit_from` is which way the star lit each from when its colours were
-/// last worked out, in the disc's own frame (its middle +Z).
 fn light_the_planets(
     content: Res<Content>,
     clock: Res<SkyClock>,
-    planets: Query<(&InTheSky, &Transform, &Mesh3d)>,
+    mut planets: Query<(&InTheSky, &Transform, &Mesh3d, &mut LitFrom)>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
-    mut lit_from: Local<HashMap<AssetId<Mesh>, Vec3>>,
 ) {
     let Some(planet) = content.planet() else {
         return;
@@ -356,7 +360,7 @@ fn light_the_planets(
     let Some(meshes) = meshes.as_deref_mut() else {
         return;
     };
-    for (body, transform, mesh) in &planets {
+    for (body, transform, mesh, mut lit) in &mut planets {
         let InTheSky::Planet(i) = *body else {
             continue;
         };
@@ -364,11 +368,13 @@ fn light_the_planets(
             continue;
         };
         let from = transform.rotation.inverse() * star;
-        let before = lit_from.get(&mesh.0.id());
-        if before.is_some_and(|before| before.angle_between(from) < 0.002) {
+        if lit
+            .0
+            .is_some_and(|before| before.angle_between(from) < 0.002)
+        {
             continue;
         }
-        lit_from.insert(mesh.0.id(), from);
+        lit.0 = Some(from);
         let Some(mut mesh) = meshes.get_mut(&mesh.0) else {
             continue;
         };
@@ -890,11 +896,28 @@ mod tests {
         app.update();
         let lit = lit_share(&mut app);
         assert!(lit > 0.99, "full: {lit}");
+        // One that keeps its own pace, half a day a trip: lit otherwise a
+        // quarter of a day on, and coloured only when it's moved.
+        let mut paced = content();
+        let planets = &mut paced.planets.first_mut().unwrap().sky.bodies.planets;
+        planets[0].orbit.period = 0.5;
+        app.insert_resource(paced);
+        app.update();
+        tell_the_time(&mut app, 4 * 2000);
+        app.update();
+        let before = lit_share(&mut app);
+        tell_the_time(&mut app, 4 * 2000 + 500);
+        app.update();
+        let after = lit_share(&mut app);
+        assert!((before - after).abs() > 0.3, "{before} then {after}");
+        set_lit_share(&mut app, 0.5);
+        app.update();
+        assert_eq!(lit_share(&mut app), 0.5, "not coloured again unmoved");
         // A planet beside the star is new: dark all over.
-        let mut content = content();
-        let planets = &mut content.planets.first_mut().unwrap().sky.bodies.planets;
+        let mut new = content();
+        let planets = &mut new.planets.first_mut().unwrap().sky.bodies.planets;
         planets[0].orbit.phase = 0.0;
-        app.insert_resource(content);
+        app.insert_resource(new);
         app.update();
         tell_the_time(&mut app, 3 * 2000 + 1000);
         app.update();
@@ -917,6 +940,20 @@ mod tests {
             panic!("no colours");
         };
         colors.iter().map(|color| color[3]).sum::<f32>() / colors.len() as f32
+    }
+
+    /// Sets every vertex of the other planet's disc to alpha `alpha`.
+    fn set_lit_share(app: &mut App, alpha: f32) {
+        let mut planets = app.world_mut().query::<(&InTheSky, &Mesh3d)>();
+        let handle = planets
+            .iter(app.world())
+            .find(|(kind, _)| **kind == InTheSky::Planet(0))
+            .map(|(_, mesh)| mesh.0.clone())
+            .unwrap();
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        let mut mesh = meshes.get_mut(&handle).unwrap();
+        let count = mesh.count_vertices();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0, 1.0, 1.0, alpha]; count]);
     }
 
     /// A planet's disc is lit as a ball facing the viewer would be: all

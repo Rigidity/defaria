@@ -9,6 +9,7 @@
 mods test-mods
 wait 5
 settle
+weather clear 100000      # no rain to fade them
 camera 64 90 92 90 35
 wait 20
 screenshot target/scenarios/planets-in-the-sky/0-noon.png

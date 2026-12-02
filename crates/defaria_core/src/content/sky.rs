@@ -173,11 +173,11 @@ impl Sky {
         (moon.phase + trips).rem_euclid(1.0)
     }
 
-    /// How much of a lit planet in the sky at `planet` (a unit vector)
-    /// the star at `star` lights where its surface faces `normal` (both
-    /// unit vectors, `normal` in the sky's frame), 0 to 1: as the moon is
-    /// lit, from the star's direction, so it's dark between us and the
-    /// star and full opposite it, with a soft edge between.
+    /// How lit a point of a planet in the sky whose surface faces
+    /// `normal` is by the star at `star` (unit vectors in one frame), 0
+    /// to 1: as the moon is lit, from the star's direction, so a planet is
+    /// dark between us and the star and full opposite it, with a soft
+    /// edge between.
     pub fn lit(star: Vec3, normal: Vec3) -> f32 {
         let light = normal.dot(star);
         // A soft edge a few degrees wide.

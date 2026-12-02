@@ -2052,7 +2052,7 @@ mod tests {
         for (planet, error) in [
             (
                 "fixture:nowhere",
-                "`sky.planets`: no planet `fixture:nowhere`",
+                "`sky.planets` 1: `planet`: no planet `fixture:nowhere`",
             ),
             ("mine", "a planet isn't in its own sky"),
         ] {
