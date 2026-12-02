@@ -1,0 +1,10 @@
+// Placeholder (the designer names and designs the biomes): where it's
+// cool, grass a shade too blue on land a little higher, hillier and more
+// rugged than the meadows'.
+{
+  climate: { warmth: [-1, -0.2] },
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "bluish_grass" } },
+  },
+  land: { height: 10, hills: 1.3, rugged: 1.4 },
+}

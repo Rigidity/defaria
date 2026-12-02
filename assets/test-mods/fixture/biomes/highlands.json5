@@ -1,0 +1,9 @@
+// Cold and inland: gravel on the tops, raised and twice as rugged.
+{
+  climate: { warmth: [-1, -0.3], inland: [0, 1] },
+  ground: {
+    top: { block: "soil", properties: { soil: "gravel", turf: "none" } },
+    soil: { block: "soil", properties: { soil: "gravel", turf: "none" } },
+  },
+  land: { height: 25, hills: 1.5, rugged: 2 },
+}

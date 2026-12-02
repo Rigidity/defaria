@@ -1,0 +1,387 @@
+//! Biomes: which of a planet's biomes each column is, and how their
+//! shapes blend.
+//!
+//! A column's climate is a point: the land's own two noises (`inland`,
+//! its continents, and `smooth`, its erosion) and the planet's climate
+//! noises, each -1 to 1. Each biome sits in a box in that space (a range
+//! along each noise it names), and its distance from the column is how
+//! far the point is outside the box. The column is the nearest biome
+//! (the first listed of those as near), and its land is a blend of every
+//! biome within the planet's `blend` of the nearest, weighted by how much
+//! nearer than that each is. The weights change smoothly with the noise,
+//! so the land does too: there's no step where one biome meets another.
+//! (The nearest-point picking is the multi-noise scheme of Minecraft
+//! 1.18's generator; the boxes, blending and numbers are this game's.)
+
+use defaria_core::{
+    content::{BiomeLand, Biomes, LAND_CLIMATE, MAX_CLIMATE, Noise},
+    perlin::{Perlin, splitmix64},
+};
+
+use super::shape::{smoothstep, stretched};
+
+/// What a column's climate makes of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Blend {
+    /// The biome it is: an index into the planet's biomes.
+    pub biome: u8,
+    /// Its land: the nearby biomes' blended.
+    pub land: BiomeLand,
+}
+
+impl Blend {
+    /// A column of a planet without biomes: its one, the planet's land.
+    pub const PLANET: Self = Self {
+        biome: 0,
+        land: BiomeLand::PLANET,
+    };
+}
+
+/// A planet's climate, and its biomes in it.
+pub struct Climate {
+    /// The planet's own climate noises, after the land's.
+    noises: Vec<(Perlin, Noise)>,
+    blend: f32,
+    /// Each biome's ranges, as (climate, low, high).
+    ranges: Vec<Vec<(usize, f32, f32)>>,
+    lands: Vec<BiomeLand>,
+}
+
+impl Climate {
+    pub fn new(seed: u64, biomes: &Biomes) -> Self {
+        Self {
+            // Each noise seeded by its name, so adding one moves no other.
+            noises: (biomes.climate.iter())
+                .map(|(name, noise)| (Perlin::new(seed ^ name_hash(name)), *noise))
+                .collect(),
+            blend: biomes.blend,
+            ranges: biomes.list.iter().map(|b| b.ranges.clone()).collect(),
+            lands: biomes.list.iter().map(|b| b.land).collect(),
+        }
+    }
+
+    /// The column at `(x, z)` (at its middle), whose land's own climate
+    /// (`inland` and `smooth`, -1 to 1) is given.
+    pub fn at(&self, x: f32, z: f32, inland: f32, smooth: f32) -> Blend {
+        let mut point = [0.0; LAND_CLIMATE.len() + MAX_CLIMATE];
+        point[..2].copy_from_slice(&[inland, smooth]);
+        for (value, (perlin, noise)) in point[2..].iter_mut().zip(&self.noises) {
+            *value = stretched(perlin, *noise, x, z);
+        }
+        self.blend(&point)
+    }
+
+    /// How far climate `point` is from biome `i`'s place in it.
+    fn distance(&self, i: usize, point: &[f32]) -> f32 {
+        (self.ranges[i].iter())
+            .map(|&(axis, low, high)| {
+                let v = point[axis];
+                let off = (low - v).max(v - high).max(0.0);
+                off * off
+            })
+            .sum::<f32>()
+            .sqrt()
+    }
+
+    /// What the climate `point` makes of a column.
+    fn blend(&self, point: &[f32]) -> Blend {
+        let (mut nearest, mut least) = (0, f32::INFINITY);
+        for i in 0..self.ranges.len() {
+            let d = self.distance(i, point);
+            if d < least {
+                (nearest, least) = (i, d);
+            }
+        }
+        let (mut total, mut height, mut hills, mut rugged) = (0.0, 0.0, 0.0, 0.0);
+        for (i, land) in self.lands.iter().enumerate() {
+            let d = if i == nearest {
+                least
+            } else {
+                self.distance(i, point)
+            };
+            let weight = smoothstep(0.0, 1.0, 1.0 - (d - least) / self.blend);
+            if weight > 0.0 {
+                total += weight;
+                height += weight * land.height;
+                hills += weight * land.hills;
+                rugged += weight * land.rugged;
+            }
+        }
+        Blend {
+            biome: nearest as u8,
+            land: BiomeLand {
+                height: height / total,
+                hills: hills / total,
+                rugged: rugged / total,
+            },
+        }
+    }
+}
+
+/// A well-mixed number from a climate noise's name.
+fn name_hash(name: &str) -> u64 {
+    let mut h = 0xB10E_5EED_u64;
+    for byte in name.bytes() {
+        h = splitmix64(&mut (h ^ byte as u64));
+    }
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn land(height: f32) -> BiomeLand {
+        BiomeLand {
+            height,
+            ..BiomeLand::PLANET
+        }
+    }
+
+    /// Two biomes along `inland`: low below -0.1, high above 0.1.
+    fn two() -> Climate {
+        Climate {
+            noises: Vec::new(),
+            blend: 0.2,
+            ranges: vec![vec![(0, -1.0, -0.1)], vec![(0, 0.1, 1.0)]],
+            lands: vec![land(0.0), land(30.0)],
+        }
+    }
+
+    #[test]
+    fn a_column_is_the_nearest_biome() {
+        let climate = two();
+        assert_eq!(climate.blend(&[-0.5, 0.0]).biome, 0);
+        assert_eq!(climate.blend(&[0.5, 0.0]).biome, 1);
+        assert_eq!(climate.blend(&[-0.01, 0.0]).biome, 0);
+        assert_eq!(climate.blend(&[0.01, 0.0]).biome, 1);
+        // As near both: the first.
+        assert_eq!(climate.blend(&[0.0, 0.0]).biome, 0);
+    }
+
+    /// Deep in a biome its land is its own; between two, a blend that
+    /// changes a little with each step of the climate, never jumping.
+    #[test]
+    fn land_blends_smoothly_across_borders() {
+        let climate = two();
+        let at = |v: f32| climate.blend(&[v, 0.0]).land.height;
+        assert_eq!(at(-0.6), 0.0);
+        assert_eq!(at(0.6), 30.0);
+        assert!((at(0.0) - 15.0).abs() < 1e-4, "{}", at(0.0));
+        let mut last = at(-1.0);
+        for i in 1..=2000 {
+            let now = at(-1.0 + i as f32 * 0.001);
+            assert!(now >= last - 1e-4, "it goes back down at step {i}");
+            assert!(now - last < 0.5, "a jump of {} at step {i}", now - last);
+            last = now;
+        }
+    }
+
+    /// A biome that names no climate is everywhere, as near as can be.
+    #[test]
+    fn a_biome_naming_no_climate_is_everywhere() {
+        let climate = Climate {
+            noises: Vec::new(),
+            blend: 0.1,
+            ranges: vec![Vec::new()],
+            lands: vec![land(5.0)],
+        };
+        let blend = climate.blend(&[0.9, -0.9]);
+        assert_eq!(blend.biome, 0);
+        assert_eq!(blend.land.height, 5.0);
+    }
+
+    use bevy::prelude::*;
+
+    use crate::worldgen::{BIOMES_SINCE, Terrain, TerrainSettings, shape::TerrainShape};
+    use defaria_core::{
+        content::{Planet, fixture},
+        world::{CHUNK_SIZE, ChunkCoord},
+    };
+
+    fn varied() -> &'static Planet {
+        (fixture().planets.iter())
+            .find(|p| p.id == "fixture:varied")
+            .unwrap()
+    }
+
+    fn seed() -> u64 {
+        TerrainSettings::default().seed
+    }
+
+    /// Columns every `step` blocks over a square `size` across, around
+    /// the origin.
+    fn columns(size: i32, step: usize) -> impl Iterator<Item = (i32, i32)> {
+        (-size / 2..size / 2)
+            .step_by(step)
+            .flat_map(move |x| (-size / 2..size / 2).step_by(step).map(move |z| (x, z)))
+    }
+
+    /// Every biome shows up, and each column's top is its biome's.
+    #[test]
+    fn each_biome_has_its_own_ground() {
+        let terrain = Terrain::new(seed(), varied());
+        let biomes = varied().biomes.as_ref().unwrap();
+        let mut seen = vec![0; biomes.list.len()];
+        let mut tops = 0;
+        for (x, z) in columns(6000, 97) {
+            let column = terrain.column_at(x, z);
+            seen[column.biome as usize] += 1;
+            // Where the top is the ground's top, it's the biome's.
+            if column
+                .top_height(terrain.blocks.sea.level, terrain.rock_line)
+                .is_some()
+            {
+                let top = terrain.ground_voxel(IVec3::new(x, column.top - 1, z));
+                assert_eq!(
+                    top, biomes.list[column.biome as usize].ground.top,
+                    "at ({x}, {z}), {}",
+                    biomes.list[column.biome as usize].id
+                );
+                tops += 1;
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 50), "{seen:?}");
+        assert!(tops > 1000, "{tops}");
+    }
+
+    /// A `masses` planet's columns are its biomes too, by its own
+    /// climate, each with its own ground on top.
+    #[test]
+    fn masses_have_biomes_too() {
+        let mut planet = (fixture().planets.iter())
+            .find(|p| p.id == "fixture:masses")
+            .unwrap()
+            .clone();
+        planet.biomes = varied().biomes.clone();
+        planet.veins.clear();
+        let terrain = Terrain::new(seed(), &planet);
+        let biomes = planet.biomes.as_ref().unwrap();
+        let mut seen = vec![0; biomes.list.len()];
+        for (x, z) in columns(4000, 101) {
+            seen[terrain.column_at(x, z).biome as usize] += 1;
+        }
+        assert!(seen.iter().filter(|&&n| n > 0).count() >= 3, "{seen:?}");
+        // The desert's sand on its tops.
+        let sand = biomes.list[1].ground.top;
+        let (x, z) = columns(4000, 101)
+            .find(|&(x, z)| terrain.column_at(x, z).biome == 1)
+            .unwrap();
+        let tops = (-20..200)
+            .filter(|&y| terrain.ground_voxel(IVec3::new(x, y, z)) == sand)
+            .count();
+        assert!(tops > 0, "no sand at ({x}, {z})");
+    }
+
+    /// What the biomes make of the land changes a little a column: no
+    /// steps where biomes meet. (Within a biome its shape may well be
+    /// steeper, as the highlands' doubled ruggedness is.)
+    #[test]
+    fn biomes_make_no_steps_at_their_borders() {
+        let planet = varied();
+        let land = planet.shape.land().unwrap();
+        let climate = Climate::new(seed(), planet.biomes.as_ref().unwrap());
+        let shape = TerrainShape::new(seed(), land, Some(climate));
+        let plain = TerrainShape::new(seed(), land, None);
+        let (mut borders, mut height, mut factor) = (0, 0.0f32, 0.0f32);
+        let mut step = f32::NEG_INFINITY;
+        for (x, z) in columns(4000, 7) {
+            let here = shape.blend_at(x, z);
+            for (nx, nz) in [(x + 1, z), (x, z + 1)] {
+                let next = shape.blend_at(nx, nz);
+                if next.biome != here.biome {
+                    borders += 1;
+                    let rise =
+                        |shape: &TerrainShape| (shape.surface(nx, nz) - shape.surface(x, z)).abs();
+                    // As steep as the land without biomes was, give or
+                    // take their ruggedness (at most twice) and their heights' blend.
+                    step = step.max(rise(&shape) - 2.0 * rise(&plain));
+                }
+                height = height.max((next.land.height - here.land.height).abs());
+                factor = factor
+                    .max((next.land.rugged - here.land.rugged).abs())
+                    .max((next.land.hills - here.land.hills).abs());
+            }
+        }
+        assert!(borders > 20, "{borders} borders crossed");
+        // 33 blocks between the wetlands and the highlands, climbed at
+        // most a block and a bit a column: a slope, well short of the
+        // planet's `cliff` of 4.5.
+        assert!(height < 2.0, "the height changes {height} in a column");
+        // Ruggedness 0 in the desert to 2 in the highlands, over twenty
+        // columns or more.
+        assert!(factor < 0.12, "a factor changes {factor} in a column");
+        // And where they meet, the ground's as steep as it would be
+        // without them, but for their ruggedness.
+        assert!(step < 2.0, "a step of {step} more at a border");
+    }
+
+    /// A world made before biomes keeps generating without them.
+    #[test]
+    fn worlds_from_before_biomes_generate_without_them() {
+        let mut plain = varied().clone();
+        plain.biomes = None;
+        let old = Terrain::with_generator(seed(), BIOMES_SINCE - 1, varied());
+        let without = Terrain::with_generator(seed(), BIOMES_SINCE - 1, &plain);
+        let new = Terrain::new(seed(), varied());
+        let mut differ = false;
+        for coord in [
+            IVec3::new(0, 1, 0),
+            IVec3::new(40, 1, -60),
+            IVec3::new(-90, 0, 30),
+        ] {
+            let coord = ChunkCoord(coord);
+            let (a, b) = (old.chunk(coord), without.chunk(coord));
+            let c = new.chunk(coord);
+            let size = CHUNK_SIZE as i32;
+            for i in 0..size * size * size {
+                let pos = IVec3::new(i % size, i / size % size, i / size / size);
+                assert_eq!(a.at(pos), b.at(pos), "{coord:?} {pos}");
+                differ |= a.at(pos) != c.at(pos);
+            }
+        }
+        assert!(differ, "the biomes changed nothing");
+    }
+
+    /// How long chunks take to generate, with and without biomes: run by
+    /// hand (`cargo nextest run -p defaria_server chunk_generation_time
+    /// --run-ignored only --no-capture`) to compare.
+    #[test]
+    #[ignore]
+    fn chunk_generation_time() {
+        let planets: Vec<&Planet> = fixture().planets.iter().collect();
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let home = base.planet().unwrap().clone();
+        for planet in planets.into_iter().chain([&home]) {
+            if planet.shape.land().is_none() {
+                continue;
+            }
+            for generator in [BIOMES_SINCE - 1, BIOMES_SINCE] {
+                // The best of a few runs, each from scratch: the machine
+                // may be busy with other work.
+                let (mut best, mut chunks) = (std::time::Duration::MAX, 0);
+                for _ in 0..7 {
+                    let terrain = Terrain::with_generator(seed(), generator, planet);
+                    let start = std::time::Instant::now();
+                    chunks = 0;
+                    for cx in 0..12 {
+                        for cz in 0..12 {
+                            let column = IVec2::new(cx * 9 + 62, cz * 7 - 56);
+                            let top = terrain.top(column.x * 16 + 8, column.y * 16 + 8);
+                            for cy in (top.div_euclid(16) - 3)..=(top.div_euclid(16) + 1) {
+                                terrain.chunk(ChunkCoord(IVec3::new(column.x, cy, column.y)));
+                                chunks += 1;
+                            }
+                        }
+                    }
+                    best = best.min(start.elapsed());
+                }
+                println!(
+                    "{} generator {generator}: {chunks} chunks in {best:.0?}, {:.2?} each",
+                    planet.id,
+                    best / chunks
+                );
+            }
+        }
+    }
+}

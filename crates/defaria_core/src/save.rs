@@ -28,8 +28,8 @@ pub const WORLD_FORMAT: u32 = 7;
 /// made it, and a world made by a newer one than this build knows is
 /// played without saving, as a newer format is. Bumped whenever a planet
 /// would generate differently: see "The generator's version" in
-/// `docs/decisions.md`. 2 added caves.
-pub const GENERATOR: u32 = 2;
+/// `docs/decisions.md`. 2 added caves; 3 biomes.
+pub const GENERATOR: u32 = 3;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
 /// The folder of region files, in the world's.

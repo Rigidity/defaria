@@ -148,4 +148,13 @@
       },
     },
   ],
+  // Two placeholder biomes, picked by how warm the land is: meadows of
+  // the planet's own ground, and cooler uplands of bluish grass. Warmth
+  // changes over a thousand blocks or so, and the land blends between
+  // them over a fifth of its range.
+  biomes: {
+    climate: { warmth: { scale: 1100, octaves: 3 } },
+    blend: 0.2,
+    list: ["meadow", "cool_upland"],
+  },
 }

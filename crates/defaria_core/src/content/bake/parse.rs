@@ -204,6 +204,7 @@ pub(super) fn parse_file(
         Kind::Structures => push!(structures),
         Kind::Particles => push!(particles),
         Kind::Features => push!(features),
+        Kind::Biomes => push!(biomes),
         Kind::Planets => push!(planets),
         Kind::Kits => push!(kits),
         Kind::Cracks => push!(cracks),

@@ -298,7 +298,7 @@ mod tests {
             .shape
             .land()
             .unwrap();
-        let density = Density::land(1, TerrainShape::new(1, land), None);
+        let density = Density::land(1, TerrainShape::new(1, land, None), None);
         let flat = Band::Land {
             height: 10,
             amount: 0.0,

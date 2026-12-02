@@ -1,0 +1,8 @@
+// Placeholder: grass a shade too blue, for the cool uplands. The same
+// light-to-dark steps as grass, shifted from yellow-green toward teal.
+{
+  tags: ["turf"],
+  palette: ["#2c7240", "#3c8f50", "#52aa64", "#72c47c"],
+  hardness: 0.6,
+  weight: 1.5,
+}

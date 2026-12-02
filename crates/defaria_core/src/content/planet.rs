@@ -15,9 +15,9 @@ use super::{
     feature::{Feature, StructureFeature, Tree, Vein},
     qualify,
     schema::{
-        CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef, LandDef,
-        MassesDef, PlacementDef, PlanetDef, RingDef, ShapeDef, StateDef, StructuresPlacementDef,
-        SurfaceDef,
+        BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
+        LandDef, MassesDef, PlacementDef, PlanetBiomesDef, PlanetDef, RingDef, ShapeDef, StateDef,
+        StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
 };
@@ -48,6 +48,18 @@ pub const MAX_STEP: f32 = 1024.0;
 /// The most blocks apart a `masses` shape's first and last knots may be:
 /// the generator looks down that far for the top of the land.
 pub const MAX_MASSES_SPAN: f32 = 4096.0;
+/// The most biomes a planet may have.
+pub const MAX_BIOMES: usize = 255;
+/// The most a biome may multiply the land's hills or ruggedness by.
+pub const MAX_FACTOR: f32 = 16.0;
+/// The most climate noises a planet may have of its own.
+pub const MAX_CLIMATE: usize = 8;
+/// The furthest a planet's biomes may blend, in the climate.
+pub const MAX_BLEND: f32 = 4.0;
+/// The climate every `land` planet has, from its own noise, before the
+/// planet's own: how far inland and high the land is (its continents),
+/// and how worn smooth it is (its erosion).
+pub const LAND_CLIMATE: [&str; 2] = ["inland", "smooth"];
 /// The deepest caves may reach under the surface, in blocks.
 pub const MAX_CAVE_DEPTH: u32 = 1024;
 /// The most a 3D noise may be squashed, or stretched (its inverse).
@@ -75,9 +87,70 @@ pub struct Planet {
     pub structures: Option<Structures>,
     /// Its `depth` placements, in the order it lists them.
     pub veins: Vec<Veins>,
+    /// Its biomes; none, the planet's ground and shape everywhere.
+    pub biomes: Option<Biomes>,
     /// How its air, temperature and the like change survival players'
     /// stats, by where they are.
     pub atmosphere: Vec<super::hazard::Atmosphere>,
+}
+
+/// A biome as it's defined (`biomes/`), its blocks worked out: a planet
+/// that lists it fills in what it leaves out ([`PlanetBiome`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Biome {
+    /// Its range in each of the climate noises it names, by name.
+    pub climate: Vec<(String, f32, f32)>,
+    pub top: Option<BlockState>,
+    pub soil: Option<BlockState>,
+    pub depth: Option<i32>,
+    pub shore: Option<BlockState>,
+    pub land: BiomeLand,
+}
+
+/// How a biome changes the planet's `land`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BiomeLand {
+    /// Blocks added to the height.
+    pub height: f32,
+    /// What the hills' height is multiplied by.
+    pub hills: f32,
+    /// What the ruggedness is multiplied by.
+    pub rugged: f32,
+}
+
+impl BiomeLand {
+    /// The land as the planet says, unchanged.
+    pub const PLANET: Self = Self {
+        height: 0.0,
+        hills: 1.0,
+        rugged: 1.0,
+    };
+}
+
+/// A planet's biomes, and the climate that picks among them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Biomes {
+    /// The planet's own climate noises, by name, in order: climate `i`
+    /// in a biome's ranges is [`LAND_CLIMATE`]'s first, then these.
+    pub climate: Vec<(String, Noise)>,
+    /// How much further off than the nearest another biome may be and
+    /// still shape the land: more than 0, at most [`MAX_BLEND`].
+    pub blend: f32,
+    /// At least one, at most [`MAX_BIOMES`], in the order the planet
+    /// lists them.
+    pub list: Vec<PlanetBiome>,
+}
+
+/// One of a planet's biomes, all filled in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanetBiome {
+    pub id: String,
+    /// Where it is: (climate, low, high), with climate counted as in
+    /// [`Biomes::climate`].
+    pub ranges: Vec<(usize, f32, f32)>,
+    /// Its ground: its own, and the planet's where it says none.
+    pub ground: Ground,
+    pub land: BiomeLand,
 }
 
 /// Where a planet's veins of one kind are: in square columns of cells
@@ -467,6 +540,12 @@ pub fn bake_planet(
         .transpose()
         .map_err(|error| format!("`cracks`: {error}"))?;
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
+    let biomes = def
+        .biomes
+        .as_ref()
+        .map(|biomes| planet_biomes(biomes, ground, namespace, content))
+        .transpose()
+        .map_err(|error| format!("`biomes`: {error}"))?;
     let weather = def
         .weather
         .as_ref()
@@ -502,6 +581,132 @@ pub fn bake_planet(
         trees,
         structures,
         veins,
+        biomes,
+    })
+}
+
+/// Bakes a biome, from mod `namespace`.
+pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<Biome, String> {
+    let state = |field: &str, def: &Option<StateDef>| {
+        def.as_ref()
+            .map(|def| block_state(&def.block, &def.properties, namespace, content))
+            .transpose()
+            .map_err(|error| format!("`{field}`: {error}"))
+    };
+    let climate = (def.climate.iter())
+        .map(|(name, &[low, high])| {
+            if !(-1.0..=1.0).contains(&low) || !(-1.0..=1.0).contains(&high) || low > high {
+                return Err(format!(
+                    "`climate.{name}` of [{low}, {high}]: two numbers from -1 to 1, the first \
+                     no more than the second"
+                ));
+            }
+            Ok((name.clone(), low, high))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if let Some(depth) = def.ground.depth
+        && depth > MAX_DEPTH
+    {
+        return Err(format!("`ground.depth` of {depth}: it's 0 to {MAX_DEPTH}"));
+    }
+    let land = &def.land;
+    let multiplier = |field: &str, value: f32| {
+        if !(0.0..=MAX_FACTOR).contains(&value) {
+            return Err(format!("`{field}` of {value}: it's 0 to {MAX_FACTOR}"));
+        }
+        Ok(value)
+    };
+    Ok(Biome {
+        climate,
+        top: state("ground.top", &def.ground.top)?,
+        soil: state("ground.soil", &def.ground.soil)?,
+        depth: def.ground.depth.map(|depth| depth as i32),
+        shore: state("ground.shore", &def.ground.shore)?,
+        land: BiomeLand {
+            height: height("land.height", land.height)?,
+            hills: multiplier("land.hills", land.hills)?,
+            rugged: multiplier("land.rugged", land.rugged)?,
+        },
+    })
+}
+
+/// A planet's `biomes`, each filled in from the planet's `ground`.
+fn planet_biomes(
+    def: &PlanetBiomesDef,
+    ground: Ground,
+    namespace: &str,
+    content: &Content,
+) -> Result<Biomes, String> {
+    let climate = (def.climate.iter())
+        .map(|(name, n)| {
+            if LAND_CLIMATE.contains(&name.as_str()) {
+                return Err(format!(
+                    "`climate.{name}`: `{name}` is the land's own; give the planet's another name"
+                ));
+            }
+            Ok((
+                name.clone(),
+                noise(&format!("climate.{name}"), n.scale, n.octaves)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if climate.len() > MAX_CLIMATE {
+        return Err(format!(
+            "`climate` has {} noises: at most {MAX_CLIMATE}",
+            climate.len()
+        ));
+    }
+    if !def.blend.is_finite() || def.blend <= 0.0 || def.blend > MAX_BLEND {
+        return Err(format!(
+            "`blend` of {}: it's more than 0, at most {MAX_BLEND}",
+            def.blend
+        ));
+    }
+    if def.list.is_empty() || def.list.len() > MAX_BIOMES {
+        return Err(format!("`list`: 1 to {MAX_BIOMES} biomes"));
+    }
+    let axis = |name: &str| {
+        (LAND_CLIMATE.iter().map(|n| n.to_string()))
+            .chain(climate.iter().map(|(n, _)| n.clone()))
+            .position(|n| n == name)
+    };
+    let list = (def.list.iter().enumerate())
+        .map(|(i, biome)| {
+            let at = |error: String| format!("`list` {}: {error}", i + 1);
+            let id = qualify(biome, namespace).map_err(at)?;
+            let biome = content
+                .biomes
+                .get(&id)
+                .ok_or_else(|| at(format!("no biome `{id}`")))?;
+            let ranges = (biome.climate.iter())
+                .map(|(name, low, high)| {
+                    let axis = axis(name).ok_or_else(|| {
+                        at(format!(
+                            "biome `{id}` is placed in `{name}`, which isn't in the planet's \
+                             climate"
+                        ))
+                    })?;
+                    Ok((axis, *low, *high))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(PlanetBiome {
+                id,
+                ranges,
+                ground: Ground {
+                    top: biome.top.unwrap_or(ground.top),
+                    soil: biome.soil.unwrap_or(ground.soil),
+                    depth: biome.depth.unwrap_or(ground.depth),
+                    rock: ground.rock,
+                    shore: biome.shore.unwrap_or(ground.shore),
+                },
+                land: biome.land,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Biomes {
+        climate,
+        blend: def.blend,
+        list,
     })
 }
 
@@ -1429,5 +1634,122 @@ mod tests {
             let errors = load(&bad).errors.join("\n");
             assert!(errors.contains(says), "{errors}");
         }
+    }
+
+    /// The test mods' `varied` planet lists its biomes, each filled in
+    /// from the planet's ground, placed by the climate it names.
+    #[test]
+    fn the_varied_planet_has_its_biomes() {
+        let content = fixture();
+        let planet = (content.planets.iter())
+            .find(|p| p.id == "fixture:varied")
+            .unwrap();
+        let biomes = planet.biomes.as_ref().unwrap();
+        let ids: Vec<&str> = biomes.list.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "fixture:grassland",
+                "fixture:desert",
+                "fixture:highlands",
+                "fixture:wetlands"
+            ]
+        );
+        // `damp` sorts before `warmth`, after the land's two.
+        let names: Vec<&str> = biomes.climate.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["damp", "warmth"]);
+        assert_eq!(biomes.blend, 0.4);
+        let [grassland, desert, highlands, _] = &biomes.list[..] else {
+            unreachable!()
+        };
+        assert_eq!(grassland.ground, planet.ground);
+        assert_eq!(grassland.land, BiomeLand::PLANET);
+        let sand = block_with("soil", &[("soil", "fixture:sand")]);
+        assert_eq!((desert.ground.top, desert.ground.depth), (sand, 6));
+        assert_eq!(desert.ground.rock, planet.ground.rock);
+        assert_eq!(desert.ground.shore, planet.ground.shore);
+        assert_eq!(desert.land.rugged, 0.0);
+        assert_eq!(desert.ranges, [(2, -1.0, 0.0), (3, 0.3, 1.0)]);
+        assert_eq!(highlands.ranges, [(0, 0.0, 1.0), (3, -1.0, -0.3)]);
+        // The home planet has none.
+        assert!(content.planet().unwrap().biomes.is_none());
+    }
+
+    /// The test mods' planet with `biomes` added, and `files` in the test
+    /// mod.
+    fn load_biomes(biomes: &str, files: &[(&str, &str)]) -> Content {
+        let text = planet_with("    rock", r#"{ block: "fixture:stone" }"#);
+        let end = text.rfind('}').unwrap();
+        let text = format!("{}  biomes: {biomes},\n}}\n", &text[..end]);
+        let mut files = files.to_vec();
+        files.push(("planets/mine.json5", &text));
+        Content::from_mods(test_mods(&files))
+    }
+
+    #[test]
+    fn a_bad_biome_fails_naming_what_is_wrong() {
+        let planet =
+            r#"{ climate: { warmth: { scale: 300, octaves: 2 } }, blend: 0.2, list: ["test:b"] }"#;
+        for (biome, planets, error) in [
+            (
+                "{ climate: { warmth: [0.5, 0.2] } }",
+                planet,
+                "`climate.warmth` of [0.5, 0.2]: two numbers from -1 to 1",
+            ),
+            (
+                "{ climate: { warmth: [-2, 0] } }",
+                planet,
+                "`climate.warmth` of [-2, 0]: two numbers from -1 to 1",
+            ),
+            (
+                "{ land: { hills: -1 } }",
+                planet,
+                "`land.hills` of -1: it's 0 to 16",
+            ),
+            (
+                "{ ground: { top: { block: \"fixture:nothing\" } } }",
+                planet,
+                "`ground.top`: ",
+            ),
+            (
+                "{ climate: { damp: [0, 1] } }",
+                planet,
+                "`biomes`: `list` 1: biome `test:b` is placed in `damp`, which isn't in the \
+                 planet's climate",
+            ),
+            (
+                "{}",
+                r#"{ blend: 0.2, list: ["test:nothing"] }"#,
+                "`biomes`: `list` 1: no biome `test:nothing`",
+            ),
+            (
+                "{}",
+                r#"{ blend: 0, list: ["test:b"] }"#,
+                "`biomes`: `blend` of 0: it's more than 0, at most 4",
+            ),
+            (
+                "{}",
+                r#"{ blend: 0.2, list: [] }"#,
+                "`biomes`: `list`: 1 to 255 biomes",
+            ),
+            (
+                "{}",
+                r#"{ climate: { inland: { scale: 300, octaves: 2 } }, blend: 0.2, list: ["test:b"] }"#,
+                "`biomes`: `climate.inland`: `inland` is the land's own",
+            ),
+        ] {
+            let content = load_biomes(planets, &[("biomes/b.json5", biome)]);
+            assert!(
+                content.errors.iter().any(|e| e.contains(error)),
+                "{biome} {planets}: {:#?}",
+                content.errors
+            );
+        }
+        // And one that's fine, using the land's own climate.
+        let content = load_biomes(
+            planet,
+            &[("biomes/b.json5", "{ climate: { inland: [0, 1] } }")],
+        );
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
     }
 }
