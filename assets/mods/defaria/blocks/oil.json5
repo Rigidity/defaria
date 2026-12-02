@@ -1,0 +1,22 @@
+// PLACEHOLDER for the content pass. Oil: dark, opaque and a fluid,
+// double-sided so its surface shows from inside. Thick and slow, slower
+// to spread than water but quicker than lava, and it stops spreading
+// while still an eighth of a block deep. Nothing burns it yet.
+{
+  name: "Oil",
+  fluid: {
+    rate: 6,
+    speed: 3,
+    fall: 0.6,
+    film: 0.125,
+    ripple: 0.01,
+    move_speed: 0.3,
+    view: { color: "#140f09", distance: 1.5 },
+  },
+  double_sided: true,
+  textures: { all: "oil" },
+  weight: 1,
+  category: "natural",
+  // In kelvin: about room temperature.
+  stats: { temperature: 293 },
+}

@@ -67,7 +67,10 @@ pub use climate::{Climate, overcast};
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
 pub use drops::ItemOutput;
-pub use feature::{Crown, Feature, StructureFeature, Top, Tree, TreeForm, VEIN_REACH, Vein};
+pub use feature::{
+    Crown, Feature, MAX_POOL_SIZE, MAX_TREE_REACH, POOL_REACH, Pool, StructureFeature, Top, Tree,
+    TreeForm, VEIN_REACH, Vein,
+};
 pub use kit::Kit;
 pub use machine::{
     Burns, Emits, EnergySpec, FUEL_STAT, FluidMover, Gauge, ItemFilter, MAX_SLOTS, Machine,
@@ -82,7 +85,7 @@ pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Ground, Grow, Knot, LAND_CLIMATE,
     Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Noise, Noise3, Overhangs, Planet, PlanetBiome, Plateaus,
-    Ring, Rivers, Sea, Shape, Structures, Trees, Veins,
+    Pools, Ring, Rivers, Sea, Shape, Structures, Trees, Veins,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;

@@ -59,7 +59,7 @@ assets/mods/<folder>/
   reactions/         what fluids do where they meet
   particles/         bursts of particles other files name: steam
   sounds/            sound effects, and their .ogg files
-  features/          things the terrain generator puts in the world: blocks, trees and structures
+  features/          things the terrain generator puts in the world: blocks, trees, structures, veins and pools
   biomes/            kinds of land a planet's climate picks: their ground and shape
   planets/           worlds: their ground, seas, land, sky, weather, and the features they place
   structures/        saved boxes of blocks that structure features place
@@ -2643,11 +2643,14 @@ saying where, by its `type`:
   grid, standing on the ground (see [Structures](#structures)).
 - **`depth`**: a `vein` feature, a number to a cell of a grid, within a
   range of depths under the ground (see [Veins](#veins)).
+- **`pools`**: a `pool` feature, a number to a cell of a grid, sunk into
+  the top of the ground or within a range of depths under it (see
+  [Pools](#pools)).
 
 For now the generator places one `surface` feature, one `cells`
 placement and one `structures` placement on a planet; more of any is
-an error. It places any number of `depth` placements, in the order
-they're listed.
+an error. It places any number of `depth` and `pools` placements, in
+the order they're listed.
 
 ### Days and the sky
 
@@ -3039,8 +3042,8 @@ nothing goes into the ground or the sea.
 
 `features/<name>.json5`: something the terrain generator puts in the
 world, which a planet places (see [Placing features](#placing-features)),
-by its `type`: a `block`, a `tree`, a `structure` (see [Structures](#structures))
-or a `vein` (see [Veins](#veins)).
+by its `type`: a `block`, a `tree`, a `structure` (see [Structures](#structures)),
+a `vein` (see [Veins](#veins)) or a `pool` (see [Pools](#pools)).
 
 ```json5
 // features/tuft.json5: a block state, as a planet's ground names them
@@ -3122,6 +3125,64 @@ matches that too (a `replaces` that matches air or a fluid is an
 error). Where veins overlap, those of a placement listed
 earlier are placed first, so a later one goes into its ore only if it
 replaces that. Trees and structures go over them.
+
+### Pools
+
+A `pool` feature is a body of a fluid in the ground, still from the
+moment it's generated: lava or oil in a hollow of the rock, or a pool
+sunk into the land.
+
+```json5
+// features/lava_pocket.json5
+{
+  type: "pool",
+  fluid: { block: "lava" },    // a fluid block
+  size: [2, 6],                // how far each lobe reaches sideways, 1 to 8
+  depth: [2, 5],               // how deep each lobe is, 1 to 8
+  lobes: [2, 4],               // optional: how many lobes, 1 to 6 (default [1, 3])
+  gap: [0, 2],                 // optional: air over a pocket's fluid, 0 to 8 (default none)
+  rim: { block: "stone" },     // what closes it where the ground beside it isn't solid
+}
+```
+
+Each is a few overlapping lobes (squashed balls, a little longer one
+way than the other) around its middle, their sizes, number and places
+picked from the world's seed, so no two pools look alike. A planet
+places them with a `pools` placement in its `features`:
+
+```json5
+{
+  feature: "lava_pocket",
+  placement: {
+    type: "pools",
+    depth: [50, 150], // optional: under the top of the ground, at most 4096; left out, sunk into the top
+    cell: 96,         // the world is split into columns of cells this many blocks across, 16 to 1024
+    count: 1,         // pools in each cell, 0 to 16: the whole number in every one, one more in a share of them
+    clearing: 96,     // optional: none within this many blocks of the start (x and z 0), 0 to 4096
+  },
+}
+```
+
+- **With `depth`**, it's a pocket: its middle is `depth[0]` to
+  `depth[1]` blocks under the top of the ground in its column, the
+  whole lobes are filled with the fluid but for `gap` blocks of air at
+  the top, and it's left out where it would come within 3 blocks of the
+  top of the ground.
+- **Without**, it's sunk into the top: the lobes' lower halves are
+  filled up to the lowest top of the ground over them, and the ground
+  above that is cleared to the sky, a basin. It's left out on a slope
+  where the ground's top rises more than 4 blocks across it, and where
+  its fluid would be under the sea's level. No tree grows in it.
+
+Wherever a pool's fluid would get out (beside it or under it the
+ground isn't solid: a cave, air down a slope, a plant; or over it, below
+its surface, where it would rise to level with the rest), and wherever
+another fluid touches the pool or its air, that voxel is made `rim`
+(`rim` can't be air or a fluid), so a pool doesn't flow when its chunks
+load. A pool that would come within 2 blocks of one before it (earlier
+in `features`, then by cell, whether that one was placed or not), or of
+a structure, is left out, so pools never meet. Pools go in after veins, so they take the place of
+ore too.
 
 ### Structures
 

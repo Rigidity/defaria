@@ -1,0 +1,10 @@
+// PLACEHOLDER for the content pass. A shallow seep of oil sunk into the
+// ground: a sign of the pockets under it.
+{
+  type: "pool",
+  fluid: { block: "oil" },
+  size: [1, 3],
+  depth: [1, 2],
+  lobes: [1, 3],
+  rim: { block: "stone" },
+}

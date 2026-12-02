@@ -630,8 +630,10 @@ relative path.
 - `crates/defaria_server/src/worldgen.rs` (and `crates/defaria_server/src/worldgen/`): terrain generation (`Terrain`,
   and `TerrainSettings`, the world's seed) for the world's planet
   (`content::Planet`, from `planets/`), with the land's shape and the splines it's made of,
-  `worldgen/trees.rs` where trees grow and their shapes, and
-  `worldgen/veins.rs` the veins of ore in the rock.
+  `worldgen/trees.rs` where trees grow and their shapes,
+  `worldgen/veins.rs` the veins of ore in the rock, and
+  `worldgen/pools.rs` pools of a fluid (lava, oil) sunk into the land
+  or in pockets under it, closed so they're still when they load.
   Only `streaming`, which runs it, uses it outside tests.
 - `crates/defaria_client/src/ui.rs` (and `crates/defaria_client/src/ui/`): the UI toolkit that the HUD and screens are
   built from: the theme, screens (`UiScreen`, and the `playing` run
