@@ -19,6 +19,8 @@ pub const SETTINGS_FILE: &str = "settings.json5";
 pub struct Settings {
     /// How loud everything is, 0 (silent) to 1.
     pub volume: f32,
+    /// How loud music is, 0 (none) to 1, on top of `volume`.
+    pub music: f32,
     /// Levels of distant land drawn beyond the loaded chunks (see
     /// [`crate::far`]), 0 (none, the default) to [`crate::far::MAX_LEVELS`].
     pub distant_land: u8,
@@ -41,6 +43,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             volume: 0.8,
+            music: 0.5,
             distant_land: 0,
             render_distance: crate::streaming::StreamingSettings::default().surface,
             simulation_distance: crate::streaming::StreamingSettings::default().simulation,
@@ -86,12 +89,17 @@ impl Settings {
         let render_distance = self
             .render_distance
             .clamp(*RENDER_DISTANCES.start(), *RENDER_DISTANCES.end());
-        Self {
-            volume: if self.volume.is_finite() {
-                self.volume.clamp(0.0, 1.0)
+        let level = |value: f32, default: f32| {
+            if value.is_finite() {
+                value.clamp(0.0, 1.0)
             } else {
-                Self::default().volume
-            },
+                default
+            }
+        };
+        let defaults = Self::default();
+        Self {
+            volume: level(self.volume, defaults.volume),
+            music: level(self.music, defaults.music),
             distant_land: self.distant_land.min(crate::far::MAX_LEVELS),
             render_distance,
             simulation_distance: self
@@ -108,14 +116,15 @@ mod tests {
 
     /// Settings saved come back the same; a folder without them gives the
     /// defaults, and a file that doesn't parse gives them too, with an
-    /// error; a volume, distant land or distance out of range is brought
-    /// into it.
+    /// error; a volume, music volume, distant land or distance out of
+    /// range is brought into it.
     #[test]
     fn settings_round_trip_and_fall_back() {
         let folder = crate::testing::temp_folder("settings");
         assert_eq!(Settings::load(&folder), (Settings::default(), None));
         let quiet = Settings {
             volume: 0.25,
+            music: 0.1,
             distant_land: 2,
             render_distance: 12,
             simulation_distance: 4,
@@ -124,6 +133,8 @@ mod tests {
         assert_eq!(Settings::load(&folder), (quiet, None));
         std::fs::write(folder.join(SETTINGS_FILE), "{ volume: 7 }").unwrap();
         assert_eq!(Settings::load(&folder).0.volume, 1.0);
+        std::fs::write(folder.join(SETTINGS_FILE), "{ music: -2 }").unwrap();
+        assert_eq!(Settings::load(&folder).0.music, 0.0);
         std::fs::write(folder.join(SETTINGS_FILE), "{ distant_land: 9 }").unwrap();
         assert_eq!(
             Settings::load(&folder).0.distant_land,

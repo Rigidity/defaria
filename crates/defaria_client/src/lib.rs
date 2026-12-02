@@ -27,6 +27,7 @@ pub mod lighting;
 pub mod machine_screen;
 pub mod menu;
 pub mod meshing;
+pub mod music;
 pub mod net;
 pub mod noclip_hud;
 pub mod notice;

@@ -105,4 +105,14 @@
     { feature: "coal_ore", placement: { type: "depth", depth: [6, 40], cell: 16, count: 3 } },
     { feature: "iron_ore", placement: { type: "depth", depth: [12, 64], cell: 16, count: 2.5 } },
   ],
+  // Short silences, so tests hear the music: a day tune in the open by
+  // day, a night one by night, a deep one under cover.
+  music: {
+    silence: [2, 4],
+    tracks: [
+      { sound: "day_tune", when: { time: [0.25, 0.75], sky_light: [8, 15] } },
+      { sound: "night_tune", when: { time: [0.75, 0.25], sky_light: [8, 15] } },
+      { sound: "deep_tune", when: { sky_light: [0, 7] } },
+    ],
+  },
 }

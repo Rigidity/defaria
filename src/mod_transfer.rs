@@ -37,8 +37,8 @@ use serde::{Deserialize, Serialize};
 
 /// The data folder's cache of mods fetched from servers, by hash.
 pub const CACHE_DIR: &str = "mod-cache";
-/// The biggest file a mod may send.
-pub const MAX_FILE: usize = 1 << 20;
+/// The biggest file a mod may send: a few minutes of music.
+pub const MAX_FILE: usize = 4 << 20;
 /// The most a mod's files may add up to.
 pub const MAX_MOD: usize = 16 << 20;
 /// The most files a mod may send.

@@ -110,6 +110,7 @@ impl Plugin for ClientPlugin {
             defaria_client::noclip_hud::NoclipHudPlugin,
             defaria_client::notice::NoticePlugin,
             defaria_client::journal::JournalPlugin,
+            defaria_client::music::MusicPlugin,
         ));
     }
 }

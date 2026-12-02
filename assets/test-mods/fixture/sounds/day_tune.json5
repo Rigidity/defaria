@@ -1,0 +1,5 @@
+// A music track for tests: no audio, it only counts.
+{
+  files: [],
+  pitch: 0,
+}

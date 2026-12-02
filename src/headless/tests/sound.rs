@@ -71,3 +71,26 @@ fn walking_steps() {
     let steps = played(&app, "fixture:stone") - before;
     assert!((1..=4).contains(&steps), "{steps} steps");
 }
+
+/// Music through the real game: the test planet's short silences, so a
+/// tune plays within a few seconds of arriving, out in the open, and
+/// another after it.
+#[test]
+fn music_plays_now_and_then() {
+    let script = Script::parse("camera 40.5 123 40.5 0 0\nwait 2").unwrap();
+    let mut app = test_game(script);
+    settle(&mut app);
+    let tunes = |app: &App| {
+        [
+            "fixture:day_tune",
+            "fixture:night_tune",
+            "fixture:deep_tune",
+        ]
+        .iter()
+        .map(|id| played(app, id))
+        .sum::<usize>()
+    };
+    run_more(&mut app, "wait 600");
+    let heard = tunes(&app);
+    assert!((2..=6).contains(&heard), "{heard} tunes in ten seconds");
+}

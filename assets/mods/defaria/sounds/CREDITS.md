@@ -1,6 +1,6 @@
 # Sound credits
 
-Where each of the base game's sound files came from, and the name it had there. They're placeholders, to be replaced in a content pass. Only CC0 (public domain) and CC-BY files go here, each checked on its source page; a CC-BY file must stay credited here.
+Where each of the base game's sound files came from, and the name it had there. The music in `music/` was re-encoded smaller (Ogg Vorbis, quality 0) but for `ice_shine_bells.ogg`, which is as it came. They're placeholders, to be replaced in a content pass. Only CC0 (public domain) and CC-BY files go here, each checked on its source page; a CC-BY file must stay credited here.
 
 | File | Original | Author and pack | Licence | Source |
 |---|---|---|---|---|
@@ -86,3 +86,7 @@ Where each of the base game's sound files came from, and the name it had there. 
 | `impact_wood_medium_003.ogg` | `impactWood_medium_003.ogg` | Kenney, Impact Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/impact-sounds |
 | `pluck_001.ogg` | `pluck_001.ogg` | Kenney, Interface Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/interface-sounds |
 | `pluck_002.ogg` | `pluck_002.ogg` | Kenney, Interface Sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://kenney.nl/assets/interface-sounds |
+| `music/ambient_track.ogg` | `ambienttrack_1.ogg` | annandistance, "Feel good slow ambient track with a beat" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/feel-good-slow-ambient-track-with-a-beat |
+| `music/calm_theme.ogg` | `calm_theme.ogg` | pebonius, "calm theme" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/calm-theme |
+| `music/dungeon_ambience.ogg` | `dungeon002.ogg` | yd, "Dungeon Ambience" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/dungeon-ambience |
+| `music/ice_shine_bells.ogg` | `Ice-Shine-Bells_0.ogg` | hc, "Ice Shine Bells" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (also offered under [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/)) | https://opengameart.org/content/ice-shine-bells |

@@ -2586,7 +2586,8 @@ players start with nothing, and mining shows no cracks. Naming one
 that isn't there is an error, and the planet doesn't load. A server
 tells the clients that join which planet its world is on. Its
 **`atmosphere`** (air, temperature, radiation changing players' stats)
-is under [Hazards](#hazards).
+is under [Hazards](#hazards), and its **`music`** under
+[Music](#music).
 
 ```json5
 // planets/home.json5
@@ -2781,6 +2782,44 @@ The `weather` server command says the weather (`raining, 0.80 hard, for
 makes it rain (1, the hardest, by default) and `weather clear
 [<seconds>]` stops it, each for the seconds given or a time picked from
 the planet's.
+
+### Music
+
+A planet's **`music`** is what plays there now and then, with silence
+between: its `tracks`, each a [sound](#sounds-1) and a `when` (the same
+conditions as an [atmosphere](#hazards)'s: `above`, `below`,
+`sky_light` and `time`), and `silence`, how many seconds of quiet come
+between one track and the next, from the first to the second, picked
+at random each time (default `[120, 360]`). Into a world, the first
+track comes sooner, after a sixth to a half of the shortest silence.
+When a silence ends, one of the tracks whose `when` holds for the
+player plays, at random; with none, it looks again a little later. A
+track plays to its end wherever the player goes. Tracks play as they
+are, not from a place, at their sound's `volume` times the player's
+music volume (on the pause menu), so give their sounds `pitch: 0`.
+Headless runs and tests count each as it starts (the `sounds`
+command). Left out, the planet has no music.
+
+```json5
+// planets/home.json5
+{
+  // ...
+  music: {
+    silence: [120, 360],
+    tracks: [
+      // In the open by day, in the open by night, and under cover.
+      { sound: "music/calm_theme", when: { time: [0.25, 0.75], sky_light: [8, 15] } },
+      { sound: "music/ice_shine_bells", when: { time: [0.75, 0.25], sky_light: [8, 15] } },
+      { sound: "music/dungeon_ambience", when: { sky_light: [0, 7] } },
+    ],
+  },
+}
+```
+
+Sound files can be in folders under `sounds/` (`"music/calm_theme"` is
+`sounds/music/calm_theme.ogg`), and so can sound definitions
+(`sounds/music/calm_theme.json5` is the sound `music/calm_theme`). A
+file is at most 4 MiB, a few minutes of music at a modest quality.
 
 ### The land's shape
 
@@ -3672,7 +3711,7 @@ What's sent, and what's taken:
 - Only the manifest, definitions (`.json5`), images (`.png`), sounds
   (`.ogg`, which must be Ogg files) and scripts (`.luau`). Nothing else
   in a mod folder ever leaves it (notes, sources, art files).
-- A file at most 1 MiB, a mod at most 16 MiB and 4,096 files, a server at
+- A file at most 4 MiB (a few minutes of music), a mod at most 16 MiB and 4,096 files, a server at
   most 256 mods and 64 MiB of them in all, and a mod's `version` at most
   64 printable characters (its id is checked as any mod's). A server
   whose mods break a limit doesn't start, saying which; a client refuses
@@ -3758,9 +3797,9 @@ are in use; your own reloaded content waits until you leave.
 - Fluids that don't react don't float on each other (a lighter one
   spreading over a heavier one), and reactions show no steam.
 - Models are block-only so far: no bones or animation for entities.
-- Sounds are blocks' and a few of the engine's (`plays`): no music,
-  machines' running sounds or sounds of one item rather than another
-  yet, and walls don't muffle them.
+- Sounds are blocks', a few of the engine's (`plays`) and planets'
+  music: no machines' running sounds or sounds of one item rather than
+  another yet, no music on the menus, and walls don't muffle them.
 - A wire carrying more than it can doesn't burn out; it caps what the
   network moves. Wires lose nothing over distance, and there are no
   voltages.

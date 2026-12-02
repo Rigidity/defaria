@@ -1138,7 +1138,7 @@ bandwidth for light or chunks shows up in the `net` report.
   and each side's script runtime loads from them (`both` mods, and its
   own side's) instead of reading the mods folder again, so in-memory
   mods' scripts load too.
-- Limits: 1 MiB a file, 16 MiB and 4,096 files a mod, 256 mods and 64
+- Limits: 4 MiB a file (music), 16 MiB and 4,096 files a mod, 256 mods and 64
   MiB in all (so what a client holds of a server's mods is bounded, a
   few times over while it builds). Paths are lowercase ASCII letters,
   digits, `_`, `-`, `.`, no part starting with `.` or named as a Windows

@@ -804,9 +804,12 @@ relative path.
   Something new that should sound writes a `SoundAt` with a new
   `GameSound`. It counts each in the `SoundLog`, which is
   all headless runs and tests get (no `AudioPlugin`; the `sounds`
-  command prints it). `crates/defaria_client/src/settings.rs` is the
+  command prints it). `crates/defaria_client/src/music.rs` plays a
+  planet's `music` (`content::Music`): a track whose `when` holds for
+  the local player now and then, with silences between, at the music
+  volume. `crates/defaria_client/src/settings.rs` is the
   player's settings (`defaria_core::settings`, `settings.json5` in the
-  data folder), with the volume on the pause menu.
+  data folder), with the volume and the music's on the pause menu.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
 - `crates/defaria_client/src/hand.rs` (and `hand/mesh.rs`): the local
   player's hand in first person and what it holds (a block's model, an

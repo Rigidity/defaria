@@ -103,6 +103,34 @@ pub fn bake_contact(
     })
 }
 
+/// Checks a `when` (an atmosphere's, or a music track's) at `field`:
+/// its sky light a range of levels, its times of day, its heights
+/// numbers.
+pub fn check_when(field: &str, when: &AtmosphereWhen) -> Result<(), String> {
+    if let Some([min, max]) = when.sky_light
+        && (min > max || max > MAX_LIGHT)
+    {
+        return Err(format!(
+            "`{field}.sky_light` must be from 0 to {MAX_LIGHT}, the first no more than the second, not [{min}, {max}]"
+        ));
+    }
+    if let Some(time) = when.time
+        && time.iter().any(|t| !(0.0..=1.0).contains(t))
+    {
+        return Err(format!(
+            "`{field}.time` must be times of day from 0 to 1, not {time:?}"
+        ));
+    }
+    if [when.above, when.below]
+        .iter()
+        .flatten()
+        .any(|y| !y.is_finite())
+    {
+        return Err(format!("`{field}`'s heights must be numbers"));
+    }
+    Ok(())
+}
+
 /// Bakes a planet's `atmosphere`, from mod `namespace`; the stats must
 /// be loaded.
 pub fn bake_atmosphere(
@@ -117,23 +145,7 @@ pub fn bake_atmosphere(
                 .map_err(|error| format!("`{field}.stat`: {error}"))?;
             let rate = number(&format!("{field}.rate"), def.rate)?;
             let when = def.when;
-            if let Some([min, max]) = when.sky_light
-                && (min > max || max > MAX_LIGHT)
-            {
-                return Err(format!(
-                    "`{field}.when.sky_light` must be from 0 to {MAX_LIGHT}, the first no more than the second, not [{min}, {max}]"
-                ));
-            }
-            if let Some(time) = when.time
-                && time.iter().any(|t| !(0.0..=1.0).contains(t))
-            {
-                return Err(format!(
-                    "`{field}.when.time` must be times of day from 0 to 1, not {time:?}"
-                ));
-            }
-            if [when.above, when.below].iter().flatten().any(|y| !y.is_finite()) {
-                return Err(format!("`{field}.when`'s heights must be numbers"));
-            }
+            check_when(&format!("{field}.when"), &when)?;
             Ok(Atmosphere { stat, rate, when })
         })
         .collect()

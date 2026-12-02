@@ -1,0 +1,6 @@
+// "Ice Shine Bells", for the night. A placeholder (see ../CREDITS.md), played by the planets' `music`.
+{
+  files: ["music/ice_shine_bells"],
+  volume: 0.8,
+  pitch: 0,
+}

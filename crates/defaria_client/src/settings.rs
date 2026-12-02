@@ -1,7 +1,7 @@
 //! The player's settings (`defaria_core::settings`), read from the data
 //! folder as the game starts and written back whenever they change, and
-//! the controls that change them: the volume and distant land, on the
-//! pause menu.
+//! the controls that change them: the volume, the music's and distant
+//! land, on the pause menu.
 
 use bevy::{
     picking::{events::PointerClick, pointer::PointerButton},
@@ -19,13 +19,19 @@ pub struct SettingsPlugin;
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<VolumeLabel>()
+            .register_type::<MusicLabel>()
             .register_type::<DistantLandLabel>()
             .register_type::<PlayerSettings>()
             .init_resource::<PlayerSettings>()
             .add_systems(PreStartup, load_settings)
             .add_systems(
                 Update,
-                (save_settings, show_the_volume, show_distant_land)
+                (
+                    save_settings,
+                    show_the_volume,
+                    show_the_music,
+                    show_distant_land,
+                )
                     .run_if(resource_changed::<PlayerSettings>),
             );
     }
@@ -40,6 +46,11 @@ pub struct PlayerSettings(pub Settings);
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct VolumeLabel;
+
+/// The text showing the music's volume.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct MusicLabel;
 
 /// The text showing how many levels of distant land are drawn.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
@@ -87,6 +98,28 @@ pub fn step_volume(volume: f32, steps: i32) -> f32 {
 pub fn volume_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, volume: f32) {
     let label = (VolumeLabel, Text::new(volume_text(volume)));
     stepper_row(panel, theme, ["Quieter", "Louder"], label, turn_volume);
+}
+
+/// The music's volume as the pause menu shows it: `Music 50%`, or
+/// `Music off`.
+pub fn music_text(music: f32) -> String {
+    match (music * 100.0).round() as u32 {
+        0 => "Music off".into(),
+        percent => format!("Music {percent}%"),
+    }
+}
+
+/// A row of the music's volume, with buttons turning it down and up,
+/// for a menu.
+pub fn music_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, music: f32) {
+    let label = (MusicLabel, Text::new(music_text(music)));
+    stepper_row(
+        panel,
+        theme,
+        ["Quieter music", "Louder music"],
+        label,
+        turn_music,
+    );
 }
 
 /// A row of how many levels of distant land are drawn, with buttons for
@@ -149,6 +182,16 @@ fn turn_volume(settings: &mut Settings, steps: i32) {
     settings.volume = step_volume(settings.volume, steps);
 }
 
+fn turn_music(settings: &mut Settings, steps: i32) {
+    settings.music = step_volume(settings.music, steps);
+}
+
+fn show_the_music(settings: Res<PlayerSettings>, mut labels: Query<&mut Text, With<MusicLabel>>) {
+    for mut text in &mut labels {
+        text.0 = music_text(settings.0.music);
+    }
+}
+
 fn step_distant_land(settings: &mut Settings, steps: i32) {
     let levels = (settings.distant_land as i32 + steps).clamp(0, MAX_LEVELS as i32);
     settings.distant_land = levels as u8;
@@ -185,7 +228,7 @@ mod tests {
 
     /// The volume row's buttons turn it down and up a step, and the
     /// distant land row's give a level fewer or more, in range; their
-    /// labels follow.
+    /// labels follow; and the music's.
     #[test]
     fn the_buttons_turn_the_volume_and_distant_land() {
         use bevy::{
@@ -203,6 +246,7 @@ mod tests {
             .spawn(Node::default())
             .with_children(|panel| {
                 volume_row(panel, &UiTheme::default(), 0.8);
+                music_row(panel, &UiTheme::default(), 0.5);
                 distant_land_row(panel, &UiTheme::default(), 0);
             });
         app.update();
@@ -266,6 +310,19 @@ mod tests {
         assert_eq!(levels(&app), fewer);
         let text = format!("Distant land {fewer}");
         assert_eq!(label.single(app.world()).unwrap().0, text);
+
+        // The music's, apart from the volume, down to off.
+        let music = |app: &App| app.world().resource::<PlayerSettings>().0.music;
+        let louder_music = named(&mut app, "Louder music");
+        let quieter_music = named(&mut app, "Quieter music");
+        click(&mut app, louder_music, PointerButton::Primary);
+        assert_eq!((music(&app), volume(&app)), (0.6, 0.6));
+        for _ in 0..8 {
+            click(&mut app, quieter_music, PointerButton::Primary);
+        }
+        assert_eq!(music(&app), 0.0);
+        let mut label = app.world_mut().query_filtered::<&Text, With<MusicLabel>>();
+        assert_eq!(label.single(app.world()).unwrap().0, "Music off");
     }
 
     /// Starting without a settings file writes none: only a change does.

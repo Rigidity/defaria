@@ -16,7 +16,7 @@ use super::{
     qualify,
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
-        LandDef, MassesDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef, PlanetDef,
+        LandDef, MassesDef, MusicDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef, PlanetDef,
         PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, StateDef, StructuresPlacementDef,
         SurfaceDef,
     },
@@ -97,6 +97,8 @@ pub struct Planet {
     /// How its air, temperature and the like change survival players'
     /// stats, by where they are.
     pub atmosphere: Vec<super::hazard::Atmosphere>,
+    /// The music played here, if any.
+    pub music: Option<Music>,
 }
 
 /// A biome as it's defined (`biomes/`), its blocks worked out: a planet
@@ -577,6 +579,9 @@ pub fn bake_planet(
         .map(|biomes| planet_biomes(biomes, ground, namespace, content))
         .transpose()
         .map_err(|error| format!("`biomes`: {error}"))?;
+    let music = (def.music.as_ref())
+        .map(|music| bake_music(music, namespace, content))
+        .transpose()?;
     let weather = def
         .weather
         .as_ref()
@@ -593,6 +598,7 @@ pub fn bake_planet(
         .transpose()?;
     Ok(Planet {
         atmosphere,
+        music,
         id: id.into(),
         kit,
         cracks,
@@ -1450,6 +1456,52 @@ fn ring(field: &str, def: RingDef) -> Result<Ring, String> {
     })
 }
 
+/// A planet's music, baked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Music {
+    /// Seconds of silence between tracks, at least and at most.
+    pub silence: (f32, f32),
+    pub tracks: Vec<Track>,
+}
+
+/// One of a planet's music tracks, baked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track {
+    /// The sound it plays, by its index in [`Content::sounds`].
+    pub sound: u32,
+    /// Where and when it may play.
+    pub when: super::hazard::AtmosphereWhen,
+}
+
+/// Bakes a planet's `music`, from mod `namespace`; the sounds must be
+/// loaded.
+fn bake_music(def: &MusicDef, namespace: &str, content: &Content) -> Result<Music, String> {
+    let [least, most] = def.silence;
+    if !(least.is_finite() && most.is_finite() && 0.0 <= least && least <= most) {
+        return Err(format!(
+            "`music.silence` must be seconds, the first no more than the second, not [{least}, {most}]"
+        ));
+    }
+    let tracks = (def.tracks.iter().enumerate())
+        .map(|(i, track)| {
+            let field = format!("music.tracks[{i}]");
+            let id = qualify(&track.sound, namespace)
+                .map_err(|error| format!("`{field}.sound`: {error}"))?;
+            let sound =
+                (content.sound(&id)).ok_or_else(|| format!("`{field}.sound`: no sound `{id}`"))?;
+            super::hazard::check_when(&format!("{field}.when"), &track.when)?;
+            Ok(Track {
+                sound,
+                when: track.when,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Music {
+        silence: (least, most),
+        tracks,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -1478,7 +1530,8 @@ mod tests {
         let text = text
             .replace(r#"turf: "grass""#, r#"turf: "fixture:grass""#)
             .replace(r#"kit: ""#, r#"kit: "fixture:"#)
-            .replace(r#"cracks: ""#, r#"cracks: "fixture:"#);
+            .replace(r#"cracks: ""#, r#"cracks: "fixture:"#)
+            .replace(r#"sound: ""#, r#"sound: "fixture:"#);
         let start = text
             .find(&format!("{field}: "))
             .unwrap_or_else(|| panic!("no `{field}`"));
@@ -1967,6 +2020,41 @@ mod tests {
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         content.set_planet("test:mine").unwrap();
         assert!(content.planet().unwrap().trees.is_none());
+    }
+
+    /// A planet's music: its silences and tracks, the sounds baked; and
+    /// what's wrong with it is reported by its field.
+    #[test]
+    fn music_is_baked_and_checked() {
+        let content = load(&planet_with("    silence", "[5, 9]"));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let mine = content.planets.iter().find(|p| p.id == "test:mine");
+        let music = mine.unwrap().music.as_ref().unwrap();
+        assert_eq!(music.silence, (5.0, 9.0));
+        assert_eq!(music.tracks.len(), 3);
+        assert_eq!(
+            Some(music.tracks[0].sound),
+            content.sound("fixture:day_tune")
+        );
+        assert_eq!(music.tracks[2].when.sky_light, Some([0, 7]));
+        for (field, value, error) in [
+            ("    silence", "[9, 5]", "`music.silence` must be seconds"),
+            ("    silence", "[-1, 5]", "`music.silence` must be seconds"),
+            (
+                "      { sound",
+                r#""nothing" }"#,
+                "`music.tracks[0].sound`: no sound `test:nothing`",
+            ),
+            (
+                "      { sound",
+                r#""fixture:day_tune", when: { sky_light: [9, 2] } }"#,
+                "`music.tracks[0].when.sky_light` must be from 0",
+            ),
+        ] {
+            let content = load(&planet_with(field, value));
+            let errors = format!("{:?}", content.errors);
+            assert!(errors.contains(error), "{value}: {errors}");
+        }
     }
 
     #[test]
