@@ -1,5 +1,7 @@
 //! The main menu, in [`GameState::Menu`]: **Singleplayer** lists the saved
-//! worlds in [`WorldsFolder`], the most recently played first, to play;
+//! worlds in [`WorldsFolder`], the most recently played first, to play,
+//! or to delete (each world's **Delete**, then **Delete forever** on the
+//! page that asks to be sure);
 //! **New world** asks for a name and a seed (a number, or any text, or
 //! nothing for a random one) and creates it; **Multiplayer** lists the
 //! saved servers, to add, edit and join ([`multiplayer`]); **Quit** quits.
@@ -28,7 +30,10 @@ use defaria_core::{
 use crate::{
     connecting::ConnectStatus,
     session::{GameState, WorldsFolder},
-    ui::{TextField, UiScreen, UiTheme, button, screen::StaysOnEscape, scroll_panel, text_field},
+    ui::{
+        TextField, UiScreen, UiTheme, button, button_node, screen::StaysOnEscape, scroll_panel,
+        text_field,
+    },
 };
 
 pub struct MenuPlugin;
@@ -52,6 +57,8 @@ pub enum MenuPage {
     Main,
     Worlds,
     NewWorld,
+    /// Asking to be sure a world should be deleted.
+    DeleteWorld,
     /// The saved servers.
     Servers,
     AddServer,
@@ -81,6 +88,11 @@ pub struct MenuError;
 /// The world a world list entry plays.
 #[derive(Component, Debug, Clone)]
 pub struct WorldEntry(pub SavedWorld);
+
+/// The world a world list entry's **Delete**, or the delete page's
+/// **Delete forever**, is for.
+#[derive(Component, Debug, Clone)]
+pub struct DeleteEntry(pub SavedWorld);
 
 /// The menus draw through a camera of their own; playing, the player's
 /// draws the UI.
@@ -236,14 +248,23 @@ fn show_worlds(
     folder: Option<Res<WorldsFolder>>,
     pages: Query<Entity, With<MenuPage>>,
 ) {
-    if !menu.counts(&click) {
-        return;
+    if menu.counts(&click) {
+        worlds_page(&mut commands, &theme, &pages, folder.as_deref());
     }
+}
+
+/// The world list: each world to play, with its **Delete** beside it.
+fn worlds_page(
+    commands: &mut Commands,
+    theme: &UiTheme,
+    pages: &Query<Entity, With<MenuPage>>,
+    folder: Option<&WorldsFolder>,
+) {
     let worlds = folder.map_or_else(Vec::new, |folder| save::list_worlds(&folder.0));
     open_page(
-        &mut commands,
-        &theme,
-        &pages,
+        commands,
+        theme,
+        pages,
         MenuPage::Worlds,
         "Singleplayer",
         |panel, theme| {
@@ -266,12 +287,28 @@ fn show_worlds(
             if !none {
                 scroll_panel(panel, theme, list, 46.0, Name::new("World list"), |list| {
                     for world in worlds {
-                        list.spawn((
-                            Name::new(format!("World: {}", world.name)),
-                            WorldEntry(world.clone()),
-                            button(theme, world.name.clone()),
-                        ))
-                        .observe(play_world);
+                        list.spawn(Node {
+                            column_gap: px(10),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            row.spawn((
+                                Name::new(format!("World: {}", world.name)),
+                                WorldEntry(world.clone()),
+                                button(theme, world.name.clone()),
+                            ))
+                            .insert(Node {
+                                flex_grow: 1.0,
+                                ..button_node(theme)
+                            })
+                            .observe(play_world);
+                            row.spawn((
+                                Name::new(format!("Delete: {}", world.name)),
+                                DeleteEntry(world.clone()),
+                                button(theme, "Delete"),
+                            ))
+                            .observe(ask_to_delete);
+                        });
                     }
                 });
             }
@@ -283,6 +320,100 @@ fn show_worlds(
                 .observe(back_to_main);
         },
     );
+}
+
+/// A world's **Delete**: a page naming it, to be sure. **Delete forever**
+/// deletes it; **Cancel** goes back to the list.
+fn ask_to_delete(
+    click: On<PointerClick>,
+    menu: MenuClick,
+    mut commands: Commands,
+    theme: Res<UiTheme>,
+    pages: Query<Entity, With<MenuPage>>,
+    entries: Query<&DeleteEntry>,
+) {
+    if !menu.counts(&click) {
+        return;
+    }
+    let Ok(DeleteEntry(world)) = entries.get(click.entity) else {
+        return;
+    };
+    let world = world.clone();
+    open_page(
+        &mut commands,
+        &theme,
+        &pages,
+        MenuPage::DeleteWorld,
+        "Delete world",
+        |panel, theme| {
+            panel.spawn((
+                Text::new(format!(
+                    "Delete \"{}\" and everything in it?\nThis can't be undone.",
+                    world.name
+                )),
+                theme.text_font(),
+                TextColor(theme.text),
+                Node {
+                    max_width: px(360),
+                    ..default()
+                },
+            ));
+            panel.spawn((
+                MenuError,
+                Text::default(),
+                theme.text_font(),
+                TextColor(theme.text_dim),
+            ));
+            // Cancel first, where the cursor is likely to be after
+            // clicking **Delete**, so a second click there keeps the world.
+            panel
+                .spawn((Name::new("Cancel"), button(theme, "Cancel")))
+                .observe(show_worlds);
+            panel
+                .spawn((
+                    Name::new("Delete forever"),
+                    DeleteEntry(world.clone()),
+                    button(theme, "Delete forever"),
+                ))
+                .observe(delete_world);
+        },
+    );
+}
+
+/// **Delete forever**: deletes the world's folder, and nothing else, and
+/// goes back to the list.
+fn delete_world(
+    click: On<PointerClick>,
+    menu: MenuClick,
+    mut commands: Commands,
+    theme: Res<UiTheme>,
+    folder: Option<Res<WorldsFolder>>,
+    pages: Query<Entity, With<MenuPage>>,
+    entries: Query<&DeleteEntry>,
+    mut errors: Query<&mut Text, With<MenuError>>,
+) {
+    if !menu.counts(&click) {
+        return;
+    }
+    let Ok(DeleteEntry(world)) = entries.get(click.entity) else {
+        return;
+    };
+    let deleted = match folder.as_deref() {
+        Some(folder) => save::delete_world(&folder.0, &world.folder),
+        None => Err("there's no worlds folder".into()),
+    };
+    match deleted {
+        Ok(()) => {
+            info!("deleted the world {}", world.folder.display());
+            worlds_page(&mut commands, &theme, &pages, folder.as_deref());
+        }
+        Err(error) => {
+            error!("{error}");
+            for mut text in &mut errors {
+                text.0 = format!("Can't delete it: {error}");
+            }
+        }
+    }
 }
 
 fn back_to_main(

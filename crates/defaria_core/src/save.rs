@@ -248,6 +248,10 @@ pub fn list_worlds(worlds: &Path) -> Vec<SavedWorld> {
         .flatten()
         .filter_map(|entry| {
             let folder = entry.path();
+            // One being deleted.
+            if entry.file_name().to_string_lossy().starts_with(DELETING) {
+                return None;
+            }
             let path = folder.join(WORLD_FILE);
             let text = std::fs::read_to_string(&path).ok()?;
             let info: WorldInfo = json5::from_str(&text).ok()?;
@@ -291,6 +295,59 @@ pub fn create_world(worlds: &Path, name: &str, seed: u64, planet: &str) -> Resul
         .expect("some number is free");
     open_world(&folder, seed, planet)?;
     Ok(folder)
+}
+
+/// Deletes the saved world in `folder`, everything in it, as the world
+/// list's **Delete** does. Only a world straight inside `worlds` (with its
+/// `world.json5`) is deleted: anything else, or a link to a folder
+/// elsewhere, is refused, so a wrong path can never take more than the
+/// one world.
+pub fn delete_world(worlds: &Path, folder: &Path) -> Result<(), String> {
+    let shown = folder.display();
+    let worlds = worlds
+        .canonicalize()
+        .map_err(|error| format!("can't find the worlds folder: {error}"))?;
+    let meta = std::fs::symlink_metadata(folder)
+        .map_err(|error| format!("can't find {shown}: {error}"))?;
+    if !meta.is_dir() {
+        return Err(format!("{shown} isn't a world's folder"));
+    }
+    let real = folder
+        .canonicalize()
+        .map_err(|error| format!("can't find {shown}: {error}"))?;
+    if real.parent() != Some(worlds.as_path()) {
+        return Err(format!("{shown} isn't in the worlds folder"));
+    }
+    if !real.join(WORLD_FILE).is_file() {
+        return Err(format!("{shown} isn't a world (it has no {WORLD_FILE})"));
+    }
+    // Out of the list in one step, so a delete stopped partway (a file
+    // held open) leaves no half a world there, and is finished next time.
+    let name = real
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let doomed = worlds.join(format!("{DELETING}{}", name.unwrap_or_default()));
+    std::fs::rename(&real, &doomed).map_err(|error| format!("can't delete {shown}: {error}"))?;
+    let removed = std::fs::remove_dir_all(&doomed);
+    clear_deleted(&worlds);
+    removed.map_err(|error| format!("can't delete all of {shown}: {error}"))
+}
+
+/// What a world's folder is renamed to start with while it's deleted.
+const DELETING: &str = ".deleting-";
+
+/// Finishes deleting worlds a delete left partway.
+fn clear_deleted(worlds: &Path) {
+    let Ok(entries) = std::fs::read_dir(worlds) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let deleting = entry.file_name().to_string_lossy().starts_with(DELETING);
+        let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if deleting && folder {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// The seed a new world's seed field means: a number as it is, other
@@ -396,6 +453,80 @@ mod tests {
 
     fn seed(info: Result<WorldInfo, String>) -> Result<u64, String> {
         info.map(|info| info.seed)
+    }
+
+    /// Deleting a world takes its folder and everything in it, and
+    /// nothing else: not the other worlds, nor what's beside the worlds
+    /// folder; and it refuses what isn't a world in the worlds folder.
+    #[test]
+    fn deleting_a_world_takes_only_that_world() {
+        let data = temp_folder("delete-world");
+        let worlds = data.join("worlds");
+        std::fs::create_dir_all(&worlds).unwrap();
+        std::fs::write(data.join("identity.pem"), "key").unwrap();
+        let doomed = create_world(&worlds, "Doomed", 1, "a:home").unwrap();
+        let kept = create_world(&worlds, "Kept", 2, "a:home").unwrap();
+        // A prefix of the doomed one's name, which a careless match
+        // would take too.
+        let prefix = create_world(&worlds, "Doom", 3, "a:home").unwrap();
+        std::fs::create_dir_all(doomed.join("region")).unwrap();
+        std::fs::write(doomed.join("region/r.0.0.0"), "chunks").unwrap();
+
+        // A delete stopped partway is out of the list, and finished by
+        // the next.
+        let stopped = worlds.join(format!("{DELETING}Old"));
+        std::fs::create_dir_all(stopped.join("region")).unwrap();
+        std::fs::write(stopped.join(WORLD_FILE), "{ format: 1, seed: 5 }").unwrap();
+        assert_eq!(list_worlds(&worlds).len(), 3);
+
+        delete_world(&worlds, &doomed).unwrap();
+        assert!(!doomed.exists());
+        assert!(!stopped.exists());
+        assert!(!worlds.join(format!("{DELETING}Doomed")).exists());
+        assert!(kept.join(WORLD_FILE).is_file());
+        assert!(prefix.join(WORLD_FILE).is_file());
+        assert!(data.join("identity.pem").is_file());
+        let left: Vec<String> = list_worlds(&worlds)
+            .into_iter()
+            .map(|world| world.name)
+            .collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+
+        // Gone already, the worlds folder itself, a folder outside it, a
+        // folder in it that isn't a world, a path through `..`: refused,
+        // and nothing touched.
+        assert!(delete_world(&worlds, &doomed).is_err());
+        assert!(delete_world(&worlds, &worlds).is_err());
+        assert!(delete_world(&worlds, &data).is_err());
+        let not_a_world = worlds.join("Notes");
+        std::fs::create_dir_all(&not_a_world).unwrap();
+        assert!(delete_world(&worlds, &not_a_world).is_err());
+        assert!(not_a_world.exists());
+        let outside = temp_folder("delete-world-outside");
+        open_world(&outside, 1, "a:home").unwrap();
+        assert!(
+            delete_world(
+                &worlds,
+                &worlds
+                    .join("..")
+                    .join("..")
+                    .join(outside.file_name().unwrap())
+            )
+            .is_err()
+        );
+        assert!(delete_world(&worlds, &outside).is_err());
+        assert!(outside.join(WORLD_FILE).is_file());
+        assert!(data.join("identity.pem").is_file());
+
+        // A link in the worlds folder to a world elsewhere isn't deleted
+        // through, nor is what it points at.
+        #[cfg(unix)]
+        {
+            let link = worlds.join("Linked");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(delete_world(&worlds, &link).is_err());
+            assert!(outside.join(WORLD_FILE).is_file());
+        }
     }
 
     #[test]

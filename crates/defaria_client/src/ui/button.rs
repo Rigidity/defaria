@@ -30,17 +30,23 @@ impl Plugin for ButtonPlugin {
 #[require(bevy::ui_widgets::Button, Hovered)]
 pub struct UiButton;
 
+/// A button's layout, to change some of (`Node { flex_grow: 1.0,
+/// ..button_node(theme) }`) and insert over the [`button`]'s.
+pub fn button_node(theme: &UiTheme) -> Node {
+    Node {
+        padding: UiRect::axes(px(theme.button_padding), px(theme.button_padding / 2.0)),
+        border: UiRect::all(px(theme.slot_border)),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
 /// A button showing `label`, ready to spawn.
 pub fn button(theme: &UiTheme, label: impl Into<String>) -> impl Bundle {
     (
         UiButton,
-        Node {
-            padding: UiRect::axes(px(theme.button_padding), px(theme.button_padding / 2.0)),
-            border: UiRect::all(px(theme.slot_border)),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..default()
-        },
+        button_node(theme),
         BackgroundColor(theme.button),
         BorderColor::all(theme.button_edge),
         children![(
