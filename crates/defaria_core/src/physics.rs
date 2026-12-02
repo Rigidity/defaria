@@ -2,7 +2,7 @@
 //!
 //! A [`Body`] is a box that moves through the world's block shapes (each
 //! block state's collision boxes, see `content`). Moving one ([`move_box`])
-//! works the way Minecraft's entities move:
+//! works like this:
 //!
 //! - **One axis at a time**: up/down first, then the horizontal axis with
 //!   the larger motion, then the other. Each axis's motion is cut short at
@@ -480,9 +480,10 @@ fn sweep(aabb: Aabb, motion: DVec3, boxes: &[Aabb]) -> (DVec3, BVec3) {
 
 /// Cuts a sneaking body's horizontal `motion` short so it doesn't walk off
 /// an edge: wherever it would end up must still have something under it
-/// within its step height, as in Minecraft. Only for a body on the ground.
+/// within its step height. Only for a body on the ground.
 pub fn guard_edges(aabb: Aabb, motion: DVec3, step_height: f64, shapes: &impl Shapes) -> DVec3 {
-    /// How much to back off each time, as Minecraft does.
+    /// How much to back off each time: small, so the body stops close
+    /// to the edge.
     const BACK_OFF: f64 = 0.05;
     let supported = |x: f64, z: f64| collides(aabb.offset(DVec3::new(x, -step_height, z)), shapes);
     let shrink = |v: f64| {
@@ -590,7 +591,7 @@ mod tests {
         }
     }
 
-    /// The player's size and step height.
+    /// A test body's size and step height, about a player's.
     const SIZE: DVec3 = DVec3::new(0.6, 1.8, 0.6);
     const STEP_UP: f64 = 0.6;
 

@@ -2,7 +2,7 @@
 # holding right click for its 1.5 seconds, which feeds hunger 30.
 # Run: cargo headless scenarios/eating.txt
 mods test-mods                   # the engine's test content
-camera 41.5 102.62 41.5 0 -20    # on the platform
+camera 41.5 102.56 41.5 0 -20    # on the platform
 wait 5
 fill 36 100 36 46 100 46 stone   # a platform in the air, its top at 101
 wait 2

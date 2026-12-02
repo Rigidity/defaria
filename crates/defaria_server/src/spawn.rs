@@ -368,7 +368,7 @@ mod tests {
     fn up_to_a_blocks_edge_but_not_beyond() {
         let mut blocks = Blocks::ground(0, 15);
         blocks.fluid.extend((15..20).map(|y| IVec3::new(1, y, 0)));
-        assert_eq!(blocks.find(0.7, 54.4, 0.5), at(0.7, 15.0, 0.5));
+        assert_eq!(blocks.find(0.65, 54.4, 0.5), at(0.65, 15.0, 0.5));
     }
 
     /// Inside a hill, the ground is its top, not a cave below.

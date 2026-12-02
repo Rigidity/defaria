@@ -24,6 +24,7 @@ pub mod dropped_item;
 pub mod durability;
 pub mod effect;
 pub mod far;
+pub mod feel;
 pub mod fluid;
 pub mod fluid_container;
 pub mod game_mode;

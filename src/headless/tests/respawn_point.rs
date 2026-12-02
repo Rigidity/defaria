@@ -44,7 +44,7 @@ fn die_and_respawn(app: &mut App) {
 
 #[test]
 fn a_player_respawns_at_their_bedroll_while_it_stands() {
-    let mut app = test_game(Script::parse("camera 41.5 102.62 43.5 0 -35\nwait 2").unwrap());
+    let mut app = test_game(Script::parse("camera 41.5 102.56 43.5 0 -35\nwait 2").unwrap());
     settle(&mut app);
     run_more(
         &mut app,

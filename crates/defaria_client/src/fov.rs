@@ -1,8 +1,8 @@
-//! The field of view widens while the player sprints or flies, as in
-//! Minecraft: [`SPRINT_WIDENING`] sprinting (Minecraft's 30% faster
-//! movement, half of it), times [`FLYING_WIDENING`] flying. The widening
-//! eases [`EASING`] of the way to its target each tick, so it swells and
-//! settles over a few tenths of a second. It's kept per physics step and
+//! The field of view widens while the player sprints or flies:
+//! [`SPRINT_WIDENING`] sprinting, times [`FLYING_WIDENING`] flying, a hint
+//! of speed rather than a rush. The widening eases to its target over
+//! [`ViewTuning`](defaria_core::feel::ViewTuning)'s `widening_response`, so it swells and settles over a
+//! few tenths of a second. It's kept per physics step and
 //! drawn between steps, like the player's position.
 //!
 //! It scales the [`EyeView`]'s projection from [`FOV`], so it changes what
@@ -11,14 +11,15 @@
 use bevy::prelude::*;
 
 use crate::fly_camera::{EyeView, FOV};
-use defaria_core::player::{Player, PlayerMovement, per_tick};
+use defaria_core::{
+    feel::{FEEL, ease},
+    player::{Player, PlayerMovement},
+};
 
 /// How much wider the view is while sprinting.
-pub const SPRINT_WIDENING: f64 = 1.15;
+pub const SPRINT_WIDENING: f64 = FEEL.view.sprint_widening;
 /// How much wider the view is while flying.
-pub const FLYING_WIDENING: f64 = 1.1;
-/// How much of the way the widening moves to its target each tick.
-const EASING: f64 = 0.5;
+pub const FLYING_WIDENING: f64 = FEEL.view.flying_widening;
 
 pub struct FovPlugin;
 
@@ -80,7 +81,7 @@ fn give_the_player_a_widening(add: On<Add<Player>>, mut commands: Commands) {
 
 /// After each physics step: eases the widening towards the player's.
 fn ease_widening(time: Res<Time>, mut players: Query<(&Player, &mut Widening)>) {
-    let ease = per_tick(EASING, time.delta_secs_f64());
+    let ease = ease(FEEL.view.widening_response, time.delta_secs_f64());
     for (player, mut widening) in &mut players {
         widening.previous_scale = widening.scale;
         widening.scale += (target(player) - widening.scale) * ease;
@@ -155,7 +156,10 @@ mod tests {
         hold(&mut app, &[KeyCode::KeyW, KeyCode::KeyF]);
         run(&mut app, 0.05);
         let partway = fov(&app, view);
-        assert!(FOV < partway && partway < FOV * 1.15, "{partway}");
+        assert!(
+            FOV < partway && partway < FOV * SPRINT_WIDENING as f32 - 0.1,
+            "{partway}"
+        );
         run(&mut app, 1.0);
         let wide = FOV * SPRINT_WIDENING as f32;
         assert!((fov(&app, view) - wide).abs() < 1e-2, "{}", fov(&app, view));

@@ -415,7 +415,8 @@ fn walking_sways_and_sprinting_widens_the_eye_view() {
         panic!("not a perspective projection");
     };
     let fov = projection.fov.to_degrees();
-    assert!(fov > FOV * 1.1, "{fov}");
+    let sprinting = FOV * defaria_client::fov::SPRINT_WIDENING as f32;
+    assert!((fov - sprinting).abs() < 0.1, "{fov}");
 }
 
 /// Playing on a server over the network, frames take at least a frame's

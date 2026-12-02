@@ -3,7 +3,7 @@
 # out of it, it stops.
 # Run: cargo headless scenarios/lava-burns.txt (CI: --radius 4)
 mods test-mods                                            # the engine's test content
-camera 24.5 41.62 24.5 0 -30
+camera 24.5 41.56 24.5 0 -30
 settle
 wait 5
 fill 18 40 18 30 46 30 air                                # a clearing
@@ -16,6 +16,6 @@ hold KeyC 1                                               # survival: standing i
 wait 120
 health                                                    # about 92 of 100
 screenshot target/scenarios/lava-burns/0-burning.png
-camera 28.5 41.62 28.5 45 -30                             # out of it, on the floor
+camera 28.5 41.56 28.5 45 -30                             # out of it, on the floor
 wait 120
 health                                                    # no lower

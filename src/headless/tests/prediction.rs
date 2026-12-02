@@ -163,7 +163,7 @@ fn a_placed_block_shows_at_once() {
 fn a_refused_edit_is_rolled_back() {
     let (mut game, placed) = over_a_stone();
     // The second player in the voxel the stone would go in.
-    game.run(1, "camera 64.5 62.62 88.5 0 0\nwait 30");
+    game.run(1, "camera 64.5 62.56 88.5 0 0\nwait 30");
     game.run(0, "hold MouseRight 1\nwait 1");
     assert_eq!(voxel(&mut game.clients[0], placed), Some(block("stone")));
     game.run(0, "wait 30");
