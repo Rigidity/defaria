@@ -154,7 +154,7 @@ changes.
    running, its ports and their roles, on an energy network what it
    stored, produced and consumed, and what a fluid network holds),
    `put` (put items in a machine's slot group or fluid in its tank, as a
-   tube or pipe would), `hotbar` (put an item, such as `wrench`, in a
+   tube or pipe would), `hotbar` (put an item, such as `wrench`, or `none`, in a
    hotbar slot and in hand), `give` (put items in the player's
    inventory, a fluid container filled if a fluid is named), `drop` (put items in the
    world as a dropped item), `camera` (put the
@@ -796,6 +796,11 @@ relative path.
   player's settings (`defaria_core::settings`, `settings.json5` in the
   data folder), with the volume on the pause menu.
 - `crates/defaria_client/src/fog.rs`: distance fog that follows the edge of the drawn world.
+- `crates/defaria_client/src/hand.rs` (and `hand/mesh.rs`): the local
+  player's hand in first person and what it holds (a block's model, an
+  item's tile extruded), small and close under the `EyeView`, inside the
+  body so it never reaches into a wall; it swings on mining and using,
+  and is lit by the light at the eyes. `HandPose`'s `POSE` is its look.
 - Distant land: `crates/defaria_core/src/far.rs` is its tiles (coarse
   chunks, each level of detail reaching twice as far) and which are
   wanted around a player; `crates/defaria_server/src/worldgen/far.rs`

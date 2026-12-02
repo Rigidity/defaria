@@ -241,11 +241,15 @@ pub(super) fn hold_item(
     content: Res<Content>,
     mut players: Query<(&mut Hotbar, &mut ActiveSlot)>,
 ) -> Result<(), String> {
-    let item = item_state(&content, &name).map_err(|error| format!("hotbar: {error}"))?;
+    // `none` empties the slot.
+    let item = match name.as_str() {
+        "none" => None,
+        _ => Some(item_state(&content, &name).map_err(|error| format!("hotbar: {error}"))?),
+    };
     let (mut hotbar, mut active) = players
         .get_mut(player)
         .map_err(|_| "hotbar: there's no player".to_string())?;
-    hotbar.assign(slot, Some(item));
+    hotbar.assign(slot, item);
     *active = ActiveSlot(slot);
     Ok(())
 }

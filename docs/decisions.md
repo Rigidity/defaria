@@ -5032,3 +5032,27 @@ Shortcuts to revisit:
 - Whether a chunk is simulated is worked out for every loaded chunk
   each time a player crosses into another chunk: a few thousand checks,
   cheap now, but a spatial index would do it for the changed ring only.
+
+
+## The hand is drawn close, inside the body, not in a pass of its own (2026-12-01)
+
+**What we did.** The first-person hand and what it holds (`hand`) are
+children of the view, drawn by the same camera as the world, but small
+and close: everything within `hand::MAX_REACH` (0.17 blocks) of the
+eyes, which is inside the player's own body: the body reaches 0.18 above
+the eyes standing (0.2 swimming flat) and 0.3 to each side, and keeps
+walls and ceilings that far away, so the hand never reaches into one. A
+test holds the pose to it. It's lit by the light
+of the voxel the eyes are in (and the light the item in hand gives off),
+not per face by the world's light. The arm is a plain box in a fixed
+colour: placeholder art.
+
+**What's wrong with it.** The view's field of view (sprinting widens
+it) changes how big the hand looks. A pose that reached further out
+would clip; `POSE` has to stay inside the body. Flying through blocks,
+the hand is inside them like the eyes.
+
+**What should replace it.** A second camera drawing only the hand over
+the world with its own depth and fixed field of view, if the hand needs
+to reach further or look the same at every field of view; the
+designer's arm art in place of the box.
