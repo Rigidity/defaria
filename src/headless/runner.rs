@@ -490,7 +490,7 @@ fn send_server_commands(
 
 /// Takes what the server answered the commands sent: one that failed
 /// fails the run; the reports (`fluids`, `network`, `list`, `help`,
-/// `time`, `health`, `stat`, `quests`, `quest`, `clues`, `clue`) are
+/// `time`, `planet`, `health`, `stat`, `quests`, `quest`, `clues`, `clue`) are
 /// printed; `fill`s count towards `timing`, and one that put blocks with
 /// nothing to rest on, which break, says so.
 fn take_replies(
@@ -531,6 +531,7 @@ fn take_replies(
                 | ServerCommand::Help
                 | ServerCommand::Time(_)
                 | ServerCommand::Weather(_)
+                | ServerCommand::Planet(_)
                 | ServerCommand::Health(_)
                 | ServerCommand::Stat { .. }
                 | ServerCommand::Mod { .. }

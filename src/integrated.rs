@@ -144,6 +144,15 @@ impl IntegratedServer {
         }
     }
 
+    /// `planet`'s app, if it runs, when the server runs in step with the
+    /// client.
+    pub fn planet_mut(&mut self, planet: &str) -> Option<&mut App> {
+        match &mut self.running {
+            Running::InStep(planets) => planets.app_mut(planet),
+            Running::Thread(_) => None,
+        }
+    }
+
     /// Every planet's app, when the server runs in step with the client.
     pub fn planets(&self) -> Option<&Planets> {
         match &self.running {

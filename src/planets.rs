@@ -13,9 +13,12 @@
 //!   start when a player arrives, or as the world opens if they have
 //!   chunk loaders, and stop (saving) once they've had neither players
 //!   nor loaders for [`IDLE_SECONDS`]; their machines catch up when
-//!   they're next loaded, as unloaded chunks' do.
-//! - **The world's time** is one clock: every app's is kept the same, and
-//!   one set on any planet (the `time` command) is set on all.
+//!   they're next loaded, as unloaded chunks' do. (In a world kept in
+//!   memory they don't stop, or what's on them would be lost.)
+//! - **The world's time** is one clock: the first planet's counts it,
+//!   the others' follow, and one set on any planet (the `time` command)
+//!   is set on all.
+//! - **`save`** on any planet saves them all.
 //! - **Mods' `storage`** is the world's: what a script changes on one
 //!   planet is put in the others' copies.
 //! - **Chat** said on one planet reaches the players on all.
@@ -33,11 +36,12 @@ use defaria_core::{
 };
 use defaria_server::{
     chat::ChatRelay,
+    day::{ClockSet, FollowsClock},
     inventory::player::LeftPlayers,
-    planet::{Arrivals, Departed},
+    planet::{Arrivals, Departed, SaveEverywhere},
     script::storage::{ScriptStorage, Table},
     server::{Connection, Incoming, Joining, PausedElsewhere},
-    streaming::ChunkLoader,
+    streaming::{ChunkLoader, SaveNow},
 };
 
 /// How long a planet other than the one the world starts on runs with
@@ -75,6 +79,8 @@ pub struct Planets {
     /// The planets with chunk loaders, to start after the first frame (once
     /// the world's time and storage are known).
     loading: Vec<String>,
+    /// Whether [`Self::stop`] stopped them.
+    stopped: bool,
 }
 
 impl Planets {
@@ -102,6 +108,7 @@ impl Planets {
             time: None,
             storage: None,
             loading,
+            stopped: false,
         }
     }
 
@@ -141,6 +148,12 @@ impl Planets {
         Some(&self.planets[index].app)
     }
 
+    /// [`Self::app`], to change.
+    pub fn app_mut(&mut self, planet: &str) -> Option<&mut App> {
+        let index = self.index(Some(planet))?;
+        Some(&mut self.planets[index].app)
+    }
+
     fn index(&self, planet: Option<&str>) -> Option<usize> {
         let planet = planet?;
         self.planets.iter().position(|p| p.id == planet)
@@ -166,6 +179,8 @@ impl Planets {
         info!("starting planet {planet}");
         let mut app = App::new();
         (self.build)(&mut app, Some(planet));
+        // The first planet counts the world's time; this one follows.
+        app.insert_resource(FollowsClock);
         // Its first frame opens the planet, with the time and storage it
         // read: the world's are put in their place.
         app.update();
@@ -212,6 +227,18 @@ impl Planets {
     /// Runs a frame of every planet's app, `delta` long (or as long as
     /// they each measure, with `None`), then does what's between them.
     pub fn update(&mut self, delta: Option<Duration>) {
+        // Going on after `stop`: its exits aren't a new one.
+        if std::mem::take(&mut self.stopped) {
+            for planet in &mut self.planets {
+                if let Some(mut exits) = planet
+                    .app
+                    .world_mut()
+                    .get_resource_mut::<Messages<AppExit>>()
+                {
+                    exits.clear();
+                }
+            }
+        }
         for planet in &mut self.planets {
             if let Some(delta) = delta {
                 planet
@@ -245,6 +272,7 @@ impl Planets {
         self.keep_time();
         self.keep_storage();
         self.pass_chat();
+        self.save_everywhere();
         self.pause();
         self.stop_idle(seconds);
     }
@@ -258,11 +286,16 @@ impl Planets {
     }
 
     /// Saves every planet and stops them.
+    /// (A test may go on updating it, as the game does after an exit it
+    /// ignores; the planets go on with it.)
     pub fn stop(&mut self) {
-        for planet in &mut self.planets {
+        // The first last: its frame counts the time the others' saved.
+        for planet in self.planets.iter_mut().rev() {
             planet.app.world_mut().write_message(AppExit::Success);
             planet.app.update();
         }
+        self.keep_time();
+        self.stopped = true;
     }
 
     /// Hands the players who left a planet for another to that one's app.
@@ -296,16 +329,19 @@ impl Planets {
     /// by more than the others (set by a command, or run on while the
     /// others were paused) is everyone's.
     fn keep_time(&mut self) {
-        let times: Vec<u64> = (self.planets.iter())
-            .filter_map(|planet| Some(planet.app.world().get_resource::<WorldTime>()?.ticks))
-            .collect();
-        let last = self.time.or(times.first().copied());
-        let Some(last) = last else {
+        // Only the first planet counts it (the others follow:
+        // `day::FollowsClock`); one set by a command anywhere this frame
+        // is everyone's.
+        let set = (self.planets.iter_mut()).find_map(|planet| {
+            let world = planet.app.world_mut();
+            let mut set = world.get_resource_mut::<ClockSet>()?;
+            std::mem::take(&mut set.0).then_some(())?;
+            Some(world.get_resource::<WorldTime>()?.ticks)
+        });
+        let first = (self.planets[0].app.world().get_resource::<WorldTime>()).map(|t| t.ticks);
+        let Some(now) = set.or(first) else {
             return;
         };
-        let now = (times.iter().copied())
-            .max_by_key(|ticks| ticks.abs_diff(last))
-            .unwrap_or(last);
         self.time = Some(now);
         for planet in &mut self.planets {
             if let Some(mut time) = planet.app.world_mut().get_resource_mut::<WorldTime>()
@@ -322,19 +358,19 @@ impl Planets {
         let Some(shared) = &mut self.storage else {
             return;
         };
+        // Each planet's changes since the last frame, against what they
+        // all had then.
+        let before = shared.clone();
         for planet in &self.planets {
             let Some(storage) = planet.app.world().get_resource::<ScriptStorage>() else {
                 continue;
             };
-            let mods = (storage.0.keys()).chain(shared.keys());
-            let changed: Vec<String> = mods
-                .filter(|id| storage.0.get(*id) != shared.get(*id))
-                .cloned()
-                .collect();
+            let mods = (storage.0.keys()).chain(before.keys());
+            let changed = mods.filter(|id| storage.0.get(*id) != before.get(*id));
             for id in changed {
-                match storage.0.get(&id) {
-                    Some(table) => shared.insert(id, table.clone()),
-                    None => shared.remove(&id),
+                match storage.0.get(id) {
+                    Some(table) => shared.insert(id.clone(), table.clone()),
+                    None => shared.remove(id),
                 };
             }
         }
@@ -343,6 +379,25 @@ impl Planets {
                 && storage.0 != *shared
             {
                 storage.0 = shared.clone();
+            }
+        }
+    }
+
+    /// Saves every planet when the `save` command ran on one.
+    fn save_everywhere(&mut self) {
+        let asked = self.planets.iter_mut().any(|planet| {
+            (planet.app.world_mut().get_resource_mut::<SaveEverywhere>())
+                .is_some_and(|mut asked| std::mem::take(&mut asked.0))
+        });
+        if !asked {
+            return;
+        }
+        for planet in &mut self.planets {
+            if let Some(mut save) = planet.app.world_mut().get_resource_mut::<SaveNow>() {
+                *save = SaveNow {
+                    chunks: true,
+                    players: true,
+                };
             }
         }
     }
@@ -403,6 +458,10 @@ impl Planets {
     /// Stops the planets (but the first) that have had no players or
     /// chunk loaders for [`IDLE_SECONDS`].
     fn stop_idle(&mut self, seconds: f32) {
+        // A world in memory keeps a planet's chunks only while it runs.
+        if self.folder.is_none() {
+            return;
+        }
         let mut index = 1;
         while index < self.planets.len() {
             let planet = &mut self.planets[index];

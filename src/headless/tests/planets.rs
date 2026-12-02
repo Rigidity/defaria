@@ -267,3 +267,136 @@ fn machines_on_a_planet_that_stopped_catch_up() {
     let after = made(&mut app, pos);
     assert!(after > before, "made {before}, then {after}");
 }
+
+/// The world's time, by `planet`'s app.
+fn time_on(app: &App, planet: &str) -> u64 {
+    let server = app.world().non_send::<IntegratedServer>();
+    let planet = server.planets().unwrap().app(planet).unwrap();
+    planet.world().resource::<WorldTime>().ticks
+}
+
+/// `planet`'s app's world, to change.
+fn world_of<'a>(app: &'a mut App, planet: &str) -> &'a mut World {
+    let server = app.world_mut().non_send_mut::<IntegratedServer>();
+    server.into_inner().planet_mut(planet).unwrap().world_mut()
+}
+
+/// With two planets running, the world's time goes at its one rate,
+/// whichever frame the second started on, and one set on either is both
+/// planets'.
+#[test]
+fn two_planets_keep_one_clock() {
+    let folder = temp_folder("planets-clock");
+    let mut app = game(&folder);
+    for wait in [1, 2, 3] {
+        run_more(
+            &mut app,
+            &format!("wait {wait}\nplanet {MASSES}\nwait 5\nsettle"),
+        );
+        let start = time_on(&app, HOME);
+        run_more(&mut app, "wait 300");
+        let ran = time_on(&app, HOME) - start;
+        assert!((99..=101).contains(&ran), "{ran} ticks in 5 seconds");
+        assert_eq!(time_on(&app, HOME), time_on(&app, MASSES));
+        go(&mut app, HOME);
+    }
+    // Set on the planet the player's on, which isn't the one counting.
+    go(&mut app, MASSES);
+    let before = time_on(&app, HOME);
+    run_more(&mut app, "time set midnight\nwait 2");
+    let after = time_on(&app, HOME);
+    assert!(after > before + 20, "{before} {after}");
+    assert_eq!(after, time_on(&app, MASSES));
+}
+
+/// Mods' storage is the world's: what a script keeps on either of two
+/// running planets is on both.
+#[test]
+fn storage_is_the_worlds() {
+    use defaria_core::block_entity::Value;
+    use defaria_server::script::storage::ScriptStorage;
+
+    let folder = temp_folder("planets-storage");
+    let mut app = game(&folder);
+    go(&mut app, MASSES);
+    let keep = |app: &mut App, planet: &str, key: &str| {
+        let world = world_of(app, planet);
+        let mut storage = world.resource_mut::<ScriptStorage>();
+        let table = storage.0.entry("test".into()).or_default();
+        table.insert(key.into(), Value::Bool(true));
+    };
+    let kept = |app: &mut App, planet: &str| {
+        let world = world_of(app, planet);
+        let storage = world.resource::<ScriptStorage>();
+        let table = storage.0.get("test").cloned().unwrap_or_default();
+        let mut keys: Vec<String> = table.into_keys().collect();
+        keys.sort();
+        keys
+    };
+    keep(&mut app, HOME, "on_home");
+    run_more(&mut app, "wait 2");
+    assert_eq!(kept(&mut app, MASSES), ["on_home"]);
+    assert_eq!(kept(&mut app, HOME), ["on_home"]);
+    keep(&mut app, MASSES, "on_masses");
+    run_more(&mut app, "wait 2");
+    assert_eq!(kept(&mut app, HOME), ["on_home", "on_masses"]);
+}
+
+/// Chat said on one planet reaches the players on another; and a planet
+/// with nobody on it pauses while the host, on another, is paused.
+#[test]
+fn chat_and_pausing_cross_planets() {
+    use defaria_client::{chat::ChatLog, net::ToServer};
+    use defaria_core::{
+        chat::{ChatKind, ChatLine},
+        net::ClientMessage,
+    };
+    use defaria_server::chat::ChatRelay;
+
+    let folder = temp_folder("planets-chat");
+    let mut app = game(&folder);
+    go(&mut app, MASSES);
+    world_of(&mut app, HOME)
+        .resource_mut::<ChatRelay>()
+        .out
+        .push(ChatLine {
+            kind: ChatKind::Said,
+            from: Some("Someone".into()),
+            text: "hello from home".into(),
+        });
+    run_more(&mut app, "wait 3");
+    let log = app.world().resource::<ChatLog>();
+    assert!(
+        log.lines
+            .iter()
+            .any(|(line, _)| line.text == "hello from home"),
+        "{:?}",
+        log.lines
+    );
+
+    let paused = |app: &mut App| world_of(app, HOME).resource::<Time<Virtual>>().is_paused();
+    assert!(!paused(&mut app));
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::Paused(true)));
+    run_more(&mut app, "wait 3");
+    assert!(paused(&mut app), "paused with the host elsewhere");
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::Paused(false)));
+    run_more(&mut app, "wait 3");
+    assert!(!paused(&mut app));
+}
+
+/// `planet` refuses a planet no mod has, and the one the player's on.
+#[test]
+fn planet_refuses_where_it_cant_go() {
+    let content = defaria_core::content::fixture();
+    let here = content.planet().unwrap().id.clone();
+    assert!(defaria_server::planet::check_destination(content, "fixture:nowhere").is_err());
+    assert!(defaria_server::planet::check_destination(content, &here).is_err());
+    assert!(defaria_server::planet::check_destination(content, MASSES).is_ok());
+    let report = defaria_server::planet::report(content);
+    assert!(
+        report.contains(MASSES) && report.starts_with(&format!("on {here}")),
+        "{report}"
+    );
+}

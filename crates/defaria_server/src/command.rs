@@ -426,6 +426,10 @@ fn execute(
                 chunks: true,
                 players: true,
             };
+            if let Some(mut everywhere) = world.get_resource_mut::<crate::planet::SaveEverywhere>()
+            {
+                everywhere.0 = true;
+            }
             "saving the world".into()
         }
         ServerCommand::Stop => {
@@ -546,9 +550,10 @@ fn send_to_planet(
         .get::<Name>(player)
         .map_or("the player".into(), Name::to_string);
     let mut departures = world.resource_mut::<crate::planet::Departures>();
-    if !departures.0.iter().any(|(going, _)| *going == player) {
-        departures.0.push((player, to.clone()));
+    if let Some((_, going)) = departures.0.iter().find(|(going, _)| *going == player) {
+        return Err(format!("{name} is already going to {going}"));
     }
+    departures.0.push((player, to.clone()));
     Ok(format!("sending {name} to {to}"))
 }
 

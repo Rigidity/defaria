@@ -33,6 +33,7 @@ impl Plugin for PlanetPlugin {
         app.init_resource::<Departures>()
             .init_resource::<Departed>()
             .init_resource::<Arrivals>()
+            .init_resource::<SaveEverywhere>()
             .add_systems(PreUpdate, arrive.after(ReceiveSystems))
             // After everything else of the frame was sent, so it's the
             // last the client hears of this planet.
@@ -58,6 +59,11 @@ pub struct Departure {
 /// take and hand on.
 #[derive(Resource, Default)]
 pub struct Departed(pub Vec<Departure>);
+
+/// Whether the `save` command ran here: `defaria::planets` saves the
+/// world's other planets too, and clears it.
+#[derive(Resource, Debug, Default)]
+pub struct SaveEverywhere(pub bool);
 
 /// What a client asked one planet's server that it won't ask the next:
 /// the levels of distant land it wants.

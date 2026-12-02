@@ -28,17 +28,37 @@ pub struct DayPlugin;
 
 impl Plugin for DayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(FixedUpdate, advance_time)
+        app.init_resource::<ClockSet>()
+            .add_systems(FixedUpdate, advance_time)
             .add_systems(Update, save_time.after(BeforeChunkSave))
             .add_systems(SaveOnExit, save_time.after(BeforeChunkSave))
             .add_systems(Last, (send_time, send_planet));
     }
 }
 
+/// Marks a server app that doesn't count the world's time itself: one of
+/// a world's planets but the first, whose time `defaria::planets` keeps
+/// the first's, so the world has one clock. (Setting it still counts.)
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct FollowsClock;
+
+/// Whether the world's time was set here (the `time` command) since
+/// `defaria::planets` last looked: it's then every planet's.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct ClockSet(pub bool);
+
 /// Counts the world's time out of fixed time, a tick each network tick's
 /// length (`network::TICK`). Not the network clock itself: that one runs
 /// only with the networks, and from 0 each time the server starts.
-fn advance_time(time: Res<Time>, mut since: Local<Duration>, mut world_time: ResMut<WorldTime>) {
+fn advance_time(
+    time: Res<Time>,
+    follows: Option<Res<FollowsClock>>,
+    mut since: Local<Duration>,
+    mut world_time: ResMut<WorldTime>,
+) {
+    if follows.is_some() {
+        return;
+    }
     *since += time.delta();
     while *since >= TICK {
         *since -= TICK;
@@ -156,6 +176,9 @@ pub fn set(world: &mut World, time: f64) -> Result<String, String> {
     }
     let mut world_time = world.resource_mut::<WorldTime>();
     world_time.ticks = sky.next(world_time.ticks, time);
+    if let Some(mut set) = world.get_resource_mut::<ClockSet>() {
+        set.0 = true;
+    }
     Ok(format!("set the time to {}", report(world)))
 }
 
