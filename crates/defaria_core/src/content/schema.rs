@@ -1805,6 +1805,40 @@ pub struct SkyDef {
     /// their highest, in degrees, 0 to 80.
     #[serde(default)]
     pub tilt: f64,
+    /// The world's other planets as they're seen from this one: each a
+    /// disc going round the sky as a moon does, lit by the star from
+    /// where it is (a crescent near the star, full opposite it), behind
+    /// the moons and the star.
+    #[serde(default)]
+    pub planets: Vec<SkyPlanetDef>,
+}
+
+/// Another planet in the sky.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SkyPlanetDef {
+    /// Which planet it is, by id: another of the loaded mods' planets.
+    #[schemars(extend("x-ref" = "planets"))]
+    pub planet: String,
+    /// Its color, as `#rrggbb`.
+    pub color: String,
+    /// How wide it looks, in degrees across, more than 0 and at most 60.
+    pub size: f64,
+    /// How many of this planet's days it takes to go round the sky once,
+    /// at least 0.1, as a moon's `period`.
+    pub period: f64,
+    /// Where it is on its way round when the world's time is 0, as a
+    /// moon's `phase`, 0 to 1.
+    #[serde(default)]
+    pub phase: f64,
+    /// Whether the star lights it, so it shows a phase: true by default.
+    /// False: it shines whole, as a moon is drawn.
+    #[serde(default = "lit_by_default")]
+    pub lit: bool,
+}
+
+fn lit_by_default() -> bool {
+    true
 }
 
 /// Something round in the sky: a star or a moon, drawn as a disc.

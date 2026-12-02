@@ -2769,6 +2769,35 @@ in a night's near-black and not at all once it's as light as a
 sunset's deep blue. Everything in the sky sets behind the horizon, at
 eye level, whether or not there's land drawn there to hide it.
 
+The world's other planets can show in the sky too, so a player sees
+where they might go (`planets`, optional, at most 16):
+
+```json5
+sky: {
+  // ...
+  planets: [
+    // Another of the loaded mods' planets, by id (not this one); its
+    // colour, how wide it looks (more than 0 to 60 degrees), and its
+    // way round the sky, as a moon's `period` and `phase`.
+    { planet: "masses", color: "#b48ce6", size: 6, period: 1.02, phase: 0.13 },
+    // `lit: false`: drawn whole, as a moon is, rather than lit by the star.
+    { planet: "varied", color: "#e8e4c8", size: 2, period: 0.97, phase: 0.85, lit: false },
+  ],
+}
+```
+
+Each goes round the sky as a moon does. Its `phase` is how far round
+from the star it is (in a period of 1, it keeps that place): near 0 it
+hangs beside the star, near 0.5 opposite it. A planet is lit by the
+star from where the star is in the sky, as a moon would be: beside
+the star it's a thin crescent, a quarter of the way round it's half
+lit, and opposite it it's full. Its dark side is see-through, so the
+sky and stars show there, and the lit part shows by day as well as by
+night, more plainly the bigger it is. The planets are drawn behind
+the moons and the star, in front of the stars, the first in the list
+nearest, and fade behind the rain's clouds as the moons do. A planet
+naming one no loaded mod has, or itself, doesn't load.
+
 ### Weather
 
 A planet's `weather` says how it rains there; without one it never
@@ -2801,7 +2830,7 @@ dries up as films do, though less the harder it rains (not at all in
 the heaviest). Rain on the sea (full water at its surface) is
 let go. What rain makes is counted: the `fluids` command says it, as
 `made: rained`. While it rains the sky and sky light grey and darken by
-`gloom` times its strength, the star, moons and stars fade behind the
+`gloom` times its strength, the star, moons, planets and stars fade behind the
 clouds, and raindrops fall around the camera. Its `sound` loops while
 it rains, as loud as the rain is hard, and quieter under cover: as
 loud as the sky light at the eyes is of full, but at least 0.3 under a

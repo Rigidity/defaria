@@ -532,7 +532,17 @@ pub fn bake_planet(
         block_state(&def.block, &def.properties, namespace, content)
             .map_err(|error| format!("`{field}`: {error}"))
     };
-    let sky = bake_sky(&def.sky)?;
+    let mut sky = bake_sky(&def.sky)?;
+    for (i, other) in sky.bodies.planets.iter_mut().enumerate() {
+        other.planet = qualify(&other.planet, namespace)
+            .map_err(|error| format!("`sky.planets` {}: `planet`: {error}", i + 1))?;
+        if other.planet == id {
+            return Err(format!(
+                "`sky.planets` {}: `planet`: a planet isn't in its own sky",
+                i + 1
+            ));
+        }
+    }
     if def.ground.depth > MAX_DEPTH {
         return Err(format!(
             "`ground.depth` of {}: it's 0 to {MAX_DEPTH}",
@@ -1553,7 +1563,8 @@ mod tests {
             .replace(r#"turf: "grass""#, r#"turf: "fixture:grass""#)
             .replace(r#"kit: ""#, r#"kit: "fixture:"#)
             .replace(r#"cracks: ""#, r#"cracks: "fixture:"#)
-            .replace(r#"sound: ""#, r#"sound: "fixture:"#);
+            .replace(r#"sound: ""#, r#"sound: "fixture:"#)
+            .replace(r#"planet: ""#, r#"planet: "fixture:"#);
         let start = text
             .find(&format!("{field}: "))
             .unwrap_or_else(|| panic!("no `{field}`"));
@@ -2018,6 +2029,57 @@ mod tests {
         }
     }
 
+    /// The planets in a planet's sky are the loaded mods' others: one no
+    /// mod has, or the planet itself, is an error, and the planet doesn't
+    /// load; the fixture's sky shows the test mods' others.
+    #[test]
+    fn a_planets_sky_shows_planets_that_are_there() {
+        let shown: Vec<&str> = (fixture().planet().unwrap().sky.bodies.planets.iter())
+            .map(|other| other.planet.as_str())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "fixture:masses",
+                "fixture:rugged",
+                "fixture:pools",
+                "fixture:varied"
+            ]
+        );
+        let line = |planet: &str| {
+            format!(r##"[{{ planet: "{planet}", color: "#ffffff", size: 2, period: 1 }}]"##)
+        };
+        for (planet, error) in [
+            (
+                "fixture:nowhere",
+                "`sky.planets`: no planet `fixture:nowhere`",
+            ),
+            ("mine", "a planet isn't in its own sky"),
+        ] {
+            // The whole list, for one naming `planet`.
+            let text = planet_with("    planets", "[]");
+            let text = text.replace(
+                "    planets: [],",
+                &format!("    planets: {},", line(planet)),
+            );
+            let start = text.find("    planets: [{").unwrap();
+            let rest = &text[start..];
+            let end = start
+                + rest
+                    .find("\n    ],")
+                    .map_or(rest.find('\n').unwrap(), |end| end + 7);
+            let text = format!(
+                "{}{}",
+                &text[..start + rest.find('\n').unwrap()],
+                &text[end..]
+            );
+            let content = load(&text);
+            let errors = content.errors.join("\n");
+            assert!(errors.contains(error), "{errors}");
+            assert!(content.planets.iter().all(|p| p.id != "test:mine"));
+        }
+    }
+
     /// A `cells` placement choosing among no trees fails, and a planet
     /// with none loads, with no trees.
     #[test]
@@ -2147,7 +2209,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 85 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 94 column 35",
             ),
             (
                 "    { feature",

@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 
-use super::schema::{MoonDef, SkyDef, StarsDef};
+use super::schema::{MoonDef, SkyDef, SkyPlanetDef, StarsDef};
 use crate::network::TICKS_PER_SECOND;
 
 /// The longest a day may be, in seconds: about four months.
@@ -21,6 +21,9 @@ pub const STARS_GONE: f32 = 0.06;
 
 /// The most moons a sky may have.
 pub const MAX_MOONS: usize = 16;
+
+/// The most other planets a sky may show.
+pub const MAX_SKY_PLANETS: usize = 16;
 
 /// The most stars a sky may have.
 pub const MAX_STARS: u32 = 10_000;
@@ -49,6 +52,19 @@ pub struct SkyBodies {
     /// How far south (+Z) of overhead their paths pass at their highest,
     /// in radians.
     pub tilt: f32,
+    /// The world's other planets, as seen from this one.
+    pub planets: Vec<SkyPlanet>,
+}
+
+/// Another planet in the sky: a disc going round as a moon does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkyPlanet {
+    /// Which planet, by id (in [`Content::planets`](super::Content)).
+    pub planet: String,
+    /// Its disc and its way round the sky.
+    pub orbit: Moon,
+    /// Whether the star lights it, so it shows a phase.
+    pub lit: bool,
 }
 
 /// A disc in the sky.
@@ -157,6 +173,17 @@ impl Sky {
         (moon.phase + trips).rem_euclid(1.0)
     }
 
+    /// How much of a lit planet in the sky at `planet` (a unit vector)
+    /// the star at `star` lights where its surface faces `normal` (both
+    /// unit vectors, `normal` in the sky's frame), 0 to 1: as the moon is
+    /// lit, from the star's direction, so it's dark between us and the
+    /// star and full opposite it, with a soft edge between.
+    pub fn lit(star: Vec3, normal: Vec3) -> f32 {
+        let light = normal.dot(star);
+        // A soft edge a few degrees wide.
+        ((light + 0.05) / 0.2).clamp(0.0, 1.0)
+    }
+
     /// Which way `moon` is at the world's time `ticks`, a unit vector.
     pub fn moon_direction(&self, moon: &Moon, ticks: f64) -> Vec3 {
         self.turning(self.moon_turn(moon, ticks)) * Vec3::X
@@ -256,6 +283,20 @@ fn bake_bodies(def: &SkyDef) -> Result<SkyBodies, String> {
     if !(0.0..=80.0).contains(&def.tilt) {
         return Err(format!("`sky.tilt` of {}: it's 0 to 80 degrees", def.tilt));
     }
+    if def.planets.len() > MAX_SKY_PLANETS {
+        return Err(format!(
+            "`sky.planets` has {}: a sky shows at most {MAX_SKY_PLANETS}",
+            def.planets.len()
+        ));
+    }
+    let planets = def
+        .planets
+        .iter()
+        .enumerate()
+        .map(|(i, planet)| {
+            bake_sky_planet(planet).map_err(|error| format!("`sky.planets` {}: {error}", i + 1))
+        })
+        .collect::<Result<_, _>>()?;
     if def.moons.len() > MAX_MOONS {
         return Err(format!(
             "`sky.moons` has {}: a sky has at most {MAX_MOONS}",
@@ -283,6 +324,23 @@ fn bake_bodies(def: &SkyDef) -> Result<SkyBodies, String> {
         moons,
         stars,
         tilt: (def.tilt as f32).to_radians(),
+        planets,
+    })
+}
+
+/// Bakes another planet in a sky; its id is qualified by the planet
+/// that has it (`planet::bake_planet`).
+fn bake_sky_planet(def: &SkyPlanetDef) -> Result<SkyPlanet, String> {
+    let orbit = bake_moon(&MoonDef {
+        color: def.color.clone(),
+        size: def.size,
+        period: def.period,
+        phase: def.phase,
+    })?;
+    Ok(SkyPlanet {
+        planet: def.planet.clone(),
+        orbit,
+        lit: def.lit,
     })
 }
 
@@ -360,6 +418,7 @@ mod tests {
             moons: vec![],
             stars: None,
             tilt: 0.0,
+            planets: vec![],
         })
     }
 
@@ -506,6 +565,7 @@ mod tests {
                 size: 0.3,
             }),
             tilt,
+            planets: Vec::new(),
         })
     }
 
@@ -516,6 +576,63 @@ mod tests {
             period,
             phase,
         }
+    }
+
+    /// Other planets in the sky go round as moons do, lit by default, and
+    /// a mistake in one says which.
+    #[test]
+    fn other_planets_go_round_as_moons_do() {
+        let planet = |planet: &str, size: f64, lit: bool| SkyPlanetDef {
+            planet: planet.into(),
+            color: "#a080e0".into(),
+            size,
+            period: 1.0,
+            phase: 0.25,
+            lit,
+        };
+        let with = |planets: Vec<SkyPlanetDef>| {
+            let mut def = SkyDef {
+                planets,
+                ..json5::from_str::<SkyDef>(
+                    r##"{ colors: [{ time: 0, color: "#000000", light: "#ffffff" }] }"##,
+                )
+                .unwrap()
+            };
+            def.day = Some(100.0);
+            bake_sky(&def)
+        };
+        let sky = with(vec![
+            planet("a:far", 5.0, true),
+            planet("a:near", 2.0, false),
+        ])
+        .unwrap();
+        let planets = &sky.bodies.planets;
+        assert_eq!(planets.len(), 2);
+        assert_eq!(planets[0].planet, "a:far");
+        assert!(planets[0].lit && !planets[1].lit);
+        assert!((planets[0].orbit.body.size - 5_f32.to_radians()).abs() < 1e-6);
+        // A quarter of the way round from the star.
+        let at = sky.moon_direction(&planets[0].orbit, 0.0);
+        assert!(close(at, sky.turning(0.25) * Vec3::X));
+        let error = with(vec![planet("a:x", 0.0, true)]).unwrap_err();
+        assert!(error.starts_with("`sky.planets` 1: `size`"), "{error}");
+        let many = (0..=MAX_SKY_PLANETS)
+            .map(|_| planet("a:x", 1.0, true))
+            .collect();
+        assert!(with(many).unwrap_err().contains("at most"));
+        // Lit by default.
+        let def: SkyPlanetDef =
+            json5::from_str(r##"{ planet: "x", color: "#ffffff", size: 1, period: 1 }"##).unwrap();
+        assert!(def.lit);
+    }
+
+    /// A planet in the sky is lit as a moon is: the side facing the star.
+    #[test]
+    fn the_star_lights_the_side_facing_it() {
+        assert_eq!(Sky::lit(Vec3::X, Vec3::X), 1.0);
+        assert_eq!(Sky::lit(Vec3::X, -Vec3::X), 0.0);
+        let edge = Sky::lit(Vec3::X, Vec3::Y);
+        assert!(edge > 0.0 && edge < 1.0, "a soft edge: {edge}");
     }
 
     /// The star rises in the east (+X) at 0.25, is overhead at noon,
@@ -607,6 +724,7 @@ mod tests {
             moons: vec![],
             stars: None,
             tilt: 0.0,
+            planets: vec![],
         };
         assert_eq!(
             bake_sky(&def).unwrap_err(),

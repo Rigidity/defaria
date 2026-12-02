@@ -627,9 +627,18 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         ]
         .into_iter()
         .find_map(|(field, id)| Some((field, id?)));
-        match missing {
-            Some((field, id)) => report(&def.file, Err(format!("`{field}`: no {field} `{id}`"))),
-            None => kept.push(planet),
+        // The planets in its sky are the loaded mods' (those that baked).
+        let unknown =
+            (planet.sky.bodies.planets.iter()).find(|other| !baked_planets.contains(&other.planet));
+        match (missing, unknown) {
+            (Some((field, id)), _) => {
+                report(&def.file, Err(format!("`{field}`: no {field} `{id}`")))
+            }
+            (None, Some(other)) => report(
+                &def.file,
+                Err(format!("`sky.planets`: no planet `{}`", other.planet)),
+            ),
+            (None, None) => kept.push(planet),
         }
     }
     content.planets = kept;

@@ -1,0 +1,20 @@
+# The world's other planets in the sky (`planets` in a planet's `sky`):
+# the test mods' first planet shows their others, each going round as a
+# moon does and lit by the star from where it is. Looking up to the
+# west: at noon a thin purple crescent, lit on the side towards the star
+# overhead; at sunset a small pale planet drawn whole (`lit: false`)
+# above the setting star; at midnight a big blue one, nearly full,
+# among the stars.
+# Run: cargo headless scenarios/planets-in-the-sky.txt
+mods test-mods
+wait 5
+settle
+camera 64 90 92 90 35
+wait 20
+screenshot target/scenarios/planets-in-the-sky/0-noon.png
+time set 18:00
+wait 20
+screenshot target/scenarios/planets-in-the-sky/1-sunset.png
+time set midnight
+wait 20
+screenshot target/scenarios/planets-in-the-sky/2-midnight.png
