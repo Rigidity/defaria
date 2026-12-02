@@ -335,3 +335,24 @@ fn a_shapes_share_is_its_models_boxes_not_its_collision() {
     assert_eq!(state.weight, 1000.0);
     assert_eq!(state.fluid_room, FULL_FLUID / 2);
 }
+
+/// A shape burns for its share of its block's fuel, as it weighs its
+/// share: cutting planks into slabs or stairs makes no fuel.
+#[test]
+fn a_shape_burns_for_its_share_of_the_fuel() {
+    let content = Content::load(crate::content::MODS_DIR);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let fuel = |id: &str| {
+        let state = content.state(content.default_state(id).unwrap());
+        state.stats[crate::content::FUEL_STAT]
+    };
+    let planks = fuel("defaria:planks");
+    assert!(planks > 0.0);
+    assert_eq!(fuel("defaria:slab(defaria:planks)"), planks * 0.5);
+    assert_eq!(fuel("defaria:stairs(defaria:planks)"), planks * 0.75);
+    // And its item, which the furnace reads.
+    let slab = content
+        .default_item_info("defaria:slab(defaria:planks)")
+        .unwrap();
+    assert_eq!(slab.stat(crate::content::FUEL_STAT), Some(planks * 0.5));
+}
