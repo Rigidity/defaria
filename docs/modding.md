@@ -2661,7 +2661,7 @@ day it names: `midnight`, `sunrise`, `noon`, `sunset`, a clock's `HH:MM`,
 or a number from 0 to 1. It never takes the world's time back.
 
 How bright the day is, its daylight (0 to 1), is the luminance of the
-`light` colour: 1 for white, about 0.14 for the base game's night blue.
+`light` colour: 1 for white, about 0.06 for the base game's night blue.
 Gameplay goes by it, since sky light's levels in the voxels are the same
 by night as by day: films of fluid evaporate as much slower, and scripts
 read it as `world.time().daylight` (see `docs/scripting.md`), as the
@@ -2684,7 +2684,12 @@ sky: {
 
 The star follows the time of day: it rises in the east (+X) at 0.25,
 is highest at noon (overhead, or `tilt` south of it), sets in the west
-at 0.75 and is under the ground at midnight. A moon goes the same way
+at 0.75 and is under the ground at midnight. Key `colors` to it, so the
+sky and the ground darken as it goes down: the base game's sky is day
+until the star is about 15 degrees up, glows orange as it touches the
+horizon, has its light dimmed by then, and is night once the star is
+about 12 degrees under (0.21 and 0.79 with its tilt). Its height at a
+time of day `t` is `asin(sin(360° × (t − 0.25)) × cos(tilt))`. A moon goes the same way
 round, once every `period` of the planet's days (at least 0.1): a
 period of 1 keeps its place against the star, a little more falls
 behind it day by day. Its `phase` (0 to 1, default 0) is where it is

@@ -1866,6 +1866,58 @@ mod tests {
         assert!(content.kit().is_none());
     }
 
+    /// The base game's sky agrees with its star: day while it's well up,
+    /// no stars while it's up at all, night once it's well down, and in
+    /// between the sky and its light darker the lower it is, so the
+    /// ground darkens as it sets. Night is dark, but not black.
+    #[test]
+    fn the_home_sky_darkens_as_its_star_sets() {
+        let content = Content::load(MODS_DIR);
+        let sky = &content.planet().unwrap().sky;
+        let day = sky.day.unwrap() as f64;
+        let elevation = |time: f64| sky.star_direction(time * day).y.asin().to_degrees();
+        let luminance = |color: Color| {
+            let c = color.to_linear();
+            0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue
+        };
+        let night = sky.daylight(0.0);
+        assert!((0.03..0.08).contains(&night), "night's light {night}");
+        let steps = 2000;
+        for i in 0..=steps {
+            let time = i as f64 / steps as f64;
+            let up = elevation(time);
+            if up > 17.0 {
+                assert_eq!(sky.daylight(time), 1.0, "at {time}, {up} degrees up");
+            }
+            if up > 0.0 {
+                assert_eq!(sky.starlight(time), 0.0, "stars at {time}, {up} degrees up");
+            }
+            if up < -14.0 {
+                assert!(
+                    sky.daylight(time) <= night + 1e-4,
+                    "lit at {time}, {up} degrees"
+                );
+                assert_eq!(sky.starlight(time), 1.0, "no night sky at {time}");
+            }
+        }
+        // Lower, darker: through the evening, and the morning backwards.
+        // The light all the way; the sky once the star has gone.
+        for (from, to) in [(0.5, 1.0), (0.5, 0.0)] {
+            let at = |i: usize| from + (to - from) * i as f64 / steps as f64;
+            for i in 0..steps {
+                let (a, b) = (at(i), at(i + 1));
+                assert!(sky.daylight(b) <= sky.daylight(a) + 1e-4, "light at {b}");
+                // The sky glows at sunset, but darkens once it's gone.
+                if elevation(a) < 0.0 {
+                    assert!(
+                        luminance(sky.at(b).color) <= luminance(sky.at(a).color) + 1e-3,
+                        "sky at {b}"
+                    );
+                }
+            }
+        }
+    }
+
     /// The test mods load with no errors and have what the tests expect.
     #[test]
     fn the_fixture_loads_cleanly() {
