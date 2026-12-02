@@ -230,7 +230,9 @@ changes.
    tests through the whole game go in `src/headless/tests/`, the only
    crate with `GamePlugin`); `headless::test_game`
    builds that app (loading a smaller world) and `headless::settle` steps it
-   until the world has loaded. The app is the client;
+   until the world has loaded. Once a test calls `settle` or `run_more`,
+   a script ending no longer exits the game (which would stop its server
+   and leave the world); a test that waits for the exit doesn't call them. The app is the client;
    `headless::server(&mut app)` and `server_world(&app)` are the server's
    world, which is where to read (or change) block entities, networks,
    fluid flow, scripts and the player's inventory (the client's copy of

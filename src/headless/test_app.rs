@@ -37,15 +37,21 @@ pub fn test_game(script: Script) -> App {
 
 /// Runs `script` on a [`test_game`] app that has already finished its own,
 /// updating it until this one has finished too, so a test can look at the
-/// game between steps.
+/// game between steps. Its ending (and, from now on, every script's)
+/// leaves the game playing: the server goes on, in the world. On a new
+/// app, `run_more(app, "")` runs the app's own script so. A command that
+/// fails, failing the run, fails the test.
 pub fn run_more(app: &mut App, script: &str) {
     let script = Script::parse(script).unwrap();
-    app.world_mut()
-        .resource_mut::<ScriptRunner>()
-        .commands
-        .extend(script.commands);
+    let mut runner = app.world_mut().resource_mut::<ScriptRunner>();
+    runner.goes_on = true;
+    runner.commands.extend(script.commands);
     for _ in 0..SETTLE_TIMEOUT_FRAMES {
         app.update();
+        // No script's end exits now: an exit is a failure.
+        if let Some(exit) = app.should_exit() {
+            panic!("the script failed: {exit:?}");
+        }
         if app.world().resource::<ScriptRunner>().finished() {
             return;
         }
@@ -56,8 +62,10 @@ pub fn run_more(app: &mut App, script: &str) {
 /// Steps a [`test_game`] app until its script has started (once the
 /// first view has loaded and the fog opened, which can take longer than
 /// the world loading) and then until streaming has settled around
-/// wherever its first commands put the player.
+/// wherever its first commands put the player. The test goes on after:
+/// as with [`run_more`], the script ending no longer exits the game.
 pub fn settle(app: &mut App) {
+    app.world_mut().resource_mut::<ScriptRunner>().goes_on = true;
     for _ in 0..SETTLE_TIMEOUT_FRAMES {
         if app.world().resource::<ScriptRunner>().settling.is_none() {
             break;

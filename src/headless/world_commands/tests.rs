@@ -647,15 +647,16 @@ fn the_fluids_report_counts_a_box() {
 /// window holds only a block of water poured in a sealed box in the sky.
 #[test]
 fn the_fluids_window_compares_across_a_trip() {
-    let (mut app, exit) = run_game(
-        "camera 30 210 45 0 -30\n\
-         settle\n\
-         fill 28 196 43 32 198 47 stone\n\
-         fill 29 197 44 31 197 46 air\n\
-         pour 30 197 45 water 1\n\
-         wait 5\n",
-    );
-    assert_eq!(exit, AppExit::Success);
+    // Its first script run by `run_more`, so its end doesn't exit the
+    // game: the test goes on in the world.
+    let script = "camera 30 210 45 0 -30\n\
+                  settle\n\
+                  fill 28 196 43 32 198 47 stone\n\
+                  fill 29 197 44 31 197 46 air\n\
+                  pour 30 197 45 water 1\n\
+                  wait 5\n";
+    let mut app = crate::headless::test_game(Script::parse(script).unwrap());
+    run_more(&mut app, "");
     // Sea in chunks outside the window, below it, kept by the margin.
     let sea = FluidRegion::Box {
         min: IVec3::new(0, -32, 112),

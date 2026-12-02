@@ -204,6 +204,13 @@ pub(super) struct ScriptRunner {
     /// Where the `cursor` command last put the pointer, in the frame's
     /// pixels.
     pub(super) cursor: Vec2,
+    /// A test drives the game on after the script ([`run_more`],
+    /// [`settle`]): the script ending doesn't exit the game, which would
+    /// stop its server and so leave the world.
+    ///
+    /// [`run_more`]: super::run_more
+    /// [`settle`]: super::settle
+    pub(super) goes_on: bool,
 }
 
 impl ScriptRunner {
@@ -551,7 +558,7 @@ fn exit_when_done(
     pipelines: Option<Res<PipelineStatus>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if !runner.finished() {
+    if !runner.finished() || runner.goes_on {
         return;
     }
     let (failed, pending) = pipelines.map_or((0, 0), |status| status.load());
