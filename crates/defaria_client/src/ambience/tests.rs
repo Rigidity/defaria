@@ -318,3 +318,37 @@ fn ambience_plays_where_its_when_holds() {
     run(&mut low, 2.0);
     assert_eq!(played(&low, "fixture:wind"), 0);
 }
+
+/// A chunk's sounds are found while it's within hearing; when the
+/// listener goes far off they're forgotten, and found again on its
+/// return.
+#[test]
+fn chunks_out_of_hearing_forget_their_sounds() {
+    let mut app = app(0, Vec3::new(4.0, 1.0, 4.0));
+    let chunk = app
+        .world()
+        .resource::<ChunkMap>()
+        .get(ChunkCoord(IVec3::ZERO))
+        .unwrap();
+    let working = fixture()
+        .machine(block("combustion_generator"))
+        .unwrap()
+        .active;
+    app.world_mut()
+        .get_mut::<Chunk>(chunk)
+        .unwrap()
+        .set_at(IVec3::new(8, 1, 8), working);
+    run(&mut app, 0.2);
+    let machines =
+        |app: &App| (app.world().get::<ChunkSounds>(chunk)).map(|sounds| sounds.machines.len());
+    assert_eq!(machines(&app), Some(1));
+    let mut ear = app
+        .world_mut()
+        .query_filtered::<&mut GlobalTransform, With<FlyCamera>>();
+    *ear.single_mut(app.world_mut()).unwrap() = GlobalTransform::from_xyz(400.0, 2.6, 4.0);
+    run(&mut app, 0.2);
+    assert_eq!(machines(&app), None);
+    *ear.single_mut(app.world_mut()).unwrap() = GlobalTransform::from_xyz(4.0, 2.6, 4.0);
+    run(&mut app, 0.2);
+    assert_eq!(machines(&app), Some(1));
+}

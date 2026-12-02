@@ -2575,6 +2575,10 @@ off, at the volume the player sets on the pause menu. Headless runs and
 tests play nothing, but count what would have played (the headless
 `sounds` command).
 
+The base game's sounds are placeholders, credited (file, author,
+licence and source) in its `sounds/CREDITS.md`; a mod using others'
+sounds should credit them the same way.
+
 ### Looped sounds
 
 Some sounds go on while something lasts rather than once: a machine's
@@ -2586,10 +2590,6 @@ as it stops. Machines and flowing fluid are heard from where they are,
 fading with distance as other sounds do; only the 8 nearest within 24
 blocks play. Headless runs and tests count each as it starts (the
 `sounds` command).
-
-The base game's sounds are placeholders, credited (file, author,
-licence and source) in its `sounds/CREDITS.md`; a mod using others'
-sounds should credit them the same way.
 
 ## Planets
 
@@ -2848,6 +2848,11 @@ command). Left out, the planet has no music.
 }
 ```
 
+Sound files can be in folders under `sounds/` (`"music/calm_theme"` is
+`sounds/music/calm_theme.ogg`), and so can sound definitions
+(`sounds/music/calm_theme.json5` is the sound `music/calm_theme`). A
+file is at most 4 MiB, a few minutes of music at a modest quality.
+
 ### Ambience
 
 A planet's **`ambience`** is background sounds, each looped while its
@@ -2862,11 +2867,6 @@ ambience: [
   { sound: "loops/cave", when: { below: 0, sky_light: [0, 2] } },
 ],
 ```
-
-Sound files can be in folders under `sounds/` (`"music/calm_theme"` is
-`sounds/music/calm_theme.ogg`), and so can sound definitions
-(`sounds/music/calm_theme.json5` is the sound `music/calm_theme`). A
-file is at most 4 MiB, a few minutes of music at a modest quality.
 
 ### The land's shape
 

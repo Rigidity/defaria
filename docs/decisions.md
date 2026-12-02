@@ -5167,7 +5167,8 @@ planet's ambience (#336) loop on the client
 heard while its voxel is in its active state, so a machine's `sound`
 needs an `active_state` (pumps and outlets gained a `running` property
 for it, and are active while they move fluid); fluid is heard where the
-amounts say it falls or runs (as the mesher judges its faces' flow),
+amounts say it falls or runs (by the mesher's threshold for drawing a
+surface flowing, and also where it spreads onto dry ground),
 each chunk's flowing voxels of a fluid as one loop from their middle,
 found again whenever the chunk changes; rain is as loud as the client's
 eased rain, and quieter by the sky light at the eyes (at least 0.3 with
@@ -5184,7 +5185,8 @@ the amounts the client was last sent, so water that has nearly levelled
 can sound for a moment after it looks still, and flowing water across a
 chunk's edge into one not loaded is still there. The chunks within
 hearing are scanned whole each time they change, which in heavy rain is
-most of the surface chunks near the player, several times a second.
+some of the surface chunks within two chunks of the player, several
+times a second.
 
 **What should replace it.** A low-pass filter for muffling (walls
 between the sound and the listener, cover over rain) once the audio

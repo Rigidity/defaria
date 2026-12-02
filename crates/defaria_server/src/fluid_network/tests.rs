@@ -473,13 +473,17 @@ fn an_outlet_pours_a_tank_into_a_pit() {
     });
     let start = sum(totals(&mut app));
     assert_eq!(start, 3500);
-    for _ in 0..16 {
+    for i in 0..16 {
         run(&mut app, 0.5);
         let now = totals(&mut app);
         assert_eq!(sum(now), start, "{now:?}");
+        if i == 0 {
+            assert!(active_at(&app, outlet), "pouring");
+        }
     }
     let (world, pipes, tanks) = totals(&mut app);
     assert_eq!((world, pipes, tanks), (start, 0, 0));
+    assert!(!active_at(&app, outlet), "poured out");
     // All in the pit.
     let pit = app
         .world_mut()

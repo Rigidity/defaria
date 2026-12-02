@@ -29,6 +29,7 @@ use bevy::{
 };
 
 use crate::{
+    meshing::DRAWN_FLOW,
     music::Listening,
     session::GameState,
     settings::PlayerSettings,
@@ -116,7 +117,7 @@ pub struct Loop {
 pub struct Loops(pub HashMap<LoopKey, Loop>);
 
 impl Loops {
-    /// The loops playing (not fading out), by their sound's index.
+    /// The loops playing (not fading out), and what makes each.
     pub fn sounding(&self) -> impl Iterator<Item = (&LoopKey, &Loop)> {
         self.0.iter().filter(|(_, playing)| playing.target > 0.0)
     }
@@ -144,47 +145,65 @@ fn forget_loops(mut loops: ResMut<Loops>, mut commands: Commands) {
 }
 
 /// Finds the looped sounds of each chunk within hearing ([`near`]) as it
-/// comes within it or changes (or all, with other content); one out of
-/// hearing that changes forgets them, to find them again if it comes
-/// within hearing.
+/// comes within it or changes (or all, with other content). When the
+/// listener moves to another chunk, those left out of hearing forget
+/// theirs, to find them again if they come back within it.
 fn find_chunk_sounds(
     content: Res<Content>,
     map: Res<ChunkMap>,
     all: Query<&Chunk>,
     ears: Query<&GlobalTransform, With<SpatialListener>>,
-    chunks: Query<(Entity, &ChunkCoord, Ref<Chunk>, Has<ChunkSounds>)>,
+    chunks: Query<(Ref<Chunk>, Option<&ChunkSounds>)>,
+    found: Query<(Entity, &ChunkCoord), With<ChunkSounds>>,
+    mut last: Local<Option<ChunkCoord>>,
     mut commands: Commands,
 ) {
     let Ok(ear) = ears.single() else {
         return;
     };
     let (centre, _) = ChunkCoord::split(ear.translation().floor().as_ivec3());
+    if last.replace(centre) != Some(centre) {
+        for (entity, coord) in &found {
+            if !near(centre, *coord) {
+                commands.entity(entity).remove::<ChunkSounds>();
+            }
+        }
+    }
     let fluid_at = |pos: IVec3| -> Option<(BlockState, Option<VoxelFluid>)> {
         let (coord, local) = ChunkCoord::split(pos);
         let chunk = all.get(map.get(coord)?).ok()?;
         Some((chunk.at(local), chunk.fluid_at(local)))
     };
-    for (entity, coord, chunk, found) in &chunks {
-        let changed = chunk.is_changed() || content.is_changed();
-        if !near(centre, *coord) {
-            if found && changed {
-                commands.entity(entity).remove::<ChunkSounds>();
+    for dx in -REACH..=REACH {
+        for dy in -REACH..=REACH {
+            for dz in -REACH..=REACH {
+                let coord = ChunkCoord(centre.0 + IVec3::new(dx, dy, dz));
+                let Some(entity) = map.get(coord) else {
+                    continue;
+                };
+                let Ok((chunk, had)) = chunks.get(entity) else {
+                    continue;
+                };
+                if had.is_some() && !chunk.is_changed() && !content.is_changed() {
+                    continue;
+                }
+                let sounds = chunk_sounds(&content, coord, &chunk, fluid_at);
+                if had != Some(&sounds) {
+                    commands.entity(entity).insert(sounds);
+                }
             }
-            continue;
         }
-        if found && !changed {
-            continue;
-        }
-        let sounds = chunk_sounds(&content, *coord, &chunk, fluid_at);
-        commands.entity(entity).insert(sounds);
     }
 }
+
+/// How many chunks each way from the listener's loops may be heard from,
+/// within [`LOOP_RANGE`].
+const REACH: i32 = LOOP_RANGE as i32 / defaria_core::world::CHUNK_SIZE as i32 + 1;
 
 /// Whether the chunk at `coord` may hold loops heard from the chunk at
 /// `centre`, within [`LOOP_RANGE`].
 pub fn near(centre: ChunkCoord, coord: ChunkCoord) -> bool {
-    let reach = LOOP_RANGE as i32 / defaria_core::world::CHUNK_SIZE as i32 + 1;
-    (coord.0 - centre.0).abs().max_element() <= reach
+    (coord.0 - centre.0).abs().max_element() <= REACH
 }
 
 /// The looped sounds in the chunk at `coord`: its machines working, and
@@ -238,7 +257,9 @@ pub fn chunk_sounds(
 /// Whether `fluid` at `pos` is flowing, as flow goes by: falling into the
 /// voxel below while it has room for it, or (at least a `film` deep)
 /// running across into a neighbour with room that's dry, or holds the same
-/// fluid lower by at least a `ripple`. `around` reads a voxel's block and
+/// fluid lower by at least a `ripple` (and [`DRAWN_FLOW`], as the mesher
+/// draws a surface flowing; it doesn't count spreading onto dry ground,
+/// whose faces it draws falling at the front). `around` reads a voxel's block and
 /// fluid; one it can't read (not loaded) counts as still.
 pub fn flowing(
     content: &Content,
@@ -280,7 +301,7 @@ pub fn flowing(
             match there {
                 None => true,
                 Some(there) if there.kind == fluid.kind => {
-                    here >= level(block, Some(there)) + definition.ripple.max(1)
+                    here >= level(block, Some(there)) + definition.ripple.max(DRAWN_FLOW)
                 }
                 Some(_) => false,
             }
@@ -489,7 +510,9 @@ fn fade_loops(
                 }
                 if let Ok((mut sink, mut transform)) = spatial.get_mut(entity) {
                     sink.set_volume(volume);
-                    if let Some(at) = playing.at {
+                    if let Some(at) = playing.at
+                        && transform.translation != at
+                    {
                         transform.translation = at;
                     }
                 }
