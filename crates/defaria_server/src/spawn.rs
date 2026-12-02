@@ -63,6 +63,7 @@ pub fn put_player(entity: &mut EntityWorldMut, feet: DVec3, flying: bool, look: 
     if let Some(mut body) = entity.get_mut::<Body>() {
         body.teleport(feet);
         body.velocity = DVec3::ZERO;
+        body.size = SIZE;
     }
     if let Some(mut transform) = entity.get_mut::<Transform>() {
         transform.translation = feet.as_vec3();
@@ -70,6 +71,7 @@ pub fn put_player(entity: &mut EntityWorldMut, feet: DVec3, flying: bool, look: 
     if let Some(mut player) = entity.get_mut::<Player>() {
         player.flying = flying;
         player.noclip &= flying;
+        player.swimming = false;
         player.eye_height = EYE_HEIGHT;
         player.previous_eye_height = EYE_HEIGHT;
         player.drawn_eye_height = EYE_HEIGHT;

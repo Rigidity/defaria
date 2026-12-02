@@ -43,7 +43,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar, item_light},
     inventory::Inventory,
     light::{LightTable, Lit, SkyLight},
-    player::{EYE_HEIGHT, LocalPlayer, SIZE},
+    player::{EYE_HEIGHT, LocalPlayer, Player, SIZE},
     replication::HandLight,
     streaming::StreamingSettings,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
@@ -54,7 +54,13 @@ pub struct DynamicLightPlugin;
 impl Plugin for DynamicLightPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SkyLight>()
-            .add_systems(Update, (light_the_held_item, light_the_replicas_hands))
+            .add_systems(
+                Update,
+                (
+                    (light_the_held_item, hold_lights_at_the_eyes).chain(),
+                    light_the_replicas_hands,
+                ),
+            )
             .add_systems(
                 PostUpdate,
                 // After transforms propagate, so lights are drawn where
@@ -130,6 +136,23 @@ fn light_the_held_item(
         }
         (None, Some((entity, _))) => commands.entity(entity).despawn(),
         (None, None) => {}
+    }
+}
+
+/// Keeps the lights a player holds at its eyes, as high as they're drawn
+/// this frame: lower while it sneaks, low while it swims flat, so a light
+/// held in a tunnel a block high is in the tunnel, not the rock above.
+fn hold_lights_at_the_eyes(
+    players: Query<&Player>,
+    mut lights: Query<(&ChildOf, &mut Transform), Or<(With<HeldLight>, With<HeldItemLight>)>>,
+) {
+    for (parent, mut transform) in &mut lights {
+        if let Ok(player) = players.get(parent.parent()) {
+            let y = player.drawn_eye_height as f32;
+            if transform.translation.y != y {
+                transform.translation.y = y;
+            }
+        }
     }
 }
 
@@ -450,6 +473,29 @@ mod tests {
             levels: Vec3::splat(levels),
             on: true,
         }
+    }
+
+    /// A held light sits at the eyes as they're drawn: low while the
+    /// player swims flat.
+    #[test]
+    fn held_lights_follow_the_eyes() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_systems(Update, hold_lights_at_the_eyes);
+        let player = app
+            .world_mut()
+            .spawn(defaria_core::player::Player {
+                drawn_eye_height: 0.5,
+                ..default()
+            })
+            .id();
+        let light = app
+            .world_mut()
+            .spawn((held_light(Vec3::splat(15.0)), ChildOf(player)))
+            .id();
+        app.update();
+        let y = app.world().get::<Transform>(light).unwrap().translation.y;
+        assert_eq!(y, 0.5);
     }
 
     #[test]

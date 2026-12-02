@@ -331,6 +331,7 @@ mod tests {
             noclip: false,
             sneaking: false,
             sprinting: false,
+            swimming: false,
             eye_height: defaria_core::player::EYE_HEIGHT,
         };
         Input {

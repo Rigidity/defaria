@@ -59,12 +59,14 @@ pub struct Pose {
     pub look: Look,
     /// Lower, as a sneaking player is.
     pub crouched: bool,
+    /// Lying flat, as a player swimming fast is.
+    pub swimming: bool,
 }
 
 impl Pose {
     /// The pose `t` of the way from this one to `next` (0 to 1): the feet
-    /// and look between them, the shorter way round, and crouched as
-    /// this one is.
+    /// and look between them, the shorter way round, and crouched or
+    /// swimming as this one is.
     pub fn lerp(&self, next: &Pose, t: f64) -> Pose {
         let turn = (next.look.yaw - self.look.yaw + std::f32::consts::PI)
             .rem_euclid(std::f32::consts::TAU)
@@ -76,6 +78,7 @@ impl Pose {
                 pitch: self.look.pitch + (next.look.pitch - self.look.pitch) * t as f32,
             },
             crouched: self.crouched,
+            swimming: self.swimming,
         }
     }
 }
@@ -96,6 +99,7 @@ mod tests {
             feet: DVec3::new(x, 0.0, 0.0),
             look: Look { yaw, pitch: 0.0 },
             crouched: false,
+            swimming: false,
         }
     }
 

@@ -121,25 +121,47 @@ fn no_steps_off_the_ground() {
     assert_eq!(steps(&app), 0);
 }
 
-/// Other players' replicas step too, from their feet, half their height
-/// below where they're drawn.
+/// Other players' replicas step too, from their feet as their drawn pose
+/// says, wherever their figure is drawn; swimming flat, they don't.
 #[test]
 fn other_players_step() {
+    use crate::replication::DrawnPose;
+    use defaria_core::replication::Pose;
     let mut app = app();
-    let replica = app
-        .world_mut()
-        .spawn((
-            Replica {
-                id: 7,
-                kind: Kind::Player,
-            },
-            Transform::from_translation(Vec3::new(2.5, 16.9, 2.5)),
-        ))
-        .id();
+    let spawn = |app: &mut App, x: f64, swimming: bool| {
+        let feet = bevy::math::DVec3::new(x, 16.0, 2.5);
+        app.world_mut()
+            .spawn((
+                Replica {
+                    id: 7,
+                    kind: Kind::Player,
+                },
+                DrawnPose(Pose {
+                    feet,
+                    look: default(),
+                    crouched: false,
+                    swimming,
+                }),
+                Transform::from_translation(feet.as_vec3() + Vec3::Y * 0.9),
+            ))
+            .id()
+    };
+    let replica = spawn(&mut app, 2.5, false);
+    let swimmer = spawn(&mut app, 8.5, true);
     app.update();
     assert!(app.world().get::<Strides>(replica).is_some());
-    walk(&mut app, replica, Vec3::Z * 0.1, 20);
-    assert_eq!(steps(&app), 1);
+    for _ in 0..20 {
+        for entity in [replica, swimmer] {
+            app.world_mut()
+                .get_mut::<DrawnPose>(entity)
+                .unwrap()
+                .0
+                .feet
+                .z += 0.1;
+        }
+        app.update();
+    }
+    assert_eq!(steps(&app), 1, "the walker, not the swimmer");
 }
 
 /// The headless `sounds` report: what played since the last, and the

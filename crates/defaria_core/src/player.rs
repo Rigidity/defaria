@@ -15,9 +15,15 @@
 //!   widen the view (see `fov`).
 //! - **In a fluid** (water, lava) you move slower, by the fluid's
 //!   `move_speed`, the deeper you're in. Chest deep you swim: you sink
-//!   slowly, and **Space** swims up, so holding it keeps your head above
-//!   the surface, and swimming up against a wall climbs out over it. A
-//!   fall into deep water slows to a sink.
+//!   slowly, **Space** swims up, so holding it keeps your head above
+//!   the surface, and **Shift** dives. Swimming up against a wall climbs
+//!   out over it. A fall into deep water slows to a sink.
+//! - **Sprinting while swimming** swims fast the way you look, up and
+//!   down too, lying flat: the body is [`SwimTuning::pose_height`] tall
+//!   and the eyes low, so it fits through a gap a block high. It stands
+//!   up again once it stops and there's room.
+//!
+//! Every number swimming uses is in [`SWIM`], to retune together.
 //!
 //! The player is an entity of its own, [`LocalPlayer`] for the one this
 //! game is played as: a [`Body`] 0.6 blocks wide and 1.8 tall that climbs
@@ -54,7 +60,7 @@ use bevy::{
 
 use crate::{
     fluid::FluidView,
-    physics::{Body, Shapes, WorldShapes, guard_edges},
+    physics::{self, Body, Shapes, WorldShapes, collides, guard_edges},
 };
 
 /// Where the local player's eyes start: just above the hills, so there's
@@ -160,24 +166,57 @@ const FALL_FRICTION: f64 = 0.98;
 pub const JUMP_SPEED: f64 = 9.2474;
 /// A sprinting jump's push forward: 0.2 a tick.
 const SPRINT_JUMP_BOOST: f64 = 0.2 / TICK;
-/// How much of the body must be under a fluid to swim, rather than walk or
-/// fall: about chest deep.
-pub const SWIM_DEPTH: f64 = 0.6;
-/// How much must be under to keep swimming up, with Space held: less, so
-/// you rise until your feet are near enough the surface to step out onto
-/// a shore level with it.
-pub const SWIM_UP_DEPTH: f64 = 0.25;
-/// Swimming up, in blocks per second, in a fluid with a `move_speed` of 1;
-/// slower fluids scale it down.
-const SWIM_UP: f64 = 4.0;
-/// Sinking while swimming, likewise.
-const SINK: f64 = 2.0;
-/// How quickly swimming reaches its speed up or down, in seconds.
-const SWIM_RESPONSE: f64 = 0.25;
-/// Swimming up against a wall pushes up this fast, in blocks per second,
-/// while any of the body is in the fluid: a jump's speed, enough to climb
-/// out onto a side a block above the surface.
-const CLIMB_OUT_SPEED: f64 = JUMP_SPEED;
+/// How swimming feels: every number it uses, in one place to retune
+/// after a playtest. Speeds are in blocks per second in a fluid with a
+/// `move_speed` of 1; slower fluids scale them down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwimTuning {
+    /// How much of the body must be under a fluid to swim, rather than
+    /// walk or fall: about chest deep.
+    pub depth: f64,
+    /// How much must be under to keep swimming up with Space held, or to
+    /// keep swimming lying flat: less, so you rise until your feet are
+    /// near enough the surface to step out onto a shore level with it,
+    /// and a fast swim along the surface stays a swim.
+    pub keep_depth: f64,
+    /// Sinking, with nothing held: slow, so you drift down rather than
+    /// drop.
+    pub sink: f64,
+    /// Swimming up, Space held.
+    pub rise: f64,
+    /// Diving, Shift held.
+    pub dive: f64,
+    /// Seconds to reach those speeds.
+    pub response: f64,
+    /// Sprinting while swimming: this fast the way you look.
+    pub sprint: f64,
+    /// Seconds to reach it, and to turn.
+    pub sprint_response: f64,
+    /// How tall the body is lying flat, sprint-swimming: under a block,
+    /// so it fits through a gap a block high.
+    pub pose_height: f64,
+    /// How high the eyes are above the feet then.
+    pub pose_eye_height: f64,
+    /// Swimming up against a wall pushes up this fast while any of the
+    /// body is in the fluid: enough to climb out onto a side a block
+    /// above the surface.
+    pub climb_out: f64,
+}
+
+/// Swimming's numbers.
+pub const SWIM: SwimTuning = SwimTuning {
+    depth: 0.6,
+    keep_depth: 0.25,
+    sink: 0.9,
+    rise: 3.2,
+    dive: 3.6,
+    response: 0.3,
+    sprint: 8.0,
+    sprint_response: 0.35,
+    pose_height: 0.7,
+    pose_eye_height: 0.5,
+    climb_out: JUMP_SPEED,
+};
 
 pub struct PlayerPlugin;
 
@@ -324,6 +363,7 @@ pub struct Motion {
     pub noclip: bool,
     pub sneaking: bool,
     pub sprinting: bool,
+    pub swimming: bool,
     pub eye_height: f64,
 }
 
@@ -369,6 +409,7 @@ impl Motion {
             noclip: player.noclip,
             sneaking: player.sneaking,
             sprinting: player.sprinting,
+            swimming: player.swimming,
             eye_height: player.eye_height,
         }
     }
@@ -384,6 +425,8 @@ impl Motion {
         player.noclip = self.noclip;
         player.sneaking = self.sneaking;
         player.sprinting = self.sprinting;
+        player.swimming = self.swimming;
+        body.size = body_size(self.swimming);
         player.eye_height = self.eye_height;
         player.previous_eye_height = self.eye_height;
     }
@@ -399,12 +442,14 @@ impl Motion {
                 self.noclip,
                 self.sneaking,
                 self.sprinting,
+                self.swimming,
             ) == (
                 other.on_ground,
                 other.flying,
                 other.noclip,
                 other.sneaking,
                 other.sprinting,
+                other.swimming,
             )
     }
 }
@@ -476,11 +521,15 @@ pub struct Player {
     pub noclip: bool,
     pub sneaking: bool,
     pub sprinting: bool,
+    /// Lying flat, swimming fast: its body [`SwimTuning::pose_height`]
+    /// tall and its eyes low. Kept until there's room to stand.
+    pub swimming: bool,
     /// Whether its last physics step jumped (off the ground: not swimming
     /// up or climbing out of a fluid), which costs a stat's `jumping`.
     pub jumped: bool,
     /// How high the eyes are above the feet: [`EYE_HEIGHT`], or
-    /// [`SNEAK_EYE_HEIGHT`] sneaking, easing between the two.
+    /// [`SNEAK_EYE_HEIGHT`] sneaking, or [`SwimTuning::pose_eye_height`]
+    /// lying flat swimming, easing between them.
     pub eye_height: f64,
     /// [`Player::eye_height`] before the last physics step, for drawing it
     /// smoothly between steps.
@@ -497,11 +546,21 @@ impl Default for Player {
             noclip: false,
             sneaking: false,
             sprinting: false,
+            swimming: false,
             jumped: false,
             eye_height: EYE_HEIGHT,
             previous_eye_height: EYE_HEIGHT,
             drawn_eye_height: EYE_HEIGHT,
         }
+    }
+}
+
+/// A player's body size: lying flat, [`SwimTuning::pose_height`] tall.
+pub fn body_size(swimming: bool) -> DVec3 {
+    if swimming {
+        DVec3::new(SIZE.x, SWIM.pose_height, SIZE.z)
+    } else {
+        SIZE
     }
 }
 
@@ -604,8 +663,33 @@ fn move_player(
         body.velocity = DVec3::ZERO;
         return;
     }
-    player.sneaking = shift && !player.flying;
+    // In a fluid: slower the deeper, down to its `move_speed` waist
+    // deep; swimming once it's chest deep (or, lying flat or swimming
+    // up, while a little of it is under).
+    let (min, max) = (body.aabb().min, body.aabb().max);
+    let immersion = (!player.flying)
+        .then(|| fluids.immersion(body.position.x, body.position.z, min.y, max.y))
+        .flatten()
+        .and_then(|(kind, depth)| Some((fluids.fluid(kind)?.move_speed as f64, depth)));
+    let swim = immersion.and_then(|(move_speed, depth)| {
+        let needed = if jump || player.swimming {
+            SWIM.keep_depth
+        } else {
+            SWIM.depth
+        };
+        (depth >= needed).then_some(move_speed)
+    });
+    // Shift dives while swimming, rather than sneaking.
+    player.sneaking = shift && !player.flying && swim.is_none();
     player.sprinting = sprint && forward_input > 0.0 && !player.sneaking;
+    // Sprinting while swimming lies flat and swims the way it looks;
+    // stopping stands up again once there's room.
+    let sprint_swim = swim.is_some() && player.sprinting;
+    if sprint_swim {
+        lie_flat(player, body, true, shapes);
+    } else if player.swimming {
+        lie_flat(player, body, false, shapes);
+    }
 
     // Horizontal movement follows yaw only.
     let yaw = DQuat::from_rotation_y(look.yaw as f64);
@@ -626,19 +710,8 @@ fn move_player(
     if player.sprinting && !player.flying {
         boost *= SPRINT;
     }
-    // In a fluid: slower the deeper, down to its `move_speed` waist
-    // deep; swimming once it's chest deep.
-    let (min, max) = (body.aabb().min, body.aabb().max);
-    let immersion = (!player.flying)
-        .then(|| fluids.immersion(body.position.x, body.position.z, min.y, max.y))
-        .flatten()
-        .and_then(|(kind, depth)| Some((fluids.fluid(kind)?.move_speed as f64, depth)));
-    let mut swim = None;
     if let Some((move_speed, depth)) = immersion {
         boost *= 1.0 - (1.0 - move_speed) * (depth * 2.0).min(1.0);
-        if depth >= if jump { SWIM_UP_DEPTH } else { SWIM_DEPTH } {
-            swim = Some(move_speed);
-        }
     }
     let mut velocity = body.velocity;
     player.jumped = !player.flying && body.on_ground && jump && swim.is_none();
@@ -649,21 +722,52 @@ fn move_player(
         }
     }
     let mut motion = DVec3::ZERO;
-    let accel = wish * rule.accel() * boost;
-    for axis in [0, 2] {
-        (velocity[axis], motion[axis]) = drift(velocity[axis], accel[axis], rule.decay(), dt);
-    }
-    (velocity.y, motion.y) = if player.flying {
-        let rise = jump as i8 as f64 - shift as i8 as f64;
-        let rule = FLY_VERTICAL;
-        drift(velocity.y, rule.accel() * rise, rule.decay(), dt)
-    } else if let Some(move_speed) = swim {
-        let target = if jump { SWIM_UP } else { -SINK } * move_speed;
-        drift(velocity.y, target / SWIM_RESPONSE, 1.0 / SWIM_RESPONSE, dt)
+    if let Some(move_speed) = swim.filter(|_| sprint_swim) {
+        // The way it looks, up and down too; Space and Shift still rise
+        // and dive past it.
+        let mut target = look.rotation().as_dquat() * DVec3::NEG_Z * SWIM.sprint;
+        // Looking up at the surface swims along it rather than out of it,
+        // which would end the swim and drop it back in: near the top the
+        // climb stops at once, rather than easing off past the surface.
+        let depth = immersion.map_or(0.0, |(_, depth)| depth);
+        if depth < SWIM.depth && !jump {
+            target.y = target.y.min(0.0);
+            velocity.y = velocity.y.min(0.0);
+        }
+        if jump {
+            target.y = target.y.max(SWIM.rise);
+        }
+        if shift {
+            target.y = target.y.min(-SWIM.dive);
+        }
+        let target = target * move_speed;
+        let decay = 1.0 / SWIM.sprint_response;
+        for axis in 0..3 {
+            (velocity[axis], motion[axis]) = drift(velocity[axis], target[axis] * decay, decay, dt);
+        }
     } else {
-        let decay = decay(FALL_FRICTION);
-        drift(velocity.y, -TERMINAL_SPEED * decay, decay, dt)
-    };
+        let accel = wish * rule.accel() * boost;
+        for axis in [0, 2] {
+            (velocity[axis], motion[axis]) = drift(velocity[axis], accel[axis], rule.decay(), dt);
+        }
+        (velocity.y, motion.y) = if player.flying {
+            let rise = jump as i8 as f64 - shift as i8 as f64;
+            let rule = FLY_VERTICAL;
+            drift(velocity.y, rule.accel() * rise, rule.decay(), dt)
+        } else if let Some(move_speed) = swim {
+            let target = if jump {
+                SWIM.rise
+            } else if shift {
+                -SWIM.dive
+            } else {
+                -SWIM.sink
+            } * move_speed;
+            drift(velocity.y, target / SWIM.response, 1.0 / SWIM.response, dt)
+        } else {
+            let decay = decay(FALL_FRICTION);
+            drift(velocity.y, -TERMINAL_SPEED * decay, decay, dt)
+        };
+    }
 
     // Not when jumping: a sneaking jump off an edge carries on over it.
     if player.sneaking && body.on_ground && motion.y <= 0.0 {
@@ -688,18 +792,35 @@ fn move_player(
     let moved = body.position - before;
     let blocked = (moved.xz() - motion.xz()).length() > 1e-6;
     if immersion.is_some_and(|(_, depth)| depth > 0.0) && jump && blocked {
-        body.velocity.y = body.velocity.y.max(CLIMB_OUT_SPEED);
+        body.velocity.y = body.velocity.y.max(SWIM.climb_out);
     }
     if player.flying && body.on_ground {
         player.flying = false;
     }
 }
 
+/// Lies the body flat (`flat`), or stands it up again if there's room
+/// above it: until there is, it stays flat.
+fn lie_flat(player: &mut Player, body: &mut Body, flat: bool, shapes: &WorldShapes) {
+    if flat == player.swimming {
+        return;
+    }
+    let size = body_size(flat);
+    if !flat && collides(physics::Aabb::standing(body.position, size), shapes) {
+        return;
+    }
+    player.swimming = flat;
+    body.size = size;
+}
+
 /// Moves the eyes part of the way to where they should be: lower when
-/// sneaking. [`EYE_EASING`] is per tick, so it's spread over the steps.
+/// sneaking, and low lying flat. [`EYE_EASING`] is per tick, so it's
+/// spread over the steps.
 fn ease_eye_height(dt: f64, player: &mut Player) {
     let ease = per_tick(EYE_EASING, dt);
-    let target = if player.sneaking {
+    let target = if player.swimming {
+        SWIM.pose_eye_height
+    } else if player.sneaking {
         SNEAK_EYE_HEIGHT
     } else {
         EYE_HEIGHT
@@ -1356,7 +1477,11 @@ pub mod tests {
         let player = spawn(&mut app, DVec3::new(8.5, 8.0, 8.5));
         run(&mut app, 2.0);
         let sinking = body(&app, player).velocity.y;
-        assert!((sinking + SINK * 0.5).abs() < 0.05, "sinks at {sinking}");
+        // Water's `move_speed` is a half.
+        assert!(
+            (sinking + SWIM.sink * 0.5).abs() < 0.05,
+            "sinks at {sinking}"
+        );
 
         hold(&mut app, &[KeyCode::Space]);
         // Off the bottom and up: swimming, never a jump.
@@ -1376,6 +1501,146 @@ pub mod tests {
         // within a step of it.
         assert!(highest < 12.0, "{highest}");
         assert!(lowest > 12.0 - STEP_HEIGHT - 0.05, "{lowest}");
+    }
+
+    /// Shift dives, faster than sinking, and doesn't sneak: the eyes stay
+    /// where they are and nothing slows.
+    #[test]
+    fn shift_dives() {
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, pool(0, 12));
+        let player = spawn(&mut app, DVec3::new(8.5, 10.0, 8.5));
+        hold(&mut app, &[KeyCode::ShiftLeft]);
+        run(&mut app, 1.5);
+        let diving = body(&app, player).velocity.y;
+        assert!((diving + SWIM.dive * 0.5).abs() < 0.05, "dives at {diving}");
+        const { assert!(SWIM.dive > SWIM.sink) };
+        let player = self::player(&app, player);
+        assert!(!player.sneaking);
+        assert_eq!(player.eye_height, EYE_HEIGHT);
+    }
+
+    /// Sprinting while swimming swims fast the way the player looks, down
+    /// too, lying flat: a short body and low eyes. Letting go of sprint in
+    /// open water stands it up again.
+    #[test]
+    fn sprint_swimming_goes_where_you_look_lying_flat() {
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, pool(-16, 12));
+        let player = spawn(&mut app, DVec3::new(8.5, 8.0, 8.5));
+        // North and 30° down.
+        let look = Look {
+            yaw: 0.0,
+            pitch: -std::f32::consts::FRAC_PI_6,
+        };
+        *app.world_mut().get_mut::<Look>(player).unwrap() = look;
+        hold(&mut app, &[KeyCode::KeyW, KeyCode::KeyF]);
+        // Long enough to settle: ten responses.
+        run(&mut app, SWIM.sprint_response * 10.0);
+        let velocity = body(&app, player).velocity;
+        let expected = look.rotation().as_dquat() * DVec3::NEG_Z * SWIM.sprint * 0.5;
+        assert!(
+            velocity.distance(expected) < 0.05,
+            "{velocity} not {expected}"
+        );
+        assert!(velocity.length() > SWIM.rise * 0.5, "faster than swimming");
+        let swimmer = self::player(&app, player);
+        assert!(swimmer.swimming && swimmer.sprinting);
+        assert_eq!(body(&app, player).size.y, SWIM.pose_height);
+        assert!((swimmer.eye_height - SWIM.pose_eye_height).abs() < 0.01);
+        // Back to swimming: it stands up, there being room.
+        hold(&mut app, &[]);
+        run(&mut app, 1.0);
+        let swimmer = self::player(&app, player);
+        assert!(!swimmer.swimming);
+        assert_eq!(body(&app, player).size, SIZE);
+        assert!((swimmer.eye_height - EYE_HEIGHT).abs() < 0.01);
+    }
+
+    /// Sprint-swimming at the surface looking a little up swims along
+    /// it, lying flat all the way, rather than out of the water and back
+    /// in.
+    #[test]
+    fn sprint_swimming_up_at_the_surface_stays_a_swim() {
+        for pitch in [0.1, 0.5, 1.0, 1.5] {
+            sprint_swim_up_to_the_surface(pitch);
+        }
+    }
+
+    /// [`sprint_swimming_up_at_the_surface_stays_a_swim`], looking `pitch`
+    /// radians up, from two blocks down.
+    fn sprint_swim_up_to_the_surface(pitch: f32) {
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, pool(0, 12));
+        let player = spawn(&mut app, DVec3::new(8.5, 10.0, 15.0));
+        *app.world_mut().get_mut::<Look>(player).unwrap() = Look { yaw: 0.0, pitch };
+        hold(&mut app, &[KeyCode::KeyW, KeyCode::KeyF]);
+        run(&mut app, 0.2);
+        for _ in 0..(4.0 / FRAME.as_secs_f64()) as usize {
+            run(&mut app, FRAME.as_secs_f64());
+            assert!(
+                self::player(&app, player).swimming,
+                "{pitch}: {}",
+                body(&app, player).position
+            );
+            // Back where it started now and then, to stay in the loaded
+            // world.
+            let mut body = app.world_mut().get_mut::<Body>(player).unwrap();
+            if body.position.z < 2.0 {
+                body.position.z = 15.0;
+            }
+        }
+        let feet = body(&app, player).position.y;
+        assert!(
+            (11.0..12.0).contains(&feet),
+            "{pitch}: at the surface: {feet}"
+        );
+    }
+
+    /// Lying flat, the swimmer fits through a gap a block high in an
+    /// underwater wall, and stays flat while it's in it, with no room to
+    /// stand.
+    #[test]
+    fn sprint_swimming_fits_through_a_gap_a_block_high() {
+        // Water to 12 over stone below 6, and a wall across z 4 with a
+        // gap at y 6.
+        let mut app = app_with_wall();
+        let player = spawn(&mut app, DVec3::new(8.5, 6.0, 9.5));
+        hold(&mut app, &[KeyCode::KeyW, KeyCode::KeyF]);
+        run(&mut app, 3.0);
+        let feet = body(&app, player).position;
+        assert!(feet.z < 3.5, "through the gap: {feet}");
+
+        // Stopped in the gap: still flat.
+        hold(&mut app, &[]);
+        {
+            let mut body = app.world_mut().get_mut::<Body>(player).unwrap();
+            body.teleport(DVec3::new(8.5, 6.0, 4.5));
+        }
+        run(&mut app, 0.5);
+        assert!(self::player(&app, player).swimming, "no room to stand");
+        assert_eq!(body(&app, player).size.y, SWIM.pose_height);
+
+        // Without lying flat the wall stops it.
+        let mut app = app_with_wall();
+        let player = spawn(&mut app, DVec3::new(8.5, 6.0, 9.5));
+        hold(&mut app, &[KeyCode::KeyW]);
+        run(&mut app, 4.0);
+        assert!(
+            body(&app, player).position.z > 5.0,
+            "{}",
+            body(&app, player).position
+        );
+    }
+
+    /// The pool and wall of [`sprint_swimming_fits_through_a_gap_a_block_high`].
+    fn app_with_wall() -> App {
+        app(IVec3::new(8, 8, 8), FRAME, |pos: IVec3| {
+            if pos.y < 6 || (pos.z == 4 && pos.y != 6) {
+                block("stone")
+            } else if pos.y < 12 {
+                block("water")
+            } else {
+                BlockState::AIR
+            }
+        })
     }
 
     /// Swimming up against the side of a pool, its top a block above the

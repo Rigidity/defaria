@@ -14,7 +14,8 @@
 //! waits there too.
 //!
 //! A player is drawn as a box as tall and wide as its body, turned the way
-//! it looks, lower while it sneaks: placeholder art. A dropped item is
+//! it looks, lower while it sneaks and lying flat, head first, while it
+//! swims fast: placeholder art. A dropped item is
 //! drawn as its icon on a small square, turning and bobbing.
 
 use std::collections::VecDeque;
@@ -23,7 +24,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::{
     content::ItemState,
     net::ServerMessage,
-    player::{EYE_HEIGHT, SIZE, SNEAK_EYE_HEIGHT},
+    player::{EYE_HEIGHT, SIZE, SNEAK_EYE_HEIGHT, SWIM},
     replication::{HandLight, Kind, Pose, SNAPSHOT_INTERVAL},
 };
 
@@ -337,6 +338,7 @@ fn take_entities(
                         kind: *kind,
                     },
                     Snapshots(VecDeque::from([(since, *pose)])),
+                    DrawnPose(*pose),
                     figure(*kind, pose, now, *id),
                     Visibility::default(),
                     DespawnOnExit(GameState::Playing),
@@ -496,17 +498,23 @@ const ITEM_TURN: f64 = 1.5;
 /// radians a second.
 const ITEM_BOB: (f64, f64) = (0.05, 2.0);
 
+/// The pose a replica is drawn in this frame, between its snapshots:
+/// where its feet are, and whether it's crouched or swimming, for what
+/// follows it (its footsteps).
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct DrawnPose(pub Pose);
+
 /// Moves the playback clock on and draws each replica at it.
 fn play_back(
     time: Res<Time>,
     mut playback: ResMut<Playback>,
-    mut replicas: Query<(&Replica, &mut Snapshots, &mut Transform)>,
+    mut replicas: Query<(&Replica, &mut Snapshots, &mut DrawnPose, &mut Transform)>,
 ) {
     playback.advance(time.elapsed_secs_f64(), time.delta_secs_f64());
     let Some(now) = playback.time else {
         return;
     };
-    for (replica, mut snapshots, mut transform) in &mut replicas {
+    for (replica, mut snapshots, mut drawn, mut transform) in &mut replicas {
         let snapshots = &mut snapshots.0;
         // Only the last before now is needed of those already past.
         while snapshots.len() > 2 && snapshots[1].0 <= now {
@@ -526,12 +534,14 @@ fn play_back(
             (None, _) => continue,
         };
         *transform = figure(replica.kind, &pose, now, replica.id);
+        drawn.0 = pose;
     }
 }
 
 /// Where a replica's figure is drawn at `time`: for a player, its body's
 /// middle, turned with its look and lowered as much as its eyes are while
-/// it sneaks; for a dropped item, a little above where it lies, bobbing
+/// it sneaks, or lying flat along its look while it swims fast; for a
+/// dropped item, a little above where it lies, bobbing
 /// and turning; for an item in a tube, where it is, smaller.
 fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
     match kind {
@@ -551,6 +561,14 @@ fn figure(kind: Kind, pose: &Pose, time: f64, id: u64) -> Transform {
             Transform::from_translation(pose.feet.as_vec3())
                 .with_rotation(Quat::from_rotation_y((time * ITEM_TURN / 2.0) as f32))
                 .with_scale(Vec3::splat(CARRIED_SCALE))
+        }
+        Kind::Player if pose.swimming => {
+            // The standing box tipped forward onto its front, its middle
+            // as high as the swimming body's.
+            let middle = pose.feet + bevy::math::DVec3::Y * (SWIM.pose_height / 2.0);
+            Transform::from_translation(middle.as_vec3()).with_rotation(
+                pose.look.yaw_rotation() * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
+            )
         }
         Kind::Player => {
             let sink = if pose.crouched {
@@ -584,7 +602,34 @@ mod tests {
             feet: bevy::math::DVec3::new(x, 0.0, 0.0),
             look: Look::default(),
             crouched: false,
+            swimming: false,
         }
+    }
+
+    /// A player swimming fast is drawn lying flat: its box's long side
+    /// along the way it faces, as high as the swimming body.
+    #[test]
+    fn a_swimming_player_lies_flat() {
+        let swimming = Pose {
+            swimming: true,
+            look: Look {
+                yaw: std::f32::consts::FRAC_PI_2,
+                pitch: 0.0,
+            },
+            ..pose(0.0)
+        };
+        let figure = figure(Kind::Player, &swimming, 0.0, 1);
+        let long = figure.rotation * Vec3::Y;
+        let facing = swimming.look.yaw_rotation() * Vec3::NEG_Z;
+        assert!(
+            long.abs().distance(facing.abs()) < 1e-5,
+            "{long} along {facing}"
+        );
+        assert!((figure.translation.y - SWIM.pose_height as f32 / 2.0).abs() < 1e-5);
+        // Standing, it's upright, its middle half its height up.
+        let standing = super::figure(Kind::Player, &pose(0.0), 0.0, 1);
+        assert!((standing.rotation * Vec3::Y).distance(Vec3::Y) < 1e-5);
+        assert!((standing.translation.y - SIZE.y as f32 / 2.0).abs() < 1e-5);
     }
 
     fn send(app: &mut App, messages: impl IntoIterator<Item = ServerMessage>) {
