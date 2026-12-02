@@ -8,7 +8,7 @@ use defaria_core::{
     game_mode::GameMode,
     net::{ClientLink, ClientMessage, link},
     physics::Body,
-    player::player,
+    player::{player, start_pose},
     use_action::{Use, UseActionPlugin},
 };
 

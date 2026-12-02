@@ -36,7 +36,7 @@ use defaria_core::{
     },
     mining::Mining,
     net::{ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
-    player::{Look, MovedByInputs, player, start_pose},
+    player::{Look, MovedByInputs, player},
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
     streaming::{StreamingSettings, StreamingStatus},
@@ -256,7 +256,9 @@ fn accept(
     mut commands: Commands,
     mut incoming: ResMut<Incoming>,
     playing: Query<(Entity, &PlayerId), With<Connection>>,
+    start: Option<Res<crate::spawn::Start>>,
 ) {
+    let start = start.as_deref().copied().unwrap_or_default();
     let mut joining: Vec<Joining> = Vec::new();
     for join in incoming.0.drain(..) {
         if let Some(earlier) = joining.iter().position(|j| j.id == join.id) {
@@ -281,7 +283,7 @@ fn accept(
             commands.entity(entity).despawn();
         }
         info!("{name} ({id}) joined");
-        let (feet, look) = start_pose();
+        let crate::spawn::Start { feet, look } = start;
         commands.spawn((
             Name::new(name),
             id,
