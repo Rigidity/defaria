@@ -1,0 +1,2 @@
+// A dead bush, which the varied planet's desert places on its sand.
+{ type: "block", block: "dead_bush" }

@@ -578,9 +578,8 @@ start position.
 order, not from the world. A planet can only vary the recipe's numbers
 and blocks, not its steps: no caves, no 3D terrain (the far planet in
 the design is 3D), no planet without a sea, no second cover block, no
-features but trees, and trees only on the top. Biomes change only the
-ground and the land's shape, not features: which tree grows where is
-still a noise and the height (#464). A planet's sky is
+features but trees, and trees only on the top. Within a biome, which
+tree grows where is still a noise and the height. A planet's sky is
 flat colours through its day (see the day and night entry); the space
 above isn't per planet.
 
@@ -4966,14 +4965,16 @@ ruggedness change continuously across borders; its ground (top, soil,
 depth, shore) is the nearest biome's alone, so a border is a sharp line
 of blocks. The rock under everything stays the planet's, since the
 generator fills whole chunks of it without looking at their columns
-(`Span::rock`, the surface tracker). Biomes don't place features yet:
-the planet's features go everywhere (#464). A biome's grass colour is a
-turf material on its top, not a tint.
+(`Span::rock`, the surface tracker). A biome places its own features
+(a cover, trees, veins) beside the planet's, which go everywhere; not
+structures yet. Where both have a cover, the biome's rolls first. A
+biome's grass colour is a turf material on its top, not a tint.
 
 **What's wrong with it.** A border between two grounds is a straight
 change of blocks, with no dithering. Rock can't differ by biome, and
-neither can the sea, caves or the land's curves beyond the three
-factors and the height. Biomes with different features need #464.
+neither can the sea, caves or the land's curves beyond the factors and
+the height. A biome can't place structures, and features stop sharply
+at its border rather than thinning out across it.
 
 **When to revisit.** When the designer's biomes need more than the
 three factors, rock of their own, or softer borders.

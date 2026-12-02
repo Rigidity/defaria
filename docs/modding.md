@@ -2650,7 +2650,8 @@ saying where, by its `type`:
 For now the generator places one `surface` feature, one `cells`
 placement and one `structures` placement on a planet; more of any is
 an error. It places any number of `depth` and `pools` placements, in
-the order they're listed.
+the order they're listed. A [biome](#biomes) has `features` of its
+own, placed only in it.
 
 ### Days and the sky
 
@@ -2973,6 +2974,23 @@ column is the biome whose ranges it's nearest (outside a range, by how
 far; inside all of them, 0), the first listed of those as near. A
 biome naming a climate its planet doesn't have is an error, as is a
 planet listing a biome that isn't there.
+
+A biome's **`features`** are written as a planet's and placed only in
+the biome, beside the planet's own, which go everywhere: one `surface`
+feature, one `cells` placement and any `depth` placements (no
+`structures` or `pools` yet). Where a column could grow both a biome's cover and
+the planet's, the biome's has the first chance. A tree or vein belongs
+to the biome of the column it stands in or starts from, so a tree by a
+border can lean over it. Biomes place features from version 5 of the
+generator.
+
+```json5
+// biomes/desert.json5
+features: [
+  { feature: "dead_bush", placement: { type: "surface", chance: 0.015 } },
+  { feature: "iron_ore", placement: { type: "depth", depth: [4, 20], cell: 16, count: 3 } },
+],
+```
 
 A biome's **`ground`** gives any of `top`, `soil`, `depth` and `shore`
 (as the planet's); those it leaves out are the planet's. The `rock`

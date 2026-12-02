@@ -1,10 +1,36 @@
 // Placeholder (the designer names and designs the biomes): where it's
 // cool, grass a shade too blue on land a little higher, hillier and more
-// rugged than the meadows'.
+// rugged than the meadows', with spruce forests and ferns.
 {
   climate: { warmth: [-1, -0.2] },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "bluish_grass" } },
   },
   land: { height: 10, hills: 1.3, rugged: 1.4 },
+  features: [
+    // A fern on one column of the top in about twenty.
+    { feature: "fern", placement: { type: "surface", chance: 0.05 } },
+    {
+      feature: [
+        { feature: "birch", to: -0.35 },
+        { feature: "spruce", from: -0.35 },
+      ],
+      placement: {
+        type: "cells",
+        cell: 6,
+        // Forests, a tree here and there between them.
+        forests: {
+          scale: 160,
+          octaves: 3,
+          // Thicker than the meadows'.
+          chance: [[-0.6, 0, 0], [-0.35, 0.08, 0], [-0.05, 0.08, 0], [0.25, 0.9, 0]],
+        },
+        // A meadow where players start.
+        clearing: { radius: 40, edge: 24 },
+        // Mostly spruce, birch low down.
+        kinds: { scale: 300, octaves: 2, altitude: 80 },
+        strays: 8,
+      },
+    },
+  ],
 }

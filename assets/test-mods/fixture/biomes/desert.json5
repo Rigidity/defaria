@@ -8,4 +8,10 @@
     depth: 6,
   },
   land: { height: -4, hills: 0.3, rugged: 0, plateaus: 3 },
+  features: [
+    // Dead bushes here and there on the sand, and no trees.
+    { feature: "dead_bush", placement: { type: "surface", chance: 0.015 } },
+    // More iron, near the top.
+    { feature: "iron_ore", placement: { type: "depth", depth: [4, 20], cell: 16, count: 3 } },
+  ],
 }

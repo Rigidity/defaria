@@ -1,0 +1,2 @@
+// A fern, which the varied planet's wetlands place on their loam.
+{ type: "block", block: "fern" }

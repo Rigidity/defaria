@@ -39,7 +39,9 @@ pub enum Part {
 pub struct Tree {
     /// The bottom of the trunk: the voxel just above the ground.
     pub root: IVec3,
-    /// Which of the planet's trees it is: where it is in `trees.grow`.
+    /// Which of the planet's trees it is: where it is in the `grow` of
+    /// its forests (counted on through the planet's and its biomes'
+    /// forests, once the terrain has them).
     pub kind: usize,
     /// Its blocks, by world position: the trunk's once, and leaves once
     /// unless its form puts two layers in one place.
