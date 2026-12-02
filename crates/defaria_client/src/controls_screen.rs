@@ -257,7 +257,9 @@ fn reset_all(
 ) {
     if is_left_click(&click, &rebinding) {
         rebinding.waiting = None;
-        settings.0.bindings.reset_all();
+        if settings.0.bindings != Bindings::default() {
+            settings.0.bindings.reset_all();
+        }
     }
 }
 
@@ -322,7 +324,7 @@ fn take_the_next_press(
         }
         (None, None) => return,
     };
-    if let Some(refusal) = binding.refusal() {
+    if let Some(refusal) = binding.refusal_for(action) {
         rebinding.refused = Some(refusal);
         return;
     }

@@ -228,6 +228,17 @@ impl Binding {
         pair.into_iter().flatten()
     }
 
+    /// Why `action` can't be bound to it, if it can't: see
+    /// [`Binding::refusal`]; and left click doesn't pause, since it works
+    /// the menus (the pause menu could never be used, nor the Controls
+    /// screen reached to put it back).
+    pub fn refusal_for(self, action: Action) -> Option<&'static str> {
+        if action == Action::Pause && self == Binding::Mouse(MouseButton::Left) {
+            return Some("Left click works the menus, so it can't pause.");
+        }
+        self.refusal()
+    }
+
     /// Why it can't be bound, if it can't: a function key (F1 and up)
     /// is for developer tools; Enter is the chat line's and text
     /// fields'; a key with no name couldn't be saved.
@@ -301,7 +312,16 @@ impl Binding {
     pub fn parse(name: &str) -> Result<Self, String> {
         let mut characters = name.chars();
         if let (Some(character), None) = (characters.next(), characters.next()) {
-            return Ok(Binding::Typed(character));
+            // A letter or digit is its key, whatever case: an upper-case
+            // letter typed would take Shift.
+            let key = if character.is_ascii_alphabetic() {
+                format!("Key{}", character.to_ascii_uppercase())
+            } else if character.is_ascii_digit() {
+                format!("Digit{character}")
+            } else {
+                return Ok(Binding::Typed(character));
+            };
+            return Binding::parse(&key);
         }
         let mouse = match name {
             "MouseLeft" => Some(MouseButton::Left),
@@ -379,7 +399,7 @@ impl Bindings {
     /// What can't be bound isn't (see [`Binding::refusal`]).
     pub fn set(&mut self, action: Action, binding: Binding) {
         let binding = binding.canonical();
-        if binding.refusal().is_some() {
+        if binding.refusal_for(action).is_some() {
             return;
         }
         if binding == action.default_binding() {
@@ -442,10 +462,15 @@ mod tests {
             Binding::Mouse(MouseButton::Other(7)),
             Binding::Typed('/'),
             Binding::Typed('é'),
+            Binding::Typed(';'),
         ] {
             assert_eq!(Binding::parse(&binding.name()), Ok(binding));
         }
         assert!(Binding::parse("KeyWW").is_err());
+        // A letter or digit is its key, in either case.
+        assert_eq!(Binding::parse("V"), Ok(Binding::Key(KeyCode::KeyV)));
+        assert_eq!(Binding::parse("v"), Ok(Binding::Key(KeyCode::KeyV)));
+        assert_eq!(Binding::parse("4"), Ok(Binding::Key(KeyCode::Digit4)));
         assert!(Binding::parse("").is_err());
         let bindings = Bindings::default();
         for action in Action::ALL {
@@ -466,6 +491,9 @@ mod tests {
         assert!(bindings.is_default(Action::Sneak));
         bindings.set(Action::Jump, Binding::Key(KeyCode::F5));
         assert!(bindings.is_default(Action::Jump));
+        // Left click never pauses; other actions may have it.
+        bindings.set(Action::Pause, Binding::Mouse(MouseButton::Left));
+        assert!(bindings.is_default(Action::Pause));
         bindings.set(Action::Jump, Binding::Key(KeyCode::KeyE));
         assert_eq!(bindings.get(Action::Jump), Binding::Key(KeyCode::KeyE));
         assert_eq!(bindings.conflicts(Action::Jump), [Action::Inventory]);

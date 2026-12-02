@@ -470,7 +470,9 @@ quickly: fly), `sneak`, `sprint`, `noclip`, `mine`, `use`, `drop`,
 `inventory`, `recipe_book`, `quests`, `journal`, `chat`, `command`,
 `game_mode`, `pause` and `hotbar_1` to `hotbar_9`
 (`defaria_core::settings::bindings`). An unknown action or key is an
-error, as above; a function key or an action's default isn't kept.
+error, as above; a function key, Enter, left click for `pause` or an
+action's default isn't kept. A single letter or digit is that key
+(`"V"` is `KeyV`); any other character is whichever key types it.
 
 The distances apply to single player, from the next world entered; a
 dedicated server sets its own (`--radius` and `--simulation`), and
