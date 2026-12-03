@@ -136,6 +136,15 @@ pub struct Joining {
     pub in_process: bool,
 }
 
+/// What a client was last told is loaded around it: the fields of
+/// [`ServerMessage::Loaded`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LoadedWord {
+    around: IVec3,
+    complete: crate::streaming::Complete,
+    far: bool,
+}
+
 /// A player's connection to its client, and what the client has been sent.
 #[derive(Component)]
 pub struct Connection {
@@ -157,7 +166,11 @@ pub struct Connection {
     /// What the client was last told of how far out it has everything
     /// (see [`ServerMessage::Loaded`]), and whether that may have changed
     /// since: chunks were sent or dropped, or the player moved.
-    loaded: Option<(IVec3, f32, bool)>,
+    loaded: Option<LoadedWord>,
+    /// Chunks sent before where the land around them was known: whether
+    /// they're under it is still to say (see
+    /// [`ServerMessage::UnderTheLand`]).
+    land_unknown: HashSet<IVec3>,
     loaded_stale: bool,
     /// The chunk the player's range was last worked out around.
     center: Option<IVec3>,
@@ -186,6 +199,7 @@ impl Connection {
             machine: None,
             settled: None,
             loaded: None,
+            land_unknown: HashSet::new(),
             loaded_stale: true,
             center: None,
             waiting: Vec::new(),
@@ -632,6 +646,7 @@ fn send_chunks(
         connection.loaded_stale |= moved || streamed.banded();
         for coord in dropped {
             connection.loaded_stale = true;
+            connection.land_unknown.remove(&coord);
             if connection.sent.remove(&coord) {
                 send(connection, ServerMessage::Unload(ChunkCoord(coord)));
             }
@@ -687,14 +702,37 @@ fn send_chunks(
             connection.sent.insert(coord);
             connection.loaded_stale = true;
             fresh.insert(coord);
+            let under_the_land = streamed.under_the_land(coord);
+            if under_the_land.is_none() {
+                connection.land_unknown.insert(coord);
+            }
             send(
                 connection,
                 ServerMessage::Chunk {
                     coord: ChunkCoord(coord),
                     chunk: chunk.clone(),
                     light: light.clone(),
+                    under_the_land: under_the_land == Some(true),
                 },
             );
+        }
+        // Where the land is came in: chunks sent before it did may be
+        // under it.
+        if streamed.banded() {
+            let mut under = Vec::new();
+            connection
+                .land_unknown
+                .retain(|&coord| match streamed.under_the_land(coord) {
+                    None => true,
+                    Some(true) => {
+                        under.push(coord);
+                        false
+                    }
+                    Some(false) => false,
+                });
+            for coord in under {
+                send(connection, ServerMessage::UnderTheLand(ChunkCoord(coord)));
+            }
         }
         // Changed since they were sent.
         for (coord, chunk, light) in &changed {
@@ -913,17 +951,24 @@ pub(crate) fn send_status(
             .is_some_and(|center| far.is_none_or(|far| far.done_around(center.xz())));
         if let Some(center) = connection.center
             && (connection.loaded_stale
-                || connection.loaded.is_none_or(|(_, _, far)| far != far_done))
+                || connection
+                    .loaded
+                    .is_none_or(|loaded| loaded.far != far_done))
         {
             connection.loaded_stale = false;
             let sent = &connection.sent;
-            let radius = chunks.player_complete(settings.reach(), center, |c| sent.contains(&c));
-            let loaded = (center, radius, far_done);
+            let complete = chunks.player_complete(settings.reach(), center, |c| sent.contains(&c));
+            let loaded = LoadedWord {
+                around: center,
+                complete,
+                far: far_done,
+            };
             if connection.loaded != Some(loaded) {
                 connection.loaded = Some(loaded);
                 connection.send(ServerMessage::Loaded {
                     around: center,
-                    radius,
+                    radius: complete.all,
+                    land: complete.land,
                     far: far_done,
                 });
             }
@@ -1125,6 +1170,75 @@ mod tests {
             .filter(|&c| map.get(ChunkCoord(c)).is_some() && !sent.contains(&c))
             .collect();
         assert!(missing.is_empty(), "never sent: {missing:?}");
+    }
+
+    /// A joining player's client is told which chunks are under the land:
+    /// on the chunk, or once the land around it is known if it came first
+    /// (the box loads before the land's bands do). Once it's settled, the
+    /// chunks told so are exactly those under the land.
+    #[test]
+    fn clients_are_told_which_chunks_are_under_the_land() {
+        use crate::streaming::Chunks;
+        use defaria_core::streaming::StreamingSettings;
+        let settings = StreamingSettings {
+            radius: 2,
+            above: 1,
+            below: 4,
+            surface: 4,
+            ..default()
+        };
+        let mut app = world_app(fixture().clone())
+            .plugins((
+                ServerNetPlugin,
+                BlockEntityPlugin,
+                InventoryPlugin,
+                HotbarPlugin,
+                GameModePlugin,
+                MiningPlugin,
+                UseActionPlugin,
+            ))
+            .resource(settings)
+            .build();
+        let (mut client, server) = link();
+        app.world_mut().resource_mut::<Incoming>().0.push(Joining {
+            id: PlayerId([1; 32]),
+            name: "Tester".into(),
+            link: server,
+            in_process: false,
+        });
+        let sent = until(&mut app, &mut client, |message| {
+            matches!(message, ServerMessage::Settled(Some(_)))
+        });
+        let mut chunks = HashSet::new();
+        let mut told = HashSet::new();
+        let mut later = 0;
+        for message in &sent {
+            match message {
+                ServerMessage::Chunk {
+                    coord,
+                    under_the_land,
+                    ..
+                } => {
+                    chunks.insert(coord.0);
+                    if *under_the_land {
+                        told.insert(coord.0);
+                    }
+                }
+                ServerMessage::UnderTheLand(coord) => {
+                    assert!(chunks.contains(&coord.0), "told before it came: {coord:?}");
+                    told.insert(coord.0);
+                    later += 1;
+                }
+                _ => {}
+            }
+        }
+        let streamed = app.world().resource::<Chunks>();
+        let under: HashSet<IVec3> = (chunks.iter().copied())
+            .filter(|&coord| streamed.under_the_land(coord) == Some(true))
+            .collect();
+        assert!(!under.is_empty(), "the box reaches under the land");
+        assert!(later > 0, "some came before the land around them was known");
+        assert_eq!(told, under);
     }
 
     /// Updates the app until the client is sent a message `done` says is

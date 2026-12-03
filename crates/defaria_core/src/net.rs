@@ -163,6 +163,9 @@ pub enum ServerMessage {
         coord: ChunkCoord,
         chunk: Chunk,
         light: ChunkLight,
+        /// Under the land of its column and those around it, loaded only
+        /// in the box around the player: out of sight from above the land.
+        under_the_land: bool,
     },
     /// A chunk's blocks or fluid changed visibly.
     ChunkChanged { coord: ChunkCoord, chunk: Chunk },
@@ -171,6 +174,10 @@ pub enum ServerMessage {
         coord: ChunkCoord,
         light: ChunkLight,
     },
+    /// A chunk sent before where the land around it was known turns out
+    /// to be under the land (see [`ServerMessage::Chunk`]'s
+    /// `under_the_land`).
+    UnderTheLand(ChunkCoord),
     /// A chunk left the client's range.
     Unload(ChunkCoord),
     /// A column of tiles of distant land in the client's range (see
@@ -214,10 +221,13 @@ pub enum ServerMessage {
     /// client has everything in its range, in chunks sideways: every chunk
     /// column nearer than `radius` to `around`'s has all its chunks, and
     /// whether the distant land is all sent too (`far`, always with none).
-    /// Sent as that changes, after the chunks; the fog follows it.
+    /// `land` is as far as it has the land, leaving out the box around the
+    /// player under it, which can't be seen from above. Sent as that
+    /// changes, after the chunks; the fog follows it.
     Loaded {
         around: IVec3,
         radius: f32,
+        land: f32,
         far: bool,
     },
     /// The server has acted on the use that carried this edit and the
@@ -321,6 +331,7 @@ impl ServerMessage {
             ServerMessage::Chunk { .. }
                 | ServerMessage::ChunkChanged { .. }
                 | ServerMessage::LightChanged { .. }
+                | ServerMessage::UnderTheLand(_)
                 | ServerMessage::Unload(_)
                 | ServerMessage::Settled(_)
                 | ServerMessage::Loaded { .. }
@@ -749,6 +760,7 @@ mod tests {
             coord: ChunkCoord(IVec3::ZERO),
             chunk: Chunk::default(),
             light: ChunkLight::default(),
+            under_the_land: false,
         };
         let weight = chunk.weight();
         assert!(weight > 0);
@@ -848,6 +860,7 @@ mod tests {
                 coord: ChunkCoord(IVec3::new(-3, 2, 7)),
                 chunk: chunk.clone(),
                 light: ChunkLight::default(),
+                under_the_land: true,
             },
             ServerMessage::ChunkChanged {
                 coord: ChunkCoord(IVec3::ZERO),
@@ -971,6 +984,7 @@ mod tests {
             coord: ChunkCoord(IVec3::ZERO),
             chunk: Chunk::default(),
             light: ChunkLight::default(),
+            under_the_land: false,
         };
         assert!(encode(&air).len() < 32, "{} bytes", encode(&air).len());
         assert!(decode::<ServerMessage>(&[255, 255, 255]).is_err());
