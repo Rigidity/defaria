@@ -322,9 +322,8 @@ fn sinking_into_the_ground_the_fog_narrows_smoothly() {
     let scales = run_checking(&mut app, &script);
     let fog = *app.world().resource::<ChunkFog>();
     assert_eq!(fog.under, 1.0);
-    // Every frame at least as far as the fog would reach with the narrow box.
-    let least = scales.iter().copied().fold(1.0, f32::min);
-    assert!(least > 0.9, "it snapped in to {least}: {scales:?}");
+    // It narrows by its shape, not by snapping in.
+    assert_stays_open(&scales);
     assert_eq!(*scales.last().unwrap(), 1.0);
     assert_eq!(fog.boxed, settings.underground as f32, "{fog:?}");
 }
