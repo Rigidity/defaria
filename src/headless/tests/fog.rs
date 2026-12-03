@@ -223,11 +223,14 @@ fn the_fog_stays_open_bobbing_across_a_chunk_top() {
     });
     run_more(&mut app, "camera 8.5 47 8.5 0 0\nsettle\n");
     let mut script = String::new();
-    for step in 0..48 {
-        let x = 8.5 + 2.0 * step as f32;
+    // At about a flying player's speed, so the land keeps up as it would
+    // (the chunks load on other threads, at their own pace however fast
+    // the frames go): its edge trailing would close the fog too.
+    for step in 0..64 {
+        let x = 8.5 + 1.0 * step as f32;
         // Either side of the top of chunk level 2, at y 48.
         let y = if step % 2 == 0 { 49.0 } else { 47.0 };
-        script.push_str(&format!("camera {x} {y} 8.5 0 0\nwait 2\n"));
+        script.push_str(&format!("camera {x} {y} 8.5 0 0\nwait 4\n"));
     }
     let scales = run_checking(&mut app, &script);
     assert_stays_open(&scales);
