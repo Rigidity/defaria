@@ -11,6 +11,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 
+use super::caves::Caves;
 use crate::light::surface::SurfaceTracker;
 use defaria_core::world::CHUNK_SIZE;
 
@@ -30,6 +31,8 @@ pub(super) struct Bands {
     /// Known columns whose land moved again while their band was being
     /// worked out again: asked once more when that's done.
     dirty: HashSet<IVec2>,
+    /// What's under the land beside what the sky lights, loaded with it.
+    pub caves: Caves,
 }
 
 impl Bands {
@@ -52,6 +55,23 @@ impl Bands {
             }
         }
         Some(levels)
+    }
+
+    /// Works out again which chunks under the land are caves the sky
+    /// lights (see `caves`), if that or the land changed (`land_moved`),
+    /// and says whether they changed.
+    pub fn find_caves(&mut self, land_moved: bool) -> bool {
+        let mut caves = std::mem::take(&mut self.caves);
+        let levels = |column| self.levels(column).flatten().map(|(low, _)| low);
+        let changed = caves.find(land_moved, levels);
+        self.caves = caves;
+        changed
+    }
+
+    /// Whether `chunk` is in (or around) a cave under the land the sky
+    /// lights.
+    pub fn cave(&self, chunk: IVec3) -> bool {
+        self.caves.contains(chunk)
     }
 
     /// Whether `column` and those around it have their bands known.

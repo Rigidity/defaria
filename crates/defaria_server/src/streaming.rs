@@ -46,6 +46,7 @@
 //! they keep for them elsewhere, such as the fluid a network's pipes hold.
 
 mod bands;
+pub mod caves;
 pub mod underground;
 
 use std::sync::Arc;
@@ -104,7 +105,11 @@ impl Plugin for StreamingPlugin {
                 // After edits and meshing, so this frame's edits are marked
                 // before their chunks can unload.
                 (
-                    (plan_chunks.in_set(PlanChunks), plan_saves)
+                    (
+                        caves::see_the_sky_in_chunks,
+                        plan_chunks.in_set(PlanChunks),
+                        plan_saves,
+                    )
                         .chain()
                         .before(BeforeChunkSave),
                     (
@@ -321,7 +326,7 @@ fn reaches(reach: Reach, center: IVec3, chunk: IVec3, extra: i32, bands: &Bands)
         return false;
     }
     match bands.levels(chunk.xz()) {
-        Some(Some((low, high))) => (low..=high + extra).contains(&chunk.y),
+        Some(Some((low, high))) => (low..=high + extra).contains(&chunk.y) || bands.cave(chunk),
         _ => false,
     }
 }
@@ -357,6 +362,12 @@ fn window(reach: Reach, center: IVec3, bands: &Bands) -> Vec<IVec3> {
         if let Some(Some((low, high))) = bands.levels(column) {
             chunks.extend((low..=high).map(|y| IVec3::new(column.x, y, column.y)));
         }
+    }
+    if reach.surface > 0 {
+        chunks.extend(bands.caves.iter().filter(|&cave| {
+            within(cave.xz() - center.xz(), reach.surface)
+                && bands.levels(cave.xz()).flatten().is_some()
+        }));
     }
     chunks
 }
@@ -771,6 +782,8 @@ fn plan_chunks(
     centers.dedup();
     let chunks = &mut *chunks;
     let banded = chunks.bands.collect();
+    // The caves the sky lights under the land go with it.
+    let banded = chunks.bands.find_caves(banded) || banded;
     // Where the land moved (built up or dug down), its bands are asked
     // again.
     if let Some(source) = &source {
