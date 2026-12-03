@@ -11,6 +11,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 
+use super::caves::Caves;
 use crate::light::surface::SurfaceTracker;
 use defaria_core::world::CHUNK_SIZE;
 
@@ -30,6 +31,11 @@ pub(super) struct Bands {
     /// Known columns whose land moved again while their band was being
     /// worked out again: asked once more when that's done.
     dirty: HashSet<IVec2>,
+    /// What's under the land beside what the sky lights, loaded with it.
+    pub caves: Caves,
+    /// Columns whose band came in, changed or was forgotten since the
+    /// caves were last looked at.
+    moved: Vec<IVec2>,
 }
 
 impl Bands {
@@ -52,6 +58,49 @@ impl Bands {
             }
         }
         Some(levels)
+    }
+
+    /// Takes in which loaded chunks have sky light in them, or none
+    /// (unloaded), for the caves the sky lights (see `caves`).
+    pub fn light(&mut self, chunks: impl IntoIterator<Item = (IVec3, bool)>) {
+        let mut caves = std::mem::take(&mut self.caves);
+        {
+            let mut under = self.under();
+            for (chunk, lit) in chunks {
+                caves.light(chunk, lit, &mut under);
+            }
+        }
+        self.caves = caves;
+    }
+
+    /// Looks again at the caves the sky lights near where the land moved
+    /// (bands came in, changed or were forgotten) since this was last
+    /// done, and says whether any chunk was taken in or let go since.
+    pub fn find_caves(&mut self) -> bool {
+        let moved = std::mem::take(&mut self.moved);
+        let mut caves = std::mem::take(&mut self.caves);
+        caves.land_moved(moved, &mut self.under());
+        let changed = caves.take_changed();
+        self.caves = caves;
+        changed
+    }
+
+    /// Whether a chunk is under its column's land, as far as it's known,
+    /// remembering each column's.
+    fn under(&self) -> impl FnMut(IVec3) -> bool + '_ {
+        let mut lows: HashMap<IVec2, Option<i32>> = HashMap::default();
+        move |chunk: IVec3| {
+            let low = *lows
+                .entry(chunk.xz())
+                .or_insert_with(|| self.levels(chunk.xz()).flatten().map(|(low, _)| low));
+            low.is_some_and(|low| chunk.y < low)
+        }
+    }
+
+    /// Whether `chunk` is in (or around) a cave under the land the sky
+    /// lights.
+    pub fn cave(&self, chunk: IVec3) -> bool {
+        self.caves.contains(chunk)
     }
 
     /// Whether `column` and those around it have their bands known.
@@ -137,7 +186,10 @@ impl Bands {
         };
         for (column, band) in done {
             let before = self.known.insert(column, band);
-            any |= before.map(chunks) != Some(chunks(band));
+            if before.map(chunks) != Some(chunks(band)) {
+                self.moved.push(column);
+                any = true;
+            }
         }
         any
     }
@@ -154,9 +206,24 @@ impl Bands {
     /// no; they're asked for again if they're wanted again, as they may
     /// have changed.
     pub fn forget(&mut self, keep: impl Fn(IVec2) -> bool) {
-        self.known.retain(|&column, _| keep(column));
+        let moved = &mut self.moved;
+        self.known.retain(|&column, _| {
+            let kept = keep(column);
+            if !kept {
+                moved.push(column);
+            }
+            kept
+        });
         self.tasks.retain(|&column, _| keep(column));
         self.dirty.retain(|&column| keep(column));
+    }
+
+    /// Takes `band` as known for `column`, without working it out: for
+    /// tests.
+    #[cfg(test)]
+    pub fn know(&mut self, column: IVec2, band: Band) {
+        self.known.insert(column, band);
+        self.moved.push(column);
     }
 
     /// Blocks until the bands being worked out are done: for tests.
