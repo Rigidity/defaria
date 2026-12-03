@@ -364,10 +364,9 @@ fn window(reach: Reach, center: IVec3, bands: &Bands) -> Vec<IVec3> {
         }
     }
     if reach.surface > 0 {
-        chunks.extend(bands.caves.iter().filter(|&cave| {
-            within(cave.xz() - center.xz(), reach.surface)
-                && bands.levels(cave.xz()).flatten().is_some()
-        }));
+        chunks.extend(
+            (bands.caves.iter()).filter(|&cave| within(cave.xz() - center.xz(), reach.surface)),
+        );
     }
     chunks
 }
@@ -782,8 +781,6 @@ fn plan_chunks(
     centers.dedup();
     let chunks = &mut *chunks;
     let banded = chunks.bands.collect();
-    // The caves the sky lights under the land go with it.
-    let banded = chunks.bands.find_caves(banded) || banded;
     // Where the land moved (built up or dug down), its bands are asked
     // again.
     if let Some(source) = &source {
@@ -804,6 +801,9 @@ fn plan_chunks(
             })
         });
     }
+    // The caves the sky lights under the land go with it, as it's known
+    // and forgotten.
+    let banded = chunks.bands.find_caves() || banded;
     chunks.banded = banded;
     // The columns of land around each loader, and the ones next to them
     // (diagonally too, so two more out on the circle), nearest first:
@@ -1947,6 +1947,44 @@ mod tests {
     /// Deep under the land, the box around a loader is under the land and
     /// the ground isn't; a chunk of the box missing limits how far out the
     /// box is all there, but not the land.
+    /// The caves the sky lights under the land load with a player's land,
+    /// as far out as it goes and no further, and not with a loader that
+    /// loads no land.
+    #[test]
+    fn caves_load_with_the_land_and_only_as_far() {
+        let mut bands = Bands::default();
+        // The land at y 0 to 16 west of x 160, and 64 to 80 east of it.
+        for x in -2..=16 {
+            for z in -4..=4 {
+                let band = if x < 10 { (0, 16) } else { (64, 80) };
+                bands.know(IVec2::new(x, z), Some(band));
+            }
+        }
+        // Lit, at the hill's foot: its band reaches in under the hill.
+        let edge = IVec3::new(10, 1, 0);
+        bands.light([(edge, true)]);
+        assert!(bands.find_caves());
+        let cave = IVec3::new(12, 1, 0);
+        assert!(bands.cave(cave));
+        let reach = |surface| Reach {
+            surface,
+            ..StreamingSettings::default().reach()
+        };
+        let center = IVec3::ZERO;
+        assert!(reaches(reach(12), center, cave, 0, &bands));
+        assert!(window(reach(12), center, &bands).contains(&cave));
+        assert!(!reaches(reach(11), center, cave, 0, &bands));
+        assert!(reaches(reach(11), center, cave, 1, &bands), "with a margin");
+        assert!(!window(reach(11), center, &bands).contains(&cave));
+        assert!(window(reach(11), center, &bands).contains(&(cave - IVec3::X)));
+        assert!(!reaches(reach(0), center, cave, 0, &bands));
+        assert!(!window(reach(0), center, &bands).contains(&cave));
+        // Unloaded, it goes.
+        bands.light([(edge, false)]);
+        assert!(bands.find_caves());
+        assert!(!reaches(reach(12), center, cave, 0, &bands));
+    }
+
     #[test]
     fn the_box_under_the_land_isnt_the_land() {
         let app = surface_app(Vec3::new(8.0, -30.5 * 16.0, 8.0));

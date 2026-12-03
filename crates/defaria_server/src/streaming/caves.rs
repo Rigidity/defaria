@@ -39,73 +39,119 @@ pub const CAVE_DEPTH: i32 = 4;
 pub const CAVE_REACH: i32 = 2;
 
 /// The chunks under the land beside what the sky lights, from what's
-/// loaded.
+/// loaded, kept up to date a chunk at a time: a chunk's light changing
+/// looks at it alone, and the land moving at the lit chunks near it.
 #[derive(Default)]
 pub(super) struct Caves {
-    /// The loaded chunks with sky light in them.
-    lit: HashSet<IVec3>,
-    /// The chunks under the land to load with it.
-    chunks: HashSet<IVec3>,
-    /// `lit` changed since `chunks` was worked out.
-    dirty: bool,
+    /// The loaded chunks with sky light in them, by column.
+    lit: HashMap<IVec2, HashSet<i32>>,
+    /// The lit edges of caves, each with the chunks it takes in.
+    edges: HashMap<IVec3, Vec<IVec3>>,
+    /// The chunks taken in, each with how many edges take it in.
+    chunks: HashMap<IVec3, u32>,
+    /// A chunk was taken in or let go since [`Self::take_changed`].
+    changed: bool,
 }
 
 impl Caves {
     /// Whether `chunk` is under the land and loaded with it.
     pub fn contains(&self, chunk: IVec3) -> bool {
-        self.chunks.contains(&chunk)
+        self.chunks.contains_key(&chunk)
     }
 
     /// The chunks under the land loaded with it, in no order.
     pub fn iter(&self) -> impl Iterator<Item = IVec3> + '_ {
-        self.chunks.iter().copied()
+        self.chunks.keys().copied()
     }
 
-    /// Takes in whether a loaded chunk has sky light in it.
-    fn light(&mut self, chunk: IVec3, lit: bool) {
-        self.dirty |= match lit {
-            true => self.lit.insert(chunk),
-            false => self.lit.remove(&chunk),
-        };
+    /// Whether a chunk was taken in or let go since this was last asked.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
     }
 
-    /// Works the chunks out again if what's lit changed, or `land_moved`
-    /// (the bands), given each column's `low` level (the lowest of its
-    /// land, as `bands::Bands::levels` says, if known). Says whether they
-    /// changed.
-    pub fn find(&mut self, land_moved: bool, low: impl Fn(IVec2) -> Option<i32>) -> bool {
-        if !self.dirty && !land_moved {
-            return false;
-        }
-        self.dirty = false;
-        let mut lows: HashMap<IVec2, Option<i32>> = HashMap::default();
-        let mut under = |chunk: IVec3| {
-            let low = *lows.entry(chunk.xz()).or_insert_with(|| low(chunk.xz()));
-            low.is_some_and(|low| chunk.y < low)
+    /// Takes in whether a loaded chunk has sky light in it, given whether
+    /// a chunk is `under` the land (as far as the land is known), and
+    /// looks again at whether it's a cave's lit edge.
+    pub fn light(&mut self, chunk: IVec3, lit: bool, under: &mut impl FnMut(IVec3) -> bool) {
+        let column = self.lit.entry(chunk.xz()).or_default();
+        let was = match lit {
+            true => !column.insert(chunk.y),
+            false => column.remove(&chunk.y),
         };
-        let reach = -CAVE_REACH..=CAVE_REACH;
-        let mut cube = Vec::new();
-        for x in reach.clone() {
-            for y in reach.clone() {
-                cube.extend(reach.clone().map(|z| IVec3::new(x, y, z)));
-            }
+        if column.is_empty() {
+            self.lit.remove(&chunk.xz());
         }
-        let mut chunks = HashSet::new();
-        for &lit in &self.lit {
-            if !ChunkCoord(lit).neighbours().any(|n| under(n.0)) {
-                continue;
-            }
-            for &offset in &cube {
-                let chunk = lit + offset;
-                // Under the land, and no more than the depth.
-                if under(chunk) && !under(chunk + IVec3::Y * CAVE_DEPTH) {
-                    chunks.insert(chunk);
+        if was != lit {
+            self.look_at(chunk, lit, under);
+        }
+    }
+
+    /// Looks again at the lit chunks near `columns`, whose land moved
+    /// (or was forgotten): which chunks are under the land there changed.
+    pub fn land_moved(
+        &mut self,
+        columns: impl IntoIterator<Item = IVec2>,
+        under: &mut impl FnMut(IVec3) -> bool,
+    ) {
+        // A chunk's being under the land goes by the columns around it,
+        // and an edge by the chunks around it and those within the reach.
+        let near = CAVE_REACH + 2;
+        let mut lit = HashSet::new();
+        for column in columns {
+            for dx in -near..=near {
+                for dz in -near..=near {
+                    let at = column + IVec2::new(dx, dz);
+                    if let Some(ys) = self.lit.get(&at) {
+                        lit.extend(ys.iter().map(|&y| IVec3::new(at.x, y, at.y)));
+                    }
                 }
             }
         }
-        let changed = chunks != self.chunks;
-        self.chunks = chunks;
-        changed
+        for chunk in lit {
+            self.look_at(chunk, true, under);
+        }
+    }
+
+    /// Works out whether `chunk` (lit or not) is a cave's lit edge, and
+    /// what it takes in.
+    fn look_at(&mut self, chunk: IVec3, lit: bool, under: &mut impl FnMut(IVec3) -> bool) {
+        let edge = lit && ChunkCoord(chunk).neighbours().any(|n| under(n.0));
+        let taken = match edge {
+            true => {
+                let reach = -CAVE_REACH..=CAVE_REACH;
+                let mut taken = Vec::new();
+                for x in reach.clone() {
+                    for y in reach.clone() {
+                        for z in reach.clone() {
+                            let at = chunk + IVec3::new(x, y, z);
+                            // Under the land, and no more than the depth.
+                            if under(at) && !under(at + IVec3::Y * CAVE_DEPTH) {
+                                taken.push(at);
+                            }
+                        }
+                    }
+                }
+                taken
+            }
+            false => Vec::new(),
+        };
+        let before = match taken.is_empty() {
+            true => self.edges.remove(&chunk),
+            false => self.edges.insert(chunk, taken.clone()),
+        };
+        for at in before.unwrap_or_default() {
+            let count = self.chunks.get_mut(&at).expect("counted");
+            *count -= 1;
+            if *count == 0 {
+                self.chunks.remove(&at);
+                self.changed = true;
+            }
+        }
+        for at in taken {
+            let count = self.chunks.entry(at).or_insert(0);
+            self.changed |= *count == 0;
+            *count += 1;
+        }
     }
 }
 
@@ -123,13 +169,12 @@ pub(super) fn see_the_sky_in_chunks(
     mut unloaded: MessageReader<ChunkUnloaded>,
     mut chunks: ResMut<Chunks>,
 ) {
-    let caves = &mut chunks.bands.caves;
-    for ChunkUnloaded(coord) in unloaded.read() {
-        caves.light(coord.0, false);
-    }
-    for (coord, light) in &changed {
-        caves.light(coord.0, sky_lit(light));
-    }
+    let lights = (unloaded.read().map(|ChunkUnloaded(coord)| (coord.0, false))).chain(
+        changed
+            .iter()
+            .map(|(coord, light)| (coord.0, sky_lit(light))),
+    );
+    chunks.bands.light(lights);
 }
 
 #[cfg(test)]
@@ -150,47 +195,98 @@ mod tests {
         assert!(sky_lit(&light));
     }
 
+    /// The loaded chunks' light is followed as it changes, and an unloaded
+    /// chunk isn't lit any more.
+    #[test]
+    fn the_light_of_loaded_chunks_is_followed() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Chunks>()
+            .add_message::<ChunkUnloaded>()
+            .add_systems(Update, see_the_sky_in_chunks);
+        let lit = |app: &App, chunk: IVec3| {
+            let caves = &app.world().resource::<Chunks>().bands.caves;
+            caves
+                .lit
+                .get(&chunk.xz())
+                .is_some_and(|ys| ys.contains(&chunk.y))
+        };
+        let chunk = IVec3::new(1, 2, 3);
+        let entity = app
+            .world_mut()
+            .spawn((ChunkCoord(chunk), ChunkLight::uniform(sky(0))))
+            .id();
+        app.update();
+        assert!(!lit(&app, chunk));
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(ChunkLight::uniform(sky(15)));
+        app.update();
+        assert!(lit(&app, chunk));
+        app.world_mut().despawn(entity);
+        app.world_mut()
+            .write_message(ChunkUnloaded(ChunkCoord(chunk)));
+        app.update();
+        assert!(!lit(&app, chunk));
+    }
+
+    /// Whether a chunk is under the land, where the land starts at level
+    /// 0 in columns x < 2 and at level 4 beyond (`hill`), or nowhere known.
+    fn under(hill: bool) -> impl FnMut(IVec3) -> bool {
+        move |chunk: IVec3| hill && chunk.y < if chunk.x < 2 { 0 } else { 4 }
+    }
+
     /// A lit chunk beside the rock under the land takes in what's under
     /// it within the reach, no deeper than `CAVE_DEPTH`; one in the land
-    /// takes in nothing; going dark, it lets it go.
+    /// takes in nothing; going dark (or unloading), it lets it go.
     #[test]
     fn a_lit_chunk_beside_the_rock_under_the_land_takes_it_in() {
         let mut caves = Caves::default();
-        // The land from level 0 up in columns x < 2, from level 4 beyond:
-        // a hill, its foot's band reaching in under it.
-        let low = |column: IVec2| Some(if column.x < 2 { 0 } else { 4 });
+        let under = &mut under(true);
         // In the land, with the land all around: nothing.
-        caves.light(IVec3::new(0, 1, 0), true);
-        assert!(!caves.find(false, low));
+        caves.light(IVec3::new(0, 1, 0), true, under);
+        assert!(!caves.take_changed());
         assert_eq!(caves.iter().count(), 0);
-        // In the hill's foot, beside the rock under the hill.
+        // In the hill's foot (its band reaching in under the hill),
+        // beside the rock under the hill.
         let tunnel = IVec3::new(1, 2, 0);
-        caves.light(tunnel, true);
-        assert!(caves.find(false, low));
+        caves.light(tunnel, true, under);
+        assert!(caves.take_changed());
         assert!(caves.contains(IVec3::new(2, 2, 0)));
         assert!(caves.contains(IVec3::new(3, 0, 2)), "two further");
         assert!(!caves.contains(IVec3::new(4, 2, 0)));
         assert!(!caves.contains(IVec3::new(1, 2, 0)), "the band has it");
         assert!(!caves.contains(IVec3::new(2, 4, 0)), "the land");
-        // Nothing changed: nothing to do.
-        assert!(!caves.find(false, low));
+        // Told again: nothing changes.
+        caves.light(tunnel, true, under);
+        assert!(!caves.take_changed());
         // A shaft straight down goes as deep as the depth, no further.
         for y in -1..=1 {
-            caves.light(IVec3::new(2, y, 0), true);
+            caves.light(IVec3::new(2, y, 0), true, under);
         }
-        caves.find(false, low);
         assert!(caves.contains(IVec3::new(2, 0, 0)));
         assert!(!caves.contains(IVec3::new(2, -1, 0)));
-        // A column whose land isn't known takes in nothing.
-        assert!(caves.find(true, |_| None));
+        // Where the land is forgotten, nothing's under it: all goes; known
+        // again, it comes back.
+        caves.take_changed();
+        caves.land_moved([IVec2::new(1, 0)], &mut under_nothing());
+        assert!(caves.take_changed());
         assert_eq!(caves.iter().count(), 0);
-        // Dark again (or unloaded), it goes.
-        caves.find(true, low);
-        caves.light(tunnel, false);
+        caves.land_moved([IVec2::new(1, 0)], under);
+        assert!(caves.contains(IVec3::new(2, 2, 0)));
+        // Dark again (or unloaded), it goes, though another edge's chunks
+        // overlapped it: each counts its own.
+        caves.light(tunnel, false, under);
+        assert!(caves.contains(IVec3::new(2, 0, 0)), "the shaft's still lit");
         for y in -1..=1 {
-            caves.light(IVec3::new(2, y, 0), false);
+            caves.light(IVec3::new(2, y, 0), false, under);
         }
-        assert!(caves.find(false, low));
+        assert!(caves.take_changed());
         assert_eq!(caves.iter().count(), 0);
+        assert!(caves.edges.is_empty());
+    }
+
+    fn under_nothing() -> impl FnMut(IVec3) -> bool {
+        under(false)
     }
 }
