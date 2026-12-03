@@ -5300,8 +5300,9 @@ them, so it costs only where caves open: about 5% more chunks around the
 base game's start.
 
 **What's wrong with it.** A cave is loaded only as far as two chunks past
-its light: a long straight tunnel still shows the sky through its far end
-from outside, a small spot of it. It's worked out from the light, so it
+its light: a long tunnel still shows the sky through its far end from
+outside, a small spot of it (a straight one, or one sloping on down, as
+generated tunnels do, even from near its mouth). It's worked out from the light, so it
 follows the light settling (a cave lit only after its chunks load is taken
 in when its light comes). And the chunks under the land are loaded whole,
 rock and all, a cube around each lit edge.
