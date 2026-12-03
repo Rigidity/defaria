@@ -5259,7 +5259,11 @@ under the sky for five seconds
 cave's mouth doesn't load and unload the ring between each time. Up and
 down it stays as it was. The server's `Loaded` says the box it was
 worked out for (`box_radius`); the client sizes the underground fog by
-it, and doesn't carry the word on one box over to another. The land's
+it, and keeps the narrow box's word (or the one before it, if better)
+while the wide one's catches up, so the fog narrows smoothly going under
+rather than snapping in. The rock under the land counts against the fog
+only once the eyes are all the way under (the fog no longer open up and
+down). The land's
 unload margin reaches sideways and up but not down, so a narrowed box's
 ring under the land goes rather than staying while the player is near.
 

@@ -4,7 +4,8 @@
 //! `streaming`), so underground the client's fog closes in to it. The box
 //! is [`StreamingSettings::radius`] wide under the sky, where the land is
 //! what's seen, and [`StreamingSettings::underground`] wide with the eyes
-//! underground (`light::underground`, the fog's own rule), so caves have
+//! underground (`light::underground`, the fog's own rule, at the player's
+//! eyes as they are), so caves have
 //! room to be seen across without every player loading that much rock all
 //! the time. It narrows again once the eyes have been under the sky for
 //! [`LINGER_SECONDS`], so walking in and out of a cave's mouth doesn't load
@@ -13,7 +14,7 @@
 use bevy::prelude::*;
 
 use super::ChunkLoader;
-use defaria_core::light::Underground;
+use defaria_core::{light::Underground, player::Eyes};
 
 #[cfg(doc)]
 use defaria_core::streaming::StreamingSettings;
@@ -57,10 +58,21 @@ fn time_players_loaders(
 fn follow_the_eyes(
     time: Res<Time>,
     underground: Underground,
-    mut loaders: Query<(&GlobalTransform, &mut ChunkLoader, &mut UnderTheSky)>,
+    players: Query<Eyes>,
+    mut loaders: Query<(
+        &GlobalTransform,
+        Option<&ChildOf>,
+        &mut ChunkLoader,
+        &mut UnderTheSky,
+    )>,
 ) {
-    for (transform, mut loader, mut under_the_sky) in &mut loaders {
-        let below = underground.at(transform.translation().floor().as_ivec3());
+    for (transform, parent, mut loader, mut under_the_sky) in &mut loaders {
+        // The player's eyes as they are (lower sneaking or swimming), as
+        // the client's fog goes by; else where the loader is.
+        let eyes = parent
+            .and_then(|parent| players.get(parent.parent()).ok())
+            .map_or(transform.translation(), |eyes| eyes.transform().translation);
+        let below = underground.at(eyes.floor().as_ivec3());
         under_the_sky.0 = match below {
             true => 0.0,
             false => under_the_sky.0 + time.delta_secs(),
