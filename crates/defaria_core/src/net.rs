@@ -222,12 +222,14 @@ pub enum ServerMessage {
     /// column nearer than `radius` to `around`'s has all its chunks, and
     /// whether the distant land is all sent too (`far`, always with none).
     /// `land` is as far as it has the land, leaving out the box around the
-    /// player under it, which can't be seen from above. Sent as that
-    /// changes, after the chunks; the fog follows it.
+    /// player under it, which can't be seen from above. `box_radius` is
+    /// how wide that box is (sideways, in chunks): wider underground. Sent
+    /// as that changes, after the chunks; the fog follows it.
     Loaded {
         around: IVec3,
         radius: f32,
         land: f32,
+        box_radius: i32,
         far: bool,
     },
     /// The server has acted on the use that carried this edit and the

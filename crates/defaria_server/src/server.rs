@@ -39,7 +39,7 @@ use defaria_core::{
     player::{Look, MovedByInputs, player},
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
-    streaming::{StreamingSettings, StreamingStatus},
+    streaming::{Reach, StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, Use, UseAction, UseStep},
     world::{Chunk, ChunkCoord, ChunkMap, Voxels},
 };
@@ -142,6 +142,7 @@ pub struct Joining {
 struct LoadedWord {
     around: IVec3,
     complete: crate::streaming::Complete,
+    box_radius: i32,
     far: bool,
 }
 
@@ -174,6 +175,9 @@ pub struct Connection {
     loaded_stale: bool,
     /// The chunk the player's range was last worked out around.
     center: Option<IVec3>,
+    /// What its loader reached then: wider underground (see
+    /// `streaming::underground`).
+    reach: Option<Reach>,
     /// Chunks in range held back while the network is behind with the
     /// client's chunks (its link's `Backlog`), nearest first.
     waiting: Vec<IVec3>,
@@ -202,6 +206,7 @@ impl Connection {
             land_unknown: HashSet::new(),
             loaded_stale: true,
             center: None,
+            reach: None,
             waiting: Vec::new(),
             paused: false,
             uses: default(),
@@ -613,20 +618,24 @@ fn send_chunks(
     >,
     added: Query<&ChunkCoord, Added<Chunk>>,
     mut unloaded: MessageReader<ChunkUnloaded>,
-    loaders: Query<(&GlobalTransform, &ChildOf), With<ChunkLoader>>,
+    loaders: Query<(&GlobalTransform, &ChildOf, &ChunkLoader)>,
     mut connections: Query<&mut Connection>,
 ) {
     let unloaded: Vec<IVec3> = unloaded.read().map(|unloaded| unloaded.0.0).collect();
     let added: Vec<IVec3> = added.iter().map(|coord| coord.0).collect();
-    let (reach, margin) = (settings.reach(), settings.unload_margin);
-    for (transform, parent) in &loaders {
+    let margin = settings.unload_margin;
+    for (transform, parent, loader) in &loaders {
         let Ok(mut connection) = connections.get_mut(parent.parent()) else {
             continue;
         };
         let connection = &mut *connection;
         let center = loader_chunk(transform);
-        let moved = connection.center != Some(center);
+        let reach = loader.reach_with(&settings);
+        // Moved, or its reach changed (wider underground): the whole range
+        // is worked out again.
+        let moved = connection.center != Some(center) || connection.reach != Some(reach);
         connection.center = Some(center);
+        connection.reach = Some(reach);
         let send = |connection: &mut Connection, message| connection.link.send(message);
         // Gone, or (once it's moved) out of range past the margin: dropped.
         let mut dropped: Vec<IVec3> = unloaded
@@ -957,10 +966,12 @@ pub(crate) fn send_status(
         {
             connection.loaded_stale = false;
             let sent = &connection.sent;
-            let complete = chunks.player_complete(settings.reach(), center, |c| sent.contains(&c));
+            let reach = connection.reach.unwrap_or_else(|| settings.reach());
+            let complete = chunks.player_complete(reach, center, |c| sent.contains(&c));
             let loaded = LoadedWord {
                 around: center,
                 complete,
+                box_radius: reach.radius,
                 far: far_done,
             };
             if connection.loaded != Some(loaded) {
@@ -969,6 +980,7 @@ pub(crate) fn send_status(
                     around: center,
                     radius: complete.all,
                     land: complete.land,
+                    box_radius: reach.radius,
                     far: far_done,
                 });
             }
@@ -1239,6 +1251,75 @@ mod tests {
         assert!(!under.is_empty(), "the box reaches under the land");
         assert!(later > 0, "some came before the land around them was known");
         assert_eq!(told, under);
+    }
+
+    /// A player's box widening in place (going underground) sends the ring
+    /// it takes in, though those chunks were loaded already for another
+    /// loader; narrowing drops them from the client again.
+    #[test]
+    fn a_box_widening_in_place_sends_its_ring() {
+        use crate::streaming::ChunkLoader;
+        use defaria_core::streaming::{Reach, StreamingSettings};
+        let settings = StreamingSettings {
+            radius: 1,
+            above: 1,
+            below: 1,
+            underground: 4,
+            surface: 0,
+            ..default()
+        };
+        // Past the narrow box and the margin chunks stay loaded in.
+        assert!(1 + settings.unload_margin < 4);
+        let center = ChunkCoord::split(START_POSITION.floor().as_ivec3()).0.0;
+        let ring = center + IVec3::new(4, 0, 0);
+        let mut app = world_app(fixture().clone())
+            .plugins((
+                ServerNetPlugin,
+                BlockEntityPlugin,
+                InventoryPlugin,
+                HotbarPlugin,
+                GameModePlugin,
+                MiningPlugin,
+                UseActionPlugin,
+            ))
+            .resource(settings)
+            .build();
+        // Another loader keeps the ring loaded all along.
+        let at = (ring * 16 + 8).as_vec3();
+        app.world_mut().spawn((
+            ChunkLoader::patch(Reach::round(0)),
+            Transform::from_translation(at),
+            GlobalTransform::from_translation(at),
+        ));
+        crate::testing::settle(&mut app);
+        let (mut client, server) = link();
+        app.world_mut().resource_mut::<Incoming>().0.push(Joining {
+            id: PlayerId([1; 32]),
+            name: "Tester".into(),
+            link: server,
+            in_process: false,
+        });
+        let sent = until(&mut app, &mut client, |message| {
+            matches!(message, ServerMessage::Settled(Some(_)))
+        });
+        let ring_sent = |message: &ServerMessage| matches!(message, ServerMessage::Chunk { coord, .. } if coord.0 == ring);
+        assert!(!sent.iter().any(ring_sent), "out of the narrow box");
+        let set_underground = |app: &mut App, underground: bool| {
+            let mut loaders = app.world_mut().query::<&mut ChunkLoader>();
+            for mut loader in loaders.iter_mut(app.world_mut()) {
+                if loader.reach.is_none() {
+                    loader.underground = underground;
+                }
+            }
+        };
+        set_underground(&mut app, true);
+        until(&mut app, &mut client, ring_sent);
+        set_underground(&mut app, false);
+        until(
+            &mut app,
+            &mut client,
+            |message| matches!(message, ServerMessage::Unload(coord) if coord.0 == ring),
+        );
     }
 
     /// Updates the app until the client is sent a message `done` says is
