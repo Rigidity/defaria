@@ -562,7 +562,8 @@ fn follow_the_drawn_world(
         }
     }
     let closed = match settings.surface {
-        0 => FogShape::of(settings, true),
+        // No land: the box is all there is, open or not.
+        0 => FogShape::new(settings),
         _ => FogShape::underground(settings, fog.boxed),
     };
     let shape = FogShape::between(open, closed, fog.under);

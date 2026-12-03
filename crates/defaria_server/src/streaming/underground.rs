@@ -94,6 +94,7 @@ mod tests {
     use defaria_core::{
         content::fixture,
         light::{ChunkLight, Light},
+        player::{EYE_HEIGHT, Player},
         streaming::StreamingSettings,
         testing::insert_chunk,
         world::{Chunk, ChunkCoord, ChunkMap, WorldPlugin},
@@ -169,6 +170,38 @@ mod tests {
         assert!(!underground_at(&app, player));
         let loader = *app.world().get::<ChunkLoader>(player).unwrap();
         assert_eq!(loader.reach_with(&settings), settings.reach());
+    }
+
+    /// A player's loader goes by where the player's eyes are as drawn
+    /// (lower sneaking or swimming, as the client's fog does), not by where
+    /// the loader is, at standing eye height.
+    #[test]
+    fn a_players_loader_goes_by_its_eyes() {
+        let (mut app, _, _) = app(0);
+        // The chunk above lit, the one below (the eyes, crouched) dark.
+        let lit = ChunkLight::uniform(Light::new(15, [0; 3]));
+        insert_chunk(&mut app, IVec3::Y, (Chunk::default(), lit));
+        let player = |eye_height: f64| Player {
+            drawn_eye_height: eye_height,
+            ..Player::default()
+        };
+        let feet = Transform::from_xyz(8.0, 15.0, 8.0);
+        let crouched = app.world_mut().spawn((player(0.5), feet)).id();
+        let standing = app.world_mut().spawn((player(EYE_HEIGHT), feet)).id();
+        let loaders = [crouched, standing].map(|player| {
+            app.world_mut()
+                .spawn((
+                    ChunkLoader::default(),
+                    Transform::from_xyz(0.0, EYE_HEIGHT as f32, 0.0),
+                    ChildOf(player),
+                ))
+                .id()
+        });
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(underground_at(&app, loaders[0]), "the eyes in the dark");
+        assert!(!underground_at(&app, loaders[1]), "the eyes under the sky");
     }
 
     /// Where the light isn't known (the chunk not loaded), it isn't
