@@ -27,6 +27,12 @@ pub struct StreamingSettings {
     pub above: i32,
     /// How many chunks below a loader's are loaded.
     pub below: i32,
+    /// How far sideways (chunks, a circle) the box around a player
+    /// reaches while its eyes are underground (`light::underground`), where
+    /// only the box is loaded below the land and the fog closes in to it:
+    /// a roomier view in caves, loaded only while the player is in one.
+    /// Never less than [`Self::radius`].
+    pub underground: i32,
     /// How far sideways (chunks, a circle) a player loads the land's
     /// surface, from just under it to the top of what's on it, whatever
     /// its height; 0 for none, only the box around the player.
@@ -67,6 +73,7 @@ impl Default for StreamingSettings {
             radius: 4,
             above: 4,
             below: 4,
+            underground: 8,
             surface: 24,
             simulation: 8,
             far: 3,
@@ -87,6 +94,7 @@ impl StreamingSettings {
         let default = Self::default();
         Self {
             radius: default.radius.min(radius),
+            underground: default.underground.min(radius),
             surface: radius,
             simulation: default.simulation.min(radius),
             ..default
@@ -123,6 +131,15 @@ impl StreamingSettings {
     pub fn unloads_this_frame(&self, waiting: usize) -> usize {
         self.unloads_per_frame
             .max(waiting.div_ceil(self.unload_frames.max(1)))
+    }
+
+    /// What a player's loader reaches with its eyes underground: the box
+    /// [`Self::underground`] wide, and the surface as ever.
+    pub fn reach_underground(&self) -> Reach {
+        Reach {
+            radius: self.underground.max(self.radius),
+            ..self.reach()
+        }
     }
 
     /// What a player's loader reaches: the settings' box, and the

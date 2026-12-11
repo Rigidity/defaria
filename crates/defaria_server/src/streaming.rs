@@ -46,6 +46,7 @@
 //! they keep for them elsewhere, such as the fluid a network's pipes hold.
 
 mod bands;
+pub mod underground;
 
 use std::sync::Arc;
 
@@ -103,7 +104,9 @@ impl Plugin for StreamingPlugin {
                 // After edits and meshing, so this frame's edits are marked
                 // before their chunks can unload.
                 (
-                    (plan_chunks, plan_saves).chain().before(BeforeChunkSave),
+                    (plan_chunks.in_set(PlanChunks), plan_saves)
+                        .chain()
+                        .before(BeforeChunkSave),
                     (
                         mark_edited_chunks,
                         unload_chunks.in_set(UnloadChunks),
@@ -225,6 +228,9 @@ pub struct ChunkLoader {
     /// Whether what it loads is drawn, so streaming isn't settled until
     /// it's all loaded.
     pub drawn: bool,
+    /// Whether a player's loader is underground, where its box widens to
+    /// [`StreamingSettings::underground`] (see `underground`).
+    pub underground: bool,
 }
 
 impl Default for ChunkLoader {
@@ -233,6 +239,7 @@ impl Default for ChunkLoader {
         Self {
             reach: None,
             drawn: true,
+            underground: false,
         }
     }
 }
@@ -243,6 +250,16 @@ impl ChunkLoader {
         Self {
             reach: Some(reach),
             drawn: false,
+            underground: false,
+        }
+    }
+
+    /// What it loads with `settings`: its own reach, or a player's.
+    pub fn reach_with(&self, settings: &StreamingSettings) -> Reach {
+        match (self.reach, self.underground) {
+            (Some(reach), _) => reach,
+            (None, false) => settings.reach(),
+            (None, true) => settings.reach_underground(),
         }
     }
 }
@@ -293,6 +310,9 @@ pub struct Complete {
 /// Whether `chunk` is within `reach` of a loader in chunk `center`,
 /// `extra` chunks further out than what's loaded: in its box, or in the
 /// land of a column within its surface's radius, as far as `bands` know.
+/// The land's margin is sideways and up, not down: the rock under the
+/// land is the box's, and a box that narrows (`underground`) lets its
+/// ring there go rather than keep it while the player stays near.
 fn reaches(reach: Reach, center: IVec3, chunk: IVec3, extra: i32, bands: &Bands) -> bool {
     if reach.reaches(chunk - center, extra) {
         return true;
@@ -301,7 +321,7 @@ fn reaches(reach: Reach, center: IVec3, chunk: IVec3, extra: i32, bands: &Bands)
         return false;
     }
     match bands.levels(chunk.xz()) {
-        Some(Some((low, high))) => (low - extra..=high + extra).contains(&chunk.y),
+        Some(Some((low, high))) => (low..=high + extra).contains(&chunk.y),
         _ => false,
     }
 }
@@ -724,6 +744,10 @@ fn mark_edited_chunks(
     }
 }
 
+/// Where the chunks loaders want are worked out, in [`Update`].
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PlanChunks;
+
 /// Works out which chunks to load, when a loader has moved to another
 /// chunk (or come, gone or changed its reach), or where the land is
 /// around one has come in, and asks where the land is in the columns
@@ -739,7 +763,7 @@ fn plan_chunks(
         .iter()
         .map(|(transform, loader)| Center {
             chunk: loader_chunk(transform),
-            reach: loader.reach.unwrap_or_else(|| settings.reach()),
+            reach: loader.reach_with(&settings),
             drawn: loader.drawn,
         })
         .collect();
@@ -1848,6 +1872,59 @@ mod tests {
             settle(&mut app);
             assert_eq!(super::tests::loaded(&app).len(), before);
         }
+    }
+
+    /// A player's box widened underground and narrowed again lets its
+    /// ring under the land go, though the land's margin is near: nothing
+    /// is left loaded there but what the narrow box keeps.
+    #[test]
+    fn a_narrowed_box_lets_its_ring_under_the_land_go() {
+        let settings = StreamingSettings {
+            underground: 5,
+            surface: 6,
+            ..surface_settings()
+        };
+        let ground = ground_chunk(IVec2::ZERO);
+        let mut app = world_app(fixture().clone())
+            .resource(settings.clone())
+            .home((ground * 16 + 8).as_vec3())
+            .build();
+        // Just under the land of the column five east, where the land's
+        // margin would keep it.
+        let column = IVec2::new(5, 0);
+        let Some(Some((low, _))) = app.world().resource::<Chunks>().bands.levels(column) else {
+            panic!("the land at {column} is known");
+        };
+        let center = IVec3::new(0, low - 1, 0);
+        let ring = column_chunk(column, low - 1);
+        move_loader(&mut app, (center * 16 + 8).as_vec3());
+        settle(&mut app);
+        for _ in 0..120 {
+            app.update();
+        }
+        let set_underground = |app: &mut App, underground: bool| {
+            let mut loaders = app.world_mut().query::<&mut ChunkLoader>();
+            for mut loader in loaders.iter_mut(app.world_mut()) {
+                loader.underground = underground;
+            }
+        };
+        assert!(!loaded(&app).contains(&ring));
+        set_underground(&mut app, true);
+        settle(&mut app);
+        assert!(loaded(&app).contains(&ring));
+        set_underground(&mut app, false);
+        settle(&mut app);
+        for _ in 0..120 {
+            app.update();
+        }
+        let chunks = app.world().resource::<Chunks>();
+        let reach = settings.reach();
+        let kept: Vec<IVec3> = loaded(&app)
+            .into_iter()
+            .filter(|&c| !reaches(reach, center, c, settings.unload_margin, &chunks.bands))
+            .collect();
+        assert!(kept.is_empty(), "left loaded: {kept:?}");
+        assert!(!loaded(&app).contains(&ring));
     }
 
     fn column_chunk(column: IVec2, y: i32) -> IVec3 {
