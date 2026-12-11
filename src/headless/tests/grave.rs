@@ -50,7 +50,7 @@ fn grave_holds(app: &mut App) -> Option<usize> {
 
 #[test]
 fn dying_leaves_a_grave_to_take_back() {
-    let mut app = test_game(Script::parse("camera 41.5 102.62 41.5 0 -89\nwait 2").unwrap());
+    let mut app = test_game(Script::parse("camera 41.5 102.56 41.5 0 -89\nwait 2").unwrap());
     settle(&mut app);
     run_more(
         &mut app,
@@ -83,7 +83,7 @@ fn dying_leaves_a_grave_to_take_back() {
     assert!(!carried(&mut app).2, "respawned");
     run_more(
         &mut app,
-        "camera 41.5 103.62 41.5 0 -89\nwait 60\nhold MouseRight 1\nwait 10",
+        "camera 41.5 103.56 41.5 0 -89\nwait 60\nhold MouseRight 1\nwait 10",
     );
     assert_eq!(carried(&mut app), before, "taken back");
     assert_eq!(block_at(&mut app, GRAVE), "air", "emptied: gone");

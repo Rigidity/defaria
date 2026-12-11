@@ -5,6 +5,7 @@
 
 use bevy::prelude::*;
 use defaria_client::replication::Replica;
+use defaria_core::player::EYE_HEIGHT;
 use defaria_core::{content::fixture, inventory::Inventory, player::Player, replication::Kind};
 use defaria_server::dropped_item::DroppedItem;
 
@@ -36,7 +37,7 @@ fn dropped(app: &mut App) -> Vec<(Vec3, u32)> {
 
 /// On a stone floor at y 45, the camera above it.
 const SETUP: &str = "\
-camera 8.5 47.62 8.5 0 0
+camera 8.5 47.56 8.5 0 0
 settle
 fill 0 45 0 16 45 16 stone
 fill 0 46 0 16 52 16 air
@@ -76,7 +77,12 @@ fn a_thrown_item_lands_and_is_picked_up_again() {
 
     run_more(
         &mut app,
-        &format!("camera {} {} {} 0 0\nwait 10", at.x, at.y + 1.62, at.z),
+        &format!(
+            "camera {} {} {} 0 0\nwait 10",
+            at.x,
+            at.y + EYE_HEIGHT as f32,
+            at.z
+        ),
     );
     assert_eq!(
         carried(&mut app, lamp),
@@ -93,13 +99,13 @@ fn a_thrown_item_lands_and_is_picked_up_again() {
     };
     let before = rolled_back(&app);
     // From a block and a half south, looking down at it.
-    let pitch = (1.62f32 - 0.12).atan2(1.5).to_degrees();
+    let pitch = (EYE_HEIGHT as f32 - 0.12).atan2(1.5).to_degrees();
     run_more(
         &mut app,
         &format!(
             "camera {} {} {} 0 -{pitch}\nwait 5\nhold MouseRight 1\nwait 5",
             at.x,
-            at.y + 1.62,
+            at.y + EYE_HEIGHT as f32,
             at.z + 1.5
         ),
     );

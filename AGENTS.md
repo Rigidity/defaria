@@ -770,7 +770,9 @@ relative path.
   player), its `Transform` at its feet, moved by its `Controls` (the
   keys fill the local player's) and facing its `Look` (yaw turns the
   body, pitch the head). Gameplay aims from the player's `Eyes`, never
-  from the camera. `crates/defaria_client/src/fly_camera.rs`: the camera, a child of the local
+  from the camera. `crates/defaria_core/src/feel.rs` is every number of
+  how the player moves and how the view moves with it (`FEEL`), to
+  retune in one place. `crates/defaria_client/src/fly_camera.rs`: the camera, a child of the local
   player at its eyes, and the mouse turning its `Look`.
 - `crates/defaria_server/src/fluid.rs` (and `crates/defaria_server/src/fluid/`): fluid flow. A voxel holds a fluid
   and its amount beside its block (`Chunk::fluid_at`, as much as the

@@ -3,7 +3,7 @@
 # stone, and dies (`health 0`); the camera then looks at the gravestone,
 # which right click empties and removes.
 # Run: cargo headless scenarios/gravestone.txt (CI: --radius 4)
-camera 24.5 42.62 24.5 0 -89                              # over the floor
+camera 24.5 42.56 24.5 0 -89                              # over the floor
 settle
 wait 5
 fill 18 40 18 30 46 30 air                                # a clearing
@@ -22,7 +22,7 @@ cursor 640 390                                            # the death screen's R
 wait 1
 hold MouseLeft 1
 wait 60
-camera 24.5 41.62 22.2 180 -30                            # back, standing north of it, looking at it
+camera 24.5 41.56 22.2 180 -30                            # back, standing north of it, looking at it
 wait 30
 screenshot target/scenarios/gravestone/1-gravestone.png
 hold MouseRight 1                                         # take it all back: it goes

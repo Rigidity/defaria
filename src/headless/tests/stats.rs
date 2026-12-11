@@ -70,7 +70,7 @@ fn drop_from(app: &mut App, height: f32) {
 
 #[test]
 fn falls_hurt_and_a_long_one_kills() {
-    let mut app = test_game(Script::parse("camera 41.5 112.62 41.5 0 0\nwait 2").unwrap());
+    let mut app = test_game(Script::parse("camera 41.5 112.56 41.5 0 0\nwait 2").unwrap());
     settle(&mut app);
     run_more(
         &mut app,
@@ -158,7 +158,7 @@ fn a_new_survival_player_starts_on_the_ground() {
 /// client is told.
 #[test]
 fn jumping_makes_a_player_hungry() {
-    let mut app = test_game(Script::parse("camera 41.5 102.62 41.5 0 0\nwait 2").unwrap());
+    let mut app = test_game(Script::parse("camera 41.5 102.56 41.5 0 0\nwait 2").unwrap());
     settle(&mut app);
     run_more(
         &mut app,
@@ -217,7 +217,7 @@ fn jumping_makes_a_player_hungry() {
 /// click eats nothing.
 #[test]
 fn holding_right_click_eats() {
-    let mut app = test_game(Script::parse("camera 41.5 102.62 41.5 0 0\nwait 2").unwrap());
+    let mut app = test_game(Script::parse("camera 41.5 102.56 41.5 0 0\nwait 2").unwrap());
     settle(&mut app);
     run_more(
         &mut app,

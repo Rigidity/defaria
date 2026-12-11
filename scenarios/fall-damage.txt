@@ -6,7 +6,7 @@
 # (a stat from `stats/`) has its bar beside health.
 # Run: cargo headless scenarios/fall-damage.txt
 mods test-mods                   # the engine's test content
-camera 41.5 102.62 41.5 0 -20    # where the platform will be
+camera 41.5 102.56 41.5 0 -20    # where the platform will be
 wait 5
 fill 36 100 36 46 100 46 stone   # a platform in the air, its top at 101
 wait 2
@@ -16,7 +16,7 @@ hold KeyC 1                      # survival
 wait 30
 screenshot target/scenarios/fall-damage/0-full.png
 wait 1
-camera 41.5 112.62 41.5 0 -20    # ten blocks up
+camera 41.5 112.56 41.5 0 -20    # ten blocks up
 wait 52
 screenshot target/scenarios/fall-damage/1-landed.png  # still flashing
 wait 60
@@ -24,7 +24,7 @@ health                           # 85 of 100
 inspect Stats
 screenshot target/scenarios/fall-damage/2-hurt.png
 wait 1
-camera 41.5 142.62 41.5 0 -20    # forty up
+camera 41.5 142.56 41.5 0 -20    # forty up
 wait 200
 health                           # 0, dead
 screenshot target/scenarios/fall-damage/3-dead.png

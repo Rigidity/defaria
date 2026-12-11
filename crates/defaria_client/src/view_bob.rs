@@ -3,11 +3,14 @@
 //! more the faster the player walks, and settles when the player stops,
 //! jumps or flies.
 //!
-//! The shape and numbers follow Minecraft's view bobbing. It counts
-//! distance walked (`walked`, 0.6 a block, so a step is 1/0.6 blocks), and
-//! eases the sway's size towards the player's speed on the ground each
-//! tick. Both are kept per physics step and drawn between steps like the
-//! player's position.
+//! It counts distance walked in steps (`walked`, [`ViewTuning`]'s
+//! `steps_per_block`), and eases the sway's size towards how fast the
+//! player walks on the ground, full at walking speed. At each step the
+//! view lifts and nods down, smoothly, and it's level between steps,
+//! swaying to one side and rolling with it on one step and to the other
+//! on the next.
+//! Both are kept per physics step and drawn between steps like the
+//! player's position. Every number is in [`FEEL`]'s `view`.
 //!
 //! The sway moves the [`EyeView`], the camera that draws the view, and not
 //! the player or its eyes, so it never changes what the player aims at or
@@ -19,16 +22,15 @@ use bevy::{math::DVec3, prelude::*};
 
 use crate::fly_camera::EyeView;
 use defaria_core::{
+    feel::{FEEL, ViewTuning, ease},
     physics::Body,
-    player::{GROUND_FRICTION, Player, PlayerMovement, TICK, per_tick},
+    player::{Player, PlayerMovement},
 };
 
-/// How much `walked` grows per block walked.
-const STRIDE: f64 = 0.6;
-/// The most the sway grows to, in blocks a tick of speed.
-const MAX_AMOUNT: f64 = 0.1;
-/// How much of the way the sway's size moves to its target each tick.
-const EASING: f64 = 0.4;
+/// The view's numbers.
+const VIEW: ViewTuning = FEEL.view;
+/// The sway's size at walking speed and above.
+const MAX_AMOUNT: f64 = 1.0;
 
 pub struct ViewBobPlugin;
 
@@ -48,10 +50,10 @@ impl Plugin for ViewBobPlugin {
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct ViewBob {
-    /// [`STRIDE`] for every block walked: a step every 1.
+    /// Steps walked: `steps_per_block` for every block.
     pub walked: f64,
     pub previous_walked: f64,
-    /// The sway's size, up to [`MAX_AMOUNT`].
+    /// The sway's size, from nothing up to [`MAX_AMOUNT`] (full).
     pub amount: f64,
     pub previous_amount: f64,
 }
@@ -75,15 +77,18 @@ impl ViewBob {
 /// The sway, `amount` big, `walked` along: a move and turn of what's
 /// seen, in view space, so the camera moves and turns the other way.
 pub fn sway(walked: f64, amount: f64) -> Transform {
-    // The phase runs backwards. Wrapped, as `walked` only grows.
+    // The phase runs backwards. Wrapped, as `walked` only grows. The lift
+    // and nod are cos², smooth through each step. What's seen moves the
+    // other way: the view lifts, so the world dips.
     let phase = -walked.rem_euclid(2.0) * PI;
+    let dip = phase.cos().powi(2) * amount;
     let offset = DVec3::new(
-        phase.sin() * amount * 0.5,
-        -(phase.cos() * amount).abs(),
+        phase.sin() * amount * VIEW.bob_side,
+        -dip * VIEW.bob_lift,
         0.0,
     );
-    let roll = (phase.sin() * amount * 3.0).to_radians();
-    let nod = ((phase - 0.2).cos() * amount).abs() * 5.0_f64.to_radians();
+    let roll = (phase.sin() * amount * VIEW.bob_roll).to_radians();
+    let nod = (dip * VIEW.bob_nod).to_radians();
     let view = Isometry3d::new(
         offset.as_vec3(),
         Quat::from_rotation_z(roll as f32) * Quat::from_rotation_x(nod as f32),
@@ -97,18 +102,18 @@ fn give_the_player_a_bob(add: On<Add<Player>>, mut commands: Commands) {
         .insert_if_new(ViewBob::default());
 }
 
-/// After each physics step: adds the distance walked, and eases the sway
-/// towards the player's speed on the ground, measured after a tick's
-/// friction. In the air, flying included, it eases to nothing.
+/// After each physics step: adds the steps walked, and eases the sway
+/// towards the player's speed on the ground as a share of walking speed.
+/// In the air, flying included, it eases to nothing.
 fn count_steps(time: Res<Time>, mut players: Query<(&Body, &mut ViewBob)>) {
-    let ease = per_tick(EASING, time.delta_secs_f64());
+    let ease = ease(VIEW.bob_response, time.delta_secs_f64());
     for (body, mut bob) in &mut players {
         bob.previous_walked = bob.walked;
         bob.previous_amount = bob.amount;
         let moved = (body.position - body.previous).with_y(0.0).length();
-        bob.walked += moved * STRIDE;
+        bob.walked += moved * VIEW.steps_per_block;
         let target = if body.on_ground {
-            let speed = body.velocity.with_y(0.0).length() * TICK * GROUND_FRICTION;
+            let speed = body.velocity.with_y(0.0).length() / FEEL.moving.walk.speed;
             speed.min(MAX_AMOUNT)
         } else {
             0.0
@@ -159,9 +164,9 @@ mod tests {
         assert_eq!(sway(3.7, 0.0), Transform::IDENTITY);
     }
 
-    /// The eyes bob up `amount` at each whole step and are level between
-    /// steps, where they sway half that to one side on one step and the
-    /// other on the next.
+    /// At full sway the eyes bob up `bob_lift` at each whole step and are
+    /// level between steps, where they sway `bob_side` to one side on one
+    /// step and the other on the next.
     #[test]
     fn the_view_bobs_each_step_and_sways_side_to_side() {
         let amount = MAX_AMOUNT;
@@ -170,24 +175,24 @@ mod tests {
         let next_step = sway(1.0, amount).translation;
         let mid_right = sway(1.5, amount).translation;
         for at in [step, next_step] {
-            assert!((at.y - amount as f32).abs() < 1e-4, "{at}");
+            assert!((at.y - VIEW.bob_lift as f32).abs() < 1e-4, "{at}");
             assert!(at.x.abs() < 1e-4, "{at}");
         }
         for mid in [mid_left, mid_right] {
             assert!(mid.y.abs() < 1e-3, "{mid}");
-            assert!((mid.x.abs() - 0.05).abs() < 1e-3, "{mid}");
+            assert!((mid.x.abs() - VIEW.bob_side as f32).abs() < 1e-3, "{mid}");
         }
         assert!(mid_left.x * mid_right.x < 0.0, "{mid_left} {mid_right}");
     }
 
-    /// Between steps the view rolls 0.3° one way, then the other; at each
-    /// step it nods down 0.5° (cos 0.2 of it).
+    /// Between steps the view rolls `bob_roll` one way, then the other; at
+    /// each step it nods down `bob_nod`.
     #[test]
     fn the_view_rolls_side_to_side_and_nods_down() {
         let amount = MAX_AMOUNT;
         let right = |walked: f64| sway(walked, amount).rotation * Vec3::X;
         let forward = |walked: f64| sway(walked, amount).rotation * Vec3::NEG_Z;
-        let roll = 0.3_f32.to_radians().sin();
+        let roll = (VIEW.bob_roll as f32).to_radians().sin();
         let (left, right_side) = (right(0.5).y, right(1.5).y);
         assert!((left.abs() - roll).abs() < 1e-5, "{left}");
         assert!((right_side.abs() - roll).abs() < 1e-5, "{right_side}");
@@ -198,7 +203,7 @@ mod tests {
             let shift = sway(walked, amount).translation.x;
             assert!(shift * right(walked).y > 0.0, "{walked}");
         }
-        let nod = (0.5 * 0.2_f32.cos()).to_radians().sin();
+        let nod = (VIEW.bob_nod as f32).to_radians().sin();
         for walked in [0.0, 1.0, 2.0] {
             let down = forward(walked).y;
             assert!((down + nod).abs() < 1e-5, "{walked}: {down}");
@@ -217,10 +222,10 @@ mod tests {
         let bob = ViewBob {
             walked: 0.4,
             previous_walked: 0.2,
-            amount: 0.1,
-            previous_amount: 0.05,
+            amount: 1.0,
+            previous_amount: 0.5,
         };
-        assert_eq!(bob.sway(0.5), sway(0.3, 0.075));
+        assert_eq!(bob.sway(0.5), sway(0.3, 0.75));
 
         let mut app = app(IVec3::new(8, 8, 8), STEP / 2, floor(4));
         app.add_plugins(ViewBobPlugin)
@@ -259,8 +264,8 @@ mod tests {
         hold(&mut app, &[KeyCode::KeyW]);
         run(&mut app, 1.0);
         let bob = *app.world().get::<ViewBob>(player).unwrap();
-        assert!((bob.amount - MAX_AMOUNT).abs() < 1e-3, "{bob:?}");
-        // About 4.3 blocks a second, after getting up to speed.
+        assert!((bob.amount - MAX_AMOUNT).abs() < 1e-2, "{bob:?}");
+        // About 4.6 blocks a second, after getting up to speed.
         assert!((1.5..2.6).contains(&bob.walked), "{bob:?}");
         assert_ne!(sway(&app), Transform::IDENTITY);
         // The eyes, which the player aims from, don't sway.
@@ -277,7 +282,7 @@ mod tests {
         hold(&mut app, &[]);
         run(&mut app, 1.0);
         let bob = *app.world().get::<ViewBob>(player).unwrap();
-        assert!(bob.amount < 1e-3, "{bob:?}");
+        assert!(bob.amount < 1e-2, "{bob:?}");
 
         app.world_mut().get_mut::<Player>(player).unwrap().flying = true;
         hold(&mut app, &[KeyCode::Space]);
@@ -291,7 +296,7 @@ mod tests {
 
     /// Sprinting bobs faster, not bigger: walking already sways as much as
     /// it can, and each bob is a step, so covering more ground takes more of
-    /// them. As in Minecraft.
+    /// them.
     #[test]
     fn sprinting_bobs_faster() {
         let walked = |keys: &[KeyCode]| {
@@ -304,9 +309,9 @@ mod tests {
         };
         let walking = walked(&[KeyCode::KeyW]);
         let sprinting = walked(&[KeyCode::KeyW, KeyCode::KeyF]);
-        assert!((walking.amount - MAX_AMOUNT).abs() < 1e-3, "{walking:?}");
+        assert!((walking.amount - MAX_AMOUNT).abs() < 1e-2, "{walking:?}");
         assert!(
-            (sprinting.amount - MAX_AMOUNT).abs() < 1e-3,
+            (sprinting.amount - MAX_AMOUNT).abs() < 1e-2,
             "{sprinting:?}"
         );
         assert!(
@@ -315,8 +320,8 @@ mod tests {
         );
     }
 
-    /// Sneaking walks slower, so it sways less: its speed after a tick's
-    /// friction.
+    /// Sneaking walks slower, so it sways less: its share of walking
+    /// speed.
     #[test]
     fn sneaking_sways_less() {
         let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
@@ -325,25 +330,25 @@ mod tests {
         hold(&mut app, &[KeyCode::KeyW, KeyCode::ShiftLeft]);
         run(&mut app, 1.5);
         let bob = *app.world().get::<ViewBob>(player).unwrap();
-        let expected = 4.317 * 0.3 * TICK * GROUND_FRICTION;
+        let expected = FEEL.moving.sneak;
         assert!((bob.amount - expected).abs() < 1e-3, "{bob:?}");
     }
 
-    /// Leaving the ground, the sway fades: 0.4 of the way to nothing each
-    /// tick.
+    /// Leaving the ground, the sway fades over `bob_response`.
     #[test]
-    fn jumping_fades_the_sway_a_tick_at_a_time() {
+    fn jumping_fades_the_sway() {
         let mut app = app(IVec3::new(8, 8, 8), FRAME, floor(4));
         app.add_plugins(ViewBobPlugin);
         let player = spawn(&mut app, DVec3::new(8.5, 4.0, 8.5));
         hold(&mut app, &[KeyCode::KeyW]);
         run(&mut app, 1.0);
         let before = app.world().get::<ViewBob>(player).unwrap().amount;
-        assert!((before - MAX_AMOUNT).abs() < 1e-4, "{before}");
+        assert!((before - MAX_AMOUNT).abs() < 1e-2, "{before}");
         hold(&mut app, &[KeyCode::KeyW, KeyCode::Space]);
-        run(&mut app, TICK);
+        run(&mut app, 0.05);
         assert!(!app.world().get::<Body>(player).unwrap().on_ground);
         let after = app.world().get::<ViewBob>(player).unwrap().amount;
-        assert!((after - before * (1.0 - EASING)).abs() < 1e-6, "{after}");
+        let expected = before * (1.0 - ease(VIEW.bob_response, 0.05));
+        assert!((after - expected).abs() < 1e-6, "{after}");
     }
 }

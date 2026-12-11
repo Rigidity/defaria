@@ -1,0 +1,58 @@
+# The player's feel (crates/defaria_core/src/feel.rs): a jump's arc, and
+# walking and sprinting speeds, printed for comparing a retune. On a
+# platform in the air, in survival: `inspect Body` every four frames
+# through a standing jump (its position's y over a floor at 101 is the
+# arc, peaking about 1.3 up), then the position before and after a
+# second of walking and of sprinting, once up to speed (about 4.6 and
+# 6.4 blocks a second). The screenshots show the view mid-walk and
+# mid-sprint, swaying and widened.
+# Run: cargo headless scenarios/player-feel.txt
+mods test-mods                   # the engine's test content
+camera 41.5 102.56 60.5 0 -10    # where the platform will be
+wait 5
+fill 36 100 20 46 100 64 stone   # a long platform in the air, its top at 101
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 30
+inspect Body                     # standing: y 101
+hold Space 1                     # a standing jump
+wait 4
+inspect Body
+wait 4
+inspect Body
+wait 4
+inspect Body
+wait 4
+inspect Body
+wait 4
+inspect Body
+wait 4
+inspect Body
+wait 4
+inspect Body
+wait 4
+inspect Body
+wait 4
+inspect Body
+wait 4
+inspect Body                     # landed by now
+wait 10
+press KeyW                       # walking north
+wait 30                          # up to speed
+inspect Body
+wait 60                          # a second
+inspect Body
+screenshot target/scenarios/player-feel/walking.png
+wait 1
+press KeyF                       # sprinting
+wait 30
+inspect Body
+wait 60                          # a second
+inspect Body
+screenshot target/scenarios/player-feel/sprinting.png
+wait 1
+release KeyF
+release KeyW
+wait 30

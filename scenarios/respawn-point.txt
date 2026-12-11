@@ -3,7 +3,7 @@
 # respawns and is back on the bedroll, on the stone floor (chat says
 # the respawn point was set).
 # Run: cargo headless scenarios/respawn-point.txt (CI: --radius 4)
-camera 24.5 41.62 26.5 0 -35                              # south of the bedroll, looking at it
+camera 24.5 41.56 26.5 0 -35                              # south of the bedroll, looking at it
 settle
 wait 5
 fill 18 40 18 30 46 30 air                                # a clearing

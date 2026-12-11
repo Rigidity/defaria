@@ -4135,31 +4135,37 @@ number of levels around the camera, so whole mountainsides are loaded
 to see far across, or if flying high should keep the ground in view
 (load further down, `StreamingSettings::below`).
 
-## Walking is smoothed, not stepped per tick (2026-11-24)
+## The player's feel is provisional, in one place (2026-12-02)
 
-**Context.** Walking's top speed (4.317 blocks a second) and how quickly
-it's reached and lost come from a per-tick model: each 50 ms
-tick adds a fixed push, moves, then applies ground friction of 0.546.
-`WALK` in `crates/defaria_core/src/player.rs` turns that into a smooth response time, so it
-works the same at any physics step rate.
+**Context.** The player's movement and camera were first tuned to
+another game's numbers, written per 50 ms tick and converted. #477 gave
+the player its own: a body 0.7 wide and 1.75 tall with eyes at 1.56,
+walking at 4.6 blocks a second with a little more momentum (a response
+of 0.12 s), sprinting ×1.4, sneaking ×0.35, gravity of 27 blocks a
+second a second up to 60, a jump that peaks about 1.3 blocks up, a
+view bob that dips smoothly each step, and a subtler widening of the
+view when sprinting (×1.08) and flying (×1.06).
 
-**Decision.** Keep the smooth version.
+**Decision.** Every number is in `FEEL`
+(`crates/defaria_core/src/feel.rs`), with its constraints checked as the
+code builds and by tests: a one-block gap fits, and a two-high room
+standing on a bedroll; a slab steps up and a block doesn't; a jump
+clears a block and not a block and a half; the hand has room above the
+eyes. Movement is smooth, a top speed and a
+response time per situation (`Rule`), so it works the same at any
+physics step rate. Values are provisional until the designer playtests
+them.
 
-**What's wrong with it.** The smooth curve trails the per-tick one: after
-100 ms the per-tick model has walked 0.25 blocks to our 0.18, and it stays
-about 0.1 blocks ahead. Letting go, ours slides 0.36 blocks to its 0.26,
-so stopping is a little looser than the numbers suggest. Jumps have the
-same kind of gap: the right height, but about 6% quicker. Sneaking also
-only lowers the eyes (to 1.27); the box stays 1.8 tall, so the player
-can't sneak under a gap a block and a half high.
+**What's wrong with it.** Sneaking only lowers the eyes (to 1.3); the
+box stays 1.75 tall, so the player can't sneak under a gap a block and
+a half high. The numbers are the same on every planet.
 
-**What should replace it.** If starts and stops should feel tighter: step
-horizontal movement per 50 ms tick (every third 60 Hz step) in
-push-move-friction order, and draw between ticks as now. Shrink the
-player's box while sneaking, when there's room to stand back up.
+**What should replace it.** Shrink the player's box while sneaking, when
+there's room to stand back up. If a planet's gravity should change how
+the player moves, move `MoveTuning` into planet data.
 
-**When to revisit.** If walking or stopping still feels loose, or when
-sneaking under low gaps matters.
+**When to revisit.** After the designer's playtest, when sneaking under
+low gaps matters, or when a planet should feel heavier or lighter.
 
 ## Physics is precise far away, but drawing isn't (2026-11-24)
 

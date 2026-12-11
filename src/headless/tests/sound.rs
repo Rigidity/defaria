@@ -18,7 +18,7 @@ fn played(app: &App, id: &str) -> usize {
 fn mining_a_block_sounds() {
     // Glass in the air, and a stone beside it to stand on, looking down
     // at the glass.
-    let script = Script::parse("camera 40.5 122.62 41.5 0 -58\nwait 2").unwrap();
+    let script = Script::parse("camera 40.5 122.56 41.5 0 -58\nwait 2").unwrap();
     let mut app = test_game(script);
     settle(&mut app);
     run_more(

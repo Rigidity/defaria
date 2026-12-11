@@ -42,7 +42,7 @@ fn voxel(app: &mut App, pos: IVec3) -> BlockState {
 #[test]
 fn mining_wears_the_pickaxe_until_it_breaks() {
     let script = Script::parse(
-        "camera 40.5 122.62 41.5 0 -65.8\nsettle\nfill 40 120 41 40 120 41 stone\nwait 2",
+        "camera 40.5 122.56 41.5 0 -65.2\nsettle\nfill 40 120 41 40 120 41 stone\nwait 2",
     )
     .unwrap();
     let mut app = test_game(script);
