@@ -5229,7 +5229,8 @@ as before.
 column, so a cave under the land seen through its mouth, or the foot of
 a cliff whose neighbours' land starts higher, can show missing for the
 few frames it takes to mesh when the box reaches it, rather than behind
-the fog; beyond the box they aren't drawn at all. The flag is set when a
+the fog; beyond the box they aren't drawn at all (but caves the sky
+lights: see "Caves seen from the land load with it"). The flag is set when a
 chunk is sent and when the land around it first becomes known; if the
 land later moves (a pit dug down), it isn't sent again. Separately, while
 walking, the land's radius at its far edge sometimes trails the fog's
@@ -5276,3 +5277,40 @@ around the player) rather than a box of rock.
 
 **When to revisit.** If going underground hitches, or caves get bigger
 than the box.
+
+## Caves seen from the land load with it (2026-12-03)
+
+**Context.** Beyond the box around a player only the land loads, each
+column's band, from a chunk under the lowest surface around it. A cave
+mouth in a hillside or a pit wall is in the land, but the tunnel behind
+it runs on under the ground, below the band: the tunnel's chunk in the
+band had a neighbour that wasn't loaded, so it wasn't drawn (a chunk is
+drawn once all 26 around it are loaded), and from outside the sky showed
+through the mouth until the box came near.
+
+**Decision.** The sky's light says what's seen from outside
+(`defaria_server::streaming::caves`): a loaded chunk with any sky light
+in it and a neighbour under the land is the lit edge of a cave, and every
+chunk under the land within `CAVE_REACH` (2) chunks of it loads with the
+land, out to `CAVE_DEPTH` (4) chunks under it. So the lit chunk is drawn,
+and the dark stretch after it too; as those load, their light says
+whether the cave goes on lit (a shaft straight down stays lit). Chunks
+that hold the surface never count, as the band has everything around
+them, so it costs only where caves open: about 5% more chunks around the
+base game's start.
+
+**What's wrong with it.** A cave is loaded only as far as two chunks past
+its light: a long tunnel still shows the sky through its far end from
+outside, a small spot of it (a straight one, or one sloping on down, as
+generated tunnels do, even from near its mouth). It's worked out from the light, so it
+follows the light settling (a cave lit only after its chunks load is taken
+in when its light comes). And the chunks under the land are loaded whole,
+rock and all, a cube around each lit edge.
+
+**What should replace it.** A walk through what's open from the lit
+edges (as `culling` does on the client), loading the chunks a cave runs
+through however dark, rather than a cube around the light; or drawing
+what's not loaded under the land dark rather than as sky.
+
+**When to revisit.** If long straight caves become common, or the extra
+chunks cost too much.
