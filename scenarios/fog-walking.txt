@@ -1,0 +1,183 @@
+# Walking on over the land, the fog stays open: crossing into a new chunk,
+# sideways or up and down over bumps, loads buried rock in the box of
+# chunks around the player, out of sight under the land, which mustn't
+# close the fog. Every `inspect ChunkFog` should show `scale: 1.0`; the
+# screenshots show the view open out to the edge of the loaded land.
+# Run: cargo headless scenarios/fog-walking.txt
+camera 64 56 92 -60 -10            # the start, looking east
+settle
+hold MouseLeft 1                   # lock the cursor
+hold Space 2                       # double-tap Space: stop flying
+wait 4
+hold Space 2
+wait 120                           # down onto the ground
+inspect ChunkFog
+screenshot target/scenarios/fog-walking/0-on-the-ground.png
+wait 1
+press KeyW                         # walk on east, sprinting, jumping over what's in the way
+press KeyF
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+screenshot target/scenarios/fog-walking/1-walking.png
+mouse 900 0                        # turn round, and on back the other way
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+hold Space 15
+inspect ChunkFog
+release KeyF
+release KeyW
+screenshot target/scenarios/fog-walking/2-walking-back.png

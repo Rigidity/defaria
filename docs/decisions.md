@@ -5200,3 +5200,45 @@ between the sound and the listener, cover over rain) once the audio
 backend has one; the server saying where fluid flows, if the client's
 guess proves wrong; and a block's own `loop` sound, beside a machine's,
 if blocks other than machines need one.
+
+## Above ground, the fog doesn't wait for what's under the land (2026-12-02)
+
+**Context.** The server loads the land in every column (from a chunk
+under its lowest surface up) and a box of chunks around the player,
+under the land too. The fog (`crates/defaria_client/src/fog.rs`) closes
+in to the nearest chunk the client has that could be drawn but isn't
+yet, and to how far the server says everything has come; above ground
+it's open up and down, so a chunk counts by how far it is sideways.
+Each chunk the player crossed into moved the box and loaded a slice of
+rock under the land a few chunks off, and made the land's lowest chunks
+there drawable, which closed the fog in and let it ease back over a
+second or two, again and again while walking.
+
+**Decision.** The server says which chunks are under the land
+(`ServerMessage::Chunk`'s `under_the_land`, `ServerMessage::UnderTheLand`
+for those sent before the land around them was known, from
+`streaming::Chunks::under_the_land`): those that aren't drawn without
+the box, because a chunk around them is below the land of its column.
+It also says how far out it has the land alone (`Loaded`'s `land`).
+While the eyes are under the sky (`ChunkFog::under` is 0), the fog
+waits for neither: beyond the box those chunks are never drawn, so it
+treats them the same inside it. Underground it waits for the whole box,
+as before.
+
+**What's wrong with it.** The land's band is where the sky stops in each
+column, so a cave under the land seen through its mouth, or the foot of
+a cliff whose neighbours' land starts higher, can show missing for the
+few frames it takes to mesh when the box reaches it, rather than behind
+the fog; beyond the box they aren't drawn at all. The flag is set when a
+chunk is sent and when the land around it first becomes known; if the
+land later moves (a pit dug down), it isn't sent again. Separately, while
+walking, the land's radius at its far edge sometimes trails the fog's
+reach by a chunk or so, which trims the fog by up to about 2% there.
+
+**What should replace it.** Loading what can be seen (caves open to the
+sky, cliff feet) with the land, and the server telling the client where
+the land starts in each column as it changes, rather than a flag on
+each chunk.
+
+**When to revisit.** When caves open to the surface get big, or cliffs
+show gaps at their feet.
