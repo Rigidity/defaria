@@ -80,6 +80,15 @@ impl Start {
     /// The start on `terrain`: [`start_pose`]'s, or, where its column is
     /// under the sea, the middle of the nearest dry column at its height.
     pub fn on(terrain: &Terrain) -> Self {
+        if let Some(pos) = terrain.start_feet {
+            return Self {
+                feet: pos.as_dvec3() + DVec3::new(0.5, 0., 0.5),
+                look: Look {
+                    yaw: 0.,
+                    pitch: -0.18,
+                },
+            };
+        }
         let start = Self::default();
         let column = start.feet.floor().as_ivec3().xz();
         if terrain.dry(column.x, column.y) {
@@ -251,12 +260,22 @@ fn place_on_ground(
         // With no ground within reach, they wait until there is (they
         // fall meanwhile, unhurt).
         let at = body.position.floor().as_ivec3();
-        let from = dropped_from(body.position, terrain.map(|t| t.top(at.x, at.z)));
+        let from = dropped_from(
+            body.position,
+            terrain
+                .filter(|t| t.start_feet.is_none_or(|feet| feet.xz() != at.xz()))
+                .map(|t| t.top(at.x, at.z)),
+        );
+        // Client inputs during loading carry the default surface look.
+        // Send the site orientation when the room is actually ready.
+        let site_look = terrain
+            .filter(|t| t.start_feet.is_some_and(|p| p.xz() == at.xz()))
+            .map(|t| Start::on(t).look);
         if let Ground::At(feet) = find_ground(&shapes, is_fluid, from) {
             commands
                 .entity(entity)
                 .queue(move |mut entity: EntityWorldMut| {
-                    put_player(&mut entity, feet, false, None);
+                    put_player(&mut entity, feet, false, site_look);
                 });
         }
     }

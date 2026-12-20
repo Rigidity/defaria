@@ -23,6 +23,12 @@ use super::{
     sky::{Sky, bake_sky},
 };
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct StartSite {
+    pub feet: IVec3,
+    pub rooms: Vec<(IVec3, Vec<StructureFeature>)>,
+}
+
 /// The most layers a noise may have.
 pub const MAX_OCTAVES: u32 = 8;
 /// The furthest from 0 a planet's heights, levels, curves' numbers and
@@ -69,6 +75,7 @@ pub const MAX_SQUASH: f32 = 64.0;
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
+    pub start_site: Option<StartSite>,
     pub id: String,
     /// The kit new players start with here, by id (in
     /// [`Content::kits`]).
@@ -627,7 +634,34 @@ pub fn bake_planet(
             })
         })
         .collect::<Result<_, String>>()?;
+    let offset = |v: [i16; 3]| IVec3::from_array(v.map(i32::from));
+    let start_site = def
+        .start_site
+        .as_ref()
+        .map(|site| -> Result<_, String> {
+            let mut rooms = Vec::new();
+            for room in &site.rooms {
+                if room.choices.is_empty() {
+                    return Err("start_site room needs a choice".into());
+                }
+                let mut choices = Vec::new();
+                for name in &room.choices {
+                    let id = qualify(name, namespace).map_err(|e| e.to_string())?;
+                    let Some(Feature::Structure(feature)) = content.feature(&id) else {
+                        return Err(format!("start_site needs a structure feature, got {id}"));
+                    };
+                    choices.push(feature.clone());
+                }
+                rooms.push((offset(room.offset), choices));
+            }
+            Ok(StartSite {
+                feet: offset(site.feet),
+                rooms,
+            })
+        })
+        .transpose()?;
     Ok(Planet {
+        start_site,
         atmosphere,
         music,
         ambience,

@@ -87,7 +87,8 @@ pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Features, Ground, Grow, Knot,
     LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs, Planet,
-    PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Structures, Track, Trees, Veins,
+    PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, StartSite, Structures, Track,
+    Trees, Veins,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;

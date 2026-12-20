@@ -47,10 +47,70 @@ use defaria_core::{
     block_entity::{BlockEntityPart, Value},
     content::{BlockState, Content, Direction, ItemFilter, Machine, PortRole, Solver},
     inventory::ItemStack,
-    machine::{SlotGroup, Slots},
+    machine::{MachineActive, SlotGroup, Slots},
     world::ChunkMap,
 };
 use transit::{Carried, Destination, Tubes, occupancy, path, spawn_carried};
+
+/// Only flow-driven machines listen for fluid movement. Inertia belongs
+/// to this placement and disappears on unload or replacement.
+#[derive(Component, Reflect, Debug, Default, Clone, PartialEq)]
+#[reflect(Component)]
+struct FlowDrive {
+    fluid: String,
+    remaining: std::time::Duration,
+}
+
+impl BlockEntityPart for FlowDrive {
+    const KEY: &'static str = "flow_drive";
+    const SAVED: bool = false;
+    fn new(state: BlockState, content: &Content) -> Option<Self> {
+        Some(Self {
+            fluid: content.machine(state)?.flow_drive.clone()?,
+            ..default()
+        })
+    }
+    fn save(&self, _: &Content) -> Value {
+        Value::Table(default())
+    }
+    fn load(_: &Value, _: u32, state: BlockState, content: &Content) -> Option<Self> {
+        Self::new(state, content)
+    }
+}
+
+/// Sample every physics step, including steps between network ticks.
+fn drive_outputs(
+    content: Res<Content>,
+    time: Res<Time<Fixed>>,
+    mut changes: MessageReader<defaria_core::world::FluidChanged>,
+    mut machines: Query<(
+        &crate::block_entity::BlockEntity,
+        &mut FlowDrive,
+        &mut MachineActive,
+    )>,
+) {
+    if machines.is_empty() {
+        changes.clear();
+        return;
+    }
+    let mut pulses = bevy::platform::collections::HashSet::new();
+    for change in changes.read().filter(|c| c.by_flow) {
+        for fluid in [change.before, change.after].into_iter().flatten() {
+            pulses.insert((change.pos, content.block_of(fluid.kind).id.as_str()));
+        }
+    }
+    for (block, mut drive, mut active) in &mut machines {
+        if [IVec3::X, IVec3::Y, IVec3::Z].into_iter().any(|d| {
+            pulses.contains(&(block.pos + d, drive.fluid.as_str()))
+                || pulses.contains(&(block.pos - d, drive.fluid.as_str()))
+        }) {
+            drive.remaining = std::time::Duration::from_secs(2);
+        } else if !drive.remaining.is_zero() {
+            drive.remaining = drive.remaining.saturating_sub(time.delta());
+        }
+        active.set_if_neq(MachineActive(!drive.remaining.is_zero()));
+    }
+}
 
 /// The most items one network moves in one tick, however fast its tubes.
 pub const MAX_MOVES_PER_TICK: u32 = 64;
@@ -62,6 +122,8 @@ impl Plugin for ItemNetworkPlugin {
         app.add_network_state::<ItemRouting>()
             .init_resource::<ItemRates>()
             .register_block_entity_part::<ItemSource>()
+            .register_block_entity_part::<FlowDrive>()
+            .add_systems(FixedUpdate, drive_outputs.before(ItemSystems))
             .register_type::<transit::Carried>()
             .init_resource::<transit::Freed>()
             .add_observer(transit::spawn_saved_carried)
@@ -218,6 +280,7 @@ fn move_items(
     mut routing: ResMut<NetworkMap<ItemRouting>>,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
     carried: Query<&Carried>,
+    active: Query<&MachineActive>,
     freed: Res<transit::Freed>,
     map: Res<ChunkMap>,
     mut commands: Commands,
@@ -255,7 +318,11 @@ fn move_items(
         // A port sends only into the room its tube has.
         for endpoint in &mut endpoints {
             if let Some(at) = endpoint.at {
-                endpoint.room = Some(tubes.room(at.tube()));
+                let stopped = endpoint
+                    .machine
+                    .is_some_and(|(m, _)| m.flow_drive.is_some())
+                    && !active.get(at.entity).is_ok_and(|running| running.0);
+                endpoint.room = Some(if stopped { 0 } else { tubes.room(at.tube()) });
             }
         }
         // Room counts what's on its way.

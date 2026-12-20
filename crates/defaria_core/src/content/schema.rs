@@ -961,6 +961,10 @@ pub struct MachineDef {
     /// `{ tags, inputs, outputs }` naming where it takes and puts things.
     #[serde(default)]
     pub recipes: Option<MachineRecipesDef>,
+    /// Fluid whose movement against a face drives item output.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub flow_drive: Option<String>,
     /// Creative and test machines: keeps a slot group full of an item,
     /// out of nothing, for item networks to carry.
     #[serde(default)]
@@ -1508,6 +1512,9 @@ pub struct StateDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
+    /// Feet relative to the dry surface anchor, and seeded rooms around it.
+    #[serde(default)]
+    pub start_site: Option<StartSiteDef>,
     /// The kit a new player starts with here (`kits/`), by id. Left out,
     /// nothing.
     #[serde(default)]
@@ -1752,6 +1759,21 @@ pub struct DepthPlacementDef {
     /// How many in each cell, 0 to 64: the whole number in every one,
     /// and one more in a share of them, the fraction.
     pub count: f32,
+}
+
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StartSiteDef {
+    pub feet: [i16; 3],
+    pub rooms: Vec<StartRoomDef>,
+}
+
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StartRoomDef {
+    pub offset: [i16; 3],
+    #[schemars(extend("x-ref" = "features"))]
+    pub choices: Vec<String>,
 }
 
 /// A `structures` placement: the world is split into square cells, each

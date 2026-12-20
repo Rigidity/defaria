@@ -39,6 +39,8 @@ pub struct Machine {
     pub idle: BlockState,
     /// The item ports' filters, which [`MachinePort::filter`] indexes.
     pub filters: Vec<ItemFilter>,
+    /// Fluid that must move next to this machine for it to send items.
+    pub flow_drive: Option<String>,
     /// For a creative machine, the item it keeps a slot group full of.
     pub emits: Option<Emits>,
     /// The recipes it runs, if it's a recipe machine.
@@ -270,6 +272,7 @@ pub(super) struct MachineMix {
     facing: Option<usize>,
     recipes: Option<MachineRecipes>,
     filters: Vec<ItemFilter>,
+    flow_drive: Option<String>,
     emits: Option<Emits>,
     pump: Option<FluidMover>,
     outlet: Option<FluidMover>,
@@ -616,6 +619,12 @@ impl MachineMix {
             facing,
             recipes,
             filters,
+            flow_drive: def
+                .flow_drive
+                .as_deref()
+                .map(|id| qualify(id, namespace))
+                .transpose()
+                .map_err(|e| format!("flow_drive: {e}"))?,
             emits,
             pump,
             outlet,
@@ -723,6 +732,7 @@ impl MachineMix {
             idle: state(&idle),
             recipes: self.recipes.clone(),
             filters: self.filters.clone(),
+            flow_drive: self.flow_drive.clone(),
             emits: self.emits.clone(),
             front: facing,
             pump: self.pump,
@@ -818,6 +828,15 @@ pub(super) fn bake_machine_items(
     namespace: &str,
     content: &mut Content,
 ) -> Result<(), String> {
+    if let Some(drive) = &def.flow_drive {
+        let id = qualify(drive, namespace).map_err(|e| e.to_string())?;
+        if !content
+            .default_state(&id)
+            .is_some_and(|state| content.state(state).is_fluid())
+        {
+            return Err(format!("machine flow_drive needs a fluid, got {id}"));
+        }
+    }
     if let Some(emits) = &def.emits
         && let Ok(id) = qualify(&emits.item, namespace)
         && content.item(&id).is_none()

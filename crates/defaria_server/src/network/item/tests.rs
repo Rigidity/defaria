@@ -66,6 +66,7 @@ fn content() -> &'static Content {
                 r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#.into(),
             ),
             ("items/charcoal.json5", r#"{ tags: ["fuel"] }"#.into()),
+            ("blocks/wheel.json5", ends("output").replace("machine: {",r#"machine: { flow_drive: "fixture:water","#)),
             ("blocks/chute.json5", ends("output")),
             ("blocks/hold.json5", ends("input")),
         ];
@@ -787,6 +788,35 @@ fn line(app: &mut App, start: IVec3, len: i32) -> Line {
     }
     set(app, to, state("test:hold"));
     Line { from, to, tubes }
+}
+
+#[test]
+fn only_adjacent_flow_starts_the_feeder_and_it_coasts_to_a_stop() {
+    use defaria_core::world::{FluidChanged, VoxelFluid};
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 1);
+    set(&mut app, line.from, state("test:wheel"));
+    fill(&mut app, line.from, ItemStack::new(planks(), 20));
+    let pulse = |app: &mut App, offset, by_flow, kind| {
+        app.world_mut().write_message(FluidChanged {
+            pos: line.from + offset,
+            by_flow,
+            before: None,
+            after: Some(VoxelFluid::full(state(kind))),
+        });
+        run_ticks(app, 10);
+    };
+    pulse(&mut app, IVec3::Y, false, "fixture:water");
+    pulse(&mut app, IVec3::Y, true, "fixture:lava");
+    pulse(&mut app, IVec3::Y * 2, true, "fixture:water");
+    assert_eq!(held(&app, &[line.from], planks()), 20);
+    pulse(&mut app, IVec3::Y, true, "fixture:water");
+    run_ticks(&mut app, 50);
+    let sent = held(&app, &[line.to], planks());
+    assert!((1..20).contains(&sent));
+    run_ticks(&mut app, 30);
+    assert_eq!(held(&app, &[line.to], planks()), sent);
+    assert_eq!(held(&app, &[line.from, line.to], planks()), 20);
 }
 
 fn carried(app: &mut App) -> Vec<transit::Carried> {
