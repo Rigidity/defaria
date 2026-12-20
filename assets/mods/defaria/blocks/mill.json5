@@ -1,6 +1,7 @@
 {
+  sounds: { break: "wood_break", place: "wood_place", hit: "wood_hit", step: "wood_step" },
   name: "Water Wheel Feeder",
-  description: "Moving water against any face drives the bottom tube. Load by hand or from above.",
+  description: "Tube underneath to furnace top and back. Load ore and fuel, then pour water down any side. Repeat when the hub goes dark.",
   properties: { turning: ["false", "true"] },
   model: "cube",
   textures: { side: "wheel", end: "item_port" },

@@ -83,18 +83,24 @@ fn drive_outputs(
     content: Res<Content>,
     time: Res<Time<Fixed>>,
     mut changes: MessageReader<defaria_core::world::FluidChanged>,
-    mut machines: Query<(
-        &crate::block_entity::BlockEntity,
-        &mut FlowDrive,
-        &mut MachineActive,
-    )>,
+    mut machines: Query<
+        (
+            &crate::block_entity::BlockEntity,
+            &mut FlowDrive,
+            &mut MachineActive,
+        ),
+        Without<crate::simulation::Frozen>,
+    >,
 ) {
     if machines.is_empty() {
         changes.clear();
         return;
     }
     let mut pulses = bevy::platform::collections::HashSet::new();
-    for change in changes.read().filter(|c| c.by_flow) {
+    for change in changes
+        .read()
+        .filter(|c| c.cause == defaria_core::world::FluidCause::Flow)
+    {
         for fluid in [change.before, change.after].into_iter().flatten() {
             pulses.insert((change.pos, content.block_of(fluid.kind).id.as_str()));
         }
@@ -123,7 +129,12 @@ impl Plugin for ItemNetworkPlugin {
             .init_resource::<ItemRates>()
             .register_block_entity_part::<ItemSource>()
             .register_block_entity_part::<FlowDrive>()
-            .add_systems(FixedUpdate, drive_outputs.before(ItemSystems))
+            .add_systems(
+                FixedUpdate,
+                drive_outputs
+                    .after(crate::fluid::run_flow)
+                    .before(ItemSystems),
+            )
             .register_type::<transit::Carried>()
             .init_resource::<transit::Freed>()
             .add_observer(transit::spawn_saved_carried)
@@ -280,7 +291,7 @@ fn move_items(
     mut routing: ResMut<NetworkMap<ItemRouting>>,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
     carried: Query<&Carried>,
-    active: Query<&MachineActive>,
+    drives: Query<&FlowDrive>,
     freed: Res<transit::Freed>,
     map: Res<ChunkMap>,
     mut commands: Commands,
@@ -321,7 +332,9 @@ fn move_items(
                 let stopped = endpoint
                     .machine
                     .is_some_and(|(m, _)| m.flow_drive.is_some())
-                    && !active.get(at.entity).is_ok_and(|running| running.0);
+                    && !drives
+                        .get(at.entity)
+                        .is_ok_and(|drive| !drive.remaining.is_zero());
                 endpoint.room = Some(if stopped { 0 } else { tubes.room(at.tube()) });
             }
         }

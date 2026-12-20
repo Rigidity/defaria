@@ -232,7 +232,7 @@ fn fall_into(
         voxels.get_with_fluid(pos - IVec3::Y),
         Some((_, Some(below))) if below.kind == kind
     );
-    voxels.flow_fluid(pos, VoxelFluid::of(kind, after));
+    voxels.weather_fluid(pos, VoxelFluid::of(kind, after));
     if after >= film || on_itself {
         wake.push(pos);
     }

@@ -166,11 +166,24 @@ pub struct FlowRedraws(pub bevy::platform::collections::HashSet<ChunkCoord>);
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FluidChanged {
     pub pos: IVec3,
-    /// Whether flow moved it, rather than something else setting it. Flow
-    /// wakes the fluid around what it moves itself.
-    pub by_flow: bool,
+    pub cause: FluidCause,
     pub before: Option<VoxelFluid>,
     pub after: Option<VoxelFluid>,
+}
+
+/// Weather shares flow's redraw batching and wake handling, but only
+/// transfers through the solver can drive a machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FluidCause {
+    Edit,
+    Weather,
+    Flow,
+}
+
+impl FluidChanged {
+    pub fn simulated(&self) -> bool {
+        self.cause != FluidCause::Edit
+    }
 }
 
 /// The engine set some of a voxel's properties from the world around it,

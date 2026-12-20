@@ -417,6 +417,47 @@ mod tests {
         assert!(feet.y >= top as f64, "at {feet}, under the top at {top}");
     }
 
+    #[test]
+    fn placement_keeps_the_player_inside_the_start_room_and_turns_the_client() {
+        use defaria_core::content::{StartSite, StructureFeature};
+        let mut content = fixture().clone();
+        let hut = StructureFeature {
+            id: "fixture:hut".into(),
+            structure: std::sync::Arc::new(content.structure("fixture:hut").unwrap().clone()),
+            sink: 0,
+            turn: false,
+        };
+        let site = StartSite {
+            feet: IVec3::new(0, -8, 0),
+            rooms: vec![(IVec3::new(-2, -9, -1), vec![hut])],
+        };
+        for planet in &mut content.planets {
+            planet.start_site = Some(site.clone());
+        }
+        let terrain = Terrain::new(
+            crate::worldgen::TerrainSettings::default().seed,
+            content.planet().unwrap(),
+        );
+        let start = Start::on(&terrain);
+        let mut app = crate::testing::world_app(content)
+            .plugins(SpawnPlugin)
+            .home(start.feet.as_vec3())
+            .build();
+        let id = app
+            .world_mut()
+            .spawn((
+                defaria_core::player::player(start.feet, Look::default()),
+                PlaceOnGround,
+            ))
+            .id();
+        app.update();
+        let world = app.world();
+        assert!(world.get::<PlaceOnGround>(id).is_none());
+        assert_eq!(world.get::<Look>(id), Some(&start.look));
+        assert_eq!(world.get::<Body>(id).unwrap().position, start.feet);
+        assert!(world.get::<TurnClient>(id).is_some());
+    }
+
     /// The fixture's `planet` and its terrain, and a world of it loaded
     /// around `column`, from the start's height down to the land.
     fn planet_app(planet: &str, column: impl Fn(&Terrain) -> IVec2) -> (App, Terrain) {

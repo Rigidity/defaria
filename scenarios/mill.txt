@@ -14,9 +14,9 @@ put 29 48 30 items 2 coal
 wait 45
 inspect Slots
 pour 28 50 30 water 1
-wait 55
+wait 12
 screenshot target/scenarios/mill/drive.png
-wait 120
+wait 163
 network 30 47 30
 inspect Slots
 wait 920

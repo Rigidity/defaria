@@ -1,5 +1,4 @@
-// A lamp that lights only while it's powered: wires join it on any side,
-// and it uses 20 W while it's lit. Dark, it's the lamp's crystal gone grey.
+// The bearing can be read while the relay draws 20 W.
 {
   name: "Bearing Relay",
   description: "Use while powered to read the last bearing.",

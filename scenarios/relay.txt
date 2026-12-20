@@ -1,23 +1,41 @@
-# Connect a generator to the relay. Use it to retrieve the second clue.
-camera 30.5 48.5 34 0 0
-settle
-fill 25 45 22 37 52 36 air
-fill 25 46 22 37 46 36 stone
-fill 30 47 26 30 47 30 stone
-fill 30 48 26 30 48 26 combustion_generator
-fill 30 48 27 30 48 29 wire
-fill 30 48 30 30 48 30 relay
-wait 15
+# Power the actual landing site on the default seed. Sneak to wire its face.
+hold KeyC 1
+wait 45
 hold MouseLeft 1
+wait 5
+hold MouseRight 1
+wait 10
+camera 64.7 8.65 105.5 180 0
+wait 15
+screenshot target/scenarios/relay/off.png
+wait 1
+hold MouseRight 1
+wait 15
+give wire 3
+wait 5
+hotbar 1 wire
+wait 5
+press ShiftLeft
+wait 5
 hold MouseRight 1
 wait 5
-clues
-put 30 48 26 fuel 2 log
+release ShiftLeft
+wait 15
+network 64 8 108
+screenshot target/scenarios/relay/wire.png
+wait 1
+fill 64 7 107 64 7 107 combustion_generator
+fill 64 7 108 64 7 108 wire
+wait 10
+put 64 7 107 fuel 2 log
 wait 80
-network 30 48 28
+network 64 8 108
+camera 64.8 8.65 105.5 180 0
+hotbar 1 none
+wait 10
 hold MouseRight 1
 wait 15
 clues
 quests
-screenshot target/scenarios/relay/online.png
+screenshot target/scenarios/relay/end.png
 wait 1

@@ -462,7 +462,7 @@ fn wake_around_edits(
 ) {
     let set = fluid_changes
         .read()
-        .filter(|change| !change.by_flow)
+        .filter(|change| !change.simulated())
         .map(|change| change.pos);
     // Edits come in runs (a `fill`, an explosion): looked up a chunk at a
     // time.
@@ -489,7 +489,7 @@ fn note_displaced_fluid(
         .chain(updates.read().map(|update| (update.pos, update.displaced)));
     let replaced = fluid_changes.read().map(|change| {
         let replaced = match (change.before, change.after) {
-            (Some(before), Some(after)) if !change.by_flow && before.kind != after.kind => {
+            (Some(before), Some(after)) if !change.simulated() && before.kind != after.kind => {
                 Some(before)
             }
             _ => None,

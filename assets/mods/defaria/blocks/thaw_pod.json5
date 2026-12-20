@@ -1,4 +1,5 @@
 {
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
   name: "Open Cryopod",
   model: "cube",
   textures: { side: "solar_panel_top", end: "blue_lamp" },

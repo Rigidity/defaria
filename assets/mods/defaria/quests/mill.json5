@@ -1,6 +1,6 @@
 {
   line: "Relay Nine", title: "A current to work with",
-  text: "Stand a Water Wheel Feeder beside flowing water. Pour a bucket down its side. Load ore and Emberseed. Run tubes from underneath to the furnace top for ore and back for fuel.",
+  text: "Run tubes from the feeder bottom to the furnace top for ore and back for fuel. Load ore and Emberseed first. Pour water down the side for each batch, or keep a channel flowing.",
   after: ["fire"],
   goals: [{ place: "mill" }],
 }

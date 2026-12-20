@@ -10,7 +10,7 @@
     rooms: [
       { offset: [-4, -9, 9], choices: ["thaw"] },
       { offset: [-1, -9, 0], choices: ["rise", "fall"] },
-      { offset: [-9, -9, 11], choices: ["drift", "cut"] },
+      { offset: [-9, -9, 11], choices: ["drift", "west_cut"] },
       { offset: [5, -9, 11], choices: ["cut", "fault"] },
     ],
   },
