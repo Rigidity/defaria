@@ -2209,9 +2209,8 @@ mod tests {
         assert!(ore >= 500, "only {ore} ore");
     }
 
-    /// The base game's placeholder ores are all there, in the rock around
-    /// the start, as dense as their placements mean them to be: coal the
-    /// densest between its depths, then iron and copper, and gold rare.
+    /// All five ores generate near the start, with Emberseed the most
+    /// plentiful and Vesper the rarest within their respective depth bands.
     #[test]
     fn the_base_game_has_its_ores() {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
@@ -2235,11 +2234,16 @@ mod tests {
                 n as f32 / (128.0 * 128.0 * (deep - shallow) as f32)
             })
             .collect();
-        let [coal, copper, iron, gold] = density[..] else {
+        let [emberseed, nacrevein, rusk, vesper, echofoil] = density[..] else {
             panic!("{named:?}");
         };
         assert!(
-            coal > iron && iron > copper && copper > 2.0 * gold && gold > 0.0002,
+            emberseed > rusk
+                && rusk > nacrevein
+                && nacrevein > 2.0 * vesper
+                && vesper > 0.0002
+                && echofoil > vesper
+                && echofoil < nacrevein,
             "{named:?}: {density:?}"
         );
     }
