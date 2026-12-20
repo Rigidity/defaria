@@ -1,10 +1,7 @@
-// PLACEHOLDER for the content pass: a stand-in ore and metal until the
-// designer decides the first planet's ores (#305). The palette is
-// new-defaria's gold, lightest last.
 {
-  name: "Gold",
+  name: "Vesper",
   tags: ["metal", "ore"],
-  palette: ["#543301", "#543301", "#6a500a", "#957417", "#a88d0c", "#dbb60b", "#ffd612", "#ffd612"],
+  palette: ["#382353", "#593767", "#794880", "#9f5695", "#bc69ad", "#d788c8", "#f9a8df", "#ffe1fa"],
   hardness: 1.2,
   weight: 4,
   // Placeholder numbers, from the test mods' gold, for what's made of it.

@@ -1,0 +1,48 @@
+{
+  key: {
+    ".": "air",
+    "X": "stone_bricks",
+    "S": "scrap",
+    "L": "lamp",
+    "a": "stone[ore=echo]",
+    "c": "stone[ore=copper]",
+    "f": "stone[ore=coal]",
+  },
+  layers: [
+    [
+      "XXXXX",
+      "XXXXX",
+      "XXXXX",
+      "XXXXX",
+      "XXXXX",
+    ],
+    [
+      "XXXXX",
+      "X..SX",
+      ".....",
+      "XS..X",
+      "aaaff",
+    ],
+    [
+      "XXXXX",
+      "X...X",
+      ".....",
+      "X...X",
+      "afcca",
+    ],
+    [
+      "XXXXX",
+      "X...X",
+      "X...X",
+      "X...X",
+      "XXXXX",
+    ],
+    [
+      "XXXXX",
+      "XXXXX",
+      "XXLXX",
+      "XXXXX",
+      "XXXXX",
+    ]
+  ],
+}

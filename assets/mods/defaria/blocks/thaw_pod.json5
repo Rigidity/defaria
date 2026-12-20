@@ -1,0 +1,8 @@
+{
+  name: "Open Cryopod",
+  model: "cube",
+  textures: { side: "solar_panel_top", end: "blue_lamp" },
+  light: [5, 9, 12],
+  category: "machines",
+  hardness: 3, weight: 4,
+}

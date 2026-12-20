@@ -1,0 +1,23 @@
+# Connect a generator to the relay. Use it to retrieve the second clue.
+camera 30.5 48.5 34 0 0
+settle
+fill 25 45 22 37 52 36 air
+fill 25 46 22 37 46 36 stone
+fill 30 47 26 30 47 30 stone
+fill 30 48 26 30 48 26 combustion_generator
+fill 30 48 27 30 48 29 wire
+fill 30 48 30 30 48 30 relay
+wait 15
+hold MouseLeft 1
+hold MouseRight 1
+wait 5
+clues
+put 30 48 26 fuel 2 log
+wait 80
+network 30 48 28
+hold MouseRight 1
+wait 15
+clues
+quests
+screenshot target/scenarios/relay/online.png
+wait 1

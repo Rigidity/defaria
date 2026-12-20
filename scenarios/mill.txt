@@ -1,0 +1,25 @@
+# A bucket released against a hopper drives a short run of tubes.
+camera 31 49 36 0 -17
+settle
+fill 23 45 24 38 54 38 air
+fill 23 45 24 38 45 38 stone
+fill 29 48 30 29 48 30 mill
+fill 29 47 30 32 47 30 tube
+fill 32 46 30 32 46 30 furnace[facing=south]
+fill 31 47 29 32 47 29 tube
+fill 32 46 29 32 46 29 tube
+wait 20
+put 29 48 30 items 2 ore_lump[metal=echo]
+put 29 48 30 items 2 coal
+wait 45
+inspect Slots
+pour 28 50 30 water 1
+wait 55
+screenshot target/scenarios/mill/drive.png
+wait 120
+network 30 47 30
+inspect Slots
+wait 920
+inspect Slots
+screenshot target/scenarios/mill/smelt.png
+wait 1

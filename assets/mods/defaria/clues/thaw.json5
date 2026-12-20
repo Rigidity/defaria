@@ -1,0 +1,8 @@
+{
+  title: "Thaw log · 01",
+  thread: "Relay Nine",
+  read: "thaw_pod",
+  analyse: "record",
+  text: "One pulse left in the door. I spent it on your pod.\n\nTake two bits of loose scrap by the amber lights. Hold left click to pull them free. Open inventory (E) and craft a Scrap Mattock. Cut through the slide and jump up the steps.\n\nIf the sky is still there, bring power back to the relay. Our last bearing is in its memory. Check J for field notes.",
+  connects: ["bearing"],
+}

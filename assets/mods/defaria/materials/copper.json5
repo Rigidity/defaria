@@ -1,10 +1,7 @@
-// PLACEHOLDER for the content pass: a stand-in ore and metal until the
-// designer decides the first planet's ores (#305). The palette is
-// new-defaria's copper, lightest last.
 {
-  name: "Copper",
+  name: "Nacrevein",
   tags: ["metal", "ore"],
-  palette: ["#6a3614", "#6a3614", "#874921", "#925925", "#a0652e", "#c58040", "#f4a760", "#f4a760"],
+  palette: ["#123338", "#174a50", "#256561", "#288277", "#45aa99", "#63ceb0", "#88ecd0", "#b6fff1"],
   hardness: 2,
   weight: 3,
   // Placeholder numbers, from the test mods' copper, for what's made of

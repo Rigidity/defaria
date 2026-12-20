@@ -1,0 +1,5 @@
+{
+  name: "Thaw Log",
+  description: "Right-click to recover the log. Read it in the journal (L). Tasks in J.",
+  texture: "solar_panel_top", weight: 0.1, category: "tools",
+}
