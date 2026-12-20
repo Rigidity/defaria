@@ -228,7 +228,7 @@ pub(super) fn evaporate(
                 kind,
                 amount: amount - lost,
             };
-            cells.voxels.weather_fluid(pos, Some(thinner));
+            cells.voxels.flow_fluid(pos, Some(thinner));
         }
         films.note(pos);
     }

@@ -4,8 +4,8 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
-    Chunk, ChunkCache, ChunkCoord, ChunkMap, FlowRedraws, FluidCause, FluidChanged,
-    PropertiesUpdated, VoxelBlock, VoxelChanged, VoxelFluid,
+    Chunk, ChunkCache, ChunkCoord, ChunkMap, FlowRedraws, FluidChanged, PropertiesUpdated,
+    VoxelBlock, VoxelChanged, VoxelFluid,
 };
 use crate::content::{BlockState, Content, FULL_FLUID};
 
@@ -257,21 +257,15 @@ impl Voxels<'_, '_> {
     /// remeshed only if it's drawn differently (see
     /// [`Chunk::set_fluid_at`]). Sends [`FluidChanged`] if it changed.
     pub fn set_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>) -> bool {
-        self.change_fluid(pos, fluid, FluidCause::Edit)
+        self.change_fluid(pos, fluid, false)
     }
 
     /// [`Voxels::set_fluid`], for flow moving fluid.
     pub fn flow_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>) -> bool {
-        self.change_fluid(pos, fluid, FluidCause::Flow)
+        self.change_fluid(pos, fluid, true)
     }
 
-    /// Rain and evaporation change the amount without transferring it.
-    pub fn weather_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>) -> bool {
-        self.change_fluid(pos, fluid, FluidCause::Weather)
-    }
-
-    fn change_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>, cause: FluidCause) -> bool {
-        let by_flow = cause != FluidCause::Edit;
+    fn change_fluid(&mut self, pos: IVec3, fluid: Option<VoxelFluid>, by_flow: bool) -> bool {
         // (How what's above lies now, to tell whether that changes.)
         let lay_above = self.lies_on_its_own(pos + IVec3::Y);
         let (coord, local) = ChunkCoord::split(pos);
@@ -307,7 +301,7 @@ impl Voxels<'_, '_> {
         self.redraw_above(pos, lay_above, by_flow);
         self.fluid_changes.write(FluidChanged {
             pos,
-            cause,
+            by_flow,
             before,
             after: fluid,
         });

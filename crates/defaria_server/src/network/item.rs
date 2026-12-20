@@ -82,7 +82,7 @@ impl BlockEntityPart for FlowDrive {
 fn drive_outputs(
     content: Res<Content>,
     time: Res<Time<Fixed>>,
-    mut changes: MessageReader<defaria_core::world::FluidChanged>,
+    mut changes: MessageReader<crate::fluid::FluidMotion>,
     mut machines: Query<
         (
             &crate::block_entity::BlockEntity,
@@ -97,13 +97,8 @@ fn drive_outputs(
         return;
     }
     let mut pulses = bevy::platform::collections::HashSet::new();
-    for change in changes
-        .read()
-        .filter(|c| c.cause == defaria_core::world::FluidCause::Flow)
-    {
-        for fluid in [change.before, change.after].into_iter().flatten() {
-            pulses.insert((change.pos, content.block_of(fluid.kind).id.as_str()));
-        }
+    for &crate::fluid::FluidMotion(pos, kind) in changes.read() {
+        pulses.insert((pos, content.block_of(kind).id.as_str()));
     }
     for (block, mut drive, mut active) in &mut machines {
         if [IVec3::X, IVec3::Y, IVec3::Z].into_iter().any(|d| {
@@ -129,6 +124,7 @@ impl Plugin for ItemNetworkPlugin {
             .init_resource::<ItemRates>()
             .register_block_entity_part::<ItemSource>()
             .register_block_entity_part::<FlowDrive>()
+            .add_message::<crate::fluid::FluidMotion>()
             .add_systems(
                 FixedUpdate,
                 drive_outputs

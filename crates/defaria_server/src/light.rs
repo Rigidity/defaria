@@ -607,7 +607,7 @@ mod tests {
             let fluid = |f: Option<(&str, u16)>| f.and_then(|(id, n)| VoxelFluid::of(block(id), n));
             app.world_mut().write_message(FluidChanged {
                 pos: IVec3::ZERO,
-                cause: defaria_core::world::FluidCause::Flow,
+                by_flow: true,
                 before: fluid(before),
                 after: fluid(after),
             });

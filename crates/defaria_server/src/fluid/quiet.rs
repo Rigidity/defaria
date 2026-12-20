@@ -43,7 +43,7 @@ fn remesh_settled(
     mut unsettled: ResMut<Unsettled>,
     mut redraws: Option<ResMut<defaria_core::world::FlowRedraws>>,
 ) {
-    for change in changes.read().filter(|change| change.simulated()) {
+    for change in changes.read().filter(|change| change.by_flow) {
         for coord in ChunkCoord::within(change.pos, defaria_core::world::MARGIN) {
             unsettled.0.insert(coord, 0.0);
         }
@@ -118,11 +118,7 @@ mod tests {
         let flow = |app: &mut App, by_flow| {
             app.world_mut().write_message(FluidChanged {
                 pos: edge,
-                cause: if by_flow {
-                    defaria_core::world::FluidCause::Flow
-                } else {
-                    defaria_core::world::FluidCause::Edit
-                },
+                by_flow,
                 before: None,
                 after: None,
             });

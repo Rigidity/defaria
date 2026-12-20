@@ -792,26 +792,30 @@ fn line(app: &mut App, start: IVec3, len: i32) -> Line {
 
 #[test]
 fn only_adjacent_flow_starts_the_feeder_and_it_coasts_to_a_stop() {
-    use defaria_core::world::{FluidCause, FluidChanged, VoxelFluid};
+    use crate::fluid::FluidMotion;
     let mut app = app();
     let line = line(&mut app, IVec3::new(0, 50, -5), 1);
     set(&mut app, line.from, state("test:wheel"));
     fill(&mut app, line.from, ItemStack::new(planks(), 20));
-    let pulse = |app: &mut App, offset, cause, kind| {
-        app.world_mut().write_message(FluidChanged {
-            pos: line.from + offset,
-            cause,
-            before: None,
-            after: Some(VoxelFluid::full(state(kind))),
-        });
+    let pulse = |app: &mut App, offset: IVec3, kind: &str| {
+        app.world_mut()
+            .write_message(FluidMotion(line.from + offset, state(kind)));
         run_ticks(app, 10);
     };
-    pulse(&mut app, IVec3::Y, FluidCause::Edit, "fixture:water");
-    pulse(&mut app, IVec3::Y, FluidCause::Weather, "fixture:water");
-    pulse(&mut app, IVec3::Y, FluidCause::Flow, "fixture:lava");
-    pulse(&mut app, IVec3::Y * 2, FluidCause::Flow, "fixture:water");
+    // Rain and evaporation use flow redraws but are not transfers.
+    app.world_mut()
+        .write_message(defaria_core::world::FluidChanged {
+            pos: line.from + IVec3::Y,
+            by_flow: true,
+            before: None,
+            after: Some(defaria_core::world::VoxelFluid::full(state(
+                "fixture:water",
+            ))),
+        });
+    pulse(&mut app, IVec3::Y, "fixture:lava");
+    pulse(&mut app, IVec3::Y * 2, "fixture:water");
     assert_eq!(held(&app, &[line.from], planks()), 20);
-    pulse(&mut app, IVec3::Y, FluidCause::Flow, "fixture:water");
+    pulse(&mut app, IVec3::Y, "fixture:water");
     let spinning = |app: &App| {
         let entity = app
             .world()
@@ -829,13 +833,7 @@ fn only_adjacent_flow_starts_the_feeder_and_it_coasts_to_a_stop() {
     run_ticks(&mut app, 30);
     assert_eq!(held(&app, &[line.to], planks()), sent);
     assert_eq!(held(&app, &[line.from, line.to], planks()), 20);
-    app.world_mut().write_message(FluidChanged {
-        pos: line.from - IVec3::Y,
-        cause: FluidCause::Flow,
-        before: Some(VoxelFluid::full(state("fixture:water"))),
-        after: None,
-    });
-    run_ticks(&mut app, 2);
+    pulse(&mut app, -IVec3::Y, "fixture:water");
     assert!(spinning(&app));
 }
 
