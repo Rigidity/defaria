@@ -413,3 +413,45 @@ fn planet_refuses_where_it_cant_go() {
         "{report}"
     );
 }
+
+/// Going to another planet, the client and server go on agreeing on the
+/// slot in hand, whenever the player picks another on the way, and on
+/// whether mining switches tools.
+#[test]
+fn the_slot_in_hand_is_agreed_across_planets() {
+    use defaria_client::settings::PlayerSettings;
+    use defaria_core::{hotbar::ActiveSlot, player::LocalPlayer};
+    use defaria_server::mining::SwitchTools;
+    let folder = temp_folder("planets-hand");
+    let mut app = game(&folder);
+    app.world_mut()
+        .resource_mut::<PlayerSettings>()
+        .0
+        .switch_tools = false;
+    // Picked before, and then on each of these frames after setting off.
+    run_more(&mut app, "hold Digit2 1\nwait 3");
+    let mut there = [MASSES, HOME].into_iter().cycle();
+    for picks in [None, Some(0), Some(1), Some(2), Some(4)] {
+        let planet = there.next().unwrap();
+        let pick = picks.map_or(String::new(), |frames| match frames {
+            0 => "hold Digit4 1\n".to_owned(),
+            frames => format!("wait {frames}\nhold Digit4 1\n"),
+        });
+        run_more(
+            &mut app,
+            &format!("wait 1\nplanet {planet}\n{pick}wait 5\nsettle"),
+        );
+        assert_eq!(planet_of_player(&app), planet);
+        let world = server(&mut app);
+        let mut players = world.query::<(&mut ActiveSlot, &SwitchTools)>();
+        let (mut slot, switches) = players.single_mut(world).unwrap();
+        assert_eq!(slot.0, if picks.is_some() { 3 } else { 1 }, "{picks:?}");
+        assert_eq!(*switches, SwitchTools(false));
+        // As a hit switching tools does.
+        slot.0 = 7;
+        run_more(&mut app, "wait 3");
+        let world = app.world_mut();
+        let mut slots = world.query_filtered::<&ActiveSlot, With<LocalPlayer>>();
+        assert_eq!(slots.single(world).unwrap().0, 7, "{picks:?}");
+    }
+}

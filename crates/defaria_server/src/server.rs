@@ -275,7 +275,7 @@ impl Connection {
 /// saying so, or a second copy), takes over: the old connection goes,
 /// saving them first. Of several connections with one id at once, the
 /// last takes over; the others are closed.
-fn accept(
+pub(crate) fn accept(
     mut commands: Commands,
     mut incoming: ResMut<Incoming>,
     playing: Query<(Entity, &PlayerId), With<Connection>>,
@@ -321,7 +321,7 @@ fn accept(
 }
 
 /// Takes what each client sent; a client that's gone leaves.
-fn receive(
+pub(crate) fn receive(
     mut commands: Commands,
     mut connections: Query<(Entity, &mut Connection, Option<&Name>)>,
 ) {

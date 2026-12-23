@@ -35,7 +35,15 @@ impl Plugin for PlanetPlugin {
             .init_resource::<Departed>()
             .init_resource::<Arrivals>()
             .init_resource::<SaveEverywhere>()
-            .add_systems(PreUpdate, arrive.after(ReceiveSystems))
+            // Before what their clients sent on the way is taken, which is
+            // newer.
+            .add_systems(
+                PreUpdate,
+                arrive
+                    .in_set(ReceiveSystems)
+                    .after(crate::server::accept)
+                    .before(crate::server::receive),
+            )
             // After everything else of the frame was sent, so it's the
             // last the client hears of this planet.
             .add_systems(Last, depart.after(crate::server::send_status));

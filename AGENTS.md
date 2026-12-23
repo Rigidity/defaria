@@ -706,6 +706,11 @@ relative path.
   damages the block (`Chunk::damage_at`, kept in the world, saved, and sent
   as `ServerMessage::Damage`) or breaks it. A damaging hit is a `HitLanded`,
   which wears the tool and tires the player.
+  A block the item in hand can't damage switches to the first hotbar slot
+  that can (`tool_slot`, by the same `hit_rule`), as `strike` does before
+  judging the hit, unless the player's `switch_tools` setting is off
+  (`SwitchTools`, sent as `ClientMessage::SwitchTools`); the server's pick
+  reaches the client as `PlayerState::hand`.
   `crates/defaria_client/src/cracks.rs`: the crack overlays on damaged
   blocks nearby. `crates/defaria_client/src/mining_hint.rs`: what a block
   that a hit did nothing to needs, under the crosshair.
