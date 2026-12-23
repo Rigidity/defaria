@@ -1543,6 +1543,10 @@ pub struct PlanetDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "kits"))]
     pub kit: Option<String>,
+    /// The rules players play by here (`players/`), by id: their health,
+    /// reach and the like.
+    #[schemars(extend("x-ref" = "players"))]
+    pub player: String,
     /// The cracks drawn on a block being mined here (`cracks/`), by id.
     /// Left out, none.
     #[serde(default)]
@@ -2698,6 +2702,75 @@ fn one() -> u32 {
     1
 }
 
+/// `players/<name>.json5`: the rules a player plays by, on a planet that
+/// names it in its `player`.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerDef {
+    pub health: PlayerHealthDef,
+    /// The most a survival player carries, on the scale items' `weight`
+    /// is on.
+    pub max_weight: f32,
+    /// How far from their eyes a player breaks, places, uses and picks
+    /// things up, in blocks, over 0 to 32.
+    pub reach: f32,
+    pub hand: HandDef,
+    /// How falls hurt a survival player. Left out, they don't.
+    #[serde(default)]
+    pub fall: Option<FallDef>,
+}
+
+/// A player's `health`.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerHealthDef {
+    /// The most they have, and what they start and respawn with.
+    pub max: f32,
+    /// How it comes back on its own. Left out, it doesn't.
+    #[serde(default)]
+    pub regen: Option<RegenDef>,
+}
+
+/// How a player's health comes back, while the stats that say (`heals`)
+/// let it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RegenDef {
+    /// Seconds after being hurt before it starts.
+    pub delay: f32,
+    /// How much comes back each second from then on, once a second.
+    pub rate: f32,
+}
+
+/// Mining by hand: with nothing held, or on a block that needs no tool,
+/// with anything.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HandDef {
+    /// How much hardness each hit takes off a block that needs no tool.
+    pub damage: f32,
+    /// Seconds between hits, 0.05 to 5, and between those of a tool that
+    /// doesn't say.
+    pub interval: f32,
+}
+
+/// How falls hurt a player who lands.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FallDef {
+    /// The farthest they fall unhurt, in blocks.
+    pub safe: f64,
+    /// Health a fall takes for each block, or part of one, past `safe`.
+    pub damage: f32,
+    /// How deep in a fluid their body has to be for it to break a fall, in
+    /// blocks.
+    pub fluid: f64,
+    /// What everyone is told if it kills them, with `{player}` for their
+    /// name. Default "{player} died".
+    #[serde(default = "died")]
+    pub death: String,
+}
+
 /// `stats/<name>.json5`: a survival stat every player has beside health
 /// (hunger, say): its most, how it changes over time, what happens when
 /// it runs out, and its bar on the HUD.
@@ -3164,9 +3237,10 @@ pub struct ItemToolDef {
     /// attribute, whose materials' stat is `tool_damage`. A block breaks
     /// once its hardness is gone.
     pub damage: Attribute,
-    /// Seconds between its hits. Default 0.25.
-    #[serde(default = "default_interval")]
-    pub interval: f32,
+    /// Seconds between its hits. Left out, a bare hand's (the `hand` of
+    /// the planet's `players/` file).
+    #[serde(default)]
+    pub interval: Option<f32>,
     /// Its level, against the one a block needs: an attribute, whose
     /// materials' stat is `tool_level`. Default 0.
     #[serde(default)]
@@ -3215,10 +3289,6 @@ pub struct ToolHeatDef {
 
 fn default_hot() -> f32 {
     0.5
-}
-
-fn default_interval() -> f32 {
-    crate::mining::HIT_INTERVAL
 }
 
 /// `mends` on an item: using it (right click) on a damaged block of the

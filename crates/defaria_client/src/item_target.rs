@@ -81,7 +81,7 @@ fn target_items(
     let found = eyes.and_then(|eyes| {
         let eyes = eyes.transform();
         let block = solid_target(&eyes, &content, &voxels);
-        targeted_item(&eyes, block.as_ref(), lying(&replicas))
+        targeted_item(&content, &eyes, block.as_ref(), lying(&replicas))
     });
     targeted.set_if_neq(TargetedItem(found));
 }
@@ -129,7 +129,7 @@ fn note_a_use_on_an_item(
         .filter_map(|action| action.pending())
         .any(|using| {
             let block = solid_target(&using.eyes, &content, &voxels);
-            targeted_item(&using.eyes, block.as_ref(), lying(&replicas)).is_some()
+            targeted_item(&content, &using.eyes, block.as_ref(), lying(&replicas)).is_some()
         });
     on_item.set_if_neq(UseOnItem(found));
 }

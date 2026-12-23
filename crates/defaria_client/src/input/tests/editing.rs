@@ -35,7 +35,7 @@ use defaria_core::{
     content::{FULL_FLUID, block, fixture, test_mod},
     inventory::player::new_player,
     player::SIZE,
-    testing::{chunk_app, insert_chunk},
+    testing::{chunk_app, insert_chunk, with_players},
     use_action::{UseActionPlugin, UseSystems},
     world::{Chunk, ChunkCoord, VoxelBlock},
 };
@@ -404,6 +404,7 @@ fn placing_reads_the_clicked_face_and_the_view() {
         ),
     ]);
     assert!(content.errors.is_empty(), "{:?}", content.errors);
+    let content = with_players(content);
     let half = content.block("test:half").unwrap();
     let facing = content.block("test:facing").unwrap();
     let expect = [
@@ -477,6 +478,7 @@ fn blocks_rest_on_the_face_they_are_placed_against() {
         ),
     ]);
     assert!(content.errors.is_empty(), "{:?}", content.errors);
+    let content = with_players(content);
     let lamp = |on: &str| content.block_state("test:lamp", &[("on", on)]).unwrap();
     let wall = content.default_state("test:wall").unwrap();
     let mut hotbar = Hotbar::default();

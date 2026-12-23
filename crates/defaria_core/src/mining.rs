@@ -5,7 +5,7 @@
 //!   again every [`interval`]. Clicking can't hit faster than holding, so
 //!   the two come to the same.
 //! - A hit takes hardness off the block: a tool's [`damage`], or
-//!   [`HAND_DAMAGE`] ([`hit_rule`]). It breaks once its hardness is gone; a
+//!   the player's bare hand's ([`hit_rule`]). It breaks once its hardness is gone; a
 //!   block with none breaks on the first hit.
 //! - The damage stays when the player stops: it's part of the world (see
 //!   [`Chunk::damage_at`]), saved with it and the same for everyone, until
@@ -46,14 +46,6 @@ use crate::{
     use_action::Use,
     world::{Damage, Voxels},
 };
-
-/// Seconds between hits by hand, and with a tool that doesn't say.
-pub const HIT_INTERVAL: f32 = 0.25;
-
-/// How much hardness a hit takes off a block that needs no tool, whatever
-/// is in hand; less for a hit that takes less time than a hand's
-/// ([`hit_damage`]).
-pub const HAND_DAMAGE: f32 = 0.2;
 
 /// How often holding the button breaks the next block in creative, in
 /// seconds, where blocks break at once. Short enough to clear a wall
@@ -105,7 +97,8 @@ pub struct HitBlocked {
 }
 
 /// How much hardness a hit on `state` with `held` in hand takes off it, in
-/// survival.
+/// survival: a block that needs no tool, as much as a bare hand does,
+/// whatever's held (less for a hit quicker than a hand's: [`hit_damage`]).
 pub fn hit_rule(
     content: &Content,
     state: BlockState,
@@ -115,7 +108,7 @@ pub fn hit_rule(
         return Err(Blocked::Never);
     }
     let Some(needs) = &content.state(state).tool else {
-        return Ok(HAND_DAMAGE);
+        return Ok(content.player_rules().hand.damage);
     };
     let tool = (held.and_then(|item| content.tool(item)))
         .filter(|tool| tool.is(&needs.kind))
@@ -138,7 +131,7 @@ pub fn hit_damage(
     let damage = hit_rule(content, state, held)?;
     Ok(match content.state(state).tool {
         Some(_) => damage,
-        None => damage * (seconds / HIT_INTERVAL).min(1.0),
+        None => damage * (seconds / content.player_rules().hand.interval).min(1.0),
     })
 }
 
@@ -234,7 +227,8 @@ pub fn interval(content: &Content, held: Option<ItemState>, creative: bool) -> f
     if creative {
         return CREATIVE_REPEAT;
     }
-    (held.and_then(|item| content.tool(item))).map_or(HIT_INTERVAL, |tool| tool.interval)
+    (held.and_then(|item| content.tool(item)))
+        .map_or(content.player_rules().hand.interval, |tool| tool.interval)
 }
 
 /// How much damage one `item` takes back from `state`, as a share of
@@ -360,6 +354,7 @@ mod tests {
     use crate::{
         content::{block, fixture},
         durability::WEAR_PER_USE,
+        testing::{HAND_DAMAGE, HAND_INTERVAL},
     };
 
     fn tool(kind: &str, head: &str) -> ItemState {
@@ -464,7 +459,7 @@ mod tests {
         let content = quick();
         let quick = content.default_item("test:quick").unwrap();
         let leaves = content.default_state("fixture:leaves").unwrap();
-        let hand = HAND_DAMAGE / HIT_INTERVAL;
+        let hand = HAND_DAMAGE / HAND_INTERVAL;
         // As often as it hits, and hot.
         let interval = interval(&content, Some(quick), false);
         for seconds in [interval, interval / 2.0] {

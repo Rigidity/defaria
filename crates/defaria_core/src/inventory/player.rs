@@ -1,17 +1,10 @@
 //! What a new player has: the content's kit (`kits/` in a mod), carrying
-//! at most [`PLAYER_MAX_WEIGHT`] (in survival; see `game_mode`). Giving
+//! at most the planet's player's `max_weight` (`players/`; in survival, see `game_mode`). Giving
 //! players theirs, and saving them in the world's `players/<id>.json5`,
 //! is the server's (`defaria_server::inventory::player`).
 
 use super::{Inventory, ItemStack};
 use crate::{content::Content, hotbar::Hotbar};
-
-/// The most a player carries, on the game's weight scale (a block of
-/// stone weighs 2, a tool 1 or 2): about 250 stone, or a few kinds of
-/// block and the tools to work them. A hard limit: what doesn't fit is
-/// refused. Gear or bags will raise it. See "Weight" in
-/// `docs/modding.md` and `docs/decisions.md`.
-pub const PLAYER_MAX_WEIGHT: f32 = 500.0;
 
 /// What a new player starts with: the content's kit, its items in the
 /// hotbar from slot 1, and that many of each. Nothing without one.

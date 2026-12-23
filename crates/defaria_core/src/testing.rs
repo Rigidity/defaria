@@ -94,6 +94,17 @@ pub fn test_content(files: &[(&str, &str)]) -> Content {
     content
 }
 
+/// `content` with the fixture's planets and players, for content of a
+/// mod's alone (`content::test_mod`) that somebody plays: with no planet,
+/// a player reaches nothing. Its planets' blocks aren't its own, so
+/// nothing may generate them.
+pub fn with_players(mut content: Content) -> Content {
+    let fixture = crate::content::fixture();
+    content.planets = fixture.planets.clone();
+    content.players = fixture.players.clone();
+    content
+}
+
 /// A fresh, empty folder under `target/`, unique to this test.
 pub fn temp_folder(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("defaria-tests/{name}-{}", std::process::id()));
@@ -101,6 +112,14 @@ pub fn temp_folder(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&path).unwrap();
     path
 }
+
+/// The most health the fixture's player has, and the most weight they
+/// carry (`players/human.json5` in the test mods).
+pub const MAX_HEALTH: f32 = 100.0;
+pub const MAX_WEIGHT: f32 = 500.0;
+/// Their bare hand's damage and seconds between hits.
+pub const HAND_DAMAGE: f32 = 0.2;
+pub const HAND_INTERVAL: f32 = 0.25;
 
 /// How many of each item the fixture's kit (`kits/kit.json5` in the test
 /// mods) gives a new player.

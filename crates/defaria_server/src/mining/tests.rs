@@ -10,9 +10,9 @@ use defaria_core::{
     effect::SoundAt,
     game_mode::item_for_block,
     inventory::{ItemStack, model::item_weight},
-    mining::{Blocked as Why, CREATIVE_REPEAT, HAND_DAMAGE, HIT_INTERVAL},
+    mining::{Blocked as Why, CREATIVE_REPEAT},
     player::tests::{local, local_eyes, local_player_at, put_local_eyes},
-    testing::{chunk_app, insert_chunk, test_content},
+    testing::{HAND_DAMAGE, HAND_INTERVAL, chunk_app, insert_chunk, test_content},
     use_action::{Use, UseActionPlugin},
     world::{Chunk, Damage},
 };
@@ -203,7 +203,7 @@ use BlockEffectKind::{Blocked, Broken, Hit};
 /// hardness breaks it, giving its item.
 #[test]
 fn holding_hits_until_the_block_breaks() {
-    assert_eq!((EVERY as f32 * STEP * 100.0).round(), HIT_INTERVAL * 100.0);
+    assert_eq!((EVERY as f32 * STEP * 100.0).round(), HAND_INTERVAL * 100.0);
     let mut app = app();
     let stone = block("stone");
     let pickaxe = tool("pickaxe", "stone");

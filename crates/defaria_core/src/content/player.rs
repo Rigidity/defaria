@@ -1,0 +1,224 @@
+//! The rules a player plays by, as content: `players/<name>.json5` (see
+//! "Players" in `docs/modding.md`), which a planet names. Everything reads
+//! them through [`Content::player_rules`](super::Content::player_rules).
+
+pub use super::schema::{FallDef as FallRules, PlayerDef as PlayerRules};
+use super::{
+    bake::check_interval,
+    schema::{HandDef, PlayerHealthDef},
+};
+
+/// The furthest a player may reach, in blocks: every frame looks for what's
+/// under the crosshair a block at a time that far.
+pub const MAX_REACH: f32 = 32.0;
+
+/// A player's where there's no planet to say: alive, and able to do
+/// nothing.
+pub(super) static NO_PLANET: PlayerRules = PlayerRules {
+    health: PlayerHealthDef {
+        max: 1.0,
+        regen: None,
+    },
+    max_weight: 0.0,
+    reach: 0.0,
+    hand: HandDef {
+        damage: 0.0,
+        interval: 1.0,
+    },
+    fall: None,
+};
+
+/// Checks a player's numbers.
+pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
+    let least = |field: &str, value: f64| {
+        if value.is_finite() && value >= 0.0 {
+            Ok(())
+        } else {
+            Err(format!("`{field}` must be 0 or more, not {value}"))
+        }
+    };
+    let max = def.health.max;
+    if !(max.is_finite() && max > 0.0) {
+        return Err(format!("`health.max` must be more than 0, not {max}"));
+    }
+    if let Some(regen) = def.health.regen {
+        least("health.regen.delay", regen.delay.into())?;
+        least("health.regen.rate", regen.rate.into())?;
+    }
+    least("max_weight", def.max_weight.into())?;
+    if !(def.reach > 0.0 && def.reach <= MAX_REACH) {
+        return Err(format!(
+            "`reach` must be over 0, to {MAX_REACH} blocks, not {}",
+            def.reach
+        ));
+    }
+    least("hand.damage", def.hand.damage.into())?;
+    check_interval("hand.interval", def.hand.interval)?;
+    if let Some(fall) = &def.fall {
+        least("fall.safe", fall.safe)?;
+        least("fall.damage", fall.damage.into())?;
+        least("fall.fluid", fall.fluid)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::{ecs::system::RunSystemOnce, prelude::*};
+
+    use crate::{
+        block_edit::{crosshair_target, fluid_target, solid_target},
+        content::{Content, block, fixture},
+        mining::{hit_damage, interval},
+        stats::{HEALTH, Stats},
+        testing::{test_content, test_mods},
+        world::{Chunk, Voxels},
+    };
+
+    /// The fixture's content, its player patched with `patch`.
+    fn with_player(patch: &str) -> Content {
+        test_content(&[("patches/fixture/players/human.json5", patch)])
+    }
+
+    /// The fixture's player has the numbers the engine had before they
+    /// were data.
+    #[test]
+    fn the_players_numbers_are_data() {
+        let rules = fixture().player_rules();
+        assert_eq!(rules.health.max, 100.0);
+        let regen = rules.health.regen.unwrap();
+        assert_eq!((regen.delay, regen.rate), (8.0, 1.0));
+        assert_eq!((rules.max_weight, rules.reach), (500.0, 8.0));
+        assert_eq!((rules.hand.damage, rules.hand.interval), (0.2, 0.25));
+        let fall = rules.fall.as_ref().unwrap();
+        assert_eq!((fall.safe, fall.damage, fall.fluid), (5.0, 3.0, 0.25));
+        assert_eq!(fall.death, "{player} hit the ground too hard");
+    }
+
+    /// Another player's health, and a save from when it was higher, kept
+    /// within it.
+    #[test]
+    fn health_goes_by_the_player() {
+        let content = with_player("{ health: { max: 40 } }");
+        assert_eq!(Stats::new(&content).health(), 40.0);
+        let saved = [(HEALTH.to_string(), 90.0)].into();
+        let health = Stats::with_values(&saved, &content).health_stat();
+        assert_eq!((health.value, health.max), (40.0, 40.0));
+    }
+
+    /// Another player's bare hand: what it does to what needs no tool, and
+    /// how often it and a tool that doesn't say hit.
+    #[test]
+    fn hands_go_by_the_player() {
+        let content = test_content(&[
+            (
+                "patches/fixture/players/human.json5",
+                "{ hand: { damage: 0.5, interval: 1 } }",
+            ),
+            (
+                "items/slow.json5",
+                r#"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 1 } }"#,
+            ),
+            (
+                "items/quick.json5",
+                r#"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 1, interval: 0.5 } }"#,
+            ),
+        ]);
+        let leaves = content.default_state("fixture:leaves").unwrap();
+        assert_eq!(hit_damage(&content, leaves, None, 1.0), Ok(0.5));
+        assert_eq!(hit_damage(&content, leaves, None, 0.5), Ok(0.25));
+        let every = |item| interval(&content, content.default_item(item), false);
+        assert_eq!(interval(&content, None, false), 1.0);
+        assert_eq!((every("test:slow"), every("test:quick")), (1.0, 0.5));
+    }
+
+    /// What's under the crosshair, whichever way it's looked for, is
+    /// within the player's reach.
+    #[test]
+    fn aiming_goes_by_the_players_reach() {
+        for (reach, reached) in [("3", false), ("8", true)] {
+            let content = with_player(&format!("{{ reach: {reach} }}"));
+            let mut app = crate::testing::chunk_app(content, std::time::Duration::ZERO);
+            let mut chunk = Chunk::default();
+            chunk.set(5, 5, 5, block("stone"));
+            crate::testing::insert_chunk(&mut app, IVec3::ZERO, chunk);
+            // 5 blocks from the stone's near face.
+            let eyes = Transform::from_xyz(5.5, 5.5, 11.0).looking_to(Vec3::NEG_Z, Vec3::Y);
+            let hits = app
+                .world_mut()
+                .run_system_once(move |content: Res<Content>, voxels: Voxels| {
+                    [crosshair_target, solid_target, fluid_target]
+                        .map(|target| target(&eyes, &content, &voxels).is_some())
+                })
+                .unwrap();
+            assert_eq!(hits, [reached; 3], "a reach of {reach}");
+        }
+    }
+
+    /// With no planet there's a player still, alive, who can do nothing.
+    #[test]
+    fn without_a_planet_a_player_is_alive() {
+        let content = Content::from_mods(Vec::new());
+        assert!(!Stats::new(&content).is_dead());
+        assert_eq!(content.player_rules().reach, 0.0);
+    }
+
+    #[test]
+    fn a_players_numbers_are_checked() {
+        for (patch, error) in [
+            (
+                "{ health: { max: 0 } }",
+                "`health.max` must be more than 0, not 0",
+            ),
+            (
+                "{ health: { regen: { rate: -1 } } }",
+                "`health.regen.rate` must be 0 or more, not -1",
+            ),
+            (
+                "{ health: { regen: { delay: -1 } } }",
+                "`health.regen.delay` must be 0 or more, not -1",
+            ),
+            (
+                "{ max_weight: -5 }",
+                "`max_weight` must be 0 or more, not -5",
+            ),
+            (
+                "{ reach: 0 }",
+                "`reach` must be over 0, to 32 blocks, not 0",
+            ),
+            (
+                "{ reach: 33 }",
+                "`reach` must be over 0, to 32 blocks, not 33",
+            ),
+            (
+                "{ hand: { damage: -1 } }",
+                "`hand.damage` must be 0 or more, not -1",
+            ),
+            (
+                "{ hand: { interval: 0 } }",
+                "`hand.interval` must be 0.05 to 5 seconds, not 0",
+            ),
+            (
+                "{ fall: { safe: -1 } }",
+                "`fall.safe` must be 0 or more, not -1",
+            ),
+            (
+                "{ fall: { damage: -1 } }",
+                "`fall.damage` must be 0 or more, not -1",
+            ),
+            (
+                "{ fall: { fluid: -1 } }",
+                "`fall.fluid` must be 0 or more, not -1",
+            ),
+        ] {
+            let content =
+                Content::from_mods(test_mods(&[("patches/fixture/players/human.json5", patch)]));
+            assert!(
+                content.errors.iter().any(|e| e.ends_with(error)),
+                "{patch}: {:#?}",
+                content.errors
+            );
+            assert!(!content.players.contains_key("fixture:human"));
+        }
+    }
+}

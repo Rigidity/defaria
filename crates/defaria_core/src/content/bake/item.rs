@@ -457,6 +457,17 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
     Ok(stats)
 }
 
+/// Checks the seconds between hits that `field` gives.
+pub(in crate::content) fn check_interval(field: &str, interval: f32) -> Result<(), String> {
+    if (MIN_INTERVAL..=MAX_INTERVAL).contains(&interval) {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{field}` must be {MIN_INTERVAL} to {MAX_INTERVAL} seconds, not {interval}"
+        ))
+    }
+}
+
 /// A tool's kinds, interval and wear, checked.
 fn bake_tool(def: &ItemToolDef) -> Result<Tool, String> {
     let kinds = def.kind.values().to_vec();
@@ -466,11 +477,8 @@ fn bake_tool(def: &ItemToolDef) -> Result<Tool, String> {
     for kind in &kinds {
         check_tool_kind("tool.kind", kind)?;
     }
-    if !(MIN_INTERVAL..=MAX_INTERVAL).contains(&def.interval) {
-        return Err(format!(
-            "`tool.interval` must be {MIN_INTERVAL} to {MAX_INTERVAL} seconds, not {}",
-            def.interval
-        ));
+    if let Some(interval) = def.interval {
+        check_interval("tool.interval", interval)?;
     }
     check_amount("tool.wear", def.wear)?;
     let heat = def.heat.as_ref().map(bake_heat).transpose()?;

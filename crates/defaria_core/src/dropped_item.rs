@@ -5,7 +5,7 @@
 //! A player picks one up by using it (right click), the first step of a
 //! use ([`UseStep::PickUp`](crate::use_action::UseStep::PickUp)): the
 //! nearest item the crosshair runs into within
-//! [`REACH`](crate::block_edit::REACH), before any solid block it hits
+//! the player's reach (`Content::player_rules`), before any solid block it hits
 //! ([`solid_target`](crate::block_edit::solid_target): a plant an item
 //! lies in doesn't hide it). The
 //! server takes it; the client notes the use is on an item, so it
@@ -13,7 +13,7 @@
 
 use bevy::{math::DVec3, prelude::*};
 
-use crate::{block_edit::Hit, physics::Aabb};
+use crate::{block_edit::Hit, content::Content, physics::Aabb};
 
 /// How wide and tall a dropped item's box is, in blocks.
 pub const SIZE: f64 = 0.25;
@@ -72,17 +72,18 @@ fn block_distance(eyes: &Transform, block: Option<&Hit>) -> f64 {
 
 /// The item the crosshair of eyes at `eyes` is on: the nearest of
 /// `items` (each a key and where its feet are) that its ray meets within
-/// [`REACH`](crate::block_edit::REACH), and before `block`, the solid
+/// the player's reach (`Content::player_rules`), and before `block`, the solid
 /// block it hits, if any
 /// ([`solid_target`](crate::block_edit::solid_target)).
 pub fn targeted_item<T>(
+    content: &Content,
     eyes: &Transform,
     block: Option<&Hit>,
     items: impl IntoIterator<Item = (T, DVec3)>,
 ) -> Option<T> {
     let origin = eyes.translation.as_dvec3();
     let direction = eyes.forward().as_dvec3();
-    let limit = block_distance(eyes, block).min(crate::block_edit::REACH as f64);
+    let limit = block_distance(eyes, block).min(content.player_rules().reach.into());
     items
         .into_iter()
         .filter_map(|(key, feet)| {
@@ -96,6 +97,7 @@ pub fn targeted_item<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::fixture;
 
     fn eyes_at(at: Vec3, looking: Vec3) -> Transform {
         Transform::from_translation(at).looking_at(at + looking, Vec3::Y)
@@ -129,11 +131,16 @@ mod tests {
             ("near", near),
             ("off to the side", DVec3::new(3.0, 0.0, -0.5)),
         ];
-        assert_eq!(targeted_item(&eyes, None, items), Some("near"));
+        assert_eq!(targeted_item(fixture(), &eyes, None, items), Some("near"));
         // Two on the line: the nearer.
         let further = DVec3::new(0.5, -1.6, -1.5);
         assert_eq!(
-            targeted_item(&eyes, None, [("further", further), ("near", near)]),
+            targeted_item(
+                fixture(),
+                &eyes,
+                None,
+                [("further", further), ("near", near)]
+            ),
             Some("near")
         );
         // A block hit in front of it hides it.
@@ -143,11 +150,14 @@ mod tests {
             shape_box: 0,
             at: Vec3::new(0.5, 0.5, 1.0),
         };
-        assert_eq!(targeted_item(&eyes, Some(&wall), [("near", near)]), None);
+        assert_eq!(
+            targeted_item(fixture(), &eyes, Some(&wall), [("near", near)]),
+            None
+        );
         // Out of reach, nothing.
         let far = eyes_at(Vec3::new(0.5, 1.6, 20.0), Vec3::NEG_Z);
         assert_eq!(
-            targeted_item(&far, None, [("near", DVec3::new(0.5, 1.5, 0.0))]),
+            targeted_item(fixture(), &far, None, [("near", DVec3::new(0.5, 1.5, 0.0))]),
             None
         );
     }

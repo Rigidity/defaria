@@ -47,6 +47,7 @@ pub mod palette;
 mod particles;
 mod place;
 mod planet;
+mod player;
 pub mod quest;
 mod reaction;
 mod recipe;
@@ -89,6 +90,7 @@ pub use planet::{
     LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs, Planet,
     PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Structures, Track, Trees, Veins,
 };
+pub use player::{FallRules, PlayerRules};
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
@@ -608,7 +610,8 @@ pub struct BlockTool {
 pub struct Tool {
     pub kinds: Vec<String>,
     /// Seconds between its hits.
-    pub interval: f32,
+    /// `None` for a bare hand's.
+    pub interval: Option<f32>,
     /// What each hit that does damage wears it by.
     pub wear: f32,
     /// Whether it's held to a block rather than swung.
@@ -645,7 +648,7 @@ pub struct ToolStats<'a> {
     pub kinds: &'a [String],
     /// How much hardness a hit takes off what needs it.
     pub damage: f32,
-    /// Seconds between its hits.
+    /// Seconds between its hits: a bare hand's, if it doesn't say.
     pub interval: f32,
     pub level: f32,
     /// How much wear it takes before it breaks, in
@@ -1193,6 +1196,9 @@ pub struct Content {
     /// What a new player starts with, by id; a planet picks one
     /// ([`Self::kit`]).
     pub kits: BTreeMap<String, Kit>,
+    /// The rules players play by, by id; a planet picks one
+    /// ([`Self::player_rules`]).
+    pub players: BTreeMap<String, PlayerRules>,
     /// The stats players have beside health (`stats/`), in the order the
     /// HUD shows them.
     pub stats: Vec<StatKind>,
@@ -1523,7 +1529,7 @@ impl Content {
         Some(ToolStats {
             kinds: &tool.kinds,
             damage: stats.get(TOOL_DAMAGE).copied().unwrap_or(0.0),
-            interval: tool.interval,
+            interval: (tool.interval).unwrap_or(self.player_rules().hand.interval),
             level: stats.get(TOOL_LEVEL).copied().unwrap_or(0.0),
             durability: stats
                 .get(TOOL_DURABILITY)

@@ -13,6 +13,7 @@ use super::{
     BlockState, Content, block_state,
     climate::{Climate, bake_climate},
     feature::{Feature, Pool, Rock, StructureFeature, Tree, Vein},
+    player::PlayerRules,
     qualify,
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
@@ -73,6 +74,8 @@ pub struct Planet {
     /// The kit new players start with here, by id (in
     /// [`Content::kits`]).
     pub kit: Option<String>,
+    /// The rules players play by here, by id (in [`Content::players`]).
+    pub player: String,
     /// The cracks drawn on a block being mined here, by id (in
     /// [`Content::crack_sets`]).
     pub cracks: Option<String>,
@@ -519,6 +522,17 @@ impl Content {
         self.kits.get(self.planet()?.kit.as_ref()?)
     }
 
+    /// The rules a player plays by, on the world's planet: how much health
+    /// they have, how far they reach, how much they carry and the like.
+    /// Both sides read every one of them from here, so what else changes
+    /// them (gear, say) has one place to go. With no planet the world is
+    /// air, and a player there can do nothing.
+    pub fn player_rules(&self) -> &PlayerRules {
+        (self.planet())
+            .and_then(|planet| self.players.get(&planet.player))
+            .unwrap_or(&super::player::NO_PLANET)
+    }
+
     /// The crack images the world's planet names, as asset paths: none
     /// if it names none. What [`Self::cracks`] is kept as.
     pub(super) fn planets_cracks(&self) -> Vec<String> {
@@ -586,6 +600,7 @@ pub fn bake_planet(
         .map(|kit| qualify(kit, namespace))
         .transpose()
         .map_err(|error| format!("`kit`: {error}"))?;
+    let player = qualify(&def.player, namespace).map_err(|error| format!("`player`: {error}"))?;
     let cracks = def
         .cracks
         .as_ref()
@@ -673,6 +688,7 @@ pub fn bake_planet(
         ambience,
         id: id.into(),
         kit,
+        player,
         cracks,
         sky,
         weather,
@@ -1616,6 +1632,7 @@ mod tests {
         let text = text
             .replace(r#"turf: "grass""#, r#"turf: "fixture:grass""#)
             .replace(r#"kit: ""#, r#"kit: "fixture:"#)
+            .replace(r#"player: ""#, r#"player: "fixture:"#)
             .replace(r#"cracks: ""#, r#"cracks: "fixture:"#)
             .replace(r#"sound: ""#, r#"sound: "fixture:"#)
             .replace(r#"planet: ""#, r#"planet: "fixture:"#);
@@ -2061,19 +2078,21 @@ mod tests {
         let planet = content.planet().unwrap();
         assert_eq!(planet.id, "test:mine");
         assert_eq!(planet.ground.rock, block("soil"));
-        // Its kit and cracks go with it.
+        // Its kit, player and cracks go with it.
         assert_eq!(content.kit(), fixture().kit());
+        assert_eq!(content.player_rules(), fixture().player_rules());
         assert_eq!(content.cracks, fixture().cracks);
         assert!(content.set_planet("test:nowhere").is_err());
         assert_eq!(content.planet().unwrap().id, "test:mine");
     }
 
-    /// A planet naming a kit or cracks that aren't there is an error, and
+    /// A planet naming a kit, player or cracks that aren't there is an error, and
     /// the planet doesn't load.
     #[test]
-    fn a_planet_names_a_kit_and_cracks_that_are_there() {
+    fn a_planet_names_a_kit_a_player_and_cracks_that_are_there() {
         for (field, error) in [
             ("  kit", "`kit`: no kit `test:nope`"),
+            ("  player", "`player`: no player `test:nope`"),
             ("  cracks", "`cracks`: no cracks `test:nope`"),
         ] {
             let content = load(&planet_with(field, r#""nope""#));
@@ -2258,7 +2277,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 94 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 95 column 35",
             ),
             (
                 "    { feature",

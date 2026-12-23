@@ -41,6 +41,30 @@ The client sends only the slots it edits and a selection when it changes
 over an automatic assignment. Other slots keep their changes, even when
 the player switches tools before seeing a pickup.
 
+## What a player can do is data, by planet (2026-12-23)
+
+**Context.** A player's health, healing, falls, carry weight, reach and
+bare hands were Rust constants, so no mod or planet could change them.
+
+**Decision.** They're a kind of file, `players/<name>.json5`, which every
+planet names in its `player`, as it names its kit. A planet must name one:
+the engine has no numbers of its own to fall back on. Both sides hold the
+same content and know the planet, so nothing new is sent, and everything
+reads them through one function, `Content::player_rules`. A tool that
+doesn't say how often it hits goes by the hand's `interval`.
+
+**What's wrong with it.** The rules are the planet's, the same for
+everyone on it: `player_rules` isn't asked about anyone in particular, so
+gear and bags have nowhere to come in. How a player moves (`FEEL`) and
+creative's pace are still the engine's, and so is the "{player} died" of a
+death with no words of its own.
+
+**What should replace it.** `player_rules` taking the player's gear and
+giving their own rules, once gear is designed (#439).
+
+**When to revisit.** With the first thing worn or carried that changes
+one of the numbers.
+
 ## The drill is a tool that heats up (2026-12-23)
 
 **Context.** The other half of #478: the designer liked the prototype's
@@ -561,9 +585,9 @@ only with none that near on the water's top.
 
 **What's wrong with it.**
 - The numbers (most health, the safe fall, damage a block, regeneration)
-  are Rust constants, not data: a mod can't change them, a planet's
-  gravity doesn't change falls, and gear can't raise the most or soften
-  a landing.
+  are data now, a `players/` file each planet names (see "What a player
+  can do is data, by planet"), but gear can't raise the most or soften a
+  landing yet.
 - Health comes back for free. With hunger it should cost food.
 - Dying costs nothing: what the player carried stays with them, since
   there are no dropped items to leave behind. And they respawn where new
@@ -3541,8 +3565,8 @@ designer's call on #87): a block of wood or water 1, earth 1.5, stone 2,
 metal and machines 3 or 4, a tool about 1 to 2, a stick 0.1. The range is
 squeezed (gold isn't eight times stone) and small things weigh more than
 their size would say, so carrying is about how many kinds and how much,
-not about density. The player carries `PLAYER_MAX_WEIGHT`, 500
-(`crates/defaria_core/src/inventory/player.rs`), in survival: about 250
+not about density. The player carries 500 (`max_weight` in
+`players/human.json5`) in survival: about 250
 stone, or a few kinds of block and their tools. Creative has no limit.
 The limit is hard: what doesn't fit is refused (a mined block that won't
 fit stays put; crafting's outputs and quest rewards go in whatever the
@@ -3551,8 +3575,8 @@ limit, as made things always have). The scale's table is in "Weight" in
 
 **What's wrong with it.** The numbers (500, and each material's weight)
 are a first pass, picked so a few kinds of building block and the tools
-fit, not tuned against play. The limit is one engine constant, so mods
-can't change it and nothing raises it yet. An entity has at most one
+fit, not tuned against play. The limit is the planet's player's, and
+nothing raises it yet. An entity has at most one
 inventory, so an item holding items (a bag) has nowhere to keep them. A
 hotbar slot names an item state, so it can't pick out one particular
 unique item (one tool of several).

@@ -49,7 +49,7 @@ fn breaking_and_placing_round_trip_in_survival() {
     assert_eq!(player(&mut app).1, GameMode::Survival);
     assert_eq!(
         player(&mut app).0.max_weight,
-        Some(defaria_core::inventory::player::PLAYER_MAX_WEIGHT)
+        Some(defaria_core::testing::MAX_WEIGHT)
     );
     run_more(
         &mut app,

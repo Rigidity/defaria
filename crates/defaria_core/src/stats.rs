@@ -22,9 +22,6 @@ use crate::content::Content;
 /// are `<mod>:<name>`, so never this.
 pub const HEALTH: &str = "health";
 
-/// A player's most health.
-pub const MAX_HEALTH: f32 = 100.0;
-
 /// How much of something a player has, out of a most.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Stat {
@@ -78,10 +75,11 @@ pub struct Stats {
 }
 
 impl Stats {
-    /// Full health, and each stat `content` defines, full.
+    /// Full health, by the planet's player ([`Content::player_rules`]), and
+    /// each stat `content` defines, full.
     pub fn new(content: &Content) -> Self {
         Self {
-            health: Stat::full(MAX_HEALTH),
+            health: Stat::full(content.player_rules().health.max),
             others: (content.stats.iter())
                 .map(|kind| (kind.id.clone(), Stat::full(kind.max)))
                 .collect(),
@@ -161,7 +159,7 @@ impl Stats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::fixture;
+    use crate::{content::fixture, testing::MAX_HEALTH};
 
     #[test]
     fn a_stat_stays_between_nothing_and_its_most() {

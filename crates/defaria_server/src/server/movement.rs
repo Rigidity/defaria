@@ -31,6 +31,7 @@ use crate::{
     stats::{exertion::Exertion, fall::Fall},
 };
 use defaria_core::{
+    content::Content,
     fluid::FluidView,
     net::{ClientMessage, Input, ServerMessage},
     physics::{Body, STEP, STEP_HZ, WorldShapes},
@@ -327,6 +328,7 @@ pub(super) fn take_inputs(time: Res<Time>, mut players: Query<(&Connection, &mut
 pub(super) fn move_by_inputs(
     mut commands: Commands,
     time: Res<Time>,
+    content: Res<Content>,
     shapes: WorldShapes,
     fluids: FluidView,
     mut players: Query<(
@@ -342,6 +344,7 @@ pub(super) fn move_by_inputs(
         Option<&mut Exertion>,
     )>,
 ) {
+    let falls = content.player_rules().fall.as_ref();
     let dt = STEP.as_secs_f64();
     let now = time.elapsed_secs_f64();
     let elapsed = time.delta_secs_f64();
@@ -397,7 +400,7 @@ pub(super) fn move_by_inputs(
                 &fluids,
             );
             if let Some(fall) = &mut fall {
-                fall.after_step(&body, &player, &fluids);
+                fall.after_step(&body, &player, &fluids, falls);
             }
             if let Some(exertion) = &mut exertion {
                 exertion.after_step(dt, &body, &player);
