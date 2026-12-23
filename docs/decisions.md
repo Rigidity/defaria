@@ -638,8 +638,8 @@ only with none that near on the water's top.
 **What should replace it.** Stats configured as data (their most and how
 they change, per planet where the planet decides, like its gravity),
 gear that changes them, health coming back from food once there's
-hunger, items dropped on death to go back for, respawn points, and a
-script hook to hurt or heal.
+hunger, items dropped on death to go back for, and respawn points.
+(Scripts hurt and heal with `player:damage` and `player:change_stat`.)
 
 **When to revisit.** When the second stat (hunger) arrives, or the first
 hazard other than falling (lava, a planet's heat).

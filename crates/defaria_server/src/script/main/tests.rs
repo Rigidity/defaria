@@ -4,7 +4,7 @@
 
 use std::{sync::OnceLock, time::Duration};
 
-use bevy::math::DVec3;
+use bevy::{ecs::system::RunSystemOnce, math::DVec3};
 
 use super::*;
 use crate::{
@@ -21,7 +21,7 @@ use defaria_core::{
         Content,
         load::{ModFiles, order},
     },
-    net::{ClientLink, ServerMessage, link},
+    net::{ClientLink, ClientMessage, ServerMessage, link},
     player::player,
     script::{ScriptSettings, Side, source::ScriptSources},
     stats::Stats,
@@ -66,6 +66,28 @@ end
 function on_clue_found(player, clue)
     storage.clue = clue
     storage.finder = player.id
+end
+
+function on_player_respawned(player)
+    storage.respawned = (storage.respawned or 0) + 1
+    storage.health = player.stats.health.value
+end
+
+function on_block_placed(block, player)
+    storage.placed = block.id .. " " .. player.id
+    block:neighbour("up"):set("fixture:glass")
+end
+
+function on_crafted(player, item, count)
+    storage.crafted = item.id .. " " .. count
+end
+
+function on_tool_broke(player, item)
+    storage.broke = item.id
+end
+
+function on_item_eaten(player, item)
+    storage.eaten = item.id
 end
 
 -- No shouting; and "boom" breaks the script.
@@ -314,6 +336,88 @@ fn a_failing_main_script_is_disabled_whole() {
     // Its other hooks stop too.
     join(&mut app);
     assert_eq!(stored(&app, "joins"), Some(Value::Int(1)));
+}
+
+/// A player who respawns is heard, with their stats full; one who leaves
+/// dead isn't.
+#[test]
+fn players_respawning_are_heard() {
+    let mut app = app();
+    let (ada, _client) = join(&mut app);
+    let die = |app: &mut App, player: Entity| {
+        app.world_mut().write_message(Damage {
+            target: player,
+            amount: 2.0 * MAX_HEALTH,
+            cause: DamageCause::Fall,
+        });
+        frames(app, 3);
+        assert!(app.world().get::<Dead>(player).is_some());
+    };
+    die(&mut app, ada);
+    assert_eq!(stored(&app, "respawned"), None);
+    let sent = |app: &mut App, messages| {
+        let mut connection = app.world_mut().get_mut::<Connection>(ada).unwrap();
+        connection.set_inbox(messages);
+    };
+    sent(&mut app, vec![ClientMessage::Respawn]);
+    app.update();
+    sent(&mut app, Vec::new());
+    frames(&mut app, 3);
+    assert!(app.world().get::<Dead>(ada).is_none());
+    assert_eq!(stored(&app, "respawned"), Some(Value::Int(1)));
+    let full = Some(Value::Int(MAX_HEALTH as i64));
+    assert_eq!(stored(&app, "health"), full);
+
+    die(&mut app, ada);
+    app.world_mut().despawn(ada);
+    frames(&mut app, 3);
+    assert_eq!(stored(&app, "respawned"), Some(Value::Int(1)));
+}
+
+/// What players place, make, wear out and eat is heard, with the block or
+/// the item it was; a placed block's hook can change the blocks by it.
+#[test]
+fn what_players_do_with_blocks_and_items_is_heard() {
+    let mut app = app();
+    let (player, _client) = join(&mut app);
+    let pos = IVec3::new(3, 3, 3);
+    let stone = content().default_state("fixture:stone").unwrap();
+    let set = move |mut voxels: defaria_core::world::Voxels| voxels.set(pos, stone);
+    assert!(app.world_mut().run_system_once(set).unwrap());
+    let item = |id: &str| content().default_item(id).unwrap();
+    let world = app.world_mut();
+    world.write_message(Placed {
+        player,
+        pos,
+        block: stone,
+    });
+    world.write_message(Crafted {
+        player,
+        item: item("fixture:planks"),
+        count: 4,
+    });
+    world.write_message(ToolBroke {
+        player,
+        item: item("fixture:pickaxe"),
+    });
+    world.write_message(Eaten {
+        player,
+        item: item("fixture:ration"),
+    });
+    frames(&mut app, 3);
+    for (key, heard) in [
+        ("placed", format!("fixture:stone {ADA}")),
+        ("crafted", "fixture:planks 4".into()),
+        ("broke", "fixture:pickaxe".into()),
+        ("eaten", "fixture:ration".into()),
+    ] {
+        assert_eq!(stored(&app, key), Some(Value::Text(heard)), "{key}");
+    }
+    let above = move |voxels: defaria_core::world::Voxels| voxels.get(pos + IVec3::Y);
+    assert_eq!(
+        app.world_mut().run_system_once(above).unwrap(),
+        content().default_state("fixture:glass")
+    );
 }
 
 #[test]

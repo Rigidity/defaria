@@ -29,6 +29,7 @@ impl Plugin for FoodPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Eating>()
             .add_message::<SoundAt>()
+            .add_message::<Eaten>()
             .add_systems(Update, start_eating.in_set(UseStep::Food))
             .add_systems(Update, eat.after(UseSystems));
     }
@@ -42,6 +43,13 @@ pub struct Eating {
     pub item: ItemState,
     /// Seconds it's been eaten for.
     pub elapsed: f32,
+}
+
+/// A player ate one of `item`.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Eaten {
+    pub player: Entity,
+    pub item: ItemState,
 }
 
 /// Whether eating `food` would bring back any of `stats`: some stat it
@@ -98,6 +106,7 @@ fn eat(
     time: Res<Time>,
     content: Res<Content>,
     mut sounds: MessageWriter<SoundAt>,
+    mut eaten: MessageWriter<Eaten>,
     mut players: Query<(
         Entity,
         Option<&Body>,
@@ -138,6 +147,10 @@ fn eat(
                     stat.change(*amount);
                 }
             }
+            eaten.write(Eaten {
+                player: entity,
+                item: eating.item,
+            });
         }
     }
 }
@@ -220,12 +233,20 @@ mod tests {
         }
     }
 
+    /// Every [`Eaten`] so far.
+    #[derive(Resource, Default)]
+    struct Heard(Vec<Eaten>);
+
     /// Held for its time (the fixture's ration: 1.5 seconds), one is eaten
-    /// and feeds hunger (30), kept within its most; then it takes another
-    /// click.
+    /// and feeds hunger (30), kept within its most, and is heard of; then
+    /// it takes another click.
     #[test]
     fn holding_eats_one() {
         let (mut app, player, ration) = app(50.0);
+        let hear = |mut eaten: MessageReader<Eaten>, mut heard: ResMut<Heard>| {
+            heard.0.extend(eaten.read());
+        };
+        app.init_resource::<Heard>().add_systems(Last, hear);
         click(&mut app, player, false);
         app.update();
         assert!(
@@ -251,6 +272,11 @@ mod tests {
         assert_eq!(
             (hunger(&app, player), rations(&app, player, ration)),
             (100.0, 3)
+        );
+        let item = ration;
+        assert_eq!(
+            app.world().resource::<Heard>().0,
+            [Eaten { player, item }; 2]
         );
     }
 

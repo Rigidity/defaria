@@ -5,7 +5,10 @@
 use std::{collections::BTreeMap, fs};
 
 use bevy::prelude::Resource;
-use defaria_core::content::{DefKind, check_name, load::MANIFEST, manifest_schema};
+use defaria_core::{
+    content::{DefKind, check_name, load::MANIFEST, manifest_schema},
+    script::hook,
+};
 use schemars::Schema;
 
 use crate::{
@@ -268,13 +271,17 @@ impl ScriptDoc {
 
 /// What a new script starts as: an empty hook to fill in.
 pub fn script_template(name: &str) -> String {
+    // Two to a line.
+    let main: String = (hook::MAIN.chunks(2))
+        .map(|hooks| format!("--   {}\n", hooks.join(", ")))
+        .collect();
     format!(
         "-- {name}: the hooks of the blocks and items whose `script` names it.\n\
          -- Blocks have on_use, on_placed, on_broken, on_neighbour_changed,\n\
          -- on_random_tick and on_scheduled; items on_use. A mod's main\n\
          -- script (`main` in mod.json5) has the mod-wide hooks instead:\n\
-         -- on_player_joined, on_chat, on_block_mined and the like. See\n\
-         -- docs/scripting.md.\n\
+         {main}\
+         -- See docs/scripting.md.\n\
          \n\
          -- A player used it: right click on it, or with it in hand.\n\
          function on_use(block, player)\n\
@@ -1390,7 +1397,8 @@ mod tests {
         assert_eq!(file, FileRef::new("demo", "scripts/lamp.luau"));
         let script = editor.current_script().unwrap();
         assert!(
-            script.text.contains("function on_use(block, player)"),
+            script.text.contains("function on_use(block, player)")
+                && hook::MAIN.iter().all(|hook| script.text.contains(hook)),
             "{}",
             script.text
         );

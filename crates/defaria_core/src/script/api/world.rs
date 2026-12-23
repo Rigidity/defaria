@@ -74,6 +74,7 @@ pub enum Op {
     Destroy,
     PlaySound,
     ShowParticles,
+    Weather,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
@@ -95,7 +96,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 46] = [
+    const ALL: [Op; 47] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -126,6 +127,7 @@ impl Op {
         Op::Destroy,
         Op::PlaySound,
         Op::ShowParticles,
+        Op::Weather,
         Op::Active,
         Op::SetActive,
         Op::Ports,
@@ -168,6 +170,7 @@ impl Op {
                     | Op::Destroy
                     | Op::PlaySound
                     | Op::ShowParticles
+                    | Op::Weather
             )
     }
 
@@ -188,6 +191,7 @@ impl Op {
             Op::Destroy => "block:destroy",
             Op::PlaySound => "world.play_sound",
             Op::ShowParticles => "world.show_particles",
+            Op::Weather => "world.weather",
             _ => "a machine's handle",
         }
     }
@@ -464,7 +468,10 @@ where
         let dispatch = |lua: &Lua, op: Op, pos: IVec3, args: MultiValue| {
             if op.is_read() {
                 read(lua, view, op, pos, args)
-            } else if matches!(op, Op::Data | Op::Storage | Op::PlayerData | Op::Players) {
+            } else if matches!(
+                op,
+                Op::Data | Op::Storage | Op::PlayerData | Op::Players | Op::Weather
+            ) {
                 // Kept on the server.
                 Ok(Value::Nil)
             } else {
@@ -757,6 +764,12 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
                 world_op(lua, current_serial(lua), Op::Find, pos, (radius, matcher))
             },
         )?,
+    )?;
+    table.raw_set(
+        "weather",
+        lua.create_function(|lua, ()| {
+            world_op(lua, current_serial(lua), Op::Weather, IVec3::ZERO, ())
+        })?,
     )?;
     table.raw_set(
         "players",

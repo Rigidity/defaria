@@ -57,6 +57,7 @@ fn block(name: &str) -> BlockState {
 
 fn place(app: &mut App, player: Entity, name: &str) {
     app.world_mut().write_message(Placed {
+        pos: IVec3::ZERO,
         player,
         block: block(name),
     });

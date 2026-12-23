@@ -2,9 +2,12 @@
 //! server calls, for what happens to players and the world rather than
 //! to one block or item.
 //!
-//! - `on_player_joined(player)`, `on_player_left(player)` and
-//!   `on_player_died(player)`, `on_block_mined(block, player, old)` and
-//!   `on_quest_done(player, quest)` and `on_clue_found(player, clue)`:
+//! - `on_player_joined(player)`, `on_player_left(player)`,
+//!   `on_player_died(player)` and `on_player_respawned(player)`,
+//!   `on_block_mined(block, player, old)` and `on_block_placed(block,
+//!   player)`, `on_crafted(player, item, count)`, `on_tool_broke(player,
+//!   item)` and `on_item_eaten(player, item)`, `on_quest_done(player,
+//!   quest)` and `on_clue_found(player, clue)`:
 //!   queued as they happen ([`PendingMain`]) and run in `FixedUpdate`
 //!   with the block hooks, within a budget of their own as big as theirs
 //!   ([`HookSettings`]), the rest waiting for the next tick, oldest first.
@@ -25,19 +28,23 @@ use bevy::prelude::*;
 use mlua::{MultiValue, Value};
 
 use super::{
-    api::{PlayerView, ScriptWorld, handle, player_table},
+    api::{PlayerView, ScriptWorld, handle, item_table, player_table},
     hooks::{HookSettings, HookSystems, state_info},
 };
 use crate::{
+    block_edit::Placed,
     chat::{ChatFilter, Said},
     clue::ClueFound,
+    crafting::Crafted,
+    durability::ToolBroke,
+    food::Eaten,
     mining::BlockMined,
     quest::{QuestDone, QuestSystems},
     server::Connection,
     stats::{DamageFilter, Dead, IncomingDamage, PlayerDied, StatSystems},
 };
 use defaria_core::{
-    content::BlockState,
+    content::{BlockState, Content, ItemState},
     game_mode::GameMode,
     identity::PlayerId,
     mining::MiningSystems,
@@ -45,8 +52,9 @@ use defaria_core::{
     script::{
         Caller, ScriptRuntime,
         hook::{
-            ON_BLOCK_MINED, ON_CHAT, ON_CLUE_FOUND, ON_DAMAGE, ON_PLAYER_DIED, ON_PLAYER_JOINED,
-            ON_PLAYER_LEFT, ON_QUEST_DONE,
+            ON_BLOCK_MINED, ON_BLOCK_PLACED, ON_CHAT, ON_CLUE_FOUND, ON_CRAFTED, ON_DAMAGE,
+            ON_ITEM_EATEN, ON_PLAYER_DIED, ON_PLAYER_JOINED, ON_PLAYER_LEFT, ON_PLAYER_RESPAWNED,
+            ON_QUEST_DONE, ON_TOOL_BROKE,
         },
     },
 };
@@ -61,12 +69,18 @@ pub(super) fn plugin(app: &mut App) {
         .add_message::<PlayerDied>()
         .add_message::<QuestDone>()
         .add_message::<ClueFound>()
+        .add_message::<Placed>()
+        .add_message::<Crafted>()
+        .add_message::<ToolBroke>()
+        .add_message::<Eaten>()
         .add_observer(player_joined)
         .add_observer(player_left)
+        .add_observer(player_respawned)
         .add_systems(Update, collect_mined.after(MiningSystems))
         .add_systems(Update, collect_deaths.after(StatSystems))
         .add_systems(Update, collect_quests_done.after(QuestSystems))
         .add_systems(Update, collect_clues_found)
+        .add_systems(Update, (collect_placed, collect_item_events))
         .add_systems(
             FixedUpdate,
             run_main_hooks
@@ -92,10 +106,30 @@ enum MainEvent {
     Joined(Entity),
     Left(PlayerView),
     Died(PlayerView),
+    /// Theirs is made when the hook runs too, once they're where they
+    /// come back to.
+    Respawned(Entity),
     Mined {
         player: PlayerView,
         pos: IVec3,
         old: BlockState,
+    },
+    Placed {
+        player: PlayerView,
+        pos: IVec3,
+    },
+    Crafted {
+        player: PlayerView,
+        item: ItemState,
+        count: u32,
+    },
+    ToolBroke {
+        player: PlayerView,
+        item: ItemState,
+    },
+    Eaten {
+        player: PlayerView,
+        item: ItemState,
     },
     QuestDone {
         player: PlayerView,
@@ -159,6 +193,20 @@ fn player_left(
     }
 }
 
+/// A player no longer dead has respawned, or left: one who's gone when
+/// the hook would run doesn't get it.
+fn player_respawned(
+    remove: On<Remove<Dead>>,
+    runtime: Option<Res<ScriptRuntime>>,
+    mut pending: ResMut<PendingMain>,
+) {
+    pending.push(
+        MainEvent::Respawned(remove.entity),
+        runtime.as_deref(),
+        ON_PLAYER_RESPAWNED,
+    );
+}
+
 fn collect_deaths(
     mut died: MessageReader<PlayerDied>,
     players: Query<Body>,
@@ -192,10 +240,61 @@ fn collect_mined(
     }
 }
 
+fn collect_placed(
+    mut placed: MessageReader<Placed>,
+    players: Query<Body>,
+    runtime: Option<Res<ScriptRuntime>>,
+    mut pending: ResMut<PendingMain>,
+) {
+    for placed in placed.read() {
+        if let Ok((id, body, mode)) = players.get(placed.player) {
+            let event = MainEvent::Placed {
+                player: PlayerView::of(id, body, mode),
+                pos: placed.pos,
+            };
+            pending.push(event, runtime.as_deref(), ON_BLOCK_PLACED);
+        }
+    }
+}
+
+/// What players make by hand, wear out and eat.
+fn collect_item_events(
+    mut crafted: MessageReader<Crafted>,
+    mut broke: MessageReader<ToolBroke>,
+    mut eaten: MessageReader<Eaten>,
+    players: Query<Body>,
+    runtime: Option<Res<ScriptRuntime>>,
+    mut pending: ResMut<PendingMain>,
+) {
+    let view = |player| {
+        let (id, body, mode) = players.get(player).ok()?;
+        Some(PlayerView::of(id, body, mode))
+    };
+    let crafted = crafted.read().filter_map(|&made| {
+        let event = MainEvent::Crafted {
+            player: view(made.player)?,
+            item: made.item,
+            count: made.count,
+        };
+        Some((event, ON_CRAFTED))
+    });
+    let broke = broke.read().filter_map(|&ToolBroke { player, item }| {
+        let player = view(player)?;
+        Some((MainEvent::ToolBroke { player, item }, ON_TOOL_BROKE))
+    });
+    let eaten = eaten.read().filter_map(|&Eaten { player, item }| {
+        let player = view(player)?;
+        Some((MainEvent::Eaten { player, item }, ON_ITEM_EATEN))
+    });
+    for (event, hook) in crafted.chain(broke).chain(eaten) {
+        pending.push(event, runtime.as_deref(), hook);
+    }
+}
+
 fn collect_quests_done(
     mut done: MessageReader<QuestDone>,
     players: Query<Body>,
-    content: Res<defaria_core::content::Content>,
+    content: Res<Content>,
     runtime: Option<Res<ScriptRuntime>>,
     mut pending: ResMut<PendingMain>,
 ) {
@@ -216,7 +315,7 @@ fn collect_quests_done(
 fn collect_clues_found(
     mut found: MessageReader<ClueFound>,
     players: Query<Body>,
-    content: Res<defaria_core::content::Content>,
+    content: Res<Content>,
     runtime: Option<Res<ScriptRuntime>>,
     mut pending: ResMut<PendingMain>,
 ) {
@@ -232,6 +331,19 @@ fn collect_clues_found(
         };
         pending.push(event, runtime.as_deref(), ON_CLUE_FOUND);
     }
+}
+
+/// What a waiting hook is told beside the player.
+#[derive(Clone, Copy)]
+enum About<'a> {
+    /// Nothing: `(player)`.
+    Player,
+    /// `(block, player)`, and what was there: `(block, player, old)`.
+    Block(IVec3, Option<BlockState>),
+    /// `(player, item)`, and how many: `(player, item, count)`.
+    Item(ItemState, Option<u32>),
+    /// The id of a quest or a clue: `(player, id)`.
+    Id(&'a str),
 }
 
 /// Calls the waiting mod-wide hooks, oldest first, until they've used
@@ -258,27 +370,43 @@ fn run_main_hooks(
             break;
         };
         count += 1;
-        let joined;
-        let (hook, player, mined, quest) = match &event {
-            MainEvent::Joined(entity) => {
+        let entered;
+        let (hook, player, about) = match &event {
+            MainEvent::Joined(entity) | MainEvent::Respawned(entity) => {
                 // Gone already: nothing to say.
                 let Ok((id, body, mode)) = players.get(*entity) else {
                     continue;
                 };
-                joined = PlayerView::of(id, body, mode);
-                (ON_PLAYER_JOINED, &joined, None, None)
+                entered = PlayerView::of(id, body, mode);
+                let hook = match event {
+                    MainEvent::Joined(_) => ON_PLAYER_JOINED,
+                    _ => ON_PLAYER_RESPAWNED,
+                };
+                (hook, &entered, About::Player)
             }
-            MainEvent::Left(player) => (ON_PLAYER_LEFT, player, None, None),
-            MainEvent::Died(player) => (ON_PLAYER_DIED, player, None, None),
+            MainEvent::Left(player) => (ON_PLAYER_LEFT, player, About::Player),
+            MainEvent::Died(player) => (ON_PLAYER_DIED, player, About::Player),
             MainEvent::Mined { player, pos, old } => {
-                (ON_BLOCK_MINED, player, Some((*pos, *old)), None)
+                (ON_BLOCK_MINED, player, About::Block(*pos, Some(*old)))
             }
-            MainEvent::QuestDone { player, quest } => {
-                (ON_QUEST_DONE, player, None, Some(quest.as_str()))
+            MainEvent::Placed { player, pos } => {
+                (ON_BLOCK_PLACED, player, About::Block(*pos, None))
             }
-            MainEvent::ClueFound { player, clue } => {
-                (ON_CLUE_FOUND, player, None, Some(clue.as_str()))
+            MainEvent::Crafted {
+                player,
+                item,
+                count,
+            } => (ON_CRAFTED, player, About::Item(*item, Some(*count))),
+            MainEvent::ToolBroke { player, item } => {
+                (ON_TOOL_BROKE, player, About::Item(*item, None))
             }
+            MainEvent::Eaten { player, item } => (ON_ITEM_EATEN, player, About::Item(*item, None)),
+            MainEvent::QuestDone { player, quest } => (ON_QUEST_DONE, player, About::Id(quest)),
+            MainEvent::ClueFound { player, clue } => (ON_CLUE_FOUND, player, About::Id(clue)),
+        };
+        let origin = match about {
+            About::Block(pos, _) => Some(pos),
+            _ => None,
         };
         let mains: Vec<String> = (runtime.mains_with_hook(hook).into_iter())
             .map(String::from)
@@ -290,21 +418,23 @@ fn run_main_hooks(
                 Caller::script(&main, None),
                 &main,
                 hook,
-                mined.map(|(pos, _)| pos),
+                origin,
                 |lua, content| {
-                    // `(player)`, `(block, player, old)` for a block mined
-                    // or `(player, quest)` for a quest done, `(player,
-                    // clue)` for a clue found.
                     let mut args = MultiValue::new();
-                    if let Some((pos, _)) = mined {
+                    if let About::Block(pos, _) = about {
                         args.push_back(Value::UserData(handle(lua, pos, false)?));
                     }
                     args.push_back(Value::Table(player_table(lua, player)?));
-                    if let Some((_, old)) = mined {
-                        args.push_back(Value::Table(state_info(lua, content, old)?));
-                    }
-                    if let Some(quest) = quest {
-                        args.push_back(Value::String(lua.create_string(quest)?));
+                    match about {
+                        About::Player | About::Block(_, None) => {}
+                        About::Block(_, Some(old)) => {
+                            args.push_back(Value::Table(state_info(lua, content, old)?));
+                        }
+                        About::Item(item, count) => {
+                            args.push_back(Value::Table(item_table(lua, content, item)?));
+                            args.extend(count.map(|count| Value::Integer(count.into())));
+                        }
+                        About::Id(id) => args.push_back(Value::String(lua.create_string(id)?)),
                     }
                     Ok(args)
                 },

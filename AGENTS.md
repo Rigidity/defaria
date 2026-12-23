@@ -866,7 +866,8 @@ relative path.
   gives rewards and sends the log (`ServerMessage::Quests`);
   `crates/defaria_client/src/quest_screen.rs` is the quest screen (J)
   and the tracked quest on the HUD; `crates/defaria_client/src/notice.rs`
-  the notices at the top of the screen (a quest done, a clue found).
+  the notices at the top of the screen (a quest done, a clue found, a
+  script's `player:notify`).
 - Clues: `crates/defaria_core/src/content/clue.rs` bakes `clues/` in a
   mod (with the blocks reading finds each in, the items analysing does,
   and their links); `crates/defaria_core/src/clue.rs` is a player's

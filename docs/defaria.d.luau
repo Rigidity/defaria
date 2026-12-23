@@ -150,6 +150,8 @@ declare class Player
 	-- What the mod keeps for them (server only).
 	data: Data?
 	stats: { [string]: Stat }?
+	-- What's in their hand, or nil (server only).
+	item: CarriedItem?
 	function give(self, id: string, count: number, properties: { [string]: any }?, data: { [string]: Plain }?): number
 	function take(self, what: Matcher, count: number, when: { [string]: any }?): boolean
 	function count(self, what: Matcher, when: { [string]: any }?): number
@@ -165,6 +167,16 @@ declare class Player
 	function knows_clue(self, clue: string): boolean
 	-- Heats the tool in their hand (or cools it, below 0): 1 is all the way.
 	function heat_tool(self, amount: number): ()
+	-- Changes a stat (`"health"`, or a mod's by its id), in survival.
+	function change_stat(self, stat: string, amount: number): ()
+	-- They learn a recipe file's recipes, or one recipe (an id).
+	function learn(self, recipe: string): ()
+	-- Wears the tool in their hand by that many uses, in survival.
+	function wear_tool(self, uses: number): ()
+	-- Whether they've finished quest `quest` (an id).
+	function quest_done(self, quest: string): boolean
+	-- Shows them a notice at the top of the screen.
+	function notify(self, heading: string, title: string): ()
 end
 
 export type OldState = {
@@ -211,6 +223,12 @@ export type WorldTime = {
 	daylight: number,
 }
 
+export type Weather = {
+	raining: boolean,
+	-- How hard, 0 to 1.
+	rain: number,
+}
+
 declare world: {
 	block: ((pos: vector) -> Block?) & ((x: number, y: number, z: number) -> Block?),
 	block_def: (id: string) -> BlockDef?,
@@ -231,6 +249,7 @@ declare world: {
 	) -> boolean,
 	play_sound: (id: string, place: vector | Block) -> (),
 	show_particles: (id: string, place: vector | Block) -> (),
+	weather: () -> Weather?,
 	faces: { Face },
 }
 
@@ -288,6 +307,11 @@ export type on_player_joined = (player: Player) -> ()
 export type on_player_left = (player: Player) -> ()
 export type on_player_died = (player: Player) -> ()
 export type on_damage = (player: Player, amount: number, cause: string) -> number?
+export type on_player_respawned = (player: Player) -> ()
+export type on_block_placed = (block: Block, player: Player) -> ()
+export type on_crafted = (player: Player, item: Item, count: number) -> ()
+export type on_tool_broke = (player: Player, item: Item) -> ()
+export type on_item_eaten = (player: Player, item: Item) -> ()
 export type on_block_mined = (block: Block, player: Player, old: OldState) -> ()
 export type on_block_hit = (block: Block, player: Player, hit: Hit) -> (number | boolean)?
 export type on_chat = (player: Player, text: string) -> boolean?

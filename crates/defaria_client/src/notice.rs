@@ -1,5 +1,6 @@
 //! Notices at the top of the screen: a quest done (`quest_screen`), a
-//! clue found (`journal`). Anything queues one ([`NoticeQueue`]); each
+//! clue found (`journal`), what a mod's script says (`player:notify`,
+//! [`ServerMessage::Notice`]). Anything queues one ([`NoticeQueue`]); each
 //! shows for [`NOTICE_TIME`] seconds, [`MAX_NOTICES`] at once at most,
 //! the rest waiting their turn.
 
@@ -7,12 +8,21 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-use crate::{session::GameState, ui::UiTheme};
+use crate::{
+    net::{FromServer, ReceiveSystems},
+    session::GameState,
+    ui::UiTheme,
+};
+use defaria_core::net::ServerMessage;
 
 /// How long a notice shows, in seconds.
 pub const NOTICE_TIME: f32 = 4.0;
 /// The most notices shown at once; the rest wait their turn.
 pub const MAX_NOTICES: usize = 2;
+/// The most notices waiting for one from the server to join them: a
+/// script that never stops notifying doesn't leave a line of them that
+/// lasts for minutes. What the game itself queues always waits.
+const MAX_WAITING: usize = 8;
 
 pub struct NoticePlugin;
 
@@ -20,10 +30,12 @@ impl Plugin for NoticePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NoticeQueue>()
             .register_type::<Notice>()
+            .add_message::<FromServer>()
             .add_systems(Startup, spawn_notices)
             // What one world had to say isn't news in the next.
             .add_systems(OnEnter(GameState::Playing), forget_notices)
             .add_systems(OnExit(GameState::Playing), forget_notices)
+            .add_systems(PreUpdate, notices_from_the_server.after(ReceiveSystems))
             .add_systems(Update, show_notices);
     }
 }
@@ -88,6 +100,20 @@ pub fn forget_notices(
     }
 }
 
+/// Queues what the server's scripts say.
+fn notices_from_the_server(
+    mut messages: MessageReader<FromServer>,
+    mut queue: ResMut<NoticeQueue>,
+) {
+    for FromServer(message) in messages.read() {
+        if let ServerMessage::Notice { heading, title } = message
+            && queue.0.len() < MAX_WAITING
+        {
+            queue.push(heading, title);
+        }
+    }
+}
+
 /// A notice's panel.
 fn notice(theme: &UiTheme, text: &NoticeText) -> impl Bundle {
     (
@@ -146,5 +172,37 @@ pub fn show_notices(
     {
         commands.entity(root).with_child(notice(&theme, &text));
         shown += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the server's scripts say is queued, only so many waiting;
+    /// what the game itself queues still is.
+    #[test]
+    fn notices_from_the_server_wait_their_turn() {
+        let mut app = App::new();
+        app.init_resource::<NoticeQueue>()
+            .add_message::<FromServer>()
+            .add_systems(Update, notices_from_the_server);
+        for i in 0..MAX_WAITING + 3 {
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::Notice {
+                    heading: "Signal found".into(),
+                    title: format!("Relay {i}"),
+                }));
+        }
+        app.update();
+        let mut queue = app.world_mut().resource_mut::<NoticeQueue>();
+        assert_eq!(queue.0.len(), MAX_WAITING);
+        let first = NoticeText {
+            heading: "Signal found".into(),
+            title: "Relay 0".into(),
+        };
+        assert_eq!(queue.0.front(), Some(&first));
+        queue.push("Quest done", "First Light");
+        assert_eq!(queue.0.len(), MAX_WAITING + 1);
     }
 }
