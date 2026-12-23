@@ -1,0 +1,48 @@
+# The rules players play by (`players/`), made, filled in and saved in the
+# editor; a planet picks them, and renaming them renames them there.
+# Run: cargo editor --headless scenarios/editor/players.txt
+wait 3
+open defaria/players/human.json5
+errors 0
+wait 2
+screenshot target/scenarios/editor/players/human.png
+wait 1
+new defaria players robot
+expect-open defaria/players/robot.json5
+# Nothing filled in yet: no health to live on.
+errors some
+set .health.max 40
+set .health.regen null
+set .max_weight 900
+set .reach 6
+set .hand { damage: 0.5, interval: 0.5 }
+set .fall { safe: 12, damage: 2, fluid: 0.5, death: "{player} fell to pieces" }
+errors 0
+wait 2
+screenshot target/scenarios/editor/players/robot.png
+wait 1
+print
+# A mistake is marked where it is.
+set .reach 100
+errors some
+undo
+errors 0
+save
+unsaved 0
+open defaria/planets/home.json5
+set .player "nobody"
+errors some
+wait 2
+screenshot target/scenarios/editor/players/nobody.png
+wait 1
+set .player "robot"
+errors 0
+wait 2
+screenshot target/scenarios/editor/players/planet.png
+wait 1
+open defaria/players/robot.json5
+rename android
+expect-open defaria/players/android.json5
+open defaria/planets/home.json5
+expect .player "android"
+errors 0
