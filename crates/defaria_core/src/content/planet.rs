@@ -606,17 +606,27 @@ pub fn bake_planet(
             .flat_map(|b| &b.list)
             .map(|biome| biome.ground),
     );
+    // What the land's made of: with biomes, only theirs. (The planet's own
+    // is still that of worlds from before it had any.)
+    let made_of = &grounds[usize::from(biomes.is_some())..];
     let own = biomes.iter_mut().flat_map(|biomes| &mut biomes.list);
     for cover in (covers.iter_mut()).chain(own.flat_map(|biome| &mut biome.features.covers)) {
-        let grounds = match cover.biome {
-            Some(biome) => &grounds[biome as usize + 1..][..1],
-            None => &grounds[..],
+        let (all, used) = match cover.biome {
+            Some(biome) => (
+                &made_of[biome as usize..][..1],
+                &made_of[biome as usize..][..1],
+            ),
+            None => (&grounds[..], made_of),
         };
         cover.top_only = content.block_of(cover.block).support.is_none();
-        cover.on = stood_on(cover, grounds, content);
-        if cover.on.is_empty() {
+        cover.on = stood_on(cover, all, content);
+        if stood_on(cover, used, content).is_empty() {
+            let from = match cover.biome {
+                Some(biome) => format!("`biomes`: `list` {}: its `features`", biome + 1),
+                None => "`features`".to_owned(),
+            };
             return Err(format!(
-                "`features`: `{}` can't stand on any of the ground, by its `support`",
+                "{from}: `{}` can't stand on any of the ground, by its `support`",
                 content.block_of(cover.block).id
             ));
         }
@@ -2459,20 +2469,38 @@ mod tests {
                 content.errors
             );
         }
-        // A planet's cover may stand on any of its biomes' ground; a
-        // biome's only on its own.
-        let bush = r#"{ ground: { top: { block: "fixture:stone" }, shore: { block: "fixture:stone" } }, features: [
-            { feature: "fixture:dead_bush", placement: { type: "surface", chance: 0.5 } }] }"#;
-        let content = load_biomes(
-            r#"{ blend: 0.2, list: ["test:b"] }"#,
-            &[("biomes/b.json5", bush)],
-        );
-        let error = "`fixture:dead_bush` can't stand on any of the ground, by its `support`";
-        assert!(
-            content.errors.iter().any(|e| e.contains(error)),
-            "{:#?}",
-            content.errors
-        );
+        // A biome's cover stands on its own ground, and a planet's (the
+        // tufts) on any of its biomes', not on the planet's own grass, which
+        // no land is where every biome's is stone.
+        let stone =
+            r#"ground: { top: { block: "fixture:stone" }, shore: { block: "fixture:stone" } }"#;
+        let bush =
+            r#"{ feature: "fixture:dead_bush", placement: { type: "surface", chance: 0.5 } }"#;
+        let bare = format!("{{ {stone} }}");
+        let bushy = format!("{{ {stone}, features: [{bush}] }}");
+        let cant = "can't stand on any of the ground, by its `support`";
+        for (list, biome, error) in [
+            (
+                r#"["test:c", "test:b"]"#,
+                &bushy,
+                format!("`biomes`: `list` 2: its `features`: `fixture:dead_bush` {cant}"),
+            ),
+            (
+                r#"["test:b"]"#,
+                &bare,
+                format!("json5: `features`: `fixture:tuft` {cant}"),
+            ),
+        ] {
+            let content = load_biomes(
+                &format!("{{ blend: 0.2, list: {list} }}"),
+                &[("biomes/b.json5", biome), ("biomes/c.json5", "{}")],
+            );
+            assert!(
+                content.errors.iter().any(|e| e.contains(&error)),
+                "{error}: {:#?}",
+                content.errors
+            );
+        }
         // And one that's fine, using the land's own climate.
         let content = load_biomes(
             planet,
