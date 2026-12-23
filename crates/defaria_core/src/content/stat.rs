@@ -124,7 +124,10 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
     if !(0.0..=def.max).contains(&start) {
         return Err(format!("`start` must be from 0 to `max`, not {start}"));
     }
-    // Starting at its most, it would hurt from the first.
+    // Starting at none or at its most, it would hurt from the first.
+    if def.at_none.is_some() && start <= 0.0 {
+        return Err("`at_none` needs a `start` above 0".into());
+    }
     if def.at_most.is_some() && start >= def.max {
         return Err(
             "`at_most` needs a `start` below `max`, where a stat starts without one".into(),
@@ -352,6 +355,10 @@ mod tests {
             (
                 r##"{ name: "X", max: 1, start: 1, color: "#000000", at_most: { damage: 1 } }"##,
                 "`at_most` needs a `start` below `max`, where a stat starts without one",
+            ),
+            (
+                r##"{ name: "X", max: 1, start: 0, color: "#000000", at_none: { damage: 1 } }"##,
+                "`at_none` needs a `start` above 0",
             ),
             (
                 r##"{ name: "X", max: 10, start: 11, color: "#000000" }"##,

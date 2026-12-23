@@ -3805,10 +3805,9 @@ with the player.
   while), and `death` what everyone is told if that kills the player,
   `{player}` their name (default `"{player} died"`). Default nothing.
 - `at_most`: the same while it's at its `max`, for a stat that hurts by
-  building up. It needs a `start` below that, or a player would
-  start hurting. A stat
-  can have both: a body too cold at none and too hot at its most, starting
-  between.
+  building up. A stat can have both: a body too cold at none and too hot
+  at its most. Its `start` has to be short of whichever it has, or a
+  player would start hurting: one with `at_most` needs one below `max`.
 
 ```json5
 // stats/radiation.json5: soaked up from the planet, and slowly shed
