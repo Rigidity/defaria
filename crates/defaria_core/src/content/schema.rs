@@ -2807,11 +2807,12 @@ pub struct StatDef {
     /// Default nothing.
     #[serde(default)]
     pub activity: ActivityDef,
-    /// What happens while it's at none. Default nothing.
+    /// What happens while it's at none. It needs a `start` above 0. Default
+    /// nothing.
     #[serde(default)]
     pub at_none: Option<AtLimitDef>,
     /// What happens while it's at its most, for one that builds up
-    /// (radiation). It needs a `start`. Default nothing.
+    /// (radiation). It needs a `start` below `max`. Default nothing.
     #[serde(default)]
     pub at_most: Option<AtLimitDef>,
     /// Health comes back on its own only while this stat is above

@@ -124,7 +124,7 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
     if !(0.0..=def.max).contains(&start) {
         return Err(format!("`start` must be from 0 to `max`, not {start}"));
     }
-    // Starting at none or at its most, it would hurt from the first.
+    // Starting at none or at its most, it could hurt from the first.
     if def.at_none.is_some() && start <= 0.0 {
         return Err("`at_none` needs a `start` above 0".into());
     }

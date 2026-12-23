@@ -3807,7 +3807,8 @@ with the player.
 - `at_most`: the same while it's at its `max`, for a stat that hurts by
   building up. A stat can have both: a body too cold at none and too hot
   at its most. Its `start` has to be short of whichever it has, or a
-  player would start hurting: one with `at_most` needs one below `max`.
+  player could start hurting: one with `at_most` needs one below `max`,
+  and one with `at_none` one above 0.
 
 ```json5
 // stats/radiation.json5: soaked up from the planet, and slowly shed

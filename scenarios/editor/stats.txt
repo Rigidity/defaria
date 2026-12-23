@@ -19,6 +19,7 @@ print
 save
 open defaria/planets/home.json5
 set .atmosphere [{ stat: "radiation", rate: 1, when: { rain: [0.5, 1], submerged: false } }]
+set .music.tracks[0].when { rain: [0, 0], submerged: false }
 errors 0
 wait 2
 screenshot target/scenarios/editor/stats/atmosphere.png
@@ -34,4 +35,5 @@ rename dose
 open defaria/planets/home.json5
 expect .atmosphere[0].stat "dose"
 expect .atmosphere[0].when.submerged false
+expect .music.tracks[0].when.submerged false
 errors 0
