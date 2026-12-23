@@ -26,7 +26,7 @@
     { when: { facing: "west" }, rotate: [0, 90, 0] },
   ],
   hardness: 2,
-  made_of: "stone",
+  made_of: "#rock",
   weight: 3,
   category: "tools",
   machine: {

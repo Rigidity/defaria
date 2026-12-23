@@ -1469,7 +1469,10 @@ Which tool a block needs comes from what it's made of:
 - A block whose hardness is a number has no main material. **`made_of`**
   names one: it gives the block its tool, its [sounds](#sounds) where it
   names none, and what [mends](#mending) it. It can also name another
-  than the mix's main one, or `{property}` for that property's material.
+  than the mix's main one, `{property}` for that property's material, or
+  `#tag` for any material with the tag, where a block doesn't keep which it
+  was made with: a crate made of any wood is `made_of: "#wood"`, and any
+  wood mends it. Those must all need the same kind of tool.
 - **`tool`** on the block is over all that: its `kind`, its `level` or
   both. `kind: "hand"` makes a block break by hand whatever it's made of.
 

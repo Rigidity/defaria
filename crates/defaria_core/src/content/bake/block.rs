@@ -19,7 +19,7 @@ use super::{
     when::all_whens,
 };
 use crate::content::{
-    Block, BlockTool, Connections, Content, check_name,
+    Block, BlockTool, Connections, Content, Material, check_name,
     machine::MachineMix,
     qualify,
     schema::{BlockDef, BlockToolDef, Render},
@@ -186,26 +186,21 @@ pub(super) fn add_block(
             })
             .and_then(|mut state| {
                 state.named = named;
-                let made_of = (block.made_of.as_ref())
-                    .map(|material| {
-                        let id = qualify(&fill(material, values)?, &def.namespace)?;
-                        match content.materials.contains_key(&id) {
-                            true => Ok(id),
-                            false => Err(format!("no material `{id}`")),
-                        }
-                    })
+                let (made_of, any_of) = (block.made_of.as_ref())
+                    .map(|made_of| made_of_materials(made_of, values, &def.namespace, content))
                     .transpose()
-                    .map_err(|error| format!("`made_of`: {error}"))?;
+                    .map_err(|error| format!("`made_of`: {error}"))?
+                    .unzip();
+                let any_of = any_of.unwrap_or_default();
                 // What it's made of, the most of it first.
-                let mut made: Vec<&str> = made_of.as_deref().into_iter().collect();
+                let mut made: Vec<&str> = any_of.clone();
                 made.extend(attributes.hardness_materials(&properties, value_index));
-                state.material = made.first().map(|&id| id.to_owned());
+                state.material = made_of.or_else(|| made.first().map(|&id| id.to_owned()));
                 state.tool = tool_needed(block.tool.as_ref(), &made, content)?;
                 // What the block leaves out, its materials', in the order
                 // of its properties, after what it's `made_of`.
-                state.sounds = made_of
-                    .iter()
-                    .chain(values.iter().map(|(_, value)| value))
+                state.sounds = (any_of.into_iter())
+                    .chain(values.iter().map(|(_, value)| value.as_str()))
                     .filter_map(|value| content.materials.get(value))
                     .fold(own_sounds, |sounds, material| sounds.or(material.sounds));
                 state.conduit = conduit
@@ -261,6 +256,40 @@ pub(super) fn add_block(
     }
     content.states.extend(states);
     Ok(())
+}
+
+/// A block's `made_of` for a state: the material's id, or the `#tag` of
+/// those it might be, and the materials that is, which all need the same
+/// kind of tool.
+fn made_of_materials<'a>(
+    made_of: &str,
+    values: &[(String, String)],
+    namespace: &str,
+    content: &'a Content,
+) -> Result<(String, Vec<&'a str>), String> {
+    let Some(tag) = made_of.strip_prefix('#') else {
+        let id = qualify(&fill(made_of, values)?, namespace)?;
+        let (known, _) =
+            (content.materials.get_key_value(&id)).ok_or_else(|| format!("no material `{id}`"))?;
+        return Ok((id, vec![known]));
+    };
+    let tagged: Vec<&Material> = (content.materials.values())
+        .filter(|material| material.has_tag(tag))
+        .collect();
+    let kind = |material: &Material| material.tool.as_ref().map(|tool| tool.kind.clone());
+    let Some(first) = tagged.first() else {
+        return Err(format!("no material is tagged `{tag}`"));
+    };
+    if let Some(other) = tagged.iter().find(|other| kind(other) != kind(first)) {
+        return Err(format!(
+            "`{}` and `{}`, both `{made_of}`, need different tools",
+            first.id, other.id
+        ));
+    }
+    Ok((
+        made_of.to_owned(),
+        tagged.iter().map(|material| material.id.as_str()).collect(),
+    ))
 }
 
 /// The tool a state made of the materials `made`, the most of it first,

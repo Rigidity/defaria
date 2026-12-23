@@ -889,6 +889,11 @@ mod tests {
                 pos: IVec3::new(1, 2, 3),
                 damage: [30_000, 0],
             },
+            ServerMessage::HitBlocked {
+                pos: IVec3::new(1, 2, 3),
+                state: block("stone"),
+                why: crate::mining::Blocked::Level,
+            },
             ServerMessage::Settled(Some(IVec3::new(1, -2, 3))),
             ServerMessage::OpenScreen {
                 pos: IVec3::new(9, 8, 7),

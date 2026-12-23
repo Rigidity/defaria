@@ -413,6 +413,11 @@ fn blocks_need_their_materials_tools() {
     let own =
         mixed(r#"wood: 1, rock: 1"#).replace("properties", r#"made_of: "{wood}", properties"#);
     assert_eq!(needs(&own, &[]), tool("axe", 1.0));
+    // Any wood.
+    assert_eq!(
+        needs(r##"hardness: 2, made_of: "#wood""##, &[]),
+        tool("axe", 1.0)
+    );
     let over = |tool: &str| format!("{iron_made}, tool: {{ {tool} }}");
     assert_eq!(needs(&over("level: 1"), &[]), tool("pickaxe", 1.0));
     assert_eq!(needs(&over(r#"kind: "axe""#), &[]), tool("axe", 0.0));
@@ -424,6 +429,15 @@ fn blocks_need_their_materials_tools() {
 
     for (fields, error) in [
         (r#"made_of: "mud""#, "`made_of`: no material `test:mud`"),
+        (
+            r##"made_of: "#mud""##,
+            "`made_of`: no material is tagged `mud`",
+        ),
+        // Coal needs none.
+        (
+            r##"made_of: "#ore""##,
+            "`made_of`: `test:coal` and `test:iron`, both `#ore`, need different tools",
+        ),
         (
             "tool: { level: 1 }",
             "`tool` has no `kind`, and neither does the material it's made of",

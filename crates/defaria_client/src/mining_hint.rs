@@ -2,17 +2,17 @@
 //! when the server says so of the local player's
 //! ([`ServerMessage::HitBlocked`]), beside the dull sound everyone hears
 //! (`sound`), and gone [`HINT_TIME`] later, or once it's out of date: the
-//! player looks at another block or takes something else in hand, or that
-//! block is hit, mended or gone.
+//! player looks at a block (or half of one) it isn't true of or takes
+//! something else in hand, or that block is hit, mended or gone.
 
 use bevy::prelude::*;
 
 use crate::{net::FromServer, session::GameState, ui::UiTheme};
 use defaria_core::{
-    content::Content,
+    content::{BlockState, Content},
     effect::BlockEffectKind,
     hotbar::ActiveSlot,
-    mining::{Blocked, aim},
+    mining::{Aimed, Blocked, aim},
     net::ServerMessage,
     player::{Eyes, LocalPlayer},
     world::Voxels,
@@ -38,13 +38,31 @@ impl Plugin for MiningHintPlugin {
 }
 
 /// The hint, whose text says why the hit did nothing.
-#[derive(Component, Reflect, Debug, Default, Clone, Copy)]
+#[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
 pub struct MiningHint {
     /// Seconds it has left.
     pub left: f32,
-    /// The block hit.
+    /// The block hit, and its state, or its half's.
     pub pos: IVec3,
+    pub state: BlockState,
+    pub why: Blocked,
+}
+
+impl MiningHint {
+    /// Whether it's as true of `aimed`: what it was said of, or another
+    /// that needs the same tool, as along a wall.
+    fn says(&self, content: &Content, aimed: &Aimed) -> bool {
+        let needs = |state| content.state(state).tool.as_ref();
+        match self.why {
+            Blocked::Kind => {
+                needs(self.state).map(|tool| &tool.kind)
+                    == needs(aimed.state).map(|tool| &tool.kind)
+            }
+            Blocked::Level => needs(self.state) == needs(aimed.state),
+            Blocked::Never | Blocked::Full => (self.pos, self.state) == (aimed.pos, aimed.state),
+        }
+    }
 }
 
 fn spawn_hint(mut commands: Commands, theme: Res<UiTheme>) {
@@ -60,7 +78,12 @@ fn spawn_hint(mut commands: Commands, theme: Res<UiTheme>) {
         Pickable::IGNORE,
         DespawnOnExit(GameState::Playing),
         children![(
-            MiningHint::default(),
+            MiningHint {
+                left: 0.0,
+                pos: IVec3::ZERO,
+                state: BlockState::AIR,
+                why: Blocked::Never,
+            },
             Text::default(),
             theme.text_font(),
             TextColor(Color::WHITE),
@@ -115,6 +138,8 @@ fn show_hint(
                 *hint = MiningHint {
                     left: HINT_TIME,
                     pos,
+                    state,
+                    why,
                 };
             }
             ServerMessage::BlockEffect(effect)
@@ -128,7 +153,8 @@ fn show_hint(
     if hint.left > 0.0
         && let Some((eyes, slot)) = players.iter().next()
         && (slot.is_some_and(|slot| slot.is_changed())
-            || aim(&content, &eyes.transform(), &voxels).is_none_or(|aimed| aimed.pos != hint.pos))
+            || aim(&content, &eyes.transform(), &voxels)
+                .is_none_or(|aimed| !hint.says(&content, &aimed)))
     {
         hint.left = 0.0;
     }
@@ -170,7 +196,7 @@ mod tests {
 
     /// A hit that did nothing says what the block needs, for a while, or
     /// until a hit on that block does something, or the player looks at
-    /// another or picks another slot.
+    /// one that needs something else or picks another slot.
     #[test]
     fn a_blocked_hit_says_what_the_block_needs() {
         let mut app = chunk_app(fixture().clone(), Duration::from_millis(100));
@@ -181,6 +207,7 @@ mod tests {
         let mut chunk = Chunk::default();
         chunk.set_at(pos, state);
         chunk.set_at(pos + IVec3::Z, state);
+        chunk.set_at(pos - IVec3::Z, block("planks"));
         insert_chunk(&mut app, IVec3::ZERO, chunk);
         let at_the_stone = Transform::from_xyz(2.5, 1.5, 5.5).looking_to(Vec3::X, Vec3::Y);
         app.world_mut()
@@ -217,14 +244,22 @@ mod tests {
         assert_eq!(shown(&mut app, None), None);
         assert_eq!(shown(&mut app, Some(blocked.clone())).as_deref(), needs);
         assert_eq!(shown(&mut app, Some(hit(pos))), None);
-        // At the block beside it, and back.
-        assert_eq!(shown(&mut app, Some(blocked.clone())).as_deref(), needs);
-        put_local_eyes(
-            &mut app,
-            at_the_stone.looking_at(Vec3::new(5.5, 1.5, 6.5), Vec3::Y),
-        );
-        assert_eq!(shown(&mut app, None), None);
-        put_local_eyes(&mut app, at_the_stone);
+        // At the stone beside it, which needs the same, and at planks. That
+        // one's too heavy says nothing of the other.
+        for (why, text) in [
+            (Blocked::Kind, "Needs a pickaxe"),
+            (Blocked::Full, "Too heavy to carry"),
+        ] {
+            let blocked = ServerMessage::HitBlocked { pos, state, why };
+            assert_eq!(shown(&mut app, Some(blocked)).as_deref(), Some(text));
+            let at = |z: f32| at_the_stone.looking_at(Vec3::new(5.5, 1.5, z), Vec3::Y);
+            put_local_eyes(&mut app, at(6.5));
+            let same = (why == Blocked::Kind).then_some(text);
+            assert_eq!(shown(&mut app, None).as_deref(), same);
+            put_local_eyes(&mut app, at(4.5));
+            assert_eq!(shown(&mut app, None), None);
+            put_local_eyes(&mut app, at_the_stone);
+        }
         assert_eq!(shown(&mut app, Some(blocked)).as_deref(), needs);
         let player = local(&mut app);
         app.world_mut().entity_mut(player).insert(ActiveSlot(1));

@@ -1077,7 +1077,6 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_message::<BlockEffect>()
-            .add_message::<HitBlocked>()
             .add_systems(Update, send_block_effects);
         let mut clients = Vec::new();
         for has in [true, false] {
@@ -1105,6 +1104,37 @@ mod tests {
         };
         assert_eq!(got(&mut clients[0]), 1);
         assert_eq!(got(&mut clients[1]), 0);
+    }
+
+    /// Only the player whose hit did nothing is told why.
+    #[test]
+    fn a_blocked_hit_is_told_to_its_player() {
+        use defaria_core::mining::Blocked;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<HitBlocked>()
+            .add_systems(Update, send_blocked_hits);
+        let mut join = || {
+            let (client, server) = link();
+            let player = app.world_mut().spawn(Connection::new(server)).id();
+            (player, client)
+        };
+        let ((player, mut hitter), (_, mut other)) = (join(), join());
+        let (pos, state) = (IVec3::new(3, 20, -5), block("stone"));
+        app.world_mut().write_message(HitBlocked {
+            player,
+            pos,
+            state,
+            why: Blocked::Level,
+        });
+        app.update();
+        let told = ServerMessage::HitBlocked {
+            pos,
+            state,
+            why: Blocked::Level,
+        };
+        assert_eq!(hitter.receive(), [told]);
+        assert_eq!(other.receive(), []);
     }
     use crate::{
         block_entity::BlockEntityPlugin, game_mode::GameModePlugin, inventory::InventoryPlugin,

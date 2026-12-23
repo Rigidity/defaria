@@ -5,7 +5,7 @@
   model: "cube",
   textures: { side: "crate_side", end: "item_port" },
   hardness: 1.5,
-  made_of: "oak",
+  made_of: "#wood",
   weight: 3,
   category: "machines",
   machine: {

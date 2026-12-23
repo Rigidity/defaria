@@ -790,8 +790,10 @@ pub struct State {
     /// half filling the other side can share its voxel (see
     /// [`Content::combine`]).
     pub half: Option<Direction>,
-    /// The material it's mostly made of, by id: its block's `made_of`, or
-    /// the one that counts most in its hardness. What mends it.
+    /// The material it's mostly made of, by id: its block's `made_of`
+    /// (which can be a `#tag`, for any of the materials with it), or the
+    /// one that counts most in its hardness. What mends it (see
+    /// [`Content::made_of`]).
     pub material: Option<String>,
     /// The tool it needs, its block's or its materials'; `None` breaks by
     /// hand, or with anything held.
@@ -1324,6 +1326,18 @@ impl Content {
     /// defaults. `None` for a block, property or value that isn't there.
     pub fn block_state(&self, id: &str, values: &[(&str, &str)]) -> Option<BlockState> {
         self.block(id)?.state(values)
+    }
+
+    /// Whether `state` is mostly made of the material `id`, or might be
+    /// ([`State::material`]).
+    pub fn made_of(&self, state: BlockState, id: &str) -> bool {
+        let Some(material) = self.state(state).material.as_deref() else {
+            return false;
+        };
+        match material.strip_prefix('#') {
+            Some(tag) => (self.materials.get(id)).is_some_and(|material| material.has_tag(tag)),
+            None => material == id,
+        }
     }
 
     /// What `state` looks like. Air for a state that doesn't exist.
@@ -1961,35 +1975,44 @@ mod tests {
     }
 
     /// Every block of the base game needs the tool its material says: wood
-    /// an axe, soil a shovel, rock, ore and metal a pickaxe. What's weak
-    /// breaks by hand.
+    /// an axe, soil a shovel, rock, ore and metal a pickaxe, and what's cut
+    /// from one the same. Only what's weak, listed here, breaks by hand.
     #[test]
     fn the_base_games_blocks_need_their_tools() {
         let content = Content::load(MODS_DIR);
-        for (kind, ids) in [
-            (Some("axe"), "log planks crate"),
-            (Some("shovel"), "soil"),
-            (
-                Some("pickaxe"),
-                "stone cobblestone mossy_stone smooth_stone stone_bricks machine_casing battery \
-                 chunk_loader combustion_generator electric_furnace furnace outlet pump \
-                 solar_panel tank pipe wire tube",
-            ),
-            (
-                None,
-                "leaves tuft dead_bush fern bluebell daisy tulip mushroom sapling glass \
-                 stained_glass thatch torch bedroll",
-            ),
-        ] {
-            for id in ids.split_whitespace() {
-                let block = content.block(&format!("defaria:{id}")).unwrap();
-                for state in block.first_state..block.first_state + block.state_count {
-                    let state = content.state(BlockState(state));
-                    let needs = state.tool.as_ref().map(|tool| tool.kind.as_str());
-                    assert_eq!(needs, kind, "{id} {:?}", state.values);
-                }
+        let ids = |ids: &'static str| ids.split_whitespace().collect::<Vec<_>>();
+        let axe = ids("log planks crate");
+        let hand = ids(
+            "leaves tuft dead_bush fern bluebell daisy tulip mushroom sapling glass \
+             stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp",
+        );
+        let mut seen = 0;
+        for block in &content.blocks {
+            let Some(id) = block.id.strip_prefix("defaria:") else {
+                continue;
+            };
+            // What it's cut from: `slab(defaria:oak_planks)`.
+            let whole = (id.split_once('(')).map_or(id, |(_, of)| of.trim_end_matches(')'));
+            let whole = whole.strip_prefix("defaria:").unwrap_or(whole);
+            // Fluids aren't mined.
+            if content.state(BlockState(block.first_state)).fluid.is_some() {
+                continue;
+            }
+            let needs = match whole {
+                "gravestone" => continue,
+                "soil" => Some("shovel"),
+                _ if axe.contains(&whole) => Some("axe"),
+                _ if hand.contains(&whole) => None,
+                _ => Some("pickaxe"),
+            };
+            for state in block.first_state..block.first_state + block.state_count {
+                let state = content.state(BlockState(state));
+                let kind = state.tool.as_ref().map(|tool| tool.kind.as_str());
+                assert_eq!(kind, needs, "{id} {:?}", state.values);
+                seen += 1;
             }
         }
+        assert!(seen > 100, "{seen}");
     }
 
     /// The base game's sky agrees with its star: day while it's well up,

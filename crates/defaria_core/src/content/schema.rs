@@ -693,7 +693,8 @@ pub struct BlockDef {
     /// sounds it makes where it names none, and what mends it. Left out,
     /// the one that counts most in its `hardness`; a block whose hardness
     /// is a number needs this to have one. `{property}` is that property's
-    /// material.
+    /// material, and `#tag` any of those with the tag, which must all need
+    /// the same kind of tool.
     #[serde(default)]
     #[schemars(extend("x-ref" = "materials"))]
     pub made_of: Option<String>,

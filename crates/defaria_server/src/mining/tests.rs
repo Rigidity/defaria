@@ -9,7 +9,7 @@ use defaria_core::{
     durability::WEAR_PER_USE,
     game_mode::item_for_block,
     inventory::{ItemStack, model::item_weight},
-    mining::{CREATIVE_REPEAT, HAND_DAMAGE, HIT_INTERVAL},
+    mining::{Blocked as Why, CREATIVE_REPEAT, HAND_DAMAGE, HIT_INTERVAL},
     player::tests::{local, local_eyes, local_player_at, put_local_eyes},
     testing::{chunk_app, insert_chunk, test_content},
     use_action::{Use, UseActionPlugin},
@@ -36,11 +36,12 @@ fn app_with(content: Content, step: Duration) -> App {
     app.init_resource::<Held>()
         .add_plugins((MiningPlugin, UseActionPlugin))
         .init_resource::<Wear>()
+        .init_resource::<Whys>()
         .add_systems(
             Update,
             (
                 hold_the_button.before(MiningSystems),
-                keep_the_wear.after(MiningSystems),
+                (keep_the_wear, keep_the_whys).after(MiningSystems),
             ),
         );
     let mut chunk = Chunk::default();
@@ -175,6 +176,18 @@ struct Wear(Vec<u32>);
 fn keep_the_wear(mut landed: MessageReader<HitLanded>, mut wear: ResMut<Wear>) {
     let costly = landed.read().map(|hit| hit.wear).filter(|&wear| wear > 0);
     wear.0.extend(costly);
+}
+
+/// Why each hit that did nothing did, since this last took them.
+fn whys(app: &mut App) -> Vec<Why> {
+    std::mem::take(&mut app.world_mut().resource_mut::<Whys>().0)
+}
+
+#[derive(Resource, Default)]
+struct Whys(Vec<Why>);
+
+fn keep_the_whys(mut blocked: MessageReader<HitBlocked>, mut whys: ResMut<Whys>) {
+    whys.0.extend(blocked.read().map(|hit| hit.why));
 }
 
 fn look_at(app: &mut App, target: Vec3) {
@@ -326,15 +339,19 @@ fn what_cant_damage_a_block_does_nothing() {
     let gold = fixture()
         .block_state("fixture:stone", &[("ore", "fixture:gold")])
         .unwrap();
-    for (target, held) in [
-        (block("stone"), None),
-        (block("stone"), Some(tool("axe", "iron"))),
-        (block("log"), None),
-        (block("log"), Some(tool("pickaxe", "iron"))),
-        (block("soil"), None),
+    for (target, held, why) in [
+        (block("stone"), None, Why::Kind),
+        (block("stone"), Some(tool("axe", "iron")), Why::Kind),
+        (block("log"), None, Why::Kind),
+        (block("log"), Some(tool("pickaxe", "iron")), Why::Kind),
+        (block("soil"), None, Why::Kind),
         // Its own `tool.level` of 1, and its ore's of 2.
-        (block("cobblestone"), Some(tool("pickaxe", "copper"))),
-        (gold, Some(tool("pickaxe", "stone"))),
+        (
+            block("cobblestone"),
+            Some(tool("pickaxe", "copper")),
+            Why::Level,
+        ),
+        (gold, Some(tool("pickaxe", "stone")), Why::Level),
     ] {
         let mut app = app();
         set(&mut app, STONE, target);
@@ -344,6 +361,7 @@ fn what_cant_damage_a_block_does_nothing() {
         let hits = run(&mut app, 100, true);
         assert_eq!(hits.len(), 20, "{target:?} with {held:?}");
         assert!(hits.iter().all(|&(_, kind)| kind == Blocked));
+        assert_eq!(whys(&mut app), [why; 20]);
         assert_eq!(at(&mut app, STONE), target);
         assert_eq!(damage(&mut app, STONE), [0; 2]);
         assert!(wear(&mut app).is_empty());
@@ -603,6 +621,7 @@ fn a_block_that_doesnt_fit_stays() {
     assert_eq!(hits, [(0, Hit), (EVERY, Blocked), (2 * EVERY, Blocked)]);
     assert_eq!(at(&mut app, STONE), block("stone"));
     assert_eq!(wear(&mut app), [WEAR_PER_USE]);
+    assert_eq!(whys(&mut app), [Why::Full; 2]);
 }
 
 /// A block with `drops` gives those, in survival, not its own item.
@@ -725,4 +744,10 @@ fn creative_players_break_at_once() {
     set(&mut app, STONE, cobble);
     run(&mut app, 1, false);
     assert_eq!(click(&mut app, 1), [(0, Broken)]);
+    assert!(whys(&mut app).is_empty());
+    // A gravestone doesn't.
+    set(&mut app, STONE, fixture().grave().unwrap());
+    run(&mut app, 1, false);
+    assert_eq!(click(&mut app, 1), [(0, Blocked)]);
+    assert_eq!(whys(&mut app), [Why::Never]);
 }

@@ -69,7 +69,7 @@ pub fn damage_share(amount: f32, hardness: f32) -> u16 {
 }
 
 /// Why hitting a block does nothing to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Blocked {
     /// It needs another kind of tool than what's in hand.
     Kind,
@@ -168,7 +168,7 @@ pub fn interval(content: &Content, held: Option<ItemState>, creative: bool) -> f
 /// `mends` says, or as the hardness of the block it places.
 pub fn mending(content: &Content, state: BlockState, item: ItemState) -> Option<u16> {
     let mends = (content.item_state(item)?.mends.as_ref())
-        .filter(|mends| content.state(state).material.as_ref() == Some(&mends.material))
+        .filter(|mends| content.made_of(state, &mends.material))
         .map(|mends| damage_share(mends.amount, content.state(state).hardness));
     if mends.is_some() {
         return mends;
@@ -177,9 +177,8 @@ pub fn mending(content: &Content, state: BlockState, item: ItemState) -> Option<
         return Some(FULL_DAMAGE);
     }
     let own = content.state(content.item_state(item)?.block?);
-    let state = content.state(state);
-    (own.material.is_some() && own.material == state.material && own.hardness > 0.0)
-        .then(|| damage_share(own.hardness, state.hardness))
+    (own.hardness > 0.0 && content.made_of(state, own.material.as_ref()?))
+        .then(|| damage_share(own.hardness, content.state(state).hardness))
 }
 
 /// What a use mends: the block under the crosshair, or the half of two,
@@ -435,5 +434,27 @@ mod tests {
         );
         assert_eq!(mending(content, casing, ingot("fixture:gold")), None);
         assert_eq!(mending(content, block("stone"), own), None);
+    }
+
+    /// A block made of any wood is mended by any, and not by rock.
+    #[test]
+    fn any_material_a_block_may_be_made_of_mends_it() {
+        let content = crate::testing::test_content(&[(
+            "blocks/chest.json5",
+            r##"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, hardness: 2,
+                 made_of: "#wood" }"##,
+        )]);
+        let chest = content.default_state("test:chest").unwrap();
+        let mends = |id: &str, values: &[(&str, &str)]| {
+            let item = content.item(id).unwrap().state(values).unwrap();
+            mending(&content, chest, item)
+        };
+        for wood in ["fixture:oak", "fixture:birch"] {
+            assert!(
+                mends("fixture:planks", &[("wood", wood)]).is_some(),
+                "{wood}"
+            );
+        }
+        assert_eq!(mends("fixture:cobblestone", &[]), None);
     }
 }
