@@ -920,10 +920,11 @@ mod tests {
         assert!(app.world().get::<Dead>(player).is_some());
         let died = ServerMessage::Died("Ada glowed".into());
         assert!(client.receive().contains(&died));
-        client.send(ClientMessage::Respawn);
-        while app.world().get::<Dead>(player).is_some() {
-            app.update();
-        }
+        // (This app hasn't got what takes a client's messages.)
+        let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+        connection.set_inbox(vec![ClientMessage::Respawn]);
+        app.update();
+        assert!(app.world().get::<Dead>(player).is_none());
         assert_eq!((dose(&app), health(&app, player)), (0.0, MAX_HEALTH));
     }
 
