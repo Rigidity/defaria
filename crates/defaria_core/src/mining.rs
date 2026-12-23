@@ -16,8 +16,9 @@
 //!   can't damage a block does nothing to it ([`Blocked`]). A block that
 //!   needs none breaks by hand, or with anything held.
 //! - A survival player whose item can't damage the block they hit switches
-//!   to the first in their hotbar that can ([`tool_slot`]), unless they've
-//!   turned that off (the `switch_tools` setting).
+//!   to the first in their hotbar that can ([`tool_slot`]; one that's
+//!   venting only if no other can), unless they've turned that off (the
+//!   `switch_tools` setting).
 //! - A tool may heat up as it works, hit more often once it's hot, and do
 //!   nothing while it vents, having overheated ([`tool_heat`]).
 //! - Creative players break any block at once, with or without a tool: a

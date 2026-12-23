@@ -90,7 +90,8 @@ own tool.
 - *A tool that works is switched to.* When what a survival player holds
   can't damage the block they hit, the server puts the first hotbar slot
   whose item can in their hand (`tool_slot`, by the same `hit_rule` hits
-  are judged by) and lands the hit with that, held or clicked. It never
+  are judged by; a drill that's venting only if nothing else can) and
+  lands the hit with that, held or clicked. It never
   switches from one that works, nor back. The player's `switch_tools`
   setting turns it off (`ClientMessage::SwitchTools`). The server
   switches, not the client, so a hit is never judged by or wears the old

@@ -1512,7 +1512,8 @@ crosshair. Scripts can change what any hit does: see `on_hit` in
 
 A survival player hitting a block that what they're holding can't damage is
 switched to the first tool in their hotbar, from the left, that can, and
-that hit is made with it. It's the same check of kind and level, so a mod's
+that hit is made with it. (One that's [venting](#tools-that-heat-up) is
+picked only if no other can.) It's the same check of kind and level, so a mod's
 tools work with nothing more to say; it doesn't know what scripts do to
 hits. They aren't switched back after, nor while what they hold does
 damage, however slowly. A player can turn it off on the pause menu.
@@ -2129,8 +2130,9 @@ tool: {
 
 - **`heating`**: how much it heats each second it's doing damage, from 0
   (cold) to 1. An attribute, whose stat is `tool_heating`.
-- **`cooling`**: how much it cools each second it isn't. An attribute,
-  whose stat is `tool_cooling`.
+- **`cooling`**: how much it cools each second it isn't, starting a tenth
+  of a second after a hit's time is up, so quick clicks heat it as holding
+  does. An attribute, whose stat is `tool_cooling`.
 - **`hot`**: the heat it's faster from (default 0.5).
 - **`speed`**: how many times as often it hits from there (default 1, up
   to 10). That's all heat changes, so a hot tool finishes a block sooner
