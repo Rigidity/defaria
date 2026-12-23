@@ -462,7 +462,7 @@ fn matcher(lua: &Lua, first: Value, when: Value) -> mlua::Result<MatcherDef> {
         }
         _ => {
             return Err(mlua::Error::runtime(
-                "`when` goes with an item's id: `player:count(\"defaria:ingot\", { metal = ... })`",
+                "`when` goes with an item's id: `player:count(\"mymod:ingot\", { metal = ... })`",
             ));
         }
     };
