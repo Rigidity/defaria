@@ -1447,11 +1447,11 @@ mod trees {
     }
 
     #[test]
-    fn mod_trees_are_felled_only_if_they_ask() {
+    fn mod_trees_are_felled_only_if_they_ask_by_the_tool_they_name() {
         let single = r#"{ type:"tree", log:{block:"fixture:log"}, leaves:{block:"fixture:leaves"},
             forms:[{trunk:[4,4],crown:{layers:[]}}] }"#;
-        let felled = |cost: &str| {
-            let felling = format!(r#"felling:{{tool:"axe",cost:{cost}}},forms:"#);
+        let felled = |tool: &str, cost: &str| {
+            let felling = format!(r#"felling:{{tool:"{tool}",cost:{cost}}},forms:"#);
             single.replace("forms:", &felling)
         };
         let content = test_content(&[
@@ -1460,15 +1460,27 @@ mod trees {
                 r#"{texture:"fixture:moss",unique:true,
                 tool:{kind:"axe",damage:1,durability:6,wear:1.5}}"#,
             ),
-            ("features/tough.json5", &felled("0.75")),
-            ("features/natural.json5", &felled("0.3")),
+            // Also an axe, so that it can cut a log at all.
+            (
+                "items/saw.json5",
+                r#"{texture:"fixture:moss",unique:true,
+                tool:{kind:["axe","saw"],damage:1,durability:6,wear:1.5}}"#,
+            ),
+            ("features/tough.json5", &felled("axe", "0.75")),
+            ("features/natural.json5", &felled("axe", "0.3")),
+            ("features/sawn.json5", &felled("saw", "0.3")),
             ("features/single.json5", single),
         ]);
-        let axe = content.default_item("test:axe").unwrap();
-        for (id, hits) in [("test:natural", 2), ("test:single", 1), ("test:tough", 4)] {
+        for (tool, id, hits) in [
+            ("test:axe", "test:natural", 2),
+            ("test:axe", "test:single", 1),
+            ("test:axe", "test:tough", 4),
+            ("test:axe", "test:sawn", 1),
+            ("test:saw", "test:sawn", 2),
+        ] {
             let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
             plant(&mut app, STONE - IVec3::Y, 4, id);
-            hold(&mut app, axe);
+            hold(&mut app, content.default_item(tool).unwrap());
             for _ in 1..hits {
                 assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
             }

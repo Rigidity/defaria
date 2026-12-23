@@ -12,9 +12,10 @@
 //!
 //! Bare names of blocks, items and the like aren't looked for: content is
 //! looked up by id, but in what a player types into a command, and there
-//! are so many that naming a new block would often set this off. Nor can
-//! this find a number, a look or words that a mod should decide; reviews
-//! do.
+//! are so many that naming a new block would often set this off. Nor are
+//! bare names in attributes, which are mostly fields' and functions'. And
+//! this can't find a number, a look or words that a mod should decide;
+//! reviews do.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -91,18 +92,22 @@ fn rust_names_nothing_a_mod_defines() {
     let strings = engine_strings(root);
     assert!(strings.len() > 1000, "only {} strings", strings.len());
     let base = Content::load(content::MODS_DIR);
+    assert!(base.errors.is_empty(), "{:#?}", base.errors);
     let mods = [&base, content::fixture()];
 
     let mut wrong = Vec::new();
     let ids: Vec<&str> = (mods.iter())
         .flat_map(|content| content.mods.iter().map(|m| m.id.as_str()))
         .collect();
+    assert!(ids.contains(&"defaria") && ids.contains(&"fixture"));
     for string in &strings {
         if names_an_id(&string.text, &ids) {
             wrong.push(format!("{string} has a mod's id in it. {ID_HELP}"));
         }
     }
-    for path in files(&root.join("assets/shaders"), &["wesl", "wgsl"]) {
+    let shaders = files(&root.join("assets/shaders"), &["wesl", "wgsl"]);
+    assert!(!shaders.is_empty());
+    for path in shaders {
         for (line, text) in fs::read_to_string(&path).unwrap().lines().enumerate() {
             let code = text.split("//").next().unwrap_or_default();
             if names_an_id(code, &ids) {
@@ -181,7 +186,9 @@ fn names(mods: &[&Content]) -> BTreeMap<String, &'static str> {
 fn names_an_id(text: &str, ids: &[&str]) -> bool {
     ids.iter().any(|id| {
         text.match_indices(id).any(|(at, _)| {
-            let before = text[..at].chars().next_back();
+            // What's before it, but for the letter of an escape (`\n`).
+            let mut before = text[..at].chars().rev();
+            let before = before.next().filter(|_| before.next() != Some('\\'));
             let mut after = text[at + id.len()..].chars();
             !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
                 && after.next() == Some(':')
@@ -550,6 +557,7 @@ fn ids_are_told_from_paths_and_prose() {
         "a `fixture:log[axis=y]`",
         "defaria:{name}",
         "slab(defaria:stone)",
+        r"one of:\ndefaria:stone",
     ] {
         assert!(names_an_id(text, &ids), "{text}");
     }
