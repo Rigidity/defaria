@@ -1,0 +1,365 @@
+//! Check crowns when their chunk loads or thaws, or a stem loses a log.
+//! No per-frame forest scan. An unknown support across a streaming edge
+//! waits. Loading a save rebuilds pending work from surviving parts.
+
+use crate::{
+    block_edit::DropRng,
+    dropped_item::drop_item,
+    simulation::{ChunkThawed, FrozenChunks},
+};
+use bevy::prelude::*;
+use defaria_core::{
+    content::{BlockState, Content, Feature, MAX_TREE_REACH, MAX_TRUNK},
+    day::WorldTime,
+    inventory::ItemStack,
+    perlin::splitmix64,
+    world::{Chunk, ChunkCoord, Stem, StemCut, Voxels},
+};
+use std::collections::BTreeSet;
+
+pub struct LeafDecayPlugin;
+
+impl Plugin for LeafDecayPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Decay>()
+            .init_resource::<DropRng>()
+            .add_message::<ChunkThawed>()
+            .add_observer(loaded)
+            .add_systems(FixedUpdate, (wake, decay).chain());
+    }
+}
+
+/// Order ties by position, so the drops roll in the same order each run.
+#[derive(Resource, Default)]
+struct Decay {
+    chunks: BTreeSet<(u64, [i32; 3])>,
+    leaves: BTreeSet<(u64, [i32; 3])>,
+}
+
+fn loaded(add: On<Add<Chunk>>, chunks: Query<(&ChunkCoord, &Chunk)>, mut queue: ResMut<Decay>) {
+    if let Ok((coord, chunk)) = chunks.get(add.entity)
+        && !chunk.trees.is_empty()
+    {
+        queue.chunks.insert((0, coord.0.to_array()));
+    }
+}
+
+fn wake(
+    mut cuts: MessageReader<StemCut>,
+    mut thawed: MessageReader<ChunkThawed>,
+    mut queue: ResMut<Decay>,
+) {
+    for thaw in thawed.read() {
+        queue.chunks.insert((0, thaw.0.0.to_array()));
+    }
+    // All forms, including layers above or below the trunk. Many cuts
+    // in one tree or forest queue the same chunks only once.
+    let mut seen = bevy::platform::collections::HashSet::new();
+    for StemCut(stem) in cuts.read() {
+        if !seen.insert(stem) {
+            continue;
+        }
+        let reach = IVec3::new(MAX_TREE_REACH, MAX_TRUNK, MAX_TREE_REACH);
+        let min = ChunkCoord::split(stem.root - reach).0.0;
+        let max = ChunkCoord::split(stem.root + IVec3::Y * stem.height + reach)
+            .0
+            .0;
+        for x in min.x..=max.x {
+            for z in min.z..=max.z {
+                for y in min.y..=max.y {
+                    queue.chunks.insert((0, [x, y, z]));
+                }
+            }
+        }
+    }
+}
+
+/// A layer hangs from the nearest level of its own stem or either
+/// adjoining level. A single hole doesn't strip a tree, a stump can't
+/// hold up a distant crown, and even a mod's detached top starts supported.
+fn supported(voxels: &Voxels, stem: &Stem, pos: IVec3) -> Option<bool> {
+    let level = pos.y.saturating_sub(stem.root.y).clamp(0, stem.height - 1);
+    let mut result = Some(false);
+    for y in (level - 1).max(0)..=(level + 1).min(stem.height - 1) {
+        let log = stem.root + IVec3::Y * y;
+        if voxels.get(log).is_none() {
+            result = None;
+        } else if voxels.trees_at(log).any(|owner| owner == stem) {
+            return Some(true);
+        }
+    }
+    result
+}
+
+/// None waits for a neighbour. Zero means keep it, including placed
+/// leaves, and leaves still belonging to another standing tree.
+fn delay(content: &Content, voxels: &Voxels, pos: IVec3) -> Option<u64> {
+    let mut ticks = 0;
+    for stem in voxels.trees_at(pos) {
+        let Some(Feature::Tree(tree)) = content.feature(&stem.feature) else {
+            return Some(0);
+        };
+        if stem.is_log(pos) || tree.leaf_decay == 0 || supported(voxels, stem, pos)? {
+            return Some(0);
+        }
+        ticks = ticks.max(u64::from(tree.leaf_decay));
+    }
+    if ticks == 0 {
+        return Some(0);
+    }
+    let mut seed = (pos.x as u64).rotate_left(21) ^ (pos.y as u64).rotate_left(42) ^ pos.z as u64;
+    let first = (ticks / 5).max(1);
+    Some(first + splitmix64(&mut seed) % (ticks - first + 1))
+}
+
+fn due(queue: &mut BTreeSet<(u64, [i32; 3])>, now: u64) -> Option<IVec3> {
+    if queue.first()?.0 > now {
+        return None;
+    }
+    Some(IVec3::from_array(queue.pop_first()?.1))
+}
+
+const CHUNKS_PER_STEP: usize = 8;
+const LEAVES_PER_STEP: usize = 24;
+
+fn decay(
+    mut queue: ResMut<Decay>,
+    time: Res<WorldTime>,
+    frozen: Option<Res<FrozenChunks>>,
+    content: Res<Content>,
+    mut voxels: Voxels,
+    mut rng: ResMut<DropRng>,
+    mut commands: Commands,
+) {
+    let now = time.ticks;
+    let frozen = |coord| frozen.as_ref().is_some_and(|f| f.contains(coord));
+    for _ in 0..CHUNKS_PER_STEP {
+        let Some(coord) = due(&mut queue.chunks, now) else {
+            break;
+        };
+        if frozen(coord) {
+            continue;
+        }
+        let coord = ChunkCoord(coord);
+        let Some(trees) = voxels.trees(coord) else {
+            continue;
+        };
+        for tree in trees {
+            // Voxel indices run in layers. In an intact forest one
+            // support check covers the entire layer, overlaps included.
+            let mut held = None;
+            for &index in &tree.parts {
+                let pos = coord.origin() + Chunk::position_of(index as usize);
+                if held == Some(pos.y) || tree.stem.is_log(pos) {
+                    continue;
+                }
+                if supported(&voxels, &tree.stem, pos) == Some(true) {
+                    held = Some(pos.y);
+                    continue;
+                }
+                match delay(&content, &voxels, pos) {
+                    Some(0) => (),
+                    Some(ticks) => {
+                        queue
+                            .leaves
+                            .insert((now.saturating_add(ticks), pos.to_array()));
+                    }
+                    None => {
+                        queue
+                            .chunks
+                            .insert((now.saturating_add(20), coord.0.to_array()));
+                    }
+                }
+            }
+        }
+    }
+    for _ in 0..LEAVES_PER_STEP {
+        let Some(pos) = due(&mut queue.leaves, now) else {
+            break;
+        };
+        let coord = ChunkCoord::split(pos).0.0;
+        if frozen(coord) {
+            continue;
+        }
+        match delay(&content, &voxels, pos) {
+            Some(0) => continue,
+            None => {
+                queue
+                    .chunks
+                    .insert((now.saturating_add(20), coord.to_array()));
+                continue;
+            }
+            Some(_) => (),
+        }
+        let Some(state) = voxels.get(pos) else {
+            continue;
+        };
+        voxels.set(pos, BlockState::AIR);
+        for (item, count) in content.roll_drops(state, &mut rng.0) {
+            drop_item(
+                &mut commands,
+                ItemStack::new(item, count),
+                pos.as_dvec3() + 0.5,
+                default(),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        dropped_item::DroppedItem,
+        save::chunk::{StateNames, decode, encode},
+    };
+    use bevy::ecs::system::RunSystemOnce;
+    use defaria_core::{
+        content::{block, fixture},
+        testing::{chunk_app, insert_chunk, test_content, unload_chunk},
+    };
+    use std::time::Duration;
+
+    fn app(content: Content) -> App {
+        let mut app = chunk_app(content, Duration::from_millis(20));
+        app.init_resource::<WorldTime>()
+            .add_plugins(LeafDecayPlugin);
+        app.update();
+        app
+    }
+
+    fn advance(app: &mut App, ticks: u64) {
+        for _ in 0..ticks {
+            app.world_mut().resource_mut::<WorldTime>().ticks += 1;
+            app.update();
+        }
+    }
+
+    fn drops(app: &mut App) -> usize {
+        app.world_mut()
+            .query::<&DroppedItem>()
+            .iter(app.world())
+            .count()
+    }
+
+    fn stem(x: i32) -> Stem {
+        Stem {
+            root: IVec3::new(x, 1, 6),
+            height: 1,
+            feature: "fixture:oak".into(),
+        }
+    }
+
+    fn remove(app: &mut App, pos: IVec3) {
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.set(pos, BlockState::AIR);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn an_unloaded_stem_waits_and_decay_resumes_after_a_save() {
+        let mut game = app(fixture().clone());
+        let owner = stem(16);
+        let mut leaves = Chunk::default();
+        for x in 12..16 {
+            for z in 3..10 {
+                let at = IVec3::new(x, 2, z);
+                leaves.set_at(at, block("leaves"));
+                leaves.mark_tree(at, &owner);
+            }
+        }
+        insert_chunk(&mut game, IVec3::ZERO, leaves);
+        advance(&mut game, 80);
+        assert_eq!(drops(&mut game), 0);
+        let mut trunk = Chunk::default();
+        let local = owner.root.with_x(0);
+        trunk.set_at(local, block("log"));
+        trunk.mark_tree(local, &owner);
+        insert_chunk(&mut game, IVec3::X, trunk);
+        advance(&mut game, 80);
+        assert_eq!(drops(&mut game), 0);
+        // A non-mining edit starts the same decay.
+        remove(&mut game, owner.root);
+        advance(&mut game, 38);
+        let lost = drops(&mut game);
+        assert!((1..28).contains(&lost), "{lost}");
+        let names = StateNames::new(fixture());
+        let chunk = unload_chunk(&mut game, IVec3::ZERO);
+        let (saved, _) = decode(&encode(&chunk, 198, &names), &names).unwrap();
+        assert_eq!(chunk, saved);
+        let mut restored = app(fixture().clone());
+        insert_chunk(&mut restored, IVec3::ZERO, saved);
+        insert_chunk(&mut restored, IVec3::X, Chunk::default());
+        advance(&mut restored, 70);
+        assert_eq!(drops(&mut restored), 28 - lost);
+    }
+
+    #[test]
+    fn shared_leaves_wait_for_both_trees_and_replacements_never_decay() {
+        let mut app = app(fixture().clone());
+        let mut chunk = Chunk::default();
+        let shared = IVec3::new(7, 2, 6);
+        let replaced = shared + IVec3::Z;
+        for owner in [stem(6), stem(8)] {
+            chunk.set_at(owner.root, block("log"));
+            chunk.mark_tree(owner.root, &owner);
+        }
+        for pos in [shared, replaced] {
+            chunk.set_at(pos, block("leaves"));
+            chunk.mark_tree(pos, &stem(6));
+            chunk.mark_tree(pos, &stem(8));
+        }
+        let entity = insert_chunk(&mut app, IVec3::ZERO, chunk);
+        advance(&mut app, 5);
+        remove(&mut app, stem(6).root);
+        advance(&mut app, 80);
+        assert_eq!(drops(&mut app), 0);
+        remove(&mut app, stem(8).root);
+        advance(&mut app, 10);
+        remove(&mut app, replaced);
+        app.world_mut()
+            .get_mut::<Chunk>(entity)
+            .unwrap()
+            .set_at(replaced, block("leaves"));
+        advance(&mut app, 70);
+        let chunk = app.world().get::<Chunk>(entity).unwrap();
+        assert_eq!(chunk.at(replaced), block("leaves"));
+        assert!(chunk.at(shared).is_air());
+        assert_eq!(drops(&mut app), 1);
+    }
+
+    #[test]
+    fn a_mod_can_disable_decay_or_change_its_timing_and_large_crowns_are_budgeted() {
+        let tree = r#"{type:"tree",leaf_decay:1,log:{block:"fixture:log"},leaves:{block:"fixture:leaves"},forms:[{trunk:[1,1],crown:{layers:[]}}]}"#;
+        let mut game = app(test_content(&[
+            ("features/fast.json5", tree),
+            ("features/keep.json5", &tree.replace("decay:1", "decay:0")),
+        ]));
+        let mut chunk = Chunk::default();
+        let leaf = game
+            .world()
+            .resource::<Content>()
+            .default_state("fixture:leaves")
+            .unwrap();
+        for index in 0..200 {
+            let pos = Chunk::position_of(index);
+            let mut owner = stem(8);
+            owner.root.y = 15;
+            owner.feature = if index < 100 {
+                "test:fast"
+            } else {
+                "test:keep"
+            }
+            .into();
+            chunk.set_at(pos, leaf);
+            chunk.mark_tree(pos, &owner);
+        }
+        insert_chunk(&mut game, IVec3::ZERO, chunk);
+        advance(&mut game, 2);
+        assert!((1..=LEAVES_PER_STEP * 2).contains(&drops(&mut game)));
+        advance(&mut game, 80);
+        assert_eq!(drops(&mut game), 100);
+    }
+}
