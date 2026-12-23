@@ -78,7 +78,31 @@ end
 
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, replaceable: true, script: "SCRIPT" }"#;
+    let tree = r#"{type:"tree",log:{block:"fixture:log"},leaves:{block:"LEAF"},
+        forms:[{trunk:[3,3],crown:{layers:[]},top:"cross"}]}"#;
     test_mods(&[
+        ("blocks/pair.json5", &block.replace("SCRIPT", "pair")),
+        (
+            "scripts/pair.luau",
+            r#"
+            function on_use(block)
+                local root = block.pos + vector.create(0, 9, 0)
+                world.place_feature("test:first", root)
+                world.place_feature("test:second", root + vector.create(2, 0, 0))
+                world.place_feature("test:wet", root + vector.create(-4, 0, 0))
+            end
+        "#,
+        ),
+        ("features/first.json5", &tree.replace("LEAF", "test:soft")),
+        ("features/wet.json5", &tree.replace("LEAF", "fixture:water")),
+        (
+            "features/second.json5",
+            &tree.replace("LEAF", "fixture:leaves"),
+        ),
+        (
+            "blocks/soft.json5",
+            r#"{model:"fixture:cube",textures:{all:"fixture:lamp"},replaceable:true,fluid_room:1}"#,
+        ),
         ("blocks/planter.json5", &block.replace("SCRIPT", "planter")),
         ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
         ("blocks/far.json5", &block.replace("SCRIPT", "far")),
@@ -168,6 +192,76 @@ fn disabled(app: &App) -> bool {
     app.world()
         .resource::<ScriptRuntime>()
         .is_disabled(Caller::Block(AT))
+}
+
+#[test]
+fn growing_through_a_replaceable_leaf_keeps_both_crowns() {
+    let mut app = app();
+    // The crowns cross into the upper chunk. One cell already holds
+    // an identical player-placed leaf.
+    let placed = AT + IVec3::new(-1, 12, 0);
+    let wet = AT + IVec3::new(-4, 12, 0);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(placed, state("test:soft"));
+            voxels.set(wet, state("test:soft"));
+        })
+        .unwrap();
+    use_at(&mut app, "test:pair");
+    app.world_mut()
+        .run_system_once(move |voxels: Voxels| {
+            assert_eq!(voxels.get(placed), Some(state("test:soft")));
+            assert_eq!(voxels.trees_at(placed).count(), 0);
+            assert_eq!(voxels.get(wet), Some(state("test:soft")));
+            assert!(voxels.get_with_fluid(wet).unwrap().1.is_some());
+            assert_eq!(voxels.trees_at(wet).count(), 0);
+            let shared = AT + IVec3::new(1, 12, 0);
+            assert_eq!(voxels.get(shared), Some(state("test:soft")));
+            assert_eq!(voxels.trees_at(shared).count(), 2);
+        })
+        .unwrap();
+}
+
+#[test]
+fn regrowing_a_narrower_oak_only_supports_the_new_crown() {
+    use crate::leaf_decay::LeafDecayPlugin;
+    use defaria_core::day::WorldTime;
+
+    let mut app = app();
+    app.add_plugins(LeafDecayPlugin);
+    // At this root the fixture grows two six-log oaks, first the
+    // wide form at tick 10 and then the narrow form at tick 11.
+    app.world_mut().resource_mut::<WorldTime>().ticks = 10;
+    use_at(&mut app, "test:planter");
+    let outer = AT + IVec3::new(3, 4, 0);
+    let shared = AT + IVec3::new(1, 4, 0);
+    let leaves = state("fixture:leaves");
+    assert_eq!(get(&mut app, outer), leaves);
+    assert_eq!(get(&mut app, shared), leaves);
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            assert_eq!(voxels.trees_at(AT).next().unwrap().height, 6);
+            for y in 0..6 {
+                voxels.set(AT + IVec3::Y * y, BlockState::AIR);
+            }
+        })
+        .unwrap();
+    app.world_mut().resource_mut::<WorldTime>().ticks = 11;
+    use_at(&mut app, "test:planter");
+    for tick in 12..100 {
+        app.world_mut().resource_mut::<WorldTime>().ticks = tick;
+        app.update();
+    }
+    assert_eq!(get(&mut app, AT + IVec3::Y * 5), state("fixture:log"));
+    assert_eq!(get(&mut app, shared), leaves);
+    assert_eq!(get(&mut app, outer), BlockState::AIR);
+    app.world_mut()
+        .run_system_once(move |voxels: Voxels| {
+            let current = voxels.trees_at(AT).next().unwrap();
+            assert_eq!(current.height, 6);
+            assert!(voxels.trees_at(shared).eq([current]));
+        })
+        .unwrap();
 }
 
 #[test]

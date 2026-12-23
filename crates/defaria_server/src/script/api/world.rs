@@ -494,10 +494,11 @@ impl Call<'_, '_, '_> {
             ^ (pos.y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
             ^ (pos.z as u64).wrapping_mul(0x1656_67B1_9E37_79F9)
             ^ self.time;
-        let (blocks, trunk) = match feature {
+        let (blocks, stem) = match feature {
             defaria_core::content::Feature::Tree(tree) => {
-                let blocks = crate::worldgen::trees::grow_feature(pos, tree, &mut rng);
-                (blocks, Some(tree.log))
+                let (mut stem, blocks) = crate::worldgen::trees::grow_feature(pos, tree, &mut rng);
+                stem.grown_at = Some(self.time);
+                (blocks, Some(stem))
             }
             defaria_core::content::Feature::Block(state) => (vec![(pos, *state)], None),
             defaria_core::content::Feature::Structure(_) => {
@@ -530,9 +531,12 @@ impl Call<'_, '_, '_> {
                 content.block_of(*state).id
             )));
         }
-        let room = |voxels: &Voxels, at: IVec3| {
+        let room = |voxels: &Voxels, at: IVec3, state: BlockState| {
             voxels.get_with_fluid(at).is_some_and(|(there, fluid)| {
+                // A successful no-op set must never turn an existing
+                // player block into part of the new tree.
                 fluid.is_none()
+                    && (stem.is_none() || there != state)
                     && content.state(there).replaceable
                     && !content.block_of(there).has_block_entity()
             })
@@ -541,15 +545,32 @@ impl Call<'_, '_, '_> {
         // feature only into room): never in water, nor through a ceiling.
         let rooted = blocks
             .iter()
-            .filter(|(_, state)| trunk.is_none_or(|log| *state == log))
-            .all(|&(at, _)| room(self.voxels, at));
+            .filter(|(at, _)| stem.as_ref().is_none_or(|stem| stem.is_log(*at)))
+            .all(|&(at, state)| room(self.voxels, at, state));
         if !rooted {
             return Ok(0);
         }
         let mut placed = 0;
         for (at, state) in blocks {
-            if room(self.voxels, at) && self.voxels.set(at, state) {
+            // Keep the first crown's leaf and both supports, even if
+            // that leaf is replaceable by ordinary placement.
+            if let Some(stem) = &stem
+                && !stem.is_log(at)
+                && self.voxels.trees_at(at).any(|other| !other.is_log(at))
+            {
+                self.voxels.mark_tree(at, stem);
+                if let Some(edited) = self.edited.as_deref_mut() {
+                    edited.write(ChunkEdited { pos: at });
+                }
+            } else if room(self.voxels, at, state) && self.voxels.set(at, state) {
                 self.tables.retain(|(kept, _)| *kept != Kept::Block(at));
+                // A fluid fills the voxel, possibly leaving an existing
+                // block in place. Only claim a block we actually put here.
+                if let Some(stem) = &stem
+                    && self.voxels.get(at) == Some(state)
+                {
+                    self.voxels.mark_tree(at, stem);
+                }
                 placed += 1;
             }
         }

@@ -633,7 +633,7 @@ E ×     varint voxel index
 varint  S, the number of scheduled ticks
 S ×     varint voxel index, then varint the world tick it's due at
 varint  S, the number of entities saved with the chunk
-S ×     string kind (`item`), then value: its data
+S ×     string kind (`item` or `tree`), then value: its data
 varint  D, the number of voxels whose block is damaged
 D ×     varint voxel index, then varint damage of the block or its low
         half, then of its high half (0 to 65534)
@@ -656,6 +656,17 @@ thousandths of a block), and for a worn tool `wear` (as in a player's
 file). One that can't be read, or whose item no mod
 defines, is dropped with a warning. Entities of a kind nothing reads
 are kept and saved again as they were.
+
+A `tree` entity records the part of one natural tree in this chunk.
+Its list holds the feature id, root x, y and z in world coordinates,
+trunk height (1 to 64), and a list of voxel indices in increasing
+order. Script-grown trees append their growth tick, so a new tree at
+the same root cannot support leaves beyond its own crown. Terrain
+trees and earlier records have no tick. A voxel shared by two crowns
+occurs in both lists. Replacing a block removes its membership.
+The existing format 10 entity list
+carries these records, so old chunks stay readable. Unmarked logs
+and leaves are treated as placed. Leaf timers are rebuilt on load.
 
 **Damage** is what hits have taken off a block and nobody has mended (see
 "Mining" in `docs/modding.md`): a share of its hardness, of 65535, which

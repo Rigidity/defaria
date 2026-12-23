@@ -124,6 +124,9 @@ pub struct Tree {
     pub id: String,
     pub log: BlockState,
     pub leaves: BlockState,
+    pub fell_with: String,
+    pub felling_cost: f32,
+    pub leaf_decay: u32,
     /// At least one.
     pub forms: Vec<TreeForm>,
 }
@@ -373,7 +376,19 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
             })
         })
         .collect::<Result<_, String>>()?;
+    if !def.fell_with.is_empty() {
+        super::check_name(&def.fell_with).map_err(|e| format!("`fell_with` {e}"))?;
+        if def.fell_with == "hand" {
+            return Err("`fell_with` needs a tool kind or an empty string".into());
+        }
+    }
+    if !def.felling_cost.is_finite() || !(0.0..=1.0).contains(&def.felling_cost) {
+        return Err("`felling_cost` must be between 0 and 1".into());
+    }
     Ok(Tree {
+        fell_with: def.fell_with.clone(),
+        felling_cost: def.felling_cost,
+        leaf_decay: def.leaf_decay,
         id: id.into(),
         log: state("log", &def.log)?,
         leaves: state("leaves", &def.leaves)?,
@@ -432,6 +447,27 @@ mod tests {
             }}"#
         );
         Content::from_mods(test_mods(&[("features/mine.json5", &text)]))
+    }
+
+    #[test]
+    fn felling_needs_a_valid_tool_kind_or_an_empty_string() {
+        for kind in ["hand", "axe "] {
+            let content = with_forms(&format!(
+                r#"[{{trunk:[3,5],crown:{{layers:[]}}}}], fell_with:"{kind}""#
+            ));
+            assert!(content.errors.iter().any(|e| e.contains("`fell_with`")));
+        }
+    }
+
+    #[test]
+    fn felling_cost_is_a_fraction() {
+        let content = with_forms(r#"[{trunk:[3,5],crown:{layers:[]}}], felling_cost:1.2"#);
+        assert!(
+            content
+                .errors
+                .iter()
+                .any(|error| error.contains("`felling_cost`"))
+        );
     }
 
     #[test]

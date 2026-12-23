@@ -1147,3 +1147,333 @@ fn a_hot_drill_breaks_weak_things_no_faster() {
     let (cold, hot) = (took(false).unwrap(), took(true).unwrap());
     assert!(hot + 6 >= cold, "{hot} frames hot, {cold} cold");
 }
+
+mod trees {
+    use super::*;
+    use crate::durability::DurabilityPlugin;
+    use defaria_core::{durability, world::Stem};
+
+    fn tree(height: i32, head: &str) -> App {
+        let mut app = app();
+        app.add_plugins(DurabilityPlugin);
+        plant(&mut app, STONE - IVec3::Y, height, "fixture:oak");
+        hold(&mut app, tool("axe", head));
+        app
+    }
+
+    fn plant(app: &mut App, root: IVec3, height: i32, id: &str) {
+        let stem = Stem {
+            grown_at: None,
+            root,
+            height,
+            feature: id.into(),
+        };
+        let log = app
+            .world()
+            .resource::<Content>()
+            .default_state("fixture:log")
+            .unwrap();
+        let mut chunk = chunk(app);
+        for y in 0..height {
+            let pos = root + IVec3::Y * y;
+            chunk.set_at(pos, log);
+            chunk.mark_tree(pos, &stem);
+        }
+    }
+
+    #[test]
+    fn whole_stems_take_more_hits_but_cost_exactly_the_logs() {
+        for (size, head, hits, cost) in [
+            (4, "iron", 2, 4),
+            (4, "stone", 3, 8),
+            (7, "iron", 3, 7),
+            (7, "stone", 4, 14),
+            (10, "stone", 6, 20),
+        ] {
+            let mut app = tree(size, head);
+            let adjacent = STONE + IVec3::Z - IVec3::Y;
+            plant(&mut app, adjacent, size, "fixture:oak");
+            let placed = STONE.with_y(size);
+            set(&mut app, placed, block("log"));
+            for _ in 1..hits {
+                assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
+            }
+            click(&mut app, EVERY);
+            for y in 0..size {
+                assert!(at(&mut app, STONE.with_y(y)).is_air(), "{size} {head}");
+                assert_eq!(at(&mut app, adjacent.with_y(y)), block("log"));
+            }
+            assert_eq!(at(&mut app, placed), block("log"));
+            let log = item_for_block(fixture(), block("log")).unwrap();
+            assert_eq!(count(&mut app, log), size as u32);
+            assert_eq!(wear(&mut app).iter().sum::<u32>(), cost * WEAR_PER_USE);
+        }
+    }
+
+    #[test]
+    fn a_wire_on_another_log_is_harvested_too() {
+        let mut app = tree(4, "iron");
+        let wire = fixture()
+            .block_state("fixture:wire", &[("on", "north")])
+            .unwrap();
+        let pos = STONE.with_y(3) + IVec3::Z;
+        set(&mut app, pos, wire);
+        run(&mut app, 2 * EVERY, true);
+        assert!(at(&mut app, pos).is_air());
+        assert_eq!(count(&mut app, item_for_block(fixture(), wire).unwrap()), 1);
+    }
+
+    #[test]
+    fn a_turned_natural_log_still_belongs_to_the_stem() {
+        for y in [1, 3] {
+            let mut app = tree(4, "iron");
+            let turned = fixture()
+                .block_state("fixture:log", &[("axis", "x")])
+                .unwrap();
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.update(STONE.with_y(y), turned);
+                })
+                .unwrap();
+            run(&mut app, 2 * EVERY, true);
+            assert!(at(&mut app, STONE.with_y(3)).is_air());
+            assert_eq!(wear(&mut app), [4000]);
+        }
+    }
+
+    #[test]
+    fn a_log_that_takes_no_damage_cannot_be_priced_for_felling() {
+        for y in [1, 3] {
+            let mut app = tree(4, "iron");
+            let turned = fixture()
+                .block_state("fixture:log", &[("axis", "x")])
+                .unwrap();
+            // Even a mix of finite material values can overflow.
+            app.world_mut().resource_mut::<Content>().states[turned.0 as usize].hardness =
+                f32::INFINITY;
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.update(STONE.with_y(y), turned);
+                })
+                .unwrap();
+            click(&mut app, EVERY);
+            assert_eq!(at(&mut app, STONE).is_air(), y != 1);
+            assert_eq!(at(&mut app, STONE.with_y(y)), turned);
+            assert_eq!(at(&mut app, STONE.with_y(0)), block("log"));
+        }
+    }
+
+    #[test]
+    fn only_extra_logs_overflow_to_the_ground() {
+        use crate::dropped_item::DroppedItem;
+        let mut app = tree(4, "iron");
+        let player = local(&mut app);
+        let axe = tool("axe", "iron");
+        let log = item_for_block(fixture(), block("log")).unwrap();
+        let room = item_weight(fixture(), axe) + item_weight(fixture(), log);
+        app.world_mut()
+            .entity_mut(player)
+            .insert(Inventory::new().with_max_weight(room));
+        hold(&mut app, axe);
+        run(&mut app, 2 * EVERY, true);
+        assert_eq!(count(&mut app, log), 1);
+        let world = app.world_mut();
+        let dropped = world
+            .query::<&DroppedItem>()
+            .iter(world)
+            .filter(|d| d.stack.item == log)
+            .map(|d| d.stack.count)
+            .sum::<u32>();
+        assert_eq!(dropped, 3);
+        assert_eq!(wear(&mut app), [4000]);
+    }
+
+    #[test]
+    fn exactly_enough_fells_one_unit_short_chops_normally() {
+        let content = test_content(&[(
+            "items/axe.json5",
+            r#"{texture:"fixture:moss",unique:true,
+            tool:{kind:"axe",damage:0.7,durability:20,wear:1.5}}"#,
+        )]);
+        let axe = content.default_item("test:axe").unwrap();
+        for left in [11999, 12000] {
+            let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+            app.add_plugins(DurabilityPlugin);
+            plant(&mut app, STONE - IVec3::Y, 4, "fixture:oak");
+            hold(&mut app, axe);
+            let player = local(&mut app);
+            let mut inv = app.world_mut().get_mut::<Inventory>(player).unwrap();
+            let spent = durability::most(&content, axe).unwrap() - left;
+            durability::wear(&content, &mut inv, axe, spent);
+            click(&mut app, EVERY);
+            click(&mut app, EVERY);
+            if left == 11999 {
+                assert!(at(&mut app, STONE).is_air());
+                assert_eq!(at(&mut app, STONE + IVec3::Y), block("log"));
+                assert_eq!(wear(&mut app), [1500, 1500]);
+            } else {
+                assert!(!at(&mut app, STONE).is_air());
+                click(&mut app, EVERY);
+                assert!(at(&mut app, STONE + IVec3::Y).is_air());
+                assert_eq!(count(&mut app, axe), 0);
+            }
+        }
+    }
+
+    fn sneak(app: &mut App, yes: bool) {
+        let player = local(app);
+        app.world_mut().get_mut::<Player>(player).unwrap().sneaking = yes;
+    }
+
+    #[test]
+    fn changing_mode_or_axe_uses_the_damage_left() {
+        let mut app = tree(4, "stone");
+        click(&mut app, EVERY);
+        assert_eq!(
+            damage(&mut app, STONE),
+            hits_of(1, 0.7 / (1.0 + 0.30 * 3.0), block("log"))
+        );
+        sneak(&mut app, true);
+        click(&mut app, EVERY);
+        assert!(at(&mut app, STONE).is_air());
+        assert_eq!(at(&mut app, STONE - IVec3::Y), block("log"));
+        assert_eq!(wear(&mut app), [1000, 1000]);
+
+        let mut app = tree(7, "stone");
+        sneak(&mut app, true);
+        click(&mut app, EVERY);
+        assert_eq!(damage(&mut app, STONE), hits_of(1, 0.7, block("log")));
+        sneak(&mut app, false);
+        hold(&mut app, tool("axe", "iron"));
+        click(&mut app, EVERY);
+        assert!(at(&mut app, STONE - IVec3::Y).is_air());
+        assert_eq!(wear(&mut app), [1000, 7000]);
+    }
+
+    #[test]
+    fn pre_damaged_logs_and_replaced_gaps_cost_only_remaining_work() {
+        let mut app = tree(6, "stone");
+        chunk(&mut app).set_damage_at(STONE.with_y(5), [40000, 0]);
+        set(&mut app, STONE.with_y(3), BlockState::AIR);
+        set(&mut app, STONE.with_y(3), block("log"));
+        run(&mut app, 4 * EVERY, true);
+        assert!(at(&mut app, STONE.with_y(5)).is_air());
+        assert_eq!(at(&mut app, STONE.with_y(3)), block("log"));
+        assert_eq!(wear(&mut app).iter().sum::<u32>(), 9000);
+    }
+
+    #[test]
+    fn creative_and_placed_logs_are_single_cuts() {
+        for creative in [false, true] {
+            let mut app = tree(5, "iron");
+            if creative {
+                let player = local(&mut app);
+                app.world_mut()
+                    .entity_mut(player)
+                    .insert(GameMode::Creative);
+            } else {
+                set(&mut app, STONE, BlockState::AIR);
+                set(&mut app, STONE, block("log"));
+            }
+            assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
+            assert_eq!(at(&mut app, STONE.with_y(0)), block("log"));
+            assert_eq!(wear(&mut app).len(), usize::from(!creative));
+        }
+    }
+
+    #[test]
+    fn a_stem_through_a_chunk_border_needs_both_chunks() {
+        for loaded in [false, true] {
+            let mut app = tree(16, "iron");
+            let mut upper = Chunk::default();
+            let stem = {
+                let mut bottom = chunk(&mut app);
+                let stem = &mut bottom.trees[0].stem;
+                stem.height = 17;
+                stem.clone()
+            };
+            upper.set_at(stem.root, block("log"));
+            upper.mark_tree(stem.root, &stem);
+            if loaded {
+                insert_chunk(&mut app, IVec3::Y, upper);
+            }
+            click(&mut app, EVERY);
+            if loaded {
+                run(&mut app, 5 * EVERY, true);
+            }
+            app.world_mut()
+                .run_system_once(move |voxels: Voxels| {
+                    assert_eq!(voxels.get(STONE), Some(BlockState::AIR));
+                    assert_eq!(voxels.get(stem.root).unwrap().is_air(), loaded);
+                    assert_eq!(
+                        voxels.get(stem.root + IVec3::Y * 16),
+                        loaded.then_some(BlockState::AIR)
+                    );
+                })
+                .unwrap();
+            assert_eq!(
+                wear(&mut app).iter().sum::<u32>(),
+                if loaded { 17000 } else { 1000 }
+            );
+        }
+    }
+
+    #[test]
+    fn two_players_finishing_together_drop_and_pay_once() {
+        let mut app = tree(4, "iron");
+        click(&mut app, EVERY);
+        let player = local(&mut app);
+        let axe = tool("axe", "iron");
+        let mut inventory = Inventory::new();
+        inventory.add(fixture(), ItemStack::one(axe));
+        let mut hotbar = Hotbar::default();
+        hotbar.assign(0, Some(axe));
+        let eyes = local_eyes(&mut app);
+        let other = app
+            .world_mut()
+            .spawn((
+                local_player_at(eyes),
+                inventory,
+                hotbar,
+                ActiveSlot(0),
+                GameMode::Survival,
+            ))
+            .id();
+        click(&mut app, EVERY);
+        let log = item_for_block(fixture(), block("log")).unwrap();
+        let logs = [player, other].map(|id| app.world().get::<Inventory>(id).unwrap().count(log));
+        assert!(logs == [4, 0] || logs == [0, 4]);
+        assert_eq!(wear(&mut app), [4000]);
+    }
+
+    #[test]
+    fn mod_trees_default_in_and_can_opt_out() {
+        let tree = r#"{ type:"tree", log:{block:"fixture:log"}, leaves:{block:"fixture:leaves"},
+            forms:[{trunk:[4,4],crown:{layers:[]}}] }"#;
+        let single = tree.replace("forms:", r#"fell_with:"",leaf_decay:0,forms:"#);
+        let tough = tree.replace("forms:", "felling_cost:0.75,forms:");
+        let content = test_content(&[
+            (
+                "items/axe.json5",
+                r#"{texture:"fixture:moss",unique:true,
+                tool:{kind:"axe",damage:1,durability:6,wear:1.5}}"#,
+            ),
+            ("features/tough.json5", &tough),
+            ("features/natural.json5", tree),
+            ("features/single.json5", &single),
+        ]);
+        let axe = content.default_item("test:axe").unwrap();
+        for (id, hits) in [("test:natural", 2), ("test:single", 1), ("test:tough", 4)] {
+            let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+            plant(&mut app, STONE - IVec3::Y, 4, id);
+            hold(&mut app, axe);
+            for _ in 1..hits {
+                assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
+            }
+            click(&mut app, EVERY);
+            assert!(at(&mut app, STONE).is_air());
+            assert_eq!(at(&mut app, STONE.with_y(0)).is_air(), hits > 1);
+            assert_eq!(wear(&mut app), [if hits == 1 { 1500 } else { 6000 }]);
+        }
+    }
+}

@@ -23,6 +23,8 @@ pub struct Voxels<'w, 's> {
     /// chunk find it without hashing.
     last: Local<'s, ChunkCache>,
     chunks: Query<'w, 's, &'static mut Chunk>,
+    // Only the server simulates leaf decay.
+    tree_changes: Option<ResMut<'w, Messages<super::TreeChange>>>,
     changes: MessageWriter<'w, VoxelChanged>,
     fluid_changes: MessageWriter<'w, FluidChanged>,
     updates: MessageWriter<'w, PropertiesUpdated>,
@@ -38,6 +40,34 @@ impl Voxels<'_, '_> {
     #[inline]
     fn entity(&self, coord: ChunkCoord) -> Option<Entity> {
         self.map.get_cached(coord, &self.last)
+    }
+
+    pub fn trees(&self, coord: ChunkCoord) -> Option<&[super::TreePiece]> {
+        Some(&self.chunks.get(self.entity(coord)?).ok()?.trees)
+    }
+
+    pub fn trees_at(&self, pos: IVec3) -> impl Iterator<Item = &super::Stem> {
+        let (coord, local) = ChunkCoord::split(pos);
+        self.entity(coord)
+            .and_then(|entity| self.chunks.get(entity).ok())
+            .into_iter()
+            .flat_map(move |chunk| chunk.trees_at(local))
+    }
+
+    /// Records a part grown by a feature, never an ordinary placement.
+    pub fn mark_tree(&mut self, pos: IVec3, stem: &super::Stem) {
+        let (coord, local) = ChunkCoord::split(pos);
+        if let Some(mut chunk) = self.entity(coord).and_then(|e| self.chunks.get_mut(e).ok()) {
+            // A new crown can claim an existing leaf without setting
+            // its voxel. Cancel any deadline left by the previous cut.
+            if let Some(changes) = &mut self.tree_changes
+                && !stem.is_log(pos)
+                && chunk.trees_at(local).next().is_some()
+            {
+                changes.write(super::TreeChange::LeafSupported(pos));
+            }
+            chunk.bypass_change_detection().mark_tree(local, stem);
+        }
     }
 
     /// The block at a world position; `None` outside the world or in a
@@ -190,6 +220,11 @@ impl Voxels<'_, '_> {
             return true;
         }
         let before = chunk.at(local);
+        if let Some(changes) = &mut self.tree_changes {
+            for stem in chunk.trees_at(local).filter(|stem| stem.is_log(pos)) {
+                changes.write(super::TreeChange::StemCut(stem.clone()));
+            }
+        }
         let damage = chunk.damage_at(local);
         if damage != [0; 2] {
             let carried = carried_damage(&self.content, chunk.block_at(local), damage, block);
@@ -292,7 +327,7 @@ impl Voxels<'_, '_> {
         if before == state || self.content.is_combined(before) || self.content.is_combined(state) {
             return false;
         }
-        chunk.bypass_change_detection().set_at(local, state);
+        chunk.bypass_change_detection().update_state(local, state);
         let fluid = chunk.fluid_at(local);
         self.touched(pos);
         // What the new state leaves no room for is displaced.

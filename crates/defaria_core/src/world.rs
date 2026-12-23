@@ -21,8 +21,9 @@ mod voxels;
 #[cfg(any(test, feature = "test-support"))]
 pub use chunk::split_fluid;
 pub use chunk::{
-    CHUNK_SIZE, CHUNK_VOLUME, Chunk, Damage, FLUID_STEPS, SavedEntity, VoxelBlock, VoxelFluid,
-    axis_of, filled, fluid_step, fluid_surface, offsets_within, sticky_step, touching_offsets,
+    CHUNK_SIZE, CHUNK_VOLUME, Chunk, Damage, FLUID_STEPS, SavedEntity, Stem, TreePiece, VoxelBlock,
+    VoxelFluid, axis_of, filled, fluid_step, fluid_surface, offsets_within, sticky_step,
+    touching_offsets,
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;
@@ -121,6 +122,13 @@ impl ChunkCoord {
             .filter(|&offset| offset != IVec3::ZERO)
             .map(move |offset| ChunkCoord(self.0 + offset))
     }
+}
+
+/// Changes to leaf support, including growth without a block edit.
+#[derive(Message, Debug, Clone)]
+pub enum TreeChange {
+    StemCut(Stem),
+    LeafSupported(IVec3),
 }
 
 /// A voxel was set to a different block through [`Voxels`].

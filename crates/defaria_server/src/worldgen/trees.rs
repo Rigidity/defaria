@@ -39,6 +39,7 @@ pub enum Part {
 pub struct Tree {
     /// The bottom of the trunk: the voxel just above the ground.
     pub root: IVec3,
+    pub height: i32,
     /// Which of the planet's trees it is: where it is in the `grow` of
     /// its forests (counted on through the planet's and its biomes'
     /// forests, once the terrain has them).
@@ -87,7 +88,21 @@ impl Tree {
         for (pos, _) in &mut parts {
             *pos += root;
         }
-        Self { root, kind, parts }
+        Self {
+            root,
+            kind,
+            parts,
+            height: trunk,
+        }
+    }
+
+    pub fn stem(&self, feature: &str) -> defaria_core::world::Stem {
+        defaria_core::world::Stem {
+            feature: feature.into(),
+            root: self.root,
+            height: self.height,
+            grown_at: None,
+        }
     }
 
     /// The height of its highest block.
@@ -107,8 +122,13 @@ pub fn grow_feature(
     root: IVec3,
     tree: &defaria_core::content::Tree,
     rng: &mut u64,
-) -> Vec<(IVec3, defaria_core::content::BlockState)> {
-    Tree::grow(root, 0, &tree.forms, rng)
+) -> (
+    defaria_core::world::Stem,
+    Vec<(IVec3, defaria_core::content::BlockState)>,
+) {
+    let grown = Tree::grow(root, 0, &tree.forms, rng);
+    let stem = grown.stem(&tree.id);
+    let blocks = grown
         .parts
         .into_iter()
         .map(|(pos, part)| {
@@ -118,7 +138,8 @@ pub fn grow_feature(
             };
             (pos, state)
         })
-        .collect()
+        .collect();
+    (stem, blocks)
 }
 
 /// One of `forms`, by their weights. With one form, no random number is

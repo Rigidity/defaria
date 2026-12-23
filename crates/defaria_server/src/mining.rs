@@ -30,6 +30,8 @@ use defaria_core::{
     world::{RemeshChunks, VoxelBlock, Voxels},
 };
 
+mod felling;
+
 pub struct MiningPlugin;
 
 impl Plugin for MiningPlugin {
@@ -214,6 +216,8 @@ fn land_hits(
     mut hits: ResMut<IncomingHits>,
     // What a miner gets for it, in survival.
     mut carriers: Query<(&mut Inventory, &GameMode)>,
+    players: Query<&Player>,
+    mut commands: Commands,
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
     mut mined: MessageWriter<BlockMined>,
@@ -235,8 +239,14 @@ fn land_hits(
         };
         let mut damage = voxels.damage(pos);
         let hardness = content.state(state).hardness;
-        let share = damage_share(hit.damage, hardness);
         let left = FULL_DAMAGE - damage[hit.part];
+        let cut = carriers.get(player).ok().and_then(|(inventory, _)| {
+            let player = players.get(player).ok()?;
+            felling::plan(&content, &voxels, inventory, player, &hit, left)
+        });
+        let share = cut
+            .as_ref()
+            .map_or_else(|| damage_share(hit.damage, hardness), |cut| cut.share);
         damage[hit.part] = damage[hit.part].saturating_add(share);
         let mut why = None;
         let kind = if share == 0 {
@@ -254,6 +264,18 @@ fn land_hits(
             state,
             &mut rng.0,
         ) {
+            if let Some(cut) = &cut
+                && let Ok((mut inventory, _)) = carriers.get_mut(player)
+            {
+                cut.fell(
+                    &content,
+                    &mut voxels,
+                    &mut inventory,
+                    &mut rng.0,
+                    &mut commands,
+                    &mut effects,
+                );
+            }
             mined.write(BlockMined {
                 player,
                 pos,
@@ -277,7 +299,10 @@ fn land_hits(
             landed.write(HitLanded {
                 player,
                 item: hit.item,
-                wear: wear_for(&content, hit.item, hit.wear, share.min(left), hardness),
+                wear: cut.map_or_else(
+                    || wear_for(&content, hit.item, hit.wear, share.min(left), hardness),
+                    |cut| cut.wear,
+                ),
                 seconds: hit.seconds,
             });
         }
@@ -303,18 +328,34 @@ fn break_block(
     }
     // The other half stays.
     voxels.set(pos, content.without(whole, state));
+    harvest_resting(
+        content,
+        voxels,
+        carrier.map(|(inventory, mode)| (inventory.into_inner(), *mode)),
+        pos,
+        rng,
+    );
+    true
+}
+
+fn harvest_resting(
+    content: &Content,
+    voxels: &mut Voxels,
+    mut carrier: Option<(&mut Inventory, GameMode)>,
+    pos: IVec3,
+    rng: &mut u64,
+) {
     // What rested on it and needed it (a flower on grass, a wire on a
     // wall) breaks with it, into the same inventory if it fits.
     // (Otherwise `support` breaks it, giving nothing.)
     for pos in around(pos) {
         if let Some(resting) = unsupported(content, voxels, pos) {
             if let Some((inventory, mode)) = &mut carrier {
-                harvest(**mode, inventory, content, resting, rng);
+                harvest(*mode, inventory, content, resting, rng);
             }
             voxels.set(pos, BlockState::AIR);
         }
     }
-    true
 }
 
 /// Mends the damaged block each player uses with something that mends it

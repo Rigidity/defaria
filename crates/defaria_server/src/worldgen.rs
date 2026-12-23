@@ -85,9 +85,9 @@ struct TerrainBlocks {
     /// The planet's covers, then its biomes', in order, each with what's
     /// mixed into the seed for its own roll.
     covers: Vec<(Cover, u64)>,
-    /// The log and leaves of each tree the planet's and its biomes'
+    /// The tree features the planet's and its biomes'
     /// trees grow, in order: the planet's `grow`, then each biome's.
-    trees: Vec<(BlockState, BlockState)>,
+    trees: Vec<content::Tree>,
 }
 
 impl TerrainBlocks {
@@ -111,7 +111,7 @@ impl TerrainBlocks {
                     (cover.clone(), salt(cover.biome, COVER_SALT) ^ nth)
                 })
                 .collect(),
-            trees: grow.map(|grow| (grow.tree.log, grow.tree.leaves)).collect(),
+            trees: grow.map(|grow| grow.tree.clone()).collect(),
         }
     }
 
@@ -122,10 +122,10 @@ impl TerrainBlocks {
 
     /// The block of a tree's part.
     fn tree_part(&self, kind: usize, part: Part) -> BlockState {
-        let (log, leaves) = self.trees[kind];
+        let tree = &self.trees[kind];
         match part {
-            Part::Log => log,
-            Part::Leaves => leaves,
+            Part::Log => tree.log,
+            Part::Leaves => tree.leaves,
         }
     }
 
@@ -136,12 +136,12 @@ impl TerrainBlocks {
 
     /// Whether `state` is any tree's log.
     fn is_log(&self, state: BlockState) -> bool {
-        self.trees.iter().any(|&(log, _)| log == state)
+        self.trees.iter().any(|tree| tree.log == state)
     }
 
     /// Whether `state` is any tree's leaves.
     fn is_leaves(&self, state: BlockState) -> bool {
-        self.trees.iter().any(|&(_, leaves)| leaves == state)
+        self.trees.iter().any(|tree| tree.leaves == state)
     }
 
     /// Which block wins where trees and the ground meet: a tree's part goes
@@ -927,15 +927,24 @@ impl Terrain {
         // clear of them.
         self.put_rocks(&mut chunk, &plan, origin);
         for tree in &plan.trees {
+            let stem = tree.stem(&self.blocks.trees[tree.kind].id);
             for &(pos, part) in &tree.parts {
                 let local = pos - origin;
                 // Not into the sea, which is a voxel's fluid, in air.
                 if inside(pos.x, pos.z)
                     && (0..size).contains(&local.y)
                     && chunk.fluid_at(local).is_none()
-                    && let Some(state) = self.blocks.planted(tree.kind, part, chunk.at(local))
                 {
-                    chunk.set_at(local, state);
+                    let there = chunk.at(local);
+                    if let Some(state) = self.blocks.planted(tree.kind, part, there) {
+                        chunk.set_at(local, state);
+                        chunk.mark_tree(local, &stem);
+                    } else if part == Part::Leaves
+                        && chunk.trees_at(local).any(|owner| !owner.is_log(pos))
+                    {
+                        // Both crowns support the leaf that won this space.
+                        chunk.mark_tree(local, &stem);
+                    }
                 }
             }
         }
@@ -2611,6 +2620,60 @@ mod tests {
 
     /// A forest, with trees on hills and by ponds, east of the start.
     const FOREST: (IVec2, IVec2) = (IVec2::new(160, 48), IVec2::new(287, 143));
+
+    #[test]
+    fn a_tree_with_grass_leaves_does_not_claim_the_ground() {
+        let mut terrain = terrain();
+        let (kind, pos) = terrain
+            .trees(FOREST.0, FOREST.1)
+            .into_iter()
+            .find_map(|tree| {
+                tree.parts
+                    .into_iter()
+                    .find(|&(pos, part)| {
+                        part == Part::Leaves && terrain.ground_voxel(pos) == grass()
+                    })
+                    .map(|(pos, _)| (tree.kind, pos))
+            })
+            .unwrap();
+        terrain.blocks.trees[kind].leaves = grass();
+        let (coord, local) = ChunkCoord::split(pos);
+        let chunk = terrain.chunk(coord);
+        assert_eq!(chunk.at(local), grass());
+        assert_eq!(chunk.trees_at(local).count(), 0);
+    }
+
+    #[test]
+    fn a_generated_tree_keeps_its_origin_across_chunks() {
+        let terrain = terrain();
+        let mut chunks = HashMap::new();
+        let (mut split, mut single, mut shared) = (false, false, false);
+        for tree in terrain.trees(FOREST.0, FOREST.1) {
+            let owner = tree.stem(&terrain.blocks.trees[tree.kind].id);
+            for (pos, part) in tree.parts {
+                let (coord, local) = ChunkCoord::split(pos);
+                let chunk = chunks.entry(coord).or_insert_with(|| terrain.chunk(coord));
+                if part == Part::Leaves && !terrain.blocks.is_leaves(chunk.at(local)) {
+                    continue; // A trunk or the ground won this space.
+                }
+                assert!(
+                    chunk.trees_at(local).any(|stem| *stem == owner),
+                    "{pos} of {owner:?}"
+                );
+                if part == Part::Log {
+                    split |= coord != ChunkCoord::split(owner.root).0;
+                } else if chunk.trees_at(local).count() == 1 {
+                    single = true;
+                } else {
+                    shared = true;
+                }
+            }
+        }
+        assert!(
+            split && single && shared,
+            "split {split}, single {single}, shared {shared}"
+        );
+    }
 
     /// Trees split across chunk borders are whole, and each chunk works out
     /// its share alone: every voxel of every tree, generated chunk by chunk,

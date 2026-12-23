@@ -2595,8 +2595,28 @@ pub struct TreeDef {
     /// The trunk, upright.
     pub log: StateDef,
     pub leaves: StateDef,
+    /// Tool kind for felling the stem. An empty string disables it.
+    #[serde(default = "axe")]
+    pub fell_with: String,
+    /// Extra hardness per additional log, as a fraction of one log.
+    #[serde(default = "felling_cost")]
+    pub felling_cost: f32,
+    /// Ticks until the last unsupported leaves fall (20 per second).
+    /// Zero keeps them.
+    #[serde(default = "leaf_decay")]
+    pub leaf_decay: u32,
     /// Its forms, one picked for each tree by their weights.
     pub forms: Vec<TreeFormDef>,
+}
+
+fn axe() -> String {
+    "axe".into()
+}
+fn felling_cost() -> f32 {
+    0.30
+}
+fn leaf_decay() -> u32 {
+    60
 }
 
 /// One form of a tree.

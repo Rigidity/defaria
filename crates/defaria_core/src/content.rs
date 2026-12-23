@@ -70,8 +70,8 @@ pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
 pub use drops::ItemOutput;
 pub use feature::{
-    Crown, Feature, MAX_POOL_SIZE, MAX_ROCK_HEIGHT, MAX_ROCK_SIZE, MAX_TREE_REACH, POOL_REACH,
-    Pool, ROCK_REACH, Rock, StructureFeature, Top, Tree, TreeForm, VEIN_REACH, Vein,
+    Crown, Feature, MAX_POOL_SIZE, MAX_ROCK_HEIGHT, MAX_ROCK_SIZE, MAX_TREE_REACH, MAX_TRUNK,
+    POOL_REACH, Pool, ROCK_REACH, Rock, StructureFeature, Top, Tree, TreeForm, VEIN_REACH, Vein,
 };
 pub use kit::Kit;
 pub use machine::{
