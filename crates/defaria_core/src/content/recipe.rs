@@ -19,8 +19,8 @@ use super::{
     drops::{ItemOutput, StateMiss, chance, count_range, item_state},
     matcher, qualify,
     schema::{
-        Condition, MatchFields, MatcherDef, NotCondition, OneOrMany, RecipeDef, RecipeInputDef,
-        RecipeOutputDef, RecipeRepairDef,
+        Condition, CountDef, MatchFields, MatcherDef, NotCondition, OneOrMany, RecipeDef,
+        RecipeInputDef, RecipeOutputDef, RecipeRepairDef, ShapeRecipeDef,
     },
 };
 use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
@@ -29,8 +29,8 @@ use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recipe {
     /// Its file's id, and for a templated one its materials:
-    /// `defaria:smelt_ore[ore=defaria:iron]`. What a machine's progress is
-    /// saved under.
+    /// `defaria:smelt_ore[ore=defaria:iron]`. One a shape makes has the id
+    /// of the block it gives. What a machine's progress is saved under.
     pub id: String,
     /// Who makes it: machines whose `recipes` name one of these, and the
     /// player for [`HAND`].
@@ -678,6 +678,72 @@ pub(super) fn bake_recipe(
             "no combination of its materials makes a recipe: {}",
             skipped.unwrap_or_default()
         ));
+    }
+    Ok(recipes)
+}
+
+/// The recipes that cut block `block` into the block `shaped` that a shape
+/// makes of it, as the shape's `def` says: one for each state of its item,
+/// from the block in the same materials, whatever its properties the shape
+/// leaves out. None if either has no item.
+///
+/// Those a recipe file replaces are left out, so this is after the files'
+/// recipes are added: one that gives the same item, with one of the same
+/// tags. A hidden one doesn't, as it's an extra way to make something.
+pub(super) fn bake_shape_recipes(
+    def: &ShapeRecipeDef,
+    block: &str,
+    shaped: &str,
+    content: &Content,
+) -> Result<Vec<Recipe>, String> {
+    let (Some(from), Some(item)) = (content.item(block), content.item(shaped)) else {
+        return Ok(Vec::new());
+    };
+    // The recipe a file would have for each, both ids given their mods.
+    let recipe = |values: &[(String, String)]| RecipeDef {
+        tags: def.tags.clone(),
+        materials: BTreeMap::new(),
+        inputs: vec![RecipeInputDef {
+            keep: None,
+            item: Some(MatcherDef::Id(block.to_owned())),
+            when: (values.iter())
+                .filter(|(name, _)| from.properties.iter().any(|p| p.name == *name))
+                .map(|(name, value)| {
+                    let is = Condition::Is(OneOrMany::One(value.clone()));
+                    (name.clone(), is)
+                })
+                .collect(),
+            materials: None,
+            count: def.takes,
+            fluid: None,
+            amount: None,
+            energy: None,
+        }],
+        outputs: vec![RecipeOutputDef {
+            item: Some(shaped.to_owned()),
+            properties: values.iter().cloned().collect(),
+            count: def.makes.map(CountDef::Fixed),
+            chance: None,
+            fluid: None,
+            amount: None,
+            energy: None,
+        }],
+        repair: None,
+        hidden: false,
+        time: def.time,
+    };
+    let namespace = shaped.split(':').next().unwrap_or_default();
+    let mut recipes = Vec::new();
+    for state in item.first_state..item.first_state + item.state_count {
+        let state = ItemState(state);
+        let replaced = content.recipes_of(def.tags.values()).any(|recipe| {
+            !recipe.hidden && (recipe.item_outputs()).any(|output| output.item == state)
+        });
+        let Some(info) = content.item_state(state).filter(|_| !replaced) else {
+            continue;
+        };
+        let id = StateName::new(shaped, info.values.iter().cloned()).to_string();
+        recipes.extend(bake_recipe(&id, namespace, &recipe(&info.values), content)?);
     }
     Ok(recipes)
 }

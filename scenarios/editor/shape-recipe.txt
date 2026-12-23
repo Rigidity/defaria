@@ -1,0 +1,22 @@
+# A shape's recipe in the content editor: added to a shape without one,
+# checked, changed and taken away again.
+# Run: cargo editor --headless scenarios/editor/shape-recipe.txt --mods assets/test-mods
+wait 3
+open fixture/shapes/stairs.json5
+errors 0
+set .recipe { tags: "hand", time: 1 }
+errors 0
+set .recipe.takes 3
+set .recipe.makes 4
+errors 0
+screenshot target/scenarios/editor/shape-recipe/form.png
+wait 1
+# A mistake is this file's, though every block of the shape has it.
+set .recipe.time 0
+errors 1
+undo
+save
+unsaved 0
+expect .recipe { tags: "hand", time: 1, takes: 3, makes: 4 }
+remove .recipe
+errors 0

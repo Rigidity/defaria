@@ -1,13 +1,15 @@
 //! Shapes: the blocks each `shapes/` file makes from the blocks it names,
 //! a slab or stairs of each. They're made as block definitions, from the
 //! block's and the shape's, and then baked as any block is, so they get
-//! items, recipes can name them, and so on.
+//! items, recipes can name them, and so on. A shape with a `recipe` makes
+//! those that cut them too.
 
 use std::collections::BTreeMap;
 
 use super::{Def, Defs, fill::title_case};
 use crate::content::{
-    qualify,
+    Content, qualify,
+    recipe::bake_shape_recipes,
     schema::{
         Attribute, BlockDef, BlockShapeDef, ConnectionsDef, MixedAttribute, PropertyDef,
         PropertySpec, VariantDef,
@@ -68,6 +70,34 @@ pub(super) fn add_shaped_blocks(
         }
     }
     defs.blocks.extend(made);
+}
+
+/// Adds the recipes of every shape with a `recipe`, for each block it
+/// made, once the recipes from files are in, as those replace them. A
+/// mistake in one is reported once, not for every block.
+pub(super) fn add_shape_recipes(
+    defs: &Defs,
+    content: &mut Content,
+    report: &mut impl FnMut(&str, Result<(), String>),
+) {
+    let mut made = Vec::new();
+    for shape in &defs.shapes {
+        let Some(recipe) = &shape.def.recipe else {
+            continue;
+        };
+        let recipes: Result<Vec<_>, String> = (defs.blocks.iter())
+            .filter(|def| def.def.cut)
+            .filter_map(|def| {
+                let (of, block) = shaped_parts(&def.id)?;
+                (of == shape.id).then(|| bake_shape_recipes(recipe, block, &def.id, content))
+            })
+            .collect();
+        match recipes {
+            Ok(recipes) => made.extend(recipes.into_iter().flatten()),
+            Err(error) => report(&shape.file, Err(format!("`recipe`: {error}"))),
+        }
+    }
+    content.add_recipes(made);
 }
 
 /// The blocks a shape's `blocks` names: by id, and by tag.

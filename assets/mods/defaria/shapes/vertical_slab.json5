@@ -9,4 +9,6 @@
     half: { values: ["north", "south", "east", "west"], place: "nearest" },
   },
   model: "slab_{half}",
+  // A block cuts into two, by hand.
+  recipe: { tags: "hand", takes: 1, makes: 2, time: 0.5 },
 }
