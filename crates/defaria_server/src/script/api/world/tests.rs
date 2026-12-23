@@ -78,7 +78,28 @@ end
 
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, replaceable: true, script: "SCRIPT" }"#;
+    let tree = r#"{type:"tree",log:{block:"fixture:log"},leaves:{block:"LEAF"},
+        forms:[{trunk:[3,3],crown:{layers:[]},top:"cross"}]}"#;
     test_mods(&[
+        ("blocks/pair.json5", &block.replace("SCRIPT", "pair")),
+        (
+            "scripts/pair.luau",
+            r#"
+            function on_use(block)
+                world.place_feature("test:first", block.pos)
+                world.place_feature("test:second", block.pos + vector.create(2, 0, 0))
+            end
+        "#,
+        ),
+        ("features/first.json5", &tree.replace("LEAF", "test:soft")),
+        (
+            "features/second.json5",
+            &tree.replace("LEAF", "fixture:leaves"),
+        ),
+        (
+            "blocks/soft.json5",
+            r#"{model:"fixture:cube",textures:{all:"fixture:lamp"},replaceable:true}"#,
+        ),
         ("blocks/planter.json5", &block.replace("SCRIPT", "planter")),
         ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
         ("blocks/far.json5", &block.replace("SCRIPT", "far")),
@@ -168,6 +189,19 @@ fn disabled(app: &App) -> bool {
     app.world()
         .resource::<ScriptRuntime>()
         .is_disabled(Caller::Block(AT))
+}
+
+#[test]
+fn growing_through_a_replaceable_leaf_keeps_both_crowns() {
+    let mut app = app();
+    use_at(&mut app, "test:pair");
+    app.world_mut()
+        .run_system_once(|voxels: Voxels| {
+            let shared = AT + IVec3::new(1, 3, 0);
+            assert_eq!(voxels.get(shared), Some(state("test:soft")));
+            assert_eq!(voxels.trees_at(shared).count(), 2);
+        })
+        .unwrap();
 }
 
 #[test]

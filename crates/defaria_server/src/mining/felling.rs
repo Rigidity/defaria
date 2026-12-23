@@ -14,17 +14,24 @@ pub(super) struct Cut {
 
 /// What chopping the remaining fraction of one log normally costs.
 /// Count full hits arithmetically, even for a very weak modded tool.
-fn cost(content: &Content, hit: &IncomingHit, state: BlockState, left: u16) -> u64 {
+fn cost(content: &Content, hit: &IncomingHit, state: BlockState, left: u16) -> Option<u64> {
     let hardness = content.state(state).hardness;
     let normal = damage_share(hit.damage, hardness);
+    // A mod's material mix can overflow to infinite hardness. A log
+    // that takes no damage cannot be included in a whole-stem cut.
+    if normal == 0 {
+        return None;
+    }
     let per_hit = hit_wear(content, state, hit.item);
     let wear = |share| u64::from(wear_for(content, hit.item, per_hit, share, hardness));
-    u64::from(left / normal) * wear(normal)
-        + if left.is_multiple_of(normal) {
-            0
-        } else {
-            wear(left % normal)
-        }
+    Some(
+        u64::from(left / normal) * wear(normal)
+            + if left.is_multiple_of(normal) {
+                0
+            } else {
+                wear(left % normal)
+            },
+    )
 }
 
 pub(super) fn plan(
@@ -49,7 +56,7 @@ pub(super) fn plan(
     }
     let available = durability(content, inventory.in_hand(item)?);
     let hardness = aimed.hardness;
-    let target = cost(content, hit, hit.state, left);
+    let target = cost(content, hit, hit.state, left)?;
     let mut total = target;
     let mut others = Vec::new();
     // All original positions, including below the cut and across gaps.
@@ -65,7 +72,7 @@ pub(super) fn plan(
                 return None;
             }
             others.push(pos);
-            total += cost(content, hit, state, FULL_DAMAGE - voxels.damage(pos)[0]);
+            total += cost(content, hit, state, FULL_DAMAGE - voxels.damage(pos)[0])?;
         }
     }
     if others.is_empty() || available.is_some_and(|d| total > u64::from(d.left)) {
@@ -73,13 +80,16 @@ pub(super) fn plan(
     }
     let factor = 1.0 + tree.felling_cost * others.len() as f32;
     let share = damage_share(hit.damage, hardness * factor).min(FULL_DAMAGE.div_ceil(2));
+    if share == 0 {
+        return None;
+    }
     // Debit ordinary hits as the cut saves them. Until a whole normal
     // hit has been saved the axe owes it still. On the finishing swing
     // charge all outstanding hits, including the other logs, exactly once.
     let wear = if share >= left {
         total
     } else {
-        target - cost(content, hit, hit.state, left - share)
+        target - cost(content, hit, hit.state, left - share)?
     };
     Some(Cut {
         share,

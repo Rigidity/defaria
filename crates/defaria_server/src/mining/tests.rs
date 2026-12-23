@@ -1241,6 +1241,28 @@ mod trees {
     }
 
     #[test]
+    fn a_log_that_takes_no_damage_cannot_be_priced_for_felling() {
+        for y in [1, 3] {
+            let mut app = tree(4, "iron");
+            let turned = fixture()
+                .block_state("fixture:log", &[("axis", "x")])
+                .unwrap();
+            // Even a mix of finite material values can overflow.
+            app.world_mut().resource_mut::<Content>().states[turned.0 as usize].hardness =
+                f32::INFINITY;
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.update(STONE.with_y(y), turned);
+                })
+                .unwrap();
+            click(&mut app, EVERY);
+            assert_eq!(at(&mut app, STONE).is_air(), y != 1);
+            assert_eq!(at(&mut app, STONE.with_y(y)), turned);
+            assert_eq!(at(&mut app, STONE.with_y(0)), block("log"));
+        }
+    }
+
+    #[test]
     fn only_extra_logs_overflow_to_the_ground() {
         use crate::dropped_item::DroppedItem;
         let mut app = tree(4, "iron");

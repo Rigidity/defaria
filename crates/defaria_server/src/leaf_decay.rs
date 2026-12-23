@@ -38,12 +38,26 @@ impl Plugin for LeafDecayPlugin {
 #[derive(Resource, Default)]
 struct Decay {
     chunks: BTreeSet<(u64, [i32; 3])>,
+    scans: HashMap<IVec3, u64>,
     leaves: BTreeSet<(u64, [i32; 3])>,
     // One deadline per leaf even when a neighbouring tree needs a retry.
     pending: HashMap<ChunkCoord, HashMap<IVec3, u64>>,
 }
 
 impl Decay {
+    // A new cut brings a retry forward instead of starting another
+    // series of checks for the same unloaded support.
+    fn scan(&mut self, coord: IVec3, at: u64) {
+        if let Some(&scheduled) = self.scans.get(&coord) {
+            if scheduled <= at {
+                return;
+            }
+            self.chunks.remove(&(scheduled, coord.to_array()));
+        }
+        self.scans.insert(coord, at);
+        self.chunks.insert((at, coord.to_array()));
+    }
+
     fn schedule(&mut self, coord: ChunkCoord, pos: IVec3, at: u64) {
         self.pending
             .entry(coord)
@@ -69,9 +83,13 @@ impl Decay {
 }
 
 fn unloaded(remove: On<Remove<Chunk>>, chunks: Query<&ChunkCoord>, mut queue: ResMut<Decay>) {
-    if let Ok(coord) = chunks.get(remove.entity)
-        && let Some(pending) = queue.pending.remove(coord)
-    {
+    let Ok(coord) = chunks.get(remove.entity) else {
+        return;
+    };
+    if let Some(at) = queue.scans.remove(&coord.0) {
+        queue.chunks.remove(&(at, coord.0.to_array()));
+    }
+    if let Some(pending) = queue.pending.remove(coord) {
         for (pos, at) in pending {
             queue.leaves.remove(&(at, pos.to_array()));
         }
@@ -82,7 +100,7 @@ fn loaded(add: On<Add<Chunk>>, chunks: Query<(&ChunkCoord, &Chunk)>, mut queue: 
     if let Ok((coord, chunk)) = chunks.get(add.entity)
         && !chunk.trees.is_empty()
     {
-        queue.chunks.insert((0, coord.0.to_array()));
+        queue.scan(coord.0, 0);
     }
 }
 
@@ -100,7 +118,7 @@ fn wake(
         }
     }
     for thaw in thawed.read() {
-        queue.chunks.insert((0, thaw.0.0.to_array()));
+        queue.scan(thaw.0.0, 0);
     }
     // All forms, including layers above or below the trunk. Many cuts
     // in one tree or forest queue the same chunks only once.
@@ -117,7 +135,7 @@ fn wake(
         for x in min.x..=max.x {
             for z in min.z..=max.z {
                 for y in min.y..=max.y {
-                    queue.chunks.insert((0, [x, y, z]));
+                    queue.scan(IVec3::new(x, y, z), 0);
                 }
             }
         }
@@ -187,6 +205,7 @@ fn decay(
         let Some(coord) = due(&mut queue.chunks, now) else {
             break;
         };
+        queue.scans.remove(&coord);
         if frozen(coord) {
             continue;
         }
@@ -213,9 +232,7 @@ fn decay(
                         queue.schedule(coord, pos, now.saturating_add(ticks));
                     }
                     None => {
-                        queue
-                            .chunks
-                            .insert((now.saturating_add(20), coord.0.to_array()));
+                        queue.scan(coord.0, now.saturating_add(20));
                     }
                 }
             }
@@ -233,9 +250,7 @@ fn decay(
         match delay(&content, &voxels, pos) {
             Some(0) => continue,
             None => {
-                queue
-                    .chunks
-                    .insert((now.saturating_add(20), coord.to_array()));
+                queue.scan(coord, now.saturating_add(20));
                 continue;
             }
             Some(_) => (),
@@ -314,16 +329,67 @@ mod tests {
         let mut chunk = Chunk::default();
         chunk.set_at(pos, block("leaves"));
         chunk.mark_tree(pos, &stem(7));
-        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        let entity = insert_chunk(&mut app, IVec3::ZERO, chunk);
         advance(&mut app, 2);
         let first = app.world().resource::<Decay>().leaves.clone();
         assert_eq!(first.len(), 1);
+        // Only a new scan on thaw will find the second leaf.
+        let second = pos + IVec3::Z;
+        {
+            let mut chunk = app.world_mut().get_mut::<Chunk>(entity).unwrap();
+            chunk.set_at(second, block("leaves"));
+            chunk.mark_tree(second, &stem(7));
+        }
         app.world_mut()
             .write_message(ChunkThawed(ChunkCoord(IVec3::ZERO)));
         advance(&mut app, 2);
-        assert_eq!(app.world().resource::<Decay>().leaves, first);
+        let deadlines = &app.world().resource::<Decay>().leaves;
+        assert_eq!(deadlines.len(), 2);
+        assert!(first.is_subset(deadlines));
+        assert!(deadlines.iter().any(|(_, at)| *at == second.to_array()));
         unload_chunk(&mut app, IVec3::ZERO);
         assert!(app.world().resource::<Decay>().leaves.is_empty());
+    }
+
+    #[test]
+    fn decay_rolls_the_leafs_own_drops_with_their_counts() {
+        let content = test_content(&[
+            (
+                "blocks/leaf.json5",
+                r#"{model:"fixture:cube", textures:{all:"fixture:crate_side"},
+                drops:[{item:"fixture:glass",count:2},{item:"fixture:stone"}]}"#,
+            ),
+            (
+                "features/tree.json5",
+                r#"{type:"tree",log:{block:"fixture:log"},leaves:{block:"leaf"},
+                forms:[{trunk:[1,1],crown:{layers:[[1,0]]}}]}"#,
+            ),
+        ]);
+        let leaf = content.default_state("test:leaf").unwrap();
+        let glass = content.default_item("fixture:glass").unwrap();
+        let stone = content.default_item("fixture:stone").unwrap();
+        let mut game = app(content);
+        let pos = IVec3::new(7, 2, 6);
+        let mut chunk = Chunk::default();
+        chunk.set_at(pos, leaf);
+        chunk.mark_tree(
+            pos,
+            &Stem {
+                feature: "test:tree".into(),
+                ..stem(7)
+            },
+        );
+        insert_chunk(&mut game, IVec3::ZERO, chunk);
+        advance(&mut game, 80);
+        let world = game.world_mut();
+        let drops: Vec<_> = world
+            .query::<&DroppedItem>()
+            .iter(world)
+            .map(|drop| (drop.stack.item, drop.stack.count))
+            .collect();
+        assert_eq!(drops.len(), 2);
+        assert!(drops.contains(&(glass, 2)));
+        assert!(drops.contains(&(stone, 1)));
     }
 
     #[test]
@@ -339,7 +405,12 @@ mod tests {
             }
         }
         insert_chunk(&mut game, IVec3::ZERO, leaves);
-        advance(&mut game, 80);
+        advance(&mut game, 5);
+        game.world_mut()
+            .write_message(ChunkThawed(ChunkCoord(IVec3::ZERO)));
+        advance(&mut game, 5);
+        assert_eq!(game.world().resource::<Decay>().chunks.len(), 1);
+        advance(&mut game, 70);
         assert_eq!(drops(&mut game), 0);
         let mut trunk = Chunk::default();
         let local = owner.root.with_x(0);

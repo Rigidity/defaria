@@ -548,13 +548,9 @@ impl Call<'_, '_, '_> {
         }
         let mut placed = 0;
         for (at, state) in blocks {
-            if room(self.voxels, at) && self.voxels.set(at, state) {
-                self.tables.retain(|(kept, _)| *kept != Kept::Block(at));
-                if let Some(stem) = &stem {
-                    self.voxels.mark_tree(at, stem);
-                }
-                placed += 1;
-            } else if let Some(stem) = &stem
+            // Keep the first crown's leaf and both supports, even if
+            // that leaf is replaceable by ordinary placement.
+            if let Some(stem) = &stem
                 && !stem.is_log(at)
                 && self.voxels.trees_at(at).any(|other| !other.is_log(at))
             {
@@ -562,6 +558,12 @@ impl Call<'_, '_, '_> {
                 if let Some(edited) = self.edited.as_deref_mut() {
                     edited.write(ChunkEdited { pos: at });
                 }
+            } else if room(self.voxels, at) && self.voxels.set(at, state) {
+                self.tables.retain(|(kept, _)| *kept != Kept::Block(at));
+                if let Some(stem) = &stem {
+                    self.voxels.mark_tree(at, stem);
+                }
+                placed += 1;
             }
         }
         Ok(placed)
