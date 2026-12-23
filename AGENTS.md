@@ -1099,7 +1099,7 @@ relative path.
   keeps it as their inventory changes and sends the client the ids
   (`ServerMessage::KnownRecipes`, kept in the client's `KnownByServer`),
   and analyses items: using one whose item `teaches` recipes learns them
-  (`hidden` recipes are only learned so).
+  (`hidden` recipes are only learned so, or from a script).
   `crates/defaria_client/src/recipe_book.rs` is the recipe book (R): the
   known recipes by who makes them, searchable, with those learned since
   it was last opened marked new.

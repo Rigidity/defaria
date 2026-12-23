@@ -386,10 +386,11 @@ fn what_players_do_with_blocks_and_items_is_heard() {
     assert!(app.world_mut().run_system_once(set).unwrap());
     let item = |id: &str| content().default_item(id).unwrap();
     let world = app.world_mut();
+    // (Not what's in the voxel now, as a half of two isn't.)
     world.write_message(Placed {
         player,
         pos,
-        block: stone,
+        block: content().default_state("fixture:soil").unwrap(),
     });
     world.write_message(Crafted {
         player,
@@ -406,7 +407,7 @@ fn what_players_do_with_blocks_and_items_is_heard() {
     });
     frames(&mut app, 3);
     for (key, heard) in [
-        ("placed", format!("fixture:stone fixture:stone {ADA}")),
+        ("placed", format!("fixture:stone fixture:soil {ADA}")),
         ("crafted", "fixture:planks 4".into()),
         ("broke", "fixture:pickaxe".into()),
         ("eaten", "fixture:ration".into()),

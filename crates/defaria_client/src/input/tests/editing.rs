@@ -876,6 +876,8 @@ fn wires_are_placed_only_against_solid_faces() {
     let wire = fixture()
         .block_state("fixture:wire", &[("on", "down")])
         .unwrap();
+    app.init_resource::<PlacedSeen>()
+        .add_systems(Last, see_placed);
     // Down onto the dirt at (14, 1, 5), from high enough that the player
     // doesn't stand in the wire's voxel: on it.
     look_at(&mut app, Vec3::new(14.5, 5.5, 5.5), Vec3::NEG_Y);
@@ -894,6 +896,17 @@ fn wires_are_placed_only_against_solid_faces() {
         .unwrap();
     assert_eq!(voxel(&app, left, 14, 3, 5), on_wall);
     assert_eq!(count(&app, owner, "fixture:wire"), 0);
+    // Quests and scripts are told of the voxels filled, not those the
+    // crosshair was on.
+    let placed = |y, block| Placed {
+        player: owner,
+        pos: IVec3::new(14, y, 5),
+        block,
+    };
+    assert_eq!(
+        app.world().resource::<PlacedSeen>().0,
+        [placed(2, wire), placed(3, on_wall)]
+    );
 }
 
 /// The player in survival, with `items` in the inventory and on the
@@ -951,8 +964,7 @@ fn filling_a_half_in_survival_uses_up_the_slab_and_gives_nothing() {
         Vec3::new(0.01, -1.0, 0.02).normalize(),
     );
     click(&mut app, MouseButton::Right);
-    // What quests and scripts are told: the voxel filled, not the one
-    // under the crosshair's face, and the half added, not both.
+    // What quests and scripts are told: the half added, not both.
     assert_eq!(
         app.world().resource::<PlacedSeen>().0,
         [Placed {
