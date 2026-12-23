@@ -5,7 +5,8 @@ replaced, and add one for every new layer.
 
 Layers use only the 8 gray levels `cargo test` checks for (`gray()` in
 `crates/defaria_core/src/content/palette.rs`); the material's palette
-colors them.
+colors them. `scripts/split-layers.py` makes layers from a color image; its
+settings for each are in `scripts/layers/`.
 
 | File | Source | Date |
 |---|---|---|
@@ -17,8 +18,7 @@ colors them.
 | `log_top_bark.png` | Drawn by hand in Aseprite: the bark ringing a log's end, over `log_top.png` in the wood's bark palette, transparent inside | 2026-11-29 |
 | `leaves.png` | `leaves.png` from new-defaria, mapped the same way, with its holes | 2026-11-28 |
 | `items/stick.png` | `stick.png` from new-defaria, mapped the same way, transparent around it | 2026-11-29 |
-| `items/pickaxe_handle.png` | `pickaxe_handle.png` from new-defaria, mapped the same way, transparent around it | 2026-11-29 |
-| `items/pickaxe_head.png` | `pickaxe_head.png` from new-defaria, mapped the same way, transparent around it. Drawn over the handle | 2026-11-29 |
+| `items/pickaxe_head.png`, `items/pickaxe_handle.png` | Draft `tools/metal-rock-pick-seagreen_2` in the art repo (Retro Diffusion `rd_craft__item`, request `f4362fa7-7c9e-4df5-8a56-90baffedae98`), split into layers and converted to gray levels by `scripts/split-layers.py pickaxe`. Every head material uses the one shape | 2026-12-23 |
 | `torch_stick.png` | Placeholder, drawn procedurally: the torch's stick, two columns from row 8 down, lit on the left. Under `torch_flame.png` | 2026-11-29 |
 | `torch_flame.png` | Placeholder, drawn procedurally: a flame two pixels wide on rows 6 and 7 (what the torch's model shows), with a tip above that only the icon shows | 2026-11-29 |
 | `planks.png` | Placeholder: a copy of the test mods' `planks.png` (Retro Diffusion `rd_lite__default`, request `b88a1319-3618-4224-948e-ed44963ebdd2`, converted to gray levels and rebuilt by hand into four boards over one-row seams; see the base game's `SOURCES.md` before #254 in git history) | 2026-12-01 |
@@ -41,9 +41,10 @@ colors them.
 | `tube_side.png`, `tube_end.png`, `tube_bend.png`, `tube_tee.png`, `tube_cross.png`, `tube_collar.png` | Placeholder: copies of the test mods' tube layers, drawn procedurally (`scripts/draw-machines.py`, since removed): the pipe's layout in glass (solid rims, a nearly clear middle, a highlight streak), and the collar where a tube meets the next block, in its frame metal | 2026-12-01 |
 | `machine_side.png`, `machine_top.png`, `port.png` | Placeholder: copies of the test mods' casing layers, drawn procedurally (`scripts/draw-machines.py`, since removed): a two-pixel frame lit from the top left with corner rivets round a recessed panel, the top with a vent grille, and a square socket overlay for ports | 2026-12-01 |
 | `battery_side.png`, `generator_front.png`, `furnace_front.png`, `furnace_fire.png`, `tank_side.png`, `tank_fill_1.png` to `tank_fill_4.png`, `pump_front.png`, `outlet_front.png`, `crate_side.png`, `solar_cell.png` | Placeholder: copies of the test mods' machine faces, drawn procedurally (`scripts/draw-machines.py`, since removed) into the casing's panel: a charge window, a flywheel, a firebox and its fire, a sight glass and the fluid in it by quarters, an intake grate, a spout, crossed braces, and solar cells. The generator, furnace and crate layouts follow unused Retro Diffusion generations (`rd_lite__default`, requests `421344a0-dcc1-446b-9ef4-70e0d5fbfc31`, `1ede63ac-94c6-433f-bd0a-d2a679c68162`, `2c4f9362-4a4e-40e8-a651-86a7ebdabb04`) | 2026-12-01 |
-| `items/axe_head.png`, `items/axe_handle.png`, `items/axe_head_rock.png` | Placeholder: copies of the test mods' axe layers: the metal head from Retro Diffusion (`rd_fast__mc_item`, request `d07718f2-ff51-4a1a-be63-e1231889b3bb`), trimmed by hand; the handle a copy of the pickaxe's; the rock head drawn by hand as knapped stone | 2026-12-01 |
-| `items/shovel_head.png`, `items/shovel_handle.png`, `items/shovel_head_rock.png` | Placeholder: copies of the test mods' shovel layers, drawn by hand (the generated shovel, `rd_fast__mc_item` request `05c3e134-ade2-43cb-b000-5acf2b4ffd1e`, pointed the wrong way): a rounded spade on the pickaxe's handle, and a knapped-stone one | 2026-12-01 |
-| `items/wrench_head.png`, `items/wrench_handle.png` | Placeholder: copies of the test mods' wrench layers (Retro Diffusion `rd_fast__mc_item`, request `a4e8fd07-4105-40d0-89d4-f400215b2c67`), split by hue into the grip and the jaw | 2026-12-01 |
+| `items/axe_head.png`, `items/axe_handle.png` | Draft `tools/metal-felling-blade-apricot_2` in the art repo (Retro Diffusion `rd_craft__item`, request `b1894129-a84e-49e5-a6f0-e326f3fcae05`), split into layers and converted to gray levels by `scripts/split-layers.py axe`. Rock and metal heads use the one shape | 2026-12-23 |
+| `items/shovel_head.png`, `items/shovel_handle.png` | Draft `tools/metal-d-handle-spade_1` in the art repo (Retro Diffusion `rd_craft__item`, request `0b345c9b-8f69-47b2-bb9d-b4e6be6a6520`), split into layers and converted to gray levels by `scripts/split-layers.py shovel`. Rock and metal heads use the one shape | 2026-12-23 |
+| `items/wrench_head.png`, `items/wrench_handle.png` | Draft `tools/wrench-copper-teal_4` in the art repo (Retro Diffusion `rd_craft__item`, request `9f469dfd-aaf7-42c6-b03c-7118b01e025b`), split into layers and converted to gray levels by `scripts/split-layers.py wrench`, a dark speck in the jaw evened out | 2026-12-23 |
+| `items/drill_body.png`, `items/drill_bit.png`, `items/drill_grip.png` | Draft `tools/power-drill-conical-bit_1` in the art repo (Retro Diffusion `rd_craft__item`, request `9091df41-40b5-4300-a158-ea1f85c253e2`), split into layers and converted to gray levels by `scripts/split-layers.py drill`, the bit marked by hand since it's the body's color. For the drill item, which no texture draws yet: the grip is meant for a fixed palette, the others for the drill's materials | 2026-12-23 |
 | `items/bucket.png` | Placeholder: a copy of the test mods' `items/bucket.png`, drawn as a pixel grid (`scripts/draw-layers.py`, since removed): a pail from the front and a little above, a wire handle over a lit rim | 2026-12-01 |
 | `cracks/stage_0.png` to `stage_9.png` | The ten crack images from new-defaria: its two shades (61 and 155) mapped to levels 2 and 4, its nearly clear pixels made fully transparent. Multiplied into the block being mined | 2026-11-28 |
 | `water.png` | Drawn procedurally (a script since removed): a strip of 16 frames of two sets of slanted ripples crossing and drifting opposite ways, fully solid; the water material's palette carries its alpha | 2026-11-26 |
