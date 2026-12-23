@@ -16,7 +16,7 @@ pub struct InventoryPlugin;
 impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Inventory>()
-            .register_type::<Carried>()
+            .register_type::<PreviouslyCarried>()
             .add_plugins(player::PlayerInventoryPlugin)
             .add_observer(start_tracking)
             .add_systems(Last, fill_hotbar.before(SendSystems));
@@ -27,7 +27,7 @@ impl Plugin for InventoryPlugin {
 /// and a bucket's contents all share one hotbar slot per item state.
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-struct Carried(HashSet<ItemState>);
+struct PreviouslyCarried(HashSet<ItemState>);
 
 /// Start with the kit or save, including items the player chose to
 /// leave off the hotbar. Gains later in the join frame still count.
@@ -37,7 +37,7 @@ fn start_tracking(
     mut commands: Commands,
 ) {
     if let Ok(inventory) = players.get(add.entity) {
-        commands.entity(add.entity).insert(Carried(
+        commands.entity(add.entity).insert(PreviouslyCarried(
             inventory.entries().iter().map(|stack| stack.item).collect(),
         ));
     }
@@ -46,7 +46,10 @@ fn start_tracking(
 /// After mining, pickups, crafting and other gains, walk the inventory
 /// in arrival order, before the server sends the player their state.
 fn fill_hotbar(
-    mut players: Query<(&Inventory, &GameMode, &mut Carried, &mut Hotbar), Changed<Inventory>>,
+    mut players: Query<
+        (&Inventory, &GameMode, &mut PreviouslyCarried, &mut Hotbar),
+        Changed<Inventory>,
+    >,
 ) {
     for (inventory, mode, mut carried, mut hotbar) in &mut players {
         if !mode.is_creative() {

@@ -585,27 +585,30 @@ mod tests {
             (server.receive().into_iter())
                 .filter_map(|message| match message {
                     ClientMessage::Hand {
-                        active: Some(active),
+                        slots,
+                        active,
                         change,
-                        ..
-                    } => Some((active.0, change)),
+                    } => Some((slots, active, change)),
                     _ => None,
                 })
                 .collect()
         };
-        assert_eq!(hands(&mut server), [(3, 1)]);
+        let pick_three = |change| (default(), Some(ActiveSlot(3)), change);
+        assert_eq!(hands(&mut server), [pick_three(1)]);
 
         // The server moves it: that's the slot now, and the client doesn't
         // send it back as its own. Again after each pick of another.
         for change in 1..=2 {
+            hotbar.assign(change as usize, item("fixture:lamp"));
             server.send(state(hotbar.clone(), 5, change, GameMode::Creative));
             app.update();
             assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(5));
+            assert_eq!(local::<Hotbar>(&mut app), hotbar);
             app.update();
             assert_eq!(hands(&mut server), []);
             pick(&mut app, 3);
             app.update();
-            assert_eq!(hands(&mut server), [(3, change + 1)]);
+            assert_eq!(hands(&mut server), [pick_three(change + 1)]);
         }
     }
 

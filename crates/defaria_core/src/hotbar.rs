@@ -89,6 +89,28 @@ impl Hotbar {
         content.item_state(self.item(active)?)?.block
     }
 
+    /// Apply a client's edits to the server's bar. A move or swap
+    /// touches only its endpoints, even if a kit named a kind twice.
+    /// A new binding also takes the item out of any slot the server
+    /// filled with it while the edit was on its way.
+    pub fn edited(&self, slots: &[Option<Option<ItemState>>; HOTBAR_SLOTS]) -> Self {
+        let mut bar = self.clone();
+        for (index, edit) in slots.iter().enumerate() {
+            let Some(item) = *edit else { continue };
+            let moved = self
+                .0
+                .iter()
+                .zip(slots)
+                .any(|(&old, edit)| old == item && edit.is_some());
+            if moved {
+                bar.0[index] = item;
+            } else {
+                bar.assign(index, item);
+            }
+        }
+        bar
+    }
+
     /// Puts `item` in `slot`, taking it out of any other slot it was in,
     /// so each kind is in one slot at most.
     pub fn assign(&mut self, slot: usize, item: Option<ItemState>) {
@@ -124,4 +146,31 @@ pub struct ActiveSlot(pub usize);
 /// The slot `steps` along from `slot`, wrapping around the ends.
 pub fn step_slot(slot: usize, steps: i32) -> usize {
     (slot as i32 + steps).rem_euclid(HOTBAR_SLOTS as i32) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swapping_slots_keeps_another_kit_slot_of_the_same_kind() {
+        let mut bar = Hotbar::default();
+        let stone = Some(ItemState(1));
+        let grass = Some(ItemState(2));
+        bar.0[..3].copy_from_slice(&[stone, stone, grass]);
+        let mut edits = [None; HOTBAR_SLOTS];
+        edits[0] = Some(grass);
+        edits[2] = Some(stone);
+        assert_eq!(bar.edited(&edits).0[..3], [grass, stone, stone]);
+    }
+
+    #[test]
+    fn binding_an_item_the_server_just_added_leaves_it_only_where_chosen() {
+        let mut bar = Hotbar::default();
+        let item = Some(ItemState(1));
+        bar.0[0] = item;
+        let mut edits = [None; HOTBAR_SLOTS];
+        edits[2] = Some(item);
+        assert_eq!(bar.edited(&edits).0[..3], [None, None, item]);
+    }
 }

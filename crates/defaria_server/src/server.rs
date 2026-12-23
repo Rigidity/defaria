@@ -392,11 +392,8 @@ fn apply_intents(
                     change,
                 } => {
                     if let Some(hotbar) = &mut hotbar {
-                        for (index, edit) in slots.iter().enumerate() {
-                            if let Some(item) = edit {
-                                hotbar.assign(index, *item);
-                            }
-                        }
+                        let edited = hotbar.edited(slots);
+                        hotbar.set_if_neq(edited);
                     }
                     if let (Some(active), Some(slot)) = (&mut active, slot) {
                         active.set_if_neq(*slot);

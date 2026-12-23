@@ -571,6 +571,15 @@ mod tests {
             .get_mut::<Hotbar>(first)
             .unwrap()
             .assign(0, None);
+        // Returning a worn copy in the same frame is still the same kind.
+        let mut inventory = app.world_mut().get_mut::<Inventory>(first).unwrap();
+        assert!(inventory.remove(item, 1));
+        let mut worn = ItemStack::one(item);
+        worn.data.wear = 1000;
+        inventory.add(fixture(), worn);
+        app.update();
+        assert_eq!(app.world().get::<Hotbar>(first).unwrap().0[0], None);
+
         app.world_mut().despawn(first);
         let again = join(&mut app, Some(id));
         app.update();
