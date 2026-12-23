@@ -30,7 +30,9 @@ impl Plugin for LeafDecayPlugin {
             .add_message::<ChunkThawed>()
             .add_observer(loaded)
             .add_observer(unloaded)
-            .add_systems(FixedUpdate, (wake, decay).chain());
+            // Consume support changes and deadlines in one system. A
+            // hook must not regrow and recut a tree between the two.
+            .add_systems(FixedUpdate, wake.pipe(decay));
     }
 }
 
@@ -379,12 +381,12 @@ mod tests {
         insert_chunk(&mut app, IVec3::ZERO, chunk);
         advance(&mut app, 2);
         let (due, _) = *app.world().resource::<Decay>().leaves.first().unwrap();
-        advance(&mut app, due - 4);
+        advance(&mut app, due - 3);
         let root = stem(7).root;
         app.world_mut()
             .run_system_once(move |mut voxels: Voxels| {
                 let new = Stem {
-                    grown_at: Some(due - 2),
+                    grown_at: Some(due - 1),
                     ..stem(7)
                 };
                 voxels.set(root, block("log"));
@@ -392,7 +394,8 @@ mod tests {
                 voxels.mark_tree(pos, &new);
             })
             .unwrap();
-        advance(&mut app, 1);
+        // Recut before the next simulation step, on which the old
+        // deadline would fire.
         remove(&mut app, root);
         advance(&mut app, 5);
         assert_eq!(drops(&mut app), 0);
