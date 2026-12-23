@@ -78,6 +78,15 @@ def gray(level):
 
 def read_png(path):
     """The image's rows of (r, g, b, a) pixels."""
+    try:
+        return decode_png(path)
+    except OSError as error:
+        raise Problem(f"can't read {path}: {error.strerror}") from error
+    except (struct.error, zlib.error, IndexError, KeyError, UnboundLocalError) as error:
+        raise Problem(f"{path} is a broken PNG") from error
+
+
+def decode_png(path):
     data = Path(path).read_bytes()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise Problem(f"{path} isn't a PNG")
@@ -162,7 +171,7 @@ def distance(a, b):
 
 
 def parse_color(text):
-    if not isinstance(text, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", text):
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", text):
         raise Problem(f"{text!r} isn't a color like #a4f4cd")
     return tuple(bytes.fromhex(text[1:]))
 
@@ -176,7 +185,7 @@ def only_keys(what, value, allowed):
 def grid(settings, name, height, allowed):
     """The corrections of `split` or `shades`, a string per row."""
     rows = settings.get(name, ["." * SIZE] * height)
-    if len(rows) != height or any(len(row) != SIZE for row in rows):
+    if not is_strings(rows) or len(rows) != height or any(len(row) != SIZE for row in rows):
         raise Problem(f"`{name}` needs {height} rows of {SIZE} characters")
     wrong = set("".join(rows)) - set(allowed) - {"."}
     if wrong:
@@ -184,27 +193,37 @@ def grid(settings, name, height, allowed):
     return rows
 
 
+def is_strings(value):
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
 def check_layers(layers):
-    if not layers:
-        raise Problem("`layers` is empty")
+    if not isinstance(layers, dict) or not layers or not all(isinstance(v, dict) for v in layers.values()):
+        raise Problem("`layers` needs an object with the settings of each layer")
     keys = [layer.get("key") for layer in layers.values()]
     for name, layer in layers.items():
         only_keys(name, layer, ["key", "colors", "levels"])
         key = layer.get("key")
         if not isinstance(key, str) or len(key) != 1 or not key.isalpha() or keys.count(key) > 1:
             raise Problem(f"{name} needs a `key`, a letter of its own")
+        if not is_strings(layer.get("colors", [])):
+            raise Problem(f"{name}'s `colors` aren't a list of colors")
         if len(layers) > 1 and not layer.get("colors"):
             raise Problem(f"{name} needs `colors` to tell it from the other layers")
-        low, high = layer.get("levels", [1, 6])
-        if not 0 <= low <= high < LEVELS:
-            raise Problem(f"{name}'s `levels` go from 0 to {LEVELS - 1}, darkest first")
+        levels = layer.get("levels", [1, 6])
+        if (
+            not isinstance(levels, list)
+            or [type(level) for level in levels] != [int, int]
+            or not 0 <= levels[0] <= levels[1] < LEVELS
+        ):
+            raise Problem(f"{name}'s `levels` need two whole numbers from 0 to {LEVELS - 1}, darkest first")
 
 
 def split(rows, settings):
     """Which layer each pixel is in and at what level: two grids, holding a
     layer's key or None, and a level or None."""
     only_keys("the file", settings, ["source", "layers", "split", "shades", "note"])
-    layers = settings["layers"]
+    layers = settings.get("layers")
     check_layers(layers)
     height = len(rows)
     if any(len(row) != SIZE for row in rows) or height % SIZE:
@@ -273,6 +292,8 @@ def load(name):
     if not path.exists():
         raise Problem(f"there's no {path.relative_to(ROOT)}")
     settings = json.loads(path.read_text())
+    if not isinstance(settings, dict) or not isinstance(settings.get("source"), str):
+        raise Problem("the settings need a `source`, the image's path")
     source = ART / settings["source"]
     if not source.exists():
         raise Problem(f"there's no {source} (set DEFARIA_ART to the art repo's folder)")
@@ -287,8 +308,8 @@ def show(rows, settings):
 
 
 def show_colors(rows):
-    """The image as letters, and the color of each. Colors that look the
-    same share the first one's letter."""
+    """The image as letters, and the colors of each: those that look much
+    the same share a letter."""
     letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     found = []
     for row in rows:
@@ -300,11 +321,14 @@ def show_colors(rows):
             color = oklab(pixel)
             i = next((i for i, (seen, _) in enumerate(found) if distance(seen, color) < 0.04), len(found))
             if i == len(found):
-                found.append((color, pixel))
+                found.append((color, []))
+            value = f"#{bytes(pixel[:3]).hex()}"
+            if value not in found[i][1]:
+                found[i][1].append(value)
             line += letters[i] if i < len(letters) else "?"
         print(line)
-    for letter, (_, pixel) in zip(letters, found):
-        print(f"{letter} #{bytes(pixel[:3]).hex()}")
+    for i, (_, values) in enumerate(found):
+        print(letters[i] if i < len(letters) else "?", *values)
 
 
 def main():
@@ -317,7 +341,11 @@ def main():
     mode.add_argument("--colors", metavar="IMAGE", help="print an image's colors")
     args = parser.parse_args()
     if args.colors:
-        show_colors(read_png(args.colors))
+        try:
+            show_colors(read_png(args.colors))
+        except Problem as error:
+            print(error, file=sys.stderr)
+            return 1
         return 0
     failed = False
     for name in args.names or sorted(path.stem for path in SETTINGS.glob("*.json")):
@@ -335,9 +363,8 @@ def main():
                 elif not path.exists() or read_png(path) != pixels:
                     print(f"{path.relative_to(ROOT)} isn't what {name}'s settings make", file=sys.stderr)
                     failed = True
-        except (Problem, json.JSONDecodeError, KeyError) as error:
-            what = f"`{error.args[0]}` is missing" if isinstance(error, KeyError) else error
-            print(f"{name}: {what}", file=sys.stderr)
+        except (Problem, json.JSONDecodeError) as error:
+            print(f"{name}: {error}", file=sys.stderr)
             failed = True
     return failed
 

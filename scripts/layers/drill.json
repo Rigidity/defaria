@@ -17,7 +17,7 @@
       "levels": [1, 6]
     }
   },
-  "note": "The bit is the same steel as the body, so it's marked by hand, and so is the dark outline around the grip.",
+  "note": "The bit is the same steel as the body, so it's marked by hand, and so are the outlines where the grip meets the body.",
   "split": [
     "................",
     "................",
@@ -26,12 +26,12 @@
     "..........ttttt.",
     "..........ttttt.",
     "..........tttt..",
-    "..........tt....",
+    "....b.....tt....",
     "................",
-    "................",
-    "................",
+    "....b...........",
+    "....b...........",
     "...g............",
-    "................",
+    "...g............",
     "....ggg.........",
     "................",
     "................"

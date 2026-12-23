@@ -95,6 +95,12 @@ class Split(unittest.TestCase):
             settings(layers={**layers, "handle": {"key": "w"}}),
             settings(layers={**layers, "handle": {**layers["handle"], "colors": ["red"]}}),
             settings(layers={**layers, "handle": {**layers["handle"], "levels": [6, 8]}}),
+            settings(layers={**layers, "handle": {**layers["handle"], "levels": [1]}}),
+            settings(layers={**layers, "handle": {**layers["handle"], "levels": 3}}),
+            settings(layers={**layers, "handle": {**layers["handle"], "levels": ["1", "6"]}}),
+            settings(layers=list(layers)),
+            settings(split=None),
+            settings(shades=[0] * 16),
             settings(layers={**layers, "gem": {"key": "g", "colors": ["#ff00ff"]}}),
         ]:
             with self.subTest(given), self.assertRaises(Problem):
@@ -110,6 +116,29 @@ class Png(unittest.TestCase):
             path = Path(folder) / "items/tool.png"
             split_layers.write_png(path, rows)
             self.assertEqual(split_layers.read_png(path), rows)
+
+    def test_what_each_row_filter_predicts(self):
+        self.assertEqual([split_layers.predict(m, 10, 21, 5) for m in range(5)], [0, 10, 21, 15, 21])
+        # Paeth: the nearest to left + up - corner, and left, then up, on a tie.
+        self.assertEqual(split_layers.predict(4, 30, 10, 28), 10)
+        self.assertEqual(split_layers.predict(4, 10, 30, 20), 20)
+        self.assertEqual(split_layers.predict(4, 10, 14, 12), 12)
+        self.assertEqual(split_layers.predict(4, 8, 12, 14), 8)
+        self.assertEqual(split_layers.predict(4, 0, 4, 2), 2)
+        self.assertEqual(split_layers.predict(4, 3, 1, 4), 1)
+        self.assertEqual(split_layers.predict(4, 7, 5, 4), 7)
+
+    def test_broken_files_are_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tool.png"
+            split_layers.write_png(path, image(*METAL))
+            whole = path.read_bytes()
+            for data in [b"", b"GIF89a", whole[:20], whole[:45], whole[:60]]:
+                with self.subTest(length=len(data)), self.assertRaises(Problem):
+                    path.write_bytes(data)
+                    split_layers.read_png(path)
+            with self.assertRaises(Problem):
+                split_layers.read_png(Path(folder) / "none.png")
 
     def test_every_row_filter(self):
         rows = [[(x * 16, y * 50, (x * y) % 256, 255 - x) for x in range(16)] for y in range(5)]
