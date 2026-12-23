@@ -7,13 +7,16 @@ use crate::{
     dropped_item::drop_item,
     simulation::{ChunkThawed, FrozenChunks},
 };
-use bevy::prelude::*;
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 use defaria_core::{
     content::{BlockState, Content, Feature, MAX_TREE_REACH, MAX_TRUNK},
     day::WorldTime,
     inventory::ItemStack,
     perlin::splitmix64,
-    world::{Chunk, ChunkCoord, Stem, StemCut, Voxels},
+    world::{Chunk, ChunkCoord, Stem, StemCut, VoxelChanged, Voxels},
 };
 use std::collections::BTreeSet;
 
@@ -23,8 +26,10 @@ impl Plugin for LeafDecayPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Decay>()
             .init_resource::<DropRng>()
+            .add_message::<StemCut>()
             .add_message::<ChunkThawed>()
             .add_observer(loaded)
+            .add_observer(unloaded)
             .add_systems(FixedUpdate, (wake, decay).chain());
     }
 }
@@ -34,6 +39,43 @@ impl Plugin for LeafDecayPlugin {
 struct Decay {
     chunks: BTreeSet<(u64, [i32; 3])>,
     leaves: BTreeSet<(u64, [i32; 3])>,
+    // One deadline per leaf even when a neighbouring tree needs a retry.
+    pending: HashMap<ChunkCoord, HashMap<IVec3, u64>>,
+}
+
+impl Decay {
+    fn schedule(&mut self, coord: ChunkCoord, pos: IVec3, at: u64) {
+        self.pending
+            .entry(coord)
+            .or_default()
+            .entry(pos)
+            .or_insert_with(|| {
+                self.leaves.insert((at, pos.to_array()));
+                at
+            });
+    }
+
+    fn cancel(&mut self, pos: IVec3) {
+        let coord = ChunkCoord::split(pos).0;
+        if let Some(pending) = self.pending.get_mut(&coord)
+            && let Some(at) = pending.remove(&pos)
+        {
+            self.leaves.remove(&(at, pos.to_array()));
+            if pending.is_empty() {
+                self.pending.remove(&coord);
+            }
+        }
+    }
+}
+
+fn unloaded(remove: On<Remove<Chunk>>, chunks: Query<&ChunkCoord>, mut queue: ResMut<Decay>) {
+    if let Ok(coord) = chunks.get(remove.entity)
+        && let Some(pending) = queue.pending.remove(coord)
+    {
+        for (pos, at) in pending {
+            queue.leaves.remove(&(at, pos.to_array()));
+        }
+    }
 }
 
 fn loaded(add: On<Add<Chunk>>, chunks: Query<(&ChunkCoord, &Chunk)>, mut queue: ResMut<Decay>) {
@@ -46,15 +88,23 @@ fn loaded(add: On<Add<Chunk>>, chunks: Query<(&ChunkCoord, &Chunk)>, mut queue: 
 
 fn wake(
     mut cuts: MessageReader<StemCut>,
+    mut changes: MessageReader<VoxelChanged>,
     mut thawed: MessageReader<ChunkThawed>,
     mut queue: ResMut<Decay>,
 ) {
+    if queue.pending.is_empty() {
+        changes.clear();
+    } else {
+        for change in changes.read() {
+            queue.cancel(change.pos);
+        }
+    }
     for thaw in thawed.read() {
         queue.chunks.insert((0, thaw.0.0.to_array()));
     }
     // All forms, including layers above or below the trunk. Many cuts
     // in one tree or forest queue the same chunks only once.
-    let mut seen = bevy::platform::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for StemCut(stem) in cuts.read() {
         if !seen.insert(stem) {
             continue;
@@ -160,9 +210,7 @@ fn decay(
                 match delay(&content, &voxels, pos) {
                     Some(0) => (),
                     Some(ticks) => {
-                        queue
-                            .leaves
-                            .insert((now.saturating_add(ticks), pos.to_array()));
+                        queue.schedule(coord, pos, now.saturating_add(ticks));
                     }
                     None => {
                         queue
@@ -177,6 +225,7 @@ fn decay(
         let Some(pos) = due(&mut queue.leaves, now) else {
             break;
         };
+        queue.cancel(pos);
         let coord = ChunkCoord::split(pos).0.0;
         if frozen(coord) {
             continue;
@@ -259,6 +308,25 @@ mod tests {
     }
 
     #[test]
+    fn repeated_checks_keep_one_deadline_until_the_chunk_unloads() {
+        let mut app = app(fixture().clone());
+        let pos = IVec3::new(7, 2, 6);
+        let mut chunk = Chunk::default();
+        chunk.set_at(pos, block("leaves"));
+        chunk.mark_tree(pos, &stem(7));
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        advance(&mut app, 2);
+        let first = app.world().resource::<Decay>().leaves.clone();
+        assert_eq!(first.len(), 1);
+        app.world_mut()
+            .write_message(ChunkThawed(ChunkCoord(IVec3::ZERO)));
+        advance(&mut app, 2);
+        assert_eq!(app.world().resource::<Decay>().leaves, first);
+        unload_chunk(&mut app, IVec3::ZERO);
+        assert!(app.world().resource::<Decay>().leaves.is_empty());
+    }
+
+    #[test]
     fn an_unloaded_stem_waits_and_decay_resumes_after_a_save() {
         let mut game = app(fixture().clone());
         let owner = stem(16);
@@ -294,6 +362,29 @@ mod tests {
         insert_chunk(&mut restored, IVec3::X, Chunk::default());
         advance(&mut restored, 70);
         assert_eq!(drops(&mut restored), 28 - lost);
+    }
+
+    #[test]
+    fn one_gap_keeps_a_layer_but_a_distant_stump_does_not() {
+        let mut app = app(fixture().clone());
+        let mut chunk = Chunk::default();
+        let mut owner = stem(8);
+        owner.height = 4;
+        for y in 0..owner.height {
+            let pos = owner.root + IVec3::Y * y;
+            chunk.set_at(pos, block("log"));
+            chunk.mark_tree(pos, &owner);
+        }
+        let leaf = owner.root + IVec3::X + 3 * IVec3::Y;
+        chunk.set_at(leaf, block("leaves"));
+        chunk.mark_tree(leaf, &owner);
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        remove(&mut app, owner.root + 3 * IVec3::Y);
+        advance(&mut app, 80);
+        assert_eq!(drops(&mut app), 0);
+        remove(&mut app, owner.root + 2 * IVec3::Y);
+        advance(&mut app, 80);
+        assert_eq!(drops(&mut app), 1);
     }
 
     #[test]

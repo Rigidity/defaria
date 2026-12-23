@@ -14,9 +14,11 @@ pub(super) struct Cut {
 
 /// What chopping the remaining fraction of one log normally costs.
 /// Count full hits arithmetically, even for a very weak modded tool.
-fn cost(content: &Content, hit: &IncomingHit, left: u16, normal: u16) -> u64 {
-    let hardness = content.state(hit.state).hardness;
-    let wear = |share| u64::from(wear_for(content, hit.item, hit.wear, share, hardness));
+fn cost(content: &Content, hit: &IncomingHit, state: BlockState, left: u16) -> u64 {
+    let hardness = content.state(state).hardness;
+    let normal = damage_share(hit.damage, hardness);
+    let per_hit = hit_wear(content, state, hit.item);
+    let wear = |share| u64::from(wear_for(content, hit.item, per_hit, share, hardness));
     u64::from(left / normal) * wear(normal)
         + if left.is_multiple_of(normal) {
             0
@@ -41,25 +43,29 @@ pub(super) fn plan(
         return None;
     };
     let item = hit.item?;
-    if hit.state != tree.log || !content.tool(item)?.is(&tree.fell_with) {
+    let aimed = content.state(hit.state);
+    if aimed.block != content.state(tree.log).block || !content.tool(item)?.is(&tree.fell_with) {
         return None;
     }
     let available = durability(content, inventory.in_hand(item)?);
-    let hardness = content.state(hit.state).hardness;
-    let normal = damage_share(hit.damage, hardness);
-    if normal == 0 {
-        return None;
-    }
-    let mut total = cost(content, hit, left, normal);
+    let hardness = aimed.hardness;
+    let target = cost(content, hit, hit.state, left);
+    let mut total = target;
     let mut others = Vec::new();
     // All original positions, including below the cut and across gaps.
     // A missing chunk means we can't price the tree. Cut just this log.
     for y in 0..stem.height {
         let pos = stem.root + IVec3::Y * y;
         let state = voxels.get(pos)?;
-        if pos != hit.pos && state == tree.log && voxels.trees_at(pos).any(|owner| owner == stem) {
+        if pos != hit.pos && voxels.trees_at(pos).any(|owner| owner == stem) {
+            // An updated axis or connection can change a state without
+            // replacing the log. Never bypass a different tool requirement.
+            let log = content.state(state);
+            if log.block != aimed.block || log.tool != aimed.tool {
+                return None;
+            }
             others.push(pos);
-            total += cost(content, hit, FULL_DAMAGE - voxels.damage(pos)[0], normal);
+            total += cost(content, hit, state, FULL_DAMAGE - voxels.damage(pos)[0]);
         }
     }
     if others.is_empty() || available.is_some_and(|d| total > u64::from(d.left)) {
@@ -73,7 +79,7 @@ pub(super) fn plan(
     let wear = if share >= left {
         total
     } else {
-        cost(content, hit, left, normal) - cost(content, hit, left - share, normal)
+        target - cost(content, hit, hit.state, left - share)
     };
     Some(Cut {
         share,
@@ -107,6 +113,13 @@ impl Cut {
                 }
             }
             voxels.set(pos, BlockState::AIR);
+            harvest_resting(
+                content,
+                voxels,
+                Some((inventory, GameMode::Survival)),
+                pos,
+                rng,
+            );
             effects.write(BlockEffect {
                 pos,
                 state,

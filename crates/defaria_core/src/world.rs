@@ -55,7 +55,6 @@ impl Plugin for WorldPlugin {
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
             .add_message::<PropertiesUpdated>()
-            .add_message::<StemCut>()
             .add_message::<DamageChanged>()
             .add_systems(
                 Last,

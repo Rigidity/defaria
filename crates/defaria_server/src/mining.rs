@@ -328,18 +328,34 @@ fn break_block(
     }
     // The other half stays.
     voxels.set(pos, content.without(whole, state));
+    harvest_resting(
+        content,
+        voxels,
+        carrier.map(|(inventory, mode)| (inventory.into_inner(), *mode)),
+        pos,
+        rng,
+    );
+    true
+}
+
+fn harvest_resting(
+    content: &Content,
+    voxels: &mut Voxels,
+    mut carrier: Option<(&mut Inventory, GameMode)>,
+    pos: IVec3,
+    rng: &mut u64,
+) {
     // What rested on it and needed it (a flower on grass, a wire on a
     // wall) breaks with it, into the same inventory if it fits.
     // (Otherwise `support` breaks it, giving nothing.)
     for pos in around(pos) {
         if let Some(resting) = unsupported(content, voxels, pos) {
             if let Some((inventory, mode)) = &mut carrier {
-                harvest(**mode, inventory, content, resting, rng);
+                harvest(*mode, inventory, content, resting, rng);
             }
             voxels.set(pos, BlockState::AIR);
         }
     }
-    true
 }
 
 /// Mends the damaged block each player uses with something that mends it

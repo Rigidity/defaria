@@ -283,7 +283,19 @@ fn felling_a_sapling_tree() {
             stem.height
         })
         .unwrap();
+    let crown = root + IVec3::Y * height;
+    assert_eq!(voxel(&mut app, crown).0, Some(block("leaves")));
+    let log = defaria_core::game_mode::item_for_block(fixture(), block("log")).unwrap();
+    let logs = |world: &mut World| {
+        world
+            .query::<&Inventory>()
+            .single(world)
+            .unwrap()
+            .count(log)
+    };
+    let before = logs(server(&mut app));
     run_more(&mut app, rest);
+    assert_eq!(voxel(&mut app, crown).0, Some(BlockState::AIR));
     for y in 0..height {
         assert_eq!(
             voxel(&mut app, root + IVec3::Y * y).0,
@@ -305,7 +317,5 @@ fn felling_a_sapling_tree() {
             .iter(world)
             .all(|chunk| chunk.trees.iter().all(|tree| tree.stem.root != root))
     );
-    let inv = world.query::<&Inventory>().single(world).unwrap();
-    let log = defaria_core::game_mode::item_for_block(fixture(), block("log")).unwrap();
-    assert!(inv.count(log) >= height as u32);
+    assert_eq!(logs(world), before + height as u32);
 }

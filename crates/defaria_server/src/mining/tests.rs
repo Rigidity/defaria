@@ -1210,6 +1210,62 @@ mod trees {
     }
 
     #[test]
+    fn a_wire_on_another_log_is_harvested_too() {
+        let mut app = tree(4, "iron");
+        let wire = fixture()
+            .block_state("fixture:wire", &[("on", "north")])
+            .unwrap();
+        let pos = STONE.with_y(3) + IVec3::Z;
+        set(&mut app, pos, wire);
+        run(&mut app, 2 * EVERY, true);
+        assert!(at(&mut app, pos).is_air());
+        assert_eq!(count(&mut app, item_for_block(fixture(), wire).unwrap()), 1);
+    }
+
+    #[test]
+    fn a_turned_natural_log_still_belongs_to_the_stem() {
+        for y in [1, 3] {
+            let mut app = tree(4, "iron");
+            let turned = fixture()
+                .block_state("fixture:log", &[("axis", "x")])
+                .unwrap();
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    voxels.update(STONE.with_y(y), turned);
+                })
+                .unwrap();
+            run(&mut app, 2 * EVERY, true);
+            assert!(at(&mut app, STONE.with_y(3)).is_air());
+            assert_eq!(wear(&mut app), [4000]);
+        }
+    }
+
+    #[test]
+    fn only_extra_logs_overflow_to_the_ground() {
+        use crate::dropped_item::DroppedItem;
+        let mut app = tree(4, "iron");
+        let player = local(&mut app);
+        let axe = tool("axe", "iron");
+        let log = item_for_block(fixture(), block("log")).unwrap();
+        let room = item_weight(fixture(), axe) + item_weight(fixture(), log);
+        app.world_mut()
+            .entity_mut(player)
+            .insert(Inventory::new().with_max_weight(room));
+        hold(&mut app, axe);
+        run(&mut app, 2 * EVERY, true);
+        assert_eq!(count(&mut app, log), 1);
+        let world = app.world_mut();
+        let dropped = world
+            .query::<&DroppedItem>()
+            .iter(world)
+            .filter(|d| d.stack.item == log)
+            .map(|d| d.stack.count)
+            .sum::<u32>();
+        assert_eq!(dropped, 3);
+        assert_eq!(wear(&mut app), [4000]);
+    }
+
+    #[test]
     fn exactly_enough_fells_one_unit_short_chops_normally() {
         let content = test_content(&[(
             "items/axe.json5",

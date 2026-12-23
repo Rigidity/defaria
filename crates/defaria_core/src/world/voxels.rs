@@ -23,7 +23,8 @@ pub struct Voxels<'w, 's> {
     /// chunk find it without hashing.
     last: Local<'s, ChunkCache>,
     chunks: Query<'w, 's, &'static mut Chunk>,
-    cuts: MessageWriter<'w, super::StemCut>,
+    // Only the server simulates leaf decay.
+    cuts: Option<ResMut<'w, Messages<super::StemCut>>>,
     changes: MessageWriter<'w, VoxelChanged>,
     fluid_changes: MessageWriter<'w, FluidChanged>,
     updates: MessageWriter<'w, PropertiesUpdated>,
@@ -213,9 +214,11 @@ impl Voxels<'_, '_> {
             return true;
         }
         let before = chunk.at(local);
-        for tree in &chunk.trees {
-            if tree.stem.is_log(pos) && tree.parts.contains(&(Chunk::index_of(local) as u16)) {
-                self.cuts.write(super::StemCut(tree.stem.clone()));
+        if let Some(cuts) = &mut self.cuts {
+            for tree in &chunk.trees {
+                if tree.stem.is_log(pos) && tree.parts.contains(&(Chunk::index_of(local) as u16)) {
+                    cuts.write(super::StemCut(tree.stem.clone()));
+                }
             }
         }
         let damage = chunk.damage_at(local);
