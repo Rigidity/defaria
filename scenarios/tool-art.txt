@@ -1,0 +1,66 @@
+# The base game's tools in several materials, to judge their art: every one
+# in the inventory, then some in hand, wooden, rock and metal heads.
+# Run: cargo headless scenarios/tool-art.txt
+camera 64 70 92 0 30             # flying, against the sky
+hotbar 1 pickaxe[head=stone,handle=oak]
+hotbar 2 pickaxe[head=birch,handle=spruce]
+hotbar 3 pickaxe[head=iron,handle=birch]
+hotbar 4 axe[head=stone,handle=oak]
+hotbar 5 axe[head=copper,handle=spruce]
+hotbar 6 shovel[head=stone,handle=birch]
+hotbar 7 shovel[head=gold,handle=oak]
+hotbar 8 wrench[head=iron,handle=oak]
+hotbar 9 wrench[head=copper,handle=spruce]
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold Digit1 1
+wait 30
+screenshot target/scenarios/tool-art/1-stone-pickaxe.png
+wait 1
+hold Digit2 1
+wait 30
+screenshot target/scenarios/tool-art/2-wooden-pickaxe.png
+wait 1
+hold Digit3 1
+wait 30
+screenshot target/scenarios/tool-art/3-iron-pickaxe.png
+wait 1
+hold Digit4 1
+wait 30
+screenshot target/scenarios/tool-art/4-stone-axe.png
+wait 1
+hold Digit5 1
+wait 30
+screenshot target/scenarios/tool-art/5-copper-axe.png
+wait 1
+hold Digit6 1
+wait 30
+screenshot target/scenarios/tool-art/6-stone-shovel.png
+wait 1
+hold Digit7 1
+wait 30
+screenshot target/scenarios/tool-art/7-gold-shovel.png
+wait 1
+hold Digit8 1
+wait 30
+screenshot target/scenarios/tool-art/8-iron-wrench.png
+wait 1
+hold Digit9 1
+wait 30
+screenshot target/scenarios/tool-art/9-copper-wrench.png
+wait 1
+hold KeyE 1                      # open the inventory
+wait 3
+cursor 640 44                    # the search box, at the top
+wait 1
+hold MouseLeft 1
+wait 1
+type category:tools
+wait 2
+screenshot target/scenarios/tool-art/10-inventory.png
+wait 1
+cursor 640 250                   # the list, to see the rest of it
+scroll -20
+wait 5
+screenshot target/scenarios/tool-art/11-inventory-end.png
