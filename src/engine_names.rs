@@ -219,7 +219,11 @@ impl std::fmt::Display for Found {
 fn engine_strings(root: &Path) -> Vec<Found> {
     let mut folders = vec![root.join("src")];
     for entry in fs::read_dir(root.join("crates")).unwrap() {
-        folders.push(entry.unwrap().path().join("src"));
+        let source = entry.unwrap().path().join("src");
+        // Not a stray file, or a folder another branch left.
+        if source.is_dir() {
+            folders.push(source);
+        }
     }
     let mut found = Vec::new();
     let mut tests = BTreeSet::new();

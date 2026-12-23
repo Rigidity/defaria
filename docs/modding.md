@@ -3514,7 +3514,7 @@ places them with a `pools` placement in its `features`:
     depth: [50, 150], // optional: under the top of the ground, at most 4096; left out, sunk into the top
     cell: 96,         // the world is split into columns of cells this many blocks across, 16 to 1024
     count: 1,         // pools in each cell, 0 to 16: the whole number in every one, one more in a share of them
-    clearing: 96,     // optional: none within this many blocks of the start (x and z 0), 0 to 4096
+    clearing: 96,     // optional: none within this many blocks of x and z 0 (players start elsewhere), 0 to 4096
   },
 }
 ```
@@ -3581,7 +3581,7 @@ placement in its `features`:
     type: "rocks",
     cell: 64,      // the world is split into columns of cells this many blocks across, 16 to 1024
     count: 1.5,    // formations in each cell, 0 to 16: the whole number in every one, one more in a share of them
-    clearing: 48,  // optional: none within this many blocks of the start (x and z 0), 0 to 4096
+    clearing: 48,  // optional: none within this many blocks of x and z 0 (players start elsewhere), 0 to 4096
   },
 }
 ```

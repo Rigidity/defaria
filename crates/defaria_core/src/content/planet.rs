@@ -203,7 +203,7 @@ pub struct Pools {
     /// How many in each cell: the whole number, and one more in this
     /// many thousandths of them.
     pub count: (u32, u64),
-    /// None within this many blocks of the world's start, sideways.
+    /// None within this many blocks of `x` and `z` 0, sideways.
     pub clearing: i32,
 }
 
@@ -216,7 +216,7 @@ pub struct Rocks {
     /// How many in each cell: the whole number, and one more in this
     /// many thousandths of them.
     pub count: (u32, u64),
-    /// None within this many blocks of the world's start, sideways.
+    /// None within this many blocks of `x` and `z` 0, sideways.
     pub clearing: i32,
 }
 

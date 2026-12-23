@@ -17,7 +17,8 @@ a stat it gives one of these names for a reason of its own gets the rule.
 
 **What should replace it.** The definition the rule is about naming the
 stat, or giving the number: a machine's `burns`, a fluid and a conduit.
-The three words then come off the list.
+The three words then come off the list, `fuel` once `burns` also has to
+name its slots, which are the group called `fuel` when left out.
 
 **When to revisit.** With the next change to how machines burn fuel or
 what pipes hold.
