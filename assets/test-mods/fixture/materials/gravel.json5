@@ -3,6 +3,8 @@
   tags: ["soil"],
   palette: ["#4a4644", "#6e6a66", "#928c86", "#b4aea6"],
   hardness: 0.6,
+  // What's made of it needs a shovel.
+  tool: { kind: "shovel" },
   weight: 1.5,
   sounds: { all: "soil" },
 }

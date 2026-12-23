@@ -20,11 +20,16 @@ use crate::content::Direction;
 ///   hook returns, or nil for a block with no block entity.
 /// - `block.light`: the light in its voxel, `{ sky, red, green, blue }`
 ///   from 0 to 15, or nil where there's none worked out.
+/// - `block.damage`: how damaged it is, from 0 to nearly 1, where it would
+///   break (of two halves, the more damaged's).
+/// - `block.tool`: the tool it needs, `{ kind, level }`, or nil for one
+///   that breaks by hand.
 /// - `block:stat(name)`: a stat of its state, or nil.
 /// - `block:is(matcher)`: whether its state is one a matcher matches (as
 ///   in mod files: `"defaria:soil"`, `"#rock"`, `{ block, when }`, ...).
 /// - `block:set_state { prop = value }`: changes some of its properties.
 /// - `block:set(id, { prop = value }?)`: makes it another block.
+/// - `block:set_damage(share)`: damages or mends it, both halves of two.
 /// - `block:neighbour(face)`: the block next to it on that face, or nil
 ///   if it isn't loaded.
 /// - `block:schedule(ticks)`: runs its `on_scheduled` that many world
@@ -125,8 +130,8 @@ impl Located for BlockRef {
     }
 }
 
-/// A block handle's fields: `pos`, `id`, `name`, `state`, `data`, `light`
-/// and `fluid`.
+/// A block handle's fields: `pos`, `id`, `name`, `state`, `data`, `light`,
+/// `fluid`, `damage` and `tool`.
 pub fn add_block_fields<T: Located, F: UserDataFields<T>>(fields: &mut F) {
     fields.add_field_method_get("pos", |_, block| Ok(vector(block.pos())));
     fields.add_field_method_get("id", |lua, block| block.op(lua, Op::Id, ()));
@@ -135,9 +140,12 @@ pub fn add_block_fields<T: Located, F: UserDataFields<T>>(fields: &mut F) {
     fields.add_field_method_get("data", |lua, block| block.op(lua, Op::Data, ()));
     fields.add_field_method_get("light", |lua, block| block.op(lua, Op::Light, ()));
     fields.add_field_method_get("fluid", |lua, block| block.op(lua, Op::Fluid, ()));
+    fields.add_field_method_get("damage", |lua, block| block.op(lua, Op::Damage, ()));
+    fields.add_field_method_get("tool", |lua, block| block.op(lua, Op::NeedsTool, ()));
 }
 
-/// A block handle's methods: `stat`, `is`, `set_state`, `set`, `neighbour`, and
+/// A block handle's methods: `stat`, `is`, `set_state`, `set`, `set_damage`,
+/// `neighbour`, and
 /// comparing and printing handles.
 pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut M) {
     methods.add_method("stat", |lua, block, name: String| {
@@ -150,6 +158,9 @@ pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut 
         "set",
         |lua, block, (id, values): (String, Option<Table>)| block.op(lua, Op::Set, (id, values)),
     );
+    methods.add_method("set_damage", |lua, block, share: Value| {
+        block.op(lua, Op::SetDamage, share)
+    });
     methods.add_method("schedule", |lua, block, ticks: Value| {
         block.op(lua, Op::Schedule, ticks)
     });

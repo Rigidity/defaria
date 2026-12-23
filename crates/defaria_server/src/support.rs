@@ -127,7 +127,8 @@ mod tests {
             .init_resource::<ChunkMap>()
             .add_message::<VoxelChanged>()
             .add_message::<PropertiesUpdated>()
-            .add_message::<FluidChanged>();
+            .add_message::<FluidChanged>()
+            .add_message::<defaria_core::world::DamageChanged>();
         for coord in [IVec3::ZERO, IVec3::Y] {
             let entity = app
                 .world_mut()

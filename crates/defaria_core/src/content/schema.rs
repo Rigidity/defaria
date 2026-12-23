@@ -146,6 +146,23 @@ pub struct MaterialDef {
     /// What blocks of it sound like, where a block names none of its own.
     #[serde(default)]
     pub sounds: Option<BlockSoundsDef>,
+    /// The tool that works it, which blocks made mostly of it need to be
+    /// mined. Left out, they break by hand.
+    #[serde(default)]
+    pub tool: Option<MaterialToolDef>,
+}
+
+/// A material's `tool`: what mines the blocks made of it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialToolDef {
+    /// A kind of tool, as items name theirs: `pickaxe`, `axe`, ...
+    pub kind: String,
+    /// The least level of tool that works it: a lower one does it no
+    /// damage. Apart from its hardness, which is how much work it takes.
+    /// Default 0: any tool of the kind.
+    #[serde(default)]
+    pub level: f32,
 }
 
 /// `sounds/<name>.json5`: a sound effect, one of its `files` picked at
@@ -199,6 +216,8 @@ pub enum GameSound {
     Eat,
     /// A tool wearing out and breaking in a player's hand.
     ToolBreak,
+    /// A player hitting a block that what's in their hand can't damage.
+    Blocked,
 }
 
 fn full_volume() -> f32 {
@@ -225,7 +244,7 @@ pub struct BlockSoundsDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub place: Option<String>,
-    /// Each blow while it's being mined.
+    /// Each hit that damages it.
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub hit: Option<String>,
@@ -670,14 +689,21 @@ pub struct BlockDef {
     /// `when` matches. Left out, its own item; `[]`, nothing.
     #[serde(default)]
     pub drops: Option<Vec<DropDef>>,
-    /// The kind of tool that suits it (an item's `tool.kind`), which mines
-    /// it faster; with a `level`, it needs one of that level or more, and
-    /// without, it's slow to mine and gives nothing.
+    /// The material it counts as made of: whose tool mines it, whose
+    /// sounds it makes where it names none, and what mends it. Left out,
+    /// the one that counts most in its `hardness`; a block whose hardness
+    /// is a number needs this to have one.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "materials"))]
+    pub made_of: Option<String>,
+    /// The tool it needs, over what its material says: only one of its
+    /// `kind` and at least its `level` does it any damage. Left out, its
+    /// material's `tool`, and by hand if that has none.
     #[serde(default)]
     pub tool: Option<BlockToolDef>,
     /// What it sounds like broken, placed, mined and walked on. What it
-    /// leaves out is its materials' (the first of its material
-    /// properties' with one).
+    /// leaves out is its materials' (its `made_of`'s, then the first of
+    /// its material properties' with one).
     #[serde(default)]
     pub sounds: Option<BlockSoundsDef>,
     /// Groups it's in, which shapes (and anything else naming blocks by
@@ -3020,10 +3046,14 @@ pub struct ItemDef {
     /// the player's stats.
     #[serde(default)]
     pub food: Option<FoodDef>,
-    /// It's a tool: what kind, how much faster it mines the blocks that
-    /// kind suits, and its level.
+    /// It's a tool: what kind, how much damage its hits do to the blocks
+    /// that need that kind, its level and how it wears.
     #[serde(default)]
     pub tool: Option<ItemToolDef>,
+    /// Using it on a damaged block of a material mends it. (A block's own
+    /// item mends it without this.)
+    #[serde(default)]
+    pub mends: Option<MendsDef>,
     /// Recipe files (ids, every combination of their materials) that
     /// analysing it teaches: using it (right click) learns them.
     #[serde(default)]
@@ -3084,14 +3114,17 @@ pub struct CategoryDef {
     pub order: i32,
 }
 
-/// The tool a block wants (see [`BlockDef::tool`]).
-#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+/// The tool a block needs, over its material's (see [`BlockDef::tool`]).
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BlockToolDef {
-    /// A kind of tool, as items name theirs: `pickaxe`, `axe`, ...
-    pub kind: String,
-    /// The least level of tool that mines it. Left out, any tool or
-    /// none does, the tool only speeding it up.
+    /// A kind of tool, as items name theirs (`pickaxe`, `axe`, ...), or
+    /// `hand` for a block that breaks by hand, whatever it's made of. Left
+    /// out, its material's.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The least level of tool that damages it. Left out, its materials'
+    /// for the same kind, or 0.
     #[serde(default)]
     pub level: Option<f32>,
 }
@@ -3100,20 +3133,46 @@ pub struct BlockToolDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ItemToolDef {
-    /// Its kind, which blocks' `tool.kind` name.
-    pub kind: String,
-    /// How many times faster it mines the blocks its kind suits: an
-    /// attribute, whose materials' stat is `tool_speed`.
-    pub speed: Attribute,
-    /// Its level, against a block's `tool.level`: an attribute, whose
+    /// Its kind, or a list of them, which the `tool.kind` of materials and
+    /// blocks name. It damages only what needs one of them (and, no better
+    /// than a hand, what needs no tool).
+    pub kind: OneOrMany,
+    /// How much hardness each of its hits takes off what needs it: an
+    /// attribute, whose materials' stat is `tool_damage`. A block breaks
+    /// once its hardness is gone.
+    pub damage: Attribute,
+    /// Seconds between its hits. Default 0.25.
+    #[serde(default = "default_interval")]
+    pub interval: f32,
+    /// Its level, against the one a block needs: an attribute, whose
     /// materials' stat is `tool_level`. Default 0.
     #[serde(default)]
     pub level: Option<Attribute>,
-    /// How many blocks it mines before it breaks: an attribute, whose
+    /// How much use it has in it before it breaks: an attribute, whose
     /// materials' stat is `tool_durability`. Left out, it never wears.
     /// Only a `unique` item can have one, as each copy wears on its own.
     #[serde(default)]
     pub durability: Option<Attribute>,
+    /// How much of its `durability` each hit that does damage costs.
+    /// Default 1.
+    #[serde(default = "default_one")]
+    pub wear: f32,
+}
+
+fn default_interval() -> f32 {
+    crate::mining::HIT_INTERVAL
+}
+
+/// `mends` on an item: using it (right click) on a damaged block of the
+/// material takes back damage, using one up.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct MendsDef {
+    /// The material blocks it mends are made of (see
+    /// [`BlockDef::made_of`]): one, or `{property}` for the item's own.
+    pub material: String,
+    /// How much hardness one gives back.
+    pub amount: f32,
 }
 
 /// A number a block or item works out per state, such as its hardness or

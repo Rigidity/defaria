@@ -339,7 +339,6 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             support: None,
             next: Vec::new(),
             tags: Vec::new(),
-            tool: None,
         }],
         states: vec![State {
             name: "Air".into(),
@@ -512,6 +511,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     }
     add_items(&defs, &mut content, &textures, &mut report);
+    for def in &defs.blocks {
+        report(&def.file, block::check_minable(&def.id, &content));
+    }
     for def in &defs.blocks {
         if let Some(drops) = &def.def.drops
             && let Some(&index) = content.block_index.get(&def.id)

@@ -51,10 +51,13 @@ fn breaking_and_placing_round_trip_in_survival() {
         player(&mut app).0.max_weight,
         Some(defaria_core::inventory::player::PLAYER_MAX_WEIGHT)
     );
-    run_more(&mut app, "hold MouseLeft 90\nwait 2");
+    run_more(
+        &mut app,
+        "give pickaxe 1\nhotbar 2 pickaxe\nhold Digit2 1\nwait 2\nhold MouseLeft 90\nwait 2",
+    );
     assert!(voxel(&mut app, at).is_air());
     assert_eq!(player(&mut app).0.count(stone), before + 1);
-    run_more(&mut app, "hold MouseRight 1\nwait 2");
+    run_more(&mut app, "hold Digit1 1\nwait 2\nhold MouseRight 1\nwait 2");
     assert_eq!(voxel(&mut app, at), block("stone"));
     assert_eq!(player(&mut app).0.count(stone), before);
 }

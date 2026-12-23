@@ -5,7 +5,9 @@ use bevy::prelude::*;
 use super::{Def, fill::title_case};
 use crate::{
     content::palette::Palette,
-    content::{BUILT_IN_STATS, Material, check_name, check_namespace, schema::MaterialDef},
+    content::{
+        BUILT_IN_STATS, BlockTool, Material, check_name, check_namespace, schema::MaterialDef,
+    },
 };
 
 /// A palette from 2 to 8 hex colors, darkest first.
@@ -53,7 +55,32 @@ pub(super) fn material(def: &Def<MaterialDef>) -> Result<Material, String> {
         weight: material.weight,
         stats: material.stats.clone(),
         sounds: Default::default(),
+        tool: (material.tool.as_ref())
+            .map(|tool| needed_tool(&tool.kind, tool.level))
+            .transpose()?,
     })
+}
+
+/// The kind a block's `tool` gives for one that breaks by hand.
+pub(super) const HAND: &str = "hand";
+
+/// A tool a material or block needs, checked.
+pub(super) fn needed_tool(kind: &str, level: f32) -> Result<BlockTool, String> {
+    check_tool_kind(kind)?;
+    check_amount("tool.level", level)?;
+    Ok(BlockTool {
+        kind: kind.into(),
+        level,
+    })
+}
+
+/// Checks a kind of tool, which is a name but `hand`.
+pub(super) fn check_tool_kind(kind: &str) -> Result<(), String> {
+    check_name(kind).map_err(|error| format!("`tool.kind` {error}"))?;
+    if kind == HAND {
+        return Err("`tool.kind` can't be `hand` here: leave out `tool`".into());
+    }
+    Ok(())
 }
 
 /// Checks a hardness, weight, stat or share: a number, not below 0.

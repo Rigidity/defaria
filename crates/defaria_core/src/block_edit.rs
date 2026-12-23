@@ -40,6 +40,7 @@ use crate::{
     content::{Around, BlockBox, BlockState, Content, Direction, ItemState, Target},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
+    mining::mend,
     physics::Aabb,
     use_action::Use,
     world::{FLUID_STEPS, VoxelBlock, VoxelFluid, Voxels, filled, fluid_step, fluid_surface},
@@ -344,7 +345,7 @@ pub fn placing_for(
 /// wrench, a fluid container, one with a script), a block with a script
 /// (unless sneaking with something in hand, which passes it by), a
 /// machine with a screen or a block holding a clue to read (unless
-/// sneaking). A client predicting placing
+/// sneaking), or a damaged block the item mends (likewise). A client predicting placing
 /// goes by it: it doesn't know which hooks scripts have, so any script
 /// counts.
 pub fn claimed_before_placing(
@@ -353,6 +354,9 @@ pub fn claimed_before_placing(
     using: &Use,
     item: Option<ItemState>,
 ) -> bool {
+    if item.is_some_and(|item| mend(content, voxels, using, item).is_some()) {
+        return true;
+    }
     let item = item
         .and_then(|item| content.item_state(item))
         .map(|info| &content.items[info.item]);

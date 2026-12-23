@@ -7,18 +7,27 @@ use bevy::platform::collections::HashMap;
 use super::{
     Def, Defs,
     categories::category,
-    fill::{fill_description, fill_name, in_state, template_props, title_case},
+    fill::{fill, fill_description, fill_name, in_state, template_props, title_case},
+    material::{check_amount, check_tool_kind},
     mix::{Attributes, Numbers},
     property::{check_count, combinations, properties},
     texture::Textures,
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Property, State,
-    TOOL_DURABILITY, TOOL_LEVEL, TOOL_SPEED, check_name, qualify,
-    schema::{Attribute, BlockDef, FluidContainerDef, ItemAction, ItemDef, TextureRef},
+    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Mends, Property, State,
+    TOOL_DAMAGE, TOOL_DURABILITY, TOOL_LEVEL, Tool, check_name, qualify,
+    schema::{
+        Attribute, BlockDef, FluidContainerDef, ItemAction, ItemDef, ItemToolDef, MendsDef,
+        TextureRef,
+    },
     stat::bake_food,
 };
+
+/// The least and most seconds between a tool's hits: quicker than a few
+/// frames, some would be lost.
+const MIN_INTERVAL: f32 = 0.05;
+const MAX_INTERVAL: f32 = 5.0;
 
 /// Gives each block an item, unless it opts out, then adds the item files.
 /// An item file with a block's id changes that block's item.
@@ -135,6 +144,10 @@ fn block_item(
                 hardness: numbers.hardness,
                 weight: numbers.weight,
                 stats: numbers.stats,
+                mends: file
+                    .and_then(|file| Some((file.def.mends.as_ref()?, &file.namespace)))
+                    .map(|(mends, namespace)| bake_mends(mends, &values, namespace, content))
+                    .transpose()?,
             };
             if let Some(file) = file {
                 let (name, texture) = item_look(&file.def, &whens, &index);
@@ -217,11 +230,11 @@ fn standalone_item(
         None,
         content,
     )
-    // A tool's speed, level and durability are worked out as stats, but written in
+    // A tool's damage, level and durability are worked out as stats, but written in
     // `tool`.
     .map_err(|error| {
         error
-            .replace(&format!("stats.{TOOL_SPEED}"), "tool.speed")
+            .replace(&format!("stats.{TOOL_DAMAGE}"), "tool.damage")
             .replace(&format!("stats.{TOOL_LEVEL}"), "tool.level")
             .replace(&format!("stats.{TOOL_DURABILITY}"), "tool.durability")
     })?;
@@ -267,6 +280,9 @@ fn standalone_item(
                 hardness: numbers.hardness,
                 weight: numbers.weight,
                 stats: numbers.stats,
+                mends: (item_def.mends.as_ref())
+                    .map(|mends| bake_mends(mends, &values, &def.namespace, content))
+                    .transpose()?,
             })
         })()
         .map_err(|error| in_state(&values, error))?;
@@ -274,15 +290,15 @@ fn standalone_item(
     }
     if item_def.tool.is_some()
         && let Some(state) = (states.iter()).find(|state| {
-            let speed = state.stats.get(TOOL_SPEED).copied().unwrap_or(0.0);
-            !(speed.is_finite() && speed > 0.0)
+            let damage = state.stats.get(TOOL_DAMAGE).copied().unwrap_or(0.0);
+            !(damage.is_finite() && damage > 0.0)
         })
     {
         return Err(in_state(
             &state.values,
             format!(
-                "`tool.speed` must be more than 0, not {}",
-                state.stats[TOOL_SPEED]
+                "`tool.damage` must be more than 0, not {}",
+                state.stats[TOOL_DAMAGE]
             ),
         ));
     }
@@ -306,7 +322,7 @@ fn standalone_item(
         (item_def.food.as_ref())
             .map(|food| bake_food(food, &def.namespace, content))
             .transpose()?,
-        item_def.tool.as_ref().map(|tool| tool.kind.clone()),
+        item_def.tool.as_ref().map(bake_tool).transpose()?,
         item_tags(&item_def.tags)?,
         states,
         content,
@@ -401,21 +417,20 @@ fn item_tags<'a>(tags: impl IntoIterator<Item = &'a String>) -> Result<Vec<Strin
     Ok(out)
 }
 
-/// An item's stats, with a tool's speed and level among them
-/// ([`TOOL_SPEED`], [`TOOL_LEVEL`]), so they're worked out per state as
+/// An item's stats, with a tool's damage and level among them
+/// ([`TOOL_DAMAGE`], [`TOOL_LEVEL`]), so they're worked out per state as
 /// stats are.
 fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
     let mut stats = def.stats.clone();
     let Some(tool) = &def.tool else {
         return Ok(stats);
     };
-    check_name(&tool.kind).map_err(|error| format!("`tool.kind` {error}"))?;
-    for name in [TOOL_SPEED, TOOL_LEVEL, TOOL_DURABILITY] {
+    for name in [TOOL_DAMAGE, TOOL_LEVEL, TOOL_DURABILITY] {
         if stats.contains_key(name) {
             return Err(format!("`stats.{name}` is the tool's: set it in `tool`"));
         }
     }
-    stats.insert(TOOL_SPEED.into(), tool.speed.clone());
+    stats.insert(TOOL_DAMAGE.into(), tool.damage.clone());
     stats.insert(
         TOOL_LEVEL.into(),
         tool.level.clone().unwrap_or(Attribute::Fixed(0.0)),
@@ -427,6 +442,54 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
         stats.insert(TOOL_DURABILITY.into(), durability.clone());
     }
     Ok(stats)
+}
+
+/// A tool's kinds, interval and wear, checked.
+fn bake_tool(def: &ItemToolDef) -> Result<Tool, String> {
+    let kinds = def.kind.values().to_vec();
+    if kinds.is_empty() {
+        return Err("`tool.kind` lists no kinds".into());
+    }
+    for kind in &kinds {
+        check_tool_kind(kind)?;
+    }
+    if !(MIN_INTERVAL..=MAX_INTERVAL).contains(&def.interval) {
+        return Err(format!(
+            "`tool.interval` must be {MIN_INTERVAL} to {MAX_INTERVAL} seconds, not {}",
+            def.interval
+        ));
+    }
+    check_amount("tool.wear", def.wear)?;
+    Ok(Tool {
+        kinds,
+        interval: def.interval,
+        wear: def.wear,
+    })
+}
+
+/// What an item with these values mends, checked.
+fn bake_mends(
+    def: &MendsDef,
+    values: &[(String, String)],
+    namespace: &str,
+    content: &Content,
+) -> Result<Mends, String> {
+    let material = fill(&def.material, values)
+        .and_then(|material| qualify(&material, namespace))
+        .map_err(|error| format!("`mends.material`: {error}"))?;
+    if !content.materials.contains_key(&material) {
+        return Err(format!("`mends.material`: no material `{material}`"));
+    }
+    if !(def.amount.is_finite() && def.amount > 0.0) {
+        return Err(format!(
+            "`mends.amount` must be more than 0, not {}",
+            def.amount
+        ));
+    }
+    Ok(Mends {
+        material,
+        amount: def.amount,
+    })
 }
 
 /// A unique item's starting data; any other item may not have any.
@@ -452,7 +515,7 @@ fn push_item(
     script: Option<String>,
     fluid_capacity: Option<u64>,
     food: Option<Food>,
-    tool: Option<String>,
+    tool: Option<Tool>,
     tags: Vec<String>,
     states: Vec<ItemStateInfo>,
     content: &mut Content,

@@ -188,8 +188,40 @@ fn click(app: &mut App, button: MouseButton) {
     mouse.clear();
 }
 
-/// Holds left click until the targeted block breaks.
+/// Puts the best tool for the block under the crosshair in hand, in the
+/// last slot, and returns the slot that was.
+fn take_its_tool(app: &mut App) -> ActiveSlot {
+    let eyes = defaria_core::player::tests::local_eyes(app);
+    let kind = app
+        .world_mut()
+        .run_system_cached_with(
+            |eyes: In<Transform>, content: Res<Content>, voxels: Voxels| {
+                let aimed = defaria_core::mining::aim(&content, &eyes, &voxels)?;
+                let tool = content.state(aimed.state).tool.as_ref()?;
+                Some(tool.kind.clone())
+            },
+            eyes,
+        )
+        .unwrap();
+    let (mut hotbar, before) = player(app);
+    let item = kind.map(|kind| fixture().default_item(&format!("fixture:{kind}")).unwrap());
+    hotbar.assign(8, item);
+    set_hotbar(app, hotbar);
+    set_active(app, ActiveSlot(8));
+    before
+}
+
+fn set_active(app: &mut App, active: ActiveSlot) {
+    let mut slots = app
+        .world_mut()
+        .query_filtered::<&mut ActiveSlot, With<LocalPlayer>>();
+    *slots.single_mut(app.world_mut()).unwrap() = active;
+}
+
+/// Holds left click, with the tool it needs, until the targeted block
+/// breaks.
 fn mine_target(app: &mut App) {
+    let before = take_its_tool(app);
     let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
     mouse.release_all();
     mouse.clear();
@@ -208,6 +240,7 @@ fn mine_target(app: &mut App) {
         }
     }
     assert!(target.is_some(), "nothing to mine");
+    set_active(app, before);
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .release(MouseButton::Left);
@@ -531,8 +564,10 @@ fn hold(app: &mut App, id: &str) {
     press_key(app, KeyCode::Digit1);
 }
 
-/// Holds left click until the voxel at `pos` changes.
+/// Holds left click, with the tool it needs, until the voxel at `pos`
+/// changes.
 fn mine_until_changed(app: &mut App, pos: IVec3) {
+    let slot = take_its_tool(app);
     let before = world_voxel(app, pos);
     let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
     mouse.release_all();
@@ -548,6 +583,7 @@ fn mine_until_changed(app: &mut App, pos: IVec3) {
         }
     }
     assert_ne!(world_voxel(app, pos), before, "{pos} didn't change");
+    set_active(app, slot);
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .release(MouseButton::Left);

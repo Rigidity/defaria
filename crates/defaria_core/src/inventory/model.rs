@@ -37,8 +37,8 @@ use crate::{
 pub struct ItemData {
     /// What a fluid container holds; `None` empty (never an amount of 0).
     pub fluid: Option<FluidAmount>,
-    /// How many uses of its durability a tool has spent (see
-    /// `durability`): 0 for a new one.
+    /// How much of its durability a tool has spent, in thousandths of a
+    /// use (see `durability`): 0 for a new one.
     pub wear: u32,
     /// A unique item's table, or `None` while it's still what its item
     /// starts with (`Item::data`, which [`ItemData::table`] reads).

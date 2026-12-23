@@ -18,9 +18,9 @@
     },
   ],
   hardness: 2,
+  made_of: "iron",
   weight: 4,
   category: "machines",
-  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
   machine: {
     gauge: { level: "level", fluid: "fluid" },
     ports: [{ faces: ["up", "down"], network: "fluid", role: "store" }],

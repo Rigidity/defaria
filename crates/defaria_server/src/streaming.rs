@@ -79,8 +79,8 @@ use defaria_core::{
     player::{EYE_HEIGHT, Player},
     save::{NewWorldPlanet, PlanetToPlay, WorldFolder},
     world::{
-        AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated,
-        RemeshChunks, VoxelChanged, spawn_chunk,
+        AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged,
+        PropertiesUpdated, RemeshChunks, VoxelChanged, spawn_chunk,
     },
 };
 
@@ -729,12 +729,13 @@ fn open_world(
 }
 
 /// Marks the chunks of edited voxels for saving, including those whose
-/// fluid has moved, whose properties the engine updated or whose block
-/// entities have changed.
+/// fluid has moved, whose properties the engine updated, which are more or
+/// less damaged or whose block entities have changed.
 fn mark_edited_chunks(
     mut changes: MessageReader<VoxelChanged>,
     mut fluid_changes: MessageReader<FluidChanged>,
     mut updates: MessageReader<PropertiesUpdated>,
+    mut damages: MessageReader<DamageChanged>,
     mut block_entity_changes: MessageReader<BlockEntityChanged>,
     mut edits: MessageReader<ChunkEdited>,
     mut chunks: ResMut<Chunks>,
@@ -744,6 +745,7 @@ fn mark_edited_chunks(
         .map(|change| change.pos)
         .chain(fluid_changes.read().map(|change| change.pos))
         .chain(updates.read().map(|update| update.pos))
+        .chain(damages.read().map(|change| change.pos))
         .chain(block_entity_changes.read().map(|change| change.pos))
         .chain(edits.read().map(|edit| edit.pos));
     for pos in changed {

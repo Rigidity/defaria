@@ -1,0 +1,7 @@
+// Hitting a block that what's in hand can't damage: a dull knock, apart
+// from the sound of a hit that does. A placeholder (see CREDITS.md).
+{
+  files: ["impact_plank_medium_000", "impact_plank_medium_001", "impact_plank_medium_002", "impact_plank_medium_003"],
+  volume: 0.5,
+  plays: ["blocked"],
+}

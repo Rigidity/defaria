@@ -1,68 +1,63 @@
-# Mining: hold left click on a stone block and then a stone slab, on a
-# platform built in the air, until each breaks. `inspect Mining` shows the
-# target and how far along it is on the way; releasing in between starts
-# over. Stone takes about a second (its hardness times 0.75 s, 68
-# frames), and the screenshots at 10, 34 and 60 frames in show the cracks
-# growing on each through light, middle and heavy stages, fitting the
-# slab's shape. `inspect Cracks` shows the overlay's stage, None once
-# it's hidden. It plays in survival: creative breaks at once
+# Mining: hits on a stone block and a stone slab, on a platform built in
+# the air, with a stone pickaxe (0.7 of the block's hardness of 1.5 each,
+# a quarter second apart). Clicked once, the block is cracked, and stays so
+# while the slab is hit; held, it takes the two hits it has left and
+# breaks. The cracks fit the slab's shape. Then a machine casing is hit
+# twice and mended with an iron ingot. `inspect Cracks` shows each overlay's
+# block and stage. It plays in survival: creative breaks at once
 # (scenarios/creative-mining.txt).
 # Run: cargo headless scenarios/mining.txt
 mods test-mods                                            # the engine's test content
 wait 5
 fill 20 45 20 30 45 30 planks       # the platform
 fill 24 46 24 24 46 24 stone        # a block to mine
-fill 26 46 24 26 46 24 slab(stone)   # and a slab
-camera 24.5 47.56 26.8 0 -35        # on the platform, looking down at the block
+fill 25 46 24 25 46 24 slab(stone)  # a slab
+fill 26 46 24 26 46 24 machine_casing  # and a machine's casing
+camera 25.5 47.56 26.8 0 -30        # on the platform, looking down at them
+give pickaxe[head=stone] 1
+give ingot 4
+hotbar 1 pickaxe[head=stone]
+hotbar 2 ingot
 wait 2
 hold MouseLeft 1                    # lock the cursor; this click mines nothing
 wait 1
 hold KeyC 1                         # survival
 wait 30                             # standing on the platform
-press MouseLeft                     # start mining the block
-wait 10
-inspect Mining
-inspect Cracks
-screenshot target/scenarios/mining/0-block-early.png
-wait 24                             # 34 frames in
-inspect Mining
-inspect Cracks
-screenshot target/scenarios/mining/1-block-half.png
-wait 26                             # 60 frames in, nearly broken
-inspect Mining
-inspect Cracks
-screenshot target/scenarios/mining/2-block-late.png
-wait 10                             # broken at 68 frames
-release MouseLeft                   # before the next block's delay is up
-inspect Mining                      # broken: nothing targeted
-inspect Cracks
-wait 1
-screenshot target/scenarios/mining/3-block-broken.png
-wait 1
-camera 26.5 47.56 26.6 0 -30        # by the slab
-wait 30
-press MouseLeft
-wait 10
-release MouseLeft                   # let go early: it starts over
-inspect Mining
-inspect Cracks
+camera 25.5 47.56 26.8 40 -30       # at the block
 wait 2
-press MouseLeft
-wait 10
-inspect Mining
+hold MouseLeft 1                    # one hit
+wait 30
 inspect Cracks
-screenshot target/scenarios/mining/4-slab-early.png
-wait 24                             # 34 frames in
-inspect Mining
-inspect Cracks
-screenshot target/scenarios/mining/5-slab-half.png
-wait 26                             # 60 frames in, nearly broken
-inspect Mining
-inspect Cracks
-screenshot target/scenarios/mining/6-slab-late.png
-wait 35
-release MouseLeft
+screenshot target/scenarios/mining/0-one-hit.png
 wait 1
-inspect Mining
+camera 25.5 47.56 26.8 0 -35        # at the slab
+wait 2
+hold MouseLeft 1
+wait 30
+inspect Cracks                      # both
+screenshot target/scenarios/mining/1-both-cracked.png
+wait 1
+camera 25.5 47.56 26.8 40 -30       # back at the block: two more break it
+wait 2
+hold MouseLeft 10
+wait 20
+screenshot target/scenarios/mining/2-two-hits.png
+wait 1
+hold MouseLeft 10
+wait 20
+inspect Cracks                      # the slab's alone
+screenshot target/scenarios/mining/3-broken.png
+wait 1
+camera 25.5 47.56 26.8 -40 -30      # at the casing
+wait 2
+hold MouseLeft 18                   # two hits
+wait 20
 inspect Cracks
-screenshot target/scenarios/mining/7-slab-broken.png
+screenshot target/scenarios/mining/4-casing.png
+wait 1
+hold Digit2 1                       # an iron ingot
+wait 2
+hold MouseRight 1                   # mends it
+wait 5
+inspect Cracks                      # the slab's, and less of the casing's
+screenshot target/scenarios/mining/5-mended.png

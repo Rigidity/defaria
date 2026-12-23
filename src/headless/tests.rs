@@ -24,6 +24,7 @@ mod light;
 mod machine_screen;
 mod main_script;
 mod menus;
+mod mining;
 mod mod_reload;
 mod mod_transfer;
 mod multiplayer;

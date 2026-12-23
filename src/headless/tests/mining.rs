@@ -1,0 +1,131 @@
+//! Mining through the real game: damage kept with the world, and seen by
+//! everyone in it.
+
+use bevy::{ecs::system::RunSystemOnce, prelude::*};
+use defaria_core::{
+    content::{BlockState, block, fixture},
+    game_mode::GameMode,
+    hotbar::Hotbar,
+    inventory::{Inventory, ItemStack},
+    mining::damage_share,
+    save::{DataFolder, WorldFolder},
+    streaming::StreamingSettings,
+    testing::temp_folder,
+    world::{Damage, Voxels},
+};
+
+use crate::headless::{HeadlessPlugin, Script, default_plugins, test_multiplayer};
+
+/// The block at `pos` and its damage.
+fn voxel(app: &mut App, pos: IVec3) -> (Option<BlockState>, Damage) {
+    app.world_mut()
+        .run_system_once(move |voxels: Voxels| (voxels.get(pos), voxels.damage(pos)))
+        .unwrap()
+}
+
+/// What `hits` hits with a stone pickaxe leave on a stone.
+fn hits(hits: u16) -> Damage {
+    let hardness = fixture().state(block("stone")).hardness;
+    [hits * damage_share(0.7, hardness), 0]
+}
+
+/// A line that puts a stone under the player looking down at it, a
+/// stone pickaxe in hand, in survival with the cursor locked.
+fn over_a_stone(at: IVec3) -> String {
+    let IVec3 { x, y, z } = at;
+    format!(
+        "camera {}.5 {} {}.5 0 -90\nsettle\nfill {x} {y} {z} {x} {y} {z} stone\n\
+         give pickaxe[head=stone] 1\nhotbar 1 pickaxe[head=stone]\nwait 2\n\
+         hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 40",
+        x,
+        y + 3,
+        z,
+    )
+}
+
+/// One hit's damage is there after the world's saved and loaded again,
+/// and the hits it had left still break the block.
+#[test]
+fn damage_is_saved_with_the_world() {
+    let folder = temp_folder("mining-damage");
+    let data = temp_folder("mining-damage-data");
+    let run = |script: &str| {
+        let mut app = App::new();
+        app.insert_resource(WorldFolder(folder.clone()))
+            .insert_resource(DataFolder(data.clone()))
+            .insert_resource(defaria_core::content::ModsFolder::test())
+            .add_plugins((
+                default_plugins(false).disable::<bevy::log::LogPlugin>(),
+                crate::GamePlugin,
+                HeadlessPlugin {
+                    script: Script::parse(script).unwrap(),
+                    rendering: false,
+                },
+            ));
+        app.insert_resource(StreamingSettings {
+            radius: 2,
+            ..default()
+        });
+        app.finish();
+        app.cleanup();
+        for _ in 0..crate::headless::SETTLE_TIMEOUT_FRAMES {
+            app.update();
+            if app.should_exit().is_some() {
+                break;
+            }
+        }
+        app
+    };
+    let stone = IVec3::new(40, 120, 40);
+    let mut app = run(&format!(
+        "{}\nhold MouseLeft 1\nwait 30",
+        over_a_stone(stone)
+    ));
+    assert_eq!(voxel(&mut app, stone), (Some(block("stone")), hits(1)));
+    drop(app);
+    let mut app = run("settle\nwait 2");
+    assert_eq!(voxel(&mut app, stone), (Some(block("stone")), hits(1)));
+    drop(app);
+    let mut app = run("settle\nwait 2\nhold MouseLeft 1\nwait 1\nhold MouseLeft 30\nwait 2");
+    assert_eq!(voxel(&mut app, stone), (Some(BlockState::AIR), [0; 2]));
+}
+
+/// What one player hits, the other sees damaged and can finish: damage is
+/// the block's, not the player's.
+#[test]
+fn players_share_a_blocks_damage() {
+    let mut game = test_multiplayer(2);
+    game.settle();
+    // (Only an operator could with commands.) A stone in the air, and a
+    // stone pickaxe for each player, in survival.
+    let stone = IVec3::new(64, 100, 88);
+    let content = fixture();
+    let pickaxe = content.item("fixture:pickaxe").unwrap();
+    let pickaxe = pickaxe.state(&[("head", "fixture:stone")]).unwrap();
+    let server = game.server.world_mut();
+    server
+        .run_system_once(move |mut voxels: Voxels| voxels.set(stone, block("stone")))
+        .unwrap();
+    let mut players = server.query::<(&mut Inventory, &mut Hotbar, &mut GameMode)>();
+    for (mut inventory, mut hotbar, mut mode) in players.iter_mut(server) {
+        inventory.add(content, ItemStack::one(pickaxe));
+        hotbar.assign(0, Some(pickaxe));
+        *mode = GameMode::Survival;
+    }
+    // Each standing on the stone in turn, looking down at it.
+    let stand = "camera 64.5 102.56 88.5 0 -90\nwait 30\nhold MouseLeft 1\nwait 1";
+    game.run(0, stand);
+    game.settle();
+    game.run(0, "hold MouseLeft 1\nwait 30\nhold MouseLeft 1\nwait 30");
+    let damaged = (Some(block("stone")), hits(2));
+    assert_eq!(voxel(&mut game.server, stone), damaged);
+    assert_eq!(voxel(&mut game.clients[0], stone), damaged);
+    assert_eq!(voxel(&mut game.clients[1], stone), damaged);
+    game.run(0, "camera 72.5 110 88.5 90 -30\nwait 2");
+    game.run(1, stand);
+    game.run(1, "hold MouseLeft 1\nwait 30");
+    let gone = (Some(BlockState::AIR), [0; 2]);
+    assert_eq!(voxel(&mut game.server, stone), gone);
+    assert_eq!(voxel(&mut game.clients[0], stone), gone);
+    assert_eq!(voxel(&mut game.clients[1], stone), gone);
+}

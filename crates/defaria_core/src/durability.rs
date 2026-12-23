@@ -1,24 +1,38 @@
 //! Tools wearing out, and being repaired.
 //!
 //! - A tool with a `durability` (its `tool.durability`, worked out from
-//!   its materials' `tool_durability`; see [`ToolStats::durability`])
-//!   mines that many blocks before it breaks. What it has spent is its
+//!   its materials' `tool_durability`; see [`ToolStats::durability`]) has
+//!   that much use in it before it breaks. What it has spent is its
 //!   [`ItemData::wear`], so each copy (tools are unique) wears on its own.
-//! - Mining a block that takes any time to break, in survival, wears the
-//!   copy in hand ([`Inventory::in_hand`], the latest) by one; at its
-//!   durability it breaks, and is gone (`defaria_server::durability`).
+//! - Every hit that damages a block needing a tool, in survival, wears the
+//!   copy in hand ([`Inventory::in_hand`], the latest) by the tool's
+//!   `wear`; one worn through breaks, and is gone
+//!   (`defaria_server::durability`). A hit that does no damage costs
+//!   nothing, and neither does a block that breaks by hand.
 //! - A recipe with `repair` (by hand) takes back wear from the most worn
 //!   copy it names: a share of its durability ([`repair`]).
 //!
+//! Wear and durability are counted in thousandths of a use
+//! ([`WEAR_PER_USE`]), as a tool's `wear` may be a fraction of one.
+//!
 //! [`ToolStats::durability`]: crate::content::ToolStats::durability
+//! [`ItemData::wear`]: crate::inventory::ItemData::wear
 
 use crate::{
     content::{Content, ItemState},
     inventory::{Inventory, ItemStack},
 };
 
-/// How much of a tool is left: uses before it breaks, of how many it had
-/// new.
+/// How much wear one use of a tool's durability is.
+pub const WEAR_PER_USE: u32 = 1000;
+
+/// `uses` of a tool's durability as wear.
+pub fn wear_units(uses: f32) -> u32 {
+    (f64::from(uses) * f64::from(WEAR_PER_USE)).round() as u32
+}
+
+/// How much of a tool is left, of how much it had new, as wear (see
+/// [`WEAR_PER_USE`]).
 #[derive(bevy::prelude::Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Durability {
     pub left: u32,
@@ -31,13 +45,22 @@ impl Durability {
         self.left as f32 / self.most.max(1) as f32
     }
 
+    /// The whole uses left, and how many it had new, to show: a last
+    /// part of one counts.
+    pub fn uses(self) -> (u32, u32) {
+        (
+            self.left.div_ceil(WEAR_PER_USE),
+            self.most.div_ceil(WEAR_PER_USE),
+        )
+    }
+
     /// Whether it has been used at all.
     pub fn is_worn(self) -> bool {
         self.left < self.most
     }
 }
 
-/// How many uses `item` has new, if it wears.
+/// How much wear `item` takes before it breaks, if it wears.
 pub fn most(content: &Content, item: ItemState) -> Option<u32> {
     content.tool(item)?.durability
 }
@@ -66,19 +89,19 @@ pub enum Wore {
     Broke,
 }
 
-/// Wears the copy of `item` in hand by `uses`, breaking it (taking it out
+/// Wears the copy of `item` in hand by `amount`, breaking it (taking it out
 /// of `inventory`) at its durability. `None` if it doesn't wear or there's
 /// no copy (on the server: copies are numbered there).
 pub fn wear(
     content: &Content,
     inventory: &mut Inventory,
     item: ItemState,
-    uses: u32,
+    amount: u32,
 ) -> Option<Wore> {
     let most = most(content, item)?;
     let copy = inventory.latest_copy(item)?;
     let stack = inventory.copy_mut(copy)?;
-    stack.data.wear = stack.data.wear.saturating_add(uses);
+    stack.data.wear = stack.data.wear.saturating_add(amount);
     if stack.data.wear < most {
         return Some(Wore::Worn);
     }
@@ -115,7 +138,7 @@ pub fn repairable(content: &Content, inventory: &Inventory, items: &[ItemState])
         .count() as u32
 }
 
-/// Takes `share` of its durability (at least one use) off the wear of the
+/// Takes `share` of its durability (at least a little) off the wear of the
 /// most worn copy of any of `items`, in place. Returns the copy's item, or
 /// `None` if none is worn.
 pub fn repair(
@@ -240,7 +263,7 @@ mod tests {
         let tool = |unique: bool| {
             format!(
                 r#"{{ name: "T", texture: "fixture:moss", unique: {unique},
-                     tool: {{ kind: "pickaxe", speed: 2, durability: 10 }} }}"#
+                     tool: {{ kind: "pickaxe", damage: 2, durability: 10 }} }}"#
             )
         };
         let load = |text: String| {
@@ -258,7 +281,7 @@ mod tests {
         assert!(content.errors.is_empty(), "{:?}", content.errors);
         assert_eq!(
             most(&content, content.default_item("test:t").unwrap()),
-            Some(10)
+            Some(10 * WEAR_PER_USE)
         );
     }
 }

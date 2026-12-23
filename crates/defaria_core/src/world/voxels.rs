@@ -4,8 +4,8 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
-    Chunk, ChunkCache, ChunkCoord, ChunkMap, FlowRedraws, FluidChanged, PropertiesUpdated,
-    VoxelBlock, VoxelChanged, VoxelFluid,
+    CHUNK_SIZE, Chunk, ChunkCache, ChunkCoord, ChunkMap, Damage, DamageChanged, FlowRedraws,
+    FluidChanged, PropertiesUpdated, VoxelBlock, VoxelChanged, VoxelFluid,
 };
 use crate::content::{BlockState, Content, FULL_FLUID};
 
@@ -26,6 +26,7 @@ pub struct Voxels<'w, 's> {
     changes: MessageWriter<'w, VoxelChanged>,
     fluid_changes: MessageWriter<'w, FluidChanged>,
     updates: MessageWriter<'w, PropertiesUpdated>,
+    damages: MessageWriter<'w, DamageChanged>,
     content: Res<'w, Content>,
     /// Where there is one (the server), the chunks flow redrew go here
     /// rather than being marked changed at once (see [`FlowRedraws`]).
@@ -53,6 +54,58 @@ impl Voxels<'_, '_> {
         let (coord, local) = ChunkCoord::split(pos);
         let chunk = self.chunks.get(self.entity(coord)?).ok()?;
         Some(chunk.block_at(local))
+    }
+
+    /// How damaged the block at a world position is (see
+    /// [`Chunk::damage_at`]): zeros for one that isn't, or that isn't
+    /// loaded.
+    pub fn damage(&self, pos: IVec3) -> Damage {
+        let (coord, local) = ChunkCoord::split(pos);
+        (self.entity(coord))
+            .and_then(|entity| self.chunks.get(entity).ok())
+            .map_or([0; 2], |chunk| chunk.damage_at(local))
+    }
+
+    /// Every damaged block in the chunk at `coord`, if it's loaded: where
+    /// it is, which of the voxel's [`parts`](VoxelBlock::parts) it is, its
+    /// state and how damaged it is.
+    pub fn damaged_in(
+        &self,
+        coord: ChunkCoord,
+    ) -> impl Iterator<Item = (IVec3, usize, BlockState, u16)> + '_ {
+        let chunk = (self.entity(coord)).and_then(|entity| self.chunks.get(entity).ok());
+        chunk.into_iter().flat_map(move |chunk| {
+            chunk.damaged().flat_map(move |(index, damage)| {
+                let local = Chunk::position_of(index);
+                let block = chunk.block_at(local);
+                let count = block.parts().len();
+                (0..count)
+                    .map(move |part| {
+                        let pos = coord.0 * CHUNK_SIZE as i32 + local;
+                        (pos, part, block.parts()[part], damage[part])
+                    })
+                    .filter(|&(.., damage)| damage > 0)
+            })
+        })
+    }
+
+    /// Sets how damaged the block at a world position is, and returns
+    /// whether that changed it. It isn't an edit and remeshes nothing: it
+    /// sends [`DamageChanged`].
+    pub fn set_damage(&mut self, pos: IVec3, damage: Damage) -> bool {
+        let (coord, local) = ChunkCoord::split(pos);
+        let Some(mut chunk) = self
+            .entity(coord)
+            .and_then(|entity| self.chunks.get_mut(entity).ok())
+        else {
+            return false;
+        };
+        if chunk.damage_at(local) == damage {
+            return false;
+        }
+        (chunk.bypass_change_detection()).set_damage_at(local, damage);
+        self.damages.write(DamageChanged { pos, damage });
+        true
     }
 
     /// The block at a world position and the fluid in it; `None` outside
@@ -88,6 +141,10 @@ impl Voxels<'_, '_> {
     /// none for stone. What doesn't fit is displaced
     /// ([`VoxelChanged::displaced`]), and flow pushes it aside (see
     /// `fluid`).
+    ///
+    /// Damage goes with the block that had it: it stays on one that's only
+    /// changed state, or on the half that's left of two (see
+    /// [`carried_damage`]).
     ///
     /// Setting a voxel to a fluid (a block with `fluid` set) fills it with
     /// that fluid instead: as much as its block leaves room for, or a
@@ -133,6 +190,11 @@ impl Voxels<'_, '_> {
             return true;
         }
         let before = chunk.at(local);
+        let damage = chunk.damage_at(local);
+        if damage != [0; 2] {
+            let carried = carried_damage(&self.content, chunk.block_at(local), damage, block);
+            chunk.set_damage_at(local, carried);
+        }
         let fluid_before = chunk.fluid_at(local);
         let room = self.content.state(state).fluid_room;
         let fluid_after =
@@ -399,6 +461,29 @@ impl Voxels<'_, '_> {
             }
         }
     }
+}
+
+/// The damage `after` has in place of `before`, which had `damage`: each
+/// part's own, for one that's still there. That's the same block of the
+/// same material, on the same side if it's a half, whatever else its state
+/// says.
+fn carried_damage(
+    content: &Content,
+    before: VoxelBlock,
+    damage: Damage,
+    after: VoxelBlock,
+) -> Damage {
+    let same = |a: BlockState, b: BlockState| {
+        let (a, b) = (content.state(a), content.state(b));
+        a.block == b.block && a.half == b.half && a.material == b.material
+    };
+    let mut carried = [0; 2];
+    for (part, &state) in after.parts().iter().enumerate() {
+        carried[part] = (before.parts().iter().zip(damage))
+            .find(|&(&was, _)| same(was, state))
+            .map_or(0, |(_, damage)| damage);
+    }
+    carried
 }
 
 #[cfg(test)]

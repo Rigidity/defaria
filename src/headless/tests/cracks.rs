@@ -1,64 +1,42 @@
-//! The cracks on a block being mined, in the game.
+//! The cracks on a damaged block, in the game.
 
 use bevy::prelude::*;
 use defaria_client::cracks::Cracks;
 
-/// Through the real game and input pipeline: holding left click on a
-/// block cracks it, and letting go takes the cracks away.
-#[test]
-fn holding_left_click_cracks_the_block_in_the_game() {
-    use crate::headless::{Script, run_more, settle, test_game};
+use crate::headless::{Script, run_more, settle, test_game};
 
+/// Through the real game and input pipeline: each click with a pickaxe on
+/// a block cracks it further, the cracks stay after letting go, and they
+/// go with the block.
+#[test]
+fn clicks_crack_a_block_until_it_breaks() {
     // A stone in the air, the camera two blocks over it looking down.
     let script = Script::parse("camera 40.5 123 40.5 0 -90\nwait 2").unwrap();
     let mut app = test_game(script);
     settle(&mut app);
-    run_more(&mut app, "fill 40 120 40 40 120 40 stone\nwait 2");
-    run_more(&mut app, "hold MouseLeft 1  # lock the cursor\nwait 1");
-    // In survival, which mines for a time (creative breaks at once): the
-    // player falls onto the stone and looks down at it.
-    run_more(&mut app, "hold KeyC 1\nwait 40");
-    // About half way through breaking the stone.
-    run_more(&mut app, "press MouseLeft\nwait 30");
-    let (stage, at, visibility, points, _) = overlay(&mut app);
-    assert_eq!(at, Vec3::new(40.0, 120.0, 40.0));
-    assert_eq!(visibility, Visibility::Inherited);
-    assert!(stage.is_some_and(|stage| stage > 0), "stage {stage:?}");
-    assert_eq!(points.len(), 6 * 4);
-
-    run_more(&mut app, "release MouseLeft\nwait 2");
-    let (stage, _, visibility, _, _) = overlay(&mut app);
-    assert_eq!((stage, visibility), (None, Visibility::Hidden));
+    // In survival, where hits take their time (creative breaks at once):
+    // the player falls onto the stone and looks down at it.
+    run_more(
+        &mut app,
+        "fill 40 120 40 40 120 40 stone\ngive pickaxe[head=stone] 1\n\
+         hotbar 1 pickaxe[head=stone]\nwait 2\n\
+         hold MouseLeft 1  # lock the cursor\nwait 1\nhold KeyC 1\nwait 40",
+    );
+    assert_eq!(cracks(&mut app), None);
+    // 0.7 of its hardness of 1.5 each.
+    run_more(&mut app, "hold MouseLeft 1\nwait 60");
+    assert_eq!(cracks(&mut app), Some((IVec3::new(40, 120, 40), 4)));
+    run_more(&mut app, "hold MouseLeft 1\nwait 60");
+    assert_eq!(cracks(&mut app), Some((IVec3::new(40, 120, 40), 9)));
+    run_more(&mut app, "hold MouseLeft 1\nwait 5");
+    assert_eq!(cracks(&mut app), None);
 }
 
-/// The overlay's stage, place, visibility, mesh positions, and whether it
-/// shows its stage's material.
-fn overlay(app: &mut App) -> (Option<usize>, Vec3, Visibility, Vec<Vec3>, bool) {
-    let mut query = app.world_mut().query::<(
-        &Cracks,
-        &Transform,
-        &Visibility,
-        Option<&Mesh3d>,
-        &MeshMaterial3d<StandardMaterial>,
-    )>();
-    let (cracks, transform, visibility, mesh, material) = query.single(app.world()).unwrap();
-    let points = mesh.map_or(Vec::new(), |mesh| {
-        let mesh = app.world().resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
-        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-            .unwrap()
-            .as_float3()
-            .unwrap()
-            .iter()
-            .map(|&p| Vec3::from(p))
-            .collect()
-    });
-    (
-        cracks.stage,
-        transform.translation,
-        *visibility,
-        points,
-        cracks
-            .stage
-            .is_some_and(|stage| material.0 == cracks.stages[stage]),
-    )
+/// Where the only overlay is, and its stage.
+fn cracks(app: &mut App) -> Option<(IVec3, usize)> {
+    let mut query = app.world_mut().query::<(&Cracks, &Mesh3d)>();
+    let mut cracks = query.iter(app.world());
+    let (first, _) = cracks.next()?;
+    assert!(cracks.next().is_none());
+    Some((first.pos, first.stage))
 }

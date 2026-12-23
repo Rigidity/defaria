@@ -22,7 +22,7 @@ use crate::{
     streaming::{ChunkLoader, ChunkUnloaded, Chunks, loader_chunk},
 };
 use defaria_core::{
-    content::{BlockState, Content},
+    content::Content,
     effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
@@ -41,7 +41,7 @@ use defaria_core::{
     replication::{Kind, Replicated},
     streaming::{Reach, StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, Use, UseAction, UseStep},
-    world::{Chunk, ChunkCoord, ChunkMap, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, DamageChanged, Voxels},
 };
 
 pub struct ServerNetPlugin;
@@ -85,11 +85,11 @@ impl Plugin for ServerNetPlugin {
                 Last,
                 (
                     send_chunks,
+                    send_damage,
                     answer_edits,
                     movement::send_moves,
                     send_player_state,
                     send_look,
-                    send_mining,
                     replication::light_the_hands,
                     replication::send_entities,
                     send_machine_contents,
@@ -156,8 +156,6 @@ pub struct Connection {
     sent: HashSet<IVec3>,
     /// The player's state as last sent.
     state: Option<PlayerState>,
-    /// Its mining's target and progress as last sent.
-    mining: Option<(Option<(IVec3, BlockState)>, f32)>,
     /// The machine whose screen the client has open, and what it was last
     /// sent of it.
     machine: Option<(IVec3, MachineContents)>,
@@ -199,7 +197,6 @@ impl Connection {
             inbox: Vec::new(),
             sent: HashSet::new(),
             state: None,
-            mining: None,
             machine: None,
             settled: None,
             loaded: None,
@@ -352,7 +349,7 @@ fn apply_intents(
                     if let Some(mining) = &mut mining
                         && mining.holding != *holding
                     {
-                        mining.holding = *holding;
+                        mining.hold(*holding);
                     }
                 }
                 ClientMessage::HoldingUse(holding) => {
@@ -770,6 +767,32 @@ fn send_chunks(
     }
 }
 
+/// Tells each client with the chunk of a block that's more or less
+/// damaged how much it is now. (Damage that goes with its block goes with
+/// the chunk, above.)
+fn send_damage(
+    mut changes: MessageReader<DamageChanged>,
+    // (`Voxels` would conflict with the reader: it writes them.)
+    map: Res<ChunkMap>,
+    chunks: Query<&Chunk>,
+    mut connections: Query<&mut Connection>,
+) {
+    let changed: HashSet<IVec3> = changes.read().map(|change| change.pos).collect();
+    for pos in changed {
+        let (coord, local) = ChunkCoord::split(pos);
+        // As it is now: it may have broken since.
+        let Some(chunk) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
+            continue;
+        };
+        let damage = chunk.damage_at(local);
+        for mut connection in &mut connections {
+            if connection.sent.contains(&coord.0) {
+                connection.send(ServerMessage::Damage { pos, damage });
+            }
+        }
+    }
+}
+
 /// Sends each client its player's state when it changes.
 fn send_player_state(
     mut players: Query<(
@@ -812,21 +835,6 @@ fn send_look(mut commands: Commands, mut players: Query<(Entity, &mut Connection
     for (entity, mut connection, turn) in &mut players {
         connection.send(ServerMessage::Look(turn.0));
         commands.entity(entity).remove::<TurnClient>();
-    }
-}
-
-/// Sends each client the block its player is mining and how far along,
-/// when that changes.
-fn send_mining(mut players: Query<(&mut Connection, &Mining)>) {
-    for (mut connection, mining) in &mut players {
-        let now = (mining.target, mining.progress);
-        if connection.mining != Some(now) {
-            connection.mining = Some(now);
-            connection.send(ServerMessage::Mining {
-                target: now.0,
-                progress: now.1,
-            });
-        }
     }
 }
 
@@ -1065,7 +1073,7 @@ mod tests {
         }
         let effect = BlockEffect {
             pos: IVec3::new(3, 20, -5),
-            state: BlockState::AIR,
+            state: defaria_core::content::BlockState::AIR,
             kind: BlockEffectKind::Placed,
         };
         app.world_mut().write_message(effect);
@@ -1757,6 +1765,40 @@ mod tests {
             unreachable!();
         };
         assert_eq!(chunk.at(local), block("stone"));
+    }
+
+    /// A block's damage reaches the clients that have its chunk without
+    /// the chunk being sent again; breaking it sends the chunk.
+    #[test]
+    fn damage_in_range_is_sent() {
+        let (mut app, mut client, _) = server();
+        let pos = START_POSITION.floor().as_ivec3();
+        let edit = |app: &mut App, state: Option<defaria_core::content::BlockState>, damage| {
+            app.world_mut()
+                .run_system_once(move |mut voxels: Voxels| {
+                    if let Some(state) = state {
+                        voxels.set(pos, state);
+                    }
+                    voxels.set_damage(pos, damage);
+                })
+                .unwrap();
+        };
+        let changed =
+            |message: &ServerMessage| matches!(message, ServerMessage::ChunkChanged { .. });
+        edit(&mut app, Some(block("stone")), [0; 2]);
+        until(&mut app, &mut client, changed);
+        for _ in 0..20 {
+            app.update();
+        }
+        client.receive();
+        edit(&mut app, None, [500, 0]);
+        let sent = until(&mut app, &mut client, |message| {
+            matches!(message, ServerMessage::Damage { .. })
+        });
+        assert!(
+            matches!(sent.last(), Some(ServerMessage::Damage { pos: at, damage: [500, 0] }) if *at == pos)
+        );
+        assert!(!sent.iter().any(changed), "only the damage");
     }
 
     /// Uses that arrive together are acted on one a frame, each once the

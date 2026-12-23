@@ -143,7 +143,8 @@ pub fn wear_color(durability: Durability) -> Color {
 
 /// The tooltip's line for a tool that wears.
 pub fn durability_text(durability: Durability) -> String {
-    format!("Durability: {} of {}", durability.left, durability.most)
+    let (left, most) = durability.uses();
+    format!("Durability: {left} of {most}")
 }
 
 /// The fluid gauge down an [`ItemSlot`]'s left edge, shown for a fluid
@@ -609,11 +610,14 @@ mod gauge_tests {
         let fill = app.world().get::<Children>(bar).unwrap()[0];
         let shown = |app: &App| app.world().get::<Node>(bar).unwrap().display;
         let tooltip = |app: &App| app.world().get::<Tooltip>(slot).unwrap().0.clone();
-        let set = |app: &mut App, left| {
+        let set = |app: &mut App, left: u32| {
             app.world_mut()
                 .get_mut::<ItemSlot>(slot)
                 .unwrap()
-                .durability = Some(Durability { left, most: 200 });
+                .durability = Some(Durability {
+                left: left * defaria_core::durability::WEAR_PER_USE,
+                most: 200 * defaria_core::durability::WEAR_PER_USE,
+            });
             app.update();
         };
         // New: said, but no bar.

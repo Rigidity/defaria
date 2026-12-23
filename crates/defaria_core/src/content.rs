@@ -442,6 +442,8 @@ pub struct Material {
     pub stats: BTreeMap<String, f32>,
     /// What blocks of it sound like.
     pub sounds: BlockSounds,
+    /// The tool blocks made of it need, if any.
+    pub tool: Option<BlockTool>,
 }
 
 /// The stats every material has, read from fields rather than `stats`.
@@ -589,32 +591,68 @@ pub struct Block {
     pub next: Vec<NextRule>,
     /// Groups it's in, which [matchers](matcher) pick blocks by.
     pub tags: Vec<String>,
-    /// The kind of tool that suits it, and the level it needs, if any.
-    pub tool: Option<BlockTool>,
 }
 
-/// The tool a block wants: its kind, which mines it faster, and the least
-/// level that mines it at all, if it needs one.
+/// The tool a block needs: only one of its kind and at least its level
+/// does it any damage.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockTool {
     pub kind: String,
-    pub level: Option<f32>,
+    pub level: f32,
 }
 
-/// An item as a tool: its kind and, for its state, speed and level.
+/// What an item is as a tool, whatever its state; the rest are its states'
+/// stats [`TOOL_DAMAGE`], [`TOOL_LEVEL`] and [`TOOL_DURABILITY`]. See
+/// [`Content::tool`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tool {
+    pub kinds: Vec<String>,
+    /// Seconds between its hits.
+    pub interval: f32,
+    /// What each hit that does damage wears it by.
+    pub wear: f32,
+}
+
+/// An item's state as a tool.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToolStats<'a> {
-    pub kind: &'a str,
-    /// How many times faster it mines the blocks its kind suits.
-    pub speed: f32,
+    pub kinds: &'a [String],
+    /// How much hardness a hit takes off what needs it.
+    pub damage: f32,
+    /// Seconds between its hits.
+    pub interval: f32,
     pub level: f32,
-    /// How many blocks it mines before it breaks; `None` if it never
-    /// wears (see `durability`).
+    /// How much wear it takes before it breaks, in
+    /// [`WEAR_PER_USE`](crate::durability::WEAR_PER_USE)ths of a use;
+    /// `None` if it never wears (see `durability`).
     pub durability: Option<u32>,
+    /// What each hit that does damage wears it by, in the same.
+    pub wear: u32,
 }
 
-/// The item stats a tool's `speed`, `level` and `durability` are kept as.
-pub const TOOL_SPEED: &str = "tool_speed";
+impl ToolStats<'_> {
+    /// Whether it's one of the kind and level `needs` asks for.
+    pub fn works(&self, needs: &BlockTool) -> bool {
+        self.is(&needs.kind) && self.level >= needs.level
+    }
+
+    /// Whether it's a tool of this kind.
+    pub fn is(&self, kind: &str) -> bool {
+        self.kinds.iter().any(|own| own == kind)
+    }
+}
+
+/// An item that mends blocks of a material when used on them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mends {
+    /// The material's id.
+    pub material: String,
+    /// How much hardness one gives back.
+    pub amount: f32,
+}
+
+/// The item stats a tool's `damage`, `level` and `durability` are kept as.
+pub const TOOL_DAMAGE: &str = "tool_damage";
 pub const TOOL_LEVEL: &str = "tool_level";
 pub const TOOL_DURABILITY: &str = "tool_durability";
 
@@ -752,6 +790,12 @@ pub struct State {
     /// half filling the other side can share its voxel (see
     /// [`Content::combine`]).
     pub half: Option<Direction>,
+    /// The material it's mostly made of, by id: its block's `made_of`, or
+    /// the one that counts most in its hardness. What mends it.
+    pub material: Option<String>,
+    /// The tool it needs, its block's or its materials'; `None` breaks by
+    /// hand, or with anything held.
+    pub tool: Option<BlockTool>,
 }
 
 /// A block state that's part of a network: a wire, pipe or tube.
@@ -973,10 +1017,8 @@ pub struct Item {
     pub fluid_capacity: Option<u64>,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
-    /// Its kind of tool, if it's one; each state's speed, level and
-    /// durability are its stats [`TOOL_SPEED`], [`TOOL_LEVEL`] and
-    /// [`TOOL_DURABILITY`].
-    pub tool: Option<String>,
+    /// What it is as a tool, if it's one.
+    pub tool: Option<Tool>,
     /// Groups it's in: its file's `tags`, and for a block's item its
     /// block's.
     pub tags: Vec<String>,
@@ -1031,6 +1073,8 @@ pub struct ItemStateInfo {
     /// The item's `stats`, worked out for this state, over those of the
     /// block state it places.
     pub stats: BTreeMap<String, f32>,
+    /// The blocks it mends, if its item says (`mends`).
+    pub mends: Option<Mends>,
 }
 
 impl ItemStateInfo {
@@ -1425,15 +1469,18 @@ impl Content {
 
     /// What `item` is as a tool, if it's one.
     pub fn tool(&self, item: ItemState) -> Option<ToolStats<'_>> {
-        let kind = self.item_of(item)?.tool.as_deref()?;
+        use crate::durability::wear_units;
+        let tool = self.item_of(item)?.tool.as_ref()?;
         let stats = &self.item_state(item)?.stats;
         Some(ToolStats {
-            kind,
-            speed: stats.get(TOOL_SPEED).copied().unwrap_or(1.0),
+            kinds: &tool.kinds,
+            damage: stats.get(TOOL_DAMAGE).copied().unwrap_or(0.0),
+            interval: tool.interval,
             level: stats.get(TOOL_LEVEL).copied().unwrap_or(0.0),
             durability: stats
                 .get(TOOL_DURABILITY)
-                .map(|&uses| uses.round().max(1.0) as u32),
+                .map(|&uses| wear_units(uses).max(1)),
+            wear: wear_units(tool.wear),
         })
     }
 

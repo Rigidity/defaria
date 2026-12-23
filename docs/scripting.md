@@ -114,6 +114,7 @@ A block's script (`script` in its file) can define:
 | `on_neighbour_changed(block, face)` | The block on that face of it (`"up"`, `"north"`, ...) changed, or its properties did. |
 | `on_random_tick(block)` | Now and then, at random: about once a minute on average. For things that grow or spread at their own pace. |
 | `on_scheduled(block)` | The tick it asked for with `block:schedule(ticks)` came ([Scheduled ticks](#scheduled-ticks)). |
+| `on_hit(block, player, hit)` | A player's hit is about to land on it, and this says what it does ([Hits](#hits)). |
 
 An item's script can define `on_use(item, player)` too: a player used
 the item in hand (right click) and the click didn't use the block it's
@@ -152,6 +153,51 @@ as it is by then. When a block's hook fails, that voxel's script is disabled unt
 scripts reload or another block is placed there; when an item's does,
 that item's script is.
 
+### Hits
+
+A player in survival mines a block by hitting it (see "Mining and tools"
+in [modding.md](modding.md#tools)). What each hit does is worked out from
+the block and the tool, and then scripts can change it, just before it
+lands:
+
+| Hook | Whose |
+|---|---|
+| `on_hit(block, player, hit)` | The block's script. |
+| `on_hit(player, item, block, hit)` | The script of the item in hand, `item` as in `on_use` (a unique one's `data` too). |
+| `on_block_hit(block, player, hit)` | Each mod's main script, for every block. |
+
+`hit` is `{ damage, item, block }`: how much hardness it's about to take
+off, the item in hand (nil for none) and the block hit, `{ id, name, state
+}` (the half, in a voxel of two, where `block.id` is `"combined"`). Return a
+number to take that much off instead, `false` or 0 for none, or nothing to
+leave it. They're asked in that order, each given the damage the one before
+left. A hit with something that can't damage the block is asked about too,
+with a `damage` of 0, so a script can let a block be mined by something no
+tool kind says:
+
+```lua
+-- scripts/brittle_ice.luau: anything breaks it, faster at noon.
+function on_hit(block, player, hit)
+	return if world.time().daylight > 0.9 then 1 else 0.25
+end
+```
+
+```lua
+-- scripts/prybar.luau, an item's: twice as hard on what's cracked already.
+function on_hit(player, item, block, hit)
+	if block.damage > 0 then
+		return hit.damage * 2
+	end
+end
+```
+
+A hit that ends up doing damage wears the tool as usual, if the block needs
+one of its kind. The hooks run as the hit lands, each within its own step
+budget, so one that says nothing costs little. They aren't called for
+creative players, whose hits break anything, nor for a gravestone, which
+nothing mines. A script that both a block and an item name defines one
+`on_hit`: tell them apart by what the first argument is.
+
 ### Blocks
 
 A hook's `block` is a handle on a block by position:
@@ -165,6 +211,9 @@ A hook's `block` is a handle on a block by position:
 | `block.data` | Its block entity's data, a table, or nil for a block with no `block_entity` (see [Data](#data)). |
 | `block.light` | The light in its voxel, `{ sky, red, green, blue }`, each 0 to 15, or nil where none is worked out yet. A solid block's own voxel is dark: read the light of the voxel next to it (`block:neighbour("up").light`). |
 | `block.fluid` | The fluid in its voxel, `{ id, amount }` (`{ id = "defaria:water", amount = 1000 }`, in thousandths of a block), or nil for none. Flow moving fluid around a block doesn't count as a neighbour changing. |
+| `block.damage` | How damaged it is, from 0 to nearly 1, where it would break (of two halves, the more damaged's). |
+| `block.tool` | The tool it needs to be mined, `{ kind, level }`, or nil if it breaks by hand. |
+| `block:set_damage(share)` | Damages it that much, from 0 (as good as new) up to nearly 1: it never breaks it, which `block:set("air")` does. Both halves of two. Returns whether it changed. |
 | `block:stat(name)` | A stat of its state (`hardness`, `weight` or one of the block's `stats`), or nil. |
 | `block:is(matcher)` | Whether its state is one a matcher matches, written as in mod files (see `world.item_is`): `block:is("#rock")`, `block:is({ block = "defaria:soil", when = { turf = "defaria:grass" } })`. |
 | `block:neighbour(face)` | The block next to it on that face, or nil if that isn't loaded. |
@@ -449,20 +498,22 @@ block or item names its scripts:
 | `on_player_left(player)` | A player left. Their table can be read, but they can't be acted on. |
 | `on_player_died(player)` | A player's health ran out (not for one who left dead and joins again). |
 | `on_block_mined(block, player, old)` | A player mined a block: `block` is the voxel now, `old` what was there (`{ id, name, state }`). It can change the block and the six next to it, as a block's hook can. Not called for what broke with it. |
+| `on_block_hit(block, player, hit)` | A player's hit is about to land on a block, any block: return how much hardness it takes off ([Hits](#hits)). |
 | `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none, such as hunger), `"contact"` (a block or fluid's `contact`, such as lava) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
 | `on_chat(player, text)` | A player said something. Return `false` to drop it; anything else lets it through. |
 | `on_quest_done(player, quest)` | A player finished a quest (its id, `"defaria:first_light"`; see "Quests" in [modding.md](modding.md)), after its rewards went in their inventory. |
 | `on_clue_found(player, clue)` | A player found a clue they hadn't before (its id, `"fixture:plaque"`; see "Clues" in [modding.md](modding.md)), as the frame ends. |
 
 They act on players with the [player API](#players-and-items) and keep
-what they need in [`storage`](#data). All but `on_damage` and `on_chat` run with the
+what they need in [`storage`](#data). All but `on_damage`, `on_block_hit` and `on_chat` run with the
 block hooks, within as many steps and as much time a tick again (they
-wait for the next tick past that, oldest first); `on_damage` and
-`on_chat` run as the damage is taken (only damage that will be: not to
-a player in creative, or dead) or the line sent, since they decide
+wait for the next tick past that, oldest first); `on_damage`,
+`on_block_hit` and `on_chat` run as the damage is taken (only damage that
+will be: not to a player in creative, or dead), the hit lands or the line
+is sent, since they decide
 what happens, each call within its own step budget. When several mods'
 main scripts define a hook, each runs, in the mods' load order; for
-`on_damage` each gets what the one before returned, and for `on_chat` the
+`on_damage` and `on_block_hit` each gets what the one before returned, and for `on_chat` the
 first `false` drops the line. A main script that fails is disabled until
 the scripts reload.
 

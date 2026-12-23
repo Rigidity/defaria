@@ -9,6 +9,8 @@
     heartwood: ["#6a4426", "#8a5e36", "#a47448", "#b88a5a"],
   },
   hardness: 0.8,
+  // What's made of it needs an axe.
+  tool: { kind: "axe" },
   weight: 1,
   stats: { throughput: 0.5, max_temperature: 570 },
   sounds: { all: "wood" },

@@ -12,6 +12,11 @@ pub const ON_USE: &str = "on_use";
 pub const ON_PLACED: &str = "on_placed";
 /// A block was replaced by another (air, when broken).
 pub const ON_BROKEN: &str = "on_broken";
+/// A player's hit is about to land on a block: its own script's, then the
+/// item in hand's. What it returns is how much damage it does.
+pub const ON_HIT: &str = "on_hit";
+/// [`ON_HIT`] for any block (a main script's).
+pub const ON_BLOCK_HIT: &str = "on_block_hit";
 /// The block on one face of a block changed.
 pub const ON_NEIGHBOUR_CHANGED: &str = "on_neighbour_changed";
 /// A block's random tick.
@@ -51,6 +56,8 @@ pub const ALL: &[&str] = &[
     ON_USE,
     ON_PLACED,
     ON_BROKEN,
+    ON_HIT,
+    ON_BLOCK_HIT,
     ON_NEIGHBOUR_CHANGED,
     ON_RANDOM_TICK,
     ON_SCHEDULED,

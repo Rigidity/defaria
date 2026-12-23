@@ -6,9 +6,11 @@
   tags: ["metal", "ore"],
   palette: ["#543301", "#543301", "#6a500a", "#957417", "#a88d0c", "#dbb60b", "#ffd612", "#ffd612"],
   hardness: 1.2,
+  // What's made of it needs a pickaxe.
+  tool: { kind: "pickaxe" },
   weight: 4,
   // Placeholder numbers, from the test mods' gold, for what's made of it.
   // As a tool head, placeholder numbers: fast but soft.
-  stats: { conductivity: 0.7, throughput: 1.5, max_temperature: 1337, tool_speed: 8, tool_level: 1, tool_durability: 80 },
+  stats: { conductivity: 0.7, throughput: 1.5, max_temperature: 1337, tool_damage: 1.3, tool_level: 1, tool_durability: 170 },
   sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
 }

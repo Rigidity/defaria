@@ -11,7 +11,8 @@
 //! and then the amounts of the fluid that isn't a full block. A voxel
 //! holding two halves (a double slab) is saved as the engine's
 //! `combined` state for their axis, and its halves, each an index into
-//! the palette, in a list of their own after the voxels.
+//! the palette, in a list of their own after the voxels. The damage of
+//! the blocks that have some is a list too, at the end.
 //!
 //! The payload starts with the world's time ([`WorldTime`] ticks) when the
 //! chunk was saved, which is as far as it was simulated: what catching up
@@ -28,11 +29,12 @@ use crate::block_entity::{read_text, read_value, write_text, write_value};
 use defaria_core::{
     block_entity::{BlockEntityData, SavedPart},
     content::{BlockState, COMBINED, Content, Direction, FULL_FLUID, State, StateName, split_axis},
-    world::{CHUNK_VOLUME, Chunk, SavedEntity, VoxelFluid},
+    mining::FULL_DAMAGE,
+    world::{CHUNK_VOLUME, Chunk, Damage, SavedEntity, VoxelFluid},
 };
 
 /// The chunk format this build writes.
-pub const CHUNK_FORMAT: u8 = 9;
+pub const CHUNK_FORMAT: u8 = 10;
 /// The most entities a saved chunk may hold, against damaged data.
 const MAX_ENTITIES: usize = 1 << 16;
 /// How hard zlib tries: 0 (store) to 10. 6 is its usual default; it's
@@ -257,6 +259,15 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
         write_text(&mut payload, &entity.kind);
         write_value(&mut payload, &entity.data);
     }
+    // Damaged blocks, in voxel order.
+    let mut damaged: Vec<(usize, Damage)> = chunk.damaged().collect();
+    damaged.sort_unstable();
+    write_varint(&mut payload, damaged.len() as u64);
+    for (index, [low, high]) in damaged {
+        write_varint(&mut payload, index as u64);
+        write_varint(&mut payload, low.into());
+        write_varint(&mut payload, high.into());
+    }
 
     let mut blob = vec![CHUNK_FORMAT];
     blob.extend(miniz_oxide::deflate::compress_to_vec_zlib(
@@ -435,6 +446,21 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
         let data = read_value(&mut reader)?;
         chunk.push_entity(SavedEntity { kind, data });
     }
+    let damaged = reader.length(CHUNK_VOLUME)?;
+    for _ in 0..damaged {
+        let index = reader.length(CHUNK_VOLUME - 1)?;
+        let mut share = || {
+            reader
+                .length(FULL_DAMAGE as usize - 1)
+                .map(|share| share as u16)
+        };
+        let damage = [share()?, share()?];
+        let pos = Chunk::position_of(index);
+        // A block that's gone has become air.
+        if !chunk.at(pos).is_air() {
+            chunk.set_damage_at(pos, damage);
+        }
+    }
     if !reader.is_done() {
         return Err("chunk has trailing bytes".into());
     }
@@ -589,6 +615,23 @@ mod tests {
                 ]),
             });
         }
+        // Damaged blocks, one of them two halves.
+        let mut damaged = Chunk::filled(block("stone"));
+        damaged.set_damage_at(IVec3::ZERO, [1, 0]);
+        damaged.set_damage_at(IVec3::new(15, 3, 9), [u16::MAX - 1, 0]);
+        let half = |half| {
+            let id = "fixture:slab(fixture:stone)";
+            fixture().block_state(id, &[("half", half)]).unwrap()
+        };
+        let both = fixture().combine(half("bottom"), half("top")).unwrap();
+        let VoxelBlock::Halves(halves) = both else {
+            panic!("not two halves");
+        };
+        let at = IVec3::new(4, 4, 4);
+        damaged.set_halves_at(at, fixture().voxel_state(both).unwrap(), halves);
+        damaged.set_damage_at(at, [300, 40_000]);
+        let decoded = decode_chunk(&encode(&damaged, 0, &names), &names).unwrap();
+        assert_eq!(decoded.damage_at(at), [300, 40_000]);
         // Water, some of it not full, and some of it in slabs; lava.
         let mut pond = Chunk::default();
         let water = |amount| VoxelFluid::of(block("water"), amount);
@@ -614,6 +657,7 @@ mod tests {
         for chunk in [
             busy,
             sparse,
+            damaged,
             pond,
             Chunk::default(),
             Chunk::filled(block("stone")),
@@ -721,9 +765,10 @@ mod tests {
         write_varint(&mut payload, 0);
         write_varint(&mut payload, 1);
         write_text(&mut payload, "combined[axis=y]");
-        for _ in 0..6 {
+        for _ in 0..7 {
             // No halves, no fluid (and so no fluid bits), no partial
-            // amounts, no block entities, no scheduled ticks, no entities.
+            // amounts, no block entities, no scheduled ticks, no entities,
+            // no damage.
             write_varint(&mut payload, 0);
         }
         let mut blob = vec![CHUNK_FORMAT];
@@ -832,7 +877,8 @@ mod tests {
                 write_varint(&mut payload, index);
                 write_varint(&mut payload, amount);
             }
-            // No block entities, no scheduled ticks, nor entities.
+            // No block entities, no scheduled ticks, no entities, nor damage.
+            write_varint(&mut payload, 0);
             write_varint(&mut payload, 0);
             write_varint(&mut payload, 0);
             write_varint(&mut payload, 0);

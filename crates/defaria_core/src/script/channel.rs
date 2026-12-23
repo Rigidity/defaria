@@ -432,6 +432,10 @@ mod tests {
         fn block(&self, _: IVec3) -> Option<BlockState> {
             Some(block("stone"))
         }
+        fn damage(&self, _: IVec3) -> crate::world::Damage {
+            [0; 2]
+        }
+
         fn fluid(&self, _: IVec3) -> Option<VoxelFluid> {
             None
         }

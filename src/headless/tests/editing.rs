@@ -10,13 +10,6 @@ use defaria_server::worldgen::{Terrain, TerrainSettings};
 
 use crate::headless::{Script, run_more, settle, test_game};
 
-/// Frames, at the headless runner's 60 per second, that holding left
-/// click on grass takes to break it.
-fn grass_frames() -> u32 {
-    let seconds = defaria_core::mining::break_time(fixture().state(grass()).hardness);
-    (seconds * 60.0).ceil() as u32
-}
-
 /// Runs `script` (after a `camera` line three blocks above the grass
 /// at (40, 40), looking straight down) through the real game and input
 /// pipeline, and returns the game, the grass's position and what was
@@ -47,15 +40,14 @@ fn run_over_grass(script: &str) -> (App, IVec3, BlockState) {
 }
 
 /// Through the real game: the click that locks the cursor mines
-/// nothing, even held for longer than the grass takes to break.
+/// nothing, even held for longer than several hits take.
 #[test]
 fn holding_the_locking_click_mines_nothing() {
-    let hold = grass_frames() * 2;
-    let (mut app, top, _) = run_over_grass(&format!(
+    let (mut app, top, _) = run_over_grass(
         "wait 2\n\
-         hold MouseLeft {hold}  # lock the cursor, and keep holding\n\
-         wait 2\n"
-    ));
+         hold MouseLeft 60  # lock the cursor, and keep holding\n\
+         wait 2\n",
+    );
     assert_eq!(world_voxel(&mut app, top), grass());
     let mut miners = app.world_mut().query::<&Mining>();
     assert_eq!(miners.single(app.world()).unwrap().target, None);
@@ -69,7 +61,7 @@ fn holding_the_locking_click_mines_nothing() {
 fn locking_click_edits_nothing_then_clicks_break_and_place() {
     // Held for less than the delay before the next block, so the block
     // under the grass stays.
-    let hold = (defaria_core::mining::CREATIVE_REPEAT.as_secs_f32() * 60.0) as u32 / 2;
+    let hold = (defaria_core::mining::CREATIVE_REPEAT * 60.0) as u32 / 2;
     let (mut app, top, below_before) = run_over_grass(&format!(
         "wait 2\n\
          hold MouseLeft 1  # lock the cursor\n\

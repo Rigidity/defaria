@@ -1,10 +1,12 @@
-//! Cracks drawn over the block being mined, worse as it nears breaking.
+//! Cracks drawn over damaged blocks, worse the nearer they are to
+//! breaking.
 //!
-//! One overlay entity follows [`Mining`]'s target. Its mesh is the target
-//! state's own faces (so it fits a slab as well as a full block), pushed out
-//! a hair so it isn't hidden in them, minus faces a neighbour covers, as the
-//! chunk mesh leaves them out. Its material is one of the crack images,
-//! picked by the mining progress.
+//! Every damaged block near the local player has an overlay entity of its
+//! own ([`Cracks`]), and each damaged half of a voxel of two its own. Its
+//! mesh is the block state's own faces (so it fits a slab as well as a full
+//! block), pushed out a hair so it isn't hidden in them, minus faces a
+//! neighbour covers, as the chunk mesh leaves them out. Its material is one
+//! of the crack images, picked by the damage.
 //!
 //! The crack images are the first mod's that names any (`cracks` in its
 //! `mod.json5`, [`Content::cracks`]), loaded again when the content
@@ -19,25 +21,33 @@ use bevy::{
     image::{ImageLoaderSettings, ImageSampler},
     light::{NotShadowCaster, NotShadowReceiver},
     mesh::{Indices, PrimitiveTopology},
+    platform::collections::HashMap,
     prelude::*,
 };
 
-use crate::voxel_material::image_from_memory;
+use crate::{session::GameState, voxel_material::image_from_memory};
 use defaria_core::{
     block_edit::around,
     content::{Around, BlockState, Content, Direction},
-    mining::{Mining, MiningSystems},
-    world::Voxels,
+    mining::{FULL_DAMAGE, MiningSystems},
+    player::{Eyes, LocalPlayer},
+    world::{ChunkCoord, Voxels},
 };
 
 /// How far the overlay sits out from the faces it covers, in blocks.
 const LIFT: f32 = 0.002;
 
-/// The crack stage, of `stages` (at least one), for mining `progress` (0
-/// to 1): an even share of the time each, the last until the block
-/// breaks.
-pub fn stage(progress: f32, stages: usize) -> usize {
-    ((progress.max(0.0) * stages as f32) as usize).min(stages - 1)
+/// How many chunks away from the local player's damaged blocks show their
+/// cracks: further off, they'd be too fine to see.
+const CHUNKS: i32 = 3;
+
+/// The most overlays at once. Past that, damaged blocks show none.
+const MAX_OVERLAYS: usize = 512;
+
+/// The crack stage, of `stages` (at least one), for `damage` (0 to 1): an
+/// even share each, the last until the block breaks.
+pub fn stage(damage: f32, stages: usize) -> usize {
+    ((damage.max(0.0) * stages as f32) as usize).min(stages - 1)
 }
 
 pub struct CracksPlugin;
@@ -45,7 +55,7 @@ pub struct CracksPlugin;
 impl Plugin for CracksPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Cracks>()
-            .add_systems(Startup, spawn_cracks)
+            .init_resource::<CrackStages>()
             .add_systems(
                 Update,
                 (
@@ -58,36 +68,30 @@ impl Plugin for CracksPlugin {
     }
 }
 
-/// The crack overlay. `stage` is the crack stage it shows, or `None` while
-/// it's hidden. `drawn` is the state, the hidden sides and the blocks
-/// around it that its mesh was built for, and whether that left any faces
-/// to draw. It has no mesh
-/// until the first block with faces to crack.
-#[derive(Component, Reflect, Debug, Default)]
+/// A material for each of the content's crack images, the least cracked
+/// first.
+#[derive(Resource, Debug, Default)]
+pub struct CrackStages(pub Vec<Handle<StandardMaterial>>);
+
+/// The cracks over one damaged block, or half of a voxel of two.
+#[derive(Component, Reflect, Debug)]
 #[reflect(Component)]
 pub struct Cracks {
-    pub stage: Option<usize>,
+    pub pos: IVec3,
+    /// Which of the voxel's parts it's over: 0 for a whole block.
+    pub part: usize,
+    /// The crack stage it shows.
+    pub stage: usize,
+    /// The state, the hidden sides and the blocks around it that its mesh
+    /// was built for.
     #[reflect(ignore)]
-    drawn: Option<(BlockState, u8, Around)>,
-    #[reflect(ignore)]
-    empty: bool,
-    #[reflect(ignore)]
-    pub stages: Vec<Handle<StandardMaterial>>,
+    drawn: Option<Drawn>,
 }
 
-fn spawn_cracks(mut commands: Commands) {
-    commands.spawn((
-        Name::new("Cracks"),
-        MeshMaterial3d::<StandardMaterial>(Handle::default()),
-        Cracks::default(),
-        Transform::default(),
-        Visibility::Hidden,
-        NotShadowCaster,
-        NotShadowReceiver,
-    ));
-}
+/// What an overlay's mesh depends on.
+type Drawn = (BlockState, u8, Around);
 
-/// A material for each of the content's crack images: through the asset
+/// Loads the content's crack images: through the asset
 /// server (so they hot reload), or, for a mod a server sent, from the
 /// bytes in memory ([`image_from_memory`]). One whose bytes aren't an
 /// image shows no cracks at its stage.
@@ -96,9 +100,9 @@ fn load_cracks(
     server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut overlay: Single<&mut Cracks>,
+    mut stages: ResMut<CrackStages>,
 ) {
-    let stages = content
+    stages.0 = content
         .cracks
         .iter()
         .map(|path| {
@@ -127,37 +131,90 @@ fn load_cracks(
             })
         })
         .collect();
-    overlay.stages = stages;
-    // Drawn again with the new images.
-    overlay.stage = None;
 }
 
-/// Puts the overlay on the block being mined, at its stage, or hides it.
+/// Every damaged block near `eyes`, by its position and which part of the
+/// voxel it is: its state and its damage.
+fn damaged(eyes: Vec3, voxels: &Voxels) -> HashMap<(IVec3, usize), (BlockState, u16)> {
+    let center = ChunkCoord::split(eyes.floor().as_ivec3()).0.0;
+    let reach = CHUNKS * 2 + 1;
+    (0..reach.pow(3))
+        .map(|i| IVec3::new(i % reach, i / reach % reach, i / reach / reach) - CHUNKS)
+        .flat_map(|offset| voxels.damaged_in(ChunkCoord(center + offset)))
+        .take(MAX_OVERLAYS)
+        .map(|(pos, part, state, damage)| ((pos, part), (state, damage)))
+        .collect()
+}
+
+/// Keeps an overlay on every damaged block nearby, at its stage.
 fn show_cracks(
     mut commands: Commands,
     content: Res<Content>,
-    miners: Query<&Mining>,
+    stages: Res<CrackStages>,
+    players: Query<Eyes, With<LocalPlayer>>,
     voxels: Voxels,
     mut meshes: ResMut<Assets<Mesh>>,
-    overlay: Single<(
-        Entity,
-        &mut Cracks,
-        &mut Transform,
-        &mut Visibility,
-        Option<&Mesh3d>,
-        &mut MeshMaterial3d<StandardMaterial>,
-    )>,
+    mut overlays: Query<(Entity, &mut Cracks, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    let (entity, mut cracks, mut transform, mut visibility, mesh, mut material) =
-        overlay.into_inner();
-    let Some((mining, (pos, state))) = miners
-        .iter()
-        .find_map(|mining| Some((mining, mining.target?)))
-        .filter(|_| !cracks.stages.is_empty())
-    else {
-        hide(&mut cracks, &mut visibility);
-        return;
-    };
+    let mut damaged = (players.iter().next())
+        .filter(|_| !stages.0.is_empty())
+        .map(|eyes| damaged(eyes.transform().translation, &voxels))
+        .unwrap_or_default();
+    for (entity, mut cracks, mut material) in &mut overlays {
+        let wanted = damaged.remove(&(cracks.pos, cracks.part));
+        let Some((state, damage)) = wanted else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        let drawn = drawn(&content, &voxels, cracks.pos, state);
+        if cracks.drawn != Some(drawn) {
+            cracks.drawn = Some(drawn);
+            // A block with every face covered shows nothing.
+            match build(&content, &drawn) {
+                Some(mesh) => commands.entity(entity).insert(Mesh3d(meshes.add(mesh))),
+                None => commands.entity(entity).remove::<Mesh3d>(),
+            };
+        }
+        let now = stage(share(damage), stages.0.len());
+        if cracks.stage != now {
+            cracks.stage = now;
+        }
+        if material.0 != stages.0[now] {
+            material.0 = stages.0[now].clone();
+        }
+    }
+    // Those damaged since.
+    for ((pos, part), (state, damage)) in damaged {
+        let drawn = drawn(&content, &voxels, pos, state);
+        let stage = stage(share(damage), stages.0.len());
+        let mut overlay = commands.spawn((
+            Name::new("Cracks"),
+            Cracks {
+                pos,
+                part,
+                stage,
+                drawn: Some(drawn),
+            },
+            MeshMaterial3d(stages.0[stage].clone()),
+            Transform::from_translation(pos.as_vec3()),
+            Visibility::default(),
+            NotShadowCaster,
+            NotShadowReceiver,
+            DespawnOnExit(GameState::Playing),
+        ));
+        if let Some(mesh) = build(&content, &drawn) {
+            overlay.insert(Mesh3d(meshes.add(mesh)));
+        }
+    }
+}
+
+/// `damage` from 0 to 1.
+fn share(damage: u16) -> f32 {
+    f32::from(damage) / f32::from(FULL_DAMAGE)
+}
+
+/// What the mesh over `state` at `pos` depends on now.
+fn drawn(content: &Content, voxels: &Voxels, pos: IVec3, state: BlockState) -> Drawn {
     let hidden = Direction::ALL
         .into_iter()
         .filter(|&side| {
@@ -165,40 +222,12 @@ fn show_cracks(
             content.hides(state, neighbour, side)
         })
         .fold(0, |bits, side| bits | side.bit());
-    let around = around(&voxels, pos);
-    if cracks.drawn != Some((state, hidden, around)) {
-        cracks.drawn = Some((state, hidden, around));
-        // A block with every face covered keeps its last mesh, hidden.
-        let built = crack_mesh(&content, state, &around, |side| hidden & side.bit() == 0);
-        cracks.empty = built.is_none();
-        if let Some(built) = built {
-            if let Some(mut mesh) = mesh.and_then(|mesh| meshes.get_mut(&mesh.0)) {
-                *mesh = built;
-            } else {
-                commands.entity(entity).insert(Mesh3d(meshes.add(built)));
-            }
-        }
-    }
-    if cracks.empty {
-        hide(&mut cracks, &mut visibility);
-        return;
-    }
-    let now = stage(mining.progress, cracks.stages.len());
-    cracks.stage = Some(now);
-    let wanted = cracks.stages[now].clone();
-    if material.0 != wanted {
-        material.0 = wanted;
-    }
-    transform.translation = pos.as_vec3();
-    visibility.set_if_neq(Visibility::Inherited);
+    (state, hidden, around(voxels, pos))
 }
 
-/// Hides the overlay, which then shows no stage.
-fn hide(cracks: &mut Mut<Cracks>, visibility: &mut Mut<Visibility>) {
-    if cracks.stage.is_some() {
-        cracks.stage = None;
-    }
-    visibility.set_if_neq(Visibility::Hidden);
+/// The mesh for what [`drawn`] says.
+fn build(content: &Content, (state, hidden, around): &Drawn) -> Option<Mesh> {
+    crack_mesh(content, *state, around, |side| hidden & side.bit() == 0)
 }
 
 /// The faces of `state` with the blocks `around` it (its own, and its
@@ -252,7 +281,7 @@ mod tests {
     };
 
     #[test]
-    fn stages_split_the_progress_evenly() {
+    fn stages_split_the_damage_evenly() {
         assert_eq!(stage(0.0, 10), 0);
         assert_eq!(stage(0.09, 10), 0);
         assert_eq!(stage(0.1, 10), 1);
@@ -379,8 +408,11 @@ mod tests {
         assert_eq!(faces(tall), 3);
     }
 
-    /// A chunk with a slab on a stone, a camera with [`Mining`], and the
-    /// overlay; no rendering.
+    const SLAB: IVec3 = IVec3::new(5, 1, 5);
+    const STONE: IVec3 = IVec3::new(5, 0, 5);
+
+    /// A chunk with a slab on a stone, a player by them, and the overlays;
+    /// no rendering.
     fn app() -> App {
         app_with(fixture().clone())
     }
@@ -392,54 +424,83 @@ mod tests {
             .init_asset::<Image>()
             .init_asset::<StandardMaterial>()
             .insert_resource(content)
-            .add_plugins(ChunkMapPlugin)
-            .add_systems(Startup, spawn_cracks)
-            .add_systems(
-                Update,
-                (
-                    load_cracks.run_if(resource_exists_and_changed::<Content>),
-                    show_cracks,
-                )
-                    .chain(),
-            );
+            .add_plugins((ChunkMapPlugin, CracksPlugin));
         let mut chunk = Chunk::default();
-        chunk.set(5, 1, 5, block("slab(stone)"));
-        chunk.set(5, 0, 5, block("stone"));
+        chunk.set_at(SLAB, block("slab(stone)"));
+        chunk.set_at(STONE, block("stone"));
         insert_chunk(&mut app, IVec3::ZERO, chunk);
-        app.world_mut().spawn(Mining::default());
+        app.world_mut()
+            .spawn(defaria_core::player::tests::local_player_at(
+                Transform::from_xyz(2.5, 1.5, 5.5),
+            ));
         app
     }
 
+    fn set(app: &mut App, pos: IVec3, state: BlockState) {
+        let mut chunks = app.world_mut().query::<&mut Chunk>();
+        let mut chunk = chunks.single_mut(app.world_mut()).unwrap();
+        chunk.set_at(pos, state);
+    }
+
+    /// Damages the parts of the block at `pos` by these shares, and runs a
+    /// frame.
+    fn damage(app: &mut App, pos: IVec3, shares: [f32; 2]) {
+        let mut chunks = app.world_mut().query::<&mut Chunk>();
+        let mut chunk = chunks.single_mut(app.world_mut()).unwrap();
+        chunk.set_damage_at(pos, shares.map(|share| (share * 65535.0) as u16));
+        app.update();
+    }
+
+    /// Every overlay: what it's over, its stage, its mesh's positions, and
+    /// whether it's drawn where that is with its stage's material.
+    fn overlays(app: &mut App) -> Vec<((IVec3, usize), usize, Vec<Vec3>, bool)> {
+        let mut query = app.world_mut().query::<(
+            &Cracks,
+            &Transform,
+            Option<&Mesh3d>,
+            &MeshMaterial3d<StandardMaterial>,
+        )>();
+        let stages = &app.world().resource::<CrackStages>().0;
+        let mut overlays: Vec<_> = query
+            .iter(app.world())
+            .map(|(cracks, transform, mesh, material)| {
+                let points = mesh.map_or(Vec::new(), |mesh| {
+                    positions(app.world().resource::<Assets<Mesh>>().get(&mesh.0).unwrap())
+                });
+                let drawn = transform.translation == cracks.pos.as_vec3()
+                    && material.0 == stages[cracks.stage];
+                ((cracks.pos, cracks.part), cracks.stage, points, drawn)
+            })
+            .collect();
+        overlays.sort_by_key(|&((pos, part), ..)| (pos.to_array(), part));
+        overlays
+    }
+
+    /// The only overlay's stage and mesh.
+    fn overlay(app: &mut App) -> (usize, Vec<Vec3>) {
+        let [(_, stage, points, true)] = &overlays(app)[..] else {
+            panic!("{:?}", overlays(app));
+        };
+        (*stage, points.clone())
+    }
+
     /// Content with no crack images shows no cracks; content with fewer
-    /// stages splits the time among them, and replacing the content
+    /// stages splits the damage among them, and replacing the content
     /// brings its own.
     #[test]
     fn the_stages_are_the_contents_crack_images() {
         let mut content = fixture().clone();
         content.cracks.clear();
         let mut app = app_with(content.clone());
-        app.update();
-        let slab = Some((IVec3::new(5, 1, 5), block("slab(stone)")));
-        mine(&mut app, slab, 0.5);
-        let (stage, _, visibility, _, _) = overlay(&mut app);
-        assert_eq!((stage, visibility), (None, Visibility::Hidden));
+        damage(&mut app, SLAB, [0.5, 0.0]);
+        assert!(overlays(&mut app).is_empty());
 
         content.cracks = fixture().cracks[..4].to_vec();
         app.insert_resource(content);
-        mine(&mut app, slab, 0.5);
-        let (stage, _, visibility, _, shows) = overlay(&mut app);
-        assert_eq!(
-            (stage, visibility, shows),
-            (Some(2), Visibility::Inherited, true)
-        );
-        let stages = app
-            .world_mut()
-            .query::<&Cracks>()
-            .single(app.world())
-            .unwrap()
-            .stages
-            .len();
-        assert_eq!(stages, 4);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<CrackStages>().0.len(), 4);
+        assert_eq!(overlay(&mut app).0, 1);
     }
 
     /// Crack images held in memory (a mod a server sent) load from their
@@ -461,16 +522,11 @@ mod tests {
         assert!(content.image_bytes(&content.cracks[0]).is_some());
         let mut app = app_with(content);
         app.update();
-        let cracks = app
-            .world_mut()
-            .query::<&Cracks>()
-            .single(app.world())
-            .unwrap();
-        assert_eq!(cracks.stages.len(), 10);
-        let material = cracks.stages[3].clone();
+        let stages = &app.world().resource::<CrackStages>().0;
+        assert_eq!(stages.len(), 10);
         let materials = app.world().resource::<Assets<StandardMaterial>>();
         let image = materials
-            .get(&material)
+            .get(&stages[3])
             .unwrap()
             .base_color_texture
             .clone()
@@ -485,40 +541,9 @@ mod tests {
         assert_eq!(image.width(), 16);
     }
 
-    fn mine(app: &mut App, target: Option<(IVec3, BlockState)>, progress: f32) {
-        let mut miners = app.world_mut().query::<&mut Mining>();
-        let mut mining = miners.single_mut(app.world_mut()).unwrap();
-        mining.target = target;
-        mining.progress = progress;
-        app.update();
-    }
-
-    fn overlay(app: &mut App) -> (Option<usize>, Vec3, Visibility, Vec<Vec3>, bool) {
-        let mut query = app.world_mut().query::<(
-            &Cracks,
-            &Transform,
-            &Visibility,
-            Option<&Mesh3d>,
-            &MeshMaterial3d<StandardMaterial>,
-        )>();
-        let (cracks, transform, visibility, mesh, material) = query.single(app.world()).unwrap();
-        let points = mesh.map_or(Vec::new(), |mesh| {
-            positions(app.world().resource::<Assets<Mesh>>().get(&mesh.0).unwrap())
-        });
-        (
-            cracks.stage,
-            transform.translation,
-            *visibility,
-            points,
-            cracks
-                .stage
-                .is_some_and(|stage| material.0 == cracks.stages[stage]),
-        )
-    }
-
-    /// While a block is mined, the overlay follows the parts its
-    /// neighbours draw: a tall post put east of a vine adds that part's
-    /// faces, and taking it away takes them off.
+    /// The overlay follows the parts a block's neighbours draw: a tall
+    /// post put east of a vine adds that part's faces, and taking it away
+    /// takes them off.
     #[test]
     fn the_overlay_follows_the_neighbours() {
         let mut content = defaria_core::content::vines();
@@ -528,88 +553,108 @@ mod tests {
         let tall = content
             .block_state("test:post", &[("tall", "yes")])
             .unwrap();
-        let mut app = app();
-        app.insert_resource(content);
+        let mut app = app_with(content);
         let pos = IVec3::new(2, 2, 2);
-        let set = |app: &mut App, pos: IVec3, state| {
-            let mut chunks = app.world_mut().query::<&mut Chunk>();
-            let mut chunk = chunks.single_mut(app.world_mut()).unwrap();
-            chunk.set(pos.x as usize, pos.y as usize, pos.z as usize, state);
-        };
         set(&mut app, pos, vine);
         set(&mut app, pos - IVec3::X, post);
-        mine(&mut app, Some((pos, vine)), 0.5);
-        assert_eq!(overlay(&mut app).3.len(), 4);
+        damage(&mut app, pos, [0.5, 0.0]);
+        assert_eq!(overlay(&mut app).1.len(), 4);
         set(&mut app, pos + IVec3::X, tall);
-        mine(&mut app, Some((pos, vine)), 0.6);
-        assert_eq!(overlay(&mut app).3.len(), 3 * 4);
+        app.update();
+        assert_eq!(overlay(&mut app).1.len(), 3 * 4);
         set(&mut app, pos + IVec3::X, BlockState::AIR);
-        mine(&mut app, Some((pos, vine)), 0.7);
-        assert_eq!(overlay(&mut app).3.len(), 4);
+        app.update();
+        assert_eq!(overlay(&mut app).1.len(), 4);
     }
 
+    /// Every damaged block has cracks of its own, at its own stage, until
+    /// it's mended or gone.
     #[test]
-    fn the_overlay_follows_the_block_being_mined() {
+    fn every_damaged_block_shows_its_cracks() {
         let mut app = app();
-        mine(&mut app, None, 0.0);
-        let (stage, _, visibility, points, _) = overlay(&mut app);
-        assert_eq!((stage, visibility), (None, Visibility::Hidden));
-        // No mesh until there's something to crack.
-        assert!(points.is_empty());
+        app.update();
+        assert!(overlays(&mut app).is_empty());
 
-        let slab = IVec3::new(5, 1, 5);
-        mine(&mut app, Some((slab, block("slab(stone)"))), 0.55);
-        let (stage, at, visibility, points, material) = overlay(&mut app);
-        assert_eq!(
-            (stage, at, visibility),
-            (Some(5), slab.as_vec3(), Visibility::Inherited)
-        );
-        assert!(material);
+        damage(&mut app, SLAB, [0.55, 0.0]);
+        let (stage, points) = overlay(&mut app);
+        assert_eq!(stage, 5);
         // The slab's faces but its bottom, which the stone under it covers.
         assert_eq!(points.len(), 5 * 4);
         assert!(points.iter().all(|p| p.y >= 0.0));
 
-        mine(&mut app, Some((slab, block("slab(stone)"))), 0.95);
-        assert_eq!(overlay(&mut app).0, Some(9));
-        mine(&mut app, None, 0.0);
-        let (stage, _, visibility, _, _) = overlay(&mut app);
-        assert_eq!((stage, visibility), (None, Visibility::Hidden));
-
         // The stone under it: every face but its top, under the slab, and
         // its bottom, which is open.
-        let stone = IVec3::new(5, 0, 5);
-        mine(&mut app, Some((stone, block("stone"))), 0.0);
-        let (stage, at, visibility, points, _) = overlay(&mut app);
-        assert_eq!(
-            (stage, at, visibility),
-            (Some(0), stone.as_vec3(), Visibility::Inherited)
-        );
-        assert_eq!(points.len(), 5 * 4);
-        assert!(points.iter().all(|p| p.y <= 1.0));
+        damage(&mut app, STONE, [0.01, 0.0]);
+        damage(&mut app, SLAB, [0.95, 0.0]);
+        let both = overlays(&mut app);
+        assert_eq!(both.len(), 2);
+        assert_eq!((both[0].0, both[0].1), ((STONE, 0), 0));
+        assert_eq!(both[0].2.len(), 5 * 4);
+        assert!(both[0].2.iter().all(|p| p.y <= 1.0));
+        assert_eq!((both[1].0, both[1].1), ((SLAB, 0), 9));
+        assert!(both.iter().all(|&(.., drawn)| drawn));
+
+        damage(&mut app, SLAB, [0.0; 2]);
+        assert_eq!(overlays(&mut app).len(), 1);
+        damage(&mut app, STONE, [0.0; 2]);
+        assert!(overlays(&mut app).is_empty());
     }
 
-    /// A block with every side covered has nothing to crack: the overlay
-    /// hides rather than showing the last block's cracks.
+    /// Each half of a voxel of two cracks by its own damage.
     #[test]
-    fn a_fully_covered_block_hides_the_overlay() {
+    fn halves_crack_apart() {
+        let content = fixture();
+        let half = |half| {
+            let id = "fixture:slab(fixture:stone)";
+            content.block_state(id, &[("half", half)]).unwrap()
+        };
+        let both = content.combine(half("bottom"), half("top")).unwrap();
+        let defaria_core::world::VoxelBlock::Halves(halves) = both else {
+            panic!("not two halves");
+        };
         let mut app = app();
-        let slab = IVec3::new(5, 1, 5);
-        mine(&mut app, Some((slab, block("slab(stone)"))), 0.55);
-        let (stage, _, visibility, points, _) = overlay(&mut app);
-        assert_eq!((stage, visibility), (Some(5), Visibility::Inherited));
-        assert!(!points.is_empty());
-
-        // A stone with stone on all six sides.
-        let enclosed = IVec3::new(10, 10, 10);
+        let pos = IVec3::new(8, 1, 5);
         let mut chunks = app.world_mut().query::<&mut Chunk>();
         let mut chunk = chunks.single_mut(app.world_mut()).unwrap();
-        chunk.set_at(enclosed, block("stone"));
+        chunk.set_halves_at(pos, content.voxel_state(both).unwrap(), halves);
+        damage(&mut app, pos, [0.0, 0.55]);
+        let (stage, points) = overlay(&mut app);
+        assert_eq!(stage, 5);
+        assert!(points.iter().all(|p| p.y >= 0.5 - 2.0 * LIFT), "{points:?}");
+        damage(&mut app, pos, [0.25, 0.55]);
+        let both = overlays(&mut app);
+        let shown: Vec<_> = both.iter().map(|&(at, stage, ..)| (at, stage)).collect();
+        assert_eq!(shown, [((pos, 0), 2), ((pos, 1), 5)]);
+    }
+
+    /// Damaged blocks far from the player, too small to see the cracks in,
+    /// show none.
+    #[test]
+    fn far_blocks_show_no_cracks() {
+        let mut app = app();
+        damage(&mut app, SLAB, [0.5, 0.0]);
+        assert_eq!(overlays(&mut app).len(), 1);
+        defaria_core::player::tests::put_local_eyes(
+            &mut app,
+            Transform::from_xyz(40.0 * 32.0, 1.5, 5.5),
+        );
+        app.update();
+        assert!(overlays(&mut app).is_empty());
+    }
+
+    /// A block with every side covered has nothing to crack: its overlay
+    /// has no mesh.
+    #[test]
+    fn a_fully_covered_block_shows_nothing() {
+        let mut app = app();
+        // A stone with stone on all six sides.
+        let enclosed = IVec3::new(10, 10, 10);
+        set(&mut app, enclosed, block("stone"));
         for side in Direction::ALL {
-            chunk.set_at(enclosed + side.normal(), block("stone"));
+            set(&mut app, enclosed + side.normal(), block("stone"));
         }
-        mine(&mut app, Some((enclosed, block("stone"))), 0.55);
-        let (stage, _, visibility, _, _) = overlay(&mut app);
-        assert_eq!((stage, visibility), (None, Visibility::Hidden));
+        damage(&mut app, enclosed, [0.55, 0.0]);
+        assert!(overlay(&mut app).1.is_empty());
     }
 
     /// Faces next to see-through blocks show, so they crack: a stone with
@@ -618,38 +663,29 @@ mod tests {
     #[test]
     fn faces_beside_see_through_blocks_crack() {
         let mut app = app();
-        let stone = IVec3::new(5, 0, 5);
-        let mut chunks = app.world_mut().query::<&mut Chunk>();
-        let mut chunk = chunks.single_mut(app.world_mut()).unwrap();
         for (side, name) in [
             (IVec3::X, "leaves"),
             (IVec3::NEG_X, "glass"),
             (IVec3::Z, "water"),
             (IVec3::NEG_Z, "tuft"),
         ] {
-            chunk.set_at(stone + side, block(name));
+            set(&mut app, STONE + side, block(name));
         }
         // The chunk ends below, so the bottom reads as air.
-        mine(&mut app, Some((stone, block("stone"))), 0.3);
-        assert_eq!(overlay(&mut app).3.len(), 5 * 4);
+        damage(&mut app, STONE, [0.3, 0.0]);
+        assert_eq!(overlay(&mut app).1.len(), 5 * 4);
     }
 
-    /// The mesh is rebuilt when a neighbour changes under the same target:
-    /// taking the slab off the stone uncovers its top.
+    /// The mesh is rebuilt when a neighbour changes: taking the slab off
+    /// the stone uncovers its top.
     #[test]
     fn uncovering_a_side_adds_its_face() {
         let mut app = app();
-        let stone = IVec3::new(5, 0, 5);
-        mine(&mut app, Some((stone, block("stone"))), 0.3);
-        assert_eq!(overlay(&mut app).3.len(), 5 * 4);
-
-        let mut chunks = app.world_mut().query::<&mut Chunk>();
-        chunks
-            .single_mut(app.world_mut())
-            .unwrap()
-            .set(5, 1, 5, BlockState::AIR);
-        mine(&mut app, Some((stone, block("stone"))), 0.3);
-        let points = overlay(&mut app).3;
+        damage(&mut app, STONE, [0.3, 0.0]);
+        assert_eq!(overlay(&mut app).1.len(), 5 * 4);
+        set(&mut app, SLAB, BlockState::AIR);
+        app.update();
+        let points = overlay(&mut app).1;
         assert_eq!(points.len(), 6 * 4);
         let top = points
             .iter()

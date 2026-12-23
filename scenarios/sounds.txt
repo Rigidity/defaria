@@ -8,15 +8,17 @@ settle                                                    # so it's loaded, what
 wait 5
 fill 40 120 40 40 120 40 stone                            # a stone to mine
 fill 40 120 41 40 120 41 glass                            # and one to stand on
+give pickaxe[head=stone] 1
+hotbar 1 pickaxe[head=stone]
 wait 2
 hold MouseLeft 1                                          # lock the cursor
 wait 1
 hold KeyC 1                                               # survival: mining takes time
 wait 30
 sounds                                                    # what loading and landing made
-hold MouseLeft 75                                         # mine it until it breaks
+hold MouseLeft 35                                         # mine it until it breaks: three hits
 wait 2
-sounds                                                    # its blows and its breaking
+sounds                                                    # its hits and its breaking
 fill 30 119 30 50 119 50 planks[wood=fixture:oak]         # a wooden floor
 camera 40.5 122 40.5 0 0                                  # falls onto the floor
 wait 40

@@ -391,6 +391,7 @@ mod tests {
         world.init_resource::<Messages<defaria_core::world::VoxelChanged>>();
         world.init_resource::<Messages<defaria_core::world::FluidChanged>>();
         world.init_resource::<Messages<defaria_core::world::PropertiesUpdated>>();
+        world.init_resource::<Messages<defaria_core::world::DamageChanged>>();
         for (coord, chunk) in chunks {
             let entity = world.spawn((chunk, ChunkLight::default())).id();
             world

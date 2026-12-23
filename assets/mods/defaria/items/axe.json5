@@ -11,14 +11,17 @@
   hardness: { materials: { head: 3, handle: 1 } },
   // A tool weighs about as much as a block of its materials; head to handle 1 to 3.
   weight: { base: 1, materials: { head: 1, handle: 3 } },
-  // Its head's `tool_speed` times as fast as a hand on what suits it, at
-  // its head's `tool_level`.
+  // Axes work wood (materials' `tool`). Each hit takes its
+  // head's `tool_damage` off the block's hardness, at its head's
+  // `tool_level`; a wooden head's 0.35, at level 0.
   tool: {
     kind: "axe",
-    speed: { materials: { head: 1 }, default: 2 },
+    damage: { materials: { head: 1 }, default: 0.35 },
     level: { materials: { head: 1 }, default: 0 },
-    // Its head's `tool_durability` blocks before it breaks.
+    // Its head's `tool_durability`.
     durability: { materials: { head: 1 } },
+    // How much of it each hit costs: more than a pickaxe's, as wood takes fewer hits than rock.
+    wear: 1.5,
   },
   category: "tools",
 }

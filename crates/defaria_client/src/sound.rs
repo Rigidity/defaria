@@ -245,10 +245,16 @@ fn sounds_of_block_effects(
         };
         let event = match effect.kind {
             BlockEffectKind::Broken => BlockSound::Break,
-            BlockEffectKind::Placed => BlockSound::Place,
+            BlockEffectKind::Placed | BlockEffectKind::Mended => BlockSound::Place,
             BlockEffectKind::Hit => BlockSound::Hit,
+            BlockEffectKind::Blocked => BlockSound::Hit,
         };
-        if let Some(sound) = block_sound(&content, effect.state, event) {
+        // What can't be damaged sounds the same whatever it is, if a sound
+        // `plays` for it.
+        let blocked = (effect.kind == BlockEffectKind::Blocked)
+            .then(|| content.game_sound(GameSound::Blocked))
+            .flatten();
+        if let Some(sound) = blocked.or_else(|| block_sound(&content, effect.state, event)) {
             sounds.write(PlaySound {
                 sound,
                 at: Some(effect.pos.as_vec3() + Vec3::splat(0.5)),

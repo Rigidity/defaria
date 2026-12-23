@@ -7,5 +7,7 @@
   hardness: { materials: { metal: 1 } },
   // A quarter of a block of the metal.
   weight: { base: 0.25, materials: { metal: 1 } },
+  // Used on a damaged block of the metal, mends it.
+  mends: { material: "{metal}", amount: 1 },
   category: "materials",
 }

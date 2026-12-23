@@ -290,8 +290,8 @@ player and on any server.
   inventory: [        // what the inventory holds, how many of each
     { item: "defaria:dirt", count: 1250 },
     { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1 },
-    // A worn one: 37 of its durability used.
-    { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1, wear: 37 },
+    // A worn one: 37.5 of its durability used.
+    { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1, wear: 37500 },
     { item: "defaria:bucket", count: 2 },
     // Two more, each holding 600 thousandths of a block of water.
     { item: "defaria:bucket", count: 2, fluid: { fluid: "defaria:water", amount: 600 } },
@@ -338,7 +338,7 @@ in thousandths of a block, as chunks count fluid; containers holding
 different amounts are listed apart. Fluid an item can't hold any more (it
 isn't a container now, the fluid is gone, or it's more than it holds) is
 dropped with a warning, the container kept. A worn tool has `wear`: how
-many of its durability's uses it has spent (left out for a new one); read
+many thousandths of its durability it has spent (left out for a new one); read
 back, it's kept below the tool's durability, and dropped for an item that
 no longer wears. The
 hotbar names kinds of items rather than holding them, so a slot can name
@@ -377,7 +377,9 @@ A clue no mod defines any more is kept, unseen, and comes back if the
 mod does. Format 13 added `planet` and `respawn_planet`; an earlier
 file's are the planet the world starts on. A player sent to another
 planet is saved there with no `position`, and arrives where new players
-do; one whose `planet` no loaded mod has joins the world's first.
+do; one whose `planet` no loaded mod has joins the world's first. Format 14
+counts `wear` in thousandths of a use, where earlier files counted whole ones
+(blocks mined): a worn tool in one reads as nearly new.
 
 ## `storage.json5`
 
@@ -594,11 +596,11 @@ the highest voxel that does. It's a byte `0` and one height for a chunk with
 the same height in every column, or a byte `1` and 256 heights, `x` fastest.
 Saved chunks with no leaf here stop the sky nowhere. Format 1 had no leaves.
 
-### Chunk blob, format 9
+### Chunk blob, format 10
 
 | Bytes | Field |
 |---|---|
-| 1 | Format: `9` |
+| 1 | Format: `10` |
 | rest | The payload below, zlib-compressed |
 
 The payload uses unsigned LEB128 varints (seven bits a byte, lowest first, the
@@ -630,6 +632,9 @@ varint  S, the number of scheduled ticks
 S ×     varint voxel index, then varint the world tick it's due at
 varint  S, the number of entities saved with the chunk
 S ×     string kind (`item`), then value: its data
+varint  D, the number of voxels whose block is damaged
+D ×     varint voxel index, then varint damage of the block or its low
+        half, then of its high half (0 to 65534)
 ```
 
 Strings are a varint length in bytes, then UTF-8.
@@ -649,6 +654,12 @@ thousandths of a block), and for a worn tool `wear` (as in a player's
 file). One that can't be read, or whose item no mod
 defines, is dropped with a warning. Entities of a kind nothing reads
 are kept and saved again as they were.
+
+**Damage** is what hits have taken off a block and nobody has mended (see
+"Mining" in `docs/modding.md`): a share of its hardness, of 65535, which
+would break it, so it holds if a mod changes how hard the block is. Entries
+are in increasing index order. One in a voxel whose block no mod defines
+any more goes with it. Format 10 added it.
 
 A **block entity** is data a voxel keeps beyond its block state (see
 `docs/modding.md`). Entries are in increasing index order. Each has

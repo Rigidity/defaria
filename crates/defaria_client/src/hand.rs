@@ -14,8 +14,9 @@
 //! the light where the eyes are, and at least by the light the held item
 //! gives off, so a torch in hand lights the hand in a cave.
 //!
-//! Mining swings it, over and over while the button's held, and using
-//! (right click) swings it once. The rest pose and the swing are
+//! Mining swings it, once a hit: over and over while the button's held,
+//! and once a click, each swing as long as the time between hits
+//! (`mining::interval`). Using (right click) swings it once. The rest pose and the swing are
 //! [`POSE`]'s, to retune together.
 
 pub mod mesh;
@@ -34,7 +35,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar, item_light},
     inventory::Inventory,
     light::{ChunkLight, Light, SKY, SkyLight},
-    mining::Mining,
+    mining::{Mining, interval},
     player::LocalPlayer,
     use_action::HoldingUse,
     world::{ChunkCoord, ChunkMap},
@@ -63,7 +64,8 @@ pub struct HandPose {
     pub block_turn: Vec3,
     pub item_offset: Vec3,
     pub item_turn: Vec3,
-    /// How long a swing takes, in seconds.
+    /// How long a swing from using something takes, in seconds. (Mining's
+    /// take as long as the tool's hits.)
     pub swing_seconds: f32,
     /// How far the swing reaches at its deepest, and how far it tips the
     /// hand forward and turns it inward, in radians.
@@ -88,7 +90,7 @@ pub const POSE: HandPose = HandPose {
     block_turn: Vec3::new(0.7, 0.0, 0.0),
     item_offset: Vec3::new(-0.005, 0.0225, -0.0075),
     item_turn: Vec3::new(1.2, -0.15, 0.25),
-    swing_seconds: 0.28,
+    swing_seconds: 0.25,
     swing_reach: Vec3::new(-0.015, 0.0075, -0.0175),
     swing_tip: 0.65,
     swing_twist: 0.3,
@@ -107,7 +109,7 @@ impl Plugin for HandPlugin {
             .add_observer(give_the_view_a_hand)
             .add_systems(
                 Update,
-                ((start_swings, swing).chain(), hold_the_item, light_the_hand),
+                ((swing, start_swings).chain(), hold_the_item, light_the_hand),
             );
     }
 }
@@ -141,6 +143,11 @@ pub struct HeldModel {
 #[reflect(Component)]
 pub struct Swing {
     pub elapsed: Option<f32>,
+    /// How long the current one takes, in seconds.
+    pub seconds: f32,
+    /// How far past its end the last one was when it ended, this frame:
+    /// the next starts from there, so swings keep time with the hits.
+    pub over: f32,
     /// Whether the use button was held last frame, to swing as it's
     /// pressed.
     pub using: bool,
@@ -226,21 +233,49 @@ pub fn swung(t: f32) -> Transform {
 }
 
 /// Starts a swing when the local player mines (one after another while
-/// the button's held) or presses the use button.
+/// the button's held, and one for a click made during the last) or presses
+/// the use button.
 fn start_swings(
-    players: Query<(&Mining, Option<&HoldingUse>), With<LocalPlayer>>,
-    mut hands: Query<&mut Swing, With<Hand>>,
+    content: Res<Content>,
+    mut players: Query<
+        (
+            &mut Mining,
+            Option<&HoldingUse>,
+            Option<(&Hotbar, &ActiveSlot)>,
+            Option<&Inventory>,
+            Option<&GameMode>,
+        ),
+        With<LocalPlayer>,
+    >,
+    mut hands: Query<(&mut Swing, &mut Transform), With<Hand>>,
 ) {
-    let Some((mining, using)) = players.iter().next() else {
+    let Some((mut mining, using, hotbar, inventory, mode)) = players.iter_mut().next() else {
         return;
     };
     let using = using.is_some_and(|using| using.0);
-    for mut swing in &mut hands {
+    for (mut swing, mut transform) in &mut hands {
         let pressed = using && !swing.using;
         swing.using = using;
-        if swing.elapsed.is_none() && (mining.holding || pressed) {
-            swing.elapsed = Some(0.0);
+        if swing.elapsed.is_some() {
+            continue;
         }
+        let mines = mining.holding || mining.pressed;
+        if mines {
+            let mode = mode.copied().unwrap_or_default();
+            let item =
+                hotbar.and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, mode));
+            swing.seconds = interval(&content, item, mode.is_creative());
+            // The server counts the hits; this only says one's been swung.
+            mining.pressed = false;
+        } else if pressed {
+            swing.seconds = POSE.swing_seconds;
+        } else {
+            swing.over = 0.0;
+            continue;
+        }
+        let elapsed = std::mem::take(&mut swing.over).min(swing.seconds * 0.5);
+        swing.elapsed = Some(elapsed);
+        *transform = swung(elapsed / swing.seconds);
     }
 }
 
@@ -251,13 +286,13 @@ fn swing(time: Res<Time>, mut hands: Query<(&mut Swing, &mut Transform), With<Ha
             continue;
         };
         let elapsed = elapsed + time.delta_secs();
-        let t = elapsed / POSE.swing_seconds;
-        if t >= 1.0 {
+        if elapsed >= swing.seconds {
+            swing.over = elapsed - swing.seconds;
             swing.elapsed = None;
             *transform = rest_transform();
         } else {
             swing.elapsed = Some(elapsed);
-            *transform = swung(t);
+            *transform = swung(elapsed / swing.seconds);
         }
     }
 }
@@ -526,35 +561,58 @@ mod tests {
         assert_eq!(held(&mut app), (None, Visibility::Hidden));
     }
 
-    /// Holding the mine button swings the hand over and over; a press of
-    /// the use button swings it once; at rest it's at its rest pose.
+    /// Holding the mine button swings the hand once a hit, over and over; a
+    /// click swings it once, even one made during a swing; a press of the
+    /// use button swings it once; at rest it's at its rest pose.
     #[test]
     fn mining_and_using_swing_the_hand() {
         let (mut app, player) = app();
+        app.world_mut()
+            .entity_mut(player)
+            .insert((GameMode::Survival, Inventory::new()));
         assert_eq!(swing(&mut app).elapsed, None);
-        app.world_mut().get_mut::<Mining>(player).unwrap().holding = true;
-        let frames = (POSE.swing_seconds / 0.1).ceil() as usize;
-        let mut starts = 0;
-        for _ in 0..frames * 3 {
-            app.update();
-            if swing(&mut app).elapsed == Some(0.1) {
-                starts += 1;
-            }
-        }
-        assert!(starts >= 2, "swings again while held: {starts}");
-        app.world_mut().get_mut::<Mining>(player).unwrap().holding = false;
-        for _ in 0..frames + 1 {
-            app.update();
-        }
+        let hold = |app: &mut App, holding| {
+            app.world_mut()
+                .get_mut::<Mining>(player)
+                .unwrap()
+                .hold(holding);
+        };
+        // The swings begun in this many frames, a tenth of a second each.
+        let starts = |app: &mut App, frames: usize| {
+            let mut before = swing(app).elapsed;
+            (0..frames)
+                .filter(|_| {
+                    app.update();
+                    let now = swing(app).elapsed;
+                    let started = now.is_some_and(|now| before.is_none_or(|before| now < before));
+                    before = now;
+                    started
+                })
+                .count()
+        };
+        hold(&mut app, true);
+        // Two seconds of hits a quarter second apart, though frames don't
+        // divide it.
+        assert_eq!(starts(&mut app, 20), 8);
+        hold(&mut app, false);
+        assert_eq!(starts(&mut app, 10), 0);
         assert_eq!(swing(&mut app).elapsed, None);
         let mut hands = app.world_mut().query_filtered::<&Transform, With<Hand>>();
         assert_eq!(*hands.single(app.world()).unwrap(), rest_transform());
+        // Two clicks, the second during the first's swing.
+        let mut swings = 0;
+        for _ in 0..2 {
+            hold(&mut app, true);
+            swings += starts(&mut app, 1);
+            hold(&mut app, false);
+        }
+        assert_eq!((swings, starts(&mut app, 10)), (1, 1));
 
         // Using: one swing, not more while it's held.
         app.world_mut().entity_mut(player).insert(HoldingUse(true));
         app.update();
         assert!(swing(&mut app).elapsed.is_some());
-        for _ in 0..frames * 2 {
+        for _ in 0..10 {
             app.update();
         }
         assert_eq!(swing(&mut app).elapsed, None, "held, not pressed again");
