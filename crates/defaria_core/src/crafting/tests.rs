@@ -337,7 +337,7 @@ fn the_base_games_machines_are_made_from_ingots() {
             item(&content, "defaria:stick", &[("wood", "defaria:oak")]),
             2,
         ),
-        (one("defaria:stone"), 2),
+        (one("defaria:loose_stone"), 4),
         (one("defaria:lamp"), 1),
     ]);
     for id in [

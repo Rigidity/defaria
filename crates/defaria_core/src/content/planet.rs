@@ -82,7 +82,8 @@ pub struct Planet {
     pub weather: Option<Climate>,
     pub ground: Ground,
     pub sea: Sea,
-    pub cover: Option<Cover>,
+    /// Its `surface` placements, in the order it lists them.
+    pub covers: Vec<Cover>,
     pub shape: Shape,
     pub trees: Option<Trees>,
     pub structures: Option<Structures>,
@@ -255,10 +256,14 @@ pub struct Sea {
     pub area: u64,
 }
 
-/// What grows here and there on the top of the ground.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What grows or lies here and there on the ground.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cover {
     pub block: BlockState,
+    /// The ground blocks it stands on, by its `support`: of the planet's
+    /// and its biomes' tops, shores and rock. Only tops for a block that
+    /// has none, and would stand on anything.
+    pub on: Vec<BlockState>,
     /// How many columns in a thousand it grows on.
     pub per_thousand: u64,
     /// Only in this of the planet's biomes, if it's a biome's.
@@ -565,7 +570,7 @@ pub fn bake_planet(
     }
     let shape = bake_shape(&def.shape)?;
     let Features {
-        cover,
+        mut covers,
         trees,
         structures,
         veins,
@@ -585,12 +590,23 @@ pub fn bake_planet(
         .transpose()
         .map_err(|error| format!("`cracks`: {error}"))?;
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
-    let biomes = def
+    let mut biomes = def
         .biomes
         .as_ref()
         .map(|biomes| planet_biomes(biomes, ground, namespace, content))
         .transpose()
         .map_err(|error| format!("`biomes`: {error}"))?;
+    let mut grounds = vec![ground];
+    grounds.extend(
+        biomes
+            .iter()
+            .flat_map(|b| &b.list)
+            .map(|biome| biome.ground),
+    );
+    let own = biomes.iter_mut().flat_map(|biomes| &mut biomes.list);
+    for cover in (covers.iter_mut()).chain(own.flat_map(|biome| &mut biome.features.covers)) {
+        cover.on = stood_on(cover.block, &grounds, content);
+    }
     let music = (def.music.as_ref())
         .map(|music| bake_music(music, namespace, content))
         .transpose()?;
@@ -645,7 +661,7 @@ pub fn bake_planet(
                 area => area,
             },
         },
-        cover,
+        covers,
         shape,
         trees,
         structures,
@@ -764,7 +780,7 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
 fn only_in(features: &Features, biome: u8) -> Features {
     let mut features = features.clone();
     let biome = Some(biome);
-    if let Some(cover) = &mut features.cover {
+    for cover in &mut features.covers {
         cover.biome = biome;
     }
     if let Some(trees) = &mut features.trees {
@@ -932,7 +948,8 @@ fn bake_pools(
 /// What a planet's or a biome's `features` place, baked.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Features {
-    pub cover: Option<Cover>,
+    /// Its `surface` placements, in the order it lists them.
+    pub covers: Vec<Cover>,
     pub trees: Option<Trees>,
     pub structures: Option<Structures>,
     /// Its `depth` placements, in the order it lists them.
@@ -949,7 +966,8 @@ fn bake_features(
     namespace: &str,
     content: &Content,
 ) -> Result<Features, String> {
-    let (mut cover, mut trees, mut structures) = (None, None, None);
+    let (mut trees, mut structures) = (None, None);
+    let mut covers = Vec::new();
     let mut veins = Vec::new();
     let mut pools = Vec::new();
     let mut rocks = Vec::new();
@@ -957,12 +975,7 @@ fn bake_features(
         let at = |error: String| format!("`features` {}: {error}", i + 1);
         match &placed.placement {
             PlacementDef::Surface(surface) => {
-                if cover.is_some() {
-                    return Err(at(
-                        "the generator places one `surface` feature for now".into()
-                    ));
-                }
-                cover = Some(bake_cover(&placed.feature, surface, namespace, content).map_err(at)?);
+                covers.push(bake_cover(&placed.feature, surface, namespace, content).map_err(at)?);
             }
             PlacementDef::Cells(cells) => {
                 if trees.is_some() {
@@ -1013,7 +1026,7 @@ fn bake_features(
         }
     }
     Ok(Features {
-        cover,
+        covers,
         trees,
         structures,
         veins,
@@ -1336,9 +1349,27 @@ fn bake_cover(
     };
     Ok(Cover {
         block,
+        // The planet's grounds aren't known yet.
+        on: Vec::new(),
         per_thousand: (def.chance * 1000.0).round() as u64,
         biome: None,
     })
+}
+
+/// Which blocks of `grounds` the cover `block` stands on (see
+/// [`Cover::on`]).
+fn stood_on(block: BlockState, grounds: &[Ground], content: &Content) -> Vec<BlockState> {
+    let supported = content.block_of(block).support.is_some();
+    let mut on: Vec<BlockState> = (grounds.iter())
+        .flat_map(|ground| match supported {
+            true => vec![ground.top, ground.shore, ground.rock],
+            false => vec![ground.top],
+        })
+        .filter(|&ground| content.supports(block, ground))
+        .collect();
+    on.sort_unstable();
+    on.dedup();
+    on
 }
 
 fn bake_trees(
@@ -1583,7 +1614,7 @@ mod tests {
         assert_eq!(planet.ground.top, grass());
         assert_eq!(planet.ground.rock, block("stone"));
         assert_eq!(planet.sea.fluid, block("water"));
-        assert_eq!(planet.cover.unwrap().per_thousand, 80);
+        assert_eq!(planet.covers[0].per_thousand, 80);
         assert_eq!(planet.sky.day, Some(1200 * 20));
         assert_eq!(planet.sky.start_ticks(), 600 * 20, "noon");
         let trees = planet.trees.as_ref().unwrap();
@@ -2202,11 +2233,6 @@ mod tests {
                 "`features` 1: `placement.chance` of 1.5: it's 0 to 1",
             ),
             (
-                "    { feature",
-                r#""fixture:tuft", placement: { type: "surface", chance: 0.5 } }, { feature: "fixture:tuft", placement: { type: "surface", chance: 0.5 } }"#,
-                "`features` 2: the generator places one `surface` feature for now",
-            ),
-            (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
                 "unknown field `form`, expected one of `feature`, `from`, `to` at line 94 column 35",
@@ -2481,11 +2507,11 @@ mod tests {
         let varied = (content.planets.iter())
             .find(|p| p.id == "fixture:varied")
             .unwrap();
-        assert!(varied.cover.is_none() && varied.trees.is_none());
+        assert!(varied.covers.is_empty() && varied.trees.is_none());
         let list = &varied.biomes.as_ref().unwrap().list;
         let desert = &list[1].features;
-        assert_eq!(desert.cover.unwrap().block, block("dead_bush"));
-        assert_eq!(desert.cover.unwrap().biome, Some(1));
+        assert_eq!(desert.covers[0].block, block("dead_bush"));
+        assert_eq!(desert.covers[0].biome, Some(1));
         assert!(desert.trees.is_none());
         assert_eq!(desert.veins[0].biome, Some(1));
         let wetlands = list[3].features.trees.as_ref().unwrap();

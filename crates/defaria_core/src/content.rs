@@ -1974,6 +1974,69 @@ mod tests {
         assert!(content.kit().is_none());
     }
 
+    /// With nothing but bare hands, a new player of the base game can get a
+    /// rock pickaxe, axe and shovel from what the land has, by hand alone;
+    /// and with those, a furnace and every metal's tools.
+    #[test]
+    fn a_new_player_can_make_their_first_tools() {
+        use crate::{game_mode::item_for_block, mining::hit_rule};
+        let content = Content::load(MODS_DIR);
+        let planet = content.planet().unwrap();
+        let biomes = &planet.biomes.as_ref().unwrap().list;
+        // What the land's made of, and what's on and in it.
+        let mut land = vec![planet.ground.top, planet.ground.soil, planet.ground.rock];
+        land.extend(planet.covers.iter().map(|cover| cover.block));
+        land.extend(planet.veins.iter().map(|veins| veins.vein.block));
+        let trees = biomes.iter().flat_map(|biome| &biome.features.trees);
+        for grow in trees.flat_map(|trees| &trees.grow) {
+            land.extend([grow.tree.log, grow.tree.leaves]);
+        }
+        let recipes = |tag: &str| content.recipes_of(&[tag.to_owned()]).collect::<Vec<_>>();
+        let mut have = std::collections::BTreeSet::new();
+        loop {
+            let before = have.len();
+            for &block in &land {
+                let mut held = std::iter::once(None).chain(have.iter().copied().map(Some));
+                if !held.any(|item| hit_rule(&content, block, item).is_ok()) {
+                    continue;
+                }
+                match &content.state(block).drops {
+                    Some(drops) => have.extend(drops.iter().map(|drop| drop.item)),
+                    None => have.extend(item_for_block(&content, block)),
+                }
+            }
+            let furnace = content.default_item("defaria:furnace").unwrap();
+            let smelts = have.contains(&furnace);
+            for recipe in (recipes("hand").into_iter())
+                .chain(recipes("smelting").into_iter().filter(|_| smelts))
+                .filter(|recipe| recipe.repair.is_none())
+            {
+                let has = |input: &RecipeInput| match input {
+                    RecipeInput::Item { items, .. } => items.iter().any(|i| have.contains(i)),
+                    _ => true,
+                };
+                if recipe.inputs.iter().all(has) {
+                    have.extend(recipe.item_outputs().map(|output| output.item));
+                }
+            }
+            if have.len() == before {
+                break;
+            }
+        }
+        for kind in ["pickaxe", "axe", "shovel"] {
+            for head in ["stone", "copper", "iron", "gold"] {
+                let id = format!("defaria:{kind}");
+                let head = format!("defaria:{head}");
+                let tool = content
+                    .item(&id)
+                    .unwrap()
+                    .state(&[("head", &head)])
+                    .unwrap();
+                assert!(have.contains(&tool), "no {head} {kind}");
+            }
+        }
+    }
+
     /// Every block of the base game needs the tool its material says: wood
     /// an axe, soil a shovel, rock, ore and metal a pickaxe, and what's cut
     /// from one the same. Only what's weak, listed here, breaks by hand.

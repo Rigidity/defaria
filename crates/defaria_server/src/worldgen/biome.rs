@@ -410,7 +410,7 @@ mod tests {
         let mut seen = [0; 4];
         for (x, z) in columns(4000, 7) {
             let column = terrain.column_at(x, z);
-            if let Some(cover) = column.cover {
+            if let Some(cover) = column.cover.top {
                 assert_eq!(Some(cover), expected[column.biome as usize], "({x}, {z})");
                 seen[column.biome as usize] += 1;
             }
@@ -447,7 +447,7 @@ mod tests {
         let old = Terrain::with_generator(seed(), since - 1, varied());
         assert!(old.trees(IVec2::splat(-800), IVec2::splat(800)).is_empty());
         for (x, z) in columns(2000, 31) {
-            assert_eq!(old.column_at(x, z).cover, None);
+            assert_eq!(old.column_at(x, z).cover.top, None);
         }
         assert!(old.lodes.veins().iter().all(|v| v.biome.is_none()));
     }
