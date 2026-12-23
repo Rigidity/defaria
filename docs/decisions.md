@@ -785,56 +785,25 @@ unloaded chunks can count on it rather than a clock of its own.
 time of day, when there's art for the sun and moon, or with the second
 planet.
 
-## One planet, the last loaded, built by a fixed recipe (2026-11-29)
+## A planet's land is built in the generator's fixed steps (2026-11-29)
 
-**Context.** Planets are content (`planets/`): each says what its
-ground and seas are made of, the noises and curves that shape its land,
-where its trees grow and which (trees are `features/`), and its sky.
-The game is meant to have several, reached by ship.
+**Decision.** A planet (`planets/`) says what its land is made of and the
+numbers and curves that shape it, and the generator in Rust decides which
+steps there are and their order. The noises' seeds (the world's, mixed
+with fixed constants) stay in Rust, and so does where new players start
+(`player::START_POSITION`).
 
-**Decision.** There's one world, on the last planet loaded, so a mod's
-replaces the base game's; nothing travels between planets yet. The
-planet fills fixed roles that the generator in Rust puts together: a
-heightmap from continentalness, erosion, peaks and hills through their
-curves, layered top, soil and rock, a shore and a sea below a level, one
-cover block on the top, and trees on the top in cells. The planet's
-numbers are the generator's old constants, so the terrain is unchanged.
-The noises' seeds (the world's, mixed with fixed constants) and how
-they're stretched stay in Rust, and the clearing is around the engine's
-start position.
+**What's wrong with it.** A planet can't leave out its sea, vary the rock
+under its land from place to place or say where players start. A
+placement's `clearing` and the land's `calm` are around `x` and `z` 0,
+which isn't where players start; only the trees' is.
 
-**What's wrong with it.** Which planet a world is on comes from load
-order, not from the world. A planet can only vary the recipe's numbers
-and blocks, not its steps: no caves, no 3D terrain (the far planet in
-the design is 3D), no planet without a sea, no
-features but trees, and trees only on the top. Within a biome, which
-tree grows where is still a noise and the height. A planet's sky is
-flat colours through its day (see the day and night entry); the space
-above isn't per planet.
+**What should replace it.** Steps the planet lists, generalised from the
+second planet's needs rather than ahead of them, and a start the planet
+names, which every clearing is around.
 
-**What should replace it.** A world (and later a ship's destination)
-names its planet. Biomes within a planet, each with its own blocks,
-cover and features. A generator that composes steps the planet lists
-(heightmap or density, carvers, feature placement), generalised from
-the second planet's needs rather than ahead of them.
-
-**When to revisit.** With the second planet, with biomes, or when a
-planet needs a step the recipe doesn't have.
-
-## Crack images are the first mod's that has any (2026-11-29)
-
-**Decision.** A mod names its crack images in `mod.json5` (`cracks`);
-the first mod loaded that names any is the one whose show, and the
-mining time is split evenly between its images.
-
-**What's wrong with it.** A player can't pick between mods' cracks,
-and a mod loaded later can't replace the base game's.
-
-**What should replace it.** Every mod's cracks offered as options, and
-the player's choice in their settings.
-
-**When to revisit.** When a second mod has cracks, or with a settings
-screen for looks.
+**When to revisit.** With the second planet, or when a planet needs a
+step the generator doesn't have.
 
 ## Hot reloading mods restarts the world (2026-11-29)
 
@@ -4815,26 +4784,24 @@ reads the cursor.
 
 **When to revisit.** With the first pause or settings menu.
 
-## Crack images are fixed files in the base mod (2026-11-25)
+## Cracks are drawn apart from the block's own texture (2026-11-25)
 
-**Decision.** `cracks` loads its ten stages from
-`mods/defaria/images/cracks/stage_<n>.png` by path, and draws them with
-Bevy's `StandardMaterial` (unlit, multiply blending) on a mesh of the
-mined block's faces, not through the block texture array or the voxel
-shader.
+**Decision.** A planet names its crack images (`cracks/`), and `cracks`
+draws them with Bevy's `StandardMaterial` (unlit, multiply blending) on a
+mesh of the mined block's faces, not through the block texture array or
+the voxel shader.
 
-**What's wrong with it.** Mods can't replace or add crack images, or give
-a block its own cracks, and the overlay doesn't share the block texture's
-filtering: its 16×16 images are sampled nearest with no mips, so far away
-or at a grazing angle the cracks shimmer where the block under them
-doesn't.
+**What's wrong with it.** A block can't have its own cracks, and the
+overlay doesn't share the block texture's filtering: its 16×16 images are
+sampled nearest with no mips, so far away or at a grazing angle the cracks
+shimmer where the block under them doesn't.
 
-**What should replace it.** Crack stages as a texture kind in the mod
-format, built into the block texture array (or an array of their own with
-mips), drawn by the voxel material's shader over the block's own layers.
+**What should replace it.** Cracks built into the block texture array (or
+an array of their own with mips), drawn by the voxel material's shader
+over the block's own layers.
 
-**When to revisit.** When mods add mining effects, or if the shimmer shows
-in play.
+**When to revisit.** When a block needs cracks of its own, or if the
+shimmer shows in play.
 
 ## Plants say what they stand on in data; losing support drops nothing, and loading checks nothing (2026-11-26)
 
@@ -4938,23 +4905,6 @@ by the neighbours' states.
 **When to revisit.** When a block needs a neighbour-dependent shape for
 light or culling, a rule needs more than the six blocks touching it, or
 meshing, physics or crosshair times show the rules.
-
-## One kit, the last loaded (2026-11-28)
-
-**Decision.** What a new player starts with (`kits/`) is mod data, so
-the engine names no item. New players get the last kit loaded, so a
-mod's replaces the base game's. (What the world is made of was a
-`terrains/` file chosen the same way; planets replaced it, above.)
-
-**What's wrong with it.** A world can only have one kit, chosen by load
-order rather than by the world; two mods with a kit can't both be
-played, and nothing says which won.
-
-**What should replace it.** A kit per planet or per world, picked when
-the world is made.
-
-**When to revisit.** When a mod wants its own start beside the base
-game's.
 
 ## A `#tag` recipe input is named after its items, not its tag
 

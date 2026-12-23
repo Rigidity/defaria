@@ -4,7 +4,7 @@
 //! `docs/modding.md`). The generator is the server's `worldgen`; the
 //! client draws the sky.
 //!
-//! There's one world, on one planet, for now: the last one loaded
+//! A world names the planet it's on, the first one loaded until it does
 //! ([`Content::planet`]).
 
 use bevy::prelude::*;
