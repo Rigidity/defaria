@@ -1,9 +1,10 @@
 //! Things the server shows clients happening at a place, which change
 //! nothing but how the world looks and sounds: a block broken, a block
-//! placed, a mod's particle effect (a reaction's steam), a sound. The server writes a [`BlockEffect`] where gameplay does
-//! the thing, and sends it to the clients that have its chunk
-//! ([`ServerMessage::BlockEffect`](crate::net::ServerMessage::BlockEffect));
-//! each client shows it (`defaria_client::particles`).
+//! placed ([`BlockEffect`]), a mod's particle effect (a reaction's steam,
+//! [`ParticlesAt`]), a sound ([`SoundAt`]). The server writes one where
+//! gameplay does the thing, and sends it to the clients that have its
+//! chunk; each client shows it (`defaria_client::particles`) or plays it
+//! (`defaria_client::sound`).
 
 use bevy::prelude::*;
 
