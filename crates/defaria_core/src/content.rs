@@ -2212,10 +2212,9 @@ mod tests {
         );
     }
 
-    /// Pickaxes, axes, shovels and knives take a rock head as well as a
-    /// metal one, drawn as knapped stone; swords and wrenches stay metal.
-    /// Sticks come in every wood. Names, hardness and weight come from the
-    /// materials.
+    /// The base game's drill does a pickaxe's and a shovel's work: slower
+    /// than its bit's pickaxe cold, faster hot, and lasting longer. Every
+    /// pair of metals can be made.
     #[test]
     fn the_base_games_drill() {
         let content = Content::load(MODS_DIR);
@@ -2257,6 +2256,10 @@ mod tests {
         }
     }
 
+    /// Pickaxes, axes, shovels and knives take a rock head as well as a
+    /// metal one, drawn as knapped stone; swords and wrenches stay metal.
+    /// Sticks come in every wood. Names, hardness and weight come from the
+    /// materials.
     #[test]
     fn tools_take_rock_heads_and_sticks_any_wood() {
         let content = fixture();

@@ -23,6 +23,12 @@ use crate::{
     mining::interval,
 };
 
+/// How long after a hit is over the tool starts to cool, in seconds. Hits
+/// land on frames, so the next is often a little late: without this a tool
+/// would cool between them, the more the slower the frames, and some never
+/// overheat.
+pub const SETTLE: f32 = 0.1;
+
 /// The heat a tool overheats at.
 const OVERHEATED: f32 = 1.0;
 
@@ -34,7 +40,8 @@ pub struct ToolHeat {
     pub heat: f32,
     /// Seconds it still vents for, having overheated.
     pub venting: f32,
-    /// Seconds the last hit still keeps it working, when it doesn't cool.
+    /// Seconds until it starts to cool, unless it hits again: what its last
+    /// hit took, and [`SETTLE`].
     pub working: f32,
 }
 
@@ -76,7 +83,7 @@ impl ToolHeat {
     }
 
     fn is_cold(&self) -> bool {
-        self.heat <= 0.0 && self.venting <= 0.0 && self.working <= 0.0
+        self.heat <= 0.0 && self.venting <= 0.0
     }
 }
 
@@ -106,7 +113,7 @@ impl ToolHeats {
         let stats = content.tool(item)?.heat?;
         let mut heat = self.of(item);
         if heat.venting <= 0.0 {
-            heat.working = seconds;
+            heat.working = seconds + SETTLE;
         }
         heat.add(&stats, stats.heating * seconds);
         self.set(heat);
@@ -210,6 +217,9 @@ mod tests {
             heats.work(&content, borer, 0.1);
             heats.pass(&content, 0.1);
         }
+        assert!(close(heats.of(borer).heat, 0.25), "{heats:?}");
+        // Not at once, then a tenth in each tenth of a second.
+        heats.pass(&content, SETTLE);
         assert!(close(heats.of(borer).heat, 0.25), "{heats:?}");
         heats.pass(&content, 0.2);
         assert!(close(heats.of(borer).heat, 0.05), "{heats:?}");

@@ -254,9 +254,9 @@ fn the_client_and_server_agree_on_a_drills_heat() {
     game.run(0, "hold MouseLeft 120");
     let hot = close(heats(&mut game));
     assert!(hot.heat > 0.3, "{hot:?}");
-    game.run(0, "wait 12");
+    game.run(0, "wait 30");
     assert!(close(heats(&mut game)).heat < hot.heat);
-    game.run(0, "hold MouseLeft 330");
+    game.run(0, "hold MouseLeft 270");
     let vents = close(heats(&mut game));
     assert!(vents.venting > 0.0, "{vents:?}");
     game.run(0, "wait 150");

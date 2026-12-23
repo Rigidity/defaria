@@ -455,3 +455,26 @@ fn the_slot_in_hand_is_agreed_across_planets() {
         assert_eq!(slots.single(world).unwrap().0, 7, "{picks:?}");
     }
 }
+
+/// How hot a player's tools are goes with them, as their client goes on
+/// counting it.
+#[test]
+fn a_hot_tool_is_as_hot_on_the_next_planet() {
+    use defaria_core::tool_heat::ToolHeats;
+    let folder = temp_folder("planets-heat");
+    let mut app = game(&folder);
+    let content = defaria_core::content::fixture();
+    let drill = content.default_item("fixture:drill").unwrap();
+    let here = planet_of_player(&app);
+    let world = world_of(&mut app, &here);
+    let mut players = world.query::<&mut ToolHeats>();
+    let mut heats = players.single_mut(world).unwrap();
+    // Venting for long enough to get there.
+    heats.add(content, drill, 1.0);
+    heats.0[0].venting = 1000.0;
+    go(&mut app, "fixture:masses");
+    let world = world_of(&mut app, "fixture:masses");
+    let mut players = world.query::<&ToolHeats>();
+    let venting = players.single(world).unwrap().of(drill).venting;
+    assert!((900.0..1000.0).contains(&venting), "{venting}");
+}

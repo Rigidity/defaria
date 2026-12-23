@@ -10,7 +10,7 @@ use bevy::prelude::*;
 
 use defaria_core::effect::{BlockEffect, BlockEffectKind};
 use defaria_core::mining::{
-    Aimed, Blocked, FULL_DAMAGE, HitBlocked, Mining, MiningSystems, aim, damage_share, hit_rule,
+    Aimed, Blocked, FULL_DAMAGE, HitBlocked, Mining, MiningSystems, aim, damage_share, hit_damage,
     hit_wear, mend, tool_slot, wear_for,
 };
 
@@ -134,9 +134,10 @@ fn give_the_player_mining(add: On<Add<Player>>, mut commands: Commands) {
 
 /// Aims a hit at the block under the crosshair of each player whose next
 /// one may land, first putting a tool that works in their hand if theirs
-/// doesn't. One whose tool is venting waits until it has. The server does that, not the client, so that hit is judged by
+/// doesn't. The server does that, not the client, so that hit is judged by
 /// the item it's made with, and the client is told
-/// (`server::send_player_state`).
+/// (`server::send_player_state`). A player whose tool is venting hits
+/// nothing until it has.
 fn strike(
     time: Res<Time>,
     content: Res<Content>,
@@ -180,7 +181,7 @@ fn strike(
             let hit = aimed.map(|Aimed { pos, part, state }| {
                 let rule = match creative && !content.is_grave(state) {
                     true => Ok(f32::INFINITY),
-                    false => hit_rule(&content, state, item),
+                    false => hit_damage(&content, state, item, seconds),
                 };
                 IncomingHit {
                     player,

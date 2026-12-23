@@ -867,6 +867,11 @@ const FPS: usize = 60;
 
 /// A drill as the base game's iron one, in a world of its own.
 fn drill_app(items: &[ItemState]) -> (App, ItemState) {
+    drill_app_at(FPS, items)
+}
+
+/// [`drill_app`], at `fps` frames a second.
+fn drill_app_at(fps: usize, items: &[ItemState]) -> (App, ItemState) {
     let content = test_content(&[(
         "items/drill.json5",
         r#"{ texture: "fixture:moss", unique: true, tool: {
@@ -875,7 +880,7 @@ fn drill_app(items: &[ItemState]) -> (App, ItemState) {
              heat: { heating: 0.22, cooling: 0.8, hot: 0.5, speed: 1.9, vent: 2 } } }"#,
     )]);
     let drill = content.default_item("test:drill").unwrap();
-    let mut app = app_with(content, Duration::from_secs_f64(1.0 / FPS as f64));
+    let mut app = app_with(content, Duration::from_secs_f64(1.0 / fps as f64));
     let hotbar: Vec<ItemState> = [drill].into_iter().chain(items.iter().copied()).collect();
     carry(&mut app, &hotbar);
     (app, drill)
@@ -1078,4 +1083,44 @@ fn a_drill_in_creative_never_heats() {
     assert_eq!(run(&mut app, 1, true), [(0, Broken)]);
     run(&mut app, 3 * FPS, true);
     assert_eq!(heat_of(&mut app, drill), (0.0, 0.0));
+}
+
+/// Its heating goes by the work it does, whatever the frame rate: it
+/// overheats in the 4.5 seconds its numbers say, or later only where frames
+/// are too long to land every hit.
+#[test]
+fn a_drill_overheats_at_any_frame_rate() {
+    for fps in [15, 20, 30, 50, 60, 144] {
+        let (mut app, drill) = drill_app_at(fps, &[]);
+        let overheats = (0..10 * fps).find(|_| {
+            set(&mut app, STONE, block("stone"));
+            run(&mut app, 1, true);
+            heat_of(&mut app, drill).1 > 0.0
+        });
+        let took = overheats.expect("it never overheated") as f32 / fps as f32;
+        let most = if fps < 20 { 5.5 } else { 4.8 };
+        assert!((4.3..most).contains(&took), "{took} s at {fps} fps");
+    }
+}
+
+/// What breaks by hand breaks no faster with it, hot or cold.
+#[test]
+fn a_hot_drill_breaks_weak_things_no_faster() {
+    let took = |hot: bool| {
+        let (mut app, drill) = drill_app(&[]);
+        let content = app.world().resource::<Content>().clone();
+        let player = local(&mut app);
+        set(&mut app, STONE, block("glass"));
+        (0..FPS).find(|_| {
+            if hot {
+                let mut heats = app.world_mut().get_mut::<ToolHeats>(player).unwrap();
+                let heat = heats.of(drill).heat;
+                heats.add(&content, drill, 0.7 - heat);
+            }
+            run(&mut app, 1, true);
+            at(&mut app, STONE).is_air()
+        })
+    };
+    let (cold, hot) = (took(false).unwrap(), took(true).unwrap());
+    assert!(hot + 6 >= cold, "{hot} frames hot, {cold} cold");
 }

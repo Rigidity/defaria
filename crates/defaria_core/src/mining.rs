@@ -49,8 +49,8 @@ use crate::{
 pub const HIT_INTERVAL: f32 = 0.25;
 
 /// How much hardness a hit takes off a block that needs no tool, whatever
-/// is in hand; less with a tool that hits more often than a hand, which
-/// breaks it no faster.
+/// is in hand; less for a hit that takes less time than a hand's
+/// ([`hit_damage`]).
 pub const HAND_DAMAGE: f32 = 0.2;
 
 /// How often holding the button breaks the next block in creative, in
@@ -112,18 +112,32 @@ pub fn hit_rule(
     if content.is_grave(state) {
         return Err(Blocked::Never);
     }
-    let tool = held.and_then(|item| content.tool(item));
     let Some(needs) = &content.state(state).tool else {
-        let often = tool.map_or(1.0, |tool| (tool.interval / HIT_INTERVAL).min(1.0));
-        return Ok(HAND_DAMAGE * often);
+        return Ok(HAND_DAMAGE);
     };
-    let tool = tool
+    let tool = (held.and_then(|item| content.tool(item)))
         .filter(|tool| tool.is(&needs.kind))
         .ok_or(Blocked::Kind)?;
     match tool.works(needs) {
         true => Ok(tool.damage),
         false => Err(Blocked::Level),
     }
+}
+
+/// How much a hit that takes `seconds` does, by [`hit_rule`]: with a tool
+/// that hits more often than a hand, less of what a hand does to a block
+/// that needs none, so it breaks no faster.
+pub fn hit_damage(
+    content: &Content,
+    state: BlockState,
+    held: Option<ItemState>,
+    seconds: f32,
+) -> Result<f32, Blocked> {
+    let damage = hit_rule(content, state, held)?;
+    Ok(match content.state(state).tool {
+        Some(_) => damage,
+        None => damage * (seconds / HIT_INTERVAL).min(1.0),
+    })
 }
 
 /// The hotbar slot to switch to for a hit on `state`: the first whose item
@@ -441,9 +455,15 @@ mod tests {
         let content = quick();
         let quick = content.default_item("test:quick").unwrap();
         let leaves = content.default_state("fixture:leaves").unwrap();
-        let each = hit_rule(&content, leaves, Some(quick)).unwrap();
-        let pace = each / interval(&content, Some(quick), false);
-        assert!((pace - HAND_DAMAGE / HIT_INTERVAL).abs() < 1e-5, "{pace}");
+        let hand = HAND_DAMAGE / HIT_INTERVAL;
+        // As often as it hits, and hot.
+        let interval = interval(&content, Some(quick), false);
+        for seconds in [interval, interval / 2.0] {
+            let pace = hit_damage(&content, leaves, Some(quick), seconds).unwrap() / seconds;
+            assert!((pace - hand).abs() < 1e-5, "{pace}");
+        }
+        // One slower than a hand does what a hand does.
+        assert_eq!(hit_damage(&content, leaves, None, 1.0), Ok(HAND_DAMAGE));
     }
 
     /// A tool held to a block, a tenth of a second a hit.
