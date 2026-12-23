@@ -3398,6 +3398,40 @@ Each tree grows in one of its `forms`, picked by `weight` (1 or more,
 (five leaves level with the top) or `spire` (the cross and a leaf on
 it). The trunk takes the place of leaves in its way.
 
+#### Chopping trees
+
+A `tree` gets whole-stem felling and leaf decay even if it uses custom
+blocks. Both terrain and `world.place_feature` record which parts belong
+to the tree. Ordinary placement never joins a tree. Items and recipes
+see the same blocks either way. These optional fields go beside `forms`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `fell_with` | `"axe"` | Tool kind for whole-stem cuts. Set to `""` to disable. Normal mining rules and hit scripts still apply. |
+| `felling_cost` | `0.30` | Extra fraction of a log's hardness for each other log still on the stem, from 0 to 1. |
+| `leaf_decay` | `60` | World ticks (20 per second) for unsupported leaves to fall. Set to 0 to keep them. |
+
+Chop any trunk log in survival to take all remaining logs, even across a
+gap. Four logs take 1.9 times the hardness of one. A fresh multi-log cut
+takes at least two swings. Sneak to cut one at normal speed. Creative,
+an axe too worn to pay for the remaining stem, or a stem reaching an
+unloaded chunk also cuts just one. Logs go to the player as usual. Extra
+drops that won't fit land on the ground.
+
+Cracks stay on the aimed log. Each swing uses the current tool, sneak
+state and remaining damage. Felling spends the wear of the ordinary
+hits it saves on that log, charging the balance for all logs when the
+stem breaks. A swing that hasn't saved an ordinary hit yet costs no
+wear. Hit scripts run on the aimed log, whose damage per ordinary hit
+also prices the other logs. Extra breaks are voxel edits.
+
+Each leaf is held by the closest height of its tree's trunk or one
+level either side. Where crowns overlap, either can support the leaf.
+Once unsupported, leaves drop their usual items in the world, spread
+from a fifth of `leaf_decay` to its full duration. Busy forests can take
+longer. Unloaded support waits for its chunk. Reloading checks the
+remaining leaves again and starts their delay afresh.
+
 ### Veins
 
 A `vein` feature is a cluster of one block in the ground, in place of

@@ -1,0 +1,42 @@
+# Grow an oak over a chunk border, with a neighbouring tree and a
+# player-built post and leaves beside it. Chop the middle in survival.
+mods test-mods
+camera 30.5 49 39 0 2
+settle
+fill 16 45 16 43 45 41 soil[turf=fixture:grass]
+fill 16 46 16 43 60 41 air
+fill 28 46 28 28 46 28 sapling
+fill 35 46 26 35 46 26 sapling
+fill 24 46 28 24 47 28 log
+fill 24 48 28 24 48 28 leaves
+random-ticks 512
+wait 200
+random-ticks 1
+# Trim low foliage so even the shortest form exposes its second log.
+fill 26 47 29 30 47 31 air
+give axe[head=iron] 1
+hotbar 1 axe[head=iron]
+wait 5
+screenshot target/scenarios/tree-felling/standing.png
+wait 1
+camera 28.5 47.56 32.5 0 0
+wait 2
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+hold Digit1 1
+wait 30
+hold MouseLeft 1
+wait 15
+inspect Cracks
+hold MouseLeft 18
+wait 2
+hold KeyC 1
+wait 1
+camera 30.5 49 39 0 2
+wait 6
+screenshot target/scenarios/tree-felling/cut.png
+wait 78
+screenshot target/scenarios/tree-felling/decaying.png
+wait 145
+screenshot target/scenarios/tree-felling/cleared.png

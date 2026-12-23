@@ -262,3 +262,50 @@ fn the_client_and_server_agree_on_a_drills_heat() {
     game.run(0, "wait 150");
     assert_eq!(close(heats(&mut game)).heat, 0.0);
 }
+
+/// A real sapling grows through Luau. The first hit leaves cracks, the
+/// rest take down the trunk. The other tree and placed blocks survive.
+#[test]
+fn felling_a_sapling_tree() {
+    use crate::headless::{run_more, server, test_game};
+    use defaria_core::world::Chunk;
+    let (start, rest) = include_str!("../../../scenarios/tree-felling.txt")
+        .split_once("inspect Cracks")
+        .unwrap();
+    let mut app = test_game(Script::parse(start).unwrap());
+    run_more(&mut app, "");
+    let root = IVec3::new(28, 46, 28);
+    let height = server(&mut app)
+        .run_system_once(move |voxels: Voxels| {
+            let stem = voxels.trees_at(root).next().unwrap();
+            assert_eq!(stem.root, root);
+            assert!(voxels.damage(root + IVec3::Y)[0] > 0);
+            stem.height
+        })
+        .unwrap();
+    run_more(&mut app, rest);
+    for y in 0..height {
+        assert_eq!(
+            voxel(&mut app, root + IVec3::Y * y).0,
+            Some(BlockState::AIR)
+        );
+    }
+    assert_eq!(
+        voxel(&mut app, IVec3::new(35, 46, 26)).0,
+        Some(block("log"))
+    );
+    assert_eq!(
+        voxel(&mut app, IVec3::new(24, 48, 28)).0,
+        Some(block("leaves"))
+    );
+    let world = server(&mut app);
+    assert!(
+        world
+            .query::<&Chunk>()
+            .iter(world)
+            .all(|chunk| chunk.trees.iter().all(|tree| tree.stem.root != root))
+    );
+    let inv = world.query::<&Inventory>().single(world).unwrap();
+    let log = defaria_core::game_mode::item_for_block(fixture(), block("log")).unwrap();
+    assert!(inv.count(log) >= height as u32);
+}
