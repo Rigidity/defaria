@@ -65,7 +65,12 @@ fn app_with(content: Content, step: Duration) -> App {
 
 /// A `kind` of the fixture's tools with a head of `head`.
 fn tool(kind: &str, head: &str) -> ItemState {
-    let item = fixture().item(&format!("fixture:{kind}")).unwrap();
+    tool_in(fixture(), kind, head)
+}
+
+/// [`tool`], in `content`: a test's own blocks move the numbers of items.
+fn tool_in(content: &Content, kind: &str, head: &str) -> ItemState {
+    let item = content.item(&format!("fixture:{kind}")).unwrap();
     item.state(&[("head", &format!("fixture:{head}"))]).unwrap()
 }
 
@@ -846,9 +851,10 @@ fn what_cant_be_mined_isnt() {
              hardness: 0.1, made_of: "fixture:stone", mineable: false }"#,
     )]);
     let bedrock = content.default_state("test:bedrock").unwrap();
+    let pickaxe = tool_in(&content, "pickaxe", "iron");
     let mut app = app_with(content, Duration::from_secs_f32(STEP));
     set(&mut app, STONE, bedrock);
-    hold(&mut app, tool("pickaxe", "iron"));
+    hold(&mut app, pickaxe);
     assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
     let player = local(&mut app);
     app.world_mut()
@@ -872,12 +878,13 @@ fn the_tool_in_hand_decides_some_drops() {
     ]);
     let hive = content.default_state("test:hive").unwrap();
     let honey = content.default_item("test:honey").unwrap();
+    let axe = tool_in(&content, "axe", "iron");
     let mut app = app_with(content, Duration::from_secs_f32(STEP));
     set(&mut app, STONE, hive);
     assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
     assert_eq!(count(&mut app, honey), 0, "by hand");
     set(&mut app, STONE, hive);
-    hold(&mut app, tool("axe", "iron"));
+    hold(&mut app, axe);
     assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
     assert_eq!(count(&mut app, honey), 1, "with an axe");
 }
