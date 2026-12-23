@@ -41,6 +41,16 @@ own tool.
 
   Axes cost 1.5 and shovels 2.5 a hit, as wood and dirt take fewer hits
   than stone. A repair's still half a tool, so mends as many blocks.
+- *A tool that works is switched to.* When what a survival player holds
+  can't damage the block they hit, the server puts the first hotbar slot
+  whose item can in their hand (`tool_slot`, by the same `hit_rule` hits
+  are judged by) and lands the hit with that, held or clicked. It never
+  switches from one that works, nor back. The player's `switch_tools`
+  setting turns it off (`ClientMessage::SwitchTools`). The server
+  switches, not the client, so a hit is never judged by or wears the old
+  item. Both sides now change the slot, so the client counts its changes
+  (`ClientMessage::Hand`) and takes the server's only once the server has
+  had them all (`PlayerState::hand`).
 - *Scripts have the last word* on each hit (`on_hit`, `on_block_hit`),
   between it being aimed (`strike`) and landing (`land_hits`).
 
@@ -49,7 +59,10 @@ own tool.
 shown, and that a hit whose drops don't fit doesn't land.
 
 **What's wrong with it.** Hits are whole, so small differences between
-heads vanish on soft blocks: every metal takes 2 for stone. The hint under
+heads vanish on soft blocks: every metal takes 2 for stone. Switching
+tools goes by what blocks and tools say, not by `on_hit`, so a script that
+lets a hit through (or stops it) isn't considered. The hand shows the new
+tool a round trip late. The hint under
 the crosshair names a tool's kind by its id. A block that changes into
 another by a script or a recipe loses its damage, though it may be the same
 thing to a player. Damaged blocks more than 3 chunks off, or past 512 near

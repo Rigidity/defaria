@@ -1501,6 +1501,13 @@ Hitting a block with what can't damage it makes the sound that
 crosshair. Scripts can change what any hit does: see `on_hit` in
 [scripting.md](scripting.md#hits).
 
+A survival player hitting a block that what they're holding can't damage is
+switched to the first tool in their hotbar, from the left, that can, and
+that hit is made with it. It's the same check of kind and level, so a mod's
+tools work with nothing more to say; it doesn't know what scripts do to
+hits. They aren't switched back after, nor while what they hold does
+damage, however slowly. A player can turn it off on the pause menu.
+
 What damage a block has goes with it: it's gone once the block breaks or
 another takes its place, and stays as the same block's properties change
 (a pipe joining another).

@@ -751,3 +751,112 @@ fn creative_players_break_at_once() {
     assert_eq!(click(&mut app, 1), [(0, Blocked)]);
     assert_eq!(whys(&mut app), [Why::Never]);
 }
+
+/// Puts these in the player's hotbar, from the first slot, one of each
+/// carried, with the first in hand.
+fn carry(app: &mut App, items: &[ItemState]) {
+    let content = app.world().resource::<Content>().clone();
+    let player = local(app);
+    let mut player = app.world_mut().entity_mut(player);
+    let mut hotbar = Hotbar::default();
+    for (slot, &item) in items.iter().enumerate() {
+        hotbar.assign(slot, Some(item));
+        let mut inventory = player.get_mut::<Inventory>().unwrap();
+        inventory.add(&content, ItemStack::one(item));
+    }
+    player.insert((hotbar, ActiveSlot(0)));
+}
+
+fn in_hand(app: &mut App) -> usize {
+    let player = local(app);
+    app.world().get::<ActiveSlot>(player).unwrap().0
+}
+
+/// A hit on what the item in hand can't damage is made with the first in
+/// the hotbar that can, by kind and level, which stays in hand after. One
+/// that can is never switched from, nor on a block that breaks by hand.
+#[test]
+fn a_hit_switches_to_the_first_tool_that_works() {
+    let mut app = app();
+    let (axe, copper) = (tool("axe", "iron"), tool("pickaxe", "copper"));
+    let (stone, iron) = (tool("pickaxe", "stone"), tool("pickaxe", "iron"));
+    // Named in the hotbar, but none carried.
+    carry(&mut app, &[axe, stone, copper, iron]);
+    let player = local(&mut app);
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    assert!(inventory.remove(stone, 1));
+    // Copper's level 0 does for stone, and it's that hit's damage and wear.
+    assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
+    assert_eq!(in_hand(&mut app), 2);
+    assert_eq!(damage(&mut app, STONE), hits_of(1, 0.35, block("stone")));
+    assert_eq!(wear(&mut app), [WEAR_PER_USE]);
+    // It works, so it stays, though iron's better.
+    click(&mut app, EVERY);
+    assert_eq!(in_hand(&mut app), 2);
+    // Not for cobblestone (level 1).
+    set(&mut app, STONE, block("cobblestone"));
+    click(&mut app, EVERY);
+    assert_eq!(in_hand(&mut app), 3);
+    // Glass breaks with anything.
+    set(&mut app, STONE, block("glass"));
+    click(&mut app, EVERY);
+    assert_eq!(in_hand(&mut app), 3);
+    // Nothing for dirt: what's in hand stays, and the hit does nothing.
+    look_at(&mut app, SOIL.as_vec3() + Vec3::splat(0.5));
+    wear(&mut app);
+    assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+    assert_eq!(in_hand(&mut app), 3);
+    assert!(wear(&mut app).is_empty());
+}
+
+/// Holding on from dirt into stone switches without another click, in the
+/// same number of hits as clicking.
+#[test]
+fn holding_switches_as_clicking_does() {
+    let tools = [tool("shovel", "iron"), tool("pickaxe", "iron")];
+    let hits = |held: bool| {
+        let mut app = app();
+        carry(&mut app, &tools);
+        set(&mut app, STONE, block("soil"));
+        set(&mut app, STONE + IVec3::X, block("stone"));
+        let mut hits = Vec::new();
+        for _ in 0..8 {
+            hits.extend(match held {
+                true => run(&mut app, EVERY, true),
+                false => click(&mut app, EVERY),
+            });
+        }
+        assert!(at(&mut app, STONE + IVec3::X).is_air());
+        assert_eq!(in_hand(&mut app), 1);
+        hits.into_iter().map(|(_, kind)| kind).collect::<Vec<_>>()
+    };
+    let held = hits(true);
+    assert_eq!(held, hits(false));
+    assert!(!held.contains(&Blocked), "{held:?}");
+}
+
+/// Not in creative, on a gravestone, or for a player who's turned it off.
+#[test]
+fn a_hit_switches_nothing_when_it_shouldnt() {
+    let tools = [tool("axe", "iron"), tool("pickaxe", "iron")];
+    let slot_after = |block: BlockState, creative: bool, switches: bool| {
+        let mut app = app();
+        carry(&mut app, &tools);
+        set(&mut app, STONE, block);
+        let player = local(&mut app);
+        let mode = match creative {
+            true => GameMode::Creative,
+            false => GameMode::Survival,
+        };
+        app.world_mut()
+            .entity_mut(player)
+            .insert((mode, SwitchTools(switches)));
+        click(&mut app, EVERY);
+        in_hand(&mut app)
+    };
+    let stone = block("stone");
+    assert_eq!(slot_after(stone, false, true), 1);
+    assert_eq!(slot_after(stone, true, true), 0);
+    assert_eq!(slot_after(stone, false, false), 0);
+    assert_eq!(slot_after(fixture().grave().unwrap(), false, true), 0);
+}

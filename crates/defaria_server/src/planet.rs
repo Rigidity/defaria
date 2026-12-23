@@ -19,6 +19,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use crate::{
     far::FarLand,
     inventory::player::{KeepSavedPlayer, LeftPlayers, Saved, saved_player},
+    mining::SwitchTools,
     save::player::{self as file, PlayerFile},
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
 };
@@ -66,10 +67,13 @@ pub struct Departed(pub Vec<Departure>);
 pub struct SaveEverywhere(pub bool);
 
 /// What a client asked one planet's server that it won't ask the next:
-/// the levels of distant land it wants.
+/// the levels of distant land it wants, whether mining switches its tools,
+/// and which of its changes to its hotbar were taken.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Arrival {
     pub far_levels: u8,
+    pub switch_tools: SwitchTools,
+    pub hand: u32,
 }
 
 /// The players arriving from another planet, by id, with what their
@@ -111,16 +115,21 @@ pub fn report(content: &Content) -> String {
 /// from.
 fn arrive(
     mut arrivals: ResMut<Arrivals>,
-    mut players: Query<(Entity, &PlayerId, Option<&mut FarLand>), Added<Connection>>,
+    mut players: Query<
+        (Entity, &PlayerId, &mut Connection, Option<&mut FarLand>),
+        Added<Connection>,
+    >,
     mut commands: Commands,
 ) {
     if arrivals.0.is_empty() {
         return;
     }
-    for (entity, id, far) in &mut players {
+    for (entity, id, mut connection, far) in &mut players {
         let Some(arrival) = arrivals.0.remove(id) else {
             continue;
         };
+        connection.hand = arrival.hand;
+        commands.entity(entity).insert(arrival.switch_tools);
         match far {
             Some(mut far) => *far = FarLand::asking(arrival.far_levels),
             None => {
@@ -159,6 +168,8 @@ fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departure> 
     let in_process = entity.get::<PlayerInputs>()?.in_process();
     let arrival = Arrival {
         far_levels: entity.get::<FarLand>().map_or(0, FarLand::asked),
+        switch_tools: entity.get().copied().unwrap_or_default(),
+        hand: entity.get::<Connection>()?.hand,
     };
     // What the client has of this planet goes: the chunks on the world's
     // stream, the rest on the other, each after what came before it.

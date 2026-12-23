@@ -11,10 +11,13 @@ use crate::{
     crosshair::BlockOutlineSystems,
     fly_camera::FlyCameraSystems,
     input::actions::Actions,
+    net::{ServerConnection, ToServer},
+    settings::PlayerSettings,
     ui::{UiScreen, playing},
 };
 use defaria_core::{
     mining::{Mining, MiningSystems},
+    net::ClientMessage,
     player::LocalPlayer,
     settings::Action,
 };
@@ -24,6 +27,7 @@ pub struct MiningInputPlugin;
 impl Plugin for MiningInputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Armed>()
+            .add_message::<ToServer>()
             // After the camera turns, so the block mined is the one under
             // the crosshair on the frame being drawn. Before the outline,
             // so it's drawn around the next block, not one that just broke.
@@ -40,8 +44,30 @@ impl Plugin for MiningInputPlugin {
                     // cursor finds it still unlocked and arms nothing.
                     arm.before(FlyCameraSystems),
                     hold.after(FlyCameraSystems).before(MiningSystems),
+                    say_whether_to_switch_tools,
                 ),
             );
+    }
+}
+
+/// Tells the server whether mining may switch the player to a tool that
+/// works (the `switch_tools` setting; the server does the switching, see
+/// `defaria_core::mining`), on a new connection and as it changes.
+fn say_whether_to_switch_tools(
+    settings: Option<Res<PlayerSettings>>,
+    connection: Option<Res<ServerConnection>>,
+    mut said: Local<Option<bool>>,
+    mut to_server: MessageWriter<ToServer>,
+) {
+    let (Some(settings), Some(connection)) = (settings, connection) else {
+        return;
+    };
+    let on = Some(settings.0.switch_tools);
+    if connection.is_added() || *said != on {
+        *said = on;
+        to_server.write(ToServer(ClientMessage::SwitchTools(
+            settings.0.switch_tools,
+        )));
     }
 }
 

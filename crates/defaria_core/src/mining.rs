@@ -15,6 +15,9 @@
 //!   mostly made of): only one of that kind and level damages it. What
 //!   can't damage a block does nothing to it ([`Blocked`]). A block that
 //!   needs none breaks by hand, or with anything held.
+//! - A survival player whose item can't damage the block they hit switches
+//!   to the first in their hotbar that can ([`tool_slot`]), unless they've
+//!   turned that off (the `switch_tools` setting).
 //! - Creative players break any block at once, with or without a tool: a
 //!   click breaks the target, and holding on breaks the next every
 //!   [`CREATIVE_REPEAT`].
@@ -32,7 +35,9 @@ use bevy::prelude::*;
 use crate::{
     block_edit::crosshair_target,
     content::{BlockState, Content, ItemState},
-    game_mode::item_for_block,
+    game_mode::{GameMode, item_for_block},
+    hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, held_item},
+    inventory::Inventory,
     use_action::Use,
     world::{Damage, Voxels},
 };
@@ -113,6 +118,25 @@ pub fn hit_rule(
         true => Ok(tool.damage),
         false => Err(Blocked::Level),
     }
+}
+
+/// The hotbar slot to switch to for a hit on `state`: the first whose item
+/// can damage it, if what's in hand can't ([`hit_rule`]) and any can.
+pub fn tool_slot(
+    content: &Content,
+    state: BlockState,
+    hotbar: &Hotbar,
+    active: ActiveSlot,
+    inventory: &Inventory,
+) -> Option<ActiveSlot> {
+    let works = |slot: &ActiveSlot| {
+        let item = held_item(hotbar, *slot, Some(inventory), GameMode::Survival);
+        hit_rule(content, state, item).is_ok()
+    };
+    if works(&active) {
+        return None;
+    }
+    (0..HOTBAR_SLOTS).map(ActiveSlot).find(works)
 }
 
 /// How much a hit on `state` that does any damage wears what's in hand

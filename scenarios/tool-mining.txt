@@ -1,7 +1,8 @@
 # Tools: a wall of the test mods' cobblestone, which needs a pickaxe of
 # level 1. By hand, with an axe and with a copper pickaxe (level 0) a hit
-# does nothing but say what it needs, under the crosshair; a stone
-# pickaxe cracks it and breaks it.
+# does nothing but say what it needs, under the crosshair. With a stone
+# pickaxe in the hotbar too, a hit with the axe switches to it, cracks
+# the block and breaks it.
 # Run: cargo headless scenarios/tool-mining.txt
 mods test-mods                   # the engine's test content
 camera 41.5 102.56 38.5 0 -30    # on the platform, facing the wall
@@ -13,7 +14,6 @@ give pickaxe[head=copper] 1
 give pickaxe[head=stone] 1
 hotbar 1 axe
 hotbar 2 pickaxe[head=copper]
-hotbar 3 pickaxe[head=stone]
 hotbar 9 none                    # a bare hand
 wait 2
 hold MouseLeft 1                 # lock the cursor
@@ -35,9 +35,11 @@ hold MouseLeft 30                # with too low a pickaxe
 inspect Cracks                   # none
 screenshot target/scenarios/tool-mining/2-low-level.png
 wait 1
-hold Digit3 1
+hotbar 3 pickaxe[head=stone]
+wait 1
+hold Digit1 1                    # the axe again
 wait 2
-hold MouseLeft 10                # one hit with a stone pickaxe
+hold MouseLeft 10                # one hit, which switches to the stone pickaxe
 wait 20
 inspect Cracks
 screenshot target/scenarios/tool-mining/3-cracked.png
