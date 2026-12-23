@@ -127,6 +127,8 @@ class Png(unittest.TestCase):
         self.assertEqual(split_layers.predict(4, 0, 4, 2), 2)
         self.assertEqual(split_layers.predict(4, 3, 1, 4), 1)
         self.assertEqual(split_layers.predict(4, 7, 5, 4), 7)
+        self.assertEqual(split_layers.predict(4, 2, 5, 4), 2)
+        self.assertEqual(split_layers.predict(4, 5, 2, 4), 2)
 
     def test_broken_files_are_reported(self):
         with tempfile.TemporaryDirectory() as folder:
