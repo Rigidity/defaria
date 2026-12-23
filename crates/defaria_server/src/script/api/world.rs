@@ -494,10 +494,10 @@ impl Call<'_, '_, '_> {
             ^ (pos.y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
             ^ (pos.z as u64).wrapping_mul(0x1656_67B1_9E37_79F9)
             ^ self.time;
-        let (blocks, trunk) = match feature {
+        let (blocks, stem) = match feature {
             defaria_core::content::Feature::Tree(tree) => {
-                let blocks = crate::worldgen::trees::grow_feature(pos, tree, &mut rng);
-                (blocks, Some(tree.log))
+                let (stem, blocks) = crate::worldgen::trees::grow_feature(pos, tree, &mut rng);
+                (blocks, Some(stem))
             }
             defaria_core::content::Feature::Block(state) => (vec![(pos, *state)], None),
             defaria_core::content::Feature::Structure(_) => {
@@ -541,7 +541,7 @@ impl Call<'_, '_, '_> {
         // feature only into room): never in water, nor through a ceiling.
         let rooted = blocks
             .iter()
-            .filter(|(_, state)| trunk.is_none_or(|log| *state == log))
+            .filter(|(at, _)| stem.as_ref().is_none_or(|stem| stem.is_log(*at)))
             .all(|&(at, _)| room(self.voxels, at));
         if !rooted {
             return Ok(0);
@@ -550,7 +550,18 @@ impl Call<'_, '_, '_> {
         for (at, state) in blocks {
             if room(self.voxels, at) && self.voxels.set(at, state) {
                 self.tables.retain(|(kept, _)| *kept != Kept::Block(at));
+                if let Some(stem) = &stem {
+                    self.voxels.mark_tree(at, stem);
+                }
                 placed += 1;
+            } else if let Some(stem) = &stem
+                && !stem.is_log(at)
+                && self.voxels.trees_at(at).any(|other| !other.is_log(at))
+            {
+                self.voxels.mark_tree(at, stem);
+                if let Some(edited) = self.edited.as_deref_mut() {
+                    edited.write(ChunkEdited { pos: at });
+                }
             }
         }
         Ok(placed)

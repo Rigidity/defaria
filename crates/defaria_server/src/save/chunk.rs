@@ -30,10 +30,10 @@ use bevy::{
 
 use crate::block_entity::{read_text, read_value, write_text, write_value};
 use defaria_core::{
-    block_entity::{BlockEntityData, SavedPart},
+    block_entity::{BlockEntityData, SavedPart, Value},
     content::{BlockState, COMBINED, Content, Direction, FULL_FLUID, State, StateName, split_axis},
     mining::FULL_DAMAGE,
-    world::{CHUNK_VOLUME, Chunk, Damage, SavedEntity, VoxelFluid},
+    world::{CHUNK_VOLUME, Chunk, Damage, SavedEntity, Stem, TreePiece, VoxelFluid},
 };
 
 /// The chunk format this build writes.
@@ -256,8 +256,16 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
         write_varint(&mut payload, index as u64);
         write_varint(&mut payload, due);
     }
-    // Entities saved with it (dropped items).
-    write_varint(&mut payload, chunk.entities().len() as u64);
+    // Tree pieces use the existing named entity records. Older saves
+    // have none, so their player builds are never mistaken for trees.
+    write_varint(
+        &mut payload,
+        (chunk.entities().len() + chunk.trees.len()) as u64,
+    );
+    for piece in &chunk.trees {
+        write_text(&mut payload, "tree");
+        write_value(&mut payload, &save_tree(piece));
+    }
     for entity in chunk.entities() {
         write_text(&mut payload, &entity.kind);
         write_value(&mut payload, &entity.data);
@@ -453,7 +461,13 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
     for _ in 0..entities {
         let kind = read_text(&mut reader)?;
         let data = read_value(&mut reader)?;
-        chunk.push_entity(SavedEntity { kind, data });
+        if kind == "tree" {
+            if let Some(piece) = load_tree(data, &chunk) {
+                chunk.trees.push(piece);
+            }
+        } else {
+            chunk.push_entity(SavedEntity { kind, data });
+        }
     }
     let damaged = reader.length(CHUNK_VOLUME)?;
     for _ in 0..damaged {
@@ -480,6 +494,62 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
         return Err("chunk has trailing bytes".into());
     }
     Ok((chunk, ticks))
+}
+
+fn save_tree(piece: &TreePiece) -> Value {
+    let Stem {
+        feature,
+        root,
+        height,
+    } = &piece.stem;
+    Value::List(vec![
+        Value::Text(feature.clone()),
+        Value::Int(root.x.into()),
+        Value::Int(root.y.into()),
+        Value::Int(root.z.into()),
+        Value::Int((*height).into()),
+        Value::List(piece.parts.iter().map(|&i| Value::Int(i.into())).collect()),
+    ])
+}
+
+fn load_tree(data: Value, chunk: &Chunk) -> Option<TreePiece> {
+    use Value::{Int, List, Text};
+    let List(fields) = data else { return None };
+    let [Text(id), Int(x), Int(y), Int(z), Int(height), List(indices)] = fields.as_slice() else {
+        return None;
+    };
+    let root = IVec3::new(
+        (*x).try_into().ok()?,
+        (*y).try_into().ok()?,
+        (*z).try_into().ok()?,
+    );
+    let height = i32::try_from(*height).ok()?;
+    let margin = 2 * defaria_core::content::MAX_TRUNK;
+    if !(1..=defaria_core::content::MAX_TRUNK).contains(&height)
+        || root.min_element() < i32::MIN + margin
+        || root.max_element() > i32::MAX - margin
+    {
+        return None;
+    }
+    let mut parts = std::collections::BTreeSet::new();
+    for index in indices {
+        let Int(i) = index else { return None };
+        let i = usize::try_from(*i).ok()?;
+        if i >= CHUNK_VOLUME {
+            return None;
+        }
+        if !chunk.get_index(i).is_air() {
+            parts.insert(i as u16);
+        }
+    }
+    (!parts.is_empty()).then(|| TreePiece {
+        stem: Stem {
+            feature: id.clone(),
+            root,
+            height,
+        },
+        parts,
+    })
 }
 
 /// Bits per voxel for a palette of `len` entries: 0 for one entry.

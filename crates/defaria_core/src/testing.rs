@@ -33,6 +33,7 @@ impl Plugin for ChunkMapPlugin {
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
             .add_message::<PropertiesUpdated>()
+            .add_message::<crate::world::StemCut>()
             .add_message::<DamageChanged>();
     }
 }

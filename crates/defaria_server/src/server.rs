@@ -752,7 +752,7 @@ fn send_chunks(
                 connection,
                 ServerMessage::Chunk {
                     coord: ChunkCoord(coord),
-                    chunk: chunk.clone(),
+                    chunk: chunk.for_client(),
                     light: light.clone(),
                     under_the_land: under_the_land == Some(true),
                 },

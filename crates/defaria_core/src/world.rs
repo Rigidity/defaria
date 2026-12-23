@@ -21,8 +21,9 @@ mod voxels;
 #[cfg(any(test, feature = "test-support"))]
 pub use chunk::split_fluid;
 pub use chunk::{
-    CHUNK_SIZE, CHUNK_VOLUME, Chunk, Damage, FLUID_STEPS, SavedEntity, VoxelBlock, VoxelFluid,
-    axis_of, filled, fluid_step, fluid_surface, offsets_within, sticky_step, touching_offsets,
+    CHUNK_SIZE, CHUNK_VOLUME, Chunk, Damage, FLUID_STEPS, SavedEntity, Stem, TreePiece, VoxelBlock,
+    VoxelFluid, axis_of, filled, fluid_step, fluid_surface, offsets_within, sticky_step,
+    touching_offsets,
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;
@@ -54,6 +55,7 @@ impl Plugin for WorldPlugin {
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
             .add_message::<PropertiesUpdated>()
+            .add_message::<StemCut>()
             .add_message::<DamageChanged>()
             .add_systems(
                 Last,
@@ -122,6 +124,10 @@ impl ChunkCoord {
             .map(move |offset| ChunkCoord(self.0 + offset))
     }
 }
+
+/// A natural log was replaced, by any means.
+#[derive(Message, Debug, Clone)]
+pub struct StemCut(pub Stem);
 
 /// A voxel was set to a different block through [`Voxels`].
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]

@@ -23,6 +23,7 @@ pub struct Voxels<'w, 's> {
     /// chunk find it without hashing.
     last: Local<'s, ChunkCache>,
     chunks: Query<'w, 's, &'static mut Chunk>,
+    cuts: MessageWriter<'w, super::StemCut>,
     changes: MessageWriter<'w, VoxelChanged>,
     fluid_changes: MessageWriter<'w, FluidChanged>,
     updates: MessageWriter<'w, PropertiesUpdated>,
@@ -38,6 +39,28 @@ impl Voxels<'_, '_> {
     #[inline]
     fn entity(&self, coord: ChunkCoord) -> Option<Entity> {
         self.map.get_cached(coord, &self.last)
+    }
+
+    pub fn trees(&self, coord: ChunkCoord) -> Option<&[super::TreePiece]> {
+        Some(&self.chunks.get(self.entity(coord)?).ok()?.trees)
+    }
+
+    pub fn trees_at(&self, pos: IVec3) -> impl Iterator<Item = &super::Stem> {
+        let (coord, local) = ChunkCoord::split(pos);
+        let index = Chunk::index_of(local) as u16;
+        self.trees(coord)
+            .into_iter()
+            .flatten()
+            .filter(move |piece| piece.parts.contains(&index))
+            .map(|piece| &piece.stem)
+    }
+
+    /// Records a part grown by a feature, never an ordinary placement.
+    pub fn mark_tree(&mut self, pos: IVec3, stem: &super::Stem) {
+        let (coord, local) = ChunkCoord::split(pos);
+        if let Some(mut chunk) = self.entity(coord).and_then(|e| self.chunks.get_mut(e).ok()) {
+            chunk.bypass_change_detection().mark_tree(local, stem);
+        }
     }
 
     /// The block at a world position; `None` outside the world or in a
@@ -190,6 +213,11 @@ impl Voxels<'_, '_> {
             return true;
         }
         let before = chunk.at(local);
+        for tree in &chunk.trees {
+            if tree.stem.is_log(pos) && tree.parts.contains(&(Chunk::index_of(local) as u16)) {
+                self.cuts.write(super::StemCut(tree.stem.clone()));
+            }
+        }
         let damage = chunk.damage_at(local);
         if damage != [0; 2] {
             let carried = carried_damage(&self.content, chunk.block_at(local), damage, block);
@@ -292,7 +320,7 @@ impl Voxels<'_, '_> {
         if before == state || self.content.is_combined(before) || self.content.is_combined(state) {
             return false;
         }
-        chunk.bypass_change_detection().set_at(local, state);
+        chunk.bypass_change_detection().update_state(local, state);
         let fluid = chunk.fluid_at(local);
         self.touched(pos);
         // What the new state leaves no room for is displaced.

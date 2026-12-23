@@ -510,7 +510,12 @@ mod tests {
     fn trees_show_past_level_one() {
         let (terrain, _) = base();
         // The planet's and its biomes' trees.
-        let leaves: Vec<BlockState> = terrain.blocks.trees.iter().map(|&(_, l)| l).collect();
+        let leaves: Vec<BlockState> = terrain
+            .blocks
+            .trees
+            .iter()
+            .map(|tree| tree.leaves)
+            .collect();
         assert!(!leaves.is_empty());
         for level in 2..=FEATURE_LEVELS {
             let cells = cells_around(&terrain, level);

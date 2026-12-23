@@ -63,6 +63,31 @@ pub struct Chunk {
     /// How damaged each damaged voxel's block is, by voxel index (see
     /// [`Chunk::damage_at`]). Only those that are.
     damage: HashMap<u16, Damage>,
+    /// Server-only membership, including overlaps between crowns.
+    #[serde(skip)]
+    pub trees: Vec<TreePiece>,
+}
+
+/// A tree feature instance. Its trunk is one upright column, even when
+/// the feature uses a sideways-facing log state.
+#[derive(Reflect, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Stem {
+    pub feature: String,
+    pub root: IVec3,
+    pub height: i32,
+}
+
+impl Stem {
+    pub fn is_log(&self, pos: IVec3) -> bool {
+        self.root.xz() == pos.xz() && (0..self.height).contains(&pos.y.saturating_sub(self.root.y))
+    }
+}
+
+/// The surviving parts of one tree in this chunk, by voxel index.
+#[derive(Reflect, Debug, Clone, PartialEq, Eq)]
+pub struct TreePiece {
+    pub stem: Stem,
+    pub parts: std::collections::BTreeSet<u16>,
 }
 
 /// How damaged the block in a voxel is, as a share of
@@ -158,6 +183,18 @@ impl Default for Chunk {
 }
 
 impl Chunk {
+    /// The same fields serde sends over the wire, also for a client in
+    /// this process. Leave server-only records such as crowns behind.
+    pub fn for_client(&self) -> Self {
+        Self {
+            voxels: self.voxels.clone(),
+            fluid: self.fluid.clone(),
+            halves: self.halves.clone(),
+            damage: self.damage.clone(),
+            ..default()
+        }
+    }
+
     /// A chunk with these voxels, in [`Chunk::index_of`] order, and no
     /// fluid. `None` unless there are exactly [`CHUNK_VOLUME`].
     pub fn from_voxels(voxels: Vec<BlockState>) -> Option<Self> {
@@ -169,6 +206,7 @@ impl Chunk {
             entities: Vec::new(),
             halves: HashMap::new(),
             damage: HashMap::new(),
+            trees: Vec::new(),
         })
     }
 
@@ -182,6 +220,7 @@ impl Chunk {
             entities: Vec::new(),
             halves: HashMap::new(),
             damage: HashMap::new(),
+            trees: Vec::new(),
         }
     }
 
@@ -447,10 +486,35 @@ impl Chunk {
         self.voxels.get(Self::index(x, y, z))
     }
 
+    pub fn mark_tree(&mut self, local: IVec3, stem: &Stem) {
+        let index = Self::index_of(local) as u16;
+        if let Some(piece) = self.trees.iter_mut().find(|p| p.stem == *stem) {
+            piece.parts.insert(index);
+        } else {
+            self.trees.push(TreePiece {
+                stem: stem.clone(),
+                parts: [index].into(),
+            });
+        }
+    }
+
+    fn forget_tree(&mut self, index: usize) {
+        self.trees.retain_mut(|tree| {
+            tree.parts.remove(&(index as u16));
+            !tree.parts.is_empty()
+        });
+    }
+
+    /// Changing only a property leaves the same tree part in place.
+    pub(super) fn update_state(&mut self, local: IVec3, state: BlockState) {
+        self.voxels.set(Self::index_of(local), state);
+    }
+
     /// Sets a voxel's block, leaving its fluid alone. Two halves it held
     /// go.
     pub fn set(&mut self, x: usize, y: usize, z: usize, state: BlockState) {
         let index = Self::index(x, y, z);
+        self.forget_tree(index);
         if !self.halves.is_empty() {
             self.halves.remove(&(index as u16));
         }
@@ -504,6 +568,7 @@ impl Chunk {
     pub fn set_halves_at(&mut self, pos: IVec3, state: BlockState, halves: [BlockState; 2]) {
         let index = Self::index_of(pos);
         self.voxels.set(index, state);
+        self.forget_tree(index);
         self.halves.insert(index as u16, halves);
     }
 
