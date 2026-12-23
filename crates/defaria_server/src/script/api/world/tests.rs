@@ -89,17 +89,19 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
                 local root = block.pos + vector.create(0, 9, 0)
                 world.place_feature("test:first", root)
                 world.place_feature("test:second", root + vector.create(2, 0, 0))
+                world.place_feature("test:wet", root + vector.create(-4, 0, 0))
             end
         "#,
         ),
         ("features/first.json5", &tree.replace("LEAF", "test:soft")),
+        ("features/wet.json5", &tree.replace("LEAF", "fixture:water")),
         (
             "features/second.json5",
             &tree.replace("LEAF", "fixture:leaves"),
         ),
         (
             "blocks/soft.json5",
-            r#"{model:"fixture:cube",textures:{all:"fixture:lamp"},replaceable:true}"#,
+            r#"{model:"fixture:cube",textures:{all:"fixture:lamp"},replaceable:true,fluid_room:1}"#,
         ),
         ("blocks/planter.json5", &block.replace("SCRIPT", "planter")),
         ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
@@ -198,9 +200,11 @@ fn growing_through_a_replaceable_leaf_keeps_both_crowns() {
     // The crowns cross into the upper chunk. One cell already holds
     // an identical player-placed leaf.
     let placed = AT + IVec3::new(-1, 12, 0);
+    let wet = AT + IVec3::new(-4, 12, 0);
     app.world_mut()
         .run_system_once(move |mut voxels: Voxels| {
             voxels.set(placed, state("test:soft"));
+            voxels.set(wet, state("test:soft"));
         })
         .unwrap();
     use_at(&mut app, "test:pair");
@@ -208,6 +212,9 @@ fn growing_through_a_replaceable_leaf_keeps_both_crowns() {
         .run_system_once(move |voxels: Voxels| {
             assert_eq!(voxels.get(placed), Some(state("test:soft")));
             assert_eq!(voxels.trees_at(placed).count(), 0);
+            assert_eq!(voxels.get(wet), Some(state("test:soft")));
+            assert!(voxels.get_with_fluid(wet).unwrap().1.is_some());
+            assert_eq!(voxels.trees_at(wet).count(), 0);
             let shared = AT + IVec3::new(1, 12, 0);
             assert_eq!(voxels.get(shared), Some(state("test:soft")));
             assert_eq!(voxels.trees_at(shared).count(), 2);

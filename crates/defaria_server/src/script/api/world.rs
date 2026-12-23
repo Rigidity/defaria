@@ -563,7 +563,11 @@ impl Call<'_, '_, '_> {
                 }
             } else if room(self.voxels, at, state) && self.voxels.set(at, state) {
                 self.tables.retain(|(kept, _)| *kept != Kept::Block(at));
-                if let Some(stem) = &stem {
+                // A fluid fills the voxel, possibly leaving an existing
+                // block in place. Only claim a block we actually put here.
+                if let Some(stem) = &stem
+                    && self.voxels.get(at) == Some(state)
+                {
                     self.voxels.mark_tree(at, stem);
                 }
                 placed += 1;

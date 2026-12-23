@@ -3407,7 +3407,7 @@ see the same blocks either way. These optional fields go beside `forms`.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `fell_with` | `"axe"` | Tool kind for whole-stem cuts. Set to `""` to disable. Normal mining rules and hit scripts still apply. |
+| `fell_with` | `"axe"` | Tool kind for whole-stem cuts. Use a valid tool name other than `"hand"`, or `""` to disable. Normal mining rules and hit scripts still apply. |
 | `felling_cost` | `0.30` | Extra fraction of a log's hardness for each other log still on the stem, from 0 to 1. |
 | `leaf_decay` | `60` | World ticks (20 per second) for unsupported leaves to fall. Set to 0 to keep them. |
 

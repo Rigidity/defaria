@@ -327,6 +327,41 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_leaf_waits_for_the_simulation_to_return() {
+        use crate::{simulation::SimulationPlugin, streaming::ChunkLoader};
+        use defaria_core::streaming::StreamingSettings;
+
+        let mut game = chunk_app(fixture().clone(), Duration::from_millis(20));
+        game.init_resource::<WorldTime>()
+            .init_resource::<StreamingSettings>()
+            .add_plugins((SimulationPlugin, LeafDecayPlugin));
+        let loader = game
+            .world_mut()
+            .spawn((ChunkLoader::default(), GlobalTransform::IDENTITY))
+            .id();
+        game.update();
+        let pos = IVec3::new(7, 2, 6);
+        let mut chunk = Chunk::default();
+        chunk.set_at(pos, block("leaves"));
+        chunk.mark_tree(pos, &stem(7));
+        let entity = insert_chunk(&mut game, IVec3::ZERO, chunk);
+        advance(&mut game, 2);
+        assert_eq!(game.world().resource::<Decay>().leaves.len(), 1);
+        game.world_mut().despawn(loader);
+        advance(&mut game, 80);
+        assert_eq!(
+            game.world().get::<Chunk>(entity).unwrap().at(pos),
+            block("leaves")
+        );
+        assert_eq!(drops(&mut game), 0);
+        game.world_mut()
+            .spawn((ChunkLoader::default(), GlobalTransform::IDENTITY));
+        advance(&mut game, 80);
+        assert!(game.world().get::<Chunk>(entity).unwrap().at(pos).is_air());
+        assert_eq!(drops(&mut game), 1);
+    }
+
+    #[test]
     fn repeated_checks_keep_one_deadline_until_the_chunk_unloads() {
         let mut app = app(fixture().clone());
         let pos = IVec3::new(7, 2, 6);

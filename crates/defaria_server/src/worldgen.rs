@@ -939,7 +939,9 @@ impl Terrain {
                     if let Some(state) = self.blocks.planted(tree.kind, part, there) {
                         chunk.set_at(local, state);
                         chunk.mark_tree(local, &stem);
-                    } else if part == Part::Leaves && self.blocks.is_leaves(there) {
+                    } else if part == Part::Leaves
+                        && chunk.trees_at(local).any(|owner| !owner.is_log(pos))
+                    {
                         // Both crowns support the leaf that won this space.
                         chunk.mark_tree(local, &stem);
                     }
@@ -2620,6 +2622,28 @@ mod tests {
     const FOREST: (IVec2, IVec2) = (IVec2::new(160, 48), IVec2::new(287, 143));
 
     #[test]
+    fn a_tree_with_grass_leaves_does_not_claim_the_ground() {
+        let mut terrain = terrain();
+        let (kind, pos) = terrain
+            .trees(FOREST.0, FOREST.1)
+            .into_iter()
+            .find_map(|tree| {
+                tree.parts
+                    .into_iter()
+                    .find(|&(pos, part)| {
+                        part == Part::Leaves && terrain.ground_voxel(pos) == grass()
+                    })
+                    .map(|(pos, _)| (tree.kind, pos))
+            })
+            .unwrap();
+        terrain.blocks.trees[kind].leaves = grass();
+        let (coord, local) = ChunkCoord::split(pos);
+        let chunk = terrain.chunk(coord);
+        assert_eq!(chunk.at(local), grass());
+        assert_eq!(chunk.trees_at(local).count(), 0);
+    }
+
+    #[test]
     fn a_generated_tree_keeps_its_origin_across_chunks() {
         let terrain = terrain();
         let mut chunks = HashMap::new();
@@ -2629,15 +2653,16 @@ mod tests {
             for (pos, part) in tree.parts {
                 let (coord, local) = ChunkCoord::split(pos);
                 let chunk = chunks.entry(coord).or_insert_with(|| terrain.chunk(coord));
-                let index = Chunk::index_of(local) as u16;
                 if part == Part::Leaves && !terrain.blocks.is_leaves(chunk.at(local)) {
                     continue; // A trunk or the ground won this space.
                 }
-                let owners = || chunk.trees.iter().filter(|p| p.parts.contains(&index));
-                assert!(owners().any(|p| p.stem == owner), "{pos} of {owner:?}");
+                assert!(
+                    chunk.trees_at(local).any(|stem| *stem == owner),
+                    "{pos} of {owner:?}"
+                );
                 if part == Part::Log {
                     split |= coord != ChunkCoord::split(owner.root).0;
-                } else if owners().count() == 1 {
+                } else if chunk.trees_at(local).count() == 1 {
                     single = true;
                 } else {
                     shared = true;

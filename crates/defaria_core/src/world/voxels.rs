@@ -48,12 +48,10 @@ impl Voxels<'_, '_> {
 
     pub fn trees_at(&self, pos: IVec3) -> impl Iterator<Item = &super::Stem> {
         let (coord, local) = ChunkCoord::split(pos);
-        let index = Chunk::index_of(local) as u16;
-        self.trees(coord)
+        self.entity(coord)
+            .and_then(|entity| self.chunks.get(entity).ok())
             .into_iter()
-            .flatten()
-            .filter(move |piece| piece.parts.contains(&index))
-            .map(|piece| &piece.stem)
+            .flat_map(move |chunk| chunk.trees_at(local))
     }
 
     /// Records a part grown by a feature, never an ordinary placement.
@@ -215,10 +213,8 @@ impl Voxels<'_, '_> {
         }
         let before = chunk.at(local);
         if let Some(cuts) = &mut self.cuts {
-            for tree in &chunk.trees {
-                if tree.stem.is_log(pos) && tree.parts.contains(&(Chunk::index_of(local) as u16)) {
-                    cuts.write(super::StemCut(tree.stem.clone()));
-                }
+            for stem in chunk.trees_at(local).filter(|stem| stem.is_log(pos)) {
+                cuts.write(super::StemCut(stem.clone()));
             }
         }
         let damage = chunk.damage_at(local);

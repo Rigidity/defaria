@@ -486,6 +486,14 @@ impl Chunk {
         self.voxels.get(Self::index(x, y, z))
     }
 
+    pub fn trees_at(&self, local: IVec3) -> impl Iterator<Item = &Stem> {
+        let index = Self::index_of(local) as u16;
+        self.trees
+            .iter()
+            .filter(move |piece| piece.parts.contains(&index))
+            .map(|piece| &piece.stem)
+    }
+
     pub fn mark_tree(&mut self, local: IVec3, stem: &Stem) {
         let index = Self::index_of(local) as u16;
         if let Some(piece) = self.trees.iter_mut().find(|p| p.stem == *stem) {

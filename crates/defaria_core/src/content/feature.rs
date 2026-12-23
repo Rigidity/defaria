@@ -376,6 +376,12 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
             })
         })
         .collect::<Result<_, String>>()?;
+    if !def.fell_with.is_empty() {
+        super::check_name(&def.fell_with).map_err(|e| format!("`fell_with` {e}"))?;
+        if def.fell_with == "hand" {
+            return Err("`fell_with` needs a tool kind or an empty string".into());
+        }
+    }
     if !def.felling_cost.is_finite() || !(0.0..=1.0).contains(&def.felling_cost) {
         return Err("`felling_cost` must be between 0 and 1".into());
     }
@@ -441,6 +447,16 @@ mod tests {
             }}"#
         );
         Content::from_mods(test_mods(&[("features/mine.json5", &text)]))
+    }
+
+    #[test]
+    fn felling_needs_a_valid_tool_kind_or_an_empty_string() {
+        for kind in ["hand", "axe "] {
+            let content = with_forms(&format!(
+                r#"[{{trunk:[3,5],crown:{{layers:[]}}}}], fell_with:"{kind}""#
+            ));
+            assert!(content.errors.iter().any(|e| e.contains("`fell_with`")));
+        }
     }
 
     #[test]
