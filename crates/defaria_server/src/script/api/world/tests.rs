@@ -7,13 +7,16 @@ use bevy::ecs::system::RunSystemOnce;
 
 use crate::{
     block_entity::BlockEntityPlugin,
+    dropped_item::DroppedItem,
     script::{BlockUsed, ScriptPlugin, hooks::HookSettings, storage::ScriptStorage},
 };
 use bevy::prelude::*;
 use defaria_core::{
     block_entity::Value as Plain,
     content::{BlockState, Content, load::order},
+    effect::{BlockEffect, BlockEffectKind},
     mining::FULL_DAMAGE,
+    physics::Body,
     script::{Caller, ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods},
     world::{Chunk, Voxels},
@@ -76,6 +79,49 @@ function on_use(block)
 end
 "#;
 
+/// Drops items beside it and on it, and says which it could.
+const DROPPER: &str = r#"
+function on_use(block)
+    storage.one = world.drop("fixture:lamp", block.pos + vector.create(2.5, 1.25, 0.5))
+    storage.logs = world.drop("fixture:log", block:neighbour("up"), 3, { wood = "fixture:birch" })
+    storage.sword = world.drop("fixture:sword", block, 1, nil, { title = "First" })
+    storage.none = world.drop("fixture:lamp", block, 0)
+    storage.unloaded = world.drop("fixture:lamp", block.pos + vector.create(500, 0, 0))
+end
+"#;
+
+/// Drops one more than a call may.
+const SPILLER: &str = r#"
+function on_use(block)
+    for i = 1, 17 do
+        world.drop("fixture:lamp", block)
+    end
+end
+"#;
+
+/// Breaks the block under it for its drops, the ones beside it, and then
+/// itself.
+const BREAKER: &str = r#"
+function on_use(block)
+    storage.below = block:neighbour("down"):destroy({ drops = true })
+    storage.gone = block:neighbour("down").id
+    storage.east = block:neighbour("east"):destroy()
+    storage.air = block:neighbour("west"):destroy({ drops = true })
+    storage.typo = pcall(function() block:destroy({ drop = true }) end)
+    storage.far = pcall(function()
+        world.block(block.pos - vector.create(0, 2, 0)):destroy()
+    end)
+    storage.itself = block:destroy({ drops = true })
+end
+"#;
+
+/// Breaks a gravestone, which would lose what it holds.
+const ROBBER: &str = r#"
+function on_use(block)
+    block:neighbour("down"):destroy({ drops = true })
+end
+"#;
+
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, replaceable: true, script: "SCRIPT" }"#;
     let tree = r#"{type:"tree",log:{block:"fixture:log"},leaves:{block:"LEAF"},
@@ -108,6 +154,19 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("blocks/far.json5", &block.replace("SCRIPT", "far")),
         ("blocks/hammer.json5", &block.replace("SCRIPT", "hammer")),
         ("scripts/hammer.luau", HAMMER),
+        ("blocks/dropper.json5", &block.replace("SCRIPT", "dropper")),
+        ("scripts/dropper.luau", DROPPER),
+        ("blocks/spiller.json5", &block.replace("SCRIPT", "spiller")),
+        ("scripts/spiller.luau", SPILLER),
+        (
+            "blocks/standing.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" },
+                 support: { blocks: ["test:breaker"] } }"#,
+        ),
+        ("blocks/breaker.json5", &block.replace("SCRIPT", "breaker")),
+        ("scripts/breaker.luau", BREAKER),
+        ("blocks/robber.json5", &block.replace("SCRIPT", "robber")),
+        ("scripts/robber.luau", ROBBER),
         ("scripts/planter.luau", PLANTER),
         ("scripts/greedy.luau", GREEDY),
         ("scripts/far.luau", FAR),
@@ -157,8 +216,19 @@ fn app() -> App {
     }
     insert_chunk(&mut app, IVec3::ZERO, ground);
     insert_chunk(&mut app, IVec3::Y, Chunk::default());
+    app.init_resource::<Shown>().add_systems(Last, note_shown);
     app.update();
     app
+}
+
+/// What clients were to be shown, in order.
+#[derive(Resource, Debug, Default)]
+struct Shown {
+    effects: Vec<BlockEffect>,
+}
+
+fn note_shown(mut shown: ResMut<Shown>, mut effects: MessageReader<BlockEffect>) {
+    shown.effects.extend(effects.read());
 }
 
 const AT: IVec3 = IVec3::new(8, 4, 8);
@@ -386,4 +456,136 @@ fn scripts_read_and_set_damage() {
         .unwrap();
     use_at(&mut app, "test:hammer");
     assert_eq!(damage(&mut app), [FULL_DAMAGE - 1; 2]);
+}
+
+/// Every item lying in the world: which, how many and where.
+fn lying(app: &mut App) -> Vec<(String, u32, Vec3)> {
+    let world = app.world_mut();
+    let mut items: Vec<_> = (world.query::<(&DroppedItem, &Body)>().iter(world))
+        .map(|(item, body)| {
+            let name = content().saved_item_name(item.stack.item).unwrap();
+            (name, item.stack.count, body.position.as_vec3())
+        })
+        .collect();
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    items
+}
+
+/// `world.drop` puts items in the world where it's told, with their
+/// properties and data, only where it's loaded.
+#[test]
+fn scripts_drop_items() {
+    let mut app = app();
+    use_at(&mut app, "test:dropper");
+    assert!(!disabled(&app));
+    let middle = AT.as_vec3() + Vec3::splat(0.5);
+    let items = lying(&mut app);
+    let what: Vec<_> = (items.iter()).map(|(id, n, _)| (id.as_str(), *n)).collect();
+    let sword = content().default_item("fixture:sword").unwrap();
+    let sword_name = content().saved_item_name(sword).unwrap();
+    assert_eq!(
+        what,
+        [
+            ("fixture:lamp", 1),
+            ("fixture:log[wood=fixture:birch]", 3),
+            (sword_name.as_str(), 1),
+        ]
+    );
+    // A vector is the place itself, a block its middle. (Nothing moves
+    // them here: the test has no `DroppedItemPlugin`.)
+    assert_eq!(items[0].2, AT.as_vec3() + Vec3::new(2.5, 1.25, 0.5));
+    assert_eq!(items[1].2, middle + Vec3::Y);
+    assert_eq!(items[2].2, middle);
+    let world = app.world_mut();
+    let data = (world.query::<&DroppedItem>().iter(world))
+        .find(|item| item.stack.item == sword)
+        .and_then(|item| item.stack.data.table.clone());
+    assert_eq!(data.unwrap()["title"], Plain::Text("First".into()));
+    for (key, done) in [
+        ("one", true),
+        ("logs", true),
+        ("sword", true),
+        ("none", false),
+        ("unloaded", false),
+    ] {
+        assert_eq!(stored(&app, key), Plain::Bool(done), "{key}");
+    }
+}
+
+/// A call drops only so many times: the one past that is an error.
+#[test]
+fn a_call_drops_so_many_times() {
+    let mut app = app();
+    use_at(&mut app, "test:spiller");
+    assert!(disabled(&app));
+    assert_eq!(lying(&mut app).len(), 16, "those before it lie there");
+}
+
+/// `block:destroy` breaks a block as mining does: shown, and for its drops
+/// if asked, with those of what stood on it.
+#[test]
+fn scripts_break_blocks() {
+    let mut app = app();
+    let (below, east, tuft) = (AT - IVec3::Y, AT + IVec3::X, AT + IVec3::Y);
+    // A lamp that needs what's under it stands on the breaker.
+    let standing = state("test:standing");
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(east, state("fixture:lamp"));
+            voxels.set(AT, state("test:breaker"));
+            voxels.set(tuft, standing);
+        })
+        .unwrap();
+    use_at(&mut app, "test:breaker");
+    assert!(!disabled(&app));
+    for pos in [below, east, AT, tuft] {
+        assert_eq!(get(&mut app, pos), BlockState::AIR, "{pos}");
+    }
+    let items = lying(&mut app);
+    let what: Vec<_> = (items.iter()).map(|(id, n, _)| (id.as_str(), *n)).collect();
+    assert_eq!(
+        what,
+        [
+            ("fixture:stone[ore=none,rock=fixture:stone]", 1),
+            ("test:breaker", 1),
+            ("test:standing", 1)
+        ],
+        "not the lamp's, broken without `drops`"
+    );
+    assert_eq!(items[0].2, below.as_vec3() + Vec3::splat(0.5));
+    let shown = &app.world().resource::<Shown>().effects;
+    let shown: Vec<_> = (shown.iter()).map(|e| (e.pos, e.state, e.kind)).collect();
+    assert_eq!(
+        shown,
+        [
+            (below, "fixture:stone"),
+            (east, "fixture:lamp"),
+            (AT, "test:breaker")
+        ]
+        .map(|(pos, id)| (pos, state(id), BlockEffectKind::Broken))
+    );
+    assert_eq!(stored(&app, "gone"), Plain::Text("air".into()));
+    for (key, done) in [
+        ("below", true),
+        ("east", true),
+        ("air", false),
+        ("typo", false),
+        ("far", false),
+        ("itself", true),
+    ] {
+        assert_eq!(stored(&app, key), Plain::Bool(done), "{key}");
+    }
+}
+
+/// A gravestone isn't a script's to break: what it holds would be lost.
+#[test]
+fn a_gravestone_isnt_broken() {
+    let mut app = app();
+    let (below, grave) = (AT - IVec3::Y, content().grave().unwrap());
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set(below, grave))
+        .unwrap();
+    use_at(&mut app, "test:robber");
+    assert!(disabled(&app));
+    assert_eq!(get(&mut app, below), grave);
 }

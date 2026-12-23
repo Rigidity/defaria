@@ -2649,8 +2649,8 @@ materials (`world.material_def`) for machines that depend on their
 surroundings; the base game's example is a solar panel.
 
 **What's wrong with it.** A script can't hand anything to another
-machine, or to a network, except through its ports and the solvers, nor
-drop items into the world; a sorter that sends items to a neighbour
+machine, or to a network, except through its ports and the solvers, or
+by dropping items it makes (`world.drop`, not its slots'); a sorter that sends items to a neighbour
 needs tubes. Energy a script makes waits a tick in the buffer before the
 network sees it. Every scripted machine is a Lua call every tick even
 when it has nothing to do, and each call costs: the base game's solar
@@ -2676,8 +2676,8 @@ which machines miss out on a busy tick depends on the computer's speed.
 
 **What should replace it.** Let scripts offer to and ask of the
 networks on their ports (through the solvers, as a scripted port role),
-and give items to a neighbouring machine's slots or drop them as item
-entities once those exist. Let `on_tick` return how long to sleep. Hand
+and move items from its slots to a neighbouring machine's or out into
+the world. Let `on_tick` return how long to sleep. Hand
 `on_broken` the block entity's parts before it's despawned. Run machine
 hooks before the solvers when the simulation has an ordering of events.
 If machine scripts' cost matters, make the handles scoped userdata that
@@ -2685,7 +2685,7 @@ borrow the call's world directly (one Rust call per field, not two and
 a Lua call between), and skip converting `data` back when a script
 didn't write it.
 
-**When to revisit.** When item entities exist, when a mod needs a
+**When to revisit.** When a mod needs a
 scripted sorter or pump, or if scripted machines show up in frame
 times.
 
@@ -2757,8 +2757,8 @@ voxels in `FixedUpdate`), so headless runs repeat.
 **What's wrong with it.** A tick's delay per step means a chain of
 scripted blocks reacting to each other moves a block a tick. The one-step
 write limit rules out scripts that build anything bigger than their
-neighbourhood (a tree growing from a sapling). A script can't break a
-block with a block entity, its own included, make one (a machine
+neighbourhood (a tree growing from a sapling). `set` can't break a
+block with a block entity (`block:destroy` does, as mining would), make one (a machine
 growing another), or make a fluid source, even where a mod means it to (a sponge, a spring). `on_broken` comes after
 the block entity is gone, so a broken block's script can't read its
 data (to drop what it held). Chunks that lose their last random-ticking
@@ -5051,9 +5051,10 @@ world or still put it straight into the inventory.
 
 **Decision (provisional, for the designer).** Breaking still puts the
 block in the inventory. Dropped items come only from throwing (Q, Ctrl+Q,
-or dragging out of the inventory screen) and the `drop` command. That
-keeps survival mining as it was, and nothing that breaks blocks without
-a player (machines) exists yet.
+or dragging out of the inventory screen), the `drop` command, broken
+machines' slots, and scripts (`world.drop`, and `block:destroy`, which
+leaves its block's drops lying there). That
+keeps survival mining as it was.
 
 **Revisit when** machines that break blocks arrive: they'll want to drop
 what they break, and mining could then do the same through

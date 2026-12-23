@@ -9,11 +9,17 @@ use std::cell::RefCell;
 use bevy::{ecs::system::SystemParam, prelude::*};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, MultiValue, Scope, Table, Value};
 
-use super::{player::ScriptPlayers, value::table_from_lua};
+use super::{
+    player::{ScriptPlayers, new_stack},
+    value::table_from_lua,
+};
 use crate::{
+    block_edit::DropRng,
     block_entity::{BlockData, BlockEntities},
+    dropped_item::drop_item,
     machine::Ports,
     network::{Networks, energy::EnergyReport},
+    support::{around, unsupported},
 };
 use crate::{
     script::{
@@ -26,6 +32,8 @@ use defaria_core::identity::PlayerId;
 use defaria_core::{
     content::{BlockState, Content},
     day::WorldTime,
+    effect::{BlockEffect, BlockEffectKind},
+    inventory::ItemStack,
     light::{ChunkLight, Light},
     machine::{EnergyBuffer, MachineActive, Slots, Tanks},
     mining::FULL_DAMAGE,
@@ -75,6 +83,10 @@ pub struct ScriptWorld<'w, 's> {
     /// Each mod's `storage`; left out in apps with none, such as some
     /// tests, where `storage` is nil.
     storage: Option<ResMut<'w, ScriptStorage>>,
+    /// What breaks blocks rolls their drops from, as mining does.
+    drop_rng: ResMut<'w, DropRng>,
+    effects: MessageWriter<'w, BlockEffect>,
+    commands: Commands<'w, 's>,
     /// The players playing: their `data`, inventories and the rest.
     pub players: ScriptPlayers<'w, 's>,
 }
@@ -139,6 +151,9 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             schedule_queue,
             edited,
             storage,
+            drop_rng,
+            effects,
+            commands,
             players,
         } = self;
         WorldCall(RefCell::new(Call {
@@ -156,11 +171,15 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             schedule_queue: schedule_queue.as_deref_mut(),
             edited: edited.as_deref_mut(),
             storage: storage.as_deref_mut(),
+            drop_rng: &mut drop_rng.0,
+            effects,
+            commands,
             players,
             origin,
             tables: Vec::new(),
             generate: 0,
             features: 0,
+            drops: 0,
         }))
     }
 
@@ -293,6 +312,9 @@ pub(super) struct Call<'a, 'w, 's> {
     schedule_queue: Option<&'a mut ScheduleQueue>,
     edited: Option<&'a mut Messages<ChunkEdited>>,
     storage: Option<&'a mut ScriptStorage>,
+    drop_rng: &'a mut u64,
+    effects: &'a mut MessageWriter<'w, BlockEffect>,
+    commands: &'a mut Commands<'w, 's>,
     players: &'a mut ScriptPlayers<'w, 's>,
     pub(super) origin: Option<IVec3>,
     /// The tables handed out to keep (blocks' `data`, `storage`,
@@ -302,6 +324,9 @@ pub(super) struct Call<'a, 'w, 's> {
     pub(super) generate: u64,
     /// How many features the call has placed (`world.place_feature`).
     features: u32,
+    /// How many times it has dropped items (`world.drop`) or broken a
+    /// block (`block:destroy`).
+    drops: u32,
 }
 
 impl Call<'_, '_, '_> {
@@ -318,6 +343,7 @@ impl Call<'_, '_, '_> {
                 let id: String = lua.unpack(args.into_iter().next().unwrap_or(Value::Nil))?;
                 return Ok(Value::Integer(self.place_feature(lua, &id, pos)? as i64));
             }
+            Op::Drop => return Ok(Value::Boolean(self.drop(lua, pos, args)?)),
             Op::Player => {
                 let what = args
                     .get(1)
@@ -339,7 +365,9 @@ impl Call<'_, '_, '_> {
         let content = self.content;
         let Some(state) = self.voxels.get(pos) else {
             return Ok(match op {
-                Op::SetState | Op::Set | Op::SetDamage | Op::Schedule => Value::Boolean(false),
+                Op::SetState | Op::Set | Op::Destroy | Op::SetDamage | Op::Schedule => {
+                    Value::Boolean(false)
+                }
                 _ => Value::Nil,
             });
         };
@@ -407,6 +435,11 @@ impl Call<'_, '_, '_> {
                     self.tables.retain(|(at, _)| *at != Kept::Block(pos));
                     Value::Boolean(self.voxels.set(pos, after) && after != state)
                 }
+            }
+            Op::Destroy => {
+                self.check_writable(pos)?;
+                let options: Option<Table> = lua.unpack(arg())?;
+                Value::Boolean(self.destroy(pos, options)?)
             }
             Op::SetDamage => {
                 self.check_writable(pos)?;
@@ -575,6 +608,101 @@ impl Call<'_, '_, '_> {
             }
         }
         Ok(placed)
+    }
+
+    /// Counts another `world.drop` or `block:destroy`, or fails if the
+    /// call has made [`MAX_DROPS`].
+    fn count_drop(&mut self) -> mlua::Result<()> {
+        if self.drops >= MAX_DROPS {
+            return Err(mlua::Error::runtime(format!(
+                "`world.drop` and `block:destroy` run at most {MAX_DROPS} times a call"
+            )));
+        }
+        self.drops += 1;
+        Ok(())
+    }
+
+    /// `world.drop(id, at, count?, properties?, data?)`: drops that many of
+    /// an item at `at`, in the voxel `voxel`. Returns whether it did: not
+    /// where the world isn't loaded, nor none of it.
+    fn drop(&mut self, lua: &Lua, voxel: IVec3, args: MultiValue) -> mlua::Result<bool> {
+        let mut args = args.into_iter();
+        let at = match args.next() {
+            Some(Value::Vector(at)) => Vec3::new(at.x(), at.y(), at.z()),
+            _ => unreachable!("`world.drop` sends a place"),
+        };
+        let id = args.next().unwrap_or(Value::Nil);
+        let count = match args.next().unwrap_or(Value::Nil) {
+            Value::Nil => Value::Integer(1),
+            count => count,
+        };
+        let mut args = [id, count].into_iter().chain(args);
+        let stack = new_stack(lua, self.content, "world.drop", || {
+            args.next().unwrap_or(Value::Nil)
+        })?;
+        self.count_drop()?;
+        if stack.count == 0 || self.map.get(ChunkCoord::split(voxel).0).is_none() {
+            return Ok(false);
+        }
+        drop_item(self.commands, stack, at.as_dvec3(), default());
+        Ok(true)
+    }
+
+    /// `block:destroy({ drops = true }?)`: breaks the block at `pos` as
+    /// mining it does, with the bits and the sound of it, and what a
+    /// machine's slots hold spilled. With `drops`, what mining gives lies
+    /// where it was, and so for what stood on it and breaks with it.
+    /// Returns whether there was a block to break.
+    fn destroy(&mut self, pos: IVec3, options: Option<Table>) -> mlua::Result<bool> {
+        let mut drops = false;
+        for pair in options.iter().flat_map(|options| options.pairs()) {
+            let (name, value): (String, bool) = pair?;
+            if name != "drops" {
+                return Err(mlua::Error::runtime(format!(
+                    "`block:destroy` has no option `{name}`: it's `drops`"
+                )));
+            }
+            drops = value;
+        }
+        let Some(block) = self.voxels.block(pos).filter(|block| !block.is_air()) else {
+            return Ok(false);
+        };
+        if (block.parts().iter()).any(|&part| self.content.is_grave(part)) {
+            return Err(mlua::Error::runtime(
+                "`block:destroy` can't break a gravestone: what it holds would be lost",
+            ));
+        }
+        self.count_drop()?;
+        self.tables.retain(|(at, _)| *at != Kept::Block(pos));
+        for &state in block.parts() {
+            self.effects.write(BlockEffect {
+                pos,
+                state,
+                kind: BlockEffectKind::Broken,
+            });
+            if drops {
+                self.drop_block(pos, state);
+            }
+        }
+        self.voxels.set(pos, BlockState::AIR);
+        // As mining does: what rested on it breaks with it, giving what
+        // it drops (`support` would break it for nothing).
+        for pos in around(pos).filter(|_| drops) {
+            if let Some(resting) = unsupported(self.content, self.voxels, pos) {
+                self.tables.retain(|(at, _)| *at != Kept::Block(pos));
+                self.drop_block(pos, resting);
+                self.voxels.set(pos, BlockState::AIR);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Drops what mining `state` gives in its voxel.
+    fn drop_block(&mut self, pos: IVec3, state: BlockState) {
+        for (item, count) in self.content.roll_drops(state, self.drop_rng) {
+            let at = pos.as_dvec3() + 0.5;
+            drop_item(self.commands, ItemStack::new(item, count), at, default());
+        }
     }
 
     /// Whether the call may change the block at `pos`: within one step of
@@ -768,6 +896,10 @@ fn keep(
 /// The most features one call may place (`world.place_feature`): each is
 /// a few hundred edits.
 pub const MAX_FEATURES: u32 = 4;
+
+/// The most times one call may drop items (`world.drop`) or break a block
+/// (`block:destroy`), between them: what's dropped is an entity each.
+pub const MAX_DROPS: u32 = 16;
 
 /// How far from a hook's block it may place a feature, on each axis.
 pub const MAX_FEATURE_REACH: i32 = 16;

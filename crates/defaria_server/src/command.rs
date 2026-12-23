@@ -50,6 +50,10 @@ impl Plugin for CommandPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Console>()
             .init_resource::<Operators>()
+            // What mods' own commands reach the world with
+            // (`script::api::ScriptWorld`).
+            .init_resource::<crate::block_edit::DropRng>()
+            .add_message::<defaria_core::effect::BlockEffect>()
             .add_systems(Startup, load_operators)
             .add_systems(
                 PreUpdate,

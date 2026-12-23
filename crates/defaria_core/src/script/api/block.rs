@@ -29,6 +29,7 @@ use crate::content::Direction;
 ///   in mod files: `"defaria:soil"`, `"#rock"`, `{ block, when }`, ...).
 /// - `block:set_state { prop = value }`: changes some of its properties.
 /// - `block:set(id, { prop = value }?)`: makes it another block.
+/// - `block:destroy({ drops = true }?)`: breaks it, as mining does.
 /// - `block:set_damage(share)`: damages or mends it, both halves of two.
 /// - `block:neighbour(face)`: the block next to it on that face, or nil
 ///   if it isn't loaded.
@@ -83,9 +84,13 @@ pub fn position(lua: &Lua, args: MultiValue) -> mlua::Result<IVec3> {
             ));
         }
     };
-    let pos = pos.floor();
+    in_bounds(pos.floor()).map(|pos| pos.as_ivec3())
+}
+
+/// `pos`, or an error for one no world reaches.
+fn in_bounds(pos: Vec3) -> mlua::Result<Vec3> {
     if pos.is_finite() && pos.abs().max_element() <= MAX_COORD as f32 {
-        Ok(pos.as_ivec3())
+        Ok(pos)
     } else {
         Err(mlua::Error::runtime(format!(
             "there's no block at ({}, {}, {}): positions are at most {MAX_COORD} from the \
@@ -93,6 +98,18 @@ pub fn position(lua: &Lua, args: MultiValue) -> mlua::Result<IVec3> {
             pos.x, pos.y, pos.z
         )))
     }
+}
+
+/// A place in the world, for something that isn't a block (an item
+/// lying there): a vector is the very place, and a block's handle the
+/// middle of the block.
+pub fn place(value: Value) -> mlua::Result<Vec3> {
+    let at = match &value {
+        Value::Vector(at) => Some(Vec3::new(at.x(), at.y(), at.z())),
+        Value::UserData(handle) => handle_pos(handle).map(|pos| pos.as_vec3() + Vec3::splat(0.5)),
+        _ => None,
+    };
+    in_bounds(at.ok_or_else(|| mlua::Error::runtime("a place is a vector, or a block"))?)
 }
 
 /// The furthest a position a script gives may be from the origin on each
@@ -144,8 +161,8 @@ pub fn add_block_fields<T: Located, F: UserDataFields<T>>(fields: &mut F) {
     fields.add_field_method_get("tool", |lua, block| block.op(lua, Op::NeedsTool, ()));
 }
 
-/// A block handle's methods: `stat`, `is`, `set_state`, `set`, `set_damage`,
-/// `neighbour`, and
+/// A block handle's methods: `stat`, `is`, `set_state`, `set`, `destroy`,
+/// `set_damage`, `neighbour`, and
 /// comparing and printing handles.
 pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut M) {
     methods.add_method("stat", |lua, block, name: String| {
@@ -158,6 +175,9 @@ pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut 
         "set",
         |lua, block, (id, values): (String, Option<Table>)| block.op(lua, Op::Set, (id, values)),
     );
+    methods.add_method("destroy", |lua, block, options: Option<Table>| {
+        block.op(lua, Op::Destroy, options)
+    });
     methods.add_method("set_damage", |lua, block, share: Value| {
         block.op(lua, Op::SetDamage, share)
     });

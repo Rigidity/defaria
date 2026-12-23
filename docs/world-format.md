@@ -653,8 +653,9 @@ dropped item (`item`) is a table: `pos`, a list of three floats (the
 middle of the bottom of its box), `item`, its saved item name (as in a
 player's file), `count`, `age` in seconds, and for a fluid container
 holding something, `fluid` (the fluid's block id) and `amount` (in
-thousandths of a block), and for a worn tool `wear` (as in a player's
-file). One that can't be read, or whose item no mod
+thousandths of a block), for a worn tool `wear` and for a unique item
+whose data a script changed `data` (both as in a player's file). One
+that can't be read, or whose item no mod
 defines, is dropped with a warning. Entities of a kind nothing reads
 are kept and saved again as they were.
 

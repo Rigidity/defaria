@@ -49,6 +49,8 @@ declare class Block
 	function neighbour(self, face: Face): Block?
 	function set_state(self, values: { [string]: boolean | string | number }): boolean
 	function set(self, id: string, values: { [string]: boolean | string | number }?): boolean
+	-- Breaks it as mining does, what it gives left lying with `drops`.
+	function destroy(self, options: { drops: boolean? }?): boolean
 	function schedule(self, ticks: number): boolean
 	function is(self, matcher: Matcher): boolean
 end
@@ -219,6 +221,14 @@ declare world: {
 	players: () -> { Player }?,
 	find: (pos: vector, radius: number, matcher: Matcher) -> { Block },
 	place_feature: (id: string, pos: vector) -> number,
+	-- `place`: a vector, the very place, or a block, for its middle.
+	drop: (
+		id: string,
+		place: vector | Block,
+		count: number?,
+		properties: { [string]: any }?,
+		data: { [string]: Plain }?
+	) -> boolean,
 	faces: { Face },
 }
 

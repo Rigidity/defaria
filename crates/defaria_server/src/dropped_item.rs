@@ -25,11 +25,9 @@ use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
-use std::collections::BTreeMap;
 
 use crate::{
     block_entity::BlockEntityChanged,
-    save::player::ItemNames,
     server::Connection,
     stats::Dead,
     streaming::{BeforeChunkSave, ChunkUnloaded, ChunksSaving, SaveOnExit, SavedEntities},
@@ -40,11 +38,11 @@ use defaria_core::{
     content::{Content, GameSound},
     dropped_item::{SIZE, targeted_item},
     effect::SoundAt,
-    fluid_container::saved_data,
     game_mode::GameMode,
     inventory::{
         Inventory, ItemStack,
-        model::{ItemData, is_unique},
+        model::is_unique,
+        saved::{load_stack, save_stack},
     },
     net::ClientMessage,
     physics::{Body, WorldShapes, collides},
@@ -342,13 +340,12 @@ fn record_items(
     if saving.unloading.is_empty() && !saving.loaded {
         return;
     }
-    let names = ItemNames::new(&content);
     let mut by_chunk: HashMap<IVec3, Vec<SavedEntity>> = HashMap::new();
     for (body, item) in &items {
         if item.stack.count == 0 {
             continue;
         }
-        let Some(data) = save(&names, body.position, item) else {
+        let Some(data) = save(&content, body.position, item) else {
             continue;
         };
         let chunk = ChunkCoord::split(body.position.floor().as_ivec3()).0.0;
@@ -374,30 +371,21 @@ fn record_items(
     }
 }
 
-/// An item's saved form: where it is, what it is and how old.
-fn save(names: &ItemNames, at: DVec3, item: &DroppedItem) -> Option<Value> {
-    let mut table = BTreeMap::new();
+/// An item's saved form: its stack's ([`save_stack`]), with where it is
+/// and how old.
+fn save(content: &Content, at: DVec3, item: &DroppedItem) -> Option<Value> {
+    let Some(Value::Table(mut table)) = save_stack(content, &item.stack) else {
+        return None;
+    };
     let pos = [at.x, at.y, at.z].map(Value::Float).to_vec();
     table.insert("pos".into(), Value::List(pos));
-    table.insert(
-        "item".into(),
-        Value::Text(names.name(item.stack.item)?.to_owned()),
-    );
-    table.insert("count".into(), Value::Int(item.stack.count.into()));
     table.insert("age".into(), Value::Float(item.age.into()));
-    if let Some(held) = &item.stack.data.fluid {
-        table.insert("fluid".into(), Value::Text(held.fluid.clone()));
-        table.insert("amount".into(), Value::Int(held.amount as i64));
-    }
-    if item.stack.data.wear > 0 {
-        table.insert("wear".into(), Value::Int(item.stack.data.wear.into()));
-    }
     Some(Value::Table(table))
 }
 
 /// An item from its saved form, and where it is; `None` (with a warning)
 /// for one that can't be read or whose item no mod defines.
-fn load(content: &Content, names: &ItemNames, data: &Value) -> Option<(DroppedItem, DVec3)> {
+fn load(content: &Content, data: &Value) -> Option<(DroppedItem, DVec3)> {
     let Value::Table(table) = data else {
         warn!("dropped a saved item that isn't a table");
         return None;
@@ -415,48 +403,16 @@ fn load(content: &Content, names: &ItemNames, data: &Value) -> Option<(DroppedIt
         _ => None,
     }
     .filter(|pos| pos.is_finite());
-    let name = match table.get("item") {
-        Some(Value::Text(name)) => Some(name.as_str()),
-        _ => None,
-    };
-    let count = match table.get("count") {
-        Some(Value::Int(count)) => u32::try_from(*count).ok().filter(|&count| count > 0),
-        _ => None,
-    };
-    let (Some(pos), Some(name), Some(count)) = (pos, name, count) else {
+    let stack = load_stack(content, data, "a dropped item");
+    let (Some(pos), Some(stack)) = (pos, stack) else {
         warn!("dropped a saved item that's missing where it is, what it is or how many");
         return None;
     };
-    let Some(item) = names.item(name) else {
-        warn!("dropped a saved `{name}` item: no mod defines it");
-        return None;
-    };
-    let data = match (table.get("fluid"), table.get("amount")) {
-        (Some(Value::Text(fluid)), Some(Value::Int(amount))) => {
-            saved_data(content, item, fluid, (*amount).max(0) as u64).unwrap_or_else(|error| {
-                warn!("a saved `{name}` item held fluid, but {error}; it's lost");
-                ItemData::default()
-            })
-        }
-        _ => ItemData::default(),
-    };
-    let data = match table.get("wear") {
-        Some(Value::Int(wear)) => ItemData {
-            wear: defaria_core::durability::loaded_wear(
-                content,
-                item,
-                (*wear).clamp(0, u32::MAX.into()) as u32,
-            ),
-            ..data
-        },
-        _ => data,
-    };
+    // An item no mod defines any more: `load_stack` said so.
+    let stack = stack?;
     let age = table.get("age").and_then(float).unwrap_or(0.0) as f32;
-    let item = DroppedItem {
-        stack: ItemStack { item, data, count },
-        age: if age.is_finite() { age.max(0.0) } else { 0.0 },
-    };
-    Some((item, pos))
+    let age = if age.is_finite() { age.max(0.0) } else { 0.0 };
+    Some((DroppedItem { stack, age }, pos))
 }
 
 /// Spawns the items a chunk was loaded with, as it spawns, and keeps the
@@ -472,14 +428,12 @@ fn spawn_saved_items(
     };
     let saved = chunk.bypass_change_detection().take_entities();
     let mut kept = Vec::new();
-    let names = (!saved.is_empty()).then(|| ItemNames::new(&content));
     for entity in saved {
         if entity.kind != KIND {
             kept.push(entity);
             continue;
         }
-        let Some(names) = &names else { continue };
-        if let Some((item, at)) = load(&content, names, &entity.data) {
+        if let Some((item, at)) = load(&content, &entity.data) {
             kept.push(entity);
             commands.spawn(item_bundle(item, at, DVec3::ZERO));
         }
