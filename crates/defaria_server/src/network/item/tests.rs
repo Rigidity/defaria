@@ -86,6 +86,7 @@ fn group(size: usize, items: &[(ItemState, u32)]) -> SlotGroup {
     let mut group = SlotGroup {
         name: "items".into(),
         slots: vec![None; size],
+        size: 64,
     };
     for &(item, count) in items {
         assert!(

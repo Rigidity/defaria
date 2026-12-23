@@ -16,7 +16,7 @@ pub fn input_groups(machine: &Machine) -> Vec<usize> {
     match &machine.recipes {
         Some(recipes) => {
             let mut groups = recipes.input_slots.clone();
-            if let Some(burns) = machine.burns
+            if let Some(burns) = &machine.burns
                 && !groups.contains(&burns.slots)
             {
                 groups.push(burns.slots);
@@ -86,7 +86,7 @@ pub fn into_machine_from(
         if !content.slot_group_takes(machine, index, kind.item) {
             continue;
         }
-        let fuel = machine.burns.is_some_and(|burns| burns.slots == index);
+        let fuel = (machine.burns.as_ref()).is_some_and(|burns| burns.slots == index);
         if fuel && smelted && first != Some(index) {
             continue;
         }

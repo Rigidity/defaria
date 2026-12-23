@@ -206,7 +206,7 @@ fn catch_up(
             }
             let (mut progress, mut slots, mut tanks, mut energy, mut burning) =
                 (progress, slots, tanks, energy, burning);
-            let burner = machine.burns.zip(burning.as_deref_mut());
+            let burner = machine.burns.as_ref().zip(burning.as_deref_mut());
             run_alone(
                 &content,
                 missed,
@@ -260,7 +260,7 @@ pub struct Alone<'a> {
     pub tanks: Option<&'a mut Tanks>,
     pub energy: Option<&'a mut EnergyBuffer>,
     /// What it burns, and what's burning, if it burns fuel.
-    pub burner: Option<(Burns, &'a mut Burning)>,
+    pub burner: Option<(&'a Burns, &'a mut Burning)>,
 }
 
 /// Runs a machine alone for `ticks` network ticks, as it would have run

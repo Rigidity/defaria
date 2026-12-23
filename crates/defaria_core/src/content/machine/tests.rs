@@ -63,7 +63,8 @@ fn base_machines_have_their_ports_and_stores() {
         machine.slots,
         [SlotGroupSpec {
             name: "items".into(),
-            count: 9
+            count: 9,
+            size: 64,
         }]
     );
     let roles: Vec<_> = machine.ports.iter().map(|p| (p.face, p.role)).collect();
@@ -477,7 +478,13 @@ fn pumps_outlets_and_gauges_are_named() {
     let south = well.state(&[("way", "south")]).unwrap();
     let machine = content.machine(south).unwrap();
     assert_eq!(machine.front, Some(Direction::South));
-    assert_eq!(machine.pump, Some(FluidMover { rate: 2.0, tank: 1 }));
+    assert_eq!(
+        machine.pump,
+        Some(Pump {
+            mover: FluidMover { rate: 2.0, tank: 1 },
+            reach: 8
+        })
+    );
     assert_eq!(machine.outlet, Some(FluidMover { rate: 0.5, tank: 0 }));
     let fill = well.properties.iter().position(|p| p.name == "fill");
     assert_eq!(
@@ -515,6 +522,27 @@ fn behaviour_mistakes_are_reported() {
         (
             r#"{ facing: "way", tanks: { a: { capacity: 1 } }, pump: { rate: 0 } }"#,
             "`pump.rate` is 0",
+        ),
+        (
+            r#"{ facing: "way", tanks: { a: { capacity: 1 } }, pump: { rate: 1, reach: 33 } }"#,
+            "`pump.reach` is 33; it must be at most 32",
+        ),
+        (
+            r#"{ slots: { a: { count: 1, size: 0 } } }"#,
+            "slots of `size` 0; give it 1 to 10000",
+        ),
+        (
+            r#"{ slots: { a: { count: 1, size: 10001 } } }"#,
+            "slots of `size` 10001",
+        ),
+        (r#"{ slots: { a: { count: 0 } } }"#, "has 0 slots"),
+        (
+            r#"{ slots: { input: 1 }, recipes: { tags: "a", speed: 0 } }"#,
+            "`recipes.speed` is 0; it must be over 0",
+        ),
+        (
+            r#"{ slots: { input: 1 }, recipes: { tags: "a", energy: -1 } }"#,
+            "`recipes.energy` is -1; it must be at least 0",
         ),
         (
             r#"{ facing: "way", tanks: { a: { capacity: 1 }, b: { capacity: 1 } }, outlet: { rate: 1 } }"#,
@@ -555,20 +583,98 @@ fn behaviour_mistakes_are_reported() {
     }
 }
 
-/// A machine's `burns` names its fuel's slot group (`fuel` unless it
-/// says), and needs an energy buffer holding at least a network tick of
-/// its power.
+/// Something to burn, for a second.
+const TWIG: (&str, &str) = (
+    "items/twig.json5",
+    r#"{ texture: "a", stats: { fuel: 1 } }"#,
+);
+
+/// A machine whose slots hold more of an item than a recipe takes of it at
+/// once can run it, and one whose hold less can't; nor can one whose
+/// buffer a tick of its `energy` and `speed` is too much for.
+#[test]
+fn a_machines_numbers_are_checked_against_its_recipes() {
+    for (machine, error) in [
+        (
+            r#"{ slots: { input: { count: 1, size: 20 }, output: 1 }, energy: { capacity: 5, max_in: 1 }, PORT, recipes: "press" }"#,
+            None,
+        ),
+        (
+            r#"{ slots: { input: { count: 1, size: 19 }, output: 1 }, energy: { capacity: 5, max_in: 1 }, PORT, recipes: "press" }"#,
+            Some("slot"),
+        ),
+        (
+            r#"{ slots: { input: 1, output: { count: 1, size: 2 } }, energy: { capacity: 5, max_in: 1 }, PORT, recipes: "press" }"#,
+            Some("slot"),
+        ),
+        (
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 5, max_in: 1 }, PORT, recipes: { tags: "press", speed: 2 } }"#,
+            Some("tick"),
+        ),
+        (
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 5, max_in: 1 }, PORT, recipes: { tags: "press", speed: 2, energy: 0.5 } }"#,
+            None,
+        ),
+        (
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 5, max_in: 1 }, PORT, recipes: { tags: "press", energy: 2 } }"#,
+            Some("tick"),
+        ),
+        // One that uses none needs no buffer.
+        (
+            r#"{ slots: { input: 1, output: 1 }, recipes: { tags: "press", energy: 0 } }"#,
+            None,
+        ),
+    ] {
+        let port = r#"ports: [{ faces: ["up"], network: "wire", role: "consume" }]"#;
+        let block = format!(
+            r#"{{ model: "quad", textures: {{ all: "a" }}, machine: {} }}"#,
+            machine.replace("PORT", port)
+        );
+        let content = test_mod(&[
+            ("blocks/press.json5", &block),
+            (
+                "networks/wire.json5",
+                r#"{ name: "Wire", solver: "energy" }"#,
+            ),
+            TWIG,
+            (
+                "recipes/press.json5",
+                r#"{ tags: "press", inputs: [{ item: "twig", count: 20 }, { energy: 100 }],
+                     outputs: [{ item: "press", count: 3 }], time: 1 }"#,
+            ),
+        ]);
+        match error {
+            None => assert!(
+                content.errors.is_empty(),
+                "{machine}: {:#?}",
+                content.errors
+            ),
+            Some(error) => assert!(
+                content.errors.iter().any(|e| e.contains(error)),
+                "{machine}: {:#?}",
+                content.errors
+            ),
+        }
+    }
+}
+
+/// A machine's `burns` names the stat it burns by and its slot group (its
+/// only one unless it says), and needs an energy buffer holding at least a
+/// network tick of its power.
 #[test]
 fn a_burning_machine_names_its_fuel_and_power() {
     let block = |machine: &str| {
         format!(r#"{{ model: "quad", textures: {{ all: "a" }}, machine: {machine} }}"#)
     };
-    let content = test_mod(&[(
-        "blocks/hearth.json5",
-        &block(
-            r#"{ slots: { coal: 2, fuel: 1 }, energy: { capacity: 100 }, burns: { power: 2000 } }"#,
+    let content = test_mod(&[
+        (
+            "blocks/hearth.json5",
+            &block(
+                r#"{ slots: { coal: 2, fuel: 1 }, energy: { capacity: 100 }, burns: { stat: "fuel", slots: "fuel", power: 2000 } }"#,
+            ),
         ),
-    )]);
+        TWIG,
+    ]);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     let machine = content
         .machine(content.default_state("test:hearth").unwrap())
@@ -576,41 +682,46 @@ fn a_burning_machine_names_its_fuel_and_power() {
     assert_eq!(
         machine.burns,
         Some(Burns {
+            stat: "fuel".into(),
             slots: 1,
             power: 2000
         })
     );
     for (machine, error) in [
         (
-            r#"{ slots: { fuel: 1 }, burns: { power: 10 } }"#,
+            r#"{ slots: { fuel: 1 }, burns: { stat: "fuel", power: 10 } }"#,
             "`burns` needs its `energy`",
         ),
         (
-            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { power: 0 } }"#,
+            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { stat: "fuel", power: 0 } }"#,
             "`burns.power` is 0; it must be at least 20",
         ),
         (
-            r#"{ slots: { coal: 1 }, energy: { capacity: 100 }, burns: { power: 20 } }"#,
-            "burns from slot group `fuel`, which the machine doesn't have",
+            r#"{ slots: { coal: 1, fuel: 1 }, energy: { capacity: 100 }, burns: { stat: "fuel", power: 20 } }"#,
+            "machine `burns` ",
         ),
         (
-            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { slots: "coal", power: 20 } }"#,
-            "burns from slot group `coal`",
+            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { stat: "fuel", slots: "coal", power: 20 } }"#,
+            "machine `burns` ",
         ),
         (
-            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "input", power: 20 }, recipes: "smelting" }"#,
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { stat: "fuel", slots: "input", power: 20 }, recipes: "smelting" }"#,
             "which its recipes take from or put in",
         ),
         (
-            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { slots: "output", power: 20 }, recipes: "smelting" }"#,
+            r#"{ slots: { input: 1, output: 1 }, energy: { capacity: 100 }, burns: { stat: "fuel", slots: "output", power: 20 }, recipes: "smelting" }"#,
             "which its recipes take from or put in",
         ),
         (
-            r#"{ slots: { fuel: 1 }, energy: { capacity: 99 }, burns: { power: 1981 } }"#,
+            r#"{ slots: { fuel: 1 }, energy: { capacity: 99 }, burns: { stat: "fuel", power: 1981 } }"#,
             "holds less than a network tick of its `burns.power` (100)",
         ),
+        (
+            r#"{ slots: { fuel: 1 }, energy: { capacity: 100 }, burns: { stat: "feul", power: 20 } }"#,
+            "`burns.stat` names `feul`, a stat no item has",
+        ),
     ] {
-        let content = test_mod(&[("blocks/thing.json5", &block(machine))]);
+        let content = test_mod(&[("blocks/thing.json5", &block(machine)), TWIG]);
         assert!(
             content.errors.iter().any(|e| e.contains(error)),
             "{machine}: {:#?}",

@@ -59,17 +59,10 @@ const ENGINE_WORDS: &[(&str, &str)] = &[
         "tool_cooling",
         "a tool's states' numbers, baked from its `tool`",
     ),
-    // Rules that should have the stat named for them in data instead: see
-    // "Fuel and temperature are stats the engine knows by name" in
-    // docs/decisions.md.
-    (
-        "fuel",
-        "the stat a machine that `burns` reads, and its slots unless it says",
-    ),
-    ("temperature", "the stat of how hot a fluid is"),
     (
         "max_temperature",
-        "the stat of how hot a fluid a conduit can carry",
+        "a conduit's own number, averaged from its materials' stat of the same name unless it \
+         says",
     ),
 ];
 

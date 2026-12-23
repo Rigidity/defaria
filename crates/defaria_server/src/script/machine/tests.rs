@@ -422,6 +422,33 @@ fn the_index_knows_machines_hooks() {
     assert!(!none.any_tick());
 }
 
+/// A script is told what a recipe took in the machine that ran it, not
+/// what the recipe says.
+#[test]
+fn a_recipe_is_told_as_its_machine_runs_it() {
+    let press = machine_file(
+        "press",
+        &format!(
+            r#"{PORTS}, energy: {{ capacity: 100000, max_in: 1000 }}, slots: {{ input: 1, output: 1 }}, recipes: {{ tags: "smelting", speed: 2, energy: 3 }}"#
+        ),
+        "",
+    )
+    .replace(r#"script: "press","#, "");
+    let content = Content::from_mods(test_mods(&[("blocks/press.json5", &press)]));
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let press = content.default_state("test:press").unwrap();
+    let oven = content.default_state("fixture:electric_furnace").unwrap();
+    let id = "fixture:smelt_ore[ore=fixture:iron]";
+    let lua = Lua::new();
+    let told = |state| {
+        let table = recipe_table(&lua, &content, state, id).unwrap();
+        let number = |key: &str| table.get::<f64>(key).unwrap();
+        (number("ticks"), number("energy"))
+    };
+    assert_eq!(told(oven), (80.0, 2000.0));
+    assert_eq!(told(press), (40.0, 6000.0));
+}
+
 /// `on_tick` runs once a network tick, with the tick's length, and an
 /// error in one machine's disables only that machine.
 #[test]

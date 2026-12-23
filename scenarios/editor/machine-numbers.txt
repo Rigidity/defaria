@@ -1,0 +1,38 @@
+# A machine's own numbers in the content editor: how fast it runs its
+# recipes, how much its slots hold and what it burns.
+# Run: cargo editor --headless scenarios/editor/machine-numbers.txt
+wait 3
+open defaria/blocks/furnace.json5
+errors 0
+# A slot group is a number, or how many and how much each holds.
+set .machine.slots.fuel { count: 1, size: 128 }
+errors 0
+# Recipes named by a tag alone, or with how it runs them.
+set .machine.recipes { tags: "smelting", speed: 2, energy: 1.5 }
+errors 0
+screenshot target/scenarios/editor/machine-numbers/form.png
+wait 1
+set .machine.recipes.speed 0
+errors 1
+undo
+# No item burns by this.
+set .machine.burns.stat "charge"
+errors 1
+undo
+remove .machine.recipes.energy
+errors 0
+save
+unsaved 0
+expect .machine.slots.fuel { count: 1, size: 128 }
+expect .machine.recipes { tags: "smelting", speed: 2 }
+expect .machine.burns { stat: "fuel", slots: "fuel", power: 500 }
+open defaria/blocks/pipe.json5
+remove .conduit.max_temperature
+errors 0
+set .conduit.max_temperature 1400
+errors 0
+open defaria/blocks/lava.json5
+set .fluid.temperature 1500
+errors 0
+save
+unsaved 0

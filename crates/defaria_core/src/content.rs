@@ -60,7 +60,12 @@ pub mod structure;
 mod support;
 pub mod watch;
 
-use std::{collections::BTreeMap, ops::Range, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    path::PathBuf,
+    sync::Arc,
+};
 
 use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, prelude::*};
 
@@ -76,8 +81,8 @@ pub use feature::{
 };
 pub use kit::Kit;
 pub use machine::{
-    Burns, Emits, EnergySpec, FUEL_STAT, FluidMover, Gauge, ItemFilter, MAX_SLOTS, Machine,
-    MachinePort, MachineRecipes, SlotGroupSpec, TankSpec, resolve_face,
+    Burns, Emits, EnergySpec, FluidMover, Gauge, ItemFilter, MAX_PUMP_REACH, MAX_SLOT_SIZE,
+    MAX_SLOTS, Machine, MachinePort, MachineRecipes, Pump, SlotGroupSpec, TankSpec, resolve_face,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use next::vines;
@@ -854,6 +859,9 @@ pub struct Conduit {
     pub capacity: f32,
     /// What it passes on a second, in its solver's units.
     pub throughput: f32,
+    /// The hottest fluid it carries ([`Fluid::temperature`]); `None` for
+    /// any.
+    pub max_temperature: Option<f32>,
 }
 
 impl Conduit {
@@ -918,6 +926,9 @@ pub struct Fluid {
     /// Blocks a second a film of it loses under open sky (see
     /// `fluid::evaporation`); 0 if it doesn't evaporate.
     pub evaporation: f32,
+    /// How hot it is, against what pipes carry
+    /// ([`Conduit::max_temperature`]), if it says.
+    pub temperature: Option<f32>,
     /// The sound it makes where it flows, looped, by its index in
     /// [`Content::sounds`].
     pub sound: Option<u32>,
@@ -1242,6 +1253,9 @@ pub struct Content {
     /// The [`COMBINED`] block's states, by axis (X, Y, Z): a voxel
     /// holding two halves. `None` if no mod has any halves.
     combined: Option<[BlockState; 3]>,
+    /// The stats that some machine's `burns` names: what a shape made from
+    /// a block has its share of, so cutting a block doesn't make fuel.
+    burnt_stats: BTreeSet<String>,
 }
 
 /// The game's `assets` folder, where Bevy looks for it: beside the

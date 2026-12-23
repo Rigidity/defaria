@@ -432,6 +432,50 @@ fn tanks_hold_one_fluid_they_accept() {
     assert_eq!(tank.fill("fixture:lava", 10), 10, "empty, it takes lava");
 }
 
+/// A group's slots hold as many as its `size`, a unique item still one to
+/// a slot; and a machine saved with more in a slot than it now takes keeps
+/// it all, taking no more until there's room.
+#[test]
+fn a_groups_size_is_what_its_slots_hold() {
+    let bin = |size: u32| {
+        test_content(&[(
+            "blocks/bin.json5",
+            &format!(
+                r#"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
+                     machine: {{ slots: {{ items: {{ count: 2, size: {size} }} }} }} }}"#
+            ),
+        )])
+    };
+    let content = bin(500);
+    let state = content.default_state("test:bin").unwrap();
+    let item = |id: &str| content.default_item(id).unwrap();
+    let (stone, pickaxe) = (item("fixture:stone"), item("fixture:pickaxe"));
+    let mut slots = Slots::new(state, &content).unwrap();
+    let group = &mut slots.0[0];
+    assert_eq!(group.room_for(&content, &ItemStack::one(stone)), 1000);
+    assert_eq!(group.room_for(&content, &ItemStack::one(pickaxe)), 2);
+    assert_eq!(group.insert(&content, ItemStack::new(stone, 700)), None);
+    let counts = |slots: &Slots| -> Vec<u32> {
+        (slots.0[0].slots.iter().flatten())
+            .map(|stack| stack.count)
+            .collect()
+    };
+    assert_eq!(counts(&slots), [500, 200]);
+
+    let saved = slots.save(&content);
+    let small = bin(10);
+    let state = small.default_state("test:bin").unwrap();
+    let mut slots = Slots::load(&saved, Slots::VERSION, state, &small).unwrap();
+    assert_eq!(counts(&slots), [500, 200]);
+    let one = ItemStack::one(stone);
+    assert_eq!(slots.0[0].room_for(&small, &one), 0);
+    assert_eq!(slots.0[0].insert(&small, one.clone()), Some(one.clone()));
+    slots.0[0].take(1, 191);
+    assert_eq!(slots.0[0].room_for(&small, &one), 1);
+    assert_eq!(slots.0[0].insert(&small, one), None);
+    assert_eq!(counts(&slots), [500, 10]);
+}
+
 #[test]
 fn slots_hold_items_without_losing_any() {
     let content = content();
@@ -441,6 +485,7 @@ fn slots_hold_items_without_losing_any() {
     let mut group = SlotGroup {
         name: "g".into(),
         slots: vec![None; 3],
+        size: SLOT_SIZE,
     };
     assert_eq!(
         group.room_for(content, &ItemStack::one(stone)),

@@ -20,4 +20,6 @@
   hardness: { materials: { wood: 1 } },
   weight: { materials: { wood: 1 } },
   category: "natural",
+  // Seconds it burns for in a forge.
+  stats: { fuel: 15 },
 }

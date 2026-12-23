@@ -222,6 +222,91 @@ fn a_full_output_stops_the_furnace() {
     assert_eq!(furnace.progress.status, RecipeStatus::OutputFull);
 }
 
+/// A machine runs recipes at its own `speed`, for its own `energy`, and
+/// the same catching up; saved part way, it goes on from there. What a
+/// recipe makes isn't scaled.
+#[test]
+fn a_machine_has_its_own_speed_and_energy() {
+    let machine = |numbers: &str| {
+        format!(
+            r#"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
+                 machine: {{
+                   ports: [{{ faces: ["up"], network: "fixture:electric", role: "consume" }}],
+                   slots: {{ input: 1, output: 1 }}, energy: {{ capacity: 10000, max_in: 1000 }},
+                   recipes: {{ tags: "smelting", {numbers} }},
+                 }} }}"#
+        )
+    };
+    let content = test_content(&[
+        ("blocks/slow.json5", &machine("speed: 0.5, energy: 2")),
+        ("blocks/fast.json5", &machine("speed: 4, energy: 0.5")),
+        ("blocks/free.json5", &machine("energy: 0")),
+        // So fast that it's less than a tick.
+        ("blocks/instant.json5", &machine("speed: 1000")),
+    ]);
+    // The recipe's own are 80 ticks and 2 kJ.
+    for (name, ticks, uses) in [
+        ("slow", 160, 4000),
+        ("fast", 20, 1000),
+        ("free", 80, 0),
+        ("instant", 1, 2000),
+    ] {
+        let state = content.default_state(&format!("test:{name}")).unwrap();
+        let mut progress = RecipeProgress::new(state, &content).unwrap();
+        let mut holdings = Holdings {
+            slots: Slots::new(state, &content),
+            energy: EnergyBuffer::new(state, &content),
+            ..default()
+        };
+        holdings.energy.as_mut().unwrap().stored = 10_000;
+        let input = holdings.slots.as_mut().unwrap().group_mut("input").unwrap();
+        input.insert(&content, ItemStack::new(ore(STONE, IRON), 1));
+        let (mut slots, mut energy) = (holdings.slots.clone().unwrap(), holdings.energy.unwrap());
+
+        for tick in 1..ticks {
+            assert!(
+                step(&content, &mut progress, &mut holdings, &mut 0),
+                "{name}"
+            );
+            assert_eq!((progress.ticks, progress.total), (tick, ticks), "{name}");
+            if tick == ticks / 2 {
+                let saved = progress.save(&content);
+                let version = RecipeProgress::VERSION;
+                let loaded = RecipeProgress::load(&saved, version, state, &content).unwrap();
+                assert_eq!((loaded.ticks, loaded.total), (tick, ticks), "{name}");
+                progress = loaded;
+            }
+        }
+        step(&content, &mut progress, &mut holdings, &mut 0);
+        let output = |slots: &Slots| slots.group("output").unwrap().slots[0].clone();
+        let iron = content.item("fixture:ingot").unwrap();
+        let iron = iron.state(&[("metal", IRON)]).unwrap();
+        let iron = Some(ItemStack::new(iron, 1));
+        assert_eq!(output(holdings.slots.as_ref().unwrap()), iron, "{name}");
+        assert_eq!(holdings.used, uses, "{name}");
+        assert_eq!(holdings.stored(), 10_000 - uses, "{name}");
+
+        let mut progress = RecipeProgress::new(state, &content).unwrap();
+        let mut alone = |ticks: u32| {
+            crate::catch_up::run_alone(
+                &content,
+                ticks.into(),
+                crate::catch_up::Alone {
+                    progress: Some(&mut progress),
+                    slots: Some(&mut slots),
+                    energy: Some(&mut energy),
+                    ..default()
+                },
+                &mut 0,
+            );
+            output(&slots)
+        };
+        assert_eq!(alone(ticks - 1), None, "{name}");
+        assert_eq!(alone(1), iron, "{name}");
+        assert_eq!(energy.stored, holdings.stored(), "{name}");
+    }
+}
+
 /// The fixture and two more `smelting` recipes, after its own: planks
 /// into glass for 5 kJ a tick, and iron ore into nothing but energy.
 fn dear_recipes() -> &'static Content {

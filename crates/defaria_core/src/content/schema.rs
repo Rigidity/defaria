@@ -1047,25 +1047,27 @@ pub struct MachineDef {
     /// Its fluid tanks, by name.
     #[serde(default)]
     pub tanks: BTreeMap<String, TankDef>,
-    /// Its item slots: how many in each named group.
+    /// Its item slots: how many in each named group, or `{ count, size }`
+    /// for slots that hold more or less than 64.
     #[serde(default)]
-    pub slots: BTreeMap<String, u32>,
+    pub slots: BTreeMap<String, SlotGroupDef>,
     /// The property values it has while it's working, such as
     /// `{ lit: "true" }`. When it stops, they go back to the block's
     /// defaults.
     #[serde(default)]
     pub active_state: BTreeMap<String, String>,
     /// The recipes it runs: a recipe tag or a list of them, or
-    /// `{ tags, inputs, outputs }` naming where it takes and puts things.
+    /// `{ tags, inputs, outputs, speed, energy }` naming where it takes
+    /// and puts things, and how fast it runs them.
     #[serde(default)]
     pub recipes: Option<MachineRecipesDef>,
     /// Creative and test machines: keeps a slot group full of an item,
     /// out of nothing, for item networks to carry.
     #[serde(default)]
     pub emits: Option<EmitsDef>,
-    /// It burns fuel for energy: items with a `fuel` stat, one at a time
-    /// from a slot group, each making `power` watts into its energy
-    /// buffer for as many seconds as its `fuel` says.
+    /// It burns items for energy: those with the stat it names, one at a
+    /// time from a slot group, each making `power` watts into its energy
+    /// buffer for as many seconds as the stat says.
     #[serde(default)]
     pub burns: Option<BurnsDef>,
     /// The property, whose values are sides, that says which way it
@@ -1075,7 +1077,7 @@ pub struct MachineDef {
     pub facing: Option<String>,
     /// It draws fluid from the world in front of it into a tank.
     #[serde(default)]
-    pub pump: Option<FluidMoverDef>,
+    pub pump: Option<PumpDef>,
     /// It pours fluid from a tank into the world in front of it.
     #[serde(default)]
     pub outlet: Option<FluidMoverDef>,
@@ -1090,13 +1092,53 @@ pub struct MachineDef {
     pub sound: Option<String>,
 }
 
-/// A machine's `pump` or `outlet`: how fast, and which tank.
+/// A group of a machine's slots: how many, or `{ count, size }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotGroupDef {
+    pub count: u32,
+    pub size: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+struct SlotGroupSpec {
+    /// How many slots, 1 to 256.
+    count: u32,
+    /// How many of one item each holds, 1 to 10000. Default 64. A `unique`
+    /// item takes a slot of its own whatever the size.
+    #[serde(default)]
+    size: Option<u32>,
+}
+
+/// A machine's `pump`: how fast it draws, how far it reaches, and which
+/// tank it fills.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct PumpDef {
+    /// Blocks of fluid a second.
+    pub rate: f32,
+    /// The tank it fills. Left out, the machine's only tank.
+    #[serde(default)]
+    pub tank: Option<String>,
+    /// How many blocks from the voxel in front of it (sideways and down,
+    /// added up) it draws fluid from, 0 to 32. It looks through at most 8
+    /// voxels for each block, so it reaches the whole way only along
+    /// something narrow. Default 8.
+    #[serde(default = "default_pump_reach")]
+    pub reach: u32,
+}
+
+fn default_pump_reach() -> u32 {
+    8
+}
+
+/// A machine's `outlet`: how fast, and which tank.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct FluidMoverDef {
     /// Blocks of fluid a second.
     pub rate: f32,
-    /// The tank it fills or drains. Left out, the machine's only tank.
+    /// The tank it drains. Left out, the machine's only tank.
     #[serde(default)]
     pub tank: Option<String>,
 }
@@ -1129,6 +1171,10 @@ pub struct MachineRecipesDef {
     pub inputs: Option<Vec<String>>,
     /// Left out, whichever are called `output`.
     pub outputs: Option<Vec<String>>,
+    /// Left out, 1.
+    pub speed: Option<f32>,
+    /// Left out, 1.
+    pub energy: Option<f32>,
 }
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
@@ -1139,6 +1185,14 @@ struct MachineRecipesSpec {
     inputs: Option<Vec<String>>,
     #[serde(default)]
     outputs: Option<Vec<String>>,
+    /// How many times as fast as a recipe's `time` it runs, over 0.
+    /// Default 1. A recipe takes the same energy, sooner.
+    #[serde(default)]
+    speed: Option<f32>,
+    /// How many times the energy a recipe takes it uses, at least 0.
+    /// Default 1. What a recipe makes stays the same.
+    #[serde(default)]
+    energy: Option<f32>,
 }
 
 /// `recipes/<name>.json5`: what a recipe takes and makes, and who makes
@@ -1304,12 +1358,14 @@ pub struct EmitsDef {
     pub slots: Option<String>,
 }
 
-/// A machine's `burns`: where its fuel is, and how much it makes.
+/// A machine's `burns`: what it burns, where from, and how much it makes.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BurnsDef {
-    /// The slot group it burns fuel from. Left out, the one called
-    /// `fuel`.
+    /// The stat of an item (or of the block it places) that says it burns
+    /// here, and for how many seconds: the base game's is `fuel`.
+    pub stat: String,
+    /// The slot group it burns from. Left out, the machine's only group.
     #[serde(default)]
     pub slots: Option<String>,
     /// The watts it makes while it burns, at least 20. Its energy
@@ -1474,6 +1530,10 @@ pub struct ConduitDef {
     /// What it passes on a second, in the solver's units: for a tube,
     /// items, which go through it at as many blocks a second.
     pub throughput: Attribute,
+    /// For a pipe: the hottest fluid it carries, against a fluid's
+    /// `temperature`. Left out, any.
+    #[serde(default)]
+    pub max_temperature: Option<Attribute>,
 }
 
 /// `networks/<name>.json5`: a kind of network conduits form.
@@ -1524,6 +1584,10 @@ pub struct FluidDef {
     /// second, from 0 (it doesn't, the default) to 1.
     #[serde(default)]
     pub evaporation: f32,
+    /// How hot it is, in kelvin: a pipe with a lower `max_temperature`
+    /// doesn't carry it. Left out, every pipe does.
+    #[serde(default)]
+    pub temperature: Option<f32>,
     /// The sound (`sounds/`) it makes where it's flowing (falling, or
     /// running downhill), looped, louder the more of it flows nearby.
     /// Still fluid is silent.
@@ -3559,7 +3623,8 @@ deserialize_forms!(
     MatcherDef,
     SupportsDef,
     FeatureChoiceDef,
-    CountDef
+    CountDef,
+    SlotGroupDef
 );
 
 /// The JSON Schema of a type read in several forms ([`Forms`]): any one of
@@ -3609,7 +3674,9 @@ schema_forms! {
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<GrowDef>>()];
     CountDef => "How many: a number, or `[min, max]` for one picked between them.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<(u32, u32)>()];
-    MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs }`.":
+    SlotGroupDef => "A group of a machine's slots: how many, or `{ count, size }` to say how many of an item each holds.":
+        |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
+    MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`.":
         |g| [
             g.subschema_for::<String>(),
             g.subschema_for::<Vec<String>>(),
@@ -3712,6 +3779,36 @@ impl Forms for CountDef {
     }
 }
 
+impl Forms for SlotGroupDef {
+    const EXPECTING: &'static str = "how many slots, or `{ count, size }`";
+
+    fn from_u64<E: de::Error>(value: u64) -> Result<Self, E> {
+        Self::from_f64(value as f64)
+    }
+
+    fn from_i64<E: de::Error>(value: i64) -> Result<Self, E> {
+        Self::from_f64(value as f64)
+    }
+
+    fn from_f64<E: de::Error>(value: f64) -> Result<Self, E> {
+        if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) {
+            Ok(SlotGroupDef {
+                count: value as u32,
+                size: None,
+            })
+        } else {
+            Err(E::custom(format!(
+                "how many slots is a whole number, not {value}"
+            )))
+        }
+    }
+
+    fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
+        let SlotGroupSpec { count, size } = map(m)?;
+        Ok(SlotGroupDef { count, size })
+    }
+}
+
 impl Forms for FeatureChoiceDef {
     const EXPECTING: &'static str = "a feature's id, or a list of `{ feature, from, to }`";
 
@@ -3789,23 +3886,29 @@ impl Forms for ConnectionsDef {
     }
 }
 
-impl Forms for MachineRecipesDef {
-    const EXPECTING: &'static str = "a recipe tag, a list of them, or `{ tags, inputs, outputs }`";
-
-    fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
-        Ok(MachineRecipesDef {
-            tags: vec![value.into()],
+impl MachineRecipesDef {
+    /// Recipes named by their tags alone.
+    fn of(tags: Vec<String>) -> Self {
+        MachineRecipesDef {
+            tags,
             inputs: None,
             outputs: None,
-        })
+            speed: None,
+            energy: None,
+        }
+    }
+}
+
+impl Forms for MachineRecipesDef {
+    const EXPECTING: &'static str =
+        "a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`";
+
+    fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
+        Ok(Self::of(vec![value.into()]))
     }
 
     fn from_seq<'de, A: SeqAccess<'de>>(s: A) -> Result<Self, A::Error> {
-        Ok(MachineRecipesDef {
-            tags: seq(s)?,
-            inputs: None,
-            outputs: None,
-        })
+        seq(s).map(Self::of)
     }
 
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
@@ -3814,6 +3917,8 @@ impl Forms for MachineRecipesDef {
             tags: spec.tags.values().to_vec(),
             inputs: spec.inputs,
             outputs: spec.outputs,
+            speed: spec.speed,
+            energy: spec.energy,
         })
     }
 }

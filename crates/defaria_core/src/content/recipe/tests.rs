@@ -319,7 +319,7 @@ fn bad_recipe_machines_are_errors() {
     );
     let errors = block(r#"{ energy: { capacity: 10, use: 5 }, recipes: "s" }"#);
     assert!(errors.contains("leave out `energy.use`"), "{errors}");
-    let errors = block(r#"{ recipes: { tags: "s", speed: 2 } }"#);
+    let errors = block(r#"{ recipes: { tags: "s", tier: 2 } }"#);
     assert!(errors.contains("unknown field"), "{errors}");
 }
 

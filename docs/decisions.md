@@ -3,25 +3,38 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
-## Fuel and temperature are stats the engine knows by name (2026-12-23)
+## Machines say their own numbers and what they burn (2026-12-23)
 
-**Decision.** A machine that `burns` reads how long an item burns from its
-stat called `fuel`, and a pipe carries a fluid if the fluid's
-`temperature` is no more than the pipe's `max_temperature`. The engine
-looks these up by name, so they're in the list of its own words that
-`src/engine_names.rs` allows.
+**Context.** How fast a machine runs recipes, how much its slots hold and
+how far a pump reaches were the engine's, the same for every machine, and
+so were the names of the stats it burns by (`fuel`) and pipes check
+(`temperature`, `max_temperature`).
 
-**What's wrong with it.** Which number a rule goes by is fixed in Rust. A
-mod can't have a machine that burns something else, such as a charge, and
-a stat it gives one of these names for a reason of its own gets the rule.
+**Decision.**
 
-**What should replace it.** The definition the rule is about naming the
-stat, or giving the number: a machine's `burns`, a fluid and a conduit.
-The three words then come off the list, `fuel` once `burns` also has to
-name its slots, which are the group called `fuel` when left out.
+- *Two factors, not a tier or a recipe per machine.* `recipes` takes
+  `speed` and `energy`, which scale a recipe's `time` and what it takes.
+  What a recipe makes isn't scaled, so a faster generator gives more watts
+  from the same fuel, not more joules. Both are plain numbers rather than
+  attributes, so a machine's materials can't change them.
+- *A slot group's `size`* is how many of one item a slot holds. A recipe's
+  `count` is still at most 64, whatever the machine.
+- *A pump's `reach`* is in blocks, and it looks through 8 voxels for each,
+  as many as it did (64 for its 8 blocks). That bounds what a pump costs
+  each tick, so one with a long reach still doesn't search a wide pond to
+  its edges.
+- *`burns` names its stat*, with no default, and every stat something
+  burns is shared out when a shape cuts a block, so cutting never makes
+  more to burn.
+- *A fluid's `temperature` and a conduit's `max_temperature`* are fields of
+  theirs, so they're no use as a block's stats, to the engine.
 
-**When to revisit.** With the next change to how machines burn fuel or
-what pipes hold.
+**What's wrong with it.** An upgrade in a machine can't change its speed,
+since the numbers belong to the block. A slot shrunk by a mod's change
+keeps what it has, over its size.
+
+**When to revisit.** When machines can be upgraded, or made of materials
+that should matter to how fast they work.
 
 ## Collecting items fills empty hotbar slots (2026-12-23)
 
@@ -2927,14 +2940,14 @@ different fluids that join hold both, take nothing in and only give out,
 first fluid first, until one is used up. That matches the world today,
 where two fluids that meet just stop (#85 is still open); if #85 makes
 them react, a mixed network could react the same way. **Temperature**: a
-fluid block's `temperature` stat and a pipe's `max_temperature` stat (from
-its metal, #106), in kelvin; a network takes in no fluid hotter than its
+fluid's `temperature` and a pipe's `max_temperature` (from its metal,
+#106), in kelvin; a network takes in no fluid hotter than its
 coolest pipe, but keeps what it holds if a cooler pipe joins it later.
 **Pumps and outlets** are machines with a `pump` or `outlet`, each
 naming its rate and tank, working on the voxel their `facing` property
 names. A
-pump reaches through the fluid and air in front of it (64 voxels, 8
-blocks, not upward), so it drains the film a pond leaves on its bed,
+pump reaches through the fluid and air in front of it (its `reach`, 8
+blocks unless it says, not upward), so it drains the film a pond leaves on its bed,
 which flow never brings to it. **Tanks** show how full they are through
 a machine's `gauge`, which names the tank and the `level` (and `fluid`)
 properties the engine sets from it, so the block draws it with ordinary variants and textures.

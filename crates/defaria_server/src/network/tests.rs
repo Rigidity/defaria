@@ -816,7 +816,7 @@ fn a_conduit_changed_only_in_its_stats_is_a_change() {
             r#"{
                 model: "quad", textures: { all: "a" },
                 properties: { connect: { connections: true } },
-                stats: { max_temperature: 1000 },
+                stats: { shine: 1 },
                 conduit: { network: "fluid", capacity: 1, throughput: 1 },
             }"#,
         ),
@@ -825,7 +825,7 @@ fn a_conduit_changed_only_in_its_stats_is_a_change() {
             r#"{
                 model: "quad", textures: { all: "a" },
                 properties: { connect: { connections: true } },
-                stats: { max_temperature: 300 },
+                stats: { shine: 2 },
                 conduit: { network: "fluid", capacity: 1, throughput: 1 },
             }"#,
         ),

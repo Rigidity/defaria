@@ -15,14 +15,14 @@
     view: { color: "#c2460c", distance: 2 },
     // Heard where it creeps or falls.
     sound: "loops/lava",
+    // In kelvin: hotter than copper melts.
+    temperature: 1400,
   },
   double_sided: true,
   textures: { all: "lava" },
   light: [15, 10, 4],
   weight: 3,
   category: "natural",
-  // In kelvin: hotter than copper melts.
-  stats: { temperature: 1400 },
   // It burns a survival player in it: four health a second.
   contact: { damage: 4, death: "{player} tried to swim in lava" },
 }

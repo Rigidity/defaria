@@ -72,10 +72,10 @@ impl FluidLimits {
             };
             if let Some(conduit) = content.conduit(state) {
                 limits.throughput = limits.throughput.min(conduit.throughput as f64);
-            }
-            if let Some(max) = content.state(state).stat("max_temperature") {
-                limits.max_temperature =
-                    Some(limits.max_temperature.map_or(max, |was: f32| was.min(max)));
+                if let Some(max) = conduit.max_temperature {
+                    limits.max_temperature =
+                        Some(limits.max_temperature.map_or(max, |was: f32| was.min(max)));
+                }
             }
         }
         if !limits.throughput.is_finite() {
@@ -100,7 +100,7 @@ pub fn units_this_tick(clock: &NetworkClock, blocks_per_second: f64) -> u64 {
 pub fn temperature(content: &Content, fluid: &str) -> Option<f32> {
     content
         .default_state(fluid)
-        .and_then(|state| content.state(state).stat("temperature"))
+        .and_then(|state| content.state(state).fluid.as_ref()?.temperature)
 }
 
 /// One step of one network: the ports are its machine ports, with each

@@ -8,17 +8,24 @@
 //! `docs/modding.md`.
 
 use super::{
-    BlockState, Content, Direction, FULL_FLUID, Property,
+    BlockState, Content, Direction, FULL_FLUID, Property, Recipe,
     bake::{Mix, rotation},
     check_namespace,
     matcher::item_states,
     offset_of, qualify,
-    schema::{Attribute, FluidMoverDef, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
+    schema::{Attribute, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
 };
-use crate::content::ItemState;
+use crate::{content::ItemState, machine::SLOT_SIZE};
 
 /// The most slots a group may have.
 pub const MAX_SLOTS: u32 = 256;
+
+/// The most of an item a slot may hold.
+pub const MAX_SLOT_SIZE: u32 = 10_000;
+
+/// The furthest a pump may reach, in blocks: it looks through more voxels
+/// the further it does, every tick it draws.
+pub const MAX_PUMP_REACH: u32 = 32;
 
 /// A machine block state, baked: what its block entity holds and where
 /// conduits join it.
@@ -46,29 +53,37 @@ pub struct Machine {
     /// The side it faces, in this state: its `facing` property's value.
     pub front: Option<Direction>,
     /// It draws fluid from the world in front of it.
-    pub pump: Option<FluidMover>,
+    pub pump: Option<Pump>,
     /// It pours fluid into the world in front of it.
     pub outlet: Option<FluidMover>,
     /// It shows a tank by its properties.
     pub gauge: Option<Gauge>,
-    /// It burns fuel for energy.
+    /// It burns items for energy.
     pub burns: Option<Burns>,
     /// The sound it makes while it works, looped, by its index in
     /// [`Content::sounds`].
     pub sound: Option<u32>,
 }
 
-/// The stat of an item (or the block it places) that says it burns, and
-/// for how many seconds: its fuel.
-pub const FUEL_STAT: &str = "fuel";
-
-/// A machine's `burns`: its fuel's slot group, and what it makes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A machine's `burns`: what it burns, its slot group, and what it makes.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Burns {
+    /// The stat of an item (or the block it places) that says it burns
+    /// here, and for how many seconds (see [`Content::burn_seconds`]).
+    pub stat: String,
     /// An index into [`Machine::slots`].
     pub slots: usize,
     /// Watts while it burns.
     pub power: u64,
+}
+
+/// A pump: what it draws, and from how far.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pump {
+    pub mover: FluidMover,
+    /// How many blocks from the voxel in front of it it reaches, along the
+    /// axes, added up.
+    pub reach: u32,
 }
 
 /// A pump's or an outlet's rate and tank.
@@ -94,7 +109,7 @@ pub struct Gauge {
 
 /// What a recipe machine runs, and where it takes inputs from and puts
 /// outputs: indices into [`Machine::slots`] and [`Machine::tanks`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MachineRecipes {
     /// It runs the recipes with any of these tags, such as `smelting`.
     pub tags: Vec<String>,
@@ -102,6 +117,38 @@ pub struct MachineRecipes {
     pub input_tanks: Vec<usize>,
     pub output_slots: Vec<usize>,
     pub output_tanks: Vec<usize>,
+    /// How many times as fast as a recipe says it runs it.
+    pub speed: f32,
+    /// How many times the energy a recipe takes it uses.
+    pub energy: f32,
+}
+
+impl Default for MachineRecipes {
+    fn default() -> Self {
+        Self {
+            tags: Vec::new(),
+            input_slots: Vec::new(),
+            input_tanks: Vec::new(),
+            output_slots: Vec::new(),
+            output_tanks: Vec::new(),
+            speed: 1.0,
+            energy: 1.0,
+        }
+    }
+}
+
+impl MachineRecipes {
+    /// How many network ticks it takes to run `recipe`, at least 1.
+    pub fn ticks(&self, recipe: &Recipe) -> u32 {
+        (f64::from(recipe.ticks) / f64::from(self.speed))
+            .round()
+            .max(1.0) as u32
+    }
+
+    /// The energy it uses to run `recipe`, over its time.
+    pub fn uses(&self, recipe: &Recipe) -> u64 {
+        (recipe.uses() as f64 * f64::from(self.energy)).round() as u64
+    }
 }
 
 /// The items an item port passes: the item states its `filter`, a
@@ -176,6 +223,8 @@ pub struct TankSpec {
 pub struct SlotGroupSpec {
     pub name: String,
     pub count: u32,
+    /// How many of one item each of its slots holds.
+    pub size: u32,
 }
 
 impl Machine {
@@ -271,7 +320,7 @@ pub(super) struct MachineMix {
     recipes: Option<MachineRecipes>,
     filters: Vec<ItemFilter>,
     emits: Option<Emits>,
-    pump: Option<FluidMover>,
+    pump: Option<Pump>,
     outlet: Option<FluidMover>,
     gauge: Option<Gauge>,
     burns: Option<Burns>,
@@ -335,16 +384,25 @@ impl MachineMix {
             tanks.push((name.clone(), capacity, accepts));
         }
         let mut slots = Vec::new();
-        for (name, &count) in &def.slots {
+        for (name, group) in &def.slots {
             check_namespace(name).map_err(|error| format!("machine slot group name {error}"))?;
+            let count = group.count;
             if count == 0 || count > MAX_SLOTS {
                 return Err(format!(
                     "machine slot group `{name}` has {count} slots; give it 1 to {MAX_SLOTS}"
                 ));
             }
+            let size = group.size.unwrap_or(SLOT_SIZE);
+            if size == 0 || size > MAX_SLOT_SIZE {
+                return Err(format!(
+                    "machine slot group `{name}` has slots of `size` {size}; give it 1 to \
+                     {MAX_SLOT_SIZE}"
+                ));
+            }
             slots.push(SlotGroupSpec {
                 name: name.clone(),
                 count,
+                size,
             });
         }
 
@@ -452,26 +510,33 @@ impl MachineMix {
             }
         }
         let tank_names: Vec<&str> = tanks.iter().map(|(name, ..)| name.as_str()).collect();
-        let mover = |what: &str, def: &Option<FluidMoverDef>| {
-            def.as_ref()
-                .map(|mover| {
-                    if !(mover.rate.is_finite() && mover.rate > 0.0) {
-                        return Err(format!(
-                            "machine `{what}.rate` is {}; it must be over 0",
-                            mover.rate
-                        ));
-                    }
-                    let tank = pick("tank", "tanks", mover.tank.as_deref(), &tank_names)
-                        .map_err(|error| format!("machine `{what}` {error}"))?;
-                    Ok(FluidMover {
-                        rate: mover.rate,
-                        tank,
-                    })
-                })
-                .transpose()
+        let mover = |what: &str, rate: f32, tank: Option<&str>| {
+            if !(rate.is_finite() && rate > 0.0) {
+                return Err(format!(
+                    "machine `{what}.rate` is {rate}; it must be over 0"
+                ));
+            }
+            let tank = pick("tank", "tanks", tank, &tank_names)
+                .map_err(|error| format!("machine `{what}` {error}"))?;
+            Ok(FluidMover { rate, tank })
         };
-        let pump = mover("pump", &def.pump)?;
-        let outlet = mover("outlet", &def.outlet)?;
+        let pump = (def.pump.as_ref())
+            .map(|pump| {
+                if pump.reach > MAX_PUMP_REACH {
+                    return Err(format!(
+                        "machine `pump.reach` is {}; it must be at most {MAX_PUMP_REACH}",
+                        pump.reach
+                    ));
+                }
+                Ok(Pump {
+                    mover: mover("pump", pump.rate, pump.tank.as_deref())?,
+                    reach: pump.reach,
+                })
+            })
+            .transpose()?;
+        let outlet = (def.outlet.as_ref())
+            .map(|outlet| mover("outlet", outlet.rate, outlet.tank.as_deref()))
+            .transpose()?;
         let gauge = def
             .gauge
             .as_ref()
@@ -585,18 +650,16 @@ impl MachineMix {
                     ));
                 }
                 let names: Vec<&str> = slots.iter().map(|group| group.name.as_str()).collect();
-                let group = burns.slots.as_deref().unwrap_or("fuel");
-                let slots = names.iter().position(|name| *name == group).ok_or_else(|| {
-                    format!("machine `burns` burns from slot group `{group}`, which the machine doesn't have")
-                })?;
                 Ok(Burns {
-                    slots,
+                    stat: burns.stat.clone(),
+                    slots: pick("slot group", "slots", burns.slots.as_deref(), &names)
+                        .map_err(|error| format!("machine `burns` {error}"))?,
                     power: burns.power.into(),
                 })
             })
             .transpose()?;
 
-        if let (Some(burns), Some(recipes)) = (burns, &recipes)
+        if let (Some(burns), Some(recipes)) = (&burns, &recipes)
             && (recipes.input_slots.contains(&burns.slots)
                 || recipes.output_slots.contains(&burns.slots))
         {
@@ -702,7 +765,7 @@ impl MachineMix {
             // A property's default is its first value.
             idle[p] = 0;
         }
-        if let (Some(burns), Some(energy)) = (self.burns, &energy) {
+        if let (Some(burns), Some(energy)) = (&self.burns, &energy) {
             let tick = burns
                 .power
                 .div_ceil(crate::network::TICKS_PER_SECOND.into());
@@ -728,7 +791,7 @@ impl MachineMix {
             pump: self.pump,
             outlet: self.outlet,
             gauge: self.gauge,
-            burns: self.burns,
+            burns: self.burns.clone(),
             sound: self.sound,
         })
     }
@@ -776,6 +839,18 @@ fn machine_recipes(
         }
         Ok((found_slots, found_tanks))
     };
+    let speed = def.speed.unwrap_or(1.0);
+    if !(speed.is_finite() && speed > 0.0) {
+        return Err(format!(
+            "machine `recipes.speed` is {speed}; it must be over 0"
+        ));
+    }
+    let energy = def.energy.unwrap_or(1.0);
+    if !(energy.is_finite() && energy >= 0.0) {
+        return Err(format!(
+            "machine `recipes.energy` is {energy}; it must be at least 0"
+        ));
+    }
     let (input_slots, input_tanks) = find(&def.inputs, "input")?;
     let (output_slots, output_tanks) = find(&def.outputs, "output")?;
     Ok(MachineRecipes {
@@ -784,6 +859,8 @@ fn machine_recipes(
         input_tanks,
         output_slots,
         output_tanks,
+        speed,
+        energy,
     })
 }
 
@@ -810,8 +887,8 @@ fn pick(what: &str, field: &str, named: Option<&str>, names: &[&str]) -> Result<
 /// Works out the item port filters of the machine of the block at
 /// `index` in [`Content::blocks`] (see [`ItemFilter`]), and checks that
 /// what its `emits` names is an item. Run once every item has loaded,
-/// since items load after blocks. An error leaves a filter passing
-/// nothing.
+/// since items load after blocks, and that some item has the stat its
+/// `burns` names. An error leaves a filter passing nothing.
 pub(super) fn bake_machine_items(
     def: &MachineDef,
     index: usize,
@@ -824,6 +901,18 @@ pub(super) fn bake_machine_items(
     {
         return Err(format!(
             "machine `emits.item` names `{id}`, which isn't an item"
+        ));
+    }
+    if let Some(burns) = &def.burns
+        && !(0..content.item_states.len()).any(|item| {
+            content
+                .burn_seconds(&burns.stat, ItemState(item as u32))
+                .is_some()
+        })
+    {
+        return Err(format!(
+            "machine `burns.stat` names `{}`, a stat no item has",
+            burns.stat
         ));
     }
     let mut filters = Vec::new();

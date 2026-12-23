@@ -12,11 +12,11 @@
     ripple: 0.01,
     move_speed: 0.3,
     view: { color: "#140f09", distance: 1.5 },
+    // In kelvin: about room temperature.
+    temperature: 293,
   },
   double_sided: true,
   textures: { all: "oil" },
   weight: 1,
   category: "natural",
-  // In kelvin: about room temperature.
-  stats: { temperature: 293 },
 }

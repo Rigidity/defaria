@@ -70,8 +70,8 @@ impl RecipeProgress {
     pub fn energy_need(&self, content: &Content) -> u64 {
         let running = self.recipe.as_ref().and_then(|id| content.recipe(id));
         match running {
-            Some(recipe) if self.ticks < recipe.ticks => {
-                share(recipe.uses(), self.ticks, recipe.ticks)
+            Some(recipe) if self.ticks < self.spec.ticks(recipe) => {
+                share(self.spec.uses(recipe), self.ticks, self.spec.ticks(recipe))
             }
             None if self.status == RecipeStatus::NoEnergy => self.start_cost,
             _ => 0,
@@ -119,8 +119,8 @@ impl BlockEntityPart for RecipeProgress {
             Some(recipe) if recipe.runs_on(&progress.spec.tags) => {
                 let ticks = u32::try_from(table.get("ticks")?.as_int()?).ok()?;
                 progress.recipe = Some(id.clone());
-                progress.total = recipe.ticks;
-                progress.ticks = ticks.min(recipe.ticks);
+                progress.total = progress.spec.ticks(recipe);
+                progress.ticks = ticks.min(progress.total);
                 progress.status = RecipeStatus::Running;
             }
             _ => warn!(

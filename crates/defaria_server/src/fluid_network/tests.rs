@@ -155,7 +155,7 @@ fn a_network_refuses_a_second_fluid_and_heat() {
         let pipe = content
             .block_state("fixture:pipe", &[("metal", &format!("fixture:{metal}"))])
             .unwrap();
-        content.state(pipe).stat("max_temperature").unwrap()
+        content.conduit(pipe).unwrap().max_temperature.unwrap()
     };
     assert!(melts("copper") < lava && melts("iron") > lava);
     assert!(solver::temperature(content, WATER).unwrap() < melts("copper"));
@@ -430,6 +430,35 @@ fn a_pump_draws_a_pond_into_a_tank() {
         shown,
         state("fixture:tank", &[("level", "3"), ("fluid", "water")])
     );
+}
+
+/// A pump draws from as far as its `reach` says and no further, looking
+/// through more voxels the further it does.
+#[test]
+fn a_pump_reaches_as_far_as_it_says() {
+    // A channel 20 long, in stone.
+    let drawn = |reach: u32| {
+        let mut app = app(None);
+        let stone = block("fixture:stone");
+        let (from, to) = (IVec3::new(-10, Y - 1, -1), IVec3::new(11, Y + 1, 1));
+        fill(&mut app, from, to, stone);
+        let front = IVec3::new(-9, Y, 0);
+        fill(
+            &mut app,
+            front,
+            IVec3::new(10, Y, 0),
+            block("fixture:water"),
+        );
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                let mut tank = tank(1_000_000);
+                world::draw(&mut voxels, fixture(), front, 1_000_000, reach, &mut tank)
+            })
+            .unwrap()
+    };
+    for (reach, voxels) in [(0, 1), (3, 4), (8, 9), (32, 20)] {
+        assert_eq!(drawn(reach), voxels * FULL_FLUID as u64, "{reach}");
+    }
 }
 
 /// An outlet pours a tank out into a pit, all of it, and the network
@@ -1145,8 +1174,7 @@ fn with_warm_and_cool_pipes() -> Content {
             r#"{{
                 model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
                 properties: {{ connect: {{ connections: true }} }},
-                stats: {{ max_temperature: {max} }},
-                conduit: {{ network: "fixture:fluid", capacity: 0.5, throughput: 1 }},
+                conduit: {{ network: "fixture:fluid", capacity: 0.5, throughput: 1, max_temperature: {max} }},
             }}"#
         )
     };

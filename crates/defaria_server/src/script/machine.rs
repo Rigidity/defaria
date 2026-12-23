@@ -47,7 +47,7 @@ use crate::{
     recipe::{RecipeFinished, RecipeSystems},
 };
 use defaria_core::{
-    content::Content,
+    content::{BlockState, Content},
     machine::MachineActive,
     script::{
         Caller, ScriptRuntime,
@@ -302,7 +302,7 @@ fn run_recipe_hooks(
             |lua, content| {
                 Ok((
                     MachineRef::create(lua, pos)?,
-                    recipe_table(lua, content, &done.recipe)?,
+                    recipe_table(lua, content, state, &done.recipe)?,
                 ))
             },
         );
@@ -351,18 +351,28 @@ fn run_catch_up_hooks(
     hooks.0.drain(..done);
 }
 
-/// A recipe as a table: `{ id, tags, ticks, energy }`, `energy` what it
-/// uses (or, negative, makes) over its time.
-fn recipe_table(lua: &Lua, content: &Content, id: &str) -> mlua::Result<mlua::Table> {
+/// A recipe as the machine `state` runs it, as a table: `{ id, tags,
+/// ticks, energy }`, `energy` what it uses (or, negative, makes) over its
+/// time.
+fn recipe_table(
+    lua: &Lua,
+    content: &Content,
+    state: BlockState,
+    id: &str,
+) -> mlua::Result<mlua::Table> {
     let table = lua.create_table()?;
     table.raw_set("id", id)?;
-    if let Some(recipe) = content.recipe(id) {
+    let spec = content.machine(state).and_then(|m| m.recipes.as_ref());
+    if let (Some(recipe), Some(spec)) = (content.recipe(id), spec) {
         table.raw_set(
             "tags",
             lua.create_sequence_from(recipe.tags.iter().cloned())?,
         )?;
-        table.raw_set("ticks", recipe.ticks)?;
-        table.raw_set("energy", recipe.uses() as f64 - recipe.generates() as f64)?;
+        table.raw_set("ticks", spec.ticks(recipe))?;
+        table.raw_set(
+            "energy",
+            spec.uses(recipe) as f64 - recipe.generates() as f64,
+        )?;
     }
     Ok(table)
 }

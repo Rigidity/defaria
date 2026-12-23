@@ -212,10 +212,11 @@ impl Content {
             .map(|&i| &self.recipes[i])
     }
 
-    /// How many seconds `item` burns for, if it's fuel: its `fuel` stat
-    /// (or its block's), when that's more than 0.
-    pub fn fuel(&self, item: ItemState) -> Option<f32> {
-        let seconds = self.item_state(item)?.stat(super::FUEL_STAT)?;
+    /// How many seconds `item` burns for in a machine whose `burns` names
+    /// `stat`, if it does: that stat of it (or its block), when it's more
+    /// than 0.
+    pub fn burn_seconds(&self, stat: &str, item: ItemState) -> Option<f32> {
+        let seconds = self.item_state(item)?.stat(stat)?;
         (seconds.is_finite() && seconds > 0.0).then_some(seconds)
     }
 
@@ -234,8 +235,8 @@ impl Content {
     /// group a machine burns fuel from only fuel; every other group takes
     /// anything.
     pub fn slot_group_takes(&self, machine: &Machine, group: usize, item: ItemState) -> bool {
-        if machine.burns.is_some_and(|burns| burns.slots == group) {
-            return self.fuel(item).is_some();
+        if let Some(burns) = machine.burns.as_ref().filter(|burns| burns.slots == group) {
+            return self.burn_seconds(&burns.stat, item).is_some();
         }
         match &machine.recipes {
             Some(spec) if spec.input_slots.contains(&group) => self.recipes_take(&spec.tags, item),
@@ -460,7 +461,7 @@ fn cannot_run(
     // Energy it uses has to get into its buffer: through a port that
     // takes it from a network, or made by the machine itself (burning
     // fuel, say).
-    if recipe.uses() > 0
+    if spec.uses(recipe) > 0
         && let Some(energy) = machine.energy
     {
         let fed = energy.max_in > 0
@@ -476,8 +477,8 @@ fn cannot_run(
         }
     }
     let capacity = machine.energy.map(|energy| energy.capacity);
-    for (energy, what) in [(recipe.uses(), "uses"), (recipe.generates(), "makes")] {
-        let per_tick = energy.div_ceil(recipe.ticks.max(1) as u64);
+    for (energy, what) in [(spec.uses(recipe), "uses"), (recipe.generates(), "makes")] {
+        let per_tick = energy.div_ceil(spec.ticks(recipe).into());
         match capacity {
             _ if energy == 0 => {}
             None => {
@@ -506,12 +507,10 @@ fn too_many_kinds(
     spec: &MachineRecipes,
 ) -> Option<String> {
     let unique = |item: ItemState| content.item_of(item).is_some_and(|item| item.unique);
-    let slots_for = |count: u32, unique: bool| {
-        if unique {
-            count
-        } else {
-            count.div_ceil(SLOT_SIZE)
-        }
+    // At best: all in the group with the biggest slots.
+    let slots_for = |groups: &[usize], count: u32, unique: bool| {
+        let size = (groups.iter()).map(|&group| machine.slots[group].size);
+        count.div_ceil(size.max().filter(|_| !unique).unwrap_or(1))
     };
     let slots =
         |groups: &[usize]| -> u32 { groups.iter().map(|&group| machine.slots[group].count).sum() };
@@ -541,10 +540,13 @@ fn too_many_kinds(
             .iter()
             .all(|(b, _)| !a.iter().any(|item| b.binary_search(item).is_ok()))
     });
-    if apart && items.len() > 1 {
+    if apart {
         let needed: u32 = items
             .iter()
-            .map(|(items, count)| slots_for(*count, items.iter().all(|&item| unique(item))))
+            .map(|(items, count)| {
+                let unique = items.iter().all(|&item| unique(item));
+                slots_for(&spec.input_slots, *count, unique)
+            })
             .sum();
         if needed > slots(&spec.input_slots) {
             return Some(format!(
@@ -559,10 +561,10 @@ fn too_many_kinds(
             *outputs.entry(output.item).or_default() += output.max;
         }
     }
-    if outputs.len() > 1 {
+    if !outputs.is_empty() {
         let needed: u32 = outputs
             .iter()
-            .map(|(&item, &count)| slots_for(count, unique(item)))
+            .map(|(&item, &count)| slots_for(&spec.output_slots, count, unique(item)))
             .sum();
         if needed > slots(&spec.output_slots) {
             return Some(format!(

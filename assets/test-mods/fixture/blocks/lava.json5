@@ -12,14 +12,14 @@
     ripple: 0.05,
     move_speed: 0.25,
     view: { color: "#c2460c", distance: 2 },
+    // In kelvin: hotter than copper melts, so copper pipes won't carry it.
+    temperature: 1400,
   },
   double_sided: true,
   textures: { all: "lava" },
   light: [15, 10, 4],
   weight: 3,
   category: "natural",
-  // In kelvin: hotter than copper melts, so copper pipes won't carry it.
-  stats: { temperature: 1400 },
   // It burns a survival player in it: four health a second.
   contact: { damage: 4, death: "{player} tried to swim in lava" },
 }

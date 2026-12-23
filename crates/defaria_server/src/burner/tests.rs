@@ -41,7 +41,7 @@ fn content() -> &'static Content {
                     machine: {
                         slots: { input: 1, fuel: 2, output: 1 },
                         energy: { capacity: 100 },
-                        burns: { power: 500 },
+                        burns: { stat: "fuel", slots: "fuel", power: 500 },
                         recipes: "smelting",
                         active_state: { lit: "true" },
                     },
@@ -56,7 +56,7 @@ fn content() -> &'static Content {
                     machine: {
                         slots: { fuel: 1 },
                         energy: { capacity: 150 },
-                        burns: { power: 100 },
+                        burns: { stat: "fuel", power: 100 },
                         active_state: { lit: "true" },
                     },
                 }"#,
@@ -74,7 +74,7 @@ fn content() -> &'static Content {
                 r#"{
                     model: "fixture:cube",
                     textures: { all: "fixture:machine_side" },
-                    machine: { slots: { fuel: 1 }, energy: { capacity: 102 }, burns: { power: 100 } },
+                    machine: { slots: { fuel: 1 }, energy: { capacity: 102 }, burns: { stat: "fuel", power: 100 } },
                 }"#,
             ),
             (
@@ -117,7 +117,7 @@ impl Held {
     fn new(name: &str) -> Self {
         let state = state(name);
         Self {
-            burns: content().machine(state).unwrap().burns.unwrap(),
+            burns: content().machine(state).unwrap().burns.clone().unwrap(),
             burning: Burning::new(state, content()).unwrap(),
             slots: Slots::new(state, content()).unwrap(),
             energy: EnergyBuffer::new(state, content()).unwrap(),
@@ -143,7 +143,7 @@ impl Held {
             .map(|_| {
                 burn(
                     content(),
-                    self.burns,
+                    &self.burns,
                     &mut self.burning,
                     &mut self.slots,
                     &mut self.energy,
@@ -156,8 +156,8 @@ impl Held {
 
 #[test]
 fn only_fuel_burns() {
-    assert_eq!(content().fuel(kindling()), Some(1.0));
-    assert_eq!(content().fuel(ore()), None);
+    assert_eq!(content().burn_seconds("fuel", kindling()), Some(1.0));
+    assert_eq!(content().burn_seconds("fuel", ore()), None);
     // The fuel group takes only fuel, the input only what it smelts.
     let hearth = content().machine(state("hearth")).unwrap();
     let fuel = hearth.slot_group("fuel").unwrap();
@@ -170,6 +170,56 @@ fn only_fuel_burns() {
         defaria_core::machine::exchange::input_groups(hearth),
         [input, fuel]
     );
+}
+
+/// A machine burns by the stat it names: a stove for `charge` takes only
+/// what has it, for as many seconds as it says, and a block cut from one
+/// that has it has its share of it, as it does of any stat burnt.
+#[test]
+fn a_machine_burns_a_stat_of_its_own() {
+    let content = test_content(&[
+        (
+            "blocks/charger.json5",
+            r#"{
+                model: "fixture:cube", textures: { all: "fixture:machine_side" },
+                machine: {
+                    slots: { cells: 1 }, energy: { capacity: 1000 },
+                    burns: { stat: "charge", power: 100 },
+                },
+            }"#,
+        ),
+        (
+            "blocks/crystal.json5",
+            r#"{
+                model: "fixture:cube", textures: { all: "fixture:machine_side" },
+                hardness: 1, weight: 1, tags: ["cuttable"],
+                stats: { charge: 4, shine: 4 },
+            }"#,
+        ),
+        (
+            "items/twig.json5",
+            r#"{ name: "Twig", texture: "fixture:glass", stats: { fuel: 1 } }"#,
+        ),
+    ]);
+    let state = content.default_state("test:charger").unwrap();
+    let machine = content.machine(state).unwrap();
+    let item = |id: &str| content.default_item(id).unwrap();
+    let (crystal, slab) = (item("test:crystal"), item("fixture:slab(test:crystal)"));
+    assert!(content.slot_group_takes(machine, 0, crystal));
+    assert!(!content.slot_group_takes(machine, 0, item("test:twig")));
+    assert_eq!(content.burn_seconds("charge", crystal), Some(4.0));
+    assert_eq!(content.burn_seconds("charge", slab), Some(2.0));
+    // Nothing burns its `shine`.
+    assert_eq!(content.item_state(slab).unwrap().stat("shine"), Some(4.0));
+    let mut slots = Slots::new(state, &content).unwrap();
+    let mut energy = EnergyBuffer::new(state, &content).unwrap();
+    let mut burning = Burning::default();
+    assert_eq!(slots.0[0].insert(&content, ItemStack::one(slab)), None);
+    let burns = machine.burns.as_ref().unwrap();
+    let made: u64 = (0..100)
+        .map(|_| burn(&content, burns, &mut burning, &mut slots, &mut energy, true))
+        .sum();
+    assert_eq!((made, slots.0[0].total()), (200, 0));
 }
 
 /// A stove burns each kindling for a second at 100 W: 100 J each, a
@@ -285,7 +335,7 @@ fn a_hearth_catches_up() {
             progress: Some(&mut progress),
             slots: Some(&mut hearth.slots),
             energy: Some(&mut hearth.energy),
-            burner: Some((hearth.burns, &mut hearth.burning)),
+            burner: Some((&hearth.burns, &mut hearth.burning)),
             ..default()
         },
         &mut 0,
@@ -308,7 +358,7 @@ fn a_stove_catches_up_until_it_is_full() {
         Alone {
             slots: Some(&mut stove.slots),
             energy: Some(&mut stove.energy),
-            burner: Some((stove.burns, &mut stove.burning)),
+            burner: Some((&stove.burns, &mut stove.burning)),
             ..default()
         },
         &mut 0,
@@ -463,7 +513,7 @@ fn too_little_room_burns_nothing_and_catches_up_quickly() {
         Alone {
             slots: Some(&mut kiln.slots),
             energy: Some(&mut kiln.energy),
-            burner: Some((kiln.burns, &mut kiln.burning)),
+            burner: Some((&kiln.burns, &mut kiln.burning)),
             ..default()
         },
         &mut 0,

@@ -18,8 +18,9 @@ use crate::{
     },
 };
 
-/// The most of one item a slot holds. A unique item (see
-/// `docs/modding.md`) takes a slot of its own, one to a slot.
+/// The most of one item a slot holds, unless its group says otherwise. A
+/// unique item (see `docs/modding.md`) takes a slot of its own, one to a
+/// slot.
 pub const SLOT_SIZE: u32 = 64;
 
 /// Whether a machine is working. Its solver or script sets it, and the
@@ -202,7 +203,11 @@ impl BlockEntityPart for Burning {
     const KEY: &'static str = "burning";
 
     fn new(state: BlockState, content: &Content) -> Option<Self> {
-        content.machine(state)?.burns.map(|_| Self::default())
+        content
+            .machine(state)?
+            .burns
+            .as_ref()
+            .map(|_| Self::default())
     }
 
     /// `{ left, total }` while it burns, `{}` otherwise.
@@ -402,15 +407,9 @@ pub struct Slots(pub Vec<SlotGroup>);
 pub struct SlotGroup {
     pub name: String,
     pub slots: Vec<Option<ItemStack>>,
-}
-
-/// How many of `stack`'s item one slot holds.
-pub fn slot_size(content: &Content, stack: &ItemStack) -> u32 {
-    if is_unique(content, stack.item) {
-        1
-    } else {
-        SLOT_SIZE
-    }
+    /// How many of one item each slot takes. One that already holds more
+    /// (its block's changed) keeps them.
+    pub size: u32,
 }
 
 impl SlotGroup {
@@ -418,6 +417,16 @@ impl SlotGroup {
         Self {
             name: spec.name.clone(),
             slots: vec![None; spec.count as usize],
+            size: spec.size,
+        }
+    }
+
+    /// How many of `stack`'s item one of its slots holds.
+    pub fn slot_size(&self, content: &Content, stack: &ItemStack) -> u32 {
+        if is_unique(content, stack.item) {
+            1
+        } else {
+            self.size
         }
     }
 
@@ -425,7 +434,7 @@ impl SlotGroup {
     /// kind first, then into empty ones, in order. Returns what didn't
     /// fit, if anything.
     pub fn insert(&mut self, content: &Content, mut stack: ItemStack) -> Option<ItemStack> {
-        let size = slot_size(content, &stack);
+        let size = self.slot_size(content, &stack);
         for slot in self.slots.iter_mut().flatten() {
             if stack.count == 0 {
                 break;
@@ -454,7 +463,7 @@ impl SlotGroup {
 
     /// How many of `stack`'s kind would go in.
     pub fn room_for(&self, content: &Content, stack: &ItemStack) -> u32 {
-        let size = slot_size(content, stack);
+        let size = self.slot_size(content, stack);
         self.slots
             .iter()
             .map(|slot| match slot {

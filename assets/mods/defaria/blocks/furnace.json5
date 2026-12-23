@@ -35,7 +35,7 @@
     // Joules: a second of its burning.
     energy: { capacity: 500 },
     // Watts while fuel burns: a log's 15 seconds make 7.5 kJ.
-    burns: { power: 500 },
+    burns: { stat: "fuel", slots: "fuel", power: 500 },
     recipes: "smelting",
     active_state: { lit: "true" },
     // Hums while it works.

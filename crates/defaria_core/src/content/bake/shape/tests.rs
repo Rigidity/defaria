@@ -348,7 +348,7 @@ fn a_shape_burns_for_its_share_of_the_fuel() {
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     let fuel = |id: &str| {
         let state = content.state(content.default_state(id).unwrap());
-        state.stats[crate::content::FUEL_STAT]
+        state.stats["fuel"]
     };
     let planks = fuel("defaria:planks");
     assert!(planks > 0.0);
@@ -358,7 +358,7 @@ fn a_shape_burns_for_its_share_of_the_fuel() {
     let slab = content
         .default_item_info("defaria:slab(defaria:planks)")
         .unwrap();
-    assert_eq!(slab.stat(crate::content::FUEL_STAT), Some(planks * 0.5));
+    assert_eq!(slab.stat("fuel"), Some(planks * 0.5));
 }
 
 /// [`SLAB`], cut from rock by hand, three into four.
