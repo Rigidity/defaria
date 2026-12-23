@@ -270,6 +270,9 @@ fn the_fog_stays_open_bobbing_across_a_chunk_top() {
     let mut app = test_game(Script::parse("wait 1\n").unwrap());
     app.insert_resource(StreamingSettings {
         far: 0,
+        // Few enough that the box is still loading when the eyes cross
+        // back, on any machine, while the land keeps up.
+        spawns_per_frame: 6,
         ..StreamingSettings::out_to(6)
     });
     run_more(&mut app, "camera 8.5 47 8.5 0 0\nsettle\n");
