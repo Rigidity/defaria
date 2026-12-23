@@ -970,9 +970,11 @@ mod tests {
     /// can open a menu the next is in.
     fn click_each(kind: DefKind, value: &mut Json, buttons: &[&str]) -> bool {
         let ctx = egui::Context::default();
-        buttons.iter().fold(false, |changed, button| {
-            click_in(&ctx, kind, value, button, &[]) || changed
-        })
+        let mut changed = false;
+        for button in buttons {
+            changed |= click_in(&ctx, kind, value, button, &[]);
+        }
+        changed
     }
 
     /// Whether egui warned of two widgets with one id (which then don't
