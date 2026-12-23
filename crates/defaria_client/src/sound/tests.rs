@@ -53,6 +53,12 @@ fn block_effects_play_the_blocks_sounds() {
     show(&mut app, block("glass"), BlockEffectKind::Placed);
     assert_eq!(app.world().resource::<SoundLog>().count("fixture:glass"), 1);
     assert_eq!(app.world().resource::<SoundLog>().count("fixture:stone"), 4);
+    // A hit that does nothing sounds the same whatever it's on.
+    show(&mut app, block("glass"), BlockEffectKind::Blocked);
+    show(&mut app, block("tuft"), BlockEffectKind::Blocked);
+    let sounds = app.world().resource::<SoundLog>();
+    assert_eq!(sounds.count("fixture:blocked"), 2);
+    assert_eq!(sounds.count("fixture:glass"), 1);
     // A block with no sounds plays nothing.
     let before = log(&app);
     show(&mut app, block("tuft"), BlockEffectKind::Broken);
@@ -545,6 +551,7 @@ fn the_base_games_sounds_play() {
         GameSound::Drop,
         GameSound::Eat,
         GameSound::ToolBreak,
+        GameSound::Blocked,
     ] {
         assert!(base.game_sound(event).is_some(), "nothing plays {event:?}");
     }

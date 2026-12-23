@@ -12,7 +12,7 @@
 //! each step runs only while the use is unclaimed, and claims it
 //! ([`UseAction::claim`]) if it's the step's, so nothing after it acts on
 //! it too. In order, picking up the dropped item under the crosshair,
-//! the wrench (an item's action, in hand), a fluid container in hand, a block's script's `on_use`,
+//! the wrench (an item's action, in hand), a fluid container in hand, mending a damaged block, a block's script's `on_use`,
 //! reading a block that holds a clue, a machine's screen, an item's script's `on_use`, eating the food in
 //! hand, and last placing the block in hand.
 //!
@@ -38,6 +38,7 @@ impl Plugin for UseActionPlugin {
                     UseStep::PickUp.run_if(pending),
                     UseStep::Wrench.run_if(pending),
                     UseStep::Container.run_if(pending),
+                    UseStep::Mend.run_if(pending),
                     UseStep::Block.run_if(pending),
                     UseStep::Read.run_if(pending),
                     UseStep::Screen.run_if(pending),
@@ -68,6 +69,8 @@ pub enum UseStep {
     Wrench,
     /// A fluid container in hand (`fluid_container`).
     Container,
+    /// A damaged block is mended with the item in hand (`mending`).
+    Mend,
     /// A block whose script has `on_use` (`script::using`).
     Block,
     /// A block a clue's `read` matches is read, finding the clue

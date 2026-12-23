@@ -1,17 +1,15 @@
 //! Tools wearing out as players mine with them (see
-//! `defaria_core::durability` for the rules): each block a survival
-//! player mines that takes any time to break wears the tool in their hand
-//! by one, and one worn through breaks.
+//! `defaria_core::durability` for the rules): each hit that damages a
+//! block needing the tool in a survival player's hand wears it
+//! ([`HitLanded`]), and one worn through breaks.
 
 use bevy::prelude::*;
 
-use crate::mining::BlockMined;
+use crate::mining::HitLanded;
 use defaria_core::{
     content::{Content, GameSound, ItemState},
-    durability::{Wore, wear},
+    durability::{Wore, most, wear},
     effect::SoundAt,
-    game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     mining::MiningSystems,
     physics::Body,
@@ -55,39 +53,29 @@ fn sound_broken_tools(
     }
 }
 
-/// Wears the tool in hand of each survival player who mined a block.
+/// Wears the tool each hit was made with.
 fn wear_tools(
     content: Res<Content>,
-    mut mined: MessageReader<BlockMined>,
-    mut players: Query<(&Hotbar, &ActiveSlot, &mut Inventory, &GameMode)>,
+    mut landed: MessageReader<HitLanded>,
+    mut players: Query<&mut Inventory>,
     mut broke: MessageWriter<ToolBroke>,
 ) {
-    for event in mined.read() {
-        // Something that breaks at once (a flower) costs nothing.
-        if content.state(event.old).hardness <= 0.0 {
-            continue;
-        }
-        let Ok((hotbar, active, mut inventory, mode)) = players.get_mut(event.player) else {
-            continue;
-        };
-        if mode.is_creative() {
-            continue;
-        }
-        let Some(item) = hotbar.item(*active) else {
+    for &HitLanded {
+        player,
+        item,
+        wear: amount,
+        ..
+    } in landed.read()
+    {
+        let (Some(item), Ok(mut inventory)) = (item, players.get_mut(player)) else {
             continue;
         };
-        if content
-            .tool(item)
-            .and_then(|tool| tool.durability)
-            .is_none()
+        // (Left alone if it doesn't wear, so it isn't sent again.)
+        if amount > 0
+            && most(&content, item).is_some()
+            && wear(&content, &mut inventory, item, amount) == Some(Wore::Broke)
         {
-            continue;
-        }
-        if wear(&content, &mut inventory, item, 1) == Some(Wore::Broke) {
-            broke.write(ToolBroke {
-                player: event.player,
-                item,
-            });
+            broke.write(ToolBroke { player, item });
         }
     }
 }
@@ -96,16 +84,17 @@ fn wear_tools(
 mod tests {
     use super::*;
     use defaria_core::{
-        content::{block, fixture},
-        durability::most,
+        content::fixture,
+        durability::WEAR_PER_USE,
+        hotbar::{ActiveSlot, Hotbar},
         inventory::ItemStack,
     };
 
-    /// Mines a stone pickaxe's durability worth of blocks in survival: it
-    /// wears with each and is gone with the last; in creative it doesn't
-    /// wear.
+    /// Hits with a stone pickaxe in survival until it's worn out: it wears
+    /// by what each hit costs and is gone with the last. (Creative hits
+    /// send no [`HitLanded`]: see `mining`.)
     #[test]
-    fn mining_wears_the_tool_in_hand_until_it_breaks() {
+    fn hits_wear_the_tool_in_hand_until_it_breaks() {
         let content = fixture();
         let item = fixture()
             .item("fixture:pickaxe")
@@ -115,7 +104,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(content.clone())
-            .add_message::<BlockMined>()
+            .add_message::<HitLanded>()
             .add_plugins(DurabilityPlugin);
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::one(item));
@@ -123,46 +112,29 @@ mod tests {
         hotbar.assign(0, Some(item));
         let player = app
             .world_mut()
-            .spawn((inventory, hotbar, ActiveSlot(0), GameMode::Survival))
+            .spawn((inventory, hotbar, ActiveSlot(0)))
             .id();
-        let stone = block("stone");
-        let mine = |app: &mut App, n: u32| {
-            for _ in 0..n {
-                app.world_mut().write_message(BlockMined {
-                    player,
-                    pos: IVec3::ZERO,
-                    old: stone,
-                });
-                app.update();
-            }
+        let hit = |app: &mut App, wear: u32| {
+            app.world_mut().write_message(HitLanded {
+                player,
+                item: Some(item),
+                wear,
+                seconds: 0.25,
+            });
+            app.update();
         };
         let wear_of = |app: &App| {
             let inventory = app.world().get::<Inventory>(player).unwrap();
             inventory.in_hand(item).map(|stack| stack.data.wear)
         };
-        mine(&mut app, 3);
-        assert_eq!(wear_of(&app), Some(3));
-        // Breaking something with no hardness costs nothing.
-        app.world_mut().write_message(BlockMined {
-            player,
-            pos: IVec3::ZERO,
-            old: defaria_core::content::BlockState::AIR,
-        });
-        app.update();
-        assert_eq!(wear_of(&app), Some(3));
-        // Creative: no wear.
-        app.world_mut()
-            .entity_mut(player)
-            .insert(GameMode::Creative);
-        mine(&mut app, 2);
-        assert_eq!(wear_of(&app), Some(3));
-        app.world_mut()
-            .entity_mut(player)
-            .insert(GameMode::Survival);
+        hit(&mut app, WEAR_PER_USE);
+        hit(&mut app, WEAR_PER_USE / 4);
+        assert_eq!(wear_of(&app), Some(WEAR_PER_USE * 5 / 4));
         let most = most(content, item).unwrap();
-        mine(&mut app, most - 4);
+        assert_eq!(most, 390 * WEAR_PER_USE);
+        hit(&mut app, most - WEAR_PER_USE * 5 / 4 - 1);
         assert_eq!(wear_of(&app), Some(most - 1));
-        mine(&mut app, 1);
+        hit(&mut app, 1);
         assert_eq!(wear_of(&app), None);
         let broke: Vec<ToolBroke> = app
             .world_mut()

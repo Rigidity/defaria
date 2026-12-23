@@ -19,10 +19,10 @@
   ],
   // Half rock, half ore: iron ore is harder to mine than plain stone.
   hardness: { materials: { rock: 1, ore: 1 } },
+  // Mined and mended as its rock is, whatever ore's in it.
+  made_of: "{rock}",
   weight: { materials: { rock: 1 } },
   category: "natural",
-  // Needs a pickaxe, of any level: by hand it's slow and gives nothing.
-  tool: { kind: "pickaxe", level: 0 },
   // Mined, plain rock gives itself; ore gives what's in it, not the rock:
   // a lump of metal ore to smelt, or lumps of coal. An `#ore` that isn't
   // a `#metal` needs a rule of its own here, or it gives nothing.

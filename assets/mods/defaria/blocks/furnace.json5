@@ -26,9 +26,9 @@
     { when: { facing: "west" }, rotate: [0, 90, 0] },
   ],
   hardness: 2,
+  made_of: "#rock",
   weight: 3,
   category: "tools",
-  tool: { kind: "pickaxe", level: 0 },
   machine: {
     facing: "facing",
     slots: { input: 1, fuel: 1, output: 1 },
@@ -41,5 +41,4 @@
     // Hums while it works.
     sound: "loops/machine",
   },
-  sounds: { all: "stone", step: "stone_step" },
 }

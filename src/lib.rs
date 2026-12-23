@@ -75,7 +75,7 @@ impl Plugin for ClientPlugin {
         // Bevy takes at most 15 plugins in one tuple.
         .add_plugins((
             crosshair::CrosshairPlugin,
-            cracks::CracksPlugin,
+            (cracks::CracksPlugin, mining_hint::MiningHintPlugin),
             machine_screen::MachineScreenPlugin,
             inventory_screen::InventoryScreenPlugin,
             use_action::UseActionPlugin,

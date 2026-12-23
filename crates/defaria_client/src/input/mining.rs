@@ -79,12 +79,14 @@ fn hold(
     mut armed: ResMut<Armed>,
     mut mining: Single<&mut Mining, With<LocalPlayer>>,
 ) {
-    let holding = armed.0 && actions.pressed(Action::Mine) && can_mine(&cursor, screens);
+    // A click let go within the frame counts, for this one.
+    let down = actions.pressed(Action::Mine) || actions.just_pressed(Action::Mine);
+    let holding = armed.0 && down && can_mine(&cursor, screens);
     if !holding {
         armed.0 = false;
     }
     if mining.holding != holding {
-        mining.holding = holding;
+        mining.hold(holding);
     }
 }
 
@@ -97,6 +99,7 @@ mod tests {
     use super::*;
     use defaria_core::{
         content::{block, fixture},
+        hotbar::{ActiveSlot, Hotbar},
         player::tests::local_player_at,
         testing::{chunk_app, insert_chunk},
         world::{Chunk, Voxels},
@@ -120,8 +123,13 @@ mod tests {
         let mut chunk = Chunk::default();
         chunk.set(5, 1, 5, block("stone"));
         insert_chunk(&mut app, IVec3::ZERO, chunk);
-        app.world_mut().spawn(local_player_at(
-            Transform::from_xyz(2.5, 1.5, 5.5).looking_to(Vec3::X, Vec3::Y),
+        let pickaxe = fixture().default_item("fixture:pickaxe").unwrap();
+        let mut hotbar = Hotbar::default();
+        hotbar.assign(0, Some(pickaxe));
+        app.world_mut().spawn((
+            local_player_at(Transform::from_xyz(2.5, 1.5, 5.5).looking_to(Vec3::X, Vec3::Y)),
+            hotbar,
+            ActiveSlot::default(),
         ));
         app.update();
         app
@@ -151,6 +159,14 @@ mod tests {
             == Some(block("stone"))
     }
 
+    /// Whether a hit has damaged the stone.
+    fn hit(app: &mut App) -> bool {
+        app.world_mut()
+            .run_system_once(|voxels: Voxels| voxels.damage(IVec3::new(5, 1, 5)))
+            .unwrap()
+            != [0, 0]
+    }
+
     fn set_cursor(app: &mut App, grab_mode: CursorGrabMode) {
         let mut cursors = app.world_mut().query::<&mut CursorOptions>();
         cursors.single_mut(app.world_mut()).unwrap().grab_mode = grab_mode;
@@ -163,12 +179,26 @@ mod tests {
         frame(&mut app, true);
         frame(&mut app, false);
         assert!(mining(&mut app).holding);
-        assert!(mining(&mut app).progress > 0.0);
+        assert!(hit(&mut app));
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left);
         frame(&mut app, false);
-        assert_eq!(mining(&mut app), Mining::default());
+        assert!(!mining(&mut app).holding);
+    }
+
+    /// A click let go within the frame it was made on hits, once.
+    #[test]
+    fn a_click_within_a_frame_hits() {
+        let mut app = app();
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(MouseButton::Left);
+        mouse.release(MouseButton::Left);
+        // (Clears the press after the first.)
+        frame(&mut app, false);
+        frame(&mut app, false);
+        assert!(hit(&mut app) && stone(&mut app));
+        assert!(!mining(&mut app).holding);
     }
 
     /// A press made while the cursor is free (the click that locks it)
@@ -186,17 +216,17 @@ mod tests {
         assert!(stone(&mut app));
     }
 
-    /// Opening a screen mid-mine starts over, and closing it doesn't
+    /// Opening a screen stops mining, and closing it doesn't
     /// start again until the button is pressed again.
     #[test]
-    fn opening_a_screen_starts_over() {
+    fn opening_a_screen_stops_mining() {
         let mut app = app();
         frame(&mut app, true);
         frame(&mut app, false);
-        assert!(mining(&mut app).progress > 0.0);
+        assert!(hit(&mut app));
         let screen = app.world_mut().spawn(UiScreen).id();
         frame(&mut app, false);
-        assert_eq!(mining(&mut app), Mining::default());
+        assert!(!mining(&mut app).holding);
         app.world_mut().despawn(screen);
         frame(&mut app, false);
         assert!(!mining(&mut app).holding);

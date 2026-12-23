@@ -9,7 +9,8 @@
 //! calls blocks' and items' scripts as things happen to them,
 //! [`random_tick`] gives blocks random ticks, [`schedule`] the ticks
 //! they ask for, [`machine`] calls
-//! machines' `on_tick` and `on_recipe_finished`, and [`message`] calls
+//! machines' `on_tick` and `on_recipe_finished`, [`hit`] asks what
+//! players' hits do as they land, and [`message`] calls
 //! `on_message` for what clients' scripts send and sends what the
 //! server's send.
 //!
@@ -19,6 +20,7 @@
 
 pub mod api;
 pub mod command;
+pub mod hit;
 pub mod hooks;
 pub mod machine;
 pub mod main;
@@ -44,6 +46,7 @@ impl Plugin for ScriptPlugin {
         storage::plugin(app);
         api::plugin(app);
         main::plugin(app);
+        hit::plugin(app);
         command::plugin(app);
         using::plugin(app);
         message::plugin(app);

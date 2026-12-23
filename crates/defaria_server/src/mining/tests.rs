@@ -1,0 +1,753 @@
+use std::time::Duration;
+
+use bevy::ecs::system::RunSystemOnce;
+
+use super::*;
+use defaria_core::{
+    block_edit::crosshair_target,
+    content::{block, fixture, grass},
+    durability::WEAR_PER_USE,
+    game_mode::item_for_block,
+    inventory::{ItemStack, model::item_weight},
+    mining::{Blocked as Why, CREATIVE_REPEAT, HAND_DAMAGE, HIT_INTERVAL},
+    player::tests::{local, local_eyes, local_player_at, put_local_eyes},
+    testing::{chunk_app, insert_chunk, test_content},
+    use_action::{Use, UseActionPlugin},
+    world::{Chunk, Damage},
+};
+
+/// Seconds per frame in these tests, unless they say.
+const STEP: f32 = 0.05;
+/// Frames from one hit to the next while the button's held.
+const EVERY: usize = 5;
+
+const STONE: IVec3 = IVec3::new(5, 1, 5);
+const SOIL: IVec3 = IVec3::new(5, 1, 7);
+
+/// One chunk with a stone at [`STONE`] and dirt at [`SOIL`], and a player
+/// with nothing looking at the stone from three blocks away.
+fn app() -> App {
+    app_with(fixture().clone(), Duration::from_secs_f32(STEP))
+}
+
+/// [`app`], with these blocks and this long a frame.
+fn app_with(content: Content, step: Duration) -> App {
+    let mut app = chunk_app(content, step);
+    app.init_resource::<Held>()
+        .add_plugins((MiningPlugin, UseActionPlugin))
+        .init_resource::<Wear>()
+        .init_resource::<Whys>()
+        .add_systems(
+            Update,
+            (
+                hold_the_button.before(MiningSystems),
+                (keep_the_wear, keep_the_whys).after(MiningSystems),
+            ),
+        );
+    let mut chunk = Chunk::default();
+    chunk.set(5, 1, 5, block("stone"));
+    chunk.set(5, 1, 7, block("soil"));
+    insert_chunk(&mut app, IVec3::ZERO, chunk);
+    app.world_mut().spawn((
+        local_player_at(Transform::from_xyz(2.5, 1.5, 5.5).looking_to(Vec3::X, Vec3::Y)),
+        Inventory::new(),
+        Hotbar::default(),
+        ActiveSlot::default(),
+        UseAction::default(),
+        GameMode::Survival,
+    ));
+    // Lets the first frame, which has no time step, go by.
+    app.update();
+    app
+}
+
+/// A `kind` of the fixture's tools with a head of `head`.
+fn tool(kind: &str, head: &str) -> ItemState {
+    let item = fixture().item(&format!("fixture:{kind}")).unwrap();
+    item.state(&[("head", &format!("fixture:{head}"))]).unwrap()
+}
+
+/// Gives the player `item`, and puts it in hand.
+fn hold(app: &mut App, item: ItemState) {
+    let player = local(app);
+    let content = app.world().resource::<Content>().clone();
+    let mut player = app.world_mut().entity_mut(player);
+    let mut inventory = player.get_mut::<Inventory>().unwrap();
+    inventory.add(&content, ItemStack::one(item));
+    let mut hotbar = player.get_mut::<Hotbar>().unwrap();
+    hotbar.assign(0, Some(item));
+}
+
+fn count(app: &mut App, item: ItemState) -> u32 {
+    let player = local(app);
+    app.world().get::<Inventory>(player).unwrap().count(item)
+}
+
+fn chunk(app: &mut App) -> Mut<'_, Chunk> {
+    let mut chunks = app.world_mut().query::<&mut Chunk>();
+    chunks.single_mut(app.world_mut()).unwrap()
+}
+
+fn at(app: &mut App, pos: IVec3) -> BlockState {
+    chunk(app).at(pos)
+}
+
+fn set(app: &mut App, pos: IVec3, state: BlockState) {
+    chunk(app).set(pos.x as usize, pos.y as usize, pos.z as usize, state);
+}
+
+/// Puts two halves in the voxel at `pos`.
+fn set_halves(app: &mut App, pos: IVec3, block: VoxelBlock) {
+    let VoxelBlock::Halves(halves) = block else {
+        panic!("not two halves");
+    };
+    let state = fixture().voxel_state(block).unwrap();
+    chunk(app).set_halves_at(pos, state, halves);
+}
+
+fn block_at(app: &mut App, pos: IVec3) -> VoxelBlock {
+    chunk(app).block_at(pos)
+}
+
+fn damage(app: &mut App, pos: IVec3) -> Damage {
+    chunk(app).damage_at(pos)
+}
+
+/// `hits` hits of `amount` on a whole block of `state`.
+fn hits_of(hits: u16, amount: f32, state: BlockState) -> Damage {
+    let share = damage_share(amount, fixture().state(state).hardness);
+    [share * hits, 0]
+}
+
+/// Whether the player holds the break button, as input would say.
+#[derive(Resource, Default)]
+struct Held(bool);
+
+fn hold_the_button(held: Res<Held>, mut miners: Query<&mut Mining>) {
+    for mut mining in &mut miners {
+        mining.hold(held.0);
+    }
+}
+
+/// Runs `frames` frames with the button held or not, and returns the
+/// frames something was hit on, with what became of each hit.
+fn run(app: &mut App, frames: usize, held: bool) -> Vec<(usize, BlockEffectKind)> {
+    app.world_mut().resource_mut::<Held>().0 = held;
+    let mut hits = Vec::new();
+    for frame in 0..frames {
+        app.update();
+        hits.extend(
+            effects(app)
+                .into_iter()
+                .map(|effect| (frame, effect.kind))
+                .collect::<Vec<_>>(),
+        );
+    }
+    hits
+}
+
+/// Clicks: a frame with the button down, then `frames` in all.
+fn click(app: &mut App, frames: usize) -> Vec<(usize, BlockEffectKind)> {
+    let mut hits = run(app, 1, true);
+    hits.extend(
+        run(app, frames - 1, false)
+            .into_iter()
+            .map(|(frame, kind)| (frame + 1, kind)),
+    );
+    hits
+}
+
+fn effects(app: &App) -> Vec<BlockEffect> {
+    (app.world().resource::<Messages<BlockEffect>>())
+        .iter_current_update_messages()
+        .copied()
+        .collect()
+}
+
+/// Takes the wear of every hit so far that cost any.
+fn wear(app: &mut App) -> Vec<u32> {
+    std::mem::take(&mut app.world_mut().resource_mut::<Wear>().0)
+}
+
+/// The wear of each hit since [`wear`] last took it.
+#[derive(Resource, Default)]
+struct Wear(Vec<u32>);
+
+fn keep_the_wear(mut landed: MessageReader<HitLanded>, mut wear: ResMut<Wear>) {
+    let costly = landed.read().map(|hit| hit.wear).filter(|&wear| wear > 0);
+    wear.0.extend(costly);
+}
+
+/// Why each hit that did nothing did, since this last took them.
+fn whys(app: &mut App) -> Vec<Why> {
+    std::mem::take(&mut app.world_mut().resource_mut::<Whys>().0)
+}
+
+#[derive(Resource, Default)]
+struct Whys(Vec<Why>);
+
+fn keep_the_whys(mut blocked: MessageReader<HitBlocked>, mut whys: ResMut<Whys>) {
+    whys.0.extend(blocked.read().map(|hit| hit.why));
+}
+
+fn look_at(app: &mut App, target: Vec3) {
+    let eyes = local_eyes(app).looking_at(target, Vec3::Y);
+    put_local_eyes(app, eyes);
+}
+
+use BlockEffectKind::{Blocked, Broken, Hit};
+
+/// Holding the button hits at once and then every quarter second, each
+/// hit adding its damage, and the one that takes the last of the block's
+/// hardness breaks it, giving its item.
+#[test]
+fn holding_hits_until_the_block_breaks() {
+    assert_eq!((EVERY as f32 * STEP * 100.0).round(), HIT_INTERVAL * 100.0);
+    let mut app = app();
+    let stone = block("stone");
+    let pickaxe = tool("pickaxe", "stone");
+    hold(&mut app, pickaxe);
+    // 0.7 a hit, of 1.5.
+    assert_eq!(run(&mut app, 1, true), [(0, Hit)]);
+    assert_eq!(damage(&mut app, STONE), hits_of(1, 0.7, stone));
+    let player = local(&mut app);
+    assert_eq!(run(&mut app, EVERY, true), [(EVERY - 1, Hit)]);
+    assert_eq!(damage(&mut app, STONE), hits_of(2, 0.7, stone));
+    assert!(run(&mut app, EVERY - 1, true).is_empty());
+    assert_eq!(at(&mut app, STONE), stone);
+    assert_eq!(run(&mut app, 1, true), [(0, Broken)]);
+    assert_eq!(at(&mut app, STONE), BlockState::AIR);
+    assert_eq!(damage(&mut app, STONE), [0; 2]);
+    let mined: Vec<_> = (app.world().resource::<Messages<BlockMined>>())
+        .iter_current_update_messages()
+        .copied()
+        .collect();
+    let expected = BlockMined {
+        player,
+        pos: STONE,
+        old: stone,
+    };
+    assert_eq!(mined, [expected]);
+    let item = item_for_block(fixture(), stone).unwrap();
+    assert_eq!(count(&mut app, item), 1);
+    // Three hits, the last as dear as the others.
+    assert_eq!(wear(&mut app), [WEAR_PER_USE; 3]);
+}
+
+/// Clicking a swing at a time does what holding does, in as many hits and
+/// for as much wear, whether the clicks are slow, frantic or uneven, and
+/// never in less time.
+#[test]
+fn clicking_does_what_holding_does() {
+    let outcome = |mine: &dyn Fn(&mut App) -> Vec<(usize, BlockEffectKind)>| {
+        let mut app = app();
+        hold(&mut app, tool("pickaxe", "stone"));
+        let hits: Vec<_> = mine(&mut app).into_iter().map(|(_, kind)| kind).collect();
+        assert_eq!(at(&mut app, STONE), BlockState::AIR);
+        let item = item_for_block(fixture(), block("stone")).unwrap();
+        (hits, wear(&mut app), count(&mut app, item))
+    };
+    let held = outcome(&|app| run(app, 2 * EVERY + 1, true));
+    // A click a second.
+    let slow = outcome(&|app| (0..3).flat_map(|_| click(app, 20)).collect());
+    assert_eq!(slow, held);
+    // As fast as they come: held one frame, let go the next.
+    let frantic = outcome(&|app| {
+        let mut hits = Vec::new();
+        for frame in 0..=2 * EVERY {
+            assert_ne!(at(app, STONE), BlockState::AIR, "broke by {frame}");
+            hits.extend(run(app, 1, frame % 2 == 0));
+        }
+        hits
+    });
+    assert_eq!(frantic, held);
+    // A click, a rest, then holding.
+    let mixed = outcome(&|app| {
+        let mut hits = click(app, 13);
+        hits.extend(run(app, EVERY + 1, true));
+        hits
+    });
+    assert_eq!(mixed, held);
+}
+
+/// Hits land as often whatever the frame rate: at the headless runner's
+/// (1/60 s, truncated to whole nanoseconds), every 15th frame.
+#[test]
+fn hits_land_on_time_at_any_frame_rate() {
+    for (nanos, every) in [(1_000_000_000 / 60, 15), (1_000_000_000 / 20, 5)] {
+        let mut app = app_with(fixture().clone(), Duration::from_nanos(nanos));
+        hold(&mut app, tool("pickaxe", "stone"));
+        let hits = run(&mut app, 2 * every + 1, true);
+        assert_eq!(hits, [(0, Hit), (every, Hit), (2 * every, Broken)]);
+    }
+}
+
+/// Damage stays when the player stops, looks away or changes tool, and
+/// anyone's hits add to it.
+#[test]
+fn damage_stays_when_the_player_stops() {
+    let mut app = app();
+    let stone = block("stone");
+    hold(&mut app, tool("pickaxe", "stone"));
+    click(&mut app, 40);
+    assert_eq!(damage(&mut app, STONE), hits_of(1, 0.7, stone));
+    look_at(&mut app, SOIL.as_vec3() + 0.5);
+    run(&mut app, 40, false);
+    assert_eq!(damage(&mut app, STONE), hits_of(1, 0.7, stone));
+    // Finished off with a better pickaxe, which needn't start over.
+    look_at(&mut app, STONE.as_vec3() + 0.5);
+    hold(&mut app, tool("pickaxe", "iron"));
+    assert_eq!(click(&mut app, 10), [(0, Broken)]);
+    // Each paid for its own hit.
+    assert_eq!(wear(&mut app), [WEAR_PER_USE; 2]);
+}
+
+/// A swing at nothing takes as long as a hit, so what comes under the
+/// crosshair next is hit in time with the swings the player sees.
+#[test]
+fn swinging_at_air_keeps_time() {
+    let mut app = app();
+    hold(&mut app, tool("pickaxe", "stone"));
+    look_at(&mut app, Vec3::new(5.0, 9.0, 5.5));
+    assert!(run(&mut app, 2, true).is_empty());
+    look_at(&mut app, STONE.as_vec3() + Vec3::splat(0.5));
+    assert_eq!(run(&mut app, EVERY, true), [(EVERY - 2, Hit)]);
+}
+
+/// Sweeping the crosshair from block to block hits no more often than
+/// holding it on one.
+#[test]
+fn sweeping_hits_no_faster() {
+    let mut app = app();
+    let beside = STONE + IVec3::Z;
+    set(&mut app, beside, block("stone"));
+    hold(&mut app, tool("pickaxe", "stone"));
+    let mut hits = 0;
+    for frame in 0..4 * EVERY {
+        let target = if frame % 2 == 0 { STONE } else { beside };
+        look_at(&mut app, target.as_vec3() + 0.5);
+        hits += run(&mut app, 1, true).len();
+    }
+    assert_eq!(hits, 4);
+}
+
+/// The wrong tool, too low a level of the right one, and a bare hand do
+/// nothing to a block that needs a tool, however long they try: it's
+/// shown and heard as blocked, and costs nothing.
+#[test]
+fn what_cant_damage_a_block_does_nothing() {
+    let gold = fixture()
+        .block_state("fixture:stone", &[("ore", "fixture:gold")])
+        .unwrap();
+    for (target, held, why) in [
+        (block("stone"), None, Why::Kind),
+        (block("stone"), Some(tool("axe", "iron")), Why::Kind),
+        (block("log"), None, Why::Kind),
+        (block("log"), Some(tool("pickaxe", "iron")), Why::Kind),
+        (block("soil"), None, Why::Kind),
+        // Its own `tool.level` of 1, and its ore's of 2.
+        (
+            block("cobblestone"),
+            Some(tool("pickaxe", "copper")),
+            Why::Level,
+        ),
+        (gold, Some(tool("pickaxe", "stone")), Why::Level),
+    ] {
+        let mut app = app();
+        set(&mut app, STONE, target);
+        if let Some(held) = held {
+            hold(&mut app, held);
+        }
+        let hits = run(&mut app, 100, true);
+        assert_eq!(hits.len(), 20, "{target:?} with {held:?}");
+        assert!(hits.iter().all(|&(_, kind)| kind == Blocked));
+        assert_eq!(whys(&mut app), [why; 20]);
+        assert_eq!(at(&mut app, STONE), target);
+        assert_eq!(damage(&mut app, STONE), [0; 2]);
+        assert!(wear(&mut app).is_empty());
+    }
+}
+
+/// A tool in the hotbar that the player no longer has is a bare hand.
+#[test]
+fn a_tool_the_player_lacks_does_nothing() {
+    let mut app = app();
+    hold(&mut app, tool("pickaxe", "iron"));
+    let player = local(&mut app);
+    app.world_mut().entity_mut(player).insert(Inventory::new());
+    assert_eq!(click(&mut app, 5), [(0, Blocked)]);
+}
+
+/// What needs no tool breaks by hand, or with anything held, which it
+/// doesn't wear.
+#[test]
+fn weak_things_break_by_hand() {
+    let glass = block("glass");
+    for held in [None, Some(tool("pickaxe", "iron"))] {
+        let mut app = app();
+        set(&mut app, STONE, glass);
+        if let Some(held) = held {
+            hold(&mut app, held);
+        }
+        assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
+        assert_eq!(damage(&mut app, STONE), hits_of(1, HAND_DAMAGE, glass));
+        assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
+        assert!(wear(&mut app).is_empty());
+    }
+}
+
+/// A block with no hardness breaks on the first hit, at no cost, and
+/// holding on still waits before the next one.
+#[test]
+fn a_block_with_no_hardness_breaks_at_once() {
+    let mut content = fixture().clone();
+    content.states[block("stone").0 as usize].hardness = 0.0;
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    set(&mut app, STONE + IVec3::X, block("stone"));
+    hold(&mut app, tool("pickaxe", "stone"));
+    let hits = run(&mut app, EVERY + 1, true);
+    assert_eq!(hits, [(0, Broken), (EVERY, Broken)]);
+    assert!(wear(&mut app).is_empty());
+}
+
+/// A damaged pipe that joins a pipe placed next to it is the same block:
+/// it stays damaged. Another block in its place starts whole.
+#[test]
+fn damage_is_the_blocks_own() {
+    #[derive(Resource)]
+    struct Put(Option<BlockState>);
+    let content = fixture();
+    let lone = content.default_state("fixture:pipe").unwrap();
+    let joined = content
+        .block_state("fixture:pipe", &[("south", "true")])
+        .unwrap();
+    let mut app = app();
+    app.insert_resource(Put(None)).add_systems(
+        Update,
+        (|mut put: ResMut<Put>, mut voxels: Voxels| {
+            if let Some(state) = put.0.take() {
+                voxels.set(STONE, state);
+            }
+        })
+        .before(MiningSystems),
+    );
+    set(&mut app, STONE, lone);
+    hold(&mut app, tool("pickaxe", "iron"));
+    click(&mut app, EVERY);
+    let before = damage(&mut app, STONE);
+    assert!(before[0] > 0);
+    app.insert_resource(Put(Some(joined)));
+    app.update();
+    assert_eq!(at(&mut app, STONE), joined);
+    assert_eq!(damage(&mut app, STONE), before);
+    app.insert_resource(Put(Some(block("stone"))));
+    app.update();
+    assert_eq!(damage(&mut app, STONE), [0; 2]);
+}
+
+/// Each half of a voxel of two has its own damage and needs its own tool,
+/// and breaking one leaves the other as damaged as it was.
+#[test]
+fn halves_are_damaged_apart() {
+    let content = fixture();
+    let half = |id: &str, half| content.block_state(id, &[("half", half)]).unwrap();
+    let bottom = half("fixture:slab(fixture:stone)", "bottom");
+    let top = half("fixture:slab(fixture:stone)", "top");
+    let mut app = app();
+    set_halves(&mut app, SOIL, content.combine(bottom, top).unwrap());
+    hold(&mut app, tool("pickaxe", "copper"));
+    let low = SOIL.as_vec3() + Vec3::new(0.5, 0.25, 0.0);
+    let high = SOIL.as_vec3() + Vec3::new(0.5, 0.75, 0.0);
+    let [hit, _] = hits_of(1, 0.35, bottom);
+    look_at(&mut app, low);
+    click(&mut app, EVERY);
+    assert_eq!(damage(&mut app, SOIL), [hit, 0]);
+    look_at(&mut app, high);
+    click(&mut app, EVERY);
+    assert_eq!(damage(&mut app, SOIL), [hit, hit]);
+    let mut hits = Vec::new();
+    while block_at(&mut app, SOIL) != VoxelBlock::One(bottom) {
+        assert!(hits.len() < 10, "{hits:?}");
+        hits.extend(click(&mut app, EVERY));
+    }
+    // The bottom's damage is a whole block's now.
+    assert_eq!(damage(&mut app, SOIL), [hit, 0]);
+    assert_eq!(count(&mut app, item_for_block(content, top).unwrap()), 1);
+
+    // The top's too, when it's the bottom that breaks, and the other way
+    // round when a bottom's put back under it.
+    let both = content.combine(bottom, top).unwrap();
+    set_halves(&mut app, SOIL, both);
+    chunk(&mut app).set_damage_at(SOIL, [FULL_DAMAGE - 1, 700]);
+    look_at(&mut app, low);
+    assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
+    assert_eq!(block_at(&mut app, SOIL), VoxelBlock::One(top));
+    assert_eq!(damage(&mut app, SOIL), [700, 0]);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set_block(SOIL, both))
+        .unwrap();
+    assert_eq!(block_at(&mut app, SOIL), both);
+    assert_eq!(damage(&mut app, SOIL), [0, 700]);
+}
+
+/// A half that breaks by hand on one that needs a pickaxe: each by its
+/// own rule.
+#[test]
+fn halves_need_their_own_tools() {
+    let content = fixture();
+    let half = |id: &str, half| content.block_state(id, &[("half", half)]).unwrap();
+    let bottom = half("fixture:slab(fixture:stone)", "bottom");
+    let top = half("fixture:slab(fixture:thatch)", "top");
+    let mut app = app();
+    set_halves(&mut app, SOIL, content.combine(bottom, top).unwrap());
+    look_at(&mut app, SOIL.as_vec3() + Vec3::new(0.5, 0.25, 0.0));
+    assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+    look_at(&mut app, SOIL.as_vec3() + Vec3::new(0.5, 0.75, 0.0));
+    run(&mut app, 10 * EVERY, true);
+    assert_eq!(block_at(&mut app, SOIL), VoxelBlock::One(bottom));
+}
+
+/// Using a block's own material on it takes damage back, using one up;
+/// what isn't damaged, or isn't mended by what's in hand, is left to the
+/// use's later steps.
+#[test]
+fn using_a_blocks_material_mends_it() {
+    let content = fixture();
+    let casing = block("machine_casing");
+    let ingot = |metal| {
+        let item = content.item("fixture:ingot").unwrap();
+        item.state(&[("metal", metal)]).unwrap()
+    };
+    let mut app = app();
+    let using = |app: &mut App, sneak| {
+        let player = local(app);
+        let eyes = local_eyes(app);
+        let target = app
+            .world_mut()
+            .run_system_cached_with(
+                |In(eyes): In<Transform>, content: Res<Content>, voxels: Voxels| {
+                    crosshair_target(&eyes, &content, &voxels)
+                },
+                eyes,
+            )
+            .unwrap();
+        app.world_mut()
+            .entity_mut(player)
+            .insert(UseAction(Some(Use {
+                eyes,
+                target,
+                sneak,
+            })));
+        app.update();
+        // Whether the use was claimed.
+        app.world()
+            .get::<UseAction>(player)
+            .unwrap()
+            .pending()
+            .is_none()
+    };
+    set(&mut app, STONE, casing);
+    hold(&mut app, ingot("fixture:iron"));
+    assert!(!using(&mut app, false), "nothing to mend");
+    let hurt = damage_share(1.5, 2.0);
+    chunk(&mut app).set_damage_at(STONE, [hurt, 0]);
+    assert!(!using(&mut app, true), "sneaking places instead");
+    assert!(using(&mut app, false));
+    // 1 of its hardness of 2.
+    assert_eq!(damage(&mut app, STONE), [hurt - damage_share(1.0, 2.0), 0]);
+    assert_eq!(count(&mut app, ingot("fixture:iron")), 0);
+    let mended = effects(&app);
+    assert_eq!(mended.len(), 1);
+    assert_eq!(mended[0].kind, BlockEffectKind::Mended);
+    // Only the half aimed at, of two.
+    let half = |half| {
+        let id = "fixture:slab(fixture:stone)";
+        content.block_state(id, &[("half", half)]).unwrap()
+    };
+    let both = content.combine(half("bottom"), half("top")).unwrap();
+    set_halves(&mut app, SOIL, both);
+    chunk(&mut app).set_damage_at(SOIL, [900, 800]);
+    hold(&mut app, item_for_block(content, half("top")).unwrap());
+    look_at(&mut app, SOIL.as_vec3() + Vec3::new(0.5, 0.75, 0.0));
+    assert!(using(&mut app, false));
+    assert_eq!(damage(&mut app, SOIL), [900, 0]);
+    look_at(&mut app, STONE.as_vec3() + Vec3::splat(0.5));
+    // Another metal doesn't.
+    hold(&mut app, ingot("fixture:gold"));
+    assert!(!using(&mut app, false));
+    // A block of the same material gives back its own hardness, one of
+    // another nothing.
+    let of = |rock| {
+        let id = "fixture:slab(fixture:stone)";
+        let slab = content.block_state(id, &[("rock", rock)]).unwrap();
+        (slab, item_for_block(content, slab).unwrap())
+    };
+    let (slab, slab_item) = of("fixture:stone");
+    set(&mut app, STONE, block("stone"));
+    chunk(&mut app).set_damage_at(STONE, [FULL_DAMAGE - 1, 0]);
+    hold(&mut app, of("fixture:granite").1);
+    assert!(!using(&mut app, false));
+    hold(&mut app, slab_item);
+    assert!(using(&mut app, false));
+    let hardness = |state| content.state(state).hardness;
+    let back = damage_share(hardness(slab), hardness(block("stone")));
+    assert_eq!(
+        damage(&mut app, STONE),
+        [(FULL_DAMAGE - 1).saturating_sub(back), 0]
+    );
+    set(&mut app, STONE, casing);
+    chunk(&mut app).set_damage_at(STONE, [hurt, 0]);
+    // Its own item mends all of it.
+    let own = item_for_block(content, casing).unwrap();
+    hold(&mut app, own);
+    assert!(using(&mut app, false));
+    assert_eq!(damage(&mut app, STONE), [0; 2]);
+    assert_eq!(count(&mut app, own), 0);
+}
+
+/// What doesn't fit in the player's inventory stays put, at no cost to
+/// the tool.
+#[test]
+fn a_block_that_doesnt_fit_stays() {
+    let mut app = app();
+    let pickaxe = tool("pickaxe", "iron");
+    let room = item_weight(fixture(), pickaxe);
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Inventory::new().with_max_weight(room));
+    hold(&mut app, pickaxe);
+    let hits = run(&mut app, 2 * EVERY + 1, true);
+    assert_eq!(hits, [(0, Hit), (EVERY, Blocked), (2 * EVERY, Blocked)]);
+    assert_eq!(at(&mut app, STONE), block("stone"));
+    assert_eq!(wear(&mut app), [WEAR_PER_USE]);
+    assert_eq!(whys(&mut app), [Why::Full; 2]);
+}
+
+/// A block with `drops` gives those, in survival, not its own item.
+#[test]
+fn mining_gives_what_a_block_drops() {
+    let content = test_content(&[(
+        "blocks/shrub.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+             drops: [{ item: "fixture:glass", count: 2 }] }"#,
+    )]);
+    let shrub = content.default_state("test:shrub").unwrap();
+    let glass = content.default_item("fixture:glass").unwrap();
+    let own = item_for_block(&content, shrub).unwrap();
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    set(&mut app, STONE, shrub);
+    assert_eq!(click(&mut app, 2), [(0, Broken)]);
+    assert_eq!(count(&mut app, glass), 2);
+    assert_eq!(count(&mut app, own), 0);
+}
+
+/// Breaks the ground at [`SOIL`], from above its edge.
+fn dig_the_ground(app: &mut App) {
+    set(app, SOIL, grass());
+    hold(app, tool("shovel", "iron"));
+    look_at(app, SOIL.as_vec3() + Vec3::new(0.5, 0.9, 0.5));
+    assert_eq!(click(app, 2), [(0, Broken)]);
+    assert_eq!(at(app, SOIL), BlockState::AIR);
+}
+
+/// Mining the grass under a flower in survival gives the flower too; in
+/// creative it breaks with the grass, giving nothing.
+#[test]
+fn mining_the_ground_under_a_plant_harvests_it_too() {
+    for (mode, gives) in [(GameMode::Survival, 1), (GameMode::Creative, 0)] {
+        let mut app = app();
+        let player = local(&mut app);
+        app.world_mut().entity_mut(player).insert(mode);
+        set(&mut app, SOIL + IVec3::Y, block("daisy"));
+        dig_the_ground(&mut app);
+        assert_eq!(at(&mut app, SOIL + IVec3::Y), BlockState::AIR, "{mode:?}");
+        let daisy = item_for_block(fixture(), block("daisy")).unwrap();
+        assert_eq!(count(&mut app, daisy), gives, "{mode:?}");
+    }
+}
+
+/// In survival, a plant whose item doesn't fit breaks anyway, giving
+/// nothing, as long as the ground under it fits.
+#[test]
+fn a_plant_that_doesnt_fit_breaks_without_its_item() {
+    let mut app = app();
+    set(&mut app, SOIL + IVec3::Y, block("daisy"));
+    let ground = item_for_block(fixture(), grass()).unwrap();
+    let daisy = item_for_block(fixture(), block("daisy")).unwrap();
+    // Room for the shovel and the grass, and not a gram more.
+    let room = item_weight(fixture(), ground) + item_weight(fixture(), tool("shovel", "iron"));
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Inventory::new().with_max_weight(room));
+    dig_the_ground(&mut app);
+    assert_eq!(at(&mut app, SOIL + IVec3::Y), BlockState::AIR);
+    assert_eq!(count(&mut app, ground), 1);
+    assert_eq!(count(&mut app, daisy), 0);
+}
+
+/// A block on the one mined that doesn't need support (a log on the
+/// grass) stays, and isn't harvested.
+#[test]
+fn mining_leaves_blocks_that_need_no_support() {
+    let mut app = app();
+    set(&mut app, SOIL + IVec3::Y, block("log"));
+    dig_the_ground(&mut app);
+    assert_eq!(at(&mut app, SOIL + IVec3::Y), block("log"));
+    let log = item_for_block(fixture(), block("log")).unwrap();
+    assert_eq!(count(&mut app, log), 0);
+}
+
+/// Mining the stone a wire lies on, on its side, in survival gives the
+/// wire too.
+#[test]
+fn mining_the_wall_under_a_wire_harvests_it_too() {
+    let mut app = app();
+    let wire = fixture()
+        .block_state("fixture:wire", &[("on", "north")])
+        .unwrap();
+    set(&mut app, STONE + IVec3::Z, wire);
+    hold(&mut app, tool("pickaxe", "iron"));
+    look_at(&mut app, STONE.as_vec3() + Vec3::new(0.5, 0.9, 0.5));
+    run(&mut app, EVERY + 1, true);
+    assert_eq!(at(&mut app, STONE), BlockState::AIR);
+    assert_eq!(at(&mut app, STONE + IVec3::Z), BlockState::AIR);
+    assert_eq!(count(&mut app, item_for_block(fixture(), wire).unwrap()), 1);
+}
+
+/// A creative player breaks what it targets at once, even what needs a
+/// tool it doesn't have, on the frame the button goes down; holding on
+/// breaks the next block every [`CREATIVE_REPEAT`], and each click
+/// another at once.
+#[test]
+fn creative_players_break_at_once() {
+    let cobble = block("cobblestone");
+    let mut app = app();
+    for i in 0..3 {
+        set(&mut app, STONE + IVec3::X * i, cobble);
+    }
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(GameMode::Creative);
+    let every = (CREATIVE_REPEAT / STEP).round() as usize;
+    let hits = run(&mut app, 2 * every + 1, true);
+    assert_eq!(hits, [(0, Broken), (every, Broken), (2 * every, Broken)]);
+    // Nothing given, and nothing worn.
+    assert_eq!(
+        app.world().get::<Inventory>(player).unwrap(),
+        &Inventory::new()
+    );
+    assert!(wear(&mut app).is_empty());
+    // Let go and clicked again: at once, without waiting.
+    set(&mut app, STONE, cobble);
+    run(&mut app, 1, false);
+    assert_eq!(click(&mut app, 1), [(0, Broken)]);
+    assert!(whys(&mut app).is_empty());
+    // A gravestone doesn't.
+    set(&mut app, STONE, fixture().grave().unwrap());
+    run(&mut app, 1, false);
+    assert_eq!(click(&mut app, 1), [(0, Blocked)]);
+    assert_eq!(whys(&mut app), [Why::Never]);
+}

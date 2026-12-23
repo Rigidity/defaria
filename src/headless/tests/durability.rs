@@ -4,8 +4,8 @@
 use bevy::prelude::*;
 use defaria_client::{hotbar_ui::HotbarSlot, ui::ItemSlot};
 use defaria_core::{
-    content::{BlockState, fixture},
-    durability::most,
+    content::{BlockState, block, fixture},
+    durability::{WEAR_PER_USE, most},
     inventory::Inventory,
     player::Player,
 };
@@ -66,24 +66,29 @@ fn mining_wears_the_pickaxe_until_it_breaks() {
             .unwrap()
             .data
             .wear,
-        1
+        // Two hits of 1, of the stone's hardness of 1.5.
+        2 * WEAR_PER_USE
     );
     let shown = first_slot(&mut app).durability.unwrap();
-    assert_eq!(shown.left, most - 1, "the client sees the wear");
+    assert_eq!(
+        shown.left,
+        most - 2 * WEAR_PER_USE,
+        "the client sees the wear"
+    );
     let log = app.world().resource::<defaria_client::sound::SoundLog>();
     assert_eq!(log.count("fixture:tool_break"), 0, "wearing is quiet");
 
-    // One use left: the next block breaks it.
+    // One hit left: it breaks with the next, the block still standing.
     {
         let mut inventory = server_inventory(&mut app);
         let copy = inventory.latest_copy(pickaxe).unwrap();
-        inventory.copy_mut(copy).unwrap().data.wear = most - 1;
+        inventory.copy_mut(copy).unwrap().data.wear = most - WEAR_PER_USE;
     }
     run_more(
         &mut app,
         "fill 40 120 40 40 120 40 stone\nwait 2\nhold MouseLeft 90\nwait 3",
     );
-    assert!(voxel(&mut app, at).is_air());
+    assert_eq!(voxel(&mut app, at), block("stone"));
     assert_eq!(server_inventory(&mut app).count(pickaxe), 0);
     let log = app.world().resource::<defaria_client::sound::SoundLog>();
     assert_eq!(log.count("fixture:tool_break"), 1, "breaking sounds");

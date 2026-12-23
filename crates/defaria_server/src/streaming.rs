@@ -79,8 +79,8 @@ use defaria_core::{
     player::{EYE_HEIGHT, Player},
     save::{NewWorldPlanet, PlanetToPlay, WorldFolder},
     world::{
-        AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated,
-        RemeshChunks, VoxelChanged, spawn_chunk,
+        AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged,
+        PropertiesUpdated, RemeshChunks, VoxelChanged, spawn_chunk,
     },
 };
 
@@ -729,12 +729,13 @@ fn open_world(
 }
 
 /// Marks the chunks of edited voxels for saving, including those whose
-/// fluid has moved, whose properties the engine updated or whose block
-/// entities have changed.
+/// fluid has moved, whose properties the engine updated, which are more or
+/// less damaged or whose block entities have changed.
 fn mark_edited_chunks(
     mut changes: MessageReader<VoxelChanged>,
     mut fluid_changes: MessageReader<FluidChanged>,
     mut updates: MessageReader<PropertiesUpdated>,
+    mut damages: MessageReader<DamageChanged>,
     mut block_entity_changes: MessageReader<BlockEntityChanged>,
     mut edits: MessageReader<ChunkEdited>,
     mut chunks: ResMut<Chunks>,
@@ -744,6 +745,7 @@ fn mark_edited_chunks(
         .map(|change| change.pos)
         .chain(fluid_changes.read().map(|change| change.pos))
         .chain(updates.read().map(|update| update.pos))
+        .chain(damages.read().map(|change| change.pos))
         .chain(block_entity_changes.read().map(|change| change.pos))
         .chain(edits.read().map(|edit| edit.pos));
     for pos in changed {
@@ -1565,6 +1567,29 @@ mod tests {
         let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
         let chunk = app.world().get::<Chunk>(entity).unwrap();
         assert_eq!(chunk.fluid_amount_at(local), 321);
+    }
+
+    /// So does damage to a block.
+    #[test]
+    fn damage_survives_unloading() {
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(3, 50, -5);
+        let (coord, local) = ChunkCoord::split(pos);
+        set(&mut app, pos, block("stone"));
+        move_loader(&mut app, Vec3::new(8.0, 5000.0, 8.0));
+        move_loader(&mut app, Vec3::new(8.0, 40.0, 8.0));
+        assert!(app.world().resource::<Chunks>().loaded[&coord.0].saved);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.set_damage(pos, [321, 0]));
+            })
+            .unwrap();
+        app.update();
+        move_loader(&mut app, Vec3::new(8.0, 5000.0, 8.0));
+        move_loader(&mut app, Vec3::new(8.0, 40.0, 8.0));
+        let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+        let chunk = app.world().get::<Chunk>(entity).unwrap();
+        assert_eq!(chunk.damage_at(local), [321, 0]);
     }
 
     /// Generated chunks are saved when they unload, edited or not, so the

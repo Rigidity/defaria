@@ -28,12 +28,13 @@ use defaria_core::{
     day::WorldTime,
     light::{ChunkLight, Light},
     machine::{EnergyBuffer, MachineActive, Slots, Tanks},
+    mining::FULL_DAMAGE,
     script::{
         CallError, Caller, ScriptRuntime,
         api::{Op, ScriptMod, WorldView, read, table_to_lua, with_world},
         charge_steps,
     },
-    world::{ChunkCoord, ChunkMap, VoxelFluid, Voxels},
+    world::{ChunkCoord, ChunkMap, Damage, VoxelBlock, VoxelFluid, Voxels},
 };
 
 /// The parts of a machine's block entity a machine handle reaches.
@@ -338,7 +339,7 @@ impl Call<'_, '_, '_> {
         let content = self.content;
         let Some(state) = self.voxels.get(pos) else {
             return Ok(match op {
-                Op::SetState | Op::Set | Op::Schedule => Value::Boolean(false),
+                Op::SetState | Op::Set | Op::SetDamage | Op::Schedule => Value::Boolean(false),
                 _ => Value::Nil,
             });
         };
@@ -406,6 +407,25 @@ impl Call<'_, '_, '_> {
                     self.tables.retain(|(at, _)| *at != Kept::Block(pos));
                     Value::Boolean(self.voxels.set(pos, after) && after != state)
                 }
+            }
+            Op::SetDamage => {
+                self.check_writable(pos)?;
+                let share: f64 = lua.unpack(arg())?;
+                if !share.is_finite() {
+                    return Err(mlua::Error::runtime(
+                        "`set_damage` takes a share of the block, from 0 to 1",
+                    ));
+                }
+                // Never quite broken: `block:set("air")` is for that.
+                let most = f64::from(FULL_DAMAGE);
+                let share = (share.clamp(0.0, 1.0) * most).round().min(most - 1.0) as u16;
+                let damage = match self.voxels.block(pos) {
+                    // Nothing there to damage.
+                    Some(block) if block.is_air() => [0; 2],
+                    Some(VoxelBlock::Halves(_)) => [share; 2],
+                    _ => [share, 0],
+                };
+                Value::Boolean(self.voxels.set_damage(pos, damage))
             }
             Op::Data => self.data_table(lua, pos)?.map_or(Value::Nil, Value::Table),
 
@@ -802,6 +822,10 @@ impl WorldView for Call<'_, '_, '_> {
 
     fn block(&self, pos: IVec3) -> Option<BlockState> {
         self.voxels.get(pos)
+    }
+
+    fn damage(&self, pos: IVec3) -> Damage {
+        self.voxels.damage(pos)
     }
 
     fn fluid(&self, pos: IVec3) -> Option<VoxelFluid> {

@@ -7,6 +7,8 @@
   hardness: { materials: { wood: 1 } },
   // A tenth of a block of the wood.
   weight: { base: 0.1, materials: { wood: 1 } },
+  // Used on a damaged block of the wood, mends it a little.
+  mends: { material: "{wood}", amount: 0.25 },
   category: "materials",
   // Seconds it burns in a furnace.
   stats: { fuel: 2.5 },

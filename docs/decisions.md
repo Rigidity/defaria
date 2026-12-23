@@ -3,6 +3,65 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Mining is hits that leave damage, by the tool a block's material names (2026-12-23)
+
+**Context.** #478 asked how mining should feel, and the designer decided
+after playing a prototype: mining stays one steady action, but each hit
+damages the block for good, the wrong tool does nothing, and as much of it
+as can be is data. Before, holding the button filled a timer that letting
+go emptied, any tool broke anything given time, and each block named its
+own tool.
+
+**Decision.**
+
+- *Damage is the world's.* A chunk keeps it per voxel
+  (`Chunk::damage_at`), a share of the block's hardness for each half,
+  saved with the chunk and sent to clients that have it. It never fades;
+  the block's own material mends it.
+- *Hits, not time.* `Mining` counts down to the next hit whether or not
+  the button's held, and a click made meanwhile lands when it's up, so
+  clicking and holding are the same hits. Shares are rounded up, so a
+  block takes as many hits as its numbers say, never one more.
+- *Materials name their tool*, a kind and a level, and a block takes its
+  main material's (the most of its `hardness`), at the highest level any of
+  its materials asks for. `made_of` says it for blocks whose hardness is a
+  number, and a block's own `tool` is over both. A block no item can mine
+  doesn't load.
+- *Wear is per hit that does damage*, by the tool's `wear`, so changing
+  tools for the last hit saves nothing. The durabilities were rescaled so a
+  tool lasts about as many blocks as before:
+
+  | Head | Hits on stone | Durability | Blocks of stone |
+  |---|---|---|---|
+  | wood | 5 | 60 to 300 | 60 as before |
+  | stone | 3 | 130 to 390 | 130 as before |
+  | copper | 2 | 180 to 420 | 180 to 210 |
+  | gold | 2 | 80 to 170 | 80 to 85 |
+  | iron | 2 | 250 to 540 | 250 to 270 |
+
+  Axes cost 1.5 and shovels 2.5 a hit, as wood and dirt take fewer hits
+  than stone. A repair's still half a tool, so mends as many blocks.
+- *Scripts have the last word* on each hit (`on_hit`, `on_block_hit`),
+  between it being aimed (`strike`) and landing (`land_hits`).
+
+**What stayed in Rust.** The hand (0.2 a hit, every 0.25 seconds, in
+`defaria_core::mining`), creative's pace, that damage is kept, saved and
+shown, and that a hit whose drops don't fit doesn't land.
+
+**What's wrong with it.** Hits are whole, so small differences between
+heads vanish on soft blocks: every metal takes 2 for stone. The hint under
+the crosshair names a tool's kind by its id. A block that changes into
+another by a script or a recipe loses its damage, though it may be the same
+thing to a player. Damaged blocks more than 3 chunks off, or past 512 near
+the player, show no cracks.
+
+**What should replace it.** Names for tool kinds in data, once a mod's
+kind doesn't read well. Hands as a tool in data, if species or gloves ever
+change them.
+
+**When to revisit.** After the designer has played it, and when the ores'
+levels are decided (all are 0 for now).
+
 ## A world's planets are server apps of their own, one a planet played (2026-12-02)
 
 **Context.** #487: a world holds several planets, each with its own
@@ -4890,13 +4949,13 @@ wear with use and are repaired with their material, as a sink that makes
 tool production worth automating without making it a chore.
 
 **Decision.** A tool's `tool.durability` is an attribute of its
-materials' `tool_durability` (stone 130, iron 250; wood, which has none,
-60 by the pickaxe's `default`), so it's data like speed and level. What
+materials' `tool_durability`, so it's data like damage and level. What
 a copy has spent is its `ItemData::wear` (only `unique` tools can wear,
 so each copy is its own entry), saved in the player's file and sent
-with the inventory. Each block a survival player mines that takes any
-time to break wears the copy in hand by one (`defaria_server::durability`,
-on `BlockMined`); at its durability it breaks and is gone, rather than
+with the inventory. Each hit of a survival player's that damages a
+block needing the tool wears the copy in hand by the tool's `wear`
+(`defaria_server::durability`, on `HitLanded`; until #478 it was each block
+mined, see "Mining is hits that leave damage"); at its durability it breaks and is gone, rather than
 staying as an unusable tool. The copy in hand is the latest the player
 got (`Inventory::in_hand`), since the hotbar names kinds, not copies. A
 hand recipe with `repair` mends the most worn copy of the tools it

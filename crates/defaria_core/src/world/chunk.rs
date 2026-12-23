@@ -60,7 +60,15 @@ pub struct Chunk {
     /// [`VoxelBlock::Halves`]), by voxel index. The voxel's own state is
     /// the engine's `combined` one for their axis.
     halves: HashMap<u16, [BlockState; 2]>,
+    /// How damaged each damaged voxel's block is, by voxel index (see
+    /// [`Chunk::damage_at`]). Only those that are.
+    damage: HashMap<u16, Damage>,
 }
+
+/// How damaged the block in a voxel is, as a share of
+/// [`FULL_DAMAGE`](crate::mining::FULL_DAMAGE), which would break it: its
+/// one block's first, or each of its two halves'.
+pub type Damage = [u16; 2];
 
 /// An entity (a dropped item) as it's saved with the chunk it's in: what
 /// kind it is, which says who reads it (`item`), and its data, which
@@ -88,13 +96,21 @@ impl From<BlockState> for VoxelBlock {
 }
 
 impl VoxelBlock {
-    /// The part in the crosshair's box number `index` (see
-    /// `State::target`): the half there, of two, which have a box each;
-    /// its one state for anything else.
-    pub fn part_at(self, index: usize) -> BlockState {
+    /// Which of its [`parts`](Self::parts) is in the crosshair's box
+    /// number `index` (see `State::target`): the half there, of two,
+    /// which have a box each; its one state for anything else.
+    pub fn part_index(self, index: usize) -> usize {
         match self {
-            Self::One(state) => state,
-            Self::Halves(halves) => halves[index.min(1)],
+            Self::One(_) => 0,
+            Self::Halves(_) => index.min(1),
+        }
+    }
+
+    /// Its one state, or its two halves, the low side's first.
+    pub fn parts(&self) -> &[BlockState] {
+        match self {
+            Self::One(state) => std::slice::from_ref(state),
+            Self::Halves(halves) => halves,
         }
     }
 
@@ -152,6 +168,7 @@ impl Chunk {
             scheduled: HashMap::new(),
             entities: Vec::new(),
             halves: HashMap::new(),
+            damage: HashMap::new(),
         })
     }
 
@@ -164,6 +181,7 @@ impl Chunk {
             scheduled: HashMap::new(),
             entities: Vec::new(),
             halves: HashMap::new(),
+            damage: HashMap::new(),
         }
     }
 
@@ -443,6 +461,32 @@ impl Chunk {
     /// two.
     pub fn halves_at(&self, pos: IVec3) -> Option<[BlockState; 2]> {
         self.halves.get(&(Self::index_of(pos) as u16)).copied()
+    }
+
+    /// How damaged the block in the voxel at a chunk-local position is:
+    /// zeros for one that isn't.
+    pub fn damage_at(&self, pos: IVec3) -> Damage {
+        if self.damage.is_empty() {
+            return [0; 2];
+        }
+        let index = Self::index_of(pos) as u16;
+        self.damage.get(&index).copied().unwrap_or_default()
+    }
+
+    /// Sets how damaged the block in the voxel at a chunk-local position
+    /// is.
+    pub fn set_damage_at(&mut self, pos: IVec3, damage: Damage) {
+        let index = Self::index_of(pos) as u16;
+        if damage == [0; 2] {
+            self.damage.remove(&index);
+        } else {
+            self.damage.insert(index, damage);
+        }
+    }
+
+    /// Every voxel whose block is damaged, by index, and how much.
+    pub fn damaged(&self) -> impl Iterator<Item = (usize, Damage)> + '_ {
+        (self.damage.iter()).map(|(&index, &damage)| (index as usize, damage))
     }
 
     /// The block in the voxel at a chunk-local position: its state, or its

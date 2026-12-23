@@ -13,6 +13,7 @@ use bevy::prelude::*;
 use defaria_core::{
     block_entity::Value as Plain,
     content::{BlockState, Content, load::order},
+    mining::FULL_DAMAGE,
     script::{Caller, ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods},
     world::{Chunk, Voxels},
@@ -58,12 +59,31 @@ function on_use(block)
 end
 "#;
 
+/// Sets the damage of the block under it, and reads it back.
+const HAMMER: &str = r#"
+function on_use(block)
+    local below = block:neighbour("down")
+    storage.tool = below.tool and below.tool.kind .. below.tool.level
+    storage.none = block.tool == nil
+    storage.air = block:neighbour("up"):set_damage(0.5)
+    storage.changed = below:set_damage(0.5)
+    storage.same = below:set_damage(0.5)
+    storage.half = math.abs(below.damage - 0.5) < 0.0001
+    below:set_damage(-1)
+    storage.whole = below.damage == 0
+    storage.nan = pcall(function() below:set_damage(0 / 0) end)
+    below:set_damage(2)
+end
+"#;
+
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, replaceable: true, script: "SCRIPT" }"#;
     test_mods(&[
         ("blocks/planter.json5", &block.replace("SCRIPT", "planter")),
         ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
         ("blocks/far.json5", &block.replace("SCRIPT", "far")),
+        ("blocks/hammer.json5", &block.replace("SCRIPT", "hammer")),
+        ("scripts/hammer.luau", HAMMER),
         ("scripts/planter.luau", PLANTER),
         ("scripts/greedy.luau", GREEDY),
         ("scripts/far.luau", FAR),
@@ -236,4 +256,40 @@ fn searching_costs_steps() {
     assert!(disabled(&app));
     let steps = app.world().resource::<ScriptRuntime>().steps_spent();
     assert!(steps >= ScriptSettings::untimed().step_budget, "{steps}");
+}
+
+/// `block:set_damage` sets a block's damage as a share of it, both halves'
+/// of two, never enough to break it, and says whether that changed it;
+/// `block.damage` and `block.tool` read it.
+#[test]
+fn scripts_read_and_set_damage() {
+    let mut app = app();
+    let below = AT - IVec3::Y;
+    use_at(&mut app, "test:hammer");
+    assert!(!disabled(&app));
+    assert_eq!(stored(&app, "tool"), Plain::Text("pickaxe0".into()));
+    assert_eq!(stored(&app, "none"), Plain::Bool(true));
+    assert_eq!(stored(&app, "air"), Plain::Bool(false));
+    assert_eq!(stored(&app, "changed"), Plain::Bool(true));
+    assert_eq!(stored(&app, "same"), Plain::Bool(false));
+    assert_eq!(stored(&app, "half"), Plain::Bool(true));
+    assert_eq!(stored(&app, "whole"), Plain::Bool(true));
+    assert_eq!(stored(&app, "nan"), Plain::Bool(false));
+    let damage = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(move |voxels: Voxels| voxels.damage(below))
+            .unwrap()
+    };
+    assert_eq!(damage(&mut app), [FULL_DAMAGE - 1, 0]);
+
+    let half = |half| {
+        let id = "fixture:slab(fixture:stone)";
+        content().block_state(id, &[("half", half)]).unwrap()
+    };
+    let both = content().combine(half("bottom"), half("top")).unwrap();
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set_block(below, both))
+        .unwrap();
+    use_at(&mut app, "test:hammer");
+    assert_eq!(damage(&mut app), [FULL_DAMAGE - 1; 2]);
 }

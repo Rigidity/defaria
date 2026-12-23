@@ -1,23 +1,25 @@
-# Bits of a block fly off while it's mined and when it breaks, and a
-# block placed puffs. In survival, where mining takes time (creative
-# breaks at once, with no chips).
+# Bits of a block fly off with each hit and when it breaks, and a
+# block placed puffs. In survival, where mining takes hits (creative
+# breaks at once, with no chips), with a stone pickaxe.
 mods test-mods
 camera 8.5 47.56 12.5 0 -30
 settle
 fill 0 45 0 16 45 16 stone
 fill 0 46 0 16 52 16 air
 fill 8 46 9 8 46 9 stone
+give pickaxe[head=stone] 1
+hotbar 1 pickaxe[head=stone]
 wait 5
 hold MouseLeft 1
 wait 1
 hold KeyC 1          # survival, standing on the floor
 wait 30
 press MouseLeft
-wait 30
+wait 4                # just hit
 screenshot target/scenarios/particles/mining.png
 wait 1
-inspect Mining
-wait 40
+inspect Cracks
+wait 27               # just broken by the third hit
 screenshot target/scenarios/particles/broken-1.png
 wait 4
 screenshot target/scenarios/particles/broken-2.png

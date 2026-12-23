@@ -186,6 +186,8 @@ log, and a mod adding a wood gets its logs, planks and tool handles too.
   },
   hardness: 1,                     // required: how hard it is to break
   weight: 1,                       // required: what a block of it weighs
+  // The tool that works it (see below).
+  tool: { kind: "axe" },
   // Other named numbers, for blocks and items to read.
   stats: { throughput: 0.5, max_temperature: 570 },
 }
@@ -197,6 +199,14 @@ Hardness has no unit: dirt is about 0.5, stone 1.5 and iron 3. Weight is
 what a whole block of the material weighs, on the game's
 [weight scale](#weight): wood 1, earth 1.5, stone 2, metal 3 or 4. Every
 material needs both.
+
+`tool` is the kind of tool that works it (`pickaxe`, `axe`, `shovel`, or
+any name a mod's items use), and with a `level`, the least level of tool
+that does (default 0: any). What's made mostly of the material needs that
+tool to be mined, so a new rock or metal needs nothing more for its
+blocks to want a pickaxe; see [Mining and tools](#tools). A material
+without one breaks by hand. The level is apart from the hardness: an ore
+can be soft and still need a better pickaxe.
 
 `stats` are any other numbers a material has, by name, read the same way
 (blocks and items average them over their materials). A name is lowercase
@@ -210,12 +220,19 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 | `conductivity` | How well it carries power, copper being 1 | copper 1, gold 0.7, iron 0.17 |
 | `throughput` | How much a pipe or tube of it carries, iron being 1 | gold 1.5, copper 1.25, iron 1, woods 0.5 |
 | `max_temperature` | The hottest it holds, in kelvin | iron 1811, copper 1358, gold 1337, woods 570 |
-| `tool_speed` | As a tool's head, how many times faster than a hand it mines (see [tools](#tools)) | iron 6, stone 4 |
+| `tool_damage` | As a tool's head, how much hardness each hit takes off a block (see [mining and tools](#tools)) | iron 1, stone 0.7 |
 | `tool_level` | As a tool's head, its level | iron 2, stone 1 |
-| `tool_durability` | As a tool's head, how many blocks it mines before it breaks | iron 250, stone 130 |
+| `tool_durability` | As a tool's head, how much use it has in it before it breaks | iron 540, stone 390 |
 
-The base game's stone has `tool_speed` 4, `tool_level` 1 and
-`tool_durability` 130 too.
+The base game's heads:
+
+| Head | `tool_damage` | `tool_level` | `tool_durability` |
+|---|---|---|---|
+| wood (the tools' `default`s) | 0.35 | 0 | 300 |
+| stone | 0.7 | 1 | 390 |
+| copper | 0.85 | 1 | 420 |
+| gold | 1.3 | 1 | 170 |
+| iron | 1 | 2 | 540 |
 
 Each palette is 2 to 8 hex colors, darkest first: `#rrggbb`, or
 `#rrggbbaa` with an alpha, for see-through materials like water. They're
@@ -1179,8 +1196,8 @@ block, and has no room for fluid. Each half's faces are drawn, but not
 the two between them, so their models should show the part of the
 texture a full block's face would there (a [model made of
 boxes](#models-made-of-boxes) does), to leave no seam where the halves
-meet. The crosshair picks the half it's on, and mining breaks that half
-alone, giving its item and leaving the other.
+meet. The crosshair picks the half it's on, and hits damage and break
+that half alone, giving its item and leaving the other as it was.
 
 The voxel keeps its two halves beside its block, whose state is the
 engine's block `combined`, one for each axis (`combined[axis=y]`):
@@ -1428,27 +1445,79 @@ A block without `support` stands anywhere, in mid-air too.
 
 ### Tools
 
-A block can name the kind of tool that suits it, and the level it needs:
+Players mine by hitting blocks. Each hit takes some of the block's
+[hardness](#hardness-weight-and-stats) off it, and the block breaks once
+it's all gone. The damage stays when they stop: it's saved with the world
+and every player sees it, as [cracks](#cracks). Holding the button hits
+as often as the tool in hand can, and clicking is the same hits made one at
+a time, so a block takes as many either way. Each half of a voxel of two
+(a [double slab](#halves)) is damaged on its own.
+
+A block that needs a tool takes damage only from one of that kind, of its
+level or more: a hand, another tool or too low a level does nothing at
+all. One that needs none breaks by hand or with anything held, each hit
+taking 0.2 off its hardness. (A creative player breaks any block at once.)
+
+Which tool a block needs comes from what it's made of:
+
+- The **kind** is its main material's [`tool`](#materials): the one that
+  counts most in its `hardness` mix (the first property's, if two count the
+  same). If that has no `tool`, it breaks by hand.
+- The **level** is the highest that any material in its `hardness` mix asks
+  for of the same kind: stone holding an ore that needs a level 2 pickaxe
+  needs one, though the rock needs only level 0.
+- A block whose hardness is a number has no main material. **`made_of`**
+  names one: it gives the block its tool, its [sounds](#sounds) where it
+  names none, and what [mends](#mending) it. It can also name another
+  than the mix's main one, `{property}` for that property's material, or
+  `#tag` for any material with the tag, where a block doesn't keep which it
+  was made with: a crate made of any wood is `made_of: "#wood"`, and any
+  wood mends it. Those must all need the same kind of tool.
+- **`tool`** on the block is over all that: its `kind`, its `level` or
+  both. `kind: "hand"` makes a block break by hand whatever it's made of.
 
 ```json5
-// blocks/stone.json5: a pickaxe, of any level.
-tool: { kind: "pickaxe", level: 0 },
-// blocks/log.json5: an axe is faster, but a hand does.
-tool: { kind: "axe" },
+// blocks/stone.json5: a pickaxe, as its rock says (as much counts of the
+// ore); the level is the rock's or the ore's, whichever is higher.
+hardness: { materials: { rock: 1, ore: 1 } },
+made_of: "{rock}",
+
+// blocks/pump.json5: a machine, mined as iron is.
+hardness: 2,
+made_of: "iron",
+
+// A vault that needs a better pickaxe than its iron does.
+hardness: 6,
+made_of: "iron",
+tool: { level: 2 },
 ```
 
-Mining it with a tool of that `kind` in hand (an item's
-[`tool`](#items)) takes the tool's `speed` times less time. With a
-`level`, it needs a tool of that kind and at least that level: without
-one, by hand or with another tool, it takes 3 times as long and gives
-nothing (a creative player breaks any block at once, whatever it holds). With no `level`, a hand or any other tool mines it at its
-usual pace. A block without `tool` takes the same time whatever's in
-hand. Slabs and stairs cut from a block want the same tool.
+Slabs and stairs cut from a block need the same tool. A block that no
+item can mine (no tool of the kind has the level) is an error, so nothing
+in the game is unbreakable by mistake.
+
+Hitting a block with what can't damage it makes the sound that
+[`plays: ["blocked"]`](#sounds-1), and says what the block needs under the
+crosshair. Scripts can change what any hit does: see `on_hit` in
+[scripting.md](scripting.md#hits).
+
+What damage a block has goes with it: it's gone once the block breaks or
+another takes its place, and stays as the same block's properties change
+(a pipe joining another).
+
+#### Mending
+
+Using (right click) a block's own item on a damaged block of it mends it
+whole, using the item up. Another block with the same main material (or
+`made_of`) gives back as much as its own hardness: stone on a furnace,
+planks on a crate. So does an item with [`mends`](#items), as much as that
+says, on blocks of the material it names: an ingot on a machine made of its
+metal. Sneaking places the block instead.
 
 ### Sounds
 
-`sounds` says what a block sounds like when it's broken, placed, struck
-while it's mined (every quarter second) and walked on, each a
+`sounds` says what a block sounds like when it's broken, placed, hit
+(by each hit that damages it) and walked on, each a
 [sound](#sounds-1). `all` is any it doesn't name:
 
 ```json5
@@ -1457,8 +1526,8 @@ sounds: { all: "stone", break: "glass" },
 ```
 
 A material can have `sounds` too, in the same shape: a block takes
-what it leaves out from its materials, in the order of its material
-properties (the first that has one), so every log, plank and stair of a
+what it leaves out from its materials, its `made_of` first and then in
+the order of its material properties (the first that has one), so every log, plank and stair of a
 wood sounds like the wood. A block with neither is silent. Everyone in
 range hears what happens to a block, whoever did it, from where it
 happened; each player's footsteps sound like what they walk on, every
@@ -1910,7 +1979,8 @@ The base game and the test mods have the same three: `slab` and
   script: "pickaxe",      // optional: its `on_use` runs when it's used
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
   // optional: it's a tool (see below)
-  tool: { kind: "pickaxe", speed: { materials: { head: 1 } }, level: 1 },
+  tool: { kind: "pickaxe", damage: { materials: { head: 1 } }, level: 1 },
+  mends: { material: "{head}", amount: 1 }, // optional: mends blocks made of a material (see below)
   food: { feeds: { hunger: 30 }, time: 1.5 },  // optional: it's eaten
   tags: ["tool"],        // optional: groups it's in (see below)
 }
@@ -1961,37 +2031,58 @@ click goes on (to place the item's block, if it has one). Letting go of
 the button, or putting the food out of hand, stops eating, and nothing
 is eaten; each one takes a click.
 
-`tool` makes it a tool: `kind` is what blocks' [`tool`](#tools) name
-(`pickaxe`, `axe`, `shovel`: any name), `speed` how many times faster
-it mines the blocks that want its kind, and `level` (default 0) what it
-counts as against a block's `level`. Both are attributes, worked out per
-state like `stats` (and kept as the item's stats `tool_speed` and
-`tool_level`, which it can't set itself), so a tool takes them from its
-head: `speed: { materials: { head: 1 }, default: 2 }` averages the head
-material's `tool_speed`, 2 for one without it. Only an item of its own
-can be a tool, not a block's.
+`tool` makes it a tool, for mining the blocks that [need](#tools) its
+kind:
 
-A tool with `durability` (an attribute too, kept as the stat
-`tool_durability`) wears out: each block a survival player mines with
-it in hand that takes any time to break (not a flower, whose hardness
-is 0) uses one, and once it's used them all it breaks and is gone. Only
-a `unique` item can have one, since each copy wears on its own; what it
-has spent is saved with it. With several copies, the one in hand is the
+- **`kind`**: what materials' and blocks' `tool` name (`pickaxe`, `axe`,
+  `shovel`: any name), or a list of them, for a tool that does several
+  jobs.
+- **`damage`**: how much hardness each hit takes off. An attribute, worked
+  out per state like `stats`, whose stat is `tool_damage`:
+  `{ materials: { head: 1 }, default: 0.35 }` is the head material's, or
+  0.35 for one without it.
+- **`interval`**: seconds between hits (default 0.25), 0.05 to 5.
+- **`level`**: what it counts as against the level a block needs
+  (default 0). An attribute, whose stat is `tool_level`.
+- **`durability`**: how much use it has in it (see below). An attribute,
+  whose stat is `tool_durability`.
+- **`wear`**: how much of its durability each hit costs (default 1; it can
+  be a fraction).
+
+The stats are the item's too, but it can't set them itself in `stats`.
+Only an item of its own can be a tool, not a block's.
+
+A tool with `durability` wears out: each hit that damages a block, by a
+survival player, costs its `wear`, and once it's used up it breaks and is
+gone. A hit that does no damage (the block needs another tool) costs
+nothing, and neither do blocks that break by hand, nor those with no
+hardness. So how many blocks a tool lasts is its durability over its
+`wear`, over the hits a block takes (its hardness over the tool's `damage`,
+rounded up): a stone pickaxe's 390 is 130 blocks of stone, of 3 hits each.
+Only a `unique` item can have one, since each copy wears on its own; what
+it has spent is saved with it. With several copies, the one in hand is the
 latest the player got. Its tooltip says how much is left (`Durability:
-42 of 130`), and once it's worn its slot shows a bar along its bottom,
+42 of 390`), and once it's worn its slot shows a bar along its bottom,
 green to red. A tool without `durability` never wears.
 
 ```json5
-// items/pickaxe.json5: its head's `tool_durability`, 60 for wood.
+// items/shovel.json5: its head's stats. Dirt takes one hit, so each
+// costs more than a pickaxe's.
 tool: {
-  kind: "pickaxe",
-  speed: { materials: { head: 1 }, default: 2 },
-  durability: { materials: { head: 1 }, default: 60 },
+  kind: "shovel",
+  damage: { materials: { head: 1 }, default: 0.35 },
+  level: { materials: { head: 1 }, default: 0 },
+  durability: { materials: { head: 1 } },
+  wear: 2.5,
 },
 ```
 
 A worn tool is mended by a hand recipe with `repair` (see
 [Repairing](#repairing)).
+
+`mends: { material, amount }` makes it [mend](#mending) damaged blocks made
+of a material, one or its own (`"{metal}"`), taking `amount` of hardness
+of damage back for each one used.
 
 `fluid_container` makes it hold some of one fluid, up to `capacity`
 blocks of it (a bucket holds 1). Right click with it in hand:
@@ -2555,6 +2646,7 @@ listed in `plays`:
 | `pickup` | a player picks a dropped item up, from where it lay |
 | `drop` | a player throws an item, from where it leaves their hand |
 | `eat` | a player eats one of a food |
+| `blocked` | a hit does nothing to a block, from the block (with none, the block's own `hit` plays) |
 | `tool_break` | a tool wears out and breaks in a player's hand |
 
 ```json5
@@ -3492,8 +3584,8 @@ planet that names them in its `cracks`.
 ```
 
 `images` are 16×16 images in the mod's `images/` (or another mod's, as
-`mod:name`), from a hairline crack to one about to break: the mining
-time is split evenly between them. They multiply the block under them:
+`mod:name`), from a hairline crack to one about to break: each
+shows for an even share of the damage a block takes. They multiply the block under them:
 transparent where there's no crack, and a gray level is how much of the
 block's colour is left (they're read as linear values, so level 1 keeps
 1/7 and level 5 keeps 5/7). An image that isn't there, or none, is an
@@ -3532,7 +3624,8 @@ with the player.
   [hazards](#hazards) changed it by.
 - `activity`: how much more it changes for what the player does, in
   survival, beside `rate`: `sprinting` each second sprinting (and
-  moving), `jumping` each jump, `mining` each second mining a block.
+  moving), `jumping` each jump, `mining` each second of hits that damage a block (a
+  hit counts for the time to the next).
   Negative drains it. Each is 0 unless given.
 - `heals`: health comes back on its own (a point a second, once the
   player hasn't been hurt for 8 seconds) only while this stat is above

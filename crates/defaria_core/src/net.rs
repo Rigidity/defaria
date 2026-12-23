@@ -196,11 +196,18 @@ pub enum ServerMessage {
     /// Look this way: where the player looked when they were saved, as
     /// they join. (Otherwise the client keeps its player's look.)
     Look(crate::player::Look),
-    /// The block the client's player is mining and how far along it is,
-    /// when that changes (every frame, while it mines).
-    Mining {
-        target: Option<(IVec3, BlockState)>,
-        progress: f32,
+    /// The block at `pos` is as damaged as this now (see `mining`): a hit
+    /// or mending changed that and nothing else about its chunk.
+    Damage {
+        pos: IVec3,
+        damage: crate::world::Damage,
+    },
+    /// The player's hit on `state`, at `pos`, did nothing, and why (see
+    /// `mining`).
+    HitBlocked {
+        pos: IVec3,
+        state: BlockState,
+        why: crate::mining::Blocked,
     },
     /// Something happened to a block in the client's range, to be shown
     /// (see `effect`).
@@ -333,6 +340,7 @@ impl ServerMessage {
             ServerMessage::Chunk { .. }
                 | ServerMessage::ChunkChanged { .. }
                 | ServerMessage::LightChanged { .. }
+                | ServerMessage::Damage { .. }
                 | ServerMessage::UnderTheLand(_)
                 | ServerMessage::Unload(_)
                 | ServerMessage::Settled(_)
@@ -829,6 +837,8 @@ mod tests {
         };
         let mut chunk = Chunk::default();
         chunk.set(1, 2, 3, block("stone"));
+        // Someone who comes later sees it damaged.
+        chunk.set_damage_at(IVec3::new(1, 2, 3), [321, 0]);
         chunk.set_fluid_at(
             IVec3::new(4, 4, 4),
             crate::world::VoxelFluid::of(block("water"), 500),
@@ -875,9 +885,14 @@ mod tests {
                 active: ActiveSlot(4),
                 game_mode: GameMode::Survival,
             }),
-            ServerMessage::Mining {
-                target: Some((IVec3::new(1, 2, 3), block("stone"))),
-                progress: 0.5,
+            ServerMessage::Damage {
+                pos: IVec3::new(1, 2, 3),
+                damage: [30_000, 0],
+            },
+            ServerMessage::HitBlocked {
+                pos: IVec3::new(1, 2, 3),
+                state: block("stone"),
+                why: crate::mining::Blocked::Level,
             },
             ServerMessage::Settled(Some(IVec3::new(1, -2, 3))),
             ServerMessage::OpenScreen {

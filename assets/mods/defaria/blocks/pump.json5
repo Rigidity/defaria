@@ -22,9 +22,9 @@
     { when: { facing: "east" }, rotate: [0, 270, 0] },
   ],
   hardness: 2,
+  made_of: "iron",
   weight: 3,
   category: "machines",
-  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
   // Blocks of fluid a second.
   machine: {
     facing: "facing",

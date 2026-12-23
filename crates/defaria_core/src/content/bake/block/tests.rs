@@ -337,3 +337,130 @@ fn later_variants_win_and_textures_merge_by_slot() {
     let faces: Vec<(Vec3, u32)> = y.faces.iter().map(|f| (f.normal, f.layer)).collect();
     assert_eq!(faces, [(Vec3::Y, c), (Vec3::NEG_Y, b)]);
 }
+
+/// Two tools and materials that need them: rock a pickaxe, iron one of
+/// level 2, oak an axe, coal none.
+const NEEDS: &[(&str, &str)] = &[
+    (
+        "materials/rock.json5",
+        r##"{ tags: ["rock"], palette: ["#000010", "#000020"], hardness: 2, weight: 1,
+             tool: { kind: "pickaxe" } }"##,
+    ),
+    (
+        "materials/iron.json5",
+        r##"{ tags: ["ore"], palette: ["#101010", "#202020"], hardness: 4, weight: 1,
+             tool: { kind: "pickaxe", level: 2 } }"##,
+    ),
+    (
+        "materials/coal.json5",
+        r##"{ tags: ["ore"], palette: ["#050505", "#060606"], hardness: 1, weight: 1 }"##,
+    ),
+    (
+        "materials/oak.json5",
+        r##"{ tags: ["wood"], palette: ["#100000", "#200000"], hardness: 1, weight: 1,
+             tool: { kind: "axe", level: 1 } }"##,
+    ),
+    (
+        "items/pick.json5",
+        r#"{ texture: "a", tool: { kind: "pickaxe", damage: 1, level: 3 } }"#,
+    ),
+    (
+        "items/axe.json5",
+        r#"{ texture: "a", tool: { kind: "axe", damage: 1, level: 1 } }"#,
+    ),
+];
+
+/// A block with `fields`, as the only one of a mod with [`NEEDS`].
+fn needing(fields: &str) -> Content {
+    let block = format!(r#"{{ model: "quad", textures: {{ all: "a" }}, {fields} }}"#);
+    let mut files = NEEDS.to_vec();
+    files.push(("blocks/thing.json5", &block));
+    content(&files)
+}
+
+/// The tool each state of a block needs is its main material's, at the
+/// highest level any of its materials asks for the same kind; a block with
+/// a number for its hardness says what it's `made_of`; and its own `tool`
+/// is over either.
+#[test]
+fn blocks_need_their_materials_tools() {
+    const ORE: &str = r##"properties: { rock: { materials: "#rock" }, wood: { materials: "#wood" },
+        ore: { materials: "#ore", optional: true, default: "none" } },
+        hardness: { materials: { rock: 2, ore: 1 } }"##;
+    let needs = |fields: &str, values: &[(&str, &str)]| {
+        let content = needing(fields);
+        assert!(content.errors.is_empty(), "{fields}: {}", errors(&content));
+        let state = content.state(content.block_state("test:thing", values).unwrap());
+        (state.tool.as_ref()).map(|tool| (tool.kind.clone(), tool.level))
+    };
+    let tool = |kind: &str, level| Some((kind.to_owned(), level));
+    assert_eq!(needs(ORE, &[]), tool("pickaxe", 0.0));
+    let iron = [("ore", "test:iron")];
+    assert_eq!(needs(ORE, &iron), tool("pickaxe", 2.0));
+    assert_eq!(needs(ORE, &[("ore", "test:coal")]), tool("pickaxe", 0.0));
+    // The most of it says the kind; what needs another kind has no say in
+    // the level.
+    let mixed = |shares: &str| ORE.replace("rock: 2, ore: 1", shares);
+    assert_eq!(needs(&mixed("rock: 1, wood: 2"), &[]), tool("axe", 1.0));
+    assert_eq!(needs(&mixed("rock: 2, wood: 1"), &[]), tool("pickaxe", 0.0));
+    // Equal shares: the first property's.
+    assert_eq!(needs(&mixed("wood: 1, rock: 1"), &[]), tool("pickaxe", 0.0));
+
+    assert_eq!(needs("hardness: 2", &[]), None);
+    let iron_made = r#"hardness: 2, made_of: "iron""#;
+    assert_eq!(needs(iron_made, &[]), tool("pickaxe", 2.0));
+    // One of its own materials, whatever else counts as much.
+    let own =
+        mixed(r#"wood: 1, rock: 1"#).replace("properties", r#"made_of: "{wood}", properties"#);
+    assert_eq!(needs(&own, &[]), tool("axe", 1.0));
+    // Any wood.
+    assert_eq!(
+        needs(r##"hardness: 2, made_of: "#wood""##, &[]),
+        tool("axe", 1.0)
+    );
+    let over = |tool: &str| format!("{iron_made}, tool: {{ {tool} }}");
+    assert_eq!(needs(&over("level: 1"), &[]), tool("pickaxe", 1.0));
+    assert_eq!(needs(&over(r#"kind: "axe""#), &[]), tool("axe", 0.0));
+    assert_eq!(needs(&over(r#"kind: "hand""#), &[]), None);
+    assert_eq!(
+        needs(r#"hardness: 1, tool: { kind: "pickaxe", level: 3 }"#, &[]),
+        tool("pickaxe", 3.0)
+    );
+
+    for (fields, error) in [
+        (r#"made_of: "mud""#, "`made_of`: no material `test:mud`"),
+        (
+            r##"made_of: "#mud""##,
+            "`made_of`: no material is tagged `mud`",
+        ),
+        // Coal needs none.
+        (
+            r##"made_of: "#ore""##,
+            "`made_of`: `test:coal` and `test:iron`, both `#ore`, need different tools",
+        ),
+        (
+            "tool: { level: 1 }",
+            "`tool` has no `kind`, and neither does the material it's made of",
+        ),
+        (
+            r#"tool: { kind: "hand", level: 1 }"#,
+            "`tool.level` is for a tool, not a hand",
+        ),
+        (
+            r#"tool: { kind: "pickaxe", level: -1 }"#,
+            "`tool.level` must be a number of at least 0, not -1",
+        ),
+        // Nothing could ever mine these.
+        (
+            r#"tool: { kind: "pickaxe", level: 4 }"#,
+            "it can't be mined: no item is a `pickaxe` of level 4 or more",
+        ),
+        (
+            r#"tool: { kind: "saw" }"#,
+            "it can't be mined: no item is a `saw` of level 0 or more",
+        ),
+    ] {
+        let bad = needing(fields);
+        assert!(errors(&bad).contains(error), "{fields}: {}", errors(&bad));
+    }
+}

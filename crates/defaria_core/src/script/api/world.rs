@@ -24,8 +24,9 @@ use crate::{
     },
     day::WorldTime,
     light::{ChunkLight, Light},
+    mining::FULL_DAMAGE,
     script::{CallError, Caller, ScriptRuntime},
-    world::{Chunk, ChunkCoord, ChunkMap, VoxelFluid},
+    world::{Chunk, ChunkCoord, ChunkMap, Damage, VoxelFluid},
 };
 
 /// The running call's world function, as app data: looked up on every
@@ -48,7 +49,10 @@ pub enum Op {
     Name,
     State,
     Stat,
+    Damage,
+    NeedsTool,
     SetState,
+    SetDamage,
     Set,
     Data,
     BlockDef,
@@ -87,13 +91,16 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 39] = [
+    const ALL: [Op; 42] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
         Op::State,
         Op::Stat,
+        Op::Damage,
+        Op::NeedsTool,
         Op::SetState,
+        Op::SetDamage,
         Op::Set,
         Op::Data,
         Op::BlockDef,
@@ -141,6 +148,7 @@ impl Op {
                 self,
                 Op::SetState
                     | Op::Set
+                    | Op::SetDamage
                     | Op::Data
                     | Op::Schedule
                     | Op::Storage
@@ -156,6 +164,7 @@ impl Op {
         match self {
             Op::SetState => "block:set_state",
             Op::Set => "block:set",
+            Op::SetDamage => "block:set_damage",
             Op::Data => "block.data",
             Op::Schedule => "block:schedule",
             Op::Storage => "storage",
@@ -276,6 +285,8 @@ pub trait WorldView {
     fn block(&self, pos: IVec3) -> Option<BlockState>;
     /// The fluid in the voxel at `pos`, if it's loaded and has some.
     fn fluid(&self, pos: IVec3) -> Option<VoxelFluid>;
+    /// How damaged the block at `pos` is.
+    fn damage(&self, pos: IVec3) -> Damage;
     /// The light at `pos`, if it's loaded.
     fn light(&self, pos: IVec3) -> Option<Light>;
     /// The world's time, in ticks ([`WorldTime`]).
@@ -308,6 +319,10 @@ impl WorldView for ChunkReader<'_, '_> {
 
     fn block(&self, pos: IVec3) -> Option<BlockState> {
         self.at(pos).map(|(chunk, _, local)| chunk.at(local))
+    }
+
+    fn damage(&self, pos: IVec3) -> Damage {
+        (self.at(pos)).map_or([0; 2], |(chunk, _, local)| chunk.damage_at(local))
     }
 
     fn fluid(&self, pos: IVec3) -> Option<VoxelFluid> {
@@ -373,6 +388,12 @@ pub fn read(
             let name: String = lua.unpack(arg())?;
             lua.pack(info.stat(&name))?
         }
+        // The more damaged half's, of two.
+        Op::Damage => {
+            let damage = view.damage(pos).into_iter().max().unwrap_or(0);
+            Value::Number(f64::from(damage) / f64::from(FULL_DAMAGE))
+        }
+        Op::NeedsTool => tool_table(lua, info)?,
         Op::Light => match view.light(pos) {
             Some(light) => {
                 let table = lua.create_table_with_capacity(0, 4)?;
@@ -493,6 +514,17 @@ fn find(
         list.raw_push(BlockRef::create(lua, center + offset)?)?;
     }
     Ok(Value::Table(list))
+}
+
+/// The tool a block needs, `{ kind, level }`, or nil if it breaks by hand.
+pub fn tool_table(lua: &Lua, state: &crate::content::State) -> mlua::Result<Value> {
+    let Some(tool) = &state.tool else {
+        return Ok(Value::Nil);
+    };
+    let table = lua.create_table_with_capacity(0, 2)?;
+    table.raw_set("kind", tool.kind.as_str())?;
+    table.raw_set("level", tool.level)?;
+    Ok(Value::Table(table))
 }
 
 /// A state's property values as a table: `"true"` and `"false"` as

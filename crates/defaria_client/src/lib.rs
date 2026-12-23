@@ -29,6 +29,7 @@ pub mod lighting;
 pub mod machine_screen;
 pub mod menu;
 pub mod meshing;
+pub mod mining_hint;
 pub mod music;
 pub mod net;
 pub mod noclip_hud;

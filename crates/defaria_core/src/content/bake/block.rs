@@ -1,15 +1,16 @@
 //! Blocks: checking one, and baking and adding all its states.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use bevy::prelude::*;
 
 use super::{
     Def,
     conduit::ConduitMix,
-    fill::{fill_name, in_state, template_props, title_case},
+    fill::{fill, fill_name, in_state, template_props, title_case},
     fluid::fluid_box,
     look::look,
+    material::{HAND, needed_tool},
     mix::{Attributes, Numbers},
     parts::{Part, parts},
     property::{check_count, combinations, connection_rule, corner_rule, properties},
@@ -18,12 +19,11 @@ use super::{
     when::all_whens,
 };
 use crate::content::{
-    Block, Connections, Content, check_name,
+    Block, BlockTool, Connections, Content, Material, check_name,
     machine::MachineMix,
     qualify,
-    schema::{BlockDef, Render},
+    schema::{BlockDef, BlockToolDef, Render},
 };
-use crate::content::{BlockTool, schema::BlockToolDef};
 
 /// Checks a block, bakes every one of its states, and adds them all, or
 /// nothing if any state fails.
@@ -56,7 +56,6 @@ pub(super) fn add_block(
         .map(|script| qualify(script, &def.namespace))
         .transpose()
         .map_err(|error| format!("`script`: {error}"))?;
-    let tool = block.tool.as_ref().map(block_tool).transpose()?;
     use crate::streaming::MAX_LOADER_RADIUS;
     let loads_chunks = match block.loads_chunks {
         Some(loads) if !(0..=MAX_LOADER_RADIUS).contains(&loads.radius) => {
@@ -187,11 +186,22 @@ pub(super) fn add_block(
             })
             .and_then(|mut state| {
                 state.named = named;
+                let (made_of, any_of) = (block.made_of.as_ref())
+                    .map(|made_of| made_of_materials(made_of, values, &def.namespace, content))
+                    .transpose()
+                    .map_err(|error| format!("`made_of`: {error}"))?
+                    .unzip();
+                let any_of = any_of.unwrap_or_default();
+                // What it's made of, the most of it first.
+                let mut made: Vec<&str> = any_of.clone();
+                made.extend(attributes.hardness_materials(&properties, value_index));
+                state.material = made_of.or_else(|| made.first().map(|&id| id.to_owned()));
+                state.tool = tool_needed(block.tool.as_ref(), &made, content)?;
                 // What the block leaves out, its materials', in the order
-                // of its properties.
-                state.sounds = values
-                    .iter()
-                    .filter_map(|(_, value)| content.materials.get(value))
+                // of its properties, after what it's `made_of`.
+                state.sounds = (any_of.into_iter())
+                    .chain(values.iter().map(|(_, value)| value.as_str()))
+                    .filter_map(|value| content.materials.get(value))
                     .fold(own_sounds, |sounds, material| sounds.or(material.sounds));
                 state.conduit = conduit
                     .as_ref()
@@ -237,7 +247,6 @@ pub(super) fn add_block(
         support: None,
         next: Vec::new(),
         tags: block.tags.clone(),
-        tool,
     });
     content.block_index.insert(def.id.clone(), index);
     for state in states.iter().filter(|s| s.render == Render::Cutout) {
@@ -249,18 +258,117 @@ pub(super) fn add_block(
     Ok(())
 }
 
-/// A block's `tool`, checked.
-fn block_tool(def: &BlockToolDef) -> Result<BlockTool, String> {
-    check_name(&def.kind).map_err(|error| format!("`tool.kind` {error}"))?;
-    if let Some(level) = def.level
-        && !(level.is_finite() && level >= 0.0)
-    {
-        return Err(format!("`tool.level` must be 0 or more, not {level}"));
+/// A block's `made_of` for a state: the material's id, or the `#tag` of
+/// those it might be, and the materials that is, which all need the same
+/// kind of tool.
+fn made_of_materials<'a>(
+    made_of: &str,
+    values: &[(String, String)],
+    namespace: &str,
+    content: &'a Content,
+) -> Result<(String, Vec<&'a str>), String> {
+    let Some(tag) = made_of.strip_prefix('#') else {
+        let id = qualify(&fill(made_of, values)?, namespace)?;
+        let (known, _) =
+            (content.materials.get_key_value(&id)).ok_or_else(|| format!("no material `{id}`"))?;
+        return Ok((id, vec![known]));
+    };
+    let tagged: Vec<&Material> = (content.materials.values())
+        .filter(|material| material.has_tag(tag))
+        .collect();
+    let kind = |material: &Material| material.tool.as_ref().map(|tool| tool.kind.clone());
+    let Some(first) = tagged.first() else {
+        return Err(format!("no material is tagged `{tag}`"));
+    };
+    if let Some(other) = tagged.iter().find(|other| kind(other) != kind(first)) {
+        return Err(format!(
+            "`{}` and `{}`, both `{made_of}`, need different tools",
+            first.id, other.id
+        ));
     }
-    Ok(BlockTool {
-        kind: def.kind.clone(),
-        level: def.level,
-    })
+    Ok((
+        made_of.to_owned(),
+        tagged.iter().map(|material| material.id.as_str()).collect(),
+    ))
+}
+
+/// The tool a state made of the materials `made`, the most of it first,
+/// needs: the kind its main material does, at the highest level any of
+/// them needs of that kind (an ore can need a better pickaxe than the rock
+/// it's in); either as the block's own `tool` says, if it does.
+fn tool_needed(
+    own: Option<&BlockToolDef>,
+    made: &[&str],
+    content: &Content,
+) -> Result<Option<BlockTool>, String> {
+    let needs = |id: &&str| content.materials.get(*id)?.tool.as_ref();
+    let kind = match own.and_then(|own| own.kind.as_deref()) {
+        Some(HAND) if own.is_some_and(|own| own.level.is_some()) => {
+            return Err("`tool.level` is for a tool, not a hand".into());
+        }
+        Some(HAND) => return Ok(None),
+        Some(kind) => kind,
+        None => match made.first().and_then(needs) {
+            Some(tool) => &tool.kind,
+            None if own.is_some() => {
+                return Err(
+                    "`tool` has no `kind`, and neither does the material it's made \
+                     of"
+                    .into(),
+                );
+            }
+            None => return Ok(None),
+        },
+    };
+    let level = own.and_then(|own| own.level).unwrap_or_else(|| {
+        (made.iter().filter_map(needs))
+            .filter(|tool| tool.kind == kind)
+            .fold(0.0, |most, tool| tool.level.max(most))
+    });
+    needed_tool(kind, level).map(Some)
+}
+
+/// The highest level any item has of each kind of tool.
+pub(super) fn best_tools(content: &Content) -> HashMap<String, f32> {
+    let mut best = HashMap::new();
+    for tool in (0..content.item_states.len() as u32)
+        .filter_map(|item| content.tool(crate::content::ItemState(item)))
+    {
+        for kind in tool.kinds {
+            let level = best.entry(kind.clone()).or_insert(tool.level);
+            *level = level.max(tool.level);
+        }
+    }
+    best
+}
+
+/// Checks that some tool can mine every state of block `id`, going by
+/// [`best_tools`]: one that needs a kind or level no item has could never
+/// be broken.
+pub(super) fn check_minable(
+    id: &str,
+    content: &Content,
+    best: &HashMap<String, f32>,
+) -> Result<(), String> {
+    let Some(block) = content.block(id) else {
+        return Ok(());
+    };
+    let first = block.first_state as usize;
+    for state in &content.states[first..first + block.state_count as usize] {
+        let Some(needs) = &state.tool else {
+            continue;
+        };
+        if (best.get(&needs.kind)).is_none_or(|&level| level < needs.level) {
+            return Err(in_state(
+                &state.values,
+                format!(
+                    "it can't be mined: no item is a `{}` of level {} or more",
+                    needs.kind, needs.level
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

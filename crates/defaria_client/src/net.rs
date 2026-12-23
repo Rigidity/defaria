@@ -24,7 +24,7 @@ use defaria_core::{
     player::{EYE_HEIGHT, LocalPlayer, Look},
     streaming::{StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, UseAction},
-    world::{AwaitingNeighbours, ChunkCoord, ChunkMap, spawn_chunk},
+    world::{AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, spawn_chunk},
 };
 
 /// On a chunk the server says is under the land, loaded only in the box
@@ -167,7 +167,6 @@ fn receive(
     mut player: Query<
         (
             Entity,
-            Option<&mut Mining>,
             Option<&mut Hotbar>,
             Option<&mut ActiveSlot>,
             &GlobalTransform,
@@ -229,7 +228,7 @@ fn receive(
             }
             ServerMessage::Settled(now) => settled.0 = now,
             ServerMessage::PlayerState(state) => {
-                let Ok((entity, _, hotbar, active, _)) = player.single_mut() else {
+                let Ok((entity, hotbar, active, _)) = player.single_mut() else {
                     continue;
                 };
                 let sent = (state.hotbar.clone(), state.active);
@@ -242,11 +241,18 @@ fn receive(
                     *look = turned;
                 }
             }
-            ServerMessage::Mining { target, progress } => {
-                if let Ok((_, Some(mut mining), _, _, _)) = player.single_mut() {
-                    // Holding the button is the client's own.
-                    mining.target = target;
-                    mining.progress = progress;
+            ServerMessage::Damage { pos, damage } => {
+                let (coord, local) = ChunkCoord::split(pos);
+                if let Some(entity) = map.get(coord) {
+                    // After whatever this frame's messages put there. It
+                    // redraws nothing but the cracks.
+                    commands
+                        .entity(entity)
+                        .queue(move |mut entity: EntityWorldMut| {
+                            if let Some(mut chunk) = entity.get_mut::<Chunk>() {
+                                chunk.bypass_change_detection().set_damage_at(local, damage);
+                            }
+                        });
                 }
             }
             other => {
@@ -405,7 +411,7 @@ mod tests {
         net::{ServerLink, link},
         player::{Look, local_player},
         use_action::Use,
-        world::{Chunk, WorldPlugin},
+        world::WorldPlugin,
     };
 
     use super::*;

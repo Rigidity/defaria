@@ -21,8 +21,8 @@ mod voxels;
 #[cfg(any(test, feature = "test-support"))]
 pub use chunk::split_fluid;
 pub use chunk::{
-    CHUNK_SIZE, CHUNK_VOLUME, Chunk, FLUID_STEPS, SavedEntity, VoxelBlock, VoxelFluid, axis_of,
-    filled, fluid_step, fluid_surface, offsets_within, sticky_step, touching_offsets,
+    CHUNK_SIZE, CHUNK_VOLUME, Chunk, Damage, FLUID_STEPS, SavedEntity, VoxelBlock, VoxelFluid,
+    axis_of, filled, fluid_step, fluid_surface, offsets_within, sticky_step, touching_offsets,
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;
@@ -54,6 +54,7 @@ impl Plugin for WorldPlugin {
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
             .add_message::<PropertiesUpdated>()
+            .add_message::<DamageChanged>()
             .add_systems(
                 Last,
                 chunk_array::compact_quiet_chunks.in_set(ChunkCompaction),
@@ -187,6 +188,14 @@ pub struct PropertiesUpdated {
     /// The fluid the new state left no room for, taken out of the voxel:
     /// flow pushes it aside, as it does what a placed block displaces.
     pub displaced: Option<VoxelFluid>,
+}
+
+/// The block in a voxel is more or less damaged than it was, through
+/// [`Voxels::set_damage`] (see `mining`). Not sent when its damage goes
+/// with the block, which [`VoxelChanged`] says.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DamageChanged {
+    pub pos: IVec3,
 }
 
 /// Every loaded chunk's entity, by its coordinate.

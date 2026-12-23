@@ -25,14 +25,13 @@ pub enum BlockEffectKind {
     Broken,
     /// A player placed it: a puff around it.
     Placed,
-    /// A blow of a player mining it: one as they start, and every
-    /// [`HIT_INTERVAL`] seconds while they hold on, whatever they aim at,
-    /// for its sound.
+    /// A player's hit damaged it: chips fly off.
     Hit,
+    /// A player hit it with something that can't damage it.
+    Blocked,
+    /// A player mended it.
+    Mended,
 }
-
-/// Seconds between the blows of mining a block ([`BlockEffectKind::Hit`]).
-pub const HIT_INTERVAL: f32 = 0.25;
 
 /// A mod's particle effect ([`Content::particles`](crate::content::Content::particles))
 /// shown at a place: written where it happens (a reaction), and sent to

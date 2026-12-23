@@ -10,8 +10,8 @@
 //! This module also turns what the server shows (`defaria_core::effect`)
 //! into bursts: a mod's particle effect (`particles/`, such as a
 //! reaction's steam) as its file says, and of blocks: bits of the block, coloured by its
-//! texture ([`block_colors`]), fly off when one is broken and while the
-//! local player mines it, and a puff of them when one is placed.
+//! texture ([`block_colors`]), fly off when one is hit or broken, and
+//! a puff of them when one is placed or mended.
 
 use std::collections::VecDeque;
 
@@ -22,9 +22,8 @@ use defaria_core::{
     content::{BlockState, Content, ParticleEffect},
     effect::{BlockEffect, BlockEffectKind},
     light::{ChunkLight, Light, SkyLight},
-    mining::Mining,
     net::ServerMessage,
-    player::LocalPlayer,
+    player::{Eyes, LocalPlayer},
     world::{Chunk, ChunkCoord, ChunkMap},
 };
 
@@ -33,8 +32,6 @@ pub const MAX_PARTICLES: usize = 2000;
 /// How many particle materials are kept for reuse before they're
 /// forgotten (each colour in each light is one).
 const MAX_MATERIALS: usize = 512;
-/// How often mining throws off a chip, in seconds.
-const MINING_CHIP_INTERVAL: f32 = 0.1;
 
 pub struct ParticlePlugin;
 
@@ -48,7 +45,7 @@ impl Plugin for ParticlePlugin {
             .add_systems(
                 Update,
                 (
-                    (show_block_effects, chip_while_mining),
+                    show_block_effects,
                     spawn_bursts,
                     (move_particles, face_the_camera).chain(),
                 )
@@ -171,20 +168,23 @@ pub fn block_colors(
         .collect()
 }
 
-/// Bits of a block broken fly off it, a block placed puffs, and a mod's
+/// Chips fly off a block hit and bits off one broken, a block placed
+/// or mended puffs, and a mod's
 /// particle effect shows as it says.
 fn show_block_effects(
     mut messages: MessageReader<FromServer>,
     content: Res<Content>,
     tiles: Res<BlockTiles>,
+    players: Query<Eyes, With<LocalPlayer>>,
     mut bursts: MessageWriter<Burst>,
     mut rng: Local<Dice>,
 ) {
     let rng = &mut *rng;
+    let eye = (players.iter().next()).map_or(Vec3::ZERO, |eyes| eyes.transform().translation);
     for FromServer(message) in messages.read() {
         match message {
             ServerMessage::BlockEffect(effect) => {
-                if let Some(burst) = block_burst(&content, &tiles.0, effect, rng) {
+                if let Some(burst) = block_burst(&content, &tiles.0, effect, eye, rng) {
                     bursts.write(burst);
                 }
             }
@@ -214,18 +214,41 @@ pub fn effect_burst(effect: &ParticleEffect, at: Vec3) -> Burst {
     }
 }
 
-/// The burst a block effect makes, if it makes one: a blow of mining
-/// makes none (the local player's chips are [`chip_while_mining`]'s).
+/// The burst a block effect makes, if it makes one, seen from `eye`: a hit
+/// that does nothing makes none.
 fn block_burst(
     content: &Content,
     tiles: &[Vec<u8>],
     effect: &BlockEffect,
+    eye: Vec3,
     rng: &mut Dice,
 ) -> Option<Burst> {
     let middle = effect.pos.as_vec3() + Vec3::splat(0.5);
     let mut colors = || block_colors(content, tiles, effect.state, 8, rng);
     Some(match effect.kind {
-        BlockEffectKind::Hit => return None,
+        BlockEffectKind::Blocked => return None,
+        BlockEffectKind::Hit => {
+            // Chips, just off the face of the block toward the eye, across
+            // it.
+            let toward = eye - middle;
+            let axis = toward.abs().max_position();
+            let mut face = Vec3::ZERO;
+            face[axis] = toward[axis].signum();
+            let mut spread = Vec3::splat(0.4);
+            spread[axis] = 0.0;
+            Burst {
+                at: middle + face * 0.56,
+                spread,
+                ring: 0.0,
+                count: 6,
+                colors: colors(),
+                speed: 1.8,
+                lift: 1.2,
+                gravity: 18.0,
+                life: 0.4,
+                size: 0.1,
+            }
+        }
         BlockEffectKind::Broken => Burst {
             at: middle,
             spread: Vec3::splat(0.35),
@@ -238,7 +261,7 @@ fn block_burst(
             life: 0.6,
             size: 0.14,
         },
-        BlockEffectKind::Placed => Burst {
+        BlockEffectKind::Placed | BlockEffectKind::Mended => Burst {
             // Around its foot, outward.
             at: middle - Vec3::Y * 0.4,
             spread: Vec3::Y * 0.08,
@@ -252,55 +275,6 @@ fn block_burst(
             size: 0.1,
         },
     })
-}
-
-/// While the local player mines a block, chips fly off the face they
-/// mine, every [`MINING_CHIP_INTERVAL`].
-fn chip_while_mining(
-    time: Res<Time>,
-    content: Res<Content>,
-    tiles: Res<BlockTiles>,
-    players: Query<(&Mining, &GlobalTransform), With<LocalPlayer>>,
-    mut bursts: MessageWriter<Burst>,
-    mut since: Local<f32>,
-    mut rng: Local<Dice>,
-) {
-    let rng = &mut *rng;
-    let Some((mining, player)) = players.iter().next() else {
-        return;
-    };
-    let Some((pos, state)) = mining
-        .target
-        .filter(|_| mining.holding && mining.progress > 0.0)
-    else {
-        *since = 0.0;
-        return;
-    };
-    *since += time.delta_secs();
-    if *since < MINING_CHIP_INTERVAL {
-        return;
-    }
-    *since = 0.0;
-    // Just off the face of the block toward the player, across it.
-    let middle = pos.as_vec3() + Vec3::splat(0.5);
-    let toward = player.translation() + Vec3::Y * 1.5 - middle;
-    let axis = toward.abs().max_position();
-    let mut face = Vec3::ZERO;
-    face[axis] = toward[axis].signum();
-    let mut spread = Vec3::splat(0.4);
-    spread[axis] = 0.0;
-    bursts.write(Burst {
-        at: middle + face * 0.56,
-        spread,
-        ring: 0.0,
-        count: 2,
-        colors: block_colors(&content, &tiles.0, state, 2, rng),
-        speed: 1.5,
-        lift: 1.0,
-        gravity: 18.0,
-        life: 0.4,
-        size: 0.1,
-    });
 }
 
 /// Spawns this frame's bursts, each particle lit by the light where it

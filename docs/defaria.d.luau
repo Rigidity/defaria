@@ -40,6 +40,11 @@ declare class Block
 	data: Data?
 	light: Light?
 	fluid: VoxelFluid?
+	-- How damaged it is, from 0 to 1.
+	damage: number?
+	-- The tool it needs, or nil if it breaks by hand.
+	tool: { kind: string, level: number }?
+	function set_damage(self, share: number): boolean
 	function stat(self, name: string): number?
 	function neighbour(self, face: Face): Block?
 	function set_state(self, values: { [string]: boolean | string | number }): boolean
@@ -120,6 +125,15 @@ export type Stat = {
 	max: number,
 }
 
+-- A player's hit on a block, before it lands.
+export type Hit = {
+	-- How much hardness it takes off: 0 if what's in hand can't.
+	damage: number,
+	item: Item?,
+	-- The block hit: the half, in a voxel of two.
+	block: OldState,
+}
+
 -- A player, as hooks are handed them.
 declare class Player
 	id: string?
@@ -151,6 +165,8 @@ export type OldState = {
 	id: string,
 	name: string,
 	state: { [string]: boolean | string },
+	-- The tool it needs, or nil if it breaks by hand.
+	tool: { kind: string, level: number }?,
 }
 
 export type Recipe = {
@@ -243,6 +259,8 @@ export type on_use = (block: Block | Item, player: Player?) -> boolean?
 export type on_placed = (block: Block) -> ()
 export type on_broken = (block: Block, old: OldState) -> ()
 export type on_neighbour_changed = (block: Block, face: Face) -> ()
+-- (An item's gets the item first and the block last.)
+export type on_hit = (block: Block | Item, player: Player, hit: Hit, at: Block?) -> (number | boolean)?
 export type on_random_tick = (block: Block) -> ()
 export type on_scheduled = (block: Block) -> ()
 -- Machines':
@@ -255,6 +273,7 @@ export type on_player_left = (player: Player) -> ()
 export type on_player_died = (player: Player) -> ()
 export type on_damage = (player: Player, amount: number, cause: string) -> number?
 export type on_block_mined = (block: Block, player: Player, old: OldState) -> ()
+export type on_block_hit = (block: Block, player: Player, hit: Hit) -> (number | boolean)?
 export type on_chat = (player: Player, text: string) -> boolean?
 export type on_quest_done = (player: Player, quest: string) -> ()
 export type on_clue_found = (player: Player, clue: string) -> ()

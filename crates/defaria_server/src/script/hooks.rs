@@ -40,7 +40,7 @@ use defaria_core::{
     script::{
         Caller, ScriptRuntime, ScriptsReloaded,
         hook::{
-            ON_BROKEN, ON_CATCH_UP, ON_NEIGHBOUR_CHANGED, ON_PLACED, ON_RANDOM_TICK,
+            ON_BROKEN, ON_CATCH_UP, ON_HIT, ON_NEIGHBOUR_CHANGED, ON_PLACED, ON_RANDOM_TICK,
             ON_RECIPE_FINISHED, ON_SCHEDULED, ON_TICK, ON_USE,
         },
     },
@@ -156,6 +156,7 @@ impl HookSettings {
 pub struct BlockHooks {
     pub script: String,
     pub used: bool,
+    pub hit: bool,
     pub placed: bool,
     pub broken: bool,
     pub neighbour_changed: bool,
@@ -167,10 +168,19 @@ pub struct BlockHooks {
     pub catch_up: bool,
 }
 
+/// An item's script and which hooks it defines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ItemHooks {
+    script: String,
+    used: bool,
+    hit: bool,
+}
+
 impl BlockHooks {
     fn has(&self, hook: &str) -> bool {
         match hook {
             ON_USE => self.used,
+            ON_HIT => self.hit,
             ON_PLACED => self.placed,
             ON_BROKEN => self.broken,
             ON_NEIGHBOUR_CHANGED => self.neighbour_changed,
@@ -191,8 +201,8 @@ impl BlockHooks {
 pub struct ScriptIndex {
     /// By index into [`Content::blocks`].
     blocks: Vec<Option<BlockHooks>>,
-    /// By index into [`Content::items`]: the script, if it defines `on_use`.
-    items: Vec<Option<String>>,
+    /// By index into [`Content::items`].
+    items: Vec<Option<ItemHooks>>,
     /// Whether any block's script defines `on_random_tick`, so worlds
     /// with none skip looking for them.
     any_random_tick: bool,
@@ -236,6 +246,7 @@ impl ScriptIndex {
                 check("block", &block.id, script).then(|| BlockHooks {
                     script: script.clone(),
                     used: runtime.has_hook(script, ON_USE),
+                    hit: runtime.has_hook(script, ON_HIT),
                     placed: runtime.has_hook(script, ON_PLACED),
                     broken: runtime.has_hook(script, ON_BROKEN),
                     neighbour_changed: runtime.has_hook(script, ON_NEIGHBOUR_CHANGED),
@@ -247,13 +258,16 @@ impl ScriptIndex {
                 })
             })
             .collect();
-        let items = content
+        let items: Vec<_> = content
             .items
             .iter()
             .map(|item| {
                 let script = item.script.as_ref()?;
-                (check("item", &item.id, script) && runtime.has_hook(script, ON_USE))
-                    .then(|| script.clone())
+                check("item", &item.id, script).then(|| ItemHooks {
+                    script: script.clone(),
+                    used: runtime.has_hook(script, ON_USE),
+                    hit: runtime.has_hook(script, ON_HIT),
+                })
             })
             .collect();
         let any_random_tick = blocks.iter().flatten().any(|hooks| hooks.random_tick);
@@ -300,8 +314,18 @@ impl ScriptIndex {
 
     /// `item`'s script, if it defines `on_use`.
     pub fn item_use(&self, content: &Content, item: ItemState) -> Option<&str> {
-        let index = content.item_state(item)?.item;
-        self.items.get(index)?.as_deref()
+        let hooks = self.item(content, item)?;
+        hooks.used.then_some(hooks.script.as_str())
+    }
+
+    /// `item`'s script, if it defines `on_hit`.
+    pub fn item_hit(&self, content: &Content, item: ItemState) -> Option<&str> {
+        let hooks = self.item(content, item)?;
+        hooks.hit.then_some(hooks.script.as_str())
+    }
+
+    fn item(&self, content: &Content, item: ItemState) -> Option<&ItemHooks> {
+        self.items.get(content.item_state(item)?.item)?.as_ref()
     }
 }
 
@@ -623,6 +647,7 @@ pub(super) fn state_info(
         "state",
         defaria_core::script::api::state_table(lua, &info.values)?,
     )?;
+    table.raw_set("tool", defaria_core::script::api::tool_table(lua, info)?)?;
     Ok(table)
 }
 

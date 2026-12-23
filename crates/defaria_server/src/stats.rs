@@ -31,6 +31,7 @@ pub mod fall;
 use bevy::prelude::*;
 
 use crate::{
+    mining::HitLanded,
     respawn_point::{CheckingRespawnPoint, RespawnPoint, put_at_start},
     server::{Connection, ReceiveSystems},
     spawn::{PlaceOnGround, SpawnSystems, put_player},
@@ -70,6 +71,7 @@ impl Plugin for StatsPlugin {
             .register_type::<HazardChanges>()
             .add_message::<Damage>()
             .add_message::<PlayerDied>()
+            .add_message::<HitLanded>()
             .init_resource::<IncomingDamage>()
             .add_observer(give_stats)
             .configure_sets(
@@ -898,23 +900,21 @@ mod tests {
         assert!((thirst(&app) - 89.0).abs() < 1e-4, "creative's forgotten");
     }
 
-    /// Mining a block counts while the button's held on one.
+    /// Each hit counts for as long as it keeps the player from the next.
     #[test]
     fn mining_counts() {
         let (mut app, player, _client) = app();
-        let mut mining = defaria_core::mining::Mining {
-            holding: true,
-            ..default()
-        };
-        app.world_mut().entity_mut(player).insert(mining);
-        app.update();
-        let exertion = |app: &App| *app.world().get::<Exertion>(player).unwrap();
-        assert_eq!(exertion(&app).mining, 0.0, "nothing targeted");
-        mining.target = Some((IVec3::ZERO, defaria_core::content::BlockState(1)));
-        app.world_mut().entity_mut(player).insert(mining);
-        app.update();
-        app.update();
-        assert!((exertion(&app).mining - 0.2).abs() < 1e-5);
+        for _ in 0..2 {
+            app.world_mut().write_message(HitLanded {
+                player,
+                item: None,
+                wear: 0,
+                seconds: 0.25,
+            });
+            app.update();
+        }
+        let exertion = app.world().get::<Exertion>(player).unwrap();
+        assert!((exertion.mining - 0.5).abs() < 1e-5);
     }
 
     #[test]

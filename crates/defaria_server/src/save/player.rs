@@ -32,8 +32,8 @@ use defaria_core::{
 /// data; 8 their quests; 9 their respawn point; 10 a tool's wear; 11
 /// what they've carried and learned, for the recipes they know; 12 the
 /// clues they've found; 13 the planet they're on, and the one their
-/// respawn point is on.
-pub const PLAYER_FORMAT: u32 = 13;
+/// respawn point is on; 14 counts a tool's wear in thousandths of a use.
+pub const PLAYER_FORMAT: u32 = 14;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -152,7 +152,8 @@ pub struct SavedStack {
     /// A unique item's data, once a script has changed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<std::collections::BTreeMap<String, defaria_core::block_entity::Value>>,
-    /// How many uses of its durability a tool has spent, once it's worn.
+    /// How much of its durability a tool has spent, in thousandths of a
+    /// use, once it's worn.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wear: u32,
 }

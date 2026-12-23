@@ -17,7 +17,9 @@ use crate::{
         Content, TEST_MODS_DIR, assets_dir,
         load::{ModFiles, read_mods},
     },
-    world::{Chunk, ChunkCoord, ChunkMap, FluidChanged, PropertiesUpdated, VoxelChanged},
+    world::{
+        Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged, PropertiesUpdated, VoxelChanged,
+    },
 };
 
 /// The chunk map and the messages voxel edits send: what
@@ -30,7 +32,8 @@ impl Plugin for ChunkMapPlugin {
         app.init_resource::<ChunkMap>()
             .add_message::<VoxelChanged>()
             .add_message::<FluidChanged>()
-            .add_message::<PropertiesUpdated>();
+            .add_message::<PropertiesUpdated>()
+            .add_message::<DamageChanged>();
     }
 }
 

@@ -687,7 +687,7 @@ relative path.
 - `crates/defaria_core/src/use_action.rs`: right click as a `UseAction` on the player (a
   `Use`: the eyes, the crosshair's block, Shift), set by `input::using` and
   acted on in order of precedence by the steps of `UseStep` (the wrench,
-  a fluid container, a block's script, reading a block that holds a
+  a fluid container, mending a damaged block, a block's script, reading a block that holds a
   clue, a machine's screen, an item's script or analysing the item,
   eating food, placing), each claiming the use when it's theirs. New things
   that do something on right click add a step there, not another reader
@@ -696,13 +696,19 @@ relative path.
   (raycasts against block shapes) and where a placed block goes;
   `crates/defaria_server/src/block_edit.rs` places it.
   `crates/defaria_client/src/crosshair.rs`: the crosshair and the outline
-  of its target. `crates/defaria_server/src/mining.rs`: breaking blocks
-  while a player holds the button, for a time set by their hardness
-  and the tool in hand (`mining::mining_rule`: a block's `tool`, an
-  item's `tool`)
-  (`Mining`, in `crates/defaria_core/src/mining.rs`, on the player, has
-  whether it's held, the target and progress).
-  `crates/defaria_client/src/cracks.rs`: the crack overlay on the block being mined.
+  of its target. `crates/defaria_core/src/mining.rs`: how mining
+  works, for both sides: hits a set time apart (`Mining`, on the
+  player: whether the button's held, and the wait for the next hit), what
+  one does to a block (`hit_rule`, from the tool the block's materials
+  need, `State::tool`, and the one in hand, `Content::tool`), and mending
+  (`mend`). `crates/defaria_server/src/mining.rs` lands them: `strike` aims
+  each, scripts change it (`HitFilter`, `script/hit.rs`), and `land_hits`
+  damages the block (`Chunk::damage_at`, kept in the world, saved, and sent
+  as `ServerMessage::Damage`) or breaks it. A damaging hit is a `HitLanded`,
+  which wears the tool and tires the player.
+  `crates/defaria_client/src/cracks.rs`: the crack overlays on damaged
+  blocks nearby. `crates/defaria_client/src/mining_hint.rs`: what a block
+  that a hit did nothing to needs, under the crosshair.
   `crates/defaria_server/src/support.rs`: blocks that need support (plants, a block's
   `support`) break when what's under them goes; `block_edit` places
   them only where they stand (`Content::supports`), and `mining` gives
@@ -710,7 +716,8 @@ relative path.
   `crates/defaria_core/src/durability.rs`: tools wearing out (a tool's
   `durability`, a copy's `ItemData::wear`) and being mended (a hand
   recipe's `repair`); `crates/defaria_server/src/durability.rs` wears
-  the tool in hand on each `BlockMined`, and breaks it.
+  the tool in hand on each hit that does damage (`HitLanded`), and
+  breaks it.
 - `crates/defaria_server/src/connections.rs`: keeps blocks' connection properties (a pipe's
   joined sides) in step with their neighbours, after edits and on chunk
   load, through `Voxels::update`. Whether a neighbour takes a connection
@@ -826,13 +833,14 @@ relative path.
   `defaria_core::effect::BlockEffect` where mining and placing happen
   and sends it to the clients that have the chunk
   (`ServerMessage::BlockEffect`), and bits coloured by the block's
-  texture fly off; the local player's mining throws chips too.
+  texture fly off, and chips on each hit.
   `crates/defaria_client/src/lighting.rs` colours what isn't a chunk by
   the light where it is, as the chunk shader does.
 - Sounds: `crates/defaria_client/src/sound.rs` plays a `PlaySound`
   (one of `Content::sounds`, mod data in `sounds/`, named by
   materials' and blocks' `sounds`) where it happens: for each
-  `BlockEffect` (broken, placed, and each blow of mining, `Hit`),
+  `BlockEffect` (broken, placed, mended, each hit of mining, `Hit`, and
+  those that do nothing, `Blocked`),
   every player's footsteps, the engine's events a sound `plays`
   (`content::GameSound`: the server writes a `defaria_core::effect::SoundAt`
   where an item's picked up or thrown, food's eaten or a tool breaks,
@@ -856,7 +864,7 @@ relative path.
 - `crates/defaria_client/src/hand.rs` (and `hand/mesh.rs`): the local
   player's hand in first person and what it holds (a block's model, an
   item's tile extruded), small and close under the `EyeView`, inside the
-  body so it never reaches into a wall; it swings on mining and using,
+  body so it never reaches into a wall; it swings with each hit and on using,
   and is lit by the light at the eyes. `HandPose`'s `POSE` is its look.
 - Distant land: `crates/defaria_core/src/far.rs` is its tiles (coarse
   chunks, each level of detail reaching twice as far) and which are
