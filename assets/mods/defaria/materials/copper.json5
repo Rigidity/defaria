@@ -12,6 +12,7 @@
   // Placeholder numbers, from the test mods' copper, for what's made of
   // it: conducts best of the metals.
   // As a tool head, placeholder numbers between stone and iron.
-  stats: { conductivity: 1, throughput: 1.25, max_temperature: 1358, tool_damage: 0.85, tool_level: 1, tool_durability: 420 },
+  // As a drill's body, how quickly it heats and cools.
+  stats: { conductivity: 1, throughput: 1.25, max_temperature: 1358, tool_damage: 0.85, tool_level: 1, tool_durability: 420, tool_heating: 0.16, tool_cooling: 1.2 },
   sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
 }

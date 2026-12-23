@@ -166,8 +166,9 @@ lands:
 | `on_hit(item, player, hit, block)` | The script of the item in hand (the block comes last), `item` as in `on_use` (a unique one's `data` too). |
 | `on_block_hit(block, player, hit)` | Each mod's main script, for every block. |
 
-`hit` is `{ damage, item, block }`: how much hardness it's about to take
-off, the item in hand (nil for none) and the block hit, `{ id, name, state,
+`hit` is `{ damage, item, heat, block }`: how much hardness it's about to
+take off, the item in hand (nil for none), how hot that is (0 to 1; 0 for one
+that doesn't [heat up](modding.md#tools-that-heat-up)) and the block hit, `{ id, name, state,
 tool }` (the half, in a voxel of two, where `block.id` is `"combined"`; its
 `tool` is as `block.tool`). Return a
 number to take that much off instead, `false` or 0 for none, or nothing to
@@ -276,9 +277,10 @@ On the server, a hook can act on any player it's handed, or finds with
 | `player:complete(quest, goal)` | Completes the `script` goal named `goal` of quest `quest` (an id: `"defaria:first_light"`), for what a quest's data can't say (see "Quests" in `modding.md`). Naming a quest or a goal that isn't there is an error; completing a goal of a quest that isn't open for them yet does nothing. |
 | `player:find_clue(clue)` | They find clue `clue` (an id: `"fixture:plaque"`; see "Clues" in `modding.md`), for what a clue's `read` and `analyse` can't say: powering a structure, going somewhere, a quest's end. It goes in their journal, with a notice, if it's new. Naming a clue that isn't there is an error. |
 | `player:knows_clue(clue)` | Whether they've found clue `clue`. Naming a clue that isn't there is an error. |
+| `player:heat_tool(amount)` | Heats what's in their hand by `amount` (1 is from cold to overheating), or cools it by one below 0: a block that's hard on drills, a coolant. Does nothing to an item that doesn't [heat up](modding.md#tools-that-heat-up), or to one that's venting. |
 
 The inventory changes at once. Damage, moving, telling, completing
-goals and finding clues happen as the frame ends, in the order they were asked for, if the player is still
+goals, finding clues and heating tools happen as the frame ends, in the order they were asked for, if the player is still
 there. Unlike `data`, what a hook does to players stands even if the
 hook fails afterwards, as a message it sent does. A player who's left can't be acted on: their methods are an error,
 and `stats`, `count` and `knows_clue` are nil.

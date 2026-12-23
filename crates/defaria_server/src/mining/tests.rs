@@ -5,8 +5,9 @@ use bevy::ecs::system::RunSystemOnce;
 use super::*;
 use defaria_core::{
     block_edit::crosshair_target,
-    content::{block, fixture, grass},
+    content::{GameSound, block, fixture, grass},
     durability::WEAR_PER_USE,
+    effect::SoundAt,
     game_mode::item_for_block,
     inventory::{ItemStack, model::item_weight},
     mining::{Blocked as Why, CREATIVE_REPEAT, HAND_DAMAGE, HIT_INTERVAL},
@@ -859,4 +860,222 @@ fn a_hit_switches_nothing_when_it_shouldnt() {
     assert_eq!(slot_after(stone, true, true), 0);
     assert_eq!(slot_after(stone, false, false), 0);
     assert_eq!(slot_after(fixture().grave().unwrap(), false, true), 0);
+}
+
+/// Frames a second in the drill's tests.
+const FPS: usize = 60;
+
+/// A drill as the base game's iron one, in a world of its own.
+fn drill_app(items: &[ItemState]) -> (App, ItemState) {
+    let content = test_content(&[(
+        "items/drill.json5",
+        r#"{ texture: "fixture:moss", unique: true, tool: {
+             kind: ["pickaxe", "shovel"], damage: 0.3, interval: 0.1, level: 2,
+             durability: 540, wear: 0.3, steady: true,
+             heat: { heating: 0.22, cooling: 0.8, hot: 0.5, speed: 1.9, vent: 2 } } }"#,
+    )]);
+    let drill = content.default_item("test:drill").unwrap();
+    let mut app = app_with(content, Duration::from_secs_f64(1.0 / FPS as f64));
+    let hotbar: Vec<ItemState> = [drill].into_iter().chain(items.iter().copied()).collect();
+    carry(&mut app, &hotbar);
+    (app, drill)
+}
+
+fn heat_of(app: &mut App, item: ItemState) -> (f32, f32) {
+    let player = local(app);
+    let heat = app.world().get::<ToolHeats>(player).unwrap().of(item);
+    (heat.heat, heat.venting)
+}
+
+/// Runs a frame at a time for `seconds`, the button held as `hold` says
+/// of how hot the drill is, putting `state` back each time it's broken.
+/// Returns the frame each broke on and the wear each took.
+fn drill_for(
+    app: &mut App,
+    drill: ItemState,
+    state: BlockState,
+    seconds: f32,
+    mut hold: impl FnMut(f32) -> bool,
+) -> Vec<(usize, u32)> {
+    let mut blocks = Vec::new();
+    let mut cost = 0;
+    set(app, STONE, state);
+    wear(app);
+    for frame in 0..(seconds * FPS as f32) as usize {
+        let held = hold(heat_of(app, drill).0);
+        run(app, 1, held);
+        cost += wear(app).iter().sum::<u32>();
+        if at(app, STONE).is_air() {
+            blocks.push((frame, std::mem::take(&mut cost)));
+            set(app, STONE, state);
+        }
+    }
+    blocks
+}
+
+/// Held on, a drill gets faster once it's hot, then overheats, with a
+/// clank, and does nothing until it's vented. However hot it was, each
+/// block wore it the same: its hardness's worth.
+#[test]
+fn a_drill_is_faster_hot_and_wears_the_same() {
+    let (mut app, drill) = drill_app(&[]);
+    let stone = block("stone");
+    let blocks = drill_for(&mut app, drill, stone, 4.3, |_| true);
+    let took: Vec<usize> = blocks.windows(2).map(|two| two[1].0 - two[0].0).collect();
+    let (cold, hot) = (took[0] as f32, *took.last().unwrap() as f32);
+    assert!((1.7..2.1).contains(&(cold / hot)), "{took:?}");
+    let hardness = fixture().state(stone).hardness;
+    let each = hardness * WEAR_PER_USE as f32;
+    for (_, wear) in &blocks {
+        assert!((*wear as f32 - each).abs() < 0.01 * each, "{blocks:?}");
+    }
+    // Over the top.
+    let mut clanks = 0;
+    for _ in 0..FPS {
+        set(&mut app, STONE, stone);
+        run(&mut app, 1, true);
+        clanks += (app.world().resource::<Messages<SoundAt>>())
+            .iter_current_update_messages()
+            .filter(|sound| sound.sound == GameSound::Overheat)
+            .count();
+    }
+    // (Heard as the frame's sent, with the server's own systems: see
+    // `tool_heat`.)
+    assert_eq!(clanks, 1);
+    let (_, venting) = heat_of(&mut app, drill);
+    assert!(venting > 0.5, "{venting}");
+    assert_eq!(run(&mut app, FPS / 2, true), [], "nothing while it vents");
+    // Cold again, and on it goes with the button still held.
+    assert!(!run(&mut app, 2 * FPS, true).is_empty());
+    assert!(heat_of(&mut app, drill).0 < 0.5);
+}
+
+/// Easing off before it overheats, and on again while it's still hot,
+/// drills more than holding on and waiting out each vent.
+#[test]
+fn minding_the_heat_beats_holding_on() {
+    let blocks = |mind: bool| {
+        let (mut app, drill) = drill_app(&[]);
+        let mut on = true;
+        drill_for(&mut app, drill, block("stone"), 20.0, |heat| {
+            on = match heat {
+                heat if heat > 0.9 => false,
+                heat if heat < 0.65 => true,
+                _ => on,
+            };
+            on || !mind
+        })
+        .len()
+    };
+    let (minding, holding) = (blocks(true), blocks(false));
+    assert!(minding * 10 > holding * 12, "{minding} against {holding}");
+}
+
+/// Clicking as fast as hits land does what holding does, heat, wear and
+/// all.
+#[test]
+fn clicking_a_drill_does_what_holding_it_does() {
+    let blocks = |hold: bool| {
+        let (mut app, drill) = drill_app(&[]);
+        let mut frame = 0;
+        drill_for(&mut app, drill, block("stone"), 10.0, |_| {
+            frame += 1;
+            hold || frame % 2 == 1
+        })
+    };
+    let (held, clicked) = (blocks(true), blocks(false));
+    let wear = |blocks: &[(usize, u32)]| blocks.iter().map(|(_, wear)| wear).sum::<u32>();
+    // A click may come a frame after the hit it lands could have.
+    assert!(held.len().abs_diff(clicked.len()) <= held.len() / 8 + 1);
+    assert!(clicked.len() <= held.len(), "{held:?} {clicked:?}");
+    let per_block = |blocks: &[(usize, u32)]| wear(blocks) / blocks.len() as u32;
+    assert!(per_block(&held).abs_diff(per_block(&clicked)) < 20);
+}
+
+/// It's the player who keeps the heat: a drill switched away from cools,
+/// or goes on venting, while the next tool works at once.
+#[test]
+fn a_drill_put_away_cools() {
+    let pickaxe = tool("pickaxe", "iron");
+    let (mut app, drill) = drill_app(&[pickaxe]);
+    let slot = |app: &mut App, slot| {
+        let player = local(app);
+        app.world_mut().entity_mut(player).insert(ActiveSlot(slot));
+    };
+    let drill_until = |app: &mut App, done: fn((f32, f32)) -> bool| {
+        for _ in 0..10 * FPS {
+            if done(heat_of(app, drill)) {
+                return;
+            }
+            set(app, STONE, block("stone"));
+            run(app, 1, true);
+        }
+        panic!("it never got there");
+    };
+    drill_until(&mut app, |(heat, _)| heat >= 0.6);
+    slot(&mut app, 1);
+    set(&mut app, STONE, block("stone"));
+    run(&mut app, FPS / 2, true);
+    let (heat, _) = heat_of(&mut app, drill);
+    assert!((0.1..0.35).contains(&heat), "{heat}");
+    // Overheated, then put away: the pickaxe hits meanwhile.
+    slot(&mut app, 0);
+    drill_until(&mut app, |(_, venting)| venting > 0.0);
+    slot(&mut app, 1);
+    set(&mut app, STONE, block("stone"));
+    assert!(!run(&mut app, FPS / 2, true).is_empty());
+    assert!((1.0..1.7).contains(&heat_of(&mut app, drill).1));
+    run(&mut app, 2 * FPS, false);
+    let player = local(&mut app);
+    assert_eq!(
+        app.world().get::<ToolHeats>(player),
+        Some(&ToolHeats::default())
+    );
+}
+
+/// It does a pickaxe's and a shovel's work, so it's never switched from
+/// for either, even venting; wood still wants the axe.
+#[test]
+fn a_drill_is_kept_for_dirt_and_rock() {
+    let others = [
+        tool("pickaxe", "iron"),
+        tool("shovel", "iron"),
+        tool("axe", "iron"),
+    ];
+    let (mut app, drill) = drill_app(&others);
+    for state in ["stone", "soil", "cobblestone"] {
+        set(&mut app, STONE, block(state));
+        assert!(!run(&mut app, 5, true).is_empty(), "{state}");
+        assert_eq!(in_hand(&mut app), 0, "{state}");
+    }
+    let player = local(&mut app);
+    let overheat = |app: &mut App| {
+        let content = app.world().resource::<Content>().clone();
+        let mut heats = app.world_mut().get_mut::<ToolHeats>(player).unwrap();
+        heats.add(&content, drill, 1.0);
+    };
+    overheat(&mut app);
+    set(&mut app, STONE, block("stone"));
+    assert_eq!(run(&mut app, 10, true), []);
+    assert_eq!(in_hand(&mut app), 0);
+    set(&mut app, STONE, block("log"));
+    assert!(!run(&mut app, 2, true).is_empty());
+    assert_eq!(in_hand(&mut app), 3);
+}
+
+/// In creative it's as any other item: nothing heats, and it breaks
+/// blocks however hot it was.
+#[test]
+fn a_drill_in_creative_never_heats() {
+    let (mut app, drill) = drill_app(&[]);
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(GameMode::Creative);
+    let content = app.world().resource::<Content>().clone();
+    let mut heats = app.world_mut().get_mut::<ToolHeats>(player).unwrap();
+    heats.add(&content, drill, 1.0);
+    assert_eq!(run(&mut app, 1, true), [(0, Broken)]);
+    run(&mut app, 3 * FPS, true);
+    assert_eq!(heat_of(&mut app, drill), (0.0, 0.0));
 }

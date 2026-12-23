@@ -130,6 +130,8 @@ export type Hit = {
 	-- How much hardness it takes off: 0 if what's in hand can't.
 	damage: number,
 	item: Item?,
+	-- How hot the item is, 0 to 1: 0 for one that doesn't heat up.
+	heat: number,
 	-- The block hit: the half, in a voxel of two.
 	block: OldState,
 }
@@ -159,6 +161,8 @@ declare class Player
 	function find_clue(self, clue: string): ()
 	-- Whether they've found clue `clue` (an id).
 	function knows_clue(self, clue: string): boolean
+	-- Heats the tool in their hand (or cools it, below 0): 1 is all the way.
+	function heat_tool(self, amount: number): ()
 end
 
 export type OldState = {

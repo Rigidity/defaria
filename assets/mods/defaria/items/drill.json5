@@ -1,0 +1,40 @@
+// A drill: works rock and dirt without changing tools, and faster than a
+// pickaxe once it's hot, but overheats if it's held on too long. Its bit
+// and body are each a metal; the grip is always the same.
+{
+  name: "{bit} Drill",
+  properties: {
+    bit: { materials: "#metal", default: "iron" },
+    body: { materials: "#metal", default: "iron" },
+  },
+  texture: { texture: "drill", materials: { bit: "{bit}", body: "{body}" } },
+  description: "For rock, metal and dirt. Faster hot, until it overheats.",
+  unique: true,
+  hardness: { materials: { bit: 1, body: 2 } },
+  // About as much as a block of its materials.
+  weight: { base: 1, materials: { bit: 1, body: 2 } },
+  // The bit does the work: how much, at what level, and for how long. A
+  // tenth of a second a hit, each 0.3 of what the metal's pickaxe does: cold,
+  // three quarters of its damage a second.
+  tool: {
+    kind: ["pickaxe", "shovel"],
+    interval: 0.1,
+    steady: true,
+    damage: { base: 0.3, materials: { bit: 1 } },
+    level: { materials: { bit: 1 }, default: 0 },
+    durability: { materials: { bit: 1 }, default: 300 },
+    // As much for the damage it does as a pickaxe hitting for 1.
+    wear: 0.3,
+    // The body says how quickly it heats and cools (its metal's
+    // `tool_heating` and `tool_cooling`). Hot, it does nearly half as much
+    // again as a pickaxe.
+    heat: {
+      heating: { materials: { body: 1 }, default: 0.22 },
+      cooling: { materials: { body: 1 }, default: 0.8 },
+      hot: 0.5,
+      speed: 1.9,
+      vent: 2,
+    },
+  },
+  category: "tools",
+}

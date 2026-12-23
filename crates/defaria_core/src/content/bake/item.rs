@@ -16,10 +16,11 @@ use super::{
 };
 use crate::content::{
     Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Mends, Property, State,
-    TOOL_DAMAGE, TOOL_DURABILITY, TOOL_LEVEL, Tool, check_name, qualify,
+    TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, Tool, ToolHeating,
+    check_name, qualify,
     schema::{
         Attribute, BlockDef, FluidContainerDef, ItemAction, ItemDef, ItemToolDef, MendsDef,
-        TextureRef,
+        TextureRef, ToolHeatDef,
     },
     stat::bake_food,
 };
@@ -237,6 +238,8 @@ fn standalone_item(
             .replace(&format!("stats.{TOOL_DAMAGE}"), "tool.damage")
             .replace(&format!("stats.{TOOL_LEVEL}"), "tool.level")
             .replace(&format!("stats.{TOOL_DURABILITY}"), "tool.durability")
+            .replace(&format!("stats.{TOOL_HEATING}"), "tool.heat.heating")
+            .replace(&format!("stats.{TOOL_COOLING}"), "tool.heat.cooling")
     })?;
     let item = content.items.len();
     let mut states = Vec::with_capacity(count);
@@ -425,7 +428,13 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
     let Some(tool) = &def.tool else {
         return Ok(stats);
     };
-    for name in [TOOL_DAMAGE, TOOL_LEVEL, TOOL_DURABILITY] {
+    for name in [
+        TOOL_DAMAGE,
+        TOOL_LEVEL,
+        TOOL_DURABILITY,
+        TOOL_HEATING,
+        TOOL_COOLING,
+    ] {
         if stats.contains_key(name) {
             return Err(format!("`stats.{name}` is the tool's: set it in `tool`"));
         }
@@ -440,6 +449,10 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
             return Err("`tool.durability` is for unique items: each copy wears on its own".into());
         }
         stats.insert(TOOL_DURABILITY.into(), durability.clone());
+    }
+    if let Some(heat) = &tool.heat {
+        stats.insert(TOOL_HEATING.into(), heat.heating.clone());
+        stats.insert(TOOL_COOLING.into(), heat.cooling.clone());
     }
     Ok(stats)
 }
@@ -460,10 +473,34 @@ fn bake_tool(def: &ItemToolDef) -> Result<Tool, String> {
         ));
     }
     check_amount("tool.wear", def.wear)?;
+    let heat = def.heat.as_ref().map(bake_heat).transpose()?;
     Ok(Tool {
         kinds,
         interval: def.interval,
         wear: def.wear,
+        steady: def.steady,
+        heat,
+    })
+}
+
+/// How a tool that heats up works hot, checked.
+fn bake_heat(def: &ToolHeatDef) -> Result<ToolHeating, String> {
+    for (field, value, range) in [
+        ("hot", def.hot, 0.0..=1.0),
+        ("speed", def.speed, 1.0..=10.0),
+        ("vent", def.vent, 0.1..=60.0),
+    ] {
+        if !range.contains(&value) {
+            let (least, most) = range.into_inner();
+            return Err(format!(
+                "`tool.heat.{field}` of {value}: it's {least} to {most}"
+            ));
+        }
+    }
+    Ok(ToolHeating {
+        hot: def.hot,
+        speed: def.speed,
+        vent: def.vent,
     })
 }
 

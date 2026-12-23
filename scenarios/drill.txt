@@ -1,0 +1,65 @@
+# The drill: held to a wall of stone it heats up, digs faster once it's
+# hot, then overheats and vents. It goes on from stone into dirt, and for
+# a log it's put away for the axe, cooling meanwhile.
+# Run: cargo headless scenarios/drill.txt
+camera 41.5 102.56 38.5 0 -20    # on the platform, facing the wall
+wait 5
+fill 30 100 10 52 100 46 stone   # a platform in the air, its top at 101
+fill 30 101 14 52 106 36 stone   # rock, far into the wall
+fill 30 101 14 38 106 36 soil    # and dirt, on the left
+fill 46 101 36 48 104 36 log
+give drill 1
+give drill[bit=gold,body=copper] 1
+give drill[bit=copper,body=gold] 1
+give axe 1
+hotbar 3 drill[bit=copper,body=gold]
+hotbar 4 axe
+hotbar 2 drill[bit=gold,body=copper]
+hotbar 1 drill
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 60
+screenshot target/scenarios/drill/0-in-hand.png
+wait 1
+hold MouseLeft 60                # a second: warming up
+inspect ToolHeats
+screenshot target/scenarios/drill/1-warming.png
+wait 1
+hold MouseLeft 110               # hot, and faster
+inspect ToolHeats
+screenshot target/scenarios/drill/2-fast.png
+wait 1
+camera 42.5 102.56 38.5 0 -20    # along the wall: the hole's out of reach
+hold MouseLeft 90
+screenshot target/scenarios/drill/3-ease-off.png
+wait 1
+camera 43.5 102.56 38.5 0 -20
+hold MouseLeft 60                # too far
+wait 6
+inspect ToolHeats
+screenshot target/scenarios/drill/4-overheated.png
+wait 1
+sounds
+wait 180                         # vented, and cold
+inspect ToolHeats                # none
+camera 37.5 102.56 38.5 0 -20    # at the dirt
+wait 5
+hold MouseLeft 60
+screenshot target/scenarios/drill/5-dirt.png
+wait 1
+camera 47.5 102.56 38.5 0 0      # at the logs
+wait 5
+hold MouseLeft 10                # the axe, from the hotbar
+wait 10
+inspect ActiveSlot
+screenshot target/scenarios/drill/6-log.png
+wait 1
+hold Digit2 1                    # the other metals
+wait 30
+screenshot target/scenarios/drill/7-gold-bit.png
+wait 1
+hold KeyE 1                      # and its recipe, among the others
+wait 30
+screenshot target/scenarios/drill/8-inventory.png

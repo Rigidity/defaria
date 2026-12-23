@@ -11,12 +11,13 @@ use bevy::prelude::*;
 use defaria_core::effect::{BlockEffect, BlockEffectKind};
 use defaria_core::mining::{
     Aimed, Blocked, FULL_DAMAGE, HitBlocked, Mining, MiningSystems, aim, damage_share, hit_rule,
-    hit_wear, interval, mend, tool_slot,
+    hit_wear, mend, tool_slot, wear_for,
 };
 
 use crate::{
     block_edit::{BlockEditSystems, DropRng},
     support::{around, unsupported},
+    tool_heat::ToolHeatPlugin,
 };
 use defaria_core::{
     content::{BlockState, Content, ItemState},
@@ -24,6 +25,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar, held_item},
     inventory::Inventory,
     player::{Eyes, Player},
+    tool_heat::{Pace, ToolHeats, pace},
     use_action::{UseAction, UseStep},
     world::{RemeshChunks, VoxelBlock, Voxels},
 };
@@ -41,6 +43,7 @@ impl Plugin for MiningPlugin {
             .add_message::<HitBlocked>()
             .add_message::<BlockEffect>()
             .add_observer(give_the_player_mining)
+            .add_plugins(ToolHeatPlugin)
             .configure_sets(Update, HitFilter.in_set(MiningSystems))
             .add_systems(
                 Update,
@@ -95,6 +98,8 @@ pub struct IncomingHit {
     pub wear: u32,
     /// Why it does nothing, if the block and what's in hand say so.
     pub blocked: Option<Blocked>,
+    /// How hot `item` is, 0 to 1 (see `tool_heat`).
+    pub heat: f32,
     /// Seconds until the player's next hit can land.
     pub seconds: f32,
     pub creative: bool,
@@ -129,7 +134,7 @@ fn give_the_player_mining(add: On<Add<Player>>, mut commands: Commands) {
 
 /// Aims a hit at the block under the crosshair of each player whose next
 /// one may land, first putting a tool that works in their hand if theirs
-/// doesn't. The server does that, not the client, so that hit is judged by
+/// doesn't. One whose tool is venting waits until it has. The server does that, not the client, so that hit is judged by
 /// the item it's made with, and the client is told
 /// (`server::send_player_state`).
 fn strike(
@@ -142,12 +147,13 @@ fn strike(
         Option<(&Inventory, &GameMode)>,
         Option<(&Hotbar, &mut ActiveSlot)>,
         Option<&SwitchTools>,
+        Option<&ToolHeats>,
     )>,
     voxels: Voxels,
     mut hits: ResMut<IncomingHits>,
 ) {
     hits.0.clear();
-    for (player, eyes, mut mining, carrier, mut hand, switches) in &mut miners {
+    for (player, eyes, mut mining, carrier, mut hand, switches, heats) in &mut miners {
         let mut now = *mining;
         // A miner with no game mode (some tests' bare players) mines by
         // survival's rules, giving nothing.
@@ -166,7 +172,11 @@ fn strike(
                 Some((inventory, &mode)) => held_item(hotbar, *active, Some(inventory), mode),
                 None => hotbar.item(*active),
             });
-            let seconds = interval(&content, item, creative);
+            let Some(Pace { seconds, heat }) = pace(&content, item, heats, creative) else {
+                now.waits();
+                mining.set_if_neq(now);
+                continue;
+            };
             let hit = aimed.map(|Aimed { pos, part, state }| {
                 let rule = match creative && !content.is_grave(state) {
                     true => Ok(f32::INFINITY),
@@ -181,6 +191,7 @@ fn strike(
                     damage: rule.unwrap_or(0.0),
                     wear: hit_wear(&content, state, item),
                     blocked: rule.err(),
+                    heat,
                     seconds,
                     creative,
                 }
@@ -221,7 +232,9 @@ fn land_hits(
             continue;
         };
         let mut damage = voxels.damage(pos);
-        let share = damage_share(hit.damage, content.state(state).hardness);
+        let hardness = content.state(state).hardness;
+        let share = damage_share(hit.damage, hardness);
+        let left = FULL_DAMAGE - damage[hit.part];
         damage[hit.part] = damage[hit.part].saturating_add(share);
         let mut why = None;
         let kind = if share == 0 {
@@ -262,7 +275,7 @@ fn land_hits(
             landed.write(HitLanded {
                 player,
                 item: hit.item,
-                wear: hit.wear,
+                wear: wear_for(&content, hit.item, hit.wear, share.min(left), hardness),
                 seconds: hit.seconds,
             });
         }

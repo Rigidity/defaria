@@ -30,6 +30,7 @@ const ICE: &str = r#"
 function on_hit(block, player, hit)
     block.data.hit_with = hit.item and hit.item.id or "nothing"
     block.data.would_do = hit.damage
+    block.data.heat = hit.heat
     return 0.25
 end
 "#;

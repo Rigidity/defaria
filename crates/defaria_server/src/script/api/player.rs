@@ -1,13 +1,13 @@
 //! Players, as the server's hooks reach them: a player table's methods
 //! (`player:give`, `:take`, `:count`, `:damage`, `:teleport`, `:tell`,
-//! `:complete`, `:find_clue`, `:knows_clue`) and
+//! `:complete`, `:find_clue`, `:knows_clue`, `:heat_tool`) and
 //! `player.stats`, and `world.players()`. Each finds its player by id
 //! among those playing, so any hook can act on any player it's handed or
 //! finds. The inventory changes at once, within its weight limit (so
 //! `give` can say how many fit); damage, moving and telling are what
 //! happens to a player as the frame ends ([`PlayerActions`]), as the
 //! engine's own would, and so are completing a quest's goal and finding
-//! a clue.
+//! a clue, and heating a tool.
 
 use bevy::{ecs::system::SystemParam, math::DVec3, prelude::*};
 use mlua::{Lua, MultiValue, Table, Value};
@@ -20,12 +20,14 @@ use crate::{
     server::Connection,
     spawn::put_player,
     stats::{Damage, DamageCause},
+    tool_heat::ToolHeated,
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine, MAX_MESSAGE, clean_text},
     clue::ClueLog,
     content::{Content, ItemState, matcher::item_matches, schema::MatcherDef},
     game_mode::{GameMode, use_up},
+    hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
     inventory::{Inventory, ItemStack},
     net::ServerMessage,
@@ -33,12 +35,14 @@ use defaria_core::{
     quest::QuestLog,
     script::api::matcher_from_lua,
     stats::Stats,
+    tool_heat::ToolHeats,
 };
 
 pub(in crate::script) fn plugin(app: &mut App) {
     app.init_resource::<PlayerActions>()
         .add_message::<Damage>()
         .add_message::<FindClue>()
+        .add_message::<ToolHeated>()
         .add_systems(PostUpdate, apply_player_actions);
 }
 
@@ -85,6 +89,9 @@ pub enum PlayerAction {
     },
     /// Find a clue, by its index in `Content::clues`.
     FindClue(usize),
+    /// Heat what's in their hand by this much, or cool it by one less than
+    /// 0, if it's a tool that heats up.
+    HeatTool(f32),
 }
 
 /// The most `give` puts in at once: a unique item is an entry per copy,
@@ -371,6 +378,13 @@ impl ScriptPlayers<'_, '_> {
                 clue_index(content, &id, "knows_clue")?;
                 Value::Boolean(clues.is_some_and(|log| log.knows(&id)))
             }
+            "heat_tool" => {
+                let amount: f32 = lua.unpack(arg())?;
+                if !amount.is_finite() {
+                    return Err(mlua::Error::runtime("`player:heat_tool` takes a number"));
+                }
+                self.act(entity, PlayerAction::HeatTool(amount))?
+            }
             _ => return Err(mlua::Error::runtime(format!("a player has no `{what}`"))),
         })
     }
@@ -547,7 +561,7 @@ fn item_state(
 
 /// Does what scripts asked for players this frame: damage (a `Damage`),
 /// moving them (`put_player`), telling them (a chat line), completing
-/// quests' goals and finding clues (a `FindClue`).
+/// quests' goals, finding clues (a `FindClue`) and heating tools.
 fn apply_player_actions(
     mut actions: ResMut<PlayerActions>,
     mut damage: MessageWriter<Damage>,
@@ -556,6 +570,8 @@ fn apply_player_actions(
     mut logs: Query<&mut QuestLog>,
     content: Res<Content>,
     mut find: MessageWriter<FindClue>,
+    mut heats: Query<(&mut ToolHeats, &Hotbar, &ActiveSlot)>,
+    mut heated: MessageWriter<ToolHeated>,
     mut commands: Commands,
 ) {
     for (entity, action) in actions.0.drain(..) {
@@ -597,6 +613,19 @@ fn apply_player_actions(
                     player: entity,
                     clue,
                 });
+            }
+            PlayerAction::HeatTool(amount) => {
+                if let Ok((mut heats, hotbar, active)) = heats.get_mut(entity)
+                    && let Some(item) = hotbar.item(*active)
+                    && let was = heats.of(item).venting
+                    && let Some(heat) = heats.add(&content, item, amount)
+                {
+                    heated.write(ToolHeated {
+                        player: entity,
+                        heat,
+                        overheated: was <= 0.0 && heat.venting > 0.0,
+                    });
+                }
             }
         }
     }

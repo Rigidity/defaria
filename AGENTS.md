@@ -723,6 +723,13 @@ relative path.
   recipe's `repair`); `crates/defaria_server/src/durability.rs` wears
   the tool in hand on each hit that does damage (`HitLanded`), and
   breaks it.
+  `crates/defaria_core/src/tool_heat.rs`: tools that heat up as they work,
+  hit more often hot, and vent once they overheat, such as the drill (a
+  tool's `heat`): how hot each of a player's is (`ToolHeats`), which both
+  sides cool, and how long the next hit takes (`pace`);
+  `crates/defaria_server/src/tool_heat.rs` heats them (`HitLanded`) and
+  sends it (`ServerMessage::ToolHeat`);
+  `crates/defaria_client/src/tool_heat.rs` is the heat bar and the steam.
 - `crates/defaria_server/src/connections.rs`: keeps blocks' connection properties (a pipe's
   joined sides) in step with their neighbours, after edits and on chunk
   load, through `Voxels::update`. Whether a neighbour takes a connection

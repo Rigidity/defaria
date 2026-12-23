@@ -3,6 +3,52 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## The drill is a tool that heats up (2026-12-23)
+
+**Context.** The other half of #478: the designer liked the prototype's
+drill, and decided on a drill item with a bit and a body of metal, no fuel,
+and heat as its only limit: faster hot, then it overheats and vents.
+
+**Decision.**
+
+- *Nothing in the engine knows of a drill.* It's an item whose `tool`
+  serves two kinds, hits every tenth of a second, is `steady` (held to the
+  block) and has `heat`. Any mod's tool can have any of those.
+- *Drilling is quick hits*, by the same rules as every other: the same
+  check of kind and level, damage, scripts and switching of tools. So
+  holding and clicking still come to the same, and a script's `on_hit` is
+  asked ten to twenty times a second.
+- *Heat changes only how often it hits*, so a block costs the same wear
+  drilled hot or cold. A steady tool's last hit on a block costs only for
+  the damage left to do, so that's exact.
+- *The player keeps the heat* (`ToolHeats`), by kind of item, not each
+  copy's `ItemData`: that would send the inventory again with every hit, and
+  every frame it cools. Both sides cool it by the same rule, and the server
+  says only what each hit made of it.
+- *Numbers* (the base game's iron one): cold, three quarters of an iron
+  pickaxe's damage a second; hot, 1.4 times it. On stone, where part of the
+  pickaxe's second hit goes to waste, that's as fast as the pickaxe cold and
+  1.9 times hot. It overheats after 4.5 seconds from cold. Held on, vents
+  and all, it digs stone about as fast as the pickaxe, and minding the heat
+  is worth around half as much again. It lasts 360 blocks of stone, to the
+  pickaxe's 270, for 8 ingots to its 3 and a stick.
+
+**What stayed in Rust.** How heat goes up and down, that hot is one step
+(not a curve), that an overheated tool does nothing, and how it's shown: the
+bar and its words, the shaking, the glow and the steam.
+
+**What's wrong with it.** Two drills of the same metals share a heat. It's
+cold after leaving and joining again. Wear is sent with the whole inventory
+at each hit, as every tool's is, which a drill does most often. Its sounds
+are the blocks' own hits, thinned out, and the overheating is a tool
+breaking, quieter: there's no drill's whirr. The heat bar is on whatever the
+player holds that heats, with words that are the engine's.
+
+**What should replace it.** A looped sound a tool names, playing while it
+works. Wear sent on its own, if inventories get big enough for it to show.
+
+**When to revisit.** After the designer has played it.
+
 ## Mining is hits that leave damage, by the tool a block's material names (2026-12-23)
 
 **Context.** #478 asked how mining should feel, and the designer decided

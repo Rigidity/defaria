@@ -40,6 +40,26 @@ fn show(app: &mut App, state: BlockState, kind: BlockEffectKind) {
     app.update();
 }
 
+/// Until the next hit on the same block is heard.
+fn wait_a_hit(app: &mut App) {
+    for _ in 0..3 {
+        app.update();
+    }
+}
+
+/// A drill's hits come quicker than their sounds: at most one each
+/// [`HIT_GAP`].
+#[test]
+fn quick_hits_dont_all_sound() {
+    let mut app = app();
+    for _ in 0..20 {
+        show(&mut app, block("stone"), BlockEffectKind::Hit);
+    }
+    // One every three frames of 0.05 s.
+    let heard = app.world().resource::<SoundLog>().count("fixture:stone");
+    assert_eq!(heard, 7);
+}
+
 /// Each thing the server shows happening to a block plays its sound:
 /// the block's own (glass's break), or its material's (stone's).
 #[test]
@@ -47,6 +67,7 @@ fn block_effects_play_the_blocks_sounds() {
     let mut app = app();
     show(&mut app, block("stone"), BlockEffectKind::Broken);
     show(&mut app, block("stone"), BlockEffectKind::Hit);
+    wait_a_hit(&mut app);
     show(&mut app, block("stone"), BlockEffectKind::Hit);
     assert_eq!(log(&app), BTreeMap::from([("fixture:stone".into(), 3)]));
     show(&mut app, block("glass"), BlockEffectKind::Broken);
@@ -54,7 +75,9 @@ fn block_effects_play_the_blocks_sounds() {
     assert_eq!(app.world().resource::<SoundLog>().count("fixture:glass"), 1);
     assert_eq!(app.world().resource::<SoundLog>().count("fixture:stone"), 4);
     // A hit that does nothing sounds the same whatever it's on.
+    wait_a_hit(&mut app);
     show(&mut app, block("glass"), BlockEffectKind::Blocked);
+    wait_a_hit(&mut app);
     show(&mut app, block("tuft"), BlockEffectKind::Blocked);
     let sounds = app.world().resource::<SoundLog>();
     assert_eq!(sounds.count("fixture:blocked"), 2);
@@ -552,6 +575,7 @@ fn the_base_games_sounds_play() {
         GameSound::Eat,
         GameSound::ToolBreak,
         GameSound::Blocked,
+        GameSound::Overheat,
     ] {
         assert!(base.game_sound(event).is_some(), "nothing plays {event:?}");
     }

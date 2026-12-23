@@ -112,6 +112,12 @@ function on_use(block, player)
 end
 "#;
 
+const STOKER: &str = r#"
+function on_use(block, player)
+    player:heat_tool(0.5)
+end
+"#;
+
 const GREEDY: &str = r#"
 function on_use(block, player)
     player:give("fixture:axe", 4294967295)
@@ -142,6 +148,13 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ),
         ("scripts/journal.luau", JOURNAL),
         ("scripts/greedy.luau", GREEDY),
+        ("blocks/stoker.json5", &block.replace("SCRIPT", "stoker")),
+        ("scripts/stoker.luau", STOKER),
+        (
+            "items/borer.json5",
+            r#"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 0.1,
+                 heat: { heating: 0.1, cooling: 0.1, vent: 2 } } }"#,
+        ),
         (
             "blocks/wrong_goal.json5",
             &block.replace("SCRIPT", "wrong_goal"),
@@ -540,4 +553,44 @@ fn scripts_find_and_check_clues() {
             .is_disabled(Caller::Block(AT)),
         "asking of a clue that isn't there"
     );
+}
+
+/// `player:heat_tool` heats what's in their hand as the frame ends, if it
+/// heats up, as far as overheating it, and their client is told.
+#[test]
+fn scripts_heat_the_tool_in_hand() {
+    use defaria_core::tool_heat::ToolHeats;
+    let (mut app, ada, _client) = app();
+    let hold = |app: &mut App, id: &str| {
+        let item = content().default_item(id).unwrap();
+        let mut hotbar = Hotbar::default();
+        hotbar.assign(0, Some(item));
+        app.world_mut()
+            .entity_mut(ada)
+            .insert((hotbar, ActiveSlot(0)));
+        item
+    };
+    // Whether each time their client's told, it's overheated.
+    #[derive(Resource, Default)]
+    struct Told(Vec<bool>);
+    let tell = |mut heated: MessageReader<ToolHeated>, mut told: ResMut<Told>| {
+        told.0.extend(heated.read().map(|heated| heated.overheated));
+    };
+    app.init_resource::<Told>().add_systems(Last, tell);
+    app.world_mut().entity_mut(ada).insert(ToolHeats::default());
+    let told = |app: &mut App| std::mem::take(&mut app.world_mut().resource_mut::<Told>().0);
+    hold(&mut app, "fixture:stick");
+    use_block(&mut app, "test:stoker");
+    assert!(told(&mut app).is_empty());
+    let borer = hold(&mut app, "test:borer");
+    use_block(&mut app, "test:stoker");
+    assert_eq!(told(&mut app), [false]);
+    let heat = |app: &App| app.world().get::<ToolHeats>(ada).unwrap().of(borer);
+    assert_eq!(heat(&app).heat, 0.5);
+    use_block(&mut app, "test:stoker");
+    assert_eq!(told(&mut app), [true]);
+    // It's venting: nothing heats it more.
+    use_block(&mut app, "test:stoker");
+    assert_eq!(told(&mut app), [false]);
+    assert!(heat(&app).venting > 0.0);
 }

@@ -124,10 +124,11 @@ fn filter_hits(
 }
 
 /// `hit` as a hook sees it: the `damage` it does, the `item` in hand (nil
-/// for none) and `block`, the block hit (the half, in a voxel of two).
+/// for none) with its `heat`, and `block`, the block hit (the half, in a voxel of two).
 fn hit_table(lua: &Lua, content: &Content, hit: &IncomingHit) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     table.raw_set("damage", hit.damage)?;
+    table.raw_set("heat", hit.heat)?;
     if let Some(item) = hit.item {
         table.raw_set("item", item_table(lua, content, item)?)?;
     }

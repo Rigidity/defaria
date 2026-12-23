@@ -48,6 +48,7 @@ pub mod sky;
 pub mod sky_bodies;
 pub mod sound;
 pub mod stats_hud;
+pub mod tool_heat;
 pub mod ui;
 pub mod view_bob;
 pub mod voxel_material;
