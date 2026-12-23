@@ -146,6 +146,7 @@ use block::add_block;
 use categories::add_categories;
 use conduit::add_networks;
 use item::add_items;
+pub(super) use material::check_tool_kind;
 use material::material;
 use model::model;
 use parse::{Patches, is_patch, parse_file, read_patch};

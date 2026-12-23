@@ -1192,6 +1192,25 @@ mod tests {
         }
     }
 
+    /// A tree's felling, a group of fields that's off when left out, is
+    /// turned on with Set, with both the fields it needs, and off with its
+    /// remove button.
+    #[test]
+    fn an_optional_group_of_fields_turns_on_and_off() {
+        let tree = |felling: &str| {
+            let text = format!(
+                r#"{{ type: "tree", log: {{ block: "log" }}, leaves: {{ block: "leaves" }},
+                forms: []{felling} }}"#
+            );
+            Json::parse(&text).unwrap()
+        };
+        let mut value = tree(", felling: null");
+        assert!(click(DefKind::Features, &mut value, "Set"));
+        assert_eq!(value, tree(r#", felling: { tool: "", cost: 0.0 }"#));
+        assert!(click(DefKind::Features, &mut value, "🗙"));
+        assert_eq!(value, tree(""));
+    }
+
     /// Drawing the form of every definition under `assets/`, with
     /// every fold open and its references resolved, leaves it as it was: showing a file never
     /// changes it.

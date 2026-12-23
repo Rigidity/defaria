@@ -10,9 +10,11 @@
 //!   one. The engine has words of its own that mods use (`hand`,
 //!   `throughput`): those are in [`ENGINE_WORDS`].
 //!
-//! Bare names of blocks, items and the like aren't looked for: the engine
-//! can only look those up by id. Nor can this find a number, a look or
-//! words that a mod should decide; reviews do.
+//! Bare names of blocks, items and the like aren't looked for: content is
+//! looked up by id, but in what a player types into a command, and there
+//! are so many that naming a new block would often set this off. Nor can
+//! this find a number, a look or words that a mod should decide; reviews
+//! do.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,7 +25,7 @@ use std::{
 use defaria_core::content::{self, Content};
 
 /// Words the engine gives a meaning to that are also tags, tool kinds or
-/// stats of a mod here, or could well be, and why each is the engine's.
+/// stats of a mod here, and why each is the engine's.
 ///
 /// A word belongs here if it means the same whatever mods are loaded, and
 /// `docs/modding.md` tells modders so (or it isn't about content at all).
@@ -32,8 +34,6 @@ const ENGINE_WORDS: &[(&str, &str)] = &[
         "hand",
         "the recipe tag of what players make by hand, and the tool kind of no tool",
     ),
-    ("health", "the one stat of players that's the engine's"),
-    ("capacity", "how much a conduit holds, as its material says"),
     (
         "throughput",
         "how much a conduit carries, as its material says",
@@ -114,8 +114,7 @@ fn rust_names_nothing_a_mod_defines() {
 
     let names = names(&mods);
     for string in strings.iter().filter(|string| !string.in_attribute) {
-        let known = ENGINE_WORDS.iter().any(|(word, _)| *word == string.text);
-        if let Some(what) = names.get(&string.text).filter(|_| !known) {
+        if let Some(what) = named(&string.text, &names) {
             wrong.push(format!("{string} is {what} of a mod. {NAME_HELP}"));
         }
     }
@@ -130,7 +129,16 @@ fn rust_names_nothing_a_mod_defines() {
     assert!(wrong.is_empty(), "{RULE}\n\n{}\n", wrong.join("\n\n"));
 }
 
-/// The tags, tool kinds and stats of these mods, and what each is.
+/// What of a mod's `text` is the bare name of, or the matcher (`#tag`), if
+/// it isn't the engine's own word.
+fn named(text: &str, names: &BTreeMap<String, &'static str>) -> Option<&'static str> {
+    let name = text.strip_prefix('#').unwrap_or(text);
+    let own = ENGINE_WORDS.iter().any(|(word, _)| *word == name);
+    names.get(name).copied().filter(|_| !own)
+}
+
+/// The tags, tool kinds and stats (players' too) of these mods, and what
+/// each is.
 fn names(mods: &[&Content]) -> BTreeMap<String, &'static str> {
     let mut names = BTreeMap::new();
     for content in mods {
@@ -156,6 +164,10 @@ fn names(mods: &[&Content]) -> BTreeMap<String, &'static str> {
         }
         for item in &content.item_states {
             add("a stat", &mut item.stats.keys());
+        }
+        for stat in &content.stats {
+            let name = stat.id.split(':').next_back().unwrap().to_owned();
+            add("a stat", &mut [name].iter());
         }
         for recipe in &content.recipes {
             add("a recipe tag", &mut recipe.tags.iter());
@@ -515,6 +527,19 @@ const END: &str = "end";
     assert_eq!(found, [("renamed", true), ("live", false), ("end", false)]);
     assert_eq!(modules, ["more"]);
     assert!(read("#![cfg(test)]\nconst A: &str = \"a\";").0.is_empty());
+}
+
+#[test]
+fn bare_tags_tool_kinds_and_stats_are_a_mods_unless_the_engines() {
+    let names = names(&[content::fixture()]);
+    // A material's and a block's tag, a matcher's, a tool kind,
+    // a stat of a material's and one of players'.
+    for name in ["rock", "#wood", "cuttable", "axe", "conductivity", "hunger"] {
+        assert!(named(name, &names).is_some(), "{name}");
+    }
+    for name in ["hand", "#hand", "tool_damage", "an axe", "nothing_has_this"] {
+        assert_eq!(named(name, &names), None, "{name}");
+    }
 }
 
 #[test]

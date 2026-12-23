@@ -387,9 +387,7 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
             })
         })
         .collect::<Result<_, String>>()?;
-    let felling = (def.felling.as_ref())
-        .map(|felling| bake_felling(felling).map_err(|e| format!("`felling`: {e}")))
-        .transpose()?;
+    let felling = def.felling.as_ref().map(bake_felling).transpose()?;
     Ok(Tree {
         felling,
         leaf_decay: def.leaf_decay,
@@ -401,12 +399,9 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
 }
 
 fn bake_felling(def: &FellingDef) -> Result<Felling, String> {
-    super::check_name(&def.tool).map_err(|e| format!("`tool` {e}"))?;
-    if def.tool == "hand" {
-        return Err("`tool` needs a kind of tool, which `hand` isn't".into());
-    }
+    super::bake::check_tool_kind("felling.tool", &def.tool)?;
     if !(0.0..=1.0).contains(&def.cost) {
-        return Err("`cost` must be between 0 and 1".into());
+        return Err("`felling.cost` must be between 0 and 1".into());
     }
     Ok(Felling {
         tool: def.tool.clone(),
@@ -475,12 +470,12 @@ mod tests {
     #[test]
     fn felling_needs_a_tool_kind_and_a_cost_that_is_a_fraction() {
         for (felling, field) in [
-            (r#"tool:"hand",cost:0.3"#, "`tool`"),
-            (r#"tool:"axe ",cost:0.3"#, "`tool`"),
-            (r#"tool:"",cost:0.3"#, "`tool`"),
-            (r#"tool:"axe",cost:1.2"#, "`cost`"),
-            (r#"tool:"axe",cost:-0.1"#, "`cost`"),
-            (r#"tool:"axe",cost:NaN"#, "`cost`"),
+            (r#"tool:"hand",cost:0.3"#, "`felling.tool` can't be `hand`"),
+            (r#"tool:"axe ",cost:0.3"#, "`felling.tool`"),
+            (r#"tool:"",cost:0.3"#, "`felling.tool`"),
+            (r#"tool:"axe",cost:1.2"#, "`felling.cost`"),
+            (r#"tool:"axe",cost:-0.1"#, "`felling.cost`"),
+            (r#"tool:"axe",cost:NaN"#, "`felling.cost`"),
             (r#"tool:"axe""#, "`cost`"),
             (r#"cost:0.3"#, "`tool`"),
         ] {

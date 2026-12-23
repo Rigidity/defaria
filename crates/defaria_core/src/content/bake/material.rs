@@ -66,7 +66,7 @@ pub(super) const HAND: &str = "hand";
 
 /// A tool a material or block needs, checked.
 pub(super) fn needed_tool(kind: &str, level: f32) -> Result<BlockTool, String> {
-    check_tool_kind(kind)?;
+    check_tool_kind("tool.kind", kind)?;
     check_amount("tool.level", level)?;
     Ok(BlockTool {
         kind: kind.into(),
@@ -74,11 +74,15 @@ pub(super) fn needed_tool(kind: &str, level: f32) -> Result<BlockTool, String> {
     })
 }
 
-/// Checks a kind of tool, which is a name but `hand`.
-pub(super) fn check_tool_kind(kind: &str) -> Result<(), String> {
-    check_name(kind).map_err(|error| format!("`tool.kind` {error}"))?;
+/// Checks a kind of tool that `field` (`tool.kind`) names, which is a name
+/// but `hand`.
+pub(in crate::content) fn check_tool_kind(field: &str, kind: &str) -> Result<(), String> {
+    check_name(kind).map_err(|error| format!("`{field}` {error}"))?;
     if kind == HAND {
-        return Err("`tool.kind` can't be `hand` here: leave out `tool`".into());
+        let whole = field.split('.').next().unwrap_or(field);
+        return Err(format!(
+            "`{field}` can't be `{HAND}` here: leave out `{whole}`"
+        ));
     }
     Ok(())
 }

@@ -26,13 +26,29 @@ Before writing Rust for a feature, and when reviewing it, check:
   data.
 - Does Rust name a block, item, tag, tool kind or stat that a mod defines?
   A default counts: leave the feature off unless the data asks for it.
-  `src/engine_names.rs` tests for this, and holds the list of the engine's
-  own words.
+  `src/engine_names.rs` tests for ids, and for bare tags, tool kinds and
+  stats, and lists the engine's own words.
 - Is a gameplay number, or any text or look a player sees, a constant? Put
   it in the definition it belongs to.
 - Does the engine react to something scripts can't see, or do something they
   can't ask for? Add the hook or the call with the feature.
 - Is a new format more general than two real cases need? Make it smaller.
+- Does the content editor handle the change? A change to a mod format or the
+  script API isn't done until it does:
+  - Its forms, file list and buttons to add a file come from
+    `schema.rs` and `DefKind::ALL`, so new fields and kinds show up by
+    themselves. A field's doc comment is its help there. Check that a new
+    field can be added, set, removed and saved, above all in a shape the
+    forms haven't met.
+  - Mark a field that names other files `x-ref` (a map whose keys do,
+    `x-ref-keys`), or the editor can't offer, check or rename what it names.
+  - List a new hook of blocks or items in new scripts' template
+    (`script_template` in `crates/defaria_editor/src/editor.rs`).
+  - Its previews use the client's own `block_texture`, `MeshingPlugin` and
+    voxel material: after changing those, look at one
+    (`scenarios/editor/preview.txt`).
+  - Its tests open, write and check every file of both mods folders, so give
+    a new field or kind a use in the test mods.
 
 If something must stay in Rust for now, say so in `docs/decisions.md`, with
 what should replace it.
@@ -819,8 +835,8 @@ relative path.
   by their ports' roles, capped by the network's weakest wire, makes it
   in generators and uses it up in machines with `use`, and reports each
   network's (`EnergyReport`).
-  `crates/defaria_server/src/network/item.rs` is the item solver: tubes move items instantly
-  between machines' slot groups, round-robin, inputs before stores,
+  `crates/defaria_server/src/network/item.rs` is the item solver: tubes carry items, as
+  entities (`network/item/transit.rs`), between machines' slot groups, round-robin, inputs before stores,
   through port filters, at the slowest tube's rate; and creative
   machines with `emits` (`ItemSource`) keep a slot group full.
 - `crates/defaria_core/src/game_mode.rs`: creative and survival (`GameMode` on the player,

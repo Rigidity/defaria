@@ -106,6 +106,7 @@ Performance:
 ## Checklist: simplification and architecture
 
 - Schema, then script, then engine: apply that section of `AGENTS.md` to every constant, enum, default, special name and player-visible string or look the change adds to Rust. Something a mod should decide that's fixed in Rust, and not recorded in `docs/decisions.md`, is a major finding.
+- The content editor: a change to a mod format or the script API that the editor doesn't handle is a major finding. Go through the editor's part of the same section: the form can add, set, remove and save new fields, references are marked `x-ref` or `x-ref-keys`, new hooks are in new scripts' template, previews still draw, and the test mods use what's new.
 - Layout: one plugin per feature in its own module of the crate it belongs to (`crates/defaria_core`, `defaria_server` or `defaria_client`; see "Code layout" in `AGENTS.md`); `src/lib.rs` only registers plugins; `src/main.rs` only parses CLI flags and sets up the `App`.
 - Components derive `Reflect` with `#[reflect(Component)]` (needed for BRP and the runner's `inspect`).
 - Systems are small and do one job; cross-feature communication goes through messages, events or observers rather than one system reaching into many unrelated queries.
