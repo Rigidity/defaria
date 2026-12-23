@@ -120,7 +120,7 @@
     plateaus: { scale: 450, octaves: 2, threshold: 0.5, edge: 0.1, height: 34 },
   },
   // What's placed on the land: ore in the rock, pools of lava and oil,
-  // rock formations, tufts of grass on its top, and trees.
+  // rock formations, tufts of grass and loose stones on its top, and trees.
   features: [
     // PLACEHOLDER ores for the content pass, in 16-block cells of
     // columns: coal near the top and densest (about 1 in 130 voxels of
@@ -150,6 +150,10 @@
     // Tufts of grass on one column of the top in about twelve, in every
     // biome. Each biome grows its own trees and flowers (biomes/).
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
+    // Loose stones for a player's first tools, on any ground: about five
+    // in each 16 by 16. And dead bushes, for sticks, on the shores.
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.02 } },
+    { feature: "dead_bush", placement: { type: "surface", chance: 0.06 } },
   ],
   // Two placeholder biomes, picked by how warm the land is: meadows of
   // the planet's own ground, oaks and birches and daisies, and cooler

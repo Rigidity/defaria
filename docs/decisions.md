@@ -75,6 +75,34 @@ change them.
 **When to revisit.** After the designer has played it, and when the ores'
 levels are decided (all are 0 for now).
 
+## The first tools are gathered: loose stones and sticks (2026-12-23)
+
+**Context.** With the wrong tool doing nothing (above), a new player with
+bare hands could mine neither wood nor stone. The designer decided on
+gathered loose bits, not punching trees.
+
+**Decision.** Loose stones (`loose_stone`) lie on any ground, about five in
+each 16 by 16 columns, and break by hand; leaves drop a stick one time in
+five (it was ten), and dead bushes, now on the shores, one or two. Rock
+tools are made from those: four stones for a pickaxe or an axe, two for a
+shovel, and a stick. A stone breaks into four, so a rock head costs half
+the stone it did, and mending one takes half of that.
+`a_new_player_can_make_their_first_tools` follows what bare hands can
+break and craft, so no change can cut a new player off. The generator places any number of `surface` features, each
+where its block's `support` lets it stand.
+
+The generator's version stays: it makes the same land, and a world made
+before gets the stones in what hasn't been changed or saved, so nobody in
+one is left without a first tool.
+
+**What's wrong with it.** Loose stones are the same everywhere, placed by
+chance alone, and don't come back. They look like one model, always turned
+the same way. A tool-less player in a hole of dirt can't dig out of it, only
+jump or build.
+
+**When to revisit.** When the biomes are designed, or stones run out near
+where people settle.
+
 ## A world's planets are server apps of their own, one a planet played (2026-12-02)
 
 **Context.** #487: a world holds several planets, each with its own
@@ -713,7 +741,7 @@ start position.
 **What's wrong with it.** Which planet a world is on comes from load
 order, not from the world. A planet can only vary the recipe's numbers
 and blocks, not its steps: no caves, no 3D terrain (the far planet in
-the design is 3D), no planet without a sea, no second cover block, no
+the design is 3D), no planet without a sea, no
 features but trees, and trees only on the top. Within a biome, which
 tree grows where is still a noise and the height. A planet's sky is
 flat colours through its day (see the day and night entry); the space

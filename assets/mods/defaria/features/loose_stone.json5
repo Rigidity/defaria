@@ -1,0 +1,2 @@
+// Loose stones, which the planet scatters on any ground.
+{ type: "block", block: "loose_stone" }

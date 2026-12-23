@@ -187,7 +187,7 @@ fn base_leaves_drop_sticks_and_saplings() {
         .unwrap();
     let drops = content.state(leaves).drops.as_ref().unwrap();
     assert_eq!(drops.len(), 3);
-    assert_eq!((drops[1].item, drops[1].chance), (stick, 0.1));
+    assert_eq!((drops[1].item, drops[1].chance), (stick, 0.2));
     assert_eq!((drops[2].item, drops[2].chance), (sapling, 0.06));
 }
 

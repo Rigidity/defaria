@@ -2768,9 +2768,14 @@ A planet's **`features`** list what the generator places on the land,
 each a `feature` (from [`features/`](#features)) and a `placement`
 saying where, by its `type`:
 
-- **`surface`**: a `block` feature, on a share of the `top`'s columns
+- **`surface`**: a `block` feature, on a share of the ground's columns
   (`chance`, 0 to 1, to a thousandth), standing in the voxel above it:
-  the tufts of grass on the base game's plains.
+  the tufts of grass on the base game's plains. It goes on the ground's
+  `top`, its `shore` just out of the sea and its bare `rock` (but not on
+  cliffs), wherever its block's [`support`](#blocks) lets it stand: the
+  loose stones on any of them, the dead bushes only on sand. A block with
+  no `support` goes only on the `top`; one that can stand on none of the
+  ground is an error.
 - **`cells`**: trees, one to a cell of a grid where noise says so (see
   [Trees](#trees)). Its `feature` is a list of trees to choose among,
   each `{ feature, from, to }`.
@@ -2784,10 +2789,10 @@ saying where, by its `type`:
 - **`rocks`**: a `rock` feature, a number to a cell of a grid, standing
   on the ground (see [Rock formations](#rock-formations)).
 
-For now the generator places one `surface` feature, one `cells`
-placement and one `structures` placement on a planet; more of any is
-an error. It places any number of `depth`, `pools` and `rocks`
-placements, in the order they're listed. A [biome](#biomes) has
+For now the generator places one `cells` placement and one `structures`
+placement on a planet; more of either is an error. It places any number of
+the others, in the order they're listed; of `surface` features, each rolls
+its own chance, and the first listed wins a column. A [biome](#biomes) has
 `features` of its own, placed only in it.
 
 ### Days and the sky
@@ -3201,10 +3206,10 @@ biome naming a climate its planet doesn't have is an error, as is a
 planet listing a biome that isn't there.
 
 A biome's **`features`** are written as a planet's and placed only in
-the biome, beside the planet's own, which go everywhere: one `surface`
-feature, one `cells` placement and any `depth` placements (no
-`structures`, `pools` or `rocks` yet). Where a column could grow both a biome's cover and
-the planet's, the biome's has the first chance. A tree or vein belongs
+the biome, beside the planet's own, which go everywhere: one `cells`
+placement and any `surface` and `depth` placements (no `structures`,
+`pools` or `rocks` yet). Where both a biome's and the planet's `surface`
+features could stand on a column, the biome's have the first chance. A tree or vein belongs
 to the biome of the column it stands in or starts from, so a tree by a
 border can lean over it. Biomes place features from version 5 of the
 generator.

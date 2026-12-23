@@ -1,0 +1,28 @@
+# A player's first tools: loose stones lying on the ground, a dead bush on
+# sand and leaves, all broken by hand, are enough to make a rock pickaxe.
+# Run: cargo headless scenarios/loose-stones.txt
+camera 48.5 42 60.5 45 -35       # the land near the start, stones scattered on it
+wait 5
+settle
+screenshot target/scenarios/loose-stones/0-land.png
+wait 1
+fill 60 100 60 70 100 70 soil[turf=grass]   # a lawn in the air
+fill 66 100 60 70 100 70 soil[soil=sand]    # and a beach
+fill 64 101 65 64 101 65 loose_stone
+fill 65 101 64 65 101 64 loose_stone
+fill 67 101 65 67 101 65 dead_bush
+fill 63 101 63 63 101 63 stone
+camera 65.5 102.56 67.5 25 -35
+hotbar 1 none
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 1
+hold KeyC 1                      # survival
+wait 40
+screenshot target/scenarios/loose-stones/1-close-up.png
+wait 1
+camera 64.5 102.56 66.8 0 -42    # at a stone, by hand
+wait 2
+hold MouseLeft 5
+wait 20
+screenshot target/scenarios/loose-stones/2-picked-up.png
