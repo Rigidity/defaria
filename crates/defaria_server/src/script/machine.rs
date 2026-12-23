@@ -209,6 +209,12 @@ fn run_machine_ticks(
             *next = Some(pos);
             break;
         }
+        // One before it may have broken it.
+        if (world.get(pos)).and_then(|state| index.block_hook(&world.content, state, ON_TICK))
+            != Some(script)
+        {
+            continue;
+        }
         let call = world.begin(Some(pos)).allow_generating(generate);
         // Errors are logged, and disable the machine's script, in the
         // runtime.

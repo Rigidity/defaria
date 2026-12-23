@@ -656,7 +656,11 @@ holding something, `fluid` (the fluid's block id) and `amount` (in
 thousandths of a block), for a worn tool `wear` and for a unique item
 whose data a script changed `data` (both as in a player's file). One
 that can't be read, or whose item no mod
-defines, is dropped with a warning. Entities of a kind nothing reads
+defines, is dropped with a warning. An
+item in a tube (`carried`) is a table of the same but `count` (it's
+always one), `pos` and `age`, with the voxel of its tube (`tube`), the
+one it came from (`behind`), how far through it is (`along`) and where
+it's going (`to`, `face` and `group`). Entities of a kind nothing reads
 are kept and saved again as they were.
 
 A `tree` entity records the part of one natural tree in this chunk.

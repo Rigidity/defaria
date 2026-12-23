@@ -16,7 +16,7 @@ use super::{
 use crate::{
     block_edit::DropRng,
     block_entity::{BlockData, BlockEntities},
-    dropped_item::drop_item,
+    dropped_item::{drop_block, drop_item},
     machine::Ports,
     network::{Networks, energy::EnergyReport},
     support::{around, unsupported},
@@ -33,7 +33,6 @@ use defaria_core::{
     content::{BlockState, Content},
     day::WorldTime,
     effect::{BlockEffect, BlockEffectKind},
-    inventory::ItemStack,
     light::{ChunkLight, Light},
     machine::{EnergyBuffer, MachineActive, Slots, Tanks},
     mining::FULL_DAMAGE,
@@ -449,7 +448,7 @@ impl Call<'_, '_, '_> {
                         "`set_damage` takes a share of the block, from 0 to 1",
                     ));
                 }
-                // Never quite broken: `block:set("air")` is for that.
+                // Never quite broken: `block:destroy` is for that.
                 let most = f64::from(FULL_DAMAGE);
                 let share = (share.clamp(0.0, 1.0) * most).round().min(most - 1.0) as u16;
                 let damage = match self.voxels.block(pos) {
@@ -648,8 +647,8 @@ impl Call<'_, '_, '_> {
         Ok(true)
     }
 
-    /// `block:destroy({ drops = true }?)`: breaks the block at `pos` as
-    /// mining it does, with the bits and the sound of it, and what a
+    /// `block:destroy({ drops = true }?)`: breaks the block at `pos` (both
+    /// halves of two) as mining it does, with the bits and the sound of it, and what a
     /// machine's slots hold spilled. With `drops`, what mining gives lies
     /// where it was, and so for what stood on it and breaks with it.
     /// Returns whether there was a block to break.
@@ -681,7 +680,7 @@ impl Call<'_, '_, '_> {
                 kind: BlockEffectKind::Broken,
             });
             if drops {
-                self.drop_block(pos, state);
+                drop_block(self.commands, self.content, pos, state, self.drop_rng);
             }
         }
         self.voxels.set(pos, BlockState::AIR);
@@ -690,19 +689,11 @@ impl Call<'_, '_, '_> {
         for pos in around(pos).filter(|_| drops) {
             if let Some(resting) = unsupported(self.content, self.voxels, pos) {
                 self.tables.retain(|(at, _)| *at != Kept::Block(pos));
-                self.drop_block(pos, resting);
+                drop_block(self.commands, self.content, pos, resting, self.drop_rng);
                 self.voxels.set(pos, BlockState::AIR);
             }
         }
         Ok(true)
-    }
-
-    /// Drops what mining `state` gives in its voxel.
-    fn drop_block(&mut self, pos: IVec3, state: BlockState) {
-        for (item, count) in self.content.roll_drops(state, self.drop_rng) {
-            let at = pos.as_dvec3() + 0.5;
-            drop_item(self.commands, ItemStack::new(item, count), at, default());
-        }
     }
 
     /// Whether the call may change the block at `pos`: within one step of

@@ -5050,11 +5050,11 @@ chunk. It left open whether breaking a block should drop it into the
 world or still put it straight into the inventory.
 
 **Decision (provisional, for the designer).** Breaking still puts the
-block in the inventory. Dropped items come only from throwing (Q, Ctrl+Q,
+block in the inventory. Dropped items come from throwing (Q, Ctrl+Q,
 or dragging out of the inventory screen), the `drop` command, broken
-machines' slots, and scripts (`world.drop`, and `block:destroy`, which
-leaves its block's drops lying there). That
-keeps survival mining as it was.
+machines' slots and tubes, decaying leaves, felled logs that don't fit,
+and scripts (`world.drop`, and `block:destroy`, which leaves its block's
+drops lying there). That keeps survival mining as it was.
 
 **Revisit when** machines that break blocks arrive: they'll want to drop
 what they break, and mining could then do the same through

@@ -154,6 +154,25 @@ function on_use(m)
 end
 "#;
 
+const WRECKER: &str = r#"
+-- Once there's a block on it, breaks the machine east of it for its
+-- drops.
+function on_tick(m)
+    if m:neighbour("up").id ~= "air" then
+        m:neighbour("east"):destroy({ drops = true })
+    end
+end
+"#;
+
+const GHOST: &str = r#"
+-- Leaves planks if it ticks once it's broken.
+function on_tick(m)
+    if m.id ~= "test:ghost" then
+        world.drop("fixture:planks", m)
+    end
+end
+"#;
+
 const CATCHER: &str = r#"
 -- Hears how long it was away.
 function on_catch_up(m, seconds)
@@ -213,7 +232,13 @@ fn mods() -> Vec<ModFiles> {
         "energy: { capacity: 1000, generate: 100 }",
         "used: 0",
     );
+    let wrecker = machine_file("wrecker", "", "");
+    let ghost = machine_file("ghost", "slots: { store: 1 }", "");
     test_mods(&[
+        ("blocks/wrecker.json5", &wrecker),
+        ("scripts/wrecker.luau", WRECKER),
+        ("blocks/ghost.json5", &ghost),
+        ("scripts/ghost.luau", GHOST),
         ("blocks/charger.json5", &charger),
         ("scripts/charger.luau", CHARGER),
         ("blocks/catcher.json5", &catcher),
@@ -539,6 +564,45 @@ fn a_machine_reaches_only_the_blocks_next_to_it() {
     set(&mut app, &[(at, block("test:reacher"))]);
     ticks(&mut app, 2);
     assert!(disabled(&app, at));
+}
+
+/// A machine another's script breaks spills what its slots held, gives its
+/// own item, each once, and doesn't tick any more, though it was due on
+/// the same step.
+#[test]
+fn a_machine_broken_by_another_spills_and_stops() {
+    let mut app = app();
+    let at = (0..14)
+        .map(|x| v(x, 4, 4))
+        .find(|&at| tick_slot(at, 3) == tick_slot(at + IVec3::X, 3))
+        .unwrap();
+    let ghost = at + IVec3::X;
+    set(
+        &mut app,
+        &[(at, block("test:wrecker")), (ghost, block("test:ghost"))],
+    );
+    let e = entity(&app, ghost);
+    let mut slots = app.world_mut().get_mut::<Slots>(e).unwrap();
+    let store = slots.group_mut("store").unwrap();
+    store.insert(content(), ItemStack::new(stone(), 12));
+    set(&mut app, &[(at + IVec3::Y, block("fixture:stone"))]);
+    ticks(&mut app, 3);
+    assert!(app.world().resource::<BlockEntities>().get(ghost).is_none());
+    let world = app.world_mut();
+    let mut lying: Vec<_> = (world
+        .query::<&crate::dropped_item::DroppedItem>()
+        .iter(world))
+    .map(|item| {
+        let name = content().saved_item_name(item.stack.item).unwrap();
+        (name, item.stack.count)
+    })
+    .collect();
+    lying.sort();
+    let [(stones, 12), (own, 1)] = &lying[..] else {
+        panic!("{lying:?}");
+    };
+    assert!(stones.starts_with("fixture:stone"), "{stones}");
+    assert_eq!(own, "test:ghost");
 }
 
 /// Once a network tick's machines have used its steps, the rest skip

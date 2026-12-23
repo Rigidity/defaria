@@ -14,8 +14,10 @@
 //! They're saved with the chunk they're in (`SavedEntities`, written in
 //! `BeforeChunkSave`), despawn when it unloads and come back when it
 //! loads. Players throw them with [`ClientMessage::Drop`] (the drop key,
-//! or dragging an item out of the inventory screen), and the `drop`
-//! command makes them for scenarios ([`drop_item`]).
+//! or dragging an item out of the inventory screen), the `drop` command
+//! makes them for scenarios and mods' scripts with `world.drop`
+//! ([`drop_item`]), and blocks that break on their own or by a script
+//! leave their drops lying ([`drop_block`]).
 //!
 //! Breaking a block still puts it straight in the inventory (see
 //! `docs/decisions.md`).
@@ -35,7 +37,7 @@ use crate::{
 use defaria_core::{
     block_edit::solid_target,
     block_entity::Value,
-    content::{Content, GameSound},
+    content::{BlockState, Content, GameSound},
     dropped_item::{SIZE, targeted_item},
     effect::SoundAt,
     game_mode::GameMode,
@@ -109,6 +111,21 @@ pub fn drop_item(commands: &mut Commands, stack: ItemStack, at: DVec3, velocity:
     commands
         .spawn(item_bundle(DroppedItem { stack, age: 0.0 }, at, velocity))
         .id()
+}
+
+/// Leaves what mining `state` gives, rolled from `rng`, lying in the voxel
+/// at `pos`.
+pub fn drop_block(
+    commands: &mut Commands,
+    content: &Content,
+    pos: IVec3,
+    state: BlockState,
+    rng: &mut u64,
+) {
+    for (item, count) in content.roll_drops(state, rng) {
+        let at = pos.as_dvec3() + 0.5;
+        drop_item(commands, ItemStack::new(item, count), at, DVec3::ZERO);
+    }
 }
 
 fn item_bundle(item: DroppedItem, at: DVec3, velocity: DVec3) -> impl Bundle {
@@ -408,8 +425,10 @@ fn load(content: &Content, data: &Value) -> Option<(DroppedItem, DVec3)> {
         warn!("dropped a saved item that's missing where it is, what it is or how many");
         return None;
     };
-    // An item no mod defines any more: `load_stack` said so.
-    let stack = stack?;
+    let Some(stack) = stack else {
+        warn!("dropped a saved item there are none of, or that no mod defines");
+        return None;
+    };
     let age = table.get("age").and_then(float).unwrap_or(0.0) as f32;
     let age = if age.is_finite() { age.max(0.0) } else { 0.0 };
     Some((DroppedItem { stack, age }, pos))

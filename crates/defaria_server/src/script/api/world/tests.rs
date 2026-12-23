@@ -19,7 +19,7 @@ use defaria_core::{
     physics::Body,
     script::{Caller, ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods},
-    world::{Chunk, Voxels},
+    world::{Chunk, VoxelBlock, Voxels},
 };
 
 const PLANTER: &str = r#"
@@ -90,10 +90,11 @@ function on_use(block)
 end
 "#;
 
-/// Drops one more than a call may.
+/// Breaks a block and then drops, one more than a call may between them.
 const SPILLER: &str = r#"
 function on_use(block)
-    for i = 1, 17 do
+    block:neighbour("down"):destroy()
+    for i = 1, 16 do
         world.drop("fixture:lamp", block)
     end
 end
@@ -512,13 +513,14 @@ fn scripts_drop_items() {
     }
 }
 
-/// A call drops only so many times: the one past that is an error.
+/// A call drops and breaks only so many times between them: the one past
+/// that is an error.
 #[test]
 fn a_call_drops_so_many_times() {
     let mut app = app();
     use_at(&mut app, "test:spiller");
     assert!(disabled(&app));
-    assert_eq!(lying(&mut app).len(), 16, "those before it lie there");
+    assert_eq!(lying(&mut app).len(), 15, "those before it lie there");
 }
 
 /// `block:destroy` breaks a block as mining does: shown, and for its drops
@@ -575,6 +577,37 @@ fn scripts_break_blocks() {
     ] {
         assert_eq!(stored(&app, key), Plain::Bool(done), "{key}");
     }
+}
+
+/// Breaking a voxel of two halves breaks both, each shown and giving its
+/// own.
+#[test]
+fn both_halves_of_two_are_broken() {
+    let mut app = app();
+    let below = AT - IVec3::Y;
+    let half = |of: &str, half: &str| {
+        let id = format!("fixture:slab({of})");
+        content().block_state(&id, &[("half", half)]).unwrap()
+    };
+    let halves = [
+        half("fixture:stone", "bottom"),
+        half("fixture:thatch", "top"),
+    ];
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            assert!(voxels.set_block(below, VoxelBlock::Halves(halves)));
+        })
+        .unwrap();
+    use_at(&mut app, "test:breaker");
+    assert_eq!(get(&mut app, below), BlockState::AIR);
+    let slabs = lying(&mut app).into_iter().map(|(id, n, _)| (id, n));
+    let slabs: Vec<_> = slabs.filter(|(id, _)| id.contains("slab")).collect();
+    assert_eq!(slabs.len(), 2, "{slabs:?}");
+    let shown = &app.world().resource::<Shown>().effects;
+    let shown: Vec<_> = (shown.iter().filter(|e| e.pos == below))
+        .map(|e| e.state)
+        .collect();
+    assert_eq!(shown, halves);
 }
 
 /// A gravestone isn't a script's to break: what it holds would be lost.

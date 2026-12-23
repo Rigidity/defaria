@@ -1008,6 +1008,32 @@ fn items_in_tubes_are_saved_and_come_back() {
     assert!(carried(&mut app).is_empty());
 }
 
+/// What an item in a tube is, a script's `data` on it included, is saved
+/// with it.
+#[test]
+fn items_in_tubes_keep_their_data_when_saved() {
+    let folder = defaria_core::testing::temp_folder("item-data-in-tubes");
+    let mut app = app_in(Some(&folder));
+    let line = line(&mut app, IVec3::new(0, 50, -5), 10);
+    let title = defaria_core::block_entity::Value::Text("First".into());
+    let mut sword = ItemStack::one(item("fixture:sword", &[]));
+    sword.data.table = Some([("title".to_string(), title)].into());
+    fill(&mut app, line.from, sword.clone());
+    run_ticks(&mut app, 15);
+    assert_eq!(carried(&mut app).len(), 1);
+    crate::testing::move_loader(&mut app, Vec3::new(8.0, 40.0, -16.0 * 100.0));
+    assert!(carried(&mut app).is_empty());
+    crate::testing::move_loader(&mut app, crate::testing::HOME);
+    for _ in 0..3 {
+        app.update();
+    }
+    let [back] = &carried(&mut app)[..] else {
+        panic!("it didn't come back");
+    };
+    assert_eq!(back.stack.item, sword.item);
+    assert_eq!(back.stack.data.table, sword.data.table);
+}
+
 /// Items don't go into tubes in chunks that aren't loaded (where they
 /// couldn't be saved): with the far end of a line unloaded, they wait at
 /// the edge of the loaded world, and go on once it's back. None are made
