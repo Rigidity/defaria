@@ -52,6 +52,9 @@ use defaria_core::{
 
 /// How far a player walks between footsteps, in blocks.
 pub const STRIDE: f32 = 1.8;
+/// The least time between the sounds of hits on one block, in seconds: a
+/// drill's come quicker than they can be told apart.
+pub const HIT_GAP: f32 = 0.12;
 /// Farther than this in one frame is a jump to somewhere else, not a
 /// walk: no footstep.
 const TELEPORT: f32 = 4.0;
@@ -233,16 +236,27 @@ fn stride_other_players(add: On<Add<Replica>>, replicas: Query<&Replica>, mut co
     }
 }
 
-/// The sound of what the server shows happening to a block.
+/// The sound of what the server shows happening to a block: each hit's no
+/// closer to the last on it than [`HIT_GAP`].
 fn sounds_of_block_effects(
     mut messages: MessageReader<FromServer>,
     content: Res<Content>,
+    time: Res<Time>,
+    mut hits: Local<HashMap<IVec3, f32>>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
     for FromServer(message) in messages.read() {
         let ServerMessage::BlockEffect(effect) = message else {
             continue;
         };
+        if let BlockEffectKind::Hit | BlockEffectKind::Blocked = effect.kind {
+            let now = time.elapsed_secs();
+            hits.retain(|_, last| (0.0..HIT_GAP).contains(&(now - *last)));
+            if hits.contains_key(&effect.pos) {
+                continue;
+            }
+            hits.insert(effect.pos, now);
+        }
         let event = match effect.kind {
             BlockEffectKind::Broken => BlockSound::Break,
             BlockEffectKind::Placed | BlockEffectKind::Mended => BlockSound::Place,

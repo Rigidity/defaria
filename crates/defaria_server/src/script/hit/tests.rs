@@ -6,7 +6,7 @@ use std::{sync::OnceLock, time::Duration};
 
 use super::*;
 use crate::{
-    block_entity::BlockEntityPlugin,
+    block_entity::{BlockData, BlockEntityPlugin},
     mining::{HitLanded, MiningPlugin},
     script::{ScriptPlugin, hooks::HookSettings},
 };
@@ -30,6 +30,7 @@ const ICE: &str = r#"
 function on_hit(block, player, hit)
     block.data.hit_with = hit.item and hit.item.id or "nothing"
     block.data.would_do = hit.damage
+    block.data.heat = hit.heat
     return 0.25
 end
 "#;
@@ -197,6 +198,28 @@ fn an_item_says_what_its_hits_do() {
     let inventory = app.world().get::<Inventory>(player).unwrap();
     let data = &inventory.in_hand(item).unwrap().data;
     assert!(format!("{data:?}").contains("Int(2)"), "{data:?}");
+}
+
+/// A hook is told how hot the item in hand is, as the hit's made.
+#[test]
+fn a_hook_hears_how_hot_the_tool_is() {
+    use defaria_core::{block_entity::Value as Plain, tool_heat::ToolHeats};
+    let (mut app, player) = app("test:ice", Some("fixture:drill"));
+    let heard = |app: &mut App| {
+        let mut data = app.world_mut().query::<&BlockData>();
+        match data.single(app.world()).unwrap().0["heat"] {
+            Plain::Float(heat) => heat,
+            Plain::Int(heat) => heat as f64,
+            ref other => panic!("{other:?}"),
+        }
+    };
+    click(&mut app, player);
+    assert_eq!(heard(&mut app), 0.0);
+    let mut heats = app.world_mut().get_mut::<ToolHeats>(player).unwrap();
+    heats.add(&content().0, item("fixture:drill"), 0.75);
+    click(&mut app, player);
+    // Cooled since by a frame at most.
+    assert!((0.6..=0.75).contains(&heard(&mut app)));
 }
 
 /// A main script's `on_block_hit` hears of every hit, and can stop one.

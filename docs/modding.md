@@ -223,6 +223,7 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 | `tool_damage` | As a tool's head, how much hardness each hit takes off a block (see [mining and tools](#tools)) | iron 1, stone 0.7 |
 | `tool_level` | As a tool's head, its level | iron 2, stone 1 |
 | `tool_durability` | As a tool's head, how much use it has in it before it breaks | iron 540, stone 390 |
+| `tool_heating`, `tool_cooling` | As the body of a tool that [heats up](#tools-that-heat-up), how much it heats each second it works and cools each it doesn't | (the base game's metals) |
 
 The base game's heads:
 
@@ -233,6 +234,14 @@ The base game's heads:
 | copper | 0.85 | 1 | 420 |
 | gold | 1.3 | 1 | 170 |
 | iron | 1 | 2 | 540 |
+
+And its drill bodies:
+
+| Body | `tool_heating` | `tool_cooling` | Works from cold to overheating |
+|---|---|---|---|
+| iron | 0.22 | 0.8 | 4.5 seconds |
+| gold | 0.18 | 1 | 5.6 seconds |
+| copper | 0.16 | 1.2 | 6.3 seconds |
 
 Each palette is 2 to 8 hex colors, darkest first: `#rrggbb`, or
 `#rrggbbaa` with an alpha, for see-through materials like water. They're
@@ -1503,7 +1512,8 @@ crosshair. Scripts can change what any hit does: see `on_hit` in
 
 A survival player hitting a block that what they're holding can't damage is
 switched to the first tool in their hotbar, from the left, that can, and
-that hit is made with it. It's the same check of kind and level, so a mod's
+that hit is made with it. (One that's [venting](#tools-that-heat-up) is
+picked only if no other can.) It's the same check of kind and level, so a mod's
 tools work with nothing more to say; it doesn't know what scripts do to
 hits. They aren't switched back after, nor while what they hold does
 damage, however slowly. A player can turn it off on the pause menu.
@@ -2055,6 +2065,15 @@ kind:
   whose stat is `tool_durability`.
 - **`wear`**: how much of its durability each hit costs (default 1; it can
   be a fraction).
+- **`steady`**: `true` for a tool held to a block rather than swung, as a
+  drill is, with a short `interval`: the hand shakes instead of swinging,
+  and a hit costs `wear` for its full `damage` and less for doing less (the
+  last of a block), so what a block costs goes by its hardness alone.
+- **`heat`**: it heats up as it works, and overheats (see
+  [below](#tools-that-heat-up)).
+
+A block that needs no tool breaks at a hand's pace whatever's in hand, so a
+short `interval` breaks it no faster.
 
 The stats are the item's too, but it can't set them itself in `stats`.
 Only an item of its own can be a tool, not a block's.
@@ -2083,6 +2102,51 @@ tool: {
   wear: 2.5,
 },
 ```
+
+#### Tools that heat up
+
+`tool.heat` makes a tool that's faster once it's hot, and does nothing for
+a while if it's worked until it overheats:
+
+```json5
+// items/drill.json5: works rock and dirt, its bit's `tool_damage`, a tenth
+// of a second at a time. Its body says how it heats.
+tool: {
+  kind: ["pickaxe", "shovel"],
+  interval: 0.1,
+  steady: true,
+  damage: { base: 0.3, materials: { bit: 1 } },
+  durability: { materials: { bit: 1 } },
+  wear: 0.3,
+  heat: {
+    heating: { materials: { body: 1 }, default: 0.22 },
+    cooling: { materials: { body: 1 }, default: 0.8 },
+    hot: 0.5,
+    speed: 1.9,
+    vent: 2,
+  },
+},
+```
+
+- **`heating`**: how much it heats each second it's doing damage, from 0
+  (cold) to 1. An attribute, whose stat is `tool_heating`.
+- **`cooling`**: how much it cools each second it isn't, starting a tenth
+  of a second after a hit's time is up, so quick clicks heat it as holding
+  does. An attribute, whose stat is `tool_cooling`.
+- **`hot`**: the heat it's faster from (default 0.5).
+- **`speed`**: how many times as often it hits from there (default 1, up
+  to 10). That's all heat changes, so a hot tool finishes a block sooner
+  for the same wear.
+- **`vent`**: at 1 it overheats, with the sound that
+  [`plays: ["overheat"]`](#sounds-1), and does nothing for this many
+  seconds, which leave it cold.
+
+A bar under the crosshair shows how hot it is. Each player keeps the heat
+of each kind of tool they've used (same item, same properties), so one put
+away cools, or vents, as it would in hand; mining switches to one that's
+venting only when no other tool in the hotbar works. Heat isn't saved, and does
+nothing in creative. Scripts read it as `hit.heat` and change it with
+`player:heat_tool` ([scripting.md](scripting.md#hits)).
 
 A worn tool is mended by a hand recipe with `repair` (see
 [Repairing](#repairing)).
@@ -2655,6 +2719,7 @@ listed in `plays`:
 | `eat` | a player eats one of a food |
 | `blocked` | a hit does nothing to a block, from the block (with none, the block's own `hit` plays) |
 | `tool_break` | a tool wears out and breaks in a player's hand |
+| `overheat` | a tool [overheats](#tools-that-heat-up) in a player's hand |
 
 ```json5
 // sounds/click.json5

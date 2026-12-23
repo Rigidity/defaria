@@ -16,8 +16,11 @@
 //!   can't damage a block does nothing to it ([`Blocked`]). A block that
 //!   needs none breaks by hand, or with anything held.
 //! - A survival player whose item can't damage the block they hit switches
-//!   to the first in their hotbar that can ([`tool_slot`]), unless they've
-//!   turned that off (the `switch_tools` setting).
+//!   to the first in their hotbar that can ([`tool_slot`]; one that's
+//!   venting only if no other can), unless they've turned that off (the
+//!   `switch_tools` setting).
+//! - A tool may heat up as it works, hit more often once it's hot, and do
+//!   nothing while it vents, having overheated ([`tool_heat`]).
 //! - Creative players break any block at once, with or without a tool: a
 //!   click breaks the target, and holding on breaks the next every
 //!   [`CREATIVE_REPEAT`].
@@ -29,6 +32,7 @@
 //! [`damage`]: crate::content::ToolStats::damage
 //! [`Chunk::damage_at`]: crate::world::Chunk::damage_at
 //! [`State::tool`]: crate::content::State::tool
+//! [`tool_heat`]: crate::tool_heat
 
 use bevy::prelude::*;
 
@@ -38,6 +42,7 @@ use crate::{
     game_mode::{GameMode, item_for_block},
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, held_item},
     inventory::Inventory,
+    tool_heat::{ToolHeats, pace},
     use_action::Use,
     world::{Damage, Voxels},
 };
@@ -46,7 +51,8 @@ use crate::{
 pub const HIT_INTERVAL: f32 = 0.25;
 
 /// How much hardness a hit takes off a block that needs no tool, whatever
-/// is in hand.
+/// is in hand; less for a hit that takes less time than a hand's
+/// ([`hit_damage`]).
 pub const HAND_DAMAGE: f32 = 0.2;
 
 /// How often holding the button breaks the next block in creative, in
@@ -120,23 +126,46 @@ pub fn hit_rule(
     }
 }
 
+/// How much a hit that takes `seconds` does, by [`hit_rule`]: with a tool
+/// that hits more often than a hand, less of what a hand does to a block
+/// that needs none, so it breaks no faster.
+pub fn hit_damage(
+    content: &Content,
+    state: BlockState,
+    held: Option<ItemState>,
+    seconds: f32,
+) -> Result<f32, Blocked> {
+    let damage = hit_rule(content, state, held)?;
+    Ok(match content.state(state).tool {
+        Some(_) => damage,
+        None => damage * (seconds / HIT_INTERVAL).min(1.0),
+    })
+}
+
 /// The hotbar slot to switch to for a hit on `state`: the first whose item
-/// can damage it, if what's in hand can't ([`hit_rule`]) and any can.
+/// can damage it, if what's in hand can't ([`hit_rule`]) and any can. One
+/// that's venting (by `heats`) hits nothing until it's done, so it's only
+/// switched to if it's all there is.
 pub fn tool_slot(
     content: &Content,
     state: BlockState,
     hotbar: &Hotbar,
     active: ActiveSlot,
     inventory: &Inventory,
+    heats: Option<&ToolHeats>,
 ) -> Option<ActiveSlot> {
-    let works = |slot: &ActiveSlot| {
-        let item = held_item(hotbar, *slot, Some(inventory), GameMode::Survival);
-        hit_rule(content, state, item).is_ok()
-    };
+    let item = |slot| held_item(hotbar, slot, Some(inventory), GameMode::Survival);
+    let works = |slot: &ActiveSlot| hit_rule(content, state, item(*slot)).is_ok();
     if works(&active) {
         return None;
     }
-    (0..HOTBAR_SLOTS).map(ActiveSlot).find(works)
+    let ready = |slot: &ActiveSlot| pace(content, item(*slot), heats, false).is_some();
+    let mut slots = (0..HOTBAR_SLOTS).map(ActiveSlot).filter(works);
+    let first = slots.next()?;
+    Some(match ready(&first) {
+        true => first,
+        false => slots.find(ready).unwrap_or(first),
+    })
 }
 
 /// How much a hit on `state` that does any damage wears what's in hand
@@ -151,6 +180,28 @@ pub fn hit_wear(content: &Content, state: BlockState, held: Option<ItemState>) -
     (held.and_then(|item| content.tool(item)))
         .filter(|tool| tool.is(&needs.kind))
         .map_or(0, |tool| tool.wear)
+}
+
+/// What a hit made with `held` that took `share` off a block of `hardness`
+/// wears it: `wear`, or, for a tool held to the block
+/// ([`ToolStats::steady`](crate::content::ToolStats::steady)), as much of
+/// that as it did of the tool's own damage. So the beat that finishes a
+/// block costs only what was left to do, and a block costs the same
+/// however it's drilled.
+pub fn wear_for(
+    content: &Content,
+    held: Option<ItemState>,
+    wear: u32,
+    share: u16,
+    hardness: f32,
+) -> u32 {
+    let steady = (held.and_then(|item| content.tool(item)))
+        .filter(|tool| tool.steady && tool.damage > 0.0 && wear > 0);
+    let Some(tool) = steady else {
+        return wear;
+    };
+    let dealt = f32::from(share) / f32::from(FULL_DAMAGE) * hardness;
+    ((wear as f32 * dealt / tool.damage).round() as u32).max(1)
 }
 
 /// What a player's hits land on: a block, or the half of two under the
@@ -288,6 +339,13 @@ impl Mining {
         strikes
     }
 
+    /// What's in hand made no hit, venting (see `tool_heat`): the next may
+    /// land once it can. Clicks meanwhile come to nothing.
+    pub fn waits(&mut self) {
+        self.pressed = false;
+        self.wait = 0.0;
+    }
+
     /// A hit landed: the next may in `interval` seconds.
     pub fn struck(&mut self, interval: f32) {
         self.pressed = false;
@@ -397,6 +455,48 @@ mod tests {
         let wear = |held| hit_wear(content, block("stone"), held);
         assert_eq!(wear(Some(tool("pickaxe", "iron"))), WEAR_PER_USE);
         assert_eq!((wear(Some(tool("axe", "iron"))), wear(None)), (0, 0));
+    }
+
+    /// A tool that hits more often than a hand breaks what needs none no
+    /// faster than one: by as much less a hit.
+    #[test]
+    fn quick_tools_break_weak_things_at_a_hands_pace() {
+        let content = quick();
+        let quick = content.default_item("test:quick").unwrap();
+        let leaves = content.default_state("fixture:leaves").unwrap();
+        let hand = HAND_DAMAGE / HIT_INTERVAL;
+        // As often as it hits, and hot.
+        let interval = interval(&content, Some(quick), false);
+        for seconds in [interval, interval / 2.0] {
+            let pace = hit_damage(&content, leaves, Some(quick), seconds).unwrap() / seconds;
+            assert!((pace - hand).abs() < 1e-5, "{pace}");
+        }
+        // One slower than a hand does what a hand does.
+        assert_eq!(hit_damage(&content, leaves, None, 1.0), Ok(HAND_DAMAGE));
+    }
+
+    /// A tool held to a block, a tenth of a second a hit.
+    fn quick() -> Content {
+        crate::testing::test_content(&[(
+            "items/quick.json5",
+            r#"{ texture: "fixture:moss", unique: true, tool: { kind: "pickaxe", damage: 0.3,
+                 interval: 0.1, durability: 100, wear: 0.5, steady: true } }"#,
+        )])
+    }
+
+    /// What a hit of a tool held to the block costs goes by the damage it
+    /// does; any other's costs what it costs.
+    #[test]
+    fn a_steady_tool_wears_by_the_damage_it_does() {
+        let content = quick();
+        let quick = content.default_item("test:quick");
+        let cost =
+            |held, wear, dealt: f32| wear_for(&content, held, wear, damage_share(dealt, 3.0), 3.0);
+        assert_eq!(cost(quick, 500, 0.3), 500);
+        assert_eq!(cost(quick, 500, 0.15), 250);
+        assert_eq!(cost(quick, 500, 0.6), 1000);
+        assert_eq!(cost(quick, 0, 0.3), 0);
+        assert_eq!(cost(Some(tool("pickaxe", "iron")), 1000, 0.1), 1000);
     }
 
     /// As many hits as a block's hardness takes, never one more from

@@ -21,6 +21,7 @@ use crate::{
     block_entity::BlockEntities,
     mining::SwitchTools,
     streaming::{ChunkLoader, ChunkUnloaded, Chunks, loader_chunk},
+    tool_heat::ToolHeated,
 };
 use defaria_core::{
     content::Content,
@@ -52,6 +53,7 @@ impl Plugin for ServerNetPlugin {
         app.register_type::<PlayerId>()
             .add_message::<BlockEffect>()
             .add_message::<HitBlocked>()
+            .add_message::<ToolHeated>()
             .add_message::<ParticlesAt>()
             .add_message::<SoundAt>()
             .init_resource::<Incoming>()
@@ -96,12 +98,13 @@ impl Plugin for ServerNetPlugin {
                     replication::send_entities,
                     send_machine_contents,
                     send_status,
-                    send_blocked_hits,
+                    (send_blocked_hits, send_tool_heat).chain(),
                     send_block_effects,
                     send_sounds,
                     send_particles,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(SendSystems),
             );
     }
 }
@@ -109,6 +112,10 @@ impl Plugin for ServerNetPlugin {
 /// Where what clients sent is applied, in `PreUpdate`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ReceiveSystems;
+
+/// Where clients are sent what happened, in `Last`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SendSystems;
 
 /// Whether the game pauses while every player is paused: a server in the
 /// game's own process, for single player, does; a dedicated one doesn't.
@@ -926,6 +933,15 @@ fn send_blocked_hits(mut hits: MessageReader<HitBlocked>, mut connections: Query
     {
         if let Ok(mut connection) = connections.get_mut(player) {
             connection.send(ServerMessage::HitBlocked { pos, state, why });
+        }
+    }
+}
+
+/// Tells each player how hot the tool they worked with is.
+fn send_tool_heat(mut heated: MessageReader<ToolHeated>, mut connections: Query<&mut Connection>) {
+    for heated in heated.read() {
+        if let Ok(mut connection) = connections.get_mut(heated.player) {
+            connection.send(ServerMessage::ToolHeat(heated.heat));
         }
     }
 }

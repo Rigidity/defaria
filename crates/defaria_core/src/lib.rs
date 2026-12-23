@@ -51,6 +51,7 @@ pub mod stats;
 pub mod streaming;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+pub mod tool_heat;
 pub mod use_action;
 pub mod weather;
 pub mod world;

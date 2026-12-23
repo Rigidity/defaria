@@ -24,7 +24,8 @@ use crate::{
     server::{Connection, Joining, ReceiveSystems, movement::PlayerInputs, replication::Interest},
 };
 use defaria_core::{
-    content::Content, identity::PlayerId, net::ServerMessage, save::WorldFolder, world::ChunkCoord,
+    content::Content, identity::PlayerId, net::ServerMessage, save::WorldFolder,
+    tool_heat::ToolHeats, world::ChunkCoord,
 };
 
 pub struct PlanetPlugin;
@@ -76,12 +77,14 @@ pub struct SaveEverywhere(pub bool);
 
 /// What a client asked one planet's server that it won't ask the next:
 /// the levels of distant land it wants, whether mining switches its tools,
-/// and which of its changes to its hotbar were taken.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// and which of its changes to its hotbar were taken. And how hot the
+/// player's tools are, which it goes on counting.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Arrival {
     pub far_levels: u8,
     pub switch_tools: SwitchTools,
     pub hand: u32,
+    pub heats: ToolHeats,
 }
 
 /// The players arriving from another planet, by id, with what their
@@ -137,7 +140,9 @@ fn arrive(
             continue;
         };
         connection.hand = arrival.hand;
-        commands.entity(entity).insert(arrival.switch_tools);
+        commands
+            .entity(entity)
+            .insert((arrival.switch_tools, arrival.heats));
         match far {
             Some(mut far) => *far = FarLand::asking(arrival.far_levels),
             None => {
@@ -178,6 +183,7 @@ fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departure> 
         far_levels: entity.get::<FarLand>().map_or(0, FarLand::asked),
         switch_tools: entity.get().copied().unwrap_or_default(),
         hand: entity.get::<Connection>()?.hand,
+        heats: entity.get().cloned().unwrap_or_default(),
     };
     // What the client has of this planet goes: the chunks on the world's
     // stream, the rest on the other, each after what came before it.

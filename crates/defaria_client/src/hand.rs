@@ -16,7 +16,9 @@
 //!
 //! Mining swings it, once a hit: over and over while the button's held,
 //! and once a click, each swing as long as the time between hits
-//! (`mining::interval`). Using (right click) swings it once. The rest pose and the swing are
+//! (`tool_heat::pace`). A tool held to the block (`ToolStats::steady`, a
+//! drill) shakes there instead, harder the hotter it is, and one that
+//! heats up glows. Using (right click) swings it once. The rest pose and the swing are
 //! [`POSE`]'s, to retune together.
 
 pub mod mesh;
@@ -35,8 +37,9 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar, held_item, item_light},
     inventory::Inventory,
     light::{ChunkLight, Light, SKY, SkyLight},
-    mining::{Mining, interval},
+    mining::Mining,
     player::LocalPlayer,
+    tool_heat::{ToolHeats, pace},
     use_action::HoldingUse,
     world::{ChunkCoord, ChunkMap},
 };
@@ -72,7 +75,21 @@ pub struct HandPose {
     pub swing_reach: Vec3,
     pub swing_tip: f32,
     pub swing_twist: f32,
+    /// Where a tool held to the block is, from rest, and how far it's
+    /// tipped forward, in radians.
+    pub steady_reach: Vec3,
+    pub steady_tip: f32,
+    /// How far it shakes each way at its hottest; cold, [`COLD_SHAKE`] of
+    /// that.
+    pub shake: f32,
 }
+
+/// How hard a cold tool shakes, of how hard one at its hottest does.
+const COLD_SHAKE: f32 = 0.4;
+
+/// What a tool at its hottest glows, and how much of its colour that is.
+const GLOW: Color = Color::srgb(1.0, 0.25, 0.05);
+const GLOW_SHARE: f32 = 0.75;
 
 /// The furthest any of the hand may reach from the eyes, in blocks:
 /// less than the body's least room around them, above the eyes when it
@@ -94,6 +111,9 @@ pub const POSE: HandPose = HandPose {
     swing_reach: Vec3::new(-0.015, 0.0075, -0.0175),
     swing_tip: 0.65,
     swing_twist: 0.3,
+    steady_reach: Vec3::new(0.0, 0.002, -0.014),
+    steady_tip: 0.04,
+    shake: 0.0022,
 };
 
 /// The colour of the placeholder arm, before the light tints it.
@@ -148,6 +168,10 @@ pub struct Swing {
     /// Whether the use button was held last frame, to swing as it's
     /// pressed.
     pub using: bool,
+    /// Seconds a tool held to the block still shakes for, unless it hits
+    /// again, and how hot it is.
+    pub shaking: f32,
+    pub heat: f32,
 }
 
 /// Gives the local player's view a hand, as the view is made.
@@ -229,6 +253,19 @@ pub fn swung(t: f32) -> Transform {
     }
 }
 
+/// The hand holding a tool as hot as `heat` to the block, `now` seconds
+/// in: shaking.
+pub fn held_to_it(heat: f32, now: f32) -> Transform {
+    let rest = rest_transform();
+    let jolt = Vec3::new((now * 97.0).sin(), (now * 83.0).cos(), (now * 131.0).sin());
+    let shake = POSE.shake * (COLD_SHAKE + (1.0 - COLD_SHAKE) * heat);
+    Transform {
+        translation: rest.translation + POSE.steady_reach + jolt * shake,
+        rotation: rest.rotation * Quat::from_rotation_x(-POSE.steady_tip),
+        ..rest
+    }
+}
+
 /// Swings the hand in time with the local player's hits (counted here as
 /// the server counts them, [`Mining`]), and when it presses the use
 /// button, if it isn't swinging already.
@@ -242,29 +279,50 @@ fn start_swings(
             Option<(&Hotbar, &ActiveSlot)>,
             Option<&Inventory>,
             Option<&GameMode>,
+            Option<&ToolHeats>,
         ),
         With<LocalPlayer>,
     >,
     mut hands: Query<(&mut Swing, &mut Transform), With<Hand>>,
 ) {
-    let Some((mut mining, using, hotbar, inventory, mode)) = players.iter_mut().next() else {
+    let Some((mut mining, using, hotbar, inventory, mode, heats)) = players.iter_mut().next()
+    else {
         return;
     };
     let creative = mode.is_some_and(|mode| mode.is_creative());
     let mut now = *mining;
-    let hit = now.strikes(time.delta_secs(), creative).then(|| {
+    let mut hit = None;
+    let mut shakes = None;
+    if now.strikes(time.delta_secs(), creative) {
         let mode = mode.copied().unwrap_or_default();
         let item = hotbar.and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, mode));
-        let seconds = interval(&content, item, creative);
-        now.struck(seconds);
-        // What's gone of the wait already, past the last one's end.
-        (seconds, (seconds - now.wait).max(0.0))
-    });
+        let steady = (item.and_then(|item| content.tool(item))).is_some_and(|tool| tool.steady);
+        match pace(&content, item, heats, creative) {
+            None => now.waits(),
+            Some(pace) => {
+                now.struck(pace.seconds);
+                if steady {
+                    shakes = Some(pace);
+                } else {
+                    // What's gone of the wait already, past the last one's
+                    // end.
+                    hit = Some((pace.seconds, (pace.seconds - now.wait).max(0.0)));
+                }
+            }
+        }
+    }
     mining.set_if_neq(now);
     let using = using.is_some_and(|using| using.0);
     for (mut swing, mut transform) in &mut hands {
         let pressed = using && !swing.using;
         swing.using = using;
+        if let Some(pace) = shakes {
+            // Until the next, and a little more, so it goes on through.
+            (swing.shaking, swing.heat) = (pace.seconds + 0.05, pace.heat);
+            if swing.elapsed.is_none() {
+                *transform = held_to_it(swing.heat, time.elapsed_secs());
+            }
+        }
         let used = (pressed && swing.elapsed.is_none()).then_some((POSE.swing_seconds, 0.0));
         let Some((seconds, elapsed)) = hit.or(used) else {
             continue;
@@ -275,10 +333,18 @@ fn start_swings(
     }
 }
 
-/// Moves each swing on, and puts the hand where it is in it.
+/// Moves each swing on, and puts the hand where it is in it, or holds it
+/// to the block.
 fn swing(time: Res<Time>, mut hands: Query<(&mut Swing, &mut Transform), With<Hand>>) {
     for (mut swing, mut transform) in &mut hands {
         let Some(elapsed) = swing.elapsed else {
+            if swing.shaking > 0.0 {
+                swing.shaking -= time.delta_secs();
+                *transform = match swing.shaking > 0.0 {
+                    true => held_to_it(swing.heat, time.elapsed_secs()),
+                    false => rest_transform(),
+                };
+            }
             continue;
         };
         let elapsed = elapsed + time.delta_secs();
@@ -376,14 +442,20 @@ fn hold_the_item(
 
 /// Tints the hand by the light at the eyes: the brighter of the sky's
 /// (coloured by the time of day) and the blocks', per channel, and at
-/// least what the item in hand gives off.
+/// least what the item in hand gives off. A tool that's hot glows.
 fn light_the_hand(
     content: Res<Content>,
     sky: Option<Res<SkyLight>>,
     map: Option<Res<ChunkMap>>,
     chunks: Query<&ChunkLight>,
     players: Query<
-        (&Hotbar, &ActiveSlot, Option<&Inventory>, Option<&GameMode>),
+        (
+            &Hotbar,
+            &ActiveSlot,
+            Option<&Inventory>,
+            Option<&GameMode>,
+            Option<&ToolHeats>,
+        ),
         With<LocalPlayer>,
     >,
     views: Query<&GlobalTransform, With<EyeView>>,
@@ -402,7 +474,11 @@ fn light_the_hand(
         .get(coord)
         .and_then(|chunk| chunks.get(chunk).ok())
         .map_or(Light::new(15, [0; 3]), |light| light.at(local));
-    if let Some((hotbar, active, inventory, mode)) = players.iter().next() {
+    let mut heat = 0.0;
+    if let Some((hotbar, active, inventory, mode, heats)) = players.iter().next() {
+        if let (Some(heats), Some(item)) = (heats, hotbar.item(*active)) {
+            heat = heats.of(item).heat;
+        }
         let held = item_light(
             &content,
             hotbar,
@@ -419,6 +495,7 @@ fn light_the_hand(
     }
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
     let lit = lit_color(sky, light);
+    let glowing = lit.mix(&GLOW, heat * heat * GLOW_SHARE);
     for hand in &hands {
         if let Some(mut material) = hand.arm.as_ref().and_then(|m| materials.get_mut(m)) {
             let (arm, lit) = (ARM_COLOR.to_linear(), lit.to_linear());
@@ -433,9 +510,9 @@ fn light_the_hand(
             }
         }
         if let Some(mut material) = hand.held.as_ref().and_then(|m| materials.get_mut(m))
-            && material.base_color != lit
+            && material.base_color != glowing
         {
-            material.base_color = lit;
+            material.base_color = glowing;
         }
     }
 }
@@ -600,6 +677,59 @@ mod tests {
         assert_eq!(swing(&mut app).elapsed, None, "held, not pressed again");
     }
 
+    /// A tool held to the block shakes there while it's at it, with no
+    /// swing, and comes back to rest; not while it vents.
+    #[test]
+    fn a_steady_tool_shakes_instead() {
+        use defaria_core::{testing::test_content, tool_heat::ToolHeats};
+        let (mut app, player) = app();
+        let content = test_content(&[(
+            "items/borer.json5",
+            r#"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 0.1, interval: 0.1,
+                 steady: true, heat: { heating: 0.2, cooling: 1, vent: 1 } } }"#,
+        )]);
+        let borer = content.default_item("test:borer").unwrap();
+        let mut inventory = Inventory::new();
+        inventory.add(&content, defaria_core::inventory::ItemStack::one(borer));
+        let mut hotbar = Hotbar::default();
+        hotbar.assign(0, Some(borer));
+        app.insert_resource(content.clone());
+        app.world_mut().entity_mut(player).insert((
+            GameMode::Survival,
+            inventory,
+            hotbar,
+            ToolHeats::default(),
+        ));
+        let at_rest = |app: &mut App| {
+            assert_eq!(swing(app).elapsed, None);
+            let mut hands = app.world_mut().query_filtered::<&Transform, With<Hand>>();
+            *hands.single(app.world()).unwrap() == rest_transform()
+        };
+        let hold = |app: &mut App, holding| {
+            let mut mining = app.world_mut().get_mut::<Mining>(player).unwrap();
+            mining.hold(holding);
+        };
+        hold(&mut app, true);
+        for _ in 0..10 {
+            app.update();
+            assert!(!at_rest(&mut app));
+        }
+        let mut heats = app.world_mut().get_mut::<ToolHeats>(player).unwrap();
+        heats.add(&content, borer, 1.0);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(at_rest(&mut app), "venting");
+        *app.world_mut().get_mut::<ToolHeats>(player).unwrap() = ToolHeats::default();
+        app.update();
+        assert!(!at_rest(&mut app));
+        hold(&mut app, false);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(at_rest(&mut app), "let go");
+    }
+
     /// Every corner of the arm and of what the hand holds stays within
     /// [`MAX_REACH`] of the eyes all through a swing, and that's inside
     /// the body standing and swimming flat.
@@ -632,8 +762,9 @@ mod tests {
             (posed(POSE.item_offset, POSE.item_turn), Vec3::ONE),
         ];
         let mut furthest: f32 = 0.0;
-        for step in 0..=100 {
-            let hand = swung(step as f32 / 100.0);
+        let swings = (0..=100).map(|step| swung(step as f32 / 100.0));
+        let shakes = (0..=100).map(|step| held_to_it(1.0, step as f32 / 60.0));
+        for hand in swings.chain(shakes) {
             for (part, size) in parts {
                 for corner in corners(size) {
                     let at = hand.transform_point(part.transform_point(corner));

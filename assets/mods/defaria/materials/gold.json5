@@ -11,6 +11,7 @@
   weight: 4,
   // Placeholder numbers, from the test mods' gold, for what's made of it.
   // As a tool head, placeholder numbers: fast but soft.
-  stats: { conductivity: 0.7, throughput: 1.5, max_temperature: 1337, tool_damage: 1.3, tool_level: 1, tool_durability: 170 },
+  // As a drill's body, how quickly it heats and cools.
+  stats: { conductivity: 0.7, throughput: 1.5, max_temperature: 1337, tool_damage: 1.3, tool_level: 1, tool_durability: 170, tool_heating: 0.18, tool_cooling: 1 },
   sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
 }

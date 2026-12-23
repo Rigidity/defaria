@@ -12,6 +12,7 @@ use defaria_core::{
     save::{DataFolder, WorldFolder},
     streaming::StreamingSettings,
     testing::temp_folder,
+    tool_heat::{ToolHeat, ToolHeats},
     world::{Damage, Voxels},
 };
 
@@ -189,4 +190,75 @@ fn the_client_and_server_agree_on_the_tool_switched_to() {
         .switch_tools = false;
     game.run(0, "wait 2\nhold MouseLeft 1\nwait 20");
     assert_eq!(slots(&mut game), (0, 0));
+}
+
+/// Each client knows how hot its own drill is, as the server does, however
+/// late it hears: while it drills, as it cools, and once it's overheated.
+#[test]
+fn the_client_and_server_agree_on_a_drills_heat() {
+    let late = Conditions {
+        delay: 4,
+        ..default()
+    };
+    let mut game = test_multiplayer_over(2, late);
+    game.settle();
+    let content = fixture();
+    let drill = content.default_item("fixture:drill").unwrap();
+    let top = IVec3::new(64, 100, 88);
+    let server = game.server.world_mut();
+    server
+        .run_system_once(move |mut voxels: Voxels| {
+            for down in 0..60 {
+                let rock = if down % 20 < 10 { "stone" } else { "soil" };
+                voxels.set(top - IVec3::Y * down, block(rock));
+            }
+        })
+        .unwrap();
+    let mut players = server.query::<(&mut Inventory, &mut Hotbar, &mut GameMode)>();
+    for (mut inventory, mut hotbar, mut mode) in players.iter_mut(server) {
+        inventory.add(content, ItemStack::one(drill));
+        hotbar.assign(0, Some(drill));
+        *mode = GameMode::Survival;
+    }
+    // The first client's drill, there and on the server, and the other's.
+    let heats = |game: &mut Multiplayer| -> [ToolHeat; 3] {
+        let on = |app: &mut App| -> Vec<ToolHeat> {
+            let mut heats = app.world_mut().query::<&ToolHeats>();
+            heats
+                .iter(app.world())
+                .map(|heats| heats.of(drill))
+                .collect()
+        };
+        let mut server = on(&mut game.server);
+        server.sort_by(|a, b| b.heat.total_cmp(&a.heat));
+        [
+            server[0],
+            on(&mut game.clients[0])[0],
+            on(&mut game.clients[1])[0],
+        ]
+    };
+    let close = |[server, client, other]: [ToolHeat; 3]| {
+        // A message is a few frames on its way.
+        assert!(
+            (server.heat - client.heat).abs() < 0.12,
+            "{server:?} {client:?}"
+        );
+        assert_eq!(server.venting > 0.0, client.venting > 0.0);
+        assert_eq!(other.heat, 0.0);
+        server
+    };
+    game.run(
+        0,
+        "camera 64.5 102.56 88.5 0 -90\nwait 30\nhold MouseLeft 1\nwait 30",
+    );
+    game.run(0, "hold MouseLeft 120");
+    let hot = close(heats(&mut game));
+    assert!(hot.heat > 0.3, "{hot:?}");
+    game.run(0, "wait 30");
+    assert!(close(heats(&mut game)).heat < hot.heat);
+    game.run(0, "hold MouseLeft 270");
+    let vents = close(heats(&mut game));
+    assert!(vents.venting > 0.0, "{vents:?}");
+    game.run(0, "wait 150");
+    assert_eq!(close(heats(&mut game)).heat, 0.0);
 }

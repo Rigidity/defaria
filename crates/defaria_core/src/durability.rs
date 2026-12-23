@@ -277,6 +277,13 @@ mod tests {
             errors.contains("`tool.durability` is for unique items"),
             "{errors}"
         );
+        // And its heat's numbers are checked.
+        let hot = tool(true).replace(
+            "durability: 10",
+            "durability: 10, heat: { heating: 1, cooling: 1, speed: 0.5, vent: 1 }",
+        );
+        let errors = load(hot).errors.join("\n");
+        assert!(errors.contains("`tool.heat.speed` of 0.5"), "{errors}");
         let content = load(tool(true));
         assert!(content.errors.is_empty(), "{:?}", content.errors);
         assert_eq!(

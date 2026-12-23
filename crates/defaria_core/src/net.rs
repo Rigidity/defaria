@@ -216,6 +216,9 @@ pub enum ServerMessage {
         state: BlockState,
         why: crate::mining::Blocked,
     },
+    /// One of the player's tools is as hot as this now, having worked (see
+    /// `tool_heat`).
+    ToolHeat(crate::tool_heat::ToolHeat),
     /// Something happened to a block in the client's range, to be shown
     /// (see `effect`).
     BlockEffect(crate::effect::BlockEffect),
@@ -907,6 +910,12 @@ mod tests {
                 state: block("stone"),
                 why: crate::mining::Blocked::Level,
             },
+            ServerMessage::ToolHeat(crate::tool_heat::ToolHeat {
+                item: crate::content::ItemState(3),
+                heat: 0.5,
+                venting: 0.0,
+                working: 0.1,
+            }),
             ServerMessage::Settled(Some(IVec3::new(1, -2, 3))),
             ServerMessage::OpenScreen {
                 pos: IVec3::new(9, 8, 7),

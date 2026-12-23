@@ -611,6 +611,32 @@ pub struct Tool {
     pub interval: f32,
     /// What each hit that does damage wears it by.
     pub wear: f32,
+    /// Whether it's held to a block rather than swung.
+    pub steady: bool,
+    /// If it heats up, how it works hot; how fast it does is its states'
+    /// stats [`TOOL_HEATING`] and [`TOOL_COOLING`].
+    pub heat: Option<ToolHeating>,
+}
+
+/// How a tool that heats up works hot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToolHeating {
+    pub hot: f32,
+    pub speed: f32,
+    pub vent: f32,
+}
+
+/// An item's state as a tool that heats up (see `tool_heat`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeatStats {
+    /// How much it heats each second it works, and cools each it doesn't.
+    pub heating: f32,
+    pub cooling: f32,
+    /// The heat it hits `speed` times as often from.
+    pub hot: f32,
+    pub speed: f32,
+    /// Seconds it vents for once it overheats.
+    pub vent: f32,
 }
 
 /// An item's state as a tool.
@@ -628,6 +654,11 @@ pub struct ToolStats<'a> {
     pub durability: Option<u32>,
     /// What each hit that does damage wears it by, in the same.
     pub wear: u32,
+    /// Whether it's held to a block rather than swung: the hand shakes, and
+    /// a hit that does less than `damage` wears it that much less.
+    pub steady: bool,
+    /// Set if it heats up as it works.
+    pub heat: Option<HeatStats>,
 }
 
 impl ToolStats<'_> {
@@ -655,6 +686,9 @@ pub struct Mends {
 pub const TOOL_DAMAGE: &str = "tool_damage";
 pub const TOOL_LEVEL: &str = "tool_level";
 pub const TOOL_DURABILITY: &str = "tool_durability";
+/// And its `heat`'s `heating` and `cooling`.
+pub const TOOL_HEATING: &str = "tool_heating";
+pub const TOOL_COOLING: &str = "tool_cooling";
 
 impl Block {
     /// Whether each voxel of the block has a block entity: if it asks
@@ -1495,6 +1529,14 @@ impl Content {
                 .get(TOOL_DURABILITY)
                 .map(|&uses| wear_units(uses).max(1)),
             wear: wear_units(tool.wear),
+            steady: tool.steady,
+            heat: tool.heat.map(|ToolHeating { hot, speed, vent }| HeatStats {
+                heating: stats.get(TOOL_HEATING).copied().unwrap_or(0.0),
+                cooling: stats.get(TOOL_COOLING).copied().unwrap_or(0.0),
+                hot,
+                speed,
+                vent,
+            }),
         })
     }
 
@@ -2168,6 +2210,50 @@ mod tests {
             pickaxe.texture,
             content.texture("fixture:pickaxe(handle=fixture:oak,head=fixture:iron)")
         );
+    }
+
+    /// The base game's drill does a pickaxe's and a shovel's work: slower
+    /// than its bit's pickaxe cold, faster hot, and lasting longer. Every
+    /// pair of metals can be made.
+    #[test]
+    fn the_base_games_drill() {
+        let content = Content::load(MODS_DIR);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let item = |id: &str, values: &[(&str, &str)]| {
+            let item = content.item(id).unwrap().state(values).unwrap();
+            (item, content.tool(item).unwrap())
+        };
+        let metals: Vec<&str> = (content.materials.iter())
+            .filter(|(_, material)| material.has_tag("metal"))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        assert!(metals.len() >= 3);
+        let stone = content.state(content.default_state("defaria:stone").unwrap());
+        for &bit in &metals {
+            let (_, pickaxe) = item("defaria:pickaxe", &[("head", bit)]);
+            for &body in &metals {
+                let (state, drill) = item("defaria:drill", &[("bit", bit), ("body", body)]);
+                assert!(drill.is("pickaxe") && drill.is("shovel") && !drill.is("axe"));
+                assert_eq!(drill.level, pickaxe.level);
+                // Slower than its bit's pickaxe cold, faster hot.
+                let heat = drill.heat.unwrap();
+                let speed = drill.damage / drill.interval / (pickaxe.damage / pickaxe.interval);
+                assert!((0.6..1.0).contains(&speed), "{bit}: {speed}");
+                assert!((1.2..1.8).contains(&(speed * heat.speed)), "{bit}: {speed}");
+                // Seconds from cold to overheated.
+                let hot = 1.0 / heat.heating;
+                assert!((3.0..10.0).contains(&hot), "{body}: {hot}");
+                // It outlasts the pickaxe, on stone.
+                let hits = |tool: &ToolStats| (stone.hardness / tool.damage).ceil();
+                let of_drill = drill.wear as f32 * stone.hardness / drill.damage;
+                let of_pickaxe = pickaxe.wear as f32 * hits(&pickaxe);
+                assert!(of_drill < of_pickaxe, "{bit}: {of_drill} {of_pickaxe}");
+                // It's made by hand, and mended with its bit's metal.
+                let made = (content.recipes.iter())
+                    .any(|recipe| recipe.item_outputs().any(|out| out.item == state));
+                assert!(made, "{bit} {body}");
+            }
+        }
     }
 
     /// Pickaxes, axes, shovels and knives take a rock head as well as a

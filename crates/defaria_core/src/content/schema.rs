@@ -218,6 +218,8 @@ pub enum GameSound {
     ToolBreak,
     /// A player hitting a block that what's in their hand can't damage.
     Blocked,
+    /// A tool overheating in a player's hand.
+    Overheat,
 }
 
 fn full_volume() -> f32 {
@@ -3159,6 +3161,41 @@ pub struct ItemToolDef {
     /// Default 1.
     #[serde(default = "default_one")]
     pub wear: f32,
+    /// Whether it works by being held to a block rather than swung, as a
+    /// drill does: the hand shakes instead of swinging, and a hit that does
+    /// less than its `damage` (the last of a block) costs that much less
+    /// `wear`, so what it costs goes by the damage it does. Give it a short
+    /// `interval`.
+    #[serde(default)]
+    pub steady: bool,
+    /// Set for a tool that heats up as it works, and overheats.
+    #[serde(default)]
+    pub heat: Option<ToolHeatDef>,
+}
+
+/// A tool's `heat`: from 0, cold, to 1, where it overheats and does
+/// nothing until it has vented, which leaves it cold.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ToolHeatDef {
+    /// How much it heats each second it works: an attribute, whose
+    /// materials' stat is `tool_heating`.
+    pub heating: Attribute,
+    /// How much it cools each second it doesn't: an attribute, whose
+    /// materials' stat is `tool_cooling`.
+    pub cooling: Attribute,
+    /// The heat it works faster from, 0 to 1. Default 0.5.
+    #[serde(default = "default_hot")]
+    pub hot: f32,
+    /// How many times as often it hits from there, 1 to 10. Default 1.
+    #[serde(default = "default_one")]
+    pub speed: f32,
+    /// Seconds it vents for once it overheats, 0.1 to 60.
+    pub vent: f32,
+}
+
+fn default_hot() -> f32 {
+    0.5
 }
 
 fn default_interval() -> f32 {
