@@ -8,7 +8,8 @@
 use super::{
     BlockState, Content, block_state, matcher,
     schema::{
-        CrownDef, FeatureDef, PoolDef, RockDef, RockFormDef, StateDef, TopDef, TreeDef, VeinDef,
+        CrownDef, FeatureDef, FellingDef, PoolDef, RockDef, RockFormDef, StateDef, TopDef, TreeDef,
+        VeinDef,
     },
 };
 
@@ -124,11 +125,21 @@ pub struct Tree {
     pub id: String,
     pub log: BlockState,
     pub leaves: BlockState,
-    pub fell_with: String,
-    pub felling_cost: f32,
+    /// How its whole stem is cut at once, if it can be.
+    pub felling: Option<Felling>,
+    /// Ticks until its last unsupported leaves fall; zero keeps them.
     pub leaf_decay: u32,
     /// At least one.
     pub forms: Vec<TreeForm>,
+}
+
+/// How a tree's whole stem is cut at once: the kind of tool that does it,
+/// and the extra hardness of each log beyond the first, as a fraction of
+/// one's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Felling {
+    pub tool: String,
+    pub cost: f32,
 }
 
 impl Tree {
@@ -376,23 +387,25 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
             })
         })
         .collect::<Result<_, String>>()?;
-    if !def.fell_with.is_empty() {
-        super::check_name(&def.fell_with).map_err(|e| format!("`fell_with` {e}"))?;
-        if def.fell_with == "hand" {
-            return Err("`fell_with` needs a tool kind or an empty string".into());
-        }
-    }
-    if !def.felling_cost.is_finite() || !(0.0..=1.0).contains(&def.felling_cost) {
-        return Err("`felling_cost` must be between 0 and 1".into());
-    }
+    let felling = def.felling.as_ref().map(bake_felling).transpose()?;
     Ok(Tree {
-        fell_with: def.fell_with.clone(),
-        felling_cost: def.felling_cost,
+        felling,
         leaf_decay: def.leaf_decay,
         id: id.into(),
         log: state("log", &def.log)?,
         leaves: state("leaves", &def.leaves)?,
         forms,
+    })
+}
+
+fn bake_felling(def: &FellingDef) -> Result<Felling, String> {
+    super::bake::check_tool_kind("felling.tool", &def.tool)?;
+    if !(0.0..=1.0).contains(&def.cost) {
+        return Err("`felling.cost` must be between 0 and 1".into());
+    }
+    Ok(Felling {
+        tool: def.tool.clone(),
+        cost: def.cost,
     })
 }
 
@@ -449,25 +462,50 @@ mod tests {
         Content::from_mods(test_mods(&[("features/mine.json5", &text)]))
     }
 
-    #[test]
-    fn felling_needs_a_valid_tool_kind_or_an_empty_string() {
-        for kind in ["hand", "axe "] {
-            let content = with_forms(&format!(
-                r#"[{{trunk:[3,5],crown:{{layers:[]}}}}], fell_with:"{kind}""#
-            ));
-            assert!(content.errors.iter().any(|e| e.contains("`fell_with`")));
-        }
+    /// The errors of a tree with these fields beside its `forms`.
+    fn errors_with(fields: &str) -> Vec<String> {
+        with_forms(&format!("[{{trunk:[3,5],crown:{{layers:[]}}}}], {fields}")).errors
     }
 
     #[test]
-    fn felling_cost_is_a_fraction() {
-        let content = with_forms(r#"[{trunk:[3,5],crown:{layers:[]}}], felling_cost:1.2"#);
-        assert!(
-            content
-                .errors
-                .iter()
-                .any(|error| error.contains("`felling_cost`"))
+    fn felling_needs_a_tool_kind_and_a_cost_that_is_a_fraction() {
+        for (felling, field) in [
+            (r#"tool:"hand",cost:0.3"#, "`felling.tool` can't be `hand`"),
+            (r#"tool:"axe ",cost:0.3"#, "`felling.tool`"),
+            (r#"tool:"",cost:0.3"#, "`felling.tool`"),
+            (r#"tool:"axe",cost:1.2"#, "`felling.cost`"),
+            (r#"tool:"axe",cost:-0.1"#, "`felling.cost`"),
+            (r#"tool:"axe",cost:NaN"#, "`felling.cost`"),
+            (r#"tool:"axe""#, "`cost`"),
+            (r#"cost:0.3"#, "`tool`"),
+        ] {
+            let errors = errors_with(&format!("felling:{{{felling}}}"));
+            assert!(
+                (errors.iter()).any(|e| e.contains("features/mine.json5") && e.contains(field)),
+                "{felling}: {errors:?}"
+            );
+        }
+        assert_eq!(errors_with(r#"felling:{tool:"axe",cost:1}"#), [""; 0]);
+    }
+
+    #[test]
+    fn a_tree_is_only_felled_and_only_decays_if_it_says_so() {
+        let plain = tree(
+            &with_forms("[{trunk:[3,5],crown:{layers:[]}}]"),
+            "test:mine",
         );
+        assert_eq!(plain.felling, None);
+        assert_eq!(plain.leaf_decay, 0);
+    }
+
+    #[test]
+    fn a_tree_says_what_fells_it_and_how_fast_it_decays() {
+        for name in ["oak", "birch", "spruce"] {
+            let tree = tree(fixture(), &format!("fixture:{name}"));
+            let felling = tree.felling.expect("it's felled");
+            assert_eq!((felling.tool.as_str(), felling.cost), ("axe", 0.3));
+            assert_eq!(tree.leaf_decay, 60);
+        }
     }
 
     #[test]

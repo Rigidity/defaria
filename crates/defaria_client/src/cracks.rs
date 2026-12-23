@@ -8,13 +8,13 @@
 //! neighbour covers, as the chunk mesh leaves them out. Its material is one
 //! of the crack images, picked by the damage.
 //!
-//! The crack images are the first mod's that names any (`cracks` in its
-//! `mod.json5`, [`Content::cracks`]), loaded again when the content
-//! changes. They're layer images (the base mod's are
-//! `images/cracks/stage_<n>.png`; see its `SOURCES.md`): transparent where there's
-//! no crack, and multiplied into the block under them where there is, so a
-//! gray level is how much of the block's color is left. They load as linear
-//! values, so level 1 keeps 1/7 of the color and level 5 keeps 5/7.
+//! The crack images are those the world's planet names (`cracks/` in a mod,
+//! [`Content::cracks`]), loaded again when the content changes. They're
+//! layer images (the base mod's are `images/cracks/stage_<n>.png`; see its
+//! `SOURCES.md`): transparent where there's no crack, and multiplied into
+//! the block under them where there is, so a gray level is how much of the
+//! block's color is left. They load as linear values, so level 1 keeps 1/7
+//! of the color and level 5 keeps 5/7.
 
 use std::sync::LazyLock;
 

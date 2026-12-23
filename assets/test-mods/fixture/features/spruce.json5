@@ -4,6 +4,8 @@
   type: "tree",
   log: { block: "log", properties: { wood: "spruce", axis: "y" } },
   leaves: { block: "leaves", properties: { wood: "spruce" } },
+  felling: { tool: "axe", cost: 0.3 },
+  leaf_decay: 60,
   forms: [
     {
       trunk: [7, 10],

@@ -15,6 +15,8 @@ pub mod content_tools;
 pub mod dedicated;
 mod devtools;
 pub mod editor;
+#[cfg(test)]
+mod engine_names;
 pub mod headless;
 pub mod identity;
 pub mod integrated;

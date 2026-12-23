@@ -67,7 +67,7 @@ The state file is the memory of the loop. Reviewers start with fresh context, an
 
 Work on a `rigidity/` branch (lowercase; never `Rigidity/`) created from a freshly fetched `origin/main`, unless you're continuing someone else's PR branch. For a bug fix, write the failing test first, or a scenario that shows the bug if it can only be seen.
 
-Follow `AGENTS.md`: one plugin per feature in its own module under `src/`, registered in `GamePlugin` (`src/lib.rs`, the only line you touch there); `Reflect` with `#[reflect(Component)]` on gameplay components; small single-purpose systems; messages and observers over systems that reach into many unrelated queries.
+Follow `AGENTS.md`: what a mod could decide goes in the schema, then in scripts, and in Rust only as the engine; one plugin per feature in its own module of the crate it belongs to, registered in `ClientPlugin` or `ServerPlugin` (`src/lib.rs`, the only line you touch there); `Reflect` with `#[reflect(Component)]` on gameplay components; small single-purpose systems; messages and observers over systems that reach into many unrelated queries.
 
 Every change needs both kinds of check:
 

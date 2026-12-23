@@ -49,9 +49,10 @@ pub(super) fn plan(
     let Feature::Tree(tree) = content.feature(&stem.feature)? else {
         return None;
     };
+    let felling = tree.felling.as_ref()?;
     let item = hit.item?;
     let aimed = content.state(hit.state);
-    if aimed.block != content.state(tree.log).block || !content.tool(item)?.is(&tree.fell_with) {
+    if aimed.block != content.state(tree.log).block || !content.tool(item)?.is(&felling.tool) {
         return None;
     }
     let available = durability(content, inventory.in_hand(item)?);
@@ -78,7 +79,7 @@ pub(super) fn plan(
     if others.is_empty() || available.is_some_and(|d| total > u64::from(d.left)) {
         return None;
     }
-    let factor = 1.0 + tree.felling_cost * others.len() as f32;
+    let factor = 1.0 + felling.cost * others.len() as f32;
     let share = damage_share(hit.damage, hardness * factor).min(FULL_DAMAGE.div_ceil(2));
     if share == 0 {
         return None;

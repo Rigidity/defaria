@@ -464,7 +464,7 @@ fn bake_tool(def: &ItemToolDef) -> Result<Tool, String> {
         return Err("`tool.kind` lists no kinds".into());
     }
     for kind in &kinds {
-        check_tool_kind(kind)?;
+        check_tool_kind("tool.kind", kind)?;
     }
     if !(MIN_INTERVAL..=MAX_INTERVAL).contains(&def.interval) {
         return Err(format!(

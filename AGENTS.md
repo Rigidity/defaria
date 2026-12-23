@@ -3,6 +3,57 @@
 A Bevy 0.20 game, developed mostly by agents. Rust is pinned in
 `rust-toolchain.toml`.
 
+Codex reads only the first 32 KiB of this file, so "Code layout", which is
+long and for looking things up, stays last. Put rules above it.
+
+## Schema, then script, then engine
+
+Defaria is an engine that plays mods, and the base game is one of them. Put
+each new thing in the first of these that can hold it:
+
+1. **Schema:** a field, or a kind of file, in a mod. Numbers, names, words,
+   colours, sounds and which things a rule applies to are always data.
+2. **Script:** behaviour particular to some content, run when something
+   happens.
+3. **Engine (Rust):** what runs every tick across many things, drawing,
+   networking, storage, and the hooks that schemas and scripts use. It's
+   configured by data and never knows which content it's running.
+
+Before writing Rust for a feature, and when reviewing it, check:
+
+- Could another mod make a second one of these, different in every way a
+  player notices, without changing Rust? If not, what's fixed belongs in
+  data.
+- Does Rust name a block, item, tag, tool kind or stat that a mod defines?
+  A default counts: leave the feature off unless the data asks for it.
+  `src/engine_names.rs` tests for ids, and for bare tags, tool kinds and
+  stats, and lists the engine's own words.
+- Is a gameplay number, or any text or look a player sees, a constant? Put
+  it in the definition it belongs to.
+- Does the engine react to something scripts can't see, or do something they
+  can't ask for? Add the hook or the call with the feature.
+- Is a new format more general than two real cases need? Make it smaller.
+- Does the content editor handle the change? A change to a mod format or the
+  script API isn't done until it does:
+  - Its forms, file list and buttons to add a file come from core's
+    `content/schema.rs` and `content/kind.rs` (`DefKind::ALL`), so new
+    fields and kinds show up by themselves, with a field's doc comment as
+    its help. A type read in several forms doesn't: list its forms and
+    their help in `schema_forms!`. Check that a new field can be added,
+    set, removed and saved, above all in a shape the forms haven't met.
+  - Mark a field that names other files `x-ref` (a map whose keys do,
+    `x-ref-keys`), or the editor can't offer, open or rename what it names.
+  - List a new hook of blocks or items in new scripts' template
+    (`script_template` in `crates/defaria_editor/src/editor.rs`).
+  - Its previews use the client's own `block_texture`, `MeshingPlugin` and
+    voxel material: after changing those, look at one
+    (`scenarios/editor/preview.txt`).
+  - Its tests open, write and check every file of both mods folders, so give
+    a new field or kind a use in the test mods.
+
+If something must stay in Rust for now, say so in `docs/decisions.md`, with
+what should replace it.
+
 ## Commands
 
 | Task | Command |
@@ -387,6 +438,32 @@ built from exactly those, and their own again after
 client must cope with it being replaced between worlds: read it as it
 goes, or rebuild what's cached from it when it changes.
 
+## Conventions
+
+- The game must be playable without function keys (many laptop keyboards
+  need Fn for them): bind gameplay actions to letters, digits and the like
+  (C switches creative and survival, E opens the inventory). F-keys are
+  only for developer tools, such as the widget gallery (F10, dev builds).
+  Gameplay reads its keys and buttons through `input::actions::Actions`
+  (`actions.just_pressed(Action::Inventory)`), never `ButtonInput`
+  directly, so the player can rebind them on the Controls screen
+  (`controls_screen`, from the pause menu; saved in `settings.json5`). A
+  new gameplay key is a new `Action` with its default in
+  `defaria_core::settings::bindings`. Escape and the UI's own keys
+  (Enter, Shift-click, the wheel) aren't actions.
+
+- Breaking changes are fine at this stage: to the mod file formats, the
+  save formats, saved worlds, Rust APIs, anything. Don't add backwards
+  compatibility, migrations, defaults or fallbacks just to keep old files,
+  worlds or code working; change them, and bump a format's version if it
+  has one.
+
+- Derive `Reflect` and add `#[reflect(Component)]` on gameplay components.
+- Keep systems small and give each one a single job. Prefer events, messages
+  and observers over systems that reach into many unrelated queries.
+- Clippy's `type_complexity` and `too_many_arguments` are allowed project-wide,
+  because Bevy queries trip them. Fix every other warning.
+
 ## Code layout
 
 The code is a Cargo workspace of five crates:
@@ -759,8 +836,8 @@ relative path.
   by their ports' roles, capped by the network's weakest wire, makes it
   in generators and uses it up in machines with `use`, and reports each
   network's (`EnergyReport`).
-  `crates/defaria_server/src/network/item.rs` is the item solver: tubes move items instantly
-  between machines' slot groups, round-robin, inputs before stores,
+  `crates/defaria_server/src/network/item.rs` is the item solver: tubes carry items, as
+  entities (`network/item/transit.rs`), between machines' slot groups, round-robin, inputs before stores,
   through port filters, at the slowest tube's rate; and creative
   machines with `emits` (`ItemSource`) keep a slot group full.
 - `crates/defaria_core/src/game_mode.rs`: creative and survival (`GameMode` on the player,
@@ -1083,29 +1160,3 @@ relative path.
   the issues, `split-layers.py` for turning color images into layers (see
   Art), and the ones that write the test mods' conduit models
   (`wire-models.py`, `pipe-models.py`).
-
-## Conventions
-
-- The game must be playable without function keys (many laptop keyboards
-  need Fn for them): bind gameplay actions to letters, digits and the like
-  (C switches creative and survival, E opens the inventory). F-keys are
-  only for developer tools, such as the widget gallery (F10, dev builds).
-  Gameplay reads its keys and buttons through `input::actions::Actions`
-  (`actions.just_pressed(Action::Inventory)`), never `ButtonInput`
-  directly, so the player can rebind them on the Controls screen
-  (`controls_screen`, from the pause menu; saved in `settings.json5`). A
-  new gameplay key is a new `Action` with its default in
-  `defaria_core::settings::bindings`. Escape and the UI's own keys
-  (Enter, Shift-click, the wheel) aren't actions.
-
-- Breaking changes are fine at this stage: to the mod file formats, the
-  save formats, saved worlds, Rust APIs, anything. Don't add backwards
-  compatibility, migrations, defaults or fallbacks just to keep old files,
-  worlds or code working; change them, and bump a format's version if it
-  has one.
-
-- Derive `Reflect` and add `#[reflect(Component)]` on gameplay components.
-- Keep systems small and give each one a single job. Prefer events, messages
-  and observers over systems that reach into many unrelated queries.
-- Clippy's `type_complexity` and `too_many_arguments` are allowed project-wide,
-  because Bevy queries trip them. Fix every other warning.

@@ -1991,7 +1991,7 @@ The base game and the test mods have the same three: `slab` and
   hardness: { materials: { head: 3, handle: 1 } },
   // About a block of its materials, head to handle 1 to 3.
   weight: { base: 1, materials: { head: 1, handle: 3 } },
-  stats: { reach: 4.5 },  // other numbers, by name
+  stats: { fuel: 15 },   // other numbers, by name
   action: "wrench",      // optional: what using it (right click) does
   script: "pickaxe",      // optional: its `on_use` runs when it's used
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
@@ -3400,21 +3400,29 @@ it). The trunk takes the place of leaves in its way.
 
 #### Chopping trees
 
-A `tree` gets whole-stem felling and leaf decay even if it uses custom
-blocks. Both terrain and `world.place_feature` record which parts belong
-to the tree. Ordinary placement never joins a tree. Items and recipes
-see the same blocks either way. These optional fields go beside `forms`.
+A tree can be felled whole, and its leaves can decay once nothing holds
+them, whatever blocks it's made of. It does neither unless it says so,
+with these optional fields beside `forms`:
+
+```json5
+felling: { tool: "axe", cost: 0.3 },
+leaf_decay: 60,
+```
 
 | Field | Default | Meaning |
 |---|---|---|
-| `fell_with` | `"axe"` | Tool kind for whole-stem cuts. Use a valid tool name other than `"hand"`, or `""` to disable. Normal mining rules and hit scripts still apply. |
-| `felling_cost` | `0.30` | Extra fraction of a log's hardness for each other log still on the stem, from 0 to 1. |
-| `leaf_decay` | `60` | World ticks (20 per second) for unsupported leaves to fall. Set to 0 to keep them. |
+| `felling` | not felled | Lets one cut take the whole stem. `tool` is the kind of tool that does it (any but `"hand"`), and `cost` the extra fraction of a log's hardness for each other log still on the stem, from 0 to 1. Both are needed. Normal mining rules and hit scripts still apply. |
+| `leaf_decay` | `0` | World ticks (20 per second) for unsupported leaves to fall. 0 keeps them. |
 
-Chop any trunk log in survival to take all remaining logs, even across a
-gap. Four logs take 1.9 times the hardness of one. A fresh multi-log cut
+Both terrain and `world.place_feature` record which parts belong
+to the tree. Ordinary placement never joins a tree. Items and recipes
+see the same blocks either way.
+
+Chop any trunk log of a tree with `felling` in survival to take all
+remaining logs, even across a gap. At a `cost` of 0.3, four logs take 1.9
+times the hardness of one. A fresh multi-log cut
 takes at least two swings. Sneak to cut one at normal speed. Creative,
-an axe too worn to pay for the remaining stem, or a stem reaching an
+a tool too worn to pay for the remaining stem, or a stem reaching an
 unloaded chunk also cuts just one. Logs go to the player as usual. Extra
 drops that won't fit land on the ground.
 
@@ -3506,7 +3514,7 @@ places them with a `pools` placement in its `features`:
     depth: [50, 150], // optional: under the top of the ground, at most 4096; left out, sunk into the top
     cell: 96,         // the world is split into columns of cells this many blocks across, 16 to 1024
     count: 1,         // pools in each cell, 0 to 16: the whole number in every one, one more in a share of them
-    clearing: 96,     // optional: none within this many blocks of the start (x and z 0), 0 to 4096
+    clearing: 96,     // optional: none within this many blocks of x and z 0 (players start elsewhere), 0 to 4096
   },
 }
 ```
@@ -3573,7 +3581,7 @@ placement in its `features`:
     type: "rocks",
     cell: 64,      // the world is split into columns of cells this many blocks across, 16 to 1024
     count: 1.5,    // formations in each cell, 0 to 16: the whole number in every one, one more in a share of them
-    clearing: 48,  // optional: none within this many blocks of the start (x and z 0), 0 to 4096
+    clearing: 48,  // optional: none within this many blocks of x and z 0 (players start elsewhere), 0 to 4096
   },
 }
 ```
@@ -4076,7 +4084,7 @@ are in use; your own reloaded content waits until you leave.
   voxel falls through its solid bottom, and stands on the slab whichever
   half the slab is.
 - Fluids that don't react don't float on each other (a lighter one
-  spreading over a heavier one), and reactions show no steam.
+  spreading over a heavier one).
 - Models are block-only so far: no bones or animation for entities.
 - Sounds are blocks', a few of the engine's (`plays`), machines'
   running sounds, fluids' flowing, rain and planets' music and ambience:
@@ -4088,8 +4096,6 @@ are in use; your own reloaded content waits until you leave.
   voltages.
 - A pump or outlet reaches only the world in front of it, and a machine
   has at most one pump, one outlet and one gauge.
-- Items don't visibly travel along tubes; they jump from machine to
-  machine.
 - Item ports can't be told apart by priority beyond inputs before stores.
 - A slot's size (64) is the same for every machine.
 - A recipe machine with too little power stops and starts rather than
