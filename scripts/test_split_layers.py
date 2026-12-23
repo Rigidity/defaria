@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Tests scripts/split-layers.py. Run: scripts/test_split_layers.py"""
+import importlib.util
+import struct
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("split_layers", Path(__file__).with_name("split-layers.py"))
+split_layers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(split_layers)
+Problem = split_layers.Problem
+
+CLEAR = (0, 0, 0, 0)
+# A green metal's outline, middle and light, and a wood's outline and light.
+METAL = [(0, 49, 46, 255), (32, 140, 118, 255), (164, 244, 205, 255)]
+WOOD = [(61, 39, 21, 255), (230, 210, 172, 255)]
+
+
+def image(*pixels, height=16):
+    """Clear, but for these pixels from the top left."""
+    rows = [[CLEAR] * 16 for _ in range(height)]
+    rows[0][:len(pixels)] = pixels
+    return rows
+
+
+def grid(first, height=16):
+    return [first.ljust(16, ".")] + ["." * 16] * (height - 1)
+
+
+def settings(**more):
+    return {
+        "source": "tool.png",
+        "layers": {
+            "head": {"key": "h", "colors": ["#a4f4cd", "#208c76", "#00312e"]},
+            "handle": {"key": "w", "colors": ["#e6d2ac", "#3d2715"], "levels": [0, 7]},
+        },
+        **more,
+    }
+
+
+def split(rows, given):
+    """The first row's layers and levels."""
+    keys, levels = split_layers.split(rows, given)
+    return "".join(k or "." for k in keys[0]), [v for v in levels[0] if v is not None]
+
+
+class Split(unittest.TestCase):
+    def test_grays_are_the_games(self):
+        self.assertEqual([split_layers.gray(v) for v in range(8)], [0, 36, 73, 109, 146, 182, 219, 255])
+
+    def test_pixels_go_to_the_nearest_color_and_spread_over_the_levels(self):
+        keys, levels = split(image(*METAL, *WOOD), settings())
+        self.assertEqual(keys, "hhhww...........")
+        self.assertEqual((levels[0], levels[2]), (1, 6))
+        self.assertTrue(1 < levels[1] < 6)
+        self.assertEqual(levels[3:], [0, 7])
+
+    def test_corrections_move_clear_and_shade_pixels(self):
+        given = settings(split=grid("w-"), shades=grid("..3"))
+        keys, levels = split(image(*METAL, *WOOD), given)
+        self.assertEqual(keys, "w.hww...........")
+        self.assertEqual(levels[1], 3)
+
+    def test_layers_hold_their_own_pixels_and_keep_transparency(self):
+        glass = (*METAL[2][:3], 40)
+        made = split_layers.layer_images(image(METAL[0], glass, *WOOD), settings())
+        self.assertEqual(made["head"][0][:4], [(36, 36, 36, 255), (219, 219, 219, 40), CLEAR, CLEAR])
+        self.assertEqual(made["handle"][0][:4], [CLEAR, CLEAR, (0, 0, 0, 255), (255, 255, 255, 255)])
+
+    def test_one_layer_needs_no_colors_and_one_shade_is_the_middle(self):
+        given = {"source": "x.png", "layers": {"dust": {"key": "d", "levels": [2, 6]}}}
+        self.assertEqual(split(image(WOOD[0], WOOD[0]), given), ("dd..............", [4, 4]))
+
+    def test_a_strip_of_frames(self):
+        rows = image(*METAL, *WOOD, height=32)
+        rows[20][3] = METAL[1]
+        keys, _ = split_layers.split(rows, settings(split=grid("", 32)))
+        self.assertEqual(keys[20][3], "h")
+
+    def test_mistakes_are_reported(self):
+        layers = settings()["layers"]
+        for given in [
+            settings(shade=[]),
+            settings(split=["."]),
+            settings(split=grid("x")),
+            settings(split=grid(".....h")),
+            settings(shades=grid("8")),
+            settings(shades=grid(".....1")),
+            settings(layers={}),
+            settings(layers={**layers, "handle": {**layers["handle"], "key": "h"}}),
+            settings(layers={**layers, "handle": {"key": "w"}}),
+            settings(layers={**layers, "handle": {**layers["handle"], "colors": ["red"]}}),
+            settings(layers={**layers, "handle": {**layers["handle"], "levels": [6, 8]}}),
+            settings(layers={**layers, "gem": {"key": "g", "colors": ["#ff00ff"]}}),
+        ]:
+            with self.subTest(given), self.assertRaises(Problem):
+                split(image(*METAL, *WOOD), given)
+        with self.assertRaises(Problem):
+            split(image(*METAL, height=20), settings())
+
+
+class Png(unittest.TestCase):
+    def test_what_is_written_reads_back(self):
+        rows = image(*METAL, *WOOD, (1, 2, 3, 40), height=32)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "items/tool.png"
+            split_layers.write_png(path, rows)
+            self.assertEqual(split_layers.read_png(path), rows)
+
+    def test_every_row_filter(self):
+        rows = [[(x * 16, y * 50, (x * y) % 256, 255 - x) for x in range(16)] for y in range(5)]
+        raw, above = b"", bytes(64)
+        for method, row in enumerate(rows):
+            line = bytes(v for pixel in row for v in pixel)
+            left, corner = bytes(4) + line, bytes(4) + above
+            raw += bytes([method]) + bytes(
+                (line[i] - split_layers.predict(method, left[i], above[i], corner[i])) & 255 for i in range(64)
+            )
+            above = line
+        chunks = [(b"IHDR", struct.pack(">IIBBBBB", 16, 5, 8, 6, 0, 0, 0)), (b"IDAT", zlib.compress(raw))]
+        data = b"\x89PNG\r\n\x1a\n" + b"".join(
+            struct.pack(">I", len(body)) + kind + body + b"\0" * 4 for kind, body in chunks
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "filters.png"
+            path.write_bytes(data)
+            self.assertEqual(split_layers.read_png(path), rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

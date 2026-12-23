@@ -334,6 +334,25 @@ checks for. Record where each of the base game's images came from in
 `assets/mods/defaria/images/SOURCES.md`. Don't make art yourself; the
 user supplies it.
 
+Color images, such as the drafts in the art repo (`~/Documents/defaria-art`),
+become layers with `scripts/split-layers.py`: it splits an image by color
+into a layer per material and gives each the gray levels. An image's
+settings, with any pixels corrected by hand, are in
+`scripts/layers/<name>.json`, so change those and run it again rather than
+editing the layers it writes. For a new image:
+
+1. `scripts/split-layers.py --colors <image.png>` prints its colors, to
+   pick a few of each material's from.
+2. Write `scripts/layers/<name>.json` (the format is at the top of the
+   script), and correct it until `scripts/split-layers.py --show <name>`
+   prints the split you want.
+3. `scripts/split-layers.py <name>` writes the layers. Look at them in the
+   game, in several materials, with a scenario such as
+   `scenarios/tool-art.txt`.
+
+`--check` says whether the layers still match their settings. After
+changing the script, run `scripts/test_split_layers.py`, which CI doesn't.
+
 ## Content and mods
 
 Blocks, items, models, textures and materials are data, not code: JSON5
@@ -1041,7 +1060,8 @@ relative path.
   replace them. Add to it when you make one.
 - `scripts/`: helper scripts, such as `pr-screenshots.sh` for PR
   descriptions, `roadmap.sh` for keeping the roadmap project in step with
-  the issues, and the ones that write the test mods' conduit models
+  the issues, `split-layers.py` for turning color images into layers (see
+  Art), and the ones that write the test mods' conduit models
   (`wire-models.py`, `pipe-models.py`).
 
 ## Conventions

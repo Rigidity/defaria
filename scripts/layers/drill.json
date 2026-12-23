@@ -1,0 +1,39 @@
+{
+  "source": "drafts/tools/power-drill-conical-bit_1.png",
+  "layers": {
+    "items/drill_body": {
+      "key": "b",
+      "colors": ["#c4c7c5", "#5f5f65", "#0a0d0d"],
+      "levels": [2, 7]
+    },
+    "items/drill_bit": {
+      "key": "t",
+      "colors": ["#fffffe"],
+      "levels": [2, 7]
+    },
+    "items/drill_grip": {
+      "key": "g",
+      "colors": ["#f1913a", "#985226", "#602810"],
+      "levels": [1, 6]
+    }
+  },
+  "note": "The bit is the same steel as the body, so it's marked by hand, and so is the dark outline around the grip.",
+  "split": [
+    "................",
+    "................",
+    "...........t....",
+    "..........tttt..",
+    "..........ttttt.",
+    "..........ttttt.",
+    "..........tttt..",
+    "..........tt....",
+    "................",
+    "................",
+    "................",
+    "...g............",
+    "................",
+    "....ggg.........",
+    "................",
+    "................"
+  ]
+}
