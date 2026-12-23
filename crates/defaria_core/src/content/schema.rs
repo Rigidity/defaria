@@ -257,6 +257,27 @@ pub struct BlockSoundsDef {
     pub step: Option<String>,
 }
 
+/// What an item sounds like, instead of what plays for every item (a
+/// sound's `plays`).
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ItemSoundsDef {
+    /// When one is eaten, for `food`. Default the sound that plays `eat`.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub eat: Option<String>,
+    /// When it wears out and breaks, for a `tool`. Default the sound that
+    /// plays `tool_break`.
+    #[serde(default, rename = "break")]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub broken: Option<String>,
+    /// When it overheats, for a `tool` with `heat`. Default the sound that
+    /// plays `overheat`.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub overheat: Option<String>,
+}
+
 /// `textures/<name>.json5`.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -2894,6 +2915,11 @@ pub struct FoodDef {
     /// Seconds of holding right click it takes to eat. Default 1.5.
     #[serde(default = "eating_time")]
     pub time: f32,
+    /// The item eating one leaves the player with (`"bowl"`), in its
+    /// default state. Default none.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "items"))]
+    pub leaves: Option<String>,
 }
 
 fn eating_time() -> f32 {
@@ -2980,7 +3006,7 @@ pub struct ClueDef {
 }
 
 /// One thing a quest asks for: exactly one of `have`, `make`, `place`,
-/// `reach` and `script`.
+/// `mine`, `reach`, `clue` and `script`.
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct GoalDef {
@@ -2996,14 +3022,24 @@ pub struct GoalDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "blocks"))]
     pub place: Option<MatcherDef>,
+    /// Mine `count` of the blocks this matcher matches.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub mine: Option<MatcherDef>,
     /// Go somewhere.
     #[serde(default)]
     pub reach: Option<ReachDef>,
-    /// A goal a script completes (`player:complete(quest, goal)`), by
-    /// this name, which is unique in its quest.
+    /// Find this clue.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "clues"))]
+    pub clue: Option<String>,
+    /// A goal a script moves on (`player:progress(quest, goal, count)`)
+    /// or completes (`player:complete(quest, goal)`), by this name, which
+    /// is unique in its quest.
     #[serde(default)]
     pub script: Option<String>,
-    /// How many, for `have`, `make` and `place`. Default 1.
+    /// How many, for `have`, `make`, `place`, `mine` and `script`.
+    /// Default 1.
     #[serde(default = "one")]
     pub count: u32,
     /// What it says on the quest screen. Default one made from the goal
@@ -3206,6 +3242,10 @@ pub struct ItemDef {
     /// item mends it without this.)
     #[serde(default)]
     pub mends: Option<MendsDef>,
+    /// What eating it, wearing it out and overheating it sound like,
+    /// where that isn't what every item sounds like.
+    #[serde(default)]
+    pub sounds: ItemSoundsDef,
     /// Recipe files (ids, every combination of their materials) that
     /// analysing it teaches: using it (right click) learns them.
     #[serde(default)]

@@ -161,6 +161,8 @@ declare class Player
 	function tell(self, text: string): ()
 	-- Completes the `script` goal `goal` of quest `quest` (an id).
 	function complete(self, quest: string, goal: string): ()
+	-- Moves the `script` goal `goal` of quest `quest` (an id) on by `count`.
+	function progress(self, quest: string, goal: string, count: number): ()
 	-- They find clue `clue` (an id), as the frame ends.
 	function find_clue(self, clue: string): ()
 	-- Whether they've found clue `clue` (an id).

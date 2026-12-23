@@ -1,7 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
 //! models, blocks (the shapes' with them), items, recipes, reactions,
-//! features, biomes, players, planets, kits, stats, quests and clues.
+//! features, biomes, players, planets, kits, stats, clues and quests.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -63,6 +63,29 @@ fn teaches(
             ));
         }
         content.items[index].teaches = taught;
+    }
+    Ok(())
+}
+
+/// Item `id`'s `food.leaves`, from mod `namespace`, now every item is
+/// loaded. Does nothing for one with no such food, or that didn't load.
+fn food_leaves(
+    id: &str,
+    namespace: &str,
+    food: Option<&FoodDef>,
+    content: &mut Content,
+) -> Result<(), String> {
+    let Some(leaves) = food.and_then(|food| food.leaves.as_ref()) else {
+        return Ok(());
+    };
+    let leaves =
+        super::qualify(leaves, namespace).map_err(|error| format!("`food.leaves`: {error}"))?;
+    let item = (content.default_item(&leaves))
+        .ok_or_else(|| format!("`food.leaves`: no item `{leaves}`"))?;
+    if let Some(&index) = content.item_index.get(id)
+        && let Some(food) = &mut content.items[index].food
+    {
+        food.leaves = Some(item);
     }
     Ok(())
 }
@@ -521,6 +544,13 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     }
     add_items(&defs, &mut content, &textures, &mut report);
+    for def in &defs.items {
+        let food = def.def.food.as_ref();
+        report(
+            &def.file,
+            food_leaves(&def.id, &def.namespace, food, &mut content),
+        );
+    }
     let best = block::best_tools(&content);
     for def in &defs.blocks {
         report(&def.file, block::check_minable(&def.id, &content, &best));
@@ -679,8 +709,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     }
     content.planets = shown;
     content.cracks = content.planets_cracks();
-    bake_quests(
-        (defs.quests.iter()).map(|def| {
+    // Before quests, whose goals name them.
+    bake_clues(
+        (defs.clues.iter()).map(|def| {
             (
                 def.id.as_str(),
                 def.namespace.as_str(),
@@ -691,8 +722,8 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         &mut content,
         &mut report,
     );
-    bake_clues(
-        (defs.clues.iter()).map(|def| {
+    bake_quests(
+        (defs.quests.iter()).map(|def| {
             (
                 def.id.as_str(),
                 def.namespace.as_str(),

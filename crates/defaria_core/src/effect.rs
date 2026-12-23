@@ -8,7 +8,7 @@
 
 use bevy::prelude::*;
 
-use crate::content::{BlockState, Content, GameSound};
+use crate::content::{BlockState, Content, GameSound, ItemState};
 
 /// Something that happened to a block, to be shown.
 #[derive(Message, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -63,6 +63,13 @@ impl SoundAt {
     /// any does.
     pub fn game(content: &Content, event: GameSound, at: Vec3) -> Option<Self> {
         let sound = content.game_sound(event)?;
+        Some(Self { at, sound })
+    }
+
+    /// As [`game`](Self::game), for something that happened to `item`,
+    /// which may have a sound of its own for it.
+    pub fn item(content: &Content, item: ItemState, event: GameSound, at: Vec3) -> Option<Self> {
+        let sound = content.item_sound(item, event)?;
         Some(Self { at, sound })
     }
 }

@@ -1,9 +1,10 @@
 //! Moving players' quests on (`defaria_core::quest`): each open quest's
-//! goals counted as the player carries, makes, places and goes, a quest
-//! done once all its goals are met, and its rewards given. Scripts
-//! complete `script` goals (`player:complete`, `script::api::player`),
-//! and mods' main scripts hear of quests done (`on_quest_done`);
-//! the `quests` and `quest` commands report and complete them.
+//! goals counted as the player carries, makes, places, mines, goes and
+//! finds clues, a quest done once all its goals are met, and its rewards
+//! given. Scripts move `script` goals on (`player:progress` and
+//! `player:complete`, `script::api::player`), and mods' main scripts hear
+//! of quests done (`on_quest_done`); the `quests` and `quest` commands
+//! report and complete them.
 //!
 //! Every player has a [`QuestLog`]; `inventory::player` gives them the
 //! one they had and saves it.
@@ -13,11 +14,14 @@ use bevy::prelude::*;
 use crate::{
     block_edit::{BlockEditSystems, Placed},
     crafting::{Crafted, give_back},
+    mining::BlockMined,
     server::Connection,
 };
 use defaria_core::{
+    clue::ClueLog,
     content::{Content, GoalKind, Quest},
     inventory::Inventory,
+    mining::MiningSystems,
     net::ServerMessage,
     player::Player,
     quest::QuestLog,
@@ -29,16 +33,25 @@ impl Plugin for QuestPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<QuestLog>()
             .add_message::<QuestDone>()
+            .add_message::<BlockMined>()
             .register_required_components::<Player, QuestLog>()
             .add_systems(
                 Update,
                 (
-                    (count_made, count_placed, check_have, check_reach),
+                    (
+                        count_made,
+                        count_placed,
+                        count_mined,
+                        check_have,
+                        check_reach,
+                        check_clues,
+                    ),
                     finish_quests,
                 )
                     .chain()
                     .in_set(QuestSystems)
-                    .after(BlockEditSystems),
+                    .after(BlockEditSystems)
+                    .after(MiningSystems),
             )
             .add_systems(Last, send_quests);
     }
@@ -109,6 +122,49 @@ fn count_placed(
             1,
             |kind| matches!(kind, GoalKind::Place(states) if states.binary_search(&placed.block).is_ok()),
         );
+    }
+}
+
+/// Counts the blocks players mine towards `mine` goals.
+fn count_mined(
+    mut mined: MessageReader<BlockMined>,
+    content: Res<Content>,
+    mut logs: Query<&mut QuestLog>,
+) {
+    for mined in mined.read() {
+        let Ok(mut log) = logs.get_mut(mined.player) else {
+            continue;
+        };
+        add_to_goals(
+            &mut log,
+            &content,
+            1,
+            |kind| matches!(kind, GoalKind::Mine(states) if states.binary_search(&mined.old).is_ok()),
+        );
+    }
+}
+
+/// Meets `clue` goals whose clue the player has found, as they find it,
+/// and as quests open for one found before.
+fn check_clues(
+    content: Res<Content>,
+    mut players: Query<(&ClueLog, &mut QuestLog), Or<(Changed<ClueLog>, Changed<QuestLog>)>>,
+) {
+    for (clues, mut log) in &mut players {
+        // Read first, so a log with nothing found isn't marked changed.
+        let found: Vec<(usize, usize)> = (log.open(&content))
+            .flat_map(|i| {
+                (content.quests[i].goals.iter().enumerate())
+                    .filter(
+                        move |(_, def)| matches!(&def.kind, GoalKind::Clue(id) if clues.knows(id)),
+                    )
+                    .map(move |(goal, _)| (i, goal))
+            })
+            .filter(|&(i, goal)| !log.is_met(&content.quests[i], goal))
+            .collect();
+        for (i, goal) in found {
+            log.set(&content.quests[i], goal, 1);
+        }
     }
 }
 
@@ -209,19 +265,30 @@ fn send_quests(mut players: Query<(&mut Connection, Ref<QuestLog>)>) {
 }
 
 /// Completes `script` goal `goal` of quest `quest` for a player, as
-/// `player:complete` does. Returns an error, for the script, if there's
-/// no such goal; completing one of a quest that isn't open does nothing.
+/// `player:complete` does. Returns whether that changed anything, or an
+/// error, for the script, if there's no such goal; completing one of a
+/// quest that isn't open does nothing.
 pub fn complete_script_goal(
     log: &mut QuestLog,
     content: &Content,
     quest: &str,
     goal: &str,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let (quest, index) = script_goal(content, quest, goal)?;
-    if log.is_open(content, quest) {
-        log.set(quest, index, 1);
-    }
-    Ok(())
+    Ok(log.is_open(content, quest) && log.set(quest, index, quest.goals[index].count))
+}
+
+/// Moves `script` goal `goal` of quest `quest` on by `count`, as
+/// `player:progress` does. Returns as [`complete_script_goal`] does.
+pub fn progress_script_goal(
+    log: &mut QuestLog,
+    content: &Content,
+    quest: &str,
+    goal: &str,
+    count: u32,
+) -> Result<bool, String> {
+    let (quest, index) = script_goal(content, quest, goal)?;
+    Ok(log.is_open(content, quest) && log.add(quest, index, count))
 }
 
 /// Quest `quest`'s `script` goal `goal`, and its index.

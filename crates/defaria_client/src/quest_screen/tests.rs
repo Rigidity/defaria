@@ -93,7 +93,7 @@ fn statuses_and_lines() {
                     "fixture:tools"
                 ]
             ),
-            ("Machines", vec!["fixture:machines"]),
+            ("Machines", vec!["fixture:machines", "fixture:prospect"]),
         ]
     );
 }

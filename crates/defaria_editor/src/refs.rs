@@ -612,6 +612,21 @@ mod tests {
         assert_eq!(paths(probe, "blocks/wire.json5"), [".parts[0].next.up.not"]);
         assert_eq!(paths(probe2, "blocks/stone.json5"), [".support[0]"]);
         assert_eq!(paths(probe2, "blocks/soil.json5"), [".support[1].block"]);
+        // An item's sounds and what a food leaves, and a quest's goals.
+        assert_eq!(
+            paths("items/skewer.json5", "sounds/wood.json5"),
+            [".sounds.eat"]
+        );
+        assert_eq!(
+            paths("items/skewer.json5", "items/stick.json5"),
+            [".food.leaves"]
+        );
+        let prospect = "quests/prospect.json5";
+        assert_eq!(
+            paths(prospect, "blocks/stone.json5"),
+            [".goals[0].mine.block"]
+        );
+        assert_eq!(paths(prospect, "clues/plaque.json5"), [".goals[1].clue"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 

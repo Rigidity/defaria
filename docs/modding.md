@@ -2024,6 +2024,7 @@ The base game and the test mods have the same three: `slab` and
   tool: { kind: "pickaxe", damage: { materials: { head: 1 } }, level: 1 },
   mends: { material: "{head}", amount: 1 }, // optional: mends blocks made of a material (see below)
   food: { feeds: { hunger: 30 }, time: 1.5 },  // optional: it's eaten
+  sounds: { break: "shatter" },  // optional: sounds of its own (see below)
   tags: ["tool"],        // optional: groups it's in (see below)
 }
 ```
@@ -2077,7 +2078,15 @@ but it must feed at least one. Only a survival player eats, and only while
 some stat the food feeds isn't full; otherwise, or with Shift held, the
 click goes on (to place the item's block, if it has one). Letting go of
 the button, or putting the food out of hand, stops eating, and nothing
-is eaten; each one takes a click.
+is eaten; each one takes a click. `leaves` names an item eating one
+leaves the player with, in its default state (`leaves: "bowl"`, for
+soup), whatever the weight limit.
+
+`sounds` gives the item sounds of its own, each a [sound](#sounds-1), in
+place of the one that plays for every item: `eat` for `food`
+(`sounds: { eat: "slurp" }`), `break` for a `tool` that wears out, and
+`overheat` for a `tool` with `heat`. Naming one for something the item
+doesn't do is an error.
 
 `tool` makes it a tool, for mining the blocks that [need](#tools) its
 kind:
@@ -2170,7 +2179,7 @@ tool: {
   to 10). That's all heat changes, so a hot tool finishes a block sooner
   for the same wear.
 - **`vent`**: at 1 it overheats, with the sound that
-  [`plays: ["overheat"]`](#sounds-1), and does nothing for this many
+  [`plays: ["overheat"]`](#sounds-1) or its own (`sounds`), and does nothing for this many
   seconds, which leave it cold.
 
 A bar under the crosshair shows how hot it is. Each player keeps the heat
@@ -2751,10 +2760,10 @@ listed in `plays`:
 | `click` | a button on a screen or menu is clicked (heard as it is, not from a place) |
 | `pickup` | a player picks a dropped item up, from where it lay |
 | `drop` | a player throws an item, from where it leaves their hand |
-| `eat` | a player eats one of a food |
+| `eat` | a player eats one of a food (unless the food has [its own](#items)) |
 | `blocked` | a hit does nothing to a block, from the block (with none, the block's own `hit` plays) |
-| `tool_break` | a tool wears out and breaks in a player's hand |
-| `overheat` | a tool [overheats](#tools-that-heat-up) in a player's hand |
+| `tool_break` | a tool wears out and breaks in a player's hand (unless it has [its own](#items)) |
+| `overheat` | a tool [overheats](#tools-that-heat-up) in a player's hand (unless it has [its own](#items)) |
 
 ```json5
 // sounds/click.json5
@@ -3989,7 +3998,9 @@ suggest what to do next, and may reward it.
     { place: { block: "planks", when: { wood: "oak" } }, count: 4 },
     { reach: { below: 0 } },
     { make: "wrench", text: "Make a wrench" },
-    { script: "lit_beacon", text: "Light the beacon" },
+    { mine: "#ore", count: 20, text: "Mine 20 ores" },
+    { clue: "relay_log" },
+    { script: "lit_beacon", text: "Light 3 beacons", count: 3 },
   ],
   rewards: [{ item: "stick", count: 4 }],
 }
@@ -4009,25 +4020,31 @@ suggest what to do next, and may reward it.
     item asked for, not those made on the way to it;
   - `place`: place `count` of the blocks a matcher matches (a half
     counts as one);
+  - `mine`: mine `count` of the blocks a matcher matches, whoever placed
+    them. What breaks with a block (the rest of a felled tree, a plant on
+    it) doesn't count;
   - `reach`: have their feet somewhere: within `within` blocks (default
     4) of `near`, a point `[x, y, z]`, `below` a height or `above` one,
     every part given (at least one);
-  - `script`: a goal a script completes with
-    [`player:complete`](scripting.md#players-and-items), by this name,
-    unique in its quest.
+  - `clue`: find a [clue](#clues), however it's found. One found before
+    the quest opens counts as soon as it does;
+  - `script`: a goal a script moves on by so many with
+    [`player:progress`](scripting.md#players-and-items), or completes
+    with `player:complete`, by this name, unique in its quest.
 
-  `count` (default 1) is only for `have`, `make` and `place`. `text` is
-  what it says on the quest screen; by default it's made from the goal
-  (`Place Oak Planks`, `Go below height 0`; the screen shows how many
+  `count` (default 1) is only for `have`, `make`, `place`, `mine` and
+  `script`. `text` is what it says on the quest screen; by default it's
+  made from the goal (`Place Oak Planks`, `Go below height 0`, `Find The
+  Plaque`, a clue's title; the screen shows how many
   beside it), which needs a matcher
   whose blocks or items all have one name: any other, and a `script`
   goal, must give one.
 - `rewards`: the items it gives when it's done, each as a kit names one
   (`item`, `properties`, `count`). Default none.
 
-Only an open quest's goals count: what a player carries, makes, places
-or where they go before then does nothing for it (but carrying counts
-as soon as it opens). A goal once met stays met, even if the items are
+Only an open quest's goals count: what a player carries, makes, places,
+mines or where they go before then does nothing for it (but what they
+carry, and the clues they've found, count as soon as it opens). A goal once met stays met, even if the items are
 put down again. A quest is done once every goal is met: its rewards go
 in the player's inventory, whatever their weight limit, a notice says
 so at the top of their screen, and mods' main scripts hear of it
@@ -4210,9 +4227,10 @@ are in use; your own reloaded content waits until you leave.
 - Fluids that don't react don't float on each other (a lighter one
   spreading over a heavier one).
 - Models are block-only so far: no bones or animation for entities.
-- Sounds are blocks', a few of the engine's (`plays`), machines'
+- Sounds are blocks', a few of the engine's (`plays`), items' eating,
+  breaking and overheating, machines'
   running sounds, fluids' flowing, rain and planets' music and ambience:
-  no sounds of one item rather than another yet, no music on the menus,
+  no music on the menus,
   and walls don't muffle them (rain is only quieter under cover, not
   muffled). A block that isn't a machine can't loop a sound.
 - A wire carrying more than it can doesn't burn out; it caps what the

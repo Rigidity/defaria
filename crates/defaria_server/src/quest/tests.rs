@@ -163,6 +163,71 @@ fn the_quest_line_plays_through() {
     assert!(log(&app, ada).progress.is_empty());
 }
 
+/// Goals for mining (only the blocks named), finding a clue (before the
+/// quest opened, too) and a script's that counts, which a script moves on
+/// by some at a time or meets at once.
+#[test]
+fn mining_clues_and_scripts_count() {
+    let content = fixture();
+    let quest = content.quest("fixture:prospect").unwrap();
+    let (ore, plain) = (
+        block("fixture:stone[ore=fixture:iron]"),
+        block("fixture:stone"),
+    );
+    let mine = |app: &mut App, player, old| {
+        app.world_mut().write_message(BlockMined {
+            player,
+            pos: IVec3::ZERO,
+            old,
+        });
+        app.update();
+    };
+    let script = |app: &mut App, player, count| {
+        let mut log = app.world_mut().get_mut::<QuestLog>(player).unwrap();
+        progress_script_goal(&mut log, content, &quest.id, "surveyed", count).unwrap();
+        app.update();
+    };
+    let (mut app, ada, _client) = app();
+    let mut clues = ClueLog::default();
+    clues.find("fixture:plaque");
+    app.world_mut().entity_mut(ada).insert(clues);
+    // Not open yet: nothing counts.
+    mine(&mut app, ada, ore);
+    script(&mut app, ada, 2);
+    assert!(log(&app, ada).is_empty(), "{:?}", log(&app, ada));
+
+    let before = ["waystone", "gather", "descend", "tools"].map(|id| format!("fixture:{id}"));
+    app.world_mut().get_mut::<QuestLog>(ada).unwrap().done = before.into();
+    app.update();
+    let far = |app: &App| [0, 1, 2].map(|goal| log(app, ada).progress(quest, goal));
+    assert_eq!(far(&app), [0, 1, 0], "found already");
+    mine(&mut app, ada, plain);
+    mine(&mut app, ada, ore);
+    script(&mut app, ada, 2);
+    assert_eq!(far(&app), [1, 1, 2]);
+    mine(&mut app, ada, ore);
+    mine(&mut app, ada, ore);
+    mine(&mut app, ada, ore);
+    assert_eq!(far(&app), [3, 1, 2]);
+    script(&mut app, ada, u32::MAX);
+    assert!(done(&app, ada, "fixture:prospect"));
+
+    // Found while it's open, and completed at once.
+    let mut entity = app.world_mut().entity_mut(ada);
+    entity.insert(ClueLog::default());
+    let mut quests = entity.get_mut::<QuestLog>().unwrap();
+    quests.done.remove("fixture:prospect");
+    app.update();
+    assert_eq!(far(&app), [0, 0, 0]);
+    let mut entity = app.world_mut().entity_mut(ada);
+    entity.get_mut::<ClueLog>().unwrap().find("fixture:plaque");
+    app.update();
+    assert_eq!(far(&app), [0, 1, 0]);
+    let mut quests = app.world_mut().get_mut::<QuestLog>(ada).unwrap();
+    complete_script_goal(&mut quests, content, "fixture:prospect", "surveyed").unwrap();
+    assert_eq!(far(&app), [0, 1, 5]);
+}
+
 /// A `have` goal met stays met when its items go, so the quest still
 /// finishes.
 #[test]
@@ -209,7 +274,7 @@ fn commands_report_and_complete() {
     let mut log = QuestLog::default();
     assert_eq!(
         report(&log, content),
-        "The Waystone (fixture:waystone): Use a waystone 0/1; 0 of 5 quests done"
+        "The Waystone (fixture:waystone): Use a waystone 0/1; 0 of 6 quests done"
     );
     assert_eq!(
         complete(&mut log, content, "fixture:gather"),
@@ -228,6 +293,6 @@ fn commands_report_and_complete() {
         report(&log, content),
         "Going Down (fixture:descend): Go below height 0 0/1; \
          Gathering (fixture:gather): Have 2 ingots of any metal 0/2, Place Oak Planks 0/4; \
-         1 of 5 quests done"
+         1 of 6 quests done"
     );
 }

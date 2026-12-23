@@ -7,7 +7,7 @@ use bevy::color::{Color, Srgba};
 
 pub use super::schema::{ActivityDef as Activity, HealsDef as Heals};
 use super::{
-    Content, qualify,
+    Content, ItemState, qualify,
     schema::{AtLimitDef, FoodDef, StatDef},
 };
 use crate::stats::HEALTH;
@@ -56,10 +56,12 @@ pub struct Food {
     pub feeds: Vec<(String, f32)>,
     /// Seconds it takes to eat.
     pub time: f32,
+    /// What eating one leaves the player with.
+    pub leaves: Option<ItemState>,
 }
 
 /// Bakes an item's `food`, from mod `namespace`; its stats must be
-/// loaded.
+/// loaded. What it leaves waits for every item to be.
 pub fn bake_food(def: &FoodDef, namespace: &str, content: &Content) -> Result<Food, String> {
     if !(def.time.is_finite() && def.time >= 0.0) {
         return Err(format!("`food.time` must be 0 or more, not {}", def.time));
@@ -98,6 +100,7 @@ pub fn bake_food(def: &FoodDef, namespace: &str, content: &Content) -> Result<Fo
     Ok(Food {
         feeds,
         time: def.time,
+        leaves: None,
     })
 }
 
@@ -259,6 +262,30 @@ mod tests {
             })
         );
         assert_eq!(warmth.color, Srgba::hex("#ff8000").unwrap().into());
+    }
+
+    /// What a food leaves is an item, of any file, in its default state.
+    #[test]
+    fn food_leaves_an_item() {
+        let feeds = r#"feeds: { health: 5 }"#;
+        let soup = format!("{{ food: {{ {feeds}, leaves: \"zz_bowl\" }} }}");
+        let content = content(&[("items/soup.json5", &soup), ("items/zz_bowl.json5", "{}")]);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let leaves = |id: &str| content.item(id).unwrap().food.as_ref().unwrap().leaves;
+        assert_eq!(leaves("test:soup"), content.default_item("test:zz_bowl"));
+        assert_eq!(leaves("fixture:ration"), None);
+        assert_eq!(
+            leaves("fixture:skewer"),
+            content.default_item("fixture:stick")
+        );
+
+        let content = self::content(&[("items/soup.json5", &soup)]);
+        assert!(
+            (content.errors.iter())
+                .any(|e| e.ends_with("items/soup.json5: `food.leaves`: no item `test:zz_bowl`")),
+            "{:#?}",
+            content.errors
+        );
     }
 
     /// Food feeds stats by reference: this mod's, another's, or health.

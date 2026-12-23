@@ -1,7 +1,7 @@
 //! Sound effects as content: `sounds/<name>.json5`, a sound with
 //! variants (`.ogg` files in the mod) picked at random and its pitch
-//! varied a little, what blocks sound like (`sounds` on materials and
-//! blocks), and what the engine's own events sound like (a sound's
+//! varied a little, what blocks and items sound like (`sounds` on
+//! materials, blocks and items), and what the engine's own events sound like (a sound's
 //! `plays`, [`GameSound`](super::GameSound)). Clients play them
 //! (`defaria_client::sound`); for the engine's events and what scripts
 //! play, the server says which was heard and where (`effect::SoundAt`).
@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 use bevy::platform::collections::HashMap;
 
 use super::{
-    Content, qualify,
-    schema::{BlockSoundsDef, SoundDef},
+    Content, Food, GameSound, Tool, qualify,
+    schema::{BlockSoundsDef, ItemSoundsDef, SoundDef},
 };
 
 /// A sound effect, baked.
@@ -158,6 +158,63 @@ pub fn block_sounds(
         place: find("place", &def.place)?.or(all),
         hit: find("hit", &def.hit)?.or(all),
         step: find("step", &def.step)?.or(all),
+    })
+}
+
+/// What an item sounds like, rather than what every item does
+/// ([`Content::item_sound`]): sounds by their index in
+/// [`Content::sounds`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ItemSounds {
+    pub eat: Option<u32>,
+    pub broken: Option<u32>,
+    pub overheat: Option<u32>,
+}
+
+impl ItemSounds {
+    /// The item's own sound for `event`, if it has one.
+    pub fn get(&self, event: GameSound) -> Option<u32> {
+        match event {
+            GameSound::Eat => self.eat,
+            GameSound::ToolBreak => self.broken,
+            GameSound::Overheat => self.overheat,
+            GameSound::Click | GameSound::Pickup | GameSound::Drop | GameSound::Blocked => None,
+        }
+    }
+}
+
+/// Bakes an item's `sounds`: each a sound that must be there, for
+/// something the item does, being `food` or a `tool`.
+pub fn item_sounds(
+    def: &ItemSoundsDef,
+    food: Option<&Food>,
+    tool: Option<&Tool>,
+    namespace: &str,
+    content: &Content,
+) -> Result<ItemSounds, String> {
+    let heats = tool.is_some_and(|tool| tool.heat.is_some());
+    let find = |field: &str, id: &Option<String>, does: bool, needs: &str| {
+        let Some(id) = id else { return Ok(None) };
+        let field = format!("sounds.{field}");
+        if !does {
+            return Err(format!("`{field}` is only for {needs}"));
+        }
+        sound_ref(&field, id, namespace, content).map(Some)
+    };
+    Ok(ItemSounds {
+        eat: find("eat", &def.eat, food.is_some(), "an item with `food`")?,
+        broken: find(
+            "break",
+            &def.broken,
+            tool.is_some(),
+            "an item with a `tool`",
+        )?,
+        overheat: find(
+            "overheat",
+            &def.overheat,
+            heats,
+            "an item with a `tool` that has `heat`",
+        )?,
     })
 }
 
