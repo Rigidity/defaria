@@ -442,7 +442,7 @@ mod tests {
             ),
             (
                 "features/tree.json5",
-                r#"{type:"tree",log:{block:"fixture:log"},leaves:{block:"leaf"},
+                r#"{type:"tree",leaf_decay:60,log:{block:"fixture:log"},leaves:{block:"leaf"},
                 forms:[{trunk:[1,1],crown:{layers:[[1,0]]}}]}"#,
             ),
         ]);
@@ -581,11 +581,11 @@ mod tests {
     }
 
     #[test]
-    fn a_mod_can_disable_decay_or_change_its_timing_and_large_crowns_are_budgeted() {
+    fn leaves_decay_only_if_a_mod_asks_in_its_own_time_and_large_crowns_are_budgeted() {
         let tree = r#"{type:"tree",leaf_decay:1,log:{block:"fixture:log"},leaves:{block:"fixture:leaves"},forms:[{trunk:[1,1],crown:{layers:[]}}]}"#;
         let mut game = app(test_content(&[
             ("features/fast.json5", tree),
-            ("features/keep.json5", &tree.replace("decay:1", "decay:0")),
+            ("features/keep.json5", &tree.replace("leaf_decay:1,", "")),
         ]));
         let mut chunk = Chunk::default();
         let leaf = game

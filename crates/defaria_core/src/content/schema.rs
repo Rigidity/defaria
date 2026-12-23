@@ -1533,8 +1533,8 @@ pub struct StateDef {
 }
 
 /// `planets/<name>.json5`: a world the terrain generator builds, and how
-/// it looks. Until there's a way between planets, the world is on the
-/// last one loaded.
+/// it looks. A new world starts on the first one loaded, and keeps to it by
+/// id.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
@@ -2595,28 +2595,27 @@ pub struct TreeDef {
     /// The trunk, upright.
     pub log: StateDef,
     pub leaves: StateDef,
-    /// Tool kind for felling the stem. An empty string disables it.
-    #[serde(default = "axe")]
-    pub fell_with: String,
-    /// Extra hardness per additional log, as a fraction of one log.
-    #[serde(default = "felling_cost")]
-    pub felling_cost: f32,
+    /// How its whole stem is cut at once. Left out, it isn't: each log
+    /// is mined on its own.
+    #[serde(default)]
+    pub felling: Option<FellingDef>,
     /// Ticks until the last unsupported leaves fall (20 per second).
-    /// Zero keeps them.
-    #[serde(default = "leaf_decay")]
+    /// Zero (the default) keeps them.
+    #[serde(default)]
     pub leaf_decay: u32,
     /// Its forms, one picked for each tree by their weights.
     pub forms: Vec<TreeFormDef>,
 }
 
-fn axe() -> String {
-    "axe".into()
-}
-fn felling_cost() -> f32 {
-    0.30
-}
-fn leaf_decay() -> u32 {
-    60
+/// How a tree's whole stem is cut at once, by mining one of its logs.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FellingDef {
+    /// The kind of tool that does it, as an item's `tool` names its own.
+    pub tool: String,
+    /// Extra hardness per additional log, as a fraction of one log: 0
+    /// to 1.
+    pub cost: f32,
 }
 
 /// One form of a tree.
@@ -2671,8 +2670,8 @@ pub enum TopDef {
     Spire,
 }
 
-/// `kits/<name>.json5`: what a new player starts with. The last one
-/// loaded is the one they get.
+/// `kits/<name>.json5`: what a new player starts with, on a planet
+/// that names it as its `kit`.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct KitDef {

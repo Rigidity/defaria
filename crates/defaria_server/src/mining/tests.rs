@@ -1447,20 +1447,22 @@ mod trees {
     }
 
     #[test]
-    fn mod_trees_default_in_and_can_opt_out() {
-        let tree = r#"{ type:"tree", log:{block:"fixture:log"}, leaves:{block:"fixture:leaves"},
+    fn mod_trees_are_felled_only_if_they_ask() {
+        let single = r#"{ type:"tree", log:{block:"fixture:log"}, leaves:{block:"fixture:leaves"},
             forms:[{trunk:[4,4],crown:{layers:[]}}] }"#;
-        let single = tree.replace("forms:", r#"fell_with:"",leaf_decay:0,forms:"#);
-        let tough = tree.replace("forms:", "felling_cost:0.75,forms:");
+        let felled = |cost: &str| {
+            let felling = format!(r#"felling:{{tool:"axe",cost:{cost}}},forms:"#);
+            single.replace("forms:", &felling)
+        };
         let content = test_content(&[
             (
                 "items/axe.json5",
                 r#"{texture:"fixture:moss",unique:true,
                 tool:{kind:"axe",damage:1,durability:6,wear:1.5}}"#,
             ),
-            ("features/tough.json5", &tough),
-            ("features/natural.json5", tree),
-            ("features/single.json5", &single),
+            ("features/tough.json5", &felled("0.75")),
+            ("features/natural.json5", &felled("0.3")),
+            ("features/single.json5", single),
         ]);
         let axe = content.default_item("test:axe").unwrap();
         for (id, hits) in [("test:natural", 2), ("test:single", 1), ("test:tough", 4)] {
