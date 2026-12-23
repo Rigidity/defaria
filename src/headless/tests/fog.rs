@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use defaria_client::{
     fly_camera::EyeView,
     fog::{ChunkFog, FogShape, LoadedLand},
-    meshing::Meshed,
+    meshing::{Meshed, testing::finish_mesh_tasks},
     net::UnderTheLand,
 };
 use defaria_core::{
@@ -15,7 +15,10 @@ use defaria_core::{
     streaming::{Reach, StreamingSettings},
     world::{AwaitingNeighbours, CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
-use defaria_server::streaming::{ChunkLoader, Chunks};
+use defaria_server::streaming::{
+    ChunkLoader, Chunks, finish_loads,
+    underground::{LINGER_SECONDS, UnderTheSky},
+};
 
 use crate::headless::{Script, run_more, runner::ScriptRunner, server, test_game};
 
@@ -109,20 +112,39 @@ fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
         .collect()
 }
 
-/// Asserts the fog stayed open: never further in than the least it
-/// would take for a chunk at its edge whose mesh is late. Meshes are
-/// built on other threads, so with the cores busy (CI runs the tests
-/// together) one can finish a few frames later, and the fog waits for
-/// it, a little; the closing in these tests guard against was to well
-/// under a half.
+/// How long the player's eyes have been under the sky, in seconds, as the
+/// server counts it to narrow the box again.
+fn under_the_sky(app: &mut App) -> f32 {
+    let server = server(app);
+    let mut loaders = server.query::<&UnderTheSky>();
+    loaders.single(server).unwrap().0
+}
+
+/// Asserts the fog stayed open, but for a sliver: crossing into a chunk,
+/// the land at its edge comes a few frames later. For [`run_keeping_up`],
+/// where it never comes later than that because the machine is busy.
 fn assert_stays_open(scales: &[f32]) {
     let least = scales.iter().copied().fold(1.0, f32::min);
-    assert!(least > 0.7, "it closed in to {least}: {scales:?}");
+    assert!(least > 0.99, "it closed in to {least}: {scales:?}");
 }
 
 /// Runs `script` a frame at a time, checking that nothing inside the fog
-/// is missing each frame; returns the fog's scale each frame.
+/// is missing each frame; returns the fog's scale each frame. The world
+/// loads as fast as the machine does it, however many frames that takes.
 fn run_checking(app: &mut App, script: &str) -> Vec<f32> {
+    run_with(app, script, false)
+}
+
+/// [`run_checking`], with the world keeping up with the frames: chunks
+/// load and mesh on other threads, and each frame waits for those under
+/// way. Frames here take as long as they take, not a 60th of a second, so
+/// on a busy machine a script would otherwise fly much faster than any
+/// player past land still loading, which the fog rightly closes in to.
+fn run_keeping_up(app: &mut App, script: &str) -> Vec<f32> {
+    run_with(app, script, true)
+}
+
+fn run_with(app: &mut App, script: &str, keep_up: bool) -> Vec<f32> {
     let script = Script::parse(script).unwrap();
     app.world_mut()
         .resource_mut::<ScriptRunner>()
@@ -131,6 +153,10 @@ fn run_checking(app: &mut App, script: &str) -> Vec<f32> {
     let mut scales = Vec::new();
     while !app.world().resource::<ScriptRunner>().finished() {
         app.update();
+        if keep_up {
+            finish_loads(server(app));
+            finish_mesh_tasks(app.world_mut());
+        }
         let undrawn = undrawn_in_fog(app);
         let fog = *app.world().resource::<ChunkFog>();
         let settings = app.world().resource::<StreamingSettings>().clone();
@@ -231,7 +257,7 @@ fn the_fog_stays_open_moving_on_over_the_land() {
         let y = if step % 2 == 0 { 40.0 } else { 56.0 };
         script.push_str(&format!("camera {x} {y} 8.5 0 0\nwait 30\n"));
     }
-    let scales = run_checking(&mut app, &script);
+    let scales = run_keeping_up(&mut app, &script);
     assert_stays_open(&scales);
 }
 
@@ -248,16 +274,14 @@ fn the_fog_stays_open_bobbing_across_a_chunk_top() {
     });
     run_more(&mut app, "camera 8.5 47 8.5 0 0\nsettle\n");
     let mut script = String::new();
-    // At about a flying player's speed, so the land keeps up as it would
-    // (the chunks load on other threads, at their own pace however fast
-    // the frames go): its edge trailing would close the fog too.
+    // At about a flying player's speed.
     for step in 0..64 {
         let x = 8.5 + 1.0 * step as f32;
         // Either side of the top of chunk level 2, at y 48.
         let y = if step % 2 == 0 { 49.0 } else { 47.0 };
         script.push_str(&format!("camera {x} {y} 8.5 0 0\nwait 4\n"));
     }
-    let scales = run_checking(&mut app, &script);
+    let scales = run_keeping_up(&mut app, &script);
     assert_stays_open(&scales);
 }
 
@@ -278,7 +302,7 @@ fn underground_the_box_widens_and_the_fog_with_it() {
     assert_eq!(players_reach(&mut app), settings.reach());
     // Deep in the rock: it closes in to the wider box, then opens as it
     // comes, never over a gap.
-    let scales = run_checking(&mut app, "camera 8.5 -60 8.5 0 0\nsettle\nwait 120\n");
+    let scales = run_checking(&mut app, "camera 8.5 -60 8.5 0 0\nsettle\n");
     assert_eq!(players_reach(&mut app), settings.reach_underground());
     let fog = *app.world().resource::<ChunkFog>();
     assert_eq!(fog.under, 1.0);
@@ -292,12 +316,46 @@ fn underground_the_box_widens_and_the_fog_with_it() {
     // The wider box is the client's: a chunk six columns off.
     let far_off = ChunkCoord::split(IVec3::new(8 + 6 * 16, -60, 8)).0;
     assert!(app.world().resource::<ChunkMap>().get(far_off).is_some());
-    // Out under the sky again, it narrows once it's been there a while.
-    run_checking(&mut app, "camera 8.5 90 8.5 0 0\nsettle\n");
-    assert_eq!(players_reach(&mut app), settings.reach_underground());
-    let frames = (defaria_server::streaming::underground::LINGER_SECONDS * 60.0) as usize;
-    run_checking(&mut app, &format!("wait {}\n", frames + 30));
+    // Out under the sky again, it narrows once it's been there a while,
+    // and no sooner: by the server's count, as the land there can take
+    // longer than that to load.
+    run_checking(&mut app, "camera 8.5 90 8.5 0 0\nwait 2\n");
+    assert!(under_the_sky(&mut app) < 1.0, "just out");
+    let mut checks = 0;
+    while under_the_sky(&mut app) < LINGER_SECONDS {
+        assert_eq!(players_reach(&mut app), settings.reach_underground());
+        run_checking(&mut app, "wait 1\n");
+        checks += 1;
+        assert!(checks < 400, "never under the sky long enough");
+    }
     assert_eq!(players_reach(&mut app), settings.reach());
+}
+
+/// Settling underground waits for the fog to open out to the wider box
+/// too, even where it was fully open to the narrow one before the ring
+/// between them came: so what's looked at (or asserted, or in a
+/// screenshot) then is the world as it stays.
+#[test]
+fn settling_underground_waits_for_the_fog_to_widen() {
+    let mut app = test_game(Script::parse("wait 1\n").unwrap());
+    let narrow = StreamingSettings {
+        far: 0,
+        underground: 4,
+        ..StreamingSettings::out_to(8)
+    };
+    assert_eq!(narrow.radius, narrow.underground);
+    app.insert_resource(narrow.clone());
+    run_more(&mut app, "camera 8.5 -60 8.5 0 0\nsettle\n");
+    let fog = *app.world().resource::<ChunkFog>();
+    assert_eq!((fog.scale, fog.under, fog.boxed), (1.0, 1.0, 4.0));
+    // The box widens only now.
+    let widen = |world: &mut World| world.resource_mut::<StreamingSettings>().underground = 7;
+    widen(app.world_mut());
+    widen(server(&mut app));
+    run_more(&mut app, "wait 1\nsettle\n");
+    let fog = *app.world().resource::<ChunkFog>();
+    assert_eq!(fog.shape, FogShape::underground(&narrow, 7.0), "{fog:?}");
+    assert_eq!(fog.scale, 1.0);
 }
 
 /// Sinking through the ground into the rock, a block at a time as noclip
@@ -318,8 +376,8 @@ fn sinking_into_the_ground_the_fog_narrows_smoothly() {
     for y in (0..60).rev() {
         script.push_str(&format!("camera 8.5 {y} 8.5 0 0\nwait 2\n"));
     }
-    script.push_str("wait 240\n");
-    let scales = run_checking(&mut app, &script);
+    script.push_str("settle\n");
+    let scales = run_keeping_up(&mut app, &script);
     let fog = *app.world().resource::<ChunkFog>();
     assert_eq!(fog.under, 1.0);
     // It narrows by its shape, not by snapping in.

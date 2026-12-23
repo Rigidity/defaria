@@ -229,6 +229,9 @@ impl FogShape {
 pub struct ChunkFog {
     /// Its full size.
     pub shape: FogShape,
+    /// The full size it's easing to, going underground or out again and
+    /// as the box there widens: [`Self::shape`], once it's there.
+    pub shape_target: FogShape,
     /// How big it is now, as a fraction of [`Self::shape`].
     pub scale: f32,
     /// How big it's heading for: as far as the world is drawn.
@@ -249,8 +252,10 @@ pub struct ChunkFog {
 impl Default for ChunkFog {
     /// As close as it gets: nothing's drawn yet.
     fn default() -> Self {
+        let shape = FogShape::new(&StreamingSettings::default());
         Self {
-            shape: FogShape::new(&StreamingSettings::default()),
+            shape,
+            shape_target: shape,
             scale: MIN_SCALE,
             target: MIN_SCALE,
             under: 0.0,
@@ -261,10 +266,11 @@ impl Default for ChunkFog {
 }
 
 impl ChunkFog {
-    /// Whether the fog has reached the edge of the drawn world, and that
-    /// edge isn't right at the camera (nothing drawn, or not known yet).
+    /// Whether the fog has reached the edge of the drawn world, its shape
+    /// done easing too, and that edge isn't right at the camera (nothing
+    /// drawn, or not known yet).
     pub fn settled(&self) -> bool {
-        self.scale == self.target && self.target > MIN_SCALE
+        self.scale == self.target && self.shape == self.shape_target && self.target > MIN_SCALE
     }
 
     /// Moves the fog toward `target` over `seconds`: in at once, so what
@@ -561,18 +567,19 @@ fn follow_the_drawn_world(
             fog.boxed = boxed;
         }
     }
-    let closed = match settings.surface {
+    let closed = |boxed: f32| match settings.surface {
         // No land: the box is all there is, open or not.
         0 => FogShape::new(settings),
-        _ => FogShape::underground(settings, fog.boxed),
+        _ => FogShape::underground(settings, boxed),
     };
-    let shape = FogShape::between(open, closed, fog.under);
+    let shape = FogShape::between(open, closed(fog.boxed), fog.under);
     if fog.far != far {
         // Where it ends stays put as the shape switches.
         fog.scale = (fog.scale * fog.shape.sideways / shape.sideways).min(1.0);
         fog.far = far;
     }
     fog.shape = shape;
+    fog.shape_target = FogShape::between(open, closed(boxed), under);
     let eyes = ChunkCoord::split(camera.floor().as_ivec3()).0;
     let reach = if far {
         1.0
@@ -1060,12 +1067,32 @@ mod tests {
         assert_eq!(fog.shape, closed);
         let (color, ..) = view_fog(&app, view);
         assert_eq!(color.to_linear().red, 0.0);
+        // The box widens: the fog, already open to all of it, opens out to
+        // the wider one smoothly, and only then has it settled.
+        assert!(fog.settled());
+        let narrow = *app.world().resource::<LoadedLand>();
+        let mut wide = narrow;
+        wide.hear(IVec3::ZERO, 11.0, 11.0, 8, true);
+        app.insert_resource(wide);
+        app.update();
+        let fog = *app.world().resource::<ChunkFog>();
+        assert_eq!((fog.scale, fog.target), (1.0, 1.0));
+        assert!(fog.shape.sideways > closed.sideways && !fog.settled());
+        for _ in 0..300 {
+            app.update();
+        }
+        let fog = *app.world().resource::<ChunkFog>();
+        assert_eq!(fog.shape, FogShape::underground(&settings, 8.0));
+        assert!(fog.settled());
+        app.insert_resource(narrow);
+        app.update();
         // Halfway out, between the two; then open.
         light(15, &mut app);
         app.update();
         let fog = *app.world().resource::<ChunkFog>();
         assert!(fog.under > 0.0 && fog.under < 1.0, "{}", fog.under);
         assert!(fog.shape.sideways > closed.sideways && fog.shape.sideways < open.sideways);
+        assert!(!fog.settled());
         for _ in 0..300 {
             app.update();
         }
@@ -1145,6 +1172,7 @@ mod tests {
         let shape = FogShape::new(&settings());
         let at = |scale: f32| ChunkFog {
             shape,
+            shape_target: shape,
             scale,
             target: scale,
             under: 0.0,
