@@ -84,7 +84,9 @@ ground from under is still theirs, if it fits, either way.
 
 **What's wrong with it.** A drop can ask for a tool, but not for there
 being none ("this with shears, else that"): both come with the shears.
-Nothing in the base game uses any of these yet but its gravestone.
+Nothing in the base game uses any of these yet but its gravestone. What a
+player is told of their gravestone names it as its block does, but the
+rest of the sentence is in Rust, as are the engine's other notices.
 
 **When to revisit.** With the first block that should give one thing or
 another by the tool, or lamps and signs worth picking up again.
