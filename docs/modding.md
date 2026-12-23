@@ -2141,7 +2141,8 @@ tool: {
 
 A bar under the crosshair shows how hot it is. Each player keeps the heat
 of each kind of tool they've used (same item, same properties), so one put
-away cools, or vents, as it would in hand. Heat isn't saved, and does
+away cools, or vents, as it would in hand; mining switches to one that's
+venting only when no other tool in the hotbar works. Heat isn't saved, and does
 nothing in creative. Scripts read it as `hit.heat` and change it with
 `player:heat_tool` ([scripting.md](scripting.md#hits)).
 

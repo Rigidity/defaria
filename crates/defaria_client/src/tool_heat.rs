@@ -11,7 +11,8 @@
 use bevy::prelude::*;
 
 use crate::{
-    fly_camera::EyeView, net::FromServer, particles::Burst, session::GameState, ui::UiTheme,
+    fly_camera::EyeView, hotbar_ui::HotbarInput, net::FromServer, particles::Burst,
+    session::GameState, ui::UiTheme,
 };
 use defaria_core::{
     content::{Content, HeatStats},
@@ -32,6 +33,9 @@ const HEIGHT: f32 = 8.0;
 const BELOW: f32 = 48.0;
 /// How far the mark sticks out of it.
 const MARK: f32 = 3.0;
+/// The line around it, so it shows how full it is in the dark too.
+const EDGE: f32 = 1.0;
+const EDGE_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.45);
 
 const WARMING: Color = Color::srgb(0.45, 0.65, 0.8);
 const HOT: Color = Color::srgb(1.0, 0.65, 0.15);
@@ -52,7 +56,7 @@ impl Plugin for ToolHeatPlugin {
             .add_systems(OnEnter(GameState::Playing), spawn_bar)
             .add_systems(
                 Update,
-                (take_heat, cool_tools, (show_heat, steam))
+                (take_heat, cool_tools, (show_heat, steam).after(HotbarInput))
                     .chain()
                     .run_if(in_state(GameState::Playing)),
             );
@@ -111,11 +115,13 @@ fn spawn_bar(mut commands: Commands, theme: Res<UiTheme>) {
         .with_children(|root| {
             root.spawn((
                 Node {
-                    width: px(WIDTH),
-                    height: px(HEIGHT),
+                    width: px(WIDTH + 2.0 * EDGE),
+                    height: px(HEIGHT + 2.0 * EDGE),
+                    border: UiRect::all(px(EDGE)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+                BorderColor::all(EDGE_COLOR),
                 Pickable::IGNORE,
             ))
             .with_children(|bar| {

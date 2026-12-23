@@ -165,7 +165,8 @@ fn strike(
                 (aimed, &mut hand, carrier)
                 && !creative
                 && switches.is_some_and(|switches| switches.0)
-                && let Some(slot) = tool_slot(&content, aimed.state, hotbar, **active, inventory)
+                && let Some(slot) =
+                    tool_slot(&content, aimed.state, hotbar, **active, inventory, heats)
             {
                 **active = slot;
             }

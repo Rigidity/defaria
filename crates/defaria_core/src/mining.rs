@@ -41,6 +41,7 @@ use crate::{
     game_mode::{GameMode, item_for_block},
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, held_item},
     inventory::Inventory,
+    tool_heat::{ToolHeats, pace},
     use_action::Use,
     world::{Damage, Voxels},
 };
@@ -141,22 +142,29 @@ pub fn hit_damage(
 }
 
 /// The hotbar slot to switch to for a hit on `state`: the first whose item
-/// can damage it, if what's in hand can't ([`hit_rule`]) and any can.
+/// can damage it, if what's in hand can't ([`hit_rule`]) and any can. One
+/// that's venting (by `heats`) hits nothing until it's done, so it's only
+/// switched to if it's all there is.
 pub fn tool_slot(
     content: &Content,
     state: BlockState,
     hotbar: &Hotbar,
     active: ActiveSlot,
     inventory: &Inventory,
+    heats: Option<&ToolHeats>,
 ) -> Option<ActiveSlot> {
-    let works = |slot: &ActiveSlot| {
-        let item = held_item(hotbar, *slot, Some(inventory), GameMode::Survival);
-        hit_rule(content, state, item).is_ok()
-    };
+    let item = |slot| held_item(hotbar, slot, Some(inventory), GameMode::Survival);
+    let works = |slot: &ActiveSlot| hit_rule(content, state, item(*slot)).is_ok();
     if works(&active) {
         return None;
     }
-    (0..HOTBAR_SLOTS).map(ActiveSlot).find(works)
+    let ready = |slot: &ActiveSlot| pace(content, item(*slot), heats, false).is_some();
+    let mut slots = (0..HOTBAR_SLOTS).map(ActiveSlot).filter(works);
+    let first = slots.next()?;
+    Some(match ready(&first) {
+        true => first,
+        false => slots.find(ready).unwrap_or(first),
+    })
 }
 
 /// How much a hit on `state` that does any damage wears what's in hand

@@ -111,9 +111,9 @@ pub const POSE: HandPose = HandPose {
     swing_reach: Vec3::new(-0.015, 0.0075, -0.0175),
     swing_tip: 0.65,
     swing_twist: 0.3,
-    steady_reach: Vec3::new(-0.01, 0.004, -0.012),
-    steady_tip: 0.35,
-    shake: 0.0014,
+    steady_reach: Vec3::new(0.0, 0.002, -0.014),
+    steady_tip: 0.04,
+    shake: 0.0022,
 };
 
 /// The colour of the placeholder arm, before the light tints it.

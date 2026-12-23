@@ -60,6 +60,14 @@ hold Digit2 1                    # the other metals
 wait 30
 screenshot target/scenarios/drill/7-gold-bit.png
 wait 1
-hold KeyE 1                      # and its recipe, among the others
+give ingot 6                      # two short of one of iron alone
+wait 1
+hold KeyE 1                      # and its recipe
+wait 10
+cursor 640 90
+hold MouseLeft 1
+type drill
+wait 10
+cursor 395 176
 wait 30
 screenshot target/scenarios/drill/8-inventory.png

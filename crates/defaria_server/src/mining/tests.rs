@@ -1066,6 +1066,29 @@ fn a_drill_is_kept_for_dirt_and_rock() {
     set(&mut app, STONE, block("log"));
     assert!(!run(&mut app, 2, true).is_empty());
     assert_eq!(in_hand(&mut app), 3);
+    // Venting it mines nothing, so the pickaxe is picked before it; cold
+    // again, it's the first that works.
+    set(&mut app, STONE, block("stone"));
+    run(&mut app, FPS / 2, true);
+    assert_eq!(in_hand(&mut app), 1);
+    app.world_mut().entity_mut(player).insert(ActiveSlot(3));
+    run(&mut app, 3 * FPS, false);
+    set(&mut app, STONE, block("stone"));
+    run(&mut app, FPS / 2, true);
+    assert_eq!(in_hand(&mut app), 0);
+}
+
+/// With nothing else that works, a venting drill is still switched to.
+#[test]
+fn a_venting_drill_is_better_than_nothing() {
+    let (mut app, drill) = drill_app(&[tool("axe", "iron")]);
+    let player = local(&mut app);
+    let content = app.world().resource::<Content>().clone();
+    let mut heats = app.world_mut().get_mut::<ToolHeats>(player).unwrap();
+    heats.add(&content, drill, 1.0);
+    app.world_mut().entity_mut(player).insert(ActiveSlot(1));
+    run(&mut app, 5, true);
+    assert_eq!(in_hand(&mut app), 0);
 }
 
 /// In creative it's as any other item: nothing heats, and it breaks

@@ -485,13 +485,28 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe, known
     }
     lines.push(format!("{} ({})", made.join(", "), seconds(recipe.ticks)));
     let most = most(content, inventory, &have, recipe, known);
+    // Inputs that take the same (a drill's bit and body of one metal) are
+    // one line, or each would seem to be there.
+    let mut inputs: Vec<(&RecipeInput, u32)> = Vec::new();
     for input in &recipe.inputs {
         let RecipeInput::Item { items, count, keep } = input else {
             continue;
         };
+        let same = inputs.iter_mut().find(|(other, _)| {
+            matches!(other, RecipeInput::Item { items: i, keep: k, .. } if i == items && k == keep)
+        });
+        match same {
+            Some((_, total)) => *total += count,
+            None => inputs.push((input, *count)),
+        }
+    }
+    for (input, count) in inputs {
+        let RecipeInput::Item { items, keep, .. } = input else {
+            continue;
+        };
         let held = crafting::held(&have, input);
         let name = input_name(content, items);
-        let note = if held >= *count {
+        let note = if held >= count {
             String::new()
         } else if most > 0 && held == 0 {
             ", made first".to_owned()
@@ -954,6 +969,28 @@ mod tests {
             text.ends_with("Can't be made from what you carry"),
             "{text}"
         );
+    }
+
+    /// Two inputs of the same thing are said as one, so that having enough
+    /// for either but not both doesn't look like enough.
+    #[test]
+    fn a_recipe_adds_up_what_it_takes_twice() {
+        let content = defaria_core::testing::test_content(&[(
+            "recipes/twice.json5",
+            r#"{ tags: "hand",
+                 inputs: [{ item: "fixture:stone", count: 3 }, { item: "fixture:stone", count: 5 }],
+                 outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        )]);
+        let twice = content.recipe("test:twice").unwrap();
+        let mut inventory = Inventory::new();
+        let stone = content.default_item("fixture:stone").unwrap();
+        inventory.add(&content, ItemStack::new(stone, 6));
+        let text = describe(&content, &inventory, twice, Known::All);
+        assert!(
+            text.contains("8 Stone or similar (have 6, 2 missing)"),
+            "{text}"
+        );
+        assert_eq!(text.matches("(have").count(), 1, "{text}");
     }
 
     /// The tooltip says which inputs a recipe keeps, and each output's
