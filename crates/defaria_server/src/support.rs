@@ -29,7 +29,8 @@ use crate::{
     dropped_item::drop_item,
 };
 use defaria_core::{
-    content::{BlockState, Content, Direction, ItemState},
+    content::{BlockState, Content, Direction},
+    game_mode::rolled,
     inventory::ItemStack,
     mining::MiningSystems,
     world::{PropertiesUpdated, RemeshChunks, VoxelChanged, Voxels},
@@ -100,21 +101,19 @@ pub fn unsupported(content: &Content, voxels: &Voxels, pos: IVec3) -> Option<Blo
     (!content.supports(block, on)).then_some(block)
 }
 
-/// Leaves what `state`, which was at `pos`, drops lying there, if its block
-/// says it `drops_unsupported`, rolled as broken with `held` in hand.
+/// Leaves `drops`, what the block `state` at `pos` gave, lying there, if it
+/// `drops_unsupported`; otherwise they're lost.
 pub fn leave_drops(
     content: &Content,
     state: BlockState,
-    held: Option<ItemState>,
+    drops: Vec<ItemStack>,
     pos: IVec3,
-    rng: &mut u64,
     commands: &mut Commands,
 ) {
     if !content.block_of(state).drops_unsupported {
         return;
     }
-    for (item, count) in content.roll_drops_with(state, held, rng) {
-        let stack = ItemStack::new(item, count);
+    for stack in drops {
         drop_item(commands, stack, pos.as_dvec3() + 0.5, default());
     }
 }
@@ -136,7 +135,8 @@ fn break_unsupported(
     while let Some(pos) = queue.pop() {
         if let Some(state) = unsupported(&content, &voxels, pos) {
             voxels.set(pos, BlockState::AIR);
-            leave_drops(&content, state, None, pos, &mut rng.0, &mut commands);
+            let drops = rolled(&content, state, None, &mut rng.0);
+            leave_drops(&content, state, drops, pos, &mut commands);
             queue.extend(around(pos));
         }
     }

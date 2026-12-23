@@ -717,6 +717,38 @@ fn what_drops_unsupported_is_left_lying_if_it_doesnt_fit() {
     assert_eq!(dropped.stack, ItemStack::one(tuft));
 }
 
+/// Those drops are rolled once: a chance of one is no smaller for it not
+/// fitting.
+#[test]
+fn what_is_left_lying_is_what_was_rolled() {
+    let content = test_content(&[(
+        "patches/fixture/blocks/tuft.json5",
+        r#"{ drops_unsupported: true, weight: 1000,
+             drops: [{ item: "fixture:tuft", chance: 0.5 }] }"#,
+    )]);
+    let shovel = tool("shovel", "iron");
+    let mut outcomes = [0, 0];
+    for seed in 0..12 {
+        // What the ground gives is rolled first, then the tuft.
+        let mut rng = seed;
+        content.roll_drops_with(grass(), Some(shovel), &mut rng);
+        let gives = content.roll_drops_with(block("tuft"), Some(shovel), &mut rng);
+        let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+        app.insert_resource(DropRng(seed));
+        let player = local(&mut app);
+        app.world_mut()
+            .entity_mut(player)
+            .insert(Inventory::new().with_max_weight(500.0));
+        set(&mut app, SOIL + IVec3::Y, block("tuft"));
+        dig_the_ground(&mut app);
+        let mut dropped = app.world_mut().query::<&DroppedItem>();
+        let dropped = dropped.iter(app.world()).count();
+        assert_eq!(dropped, gives.len(), "seed {seed}");
+        outcomes[dropped] += 1;
+    }
+    assert!(outcomes[0] > 0 && outcomes[1] > 0, "{outcomes:?}");
+}
+
 /// A block on the one mined that doesn't need support (a log on the
 /// grass) stays, and isn't harvested.
 #[test]

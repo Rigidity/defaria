@@ -1454,7 +1454,8 @@ For a matcher or a rule:
 - With **`drops_unsupported: true`** beside its `support`, what it
   [`drops`](#drops) is left lying where it was when it breaks for losing
   its support, but what a player who mined what it rested on takes along
-  (in creative, nothing's left). Nothing is when it's built over. For
+  (in creative, nothing's left of what rested right on it). Nothing is
+  when it's built over. For
   what's worth going back for, such as a lamp hung on a wall.
 
 A block without `support` stands anywhere, in mid-air too.
@@ -3919,7 +3920,9 @@ of any). With no `when`, always.
 
 A block's **`fall_damage`** is how much of a [fall](#players)'s damage
 landing on it does: 0 breaks any fall, 0.5 halves it, 2 doubles it (default
-1). Landing on several blocks, the softest counts.
+1). Landing on several blocks, the softest counts. It's for blocks to stand
+on: a plant or a fluid is fallen through (a fluid breaks falls as the
+player's `fall.fluid` says).
 
 What protects from a hazard (gear, worn or carried) isn't built yet.
 

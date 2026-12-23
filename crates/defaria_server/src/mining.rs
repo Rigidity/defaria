@@ -21,7 +21,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content, ItemState},
-    game_mode::{GameMode, harvest, use_up},
+    game_mode::{GameMode, harvest, rolled, use_up},
     hotbar::{ActiveSlot, Hotbar, held_item},
     inventory::Inventory,
     player::{Eyes, Player},
@@ -327,7 +327,7 @@ fn break_block(
     commands: &mut Commands,
 ) -> bool {
     if let Some((inventory, mode)) = &mut carrier
-        && !harvest(**mode, inventory, content, state, held, rng)
+        && harvest(**mode, inventory, content, state, held, rng).is_err()
     {
         return false;
     }
@@ -358,14 +358,15 @@ fn harvest_resting(
     // wall) breaks with it, into the same inventory if it fits.
     for pos in around(pos) {
         if let Some(resting) = unsupported(content, voxels, pos) {
-            let taken = carrier.as_mut().is_some_and(|(inventory, mode)| {
-                harvest(*mode, inventory, content, resting, held, rng)
-            });
+            let left = match &mut carrier {
+                Some((inventory, mode)) => {
+                    harvest(*mode, inventory, content, resting, held, rng).err()
+                }
+                None => Some(rolled(content, resting, held, rng)),
+            };
             voxels.set(pos, BlockState::AIR);
-            // Otherwise it's lost, unless it `drops_unsupported`.
-            if !taken {
-                leave_drops(content, resting, held, pos, rng, commands);
-            }
+            // What doesn't fit is lost, unless it `drops_unsupported`.
+            leave_drops(content, resting, left.unwrap_or_default(), pos, commands);
         }
     }
 }

@@ -674,7 +674,9 @@ pub struct BlockDef {
     pub mineable: bool,
     /// How much of a fall's damage landing on it does: 0 for one that
     /// breaks any fall, 0.5 for half, 2 for twice. Landing on several, the
-    /// softest counts. Default 1.
+    /// softest counts. It's for blocks to stand on: one with no collision,
+    /// or a fluid, does nothing (a fluid breaks falls as the player's
+    /// `fall.fluid` says). Default 1.
     #[serde(default = "default_one")]
     pub fall_damage: f32,
     /// Using it (right click, without Shift) makes it the player's respawn

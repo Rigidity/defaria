@@ -114,8 +114,8 @@ pub fn use_up(mode: GameMode, inventory: Option<&mut Inventory>, item: ItemState
 /// What breaking `state` with `held` in hand gives someone in `mode`, if it
 /// can be broken: in survival its drops ([`Content::roll_drops_with`],
 /// rolled from `rng`, a SplitMix64 state) go into `inventory`, and a block
-/// whose drops are too heavy to carry together isn't broken (`false`).
-/// Blocks that drop nothing always break.
+/// whose drops are too heavy to carry together isn't broken: the error is
+/// what was rolled, all of it. Blocks that drop nothing always break.
 pub fn harvest(
     mode: GameMode,
     inventory: &mut Inventory,
@@ -123,25 +123,34 @@ pub fn harvest(
     state: BlockState,
     held: Option<ItemState>,
     rng: &mut u64,
-) -> bool {
+) -> Result<(), Vec<ItemStack>> {
     if mode.is_creative() {
-        return true;
+        return Ok(());
     }
-    let stacks: Vec<ItemStack> = content
-        .roll_drops_with(state, held, rng)
-        .into_iter()
-        .map(|(item, count)| ItemStack::new(item, count))
-        .collect();
+    let stacks = rolled(content, state, held, rng);
     // All of it or none: added to a copy first, as adding works out the
     // room left after each.
     let mut after = inventory.clone();
-    for stack in stacks {
-        if after.add(content, stack).is_some() {
-            return false;
+    for stack in &stacks {
+        if after.add(content, stack.clone()).is_some() {
+            return Err(stacks);
         }
     }
     *inventory = after;
-    true
+    Ok(())
+}
+
+/// What breaking `state` with `held` in hand gives, rolled from `rng`, as
+/// stacks.
+pub fn rolled(
+    content: &Content,
+    state: BlockState,
+    held: Option<ItemState>,
+    rng: &mut u64,
+) -> Vec<ItemStack> {
+    (content.roll_drops_with(state, held, rng).into_iter())
+        .map(|(item, count)| ItemStack::new(item, count))
+        .collect()
 }
 
 #[cfg(test)]
@@ -237,24 +246,30 @@ mod tests {
         // Room for the stones, not the glass as well.
         let mut inventory =
             Inventory::new().with_max_weight(2.0 * weight(stone) + weight(glass) * 0.5);
-        assert!(!harvest(
-            GameMode::Survival,
-            &mut inventory,
-            &content,
-            pile,
-            None,
-            &mut 0
-        ));
+        assert!(
+            harvest(
+                GameMode::Survival,
+                &mut inventory,
+                &content,
+                pile,
+                None,
+                &mut 0
+            )
+            .is_err()
+        );
         assert!(inventory.is_empty());
         let mut inventory = Inventory::new();
-        assert!(harvest(
-            GameMode::Survival,
-            &mut inventory,
-            &content,
-            pile,
-            None,
-            &mut 0
-        ));
+        assert!(
+            harvest(
+                GameMode::Survival,
+                &mut inventory,
+                &content,
+                pile,
+                None,
+                &mut 0
+            )
+            .is_ok()
+        );
         assert_eq!((inventory.count(stone), inventory.count(glass)), (2, 1));
     }
 
@@ -265,33 +280,42 @@ mod tests {
         let item = item_for_block(content, stone).unwrap();
         let each = crate::inventory::model::item_weight(content, item);
         let mut inventory = Inventory::new().with_max_weight(each * 1.5);
-        assert!(harvest(
-            GameMode::Creative,
-            &mut inventory,
-            content,
-            stone,
-            None,
-            &mut 0
-        ));
+        assert!(
+            harvest(
+                GameMode::Creative,
+                &mut inventory,
+                content,
+                stone,
+                None,
+                &mut 0
+            )
+            .is_ok()
+        );
         assert!(inventory.is_empty());
-        assert!(harvest(
-            GameMode::Survival,
-            &mut inventory,
-            content,
-            stone,
-            None,
-            &mut 0
-        ));
+        assert!(
+            harvest(
+                GameMode::Survival,
+                &mut inventory,
+                content,
+                stone,
+                None,
+                &mut 0
+            )
+            .is_ok()
+        );
         assert_eq!(inventory.count(item), 1);
         // Too heavy for a second: the block stays.
-        assert!(!harvest(
-            GameMode::Survival,
-            &mut inventory,
-            content,
-            stone,
-            None,
-            &mut 0
-        ));
+        assert!(
+            harvest(
+                GameMode::Survival,
+                &mut inventory,
+                content,
+                stone,
+                None,
+                &mut 0
+            )
+            .is_err()
+        );
         assert_eq!(inventory.count(item), 1);
     }
 }
