@@ -104,7 +104,7 @@ impl Voxels<'_, '_> {
             return false;
         }
         (chunk.bypass_change_detection()).set_damage_at(local, damage);
-        self.damages.write(DamageChanged { pos, damage });
+        self.damages.write(DamageChanged { pos });
         true
     }
 

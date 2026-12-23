@@ -47,7 +47,7 @@ fn a_block_says_what_tool_it_needs() {
     let hint = |app: &mut App| {
         let mut hints = app.world_mut().query::<(&MiningHint, &Text)>();
         let (hint, text) = hints.single(app.world()).unwrap();
-        (hint.0 > 0.0).then(|| text.0.clone())
+        (hint.left > 0.0).then(|| text.0.clone())
     };
     assert_eq!(hint(&mut app), None);
     run_more(&mut app, "hold MouseLeft 1\nwait 5");

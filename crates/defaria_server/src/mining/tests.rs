@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use bevy::ecs::system::RunSystemOnce;
+
 use super::*;
 use defaria_core::{
     block_edit::crosshair_target,
@@ -196,8 +198,6 @@ fn holding_hits_until_the_block_breaks() {
     assert_eq!(run(&mut app, 1, true), [(0, Hit)]);
     assert_eq!(damage(&mut app, STONE), hits_of(1, 0.7, stone));
     let player = local(&mut app);
-    let mining = *app.world().get::<Mining>(player).unwrap();
-    assert_eq!(mining.target, Some((STONE, stone)));
     assert_eq!(run(&mut app, EVERY, true), [(EVERY - 1, Hit)]);
     assert_eq!(damage(&mut app, STONE), hits_of(2, 0.7, stone));
     assert!(run(&mut app, EVERY - 1, true).is_empty());
@@ -287,6 +287,18 @@ fn damage_stays_when_the_player_stops() {
     assert_eq!(click(&mut app, 10), [(0, Broken)]);
     // Each paid for its own hit.
     assert_eq!(wear(&mut app), [WEAR_PER_USE; 2]);
+}
+
+/// A swing at nothing takes as long as a hit, so what comes under the
+/// crosshair next is hit in time with the swings the player sees.
+#[test]
+fn swinging_at_air_keeps_time() {
+    let mut app = app();
+    hold(&mut app, tool("pickaxe", "stone"));
+    look_at(&mut app, Vec3::new(5.0, 9.0, 5.5));
+    assert!(run(&mut app, 2, true).is_empty());
+    look_at(&mut app, STONE.as_vec3() + Vec3::splat(0.5));
+    assert_eq!(run(&mut app, EVERY, true), [(EVERY - 2, Hit)]);
 }
 
 /// Sweeping the crosshair from block to block hits no more often than
@@ -443,6 +455,21 @@ fn halves_are_damaged_apart() {
     // The bottom's damage is a whole block's now.
     assert_eq!(damage(&mut app, SOIL), [hit, 0]);
     assert_eq!(count(&mut app, item_for_block(content, top).unwrap()), 1);
+
+    // The top's too, when it's the bottom that breaks, and the other way
+    // round when a bottom's put back under it.
+    let both = content.combine(bottom, top).unwrap();
+    set_halves(&mut app, SOIL, both);
+    chunk(&mut app).set_damage_at(SOIL, [FULL_DAMAGE - 1, 700]);
+    look_at(&mut app, low);
+    assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
+    assert_eq!(block_at(&mut app, SOIL), VoxelBlock::One(top));
+    assert_eq!(damage(&mut app, SOIL), [700, 0]);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| voxels.set_block(SOIL, both))
+        .unwrap();
+    assert_eq!(block_at(&mut app, SOIL), both);
+    assert_eq!(damage(&mut app, SOIL), [0, 700]);
 }
 
 /// A half that breaks by hand on one that needs a pickaxe: each by its
@@ -514,9 +541,44 @@ fn using_a_blocks_material_mends_it() {
     let mended = effects(&app);
     assert_eq!(mended.len(), 1);
     assert_eq!(mended[0].kind, BlockEffectKind::Mended);
+    // Only the half aimed at, of two.
+    let half = |half| {
+        let id = "fixture:slab(fixture:stone)";
+        content.block_state(id, &[("half", half)]).unwrap()
+    };
+    let both = content.combine(half("bottom"), half("top")).unwrap();
+    set_halves(&mut app, SOIL, both);
+    chunk(&mut app).set_damage_at(SOIL, [900, 800]);
+    hold(&mut app, item_for_block(content, half("top")).unwrap());
+    look_at(&mut app, SOIL.as_vec3() + Vec3::new(0.5, 0.75, 0.0));
+    assert!(using(&mut app, false));
+    assert_eq!(damage(&mut app, SOIL), [900, 0]);
+    look_at(&mut app, STONE.as_vec3() + Vec3::splat(0.5));
     // Another metal doesn't.
     hold(&mut app, ingot("fixture:gold"));
     assert!(!using(&mut app, false));
+    // A block of the same material gives back its own hardness, one of
+    // another nothing.
+    let of = |rock| {
+        let id = "fixture:slab(fixture:stone)";
+        let slab = content.block_state(id, &[("rock", rock)]).unwrap();
+        (slab, item_for_block(content, slab).unwrap())
+    };
+    let (slab, slab_item) = of("fixture:stone");
+    set(&mut app, STONE, block("stone"));
+    chunk(&mut app).set_damage_at(STONE, [FULL_DAMAGE - 1, 0]);
+    hold(&mut app, of("fixture:granite").1);
+    assert!(!using(&mut app, false));
+    hold(&mut app, slab_item);
+    assert!(using(&mut app, false));
+    let hardness = |state| content.state(state).hardness;
+    let back = damage_share(hardness(slab), hardness(block("stone")));
+    assert_eq!(
+        damage(&mut app, STONE),
+        [(FULL_DAMAGE - 1).saturating_sub(back), 0]
+    );
+    set(&mut app, STONE, casing);
+    chunk(&mut app).set_damage_at(STONE, [hurt, 0]);
     // Its own item mends all of it.
     let own = item_for_block(content, casing).unwrap();
     hold(&mut app, own);

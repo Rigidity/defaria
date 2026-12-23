@@ -393,15 +393,7 @@ pub fn read(
             let damage = view.damage(pos).into_iter().max().unwrap_or(0);
             Value::Number(f64::from(damage) / f64::from(FULL_DAMAGE))
         }
-        Op::NeedsTool => match &info.tool {
-            Some(tool) => {
-                let table = lua.create_table_with_capacity(0, 2)?;
-                table.raw_set("kind", tool.kind.as_str())?;
-                table.raw_set("level", tool.level)?;
-                Value::Table(table)
-            }
-            None => Value::Nil,
-        },
+        Op::NeedsTool => tool_table(lua, info)?,
         Op::Light => match view.light(pos) {
             Some(light) => {
                 let table = lua.create_table_with_capacity(0, 4)?;
@@ -522,6 +514,17 @@ fn find(
         list.raw_push(BlockRef::create(lua, center + offset)?)?;
     }
     Ok(Value::Table(list))
+}
+
+/// The tool a block needs, `{ kind, level }`, or nil if it breaks by hand.
+pub fn tool_table(lua: &Lua, state: &crate::content::State) -> mlua::Result<Value> {
+    let Some(tool) = &state.tool else {
+        return Ok(Value::Nil);
+    };
+    let table = lua.create_table_with_capacity(0, 2)?;
+    table.raw_set("kind", tool.kind.as_str())?;
+    table.raw_set("level", tool.level)?;
+    Ok(Value::Table(table))
 }
 
 /// A state's property values as a table: `"true"` and `"false"` as

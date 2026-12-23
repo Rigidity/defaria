@@ -148,6 +148,26 @@ fn shift_click(at: Vec2) -> String {
     )
 }
 
+/// Right click on a damaged machine with what mends it mends it, rather
+/// than opening its screen; once it's whole, the screen opens.
+#[test]
+fn a_damaged_machine_is_mended_before_its_screen_opens() {
+    let mut app = game();
+    run_more(&mut app, "hotbar 1 electric_furnace\nwait 2");
+    let server = crate::headless::server(&mut app);
+    server
+        .run_system_cached(|mut voxels: Voxels| voxels.set_damage(FURNACE, [500, 0]))
+        .unwrap();
+    run_more(&mut app, "wait 2\nhold MouseRight 1\nwait 3");
+    assert!(!is_open(&mut app));
+    let damage = app
+        .world_mut()
+        .run_system_cached(|voxels: Voxels| voxels.damage(FURNACE))
+        .unwrap();
+    assert_eq!(damage, [0; 2]);
+    open(&mut app);
+}
+
 /// Right click on a machine opens its screen and frees the cursor rather
 /// than placing the held block against it; E closes it (and doesn't open
 /// the inventory), and Shift with right click places as usual.

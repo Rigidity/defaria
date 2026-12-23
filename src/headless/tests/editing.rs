@@ -3,7 +3,6 @@
 use bevy::prelude::*;
 use defaria_core::{
     content::{BlockState, block, fixture, grass},
-    mining::Mining,
     world::{Chunk, ChunkCoord},
 };
 use defaria_server::worldgen::{Terrain, TerrainSettings};
@@ -49,8 +48,6 @@ fn holding_the_locking_click_mines_nothing() {
          wait 2\n",
     );
     assert_eq!(world_voxel(&mut app, top), grass());
-    let mut miners = app.world_mut().query::<&Mining>();
-    assert_eq!(miners.single(app.world()).unwrap().target, None);
 }
 
 /// Through the real game: the click that locks the cursor edits

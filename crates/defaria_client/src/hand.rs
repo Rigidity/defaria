@@ -31,8 +31,8 @@ use bevy::{
 use crate::{fly_camera::EyeView, lighting::lit_color, voxel_material::BlockTiles};
 use defaria_core::{
     content::{Content, ItemState},
-    game_mode::{GameMode, has_one},
-    hotbar::{ActiveSlot, Hotbar, item_light},
+    game_mode::GameMode,
+    hotbar::{ActiveSlot, Hotbar, held_item, item_light},
     inventory::Inventory,
     light::{ChunkLight, Light, SKY, SkyLight},
     mining::{Mining, interval},
@@ -145,9 +145,6 @@ pub struct Swing {
     pub elapsed: Option<f32>,
     /// How long the current one takes, in seconds.
     pub seconds: f32,
-    /// How far past its end the last one was when it ended, this frame:
-    /// the next starts from there, so swings keep time with the hits.
-    pub over: f32,
     /// Whether the use button was held last frame, to swing as it's
     /// pressed.
     pub using: bool,
@@ -232,10 +229,11 @@ pub fn swung(t: f32) -> Transform {
     }
 }
 
-/// Starts a swing when the local player mines (one after another while
-/// the button's held, and one for a click made during the last) or presses
-/// the use button.
+/// Swings the hand in time with the local player's hits (counted here as
+/// the server counts them, [`Mining`]), and when it presses the use
+/// button, if it isn't swinging already.
 fn start_swings(
+    time: Res<Time>,
     content: Res<Content>,
     mut players: Query<
         (
@@ -252,30 +250,28 @@ fn start_swings(
     let Some((mut mining, using, hotbar, inventory, mode)) = players.iter_mut().next() else {
         return;
     };
+    let creative = mode.is_some_and(|mode| mode.is_creative());
+    let mut now = *mining;
+    let hit = now.strikes(time.delta_secs(), creative).then(|| {
+        let mode = mode.copied().unwrap_or_default();
+        let item = hotbar.and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, mode));
+        let seconds = interval(&content, item, creative);
+        now.struck(seconds);
+        // What's gone of the wait already, past the last one's end.
+        (seconds, (seconds - now.wait).max(0.0))
+    });
+    mining.set_if_neq(now);
     let using = using.is_some_and(|using| using.0);
     for (mut swing, mut transform) in &mut hands {
         let pressed = using && !swing.using;
         swing.using = using;
-        if swing.elapsed.is_some() {
+        let used = (pressed && swing.elapsed.is_none()).then_some((POSE.swing_seconds, 0.0));
+        let Some((seconds, elapsed)) = hit.or(used) else {
             continue;
-        }
-        let mines = mining.holding || mining.pressed;
-        if mines {
-            let mode = mode.copied().unwrap_or_default();
-            let item =
-                hotbar.and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, mode));
-            swing.seconds = interval(&content, item, mode.is_creative());
-            // The server counts the hits; this only says one's been swung.
-            mining.pressed = false;
-        } else if pressed {
-            swing.seconds = POSE.swing_seconds;
-        } else {
-            swing.over = 0.0;
-            continue;
-        }
-        let elapsed = std::mem::take(&mut swing.over).min(swing.seconds * 0.5);
+        };
+        swing.seconds = seconds;
         swing.elapsed = Some(elapsed);
-        *transform = swung(elapsed / swing.seconds);
+        *transform = swung(elapsed / seconds);
     }
 }
 
@@ -287,7 +283,6 @@ fn swing(time: Res<Time>, mut hands: Query<(&mut Swing, &mut Transform), With<Ha
         };
         let elapsed = elapsed + time.delta_secs();
         if elapsed >= swing.seconds {
-            swing.over = elapsed - swing.seconds;
             swing.elapsed = None;
             *transform = rest_transform();
         } else {
@@ -295,19 +290,6 @@ fn swing(time: Res<Time>, mut hands: Query<(&mut Swing, &mut Transform), With<Ha
             *transform = swung(elapsed / swing.seconds);
         }
     }
-}
-
-/// The item the local player holds: the hotbar's active slot, if it has
-/// one of it (a creative player has everything).
-fn held_item(
-    hotbar: &Hotbar,
-    active: ActiveSlot,
-    inventory: Option<&Inventory>,
-    mode: GameMode,
-) -> Option<ItemState> {
-    hotbar
-        .item(active)
-        .filter(|&item| has_one(mode, inventory, item))
 }
 
 /// Builds the model of what the local player holds when that changes, or

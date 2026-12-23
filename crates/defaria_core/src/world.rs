@@ -196,8 +196,6 @@ pub struct PropertiesUpdated {
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DamageChanged {
     pub pos: IVec3,
-    /// How damaged it is now.
-    pub damage: Damage,
 }
 
 /// Every loaded chunk's entity, by its coordinate.

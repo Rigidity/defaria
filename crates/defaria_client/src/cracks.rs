@@ -16,6 +16,8 @@
 //! gray level is how much of the block's color is left. They load as linear
 //! values, so level 1 keeps 1/7 of the color and level 5 keeps 5/7.
 
+use std::sync::LazyLock;
+
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageLoaderSettings, ImageSampler},
@@ -133,14 +135,24 @@ fn load_cracks(
         .collect();
 }
 
+/// The chunks looked in, from the one the eyes are in, nearest first, so
+/// the blocks drawn are the nearest ones if there are too many.
+static NEARBY: LazyLock<Vec<IVec3>> = LazyLock::new(|| {
+    let reach = CHUNKS * 2 + 1;
+    let mut offsets: Vec<IVec3> = (0..reach.pow(3))
+        .map(|i| IVec3::new(i % reach, i / reach % reach, i / reach / reach) - CHUNKS)
+        .collect();
+    offsets.sort_by_key(|offset| offset.length_squared());
+    offsets
+});
+
 /// Every damaged block near `eyes`, by its position and which part of the
 /// voxel it is: its state and its damage.
 fn damaged(eyes: Vec3, voxels: &Voxels) -> HashMap<(IVec3, usize), (BlockState, u16)> {
     let center = ChunkCoord::split(eyes.floor().as_ivec3()).0.0;
-    let reach = CHUNKS * 2 + 1;
-    (0..reach.pow(3))
-        .map(|i| IVec3::new(i % reach, i / reach % reach, i / reach / reach) - CHUNKS)
-        .flat_map(|offset| voxels.damaged_in(ChunkCoord(center + offset)))
+    NEARBY
+        .iter()
+        .flat_map(|&offset| voxels.damaged_in(ChunkCoord(center + offset)))
         .take(MAX_OVERLAYS)
         .map(|(pos, part, state, damage)| ((pos, part), (state, damage)))
         .collect()

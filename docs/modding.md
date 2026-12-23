@@ -1455,8 +1455,8 @@ a time, so a block takes as many either way. Each half of a voxel of two
 
 A block that needs a tool takes damage only from one of that kind, of its
 level or more: a hand, another tool or too low a level does nothing at
-all. One that needs none breaks by hand, at 0.2 of its hardness a hit,
-whatever's in hand. (A creative player breaks any block at once.)
+all. One that needs none breaks by hand or with anything held, each hit
+taking 0.2 off its hardness. (A creative player breaks any block at once.)
 
 Which tool a block needs comes from what it's made of:
 
@@ -1468,15 +1468,16 @@ Which tool a block needs comes from what it's made of:
   needs one, though the rock needs only level 0.
 - A block whose hardness is a number has no main material. **`made_of`**
   names one: it gives the block its tool, its [sounds](#sounds) where it
-  names none, and what [mends](#mending) it. (It can also name another
-  than the mix's main one.)
+  names none, and what [mends](#mending) it. It can also name another
+  than the mix's main one, or `{property}` for that property's material.
 - **`tool`** on the block is over all that: its `kind`, its `level` or
   both. `kind: "hand"` makes a block break by hand whatever it's made of.
 
 ```json5
-// blocks/stone.json5: a pickaxe, as its rock says; the level is the
-// rock's or the ore's, whichever is higher.
+// blocks/stone.json5: a pickaxe, as its rock says (as much counts of the
+// ore); the level is the rock's or the ore's, whichever is higher.
 hardness: { materials: { rock: 1, ore: 1 } },
+made_of: "{rock}",
 
 // blocks/pump.json5: a machine, mined as iron is.
 hardness: 2,
@@ -1504,15 +1505,16 @@ another takes its place, and stays as the same block's properties change
 #### Mending
 
 Using (right click) a block's own item on a damaged block of it mends it
-whole, using the item up. So does an item with [`mends`](#items), for a
-part of the damage, on blocks whose main material (or `made_of`) is the one
-it names: an ingot on a machine made of its metal. Sneaking places the
-block instead.
+whole, using the item up. Another block with the same main material (or
+`made_of`) gives back as much as its own hardness: stone on a furnace,
+planks on a crate. So does an item with [`mends`](#items), as much as that
+says, on blocks of the material it names: an ingot on a machine made of its
+metal. Sneaking places the block instead.
 
 ### Sounds
 
-`sounds` says what a block sounds like when it's broken, placed, struck
-while it's mined (every quarter second) and walked on, each a
+`sounds` says what a block sounds like when it's broken, placed, hit
+(by each hit that damages it) and walked on, each a
 [sound](#sounds-1). `all` is any it doesn't name:
 
 ```json5
@@ -1521,8 +1523,8 @@ sounds: { all: "stone", break: "glass" },
 ```
 
 A material can have `sounds` too, in the same shape: a block takes
-what it leaves out from its materials, in the order of its material
-properties (the first that has one), so every log, plank and stair of a
+what it leaves out from its materials, its `made_of` first and then in
+the order of its material properties (the first that has one), so every log, plank and stair of a
 wood sounds like the wood. A block with neither is silent. Everyone in
 range hears what happens to a block, whoever did it, from where it
 happened; each player's footsteps sound like what they walk on, every
@@ -2061,7 +2063,7 @@ latest the player got. Its tooltip says how much is left (`Durability:
 green to red. A tool without `durability` never wears.
 
 ```json5
-// items/shovel.json5: its head's stats. Dirt takes a hit or two, so each
+// items/shovel.json5: its head's stats. Dirt takes one hit, so each
 // costs more than a pickaxe's.
 tool: {
   kind: "shovel",

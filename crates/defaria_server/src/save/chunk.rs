@@ -23,7 +23,10 @@
 //!
 //! [`WorldTime`]: defaria_core::day::WorldTime
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use crate::block_entity::{read_text, read_value, write_text, write_value};
 use defaria_core::{
@@ -322,6 +325,8 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
     // Two halves, each still a half on its side, share their voxel; of two
     // that don't fit together any more (a mod changed one), or one that's
     // gone, what's left of them stays.
+    // Where one that was the high half is the whole block now.
+    let mut only_high = HashSet::new();
     let halves = reader.length(CHUNK_VOLUME)?;
     for _ in 0..halves {
         let index = reader.length(CHUNK_VOLUME - 1)?;
@@ -333,7 +338,11 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
         let pos = Chunk::position_of(index);
         match names.combined(low, high) {
             Some(state) => chunk.set_halves_at(pos, state, [low, high]),
-            None => chunk.set_at(pos, if low.is_air() { high } else { low }),
+            None if low.is_air() => {
+                only_high.insert(pos);
+                chunk.set_at(pos, high);
+            }
+            None => chunk.set_at(pos, low),
         }
     }
     // A voxel can't be `combined` without its halves.
@@ -454,9 +463,15 @@ pub fn decode(blob: &[u8], names: &StateNames) -> Result<(Chunk, u64), String> {
                 .length(FULL_DAMAGE as usize - 1)
                 .map(|share| share as u16)
         };
-        let damage = [share()?, share()?];
+        let [low, high] = [share()?, share()?];
         let pos = Chunk::position_of(index);
-        // A block that's gone has become air.
+        // A block that's gone has become air, and a half that's gone
+        // takes its damage with it.
+        let damage = match chunk.halves_at(pos) {
+            Some(_) => [low, high],
+            None if only_high.contains(&pos) => [high, 0],
+            None => [low, 0],
+        };
         if !chunk.at(pos).is_air() {
             chunk.set_damage_at(pos, damage);
         }
@@ -711,6 +726,7 @@ mod tests {
         assert_eq!(names.name(state), "combined[axis=y]");
         let mut chunk = Chunk::default();
         chunk.set_halves_at(IVec3::new(1, 2, 3), state, halves);
+        chunk.set_damage_at(IVec3::new(1, 2, 3), [500, 700]);
         chunk.set(2, 2, 3, bottom);
         chunk.set(3, 2, 3, top);
         // Halves whose block isn't anywhere else in the chunk still name
@@ -737,12 +753,15 @@ mod tests {
             loaded.block_at(IVec3::new(1, 2, 3)),
             VoxelBlock::One(bottom)
         );
+        assert_eq!(loaded.damage_at(IVec3::new(1, 2, 3)), [500, 0]);
         assert_eq!(loaded.at(IVec3::new(3, 2, 3)), BlockState::AIR);
         // Without the stone slab, the low half, the planks top stays.
         let mut changed = content.clone();
         changed.blocks[content.state(bottom).block].id = "fixture:gone".into();
         let loaded = decode_chunk(&saved, &StateNames::new(&changed)).unwrap();
         assert_eq!(loaded.block_at(IVec3::new(1, 2, 3)), VoxelBlock::One(top));
+        // Its own damage, not the one that's gone's.
+        assert_eq!(loaded.damage_at(IVec3::new(1, 2, 3)), [700, 0]);
         let mut swapped = content.clone();
         for state in &mut swapped.states {
             if state.half == Some(Direction::Down) {

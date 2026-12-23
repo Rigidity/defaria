@@ -1,13 +1,13 @@
 //! Blocks: checking one, and baking and adding all its states.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use bevy::prelude::*;
 
 use super::{
     Def,
     conduit::ConduitMix,
-    fill::{fill_name, in_state, template_props, title_case},
+    fill::{fill, fill_name, in_state, template_props, title_case},
     fluid::fluid_box,
     look::look,
     material::{HAND, needed_tool},
@@ -56,18 +56,6 @@ pub(super) fn add_block(
         .map(|script| qualify(script, &def.namespace))
         .transpose()
         .map_err(|error| format!("`script`: {error}"))?;
-    let made_of = block
-        .made_of
-        .as_ref()
-        .map(|material| {
-            let id = qualify(material, &def.namespace)?;
-            match content.materials.contains_key(&id) {
-                true => Ok(id),
-                false => Err(format!("no material `{id}`")),
-            }
-        })
-        .transpose()
-        .map_err(|error| format!("`made_of`: {error}"))?;
     use crate::streaming::MAX_LOADER_RADIUS;
     let loads_chunks = match block.loads_chunks {
         Some(loads) if !(0..=MAX_LOADER_RADIUS).contains(&loads.radius) => {
@@ -198,6 +186,16 @@ pub(super) fn add_block(
             })
             .and_then(|mut state| {
                 state.named = named;
+                let made_of = (block.made_of.as_ref())
+                    .map(|material| {
+                        let id = qualify(&fill(material, values)?, &def.namespace)?;
+                        match content.materials.contains_key(&id) {
+                            true => Ok(id),
+                            false => Err(format!("no material `{id}`")),
+                        }
+                    })
+                    .transpose()
+                    .map_err(|error| format!("`made_of`: {error}"))?;
                 // What it's made of, the most of it first.
                 let mut made: Vec<&str> = made_of.as_deref().into_iter().collect();
                 made.extend(attributes.hardness_materials(&properties, value_index));
@@ -301,9 +299,28 @@ fn tool_needed(
     needed_tool(kind, level).map(Some)
 }
 
-/// Checks that some tool can mine every state of block `id`: one that
-/// needs a kind or level no item has could never be broken.
-pub(super) fn check_minable(id: &str, content: &Content) -> Result<(), String> {
+/// The highest level any item has of each kind of tool.
+pub(super) fn best_tools(content: &Content) -> HashMap<String, f32> {
+    let mut best = HashMap::new();
+    for tool in (0..content.item_states.len() as u32)
+        .filter_map(|item| content.tool(crate::content::ItemState(item)))
+    {
+        for kind in tool.kinds {
+            let level = best.entry(kind.clone()).or_insert(tool.level);
+            *level = level.max(tool.level);
+        }
+    }
+    best
+}
+
+/// Checks that some tool can mine every state of block `id`, going by
+/// [`best_tools`]: one that needs a kind or level no item has could never
+/// be broken.
+pub(super) fn check_minable(
+    id: &str,
+    content: &Content,
+    best: &HashMap<String, f32>,
+) -> Result<(), String> {
     let Some(block) = content.block(id) else {
         return Ok(());
     };
@@ -312,10 +329,7 @@ pub(super) fn check_minable(id: &str, content: &Content) -> Result<(), String> {
         let Some(needs) = &state.tool else {
             continue;
         };
-        let mut tools = (0..content.item_states.len() as u32)
-            .filter_map(|item| content.tool(crate::content::ItemState(item)))
-            .filter(|tool| tool.is(&needs.kind));
-        if !tools.any(|tool| tool.level >= needs.level) {
+        if (best.get(&needs.kind)).is_none_or(|&level| level < needs.level) {
             return Err(in_state(
                 &state.values,
                 format!(

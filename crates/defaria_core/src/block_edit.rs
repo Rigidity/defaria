@@ -756,6 +756,45 @@ mod tests {
         assert!(!claimed(&mut app, IVec3::new(3, 1, 1), false));
     }
 
+    /// Using a block's own item on a damaged one mends it, so the client
+    /// doesn't predict a block placed against it, unless the player
+    /// sneaks.
+    #[test]
+    fn a_damaged_block_is_mended_not_placed_against() {
+        use bevy::ecs::system::RunSystemOnce;
+        let content = fixture().clone();
+        let mut app = crate::testing::chunk_app(content.clone(), std::time::Duration::ZERO);
+        let mut chunk = crate::world::Chunk::filled(BlockState::AIR);
+        chunk.set(1, 1, 1, block("stone"));
+        chunk.set(3, 1, 1, block("stone"));
+        chunk.set_damage_at(IVec3::ONE, [100, 0]);
+        crate::testing::insert_chunk(&mut app, IVec3::ZERO, chunk);
+        let claimed = |app: &mut App, at: IVec3, sneak, item: &str| {
+            let content = content.clone();
+            let item = content.default_item(item);
+            app.world_mut()
+                .run_system_once(move |voxels: Voxels| {
+                    let using = Use {
+                        eyes: Transform::default(),
+                        target: Some(Hit {
+                            block: at,
+                            normal: IVec3::Y,
+                            shape_box: 0,
+                            at: Vec3::ZERO,
+                        }),
+                        sneak,
+                    };
+                    claimed_before_placing(&content, &voxels, &using, item)
+                })
+                .unwrap()
+        };
+        let stone = "fixture:stone";
+        assert!(claimed(&mut app, IVec3::ONE, false, stone));
+        assert!(!claimed(&mut app, IVec3::ONE, true, stone), "sneaking");
+        assert!(!claimed(&mut app, IVec3::ONE, false, "fixture:soil"));
+        assert!(!claimed(&mut app, IVec3::new(3, 1, 1), false, stone));
+    }
+
     /// Reading a block that holds a clue claims the use, so the client
     /// doesn't predict a block placed against it, unless the player
     /// sneaks.

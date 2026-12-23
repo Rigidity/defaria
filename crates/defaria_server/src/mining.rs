@@ -10,7 +10,8 @@ use bevy::prelude::*;
 
 use defaria_core::effect::{BlockEffect, BlockEffectKind};
 use defaria_core::mining::{
-    Aimed, FULL_DAMAGE, Mining, MiningSystems, aim, damage_share, hit_rule, interval, mend,
+    Aimed, Blocked, FULL_DAMAGE, HitBlocked, Mining, MiningSystems, aim, damage_share, hit_rule,
+    hit_wear, interval, mend,
 };
 
 use crate::{
@@ -19,8 +20,8 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content, ItemState},
-    game_mode::{GameMode, harvest, has_one, use_up},
-    hotbar::{ActiveSlot, Hotbar},
+    game_mode::{GameMode, harvest, use_up},
+    hotbar::{ActiveSlot, Hotbar, held_item},
     inventory::Inventory,
     player::{Eyes, Player},
     use_action::{UseAction, UseStep},
@@ -36,6 +37,7 @@ impl Plugin for MiningPlugin {
             .init_resource::<IncomingHits>()
             .add_message::<BlockMined>()
             .add_message::<HitLanded>()
+            .add_message::<HitBlocked>()
             .add_message::<BlockEffect>()
             .add_observer(give_the_player_mining)
             .configure_sets(Update, HitFilter.in_set(MiningSystems))
@@ -90,6 +92,8 @@ pub struct IncomingHit {
     pub damage: f32,
     /// How much it wears `item`, if it does any damage.
     pub wear: u32,
+    /// Why it does nothing, if the block and what's in hand say so.
+    pub blocked: Option<Blocked>,
     /// Seconds until the player's next hit can land.
     pub seconds: f32,
     pub creative: bool,
@@ -125,59 +129,38 @@ fn strike(
     hits.0.clear();
     for (player, eyes, mut mining, carrier, hand) in &mut miners {
         let mut now = *mining;
-        if !now.holding && !now.pressed {
-            now.target = None;
-        }
         // A miner with no game mode (some tests' bare players) mines by
         // survival's rules, giving nothing.
         let creative = carrier.is_some_and(|(_, mode)| mode.is_creative());
-        if creative && now.pressed {
-            // Each click breaks a block at once; only holding on waits.
-            now.wait = 0.0;
-        }
-        if now.strikes(time.delta_secs()) {
-            // The hotbar names kinds of item: in hand is one the player has
-            // (a creative player has everything).
-            let item = hand
-                .and_then(|(hotbar, active)| hotbar.item(*active))
-                .filter(|&item| {
-                    carrier.is_none_or(|(inventory, &mode)| has_one(mode, Some(inventory), item))
-                });
+        if now.strikes(time.delta_secs(), creative) {
+            let item = hand.and_then(|(hotbar, &active)| match carrier {
+                Some((inventory, &mode)) => held_item(hotbar, active, Some(inventory), mode),
+                None => hotbar.item(active),
+            });
             let seconds = interval(&content, item, creative);
             let hit =
                 aim(&content, &eyes.transform(), &voxels).map(|Aimed { pos, part, state }| {
                     let rule = match creative && !content.is_grave(state) {
-                        true => Ok((f32::INFINITY, 0)),
-                        false => {
-                            hit_rule(&content, state, item).map(|rule| (rule.damage, rule.wear))
-                        }
+                        true => Ok(f32::INFINITY),
+                        false => hit_rule(&content, state, item),
                     };
-                    now.target = rule.is_ok().then_some((pos, state));
-                    let (damage, wear) = rule.unwrap_or_default();
                     IncomingHit {
                         player,
                         pos,
                         part,
                         state,
                         item,
-                        damage,
-                        wear,
+                        damage: rule.unwrap_or(0.0),
+                        wear: hit_wear(&content, state, item),
+                        blocked: rule.err(),
                         seconds,
                         creative,
                     }
                 });
-            match hit {
-                Some(hit) => {
-                    hits.0.push(hit);
-                    now.struck(seconds);
-                }
-                // A swing at nothing: the next block hit is hit at once.
-                None => {
-                    now.target = None;
-                    now.pressed = false;
-                    now.wait = 0.0;
-                }
-            }
+            hits.0.extend(hit);
+            // A swing at nothing takes as long as one that hits, as the
+            // player sees their hand do.
+            now.struck(seconds);
         }
         mining.set_if_neq(now);
     }
@@ -194,6 +177,7 @@ fn land_hits(
     mut rng: ResMut<DropRng>,
     mut mined: MessageWriter<BlockMined>,
     mut landed: MessageWriter<HitLanded>,
+    mut blocked: MessageWriter<HitBlocked>,
     mut effects: MessageWriter<BlockEffect>,
 ) {
     for hit in hits.0.drain(..) {
@@ -211,7 +195,9 @@ fn land_hits(
         let mut damage = voxels.damage(pos);
         let share = damage_share(hit.damage, content.state(state).hardness);
         damage[hit.part] = damage[hit.part].saturating_add(share);
+        let mut why = None;
         let kind = if share == 0 {
+            why = hit.blocked;
             BlockEffectKind::Blocked
         } else if damage[hit.part] < FULL_DAMAGE {
             voxels.set_damage(pos, damage);
@@ -232,8 +218,17 @@ fn land_hits(
             });
             BlockEffectKind::Broken
         } else {
+            why = Some(Blocked::Full);
             BlockEffectKind::Blocked
         };
+        if let Some(why) = why {
+            blocked.write(HitBlocked {
+                player,
+                pos,
+                state,
+                why,
+            });
+        }
         effects.write(BlockEffect { pos, state, kind });
         if kind != BlockEffectKind::Blocked && !hit.creative {
             landed.write(HitLanded {

@@ -12,6 +12,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, ItemState, load::order},
+    durability::WEAR_PER_USE,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
@@ -35,7 +36,7 @@ end
 
 /// Twice as hard on what's cracked, and counts its hits.
 const PRYBAR: &str = r#"
-function on_hit(player, item, block, hit)
+function on_hit(item, player, hit, block)
     item.data.hits += 1
     if block.damage > 0 then
         return hit.damage * 2
@@ -43,12 +44,14 @@ function on_hit(player, item, block, hit)
 end
 "#;
 
-/// Nothing breaks logs; planks take what they'd take; glass breaks the
-/// script.
+/// Nothing breaks logs; planks take what they'd take; a cobblestone, of
+/// level 1, takes a tenth from anything; glass breaks the script.
 const RULES: &str = r#"
 function on_block_hit(block, player, hit)
     if hit.block.id == "fixture:log" then
         return false
+    elseif hit.block.id == "fixture:cobblestone" then
+        return hit.block.tool.level / 10
     elseif hit.block.id == "fixture:glass" then
         error("boom")
     end
@@ -89,6 +92,17 @@ fn content() -> &'static (Content, ScriptSources) {
     })
 }
 
+/// An item, by its id, or a pickaxe with a copper head (level 0).
+fn item(id: &str) -> ItemState {
+    let content = &content().0;
+    match id {
+        "copper pickaxe" => (content.item("fixture:pickaxe").unwrap())
+            .state(&[("head", "fixture:copper")])
+            .unwrap(),
+        id => content.default_item(id).unwrap(),
+    }
+}
+
 const TARGET: IVec3 = IVec3::new(5, 1, 5);
 
 /// A chunk with `target` at [`TARGET`], and a player looking at it with
@@ -109,7 +123,7 @@ fn app(target: &str, held: Option<&str>) -> (App, Entity) {
     let mut inventory = Inventory::new();
     let mut hotbar = Hotbar::default();
     if let Some(held) = held {
-        let item = content.default_item(held).unwrap();
+        let item = item(held);
         inventory.add(content, ItemStack::one(item));
         hotbar.assign(0, Some(item));
     }
@@ -182,7 +196,7 @@ fn an_item_says_what_its_hits_do() {
     let item: ItemState = content().0.default_item("test:prybar").unwrap();
     let inventory = app.world().get::<Inventory>(player).unwrap();
     let data = &inventory.in_hand(item).unwrap().data;
-    assert!(format!("{data:?}").contains("hits"), "{data:?}");
+    assert!(format!("{data:?}").contains("Int(2)"), "{data:?}");
 }
 
 /// A main script's `on_block_hit` hears of every hit, and can stop one.
@@ -194,6 +208,17 @@ fn a_main_script_can_stop_hits() {
     // It leaves others be.
     let (mut app, player) = self::app("fixture:planks", Some("fixture:axe"));
     assert!(click(&mut app, player).is_some());
+}
+
+/// A hit a script lets through wears the tool if it's of the kind the
+/// block needs, though its level is too low, and nothing else.
+#[test]
+fn hits_let_through_wear_the_right_kind_of_tool() {
+    for (held, wear) in [("copper pickaxe", WEAR_PER_USE), ("fixture:axe", 0)] {
+        let (mut app, player) = app("fixture:cobblestone", Some(held));
+        assert_eq!(click(&mut app, player), Some(wear), "{held}");
+        assert!(target(&mut app).1 > 0, "{held}");
+    }
 }
 
 /// A script that fails leaves the hit as it was. Creative hits aren't

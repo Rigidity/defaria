@@ -165,6 +165,8 @@ export type OldState = {
 	id: string,
 	name: string,
 	state: { [string]: boolean | string },
+	-- The tool it needs, or nil if it breaks by hand.
+	tool: { kind: string, level: number }?,
 }
 
 export type Recipe = {
@@ -257,8 +259,8 @@ export type on_use = (block: Block | Item, player: Player?) -> boolean?
 export type on_placed = (block: Block) -> ()
 export type on_broken = (block: Block, old: OldState) -> ()
 export type on_neighbour_changed = (block: Block, face: Face) -> ()
--- (An item's is `on_hit(player, item, block, hit)`.)
-export type on_hit = (block: Block, player: Player, hit: Hit) -> (number | boolean)?
+-- (An item's gets the item first and the block last.)
+export type on_hit = (block: Block | Item, player: Player, hit: Hit, at: Block?) -> (number | boolean)?
 export type on_random_tick = (block: Block) -> ()
 export type on_scheduled = (block: Block) -> ()
 -- Machines':

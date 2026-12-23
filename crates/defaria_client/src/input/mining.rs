@@ -159,6 +159,14 @@ mod tests {
             == Some(block("stone"))
     }
 
+    /// Whether a hit has damaged the stone.
+    fn hit(app: &mut App) -> bool {
+        app.world_mut()
+            .run_system_once(|voxels: Voxels| voxels.damage(IVec3::new(5, 1, 5)))
+            .unwrap()
+            != [0, 0]
+    }
+
     fn set_cursor(app: &mut App, grab_mode: CursorGrabMode) {
         let mut cursors = app.world_mut().query::<&mut CursorOptions>();
         cursors.single_mut(app.world_mut()).unwrap().grab_mode = grab_mode;
@@ -171,12 +179,26 @@ mod tests {
         frame(&mut app, true);
         frame(&mut app, false);
         assert!(mining(&mut app).holding);
-        assert!(mining(&mut app).target.is_some());
+        assert!(hit(&mut app));
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left);
         frame(&mut app, false);
-        assert!(!mining(&mut app).holding && mining(&mut app).target.is_none());
+        assert!(!mining(&mut app).holding);
+    }
+
+    /// A click let go within the frame it was made on hits, once.
+    #[test]
+    fn a_click_within_a_frame_hits() {
+        let mut app = app();
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(MouseButton::Left);
+        mouse.release(MouseButton::Left);
+        // (Clears the press after the first.)
+        frame(&mut app, false);
+        frame(&mut app, false);
+        assert!(hit(&mut app) && stone(&mut app));
+        assert!(!mining(&mut app).holding);
     }
 
     /// A press made while the cursor is free (the click that locks it)
@@ -201,10 +223,10 @@ mod tests {
         let mut app = app();
         frame(&mut app, true);
         frame(&mut app, false);
-        assert!(mining(&mut app).target.is_some());
+        assert!(hit(&mut app));
         let screen = app.world_mut().spawn(UiScreen).id();
         frame(&mut app, false);
-        assert!(!mining(&mut app).holding && mining(&mut app).target.is_none());
+        assert!(!mining(&mut app).holding);
         app.world_mut().despawn(screen);
         frame(&mut app, false);
         assert!(!mining(&mut app).holding);

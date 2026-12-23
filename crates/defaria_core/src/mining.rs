@@ -68,13 +68,8 @@ pub fn damage_share(amount: f32, hardness: f32) -> u16 {
     }
 }
 
-/// `share` of a block of `hardness` as an amount of hardness.
-pub fn damage_amount(share: u16, hardness: f32) -> f32 {
-    f32::from(share) / f32::from(FULL_DAMAGE) * hardness
-}
-
 /// Why hitting a block does nothing to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Blocked {
     /// It needs another kind of tool than what's in hand.
     Kind,
@@ -83,46 +78,55 @@ pub enum Blocked {
     /// It can't be mined at all: a gravestone, which goes once it's
     /// emptied and would lose what it holds.
     Never,
+    /// The hit would break it, but the player can't carry what it gives.
+    Full,
 }
 
-/// What a hit does to a block.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HitRule {
-    /// How much hardness it takes off.
-    pub damage: f32,
-    /// How much it wears the tool in hand
-    /// ([`WEAR_PER_USE`](crate::durability::WEAR_PER_USE)): nothing where
-    /// the block needs no tool.
-    pub wear: u32,
+/// A player's hit on `state`, at `pos`, did nothing, and why: written by
+/// the server, which tells that player's client
+/// ([`ServerMessage::HitBlocked`](crate::net::ServerMessage::HitBlocked)).
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HitBlocked {
+    pub player: Entity,
+    pub pos: IVec3,
+    pub state: BlockState,
+    pub why: Blocked,
 }
 
-/// What hitting `state` with `held` in hand does, in survival.
+/// How much hardness a hit on `state` with `held` in hand takes off it, in
+/// survival.
 pub fn hit_rule(
     content: &Content,
     state: BlockState,
     held: Option<ItemState>,
-) -> Result<HitRule, Blocked> {
+) -> Result<f32, Blocked> {
     if content.is_grave(state) {
         return Err(Blocked::Never);
     }
-    let state = content.state(state);
-    let Some(needs) = &state.tool else {
-        return Ok(HitRule {
-            damage: HAND_DAMAGE,
-            wear: 0,
-        });
+    let Some(needs) = &content.state(state).tool else {
+        return Ok(HAND_DAMAGE);
     };
     let tool = (held.and_then(|item| content.tool(item)))
         .filter(|tool| tool.is(&needs.kind))
         .ok_or(Blocked::Kind)?;
-    if !tool.works(needs) {
-        return Err(Blocked::Level);
+    match tool.works(needs) {
+        true => Ok(tool.damage),
+        false => Err(Blocked::Level),
     }
-    Ok(HitRule {
-        damage: tool.damage,
-        // What breaks at once costs nothing.
-        wear: if state.hardness > 0.0 { tool.wear } else { 0 },
-    })
+}
+
+/// How much a hit on `state` that does any damage wears what's in hand
+/// ([`WEAR_PER_USE`](crate::durability::WEAR_PER_USE)): nothing unless
+/// it's the kind of tool the block needs, nor on a block that breaks at
+/// once.
+pub fn hit_wear(content: &Content, state: BlockState, held: Option<ItemState>) -> u32 {
+    let state = content.state(state);
+    let Some(needs) = state.tool.as_ref().filter(|_| state.hardness > 0.0) else {
+        return 0;
+    };
+    (held.and_then(|item| content.tool(item)))
+        .filter(|tool| tool.is(&needs.kind))
+        .map_or(0, |tool| tool.wear)
 }
 
 /// What a player's hits land on: a block, or the half of two under the
@@ -159,9 +163,9 @@ pub fn interval(content: &Content, held: Option<ItemState>, creative: bool) -> f
 }
 
 /// How much damage one `item` takes back from `state`, as a share of
-/// [`FULL_DAMAGE`], if it mends it: all of it for the block's own item, or
-/// as much as the item's `mends` says for one of the material the block is
-/// made of.
+/// [`FULL_DAMAGE`], if it mends it: all of it for the block's own item;
+/// for one of the material the block is made of, as much as the item's
+/// `mends` says, or as the hardness of the block it places.
 pub fn mending(content: &Content, state: BlockState, item: ItemState) -> Option<u16> {
     let mends = (content.item_state(item)?.mends.as_ref())
         .filter(|mends| content.state(state).material.as_ref() == Some(&mends.material))
@@ -169,7 +173,13 @@ pub fn mending(content: &Content, state: BlockState, item: ItemState) -> Option<
     if mends.is_some() {
         return mends;
     }
-    (item_for_block(content, state) == Some(item)).then_some(FULL_DAMAGE)
+    if item_for_block(content, state) == Some(item) {
+        return Some(FULL_DAMAGE);
+    }
+    let own = content.state(content.item_state(item)?.block?);
+    let state = content.state(state);
+    (own.material.is_some() && own.material == state.material && own.hardness > 0.0)
+        .then(|| damage_share(own.hardness, state.hardness))
 }
 
 /// What a use mends: the block under the crosshair, or the half of two,
@@ -210,7 +220,8 @@ pub fn mend(content: &Content, voxels: &Voxels, using: &Use, item: ItemState) ->
 pub struct MiningSystems;
 
 /// A player's mining: whether it holds the button, and when its next hit
-/// may land.
+/// may land. The server's lands its hits; the client keeps its own
+/// player's, which its hand swings by.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq)]
 #[reflect(Component)]
 pub struct Mining {
@@ -220,9 +231,7 @@ pub struct Mining {
     /// The button went down since the last hit: a click lands its hit even
     /// if it's let go before that may land.
     pub pressed: bool,
-    /// The block it's hitting, or the half of two (the server's).
-    pub target: Option<(IVec3, BlockState)>,
-    /// Seconds until the next hit may land (the server's). Kept when the
+    /// Seconds until the next hit may land. Kept when the
     /// button's let go, so clicking is no faster than holding.
     pub wait: f32,
 }
@@ -236,7 +245,11 @@ impl Mining {
 
     /// Whether a hit lands this frame, `delta` seconds long, and counts
     /// the wait down. [`Mining::struck`] says how long the next one takes.
-    pub fn strikes(&mut self, delta: f32) -> bool {
+    /// In `creative` a click waits for nothing; only holding on does.
+    pub fn strikes(&mut self, delta: f32, creative: bool) -> bool {
+        if creative && self.pressed {
+            self.wait = 0.0;
+        }
         // Past the end of a wait, what's over counts towards the next, so
         // how often hits land doesn't depend on the frame rate.
         self.wait = if self.wait > 0.0 {
@@ -311,7 +324,7 @@ mod tests {
             for kind in ["pickaxe", "axe", "shovel"] {
                 let rule = hit_rule(content, block, Some(tool(kind, "iron")));
                 if kind == right {
-                    assert_eq!(rule.unwrap().damage, 1.0, "{kind} on {block:?}");
+                    assert_eq!(rule.unwrap(), 1.0, "{kind} on {block:?}");
                 } else {
                     assert_eq!(rule, Err(Blocked::Kind), "{kind} on {block:?}");
                 }
@@ -355,17 +368,12 @@ mod tests {
         let content = fixture();
         for state in [block("leaves"), block("daisy"), block("glass")] {
             for held in [None, Some(tool("pickaxe", "iron"))] {
-                assert_eq!(
-                    hit_rule(content, state, held),
-                    Ok(HitRule {
-                        damage: HAND_DAMAGE,
-                        wear: 0
-                    })
-                );
+                assert_eq!(hit_rule(content, state, held), Ok(HAND_DAMAGE));
             }
         }
-        let rule = hit_rule(content, block("stone"), Some(tool("pickaxe", "iron")));
-        assert_eq!(rule.unwrap().wear, WEAR_PER_USE);
+        let wear = |held| hit_wear(content, block("stone"), held);
+        assert_eq!(wear(Some(tool("pickaxe", "iron"))), WEAR_PER_USE);
+        assert_eq!((wear(Some(tool("axe", "iron"))), wear(None)), (0, 0));
     }
 
     /// As many hits as a block's hardness takes, never one more from
@@ -392,7 +400,7 @@ mod tests {
             (0..fps * 10)
                 .filter(|frame| {
                     mining.hold(!click || frame % 2 == 0);
-                    let strikes = mining.strikes(1.0 / fps as f32);
+                    let strikes = mining.strikes(1.0 / fps as f32, false);
                     if strikes {
                         mining.struck(0.25);
                     }

@@ -43,8 +43,8 @@ fn over_a_stone(at: IVec3) -> String {
     )
 }
 
-/// One hit's damage is there after the world's saved and loaded again,
-/// and the hits it had left still break the block.
+/// One hit's damage is there after the world's saved and loaded again:
+/// the two of three hits it had left break the block.
 #[test]
 fn damage_is_saved_with_the_world() {
     let folder = temp_folder("mining-damage");
@@ -83,10 +83,8 @@ fn damage_is_saved_with_the_world() {
     ));
     assert_eq!(voxel(&mut app, stone), (Some(block("stone")), hits(1)));
     drop(app);
-    let mut app = run("settle\nwait 2");
-    assert_eq!(voxel(&mut app, stone), (Some(block("stone")), hits(1)));
-    drop(app);
-    let mut app = run("settle\nwait 2\nhold MouseLeft 1\nwait 1\nhold MouseLeft 30\nwait 2");
+    let click = "hold MouseLeft 1\nwait 30";
+    let mut app = run(&format!("settle\nwait 2\n{click}\n{click}\n{click}"));
     assert_eq!(voxel(&mut app, stone), (Some(BlockState::AIR), [0; 2]));
 }
 

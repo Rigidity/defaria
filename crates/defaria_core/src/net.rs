@@ -202,6 +202,13 @@ pub enum ServerMessage {
         pos: IVec3,
         damage: crate::world::Damage,
     },
+    /// The player's hit on `state`, at `pos`, did nothing, and why (see
+    /// `mining`).
+    HitBlocked {
+        pos: IVec3,
+        state: BlockState,
+        why: crate::mining::Blocked,
+    },
     /// Something happened to a block in the client's range, to be shown
     /// (see `effect`).
     BlockEffect(crate::effect::BlockEffect),
@@ -830,6 +837,8 @@ mod tests {
         };
         let mut chunk = Chunk::default();
         chunk.set(1, 2, 3, block("stone"));
+        // Someone who comes later sees it damaged.
+        chunk.set_damage_at(IVec3::new(1, 2, 3), [321, 0]);
         chunk.set_fluid_at(
             IVec3::new(4, 4, 4),
             crate::world::VoxelFluid::of(block("water"), 500),

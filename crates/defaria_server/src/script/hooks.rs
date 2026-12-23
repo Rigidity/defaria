@@ -647,6 +647,7 @@ pub(super) fn state_info(
         "state",
         defaria_core::script::api::state_table(lua, &info.values)?,
     )?;
+    table.raw_set("tool", defaria_core::script::api::tool_table(lua, info)?)?;
     Ok(table)
 }
 

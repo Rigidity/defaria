@@ -1569,6 +1569,29 @@ mod tests {
         assert_eq!(chunk.fluid_amount_at(local), 321);
     }
 
+    /// So does damage to a block.
+    #[test]
+    fn damage_survives_unloading() {
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        let pos = IVec3::new(3, 50, -5);
+        let (coord, local) = ChunkCoord::split(pos);
+        set(&mut app, pos, block("stone"));
+        move_loader(&mut app, Vec3::new(8.0, 5000.0, 8.0));
+        move_loader(&mut app, Vec3::new(8.0, 40.0, 8.0));
+        assert!(app.world().resource::<Chunks>().loaded[&coord.0].saved);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.set_damage(pos, [321, 0]));
+            })
+            .unwrap();
+        app.update();
+        move_loader(&mut app, Vec3::new(8.0, 5000.0, 8.0));
+        move_loader(&mut app, Vec3::new(8.0, 40.0, 8.0));
+        let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+        let chunk = app.world().get::<Chunk>(entity).unwrap();
+        assert_eq!(chunk.damage_at(local), [321, 0]);
+    }
+
     /// Generated chunks are saved when they unload, edited or not, so the
     /// world stays as it was first generated.
     #[test]

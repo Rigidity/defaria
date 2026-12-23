@@ -34,7 +34,6 @@ use defaria_core::{
 use defaria_core::{
     content::{FULL_FLUID, block, fixture, test_mod},
     inventory::player::new_player,
-    mining::Mining,
     player::SIZE,
     testing::{chunk_app, insert_chunk},
     use_action::{UseActionPlugin, UseSystems},
@@ -188,23 +187,30 @@ fn click(app: &mut App, button: MouseButton) {
     mouse.clear();
 }
 
-/// Puts the best tool for the block under the crosshair in hand, in the
-/// last slot, and returns the slot that was.
-fn take_its_tool(app: &mut App) -> ActiveSlot {
+/// The block under the crosshair.
+fn aimed(app: &mut App) -> Option<defaria_core::mining::Aimed> {
     let eyes = defaria_core::player::tests::local_eyes(app);
-    let kind = app
-        .world_mut()
+    app.world_mut()
         .run_system_cached_with(
             |eyes: In<Transform>, content: Res<Content>, voxels: Voxels| {
-                let aimed = defaria_core::mining::aim(&content, &eyes, &voxels)?;
-                let tool = content.state(aimed.state).tool.as_ref()?;
-                Some(tool.kind.clone())
+                defaria_core::mining::aim(&content, &eyes, &voxels)
             },
             eyes,
         )
-        .unwrap();
+        .unwrap()
+}
+
+/// Puts the best tool for the block under the crosshair in hand, in the
+/// last slot, and returns the slot that was.
+fn take_its_tool(app: &mut App) -> ActiveSlot {
+    let item = aimed(app)
+        .and_then(|aimed| fixture().state(aimed.state).tool.as_ref())
+        .map(|tool| {
+            fixture()
+                .default_item(&format!("fixture:{}", tool.kind))
+                .unwrap()
+        });
     let (mut hotbar, before) = player(app);
-    let item = kind.map(|kind| fixture().default_item(&format!("fixture:{kind}")).unwrap());
     hotbar.assign(8, item);
     set_hotbar(app, hotbar);
     set_active(app, ActiveSlot(8));
@@ -222,24 +228,20 @@ fn set_active(app: &mut App, active: ActiveSlot) {
 /// breaks.
 fn mine_target(app: &mut App) {
     let before = take_its_tool(app);
+    let target = aimed(app).expect("nothing to mine").pos;
     let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
     mouse.release_all();
     mouse.clear();
     mouse.press(MouseButton::Left);
-    let mut target = None;
     for _ in 0..200 {
         app.update();
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .clear();
-        let mut miners = app.world_mut().query::<&Mining>();
-        let mining = miners.single(app.world()).unwrap();
-        target = mining.target.map(|(pos, _)| pos).or(target);
-        if target.is_some_and(|pos| world_voxel(app, pos).is_air()) {
+        if world_voxel(app, target).is_air() {
             break;
         }
     }
-    assert!(target.is_some(), "nothing to mine");
     set_active(app, before);
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()

@@ -409,6 +409,10 @@ fn blocks_need_their_materials_tools() {
     assert_eq!(needs("hardness: 2", &[]), None);
     let iron_made = r#"hardness: 2, made_of: "iron""#;
     assert_eq!(needs(iron_made, &[]), tool("pickaxe", 2.0));
+    // One of its own materials, whatever else counts as much.
+    let own =
+        mixed(r#"wood: 1, rock: 1"#).replace("properties", r#"made_of: "{wood}", properties"#);
+    assert_eq!(needs(&own, &[]), tool("axe", 1.0));
     let over = |tool: &str| format!("{iron_made}, tool: {{ {tool} }}");
     assert_eq!(needs(&over("level: 1"), &[]), tool("pickaxe", 1.0));
     assert_eq!(needs(&over(r#"kind: "axe""#), &[]), tool("axe", 0.0));

@@ -43,15 +43,22 @@ pub fn item_light(
     inventory: Option<&Inventory>,
     mode: GameMode,
 ) -> [u8; 3] {
-    let Some(item) = hotbar.item(active) else {
-        return [0; 3];
-    };
-    if !has_one(mode, inventory, item) {
-        return [0; 3];
-    }
-    hotbar
-        .block(active, content)
+    held_item(hotbar, active, inventory, mode)
+        .and_then(|_| hotbar.block(active, content))
         .map_or([0; 3], |state| content.state(state).light)
+}
+
+/// The item in a player's hand: the active slot's, while they have one of
+/// it ([`has_one`]: always in creative).
+pub fn held_item(
+    hotbar: &Hotbar,
+    active: ActiveSlot,
+    inventory: Option<&Inventory>,
+    mode: GameMode,
+) -> Option<ItemState> {
+    hotbar
+        .item(active)
+        .filter(|&item| has_one(mode, inventory, item))
 }
 
 pub struct HotbarPlugin;

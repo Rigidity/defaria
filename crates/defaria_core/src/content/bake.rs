@@ -511,8 +511,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     }
     add_items(&defs, &mut content, &textures, &mut report);
+    let best = block::best_tools(&content);
     for def in &defs.blocks {
-        report(&def.file, block::check_minable(&def.id, &content));
+        report(&def.file, block::check_minable(&def.id, &content, &best));
     }
     for def in &defs.blocks {
         if let Some(drops) = &def.def.drops

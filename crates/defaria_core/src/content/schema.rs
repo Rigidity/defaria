@@ -692,7 +692,8 @@ pub struct BlockDef {
     /// The material it counts as made of: whose tool mines it, whose
     /// sounds it makes where it names none, and what mends it. Left out,
     /// the one that counts most in its `hardness`; a block whose hardness
-    /// is a number needs this to have one.
+    /// is a number needs this to have one. `{property}` is that property's
+    /// material.
     #[serde(default)]
     #[schemars(extend("x-ref" = "materials"))]
     pub made_of: Option<String>,
@@ -3170,6 +3171,7 @@ fn default_interval() -> f32 {
 pub struct MendsDef {
     /// The material blocks it mends are made of (see
     /// [`BlockDef::made_of`]): one, or `{property}` for the item's own.
+    #[schemars(extend("x-ref" = "materials"))]
     pub material: String,
     /// How much hardness one gives back.
     pub amount: f32,

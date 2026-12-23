@@ -34,7 +34,7 @@ use defaria_core::{
         exchange::{into_machine_from, out_of_machine},
         has_screen,
     },
-    mining::Mining,
+    mining::{HitBlocked, Mining},
     net::{ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
     player::{Look, MovedByInputs, player},
     recipe::RecipeProgress,
@@ -50,6 +50,7 @@ impl Plugin for ServerNetPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<PlayerId>()
             .add_message::<BlockEffect>()
+            .add_message::<HitBlocked>()
             .add_message::<ParticlesAt>()
             .add_message::<SoundAt>()
             .init_resource::<Incoming>()
@@ -94,6 +95,7 @@ impl Plugin for ServerNetPlugin {
                     replication::send_entities,
                     send_machine_contents,
                     send_status,
+                    send_blocked_hits,
                     send_block_effects,
                     send_sounds,
                     send_particles,
@@ -883,6 +885,21 @@ fn send_machine_contents(
     }
 }
 
+/// Tells each player whose hit did nothing why.
+fn send_blocked_hits(mut hits: MessageReader<HitBlocked>, mut connections: Query<&mut Connection>) {
+    for &HitBlocked {
+        player,
+        pos,
+        state,
+        why,
+    } in hits.read()
+    {
+        if let Ok(mut connection) = connections.get_mut(player) {
+            connection.send(ServerMessage::HitBlocked { pos, state, why });
+        }
+    }
+}
+
 /// Shows each client the blocks broken and placed in the chunks it has
 /// (see `defaria_core::effect`), after the chunks they changed.
 fn send_block_effects(
@@ -1060,6 +1077,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_message::<BlockEffect>()
+            .add_message::<HitBlocked>()
             .add_systems(Update, send_block_effects);
         let mut clients = Vec::new();
         for has in [true, false] {

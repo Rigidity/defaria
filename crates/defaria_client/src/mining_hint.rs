@@ -1,7 +1,9 @@
 //! Why a hit did nothing, under the crosshair: "Needs a pickaxe". Shown
-//! when the server says a hit on the block the local player aims at did no
-//! damage ([`BlockEffectKind::Blocked`]), beside the dull sound it makes
-//! (`sound`), and gone [`HINT_TIME`] later, or once a hit does some.
+//! when the server says so of the local player's
+//! ([`ServerMessage::HitBlocked`]), beside the dull sound everyone hears
+//! (`sound`), and gone [`HINT_TIME`] later, or once it's out of date: the
+//! player looks at another block or takes something else in hand, or that
+//! block is hit, mended or gone.
 
 use bevy::prelude::*;
 
@@ -9,10 +11,8 @@ use crate::{net::FromServer, session::GameState, ui::UiTheme};
 use defaria_core::{
     content::Content,
     effect::BlockEffectKind,
-    game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
-    inventory::Inventory,
-    mining::{Blocked, aim, hit_rule},
+    hotbar::ActiveSlot,
+    mining::{Blocked, aim},
     net::ServerMessage,
     player::{Eyes, LocalPlayer},
     world::Voxels,
@@ -37,10 +37,15 @@ impl Plugin for MiningHintPlugin {
     }
 }
 
-/// The hint's text, and the seconds it has left.
+/// The hint, whose text says why the hit did nothing.
 #[derive(Component, Reflect, Debug, Default, Clone, Copy)]
 #[reflect(Component)]
-pub struct MiningHint(pub f32);
+pub struct MiningHint {
+    /// Seconds it has left.
+    pub left: f32,
+    /// The block hit.
+    pub pos: IVec3,
+}
 
 fn spawn_hint(mut commands: Commands, theme: Res<UiTheme>) {
     commands.spawn((
@@ -82,64 +87,52 @@ pub fn hint_text(blocked: Blocked, kind: &str) -> String {
         }
         Blocked::Level => format!("Needs a better {kind}"),
         Blocked::Never => "Can't be broken".into(),
+        Blocked::Full => "Too heavy to carry".into(),
     }
 }
 
-/// Says why a hit on the block the local player aims at did nothing, and
-/// fades it.
+/// Says why the local player's hit did nothing, and fades it.
 fn show_hint(
     time: Res<Time>,
     content: Res<Content>,
     voxels: Voxels,
     mut messages: MessageReader<FromServer>,
-    players: Query<
-        (
-            Eyes,
-            Option<(&Hotbar, &ActiveSlot)>,
-            Option<(&Inventory, &GameMode)>,
-        ),
-        With<LocalPlayer>,
-    >,
+    players: Query<(Eyes, Option<Ref<ActiveSlot>>), With<LocalPlayer>>,
     mut hints: Query<(&mut MiningHint, &mut Text, &mut TextColor, &mut TextShadow)>,
 ) {
     let Some((mut hint, mut text, mut color, mut shadow)) = hints.iter_mut().next() else {
         return;
     };
-    if hint.0 > 0.0 {
-        hint.0 -= time.delta_secs();
+    if hint.left > 0.0 {
+        hint.left -= time.delta_secs();
     }
-    let mut hits = (messages.read())
-        .filter_map(|FromServer(message)| match message {
-            ServerMessage::BlockEffect(effect) => Some(effect),
-            _ => None,
-        })
-        .filter(|effect| matches!(effect.kind, BlockEffectKind::Blocked | BlockEffectKind::Hit))
-        .peekable();
-    if hits.peek().is_some()
-        && let Some((eyes, hand, carrier)) = players.iter().next()
-        && let Some(aimed) = aim(&content, &eyes.transform(), &voxels)
-        && let Some(hit) = hits.filter(|effect| effect.pos == aimed.pos).last()
-    {
-        let item = hand
-            .and_then(|(hotbar, active)| hotbar.item(*active))
-            .filter(|&item| {
-                carrier.is_none_or(|(inventory, &mode)| {
-                    defaria_core::game_mode::has_one(mode, Some(inventory), item)
-                })
-            });
-        // A block that takes a hit this can't explain (its drops don't fit,
-        // or a script says so) says nothing.
-        match hit_rule(&content, aimed.state, item) {
-            Err(blocked) if hit.kind == BlockEffectKind::Blocked => {
-                let needs = content.state(aimed.state).tool.as_ref();
+    for FromServer(message) in messages.read() {
+        match message {
+            &ServerMessage::HitBlocked { pos, state, why } => {
+                let needs = content.state(state).tool.as_ref();
                 let kind = needs.map_or("", |needs| &needs.kind);
-                text.set_if_neq(Text(hint_text(blocked, kind)));
-                hint.0 = HINT_TIME;
+                text.set_if_neq(Text(hint_text(why, kind)));
+                *hint = MiningHint {
+                    left: HINT_TIME,
+                    pos,
+                };
             }
-            _ => hint.0 = 0.0,
+            ServerMessage::BlockEffect(effect)
+                if effect.pos == hint.pos && effect.kind != BlockEffectKind::Blocked =>
+            {
+                hint.left = 0.0;
+            }
+            _ => {}
         }
     }
-    let alpha = (hint.0 / HINT_FADE).clamp(0.0, 1.0);
+    if hint.left > 0.0
+        && let Some((eyes, slot)) = players.iter().next()
+        && (slot.is_some_and(|slot| slot.is_changed())
+            || aim(&content, &eyes.transform(), &voxels).is_none_or(|aimed| aimed.pos != hint.pos))
+    {
+        hint.left = 0.0;
+    }
+    let alpha = (hint.left / HINT_FADE).clamp(0.0, 1.0);
     color.set_if_neq(TextColor(Color::WHITE.with_alpha(alpha)));
     let faded = TextShadow {
         color: TextShadow::default().color.with_alpha(0.75 * alpha),
@@ -159,7 +152,7 @@ mod tests {
     use defaria_core::{
         content::{block, fixture},
         effect::BlockEffect,
-        player::tests::local_player_at,
+        player::tests::{local, local_player_at, put_local_eyes},
         testing::{chunk_app, insert_chunk},
         world::Chunk,
     };
@@ -175,48 +168,66 @@ mod tests {
         );
     }
 
-    /// A hit that did nothing to the block aimed at says what it needs,
-    /// for a while; one elsewhere, or that did something, says nothing.
+    /// A hit that did nothing says what the block needs, for a while, or
+    /// until a hit on that block does something, or the player looks at
+    /// another or picks another slot.
     #[test]
     fn a_blocked_hit_says_what_the_block_needs() {
         let mut app = chunk_app(fixture().clone(), Duration::from_millis(100));
         app.add_plugins((StatesPlugin, MiningHintPlugin))
             .init_resource::<UiTheme>()
             .insert_state(GameState::Playing);
-        let stone = IVec3::new(5, 1, 5);
+        let (pos, state) = (IVec3::new(5, 1, 5), block("stone"));
         let mut chunk = Chunk::default();
-        chunk.set_at(stone, block("stone"));
+        chunk.set_at(pos, state);
+        chunk.set_at(pos + IVec3::Z, state);
         insert_chunk(&mut app, IVec3::ZERO, chunk);
-        app.world_mut().spawn(local_player_at(
-            Transform::from_xyz(2.5, 1.5, 5.5).looking_to(Vec3::X, Vec3::Y),
-        ));
+        let at_the_stone = Transform::from_xyz(2.5, 1.5, 5.5).looking_to(Vec3::X, Vec3::Y);
+        app.world_mut()
+            .spawn((local_player_at(at_the_stone), ActiveSlot(0)));
         app.update();
-        let hit = |app: &mut App, pos, kind| {
-            let effect = BlockEffect {
-                pos,
-                state: block("stone"),
-                kind,
-            };
-            app.world_mut()
-                .write_message(FromServer(ServerMessage::BlockEffect(effect)));
-            app.update();
+        let blocked = ServerMessage::HitBlocked {
+            pos,
+            state,
+            why: Blocked::Kind,
         };
-        let shown = |app: &mut App| {
+        let hit = |pos| {
+            ServerMessage::BlockEffect(BlockEffect {
+                pos,
+                state,
+                kind: BlockEffectKind::Hit,
+            })
+        };
+        let shown = |app: &mut App, message: Option<ServerMessage>| {
+            if let Some(message) = message {
+                app.world_mut().write_message(FromServer(message));
+            }
+            app.update();
             let mut hints = app.world_mut().query::<(&Text, &TextColor)>();
             let (text, color) = hints.single(app.world()).unwrap();
             (color.0.alpha() > 0.0).then(|| text.0.clone())
         };
-        assert_eq!(shown(&mut app), None);
-        hit(&mut app, stone + IVec3::Y, BlockEffectKind::Blocked);
-        assert_eq!(shown(&mut app), None);
-        hit(&mut app, stone, BlockEffectKind::Blocked);
-        assert_eq!(shown(&mut app).as_deref(), Some("Needs a pickaxe"));
-        for _ in 0..(HINT_TIME * 10.0) as usize + 1 {
+        let needs = Some("Needs a pickaxe");
+        assert_eq!(shown(&mut app, None), None);
+        assert_eq!(shown(&mut app, Some(blocked.clone())).as_deref(), needs);
+        assert_eq!(shown(&mut app, Some(hit(pos + IVec3::Y))).as_deref(), needs);
+        for _ in 0..(HINT_TIME * 10.0) as usize {
             app.update();
         }
-        assert_eq!(shown(&mut app), None);
-        hit(&mut app, stone, BlockEffectKind::Blocked);
-        hit(&mut app, stone, BlockEffectKind::Hit);
-        assert_eq!(shown(&mut app), None);
+        assert_eq!(shown(&mut app, None), None);
+        assert_eq!(shown(&mut app, Some(blocked.clone())).as_deref(), needs);
+        assert_eq!(shown(&mut app, Some(hit(pos))), None);
+        // At the block beside it, and back.
+        assert_eq!(shown(&mut app, Some(blocked.clone())).as_deref(), needs);
+        put_local_eyes(
+            &mut app,
+            at_the_stone.looking_at(Vec3::new(5.5, 1.5, 6.5), Vec3::Y),
+        );
+        assert_eq!(shown(&mut app, None), None);
+        put_local_eyes(&mut app, at_the_stone);
+        assert_eq!(shown(&mut app, Some(blocked)).as_deref(), needs);
+        let player = local(&mut app);
+        app.world_mut().entity_mut(player).insert(ActiveSlot(1));
+        assert_eq!(shown(&mut app, None), None);
     }
 }

@@ -3,7 +3,7 @@
 //!
 //! In survival, each hit is asked about in turn: the block's script's
 //! `on_hit(block, player, hit)`, the script of the item in hand's
-//! `on_hit(player, item, block, hit)`, and each main script's
+//! `on_hit(item, player, hit, block)`, and each main script's
 //! `on_block_hit(block, player, hit)`. What one returns is how much
 //! hardness the hit takes off, which the next gets as `hit.damage`: 0 (or
 //! `false`) for none, and nothing leaves it as it was. A hit with
@@ -94,10 +94,10 @@ fn filter_hits(
                             table.raw_set("data", data)?;
                         }
                         Ok((
-                            player_table(lua, &view)?,
                             table,
-                            handle(lua, pos, false)?,
+                            player_table(lua, &view)?,
                             hit_table(lua, content, hit)?,
+                            handle(lua, pos, false)?,
                         ))
                     })
                 });

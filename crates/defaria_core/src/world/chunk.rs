@@ -96,15 +96,9 @@ impl From<BlockState> for VoxelBlock {
 }
 
 impl VoxelBlock {
-    /// The part in the crosshair's box number `index` (see
-    /// `State::target`): the half there, of two, which have a box each;
-    /// its one state for anything else.
-    pub fn part_at(self, index: usize) -> BlockState {
-        self.parts()[self.part_index(index)]
-    }
-
     /// Which of its [`parts`](Self::parts) is in the crosshair's box
-    /// number `index`.
+    /// number `index` (see `State::target`): the half there, of two,
+    /// which have a box each; its one state for anything else.
     pub fn part_index(self, index: usize) -> usize {
         match self {
             Self::One(_) => 0,

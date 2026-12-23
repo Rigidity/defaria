@@ -163,12 +163,13 @@ lands:
 | Hook | Whose |
 |---|---|
 | `on_hit(block, player, hit)` | The block's script. |
-| `on_hit(player, item, block, hit)` | The script of the item in hand, `item` as in `on_use` (a unique one's `data` too). |
+| `on_hit(item, player, hit, block)` | The script of the item in hand (the block comes last), `item` as in `on_use` (a unique one's `data` too). |
 | `on_block_hit(block, player, hit)` | Each mod's main script, for every block. |
 
 `hit` is `{ damage, item, block }`: how much hardness it's about to take
-off, the item in hand (nil for none) and the block hit, `{ id, name, state
-}` (the half, in a voxel of two, where `block.id` is `"combined"`). Return a
+off, the item in hand (nil for none) and the block hit, `{ id, name, state,
+tool }` (the half, in a voxel of two, where `block.id` is `"combined"`; its
+`tool` is as `block.tool`). Return a
 number to take that much off instead, `false` or 0 for none, or nothing to
 leave it. They're asked in that order, each given the damage the one before
 left. A hit with something that can't damage the block is asked about too,
@@ -184,7 +185,7 @@ end
 
 ```lua
 -- scripts/prybar.luau, an item's: twice as hard on what's cracked already.
-function on_hit(player, item, block, hit)
+function on_hit(item, player, hit, block)
 	if block.damage > 0 then
 		return hit.damage * 2
 	end
@@ -196,7 +197,7 @@ one of its kind. The hooks run as the hit lands, each within its own step
 budget, so one that says nothing costs little. They aren't called for
 creative players, whose hits break anything, nor for a gravestone, which
 nothing mines. A script that both a block and an item name defines one
-`on_hit`: tell them apart by what the first argument is.
+`on_hit`: only the item's call has a fourth argument, the block.
 
 ### Blocks
 
@@ -212,7 +213,7 @@ A hook's `block` is a handle on a block by position:
 | `block.light` | The light in its voxel, `{ sky, red, green, blue }`, each 0 to 15, or nil where none is worked out yet. A solid block's own voxel is dark: read the light of the voxel next to it (`block:neighbour("up").light`). |
 | `block.fluid` | The fluid in its voxel, `{ id, amount }` (`{ id = "defaria:water", amount = 1000 }`, in thousandths of a block), or nil for none. Flow moving fluid around a block doesn't count as a neighbour changing. |
 | `block.damage` | How damaged it is, from 0 to nearly 1, where it would break (of two halves, the more damaged's). |
-| `block.tool` | The tool it needs to be mined, `{ kind, level }`, or nil if it breaks by hand. |
+| `block.tool` | The tool it needs to be mined, `{ kind, level }`, or nil if it breaks by hand (and for a voxel of two halves, which may need one each: see `hit.block`). |
 | `block:set_damage(share)` | Damages it that much, from 0 (as good as new) up to nearly 1: it never breaks it, which `block:set("air")` does. Both halves of two. Returns whether it changed. |
 | `block:stat(name)` | A stat of its state (`hardness`, `weight` or one of the block's `stats`), or nil. |
 | `block:is(matcher)` | Whether its state is one a matcher matches, written as in mod files (see `world.item_is`): `block:is("#rock")`, `block:is({ block = "defaria:soil", when = { turf = "defaria:grass" } })`. |

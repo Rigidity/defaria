@@ -1960,6 +1960,38 @@ mod tests {
         assert!(content.kit().is_none());
     }
 
+    /// Every block of the base game needs the tool its material says: wood
+    /// an axe, soil a shovel, rock, ore and metal a pickaxe. What's weak
+    /// breaks by hand.
+    #[test]
+    fn the_base_games_blocks_need_their_tools() {
+        let content = Content::load(MODS_DIR);
+        for (kind, ids) in [
+            (Some("axe"), "log planks crate"),
+            (Some("shovel"), "soil"),
+            (
+                Some("pickaxe"),
+                "stone cobblestone mossy_stone smooth_stone stone_bricks machine_casing battery \
+                 chunk_loader combustion_generator electric_furnace furnace outlet pump \
+                 solar_panel tank pipe wire tube",
+            ),
+            (
+                None,
+                "leaves tuft dead_bush fern bluebell daisy tulip mushroom sapling glass \
+                 stained_glass thatch torch bedroll",
+            ),
+        ] {
+            for id in ids.split_whitespace() {
+                let block = content.block(&format!("defaria:{id}")).unwrap();
+                for state in block.first_state..block.first_state + block.state_count {
+                    let state = content.state(BlockState(state));
+                    let needs = state.tool.as_ref().map(|tool| tool.kind.as_str());
+                    assert_eq!(needs, kind, "{id} {:?}", state.values);
+                }
+            }
+        }
+    }
+
     /// The base game's sky agrees with its star: day while it's well up,
     /// no stars while it's up at all, night once it's well down, and in
     /// between the sky and its light darker the lower it is, so the

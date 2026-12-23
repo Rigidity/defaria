@@ -20,7 +20,7 @@
     level: { materials: { head: 1 }, default: 0 },
     // Its head's `tool_durability`.
     durability: { materials: { head: 1 } },
-    // How much of it each hit costs: more than a pickaxe's, as dirt takes a hit or two.
+    // How much of it each hit costs: more than a pickaxe's, as dirt takes a single hit.
     wear: 2.5,
   },
   category: "tools",
