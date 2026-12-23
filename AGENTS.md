@@ -794,7 +794,8 @@ relative path.
   `crates/defaria_server/src/support.rs`: blocks that need support (plants, a block's
   `support`) break when what's under them goes; `block_edit` places
   them only where they stand (`Content::supports`), and `mining` gives
-  a survival player what breaks with the block mined.
+  a survival player what breaks with the block mined. One with
+  `drops_unsupported` leaves its drops in the world otherwise.
   `crates/defaria_core/src/durability.rs`: tools wearing out (a tool's
   `durability`, a copy's `ItemData::wear`) and being mended (a hand
   recipe's `repair`); `crates/defaria_server/src/durability.rs` wears
@@ -1007,8 +1008,8 @@ relative path.
   `crates/defaria_client/src/death.rs` is the death screen. Something
   new that hurts a player writes a `Damage`.
   `crates/defaria_server/src/grave.rs`: a survival player who dies
-  leaves what they carried in a gravestone (a block with `grave`,
-  `GraveItems` in its block entity), which anyone takes back by using
+  leaves what they carried in the planet's gravestone (its `grave`, a
+  block with `grave`; `GraveItems` in its block entity), which anyone takes back by using
   it and which goes once emptied.
   `crates/defaria_server/src/hazard.rs`: blocks' and fluids'
   `contact` and the planet's `atmosphere` (`content::hazard`) hurting

@@ -1,15 +1,17 @@
 //! What breaking a block gives: its `drops`, items each with a count (or a
-//! range) and a chance, in the states a `when` matches (see "Drops" in
-//! `docs/modding.md`). Worked out once every item is in, into each
+//! range) and a chance, in the states a `when` matches, some only with a
+//! `tool` (see "Drops" in `docs/modding.md`). Worked out once every item is in, into each
 //! state's [`State::drops`](super::State::drops); a block without `drops`
 //! gives its own item, as [`item_for_block`](crate::game_mode::item_for_block)
 //! finds it.
 
+use std::collections::HashMap;
+
 use bevy::reflect::Reflect;
 
 use super::{
-    BlockState, Content, Item, ItemState, NONE,
-    bake::When,
+    BlockState, BlockTool, Content, Item, ItemState, NONE,
+    bake::{When, needed_tool},
     index_of, qualify,
     schema::{CountDef, DropDef},
 };
@@ -64,6 +66,14 @@ impl ItemOutput {
             self.min
         }
     }
+}
+
+/// One of a block's `drops`, in a state it drops in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockDrop {
+    pub output: ItemOutput,
+    /// The tool it takes to get it; `None` however the block breaks.
+    pub tool: Option<BlockTool>,
 }
 
 /// Why an item output names no state of its item.
@@ -144,11 +154,13 @@ pub(super) fn chance(chance: Option<f32>) -> Result<f32, String> {
 }
 
 /// Works out the `drops` of the block at `index` in [`Content::blocks`]
-/// for each of its states. An error leaves it dropping its own item.
+/// for each of its states, `best` being the highest level any item has of
+/// each kind of tool. An error leaves it dropping its own item.
 pub(super) fn bake(
     index: usize,
     defs: &[DropDef],
     namespace: &str,
+    best: &HashMap<String, f32>,
     content: &mut Content,
 ) -> Result<(), String> {
     let block = &content.blocks[index];
@@ -164,8 +176,20 @@ pub(super) fn bake(
             .map_err(|error| at(format!("`when`: {error}")))?;
         let (min, max) = count_range(def.count).map_err(at)?;
         let chance = chance(def.chance).map_err(at)?;
+        let tool = (def.tool.as_ref())
+            .map(|tool| needed_tool(&tool.kind, tool.level))
+            .transpose()
+            .map_err(at)?;
+        if let Some(needs) = &tool
+            && (best.get(&needs.kind)).is_none_or(|&level| level < needs.level)
+        {
+            return Err(at(format!(
+                "nothing gets it: no item is a `{}` of level {} or more",
+                needs.kind, needs.level
+            )));
+        }
         whens.push(when);
-        rules.push((item, min, max, chance, i));
+        rules.push((item, min, max, chance, tool, i));
     }
     let mut per_state = Vec::with_capacity(block.state_count as usize);
     for offset in 0..block.state_count as usize {
@@ -177,7 +201,7 @@ pub(super) fn bake(
             .map(|(p, &v)| (p.name.as_str(), p.values[v].as_str()))
             .collect();
         let mut drops = Vec::new();
-        for ((item, min, max, chance, i), when) in rules.iter().zip(&whens) {
+        for ((item, min, max, chance, tool, i), when) in rules.iter().zip(&whens) {
             if !when.matches(&index_values) {
                 continue;
             }
@@ -198,11 +222,14 @@ pub(super) fn bake(
             }
             let state = item_state(item, &pairs, namespace)
                 .map_err(|miss| format!("drop {}: {}", i + 1, miss.why()))?;
-            drops.push(ItemOutput {
-                item: state,
-                min: *min,
-                max: *max,
-                chance: *chance,
+            drops.push(BlockDrop {
+                output: ItemOutput {
+                    item: state,
+                    min: *min,
+                    max: *max,
+                    chance: *chance,
+                },
+                tool: tool.clone(),
             });
         }
         per_state.push(drops);
@@ -215,13 +242,30 @@ pub(super) fn bake(
 }
 
 impl Content {
-    /// What breaking `state` gives, rolled from `rng`: its `drops`, or
-    /// its own item if it has none listed. Item and count, each item once.
+    /// What breaking `state` with no tool gives, as when nobody mined it:
+    /// [`Self::roll_drops_with`] nothing in hand.
     pub fn roll_drops(&self, state: BlockState, rng: &mut u64) -> Vec<(ItemState, u32)> {
+        self.roll_drops_with(state, None, rng)
+    }
+
+    /// What breaking `state` with `held` in hand gives, rolled from `rng`:
+    /// those of its `drops` that need no tool or one that `held` is, or its
+    /// own item if it has none listed. Item and count, each item once.
+    pub fn roll_drops_with(
+        &self,
+        state: BlockState,
+        held: Option<ItemState>,
+        rng: &mut u64,
+    ) -> Vec<(ItemState, u32)> {
+        let tool = held.and_then(|item| self.tool(item));
         let mut out: Vec<(ItemState, u32)> = Vec::new();
         match &self.state(state).drops {
             Some(drops) => {
-                for drop in drops {
+                let got = drops.iter().filter(|drop| {
+                    (drop.tool.as_ref())
+                        .is_none_or(|needs| tool.is_some_and(|tool| tool.works(needs)))
+                });
+                for drop in got.map(|drop| &drop.output) {
                     let count = drop.roll(rng);
                     if count == 0 {
                         continue;

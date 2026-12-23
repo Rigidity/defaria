@@ -65,7 +65,7 @@ pub(super) fn material(def: &Def<MaterialDef>) -> Result<Material, String> {
 pub(super) const HAND: &str = "hand";
 
 /// A tool a material or block needs, checked.
-pub(super) fn needed_tool(kind: &str, level: f32) -> Result<BlockTool, String> {
+pub(in crate::content) fn needed_tool(kind: &str, level: f32) -> Result<BlockTool, String> {
     check_tool_kind("tool.kind", kind)?;
     check_amount("tool.level", level)?;
     Ok(BlockTool {

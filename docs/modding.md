@@ -1451,6 +1451,11 @@ For a matcher or a rule:
 - It isn't checked while the block it rests on is in a chunk that isn't
   loaded, nor when chunks load: terrain only grows plants where they
   stand.
+- With **`drops_unsupported: true`** beside its `support`, what it
+  [`drops`](#drops) is never lost: broken any other way than by a player
+  who can carry it, it's left lying where the block was. For what's
+  worth going back for, such as a lamp hung on a wall. Plants are better
+  without it: water running through a meadow would litter it.
 
 A block without `support` stands anywhere, in mid-air too.
 
@@ -1469,6 +1474,10 @@ level or more: a hand, another tool or too low a level does nothing at
 all. One that needs none breaks by hand or with anything held, each hit
 taking what the player's [`hand`](#players) does (0.2) off its hardness.
 (A creative player breaks any block at once.)
+
+A block with **`mineable: false`** can't be mined at all, whatever's in
+hand, nor in creative: only a script, a server command (`fill`) or the
+block itself takes it away. A script's `on_hit` isn't asked about it.
 
 Which tool a block needs comes from what it's made of:
 
@@ -1591,6 +1600,12 @@ drops: [
   Each drop is rolled on its own.
 - **`when`**: the block's states it drops from (see
   [Conditions](#conditions)); left out, all of them.
+- **`tool`**: `{ kind: "shears", level: 1 }` drops it only when the block
+  is mined with a [tool](#tools) of that kind in hand, of that level or
+  more (default 0): a comb of honey for a knife, ice whole for a fine
+  enough pickaxe. Left out, it drops however the block breaks. It says
+  only what's given: what tool the block needs is its own `tool`. Naming
+  one no item is is an error.
 
 `drops: []` gives nothing. What a block drops goes into the miner's
 inventory, all of it or, if it's too heavy to carry, none, and the
@@ -1650,14 +1665,14 @@ placed, but doesn't load. A shape can't be made of it.
 
 ### Gravestones
 
-A block with `grave: true` is a gravestone. Where a survival player
-dies, the engine puts the first gravestone block (in load order) on the
+A block with `grave: true` is a gravestone: a planet that names it in its
+[`grave`](#planets) puts one where a survival player dies, on the
 ground nearest the spot, holding everything they carried: their
 inventory, with what their crafting queue had taken, fluid containers'
-fluid and unique items' data. Anyone can use it (right click, without
-Shift) to take back as much as they can carry; once it's empty, it's
-gone. It can't be mined. With no gravestone in any mod, dying keeps
-everything.
+fluid and unique items' data. They're told where it is, by its name in
+lower case. Anyone can use it (right click, without Shift) to take back
+as much as they can carry; once it's empty, it's gone. It has to be
+[`mineable: false`](#tools), as mining it would lose what it holds.
 
 ```json5
 {
@@ -1665,6 +1680,7 @@ everything.
   model: "gravestone",
   textures: { all: "gravestone" },
   grave: true,
+  mineable: false,
   // Only dying makes one.
   item: false,
 }
@@ -2038,6 +2054,11 @@ weight is what one of the item weighs ([weight scale](#weight)). Left out, hardn
 and weight are those of the block state the item places, or 0 for an
 item that places none. An item has the stats of the block state it
 places as well as its own, its own winning where both have one.
+
+**`light`** is the light it gives off in a player's hand: red, green and
+blue, 0 to 15 each, as a block's [`light`](#blocks). Left out, that of the
+block it places: a lantern that places nothing needs its own, and a lamp
+that should be dimmer carried than placed can have one.
 
 `food` makes it something to eat. Right click with it in hand, held for
 `time` seconds (default 1.5), eats one: it's taken from the inventory,
@@ -2775,9 +2796,11 @@ is air and isn't saved. A planet (or a feature) with a mistake in it is
 reported, naming the field, and left out.
 
 A planet also picks, by id, what a new player starts with there
-(**`kit`**, from [`kits/`](#kits)) and the cracks drawn on a block
-being mined (**`cracks`**, from [`cracks/`](#cracks)). Left out, new
-players start with nothing, and mining shows no cracks. The rules players
+(**`kit`**, from [`kits/`](#kits)), the cracks drawn on a block
+being mined (**`cracks`**, from [`cracks/`](#cracks)) and the
+[gravestone](#gravestones) that holds what a survival player who dies
+carried (**`grave`**, a block with `grave`). Left out, new players start
+with nothing, mining shows no cracks, and dying keeps everything. The rules players
 play by there, their health, reach and the like, are its **`player`**,
 from [`players/`](#players), which it has to name. Naming one
 that isn't there is an error, and the planet doesn't load. A server
@@ -2792,6 +2815,7 @@ is under [Hazards](#hazards), and its **`music`** under
   kit: "kit",                       // what new players start with (kits/)
   player: "human",                  // the rules players play by (players/)
   cracks: "mining",                 // the cracks drawn as blocks are mined (cracks/)
+  grave: "gravestone",              // the block a dead player's things are left in
   sky: { ... },                     // its days and colours, below
   weather: { ... },                 // optional: how it rains, below
   ground: {
@@ -3889,6 +3913,10 @@ of any). With no `when`, always.
   ],
 }
 ```
+
+A block's **`fall_damage`** is how much of a [fall](#players)'s damage
+landing on it does: 0 breaks any fall, 0.5 halves it, 2 doubles it (default
+1). Landing on several blocks, the softest counts.
 
 What protects from a hazard (gear, worn or carried) isn't built yet.
 

@@ -1,0 +1,52 @@
+# What a block and an item say of mining, drops by the tool, falls, light
+# in hand and losing support, and the gravestone a planet names.
+# Run: cargo editor --headless scenarios/editor/rules.txt
+wait 3
+open defaria/blocks/glass.json5
+set .mineable false
+set .fall_damage 0.5
+set .drops [{ item: "glass", tool: { kind: "pickaxe", level: 1 } }]
+errors 0
+wait 2
+screenshot target/scenarios/editor/rules/block.png
+wait 1
+# No tool is that good.
+set .drops[0].tool.level 99
+errors some
+undo
+# It needs nothing under it to lose.
+set .drops_unsupported true
+errors some
+undo
+errors 0
+save
+print
+expect .mineable false
+expect .drops[0].tool.kind "pickaxe"
+new defaria items lantern
+set .light [9, 8, 7]
+errors 0
+wait 2
+screenshot target/scenarios/editor/rules/item.png
+wait 1
+set .light [16, 0, 0]
+errors some
+undo
+errors 0
+save
+# The planet's gravestone: a block that holds what a player carried, and
+# renamed with it.
+open defaria/planets/home.json5
+expect .grave "gravestone"
+set .grave "stone"
+errors some
+wait 2
+screenshot target/scenarios/editor/rules/planet.png
+wait 1
+undo
+errors 0
+open defaria/blocks/gravestone.json5
+rename tombstone
+open defaria/planets/home.json5
+expect .grave "tombstone"
+errors 0

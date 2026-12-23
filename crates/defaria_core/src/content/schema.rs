@@ -152,7 +152,8 @@ pub struct MaterialDef {
     pub tool: Option<MaterialToolDef>,
 }
 
-/// A material's `tool`: what mines the blocks made of it.
+/// A material's `tool`, what mines the blocks made of it, or a drop's,
+/// what it takes to get it.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialToolDef {
@@ -659,12 +660,23 @@ pub struct BlockDef {
     /// where it is, so its chunks load when the world starts.
     #[serde(default)]
     pub loads_chunks: Option<LoadsChunksDef>,
-    /// It's a gravestone: where a survival player dies, the first block
-    /// (in load order) with `grave` is put, holding everything they
-    /// carried, until someone takes it all back. It has a block entity,
-    /// which keeps the items.
+    /// It's a gravestone: a planet that names it in its `grave` puts one
+    /// where a survival player dies, holding everything they carried,
+    /// until someone takes it all back. It has a block entity, which keeps
+    /// the items, and must be `mineable: false`, as mining it would lose
+    /// them.
     #[serde(default)]
     pub grave: bool,
+    /// Whether players can mine it. False for one nobody can, whatever's in
+    /// their hand, in creative too: only a script, a server command or the
+    /// block itself takes it away. Default true.
+    #[serde(default = "default_true")]
+    pub mineable: bool,
+    /// How much of a fall's damage landing on it does: 0 for one that
+    /// breaks any fall, 0.5 for half, 2 for twice. Landing on several, the
+    /// softest counts. Default 1.
+    #[serde(default = "whole")]
+    pub fall_damage: f32,
     /// Using it (right click, without Shift) makes it the player's respawn
     /// point: they come back on top of it when they die, while it stands.
     /// A bed.
@@ -687,6 +699,11 @@ pub struct BlockDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "blocks"))]
     pub support: Option<SupportsDef>,
+    /// Whether it leaves what it `drops` lying where it was when it breaks
+    /// for losing its `support`. Default false: it's lost, unless a player
+    /// mined what it rested on and could carry it.
+    #[serde(default)]
+    pub drops_unsupported: bool,
     /// What breaking it gives: items, each by chance and in the states a
     /// `when` matches. Left out, its own item; `[]`, nothing.
     #[serde(default)]
@@ -778,6 +795,10 @@ pub struct DropDef {
     /// out, all of them.
     #[serde(default)]
     pub when: BTreeMap<String, Condition>,
+    /// The tool it takes: it drops only when mined with one of this kind,
+    /// of this level or more. Left out, however the block breaks.
+    #[serde(default)]
+    pub tool: Option<MaterialToolDef>,
 }
 
 /// How many of an item: a number, or `[min, max]`, any number between them
@@ -1552,6 +1573,12 @@ pub struct PlanetDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "cracks"))]
     pub cracks: Option<String>,
+    /// The gravestone put where a survival player dies here, holding what
+    /// they carried: a block with `grave`, by id. Left out, dying keeps
+    /// everything.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub grave: Option<String>,
     pub sky: SkyDef,
     /// How it rains here. Left out, it never does.
     #[serde(default)]
@@ -2876,6 +2903,10 @@ pub struct AtLimitDef {
     pub death: String,
 }
 
+fn whole() -> f32 {
+    1.0
+}
+
 fn died() -> String {
     "{player} died".into()
 }
@@ -3154,6 +3185,10 @@ pub struct ItemDef {
     /// It holds fluid, as a bucket does (see `fluid_container`).
     #[serde(default)]
     pub fluid_container: Option<FluidContainerDef>,
+    /// The light it gives off in a player's hand: red, green and blue, 0
+    /// to 15 each. Left out, that of the block it places.
+    #[serde(default)]
+    pub light: Option<[u8; 3]>,
     /// It's eaten: holding right click with it in hand eats one, feeding
     /// the player's stats.
     #[serde(default)]

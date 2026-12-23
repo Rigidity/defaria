@@ -24,6 +24,7 @@ use crate::content::{
     },
     stat::bake_food,
 };
+use crate::light::MAX_LIGHT;
 
 /// The least and most seconds between a tool's hits: quicker than a few
 /// frames, some would be lost.
@@ -190,6 +191,7 @@ fn block_item(
         category,
         script,
         fluid_capacity,
+        item_light(file.and_then(|file| file.def.light))?,
         food,
         None,
         tags,
@@ -322,6 +324,7 @@ fn standalone_item(
         category,
         script,
         fluid_capacity(item_def.fluid_container)?,
+        item_light(item_def.light)?,
         (item_def.food.as_ref())
             .map(|food| bake_food(food, &def.namespace, content))
             .transpose()?,
@@ -550,6 +553,16 @@ fn item_data(
     }
 }
 
+/// An item's `light`, checked.
+fn item_light(light: Option<[u8; 3]>) -> Result<Option<[u8; 3]>, String> {
+    match light.iter().flatten().find(|&&level| level > MAX_LIGHT) {
+        Some(level) => Err(format!(
+            "light level {level} is too bright; the most is {MAX_LIGHT}"
+        )),
+        None => Ok(light),
+    }
+}
+
 fn push_item(
     id: &str,
     properties: Vec<Property>,
@@ -559,6 +572,7 @@ fn push_item(
     category: Option<usize>,
     script: Option<String>,
     fluid_capacity: Option<u64>,
+    light: Option<[u8; 3]>,
     food: Option<Food>,
     tool: Option<Tool>,
     tags: Vec<String>,
@@ -577,6 +591,7 @@ fn push_item(
         action,
         script,
         fluid_capacity,
+        light,
         food,
         tool,
         tags,

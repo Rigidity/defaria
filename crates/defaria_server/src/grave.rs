@@ -5,10 +5,10 @@
 //! - **Dying:** a survival player who dies ([`PlayerDied`]) gets back
 //!   what their crafting queue took, then everything in their
 //!   [`Inventory`] (fluid containers' fluid and unique items' data with
-//!   it) goes into a gravestone: the first block with `grave`
+//!   it) goes into a gravestone: the block the planet's `grave` names
 //!   ([`Content::grave`]), put on the ground nearest where they died
 //!   ([`grave_spot`]). Creative players keep everything, as does anyone
-//!   whose mods have no gravestone, or who carried nothing.
+//!   on a planet that names none, or who carried nothing.
 //! - **Holding:** the gravestone's block entity has a [`GraveItems`]
 //!   part, saved with its chunk. A gravestone is made of nothing (its
 //!   item, if its mod gives it one, places an empty one, which goes the
@@ -16,7 +16,8 @@
 //! - **Taking back:** using it (right click, without Shift) puts as much
 //!   of what it holds in the user's inventory as their weight limit lets
 //!   in, anyone's, and the rest stays. Once it's empty, it's gone.
-//!   It can't be mined (`mining`), which would lose what it holds.
+//!   It can't be mined (a `grave` is `mineable: false`), which would lose
+//!   what it holds.
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -29,7 +30,7 @@ use crate::{
 use defaria_core::{
     block_entity::{BlockEntityPart, Value},
     chat::{ChatKind, ChatLine},
-    content::{BlockState, Content, FULL_FLUID},
+    content::{BlockState, Content, FULL_FLUID, with_article},
     game_mode::GameMode,
     inventory::{
         Inventory,
@@ -163,6 +164,12 @@ pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVe
     }
 }
 
+/// What a gravestone's block is called in a sentence: its name in lower
+/// case.
+fn called(content: &Content, grave: BlockState) -> String {
+    content.state(grave).name.to_lowercase()
+}
+
 /// Puts a gravestone, holding what they carried, where each survival
 /// player who died this frame did.
 fn make_graves(
@@ -214,8 +221,11 @@ fn make_graves(
                 kind: ChatKind::Notice,
                 from: None,
                 text: format!(
-                    "What you carried is in a gravestone at {} {} {}: use it to take it back",
-                    pos.x, pos.y, pos.z
+                    "What you carried is in {} at {} {} {}: use it to take it back",
+                    with_article(&called(&content, grave)),
+                    pos.x,
+                    pos.y,
+                    pos.z
                 ),
             }));
         }
@@ -257,12 +267,12 @@ fn take_from_graves(
         let Some(hit) = using.target.filter(|_| !using.sneak) else {
             continue;
         };
-        if !voxels
+        let Some(grave) = voxels
             .get(hit.block)
-            .is_some_and(|state| content.is_grave(state))
-        {
+            .filter(|&state| content.is_grave(state))
+        else {
             continue;
-        }
+        };
         // Used: nothing is placed against it.
         action.claim();
         let Some(mut items) = (index.get(hit.block)).and_then(|entity| graves.get_mut(entity).ok())
@@ -276,7 +286,10 @@ fn take_from_graves(
             connection.send(ServerMessage::Chat(ChatLine {
                 kind: ChatKind::Notice,
                 from: None,
-                text: format!("You can't carry the rest: {left} more in the gravestone"),
+                text: format!(
+                    "You can't carry the rest: {left} more in the {}",
+                    called(&content, grave)
+                ),
             }));
         }
     }

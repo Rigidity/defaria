@@ -28,7 +28,7 @@
 //! with it.
 
 mod bake;
-pub use bake::{shaped_id, shaped_parts, title_case};
+pub use bake::{shaped_id, shaped_parts, title_case, with_article};
 mod combine;
 mod connect;
 mod drops;
@@ -69,7 +69,7 @@ pub use climate::{Climate, overcast};
 pub use clue::Clue;
 pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
-pub use drops::ItemOutput;
+pub use drops::{BlockDrop, ItemOutput};
 pub use feature::{
     Crown, Feature, MAX_POOL_SIZE, MAX_ROCK_HEIGHT, MAX_ROCK_SIZE, MAX_TREE_REACH, MAX_TRUNK,
     POOL_REACH, Pool, ROCK_REACH, Rock, StructureFeature, Top, Tree, TreeForm, VEIN_REACH, Vein,
@@ -579,6 +579,12 @@ pub struct Block {
     pub loads_chunks: Option<crate::streaming::Reach>,
     /// Whether it's a gravestone (see [`Content::grave`]).
     pub grave: bool,
+    /// Whether players can mine it.
+    pub mineable: bool,
+    /// How much of a fall's damage landing on it does.
+    pub fall_damage: f32,
+    /// Whether it leaves its drops lying when it loses its support.
+    pub drops_unsupported: bool,
     /// Whether using it sets the player's respawn point.
     pub respawn: bool,
     /// What it does to a survival player in it or touching it.
@@ -807,7 +813,7 @@ pub struct State {
     pub rests_on: Option<Direction>,
     /// What breaking it gives, if its block lists `drops`; left out, its
     /// own item (see [`Content::roll_drops`]).
-    pub drops: Option<Vec<ItemOutput>>,
+    pub drops: Option<Vec<BlockDrop>>,
     /// Whether its faces show from behind too: from inside a glass block
     /// or under water.
     pub double_sided: bool,
@@ -1054,6 +1060,8 @@ pub struct Item {
     /// How much fluid one of it holds, in [`FULL_FLUID`] units, if it's a
     /// fluid container (a bucket; see `fluid_container`).
     pub fluid_capacity: Option<u64>,
+    /// The light it gives off in hand, if not its block's.
+    pub light: Option<[u8; 3]>,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
     /// What it is as a tool, if it's one.
@@ -1438,13 +1446,16 @@ impl Content {
         self.block_of(state).loads_chunks
     }
 
-    /// The block put where a survival player dies, holding what they
-    /// carried: the first with `grave`, in its default state. `None` if
-    /// no mod has one, and dying keeps everything.
+    /// The block put where a survival player dies on the world's planet,
+    /// holding what they carried. `None` if it names none, and dying keeps
+    /// everything.
     pub fn grave(&self) -> Option<BlockState> {
-        (self.blocks.iter())
-            .find(|block| block.grave)
-            .map(Block::default_state)
+        self.planet()?.grave
+    }
+
+    /// Whether players can mine `state`'s block, with the right tool.
+    pub fn is_mineable(&self, state: BlockState) -> bool {
+        self.block_of(state).mineable
     }
 
     /// What `state`'s block does to a survival player in it or touching
@@ -2050,7 +2061,7 @@ mod tests {
                     continue;
                 }
                 match &content.state(block).drops {
-                    Some(drops) => have.extend(drops.iter().map(|drop| drop.item)),
+                    Some(drops) => have.extend(drops.iter().map(|drop| drop.output.item)),
                     None => have.extend(item_for_block(&content, block)),
                 }
             }

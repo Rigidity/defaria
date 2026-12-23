@@ -74,6 +74,8 @@ pub struct Planet {
     /// The kit new players start with here, by id (in
     /// [`Content::kits`]).
     pub kit: Option<String>,
+    /// The gravestone put where a survival player dies here.
+    pub grave: Option<BlockState>,
     /// The rules players play by here, by id (in [`Content::players`]).
     pub player: String,
     /// The cracks drawn on a block being mined here, by id (in
@@ -607,6 +609,10 @@ pub fn bake_planet(
         .map(|cracks| qualify(cracks, namespace))
         .transpose()
         .map_err(|error| format!("`cracks`: {error}"))?;
+    let grave = (def.grave.as_ref())
+        .map(|grave| grave_block(grave, namespace, content))
+        .transpose()
+        .map_err(|error| format!("`grave`: {error}"))?;
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
     let mut biomes = def
         .biomes
@@ -688,6 +694,7 @@ pub fn bake_planet(
         ambience,
         id: id.into(),
         kit,
+        grave,
         player,
         cracks,
         sky,
@@ -1575,6 +1582,17 @@ pub struct Track {
     pub when: super::hazard::AtmosphereWhen,
 }
 
+/// The block a planet's `grave` names, in its default state: one that
+/// holds what a player carried.
+fn grave_block(grave: &str, namespace: &str, content: &Content) -> Result<BlockState, String> {
+    let id = qualify(grave, namespace)?;
+    let block = (content.block(&id)).ok_or_else(|| format!("no block `{id}`"))?;
+    if !block.grave {
+        return Err(format!("`{id}` isn't a gravestone: it has no `grave`"));
+    }
+    Ok(block.default_state())
+}
+
 /// Bakes a planet's `music`, from mod `namespace`; the sounds must be
 /// loaded.
 fn bake_music(def: &MusicDef, namespace: &str, content: &Content) -> Result<Music, String> {
@@ -1632,6 +1650,7 @@ mod tests {
         let text = text
             .replace(r#"turf: "grass""#, r#"turf: "fixture:grass""#)
             .replace(r#"kit: ""#, r#"kit: "fixture:"#)
+            .replace(r#"grave: ""#, r#"grave: "fixture:"#)
             .replace(r#"player: ""#, r#"player: "fixture:"#)
             .replace(r#"cracks: ""#, r#"cracks: "fixture:"#)
             .replace(r#"sound: ""#, r#"sound: "fixture:"#)
@@ -2124,6 +2143,29 @@ mod tests {
         assert!(content.planets.iter().all(|p| p.id != "test:mine"));
     }
 
+    /// A planet's `grave` is a block that can hold what a player carried;
+    /// a planet with none has no gravestone, whatever the mods define.
+    #[test]
+    fn a_planet_names_its_gravestone() {
+        assert_eq!(fixture().grave(), Some(block("gravestone")));
+        for (grave, error) in [
+            (r#""nope""#, "`grave`: no block `test:nope`"),
+            (
+                r#""fixture:stone""#,
+                "`grave`: `fixture:stone` isn't a gravestone: it has no `grave`",
+            ),
+        ] {
+            let content = load(&planet_with("  grave", grave));
+            let errors = content.errors.join("\n");
+            assert!(errors.contains(error), "{errors}");
+            assert!(content.planets.iter().all(|p| p.id != "test:mine"));
+        }
+        let mut content = load(&planet_with("  grave", "null"));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        content.set_planet("test:mine").unwrap();
+        assert_eq!(content.grave(), None);
+    }
+
     /// The planets in a planet's sky are the loaded mods' others: one no
     /// mod has, or the planet itself, is an error, and the planet doesn't
     /// load; the fixture's sky shows the test mods' others.
@@ -2299,7 +2341,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 95 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 97 column 35",
             ),
             (
                 "    { feature",

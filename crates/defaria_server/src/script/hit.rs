@@ -52,8 +52,8 @@ fn filter_hits(
         .map(String::from)
         .collect();
     for hit in incoming.0.iter_mut().filter(|hit| !hit.creative) {
-        // A gravestone can't be mined whatever a script says.
-        if world.content.is_grave(hit.state) {
+        // One that can't be mined can't be whatever a script says.
+        if !world.content.is_mineable(hit.state) {
             continue;
         }
         let Ok((id, body, mode)) = players.get(hit.player) else {

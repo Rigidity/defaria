@@ -103,7 +103,7 @@ fn edit_blocks(
         // A plant built over goes into the inventory in survival, if it
         // fits (otherwise it's lost, as when it loses its support).
         if let Some(inventory) = inventory {
-            harvest(mode, inventory, &content, replaced, &mut rng.0);
+            harvest(mode, inventory, &content, replaced, None, &mut rng.0);
         }
         voxels.set_block(pos, block);
         placed.write(Placed {

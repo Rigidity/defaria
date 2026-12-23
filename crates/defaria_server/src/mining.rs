@@ -182,7 +182,7 @@ fn strike(
                 continue;
             };
             let hit = aimed.map(|Aimed { pos, part, state }| {
-                let rule = match creative && !content.is_grave(state) {
+                let rule = match creative && content.is_mineable(state) {
                     true => Ok(f32::INFINITY),
                     false => hit_damage(&content, state, item, seconds),
                 };
@@ -262,6 +262,7 @@ fn land_hits(
             pos,
             whole,
             state,
+            hit.item,
             &mut rng.0,
         ) {
             if let Some(cut) = &cut
@@ -310,7 +311,7 @@ fn land_hits(
 }
 
 /// Breaks the part `state` of the block `whole` at `pos`, giving what it
-/// drops to who mined it, and returns whether it broke: in survival what
+/// drops to who mined it with `held` in hand, and returns whether it broke: in survival what
 /// it drops has to fit in their inventory, or it stays put.
 fn break_block(
     content: &Content,
@@ -319,10 +320,11 @@ fn break_block(
     pos: IVec3,
     whole: VoxelBlock,
     state: BlockState,
+    held: Option<ItemState>,
     rng: &mut u64,
 ) -> bool {
     if let Some((inventory, mode)) = &mut carrier
-        && !harvest(**mode, inventory, content, state, rng)
+        && !harvest(**mode, inventory, content, state, held, rng)
     {
         return false;
     }
@@ -333,6 +335,7 @@ fn break_block(
         voxels,
         carrier.map(|(inventory, mode)| (inventory.into_inner(), *mode)),
         pos,
+        held,
         rng,
     );
     true
@@ -343,17 +346,21 @@ fn harvest_resting(
     voxels: &mut Voxels,
     mut carrier: Option<(&mut Inventory, GameMode)>,
     pos: IVec3,
+    held: Option<ItemState>,
     rng: &mut u64,
 ) {
     // What rested on it and needed it (a flower on grass, a wire on a
     // wall) breaks with it, into the same inventory if it fits.
-    // (Otherwise `support` breaks it, giving nothing.)
     for pos in around(pos) {
         if let Some(resting) = unsupported(content, voxels, pos) {
-            if let Some((inventory, mode)) = &mut carrier {
-                harvest(*mode, inventory, content, resting, rng);
+            let taken = carrier.as_mut().is_some_and(|(inventory, mode)| {
+                harvest(*mode, inventory, content, resting, held, rng)
+            });
+            // Otherwise it's lost, unless it `drops_unsupported`: then it's
+            // left for `support`, which breaks it this frame, dropping it.
+            if taken || !content.block_of(resting).drops_unsupported {
+                voxels.set(pos, BlockState::AIR);
             }
-            voxels.set(pos, BlockState::AIR);
         }
     }
 }

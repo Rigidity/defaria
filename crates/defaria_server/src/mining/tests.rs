@@ -688,6 +688,28 @@ fn a_plant_that_doesnt_fit_breaks_without_its_item() {
     assert_eq!(count(&mut app, daisy), 0);
 }
 
+/// What rests on a block mined goes in the inventory if it fits; one that
+/// `drops_unsupported` and doesn't is left standing, for `support` to
+/// break and drop.
+#[test]
+fn what_drops_unsupported_is_left_for_support_if_it_doesnt_fit() {
+    let content = test_content(&[(
+        "patches/fixture/blocks/tuft.json5",
+        "{ drops_unsupported: true, weight: 1000 }",
+    )]);
+    let tuft = item_for_block(&content, block("tuft")).unwrap();
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(Inventory::new().with_max_weight(500.0));
+    set(&mut app, SOIL + IVec3::Y, block("tuft"));
+    dig_the_ground(&mut app);
+    assert_eq!(at(&mut app, SOIL), BlockState::AIR);
+    assert_eq!(count(&mut app, tuft), 0);
+    assert_eq!(at(&mut app, SOIL + IVec3::Y), block("tuft"));
+}
+
 /// A block on the one mined that doesn't need support (a log on the
 /// grass) stays, and isn't harvested.
 #[test]
@@ -751,6 +773,52 @@ fn creative_players_break_at_once() {
     run(&mut app, 1, false);
     assert_eq!(click(&mut app, 1), [(0, Blocked)]);
     assert_eq!(whys(&mut app), [Why::Never]);
+}
+
+/// A block that says it can't be mined isn't, by any tool nor in creative,
+/// though its material needs only a pickaxe.
+#[test]
+fn what_cant_be_mined_isnt() {
+    let content = test_content(&[(
+        "blocks/bedrock.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+             hardness: 0.1, made_of: "fixture:stone", mineable: false }"#,
+    )]);
+    let bedrock = content.default_state("test:bedrock").unwrap();
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    set(&mut app, STONE, bedrock);
+    hold(&mut app, tool("pickaxe", "iron"));
+    assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+    let player = local(&mut app);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(GameMode::Creative);
+    assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+    assert_eq!(whys(&mut app), [Why::Never, Why::Never]);
+    assert_eq!(at(&mut app, STONE), bedrock);
+}
+
+/// Mining gives the drops that take a tool only with it in hand.
+#[test]
+fn the_tool_in_hand_decides_some_drops() {
+    let content = test_content(&[
+        (
+            "blocks/hive.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 drops: [{ item: "honey", tool: { kind: "axe" } }] }"#,
+        ),
+        ("items/honey.json5", "{}"),
+    ]);
+    let hive = content.default_state("test:hive").unwrap();
+    let honey = content.default_item("test:honey").unwrap();
+    let mut app = app_with(content, Duration::from_secs_f32(STEP));
+    set(&mut app, STONE, hive);
+    assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
+    assert_eq!(count(&mut app, honey), 0, "by hand");
+    set(&mut app, STONE, hive);
+    hold(&mut app, tool("axe", "iron"));
+    assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
+    assert_eq!(count(&mut app, honey), 1, "with an axe");
 }
 
 /// Puts these in the player's hotbar, from the first slot, one of each

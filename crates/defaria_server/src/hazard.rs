@@ -26,7 +26,7 @@ use bevy::{math::DVec3, prelude::*};
 use crate::stats::{Damage, DamageCause, Dead, HazardChanges, StatSystems};
 use defaria_core::{
     content::{
-        Around, BlockBox, Content,
+        Around, BlockBox, BlockState, Content,
         hazard::{Contact, Surroundings},
     },
     day::WorldTime,
@@ -55,6 +55,45 @@ impl Plugin for HazardPlugin {
     }
 }
 
+/// The voxels `region` reaches into.
+fn voxels_in(region: Aabb) -> impl Iterator<Item = IVec3> {
+    let (min, max) = (region.min.floor().as_ivec3(), region.max.floor().as_ivec3());
+    (min.x..=max.x).flat_map(move |x| {
+        (min.y..=max.y).flat_map(move |y| (min.z..=max.z).map(move |z| IVec3::new(x, y, z)))
+    })
+}
+
+/// Calls `found` with each block that `wants` takes in the voxels `region`
+/// reaches into, where it is and its collision boxes, which may be none or
+/// not reach `region`: the two halves of a voxel each on its own.
+pub fn touching(
+    shapes: &impl Shapes,
+    fluids: &FluidView,
+    region: Aabb,
+    wants: impl Fn(BlockState) -> bool,
+    mut found: impl FnMut(BlockState, IVec3, &[BlockBox]),
+) {
+    for pos in voxels_in(region) {
+        let (coord, local) = ChunkCoord::split(pos);
+        let Some(chunk) = (fluids.map.get(coord)).and_then(|e| fluids.chunks.get(e).ok()) else {
+            continue;
+        };
+        match chunk.halves_at(local) {
+            Some(halves) => {
+                for half in halves.into_iter().filter(|&half| wants(half)) {
+                    found(half, pos, &fluids.content.collision(half, &Around::AIR));
+                }
+            }
+            None => {
+                let state = chunk.at(local);
+                if wants(state) {
+                    found(state, pos, &shapes.shape(pos).unwrap_or_default());
+                }
+            }
+        }
+    }
+}
+
 /// The kinds of contact a body with `body` as its box is in or touching:
 /// each block's once.
 pub fn contacts<'c>(
@@ -67,7 +106,6 @@ pub fn contacts<'c>(
         body.min - DVec3::splat(TOUCH),
         body.max + DVec3::splat(TOUCH),
     );
-    let (min, max) = (near.min.floor().as_ivec3(), near.max.floor().as_ivec3());
     let mut found: Vec<(usize, &Contact)> = Vec::new();
     let mut add = |block: usize| {
         if let Some(contact) = &content.blocks[block].contact
@@ -76,56 +114,28 @@ pub fn contacts<'c>(
             found.push((block, contact));
         }
     };
-    // Whether a block of `boxes` (its collision boxes) at `pos` is
-    // touched: against its boxes, or in its voxel if it has none.
-    let touched = |pos: IVec3, boxes: &[BlockBox]| {
-        if boxes.is_empty() {
+    // Against its boxes, or in its voxel if it has none.
+    let burns = |state| content.contact(state).is_some();
+    touching(shapes, fluids, near, burns, |state, pos, boxes| {
+        let touched = if boxes.is_empty() {
             Aabb::of_block(pos, &BlockBox::FULL).intersects(&body)
         } else {
             (boxes.iter()).any(|b| Aabb::of_block(pos, b).intersects(&near))
+        };
+        if touched {
+            add(content.state(state).block);
         }
-    };
-    for x in min.x..=max.x {
-        for y in min.y..=max.y {
-            for z in min.z..=max.z {
-                let pos = IVec3::new(x, y, z);
-                let (coord, local) = ChunkCoord::split(pos);
-                let Some(chunk) = (fluids.map.get(coord)).and_then(|e| fluids.chunks.get(e).ok())
-                else {
-                    continue;
-                };
-                match chunk.halves_at(local) {
-                    // Two halves: each its own, by its own box.
-                    Some(halves) => {
-                        for half in halves {
-                            if content.contact(half).is_some()
-                                && touched(pos, &content.collision(half, &Around::AIR))
-                            {
-                                add(content.state(half).block);
-                            }
-                        }
-                    }
-                    None => {
-                        let state = chunk.at(local);
-                        if content.contact(state).is_some()
-                            && touched(pos, &shapes.shape(pos).unwrap_or_default())
-                        {
-                            add(content.state(state).block);
-                        }
-                    }
-                }
-                if let Some(fluid) = chunk.fluid_at(local)
-                    && content.contact(fluid.kind).is_some()
-                    && let Some((_, height)) = fluids.voxel(pos)
-                {
-                    let wet = Aabb::new(
-                        pos.as_dvec3(),
-                        pos.as_dvec3() + DVec3::new(1.0, f64::from(height), 1.0),
-                    );
-                    if wet.intersects(&body) {
-                        add(content.state(fluid.kind).block);
-                    }
-                }
+    });
+    for pos in voxels_in(near) {
+        if let Some((kind, height)) = fluids.voxel(pos)
+            && content.contact(kind).is_some()
+        {
+            let wet = Aabb::new(
+                pos.as_dvec3(),
+                pos.as_dvec3() + DVec3::new(1.0, f64::from(height), 1.0),
+            );
+            if wet.intersects(&body) {
+                add(content.state(kind).block);
             }
         }
     }

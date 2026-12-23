@@ -111,23 +111,24 @@ pub fn use_up(mode: GameMode, inventory: Option<&mut Inventory>, item: ItemState
     inventory.is_some_and(|inventory| inventory.remove(item, 1))
 }
 
-/// What breaking `state` gives someone in `mode`, if it can be broken: in
-/// survival its drops ([`Content::roll_drops`], rolled from `rng`, a
-/// SplitMix64 state) go into `inventory`, and a block whose drops are too
-/// heavy to carry together isn't broken (`false`). Blocks that drop
-/// nothing always break.
+/// What breaking `state` with `held` in hand gives someone in `mode`, if it
+/// can be broken: in survival its drops ([`Content::roll_drops_with`],
+/// rolled from `rng`, a SplitMix64 state) go into `inventory`, and a block
+/// whose drops are too heavy to carry together isn't broken (`false`).
+/// Blocks that drop nothing always break.
 pub fn harvest(
     mode: GameMode,
     inventory: &mut Inventory,
     content: &Content,
     state: BlockState,
+    held: Option<ItemState>,
     rng: &mut u64,
 ) -> bool {
     if mode.is_creative() {
         return true;
     }
     let stacks: Vec<ItemStack> = content
-        .roll_drops(state, rng)
+        .roll_drops_with(state, held, rng)
         .into_iter()
         .map(|(item, count)| ItemStack::new(item, count))
         .collect();
@@ -241,6 +242,7 @@ mod tests {
             &mut inventory,
             &content,
             pile,
+            None,
             &mut 0
         ));
         assert!(inventory.is_empty());
@@ -250,6 +252,7 @@ mod tests {
             &mut inventory,
             &content,
             pile,
+            None,
             &mut 0
         ));
         assert_eq!((inventory.count(stone), inventory.count(glass)), (2, 1));
@@ -267,6 +270,7 @@ mod tests {
             &mut inventory,
             content,
             stone,
+            None,
             &mut 0
         ));
         assert!(inventory.is_empty());
@@ -275,6 +279,7 @@ mod tests {
             &mut inventory,
             content,
             stone,
+            None,
             &mut 0
         ));
         assert_eq!(inventory.count(item), 1);
@@ -284,6 +289,7 @@ mod tests {
             &mut inventory,
             content,
             stone,
+            None,
             &mut 0
         ));
         assert_eq!(inventory.count(item), 1);

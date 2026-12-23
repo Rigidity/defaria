@@ -400,7 +400,7 @@ pub(super) fn move_by_inputs(
                 &fluids,
             );
             if let Some(fall) = &mut fall {
-                fall.after_step(&body, &player, &fluids, falls);
+                fall.after_step(&body, &player, &shapes, &fluids, falls);
             }
             if let Some(exertion) = &mut exertion {
                 exertion.after_step(dt, &body, &player);

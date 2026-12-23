@@ -1,21 +1,22 @@
 //! Fall damage: a player who lands after falling further than is safe is
 //! hurt for each block (or part of one) past it, as the planet's player
-//! says (its `fall`, [`FallRules`]).
+//! says (its `fall`, [`FallRules`]), less or more by the block it lands on
+//! (its `fall_damage`).
 //!
 //! How far a player fell is from the highest it was since it last stood,
 //! could fly (in creative) or was in a fluid, to where it landed: so a
 //! jump counts from its top, and landing in water breaks any fall. The
-//! server
-//! follows each player's [`Fall`] after every physics step it takes
+//! server follows each player's [`Fall`] after every physics step it takes
 //! (`server::movement`), and a teleport starts it afresh.
 
-use bevy::prelude::*;
+use bevy::{math::DVec3, prelude::*};
 
 use super::{Damage, DamageCause};
+use crate::hazard::{TOUCH, touching};
 use defaria_core::{
     content::{Content, FallRules},
     fluid::FluidView,
-    physics::Body,
+    physics::{Aabb, Body, Shapes},
     player::Player,
 };
 
@@ -29,9 +30,17 @@ pub struct Fall {
     peak: Option<f64>,
     /// Whether it's in the air, falling or jumping.
     airborne: bool,
-    /// How far it fell, each time it landed since [`hurt_by_falls`] last
-    /// took them.
-    landed: Vec<f64>,
+    /// The falls it landed from since [`hurt_by_falls`] last took them.
+    landed: Vec<Landing>,
+}
+
+/// A fall landed from.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct Landing {
+    /// How far it fell, in blocks.
+    pub distance: f64,
+    /// How much of its damage it does, by what it landed on ([`softest`]).
+    pub share: f32,
 }
 
 impl Fall {
@@ -48,6 +57,7 @@ impl Fall {
         &mut self,
         body: &Body,
         player: &Player,
+        shapes: &impl Shapes,
         fluids: &FluidView,
         rules: Option<&FallRules>,
     ) {
@@ -70,7 +80,10 @@ impl Fall {
         let peak = self.peak.map_or(y, |peak| peak.max(y));
         if body.on_ground {
             if self.airborne && peak > y {
-                self.landed.push(peak - y);
+                self.landed.push(Landing {
+                    distance: peak - y,
+                    share: softest(shapes, fluids, aabb),
+                });
             }
             self.peak = Some(y);
             self.airborne = false;
@@ -81,15 +94,39 @@ impl Fall {
     }
 
     /// The falls landed since this was last asked.
-    pub fn take_landed(&mut self) -> Vec<f64> {
+    pub fn take_landed(&mut self) -> Vec<Landing> {
         std::mem::take(&mut self.landed)
     }
 
-    /// Lands a fall of `distance`, for tests of what takes it.
+    /// Lands a fall of `distance` on something that does all its damage,
+    /// for tests of what takes it.
     #[cfg(test)]
     pub(crate) fn land(&mut self, distance: f64) {
-        self.landed.push(distance);
+        self.landed.push(Landing {
+            distance,
+            share: 1.0,
+        });
     }
+}
+
+/// How much of a fall's damage landing on what's under `body` does: the
+/// least `fall_damage` of the blocks it stands on, all of it on none.
+fn softest(shapes: &impl Shapes, fluids: &FluidView, body: Aabb) -> f32 {
+    let under = Aabb::new(body.min - DVec3::Y * TOUCH, body.max);
+    let mut least: Option<f32> = None;
+    touching(
+        shapes,
+        fluids,
+        under,
+        |_| true,
+        |state, pos, boxes| {
+            if (boxes.iter()).any(|b| Aabb::of_block(pos, b).intersects(&under)) {
+                let share = fluids.content.block_of(state).fall_damage;
+                least = Some(least.map_or(share, |least| least.min(share)));
+            }
+        },
+    );
+    least.unwrap_or(1.0)
 }
 
 /// The health a fall of `distance` blocks takes.
@@ -113,8 +150,8 @@ pub(super) fn hurt_by_falls(
         if fall.landed.is_empty() {
             continue;
         }
-        for distance in fall.take_landed() {
-            let amount = fall_damage(rules, distance);
+        for Landing { distance, share } in fall.take_landed() {
+            let amount = fall_damage(rules, distance) * share;
             if amount > 0.0 {
                 damage.write(Damage {
                     target: entity,
@@ -133,7 +170,7 @@ mod tests {
     use super::*;
     use defaria_core::{
         content::{FULL_FLUID, block, fixture},
-        physics::STEP,
+        physics::{STEP, WorldShapes},
         player::tests::{app as player_app, floor, spawn},
         world::{Chunk, ChunkCoord, ChunkMap, VoxelFluid},
     };
@@ -198,12 +235,22 @@ mod tests {
         let rules = FallRules { fluid, ..rules() };
         app.world_mut()
             .run_system_once(
-                move |fluids: FluidView, mut players: Query<(&Body, &Player, &mut Fall)>| {
+                move |shapes: WorldShapes,
+                      fluids: FluidView,
+                      mut players: Query<(&Body, &Player, &mut Fall)>| {
                     let (body, state, mut fall) = players.get_mut(player).unwrap();
-                    fall.after_step(body, state, &fluids, Some(&rules));
+                    fall.after_step(body, state, &shapes, &fluids, Some(&rules));
                 },
             )
             .unwrap();
+    }
+
+    /// How far each fall it landed since this last asked was.
+    fn take_landed(app: &mut App, player: Entity) -> Vec<f64> {
+        let mut fall = app.world_mut().get_mut::<Fall>(player).unwrap();
+        (fall.take_landed().iter())
+            .map(|landing| landing.distance)
+            .collect()
     }
 
     /// A player dropped from `height` blocks above the floor of
@@ -216,12 +263,7 @@ mod tests {
         for _ in 0..300 {
             app.update();
             follow(&mut app, player, fluid);
-            landed.extend(
-                app.world_mut()
-                    .get_mut::<Fall>(player)
-                    .unwrap()
-                    .take_landed(),
-            );
+            landed.extend(take_landed(&mut app, player));
         }
         let body = app.world().get::<Body>(player).unwrap();
         assert!(body.on_ground || water >= 500, "landed, or swimming");
@@ -248,13 +290,60 @@ mod tests {
         assert_eq!(drop(10.0, 100, 0.03), Vec::<f64>::new());
     }
 
+    /// How much of a fall's damage landing does is the block's landed on,
+    /// the softest of several; what's a block further down has no say.
+    #[test]
+    fn soft_blocks_break_falls() {
+        let look = r#"model: "fixture:cube", textures: { all: "fixture:crate_side" }"#;
+        let content = defaria_core::testing::test_content(&[
+            (
+                "blocks/hay.json5",
+                &format!("{{ {look}, fall_damage: 0.25 }}"),
+            ),
+            (
+                "blocks/spikes.json5",
+                &format!("{{ {look}, fall_damage: 2 }}"),
+            ),
+        ]);
+        let state = |id: &str| content.default_state(id).unwrap();
+        let (hay, spikes, stone) = (state("test:hay"), state("test:spikes"), block("stone"));
+        // Standing at 0.5 on the floor, or at 1.0, over two blocks of it.
+        for (x, under, share) in [
+            (0.5, [stone, hay], 1.0),
+            (0.5, [hay, stone], 0.25),
+            (0.5, [spikes, hay], 2.0),
+            (1.0, [stone, hay], 0.25),
+            (1.0, [spikes, stone], 1.0),
+        ] {
+            let mut app = world(0);
+            app.insert_resource(content.clone());
+            let (coord, local) = ChunkCoord::split(IVec3::new(0, TOP - 1, 0));
+            let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+            let mut chunk = app.world_mut().get_mut::<Chunk>(entity).unwrap();
+            for (i, state) in (0..).zip(under) {
+                chunk.set_at(local + IVec3::X * i, state);
+                // Under those: never landed on.
+                chunk.set_at(local + IVec3::new(i, -1, 0), hay);
+            }
+            let feet = DVec3::new(x, f64::from(TOP), 0.5);
+            let found = app
+                .world_mut()
+                .run_system_once(move |shapes: WorldShapes, fluids: FluidView| {
+                    let body = Body::new(feet, defaria_core::player::SIZE, 0.0);
+                    softest(&shapes, &fluids, body.aabb())
+                })
+                .unwrap();
+            assert_eq!(found, share, "at {x} on {under:?}");
+        }
+    }
+
     /// How falls hurt, and what's said of one that kills, is the planet's
     /// player's; with no `fall`, they don't, and aren't followed.
     #[test]
     fn falls_hurt_as_the_player_says() {
         #[derive(Resource, Default)]
         struct Hurts(Vec<(f32, DamageCause)>);
-        let hurts = |fall: &str| {
+        let hurts = |fall: &str, share: f32| {
             let content = defaria_core::testing::test_content(&[(
                 "patches/fixture/players/human.json5",
                 &format!("{{ fall: {fall} }}"),
@@ -276,30 +365,41 @@ mod tests {
                         .chain(),
                 );
             let mut fall = Fall::default();
-            fall.land(4.0);
+            fall.landed.push(Landing {
+                distance: 4.0,
+                share,
+            });
             app.world_mut().spawn(fall);
             app.update();
             app.world_mut().remove_resource::<Hurts>().unwrap().0
         };
         let death = "{player} shattered";
         assert_eq!(
-            hurts(&format!(r#"{{ safe: 2, damage: 10, death: "{death}" }}"#)),
+            hurts(
+                &format!(r#"{{ safe: 2, damage: 10, death: "{death}" }}"#),
+                1.0
+            ),
             [(20.0, DamageCause::Fall(death.into()))]
         );
+        let hurt = |share| hurts("{ safe: 2, damage: 10 }", share);
+        assert_eq!(hurt(0.25)[0].0, 5.0, "on something soft");
+        assert_eq!(hurt(0.0), [], "on something that breaks any fall");
         assert_eq!(
             DamageCause::Fall(death.into()).death_message("Ada"),
             "Ada shattered"
         );
-        assert_eq!(hurts("null"), []);
+        assert_eq!(hurts("null", 1.0), []);
 
         let mut app = world(0);
         let player = survivor(&mut app, DVec3::new(0.5, 200.0, 0.5));
         app.update();
         app.world_mut()
             .run_system_once(
-                move |fluids: FluidView, mut players: Query<(&Body, &Player, &mut Fall)>| {
+                move |shapes: WorldShapes,
+                      fluids: FluidView,
+                      mut players: Query<(&Body, &Player, &mut Fall)>| {
                     let (body, state, mut fall) = players.get_mut(player).unwrap();
-                    fall.after_step(body, state, &fluids, None);
+                    fall.after_step(body, state, &shapes, &fluids, None);
                     assert_eq!(*fall, Fall::default());
                 },
             )
@@ -320,10 +420,7 @@ mod tests {
             body.on_ground = on_ground;
             world.get_mut::<Player>(player).unwrap().flying = flying;
             follow(app, player, 0.25);
-            app.world_mut()
-                .get_mut::<Fall>(player)
-                .unwrap()
-                .take_landed()
+            take_landed(app, player)
         };
         let ground = 100.0;
         step(&mut app, ground, true, false);

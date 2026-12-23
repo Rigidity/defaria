@@ -33,9 +33,9 @@ use crate::{
 
 pub const HOTBAR_SLOTS: usize = 9;
 
-/// The light the item in a player's hand gives off: the `light` of the
-/// block it places, while they have one to use ([`has_one`]: always in
-/// creative); none for an item that places nothing or no light. The same
+/// The light the item in a player's hand gives off: its own `light`, or
+/// that of the block it places, while they have one to use ([`has_one`]:
+/// always in creative); none for an item with neither. The same
 /// on the client, for its own player's hand, and the server, for what
 /// the other players see (`replication::HandLight`).
 pub fn item_light(
@@ -45,9 +45,12 @@ pub fn item_light(
     inventory: Option<&Inventory>,
     mode: GameMode,
 ) -> [u8; 3] {
-    held_item(hotbar, active, inventory, mode)
-        .and_then(|_| hotbar.block(active, content))
-        .map_or([0; 3], |state| content.state(state).light)
+    let Some(item) = held_item(hotbar, active, inventory, mode) else {
+        return [0; 3];
+    };
+    let own = content.item_of(item).and_then(|item| item.light);
+    own.or_else(|| Some(content.state(hotbar.block(active, content)?).light))
+        .unwrap_or_default()
 }
 
 /// The item in a player's hand: the active slot's, while they have one of
@@ -172,5 +175,42 @@ mod tests {
         let mut edits = [None; HOTBAR_SLOTS];
         edits[2] = Some(item);
         assert_eq!(bar.edited(&edits).0[..3], [None, None, item]);
+    }
+
+    /// An item in hand gives off its own light, or else its block's: a
+    /// lantern that places nothing, a lamp that says it's dimmer in hand
+    /// than placed, and one that says nothing.
+    #[test]
+    fn an_item_gives_off_its_own_light_or_its_blocks() {
+        let content = crate::testing::test_content(&[
+            ("items/lantern.json5", "{ light: [9, 8, 7] }"),
+            (
+                "blocks/glow.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, light: [15, 0, 0] }"#,
+            ),
+            (
+                "blocks/bright.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, light: [15, 0, 0] }"#,
+            ),
+            ("items/bright.json5", "{ light: [3, 0, 0] }"),
+        ]);
+        let light = |item: &str, mode| {
+            let mut bar = Hotbar::default();
+            bar.0[0] = Some(content.default_item(item).unwrap());
+            item_light(&content, &bar, ActiveSlot(0), None, mode)
+        };
+        let creative = GameMode::Creative;
+        assert_eq!(light("test:lantern", creative), [9, 8, 7]);
+        assert_eq!(light("test:glow", creative), [15, 0, 0]);
+        assert_eq!(light("test:bright", creative), [3, 0, 0]);
+        assert_eq!(light("fixture:stone", creative), [0; 3]);
+        assert_eq!(light("test:lantern", GameMode::Survival), [0; 3], "none");
+
+        let content = crate::content::Content::from_mods(crate::testing::test_mods(&[(
+            "items/sun.json5",
+            "{ light: [16, 0, 0] }",
+        )]));
+        let error = "light level 16 is too bright; the most is 15";
+        assert!(content.errors.iter().any(|e| e.ends_with(error)));
     }
 }
