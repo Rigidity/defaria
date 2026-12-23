@@ -2078,12 +2078,29 @@ mod tests {
         let planet = content.planet().unwrap();
         assert_eq!(planet.id, "test:mine");
         assert_eq!(planet.ground.rock, block("soil"));
-        // Its kit, player and cracks go with it.
+        // Its kit and cracks go with it.
         assert_eq!(content.kit(), fixture().kit());
-        assert_eq!(content.player_rules(), fixture().player_rules());
         assert_eq!(content.cracks, fixture().cracks);
         assert!(content.set_planet("test:nowhere").is_err());
         assert_eq!(content.planet().unwrap().id, "test:mine");
+    }
+
+    /// Players play by the rules of the world's planet's player.
+    #[test]
+    fn the_worlds_planet_picks_the_player() {
+        let mut content = Content::from_mods(test_mods(&[
+            ("planets/mine.json5", &planet_with("  player", r#""moth""#)),
+            (
+                "players/moth.json5",
+                "{ health: { max: 5 }, max_weight: 10, reach: 4, hand: { damage: 0.1, interval: 1 } }",
+            ),
+        ]));
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        assert_eq!(content.player_rules(), fixture().player_rules());
+        content.set_planet("test:mine").unwrap();
+        assert_eq!(content.player_rules().reach, 4.0);
+        content.set_planet("fixture:home").unwrap();
+        assert_eq!(content.player_rules(), fixture().player_rules());
     }
 
     /// A planet naming a kit, player or cracks that aren't there is an

@@ -3732,7 +3732,8 @@ same.
   blocks, then `damage` health for each block, or part of one, past it. A
   fluid breaks a fall once `fluid` of their body is under it, from 0 (any)
   to 1 (all). `death` is what everyone is told if one kills them,
-  `{player}` their name (default `"{player} died"`). Left out, falls don't hurt.
+  `{player}` their name (default `"{player} died"`). Left out, falls don't
+  hurt.
 
 A player who was saved with more health than their planet's `max` comes
 back with `max`. How a player moves is the engine's.
