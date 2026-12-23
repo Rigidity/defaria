@@ -8,9 +8,8 @@ use crate::{sky::SkyClock, weather::Clouds};
 use defaria_core::{
     content::{Planet, hazard::Surroundings},
     fluid::FluidView,
-    light::{ChunkLight, SKY},
+    light::{ChunkLight, sky_light},
     player::LocalPlayer,
-    world::ChunkCoord,
 };
 
 /// The world around the local player.
@@ -26,9 +25,7 @@ pub struct AroundPlayer<'w, 's> {
 impl AroundPlayer<'_, '_> {
     /// The sky light at `pos`, if its chunk is loaded and lit.
     pub fn sky_light(&self, pos: IVec3) -> Option<u8> {
-        let (coord, local) = ChunkCoord::split(pos);
-        let light = self.lights.get(self.fluids.map.get(coord)?).ok()?;
-        Some(light.at(local).get(SKY))
+        sky_light(&self.fluids.map, &self.lights, pos)
     }
 
     /// What's around the player, on `planet`, with their eyes at `eyes`;
@@ -38,7 +35,9 @@ impl AroundPlayer<'_, '_> {
             feet: f64::from(self.players.single().ok()?.translation.y),
             sky_light: self.sky_light(eyes.floor().as_ivec3()),
             time: self.clock.time_of_day(&planet.sky),
-            // As the server says it, not as it's eased in.
+            // As the server says it, not as it's eased in, so a `when`
+            // holds here as a hazard's does there, and a narrow range
+            // isn't swept through as the clouds come over.
             rain: self.clouds.as_ref().map_or(0.0, |clouds| clouds.heard),
             submerged: self.fluids.fluid_at(eyes).is_some(),
         })
@@ -54,7 +53,7 @@ mod tests {
     use super::*;
     use defaria_core::{
         content::{Content, block, fixture},
-        light::Light,
+        light::{Light, SKY},
         testing::{chunk_app, insert_chunk},
         world::Chunk,
     };

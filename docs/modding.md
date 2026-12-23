@@ -2044,7 +2044,8 @@ places as well as its own, its own winning where both have one.
 and each [stat](#stats) in `feeds` comes back by its amount, kept within
 its most. `feeds` names stats as references (`hunger` is this mod's,
 `other:thirst` another's), or `health`. An amount may be negative, for
-food that costs a stat (not health: what hurts is a stat's `at_none`),
+food that costs a stat (not health: what hurts is a stat's `at_none` or
+`at_most`),
 but it must feed at least one. Only a survival player eats, and only while
 some stat the food feeds isn't full; otherwise, or with Shift held, the
 click goes on (to place the item's block, if it has one). Letting go of
@@ -3804,7 +3805,8 @@ with the player.
   while), and `death` what everyone is told if that kills the player,
   `{player}` their name (default `"{player} died"`). Default nothing.
 - `at_most`: the same while it's at its `max`, for a stat that hurts by
-  building up. It needs a `start`, or a player would start hurting. A stat
+  building up. It needs a `start` below that, or a player would
+  start hurting. A stat
   can have both: a body too cold at none and too hot at its most, starting
   between.
 
@@ -3831,7 +3833,8 @@ changing stats by where the player is. They're looked at every half
 second: damage is taken then, and the stats' changes add up and come
 with the stats' own once a second, so a stat a hazard drains reaches
 none (and its `at_none` hurts) even while its own `rate` brings it
-back, as one they fill reaches its most. Creative players aren't touched.
+back, as one they fill reaches its most. What a stat's `activity` changes
+it by comes with them. Creative players aren't touched.
 
 A block's (or fluid's) **`contact`** is what it does each second to a
 survival player in it or touching it: in a fluid when their body reaches

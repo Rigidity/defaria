@@ -32,11 +32,11 @@ use defaria_core::{
     day::WorldTime,
     fluid::FluidView,
     game_mode::GameMode,
-    light::ChunkLight,
+    light::{ChunkLight, sky_light},
     physics::{Aabb, Body, Shapes, WorldShapes},
     player::Player,
     weather::Weather,
-    world::{ChunkCoord, ChunkMap},
+    world::ChunkCoord,
 };
 
 /// Seconds between each hazard's change: amounts are a second's, a
@@ -130,13 +130,6 @@ pub fn contacts<'c>(
         }
     }
     found
-}
-
-/// The sky light at `pos`, if its chunk is loaded and lit.
-fn sky_light(map: &ChunkMap, lights: &Query<&ChunkLight>, pos: IVec3) -> Option<u8> {
-    let (coord, local) = ChunkCoord::split(pos);
-    let light = lights.get(map.get(coord)?).ok()?;
-    Some(light.at(local).get(defaria_core::light::SKY))
 }
 
 /// Every [`HAZARD_TICK`], what survival players touch and their planet's

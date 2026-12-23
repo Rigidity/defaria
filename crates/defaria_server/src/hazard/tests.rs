@@ -358,6 +358,29 @@ fn a_drained_stat_hurts_at_none_whatever_its_own_rate() {
     assert!(stat(&app, player, "health") < MAX_HEALTH, "starving");
 }
 
+/// And one a hazard fills reaches its most, whatever its own rate sheds.
+#[test]
+fn a_filled_stat_hurts_at_most_whatever_its_own_rate() {
+    let mut content = defaria_core::testing::test_content(&[(
+        "stats/dose.json5",
+        r##"{ name: "Dose", max: 10, start: 7, color: "#9bd64a", rate: -1,
+              at_most: { damage: 2 } }"##,
+    )]);
+    let home = (content.planets.iter_mut())
+        .find(|planet| planet.id == "fixture:home")
+        .unwrap();
+    home.atmosphere = vec![Atmosphere {
+        stat: "test:dose".into(),
+        rate: 3.0,
+        when: AtmosphereWhen::default(),
+    }];
+    let mut app = app(content);
+    let (player, _) = spawn_player(&mut app, GameMode::Survival);
+    seconds(&mut app, 6.0);
+    assert_eq!(stat(&app, player, "test:dose"), 10.0);
+    assert!(stat(&app, player, "health") < MAX_HEALTH, "irradiated");
+}
+
 /// Atmosphere effects by the rain, and by the eyes being in a fluid: not
 /// the feet alone.
 #[test]

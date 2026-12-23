@@ -161,7 +161,7 @@ fn equip_new_player(
         let name = ids.get(entity).ok().and_then(|(_, name)| name);
         player.insert(Dead::saved(name));
     }
-    // Over the full stats every player is given (`stats`).
+    // Over the starting stats every player is given (`stats`).
     player.insert(stats);
     // Where they were counts only on the planet they were on: arriving on
     // another, they start where new players do.

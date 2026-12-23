@@ -81,7 +81,8 @@ pub fn bake_food(def: &FoodDef, namespace: &str, content: &Content) -> Result<Fo
                     "`food.feeds.{stat}` must be a number but 0, not {amount}"
                 ));
             }
-            // What hurts goes through damage (a stat's `at_none`).
+            // What hurts goes through damage (a stat's `at_none` or
+            // `at_most`).
             if id == HEALTH && amount < 0.0 {
                 return Err(format!(
                     "`food.feeds.health` can't take health, as {amount} would"
@@ -124,8 +125,10 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
         return Err(format!("`start` must be from 0 to `max`, not {start}"));
     }
     // Starting at its most, it would hurt from the first.
-    if def.at_most.is_some() && def.start.is_none() {
-        return Err("`at_most` needs a `start`, as a stat starts at its `max` without".into());
+    if def.at_most.is_some() && start >= def.max {
+        return Err(
+            "`at_most` needs a `start` below `max`, where a stat starts without one".into(),
+        );
     }
     if !def.rate.is_finite() {
         return Err(format!("`rate` must be a number, not {}", def.rate));
@@ -344,7 +347,11 @@ mod tests {
             ),
             (
                 r##"{ name: "X", max: 1, color: "#000000", at_most: { damage: 1 } }"##,
-                "`at_most` needs a `start`, as a stat starts at its `max` without",
+                "`at_most` needs a `start` below `max`, where a stat starts without one",
+            ),
+            (
+                r##"{ name: "X", max: 1, start: 1, color: "#000000", at_most: { damage: 1 } }"##,
+                "`at_most` needs a `start` below `max`, where a stat starts without one",
             ),
             (
                 r##"{ name: "X", max: 10, start: 11, color: "#000000" }"##,

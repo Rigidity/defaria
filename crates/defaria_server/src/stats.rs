@@ -285,16 +285,16 @@ fn tick_stats(
             let (mut empty_ticks, mut full_ticks) = (0, 0);
             let before = *stat;
             let activity = &kind.activity;
-            stat.change(
-                activity.sprinting * exertion.sprinting
-                    + activity.jumping * exertion.jumps as f32
-                    + activity.mining * exertion.mining,
-            );
-            // What hazards changed it by since the last tick, with the
-            // first.
-            let mut owed = hazards
-                .as_mut()
-                .map_or(0.0, |hazards| hazards.take(&kind.id));
+            let exerted = activity.sprinting * exertion.sprinting
+                + activity.jumping * exertion.jumps as f32
+                + activity.mining * exertion.mining;
+            // What the player did and hazards changed it by since the last
+            // tick, together with the first: so one they fill or drain
+            // reaches its most or none whatever its own rate.
+            let mut owed = exerted
+                + hazards
+                    .as_mut()
+                    .map_or(0.0, |hazards| hazards.take(&kind.id));
             for _ in 0..ticks {
                 stat.change(kind.rate * STAT_TICK + std::mem::take(&mut owed));
                 if stat.value <= 0.0 {
@@ -970,6 +970,40 @@ mod tests {
             app.update();
         }
         assert!((thirst(&app) - 89.0).abs() < 1e-4, "creative's forgotten");
+    }
+
+    /// A stat the player's activity fills reaches its most, and hurts, even
+    /// one whose own rate sheds it; and one it drains reaches none.
+    #[test]
+    fn activity_outweighs_a_stats_own_rate() {
+        for (start, activity, rate, at, end) in
+            [(0, 3, -0.5, "at_most", 10.0), (10, -3, 0.5, "at_none", 0.0)]
+        {
+            let (mut app, player, _client) = app();
+            let content = defaria_core::testing::test_content(&[(
+                "stats/heat.json5",
+                &format!(
+                    r##"{{ name: "Heat", max: 10, start: {start}, color: "#ff4020",
+                          rate: {rate}, activity: {{ sprinting: {activity} }},
+                          {at}: {{ damage: 2 }} }}"##
+                ),
+            )]);
+            let stats = Stats::new(&content);
+            app.insert_resource(content);
+            app.world_mut().entity_mut(player).insert(stats);
+            let full = health(&app, player);
+            for _ in 0..60 {
+                // Sprinting all along: a tenth of a second each frame.
+                app.world_mut()
+                    .get_mut::<Exertion>(player)
+                    .unwrap()
+                    .sprinting += 0.1;
+                app.update();
+            }
+            let stats = app.world().get::<Stats>(player).unwrap();
+            assert_eq!(stats.get("test:heat").unwrap().value, end, "{at}");
+            assert!(health(&app, player) < full, "{at} hurts");
+        }
     }
 
     /// Each hit counts for as long as it keeps the player from the next.
