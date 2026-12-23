@@ -86,8 +86,9 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
             "scripts/pair.luau",
             r#"
             function on_use(block)
-                world.place_feature("test:first", block.pos)
-                world.place_feature("test:second", block.pos + vector.create(2, 0, 0))
+                local root = block.pos + vector.create(0, 9, 0)
+                world.place_feature("test:first", root)
+                world.place_feature("test:second", root + vector.create(2, 0, 0))
             end
         "#,
         ),
@@ -194,10 +195,20 @@ fn disabled(app: &App) -> bool {
 #[test]
 fn growing_through_a_replaceable_leaf_keeps_both_crowns() {
     let mut app = app();
+    // The crowns cross into the upper chunk. One cell already holds
+    // an identical player-placed leaf.
+    let placed = AT + IVec3::new(-1, 12, 0);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(placed, state("test:soft"));
+        })
+        .unwrap();
     use_at(&mut app, "test:pair");
     app.world_mut()
-        .run_system_once(|voxels: Voxels| {
-            let shared = AT + IVec3::new(1, 3, 0);
+        .run_system_once(move |voxels: Voxels| {
+            assert_eq!(voxels.get(placed), Some(state("test:soft")));
+            assert_eq!(voxels.trees_at(placed).count(), 0);
+            let shared = AT + IVec3::new(1, 12, 0);
             assert_eq!(voxels.get(shared), Some(state("test:soft")));
             assert_eq!(voxels.trees_at(shared).count(), 2);
         })

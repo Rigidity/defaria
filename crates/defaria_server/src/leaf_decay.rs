@@ -216,14 +216,18 @@ fn decay(
         for tree in trees {
             // Voxel indices run in layers. In an intact forest one
             // support check covers the entire layer, overlaps included.
-            let mut held = None;
+            let mut skip_layer = None;
             for &index in &tree.parts {
                 let pos = coord.origin() + Chunk::position_of(index as usize);
-                if held == Some(pos.y) || tree.stem.is_log(pos) {
+                if skip_layer == Some(pos.y) || tree.stem.is_log(pos) {
                     continue;
                 }
-                if supported(&voxels, &tree.stem, pos) == Some(true) {
-                    held = Some(pos.y);
+                let support = supported(&voxels, &tree.stem, pos);
+                if support != Some(false) {
+                    if support.is_none() {
+                        queue.scan(coord.0, now.saturating_add(20));
+                    }
+                    skip_layer = Some(pos.y);
                     continue;
                 }
                 match delay(&content, &voxels, pos) {
@@ -430,8 +434,12 @@ mod tests {
         assert_eq!(chunk, saved);
         let mut restored = app(fixture().clone());
         insert_chunk(&mut restored, IVec3::ZERO, saved);
+        advance(&mut restored, 25);
+        assert_eq!(drops(&mut restored), 0);
+        // No further edit or thaw. Only the pending retry can find out
+        // that the trunk is gone once its empty chunk loads.
         insert_chunk(&mut restored, IVec3::X, Chunk::default());
-        advance(&mut restored, 70);
+        advance(&mut restored, 85);
         assert_eq!(drops(&mut restored), 28 - lost);
     }
 

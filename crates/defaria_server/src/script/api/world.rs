@@ -530,9 +530,12 @@ impl Call<'_, '_, '_> {
                 content.block_of(*state).id
             )));
         }
-        let room = |voxels: &Voxels, at: IVec3| {
+        let room = |voxels: &Voxels, at: IVec3, state: BlockState| {
             voxels.get_with_fluid(at).is_some_and(|(there, fluid)| {
+                // A successful no-op set must never turn an existing
+                // player block into part of the new tree.
                 fluid.is_none()
+                    && (stem.is_none() || there != state)
                     && content.state(there).replaceable
                     && !content.block_of(there).has_block_entity()
             })
@@ -542,7 +545,7 @@ impl Call<'_, '_, '_> {
         let rooted = blocks
             .iter()
             .filter(|(at, _)| stem.as_ref().is_none_or(|stem| stem.is_log(*at)))
-            .all(|&(at, _)| room(self.voxels, at));
+            .all(|&(at, state)| room(self.voxels, at, state));
         if !rooted {
             return Ok(0);
         }
@@ -558,7 +561,7 @@ impl Call<'_, '_, '_> {
                 if let Some(edited) = self.edited.as_deref_mut() {
                     edited.write(ChunkEdited { pos: at });
                 }
-            } else if room(self.voxels, at) && self.voxels.set(at, state) {
+            } else if room(self.voxels, at, state) && self.voxels.set(at, state) {
                 self.tables.retain(|(kept, _)| *kept != Kept::Block(at));
                 if let Some(stem) = &stem {
                     self.voxels.mark_tree(at, stem);

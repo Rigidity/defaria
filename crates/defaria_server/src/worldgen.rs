@@ -2622,21 +2622,32 @@ mod tests {
     #[test]
     fn a_generated_tree_keeps_its_origin_across_chunks() {
         let terrain = terrain();
-        let tree = terrain
-            .trees(FOREST.0, FOREST.1)
-            .into_iter()
-            .find(|tree| {
-                ChunkCoord::split(tree.root).0
-                    != ChunkCoord::split(tree.root + IVec3::Y * (tree.height - 1)).0
-            })
-            .unwrap();
-        let owner = tree.stem(&terrain.blocks.trees[tree.kind].id);
-        for pos in [tree.root, tree.root + IVec3::Y * (tree.height - 1)] {
-            let (coord, local) = ChunkCoord::split(pos);
-            let chunk = terrain.chunk(coord);
-            assert!(chunk.trees.iter().any(|piece| piece.stem == owner
-                && piece.parts.contains(&(Chunk::index_of(local) as u16))));
+        let mut chunks = HashMap::new();
+        let (mut split, mut single, mut shared) = (false, false, false);
+        for tree in terrain.trees(FOREST.0, FOREST.1) {
+            let owner = tree.stem(&terrain.blocks.trees[tree.kind].id);
+            for (pos, part) in tree.parts {
+                let (coord, local) = ChunkCoord::split(pos);
+                let chunk = chunks.entry(coord).or_insert_with(|| terrain.chunk(coord));
+                let index = Chunk::index_of(local) as u16;
+                if part == Part::Leaves && !terrain.blocks.is_leaves(chunk.at(local)) {
+                    continue; // A trunk or the ground won this space.
+                }
+                let owners = || chunk.trees.iter().filter(|p| p.parts.contains(&index));
+                assert!(owners().any(|p| p.stem == owner), "{pos} of {owner:?}");
+                if part == Part::Log {
+                    split |= coord != ChunkCoord::split(owner.root).0;
+                } else if owners().count() == 1 {
+                    single = true;
+                } else {
+                    shared = true;
+                }
+            }
         }
+        assert!(
+            split && single && shared,
+            "split {split}, single {single}, shared {shared}"
+        );
     }
 
     /// Trees split across chunk borders are whole, and each chunk works out
