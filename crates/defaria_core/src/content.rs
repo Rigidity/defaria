@@ -101,7 +101,7 @@ pub use sky::{
     SkyPlanet, Stars,
 };
 pub use sound::{BlockSound, BlockSounds, MAX_PITCH, Sound};
-pub use stat::{Activity, AtNone, Food, Heals, StatKind};
+pub use stat::{Activity, AtLimit, Food, Heals, StatKind};
 pub use state_name::StateName;
 pub use structure::Structure;
 pub use support::{Support, SupportBy, SupportSide};

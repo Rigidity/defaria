@@ -1658,7 +1658,7 @@ pub struct ContactDef {
 #[serde(deny_unknown_fields)]
 pub struct AtmosphereDef {
     /// The stat it changes (`stats/`), as a reference (`air` is this
-    /// mod's). Not health: a stat hurts by its `at_none`.
+    /// mod's). Not health: a stat hurts by its `at_none` or `at_most`.
     #[schemars(extend("x-ref" = "stats"))]
     pub stat: String,
     /// How much it changes each second: negative drains it.
@@ -1668,8 +1668,8 @@ pub struct AtmosphereDef {
     pub when: AtmosphereWhenDef,
 }
 
-/// Where and when an atmosphere effect holds, or a music track may play:
-/// every one given must.
+/// Where and when an atmosphere effect holds, or a music track or
+/// ambience may play: every one given must.
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct AtmosphereWhenDef {
@@ -1689,6 +1689,14 @@ pub struct AtmosphereWhenDef {
     /// `[0.75, 0.25]` is the night.
     #[serde(default)]
     pub time: Option<[f64; 2]>,
+    /// With it raining this hard on the planet, wherever they are, from
+    /// the first to the second (0 dry, 1 the hardest), both included:
+    /// `[0, 0]` is dry weather, `[0.01, 1]` any rain.
+    #[serde(default)]
+    pub rain: Option<[f32; 2]>,
+    /// With their eyes in a fluid (true), or out of any (false).
+    #[serde(default)]
+    pub submerged: Option<bool>,
 }
 
 /// One of a planet's `features`: what it places and where.
@@ -2779,9 +2787,12 @@ pub struct FallDef {
 pub struct StatDef {
     /// What it's called, to show.
     pub name: String,
-    /// The most a player has, and what a new (or respawned) one starts
-    /// with.
+    /// The most a player has.
     pub max: f32,
+    /// What a new (or respawned) player starts with, from 0 to `max`.
+    /// Default `max`.
+    #[serde(default)]
+    pub start: Option<f32>,
     /// Its bar's colour on the HUD, as `#rrggbb`.
     pub color: String,
     /// Where its bar goes on the HUD, after health: lower first, then in
@@ -2798,7 +2809,11 @@ pub struct StatDef {
     pub activity: ActivityDef,
     /// What happens while it's at none. Default nothing.
     #[serde(default)]
-    pub at_none: Option<AtNoneDef>,
+    pub at_none: Option<AtLimitDef>,
+    /// What happens while it's at its most, for one that builds up
+    /// (radiation). It needs a `start`. Default nothing.
+    #[serde(default)]
+    pub at_most: Option<AtLimitDef>,
     /// Health comes back on its own only while this stat is above
     /// `above` (the player is fed), using `cost` of it for each health
     /// that comes back. Default: it has no say in health.
@@ -2848,10 +2863,10 @@ fn eating_time() -> f32 {
     1.5
 }
 
-/// What a stat at none does to the player.
+/// What a stat at none, or at its most, does to the player.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct AtNoneDef {
+pub struct AtLimitDef {
     /// Health it takes each second.
     pub damage: f32,
     /// What everyone is told if it kills the player, with `{player}` for

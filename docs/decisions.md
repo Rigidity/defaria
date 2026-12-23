@@ -605,8 +605,9 @@ only with none that near on the water's top.
   isn't saved.
 - Only falls hurt. Lava, drowning, creatures and the planets' hazards
   will each send `Damage`, and scripts can't yet (no `player:damage`).
-- A stat is a value from nothing to a most. Temperature is a range with
-  harm at both ends; it'll need a least, or a stat that isn't a bar.
+- A stat is a value from nothing to a most. It can harm at both ends
+  (`at_none`, `at_most`), which a temperature could be made of, but its
+  bar would still read as something to fill.
 
 **What should replace it.** Stats configured as data (their most and how
 they change, per planet where the planet decides, like its gravity),

@@ -10,7 +10,8 @@ use super::*;
 use crate::{settings::SettingsPlugin, sky::SkyClock, sound::SoundPlugin};
 use defaria_core::{
     content::fixture,
-    light::Light,
+    light::{ChunkLight, Light, SKY},
+    player::LocalPlayer,
     testing::{chunk_app, insert_chunk},
     world::Chunk,
 };
@@ -19,9 +20,9 @@ fn music() -> &'static Music {
     fixture().planet().unwrap().music.as_ref().unwrap()
 }
 
-fn tunes(listening: Listening) -> Vec<String> {
+fn tunes(around: Surroundings) -> Vec<String> {
     let content = fixture();
-    playable(music(), listening)
+    playable(music(), &around)
         .into_iter()
         .map(|i| content.sounds[music().tracks[i].sound as usize].id.clone())
         .collect()
@@ -33,10 +34,11 @@ fn tunes(listening: Listening) -> Vec<String> {
 /// light isn't known.
 #[test]
 fn tracks_play_where_their_when_holds() {
-    let at = |sky_light, time| Listening {
+    let at = |sky_light, time| Surroundings {
         feet: 64.0,
         sky_light,
         time,
+        ..default()
     };
     assert_eq!(tunes(at(Some(15), 0.5)), ["fixture:day_tune"]);
     assert_eq!(tunes(at(Some(15), 0.9)), ["fixture:night_tune"]);

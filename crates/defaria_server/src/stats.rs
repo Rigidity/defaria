@@ -15,13 +15,14 @@
 //! - **Mods' stats** (`stats/`, `content::StatKind`) change by their
 //!   `rate` once a second ([`STAT_TICK`]) for a survival player who's
 //!   alive, plus what hazards where they've been added ([`HazardChanges`]), and by their `activity` for what it did meanwhile (sprinting,
-//!   jumping, mining: [`exertion`]), and while one is at none it takes the health its `at_none`
-//!   says, a [`Damage`] like any other.
+//!   jumping, mining: [`exertion`]), and while one is at none, or at its
+//!   most, it takes the health its `at_none` or `at_most` says, a
+//!   [`Damage`] like any other.
 //! - **At no health a player dies** ([`Dead`]): everyone is told how, and
 //!   their client shows it until they ask to respawn
 //!   (`ClientMessage::Respawn`). They come back on the ground at their
 //!   respawn point (`respawn_point`), or where players start (`spawn`),
-//!   with every stat full. A survival player leaves what they carried in
+//!   with their stats as a new player's. A survival player leaves what they carried in
 //!   a gravestone where they died (`grave`).
 //!   A player saved dead (who left from the death screen) is dead again
 //!   as they join (`inventory::player`).
@@ -159,8 +160,8 @@ pub enum DamageCause {
     Fall(String),
     /// A server command (`health`).
     Command,
-    /// A mod's stat at none: its `at_none.death`, with `{player}` for the
-    /// player's name.
+    /// A mod's stat at none or at its most: its `at_none.death` or
+    /// `at_most.death`, with `{player}` for the player's name.
     Stat(String),
     /// A script (`player:damage`), which says how they died, after their
     /// name: `"fell into the spikes"`.
@@ -172,7 +173,7 @@ pub enum DamageCause {
 
 impl DamageCause {
     /// What a script's `on_damage` is told it is: `"fall"`, `"command"`,
-    /// `"stat"` (a mod's stat at none, starving), `"contact"` (lava), or a
+    /// `"stat"` (a mod's stat at none or at its most, starving), `"contact"` (lava), or a
     /// script's own words.
     pub fn name(&self) -> &str {
         match self {
@@ -232,7 +233,7 @@ impl Hurt {
     }
 }
 
-/// Every player has stats (full, unless `inventory::player` gives them
+/// Every player has stats (a new player's, unless `inventory::player` gives them
 /// what they were saved with), and a fall and a hurt to keep track of.
 fn give_stats(add: On<Add<Player>>, mut commands: Commands, content: Res<Content>) {
     commands.entity(add.entity).insert_if_new((
@@ -244,7 +245,7 @@ fn give_stats(add: On<Add<Player>>, mut commands: Commands, content: Res<Content
 }
 
 /// Once each [`STAT_TICK`], each survival player's mod stats change by
-/// their rate, and those at none hurt them as they say.
+/// their rate, and those at none or at their most hurt them as they say.
 fn tick_stats(
     time: Res<Time>,
     content: Res<Content>,
@@ -281,7 +282,7 @@ fn tick_stats(
             let Some(stat) = stats.bypass_change_detection().get_mut(&kind.id) else {
                 continue;
             };
-            let mut empty_ticks = 0;
+            let (mut empty_ticks, mut full_ticks) = (0, 0);
             let before = *stat;
             let activity = &kind.activity;
             stat.change(
@@ -299,20 +300,25 @@ fn tick_stats(
                 if stat.value <= 0.0 {
                     empty_ticks += 1;
                 }
+                if stat.value >= stat.max {
+                    full_ticks += 1;
+                }
             }
             let changed = *stat != before;
             if changed {
                 stats.set_changed();
             }
-            if let Some(at_none) = &kind.at_none
-                && empty_ticks > 0
-                && at_none.damage > 0.0
-            {
-                damage.write(Damage {
-                    target: entity,
-                    amount: at_none.damage * STAT_TICK * empty_ticks as f32,
-                    cause: DamageCause::Stat(at_none.death.clone()),
-                });
+            for (at_limit, ticks) in [(&kind.at_none, empty_ticks), (&kind.at_most, full_ticks)] {
+                if let Some(at_limit) = at_limit
+                    && ticks > 0
+                    && at_limit.damage > 0.0
+                {
+                    damage.write(Damage {
+                        target: entity,
+                        amount: at_limit.damage * STAT_TICK * ticks as f32,
+                        cause: DamageCause::Stat(at_limit.death.clone()),
+                    });
+                }
             }
         }
     }
@@ -443,11 +449,12 @@ fn show_death(mut players: Query<(&mut Connection, &Dead), Added<Dead>>) {
     }
 }
 
-/// A dead player who asks to respawn comes back, with every stat full,
+/// A dead player who asks to respawn comes back, with a new player's stats,
 /// on the ground at their respawn point if they have one (checked once
 /// it's loaded: `respawn_point`), or where players start.
 pub fn respawn(
     mut commands: Commands,
+    content: Res<Content>,
     mut players: Query<
         (
             Entity,
@@ -464,7 +471,7 @@ pub fn respawn(
         if !connection.inbox().contains(&ClientMessage::Respawn) {
             continue;
         }
-        stats.restore();
+        *stats = Stats::new(&content);
         *hurt = Hurt::default();
         if let Some(mut exertion) = exertion {
             exertion.take();
@@ -878,6 +885,46 @@ mod tests {
         assert!(app.world().get::<Dead>(player).is_some());
         let died = ServerMessage::Died("Ada starved".into());
         assert!(client.receive().contains(&died));
+    }
+
+    /// A stat that builds up (`start`, `at_most`) starts where it says,
+    /// hurts only at its most, can kill, saying how, and starts there
+    /// again after.
+    #[test]
+    fn a_stat_that_builds_up_hurts_at_its_most() {
+        let (mut app, player, mut client) = app();
+        let content = defaria_core::testing::test_content(&[(
+            "stats/dose.json5",
+            r##"{ name: "Dose", max: 10, start: 0, rate: 5, color: "#00ff00",
+                  at_most: { damage: 2, death: "{player} glowed" } }"##,
+        )]);
+        let stats = Stats::new(&content);
+        app.insert_resource(content);
+        app.world_mut().entity_mut(player).insert(stats);
+        let dose = |app: &App| {
+            let stats = app.world().get::<Stats>(player).unwrap();
+            stats.get("test:dose").unwrap().value
+        };
+        let second = |app: &mut App| {
+            for _ in 0..10 {
+                app.update();
+            }
+            (dose(app), health(app, player))
+        };
+        assert_eq!(second(&mut app), (5.0, MAX_HEALTH));
+        assert_eq!(second(&mut app), (10.0, MAX_HEALTH - 2.0));
+        assert_eq!(second(&mut app), (10.0, MAX_HEALTH - 4.0));
+        let mut stats = app.world_mut().get_mut::<Stats>(player).unwrap();
+        stats.health_mut().value = 1.0;
+        second(&mut app);
+        assert!(app.world().get::<Dead>(player).is_some());
+        let died = ServerMessage::Died("Ada glowed".into());
+        assert!(client.receive().contains(&died));
+        client.send(ClientMessage::Respawn);
+        while app.world().get::<Dead>(player).is_some() {
+            app.update();
+        }
+        assert_eq!((dose(&app), health(&app, player)), (0.0, MAX_HEALTH));
     }
 
     /// What the player did since the last tick costs it, as each stat's
