@@ -687,7 +687,9 @@ mod tests {
         app.update();
         assert_eq!(visibility(&app), Visibility::Inherited);
     }
-    use bevy::{mesh::VertexAttributeValues, state::app::StatesPlugin};
+    use std::time::Duration;
+
+    use bevy::{mesh::VertexAttributeValues, state::app::StatesPlugin, time::TimeUpdateStrategy};
     use defaria_core::{
         content::{Moon, SkyBody, SkyPlanet, fixture},
         net::ServerMessage,
@@ -743,7 +745,9 @@ mod tests {
         }
     }
 
-    /// The sky's plugins, with meshes and materials as assets.
+    /// The sky's plugins, with meshes and materials as assets. No time
+    /// passes on its own: the sky moves only as [`tell_the_time`] says, not
+    /// by how long the frames between take on a busy machine.
     fn app(content: Content) -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -757,6 +761,7 @@ mod tests {
         .init_resource::<ClearColor>()
         .init_state::<GameState>()
         .insert_resource(content)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
         .add_message::<FromServer>()
         .add_plugins((SkyPlugin, SkyBodiesPlugin));
         app
