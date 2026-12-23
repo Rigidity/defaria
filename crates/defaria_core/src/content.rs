@@ -1985,7 +1985,8 @@ mod tests {
         let biomes = &planet.biomes.as_ref().unwrap().list;
         // What the land's made of, and what's on and in it.
         let mut land = vec![planet.ground.top, planet.ground.soil, planet.ground.rock];
-        land.extend(planet.covers.iter().map(|cover| cover.block));
+        let covers = planet.covers.iter().filter(|cover| cover.per_thousand > 0);
+        land.extend(covers.map(|cover| cover.block));
         land.extend(planet.veins.iter().map(|veins| veins.vein.block));
         let trees = biomes.iter().flat_map(|biome| &biome.features.trees);
         for grow in trees.flat_map(|trees| &trees.grow) {

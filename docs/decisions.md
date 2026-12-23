@@ -85,10 +85,10 @@ gathered loose bits, not punching trees.
 each 16 by 16 columns, and break by hand; leaves drop a stick one time in
 five (it was ten), and dead bushes, now on the shores, one or two. Rock
 tools are made from those: four stones for a pickaxe or an axe, two for a
-shovel, and a stick. A stone breaks into four, so a head still costs about
-what it did, and mending one takes half. `a_new_player_can_make_their_first_tools`
-follows what bare hands can break and craft, so no change can cut a new
-player off. The generator places any number of `surface` features, each
+shovel, and a stick. A stone breaks into four, so a rock head costs half
+the stone it did, and mending one takes half of that.
+`a_new_player_can_make_their_first_tools` follows what bare hands can
+break and craft, so no change can cut a new player off. The generator places any number of `surface` features, each
 where its block's `support` lets it stand.
 
 The generator's version stays: it makes the same land, and a world made

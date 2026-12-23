@@ -261,9 +261,12 @@ pub struct Sea {
 pub struct Cover {
     pub block: BlockState,
     /// The ground blocks it stands on, by its `support`: of the planet's
-    /// and its biomes' tops, shores and rock. Only tops for a block that
-    /// has none, and would stand on anything.
+    /// and its biomes' (a biome's own cover, only that biome's) tops,
+    /// shores and rock.
     pub on: Vec<BlockState>,
+    /// Whether it goes only on the ground's top, never its shore or rock:
+    /// a block with no `support`, which would stand on anything.
+    pub top_only: bool,
     /// How many columns in a thousand it grows on.
     pub per_thousand: u64,
     /// Only in this of the planet's biomes, if it's a biome's.
@@ -605,7 +608,18 @@ pub fn bake_planet(
     );
     let own = biomes.iter_mut().flat_map(|biomes| &mut biomes.list);
     for cover in (covers.iter_mut()).chain(own.flat_map(|biome| &mut biome.features.covers)) {
-        cover.on = stood_on(cover.block, &grounds, content);
+        let grounds = match cover.biome {
+            Some(biome) => &grounds[biome as usize + 1..][..1],
+            None => &grounds[..],
+        };
+        cover.top_only = content.block_of(cover.block).support.is_none();
+        cover.on = stood_on(cover, grounds, content);
+        if cover.on.is_empty() {
+            return Err(format!(
+                "`features`: `{}` can't stand on any of the ground, by its `support`",
+                content.block_of(cover.block).id
+            ));
+        }
     }
     let music = (def.music.as_ref())
         .map(|music| bake_music(music, namespace, content))
@@ -1351,21 +1365,20 @@ fn bake_cover(
         block,
         // The planet's grounds aren't known yet.
         on: Vec::new(),
+        top_only: false,
         per_thousand: (def.chance * 1000.0).round() as u64,
         biome: None,
     })
 }
 
-/// Which blocks of `grounds` the cover `block` stands on (see
-/// [`Cover::on`]).
-fn stood_on(block: BlockState, grounds: &[Ground], content: &Content) -> Vec<BlockState> {
-    let supported = content.block_of(block).support.is_some();
+/// Which blocks of `grounds` `cover` stands on (see [`Cover::on`]).
+fn stood_on(cover: &Cover, grounds: &[Ground], content: &Content) -> Vec<BlockState> {
     let mut on: Vec<BlockState> = (grounds.iter())
-        .flat_map(|ground| match supported {
-            true => vec![ground.top, ground.shore, ground.rock],
-            false => vec![ground.top],
+        .flat_map(|ground| match cover.top_only {
+            true => vec![ground.top],
+            false => vec![ground.top, ground.shore, ground.rock],
         })
-        .filter(|&ground| content.supports(block, ground))
+        .filter(|&ground| content.supports(cover.block, ground))
         .collect();
     on.sort_unstable();
     on.dedup();
@@ -2446,6 +2459,20 @@ mod tests {
                 content.errors
             );
         }
+        // A planet's cover may stand on any of its biomes' ground; a
+        // biome's only on its own.
+        let bush = r#"{ ground: { top: { block: "fixture:stone" }, shore: { block: "fixture:stone" } }, features: [
+            { feature: "fixture:dead_bush", placement: { type: "surface", chance: 0.5 } }] }"#;
+        let content = load_biomes(
+            r#"{ blend: 0.2, list: ["test:b"] }"#,
+            &[("biomes/b.json5", bush)],
+        );
+        let error = "`fixture:dead_bush` can't stand on any of the ground, by its `support`";
+        assert!(
+            content.errors.iter().any(|e| e.contains(error)),
+            "{:#?}",
+            content.errors
+        );
         // And one that's fine, using the land's own climate.
         let content = load_biomes(
             planet,

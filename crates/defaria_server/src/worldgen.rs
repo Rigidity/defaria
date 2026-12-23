@@ -475,12 +475,12 @@ impl Terrain {
                 if hash(self.seed ^ salt, x, z) % 1000 >= c.per_thousand {
                     continue;
                 }
-                for (on, found) in [
-                    (ground.top, &mut found.top),
-                    (ground.shore, &mut found.shore),
-                    (ground.rock, &mut found.rock),
+                for (on, found, allowed) in [
+                    (ground.top, &mut found.top, true),
+                    (ground.shore, &mut found.shore, !c.top_only),
+                    (ground.rock, &mut found.rock, !c.top_only),
                 ] {
-                    if found.is_none() && c.on.contains(&on) {
+                    if allowed && found.is_none() && c.on.contains(&on) {
                         *found = Some(c.block);
                     }
                 }
@@ -2908,11 +2908,16 @@ mod tests {
         planet.covers.push(Cover {
             block: block("mushroom"),
             on: vec![ground.top, ground.shore, ground.rock],
+            top_only: false,
             per_thousand: 100,
             biome: None,
         });
         let seed = TerrainSettings::default().seed;
         let (one, two) = (terrain(), Terrain::new(seed, &planet));
+        // One for the top alone leaves the rest be, though it could stand
+        // there (as on a planet where another biome's top is this shore).
+        planet.covers.last_mut().unwrap().top_only = true;
+        let tops = Terrain::new(seed, &planet);
         let mut mushrooms = [0; 3];
         for (x, z) in (0..200).flat_map(|x| (0..200).map(move |z| (x * 13, z * 13))) {
             let column = two.column_at(x, z);
@@ -2926,6 +2931,8 @@ mod tests {
             let under = two.ground_voxel(pos - IVec3::Y);
             let on = [ground.top, ground.shore, ground.rock];
             mushrooms[on.iter().position(|&on| on == under).unwrap()] += 1;
+            let on_top = tops.ground_voxel(pos) == block("mushroom");
+            assert_eq!(on_top, under == ground.top, "{pos}");
         }
         // About a tenth of the columns that are neither sea, cliff nor tuft.
         assert!((2000..3000).contains(&mushrooms[0]), "{mushrooms:?}");
