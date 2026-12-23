@@ -2046,7 +2046,7 @@ mod tests {
         let ids = |ids: &'static str| ids.split_whitespace().collect::<Vec<_>>();
         let axe = ids("log planks crate");
         let hand = ids(
-            "leaves tuft dead_bush fern bluebell daisy tulip mushroom sapling glass \
+            "leaves tuft dead_bush loose_stone fern bluebell daisy tulip mushroom sapling glass \
              stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp",
         );
         let mut seen = 0;
