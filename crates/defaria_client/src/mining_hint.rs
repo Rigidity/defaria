@@ -5,14 +5,15 @@
 
 use bevy::prelude::*;
 
-use crate::{session::GameState, ui::UiTheme};
+use crate::{net::FromServer, session::GameState, ui::UiTheme};
 use defaria_core::{
     content::Content,
-    effect::{BlockEffect, BlockEffectKind},
+    effect::BlockEffectKind,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     mining::{Blocked, aim, hit_rule},
+    net::ServerMessage,
     player::{Eyes, LocalPlayer},
     world::Voxels,
 };
@@ -30,7 +31,7 @@ pub struct MiningHintPlugin;
 impl Plugin for MiningHintPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<MiningHint>()
-            .add_message::<BlockEffect>()
+            .add_message::<FromServer>()
             .add_systems(OnEnter(GameState::Playing), spawn_hint)
             .add_systems(Update, show_hint.run_if(in_state(GameState::Playing)));
     }
@@ -90,7 +91,7 @@ fn show_hint(
     time: Res<Time>,
     content: Res<Content>,
     voxels: Voxels,
-    mut effects: MessageReader<BlockEffect>,
+    mut messages: MessageReader<FromServer>,
     players: Query<
         (
             Eyes,
@@ -107,7 +108,11 @@ fn show_hint(
     if hint.0 > 0.0 {
         hint.0 -= time.delta_secs();
     }
-    let mut hits = (effects.read())
+    let mut hits = (messages.read())
+        .filter_map(|FromServer(message)| match message {
+            ServerMessage::BlockEffect(effect) => Some(effect),
+            _ => None,
+        })
         .filter(|effect| matches!(effect.kind, BlockEffectKind::Blocked | BlockEffectKind::Hit))
         .peekable();
     if hits.peek().is_some()
@@ -153,6 +158,7 @@ mod tests {
     use bevy::state::app::StatesPlugin;
     use defaria_core::{
         content::{block, fixture},
+        effect::BlockEffect,
         player::tests::local_player_at,
         testing::{chunk_app, insert_chunk},
         world::Chunk,
@@ -186,11 +192,13 @@ mod tests {
         ));
         app.update();
         let hit = |app: &mut App, pos, kind| {
-            app.world_mut().write_message(BlockEffect {
+            let effect = BlockEffect {
                 pos,
                 state: block("stone"),
                 kind,
-            });
+            };
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::BlockEffect(effect)));
             app.update();
         };
         let shown = |app: &mut App| {

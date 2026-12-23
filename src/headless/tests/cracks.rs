@@ -1,7 +1,7 @@
 //! The cracks on a damaged block, in the game.
 
 use bevy::prelude::*;
-use defaria_client::cracks::Cracks;
+use defaria_client::{cracks::Cracks, mining_hint::MiningHint};
 
 use crate::headless::{Script, run_more, settle, test_game};
 
@@ -30,6 +30,31 @@ fn clicks_crack_a_block_until_it_breaks() {
     assert_eq!(cracks(&mut app), Some((IVec3::new(40, 120, 40), 9)));
     run_more(&mut app, "hold MouseLeft 1\nwait 5");
     assert_eq!(cracks(&mut app), None);
+}
+
+/// A hit that can't damage the block says what it needs, under the
+/// crosshair, and leaves no cracks.
+#[test]
+fn a_block_says_what_tool_it_needs() {
+    let script = Script::parse("camera 40.5 123 40.5 0 -90\nwait 2").unwrap();
+    let mut app = test_game(script);
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 40 120 40 40 120 40 stone\ngive axe 1\nhotbar 1 axe\nwait 2\n\
+         hold MouseLeft 1  # lock the cursor\nwait 1\nhold KeyC 1\nwait 40",
+    );
+    let hint = |app: &mut App| {
+        let mut hints = app.world_mut().query::<(&MiningHint, &Text)>();
+        let (hint, text) = hints.single(app.world()).unwrap();
+        (hint.0 > 0.0).then(|| text.0.clone())
+    };
+    assert_eq!(hint(&mut app), None);
+    run_more(&mut app, "hold MouseLeft 1\nwait 5");
+    assert_eq!(hint(&mut app).as_deref(), Some("Needs a pickaxe"));
+    assert_eq!(cracks(&mut app), None);
+    run_more(&mut app, "wait 120");
+    assert_eq!(hint(&mut app), None);
 }
 
 /// Where the only overlay is, and its stage.

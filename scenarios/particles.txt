@@ -18,7 +18,7 @@ press MouseLeft
 wait 4                # just hit
 screenshot target/scenarios/particles/mining.png
 wait 1
-inspect Mining
+inspect Cracks
 wait 27               # just broken by the third hit
 screenshot target/scenarios/particles/broken-1.png
 wait 4
