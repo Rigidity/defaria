@@ -11,6 +11,7 @@ use super::{
     material::{check_amount, check_tool_kind},
     mix::{Attributes, Numbers},
     property::{check_count, combinations, properties},
+    state::check_light,
     texture::Textures,
     when::{When, all_whens},
 };
@@ -24,7 +25,6 @@ use crate::content::{
     },
     stat::bake_food,
 };
-use crate::light::MAX_LIGHT;
 
 /// The least and most seconds between a tool's hits: quicker than a few
 /// frames, some would be lost.
@@ -191,7 +191,9 @@ fn block_item(
         category,
         script,
         fluid_capacity,
-        item_light(file.and_then(|file| file.def.light))?,
+        file.and_then(|file| file.def.light)
+            .map(check_light)
+            .transpose()?,
         food,
         None,
         tags,
@@ -324,7 +326,7 @@ fn standalone_item(
         category,
         script,
         fluid_capacity(item_def.fluid_container)?,
-        item_light(item_def.light)?,
+        item_def.light.map(check_light).transpose()?,
         (item_def.food.as_ref())
             .map(|food| bake_food(food, &def.namespace, content))
             .transpose()?,
@@ -550,16 +552,6 @@ fn item_data(
             Err("`data` is for unique items: copies of others count together".into())
         }
         data => Ok(data.unwrap_or_default()),
-    }
-}
-
-/// An item's `light`, checked.
-fn item_light(light: Option<[u8; 3]>) -> Result<Option<[u8; 3]>, String> {
-    match light.iter().flatten().find(|&&level| level > MAX_LIGHT) {
-        Some(level) => Err(format!(
-            "light level {level} is too bright; the most is {MAX_LIGHT}"
-        )),
-        None => Ok(light),
     }
 }
 

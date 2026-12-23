@@ -22,7 +22,17 @@ errors 0
 save
 print
 expect .mineable false
+expect .fall_damage 0.5
 expect .drops[0].tool.kind "pickaxe"
+# A plant that leaves its drops when it loses its ground.
+open defaria/blocks/tuft.json5
+set .drops_unsupported true
+errors 0
+wait 2
+screenshot target/scenarios/editor/rules/plant.png
+wait 1
+save
+expect .drops_unsupported true
 new defaria items lantern
 set .light [9, 8, 7]
 errors 0
@@ -34,6 +44,7 @@ errors some
 undo
 errors 0
 save
+expect .light [9, 8, 7]
 # The planet's gravestone: a block that holds what a player carried, and
 # renamed with it.
 open defaria/planets/home.json5

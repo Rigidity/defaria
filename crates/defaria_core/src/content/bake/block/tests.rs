@@ -477,11 +477,15 @@ fn blocks_say_who_can_mine_them_and_how_they_break() {
             &format!("{{ {look}, {fields} }}"),
         )]))
     };
-    let content = load(r#"mineable: false, tool: { kind: "nothing" }, fall_damage: 0.5"#);
+    let content =
+        load(r#"mineable: false, tool: { kind: "nothing" }, fall_damage: 0.5, tags: ["cuttable"]"#);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    let odd = content.default_state("test:odd").unwrap();
-    assert!(!content.is_mineable(odd));
-    assert_eq!(content.block_of(odd).fall_damage, 0.5);
+    // Itself, and the slab made of it.
+    for id in ["test:odd", "fixture:slab(test:odd)"] {
+        let odd = content.default_state(id).unwrap();
+        assert!(!content.is_mineable(odd), "{id}");
+        assert_eq!(content.block_of(odd).fall_damage, 0.5, "{id}");
+    }
     let content = load("hardness: 1");
     let odd = content.default_state("test:odd").unwrap();
     assert!(content.is_mineable(odd));
@@ -495,6 +499,14 @@ fn blocks_say_who_can_mine_them_and_how_they_break() {
         (
             "grave: true",
             "a `grave` needs `mineable: false`: mining it would lose what it holds",
+        ),
+        (
+            r#"grave: true, mineable: false, support: { blocks: [{ block: "fixture:stone" }] }"#,
+            "a `grave` can't have `support`: it would lose what it holds",
+        ),
+        (
+            "grave: true, mineable: false, replaceable: true",
+            "a `grave` can't be `replaceable`: it would lose what it holds",
         ),
         (
             "fall_damage: -1",

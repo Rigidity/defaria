@@ -11,7 +11,7 @@ use bevy::reflect::Reflect;
 
 use super::{
     BlockState, BlockTool, Content, Item, ItemState, NONE,
-    bake::{When, needed_tool},
+    bake::{When, check_some_tool, needed_tool},
     index_of, qualify,
     schema::{CountDef, DropDef},
 };
@@ -180,13 +180,9 @@ pub(super) fn bake(
             .map(|tool| needed_tool(&tool.kind, tool.level))
             .transpose()
             .map_err(at)?;
-        if let Some(needs) = &tool
-            && (best.get(&needs.kind)).is_none_or(|&level| level < needs.level)
-        {
-            return Err(at(format!(
-                "nothing gets it: no item is a `{}` of level {} or more",
-                needs.kind, needs.level
-            )));
+        if let Some(needs) = &tool {
+            check_some_tool(needs, best)
+                .map_err(|error| at(format!("nothing gets it: {error}")))?;
         }
         whens.push(when);
         rules.push((item, min, max, chance, tool, i));

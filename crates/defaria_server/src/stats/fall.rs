@@ -337,6 +337,38 @@ mod tests {
         }
     }
 
+    /// A fall lands with the share of what it lands on.
+    #[test]
+    fn a_landing_goes_by_the_block_under_it() {
+        let look = r#"model: "fixture:cube", textures: { all: "fixture:crate_side" }"#;
+        let hay = format!("{{ {look}, fall_damage: 0.25 }}");
+        let content = defaria_core::testing::test_content(&[("blocks/hay.json5", &hay)]);
+        let hay = content.default_state("test:hay").unwrap();
+        for (under, share) in [(block("stone"), 1.0), (hay, 0.25)] {
+            let mut app = world(0);
+            app.insert_resource(content.clone());
+            let (coord, local) = ChunkCoord::split(IVec3::new(0, TOP - 1, 0));
+            let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+            let mut chunk = app.world_mut().get_mut::<Chunk>(entity).unwrap();
+            chunk.set_at(local, under);
+            let player = survivor(&mut app, DVec3::new(0.5, TOP as f64 + 8.0, 0.5));
+            for _ in 0..120 {
+                app.update();
+                follow(&mut app, player, 0.25);
+            }
+            let landed = app
+                .world_mut()
+                .get_mut::<Fall>(player)
+                .unwrap()
+                .take_landed();
+            let [landing] = landed[..] else {
+                panic!("one landing: {landed:?}")
+            };
+            assert_eq!(landing.share, share);
+            assert!((landing.distance - 8.0).abs() < 0.01, "{landing:?}");
+        }
+    }
+
     /// How falls hurt, and what's said of one that kills, is the planet's
     /// player's; with no `fall`, they don't, and aren't followed.
     #[test]

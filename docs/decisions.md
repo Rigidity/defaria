@@ -77,10 +77,10 @@ only came from a block.
 and a planet's `grave`. A gravestone has to say `mineable: false` itself.
 
 `drops_unsupported` is off unless a block says otherwise, and none of the
-base game's does: with dropped items it could be the rule, but every
-stream that ran over a meadow would leave its tufts and flowers lying
-about, which nobody asked for. What a player mines the ground from under is
-still theirs either way.
+base game's does. With dropped items it could be the rule, but digging
+with a full inventory, or a script changing the ground, would leave tufts
+and flowers lying about, where they've always gone. What a player mines the
+ground from under is still theirs, if it fits, either way.
 
 **What's wrong with it.** A drop can ask for a tool, but not for there
 being none ("this with shears, else that"): both come with the shears.

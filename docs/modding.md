@@ -1452,10 +1452,10 @@ For a matcher or a rule:
   loaded, nor when chunks load: terrain only grows plants where they
   stand.
 - With **`drops_unsupported: true`** beside its `support`, what it
-  [`drops`](#drops) is never lost: broken any other way than by a player
-  who can carry it, it's left lying where the block was. For what's
-  worth going back for, such as a lamp hung on a wall. Plants are better
-  without it: water running through a meadow would litter it.
+  [`drops`](#drops) is left lying where it was when it breaks for losing
+  its support, but what a player who mined what it rested on takes along
+  (in creative, nothing's left). Nothing is when it's built over. For
+  what's worth going back for, such as a lamp hung on a wall.
 
 A block without `support` stands anywhere, in mid-air too.
 
@@ -1477,7 +1477,9 @@ taking what the player's [`hand`](#players) does (0.2) off its hardness.
 
 A block with **`mineable: false`** can't be mined at all, whatever's in
 hand, nor in creative: only a script, a server command (`fill`) or the
-block itself takes it away. A script's `on_hit` isn't asked about it.
+block itself takes it away. (One with `support` still breaks when that's
+mined, and a `replaceable` one can be built over.) A script's `on_hit`
+isn't asked about it.
 
 Which tool a block needs comes from what it's made of:
 
@@ -1672,7 +1674,8 @@ inventory, with what their crafting queue had taken, fluid containers'
 fluid and unique items' data. They're told where it is, by its name in
 lower case. Anyone can use it (right click, without Shift) to take back
 as much as they can carry; once it's empty, it's gone. It has to be
-[`mineable: false`](#tools), as mining it would lose what it holds.
+[`mineable: false`](#tools), and can't have `support` or be
+`replaceable`: it would lose what it holds.
 
 ```json5
 {

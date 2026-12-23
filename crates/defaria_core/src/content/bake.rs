@@ -144,6 +144,7 @@ use super::{
     support,
 };
 use block::add_block;
+pub(super) use block::check_some_tool;
 use categories::add_categories;
 use conduit::add_networks;
 use item::add_items;
@@ -338,6 +339,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             block_entity: None,
             loads_chunks: None,
             grave: false,
+            mineable: true,
+            fall_damage: 1.0,
+            drops_unsupported: false,
             respawn: false,
             contact: None,
             script: None,

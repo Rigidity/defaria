@@ -3,6 +3,7 @@ use std::time::Duration;
 use bevy::ecs::system::RunSystemOnce;
 
 use super::*;
+use crate::dropped_item::DroppedItem;
 use defaria_core::{
     block_edit::crosshair_target,
     content::{GameSound, block, fixture, grass},
@@ -689,13 +690,14 @@ fn a_plant_that_doesnt_fit_breaks_without_its_item() {
 }
 
 /// What rests on a block mined goes in the inventory if it fits; one that
-/// `drops_unsupported` and doesn't is left standing, for `support` to
-/// break and drop.
+/// `drops_unsupported` and doesn't is left lying where it was, what the
+/// tool that mined it gives.
 #[test]
-fn what_drops_unsupported_is_left_for_support_if_it_doesnt_fit() {
+fn what_drops_unsupported_is_left_lying_if_it_doesnt_fit() {
     let content = test_content(&[(
         "patches/fixture/blocks/tuft.json5",
-        "{ drops_unsupported: true, weight: 1000 }",
+        r#"{ drops_unsupported: true, weight: 1000,
+             drops: [{ item: "fixture:tuft", tool: { kind: "shovel" } }] }"#,
     )]);
     let tuft = item_for_block(&content, block("tuft")).unwrap();
     let mut app = app_with(content, Duration::from_secs_f32(STEP));
@@ -707,7 +709,12 @@ fn what_drops_unsupported_is_left_for_support_if_it_doesnt_fit() {
     dig_the_ground(&mut app);
     assert_eq!(at(&mut app, SOIL), BlockState::AIR);
     assert_eq!(count(&mut app, tuft), 0);
-    assert_eq!(at(&mut app, SOIL + IVec3::Y), block("tuft"));
+    assert_eq!(at(&mut app, SOIL + IVec3::Y), BlockState::AIR);
+    let mut dropped = app.world_mut().query::<&DroppedItem>();
+    let [dropped] = dropped.iter(app.world()).collect::<Vec<_>>()[..] else {
+        panic!("one dropped item")
+    };
+    assert_eq!(dropped.stack, ItemStack::one(tuft));
 }
 
 /// A block on the one mined that doesn't need support (a log on the
@@ -819,6 +826,23 @@ fn the_tool_in_hand_decides_some_drops() {
     hold(&mut app, tool("axe", "iron"));
     assert_eq!(click(&mut app, EVERY), [(0, Broken)]);
     assert_eq!(count(&mut app, honey), 1, "with an axe");
+}
+
+/// What rests on a block mined goes by the tool that mined it too.
+#[test]
+fn the_tool_in_hand_decides_what_a_resting_block_drops() {
+    for (kind, gives) in [("shovel", 1), ("axe", 0)] {
+        let content = test_content(&[(
+            "patches/fixture/blocks/daisy.json5",
+            &format!(r#"{{ drops: [{{ item: "fixture:glass", tool: {{ kind: "{kind}" }} }}] }}"#),
+        )]);
+        let mut app = app_with(content, Duration::from_secs_f32(STEP));
+        set(&mut app, SOIL + IVec3::Y, block("daisy"));
+        dig_the_ground(&mut app);
+        assert_eq!(at(&mut app, SOIL + IVec3::Y), BlockState::AIR);
+        let glass = item_for_block(fixture(), block("glass")).unwrap();
+        assert_eq!(count(&mut app, glass), gives, "{kind}");
+    }
 }
 
 /// Puts these in the player's hotbar, from the first slot, one of each
@@ -1278,6 +1302,26 @@ mod trees {
         }
     }
 
+    /// Every log of a stem felled drops by the axe in hand, not only the
+    /// one hit.
+    #[test]
+    fn every_log_felled_drops_by_the_tool_in_hand() {
+        let mut app = tree(4, "iron");
+        let content = test_content(&[(
+            "patches/fixture/blocks/log.json5",
+            r#"{ drops: [{ item: "fixture:glass", tool: { kind: "axe" } }] }"#,
+        )]);
+        app.insert_resource(content);
+        for _ in 0..2 {
+            click(&mut app, EVERY);
+        }
+        for y in 0..4 {
+            assert!(at(&mut app, STONE.with_y(y)).is_air(), "{y}");
+        }
+        let glass = item_for_block(fixture(), block("glass")).unwrap();
+        assert_eq!(count(&mut app, glass), 4);
+    }
+
     #[test]
     fn a_wire_on_another_log_is_harvested_too() {
         let mut app = tree(4, "iron");
@@ -1333,7 +1377,6 @@ mod trees {
 
     #[test]
     fn only_extra_logs_overflow_to_the_ground() {
-        use crate::dropped_item::DroppedItem;
         let mut app = tree(4, "iron");
         let player = local(&mut app);
         let axe = tool("axe", "iron");

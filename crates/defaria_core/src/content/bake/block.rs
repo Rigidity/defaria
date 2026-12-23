@@ -155,6 +155,16 @@ pub(super) fn add_block(
     if block.grave && block.mineable {
         return Err("a `grave` needs `mineable: false`: mining it would lose what it holds".into());
     }
+    for (is, what) in [
+        (block.support.is_some(), "have `support`"),
+        (block.replaceable, "be `replaceable`"),
+    ] {
+        if block.grave && is {
+            return Err(format!(
+                "a `grave` can't {what}: it would lose what it holds"
+            ));
+        }
+    }
     check_amount("fall_damage", block.fall_damage)?;
     if block.drops_unsupported && block.support.is_none() {
         return Err("`drops_unsupported` is for a block with `support`".into());
@@ -352,6 +362,21 @@ pub(super) fn best_tools(content: &Content) -> HashMap<String, f32> {
     best
 }
 
+/// Checks that some item is the tool `needs` says, going by
+/// [`best_tools`].
+pub(in crate::content) fn check_some_tool(
+    needs: &BlockTool,
+    best: &HashMap<String, f32>,
+) -> Result<(), String> {
+    if (best.get(&needs.kind)).is_some_and(|&level| level >= needs.level) {
+        return Ok(());
+    }
+    Err(format!(
+        "no item is a `{}` of level {} or more",
+        needs.kind, needs.level
+    ))
+}
+
 /// Checks that some tool can mine every state of block `id`, going by
 /// [`best_tools`]: one that needs a kind or level no item has could never
 /// be broken.
@@ -368,13 +393,10 @@ pub(super) fn check_minable(
         let Some(needs) = &state.tool else {
             continue;
         };
-        if (best.get(&needs.kind)).is_none_or(|&level| level < needs.level) {
+        if let Err(error) = check_some_tool(needs, best) {
             return Err(in_state(
                 &state.values,
-                format!(
-                    "it can't be mined: no item is a `{}` of level {} or more",
-                    needs.kind, needs.level
-                ),
+                format!("it can't be mined: {error}"),
             ));
         }
     }

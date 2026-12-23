@@ -16,7 +16,7 @@ use defaria_core::mining::{
 
 use crate::{
     block_edit::{BlockEditSystems, DropRng},
-    support::{around, unsupported},
+    support::{around, leave_drops, unsupported},
     tool_heat::ToolHeatPlugin,
 };
 use defaria_core::{
@@ -264,6 +264,7 @@ fn land_hits(
             state,
             hit.item,
             &mut rng.0,
+            &mut commands,
         ) {
             if let Some(cut) = &cut
                 && let Ok((mut inventory, _)) = carriers.get_mut(player)
@@ -311,8 +312,9 @@ fn land_hits(
 }
 
 /// Breaks the part `state` of the block `whole` at `pos`, giving what it
-/// drops to who mined it with `held` in hand, and returns whether it broke: in survival what
-/// it drops has to fit in their inventory, or it stays put.
+/// drops to who mined it with `held` in hand, and returns whether it broke:
+/// in survival what it drops has to fit in their inventory, or it stays
+/// put.
 fn break_block(
     content: &Content,
     voxels: &mut Voxels,
@@ -322,6 +324,7 @@ fn break_block(
     state: BlockState,
     held: Option<ItemState>,
     rng: &mut u64,
+    commands: &mut Commands,
 ) -> bool {
     if let Some((inventory, mode)) = &mut carrier
         && !harvest(**mode, inventory, content, state, held, rng)
@@ -337,6 +340,7 @@ fn break_block(
         pos,
         held,
         rng,
+        commands,
     );
     true
 }
@@ -348,6 +352,7 @@ fn harvest_resting(
     pos: IVec3,
     held: Option<ItemState>,
     rng: &mut u64,
+    commands: &mut Commands,
 ) {
     // What rested on it and needed it (a flower on grass, a wire on a
     // wall) breaks with it, into the same inventory if it fits.
@@ -356,10 +361,10 @@ fn harvest_resting(
             let taken = carrier.as_mut().is_some_and(|(inventory, mode)| {
                 harvest(*mode, inventory, content, resting, held, rng)
             });
-            // Otherwise it's lost, unless it `drops_unsupported`: then it's
-            // left for `support`, which breaks it this frame, dropping it.
-            if taken || !content.block_of(resting).drops_unsupported {
-                voxels.set(pos, BlockState::AIR);
+            voxels.set(pos, BlockState::AIR);
+            // Otherwise it's lost, unless it `drops_unsupported`.
+            if !taken {
+                leave_drops(content, resting, held, pos, rng, commands);
             }
         }
     }

@@ -235,8 +235,8 @@ changes.
    done, and print how it went) and `connect-timeout` (how long a server
    being joined has to answer) and `loader` (keep a patch of chunks loaded and running, undrawn,
    as a chunk loader does) and `player-light` (a light in the
-   player's hand, apart from the item it holds, whose block's light
-   the hand gives off too) and `light` (a dynamic light anywhere, to
+   player's hand, apart from the item it holds, whose light
+   (its own, or its block's) the hand gives off too) and `light` (a dynamic light anywhere, to
    see its shadows from elsewhere) and `command <line>` (any server
    command, a mod's own too). `fill`, `pour`, `put`, `hotbar`, `give`, `drop`,
    `random-ticks`, `evaporation`, `fluids`, `network`, `time`, `weather`, `planet`, `health`, `stat`, `quests`, `quest`, `clues` and `clue` (and `tp`,

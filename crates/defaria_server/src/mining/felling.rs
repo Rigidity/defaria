@@ -134,6 +134,7 @@ impl Cut {
                 pos,
                 self.held,
                 rng,
+                commands,
             );
             effects.write(BlockEffect {
                 pos,

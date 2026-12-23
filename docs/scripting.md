@@ -196,8 +196,8 @@ end
 A hit that ends up doing damage wears the tool as usual, if the block needs
 one of its kind. The hooks run as the hit lands, each within its own step
 budget, so one that says nothing costs little. They aren't called for
-creative players, whose hits break anything, nor for a gravestone, which
-nothing mines. A script that both a block and an item name defines one
+creative players, whose hits break anything, nor for a block that's
+`mineable: false`, such as a gravestone, which nobody mines. A script that both a block and an item name defines one
 `on_hit`: only the item's call has a fourth argument, the block.
 
 ### Blocks

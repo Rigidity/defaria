@@ -9,7 +9,7 @@ use bevy::prelude::*;
 
 use crate::{net::FromServer, session::GameState, ui::UiTheme};
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, with_article},
     effect::BlockEffectKind,
     hotbar::ActiveSlot,
     mining::{Aimed, Blocked, aim},

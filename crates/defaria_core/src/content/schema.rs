@@ -675,7 +675,7 @@ pub struct BlockDef {
     /// How much of a fall's damage landing on it does: 0 for one that
     /// breaks any fall, 0.5 for half, 2 for twice. Landing on several, the
     /// softest counts. Default 1.
-    #[serde(default = "whole")]
+    #[serde(default = "default_one")]
     pub fall_damage: f32,
     /// Using it (right click, without Shift) makes it the player's respawn
     /// point: they come back on top of it when they die, while it stands.
@@ -2901,10 +2901,6 @@ pub struct AtLimitDef {
     /// their name. Default "{player} died".
     #[serde(default = "died")]
     pub death: String,
-}
-
-fn whole() -> f32 {
-    1.0
 }
 
 fn died() -> String {
