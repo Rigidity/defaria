@@ -802,8 +802,8 @@ pub struct BlockShapeDef {
 
 /// A shape's `recipe`: every block the shape is made from is cut into it
 /// this way, each combination of materials into the same. A recipe file
-/// that gives one of its blocks, with one of the same tags, replaces it
-/// for that block (unless the file's is `hidden`).
+/// that also makes one of its blocks from the block it's cut from replaces
+/// it there, for the tags they share (unless the file's is `hidden`).
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ShapeRecipeDef {
@@ -3270,8 +3270,9 @@ pub struct ItemDef {
     /// where that isn't what every item sounds like.
     #[serde(default)]
     pub sounds: ItemSoundsDef,
-    /// Recipe files (ids, every combination of their materials) that
-    /// analysing it teaches: using it (right click) learns them.
+    /// Recipes that analysing it teaches: using it (right click) learns
+    /// them. Each is a recipe file's id, for every combination of its
+    /// materials, or a block a shape's `recipe` makes (`slab(planks)`).
     #[serde(default)]
     #[schemars(extend("x-ref" = "recipes"))]
     pub teaches: Vec<String>,

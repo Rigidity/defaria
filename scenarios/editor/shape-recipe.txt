@@ -1,13 +1,16 @@
-# A shape's recipe in the content editor: added to a shape without one,
-# checked, changed and taken away again.
-# Run: cargo editor --headless scenarios/editor/shape-recipe.txt --mods assets/test-mods
+# A shape's recipe in the content editor: taken away, added again, checked
+# and changed.
+# Run: cargo editor --headless scenarios/editor/shape-recipe.txt
 wait 3
-open fixture/shapes/stairs.json5
+open defaria/shapes/stairs.json5
+errors 0
+expect .recipe { tags: "hand", takes: 3, makes: 4, time: 1 }
+remove .recipe
 errors 0
 set .recipe { tags: "hand", time: 1 }
 errors 0
 set .recipe.takes 3
-set .recipe.makes 4
+set .recipe.makes 5
 errors 0
 screenshot target/scenarios/editor/shape-recipe/form.png
 wait 1
@@ -17,6 +20,4 @@ errors 1
 undo
 save
 unsaved 0
-expect .recipe { tags: "hand", time: 1, takes: 3, makes: 4 }
-remove .recipe
-errors 0
+expect .recipe { tags: "hand", time: 1, takes: 3, makes: 5 }

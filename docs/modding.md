@@ -1990,12 +1990,14 @@ tags: ["cuttable"],
   `cuttable` can be cut without a recipe of its own. It takes nothing but
   the block: for anything else (energy, say), or for one block to be cut
   another way, write a recipe file that gives the shaped block
-  (`slab(planks)`). A file with one of the same tags replaces the shape's
-  recipe for the items it gives (a `hidden` one doesn't); one with other
-  tags is another way to make them. Left out, a shape's blocks have only
-  the recipes files give them. The recipe's id is its block's
+  (`slab(planks)`). A file that makes it from the same block replaces the
+  shape's recipe for the items it gives and the tags it shares; one with
+  other tags, one that makes it from something else (a slab turned on its
+  side) or only by `chance`, and a `hidden` one are more ways to make it. Left out, a shape's
+  blocks have only the recipes files give them. The recipe's id is its block's
   (`defaria:slab(defaria:planks)[wood=defaria:oak]`), which is how an
-  item `teaches` it: `teaches: ["slab(planks)"]`.
+  item `teaches` it: `teaches: ["slab(planks)"]`. If files replace it for
+  every material, there's none with that id to teach: name the files.
 - Only a plain block can be shaped: not a fluid, a conduit or a machine,
   not `replaceable`, and with no `block_entity`, `script`, `support`,
   `parts` or property the engine sets. Each block a shape can't be made
@@ -2247,7 +2249,7 @@ its left edge, in the fluid's color, and says what it holds in its
 tooltip. A container acts on the containers in the inventory, in
 creative too; the hotbar names the kind, and the click picks which one.
 
-`teaches` lists recipe files that analysing the item teaches, for
+`teaches` lists recipes that analysing the item teaches, for
 [hidden recipes](#crafting).
 
 `script` names a [Luau script](scripting.md) whose `on_use` hook runs
@@ -2609,7 +2611,8 @@ only analysing an item that teaches it does, or a script
 ([`player:learn`](scripting.md#players-and-items)). That's for extra or
 shortcut recipes ruins and wrecks hold, never ones the game needs. An
 item teaches recipes with **`teaches`**, a list of recipe files (every
-combination of their materials):
+combination of their materials) and of blocks a shape's `recipe` makes
+(`slab(planks)`):
 
 ```json5
 // recipes/split_planks.json5: six planks from a log rather than four.

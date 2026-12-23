@@ -1,8 +1,11 @@
 use bevy::prelude::Vec3;
 
-use crate::content::{
-    BlockBox, Content, FULL_FLUID, RecipeInput, bake::test_util::errors, fixture,
-    test_mod as content,
+use crate::{
+    content::{
+        BlockBox, Content, FULL_FLUID, RecipeInput, bake::test_util::errors, fixture,
+        test_mod as content,
+    },
+    testing::test_content,
 };
 
 /// A block to cut, its slab's model and a shape of it, with the tags it
@@ -417,14 +420,20 @@ fn a_shapes_recipe_cuts_each_material_into_its_own() {
     assert_eq!(cut(SLAB, &[]).recipes.len(), 0);
 }
 
-/// A recipe file that gives a shape's block takes the place of the
-/// shape's own recipe for it: only for what it gives, only if they share
-/// a tag, and not if it's hidden.
+/// A recipe file that makes a shape's block from the same block takes the
+/// place of the shape's own recipe for it: only for what it gives, only
+/// if they share a tag, and not if it's hidden or makes it from
+/// something else.
 #[test]
 fn a_recipe_file_replaces_a_shapes_own() {
     let file = |tags: &str, rest: &str| {
+        let rest = if rest.contains("inputs") {
+            rest.to_owned()
+        } else {
+            format!(r#"{rest} inputs: [{{ item: "rock" }}],"#)
+        };
         let text = format!(
-            r###"{{ tags: {tags}, inputs: [{{ item: "rock" }}], time: 1, {rest}
+            r###"{{ tags: {tags}, time: 1, {rest}
                  outputs: [{{ item: "slab(rock)", properties: {{ rock: "granite" }} }}] }}"###
         );
         slab_recipes(&cut_by_hand(&[MARBLE, ("recipes/mine.json5", &text)]))
@@ -445,6 +454,101 @@ fn a_recipe_file_replaces_a_shapes_own() {
     let all = [mine, granite, marble];
     assert_eq!(file(r#""sawing""#, ""), all, "in a saw");
     assert_eq!(file(r#""hand""#, "hidden: true,"), all, "hidden");
+    let glue = r#"inputs: [{ item: "slab(rock)", count: 2 }],"#;
+    assert_eq!(file(r#""hand""#, glue), all, "from something else");
+    let lucky = r#"{ tags: "hand", inputs: [{ item: "rock" }], time: 1,
+        outputs: [{ item: "slab(rock)", chance: 0.1 }] }"#;
+    let content = cut_by_hand(&[("recipes/lucky.json5", lucky)]);
+    assert_eq!(content.recipes.len(), 2, "only sometimes");
+}
+
+/// A recipe file replaces a shape's recipe only for the tags they share:
+/// whoever else makes the shape's still does.
+#[test]
+fn a_recipe_file_leaves_a_shapes_other_tags() {
+    let slab = SLAB.replace(
+        r#"model: "bottom","#,
+        r#"model: "bottom", recipe: { tags: ["hand", "sawing"], time: 1 },"#,
+    );
+    let mine = r#"{ tags: "hand", inputs: [{ item: "rock" }], outputs: [{ item: "slab(rock)" }], time: 1 }"#;
+    let content = cut(&slab, &[("recipes/mine.json5", mine)]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let tags: Vec<_> = (content.recipes.iter())
+        .map(|recipe| (recipe.id.as_str(), recipe.tags.join(" ")))
+        .collect();
+    assert_eq!(
+        tags,
+        [
+            ("test:mine", "hand".to_owned()),
+            (
+                "test:slab(test:rock)[rock=test:granite]",
+                "sawing".to_owned()
+            ),
+        ]
+    );
+}
+
+/// A shape's own property isn't its block's of the same name that it
+/// leaves out: each of the shape's is cut from the block whatever that is.
+#[test]
+fn a_shapes_recipe_tells_its_property_from_its_blocks() {
+    let slab = SLAB.replace(
+        r#"properties: { half: ["bottom"] },"#,
+        r#"properties: { marked: { values: ["plain", "yes"], item: true } },
+           recipe: { tags: "hand", time: 1 },"#,
+    );
+    let content = cut(&slab, &[]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    assert_eq!(content.recipes.len(), 2);
+    for recipe in &content.recipes {
+        let RecipeInput::Item { items, .. } = &recipe.inputs[0] else {
+            panic!("{recipe:?}");
+        };
+        assert_eq!(items.len(), 2, "{}", recipe.id);
+    }
+}
+
+/// A mod's block with the tag another mod's shape is made from is cut
+/// with no recipe of its own, in each of its materials, one it may go
+/// without included; one with no item isn't.
+#[test]
+fn a_shape_cuts_another_mods_blocks() {
+    let block = |rest: &str| {
+        format!(
+            r###"{{ model: "fixture:cube", textures: {{ all: "fixture:machine_side" }},
+                 hardness: 1, weight: 1, tags: ["cuttable"], {rest} }}"###
+        )
+    };
+    let content = test_content(&[
+        (
+            "blocks/tile.json5",
+            &block(
+                r###"properties: {
+                    rock: { materials: "fixture:granite" },
+                    trim: { materials: ["fixture:gold", "fixture:iron"], optional: true },
+                }"###,
+            ),
+        ),
+        ("blocks/ghost.json5", &block("item: false")),
+    ]);
+    let (tile, slab) = (
+        content.item("test:tile").unwrap(),
+        content.item("fixture:slab(test:tile)").unwrap(),
+    );
+    let made: Vec<_> = (content.recipes.iter())
+        .filter(|recipe| recipe.id.starts_with("fixture:slab(test:"))
+        .collect();
+    assert_eq!(made.len(), 3);
+    for trim in ["none", "fixture:gold", "fixture:iron"] {
+        let values = [("rock", "fixture:granite"), ("trim", trim)];
+        let output = slab.state(&values).unwrap();
+        let recipe = (made.iter())
+            .find(|recipe| recipe.sure_outputs().any(|made| made == (output, 2)))
+            .unwrap_or_else(|| panic!("no recipe for {trim}"));
+        let (items, count, keep) = (vec![tile.state(&values).unwrap()], 1, false);
+        assert_eq!(recipe.inputs, [RecipeInput::Item { items, count, keep }]);
+    }
+    assert!(content.block("fixture:slab(test:ghost)").is_some());
 }
 
 /// A mistake in a shape's `recipe` is reported once, by the shape's file,
@@ -454,8 +558,8 @@ fn a_shapes_recipe_mistakes_are_reported_once() {
     for (recipe, error) in [
         (r#"{ tags: "hand", time: 0 }"#, "`time` is 0"),
         (r#"{ tags: [], time: 1 }"#, "at least one tag"),
-        (r#"{ tags: "hand", takes: 0, time: 1 }"#, "`count` is 0"),
-        (r#"{ tags: "hand", makes: 65, time: 1 }"#, "`count` is 65"),
+        (r#"{ tags: "hand", takes: 0, time: 1 }"#, "`takes` is 0"),
+        (r#"{ tags: "hand", makes: 65, time: 1 }"#, "`makes` is 65"),
     ] {
         let slab = SLAB.replace(
             r#"model: "bottom","#,
@@ -468,6 +572,9 @@ fn a_shapes_recipe_mistakes_are_reported_once() {
         assert!(content.errors[0].contains(error), "{}", errors(&content));
         assert!(content.block("test:slab(test:rock)").is_some());
         assert!(content.recipes.is_empty());
+        // Even if there's no block for it to cut.
+        let content = cut(&slab.replace("#cuttable", "#nothing"), &[]);
+        assert!(errors(&content).contains(error), "{}", errors(&content));
     }
 }
 

@@ -19,8 +19,8 @@ use super::{
     drops::{ItemOutput, StateMiss, chance, count_range, item_state},
     matcher, qualify,
     schema::{
-        Condition, CountDef, MatchFields, MatcherDef, NotCondition, OneOrMany, RecipeDef,
-        RecipeInputDef, RecipeOutputDef, RecipeRepairDef, ShapeRecipeDef,
+        BlockShapeDef, Condition, CountDef, MatchFields, MatcherDef, NotCondition, OneOrMany,
+        RecipeDef, RecipeInputDef, RecipeOutputDef, RecipeRepairDef, ShapeRecipeDef,
     },
 };
 use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
@@ -633,17 +633,9 @@ pub(super) fn bake_recipe(
     def: &RecipeDef,
     content: &Content,
 ) -> Result<Vec<Recipe>, String> {
-    if def.tags.values().is_empty() {
-        return Err("a recipe needs at least one tag".into());
-    }
-    for tag in def.tags.values() {
-        check_namespace(tag).map_err(|error| format!("recipe tag {error}"))?;
-    }
+    check_tags_and_time(&def.tags, def.time)?;
     if def.inputs.is_empty() {
         return Err("a recipe needs at least one input".into());
-    }
-    if !(def.time.is_finite() && def.time > 0.0) {
-        return Err(format!("`time` is {}; it must be over 0 seconds", def.time));
     }
     let mut names = Vec::new();
     for (name, materials) in &def.materials {
@@ -682,16 +674,44 @@ pub(super) fn bake_recipe(
     Ok(recipes)
 }
 
-/// The recipes that cut block `block` into the block `shaped` that a shape
-/// makes of it, as the shape's `def` says: one for each state of its item,
-/// from the block in the same materials, whatever its properties the shape
-/// leaves out. None if either has no item.
+/// Checks a recipe's `tags` and `time`, whether a file's or a shape's.
+fn check_tags_and_time(tags: &OneOrMany, time: f32) -> Result<(), String> {
+    if tags.values().is_empty() {
+        return Err("a recipe needs at least one tag".into());
+    }
+    for tag in tags.values() {
+        check_namespace(tag).map_err(|error| format!("recipe tag {error}"))?;
+    }
+    if !(time.is_finite() && time > 0.0) {
+        return Err(format!("`time` is {time}; it must be over 0 seconds"));
+    }
+    Ok(())
+}
+
+/// Checks a shape's `recipe`, whatever blocks it's for.
+pub(super) fn check_shape_recipe(def: &ShapeRecipeDef) -> Result<(), String> {
+    check_tags_and_time(&def.tags, def.time)?;
+    for (name, count) in [("takes", def.takes), ("makes", def.makes)] {
+        let count = count.unwrap_or(1);
+        if count == 0 || count > SLOT_SIZE {
+            return Err(format!("`{name}` is {count}; give 1 to {SLOT_SIZE}"));
+        }
+    }
+    Ok(())
+}
+
+/// The recipes that cut block `block` into the block `shaped` that `shape`
+/// makes of it, as its `recipe`, `def`, says: one for each state of its
+/// item, from the block in the same materials, whatever its properties the
+/// shape leaves out. None if either has no item.
 ///
-/// Those a recipe file replaces are left out, so this is after the files'
-/// recipes are added: one that gives the same item, with one of the same
-/// tags. A hidden one doesn't, as it's an extra way to make something.
+/// What recipe files replace is left out, so this is after the files'
+/// recipes are added: one that also surely makes the item from the block takes
+/// the place of this one for the tags it has. A hidden one doesn't, as
+/// it's an extra way to make something.
 pub(super) fn bake_shape_recipes(
     def: &ShapeRecipeDef,
+    shape: &BlockShapeDef,
     block: &str,
     shaped: &str,
     content: &Content,
@@ -699,14 +719,20 @@ pub(super) fn bake_shape_recipes(
     let (Some(from), Some(item)) = (content.item(block), content.item(shaped)) else {
         return Ok(Vec::new());
     };
+    let is_block = |item: &ItemState| {
+        (from.first_state..from.first_state + from.state_count).contains(&item.0)
+    };
     // The recipe a file would have for each, both ids given their mods.
-    let recipe = |values: &[(String, String)]| RecipeDef {
-        tags: def.tags.clone(),
+    let recipe = |tags: Vec<String>, values: &[(String, String)]| RecipeDef {
+        tags: OneOrMany::Many(tags),
         materials: BTreeMap::new(),
         inputs: vec![RecipeInputDef {
             keep: None,
             item: Some(MatcherDef::Id(block.to_owned())),
+            // The block's own properties. The shape may have one with the
+            // name of one it leaves out of the block's, which isn't it.
             when: (values.iter())
+                .filter(|(name, _)| !shape.properties.contains_key(name))
                 .filter(|(name, _)| from.properties.iter().any(|p| p.name == *name))
                 .map(|(name, value)| {
                     let is = Condition::Is(OneOrMany::One(value.clone()));
@@ -736,14 +762,25 @@ pub(super) fn bake_shape_recipes(
     let mut recipes = Vec::new();
     for state in item.first_state..item.first_state + item.state_count {
         let state = ItemState(state);
-        let replaced = content.recipes_of(def.tags.values()).any(|recipe| {
-            !recipe.hidden && (recipe.item_outputs()).any(|output| output.item == state)
-        });
-        let Some(info) = content.item_state(state).filter(|_| !replaced) else {
+        let cuts = |recipe: &Recipe| {
+            !recipe.hidden
+                && (recipe.sure_outputs()).any(|(item, _)| item == state)
+                && recipe.inputs.iter().any(|input| {
+                    matches!(input, RecipeInput::Item { items, .. } if items.iter().any(is_block))
+                })
+        };
+        let mut tags = def.tags.values().to_vec();
+        tags.retain(|tag| !content.recipes_of(std::slice::from_ref(tag)).any(cuts));
+        let Some(info) = content.item_state(state).filter(|_| !tags.is_empty()) else {
             continue;
         };
         let id = StateName::new(shaped, info.values.iter().cloned()).to_string();
-        recipes.extend(bake_recipe(&id, namespace, &recipe(&info.values), content)?);
+        recipes.extend(bake_recipe(
+            &id,
+            namespace,
+            &recipe(tags, &info.values),
+            content,
+        )?);
     }
     Ok(recipes)
 }

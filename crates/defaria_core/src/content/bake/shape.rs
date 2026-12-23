@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use super::{Def, Defs, fill::title_case};
 use crate::content::{
     Content, qualify,
-    recipe::bake_shape_recipes,
+    recipe::{bake_shape_recipes, check_shape_recipe},
     schema::{
         Attribute, BlockDef, BlockShapeDef, ConnectionsDef, MixedAttribute, PropertyDef,
         PropertySpec, VariantDef,
@@ -85,17 +85,25 @@ pub(super) fn add_shape_recipes(
         let Some(recipe) = &shape.def.recipe else {
             continue;
         };
-        let recipes: Result<Vec<_>, String> = (defs.blocks.iter())
-            .filter(|def| def.def.cut)
-            .filter_map(|def| {
-                let (of, block) = shaped_parts(&def.id)?;
-                (of == shape.id).then(|| bake_shape_recipes(recipe, block, &def.id, content))
-            })
-            .collect();
-        match recipes {
-            Ok(recipes) => made.extend(recipes.into_iter().flatten()),
-            Err(error) => report(&shape.file, Err(format!("`recipe`: {error}"))),
+        let mut result = check_shape_recipe(recipe);
+        if result.is_ok() {
+            for def in defs.blocks.iter().filter(|def| def.def.cut) {
+                let Some((of, block)) = shaped_parts(&def.id) else {
+                    continue;
+                };
+                if of != shape.id {
+                    continue;
+                }
+                match bake_shape_recipes(recipe, &shape.def, block, &def.id, content) {
+                    Ok(recipes) => made.extend(recipes),
+                    Err(error) => result = result.and(Err(format!("for `{block}`: {error}"))),
+                }
+            }
         }
+        report(
+            &shape.file,
+            result.map_err(|error| format!("`recipe`: {error}")),
+        );
     }
     content.add_recipes(made);
 }
