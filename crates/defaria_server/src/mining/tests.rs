@@ -1163,6 +1163,7 @@ mod trees {
 
     fn plant(app: &mut App, root: IVec3, height: i32, id: &str) {
         let stem = Stem {
+            grown_at: None,
             root,
             height,
             feature: id.into(),

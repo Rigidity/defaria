@@ -75,6 +75,9 @@ pub struct Stem {
     pub feature: String,
     pub root: IVec3,
     pub height: i32,
+    /// Scripted growth uses the same tick that seeded the crown.
+    /// Terrain trees have no growth tick, even in newly loaded chunks.
+    pub grown_at: Option<u64>,
 }
 
 impl Stem {
@@ -496,6 +499,21 @@ impl Chunk {
 
     pub fn mark_tree(&mut self, local: IVec3, stem: &Stem) {
         let index = Self::index_of(local) as u16;
+        // A new planting had room for the whole stem. On leaves in
+        // both crowns, retire the previous planting so repeated growth
+        // at one root cannot accumulate owners.
+        if stem.grown_at.is_some() {
+            self.trees.retain_mut(|piece| {
+                if piece.stem.root == stem.root
+                    && piece.stem.height == stem.height
+                    && piece.stem.feature == stem.feature
+                    && piece.stem.grown_at != stem.grown_at
+                {
+                    piece.parts.remove(&index);
+                }
+                !piece.parts.is_empty()
+            });
+        }
         if let Some(piece) = self.trees.iter_mut().find(|p| p.stem == *stem) {
             piece.parts.insert(index);
         } else {

@@ -496,7 +496,8 @@ impl Call<'_, '_, '_> {
             ^ self.time;
         let (blocks, stem) = match feature {
             defaria_core::content::Feature::Tree(tree) => {
-                let (stem, blocks) = crate::worldgen::trees::grow_feature(pos, tree, &mut rng);
+                let (mut stem, blocks) = crate::worldgen::trees::grow_feature(pos, tree, &mut rng);
+                stem.grown_at = Some(self.time);
                 (blocks, Some(stem))
             }
             defaria_core::content::Feature::Block(state) => (vec![(pos, *state)], None),

@@ -312,6 +312,7 @@ mod tests {
 
     fn stem(x: i32) -> Stem {
         Stem {
+            grown_at: None,
             root: IVec3::new(x, 1, 6),
             height: 1,
             feature: "fixture:oak".into(),
@@ -434,7 +435,10 @@ mod tests {
     #[test]
     fn an_unloaded_stem_waits_and_decay_resumes_after_a_save() {
         let mut game = app(fixture().clone());
-        let owner = stem(16);
+        let owner = Stem {
+            grown_at: Some(0),
+            ..stem(16)
+        };
         let mut leaves = Chunk::default();
         for x in 12..16 {
             for z in 3..10 {

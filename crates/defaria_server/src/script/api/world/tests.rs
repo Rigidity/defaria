@@ -223,6 +223,48 @@ fn growing_through_a_replaceable_leaf_keeps_both_crowns() {
 }
 
 #[test]
+fn regrowing_a_narrower_oak_only_supports_the_new_crown() {
+    use crate::leaf_decay::LeafDecayPlugin;
+    use defaria_core::day::WorldTime;
+
+    let mut app = app();
+    app.add_plugins(LeafDecayPlugin);
+    // At this root the fixture grows two six-log oaks, first the
+    // wide form at tick 10 and then the narrow form at tick 11.
+    app.world_mut().resource_mut::<WorldTime>().ticks = 10;
+    use_at(&mut app, "test:planter");
+    let outer = AT + IVec3::new(3, 4, 0);
+    let shared = AT + IVec3::new(1, 4, 0);
+    let leaves = state("fixture:leaves");
+    assert_eq!(get(&mut app, outer), leaves);
+    assert_eq!(get(&mut app, shared), leaves);
+    app.world_mut()
+        .run_system_once(|mut voxels: Voxels| {
+            assert_eq!(voxels.trees_at(AT).next().unwrap().height, 6);
+            for y in 0..6 {
+                voxels.set(AT + IVec3::Y * y, BlockState::AIR);
+            }
+        })
+        .unwrap();
+    app.world_mut().resource_mut::<WorldTime>().ticks = 11;
+    use_at(&mut app, "test:planter");
+    for tick in 12..100 {
+        app.world_mut().resource_mut::<WorldTime>().ticks = tick;
+        app.update();
+    }
+    assert_eq!(get(&mut app, AT + IVec3::Y * 5), state("fixture:log"));
+    assert_eq!(get(&mut app, shared), leaves);
+    assert_eq!(get(&mut app, outer), BlockState::AIR);
+    app.world_mut()
+        .run_system_once(move |voxels: Voxels| {
+            let current = voxels.trees_at(AT).next().unwrap();
+            assert_eq!(current.height, 6);
+            assert!(voxels.trees_at(shared).eq([current]));
+        })
+        .unwrap();
+}
+
+#[test]
 fn a_placed_feature_grows_as_the_terrain_would_into_room_only() {
     let mut app = app();
     use_at(&mut app, "test:planter");

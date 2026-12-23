@@ -101,6 +101,7 @@ impl Tree {
             feature: feature.into(),
             root: self.root,
             height: self.height,
+            grown_at: None,
         }
     }
 

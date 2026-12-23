@@ -660,8 +660,11 @@ are kept and saved again as they were.
 A `tree` entity records the part of one natural tree in this chunk.
 Its list holds the feature id, root x, y and z in world coordinates,
 trunk height (1 to 64), and a list of voxel indices in increasing
-order. A voxel shared by two crowns occurs in both lists. Replacing a
-block removes its membership. The existing format 10 entity list
+order. Script-grown trees append their growth tick, so a new tree at
+the same root cannot support leaves beyond its own crown. Terrain
+trees and earlier records have no tick. A voxel shared by two crowns
+occurs in both lists. Replacing a block removes its membership.
+The existing format 10 entity list
 carries these records, so old chunks stay readable. Unmarked logs
 and leaves are treated as placed. Leaf timers are rebuilt on load.
 

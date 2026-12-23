@@ -501,22 +501,41 @@ fn save_tree(piece: &TreePiece) -> Value {
         feature,
         root,
         height,
+        grown_at,
     } = &piece.stem;
-    Value::List(vec![
+    let mut fields = vec![
         Value::Text(feature.clone()),
         Value::Int(root.x.into()),
         Value::Int(root.y.into()),
         Value::Int(root.z.into()),
         Value::Int((*height).into()),
         Value::List(piece.parts.iter().map(|&i| Value::Int(i.into())).collect()),
-    ])
+    ];
+    if let Some(tick) = grown_at {
+        fields.push(Value::Int(tick.cast_signed()));
+    }
+    Value::List(fields)
 }
 
 fn load_tree(data: Value, chunk: &Chunk) -> Option<TreePiece> {
     use Value::{Int, List, Text};
     let List(fields) = data else { return None };
-    let [Text(id), Int(x), Int(y), Int(z), Int(height), List(indices)] = fields.as_slice() else {
+    let [
+        Text(id),
+        Int(x),
+        Int(y),
+        Int(z),
+        Int(height),
+        List(indices),
+        rest @ ..,
+    ] = fields.as_slice()
+    else {
         return None;
+    };
+    let grown_at = match rest {
+        [] => None,
+        [Int(tick)] => Some(tick.cast_unsigned()),
+        _ => return None,
     };
     let root = IVec3::new(
         (*x).try_into().ok()?,
@@ -545,6 +564,7 @@ fn load_tree(data: Value, chunk: &Chunk) -> Option<TreePiece> {
     (!parts.is_empty()).then(|| TreePiece {
         stem: Stem {
             feature: id.clone(),
+            grown_at,
             root,
             height,
         },
@@ -669,6 +689,29 @@ mod tests {
 
     fn names() -> StateNames {
         StateNames::new(fixture())
+    }
+
+    #[test]
+    fn terrain_and_replanted_trees_keep_distinct_owners_on_reload() {
+        let mut chunk = Chunk::default();
+        let pos = IVec3::ONE;
+        chunk.set_at(pos, block("leaves"));
+        for grown_at in [None, Some(0), Some(42)] {
+            let stem = Stem {
+                feature: "fixture:oak".into(),
+                root: IVec3::ZERO,
+                height: 6,
+                grown_at,
+            };
+            chunk.mark_tree(pos, &stem);
+            let saved = save_tree(&chunk.trees[0]);
+            let Value::List(fields) = &saved else {
+                unreachable!()
+            };
+            assert_eq!(fields.len(), if grown_at.is_some() { 7 } else { 6 });
+            assert_eq!(load_tree(saved, &chunk).unwrap().stem, stem);
+            assert_eq!(chunk.trees.len(), 1);
+        }
     }
 
     #[test]
