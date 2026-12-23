@@ -5,8 +5,10 @@
 //!
 //! A slot doesn't hold items: it names a kind of item, and shows how many
 //! of it the player's [`Inventory`] has. Running out leaves the slot as it
-//! was, at 0 and dimmed (in survival), ready for when more turn up (as in
-//! Factorio).
+//! was, at 0 and dimmed (in survival), ready for when more turn up.
+//! In survival, collecting a kind the player had none of fills the first
+//! empty slot if the hotbar doesn't already name it. Clearing a slot
+//! while still carrying that kind keeps it off the bar.
 //!
 //! - The number keys 1–9 pick the active slot, in game or in a screen
 //!   (unless a text field has the keyboard).

@@ -4,15 +4,65 @@
 
 pub mod player;
 
-use bevy::prelude::*;
+use bevy::{platform::collections::HashSet, prelude::*};
 
-use defaria_core::inventory::Inventory;
+use crate::server::SendSystems;
+use defaria_core::{
+    content::ItemState, game_mode::GameMode, hotbar::Hotbar, inventory::Inventory, player::Player,
+};
 
 pub struct InventoryPlugin;
 
 impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Inventory>()
-            .add_plugins(player::PlayerInventoryPlugin);
+            .register_type::<Carried>()
+            .add_plugins(player::PlayerInventoryPlugin)
+            .add_observer(start_tracking)
+            .add_systems(Last, fill_hotbar.before(SendSystems));
+    }
+}
+
+/// What the player carried at the end of the last frame. Copies, wear
+/// and a bucket's contents all share one hotbar slot per item state.
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+struct Carried(HashSet<ItemState>);
+
+/// Start with the kit or save, including items the player chose to
+/// leave off the hotbar. Gains later in the join frame still count.
+fn start_tracking(
+    add: On<Add<Inventory>>,
+    players: Query<&Inventory, With<Player>>,
+    mut commands: Commands,
+) {
+    if let Ok(inventory) = players.get(add.entity) {
+        commands.entity(add.entity).insert(Carried(
+            inventory.entries().iter().map(|stack| stack.item).collect(),
+        ));
+    }
+}
+
+/// After mining, pickups, crafting and other gains, walk the inventory
+/// in arrival order, before the server sends the player their state.
+fn fill_hotbar(
+    mut players: Query<(&Inventory, &GameMode, &mut Carried, &mut Hotbar), Changed<Inventory>>,
+) {
+    for (inventory, mode, mut carried, mut hotbar) in &mut players {
+        if !mode.is_creative() {
+            for stack in inventory.entries() {
+                let Some(slot) = hotbar.0.iter().position(Option::is_none) else {
+                    break;
+                };
+                if !carried.0.contains(&stack.item) && !hotbar.0.contains(&Some(stack.item)) {
+                    hotbar.0[slot] = Some(stack.item);
+                }
+            }
+        }
+        // Even gains in creative or with a full bar aren't new later.
+        carried.0.clear();
+        carried
+            .0
+            .extend(inventory.entries().iter().map(|stack| stack.item));
     }
 }

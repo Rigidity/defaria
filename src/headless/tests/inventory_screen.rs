@@ -749,3 +749,96 @@ fn dragging_out_of_the_panel_throws_items() {
     apart.sort();
     assert!(counts == [had] || counts == apart, "{counts:?}");
 }
+
+/// The pickaxe goes straight into the empty hand. Mining with it fills
+/// the next gap without selecting it.
+#[test]
+fn pickup_and_mining_fill_the_hotbar() {
+    let script = include_str!("../../../scenarios/auto-fill-hotbar.txt");
+    let mut app = test_game(Script::parse(script).unwrap());
+    run_more(&mut app, "");
+    let bar = hotbar(&mut app);
+    assert_eq!(bar.0[1], Some(item(&app, "fixture:pickaxe")));
+    assert_eq!(bar.0[3], Some(item(&app, "fixture:cobblestone")));
+    assert_eq!(active(&mut app), ActiveSlot(1));
+}
+
+#[test]
+fn only_survival_gains_fill_the_hotbar() {
+    let mut app = test_game(Script::parse("hotbar 1 none\ngive pickaxe 1\nwait 3").unwrap());
+    run_more(&mut app, "");
+    assert_eq!(hotbar(&mut app).0[0], None);
+    run_more(&mut app, "hold KeyC 1\nwait 3\ngive pickaxe 1\nwait 3");
+    assert_eq!(hotbar(&mut app).0[0], None);
+    run_more(&mut app, "give axe 1\nwait 3");
+    assert_eq!(hotbar(&mut app).0[0], Some(item(&app, "fixture:axe")));
+}
+
+/// A server pickup crosses a slot clear and a selection on the wire.
+/// The client keeps its edits while waiting and both sides end up with all three.
+#[test]
+fn hotbar_edits_and_a_pickup_cross_on_a_delayed_connection() {
+    use crate::headless::{Conditions, test_multiplayer_over};
+    use defaria_core::{content::fixture, inventory::ItemStack};
+
+    let mut game = test_multiplayer_over(
+        1,
+        Conditions {
+            delay: 4,
+            ..default()
+        },
+    );
+    game.settle();
+    game.run(0, "hold KeyC 1\nwait 12\nhold KeyE 1\nwait 3");
+    let client = &mut game.clients[0];
+    let mut expected = hotbar(client);
+    let first = hotbar_slot_at(client, 0);
+    let second = hotbar_slot_at(client, 1);
+    game.run(0, &click("MouseRight", first));
+    game.run(0, "wait 12");
+    assert_eq!(hotbar(&mut game.clients[0]).0[0], None);
+
+    let pickaxe = item(&game.clients[0], "fixture:pickaxe");
+    let server = game.server.world_mut();
+    server
+        .query_filtered::<&mut Inventory, With<Player>>()
+        .single_mut(server)
+        .unwrap()
+        .add(fixture(), ItemStack::one(pickaxe));
+    game.run(0, &click("MouseRight", second));
+    game.run(0, "hold Digit3 1");
+    game.run_watching(0, "wait 16", |game| {
+        assert_eq!(hotbar(&mut game.clients[0]).0[1], None);
+        assert_eq!(active(&mut game.clients[0]), ActiveSlot(2));
+    });
+    expected.assign(0, Some(pickaxe));
+    expected.assign(1, None);
+    assert_eq!(hotbar(&mut game.clients[0]), expected);
+    let server = game.server.world_mut();
+    let (bar, slot) = server
+        .query::<(&Hotbar, &ActiveSlot)>()
+        .single(server)
+        .unwrap();
+    assert_eq!(bar, &expected);
+    assert_eq!(*slot, ActiveSlot(2));
+
+    // This time both fill slot 2. Bind stone there just as the server
+    // gives an axe and switches tools. Only the binding should win.
+    let client = &mut game.clients[0];
+    let stone = item(client, "fixture:stone");
+    let at = mine_at(client, stone);
+    game.run(0, &format!("cursor {} {}\nwait 2", at.x, at.y));
+    let server = game.server.world_mut();
+    let (mut bag, mut active_slot) = server
+        .query::<(&mut Inventory, &mut ActiveSlot)>()
+        .single_mut(server)
+        .unwrap();
+    let axe = fixture().default_item("fixture:axe").unwrap();
+    bag.add(fixture(), ItemStack::one(axe));
+    *active_slot = ActiveSlot(4);
+    game.run(0, "hold Digit2 1\nwait 16");
+    expected.assign(1, Some(stone));
+    assert_eq!(hotbar(&mut game.clients[0]), expected);
+    assert_eq!(active(&mut game.clients[0]), ActiveSlot(4));
+    assert_eq!(inventory(&mut game.clients[0]).count(axe), 1);
+}

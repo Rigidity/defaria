@@ -387,14 +387,18 @@ fn apply_intents(
                     }
                 }
                 ClientMessage::Hand {
-                    hotbar: slots,
+                    slots,
                     active: slot,
                     change,
                 } => {
                     if let Some(hotbar) = &mut hotbar {
-                        hotbar.set_if_neq(slots.clone());
+                        for (index, edit) in slots.iter().enumerate() {
+                            if let Some(item) = edit {
+                                hotbar.assign(index, *item);
+                            }
+                        }
                     }
-                    if let Some(active) = &mut active {
+                    if let (Some(active), Some(slot)) = (&mut active, slot) {
                         active.set_if_neq(*slot);
                     }
                     hand = *change;

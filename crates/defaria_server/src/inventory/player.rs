@@ -482,7 +482,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(fixture().clone())
-            .add_plugins(PlayerInventoryPlugin);
+            .add_plugins(crate::inventory::InventoryPlugin);
         if let Some(folder) = folder {
             app.insert_resource(WorldFolder(folder));
         }
@@ -499,6 +499,85 @@ mod tests {
         };
         app.world_mut().flush();
         entity
+    }
+
+    #[test]
+    fn only_new_kinds_fill_gaps_in_arrival_order() {
+        let mut app = app(None);
+        let player = join(&mut app, None);
+        let content = fixture();
+        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
+        let stone_pick = content
+            .item("fixture:pickaxe")
+            .unwrap()
+            .state(&[("head", "fixture:stone")])
+            .unwrap();
+        let axe = content.default_item("fixture:axe").unwrap();
+        let mut expected = new_player(content).1;
+        let mut bar = app.world_mut().get_mut::<Hotbar>(player).unwrap();
+        bar.assign(0, Some(axe)); // Reserved even at zero.
+        for i in [1, 3, 5] {
+            bar.assign(i, None);
+        }
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.add(content, ItemStack::new(pickaxe, 2));
+        inventory.add(content, ItemStack::one(stone_pick));
+        app.update();
+        expected.assign(0, Some(axe));
+        expected.assign(1, Some(pickaxe));
+        expected.assign(3, Some(stone_pick));
+        expected.assign(5, None);
+        assert_eq!(app.world().get::<Hotbar>(player), Some(&expected));
+        assert_eq!(app.world().get::<ActiveSlot>(player), Some(&ActiveSlot(0)));
+        // Getting the reserved item leaves it in its slot, without a duplicate.
+        app.world_mut()
+            .get_mut::<Inventory>(player)
+            .unwrap()
+            .add(content, ItemStack::one(axe));
+        app.update();
+        assert_eq!(app.world().get::<Hotbar>(player), Some(&expected));
+    }
+
+    #[test]
+    fn a_cleared_slot_stays_clear_until_out_and_reacquired_even_across_a_save() {
+        let mut app = app(None);
+        let id = PlayerId([4; 32]);
+        let first = join(&mut app, Some(id));
+        let item = fixture().default_item("fixture:pickaxe").unwrap();
+        let give = |app: &mut App, player| {
+            app.world_mut()
+                .get_mut::<Inventory>(player)
+                .unwrap()
+                .add(fixture(), ItemStack::one(item));
+            app.update();
+        };
+        let kit = new_player(fixture()).1;
+        give(&mut app, first);
+        assert_eq!(app.world().get::<Hotbar>(first), Some(&kit), "full");
+        app.world_mut()
+            .get_mut::<Hotbar>(first)
+            .unwrap()
+            .assign(0, None);
+        give(&mut app, first);
+        assert_eq!(app.world().get::<Hotbar>(first).unwrap().0[0], None);
+        app.world_mut()
+            .get_mut::<Inventory>(first)
+            .unwrap()
+            .remove(item, 2);
+        app.update();
+        give(&mut app, first);
+        assert_eq!(app.world().get::<Hotbar>(first).unwrap().0[0], Some(item));
+        app.world_mut()
+            .get_mut::<Hotbar>(first)
+            .unwrap()
+            .assign(0, None);
+        app.world_mut().despawn(first);
+        let again = join(&mut app, Some(id));
+        app.update();
+        assert_eq!(app.world().get::<Hotbar>(again).unwrap().0[0], None);
+        give(&mut app, again);
+        assert_eq!(app.world().get::<Inventory>(again).unwrap().count(item), 2);
+        assert_eq!(app.world().get::<Hotbar>(again).unwrap().0[0], None);
     }
 
     /// A player keeps their respawn point when they leave, and one who
