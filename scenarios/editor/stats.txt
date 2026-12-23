@@ -1,0 +1,37 @@
+# A stat that builds up (`start`, `at_most`), and a planet's atmosphere and
+# music that go by the rain and being under a fluid, made in the editor.
+# Run: cargo editor --headless scenarios/editor/stats.txt
+wait 3
+new defaria stats radiation
+set .name "Radiation"
+set .max 100
+set .color "#9bd64a"
+set .rate -0.1
+set .at_most { damage: 2, death: "{player} died of radiation" }
+# It would start out hurting.
+errors some
+set .start 0
+errors 0
+wait 2
+screenshot target/scenarios/editor/stats/radiation.png
+wait 1
+print
+save
+open defaria/planets/home.json5
+set .atmosphere [{ stat: "radiation", rate: 1, when: { rain: [0.5, 1], submerged: false } }]
+errors 0
+wait 2
+screenshot target/scenarios/editor/stats/atmosphere.png
+wait 1
+set .atmosphere[0].when.rain [1, 0.5]
+errors some
+undo
+errors 0
+save
+unsaved 0
+open defaria/stats/radiation.json5
+rename dose
+open defaria/planets/home.json5
+expect .atmosphere[0].stat "dose"
+expect .atmosphere[0].when.submerged false
+errors 0
