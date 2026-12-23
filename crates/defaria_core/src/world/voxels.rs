@@ -24,7 +24,7 @@ pub struct Voxels<'w, 's> {
     last: Local<'s, ChunkCache>,
     chunks: Query<'w, 's, &'static mut Chunk>,
     // Only the server simulates leaf decay.
-    cuts: Option<ResMut<'w, Messages<super::StemCut>>>,
+    tree_changes: Option<ResMut<'w, Messages<super::TreeChange>>>,
     changes: MessageWriter<'w, VoxelChanged>,
     fluid_changes: MessageWriter<'w, FluidChanged>,
     updates: MessageWriter<'w, PropertiesUpdated>,
@@ -58,6 +58,14 @@ impl Voxels<'_, '_> {
     pub fn mark_tree(&mut self, pos: IVec3, stem: &super::Stem) {
         let (coord, local) = ChunkCoord::split(pos);
         if let Some(mut chunk) = self.entity(coord).and_then(|e| self.chunks.get_mut(e).ok()) {
+            // A new crown can claim an existing leaf without setting
+            // its voxel. Cancel any deadline left by the previous cut.
+            if let Some(changes) = &mut self.tree_changes
+                && !stem.is_log(pos)
+                && chunk.trees_at(local).next().is_some()
+            {
+                changes.write(super::TreeChange::LeafSupported(pos));
+            }
             chunk.bypass_change_detection().mark_tree(local, stem);
         }
     }
@@ -212,9 +220,9 @@ impl Voxels<'_, '_> {
             return true;
         }
         let before = chunk.at(local);
-        if let Some(cuts) = &mut self.cuts {
+        if let Some(changes) = &mut self.tree_changes {
             for stem in chunk.trees_at(local).filter(|stem| stem.is_log(pos)) {
-                cuts.write(super::StemCut(stem.clone()));
+                changes.write(super::TreeChange::StemCut(stem.clone()));
             }
         }
         let damage = chunk.damage_at(local);

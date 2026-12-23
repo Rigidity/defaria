@@ -124,9 +124,12 @@ impl ChunkCoord {
     }
 }
 
-/// A natural log was replaced, by any means.
+/// Changes to leaf support, including growth without a block edit.
 #[derive(Message, Debug, Clone)]
-pub struct StemCut(pub Stem);
+pub enum TreeChange {
+    StemCut(Stem),
+    LeafSupported(IVec3),
+}
 
 /// A voxel was set to a different block through [`Voxels`].
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]

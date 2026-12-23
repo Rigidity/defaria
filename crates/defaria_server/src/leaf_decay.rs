@@ -16,7 +16,7 @@ use defaria_core::{
     day::WorldTime,
     inventory::ItemStack,
     perlin::splitmix64,
-    world::{Chunk, ChunkCoord, Stem, StemCut, VoxelChanged, Voxels},
+    world::{Chunk, ChunkCoord, Stem, TreeChange, VoxelChanged, Voxels},
 };
 use std::collections::BTreeSet;
 
@@ -26,7 +26,7 @@ impl Plugin for LeafDecayPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Decay>()
             .init_resource::<DropRng>()
-            .add_message::<StemCut>()
+            .add_message::<TreeChange>()
             .add_message::<ChunkThawed>()
             .add_observer(loaded)
             .add_observer(unloaded)
@@ -105,7 +105,7 @@ fn loaded(add: On<Add<Chunk>>, chunks: Query<(&ChunkCoord, &Chunk)>, mut queue: 
 }
 
 fn wake(
-    mut cuts: MessageReader<StemCut>,
+    mut tree_changes: MessageReader<TreeChange>,
     mut changes: MessageReader<VoxelChanged>,
     mut thawed: MessageReader<ChunkThawed>,
     mut queue: ResMut<Decay>,
@@ -123,7 +123,14 @@ fn wake(
     // All forms, including layers above or below the trunk. Many cuts
     // in one tree or forest queue the same chunks only once.
     let mut seen = HashSet::new();
-    for StemCut(stem) in cuts.read() {
+    for change in tree_changes.read() {
+        let stem = match change {
+            TreeChange::LeafSupported(pos) => {
+                queue.cancel(*pos);
+                continue;
+            }
+            TreeChange::StemCut(stem) => stem,
+        };
         if !seen.insert(stem) {
             continue;
         }
@@ -360,6 +367,37 @@ mod tests {
         advance(&mut game, 80);
         assert!(game.world().get::<Chunk>(entity).unwrap().at(pos).is_air());
         assert_eq!(drops(&mut game), 1);
+    }
+
+    #[test]
+    fn a_second_cut_starts_a_fresh_delay_for_reclaimed_leaves() {
+        let mut app = app(fixture().clone());
+        let pos = IVec3::new(7, 2, 6);
+        let mut chunk = Chunk::default();
+        chunk.set_at(pos, block("leaves"));
+        chunk.mark_tree(pos, &stem(7));
+        insert_chunk(&mut app, IVec3::ZERO, chunk);
+        advance(&mut app, 2);
+        let (due, _) = *app.world().resource::<Decay>().leaves.first().unwrap();
+        advance(&mut app, due - 4);
+        let root = stem(7).root;
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                let new = Stem {
+                    grown_at: Some(due - 2),
+                    ..stem(7)
+                };
+                voxels.set(root, block("log"));
+                voxels.mark_tree(root, &new);
+                voxels.mark_tree(pos, &new);
+            })
+            .unwrap();
+        advance(&mut app, 1);
+        remove(&mut app, root);
+        advance(&mut app, 5);
+        assert_eq!(drops(&mut app), 0);
+        advance(&mut app, 80);
+        assert_eq!(drops(&mut app), 1);
     }
 
     #[test]
