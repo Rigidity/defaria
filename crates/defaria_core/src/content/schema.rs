@@ -1739,8 +1739,8 @@ pub struct RocksPlacementDef {
     /// How many in each cell, 0 to 16: the whole number in every one,
     /// and one more in a share of them, the fraction.
     pub count: f32,
-    /// None within this many blocks of the world's start (`x` and `z`
-    /// 0), where new players are put, sideways: 0 to 4096. Left out, 0.
+    /// None within this many blocks of `x` and `z` 0, sideways: 0 to
+    /// 4096. Left out, 0. (New players start elsewhere.)
     #[serde(default)]
     pub clearing: u32,
 }
@@ -1762,8 +1762,8 @@ pub struct PoolsPlacementDef {
     /// How many in each cell, 0 to 16: the whole number in every one,
     /// and one more in a share of them, the fraction.
     pub count: f32,
-    /// None within this many blocks of the world's start (`x` and `z`
-    /// 0), where new players are put, sideways: 0 to 4096. Left out, 0.
+    /// None within this many blocks of `x` and `z` 0, sideways: 0 to
+    /// 4096. Left out, 0. (New players start elsewhere.)
     #[serde(default)]
     pub clearing: u32,
 }

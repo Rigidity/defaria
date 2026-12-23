@@ -920,7 +920,16 @@ mod tests {
     /// [`click`], then each of `then` on a frame of its own (typing into
     /// what was clicked).
     fn click_then(kind: DefKind, value: &mut Json, button: &str, then: &[egui::Event]) -> bool {
-        let ctx = egui::Context::default();
+        click_in(&egui::Context::default(), kind, value, button, then)
+    }
+
+    fn click_in(
+        ctx: &egui::Context,
+        kind: DefKind,
+        value: &mut Json,
+        button: &str,
+        then: &[egui::Event],
+    ) -> bool {
         let schema = kind.schema();
         let mut changed = false;
         let mut target = None;
@@ -955,6 +964,15 @@ mod tests {
             }
         }
         changed
+    }
+
+    /// [`click`] on each of `buttons` in turn, in one form, so that one
+    /// can open a menu the next is in.
+    fn click_each(kind: DefKind, value: &mut Json, buttons: &[&str]) -> bool {
+        let ctx = egui::Context::default();
+        buttons.iter().fold(false, |changed, button| {
+            click_in(&ctx, kind, value, button, &[]) || changed
+        })
     }
 
     /// Whether egui warned of two widgets with one id (which then don't
@@ -1193,22 +1211,26 @@ mod tests {
     }
 
     /// A tree's felling, a group of fields that's off when left out, is
-    /// turned on with Set, with both the fields it needs, and off with its
-    /// remove button.
+    /// turned on from the menu, with both the fields it needs, and off with
+    /// its remove button.
     #[test]
     fn an_optional_group_of_fields_turns_on_and_off() {
-        let tree = |felling: &str| {
-            let text = format!(
-                r#"{{ type: "tree", log: {{ block: "log" }}, leaves: {{ block: "leaves" }},
-                forms: []{felling} }}"#
-            );
-            Json::parse(&text).unwrap()
-        };
-        let mut value = tree(", felling: null");
-        assert!(click(DefKind::Features, &mut value, "Set"));
-        assert_eq!(value, tree(r#", felling: { tool: "", cost: 0.0 }"#));
+        // The blocks have all their fields, so the one menu is the tree's.
+        let blocks = r#"log: { block: "log", properties: {} },
+            leaves: { block: "leaves", properties: {} }, forms: []"#;
+        let tree = |fields: &str| Json::parse(&format!(r#"{{ type: "tree", {fields} }}"#)).unwrap();
+        let mut value = tree(blocks);
+        let menu = ["+ Add field", "felling"];
+        assert!(click_each(DefKind::Features, &mut value, &menu));
+        let felled = format!(r#"{blocks}, felling: {{ tool: "", cost: 0.0 }}"#);
+        assert_eq!(value, tree(&felled));
+
+        // The first remove button is the first optional field's.
+        let mut value = tree(&format!(
+            r#"felling: {{ tool: "axe", cost: 0.3 }}, {blocks}"#
+        ));
         assert!(click(DefKind::Features, &mut value, "🗙"));
-        assert_eq!(value, tree(""));
+        assert_eq!(value, tree(blocks));
     }
 
     /// Drawing the form of every definition under `assets/`, with
@@ -1221,47 +1243,34 @@ mod tests {
         for mods in ["mods", "test-mods"] {
             let project = crate::project::Project::scan(&assets_dir().join(mods));
             let index = RefIndex::build(&project, &Default::default());
-            for entry in fs::read_dir(assets_dir().join(mods))
-                .unwrap()
-                .filter_map(Result::ok)
-            {
-                for kind in DefKind::ALL {
-                    let Ok(files) = fs::read_dir(entry.path().join(kind.folder())) else {
-                        continue;
-                    };
-                    let schema = kind.schema();
-                    for file in files.filter_map(Result::ok) {
-                        if file.path().extension().is_none_or(|e| e != "json5") {
-                            continue;
-                        }
-                        let text = fs::read_to_string(file.path()).unwrap();
-                        let original = Json::parse(&text).unwrap();
-                        let mut value = original.clone();
-                        for _ in 0..2 {
-                            let mut output = ctx.run_ui(Default::default(), |ui| {
-                                let id = Id::new(file.path());
-                                // Every fold open, so every field is drawn.
-                                let schema = Node::root(schema.as_value());
-                                let module = entry.file_name();
-                                let refs = Refs {
-                                    index: &index,
-                                    module: module.to_str().unwrap(),
-                                };
-                                let changed =
-                                    show_with(ui, id, schema, &mut value, Some(refs), true).changed;
-                                assert!(!changed, "{}", file.path().display());
-                            });
-                            output.textures_delta.clear();
-                            assert!(
-                                !clashes(&output.shapes),
-                                "two widgets share an id in {}",
-                                file.path().display()
-                            );
-                        }
-                        assert_eq!(value, original, "{}", file.path().display());
-                        shown += 1;
-                    }
+            for file in project.files() {
+                let Some(schema) = crate::editor::Editor::schema_of(&file) else {
+                    continue;
+                };
+                let text = fs::read_to_string(project.path_of(&file)).unwrap();
+                let original = Json::parse(&text).unwrap();
+                let mut value = original.clone();
+                for _ in 0..2 {
+                    let mut output = ctx.run_ui(Default::default(), |ui| {
+                        // Every fold open, so every field is drawn.
+                        let schema = Node::root(schema.as_value());
+                        let refs = Refs {
+                            index: &index,
+                            module: &file.module,
+                        };
+                        let id = Id::new((mods, &file));
+                        let changed =
+                            show_with(ui, id, schema, &mut value, Some(refs), true).changed;
+                        assert!(!changed, "{file}");
+                    });
+                    output.textures_delta.clear();
+                    assert!(
+                        !clashes(&output.shapes),
+                        "two widgets share an id in {file}"
+                    );
                 }
+                assert_eq!(value, original, "{file}");
+                shown += 1;
             }
         }
         assert!(shown > 100, "only {shown}");

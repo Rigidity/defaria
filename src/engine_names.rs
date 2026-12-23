@@ -59,9 +59,9 @@ const ENGINE_WORDS: &[(&str, &str)] = &[
         "tool_cooling",
         "a tool's states' numbers, baked from its `tool`",
     ),
-    // These three pick a mod's numbers by name, which the definitions
-    // using them should do instead: a machine's `burns`, a fluid and a
-    // conduit.
+    // Rules that should have the stat named for them in data instead: see
+    // "Fuel and temperature are stats the engine knows by name" in
+    // docs/decisions.md.
     (
         "fuel",
         "the stat a machine that `burns` reads, and its slots unless it says",
@@ -470,7 +470,6 @@ fn tokens(source: &str) -> Vec<(usize, Token)> {
 }
 
 /// The strings [`read`] finds in `source`, with their lines.
-#[cfg(test)]
 fn found_in(source: &str) -> Vec<(usize, String)> {
     let strings = read(source).0.into_iter();
     strings.map(|string| (string.line, string.text)).collect()
@@ -540,8 +539,17 @@ const END: &str = "end";
 fn bare_tags_tool_kinds_and_stats_are_a_mods_unless_the_engines() {
     let names = names(&[content::fixture()]);
     // A material's and a block's tag, a matcher's, a tool kind,
-    // a stat of a material's and one of players'.
-    for name in ["rock", "#wood", "cuttable", "axe", "conductivity", "hunger"] {
+    // a stat of a material's and one of players', and a recipe's tag.
+    let mods = [
+        "rock",
+        "#wood",
+        "cuttable",
+        "axe",
+        "conductivity",
+        "hunger",
+        "smelting",
+    ];
+    for name in mods {
         assert!(named(name, &names).is_some(), "{name}");
     }
     for name in ["hand", "#hand", "tool_damage", "an axe", "nothing_has_this"] {

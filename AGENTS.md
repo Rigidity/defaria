@@ -35,13 +35,14 @@ Before writing Rust for a feature, and when reviewing it, check:
 - Is a new format more general than two real cases need? Make it smaller.
 - Does the content editor handle the change? A change to a mod format or the
   script API isn't done until it does:
-  - Its forms, file list and buttons to add a file come from
-    `schema.rs` and `DefKind::ALL`, so new fields and kinds show up by
-    themselves. A field's doc comment is its help there. Check that a new
-    field can be added, set, removed and saved, above all in a shape the
-    forms haven't met.
+  - Its forms, file list and buttons to add a file come from core's
+    `content/schema.rs` and `content/kind.rs` (`DefKind::ALL`), so new
+    fields and kinds show up by themselves, with a field's doc comment as
+    its help. A type read in several forms doesn't: list its forms and
+    their help in `schema_forms!`. Check that a new field can be added,
+    set, removed and saved, above all in a shape the forms haven't met.
   - Mark a field that names other files `x-ref` (a map whose keys do,
-    `x-ref-keys`), or the editor can't offer, check or rename what it names.
+    `x-ref-keys`), or the editor can't offer, open or rename what it names.
   - List a new hook of blocks or items in new scripts' template
     (`script_template` in `crates/defaria_editor/src/editor.rs`).
   - Its previews use the client's own `block_texture`, `MeshingPlugin` and

@@ -3,6 +3,25 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Fuel and temperature are stats the engine knows by name (2026-12-23)
+
+**Decision.** A machine that `burns` reads how long an item burns from its
+stat called `fuel`, and a pipe carries a fluid if the fluid's
+`temperature` is no more than the pipe's `max_temperature`. The engine
+looks these up by name, so they're in the list of its own words that
+`src/engine_names.rs` allows.
+
+**What's wrong with it.** Which number a rule goes by is fixed in Rust. A
+mod can't have a machine that burns something else, such as a charge, and
+a stat it gives one of these names for a reason of its own gets the rule.
+
+**What should replace it.** The definition the rule is about naming the
+stat, or giving the number: a machine's `burns`, a fluid and a conduit.
+The three words then come off the list.
+
+**When to revisit.** With the next change to how machines burn fuel or
+what pipes hold.
+
 ## Collecting items fills empty hotbar slots (2026-12-23)
 
 In survival, a kind of item the player starts carrying takes the first
