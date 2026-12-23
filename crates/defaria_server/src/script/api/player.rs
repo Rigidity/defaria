@@ -767,9 +767,12 @@ fn apply_player_actions(
             PlayerAction::ChangeStat { stat, amount } => {
                 if survival(entity)
                     && let Ok(mut stats) = stats.get_mut(entity)
-                    && let Some(stat) = stats.get_mut(&stat)
+                    && let Some(stat) = stats.bypass_change_detection().get_mut(&stat)
+                    // (Only then marked changed, so stats that are full
+                    // already aren't sent again.)
+                    && stat.change(amount) != 0.0
                 {
-                    stat.change(amount);
+                    stats.set_changed();
                 }
             }
             PlayerAction::Learn(recipes) => {
@@ -787,8 +790,9 @@ fn apply_player_actions(
                     && amount > 0
                     && let Ok((mut inventory, hotbar, active)) = tools.get_mut(entity)
                     && let Some(item) = hotbar.item(*active)
-                    // (Left alone if it doesn't wear, so it isn't sent
-                    // again.)
+                    // (Left alone if it isn't there or doesn't wear, so it
+                    // isn't sent again.)
+                    && inventory.in_hand(item).is_some()
                     && most(&content, item).is_some()
                     && wear(&content, &mut inventory, item, amount) == Some(Wore::Broke)
                 {

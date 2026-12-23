@@ -164,10 +164,6 @@ lands:
 |---|---|
 | `on_hit(block, player, hit)` | The block's script. |
 | `on_hit(item, player, hit, block)` | The script of the item in hand (the block comes last), `item` as in `on_use` (a unique one's `data` too). |
-| `on_block_placed(block, player)` | A player placed a block: `block` is the voxel. It can change the block and the six next to it. Not called for what scripts and features place. |
-| `on_crafted(player, item, count)` | A player made `count` of `item` (`{ id, name, state }`) by hand, once it's in their inventory: what they asked for, not what was made on the way to it. |
-| `on_tool_broke(player, item)` | The tool in a player's hand wore through and is gone. |
-| `on_item_eaten(player, item)` | A player ate one of a food, after it fed them. |
 | `on_block_hit(block, player, hit)` | Each mod's main script, for every block. |
 
 `hit` is `{ damage, item, heat, block }`: how much hardness it's about to
@@ -296,7 +292,9 @@ On the server, a hook can act on any player it's handed, or finds with
 
 The inventory changes at once. The rest (damage, moving, telling,
 completing goals, changing stats, wearing tools) happens as the frame
-ends, in the order it was asked for, if the player is still there. Unlike `data`, what a hook does to players stands even if the
+ends, in the order it was asked for, if the player is still there: but
+for damage (and health lost to `change_stat`), which is taken the frame
+after, so healing asked for in the same hook comes before it. Unlike `data`, what a hook does to players stands even if the
 hook fails afterwards, as a message it sent does. A player who's left can't be acted on: their methods are an error,
 and `stats`, `item`, `count`, `knows_clue` and `quest_done` are nil.
 
@@ -517,6 +515,10 @@ block or item names its scripts:
 | `on_player_died(player)` | A player's health ran out (not for one who left dead and joins again). |
 | `on_player_respawned(player)` | A player who died came back, with their stats full. (The ground may still be loading where they are.) |
 | `on_block_mined(block, player, old)` | A player mined a block: `block` is the voxel now, `old` what was there (`{ id, name, state }`). It can change the block and the six next to it, as a block's hook can. Not called for what broke with it. |
+| `on_block_placed(block, player, placed)` | A player placed a block: `block` is the voxel now, `placed` the block they put there (`{ id, name, state }`), which is the half they added where the voxel holds two. It can change the block and the six next to it. Not called for what scripts and features place. |
+| `on_crafted(player, item, count)` | A player made `count` of `item` (`{ id, name, state }`) by hand, once it's in their inventory: what they asked for, not what was made on the way to it. Called each time a recipe finishes (ten times for ten asked for at once), for each kind of item it gives. |
+| `on_tool_broke(player, item)` | The tool in a player's hand wore through and is gone. |
+| `on_item_eaten(player, item)` | A player ate one of a food, after it fed them. |
 | `on_block_hit(block, player, hit)` | A player's hit is about to land on a block, any block: return how much hardness it takes off ([Hits](#hits)). |
 | `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none or at its most, such as hunger), `"contact"` (a block or fluid's `contact`, such as lava) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
 | `on_chat(player, text)` | A player said something. Return `false` to drop it; anything else lets it through. |

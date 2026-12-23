@@ -150,6 +150,15 @@ function on_use(block, player)
 end
 "#;
 
+/// Changes that change nothing for Ada, in full health with no tool.
+const IDLER: &str = r#"
+function on_use(block, player)
+    player:change_stat("health", 5)
+    player:wear_tool(1)
+    storage.idled = true
+end
+"#;
+
 const HARMER: &str = r#"
 function on_use(block, player)
     player:change_stat("health", -30)
@@ -175,6 +184,8 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("scripts/bad.luau", BAD),
         ("blocks/carer.json5", &block.replace("SCRIPT", "carer")),
         ("scripts/carer.luau", CARER),
+        ("blocks/idler.json5", &block.replace("SCRIPT", "idler")),
+        ("scripts/idler.luau", IDLER),
         ("blocks/harmer.json5", &block.replace("SCRIPT", "harmer")),
         ("scripts/harmer.luau", HARMER),
         ("blocks/greedy.json5", &block.replace("SCRIPT", "greedy")),
@@ -717,6 +728,39 @@ fn scripts_hurt_a_player_and_break_their_tool() {
     // The dead aren't healed.
     use_block(&mut app, "test:carer");
     assert_eq!(health(&app), 0.0);
+}
+
+/// What a script asks for that changes nothing (healing at full health,
+/// wearing a tool the hotbar names but they've none of) isn't a change,
+/// so nothing's sent to their client again.
+#[test]
+fn asking_for_nothing_new_changes_nothing() {
+    let (mut app, ada, _client) = app();
+    let pickaxe = content().default_item("fixture:pickaxe").unwrap();
+    let mut hotbar = Hotbar::default();
+    hotbar.assign(0, Some(pickaxe));
+    (app.world_mut().entity_mut(ada)).insert((hotbar, ActiveSlot(0)));
+    app.update();
+    // How often their stats were marked changed with nothing different
+    // (hunger goes down by itself), and their inventory at all.
+    #[derive(Resource, Default)]
+    struct Changes(usize);
+    let note = |stats: Single<&Stats, Changed<Stats>>,
+                mut last: Local<Option<Stats>>,
+                mut changes: ResMut<Changes>| {
+        changes.0 += usize::from(last.as_ref() == Some(*stats));
+        *last = Some(stats.clone());
+    };
+    let note_inventory = |changed: Query<(), Changed<Inventory>>, mut changes: ResMut<Changes>| {
+        changes.0 += changed.iter().count();
+    };
+    app.init_resource::<Changes>()
+        .add_systems(Last, (note, note_inventory));
+    app.update();
+    app.world_mut().resource_mut::<Changes>().0 = 0;
+    use_block(&mut app, "test:idler");
+    assert_eq!(stored(&app, "idled"), Plain::Bool(true));
+    assert_eq!(app.world().resource::<Changes>().0, 0);
 }
 
 /// `player:heat_tool` heats what's in their hand as the frame ends, if it

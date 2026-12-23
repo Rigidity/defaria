@@ -73,8 +73,8 @@ function on_player_respawned(player)
     storage.health = player.stats.health.value
 end
 
-function on_block_placed(block, player)
-    storage.placed = block.id .. " " .. player.id
+function on_block_placed(block, player, placed)
+    storage.placed = block.id .. " " .. placed.id .. " " .. player.id
     block:neighbour("up"):set("fixture:glass")
 end
 
@@ -406,7 +406,7 @@ fn what_players_do_with_blocks_and_items_is_heard() {
     });
     frames(&mut app, 3);
     for (key, heard) in [
-        ("placed", format!("fixture:stone {ADA}")),
+        ("placed", format!("fixture:stone fixture:stone {ADA}")),
         ("crafted", "fixture:planks 4".into()),
         ("broke", "fixture:pickaxe".into()),
         ("eaten", "fixture:ration".into()),

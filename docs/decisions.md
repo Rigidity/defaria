@@ -86,7 +86,8 @@ ground from under is still theirs, if it fits, either way.
 being none ("this with shears, else that"): both come with the shears.
 Nothing in the base game uses any of these yet but its gravestone. What a
 player is told of their gravestone names it as its block does, but the
-rest of the sentence is in Rust, as are the engine's other notices.
+rest of the sentence is in Rust, as are the engine's other notices but
+for how a player died, which a mod can word.
 
 **When to revisit.** With the first block that should give one thing or
 another by the tool, or lamps and signs worth picking up again.
@@ -630,7 +631,7 @@ only with none that near on the water's top.
 - A player saved dead is told only that they died, not how: the cause
   isn't saved.
 - Only falls hurt. Lava, drowning, creatures and the planets' hazards
-  will each send `Damage`, and scripts can't yet (no `player:damage`).
+  will each send `Damage`.
 - A stat is a value from nothing to a most. It can harm at both ends
   (`at_none`, `at_most`), which a temperature could be made of, but its
   bar would still read as something to fill.

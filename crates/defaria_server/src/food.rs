@@ -31,9 +31,13 @@ impl Plugin for FoodPlugin {
             .add_message::<SoundAt>()
             .add_message::<Eaten>()
             .add_systems(Update, start_eating.in_set(UseStep::Food))
-            .add_systems(Update, eat.after(UseSystems));
+            .add_systems(Update, eat.in_set(EatSystems).after(UseSystems));
     }
 }
+
+/// Where food being eaten goes down.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EatSystems;
 
 /// A player eating, and how long it has.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]

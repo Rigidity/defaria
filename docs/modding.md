@@ -2576,7 +2576,8 @@ heading: `smelting` reads "Smelting"), and how many of all the recipe
 files that is.
 
 A recipe with **`hidden: true`** is never known from its ingredients:
-only analysing an item that teaches it does. That's for extra or
+only analysing an item that teaches it does, or a script
+([`player:learn`](scripting.md#players-and-items)). That's for extra or
 shortcut recipes ruins and wrecks hold, never ones the game needs. An
 item teaches recipes with **`teaches`**, a list of recipe files (every
 combination of their materials):
@@ -2595,7 +2596,7 @@ combination of their materials):
 Naming something in `teaches` that isn't a recipe is an error, as is
 `teaches` on an item that does something else when used (places a
 block, is food, or has a `script` or `action`); a hidden recipe no item
-teaches is a warning, since it can't be learned.
+teaches is a warning, since then only a script can teach it.
 
 **Analysing** an item that teaches recipes is using it: right click with
 it in hand, in survival, learns them all, and chat says what was

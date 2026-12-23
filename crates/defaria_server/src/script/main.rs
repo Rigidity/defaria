@@ -5,7 +5,7 @@
 //! - `on_player_joined(player)`, `on_player_left(player)`,
 //!   `on_player_died(player)` and `on_player_respawned(player)`,
 //!   `on_block_mined(block, player, old)` and `on_block_placed(block,
-//!   player)`, `on_crafted(player, item, count)`, `on_tool_broke(player,
+//!   player, placed)`, `on_crafted(player, item, count)`, `on_tool_broke(player,
 //!   item)` and `on_item_eaten(player, item)`, `on_quest_done(player,
 //!   quest)` and `on_clue_found(player, clue)`:
 //!   queued as they happen ([`PendingMain`]) and run in `FixedUpdate`
@@ -32,12 +32,12 @@ use super::{
     hooks::{HookSettings, HookSystems, state_info},
 };
 use crate::{
-    block_edit::Placed,
+    block_edit::{BlockEditSystems, Placed},
     chat::{ChatFilter, Said},
     clue::ClueFound,
     crafting::Crafted,
-    durability::ToolBroke,
-    food::Eaten,
+    durability::{DurabilitySystems, ToolBroke},
+    food::{EatSystems, Eaten},
     mining::BlockMined,
     quest::{QuestDone, QuestSystems},
     server::Connection,
@@ -80,7 +80,11 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(Update, collect_deaths.after(StatSystems))
         .add_systems(Update, collect_quests_done.after(QuestSystems))
         .add_systems(Update, collect_clues_found)
-        .add_systems(Update, (collect_placed, collect_item_events))
+        .add_systems(Update, collect_placed.after(BlockEditSystems))
+        .add_systems(
+            Update,
+            (collect_item_events.after(DurabilitySystems)).after(EatSystems),
+        )
         .add_systems(
             FixedUpdate,
             run_main_hooks
@@ -117,6 +121,7 @@ enum MainEvent {
     Placed {
         player: PlayerView,
         pos: IVec3,
+        placed: BlockState,
     },
     Crafted {
         player: PlayerView,
@@ -251,6 +256,7 @@ fn collect_placed(
             let event = MainEvent::Placed {
                 player: PlayerView::of(id, body, mode),
                 pos: placed.pos,
+                placed: placed.block,
             };
             pending.push(event, runtime.as_deref(), ON_BLOCK_PLACED);
         }
@@ -338,8 +344,9 @@ fn collect_clues_found(
 enum About<'a> {
     /// Nothing: `(player)`.
     Player,
-    /// `(block, player)`, and what was there: `(block, player, old)`.
-    Block(IVec3, Option<BlockState>),
+    /// A voxel, and what a player mined from it or placed in it:
+    /// `(block, player, state)`.
+    Block(IVec3, BlockState),
     /// `(player, item)`, and how many: `(player, item, count)`.
     Item(ItemState, Option<u32>),
     /// The id of a quest or a clue: `(player, id)`.
@@ -387,11 +394,13 @@ fn run_main_hooks(
             MainEvent::Left(player) => (ON_PLAYER_LEFT, player, About::Player),
             MainEvent::Died(player) => (ON_PLAYER_DIED, player, About::Player),
             MainEvent::Mined { player, pos, old } => {
-                (ON_BLOCK_MINED, player, About::Block(*pos, Some(*old)))
+                (ON_BLOCK_MINED, player, About::Block(*pos, *old))
             }
-            MainEvent::Placed { player, pos } => {
-                (ON_BLOCK_PLACED, player, About::Block(*pos, None))
-            }
+            MainEvent::Placed {
+                player,
+                pos,
+                placed,
+            } => (ON_BLOCK_PLACED, player, About::Block(*pos, *placed)),
             MainEvent::Crafted {
                 player,
                 item,
@@ -426,9 +435,9 @@ fn run_main_hooks(
                     }
                     args.push_back(Value::Table(player_table(lua, player)?));
                     match about {
-                        About::Player | About::Block(_, None) => {}
-                        About::Block(_, Some(old)) => {
-                            args.push_back(Value::Table(state_info(lua, content, old)?));
+                        About::Player => {}
+                        About::Block(_, state) => {
+                            args.push_back(Value::Table(state_info(lua, content, state)?));
                         }
                         About::Item(item, count) => {
                             args.push_back(Value::Table(item_table(lua, content, item)?));
