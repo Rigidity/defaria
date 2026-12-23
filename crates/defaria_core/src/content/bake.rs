@@ -75,16 +75,17 @@ fn food_leaves(
     food: Option<&FoodDef>,
     content: &mut Content,
 ) -> Result<(), String> {
-    let Some(leaves) = food.and_then(|food| food.leaves.as_ref()) else {
+    let (Some(leaves), Some(&index)) = (
+        food.and_then(|food| food.leaves.as_ref()),
+        content.item_index.get(id),
+    ) else {
         return Ok(());
     };
     let leaves =
         super::qualify(leaves, namespace).map_err(|error| format!("`food.leaves`: {error}"))?;
     let item = (content.default_item(&leaves))
         .ok_or_else(|| format!("`food.leaves`: no item `{leaves}`"))?;
-    if let Some(&index) = content.item_index.get(id)
-        && let Some(food) = &mut content.items[index].food
-    {
+    if let Some(food) = &mut content.items[index].food {
         food.leaves = Some(item);
     }
     Ok(())

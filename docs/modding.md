@@ -2084,7 +2084,7 @@ soup), whatever the weight limit.
 
 `sounds` gives the item sounds of its own, each a [sound](#sounds-1), in
 place of the one that plays for every item: `eat` for `food`
-(`sounds: { eat: "slurp" }`), `break` for a `tool` that wears out, and
+(`sounds: { eat: "slurp" }`), `break` for a `tool` with `durability`, and
 `overheat` for a `tool` with `heat`. Naming one for something the item
 doesn't do is an error.
 

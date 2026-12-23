@@ -184,7 +184,7 @@ fn block_item(
     let sounds = file
         .map(|file| {
             let sounds = &file.def.sounds;
-            item_sounds(sounds, food.as_ref(), None, &file.namespace, content)
+            item_sounds(sounds, food.as_ref(), None, false, &file.namespace, content)
         })
         .transpose()?
         .unwrap_or_default();
@@ -334,6 +334,7 @@ fn standalone_item(
         &item_def.sounds,
         food.as_ref(),
         tool.as_ref(),
+        (item_def.tool.as_ref()).is_some_and(|tool| tool.durability.is_some()),
         &def.namespace,
         content,
     )?;

@@ -184,11 +184,13 @@ impl ItemSounds {
 }
 
 /// Bakes an item's `sounds`: each a sound that must be there, for
-/// something the item does, being `food` or a `tool`.
+/// something the item does, being `food`, a tool that `wears` or one that
+/// heats up.
 pub fn item_sounds(
     def: &ItemSoundsDef,
     food: Option<&Food>,
     tool: Option<&Tool>,
+    wears: bool,
     namespace: &str,
     content: &Content,
 ) -> Result<ItemSounds, String> {
@@ -206,8 +208,8 @@ pub fn item_sounds(
         broken: find(
             "break",
             &def.broken,
-            tool.is_some(),
-            "an item with a `tool`",
+            wears,
+            "an item with a `tool` that has `durability`",
         )?,
         overheat: find(
             "overheat",

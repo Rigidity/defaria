@@ -183,8 +183,9 @@ pub struct SoundDef {
     /// plays it from 10% lower to 10% higher. 0 to 0.5.
     #[serde(default = "default_pitch")]
     pub pitch: f32,
-    /// What the engine plays it for, besides the blocks and materials
-    /// that name it: clicking a button, picking an item up, and so on.
+    /// What the engine plays it for, besides the blocks, materials and
+    /// items that name it: clicking a button, picking an item up, and so
+    /// on.
     /// If two sounds play for one, the later mod's does.
     #[serde(default)]
     pub plays: Vec<GameSound>,
@@ -266,8 +267,8 @@ pub struct ItemSoundsDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub eat: Option<String>,
-    /// When it wears out and breaks, for a `tool`. Default the sound that
-    /// plays `tool_break`.
+    /// When it wears out and breaks, for a `tool` with `durability`.
+    /// Default the sound that plays `tool_break`.
     #[serde(default, rename = "break")]
     #[schemars(extend("x-ref" = "sounds"))]
     pub broken: Option<String>,

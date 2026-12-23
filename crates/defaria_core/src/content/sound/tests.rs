@@ -281,10 +281,11 @@ fn items_have_sounds_of_their_own() {
             r#"eat: "thud""#,
             "`sounds.eat` is only for an item with `food`",
         ),
+        // One that never wears.
         (
-            food,
+            r#"tool: { kind: "pickaxe", damage: 1 }"#,
             r#"break: "thud""#,
-            "`sounds.break` is only for an item with a `tool`",
+            "`sounds.break` is only for an item with a `tool` that has `durability`",
         ),
         (
             tool,
