@@ -1,7 +1,7 @@
 //! Parses the definition files and resolves the references between them,
 //! in dependency order: categories, network kinds, materials, textures,
-//! models, blocks (the shapes' with them), items, recipes, reactions, features, biomes, planets,
-//! kits, stats, quests and clues.
+//! models, blocks (the shapes' with them), items, recipes, reactions,
+//! features, biomes, players, planets, kits, stats, quests and clues.
 //!
 //! Each definition that fails is reported once, naming its file, and left
 //! out; definitions referring to it then fail with "no such …".
@@ -148,8 +148,8 @@ use categories::add_categories;
 use conduit::add_networks;
 use item::add_items;
 pub(super) use item::check_interval;
-pub(super) use material::check_tool_kind;
 use material::material;
+pub(super) use material::{check_amount, check_tool_kind};
 use model::model;
 use parse::{Patches, is_patch, parse_file, read_patch};
 pub use texture::MAX_TILES;

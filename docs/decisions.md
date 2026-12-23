@@ -163,9 +163,10 @@ own tool.
 - *Scripts have the last word* on each hit (`on_hit`, `on_block_hit`),
   between it being aimed (`strike`) and landing (`land_hits`).
 
-**What stayed in Rust.** The hand (0.2 a hit, every 0.25 seconds, in
-`defaria_core::mining`), creative's pace, that damage is kept, saved and
-shown, and that a hit whose drops don't fit doesn't land.
+**What stayed in Rust.** Creative's pace, that damage is kept, saved and
+shown, and that a hit whose drops don't fit doesn't land. (The hand has
+since moved to the planet's player: see "What a player can do is data, by
+planet".)
 
 **What's wrong with it.** Hits are whole, so small differences between
 heads vanish on soft blocks: every metal takes 2 for stone. Switching
@@ -178,8 +179,8 @@ thing to a player. Damaged blocks more than 3 chunks off, or past 512 near
 the player, show no cracks.
 
 **What should replace it.** Names for tool kinds in data, once a mod's
-kind doesn't read well. Hands as a tool in data, if species or gloves ever
-change them.
+kind doesn't read well. Gloves, or whatever else a player wears, changing
+the hand.
 
 **When to revisit.** After the designer has played it, and when the ores'
 levels are decided (all are 0 for now).
@@ -587,7 +588,7 @@ only with none that near on the water's top.
 - The numbers (most health, the safe fall, damage a block, regeneration)
   are data now, a `players/` file each planet names (see "What a player
   can do is data, by planet"), but gear can't raise the most or soften a
-  landing yet.
+  landing yet, and a planet's gravity doesn't change falls.
 - Health comes back for free. With hunger it should cost food.
 - Dying costs nothing: what the player carried stays with them, since
   there are no dropped items to leave behind. And they respawn where new

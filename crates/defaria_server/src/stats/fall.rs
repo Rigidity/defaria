@@ -192,13 +192,15 @@ mod tests {
         player
     }
 
-    /// Follows `player`'s fall through the step just taken.
-    fn follow(app: &mut App, player: Entity) {
+    /// Follows `player`'s fall through the step just taken, by the
+    /// fixture's player's rules but breaking in `fluid` of its body.
+    fn follow(app: &mut App, player: Entity, fluid: f64) {
+        let rules = FallRules { fluid, ..rules() };
         app.world_mut()
             .run_system_once(
                 move |fluids: FluidView, mut players: Query<(&Body, &Player, &mut Fall)>| {
                     let (body, state, mut fall) = players.get_mut(player).unwrap();
-                    fall.after_step(body, state, &fluids, Some(&rules()));
+                    fall.after_step(body, state, &fluids, Some(&rules));
                 },
             )
             .unwrap();
@@ -206,14 +208,14 @@ mod tests {
 
     /// A player dropped from `height` blocks above the floor of
     /// [`world`]`(water)`, stepped until it's landed: how far it fell,
-    /// each time it landed.
-    fn drop(height: f64, water: u16) -> Vec<f64> {
+    /// each time it landed, where `fluid` of its body breaks a fall.
+    fn drop(height: f64, water: u16, fluid: f64) -> Vec<f64> {
         let mut app = world(water);
         let player = survivor(&mut app, DVec3::new(0.5, TOP as f64 + height, 0.5));
         let mut landed = Vec::new();
         for _ in 0..300 {
             app.update();
-            follow(&mut app, player);
+            follow(&mut app, player, fluid);
             landed.extend(
                 app.world_mut()
                     .get_mut::<Fall>(player)
@@ -228,20 +230,22 @@ mod tests {
 
     #[test]
     fn a_fall_is_measured_from_where_it_started_to_where_it_landed() {
-        let landed = drop(10.0, 0);
+        let landed = drop(10.0, 0, 0.25);
         assert_eq!(landed.len(), 1, "{landed:?}");
         // From where it was after the first step, which spawning it took.
         assert!((landed[0] - 10.0).abs() < 0.01, "{landed:?}");
     }
 
     /// A block of water breaks a fall onto the floor under it; a film too
-    /// shallow to swim in doesn't.
+    /// shallow to swim in doesn't, unless the player's falls say so much
+    /// is enough.
     #[test]
     fn water_breaks_a_fall_but_a_film_doesnt() {
-        assert_eq!(drop(30.0, 1000), Vec::<f64>::new());
-        let landed = drop(10.0, 100);
+        assert_eq!(drop(30.0, 1000, 0.25), Vec::<f64>::new());
+        let landed = drop(10.0, 100, 0.25);
         assert_eq!(landed.len(), 1, "{landed:?}");
         assert!((landed[0] - 10.0).abs() < 0.01, "{landed:?}");
+        assert_eq!(drop(10.0, 100, 0.03), Vec::<f64>::new());
     }
 
     /// How falls hurt, and what's said of one that kills, is the planet's
@@ -315,7 +319,7 @@ mod tests {
             body.position.y = y;
             body.on_ground = on_ground;
             world.get_mut::<Player>(player).unwrap().flying = flying;
-            follow(app, player);
+            follow(app, player, 0.25);
             app.world_mut()
                 .get_mut::<Fall>(player)
                 .unwrap()

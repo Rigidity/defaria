@@ -5,8 +5,8 @@
 //!   again every [`interval`]. Clicking can't hit faster than holding, so
 //!   the two come to the same.
 //! - A hit takes hardness off the block: a tool's [`damage`], or
-//!   the player's bare hand's ([`hit_rule`]). It breaks once its hardness is gone; a
-//!   block with none breaks on the first hit.
+//!   the player's bare hand's ([`hit_rule`]). It breaks once its hardness
+//!   is gone; a block with none breaks on the first hit.
 //! - The damage stays when the player stops: it's part of the world (see
 //!   [`Chunk::damage_at`]), saved with it and the same for everyone, until
 //!   the block breaks or is mended ([`mending`]). Each half of a voxel of

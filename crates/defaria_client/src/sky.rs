@@ -89,9 +89,9 @@ impl SkyClock {
 }
 
 /// Puts the client's content on the planet the server says the world is
-/// on, for its sky, kit and cracks. Changing it, which redraws what
-/// depends on the content, happens only when it differs, as the client
-/// joins.
+/// on, for its sky, player's rules, kit and cracks. Changing it, which
+/// redraws what depends on the content, happens only when it differs, as
+/// the client joins.
 fn hear_the_planet(mut messages: MessageReader<FromServer>, mut content: ResMut<Content>) {
     for message in messages.read() {
         if let ServerMessage::Planet(id) = &message.0

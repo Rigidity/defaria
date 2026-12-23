@@ -88,7 +88,7 @@ pub(in crate::content) fn check_tool_kind(field: &str, kind: &str) -> Result<(),
 }
 
 /// Checks a hardness, weight, stat or share: a number, not below 0.
-pub(super) fn check_amount(what: &str, value: f32) -> Result<(), String> {
+pub(in crate::content) fn check_amount(what: &str, value: f32) -> Result<(), String> {
     if value.is_finite() && value >= 0.0 {
         Ok(())
     } else {

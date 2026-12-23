@@ -1467,7 +1467,8 @@ a time, so a block takes as many either way. Each half of a voxel of two
 A block that needs a tool takes damage only from one of that kind, of its
 level or more: a hand, another tool or too low a level does nothing at
 all. One that needs none breaks by hand or with anything held, each hit
-taking what the player's [`hand`](#players) does (0.2) off its hardness. (A creative player breaks any block at once.)
+taking what the player's [`hand`](#players) does (0.2) off its hardness.
+(A creative player breaks any block at once.)
 
 Which tool a block needs comes from what it's made of:
 
@@ -3729,9 +3730,9 @@ same.
   [tool](#items)'s that doesn't say.
 - **`fall`**: how falls hurt a survival player: not at all up to `safe`
   blocks, then `damage` health for each block, or part of one, past it. A
-  fluid as deep on their body as `fluid` blocks breaks a fall. `death` is
-  what everyone is told if one kills them, `{player}` their name (default
-  `"{player} died"`). Left out, falls don't hurt.
+  fluid breaks a fall once `fluid` of their body is under it, from 0 (any)
+  to 1 (all). `death` is what everyone is told if one kills them,
+  `{player}` their name (default `"{player} died"`). Left out, falls don't hurt.
 
 A player who was saved with more health than their planet's `max` comes
 back with `max`. How a player moves is the engine's.

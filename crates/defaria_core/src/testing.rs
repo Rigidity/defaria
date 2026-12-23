@@ -94,17 +94,6 @@ pub fn test_content(files: &[(&str, &str)]) -> Content {
     content
 }
 
-/// `content` with the fixture's planets and players, for content of a
-/// mod's alone (`content::test_mod`) that somebody plays: with no planet,
-/// a player reaches nothing. Its planets' blocks aren't its own, so
-/// nothing may generate them.
-pub fn with_players(mut content: Content) -> Content {
-    let fixture = crate::content::fixture();
-    content.planets = fixture.planets.clone();
-    content.players = fixture.players.clone();
-    content
-}
-
 /// A fresh, empty folder under `target/`, unique to this test.
 pub fn temp_folder(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("defaria-tests/{name}-{}", std::process::id()));

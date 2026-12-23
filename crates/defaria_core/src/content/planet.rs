@@ -2086,8 +2086,8 @@ mod tests {
         assert_eq!(content.planet().unwrap().id, "test:mine");
     }
 
-    /// A planet naming a kit, player or cracks that aren't there is an error, and
-    /// the planet doesn't load.
+    /// A planet naming a kit, player or cracks that aren't there is an
+    /// error, and the planet doesn't load; so is one naming no player.
     #[test]
     fn a_planet_names_a_kit_a_player_and_cracks_that_are_there() {
         for (field, error) in [
@@ -2100,6 +2100,11 @@ mod tests {
             assert!(errors.contains(error), "{errors}");
             assert!(content.planets.iter().all(|p| p.id != "test:mine"));
         }
+        let without = planet_with("  player", "null").replace("  player: null,", "");
+        let content = load(&without);
+        let errors = content.errors.join("\n");
+        assert!(errors.contains("missing field `player`"), "{errors}");
+        assert!(content.planets.iter().all(|p| p.id != "test:mine"));
     }
 
     /// The planets in a planet's sky are the loaded mods' others: one no

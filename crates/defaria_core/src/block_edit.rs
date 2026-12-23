@@ -273,9 +273,10 @@ pub fn crosshair_target(transform: &Transform, content: &Content, voxels: &Voxel
 }
 
 /// The first block under the crosshair of a camera at `transform`, within
-/// the player's reach, that a thing lying in the world could be behind: the first
-/// box the ray meets that collides (`Content::collision`), so a plant or
-/// a tuft, which it passes through, doesn't hide what lies in it.
+/// the player's reach, that a thing lying in the world could be behind:
+/// the first box the ray meets that collides (`Content::collision`), so a
+/// plant or a tuft, which it passes through, doesn't hide what lies in
+/// it.
 pub fn solid_target(transform: &Transform, content: &Content, voxels: &Voxels) -> Option<Hit> {
     let reach = content.player_rules().reach;
     raycast(camera_ray(transform), reach, |pos| {

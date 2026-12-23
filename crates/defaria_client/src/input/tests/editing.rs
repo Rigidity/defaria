@@ -32,10 +32,10 @@ use defaria_core::{
     world::{RemeshChunks, Voxels},
 };
 use defaria_core::{
-    content::{FULL_FLUID, block, fixture, test_mod},
+    content::{FULL_FLUID, block, fixture},
     inventory::player::new_player,
     player::SIZE,
-    testing::{chunk_app, insert_chunk, with_players},
+    testing::{chunk_app, insert_chunk, test_content},
     use_action::{UseActionPlugin, UseSystems},
     world::{Chunk, ChunkCoord, VoxelBlock},
 };
@@ -386,7 +386,7 @@ fn logs_placed_against_each_face_run_along_it() {
 /// facing the way you look faces west when you look mostly west.
 #[test]
 fn placing_reads_the_clicked_face_and_the_view() {
-    let content = test_mod(&[
+    let content = test_content(&[
         ("models/m.json5", "{ faces: [] }"),
         ("blocks/base.json5", r#"{ model: "m" }"#),
         (
@@ -403,8 +403,6 @@ fn placing_reads_the_clicked_face_and_the_view() {
             } } }"#,
         ),
     ]);
-    assert!(content.errors.is_empty(), "{:?}", content.errors);
-    let content = with_players(content);
     let half = content.block("test:half").unwrap();
     let facing = content.block("test:facing").unwrap();
     let expect = [
@@ -457,7 +455,7 @@ fn placing_reads_the_clicked_face_and_the_view() {
 /// plant stands on.
 #[test]
 fn blocks_rest_on_the_face_they_are_placed_against() {
-    let content = test_mod(&[
+    let content = test_content(&[
         ("models/m.json5", "{ faces: [] }"),
         (
             "models/solid.json5",
@@ -477,8 +475,6 @@ fn blocks_rest_on_the_face_they_are_placed_against() {
                  support: { side: "{on}", solid: true } }"#,
         ),
     ]);
-    assert!(content.errors.is_empty(), "{:?}", content.errors);
-    let content = with_players(content);
     let lamp = |on: &str| content.block_state("test:lamp", &[("on", on)]).unwrap();
     let wall = content.default_state("test:wall").unwrap();
     let mut hotbar = Hotbar::default();

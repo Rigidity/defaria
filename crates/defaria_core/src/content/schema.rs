@@ -2762,8 +2762,8 @@ pub struct FallDef {
     pub safe: f64,
     /// Health a fall takes for each block, or part of one, past `safe`.
     pub damage: f32,
-    /// How deep in a fluid their body has to be for it to break a fall, in
-    /// blocks.
+    /// How much of their body has to be under a fluid for it to break a
+    /// fall, from 0 (any) to 1 (all of it).
     pub fluid: f64,
     /// What everyone is told if it kills them, with `{player}` for their
     /// name. Default "{player} died".

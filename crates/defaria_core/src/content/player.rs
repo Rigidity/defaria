@@ -4,7 +4,7 @@
 
 pub use super::schema::{FallDef as FallRules, PlayerDef as PlayerRules};
 use super::{
-    bake::check_interval,
+    bake::{check_amount, check_interval},
     schema::{HandDef, PlayerHealthDef},
 };
 
@@ -30,48 +30,49 @@ pub(super) static NO_PLANET: PlayerRules = PlayerRules {
 
 /// Checks a player's numbers.
 pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
-    let least = |field: &str, value: f64| {
-        if value.is_finite() && value >= 0.0 {
-            Ok(())
-        } else {
-            Err(format!("`{field}` must be 0 or more, not {value}"))
-        }
-    };
     let max = def.health.max;
     if !(max.is_finite() && max > 0.0) {
         return Err(format!("`health.max` must be more than 0, not {max}"));
     }
     if let Some(regen) = def.health.regen {
-        least("health.regen.delay", regen.delay.into())?;
-        least("health.regen.rate", regen.rate.into())?;
+        check_amount("health.regen.delay", regen.delay)?;
+        check_amount("health.regen.rate", regen.rate)?;
     }
-    least("max_weight", def.max_weight.into())?;
+    check_amount("max_weight", def.max_weight)?;
     if !(def.reach > 0.0 && def.reach <= MAX_REACH) {
         return Err(format!(
             "`reach` must be over 0, to {MAX_REACH} blocks, not {}",
             def.reach
         ));
     }
-    least("hand.damage", def.hand.damage.into())?;
+    check_amount("hand.damage", def.hand.damage)?;
     check_interval("hand.interval", def.hand.interval)?;
     if let Some(fall) = &def.fall {
-        least("fall.safe", fall.safe)?;
-        least("fall.damage", fall.damage.into())?;
-        least("fall.fluid", fall.fluid)?;
+        if !(fall.safe.is_finite() && fall.safe >= 0.0) {
+            return Err(format!("`fall.safe` must be 0 or more, not {}", fall.safe));
+        }
+        check_amount("fall.damage", fall.damage)?;
+        if !(0.0..=1.0).contains(&fall.fluid) {
+            return Err(format!(
+                "`fall.fluid` must be from 0 to 1, a share of the body, not {}",
+                fall.fluid
+            ));
+        }
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use bevy::{ecs::system::RunSystemOnce, prelude::*};
+    use bevy::{ecs::system::RunSystemOnce, math::DVec3, prelude::*};
 
     use crate::{
         block_edit::{crosshair_target, fluid_target, solid_target},
         content::{Content, block, fixture},
+        dropped_item::targeted_item,
         mining::{hit_damage, interval},
         stats::{HEALTH, Stats},
-        testing::{test_content, test_mods},
+        testing::{HAND_DAMAGE, HAND_INTERVAL, MAX_HEALTH, MAX_WEIGHT, test_content, test_mods},
         world::{Chunk, Voxels},
     };
 
@@ -85,11 +86,14 @@ mod tests {
     #[test]
     fn the_players_numbers_are_data() {
         let rules = fixture().player_rules();
-        assert_eq!(rules.health.max, 100.0);
+        assert_eq!(rules.health.max, MAX_HEALTH);
         let regen = rules.health.regen.unwrap();
         assert_eq!((regen.delay, regen.rate), (8.0, 1.0));
-        assert_eq!((rules.max_weight, rules.reach), (500.0, 8.0));
-        assert_eq!((rules.hand.damage, rules.hand.interval), (0.2, 0.25));
+        assert_eq!((rules.max_weight, rules.reach), (MAX_WEIGHT, 8.0));
+        assert_eq!(
+            (rules.hand.damage, rules.hand.interval),
+            (HAND_DAMAGE, HAND_INTERVAL)
+        );
         let fall = rules.fall.as_ref().unwrap();
         assert_eq!((fall.safe, fall.damage, fall.fluid), (5.0, 3.0, 0.25));
         assert_eq!(fall.death, "{player} hit the ground too hard");
@@ -132,8 +136,8 @@ mod tests {
         assert_eq!((every("test:slow"), every("test:quick")), (1.0, 0.5));
     }
 
-    /// What's under the crosshair, whichever way it's looked for, is
-    /// within the player's reach.
+    /// What's under the crosshair, whichever way it's looked for, a block or
+    /// an item lying about, is within the player's reach.
     #[test]
     fn aiming_goes_by_the_players_reach() {
         for (reach, reached) in [("3", false), ("8", true)] {
@@ -152,7 +156,23 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(hits, [reached; 3], "a reach of {reach}");
+            let content = app.world().resource::<Content>();
+            let item = targeted_item(content, &eyes, None, [((), DVec3::new(5.5, 5.4, 6.0))]);
+            assert_eq!(item.is_some(), reached, "an item, at a reach of {reach}");
         }
+    }
+
+    /// A player whose falls don't say how they kill is said to have died.
+    #[test]
+    fn a_fall_that_says_nothing_says_they_died() {
+        let content = test_content(&[(
+            "players/moth.json5",
+            "{ health: { max: 5 }, max_weight: 10, reach: 4, hand: { damage: 0.1, interval: 1 },
+               fall: { safe: 50, damage: 1, fluid: 0 } }",
+        )]);
+        let moth = &content.players["test:moth"];
+        assert_eq!(moth.fall.as_ref().unwrap().death, "{player} died");
+        assert!(moth.health.regen.is_none());
     }
 
     /// With no planet there's a player still, alive, who can do nothing.
@@ -172,15 +192,15 @@ mod tests {
             ),
             (
                 "{ health: { regen: { rate: -1 } } }",
-                "`health.regen.rate` must be 0 or more, not -1",
+                "`health.regen.rate` must be a number of at least 0, not -1",
             ),
             (
                 "{ health: { regen: { delay: -1 } } }",
-                "`health.regen.delay` must be 0 or more, not -1",
+                "`health.regen.delay` must be a number of at least 0, not -1",
             ),
             (
                 "{ max_weight: -5 }",
-                "`max_weight` must be 0 or more, not -5",
+                "`max_weight` must be a number of at least 0, not -5",
             ),
             (
                 "{ reach: 0 }",
@@ -191,8 +211,8 @@ mod tests {
                 "`reach` must be over 0, to 32 blocks, not 33",
             ),
             (
-                "{ hand: { damage: -1 } }",
-                "`hand.damage` must be 0 or more, not -1",
+                "{ hand: { damage: -0.1 } }",
+                "`hand.damage` must be a number of at least 0, not -0.1",
             ),
             (
                 "{ hand: { interval: 0 } }",
@@ -204,11 +224,15 @@ mod tests {
             ),
             (
                 "{ fall: { damage: -1 } }",
-                "`fall.damage` must be 0 or more, not -1",
+                "`fall.damage` must be a number of at least 0, not -1",
             ),
             (
                 "{ fall: { fluid: -1 } }",
-                "`fall.fluid` must be 0 or more, not -1",
+                "`fall.fluid` must be from 0 to 1, a share of the body, not -1",
+            ),
+            (
+                "{ fall: { fluid: 1.5 } }",
+                "`fall.fluid` must be from 0 to 1, a share of the body, not 1.5",
             ),
         ] {
             let content =

@@ -1,7 +1,8 @@
 //! What a new player has: the content's kit (`kits/` in a mod), carrying
-//! at most the planet's player's `max_weight` (`players/`; in survival, see `game_mode`). Giving
-//! players theirs, and saving them in the world's `players/<id>.json5`,
-//! is the server's (`defaria_server::inventory::player`).
+//! at most the planet's player's `max_weight` (`players/`; in survival, see
+//! `game_mode`). Giving players theirs, and saving them in the world's
+//! `players/<id>.json5`, is the server's
+//! (`defaria_server::inventory::player`).
 
 use super::{Inventory, ItemStack};
 use crate::{content::Content, hotbar::Hotbar};
