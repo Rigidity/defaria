@@ -1441,7 +1441,8 @@ For a matcher or a rule:
   or replaced, by anyone: a player, a script, flowing fluid), it breaks,
   on the same frame, and so does anything resting on it in turn. A
   player who mines that block in survival gets its item too, if it
-  fits; broken any other way, it gives nothing. A block a script or a
+  fits; broken any other way, it gives nothing, unless it says
+  `drops_unsupported`, below. A block a script or a
   scenario's `fill` puts where it can't rest breaks the same way, once
   the commands of that frame have run (so a later `fill` on the same
   frame can still give it something to rest on); `fill` says how many
@@ -1452,11 +1453,11 @@ For a matcher or a rule:
   loaded, nor when chunks load: terrain only grows plants where they
   stand.
 - With **`drops_unsupported: true`** beside its `support`, what it
-  [`drops`](#drops) is left lying where it was when it breaks for losing
-  its support, but what a player who mined what it rested on takes along
-  (in creative, nothing's left of what rested right on it). Nothing is
-  when it's built over. For
-  what's worth going back for, such as a lamp hung on a wall.
+  [`drops`](#drops) is left lying where it was when it loses its support.
+  A survival player who mined what it rested on takes that along instead,
+  and only what doesn't fit is left lying. Nothing's left when a creative
+  player did, nor when it's built over. For what's worth going back for,
+  such as a lamp hung on a wall.
 
 A block without `support` stands anywhere, in mid-air too.
 

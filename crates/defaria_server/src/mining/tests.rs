@@ -717,6 +717,28 @@ fn what_drops_unsupported_is_left_lying_if_it_doesnt_fit() {
     assert_eq!(dropped.stack, ItemStack::one(tuft));
 }
 
+/// One that fits is only in the inventory, and one a creative player breaks
+/// is nowhere: neither is left lying as well.
+#[test]
+fn what_drops_unsupported_isnt_left_lying_if_it_fits_or_in_creative() {
+    let content = test_content(&[(
+        "patches/fixture/blocks/tuft.json5",
+        r#"{ drops_unsupported: true, drops: [{ item: "fixture:tuft" }] }"#,
+    )]);
+    let tuft = item_for_block(&content, block("tuft")).unwrap();
+    for (mode, gives) in [(GameMode::Survival, 1), (GameMode::Creative, 0)] {
+        let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+        let player = local(&mut app);
+        app.world_mut().entity_mut(player).insert(mode);
+        set(&mut app, SOIL + IVec3::Y, block("tuft"));
+        dig_the_ground(&mut app);
+        assert_eq!(at(&mut app, SOIL + IVec3::Y), BlockState::AIR, "{mode:?}");
+        assert_eq!(count(&mut app, tuft), gives, "{mode:?}");
+        let mut dropped = app.world_mut().query::<&DroppedItem>();
+        assert_eq!(dropped.iter(app.world()).count(), 0, "{mode:?}");
+    }
+}
+
 /// Those drops are rolled once: a chance of one is no smaller for it not
 /// fitting.
 #[test]

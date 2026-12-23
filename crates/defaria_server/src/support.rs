@@ -101,19 +101,19 @@ pub fn unsupported(content: &Content, voxels: &Voxels, pos: IVec3) -> Option<Blo
     (!content.supports(block, on)).then_some(block)
 }
 
-/// Leaves `drops`, what the block `state` at `pos` gave, lying there, if it
-/// `drops_unsupported`; otherwise they're lost.
+/// Leaves `drops`, what the block `state` at `pos` gives, lying there, if it
+/// `drops_unsupported`; otherwise they're lost, and not even rolled.
 pub fn leave_drops(
     content: &Content,
     state: BlockState,
-    drops: Vec<ItemStack>,
+    drops: impl FnOnce() -> Vec<ItemStack>,
     pos: IVec3,
     commands: &mut Commands,
 ) {
     if !content.block_of(state).drops_unsupported {
         return;
     }
-    for stack in drops {
+    for stack in drops() {
         drop_item(commands, stack, pos.as_dvec3() + 0.5, default());
     }
 }
@@ -135,7 +135,7 @@ fn break_unsupported(
     while let Some(pos) = queue.pop() {
         if let Some(state) = unsupported(&content, &voxels, pos) {
             voxels.set(pos, BlockState::AIR);
-            let drops = rolled(&content, state, None, &mut rng.0);
+            let drops = || rolled(&content, state, None, &mut rng.0);
             leave_drops(&content, state, drops, pos, &mut commands);
             queue.extend(around(pos));
         }

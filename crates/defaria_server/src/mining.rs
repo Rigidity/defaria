@@ -358,15 +358,16 @@ fn harvest_resting(
     // wall) breaks with it, into the same inventory if it fits.
     for pos in around(pos) {
         if let Some(resting) = unsupported(content, voxels, pos) {
-            let left = match &mut carrier {
-                Some((inventory, mode)) => {
-                    harvest(*mode, inventory, content, resting, held, rng).err()
-                }
-                None => Some(rolled(content, resting, held, rng)),
-            };
+            // What didn't fit, or `None` with nobody to carry it.
+            let left = carrier.as_mut().map(|(inventory, mode)| {
+                harvest(*mode, inventory, content, resting, held, rng)
+                    .err()
+                    .unwrap_or_default()
+            });
             voxels.set(pos, BlockState::AIR);
-            // What doesn't fit is lost, unless it `drops_unsupported`.
-            leave_drops(content, resting, left.unwrap_or_default(), pos, commands);
+            // That's lost, unless it `drops_unsupported`.
+            let drops = || left.unwrap_or_else(|| rolled(content, resting, held, rng));
+            leave_drops(content, resting, drops, pos, commands);
         }
     }
 }

@@ -80,9 +80,12 @@ impl Fall {
         let peak = self.peak.map_or(y, |peak| peak.max(y));
         if body.on_ground {
             if self.airborne && peak > y {
+                // A step moves down, then sideways, so it can land on a
+                // block's edge and end past it.
+                let across = (body.previous - body.position).with_y(0.0);
                 self.landed.push(Landing {
                     distance: peak - y,
-                    share: softest(shapes, fluids, aabb),
+                    share: softest(shapes, fluids, aabb.stretch(across)),
                 });
             }
             self.peak = Some(y);
@@ -169,7 +172,7 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::{FULL_FLUID, block, fixture},
+        content::{BlockState, FULL_FLUID, block, fixture},
         physics::{STEP, WorldShapes},
         player::tests::{app as player_app, floor, spawn},
         world::{Chunk, ChunkCoord, ChunkMap, VoxelFluid},
@@ -366,6 +369,45 @@ mod tests {
             };
             assert_eq!(landing.share, share);
             assert!((landing.distance - 8.0).abs() < 0.01, "{landing:?}");
+        }
+    }
+
+    /// A step that lands on a block and carries on over its edge, ending
+    /// on nothing or on another block, still lands on that block.
+    #[test]
+    fn landing_on_an_edge_counts_the_block_left_behind() {
+        let look = r#"model: "fixture:cube", textures: { all: "fixture:crate_side" }"#;
+        let hay = format!("{{ {look}, fall_damage: 0.25 }}");
+        let content = defaria_core::testing::test_content(&[("blocks/hay.json5", &hay)]);
+        let hay = content.default_state("test:hay").unwrap();
+        // One block of hay on the floor, whose far side is at 1.
+        let past = 1.0 + defaria_core::player::SIZE.x / 2.0 + 0.02;
+        let (stone, air) = (block("stone"), BlockState::AIR);
+        for (from, beside, share) in [
+            (past - 0.1, air, 0.25),
+            (past - 0.1, stone, 0.25),
+            (past, air, 1.0),
+            (past, stone, 1.0),
+        ] {
+            let mut app = world(0);
+            app.insert_resource(content.clone());
+            let (coord, local) = ChunkCoord::split(IVec3::new(0, TOP, 0));
+            let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+            let mut chunk = app.world_mut().get_mut::<Chunk>(entity).unwrap();
+            chunk.set_at(local, hay);
+            chunk.set_at(local + IVec3::X, beside);
+            let top = f64::from(TOP) + 1.0;
+            let player = survivor(&mut app, DVec3::new(from, top + 8.0, 0.5));
+            follow(&mut app, player, 0.25);
+            let mut body = app.world_mut().get_mut::<Body>(player).unwrap();
+            body.previous = DVec3::new(from, top + 0.5, 0.5);
+            body.position = DVec3::new(past, top, 0.5);
+            body.on_ground = true;
+            follow(&mut app, player, 0.25);
+            let mut fall = app.world_mut().get_mut::<Fall>(player).unwrap();
+            let landed = fall.take_landed();
+            let shares: Vec<f32> = landed.iter().map(|landing| landing.share).collect();
+            assert_eq!(shares, [share], "from {from}, beside {beside:?}");
         }
     }
 
