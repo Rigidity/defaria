@@ -24,10 +24,10 @@ use bevy::prelude::*;
 use crate::{
     block_entity::Value,
     chat::{ChatLine, CommandReply},
-    content::BlockState,
+    content::{BlockState, ItemState},
     crafting::CraftView,
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar},
+    hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar},
     inventory::{Inventory, ItemStack},
     light::ChunkLight,
     machine::{Burning, EnergyBuffer, MachineActive, Slots, Tanks},
@@ -67,12 +67,13 @@ pub enum ClientMessage {
     /// Whether mining switches the player to a tool that works (their
     /// `switch_tools` setting): as it joins, and when it changes.
     SwitchTools(bool),
-    /// The player changed its hotbar slots or the one in hand to these:
-    /// its `change`th such change, counted from 1, which
-    /// [`PlayerState::hand`] answers.
+    /// The player's `change`th edit, counted from 1, which
+    /// [`PlayerState::hand`] answers. Sending only what changed preserves
+    /// pickups and tool switches the client hasn't heard about yet.
     Hand {
-        hotbar: Hotbar,
-        active: ActiveSlot,
+        /// None leaves the slot alone, Some(None) clears it.
+        slots: [Option<Option<ItemState>>; HOTBAR_SLOTS],
+        active: Option<ActiveSlot>,
         change: u32,
     },
     /// Switch between creative and survival.
@@ -1001,8 +1002,12 @@ mod tests {
             ClientMessage::DistantLand(3),
             ClientMessage::SwitchTools(false),
             ClientMessage::Hand {
-                hotbar: Hotbar::default(),
-                active: ActiveSlot(2),
+                slots: std::array::from_fn(|i| match i {
+                    0 => Some(Some(stone)),
+                    1 => Some(None),
+                    _ => None,
+                }),
+                active: Some(ActiveSlot(2)),
                 change: 7,
             },
             ClientMessage::Script(ScriptMessage {

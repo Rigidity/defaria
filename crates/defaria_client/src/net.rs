@@ -91,7 +91,7 @@ pub struct FromServer(pub ServerMessage);
 
 /// The hotbar and slot in hand the client and server last agreed on, once
 /// the player's first state has arrived. Both change them: the client as
-/// the player picks, and the server when a command or mining does. The
+/// the player picks, and the server on collection, mining or a command. The
 /// client counts and sends its own changes, and takes the server's once
 /// it's heard of them all ([`PlayerState::hand`]), so a state crossing the
 /// client's change on its way doesn't undo it, and the two always end up
@@ -407,11 +407,14 @@ fn send_intents(
     if let (Some(known), Some((hotbar, active))) = (&joined.hand, hand)
         && (&known.0, &known.1) != (hotbar, active)
     {
+        let (previous, selected) = known;
+        let slots = std::array::from_fn(|i| (previous.0[i] != hotbar.0[i]).then_some(hotbar.0[i]));
+        let selection = (selected != active).then_some(*active);
         joined.hand = Some((hotbar.clone(), *active));
         joined.changes += 1;
         connection.0.send(ClientMessage::Hand {
-            hotbar: hotbar.clone(),
-            active: *active,
+            slots,
+            active: selection,
             change: joined.changes,
         });
     }
@@ -581,24 +584,31 @@ mod tests {
         let hands = |server: &mut ServerLink| -> Vec<_> {
             (server.receive().into_iter())
                 .filter_map(|message| match message {
-                    ClientMessage::Hand { active, change, .. } => Some((active.0, change)),
+                    ClientMessage::Hand {
+                        slots,
+                        active,
+                        change,
+                    } => Some((slots, active, change)),
                     _ => None,
                 })
                 .collect()
         };
-        assert_eq!(hands(&mut server), [(3, 1)]);
+        let pick_three = |change| (default(), Some(ActiveSlot(3)), change);
+        assert_eq!(hands(&mut server), [pick_three(1)]);
 
         // The server moves it: that's the slot now, and the client doesn't
         // send it back as its own. Again after each pick of another.
         for change in 1..=2 {
+            hotbar.assign(change as usize, item("fixture:lamp"));
             server.send(state(hotbar.clone(), 5, change, GameMode::Creative));
             app.update();
             assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(5));
+            assert_eq!(local::<Hotbar>(&mut app), hotbar);
             app.update();
             assert_eq!(hands(&mut server), []);
             pick(&mut app, 3);
             app.update();
-            assert_eq!(hands(&mut server), [(3, change + 1)]);
+            assert_eq!(hands(&mut server), [pick_three(change + 1)]);
         }
     }
 

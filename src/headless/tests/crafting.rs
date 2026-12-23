@@ -6,6 +6,7 @@ use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::inventory_screen::crafting::{CraftQueue, QueueSlot, RecipeEntry};
 use defaria_core::{
     content::{Content, ItemState},
+    hotbar::Hotbar,
     inventory::Inventory,
     player::LocalPlayer,
 };
@@ -69,6 +70,7 @@ fn crafting() -> App {
 #[test]
 fn clicking_a_recipe_crafts_it() {
     let mut app = crafting();
+    run_more(&mut app, "hotbar 1 none\nhotbar 2 none\nwait 2");
     let planks = item(&app, "fixture:planks", &[("wood", "fixture:oak")]);
     let sticks = item(&app, "fixture:stick", &[("wood", "fixture:oak")]);
     let pickaxe = item(
@@ -91,6 +93,12 @@ fn clicking_a_recipe_crafts_it() {
     let after = inventory(&mut app);
     assert_eq!(after.count(pickaxe), 1);
     assert_eq!(after.count(sticks), 2, "the sticks left over");
+    let world = app.world_mut();
+    let bar = world
+        .query_filtered::<&Hotbar, With<LocalPlayer>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(bar.0[..2], [Some(pickaxe), Some(sticks)]);
     assert!(app.world().resource::<CraftQueue>().0.is_empty());
 }
 

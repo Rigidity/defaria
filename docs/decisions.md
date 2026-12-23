@@ -3,6 +3,24 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Collecting items fills empty hotbar slots (2026-12-23)
+
+In survival, a kind of item the player starts carrying takes the first
+empty slot, unless a slot already names it. A slot at zero stays reserved.
+Clearing a slot while carrying the item keeps it off the bar until the
+player runs out and collects it again.
+
+The server compares item states at the end of each frame in which the
+inventory changes. That covers mining, pickups, crafting and grants in
+one place. A change of wear or fluid and a take followed by a return in
+the same frame leave the kind unchanged. The kit or saved inventory is
+the starting point, so joining never fills a cleared slot.
+
+The client sends only the slots it edits and a selection when it changes
+(`ClientMessage::Hand`, protocol 8). A delayed edit to the same slot wins
+over an automatic assignment. Other slots keep their changes, even when
+the player switches tools before seeing a pickup.
+
 ## The drill is a tool that heats up (2026-12-23)
 
 **Context.** The other half of #478: the designer liked the prototype's
