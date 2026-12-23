@@ -2,10 +2,11 @@
 //! everyone in it.
 
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
+use defaria_client::settings::PlayerSettings;
 use defaria_core::{
     content::{BlockState, block, fixture},
     game_mode::GameMode,
-    hotbar::Hotbar,
+    hotbar::{ActiveSlot, Hotbar},
     inventory::{Inventory, ItemStack},
     mining::damage_share,
     save::{DataFolder, WorldFolder},
@@ -14,7 +15,10 @@ use defaria_core::{
     world::{Damage, Voxels},
 };
 
-use crate::headless::{HeadlessPlugin, Script, default_plugins, test_multiplayer};
+use crate::headless::{
+    Conditions, HeadlessPlugin, Multiplayer, Script, default_plugins, test_multiplayer,
+    test_multiplayer_over,
+};
 
 /// The block at `pos` and its damage.
 fn voxel(app: &mut App, pos: IVec3) -> (Option<BlockState>, Damage) {
@@ -126,4 +130,63 @@ fn players_share_a_blocks_damage() {
     assert_eq!(voxel(&mut game.server, stone), gone);
     assert_eq!(voxel(&mut game.clients[0], stone), gone);
     assert_eq!(voxel(&mut game.clients[1], stone), gone);
+}
+
+/// Mining switches to a tool that works for the player on the client too,
+/// however late messages come and whatever they pick meanwhile; not once
+/// they've turned that off.
+#[test]
+fn the_client_and_server_agree_on_the_tool_switched_to() {
+    let late = Conditions {
+        delay: 4,
+        ..default()
+    };
+    let mut game = test_multiplayer_over(1, late);
+    game.settle();
+    let stone = IVec3::new(64, 100, 88);
+    let content = fixture();
+    let server = game.server.world_mut();
+    server
+        .run_system_once(move |mut voxels: Voxels| {
+            // Gravestones to stand on, which never break.
+            voxels.set(stone, content.grave().unwrap());
+            voxels.set(stone, block("stone"))
+        })
+        .unwrap();
+    let mut players = server.query::<(&mut Inventory, &mut Hotbar, &mut GameMode)>();
+    for (mut inventory, mut hotbar, mut mode) in players.iter_mut(server) {
+        for (slot, id) in ["fixture:axe", "fixture:pickaxe"].into_iter().enumerate() {
+            let item = content.default_item(id).unwrap();
+            inventory.add(content, ItemStack::one(item));
+            hotbar.assign(slot, Some(item));
+        }
+        *mode = GameMode::Survival;
+    }
+    fn slots(game: &mut Multiplayer) -> (usize, usize) {
+        let on = |app: &mut App| {
+            let mut slots = app.world_mut().query::<&ActiveSlot>();
+            slots.iter(app.world()).next().unwrap().0
+        };
+        (on(&mut game.server), on(&mut game.clients[0]))
+    }
+    game.run(
+        0,
+        "camera 64.5 102.56 88.5 0 -90\nwait 30\nhold MouseLeft 1\nwait 1\nhold Digit1 1\nwait 12",
+    );
+    assert_eq!(slots(&mut game), (0, 0));
+    // Hits it, picks the axe again at once, and hits it again.
+    game.run(
+        0,
+        "hold MouseLeft 1\nhold Digit1 1\nhold MouseLeft 20\nwait 20",
+    );
+    assert_eq!(slots(&mut game), (1, 1));
+    game.run(0, "hold Digit1 1\nwait 20");
+    assert_eq!(slots(&mut game), (0, 0));
+    game.clients[0]
+        .world_mut()
+        .resource_mut::<PlayerSettings>()
+        .0
+        .switch_tools = false;
+    game.run(0, "wait 2\nhold MouseLeft 1\nwait 20");
+    assert_eq!(slots(&mut game), (0, 0));
 }

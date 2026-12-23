@@ -89,19 +89,25 @@ pub struct ChunkReceived(pub IVec3);
 #[derive(Message, Debug, Clone)]
 pub struct FromServer(pub ServerMessage);
 
-/// Whether the player's first state has arrived, and the hotbar and slot
-/// in hand the server last sent. The client changes those itself and
-/// sends them; it takes the server's only when the server changed them
-/// (a command, or joining), so a state crossing the client's change on
-/// its way doesn't undo it.
+/// The hotbar and slot in hand the client and server last agreed on, once
+/// the player's first state has arrived. Both change them: the client as
+/// the player picks, and the server when a command or mining does. The
+/// client counts and sends its own changes, and takes the server's once
+/// it's heard of them all ([`PlayerState::hand`]), so a state crossing the
+/// client's change on its way doesn't undo it, and the two always end up
+/// the same.
 #[derive(Resource, Debug, Default)]
-pub struct Joined(bool, Option<(Hotbar, ActiveSlot)>);
+pub struct Joined {
+    hand: Option<(Hotbar, ActiveSlot)>,
+    /// How many changes the client has sent.
+    changes: u32,
+}
 
 impl Joined {
     /// Whether the player's first state has arrived from the server: the
     /// client has joined the world.
     pub fn has_joined(&self) -> bool {
-        self.0
+        self.hand.is_some()
     }
 }
 
@@ -169,6 +175,7 @@ fn receive(
             Entity,
             Option<&mut Hotbar>,
             Option<&mut ActiveSlot>,
+            Option<&mut Mining>,
             &GlobalTransform,
         ),
         With<LocalPlayer>,
@@ -228,13 +235,18 @@ fn receive(
             }
             ServerMessage::Settled(now) => settled.0 = now,
             ServerMessage::PlayerState(state) => {
-                let Ok((entity, hotbar, active, _)) = player.single_mut() else {
+                let Ok((entity, hotbar, active, mining, _)) = player.single_mut() else {
                     continue;
                 };
-                let sent = (state.hotbar.clone(), state.active);
-                let changed = joined.1.as_ref() != Some(&sent);
-                apply_state(&mut commands, entity, state, hotbar, active, changed);
-                *joined = Joined(true, Some(sent));
+                apply_state(
+                    &mut commands,
+                    entity,
+                    state,
+                    hotbar,
+                    active,
+                    mining,
+                    &mut joined,
+                );
             }
             ServerMessage::Look(turned) => {
                 if let Ok(mut look) = looks.single_mut() {
@@ -274,35 +286,52 @@ fn receive(
 struct Touched(HashSet<IVec3>);
 
 /// Puts the server's state of the player on the local player: what it
-/// carries, its game mode, and its hotbar if the server changed it.
+/// carries, its game mode, and its hotbar and slot in hand, unless the
+/// client has changed those since.
 fn apply_state(
     commands: &mut Commands,
     entity: Entity,
     state: PlayerState,
     hotbar: Option<Mut<Hotbar>>,
     active: Option<Mut<ActiveSlot>>,
-    hotbar_changed: bool,
+    mining: Option<Mut<Mining>>,
+    joined: &mut Joined,
 ) {
     let PlayerState {
         inventory,
         hotbar: new_hotbar,
         active: new_active,
+        hand,
         game_mode,
     } = state;
     commands.entity(entity).insert((inventory, game_mode));
     match (hotbar, active) {
-        // Taken quietly: it's the server's change, not the client's to
-        // send back.
         (Some(mut hotbar), Some(mut active)) => {
-            if hotbar_changed {
-                *hotbar.bypass_change_detection() = new_hotbar;
-                *active.bypass_change_detection() = new_active;
+            // Its newest change is on its way, or about to be sent.
+            let unsent = (joined.hand.as_ref())
+                .is_some_and(|(known, slot)| (known, slot) != (&*hotbar, &*active));
+            if hand != joined.changes || unsent {
+                return;
             }
+            // The server switched tools as it landed a hit: the hand
+            // swings with it.
+            if let Some(mut mining) = mining
+                && mining.holding
+                && joined.hand.is_some()
+                && *active != new_active
+            {
+                mining.wait = 0.0;
+            }
+            hotbar.set_if_neq(new_hotbar.clone());
+            active.set_if_neq(new_active);
         }
         _ => {
-            commands.entity(entity).insert((new_hotbar, new_active));
+            commands
+                .entity(entity)
+                .insert((new_hotbar.clone(), new_active));
         }
     }
+    joined.hand = Some((new_hotbar, new_active));
 }
 
 /// Marks the chunks around those that arrived or went as awaiting their
@@ -337,7 +366,7 @@ fn update_awaiting(mut commands: Commands, map: Res<ChunkMap>, touched: Option<R
 /// its hotbar when they change.
 fn send_intents(
     mut connection: Option<ResMut<ServerConnection>>,
-    joined: Res<Joined>,
+    mut joined: ResMut<Joined>,
     mut edits: Option<ResMut<crate::edit_prediction::PredictedEdits>>,
     prediction: Option<Res<crate::prediction::Prediction>>,
     mut player: Query<
@@ -345,15 +374,14 @@ fn send_intents(
             &mut UseAction,
             &HoldingUse,
             Option<Ref<Mining>>,
-            Option<Ref<Hotbar>>,
-            Option<Ref<ActiveSlot>>,
+            Option<(&Hotbar, &ActiveSlot)>,
         ),
         With<LocalPlayer>,
     >,
     mut last_holding: Local<bool>,
     mut last_holding_use: Local<bool>,
 ) {
-    let (Some(connection), Ok((mut action, holding_use, mining, hotbar, active))) =
+    let (Some(connection), Ok((mut action, holding_use, mining, hand))) =
         (&mut connection, player.single_mut())
     else {
         return;
@@ -375,14 +403,17 @@ fn send_intents(
         *last_holding_use = holding_use.0;
         connection.0.send(ClientMessage::HoldingUse(holding_use.0));
     }
-    // The client's own once it's joined: changes it made go to the server.
-    if joined.0 {
-        if let Some(hotbar) = hotbar.filter(|hotbar| hotbar.is_changed()) {
-            connection.0.send(ClientMessage::Hotbar((*hotbar).clone()));
-        }
-        if let Some(active) = active.filter(|active| active.is_changed()) {
-            connection.0.send(ClientMessage::ActiveSlot(*active));
-        }
+    // Once it's joined, changes the client made go to the server.
+    if let (Some(known), Some((hotbar, active))) = (&joined.hand, hand)
+        && (&known.0, &known.1) != (hotbar, active)
+    {
+        joined.hand = Some((hotbar.clone(), *active));
+        joined.changes += 1;
+        connection.0.send(ClientMessage::Hand {
+            hotbar: hotbar.clone(),
+            active: *active,
+            change: joined.changes,
+        });
     }
 }
 
@@ -493,7 +524,7 @@ mod tests {
         assert!(under(&app, IVec3::ZERO));
     }
 
-    fn state(hotbar: Hotbar, active: usize, game_mode: GameMode) -> ServerMessage {
+    fn state(hotbar: Hotbar, active: usize, hand: u32, game_mode: GameMode) -> ServerMessage {
         let mut inventory = Inventory::new();
         let stone = fixture().default_item("fixture:stone").unwrap();
         inventory.add(fixture(), ItemStack::new(stone, 3));
@@ -501,6 +532,7 @@ mod tests {
             inventory,
             hotbar,
             active: ActiveSlot(active),
+            hand,
             game_mode,
         })
     }
@@ -513,54 +545,61 @@ mod tests {
             .clone()
     }
 
-    /// The player's state goes on the local player. Its hotbar and slot in
-    /// hand are the client's own once it has them: a state that only
-    /// echoes what the server had leaves the client's change alone, and
-    /// one in which the server changed them takes over.
+    /// The player's state goes on the local player. A hotbar and slot from
+    /// before the client's own newest change leave that be; any other is
+    /// taken, even if it's what the server last sent (it switched back
+    /// from what the client picked), and isn't sent back.
     #[test]
     fn the_players_state_is_applied() {
         let (mut app, mut server) = client();
         let item = |id: &str| -> Option<ItemState> { fixture().default_item(id) };
         let mut hotbar = Hotbar::default();
         hotbar.assign(0, item("fixture:stone"));
-        server.send(state(hotbar.clone(), 0, GameMode::Survival));
+        server.send(state(hotbar.clone(), 0, 0, GameMode::Survival));
         app.update();
         let stone = item("fixture:stone").unwrap();
         assert_eq!(local::<Inventory>(&mut app).count(stone), 3);
         assert_eq!(local::<GameMode>(&mut app), GameMode::Survival);
         assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(0));
 
-        // The client picks slot 3; the server's next state hasn't seen it.
-        app.world_mut()
-            .query_filtered::<&mut ActiveSlot, With<LocalPlayer>>()
-            .single_mut(app.world_mut())
-            .unwrap()
-            .0 = 3;
-        server.send(state(hotbar.clone(), 0, GameMode::Creative));
-        app.update();
-        assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(3));
+        // The client picks slot 3; the server's next states haven't seen
+        // it, the first arriving before it's even sent.
+        let pick = |app: &mut App, slot| {
+            app.world_mut()
+                .query_filtered::<&mut ActiveSlot, With<LocalPlayer>>()
+                .single_mut(app.world_mut())
+                .unwrap()
+                .0 = slot;
+        };
+        pick(&mut app, 3);
+        for _ in 0..2 {
+            server.send(state(hotbar.clone(), 0, 0, GameMode::Creative));
+            app.update();
+            assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(3));
+        }
         assert_eq!(local::<GameMode>(&mut app), GameMode::Creative);
-        assert!(
-            server
-                .receive()
-                .contains(&ClientMessage::ActiveSlot(ActiveSlot(3)))
-        );
+        let hands = |server: &mut ServerLink| -> Vec<_> {
+            (server.receive().into_iter())
+                .filter_map(|message| match message {
+                    ClientMessage::Hand { active, change, .. } => Some((active.0, change)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(hands(&mut server), [(3, 1)]);
 
-        // The server moves it (a command): that's the slot now, and the
-        // client doesn't send it back as its own.
-        server.receive();
-        server.send(state(hotbar, 5, GameMode::Creative));
-        app.update();
-        assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(5));
-        app.update();
-        let echoes = server.receive();
-        assert!(
-            !echoes.iter().any(|message| matches!(
-                message,
-                ClientMessage::ActiveSlot(_) | ClientMessage::Hotbar(_)
-            )),
-            "{echoes:?}"
-        );
+        // The server moves it: that's the slot now, and the client doesn't
+        // send it back as its own. Again after each pick of another.
+        for change in 1..=2 {
+            server.send(state(hotbar.clone(), 5, change, GameMode::Creative));
+            app.update();
+            assert_eq!(local::<ActiveSlot>(&mut app), ActiveSlot(5));
+            app.update();
+            assert_eq!(hands(&mut server), []);
+            pick(&mut app, 3);
+            app.update();
+            assert_eq!(hands(&mut server), [(3, change + 1)]);
+        }
     }
 
     /// The client is settled only once the server says it's settled
@@ -597,7 +636,7 @@ mod tests {
         let (client, mut server) = link();
         app.insert_resource(ServerConnection(client));
         app.update();
-        server.send(state(Hotbar::default(), 2, GameMode::Survival));
+        server.send(state(Hotbar::default(), 2, 0, GameMode::Survival));
         app.update();
         app.world_mut()
             .resource_mut::<NextState<GameState>>()

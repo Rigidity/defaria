@@ -64,10 +64,17 @@ pub enum ClientMessage {
     /// Whether the player holds the use button
     /// ([`HoldingUse`](crate::use_action::HoldingUse)).
     HoldingUse(bool),
-    /// The player's hotbar slots.
-    Hotbar(Hotbar),
-    /// The hotbar slot in hand.
-    ActiveSlot(ActiveSlot),
+    /// Whether mining switches the player to a tool that works (their
+    /// `switch_tools` setting): as it joins, and when it changes.
+    SwitchTools(bool),
+    /// The player changed its hotbar slots or the one in hand to these:
+    /// its `change`th such change, counted from 1, which
+    /// [`PlayerState::hand`] answers.
+    Hand {
+        hotbar: Hotbar,
+        active: ActiveSlot,
+        change: u32,
+    },
     /// Switch between creative and survival.
     ToggleGameMode,
     /// Move items between the player and the creative catalog, or between
@@ -391,6 +398,11 @@ pub struct PlayerState {
     pub inventory: Inventory,
     pub hotbar: Hotbar,
     pub active: ActiveSlot,
+    /// The last of the client's own changes to those
+    /// ([`ClientMessage::Hand`]) the server had taken. The client leaves
+    /// alone a state from before its newest one, which would undo it; any
+    /// other is what it has now.
+    pub hand: u32,
     pub game_mode: GameMode,
 }
 
@@ -883,6 +895,7 @@ mod tests {
                 inventory,
                 hotbar: Hotbar::default(),
                 active: ActiveSlot(4),
+                hand: 3,
                 game_mode: GameMode::Survival,
             }),
             ServerMessage::Damage {
@@ -977,6 +990,12 @@ mod tests {
             ClientMessage::Respawn,
             ClientMessage::Paused(true),
             ClientMessage::DistantLand(3),
+            ClientMessage::SwitchTools(false),
+            ClientMessage::Hand {
+                hotbar: Hotbar::default(),
+                active: ActiveSlot(2),
+                change: 7,
+            },
             ClientMessage::Script(ScriptMessage {
                 value: None,
                 ..script_message()

@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use defaria_core::effect::{BlockEffect, BlockEffectKind};
 use defaria_core::mining::{
     Aimed, Blocked, FULL_DAMAGE, HitBlocked, Mining, MiningSystems, aim, damage_share, hit_rule,
-    hit_wear, interval, mend,
+    hit_wear, interval, mend, tool_slot,
 };
 
 use crate::{
@@ -33,6 +33,7 @@ pub struct MiningPlugin;
 impl Plugin for MiningPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Mining>()
+            .register_type::<SwitchTools>()
             .init_resource::<DropRng>()
             .init_resource::<IncomingHits>()
             .add_message::<BlockMined>()
@@ -107,12 +108,30 @@ pub struct IncomingHits(pub Vec<IncomingHit>);
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HitFilter;
 
+/// Whether a player's hits switch them to a tool that works
+/// ([`tool_slot`]): their client's `switch_tools` setting.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct SwitchTools(pub bool);
+
+impl Default for SwitchTools {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 fn give_the_player_mining(add: On<Add<Player>>, mut commands: Commands) {
-    commands.entity(add.entity).insert(Mining::default());
+    commands
+        .entity(add.entity)
+        .insert(Mining::default())
+        .insert_if_new(SwitchTools::default());
 }
 
 /// Aims a hit at the block under the crosshair of each player whose next
-/// one may land.
+/// one may land, first putting a tool that works in their hand if theirs
+/// doesn't. The server does that, not the client, so that hit is judged by
+/// the item it's made with, and the client is told
+/// (`server::send_player_state`).
 fn strike(
     time: Res<Time>,
     content: Res<Content>,
@@ -121,42 +140,51 @@ fn strike(
         Eyes,
         &mut Mining,
         Option<(&Inventory, &GameMode)>,
-        Option<(&Hotbar, &ActiveSlot)>,
+        Option<(&Hotbar, &mut ActiveSlot)>,
+        Option<&SwitchTools>,
     )>,
     voxels: Voxels,
     mut hits: ResMut<IncomingHits>,
 ) {
     hits.0.clear();
-    for (player, eyes, mut mining, carrier, hand) in &mut miners {
+    for (player, eyes, mut mining, carrier, mut hand, switches) in &mut miners {
         let mut now = *mining;
         // A miner with no game mode (some tests' bare players) mines by
         // survival's rules, giving nothing.
         let creative = carrier.is_some_and(|(_, mode)| mode.is_creative());
         if now.strikes(time.delta_secs(), creative) {
-            let item = hand.and_then(|(hotbar, &active)| match carrier {
-                Some((inventory, &mode)) => held_item(hotbar, active, Some(inventory), mode),
-                None => hotbar.item(active),
+            let aimed = aim(&content, &eyes.transform(), &voxels);
+            if let (Some(aimed), Some((hotbar, active)), Some((inventory, _))) =
+                (aimed, &mut hand, carrier)
+                && !creative
+                && switches.is_some_and(|switches| switches.0)
+                && let Some(slot) = tool_slot(&content, aimed.state, hotbar, **active, inventory)
+            {
+                **active = slot;
+            }
+            let item = hand.and_then(|(hotbar, active)| match carrier {
+                Some((inventory, &mode)) => held_item(hotbar, *active, Some(inventory), mode),
+                None => hotbar.item(*active),
             });
             let seconds = interval(&content, item, creative);
-            let hit =
-                aim(&content, &eyes.transform(), &voxels).map(|Aimed { pos, part, state }| {
-                    let rule = match creative && !content.is_grave(state) {
-                        true => Ok(f32::INFINITY),
-                        false => hit_rule(&content, state, item),
-                    };
-                    IncomingHit {
-                        player,
-                        pos,
-                        part,
-                        state,
-                        item,
-                        damage: rule.unwrap_or(0.0),
-                        wear: hit_wear(&content, state, item),
-                        blocked: rule.err(),
-                        seconds,
-                        creative,
-                    }
-                });
+            let hit = aimed.map(|Aimed { pos, part, state }| {
+                let rule = match creative && !content.is_grave(state) {
+                    true => Ok(f32::INFINITY),
+                    false => hit_rule(&content, state, item),
+                };
+                IncomingHit {
+                    player,
+                    pos,
+                    part,
+                    state,
+                    item,
+                    damage: rule.unwrap_or(0.0),
+                    wear: hit_wear(&content, state, item),
+                    blocked: rule.err(),
+                    seconds,
+                    creative,
+                }
+            });
             hits.0.extend(hit);
             // A swing at nothing takes as long as one that hits, as the
             // player sees their hand do.

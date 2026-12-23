@@ -442,8 +442,8 @@ player), until it's fixed.
 ```
 
 `settings.json5`: the player's settings, read as the game starts and
-written whenever they change (the pause menu's volume, music and
-distant land, and the Controls screen's bindings). Left out, a
+written whenever they change (the pause menu's volume, music, distant
+land and tool switching, and the Controls screen's bindings). Left out, a
 setting is its default; a file that doesn't parse is reported, and the
 defaults are used (and written over it at the next change). It has no
 format version: settings are added with defaults.
@@ -459,6 +459,8 @@ format version: settings are added with defaults.
   simulation_distance: 8,  // chunks out the world runs (fluid, machines,
                            // random ticks), 2 to 32 and at most the render
                            // distance, in single player; past it, frozen
+  switch_tools: true, // mining what the item in hand can't damage switches
+                      // to the first item in the hotbar that can
   bindings: {              // the actions rebound; the rest are the defaults
     jump: "KeyV",          // a KeyCode name (either side's Shift, Ctrl, Alt
     use: "MouseMiddle",    // or Super is the Left one), MouseLeft, MouseRight,

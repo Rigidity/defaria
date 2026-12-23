@@ -36,6 +36,9 @@ pub struct Settings {
     /// sideways ([`SIMULATION_DISTANCES`]): fluid flows and machines run
     /// only so near the player. At most the render distance.
     pub simulation_distance: i32,
+    /// Whether mining a block that what's in hand can't damage switches to
+    /// the first item in the hotbar that can (see [`crate::mining`]).
+    pub switch_tools: bool,
     /// The keys and buttons the player has rebound (see [`bindings`]):
     /// only those, the rest are the defaults.
     pub bindings: Bindings,
@@ -54,6 +57,7 @@ impl Default for Settings {
             distant_land: 0,
             render_distance: crate::streaming::StreamingSettings::default().surface,
             simulation_distance: crate::streaming::StreamingSettings::default().simulation,
+            switch_tools: true,
             bindings: Bindings::default(),
         }
     }
@@ -146,6 +150,7 @@ impl Settings {
             volume: level(self.volume, defaults.volume),
             music: level(self.music, defaults.music),
             distant_land: self.distant_land.min(crate::far::MAX_LEVELS),
+            switch_tools: self.switch_tools,
             render_distance,
             simulation_distance: self
                 .simulation_distance
@@ -172,6 +177,7 @@ mod tests {
             volume: 0.25,
             music: 0.1,
             distant_land: 2,
+            switch_tools: false,
             render_distance: 12,
             simulation_distance: 4,
             bindings: Bindings::default(),

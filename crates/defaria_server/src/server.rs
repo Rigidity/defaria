@@ -19,6 +19,7 @@ use bevy::{platform::collections::HashSet, prelude::*};
 
 use crate::{
     block_entity::BlockEntities,
+    mining::SwitchTools,
     streaming::{ChunkLoader, ChunkUnloaded, Chunks, loader_chunk},
 };
 use defaria_core::{
@@ -158,6 +159,9 @@ pub struct Connection {
     sent: HashSet<IVec3>,
     /// The player's state as last sent.
     state: Option<PlayerState>,
+    /// The last of the client's changes to its hotbar and slot taken
+    /// ([`PlayerState::hand`]).
+    pub(crate) hand: u32,
     /// The machine whose screen the client has open, and what it was last
     /// sent of it.
     machine: Option<(IVec3, MachineContents)>,
@@ -199,6 +203,7 @@ impl Connection {
             inbox: Vec::new(),
             sent: HashSet::new(),
             state: None,
+            hand: 0,
             machine: None,
             settled: None,
             loaded: None,
@@ -270,7 +275,7 @@ impl Connection {
 /// saying so, or a second copy), takes over: the old connection goes,
 /// saving them first. Of several connections with one id at once, the
 /// last takes over; the others are closed.
-fn accept(
+pub(crate) fn accept(
     mut commands: Commands,
     mut incoming: ResMut<Incoming>,
     playing: Query<(Entity, &PlayerId), With<Connection>>,
@@ -316,7 +321,7 @@ fn accept(
 }
 
 /// Takes what each client sent; a client that's gone leaves.
-fn receive(
+pub(crate) fn receive(
     mut commands: Commands,
     mut connections: Query<(Entity, &mut Connection, Option<&Name>)>,
 ) {
@@ -335,16 +340,26 @@ fn receive(
 /// the slot in hand, the game mode. (Its uses are [`take_uses`]'.)
 fn apply_intents(
     mut players: Query<(
-        &Connection,
+        &mut Connection,
         Option<&mut Mining>,
+        Option<&mut SwitchTools>,
         Option<&mut HoldingUse>,
         Option<&mut Hotbar>,
         Option<&mut ActiveSlot>,
         Option<&mut GameMode>,
     )>,
 ) {
-    for (connection, mut mining, mut holding_use, mut hotbar, mut active, mut mode) in &mut players
+    for (
+        mut connection,
+        mut mining,
+        mut switches,
+        mut holding_use,
+        mut hotbar,
+        mut active,
+        mut mode,
+    ) in &mut players
     {
+        let mut hand = connection.hand;
         for message in &connection.inbox {
             match message {
                 ClientMessage::Mining(holding) => {
@@ -359,15 +374,23 @@ fn apply_intents(
                         holding_use.set_if_neq(HoldingUse(*holding));
                     }
                 }
-                ClientMessage::Hotbar(new) => {
-                    if let Some(hotbar) = &mut hotbar {
-                        hotbar.set_if_neq(new.clone());
+                ClientMessage::SwitchTools(on) => {
+                    if let Some(switches) = &mut switches {
+                        switches.set_if_neq(SwitchTools(*on));
                     }
                 }
-                ClientMessage::ActiveSlot(new) => {
-                    if let Some(active) = &mut active {
-                        active.set_if_neq(*new);
+                ClientMessage::Hand {
+                    hotbar: slots,
+                    active: slot,
+                    change,
+                } => {
+                    if let Some(hotbar) = &mut hotbar {
+                        hotbar.set_if_neq(slots.clone());
                     }
+                    if let Some(active) = &mut active {
+                        active.set_if_neq(*slot);
+                    }
+                    hand = *change;
                 }
                 ClientMessage::ToggleGameMode => {
                     if let Some(mode) = &mut mode {
@@ -380,6 +403,9 @@ fn apply_intents(
                 }
                 _ => {}
             }
+        }
+        if connection.hand != hand {
+            connection.hand = hand;
         }
     }
 }
@@ -795,7 +821,8 @@ fn send_damage(
     }
 }
 
-/// Sends each client its player's state when it changes.
+/// Sends each client its player's state when it changes, or to say it has
+/// taken the client's change.
 fn send_player_state(
     mut players: Query<(
         &mut Connection,
@@ -810,13 +837,16 @@ fn send_player_state(
             || hotbar.is_changed()
             || active.is_changed()
             || game_mode.is_changed();
-        if !changed && connection.state.is_some() {
+        let answered =
+            (connection.state.as_ref()).is_some_and(|state| state.hand == connection.hand);
+        if !changed && answered {
             continue;
         }
         let state = PlayerState {
             inventory: (*inventory).clone(),
             hotbar: (*hotbar).clone(),
             active: *active,
+            hand: connection.hand,
             game_mode: *game_mode,
         };
         if connection.state.as_ref() != Some(&state) {

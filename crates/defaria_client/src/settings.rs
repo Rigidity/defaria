@@ -21,6 +21,7 @@ impl Plugin for SettingsPlugin {
         app.register_type::<VolumeLabel>()
             .register_type::<MusicLabel>()
             .register_type::<DistantLandLabel>()
+            .register_type::<SwitchToolsButton>()
             .register_type::<PlayerSettings>()
             .init_resource::<PlayerSettings>()
             .add_systems(PreStartup, load_settings)
@@ -31,6 +32,7 @@ impl Plugin for SettingsPlugin {
                     show_the_volume,
                     show_the_music,
                     show_distant_land,
+                    show_switch_tools,
                 )
                     .run_if(resource_changed::<PlayerSettings>),
             );
@@ -56,6 +58,11 @@ pub struct MusicLabel;
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct DistantLandLabel;
+
+/// The button showing whether mining switches tools.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct SwitchToolsButton;
 
 fn load_settings(folder: Option<Res<DataFolder>>, mut settings: ResMut<PlayerSettings>) {
     let Some(folder) = folder else {
@@ -144,6 +151,30 @@ pub fn distant_land_text(levels: u8) -> String {
     }
 }
 
+/// A button showing whether mining switches to a tool that works, which
+/// turns it on and off, for a menu.
+pub fn switch_tools_button(panel: &mut ChildSpawnerCommands, theme: &UiTheme, on: bool) {
+    panel
+        .spawn((
+            Name::new("Auto-switch tools"),
+            SwitchToolsButton,
+            button(theme, switch_tools_text(on)),
+        ))
+        .observe(
+            |click: On<PointerClick>, mut settings: ResMut<PlayerSettings>| {
+                if click.button == PointerButton::Primary {
+                    settings.0.switch_tools = !settings.0.switch_tools;
+                }
+            },
+        );
+}
+
+/// Whether mining switches tools as the pause menu shows it:
+/// `Auto-switch tools: on`.
+pub fn switch_tools_text(on: bool) -> String {
+    format!("Auto-switch tools: {}", if on { "on" } else { "off" })
+}
+
 /// A row of a setting: its `label` between a button named `names[0]`
 /// that steps it down (`step(settings, -1)`) and one named `names[1]`
 /// that steps it up (`step(settings, 1)`), on the left button.
@@ -206,6 +237,18 @@ fn show_distant_land(
     }
 }
 
+fn show_switch_tools(
+    settings: Res<PlayerSettings>,
+    buttons: Query<&Children, With<SwitchToolsButton>>,
+    mut labels: Query<&mut Text>,
+) {
+    for children in &buttons {
+        if let Ok(mut text) = labels.get_mut(children[0]) {
+            text.0 = switch_tools_text(settings.0.switch_tools);
+        }
+    }
+}
+
 fn show_the_volume(settings: Res<PlayerSettings>, mut labels: Query<&mut Text, With<VolumeLabel>>) {
     for mut text in &mut labels {
         text.0 = volume_text(settings.0.volume);
@@ -248,6 +291,7 @@ mod tests {
                 volume_row(panel, &UiTheme::default(), 0.8);
                 music_row(panel, &UiTheme::default(), 0.5);
                 distant_land_row(panel, &UiTheme::default(), 0);
+                switch_tools_button(panel, &UiTheme::default(), true);
             });
         app.update();
         let named = |app: &mut App, name: &str| {
@@ -323,6 +367,16 @@ mod tests {
         assert_eq!(music(&app), 0.0);
         let mut label = app.world_mut().query_filtered::<&Text, With<MusicLabel>>();
         assert_eq!(label.single(app.world()).unwrap().0, "Music off");
+
+        // Switching tools, off and on.
+        let button = named(&mut app, "Auto-switch tools");
+        for on in [false, true] {
+            click(&mut app, button, PointerButton::Primary);
+            assert_eq!(app.world().resource::<PlayerSettings>().0.switch_tools, on);
+            let label = app.world().get::<Children>(button).unwrap()[0];
+            let text = &app.world().get::<Text>(label).unwrap().0;
+            assert_eq!(*text, switch_tools_text(on));
+        }
     }
 
     /// Starting without a settings file writes none: only a change does.

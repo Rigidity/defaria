@@ -22,7 +22,7 @@ use crate::{
     input::actions::Actions,
     net::ToServer,
     session::GameState,
-    settings::{PlayerSettings, distant_land_row, music_row, volume_row},
+    settings::{PlayerSettings, distant_land_row, music_row, switch_tools_button, volume_row},
     ui::{UiScreen, UiTheme, button, playing, screen::CloseOnEscapeSystems, typing},
 };
 
@@ -154,6 +154,7 @@ pub fn spawn_pause_menu(
                 volume_row(panel, theme, settings.volume);
                 music_row(panel, theme, settings.music);
                 distant_land_row(panel, theme, settings.distant_land);
+                switch_tools_button(panel, theme, settings.switch_tools);
                 panel
                     .spawn((Name::new("Controls"), button(theme, "Controls")))
                     .observe(open_controls);
