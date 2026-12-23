@@ -992,7 +992,7 @@ fn send_particles(
 /// Sends each client a frame's things seen or heard, each given with where
 /// it is and which of its kind it is: those in the chunks it has, one of
 /// a kind per voxel, and at most [`SHOWN_PER_FRAME`], the nearest its
-/// player first (so its own, a tool breaking, are never crowded out).
+/// player first (so its tool breaking comes before what's farther off).
 fn send_nearest<T: Copy>(
     things: impl Iterator<Item = (Vec3, u32, T)>,
     mut connections: Query<(&mut Connection, Option<&Body>)>,
