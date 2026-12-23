@@ -1089,12 +1089,13 @@ fn a_drill_is_faster_hot_and_wears_the_same() {
     }
     // Over the top.
     let mut clanks = 0;
+    let overheat = fixture().game_sound(GameSound::Overheat).unwrap();
     for _ in 0..FPS {
         set(&mut app, STONE, stone);
         run(&mut app, 1, true);
         clanks += (app.world().resource::<Messages<SoundAt>>())
             .iter_current_update_messages()
-            .filter(|sound| sound.sound == GameSound::Overheat)
+            .filter(|sound| sound.sound == overheat)
             .count();
     }
     // (Heard as the frame's sent, with the server's own systems: see

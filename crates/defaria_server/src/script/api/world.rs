@@ -32,7 +32,7 @@ use defaria_core::identity::PlayerId;
 use defaria_core::{
     content::{BlockState, Content},
     day::WorldTime,
-    effect::{BlockEffect, BlockEffectKind},
+    effect::{BlockEffect, BlockEffectKind, ParticlesAt, SoundAt},
     light::{ChunkLight, Light},
     machine::{EnergyBuffer, MachineActive, Slots, Tanks},
     mining::FULL_DAMAGE,
@@ -85,6 +85,8 @@ pub struct ScriptWorld<'w, 's> {
     /// What breaks blocks rolls their drops from, as mining does.
     drop_rng: ResMut<'w, DropRng>,
     effects: MessageWriter<'w, BlockEffect>,
+    sounds: MessageWriter<'w, SoundAt>,
+    particles: MessageWriter<'w, ParticlesAt>,
     commands: Commands<'w, 's>,
     /// The players playing: their `data`, inventories and the rest.
     pub players: ScriptPlayers<'w, 's>,
@@ -152,6 +154,8 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             storage,
             drop_rng,
             effects,
+            sounds,
+            particles,
             commands,
             players,
         } = self;
@@ -172,6 +176,8 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             storage: storage.as_deref_mut(),
             drop_rng: &mut drop_rng.0,
             effects,
+            sounds,
+            particles,
             commands,
             players,
             origin,
@@ -179,6 +185,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             generate: 0,
             features: 0,
             drops: 0,
+            shown: 0,
         }))
     }
 
@@ -313,6 +320,8 @@ pub(super) struct Call<'a, 'w, 's> {
     storage: Option<&'a mut ScriptStorage>,
     drop_rng: &'a mut u64,
     effects: &'a mut MessageWriter<'w, BlockEffect>,
+    sounds: &'a mut MessageWriter<'w, SoundAt>,
+    particles: &'a mut MessageWriter<'w, ParticlesAt>,
     commands: &'a mut Commands<'w, 's>,
     players: &'a mut ScriptPlayers<'w, 's>,
     pub(super) origin: Option<IVec3>,
@@ -326,6 +335,8 @@ pub(super) struct Call<'a, 'w, 's> {
     /// How many times it has dropped items (`world.drop`) or broken a
     /// block (`block:destroy`).
     drops: u32,
+    /// How many sounds it has played and particle effects it has shown.
+    shown: u32,
 }
 
 impl Call<'_, '_, '_> {
@@ -343,6 +354,10 @@ impl Call<'_, '_, '_> {
                 return Ok(Value::Integer(self.place_feature(lua, &id, pos)? as i64));
             }
             Op::Drop => return Ok(Value::Boolean(self.drop(lua, pos, args)?)),
+            Op::PlaySound | Op::ShowParticles => {
+                self.show(lua, op, args)?;
+                return Ok(Value::Nil);
+            }
             Op::Player => {
                 let what = args
                     .get(1)
@@ -626,10 +641,7 @@ impl Call<'_, '_, '_> {
     /// where the world isn't loaded, nor none of it.
     fn drop(&mut self, lua: &Lua, voxel: IVec3, args: MultiValue) -> mlua::Result<bool> {
         let mut args = args.into_iter();
-        let at = match args.next() {
-            Some(Value::Vector(at)) => Vec3::new(at.x(), at.y(), at.z()),
-            _ => unreachable!("`world.drop` sends a place"),
-        };
+        let at = place(args.next());
         let id = args.next().unwrap_or(Value::Nil);
         let count = match args.next().unwrap_or(Value::Nil) {
             Value::Nil => Value::Integer(1),
@@ -645,6 +657,32 @@ impl Call<'_, '_, '_> {
         }
         drop_item(self.commands, stack, at.as_dvec3(), default());
         Ok(true)
+    }
+
+    /// `world.play_sound(id, at)` and `world.show_particles(id, at)`: heard
+    /// or seen at `at` by the players who have the world there.
+    fn show(&mut self, lua: &Lua, op: Op, args: MultiValue) -> mlua::Result<()> {
+        let mut args = args.into_iter();
+        let at = place(args.next());
+        let id: String = lua.unpack(args.next().unwrap_or(Value::Nil))?;
+        let content = self.content;
+        let missing = |what| mlua::Error::runtime(format!("there's no {what} `{id}`"));
+        if self.shown >= MAX_SHOWN {
+            return Err(mlua::Error::runtime(format!(
+                "`world.play_sound` and `world.show_particles` run at most {MAX_SHOWN} times \
+                 a call"
+            )));
+        }
+        self.shown += 1;
+        if op == Op::PlaySound {
+            let sound = content.sound(&id).ok_or_else(|| missing("sound"))?;
+            self.sounds.write(SoundAt { at, sound });
+        } else {
+            let effect =
+                (content.particle_effect(&id)).ok_or_else(|| missing("particle effect"))?;
+            self.particles.write(ParticlesAt { at, effect });
+        }
+        Ok(())
     }
 
     /// `block:destroy({ drops = true }?)`: breaks the block at `pos` (both
@@ -871,6 +909,14 @@ impl Call<'_, '_, '_> {
     }
 }
 
+/// The place `world.drop` and the like send first of their arguments.
+fn place(arg: Option<Value>) -> Vec3 {
+    match arg {
+        Some(Value::Vector(at)) => Vec3::new(at.x(), at.y(), at.z()),
+        _ => unreachable!("the `world` global sends a place"),
+    }
+}
+
 /// Keeps `entries` as `mod_id`'s, where it changed; an empty table is no
 /// entry.
 fn keep(
@@ -892,6 +938,10 @@ pub const MAX_FEATURES: u32 = 4;
 /// The most times one call may drop items (`world.drop`) or break a block
 /// (`block:destroy`), between them: what's dropped is an entity each.
 pub const MAX_DROPS: u32 = 16;
+
+/// The most sounds and particle effects one call may play and show,
+/// between them: each is a message to every client near it.
+pub const MAX_SHOWN: u32 = 16;
 
 /// How far from a hook's block it may place a feature, on each axis.
 pub const MAX_FEATURE_REACH: i32 = 16;

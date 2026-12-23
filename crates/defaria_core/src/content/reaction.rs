@@ -23,7 +23,7 @@ pub struct Reaction {
     pub uses: u16,
     /// The particle effect shown where they meet, as an index into
     /// [`Content::particles`].
-    pub particles: Option<usize>,
+    pub particles: Option<u32>,
 }
 
 /// Bakes a reaction from mod `namespace`.
@@ -70,9 +70,7 @@ pub fn bake_reaction(
             let id = qualify(reference, namespace)?;
             Some(
                 content
-                    .particle_index
-                    .get(&id)
-                    .copied()
+                    .particle_effect(&id)
                     .ok_or_else(|| format!("`particles`: no particle effect `{id}`"))?,
             )
         }

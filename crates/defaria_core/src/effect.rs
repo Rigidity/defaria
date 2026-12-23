@@ -1,13 +1,13 @@
 //! Things the server shows clients happening at a place, which change
-//! nothing but how the world looks (and later sounds): a block broken, a
-//! block placed, a mod's particle effect (a reaction's steam). The server writes a [`BlockEffect`] where gameplay does
+//! nothing but how the world looks and sounds: a block broken, a block
+//! placed, a mod's particle effect (a reaction's steam), a sound. The server writes a [`BlockEffect`] where gameplay does
 //! the thing, and sends it to the clients that have its chunk
 //! ([`ServerMessage::BlockEffect`](crate::net::ServerMessage::BlockEffect));
 //! each client shows it (`defaria_client::particles`).
 
 use bevy::prelude::*;
 
-use crate::content::BlockState;
+use crate::content::{BlockState, Content, GameSound};
 
 /// Something that happened to a block, to be shown.
 #[derive(Message, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -34,8 +34,8 @@ pub enum BlockEffectKind {
 }
 
 /// A mod's particle effect ([`Content::particles`](crate::content::Content::particles))
-/// shown at a place: written where it happens (a reaction), and sent to
-/// the clients that have the chunk
+/// shown at a place: written where it happens (a reaction, a script's
+/// `world.show_particles`), and sent to the clients that have the chunk
 /// ([`ServerMessage::Particles`](crate::net::ServerMessage::Particles)).
 #[derive(Message, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ParticlesAt {
@@ -45,13 +45,23 @@ pub struct ParticlesAt {
     pub effect: u32,
 }
 
-/// A [`GameSound`](crate::content::GameSound) heard at a place: written
-/// where it happens on the server (an item picked up, a tool breaking)
-/// and sent to the clients that have the chunk
+/// A mod's sound ([`Content::sounds`]) heard at a place: written where it
+/// happens on the server (an item picked up, a tool breaking, a script's
+/// `world.play_sound`) and sent to the clients that have the chunk
 /// ([`ServerMessage::Sound`](crate::net::ServerMessage::Sound)), which
-/// play the sound that `plays` it.
+/// play it.
 #[derive(Message, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SoundAt {
     pub at: Vec3,
-    pub sound: crate::content::GameSound,
+    /// Which sound, by its index in `Content::sounds`.
+    pub sound: u32,
+}
+
+impl SoundAt {
+    /// The sound that `plays` the engine's own `event`, heard at `at`, if
+    /// any does.
+    pub fn game(content: &Content, event: GameSound, at: Vec3) -> Option<Self> {
+        let sound = content.game_sound(event)?;
+        Some(Self { at, sound })
+    }
 }

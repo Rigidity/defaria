@@ -935,12 +935,13 @@ relative path.
   materials' and blocks' `sounds`) where it happens: for each
   `BlockEffect` (broken, placed, mended, each hit of mining, `Hit`, and
   those that do nothing, `Blocked`),
-  every player's footsteps, the engine's events a sound `plays`
-  (`content::GameSound`: the server writes a `defaria_core::effect::SoundAt`
-  where an item's picked up or thrown, food's eaten or a tool breaks,
-  sent as `ServerMessage::Sound`; a button's click is the client's own).
-  Something new that should sound writes a `SoundAt` with a new
-  `GameSound`. It counts each in the `SoundLog`, which is
+  every player's footsteps, and each `defaria_core::effect::SoundAt` the
+  server writes (sent as `ServerMessage::Sound`): a script's
+  `world.play_sound`, and the engine's events a sound `plays`
+  (`content::GameSound`, through `SoundAt::game`: an item picked up or
+  thrown, food eaten, a tool breaking; a button's click is the client's
+  own). Something new that should sound writes a `SoundAt`, of a sound
+  mod data names or a new `GameSound`'s. It counts each in the `SoundLog`, which is
   all headless runs and tests get (no `AudioPlugin`; the `sounds`
   command prints it). `crates/defaria_client/src/music.rs` plays a
   planet's `music` (`content::Music`): a track whose `when` holds for

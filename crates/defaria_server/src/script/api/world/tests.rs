@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use defaria_core::{
     block_entity::Value as Plain,
     content::{BlockState, Content, load::order},
-    effect::{BlockEffect, BlockEffectKind},
+    effect::{BlockEffect, BlockEffectKind, ParticlesAt, SoundAt},
     mining::FULL_DAMAGE,
     physics::Body,
     script::{Caller, ScriptRuntime, ScriptSettings, Side, source::ScriptSources},
@@ -116,6 +116,21 @@ function on_use(block)
 end
 "#;
 
+/// Shows itself and is heard, then more than a call may.
+const CLANKER: &str = r#"
+function on_use(block)
+    world.play_sound("fixture:stone", block)
+    world.show_particles("fixture:steam", block.pos + vector.create(0.5, 1, 0.5))
+    local unknown = pcall(world.play_sound, "fixture:nope", block)
+    local unseen = pcall(world.show_particles, "fixture:nope", block)
+    local nowhere = pcall(world.play_sound, "fixture:stone", "here")
+    log.info(unknown, unseen, nowhere)
+    for i = 1, 13 do
+        world.play_sound("fixture:stone", block)
+    end
+end
+"#;
+
 /// Breaks a gravestone, which would lose what it holds.
 const ROBBER: &str = r#"
 function on_use(block)
@@ -166,6 +181,8 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ),
         ("blocks/breaker.json5", &block.replace("SCRIPT", "breaker")),
         ("scripts/breaker.luau", BREAKER),
+        ("blocks/clanker.json5", &block.replace("SCRIPT", "clanker")),
+        ("scripts/clanker.luau", CLANKER),
         ("blocks/robber.json5", &block.replace("SCRIPT", "robber")),
         ("scripts/robber.luau", ROBBER),
         ("scripts/planter.luau", PLANTER),
@@ -226,10 +243,19 @@ fn app() -> App {
 #[derive(Resource, Debug, Default)]
 struct Shown {
     effects: Vec<BlockEffect>,
+    sounds: Vec<SoundAt>,
+    particles: Vec<ParticlesAt>,
 }
 
-fn note_shown(mut shown: ResMut<Shown>, mut effects: MessageReader<BlockEffect>) {
+fn note_shown(
+    mut shown: ResMut<Shown>,
+    mut effects: MessageReader<BlockEffect>,
+    mut sounds: MessageReader<SoundAt>,
+    mut particles: MessageReader<ParticlesAt>,
+) {
     shown.effects.extend(effects.read());
+    shown.sounds.extend(sounds.read());
+    shown.particles.extend(particles.read());
 }
 
 const AT: IVec3 = IVec3::new(8, 4, 8);
@@ -621,4 +647,30 @@ fn a_gravestone_isnt_broken() {
     use_at(&mut app, "test:robber");
     assert!(disabled(&app));
     assert_eq!(get(&mut app, below), grave);
+}
+
+/// `world.play_sound` and `world.show_particles` are heard and seen where
+/// they're told, so many a call: here the last is one too many, those
+/// that name nothing counting too.
+#[test]
+fn scripts_play_sounds_and_show_particles() {
+    let mut app = app();
+    use_at(&mut app, "test:clanker");
+    assert!(disabled(&app), "the 17th is an error");
+    // (A failed hook keeps no `storage`: what it says is in the log.)
+    let logged: Vec<String> = (app.world().resource::<ScriptRuntime>().log_lines())
+        .into_iter()
+        .map(|line| line.message)
+        .collect();
+    assert_eq!(logged.last().map(String::as_str), Some("false false false"));
+    let middle = AT.as_vec3() + Vec3::splat(0.5);
+    let shown = app.world().resource::<Shown>();
+    let sound = content().sound("fixture:stone").unwrap();
+    assert_eq!(shown.sounds, vec![SoundAt { at: middle, sound }; 13]);
+    let [steam] = shown.particles[..] else {
+        panic!("{:?}", shown.particles)
+    };
+    assert_eq!(steam.at, middle + Vec3::Y * 0.5);
+    let effect = &content().particles[steam.effect as usize];
+    assert_eq!(effect.id, "fixture:steam");
 }

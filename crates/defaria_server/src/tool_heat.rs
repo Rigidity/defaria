@@ -76,16 +76,15 @@ fn heat_tools(
 
 /// A tool overheating is heard where its player is.
 fn sound_overheating(
+    content: Res<Content>,
     mut heated: MessageReader<ToolHeated>,
     players: Query<&Body>,
     mut sounds: MessageWriter<SoundAt>,
 ) {
     for heated in heated.read().filter(|heated| heated.overheated) {
         if let Ok(body) = players.get(heated.player) {
-            sounds.write(SoundAt {
-                at: body.position.as_vec3() + Vec3::Y,
-                sound: GameSound::Overheat,
-            });
+            let at = body.position.as_vec3() + Vec3::Y;
+            sounds.write_batch(SoundAt::game(&content, GameSound::Overheat, at));
         }
     }
 }

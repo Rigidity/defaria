@@ -72,6 +72,8 @@ pub enum Op {
     Find,
     Drop,
     Destroy,
+    PlaySound,
+    ShowParticles,
     // A machine's own handle's, in its own hooks, which only the server
     // makes (`defaria_server::script::api::machine`).
     Active,
@@ -93,7 +95,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 44] = [
+    const ALL: [Op; 46] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -122,6 +124,8 @@ impl Op {
         Op::Find,
         Op::Drop,
         Op::Destroy,
+        Op::PlaySound,
+        Op::ShowParticles,
         Op::Active,
         Op::SetActive,
         Op::Ports,
@@ -162,6 +166,8 @@ impl Op {
                     | Op::PlaceFeature
                     | Op::Drop
                     | Op::Destroy
+                    | Op::PlaySound
+                    | Op::ShowParticles
             )
     }
 
@@ -180,6 +186,8 @@ impl Op {
             Op::PlaceFeature => "world.place_feature",
             Op::Drop => "world.drop",
             Op::Destroy => "block:destroy",
+            Op::PlaySound => "world.play_sound",
+            Op::ShowParticles => "world.show_particles",
             _ => "a machine's handle",
         }
     }
@@ -726,6 +734,20 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
             },
         )?,
     )?;
+    for (name, op) in [
+        ("play_sound", Op::PlaySound),
+        ("show_particles", Op::ShowParticles),
+    ] {
+        table.raw_set(
+            name,
+            lua.create_function(move |lua, (id, at): (Value, Value)| {
+                let at = super::block::place(at)?;
+                let voxel = at.floor().as_ivec3();
+                let args = (mlua::Vector::new(at.x, at.y, at.z), id);
+                world_op(lua, current_serial(lua), op, voxel, args)
+            })?,
+        )?;
+    }
     table.raw_set(
         "find",
         lua.create_function(

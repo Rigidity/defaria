@@ -297,7 +297,7 @@ fn reaction_of(content: &Content, a: BlockState, b: BlockState) -> Option<flow::
         makes: reaction.makes,
         at_least: reaction.at_least,
         uses: reaction.uses,
-        particles: reaction.particles.map(|index| index as u32),
+        particles: reaction.particles,
     })
 }
 

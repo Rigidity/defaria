@@ -221,10 +221,8 @@ fn throw(
                 ..stack.clone()
             };
             drop_item(&mut commands, stack, body.position, velocity);
-            sounds.write(SoundAt {
-                at: body.position.as_vec3(),
-                sound: GameSound::Drop,
-            });
+            let at = body.position.as_vec3();
+            sounds.write_batch(SoundAt::game(&content, GameSound::Drop, at));
         }
     }
 }
@@ -337,10 +335,8 @@ fn pick_up(
             Some(left) => item.stack.count = left.count,
         }
         if item.stack.count < had {
-            sounds.write(SoundAt {
-                at: body.position.as_vec3(),
-                sound: GameSound::Pickup,
-            });
+            let at = body.position.as_vec3();
+            sounds.write_batch(SoundAt::game(&content, GameSound::Pickup, at));
         }
     }
 }
