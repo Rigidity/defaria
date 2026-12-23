@@ -75,7 +75,8 @@ pub struct MoveTuning {
     /// Sneaking multiplies walking speed by this.
     pub sneak: f64,
     /// Falling: how fast the fall gains speed from rest, in blocks a
-    /// second a second, and the speed it levels off at.
+    /// second a second, and the speed it levels off at. A planet's own
+    /// `gravity` multiplies the first (`Content::gravity`).
     pub gravity: f64,
     pub terminal_speed: f64,
     /// The jump's speed straight up. With the gravity above it peaks
@@ -140,7 +141,8 @@ pub struct SwimTuning {
     pub pose_eye_height: f64,
     /// Swimming up against a wall pushes up this fast while any of the
     /// body is in the fluid: enough to climb out onto a side a block
-    /// above the surface.
+    /// above the surface, where gravity is no more than a jump gets up a
+    /// block in.
     pub climb_out: f64,
 }
 

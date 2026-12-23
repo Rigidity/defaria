@@ -98,7 +98,7 @@ fn game_on_copied_mods(name: &str) -> (App, std::path::PathBuf) {
 }
 
 /// A copy of the test mods for test `name`, and a script that plays it.
-fn copied_mods(name: &str) -> (std::path::PathBuf, Script) {
+pub(super) fn copied_mods(name: &str) -> (std::path::PathBuf, Script) {
     let mods = temp_folder(&format!("{name}-mods")).join("mods");
     copy_folder(&assets_dir().join(TEST_MODS_DIR), &mods);
     let script = Script::parse(&format!("mods {}\nwait 1", mods.display())).unwrap();

@@ -1,5 +1,5 @@
 # What a block and an item say of mining, drops by the tool, falls, light
-# in hand and losing support, and the gravestone a planet names.
+# in hand and losing support, and the gravestone and gravity of a planet.
 # Run: cargo editor --headless scenarios/editor/rules.txt
 wait 3
 open defaria/blocks/glass.json5
@@ -56,6 +56,15 @@ screenshot target/scenarios/editor/rules/planet.png
 wait 1
 undo
 errors 0
+# Its gravity, within bounds.
+set .gravity 0.4
+errors 0
+set .gravity 9
+errors some
+undo
+errors 0
+save
+expect .gravity 0.4
 open defaria/blocks/gravestone.json5
 rename tombstone
 open defaria/planets/home.json5

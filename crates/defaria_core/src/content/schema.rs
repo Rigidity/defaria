@@ -1581,6 +1581,12 @@ pub struct PlanetDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "blocks"))]
     pub grave: Option<String>,
+    /// How hard players and dropped items are pulled down here, from 0.1 to
+    /// 4. At 0.5 a fall speeds up half as fast and hurts as one of half the
+    /// height, and a jump goes about twice as high; over 1.3, a jump no
+    /// longer gets up a block, nor a swimmer out onto one. Default 1.
+    #[serde(default)]
+    pub gravity: Option<f32>,
     pub sky: SkyDef,
     /// How it rains here. Left out, it never does.
     #[serde(default)]
@@ -2795,7 +2801,8 @@ pub struct HandDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FallDef {
-    /// The farthest they fall unhurt, in blocks.
+    /// The farthest they fall unhurt, in blocks, where the planet's
+    /// `gravity` is 1: a fall's height counts times that.
     pub safe: f64,
     /// Health a fall takes for each block, or part of one, past `safe`.
     pub damage: f32,

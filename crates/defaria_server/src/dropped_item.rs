@@ -61,7 +61,8 @@ pub const LIFETIME: f32 = 300.0;
 /// How far apart (between their middles) two stacks of a kind can be and
 /// merge.
 pub const MERGE_DISTANCE: f64 = 1.0;
-/// How fast one falls faster, in blocks a second each second.
+/// How fast one falls faster, in blocks a second each second, times the
+/// planet's gravity.
 const GRAVITY: f64 = 32.0;
 /// The fastest one falls, in blocks a second.
 const TERMINAL_SPEED: f64 = 60.0;
@@ -129,6 +130,7 @@ fn item_bundle(item: DroppedItem, at: DVec3, velocity: DVec3) -> impl Bundle {
 /// out of it.
 fn fall(
     time: Res<Time>,
+    content: Res<Content>,
     shapes: WorldShapes,
     mut items: Query<(&mut Body, &mut Transform), With<DroppedItem>>,
 ) {
@@ -136,6 +138,7 @@ fn fall(
     if dt <= 0.0 {
         return;
     }
+    let gravity = GRAVITY * content.gravity();
     for (mut body, mut transform) in &mut items {
         if collides(body.aabb(), &shapes) {
             let at = body.position;
@@ -144,7 +147,7 @@ fn fall(
             continue;
         }
         let mut velocity = body.velocity;
-        velocity.y = (velocity.y - GRAVITY * dt).max(-TERMINAL_SPEED);
+        velocity.y = (velocity.y - gravity * dt).max(-TERMINAL_SPEED);
         let keep = if body.on_ground {
             GROUND_FRICTION
         } else {

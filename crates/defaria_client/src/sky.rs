@@ -36,6 +36,12 @@ pub const AHEAD: f64 = 2.0;
 
 pub struct SkyPlugin;
 
+/// Where the client's content is put on the planet the server says, in
+/// `PreUpdate`: what goes by the planet as messages come (the player
+/// stepping again under its gravity) goes after.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HearPlanet;
+
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClearColor>()
@@ -48,7 +54,7 @@ impl Plugin for SkyPlugin {
                 PreUpdate,
                 (
                     hear_the_time.after(ReceiveSystems),
-                    hear_the_planet.after(ReceiveSystems),
+                    hear_the_planet.in_set(HearPlanet).after(ReceiveSystems),
                     share_the_time,
                     color_the_sky,
                 )
@@ -89,7 +95,7 @@ impl SkyClock {
 }
 
 /// Puts the client's content on the planet the server says the world is
-/// on, for its sky, player's rules, kit and cracks. Changing it, which
+/// on, for its sky, gravity, player, kit and cracks. Changing it, which
 /// redraws what depends on the content, happens only when it differs, as
 /// the client joins.
 fn hear_the_planet(mut messages: MessageReader<FromServer>, mut content: ResMut<Content>) {

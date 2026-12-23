@@ -2805,10 +2805,16 @@ A planet also picks, by id, what a new player starts with there
 being mined (**`cracks`**, from [`cracks/`](#cracks)) and the
 [gravestone](#gravestones) that holds what a survival player who dies
 carried (**`grave`**, a block with `grave`). Left out, new players start
-with nothing, mining shows no cracks, and dying keeps everything. The rules players
-play by there, their health, reach and the like, are its **`player`**,
-from [`players/`](#players), which it has to name. Naming one
-that isn't there is an error, and the planet doesn't load. A server
+with nothing, mining shows no cracks, and dying keeps everything. Its
+**`gravity`** (0.1 to 4, default 1) is how hard players and dropped items
+are pulled down there: at 0.5 a jump goes about twice as high, and a fall
+speeds up half as fast and hurts as one of half the height. Over about
+1.3, a jump no longer gets up a block, only slabs and stairs, nor does a
+swimmer get out onto a side a block above the water. The fastest a fall
+gets is the same everywhere. The rules players play by there, their
+health, reach and the like, are its **`player`**, from
+[`players/`](#players), which it has to name. Naming one that isn't there
+is an error, and the planet doesn't load. A server
 tells the clients that join which planet its world is on. Its
 **`atmosphere`** (air, temperature, radiation changing players' stats)
 is under [Hazards](#hazards), and its **`music`** under
@@ -2821,6 +2827,7 @@ is under [Hazards](#hazards), and its **`music`** under
   player: "human",                  // the rules players play by (players/)
   cracks: "mining",                 // the cracks drawn as blocks are mined (cracks/)
   grave: "gravestone",              // the block a dead player's things are left in
+  gravity: 1,                       // optional: how hard it pulls, 1 being usual
   sky: { ... },                     // its days and colours, below
   weather: { ... },                 // optional: how it rains, below
   ground: {
@@ -3760,13 +3767,15 @@ same.
   [tool](#items)'s that doesn't say.
 - **`fall`**: how falls hurt a survival player: not at all up to `safe`
   blocks, then `damage` health for each block, or part of one, past it. A
-  fluid breaks a fall once `fluid` of their body is under it, from 0 (any)
-  to 1 (all). `death` is what everyone is told if one kills them,
+  fall's height counts times the planet's [`gravity`](#planets). A fluid
+  breaks a fall once `fluid` of their body is under it, from 0 (any) to 1
+  (all). `death` is what everyone is told if one kills them,
   `{player}` their name (default `"{player} died"`). Left out, falls don't
   hurt.
 
 A player who was saved with more health than their planet's `max` comes
-back with `max`. How a player moves is the engine's.
+back with `max`. How a player moves is the engine's, but for the planet's
+[`gravity`](#planets).
 
 ## Cracks
 

@@ -1,7 +1,8 @@
 //! Fall damage: a player who lands after falling further than is safe is
 //! hurt for each block (or part of one) past it, as the planet's player
 //! says (its `fall`, [`FallRules`]), less or more by the block it lands on
-//! (its `fall_damage`).
+//! (its `fall_damage`). Its height counts as much as the planet's gravity:
+//! at half, a fall of 20 blocks hurts as one of 10.
 //!
 //! How far a player fell is from the highest it was since it last stood,
 //! could fly (in creative) or was in a fluid, to where it landed: so a
@@ -149,12 +150,15 @@ pub(super) fn hurt_by_falls(
     let Some(rules) = &content.player_rules().fall else {
         return;
     };
+    // Landing from as high where the pull is half is as hard as from half
+    // as high.
+    let gravity = content.gravity();
     for (entity, mut fall) in &mut players {
         if fall.landed.is_empty() {
             continue;
         }
         for Landing { distance, share } in fall.take_landed() {
-            let amount = fall_damage(rules, distance) * share;
+            let amount = fall_damage(rules, distance * gravity) * share;
             if amount > 0.0 {
                 damage.write(Damage {
                     target: entity,
@@ -417,11 +421,14 @@ mod tests {
     fn falls_hurt_as_the_player_says() {
         #[derive(Resource, Default)]
         struct Hurts(Vec<(f32, DamageCause)>);
-        let hurts = |fall: &str, share: f32| {
-            let content = defaria_core::testing::test_content(&[(
+        let hurts_at = |gravity: f32, fall: &str, share: f32| {
+            let mut content = defaria_core::testing::test_content(&[(
                 "patches/fixture/players/human.json5",
                 &format!("{{ fall: {fall} }}"),
             )]);
+            for planet in &mut content.planets {
+                planet.gravity = gravity;
+            }
             let mut app = App::new();
             app.insert_resource(content)
                 .init_resource::<Hurts>()
@@ -447,6 +454,7 @@ mod tests {
             app.update();
             app.world_mut().remove_resource::<Hurts>().unwrap().0
         };
+        let hurts = |fall: &str, share| hurts_at(1.0, fall, share);
         let death = "{player} shattered";
         assert_eq!(
             hurts(
@@ -463,6 +471,10 @@ mod tests {
             "Ada shattered"
         );
         assert_eq!(hurts("null", 1.0), []);
+        // The 4 blocks count as 8 at twice the gravity, and 2 at half.
+        let pulled = |gravity| hurts_at(gravity, "{ safe: 2, damage: 10 }", 1.0);
+        assert_eq!(pulled(2.0)[0].0, 60.0);
+        assert_eq!(pulled(0.5), []);
 
         let mut app = world(0);
         let player = survivor(&mut app, DVec3::new(0.5, 200.0, 0.5));

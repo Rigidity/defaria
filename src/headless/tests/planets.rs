@@ -2,9 +2,11 @@
 //! between the test mods' planets, each streamed and saved apart, the
 //! client dropping one planet for the next, a planet with nobody on it
 //! stopping, one with chunk loaders starting with the world, and machines
-//! on a planet that stopped catching up when it's back.
+//! on a planet that stopped catching up when it's back. And a planet of
+//! weaker gravity, where client and server agree on how the player jumps.
 
-use bevy::prelude::*;
+use bevy::{math::DVec3, prelude::*};
+use defaria_client::prediction::Prediction;
 use defaria_core::{
     content::{Content, ItemState},
     day::WorldTime,
@@ -12,12 +14,14 @@ use defaria_core::{
     inventory::ItemStack,
     machine::{EnergyBuffer, Slots},
     physics::Body,
+    player::LocalPlayer,
     save::{DataFolder, WorldFolder, open_planet, planet_folder},
     testing::temp_folder,
     world::ChunkMap,
 };
 use defaria_server::{block_entity::BlockEntities, save::player as file, server::Connection};
 
+use super::mod_reload::copied_mods;
 use crate::{
     IntegratedServer,
     headless::{Script, run_more, server, server_world, settle, test_game},
@@ -30,7 +34,12 @@ const MASSES: &str = "fixture:masses";
 /// The test game, playing the world in `folder`, as the player whose key
 /// is in the data folder beside it.
 fn game(folder: &std::path::Path) -> App {
-    let mut app = test_game(Script::parse("wait 1").unwrap());
+    game_with(folder, Script::parse("wait 1").unwrap())
+}
+
+/// [`game`], playing `script` first, with its mods.
+fn game_with(folder: &std::path::Path, script: Script) -> App {
+    let mut app = test_game(script);
     app.insert_resource(WorldFolder(folder.to_path_buf()))
         .insert_resource(DataFolder(folder.with_extension("data")));
     settle(&mut app);
@@ -78,6 +87,69 @@ fn client_has_only_this_planet(app: &mut App) {
     let client = app.world().resource::<ChunkMap>().len();
     assert!(sent > 0);
     assert_eq!(client, sent, "the client's chunks are the server's");
+}
+
+/// Arriving on a planet that pulls less, the player jumps higher there, and
+/// the client moves them by its gravity as the server does: once they've
+/// arrived, nothing the client did has to be put right.
+#[test]
+fn a_jump_is_predicted_by_the_gravity_of_the_planet_arrived_on() {
+    let (mods, script) = copied_mods("planets-gravity");
+    let masses = mods.join("fixture/planets/masses.json5");
+    let planet = std::fs::read_to_string(&masses).unwrap();
+    let lighter = planet.replacen("  player:", "  gravity: 0.4,\n  player:", 1);
+    assert_ne!(lighter, planet);
+    std::fs::write(&masses, lighter).unwrap();
+    let mut app = game_with(&temp_folder("planets-gravity"), script);
+
+    // How high the client's player jumps from a floor cleared around them,
+    // and how often the server put it right.
+    let jump = |app: &mut App| {
+        let feet = client_feet(app).floor();
+        let (x, y, z) = (feet.x, feet.y, feet.z);
+        run_more(
+            app,
+            &format!(
+                "fill {} {y} {} {} {} {} air\nfill {} {} {} {} {} {} stone\nwait 60",
+                x - 2.0,
+                z - 2.0,
+                x + 2.0,
+                y + 7.0,
+                z + 2.0,
+                x - 2.0,
+                y - 1.0,
+                z - 2.0,
+                x + 2.0,
+                y - 1.0,
+                z + 2.0,
+            ),
+        );
+        let ground = client_feet(app).y;
+        let put_right = app.world().resource::<Prediction>().corrections;
+        run_more(app, "hold Space 2");
+        let mut peak = ground;
+        for _ in 0..100 {
+            run_more(app, "wait 1");
+            peak = peak.max(client_feet(app).y);
+        }
+        assert_eq!(client_feet(app).y, ground, "back down");
+        let corrections = app.world().resource::<Prediction>().corrections;
+        (peak - ground, corrections - put_right)
+    };
+    let (home, corrections) = jump(&mut app);
+    assert!((1.2..1.35).contains(&home), "{home}");
+    assert_eq!(corrections, 0, "at home");
+    go(&mut app, MASSES);
+    let (lighter, corrections) = jump(&mut app);
+    assert!((3.0..3.4).contains(&lighter), "{lighter}");
+    assert_eq!(corrections, 0, "on the lighter planet");
+}
+
+/// Where the client has its player's feet.
+fn client_feet(app: &mut App) -> DVec3 {
+    let world = app.world_mut();
+    let mut bodies = world.query_filtered::<&Body, With<LocalPlayer>>();
+    bodies.single(world).unwrap().position
 }
 
 /// Two planets in one world: the player goes from the first to another

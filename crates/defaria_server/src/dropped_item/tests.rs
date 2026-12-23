@@ -96,6 +96,24 @@ fn an_item_falls_and_rests_on_the_ground() {
     assert_eq!(*stack, ItemStack::new(lamp(), 3));
 }
 
+/// The planet's gravity pulls on it too.
+#[test]
+fn an_item_falls_slower_where_gravity_is_weak() {
+    let fallen = |gravity: f32| {
+        let mut app = app(None);
+        for planet in &mut app.world_mut().resource_mut::<Content>().planets {
+            planet.gravity = gravity;
+        }
+        let from = DVec3::new(4.5, 50.0, 4.5);
+        drop(&mut app, ItemStack::new(lamp(), 1), from);
+        frames(&mut app, 5);
+        from.y - items(&mut app)[0].0.y
+    };
+    let (weak, usual) = (fallen(0.5), fallen(1.0));
+    assert!(usual > 0.5, "{usual}");
+    assert!((weak / usual - 0.5).abs() < 1e-3, "{weak} of {usual}");
+}
+
 /// Two stacks of a kind close together become one; another kind, or the
 /// same kind further off, stays apart.
 #[test]
