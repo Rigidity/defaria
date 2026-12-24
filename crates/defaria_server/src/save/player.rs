@@ -70,9 +70,8 @@ pub struct PlayerFile {
     pub hotbar: Vec<Option<String>>,
     /// What the inventory holds.
     pub inventory: Vec<SavedStack>,
-    /// Their stats (`health`, and mods' by id), by id; one not saved is
-    /// full.
-    /// At no health they're dead, and join dead.
+    /// Their stats (`health`, and mods' by id), by id; one not saved is at
+    /// its `start` (health, full). At no health they're dead, and join dead.
     #[serde(default)]
     pub stats: std::collections::BTreeMap<String, f32>,
     /// What mods' scripts keep for them (`player.data`), by mod id.

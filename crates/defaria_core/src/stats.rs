@@ -7,7 +7,7 @@
 //! (`defaria_client::stats_hud`).
 //!
 //! What changes a stat is the server's (`defaria_server::stats`): damage
-//! (a fall, a command, a stat at none) takes health, health comes back on
+//! (a fall, a command, a stat at none or at its most) takes health, health comes back on
 //! its own, each mod stat changes at its rate, and a player whose health
 //! runs out dies and respawns.
 
@@ -52,14 +52,12 @@ impl Stat {
         self.value - before
     }
 
-    /// Sets it to `value`, kept between nothing and its most, or full if
-    /// `value` isn't a number.
+    /// Sets it to `value`, kept between nothing and its most, or leaves
+    /// it if `value` isn't a number.
     fn set_saved(&mut self, value: f32) {
-        self.value = if value.is_finite() {
-            value.clamp(0.0, self.max)
-        } else {
-            self.max
-        };
+        if value.is_finite() {
+            self.value = value.clamp(0.0, self.max);
+        }
     }
 }
 
@@ -75,13 +73,20 @@ pub struct Stats {
 }
 
 impl Stats {
-    /// Full health, by the planet's player ([`Content::player_rules`]), and
-    /// each stat `content` defines, full.
+    /// What a new or respawned player has: full health, by the planet's
+    /// player ([`Content::player_rules`]), and each stat `content` defines
+    /// at its `start`.
     pub fn new(content: &Content) -> Self {
         Self {
             health: Stat::full(content.player_rules().health.max),
             others: (content.stats.iter())
-                .map(|kind| (kind.id.clone(), Stat::full(kind.max)))
+                .map(|kind| {
+                    let stat = Stat {
+                        value: kind.start,
+                        max: kind.max,
+                    };
+                    (kind.id.clone(), stat)
+                })
                 .collect(),
         }
     }
@@ -121,14 +126,6 @@ impl Stats {
         self.health() <= 0.0
     }
 
-    /// Every stat back to full.
-    pub fn restore(&mut self) {
-        self.health.value = self.health.max;
-        for stat in self.others.values_mut() {
-            stat.value = stat.max;
-        }
-    }
-
     /// Each stat by id, health first.
     pub fn iter(&self) -> impl Iterator<Item = (&str, Stat)> {
         std::iter::once((HEALTH, self.health))
@@ -137,7 +134,8 @@ impl Stats {
 
     /// The stats `content` defines with these values, saved
     /// (`players/<id>.json5`): each saved at its value, kept within its
-    /// most; those not saved full, and those no mod defines now dropped.
+    /// most; those not saved as a new player's, and those no mod defines
+    /// now dropped.
     pub fn with_values(values: &BTreeMap<String, f32>, content: &Content) -> Self {
         let mut stats = Self::new(content);
         for (id, &value) in values {
@@ -159,7 +157,10 @@ impl Stats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{content::fixture, testing::MAX_HEALTH};
+    use crate::{
+        content::fixture,
+        testing::{MAX_HEALTH, test_content},
+    };
 
     #[test]
     fn a_stat_stays_between_nothing_and_its_most() {
@@ -173,8 +174,8 @@ mod tests {
         assert_eq!(Stat::full(0.0).fraction(), 0.0);
     }
 
-    /// A player has health and each stat the mods define, all full, and
-    /// dies at no health.
+    /// A player has health and each stat the mods define, full unless it
+    /// says, and dies at no health.
     #[test]
     fn stats_start_full_and_die_at_no_health() {
         let mut stats = Stats::new(fixture());
@@ -187,8 +188,27 @@ mod tests {
         stats.health_mut().change(-MAX_HEALTH);
         stats.get_mut("fixture:hunger").unwrap().change(-40.0);
         assert!(stats.is_dead());
-        stats.restore();
-        assert_eq!(stats, Stats::new(fixture()));
+    }
+
+    /// A stat starts at its `start`, new or not in the save, and a value
+    /// that isn't a number loads as that.
+    #[test]
+    fn a_stat_starts_where_it_says() {
+        let content = test_content(&[(
+            "stats/dose.json5",
+            r##"{ name: "Dose", max: 50, start: 5, color: "#00ff00" }"##,
+        )]);
+        let dose = |stats: Stats| stats.get("test:dose").unwrap();
+        let start = Stat {
+            value: 5.0,
+            max: 50.0,
+        };
+        assert_eq!(dose(Stats::new(&content)), start);
+        for (saved, loaded) in [(0.0, 0.0), (80.0, 50.0), (f32::NAN, 5.0)] {
+            let values = BTreeMap::from([("test:dose".to_string(), saved)]);
+            assert_eq!(dose(Stats::with_values(&values, &content)).value, loaded);
+        }
+        assert_eq!(dose(Stats::with_values(&BTreeMap::new(), &content)), start);
     }
 
     /// Saved values load kept within their most, a value that isn't a

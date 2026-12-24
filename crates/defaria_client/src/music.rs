@@ -5,8 +5,8 @@
 //! to a half of the planet's shortest silence, [`first_silence`]); after
 //! each, a silence of the planet's `silence` (picked at random in its
 //! range). When a silence ends, one of the
-//! tracks whose `when` holds for the local player (how high its feet
-//! are, the sky light at its eyes, the time of day) plays, picked at
+//! tracks whose `when` holds for the local player (what's around it,
+//! [`AroundPlayer`]) plays, picked at
 //! random; with none, the silence goes on and it looks again after
 //! [`RETRY_SECONDS`]. A track plays to its end wherever the player goes.
 //!
@@ -26,13 +26,9 @@ use crate::{
     session::GameState,
     settings::PlayerSettings,
     sound::{SoundFiles, SoundLog},
+    surroundings::AroundPlayer,
 };
-use defaria_core::{
-    content::{Content, Music},
-    light::{ChunkLight, SKY},
-    player::LocalPlayer,
-    world::{ChunkCoord, ChunkMap},
-};
+use defaria_core::content::{Content, Music, hazard::Surroundings};
 
 /// Seconds of quiet, at least and at most, before the first track in a
 /// world, for music whose silences are `silence`.
@@ -83,22 +79,11 @@ fn start_quiet(mut player: ResMut<MusicPlayer>) {
     *player = MusicPlayer::default();
 }
 
-/// Where the local player is, for a track's `when`: its feet's height,
-/// the sky light at its eyes (if their chunk is lit), and the time of day.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Listening {
-    pub feet: f64,
-    pub sky_light: Option<u8>,
-    pub time: f64,
-}
-
-/// The tracks of `music` that may play for a player `listening` so, by
-/// their index.
-pub fn playable(music: &Music, listening: Listening) -> Vec<usize> {
+/// The tracks of `music` that may play for a player with this `around`
+/// them, by their index.
+pub fn playable(music: &Music, around: &Surroundings) -> Vec<usize> {
     (music.tracks.iter().enumerate())
-        .filter(|(_, track)| {
-            (track.when).holds(listening.feet, listening.sky_light, listening.time)
-        })
+        .filter(|(_, track)| track.when.holds(around))
         .map(|(i, _)| i)
         .collect()
 }
@@ -108,11 +93,8 @@ fn play_music(
     time: Res<Time>,
     content: Res<Content>,
     settings: Res<PlayerSettings>,
-    clock: Res<crate::sky::SkyClock>,
     files: Res<SoundFiles>,
-    map: Res<ChunkMap>,
-    lights: Query<&ChunkLight>,
-    feet: Query<&Transform, With<LocalPlayer>>,
+    around: AroundPlayer,
     eyes: Query<&GlobalTransform, With<FlyCamera>>,
     tracks: Query<(), With<MusicTrack>>,
     mut player: ResMut<MusicPlayer>,
@@ -147,20 +129,12 @@ fn play_music(
         None if now < quiet_until => return,
         None => {}
     }
-    let (Ok(feet), Ok(eyes)) = (feet.single(), eyes.single()) else {
+    let Some(around) =
+        (eyes.single().ok()).and_then(|eyes| around.read(eyes.translation(), planet))
+    else {
         return;
     };
-    let eyes = eyes.translation().floor().as_ivec3();
-    let (coord, local) = ChunkCoord::split(eyes);
-    let sky_light = (map.get(coord))
-        .and_then(|chunk| lights.get(chunk).ok())
-        .map(|light| light.at(local).get(SKY));
-    let listening = Listening {
-        feet: feet.translation.y as f64,
-        sky_light,
-        time: clock.time_of_day(&planet.sky),
-    };
-    let choices = playable(music, listening);
+    let choices = playable(music, &around);
     if choices.is_empty() || settings.0.music <= 0.0 {
         player.quiet_until = Some(now + RETRY_SECONDS);
         return;

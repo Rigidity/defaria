@@ -10,7 +10,8 @@ use super::*;
 use crate::{fly_camera::FlyCamera, settings::SettingsPlugin, sky::SkyClock, sound::SoundPlugin};
 use defaria_core::{
     content::{block, fixture},
-    light::Light,
+    light::{ChunkLight, Light, SKY},
+    player::LocalPlayer,
     testing::{chunk_app, insert_chunk},
 };
 

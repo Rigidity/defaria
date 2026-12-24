@@ -502,7 +502,7 @@ block or item names its scripts:
 | `on_player_died(player)` | A player's health ran out (not for one who left dead and joins again). |
 | `on_block_mined(block, player, old)` | A player mined a block: `block` is the voxel now, `old` what was there (`{ id, name, state }`). It can change the block and the six next to it, as a block's hook can. Not called for what broke with it. |
 | `on_block_hit(block, player, hit)` | A player's hit is about to land on a block, any block: return how much hardness it takes off ([Hits](#hits)). |
-| `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none, such as hunger), `"contact"` (a block or fluid's `contact`, such as lava) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
+| `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none or at its most, such as hunger), `"contact"` (a block or fluid's `contact`, such as lava) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
 | `on_chat(player, text)` | A player said something. Return `false` to drop it; anything else lets it through. |
 | `on_quest_done(player, quest)` | A player finished a quest (its id, `"defaria:first_light"`; see "Quests" in [modding.md](modding.md)), after its rewards went in their inventory. |
 | `on_clue_found(player, clue)` | A player found a clue they hadn't before (its id, `"fixture:plaque"`; see "Clues" in [modding.md](modding.md)), as the frame ends. |

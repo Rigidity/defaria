@@ -299,8 +299,9 @@ player and on any server.
     { item: "defaria:journal", count: 1, data: { pages: 3 } },
   ],
   // Their stats, by id: how much of each they have: `health`, and those
-  // mods define (`stats/`) by their ids. One left out is full; one no mod
-  // defines any more is dropped. At no health they're dead, and join dead.
+  // mods define (`stats/`) by their ids. One left out is at its `start`
+  // (health is full); one no mod defines any more is dropped. At no health
+  // they're dead, and join dead.
   stats: { health: 65, "defaria:hunger": 40 },
   // What each mod's scripts keep for them (`player.data`), by mod id: a
   // table of plain values each. Left out when there's none.
@@ -365,7 +366,7 @@ Format 3 moved the file from the world's `player.json5` to
 `players/<id>.json5` and added `name` and `position`. Format 4 added
 `look` to the position; a format 3 file still reads, its player looking
 where new players do. Format 5 added `stats`; an earlier file's player
-has every stat full. Format 6 added `script_data`, format 7 a unique
+has every stat at its `start`. Format 6 added `script_data`, format 7 a unique
 item's `data`, format 8 `quests` and format 9 `respawn`. A quest no mod defines any more
 is kept, unseen, and comes back if the mod does; a goal's count past
 what the quest asks for now counts as all of it. Format 10 added a tool's

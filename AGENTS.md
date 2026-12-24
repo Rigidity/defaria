@@ -925,6 +925,10 @@ relative path.
   texture fly off, and chips on each hit.
   `crates/defaria_client/src/lighting.rs` colours what isn't a chunk by
   the light where it is, as the chunk shader does.
+- What's around the local player, for `when`s (the sky light, the time,
+  the rain, whether it's under a fluid):
+  `crates/defaria_client/src/surroundings.rs` (`AroundPlayer`), which music
+  and ambience go by; `hazard` is the server's.
 - Sounds: `crates/defaria_client/src/sound.rs` plays a `PlaySound`
   (one of `Content::sounds`, mod data in `sounds/`, named by
   materials' and blocks' `sounds`) where it happens: for each

@@ -8,7 +8,7 @@ use bevy::color::{Color, Srgba};
 pub use super::schema::{ActivityDef as Activity, HealsDef as Heals};
 use super::{
     Content, qualify,
-    schema::{FoodDef, StatDef},
+    schema::{AtLimitDef, FoodDef, StatDef},
 };
 use crate::stats::HEALTH;
 
@@ -20,6 +20,8 @@ pub struct StatKind {
     pub id: String,
     pub name: String,
     pub max: f32,
+    /// What a new or respawned player starts with.
+    pub start: f32,
     /// Its bar's colour.
     pub color: Color,
     /// Where its bar goes on the HUD, after health.
@@ -29,15 +31,17 @@ pub struct StatKind {
     /// How much more it changes for what the player does.
     pub activity: Activity,
     /// What happens while it's at none.
-    pub at_none: Option<AtNone>,
+    pub at_none: Option<AtLimit>,
+    /// What happens while it's at its most.
+    pub at_most: Option<AtLimit>,
     /// Health comes back only while it's above `above`, using `cost` of
     /// it for each health.
     pub heals: Option<Heals>,
 }
 
-/// What a stat at none does to the player.
+/// What a stat at none, or at its most, does to the player.
 #[derive(Debug, Clone, PartialEq)]
-pub struct AtNone {
+pub struct AtLimit {
     /// Health it takes each second.
     pub damage: f32,
     /// What everyone is told if it kills the player: `{player}` is their
@@ -77,7 +81,8 @@ pub fn bake_food(def: &FoodDef, namespace: &str, content: &Content) -> Result<Fo
                     "`food.feeds.{stat}` must be a number but 0, not {amount}"
                 ));
             }
-            // What hurts goes through damage (a stat's `at_none`).
+            // What hurts goes through damage (a stat's `at_none` or
+            // `at_most`).
             if id == HEALTH && amount < 0.0 {
                 return Err(format!(
                     "`food.feeds.health` can't take health, as {amount} would"
@@ -96,10 +101,37 @@ pub fn bake_food(def: &FoodDef, namespace: &str, content: &Content) -> Result<Fo
     })
 }
 
+/// Bakes a stat's `at_none` or `at_most`, whichever `field` is.
+fn bake_at_limit(field: &str, def: &AtLimitDef) -> Result<AtLimit, String> {
+    if !(def.damage.is_finite() && def.damage >= 0.0) {
+        return Err(format!(
+            "`{field}.damage` must be 0 or more, not {}",
+            def.damage
+        ));
+    }
+    Ok(AtLimit {
+        damage: def.damage,
+        death: def.death.clone(),
+    })
+}
+
 /// Bakes stat `id`.
 pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
     if !(def.max.is_finite() && def.max > 0.0) {
         return Err(format!("`max` must be more than 0, not {}", def.max));
+    }
+    let start = def.start.unwrap_or(def.max);
+    if !(0.0..=def.max).contains(&start) {
+        return Err(format!("`start` must be from 0 to `max`, not {start}"));
+    }
+    // Starting at none or at its most, it could hurt from the first.
+    if def.at_none.is_some() && start <= 0.0 {
+        return Err("`at_none` needs a `start` above 0".into());
+    }
+    if def.at_most.is_some() && start >= def.max {
+        return Err(
+            "`at_most` needs a `start` below `max`, where a stat starts without one".into(),
+        );
     }
     if !def.rate.is_finite() {
         return Err(format!("`rate` must be a number, not {}", def.rate));
@@ -130,30 +162,24 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
     }
     let color = Srgba::hex(&def.color)
         .map_err(|_| format!("`color`: `{}` isn't a hex color", def.color))?;
-    let at_none = match &def.at_none {
-        Some(at_none) => {
-            if !(at_none.damage.is_finite() && at_none.damage >= 0.0) {
-                return Err(format!(
-                    "`at_none.damage` must be 0 or more, not {}",
-                    at_none.damage
-                ));
-            }
-            Some(AtNone {
-                damage: at_none.damage,
-                death: at_none.death.clone(),
-            })
-        }
-        None => None,
+    let at_limit = |field: &str, def: &Option<AtLimitDef>| {
+        (def.as_ref())
+            .map(|def| bake_at_limit(field, def))
+            .transpose()
     };
+    let at_none = at_limit("at_none", &def.at_none)?;
+    let at_most = at_limit("at_most", &def.at_most)?;
     Ok(StatKind {
         id: id.into(),
         name: def.name.clone(),
         max: def.max,
+        start,
         color: color.into(),
         order: def.order,
         rate: def.rate,
         activity,
         at_none,
+        at_most,
         heals: def.heals,
     })
 }
@@ -182,7 +208,8 @@ mod tests {
             ),
             (
                 "stats/warmth.json5",
-                r##"{ name: "Warmth", max: 10, color: "#ff8000" }"##,
+                r##"{ name: "Warmth", max: 10, start: 4, color: "#ff8000",
+                      at_most: { damage: 3 } }"##,
             ),
         ]);
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
@@ -212,7 +239,12 @@ mod tests {
         let at_none = thirst.at_none.as_ref().unwrap();
         assert_eq!(at_none.damage, 2.0);
         assert_eq!(at_none.death, "{player} dried up");
+        assert_eq!((thirst.start, &thirst.at_most), (50.0, &None));
         let warmth = content.stat("test:warmth").unwrap();
+        assert_eq!(warmth.start, 4.0);
+        let at_most = warmth.at_most.as_ref().unwrap();
+        assert_eq!(at_most.damage, 3.0);
+        assert_eq!(at_most.death, "{player} died", "the default");
         assert_eq!(
             (warmth.rate, warmth.order, &warmth.at_none),
             (0.0, 0, &None)
@@ -311,6 +343,30 @@ mod tests {
             (
                 r##"{ name: "X", max: 1, color: "#000000", at_none: { damage: -1 } }"##,
                 "`at_none.damage` must be 0 or more, not -1",
+            ),
+            (
+                r##"{ name: "X", max: 1, start: 0, color: "#000000", at_most: { damage: -1 } }"##,
+                "`at_most.damage` must be 0 or more, not -1",
+            ),
+            (
+                r##"{ name: "X", max: 1, color: "#000000", at_most: { damage: 1 } }"##,
+                "`at_most` needs a `start` below `max`, where a stat starts without one",
+            ),
+            (
+                r##"{ name: "X", max: 1, start: 1, color: "#000000", at_most: { damage: 1 } }"##,
+                "`at_most` needs a `start` below `max`, where a stat starts without one",
+            ),
+            (
+                r##"{ name: "X", max: 1, start: 0, color: "#000000", at_none: { damage: 1 } }"##,
+                "`at_none` needs a `start` above 0",
+            ),
+            (
+                r##"{ name: "X", max: 10, start: 11, color: "#000000" }"##,
+                "`start` must be from 0 to `max`, not 11",
+            ),
+            (
+                r##"{ name: "X", max: 10, start: -1, color: "#000000" }"##,
+                "`start` must be from 0 to `max`, not -1",
             ),
         ] {
             let content = content(&[("stats/x.json5", text)]);

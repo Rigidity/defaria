@@ -11,8 +11,9 @@
 //!   however many voxels of it they touch.
 //! - **Atmosphere:** each of the world's planet's `atmosphere` effects
 //!   changes a stat of each survival player where it holds: by how high
-//!   their feet are, the sky light at their eyes, the time of day. A stat
-//!   hurts them by its own `at_none` (`stats`).
+//!   their feet are, the sky light at their eyes, the time of day, the
+//!   rain, and whether their eyes are in a fluid. A stat hurts them by its
+//!   own `at_none` and `at_most` (`stats`).
 //!
 //! Both are looked at every [`HAZARD_TICK`], for survival players who
 //! are alive: damage is taken then, a share of a second's, and the stats'
@@ -24,14 +25,18 @@ use bevy::{math::DVec3, prelude::*};
 
 use crate::stats::{Damage, DamageCause, Dead, HazardChanges, StatSystems};
 use defaria_core::{
-    content::{Around, BlockBox, Content, hazard::Contact},
+    content::{
+        Around, BlockBox, Content,
+        hazard::{Contact, Surroundings},
+    },
     day::WorldTime,
     fluid::FluidView,
     game_mode::GameMode,
-    light::ChunkLight,
+    light::{ChunkLight, sky_light},
     physics::{Aabb, Body, Shapes, WorldShapes},
     player::Player,
-    world::{ChunkCoord, ChunkMap},
+    weather::Weather,
+    world::ChunkCoord,
 };
 
 /// Seconds between each hazard's change: amounts are a second's, a
@@ -127,19 +132,13 @@ pub fn contacts<'c>(
     found
 }
 
-/// The sky light at `pos`, if its chunk is loaded and lit.
-fn sky_light(map: &ChunkMap, lights: &Query<&ChunkLight>, pos: IVec3) -> Option<u8> {
-    let (coord, local) = ChunkCoord::split(pos);
-    let light = lights.get(map.get(coord)?).ok()?;
-    Some(light.at(local).get(defaria_core::light::SKY))
-}
-
 /// Every [`HAZARD_TICK`], what survival players touch and their planet's
 /// atmosphere hurt them and change their stats.
 fn apply_hazards(
     time: Res<Time>,
     content: Res<Content>,
     world_time: Option<Res<WorldTime>>,
+    weather: Option<Res<Weather>>,
     shapes: WorldShapes,
     fluids: FluidView,
     lights: Query<&ChunkLight>,
@@ -173,6 +172,7 @@ fn apply_hazards(
         let ticks = world_time.as_ref().map_or(0, |time| time.ticks);
         planet.sky.time_of_day(ticks as f64)
     });
+    let rain = weather.map_or(0.0, |weather| weather.rain);
     for (entity, body, player, there, mode) in &mut players {
         if mode.is_none_or(|mode| mode.is_creative()) {
             if let Some(mut there) = there {
@@ -195,12 +195,16 @@ fn apply_hazards(
             }
         }
         if !atmosphere.is_empty() {
-            let at = (body.position + DVec3::Y * player.eye_height)
-                .floor()
-                .as_ivec3();
-            let light = sky_light(&fluids.map, &lights, at);
+            let eyes = body.position + DVec3::Y * player.eye_height;
+            let around = Surroundings {
+                feet: body.position.y,
+                sky_light: sky_light(&fluids.map, &lights, eyes.floor().as_ivec3()),
+                time: time_of_day,
+                rain,
+                submerged: fluids.fluid_at(eyes.as_vec3()).is_some(),
+            };
             for effect in atmosphere {
-                if effect.when.holds(body.position.y, light, time_of_day) {
+                if effect.when.holds(&around) {
                     add(&effect.stat, effect.rate);
                 }
             }

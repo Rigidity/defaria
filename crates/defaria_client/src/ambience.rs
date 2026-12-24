@@ -30,16 +30,14 @@ use bevy::{
 
 use crate::{
     meshing::DRAWN_FLOW,
-    music::Listening,
     session::GameState,
     settings::PlayerSettings,
     sound::{SPATIAL_SCALE, SoundFiles, SoundLog},
+    surroundings::AroundPlayer,
     weather::Clouds,
 };
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID},
-    light::{ChunkLight, SKY},
-    player::LocalPlayer,
     world::{Chunk, ChunkCoord, ChunkMap, VoxelFluid},
 };
 
@@ -376,11 +374,8 @@ fn choose_loops(
     time: Res<Time>,
     content: Res<Content>,
     clouds: Option<Res<Clouds>>,
-    clock: Res<crate::sky::SkyClock>,
-    map: Res<ChunkMap>,
-    lights: Query<&ChunkLight>,
+    around: AroundPlayer,
     chunks: Query<(&ChunkCoord, &ChunkSounds)>,
-    feet: Query<&Transform, With<LocalPlayer>>,
     ears: Query<&GlobalTransform, With<SpatialListener>>,
     mut loops: ResMut<Loops>,
     mut log: ResMut<SoundLog>,
@@ -390,7 +385,7 @@ fn choose_loops(
     if since.is_some_and(|last| now - last < CHOOSE_SECONDS) {
         return;
     }
-    let (Ok(ear), Ok(feet)) = (ears.single(), feet.single()) else {
+    let Ok(ear) = ears.single() else {
         return;
     };
     *since = Some(now);
@@ -401,17 +396,12 @@ fn choose_loops(
         .map(|(coord, sounds)| (coord.origin(), sounds));
     let mut wanted = nearest(ear, heard);
 
-    let sky_at = |pos: IVec3| {
-        let (coord, local) = ChunkCoord::split(pos);
-        (map.get(coord))
-            .and_then(|chunk| lights.get(chunk).ok())
-            .map(|light| light.at(local).get(SKY))
-    };
-    let eyes = ear.floor().as_ivec3();
-    let sky_light = sky_at(eyes);
     if let Some(planet) = content.planet() {
         if let Some(sound) = planet.weather.as_ref().and_then(|weather| weather.sound) {
-            let sky_above = (1..=ROOF_REACH).any(|up| sky_at(eyes + IVec3::Y * up) == Some(15));
+            let eyes = ear.floor().as_ivec3();
+            let sky_light = around.sky_light(eyes);
+            let sky_above =
+                (1..=ROOF_REACH).any(|up| around.sky_light(eyes + IVec3::Y * up) == Some(15));
             let rain = clouds.map_or(0.0, |clouds| clouds.rain);
             let volume = rain * shelter(sky_light.unwrap_or(0), sky_above);
             if volume > 0.0 {
@@ -423,13 +413,9 @@ fn choose_loops(
                 });
             }
         }
-        let listening = Listening {
-            feet: feet.translation.y as f64,
-            sky_light,
-            time: clock.time_of_day(&planet.sky),
-        };
+        let around = around.read(ear, planet);
         for (i, ambience) in planet.ambience.iter().enumerate() {
-            if (ambience.when).holds(listening.feet, listening.sky_light, listening.time) {
+            if around.is_some_and(|around| ambience.when.holds(&around)) {
                 wanted.push(Wanted {
                     key: LoopKey::Ambience(i),
                     sound: ambience.sound,

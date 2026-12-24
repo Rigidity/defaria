@@ -2044,7 +2044,8 @@ places as well as its own, its own winning where both have one.
 and each [stat](#stats) in `feeds` comes back by its amount, kept within
 its most. `feeds` names stats as references (`hunger` is this mod's,
 `other:thirst` another's), or `health`. An amount may be negative, for
-food that costs a stat (not health: what hurts is a stat's `at_none`),
+food that costs a stat (not health: what hurts is a stat's `at_none` or
+`at_most`),
 but it must feed at least one. Only a survival player eats, and only while
 some stat the food feeds isn't full; otherwise, or with Shift held, the
 click goes on (to place the item's block, if it has one). Letting go of
@@ -3025,7 +3026,7 @@ the planet's.
 A planet's **`music`** is what plays there now and then, with silence
 between: its `tracks`, each a [sound](#sounds-1) and a `when` (the same
 conditions as an [atmosphere](#hazards)'s: `above`, `below`,
-`sky_light` and `time`), and `silence`, how many seconds of quiet come
+`sky_light`, `time`, `rain` and `submerged`), and `silence`, how many seconds of quiet come
 between one track and the next, from the first to the second, picked
 at random each time (default `[120, 360]`). Into a world, the first
 track comes sooner, after a sixth to a half of the shortest silence.
@@ -3778,8 +3779,10 @@ with the player.
 ```
 
 - `name`: what its bar is called.
-- `max`: the most a player has (more than 0), and what a new or
-  respawned player starts with.
+- `max`: the most a player has (more than 0).
+- `start`: what a new or respawned player starts with, from 0 to `max`.
+  Default `max`: hunger starts full. A stat that builds up, such as
+  radiation, starts at 0.
 - `color`: its bar's colour, `#rrggbb`.
 - `order`: where its bar goes, after health's: lower first, then in load
   order. Default 0.
@@ -3801,9 +3804,26 @@ with the player.
   takes a second (which, like any hurt, stops health coming back for a
   while), and `death` what everyone is told if that kills the player,
   `{player}` their name (default `"{player} died"`). Default nothing.
+- `at_most`: the same while it's at its `max`, for a stat that hurts by
+  building up. A stat can have both: a body too cold at none and too hot
+  at its most. Its `start` has to be short of whichever it has, or a
+  player could start hurting: one with `at_most` needs one below `max`,
+  and one with `at_none` one above 0.
+
+```json5
+// stats/radiation.json5: soaked up from the planet, and slowly shed
+{
+  name: "Radiation",
+  max: 100,
+  start: 0,
+  color: "#9bd64a",
+  rate: -0.1,
+  at_most: { damage: 2, death: "{player} died of radiation" },
+}
+```
 
 A player's stats are saved by id; one a mod no longer defines is dropped,
-and a new one starts full.
+and a new one starts at its `start`.
 
 ### Hazards
 
@@ -3813,7 +3833,8 @@ changing stats by where the player is. They're looked at every half
 second: damage is taken then, and the stats' changes add up and come
 with the stats' own once a second, so a stat a hazard drains reaches
 none (and its `at_none` hurts) even while its own `rate` brings it
-back. Creative players aren't touched.
+back, as one they fill reaches its most. What a stat's `activity` changes
+it by comes with them. Creative players aren't touched.
 
 A block's (or fluid's) **`contact`** is what it does each second to a
 survival player in it or touching it: in a fluid when their body reaches
@@ -3835,13 +3856,17 @@ however many voxels of it they touch.
 ```
 
 A planet's **`atmosphere`** is a list of effects, each a stat (not
-health: a stat hurts by its own `at_none`) changing by `rate` a second
+health: a stat hurts by its own `at_none` or `at_most`) changing by `rate` a second
 while every condition in its `when` holds: `above` (feet at this height
 or higher), `below` (feet lower than this: how deep), `sky_light` (the
 sky light at their eyes, from the first to the second level, 0 under
-cover to 15 in the open, whatever the time) and `time` (from the first
+cover to 15 in the open, whatever the time), `time` (from the first
 time of day to the second, 0 midnight and 0.5 noon; the second before
-the first runs through midnight). With no `when`, always.
+the first runs through midnight), `rain` (how hard it's raining on the
+planet, from the first to the second, 0 dry to 1 the hardest: `[0, 0]`
+is dry weather, `[0.01, 1]` any rain; with `sky_light`, whether it falls
+on them) and `submerged` (`true` with their eyes in a fluid, `false` out
+of any). With no `when`, always.
 
 ```json5
 // planets/barren.json5
@@ -3856,6 +3881,11 @@ the first runs through midnight). With no `when`, always.
     { stat: "temperature", rate: 1, when: { sky_light: [0, 7] } },
     // Radiation in full sun by day.
     { stat: "radiation", rate: 0.5, when: { time: [0.25, 0.75], sky_light: [15, 15] } },
+    // Breath held under water, and caught again out of it.
+    { stat: "breath", rate: -5, when: { submerged: true } },
+    { stat: "breath", rate: 20, when: { submerged: false } },
+    // Rain in the open soaks.
+    { stat: "wet", rate: 3, when: { rain: [0.01, 1], sky_light: [15, 15] } },
   ],
 }
 ```
