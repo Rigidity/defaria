@@ -34,6 +34,8 @@ use defaria_core::{
 
 /// The most particles alive at once.
 pub const MAX_PARTICLES: usize = 2000;
+/// How much longer than its burst's `life` a particle lives, at most.
+const LONGEST_LIFE: f32 = 1.5;
 /// How many particle materials are kept for reuse before they're
 /// forgotten (each colour in each light is one).
 const MAX_MATERIALS: usize = 512;
@@ -52,7 +54,9 @@ impl Plugin for ParticlePlugin {
                 Update,
                 (
                     show_block_effects,
-                    (emitters::find, emitters::choose, emitters::give_off).chain(),
+                    (emitters::find, emitters::choose, emitters::give_off)
+                        .chain()
+                        .run_if(in_state(GameState::Playing)),
                     spawn_bursts,
                     (move_particles, face_the_camera).chain(),
                 )
@@ -387,7 +391,7 @@ fn spawn_bursts(
                 velocity,
                 gravity: burst.gravity,
                 age: 0.0,
-                life: burst.life * rng.between(1.0, 1.5),
+                life: burst.life * rng.between(1.0, LONGEST_LIFE),
                 size: burst.size,
             };
             let start = burst.at + offset;
@@ -508,8 +512,10 @@ fn move_particles(
         particle.velocity.y -= particle.gravity * dt;
         let next = transform.translation + particle.velocity * dt;
         // Comes to rest against a block it meets, but one that starts in
-        // a block (the block just placed) flies out of it.
-        if solid(next) && !solid(transform.translation) {
+        // a block (the block just placed) flies out of it, though not on
+        // into the next.
+        let same = next.floor() == transform.translation.floor();
+        if solid(next) && !same {
             particle.velocity = Vec3::ZERO;
         } else {
             transform.translation = next;

@@ -172,24 +172,19 @@ fn find_chunk_sounds(
         let chunk = all.get(map.get(coord)?).ok()?;
         Some((chunk.at(local), chunk.fluid_at(local)))
     };
-    for dx in -REACH..=REACH {
-        for dy in -REACH..=REACH {
-            for dz in -REACH..=REACH {
-                let coord = ChunkCoord(centre.0 + IVec3::new(dx, dy, dz));
-                let Some(entity) = map.get(coord) else {
-                    continue;
-                };
-                let Ok((chunk, had)) = chunks.get(entity) else {
-                    continue;
-                };
-                if had.is_some() && !chunk.is_changed() && !content.is_changed() {
-                    continue;
-                }
-                let sounds = chunk_sounds(&content, coord, &chunk, fluid_at);
-                if had != Some(&sounds) {
-                    commands.entity(entity).insert(sounds);
-                }
-            }
+    for coord in centre.around(REACH) {
+        let Some(entity) = map.get(coord) else {
+            continue;
+        };
+        let Ok((chunk, had)) = chunks.get(entity) else {
+            continue;
+        };
+        if had.is_some() && !chunk.is_changed() && !content.is_changed() {
+            continue;
+        }
+        let sounds = chunk_sounds(&content, coord, &chunk, fluid_at);
+        if had != Some(&sounds) {
+            commands.entity(entity).insert(sounds);
         }
     }
 }

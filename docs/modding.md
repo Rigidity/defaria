@@ -1642,8 +1642,9 @@ variants: [
   inside a full block, where they're hidden until they fly out.
 
 It's only for show, so each player sees their own: only the 64 nearest
-blocks within 32 blocks of a player give any off, and fewer while there
-are already many particles about. A fluid can't have `gives_off`.
+blocks within 32 blocks of a player give any off, and fewer if theirs
+would come to more than 1000 particles at once. One gives none off while
+an opaque block covers where they start. A fluid can't have `gives_off`.
 
 ### The block's item
 

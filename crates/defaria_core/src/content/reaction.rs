@@ -159,10 +159,10 @@ mod tests {
             (def("lava", "water", "stone", 0.5, -1.0), "`uses`"),
             (
                 ReactionDef {
-                    particles: Some("smoke".into()),
+                    particles: Some("nothing".into()),
                     ..def("lava", "water", "stone", 0.5, 0.25)
                 },
-                "no particle effect `fixture:smoke`",
+                "no particle effect `fixture:nothing`",
             ),
         ] {
             let error = bake(bad.clone()).unwrap_err();

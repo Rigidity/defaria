@@ -115,12 +115,18 @@ impl ChunkCoord {
         offsets_within(local, reach).map(move |offset| ChunkCoord(coord.0 + offset))
     }
 
+    /// The chunks up to `reach` chunks from this one along each axis, itself
+    /// among them.
+    pub fn around(self, reach: i32) -> impl Iterator<Item = ChunkCoord> {
+        let each = move || -reach..=reach;
+        each()
+            .flat_map(move |x| each().flat_map(move |y| each().map(move |z| IVec3::new(x, y, z))))
+            .map(move |offset| ChunkCoord(self.0 + offset))
+    }
+
     /// The 26 chunks around this one.
     pub fn neighbours(self) -> impl Iterator<Item = ChunkCoord> {
-        (-1..=1)
-            .flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| IVec3::new(x, y, z))))
-            .filter(|&offset| offset != IVec3::ZERO)
-            .map(move |offset| ChunkCoord(self.0 + offset))
+        self.around(1).filter(move |&coord| coord != self)
     }
 }
 

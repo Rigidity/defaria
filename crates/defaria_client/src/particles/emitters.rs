@@ -4,15 +4,16 @@
 //! The server knows nothing of it. Each client looks through the chunks
 //! near the local player for them, again when one changes, and has only the
 //! nearest [`MAX_EMITTERS`] within [`EMITTER_RANGE`] give any off, picked
-//! every [`CHOOSE_SECONDS`]. They leave room for everything else's
-//! particles: with [`MAX_PARTICLES`] half used, the furthest wait.
+//! every [`CHOOSE_SECONDS`]: those not covered ([`covered`]), and as many
+//! as keep to half of [`MAX_PARTICLES`] between them, which leaves room for
+//! everything else's.
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
-use super::{Burst, Dice, MAX_PARTICLES, Particle, block_effect_burst};
+use super::{Burst, Dice, LONGEST_LIFE, MAX_PARTICLES, Particle, block_effect_burst};
 use crate::voxel_material::BlockTiles;
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, Direction, GivesOff, ParticleEffect},
     player::{Eyes, LocalPlayer},
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
@@ -24,7 +25,7 @@ pub const EMITTER_RANGE: f32 = 32.0;
 /// How often the nearest are picked again, in seconds.
 const CHOOSE_SECONDS: f32 = 0.25;
 /// How many chunks each way from the player's hold blocks within range.
-const REACH: i32 = EMITTER_RANGE as i32 / CHUNK_SIZE as i32 + 1;
+const REACH: i32 = (EMITTER_RANGE as usize).div_ceil(CHUNK_SIZE) as i32;
 
 /// The blocks near the player that give off particles.
 #[derive(Resource, Debug, Default)]
@@ -65,18 +66,12 @@ pub(super) fn find(
     found.retain(|coord, _| {
         (coord.0 - centre.0).abs().max_element() <= REACH && map.get(*coord).is_some()
     });
-    let each = -REACH..=REACH;
-    for x in each.clone() {
-        for y in each.clone() {
-            for z in each.clone() {
-                let coord = ChunkCoord(centre.0 + IVec3::new(x, y, z));
-                let Some(chunk) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
-                    continue;
-                };
-                if chunk.is_changed() || !found.contains_key(&coord) {
-                    found.insert(coord, in_chunk(&content, coord, &chunk));
-                }
-            }
+    for coord in centre.around(REACH) {
+        let Some(chunk) = map.get(coord).and_then(|chunk| chunks.get(chunk).ok()) else {
+            continue;
+        };
+        if chunk.is_changed() || !found.contains_key(&coord) {
+            found.insert(coord, in_chunk(&content, coord, &chunk));
         }
     }
 }
@@ -93,10 +88,28 @@ fn in_chunk(content: &Content, coord: ChunkCoord, chunk: &Chunk) -> Vec<(IVec3, 
         .collect()
 }
 
+/// Whether what the block at `pos` gives off can't be seen, as it starts
+/// inside an opaque block and has no way out: another block, or its own with
+/// one on every side.
+fn covered(pos: IVec3, at: Vec3, opaque: impl Fn(IVec3) -> bool) -> bool {
+    let from = pos + at.floor().as_ivec3();
+    let sides = || Direction::ALL.map(|side| pos + side.normal());
+    opaque(from) && (from != pos || sides().into_iter().all(opaque))
+}
+
+/// The most particles a block giving off `effect` once `every` so many
+/// seconds has alive at once.
+fn most_alive(effect: &ParticleEffect, every: f32) -> usize {
+    effect.count * ((effect.life * LONGEST_LIFE / every) as usize + 1)
+}
+
 /// Picks the nearest blocks to give particles off, every
 /// [`CHOOSE_SECONDS`].
 pub(super) fn choose(
     time: Res<Time>,
+    content: Res<Content>,
+    map: Res<ChunkMap>,
+    chunks: Query<&Chunk>,
     players: Query<Eyes, With<LocalPlayer>>,
     mut emitters: ResMut<Emitters>,
     mut since: Local<f32>,
@@ -122,11 +135,38 @@ pub(super) fn choose(
     near.sort_by(|(a, (at, _)), (b, (other, _))| {
         (a.total_cmp(b)).then_with(|| at.to_array().cmp(&other.to_array()))
     });
-    near.truncate(MAX_EMITTERS);
-    emitters.nearest = near.into_iter().map(|(_, emitter)| emitter).collect();
+    let opaque = |pos: IVec3| {
+        let (coord, local) = ChunkCoord::split(pos);
+        (map.get(coord).and_then(|chunk| chunks.get(chunk).ok()))
+            .is_some_and(|chunk| content.state(chunk.at(local)).is_opaque())
+    };
+    let mut alive = 0;
+    emitters.nearest = (near.into_iter().map(|(_, emitter)| emitter))
+        .filter(|&(pos, state)| {
+            let gives_off = content.state(state).gives_off;
+            gives_off.is_some_and(|gives_off| !covered(pos, gives_off.at, opaque))
+        })
+        .take(MAX_EMITTERS)
+        // Those that fit, but for the first, however many it gives off.
+        .take_while(|&(_, state)| {
+            let first = alive == 0;
+            if let Some((effect, gives_off)) = given_off(&content, state) {
+                alive += most_alive(effect, gives_off.puffs.every);
+            }
+            first || alive <= MAX_PARTICLES / 2
+        })
+        .collect();
+}
+
+/// What a block in `state` gives off, and its effect.
+fn given_off(content: &Content, state: BlockState) -> Option<(&ParticleEffect, GivesOff)> {
+    let gives_off = content.state(state).gives_off?;
+    let effect = content.particles.get(gives_off.puffs.effect as usize)?;
+    Some((effect, gives_off))
 }
 
 /// Each of the nearest gives off a burst every so often, not all at once.
+/// With other particles about, some may have to miss one.
 pub(super) fn give_off(
     time: Res<Time>,
     content: Res<Content>,
@@ -142,17 +182,14 @@ pub(super) fn give_off(
     let (now, last) = (time.elapsed_secs_f64(), time.delta_secs_f64());
     let mut room = (MAX_PARTICLES / 2).saturating_sub(particles.iter().count());
     for &(pos, state) in &emitters.nearest {
-        let Some(gives_off) = content.state(state).gives_off else {
+        let Some((effect, gives_off)) = given_off(&content, state) else {
             continue;
         };
         if !due(pos, gives_off.puffs.every, now - last, now) {
             continue;
         }
-        let Some(effect) = content.particles.get(gives_off.puffs.effect as usize) else {
-            continue;
-        };
         let Some(left) = room.checked_sub(effect.count) else {
-            return;
+            continue;
         };
         room = left;
         let at = pos.as_vec3() + gives_off.at;
@@ -266,12 +303,22 @@ mod tests {
     /// Only the nearest give any off, within range, in chunks loaded.
     #[test]
     fn only_the_nearest_give_any_off() {
-        let mut app = app(fixture().clone());
+        let mut content = fixture().clone();
+        // So few that there's room for the most blocks' at once.
+        smoke(&mut content).count = 1;
+        let mut app = app(content);
         let far = IVec3::new(3, 0, 0);
         insert_chunk(&mut app, far, Chunk::filled(lit()));
         bursts(&mut app, 8);
         assert!(app.world().resource::<Emitters>().nearest.is_empty());
-        insert_chunk(&mut app, IVec3::Y, Chunk::filled(lit()));
+        // Two floors of them, open above.
+        let mut floors = Chunk::default();
+        for i in 0..CHUNK_SIZE * CHUNK_SIZE {
+            for y in [0, 8] {
+                floors.set(i % CHUNK_SIZE, y, i / CHUNK_SIZE, lit());
+            }
+        }
+        insert_chunk(&mut app, IVec3::Y, floors);
         bursts(&mut app, 8);
         let nearest = app.world().resource::<Emitters>().nearest.clone();
         assert_eq!(nearest.len(), MAX_EMITTERS);
@@ -281,16 +328,110 @@ mod tests {
         assert!((first - Vec3::new(8.0, 16.5, 8.0)).length() < 1.0);
     }
 
+    /// The effect the generators give off, to change.
+    fn smoke(content: &mut Content) -> &mut ParticleEffect {
+        let smoke = content.particle_effect("fixture:smoke").unwrap() as usize;
+        &mut content.particles[smoke]
+    }
+
+    /// With more than there's room for, the nearest give off all of theirs
+    /// and the furthest none, rather than each now and then.
+    #[test]
+    fn the_nearest_come_first_when_there_are_too_many() {
+        let mut content = fixture().clone();
+        let effect = smoke(&mut content);
+        // At one every 0.3 seconds, 440 of each at most.
+        (effect.count, effect.life) = (40, 2.0);
+        let mut app = app(content);
+        for x in 0..8 {
+            set(&mut app, IVec3::new(x, 8, 8), lit());
+        }
+        bursts(&mut app, 8);
+        let nearest = app.world().resource::<Emitters>().nearest.clone();
+        let at = |x| (IVec3::new(x, 8, 8), lit());
+        assert_eq!(nearest, [at(7), at(6)]);
+        // 6 seconds.
+        let seen = bursts(&mut app, 120);
+        for x in [7, 6] {
+            let theirs = seen.iter().filter(|burst| burst.at.x == x as f32 + 0.5);
+            assert!((19..=21).contains(&theirs.count()), "{x}");
+        }
+    }
+
+    /// One whose particles would start inside another block gives none off,
+    /// nor one in its own opaque block with one on every side, and neither
+    /// takes another's place.
+    #[test]
+    fn covered_blocks_give_none_off() {
+        let mut app = app(fixture().clone());
+        let pos = IVec3::new(3, 4, 5);
+        set(&mut app, pos, lit());
+        set(&mut app, pos + IVec3::Y, block("stone"));
+        bursts(&mut app, 8);
+        assert!(bursts(&mut app, 40).is_empty(), "under stone");
+        set(&mut app, pos + IVec3::Y, block("glass"));
+        bursts(&mut app, 8);
+        assert!(!bursts(&mut app, 40).is_empty(), "under glass");
+
+        let inside = Vec3::splat(0.5);
+        let stone_but = |gap: IVec3| move |at: IVec3| at != gap;
+        assert!(covered(pos, inside, |_| true));
+        assert!(!covered(pos, inside, stone_but(pos + IVec3::X)));
+        assert!(!covered(pos, inside, stone_but(pos)), "see through");
+        assert!(covered(pos, Vec3::new(0.5, 1.05, 0.5), stone_but(pos)));
+    }
+
+    /// They're forgotten as their chunk unloads, the content changes and the
+    /// world is left.
+    #[test]
+    fn blocks_that_are_gone_give_none_off() {
+        let near = |app: &App| {
+            let emitters = app.world().resource::<Emitters>();
+            (
+                emitters.chunks.values().flatten().count(),
+                emitters.nearest.len(),
+            )
+        };
+        let start = || {
+            let mut app = app(fixture().clone());
+            set(&mut app, IVec3::new(3, 4, 5), lit());
+            bursts(&mut app, 8);
+            assert_eq!(near(&app), (1, 1));
+            app
+        };
+        let mut unloaded = start();
+        let chunk = (unloaded.world_mut().resource_mut::<ChunkMap>())
+            .remove(ChunkCoord(IVec3::ZERO))
+            .unwrap();
+        unloaded.world_mut().despawn(chunk);
+        bursts(&mut unloaded, 8);
+        assert_eq!(near(&unloaded), (0, 0));
+
+        let mut changed = start();
+        let mut content = fixture().clone();
+        for state in &mut content.states {
+            state.gives_off = None;
+        }
+        changed.insert_resource(content);
+        changed.update();
+        assert_eq!(near(&changed), (0, 0));
+
+        let mut left = start();
+        (left.world_mut().resource_mut::<NextState<GameState>>()).set(GameState::Menu);
+        left.update();
+        assert_eq!(near(&left), (0, 0));
+    }
+
     /// They leave room for other particles, however many there are.
     #[test]
     fn they_use_half_the_particles_at_most() {
         let mut content = fixture().clone();
-        let smoke = content.particle_effect("fixture:smoke").unwrap() as usize;
-        content.particles[smoke].count = 60;
-        content.particles[smoke].life = 10.0;
+        let effect = smoke(&mut content);
+        (effect.count, effect.life) = (60, 10.0);
         let mut app = app(content);
-        insert_chunk(&mut app, IVec3::Y, Chunk::filled(lit()));
-        bursts(&mut app, 60);
+        // One alone gives off more than that.
+        set(&mut app, IVec3::new(3, 4, 5), lit());
+        bursts(&mut app, 140);
         let world = app.world_mut();
         let alive = world.query::<&Particle>().iter(world).count();
         assert!((900..=MAX_PARTICLES / 2).contains(&alive), "{alive}");
