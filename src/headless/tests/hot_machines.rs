@@ -83,13 +83,27 @@ fn closed_sides_slow_a_furnace() {
     assert_eq!(speed(&app), too_hot(25));
     run_more(&mut app, "fill 40 120 41 40 120 41 stone\nwait 3");
     assert_eq!(speed(&app), too_hot(25));
-    // Opened up again, it works as it did.
+    // Opened up again, it works as it did. A block that fills only one
+    // side of its space closes the machine's if it's the one against it.
     run_more(
         &mut app,
         "fill 39 119 39 41 121 41 air\n\
          fill 40 120 40 40 120 40 electric_furnace\nwait 3",
     );
     assert_eq!(speed(&app), (100.0, String::new()));
+    run_more(
+        &mut app,
+        "fill 40 120 39 40 120 39 stone\n\
+         fill 40 119 40 40 119 40 stone\nwait 3",
+    );
+    for (half, wanted) in [("west", too_hot(75)), ("east", (100.0, String::new()))] {
+        let slab = format!("vertical_slab(stone)[half={half}]");
+        run_more(
+            &mut app,
+            &format!("fill 41 120 40 41 120 40 {slab}\nwait 3"),
+        );
+        assert_eq!(speed(&app), wanted, "{half}");
+    }
 }
 
 /// Water cools a side three times as well as air, once it half fills its
@@ -209,8 +223,7 @@ fn a_closed_in_generator_burns_slowly() {
     assert_eq!(energy.stored, burnt * 50);
 }
 
-/// A furnace from a world saved before heat slowed it has none of what
-/// the script keeps, and goes on as it was until its first random tick,
+/// A furnace from a world saved before heat slowed it goes on as it was until its first random tick,
 /// which finds it closed in. Nothing it holds is lost.
 #[test]
 fn a_furnace_from_an_older_world_finds_its_speed() {
@@ -221,14 +234,12 @@ fn a_furnace_from_an_older_world_finds_its_speed() {
          fill 40 120 40 40 120 40 electric_furnace\nwait 3\n\
          put 40 120 40 input 5 ore_lump[metal=iron]\nwait 3",
     );
-    // As it would load: its own parts, and nothing the script made.
+    // As it would load: nothing set by the script, and no look to come.
     let world = server(&mut app);
     let entity = world.resource::<BlockEntities>().get(AT).unwrap();
-    world.entity_mut(entity).insert((
-        MachineSpeed::default(),
-        MachineStatus::default(),
-        BlockData::default(),
-    ));
+    world
+        .entity_mut(entity)
+        .insert((MachineSpeed::default(), MachineStatus::default()));
     world
         .query::<&mut defaria_server::script::schedule::ScheduledTicks>()
         .iter_mut(world)
@@ -297,4 +308,18 @@ fn a_panel_makes_less_in_rain_and_at_night_and_says_why() {
     );
     assert_eq!(watts(&mut app), 0);
     assert_eq!(looked_at(&mut app), "Covered: 0%");
+
+    // It says what holds it back most.
+    run_more(&mut app, "fill 40 121 40 40 121 40 leaves\nwait 10");
+    let says = looked_at(&mut app);
+    assert!(says.starts_with("Shaded: "), "{says}");
+    run_more(
+        &mut app,
+        "fill 40 121 40 40 121 40 air\ntime set 17:30\nwait 10",
+    );
+    let says = looked_at(&mut app);
+    assert!(says.starts_with("Low sun: "), "{says}");
+    run_more(&mut app, "time set midnight\nweather rain 1 600\nwait 10");
+    let says = looked_at(&mut app);
+    assert!(says.starts_with("Night: "), "{says}");
 }
