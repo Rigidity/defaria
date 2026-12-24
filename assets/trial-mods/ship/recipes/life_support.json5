@@ -2,7 +2,7 @@
   tags: ["hand"],
   inputs: [
     { item: "defaria:machine_casing" },
-    { item: "defaria:ingot", when: { metal: "copper" }, count: 10 },
+    { item: "defaria:ingot", when: { metal: "defaria:copper" }, count: 10 },
     { item: "defaria:glass", count: 2 },
     { item: "defaria:moss", count: 4 },
   ],

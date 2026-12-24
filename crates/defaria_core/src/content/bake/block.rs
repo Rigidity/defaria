@@ -22,8 +22,8 @@ use crate::content::{
     Block, BlockTool, Connections, Content, Material, check_name,
     machine::MachineMix,
     qualify,
-    ship::{LaunchPad, ShipMix},
     schema::{BlockDef, BlockToolDef, Render},
+    ship::{LaunchPad, ShipMix},
 };
 
 /// Checks a block, bakes every one of its states, and adds them all, or

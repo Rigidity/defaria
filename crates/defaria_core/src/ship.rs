@@ -255,7 +255,9 @@ impl Space {
             Some(cabin) => layout.cabin = cabin,
             None => {
                 layout.gaps = air.gaps(seat);
-                layout.problems.push(Problem::Gaps(layout.gaps.len() as u32));
+                layout
+                    .problems
+                    .push(Problem::Gaps(layout.gaps.len() as u32));
             }
         }
     }

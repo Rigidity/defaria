@@ -18,8 +18,8 @@ use super::{
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
         LandDef, MassesDef, MusicDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef, PlanetDef,
-        PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, StateDef, StructuresPlacementDef,
-        SpaceDef, SurfaceDef,
+        PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, SpaceDef, StateDef,
+        StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
     title_case,
@@ -2244,13 +2244,16 @@ mod tests {
         let content = with("name: \"My World\"");
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
         assert_eq!(mine(&content).unwrap().0, "My World");
-        assert_eq!(mine(&with("")).unwrap().0, "Mine");
+        assert_eq!(mine(&with("gravity: 1")).unwrap().0, "Mine");
         for (space, field) in [
             ("{ orbit: -1, climb: 2 }", "orbit"),
             ("{ orbit: 1, climb: 10001 }", "climb"),
         ] {
             let error = bake_space(json5::from_str(space).unwrap()).unwrap_err();
-            assert!(error.contains(&format!("`space.{field}` must be")), "{error}");
+            assert!(
+                error.contains(&format!("`space.{field}` must be")),
+                "{error}"
+            );
         }
         let def = json5::from_str("{ orbit: 3.5, climb: 0 }").unwrap();
         assert_eq!(bake_space(def), Ok(space));
