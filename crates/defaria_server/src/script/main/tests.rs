@@ -338,7 +338,7 @@ fn a_failing_main_script_is_disabled_whole() {
     assert_eq!(stored(&app, "joins"), Some(Value::Int(1)));
 }
 
-/// A player who respawns is heard, with their stats full; one who leaves
+/// A player who respawns is heard, with a new player's stats; one who leaves
 /// dead isn't.
 #[test]
 fn players_respawning_are_heard() {
@@ -348,7 +348,7 @@ fn players_respawning_are_heard() {
         app.world_mut().write_message(Damage {
             target: player,
             amount: 2.0 * MAX_HEALTH,
-            cause: DamageCause::Fall,
+            cause: DamageCause::Fall("{player} hit the ground too hard".into()),
         });
         frames(app, 3);
         assert!(app.world().get::<Dead>(player).is_some());
