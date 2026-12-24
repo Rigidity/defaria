@@ -18,10 +18,11 @@ use super::{
     schema::{
         BiomeDef, CavesDef, CellsDef, DepthPlacementDef, FeatureChoiceDef, GrowDef, KnotDef,
         LandDef, MassesDef, MendingDef, MusicDef, PlacedFeatureDef, PlacementDef, PlanetBiomesDef,
-        PlanetDef, PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, StateDef,
+        PlanetDef, PoolsPlacementDef, RingDef, RocksPlacementDef, ShapeDef, SpaceDef, StateDef,
         StructuresPlacementDef, SurfaceDef,
     },
     sky::{Sky, bake_sky},
+    title_case,
 };
 use crate::mending::{Mending, ticks};
 
@@ -77,6 +78,10 @@ pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
     pub id: String,
+    /// What players see it called.
+    pub name: String,
+    /// Where it is for ships, if they come and go.
+    pub space: Option<Space>,
     /// The kit new players start with here, by id (in
     /// [`Content::kits`]).
     pub kit: Option<String>,
@@ -117,6 +122,15 @@ pub struct Planet {
     pub music: Option<Music>,
     /// Its background sounds: each looped while its `when` holds.
     pub ambience: Vec<Track>,
+}
+
+/// Where a planet is for ships (`crate::ship`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Space {
+    /// In steps from the system's middle.
+    pub orbit: f32,
+    /// Steps of fuel leaving it takes for each unit of its gravity.
+    pub climb: f32,
 }
 
 /// A biome as it's defined (`biomes/`), its blocks worked out: a planet
@@ -593,6 +607,23 @@ fn bake_mending(def: &MendingDef) -> Result<Mending, String> {
     })
 }
 
+/// The furthest out a planet's `orbit` may be, and the most its `climb`.
+const MAX_STEPS: f32 = 10_000.0;
+
+fn bake_space(def: SpaceDef) -> Result<Space, String> {
+    for (field, value) in [("orbit", def.orbit), ("climb", def.climb)] {
+        if !(0.0..=MAX_STEPS).contains(&value) {
+            return Err(format!(
+                "`space.{field}` must be from 0 to {MAX_STEPS}, not {value}"
+            ));
+        }
+    }
+    Ok(Space {
+        orbit: def.orbit,
+        climb: def.climb,
+    })
+}
+
 /// Bakes planet `id`, from mod `namespace`.
 pub fn bake_planet(
     id: &str,
@@ -672,6 +703,7 @@ pub fn bake_planet(
         .map(bake_mending)
         .transpose()
         .map_err(|error| format!("`mending`: {error}"))?;
+    let space = def.space.map(bake_space).transpose()?;
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
     let mut biomes = def
         .biomes
@@ -752,6 +784,8 @@ pub fn bake_planet(
         music,
         ambience,
         id: id.into(),
+        name: def.name.clone().unwrap_or_else(|| title_case(id)),
+        space,
         kit,
         grave,
         player,

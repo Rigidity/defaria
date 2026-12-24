@@ -162,6 +162,7 @@ pub(super) fn add_combined(content: &mut Content, errors: &mut Vec<String>) {
         fall_damage: 1.0,
         drops_unsupported: false,
         respawn: false,
+        launch_pad: None,
         contact: None,
         script: None,
         support: None,

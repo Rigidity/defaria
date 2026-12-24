@@ -1,0 +1,559 @@
+//! The ship's screen: using (right clicking) a launch pad, or a seat over
+//! one, shows what the ship there adds up to, before anything flies.
+//!
+//! - It says what keeps the ship from flying, in plain words, first; then
+//!   its weight, lift, fuel and life support; then each planet ships go
+//!   to, nearest first, with the fuel it takes, what's short, and a
+//!   warning if the ship couldn't come straight back.
+//! - The server sends the ship's report as it changes (`ship::ShipReport`,
+//!   from `defaria_server::ship`); where it gets to is worked out here by
+//!   the same rules (`ship::trips`).
+//! - It opens beside the view's middle, so the ship can be seen, outlined
+//!   (`ship_outline`), which a button turns off and on.
+//! - E or Escape closes it, and it closes by itself when the pad or seat
+//!   goes.
+//! - Launching isn't built yet: its button does nothing, and the screen
+//!   says so.
+
+use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
+
+use crate::{
+    input::actions::Actions,
+    machine_screen::{Replaced, machine_name},
+    net::{FromServer, ToServer},
+    session::GameState,
+    ship_outline::ShipOutline,
+    ui::{UiScreen, UiTheme, button, format_fluid, scroll_panel, typing},
+};
+use defaria_core::{
+    content::{BlockState, Content, FULL_FLUID},
+    net::{ClientMessage, ServerMessage},
+    settings::Action,
+    ship::{Back, MAX_GAPS, Problem, ShipReport, ShipStats, Short, Trip, trips},
+};
+
+/// How wide the screen's panel is inside, in logical pixels.
+const WIDTH: f32 = 470.0;
+/// How tall the part that scrolls is.
+const HEIGHT: f32 = 430.0;
+/// How far the panel is from the window's edge.
+const MARGIN: f32 = 24.0;
+
+pub struct ShipScreenPlugin;
+
+impl Plugin for ShipScreenPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<ShipScreen>()
+            .add_observer(tell_the_server_it_closed)
+            .add_systems(
+                Update,
+                (
+                    (open_ship_screen, take_reports, close_on_server).chain(),
+                    close_ship_screen.run_if(not(typing)),
+                    (show_report, label_outline_button),
+                )
+                    .chain(),
+            );
+    }
+}
+
+/// The screen's root: despawning it closes it.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
+#[reflect(Component)]
+#[require(UiScreen, Shown)]
+pub struct ShipScreen {
+    /// The seat or pad it was opened on.
+    pub pos: IVec3,
+}
+
+/// The report the screen shows; `None` until the first comes.
+#[derive(Component, Debug, Clone, Default, PartialEq)]
+pub struct Shown(pub Option<ShipReport>);
+
+/// Whether it can fly, at the top.
+#[derive(Component, Debug, Clone, Copy)]
+struct Verdict;
+
+/// Where the report's lines go.
+#[derive(Component, Debug, Clone, Copy)]
+struct Report;
+
+/// The words on the button that turns the outline off and on.
+#[derive(Component, Debug, Clone, Copy)]
+struct OutlineButton;
+
+fn open_ship_screen(
+    mut commands: Commands,
+    mut messages: MessageReader<FromServer>,
+    content: Res<Content>,
+    theme: Res<UiTheme>,
+    open: Query<Entity, With<ShipScreen>>,
+    mut outline: ResMut<ShipOutline>,
+) {
+    for FromServer(message) in messages.read() {
+        let ServerMessage::OpenScreen { pos, state } = *message else {
+            continue;
+        };
+        for screen in &open {
+            // Replaced, not closed: the server's sending the new one.
+            commands.entity(screen).insert(Replaced).despawn();
+        }
+        if content.shows_ship(state) {
+            outline.show(pos);
+            spawn_ship_screen(&mut commands, &theme, &content, pos, state);
+        }
+    }
+}
+
+fn take_reports(mut messages: MessageReader<FromServer>, mut screens: Query<&mut Shown>) {
+    for FromServer(message) in messages.read() {
+        if let ServerMessage::Ship(report) = message {
+            for mut shown in &mut screens {
+                shown.0 = Some(report.clone());
+            }
+        }
+    }
+}
+
+fn close_on_server(
+    mut commands: Commands,
+    mut messages: MessageReader<FromServer>,
+    screens: Query<Entity, With<ShipScreen>>,
+) {
+    if messages
+        .read()
+        .any(|FromServer(message)| matches!(message, ServerMessage::CloseScreen))
+    {
+        for screen in &screens {
+            commands.entity(screen).try_despawn();
+        }
+    }
+}
+
+fn close_ship_screen(
+    mut commands: Commands,
+    actions: Actions,
+    screens: Query<Entity, With<ShipScreen>>,
+) {
+    if actions.just_pressed(Action::Inventory) {
+        for screen in &screens {
+            // Escape may close it this frame too.
+            commands.entity(screen).try_despawn();
+        }
+    }
+}
+
+fn tell_the_server_it_closed(
+    closed: On<Remove<ShipScreen>>,
+    screens: Query<(&ShipScreen, Has<Replaced>)>,
+    mut to_server: MessageWriter<ToServer>,
+) {
+    if let Ok((screen, false)) = screens.get(closed.entity) {
+        to_server.write(ToServer(ClientMessage::CloseScreen(screen.pos)));
+    }
+}
+
+fn spawn_ship_screen(
+    commands: &mut Commands,
+    theme: &UiTheme,
+    content: &Content,
+    pos: IVec3,
+    state: BlockState,
+) {
+    commands
+        .spawn((
+            Name::new("Ship screen"),
+            ShipScreen { pos },
+            DespawnOnExit(GameState::Playing),
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                justify_content: JustifyContent::FlexEnd,
+                align_items: AlignItems::Center,
+                padding: UiRect::all(px(MARGIN)),
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(10),
+                    padding: UiRect::all(px(theme.panel_padding)),
+                    border: UiRect::all(px(1)),
+                    max_height: percent(100),
+                    ..default()
+                },
+                BackgroundColor(theme.panel),
+                BorderColor::all(theme.panel_border),
+            ))
+            .with_children(|panel| {
+                panel.spawn((
+                    Node {
+                        justify_content: JustifyContent::SpaceBetween,
+                        column_gap: px(28),
+                        ..default()
+                    },
+                    children![
+                        (
+                            Text::new(machine_name(content, state)),
+                            theme.title_font(),
+                            TextColor(theme.text),
+                        ),
+                        (
+                            Verdict,
+                            Text::default(),
+                            theme.title_font(),
+                            TextColor(theme.text_dim),
+                        ),
+                    ],
+                ));
+                scroll_panel(
+                    panel,
+                    theme,
+                    Node {
+                        width: px(WIDTH),
+                        height: px(HEIGHT),
+                        // Shorter in a short window.
+                        flex_shrink: 1.0,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(4),
+                        ..default()
+                    },
+                    theme.slot_size,
+                    (Report, Name::new("Ship report")),
+                    |_| {},
+                );
+                panel
+                    .spawn(Node {
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        column_gap: px(12),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        row.spawn((OutlineButton, button(theme, HIDE)))
+                            .observe(toggle_outline);
+                        row.spawn((
+                            Text::new("Launching isn't built yet"),
+                            theme.text_font(),
+                            TextColor(theme.text_dim),
+                        ));
+                        row.spawn((button(theme, "Launch"), InteractionDisabled));
+                    });
+            });
+        });
+}
+
+const HIDE: &str = "Hide outline";
+const SHOW: &str = "Show outline";
+
+fn toggle_outline(
+    _: On<Activate>,
+    screens: Query<&ShipScreen>,
+    mut outline: ResMut<ShipOutline>,
+) {
+    if outline.shown() {
+        outline.hide();
+    } else if let Ok(screen) = screens.single() {
+        outline.show(screen.pos);
+    }
+}
+
+fn label_outline_button(
+    outline: Res<ShipOutline>,
+    buttons: Query<&Children, With<OutlineButton>>,
+    mut labels: Query<&mut Text>,
+) {
+    let label = if outline.shown() { HIDE } else { SHOW };
+    for &child in buttons.iter().flatten() {
+        if let Ok(mut text) = labels.get_mut(child)
+            && text.0 != label
+        {
+            text.0 = label.into();
+        }
+    }
+}
+
+/// Fills the screen with the report it was last sent.
+fn show_report(
+    mut commands: Commands,
+    theme: Res<UiTheme>,
+    content: Res<Content>,
+    screens: Query<&Shown, Changed<Shown>>,
+    mut verdicts: Query<(&mut Text, &mut TextColor), With<Verdict>>,
+    reports: Query<Entity, With<Report>>,
+) {
+    let Ok(Shown(Some(report))) = screens.single() else {
+        return;
+    };
+    let (words, tone) = verdict(&content, report);
+    for (mut text, mut color) in &mut verdicts {
+        text.0 = words.clone();
+        color.0 = tone.color(&theme);
+    }
+    for entity in &reports {
+        commands
+            .entity(entity)
+            .despawn_children()
+            .with_children(|list| {
+                for line in lines(&content, report) {
+                    spawn_line(list, &theme, line);
+                }
+            });
+    }
+}
+
+/// How a piece of text is meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    Dim,
+    Good,
+    Warning,
+    Bad,
+}
+
+impl Tone {
+    fn color(self, theme: &UiTheme) -> Color {
+        match self {
+            Self::Plain => theme.text,
+            Self::Dim => theme.text_dim,
+            Self::Good => theme.enough,
+            Self::Warning => theme.made_first,
+            Self::Bad => theme.missing,
+        }
+    }
+}
+
+/// A line of the report.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub enum Line {
+    Heading(String),
+    /// A name on the left, and what it is on the right.
+    Pair(String, String, Tone),
+    /// Words of their own.
+    Note(String, Tone),
+}
+
+fn spawn_line(list: &mut ChildSpawnerCommands, theme: &UiTheme, line: Line) {
+    let text = |text: &str, tone: Tone| {
+        (
+            Text::new(text),
+            theme.text_font(),
+            TextColor(tone.color(theme)),
+        )
+    };
+    // As tall as its words: the list scrolls rather than squash it.
+    let node = Node {
+        flex_shrink: 0.0,
+        ..default()
+    };
+    match &line {
+        Line::Heading(words) => list.spawn((
+            Text::new(words),
+            theme.title_font(),
+            TextColor(theme.text),
+            Node {
+                margin: UiRect::top(px(8)),
+                ..node
+            },
+        )),
+        Line::Pair(name, value, tone) => list.spawn((
+            Node {
+                justify_content: JustifyContent::SpaceBetween,
+                column_gap: px(16),
+                ..node
+            },
+            children![text(name, Tone::Dim), text(value, *tone)],
+        )),
+        Line::Note(words, tone) => list.spawn((text(words, *tone), node)),
+    }
+    .insert(line);
+}
+
+/// Whether the ship flies, in a word or two.
+pub fn verdict(content: &Content, report: &ShipReport) -> (String, Tone) {
+    let Some(stats) = report.stats.filter(|_| report.problems.is_empty()) else {
+        return ("Can't fly".into(), Tone::Bad);
+    };
+    let trips = trips(content, &stats);
+    match trips.iter().any(|trip| trip.short.is_none()) {
+        true => ("Ready to fly".into(), Tone::Good),
+        false if trips.is_empty() => ("Nowhere to fly".into(), Tone::Warning),
+        false => ("Needs fuel".into(), Tone::Warning),
+    }
+}
+
+/// What the screen says of a ship, from the top down.
+pub fn lines(content: &Content, report: &ShipReport) -> Vec<Line> {
+    let mut lines = Vec::new();
+    if !report.problems.is_empty() {
+        lines.push(Line::Heading("Fix first".into()));
+        let words = report.problems.iter().map(problem_words);
+        lines.extend(words.map(|words| Line::Note(words, Tone::Bad)));
+    }
+    let Some(stats) = &report.stats else {
+        return lines;
+    };
+    let gravity = content.planet().map_or(1.0, |planet| planet.gravity);
+    lines.push(Line::Heading("The ship".into()));
+    lines.extend(stat_lines(stats, gravity));
+    lines.push(Line::Heading("Where it could go".into()));
+    let trips = trips(content, stats);
+    if trips.is_empty() {
+        let nowhere = "No other planet can be reached from here by ship";
+        lines.push(Line::Note(nowhere.into(), Tone::Dim));
+    }
+    lines.extend(trips.iter().flat_map(|trip| trip_lines(stats, trip)));
+    lines
+}
+
+fn stat_lines(stats: &ShipStats, gravity: f32) -> Vec<Line> {
+    let short = |bad: bool| if bad { Tone::Bad } else { Tone::Plain };
+    let (weight, lift) = (stats.weight(), stats.lift / gravity);
+    let mut lines = vec![
+        Line::Pair(
+            "Weight, of what it lifts here".into(),
+            format!("{} of {}", up(weight), down(lift)),
+            short(weight > lift),
+        ),
+        Line::Pair(
+            "Blocks, cargo and fuel, carried".into(),
+            format!(
+                "{} + {} + {}",
+                up(stats.hull),
+                up(stats.cargo),
+                up(stats.carried)
+            ),
+            Tone::Dim,
+        ),
+        Line::Pair(
+            "Fuel, of what its tanks hold".into(),
+            format!(
+                "{} of {}",
+                litres(stats.fuel),
+                litres(stats.fuel + stats.fuel_room)
+            ),
+            Tone::Plain,
+        ),
+        Line::Pair(
+            "Travellers, of its life support".into(),
+            format!("{} of {}", stats.travellers, stats.life_support),
+            short(stats.travellers > stats.life_support),
+        ),
+        Line::Pair(
+            "Blocks that would lift".into(),
+            stats.blocks.to_string(),
+            Tone::Plain,
+        ),
+    ];
+    if stats.loose > 0 {
+        let words = match stats.loose {
+            1 => "1 other block here isn't joined to the seat, and would stay".to_owned(),
+            n => format!("{n} other blocks here aren't joined to the seat, and would stay"),
+        };
+        lines.push(Line::Note(words, Tone::Warning));
+    }
+    lines
+}
+
+fn trip_lines(stats: &ShipStats, trip: &Trip) -> Vec<Line> {
+    let mut lines = vec![Line::Pair(
+        trip.to.name.clone(),
+        format!("{} of fuel", litres(trip.fuel)),
+        match trip.short {
+            None => Tone::Good,
+            Some(_) => Tone::Bad,
+        },
+    )];
+    if stats.lift <= 0.0 {
+        return lines;
+    }
+    match trip.short {
+        Some(short) => lines.push(Line::Note(
+            indented(&match short {
+                Short::By(fuel) if fuel > stats.fuel_room => format!(
+                    "{} short: add tanks for {} of it",
+                    litres(fuel),
+                    litres(fuel - stats.fuel_room)
+                ),
+                Short::By(fuel) => format!("{} short", litres(fuel)),
+                Short::Never => "Too far for these thrusters, however much fuel".into(),
+            }),
+            Tone::Bad,
+        )),
+        None => {
+            if let Some(back) = trip.back {
+                let why = match back {
+                    Back::TooHeavy(over) => {
+                        format!("it'd be {} too heavy to lift off there", up(over))
+                    }
+                    Back::Fuel(Short::By(fuel)) => format!("it'd be {} short", litres(fuel)),
+                    Back::Fuel(Short::Never) => "it's too far for these thrusters".into(),
+                };
+                let words = format!("Warning: it couldn't come back as it is: {why}");
+                lines.push(Line::Note(indented(&words), Tone::Warning));
+            }
+        }
+    }
+    lines
+}
+
+fn indented(words: &str) -> String {
+    format!("  {words}")
+}
+
+/// What to do about a problem.
+pub fn problem_words(problem: &Problem) -> String {
+    match *problem {
+        Problem::NoPad => "There's no launch pad under this seat: build the ship on one".into(),
+        Problem::NotLoaded => "It's too far away to check: come closer".into(),
+        Problem::PadShape => "The pad isn't a full rectangle: fill it in".into(),
+        Problem::PadTooBig(most) => {
+            format!("The pad's too big: it can be {most} blocks long and wide")
+        }
+        Problem::NoSeat => {
+            "There's no seat over the pad: a ship is what's joined to its seat".into()
+        }
+        Problem::ManySeats(seats) => {
+            format!("There are {seats} seats over the pad: a ship has one")
+        }
+        Problem::SticksOut => "It's joined to blocks outside the pad's space (outlined): take \
+                               them away, or build a bigger pad"
+            .into(),
+        Problem::Gaps(0) => "The seat's in the open: build a closed cabin around it".into(),
+        Problem::Gaps(1) => "The cabin has a gap (outlined)".into(),
+        Problem::Gaps(gaps) if gaps as usize >= MAX_GAPS => {
+            format!("The cabin has {gaps} gaps or more (outlined)")
+        }
+        Problem::Gaps(gaps) => format!("The cabin has {gaps} gaps (outlined)"),
+        Problem::NoThruster => "Nothing lifts it: add a thruster".into(),
+        Problem::TooHeavy(over) => {
+            format!("{} too heavy: add a thruster or unload", up(over))
+        }
+        Problem::LifeSupport { travellers, room } => {
+            format!("Life support for {room}, but {travellers} would travel: add more")
+        }
+    }
+}
+
+/// A weight, rounded up, so nothing over the lift reads as under it. (Less
+/// what adding up rounds off.)
+fn up(weight: f32) -> String {
+    ((weight - 1e-3).ceil().max(0.0) as i64).to_string()
+}
+
+/// What's lifted, rounded down.
+fn down(lift: f32) -> String {
+    ((lift + 1e-3).floor() as i64).to_string()
+}
+
+/// Blocks of fuel in litres, as fluids are shown everywhere.
+fn litres(blocks: f32) -> String {
+    format_fluid((blocks * f32::from(FULL_FLUID) - 1e-2).ceil().max(0.0) as u64)
+}
+
+#[cfg(test)]
+mod tests;
