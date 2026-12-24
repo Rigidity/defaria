@@ -8,9 +8,9 @@ use bevy::{picking::events::PointerClick, prelude::*};
 use defaria_core::{content::Content, save::WorldFolder};
 
 use super::{
-    MenuClick, MenuError, MenuPage, create, open_page,
+    MenuClick, MenuError, MenuPage, create,
     multiplayer::{capitalized, wrapped},
-    show_worlds,
+    open_page, show_worlds,
 };
 use crate::{
     session::{GameState, WorldsFolder},

@@ -15,10 +15,7 @@
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use defaria_core::inventory::{
-    Inventory, ItemStack,
-    model::is_unique,
-    player::new_player,
-    saved::restore,
+    Inventory, ItemStack, model::is_unique, player::new_player, saved::restore,
 };
 
 use crate::{

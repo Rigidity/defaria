@@ -299,8 +299,7 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
 
     // Block entities, in voxel order too.
     let kept = (chunk.kept()).filter_map(|(index, kept)| Some((index, kept.entity.as_ref()?)));
-    let mut entities: Vec<(usize, &BlockEntityData)> =
-        chunk.block_entities().chain(kept).collect();
+    let mut entities: Vec<(usize, &BlockEntityData)> = chunk.block_entities().chain(kept).collect();
     entities.sort_unstable_by_key(|&(index, _)| index);
     write_varint(&mut payload, entities.len() as u64);
     for (index, data) in entities {
@@ -633,11 +632,7 @@ fn save_tree(piece: &TreePiece) -> Value {
 
 /// A tree's piece in `chunk`, whose voxels hold `kept` of what no mod
 /// defines: a log or leaves that are gone are still its.
-fn load_tree(
-    data: Value,
-    chunk: &Chunk,
-    kept: &HashMap<usize, KeptVoxel>,
-) -> Option<TreePiece> {
+fn load_tree(data: Value, chunk: &Chunk, kept: &HashMap<usize, KeptVoxel>) -> Option<TreePiece> {
     use Value::{Int, List, Text};
     let List(fields) = data else { return None };
     let [
@@ -1280,7 +1275,11 @@ mod tests {
             // What's put in its place stays.
             kept.set_at(shows, block("stone"));
             let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
-            assert_eq!(back.block_at(shows), VoxelBlock::One(block("stone")), "{id}");
+            assert_eq!(
+                back.block_at(shows),
+                VoxelBlock::One(block("stone")),
+                "{id}"
+            );
             assert_eq!(back.block_entity_at(shows), None, "{id}");
             assert_eq!(back.fluid_at(shows), None, "{id}");
         }
@@ -1304,7 +1303,11 @@ mod tests {
         for property in &mut changed.blocks[index].properties {
             property.values.retain(|value| value != "fixture:birch");
         }
-        for state in changed.states.iter_mut().filter(|state| state.block == index) {
+        for state in changed
+            .states
+            .iter_mut()
+            .filter(|state| state.block == index)
+        {
             for (_, value) in &mut state.values {
                 if value == "fixture:birch" {
                     *value = "fixture:other".into();

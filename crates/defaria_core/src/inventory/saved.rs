@@ -213,7 +213,10 @@ mod tests {
             ("count", Value::Int(1)),
         ]);
         let lamp = load_stack(content, &changed, "here").unwrap().unwrap();
-        assert_eq!(lamp, ItemStack::one(content.default_item("fixture:lamp").unwrap()));
+        assert_eq!(
+            lamp,
+            ItemStack::one(content.default_item("fixture:lamp").unwrap())
+        );
     }
 
     /// Missing items count together only with what they were, and weigh
@@ -229,7 +232,11 @@ mod tests {
         for (name, count) in [("gone:a", 2), ("gone:b", 5), ("gone:a", 3)] {
             assert_eq!(inventory.add(content, missing(name, count)), None);
         }
-        let counts: Vec<u32> = inventory.entries().iter().map(|entry| entry.count).collect();
+        let counts: Vec<u32> = inventory
+            .entries()
+            .iter()
+            .map(|entry| entry.count)
+            .collect();
         assert_eq!(counts, [5, 5]);
         assert_eq!(inventory.weight(content), 0.0);
     }

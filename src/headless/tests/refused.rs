@@ -16,8 +16,7 @@ use defaria_core::{
     inventory::Inventory,
     machine::Slots,
     save::{
-        DataFolder, WORLD_FILE, WorldFolder, create_world, open_planet, open_world,
-        planet_folder,
+        DataFolder, WORLD_FILE, WorldFolder, create_world, open_planet, open_world, planet_folder,
     },
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
@@ -111,7 +110,10 @@ fn a_world_that_cant_be_opened(name: &str, threaded: bool) {
     assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
     let mut why = app.world_mut().query_filtered::<&Text, With<RefusedText>>();
     let why = &why.single(app.world()).unwrap().0;
-    assert!(why.starts_with("Can't read") && why.contains(WORLD_FILE), "{why}");
+    assert!(
+        why.starts_with("Can't read") && why.contains(WORLD_FILE),
+        "{why}"
+    );
     assert!(!app.world().contains_resource::<WorldFolder>());
     assert_eq!(contents(&damaged), before);
 

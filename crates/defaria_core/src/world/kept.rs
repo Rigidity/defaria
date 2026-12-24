@@ -60,8 +60,9 @@ impl Kept {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (usize, &KeptVoxel)> + '_ {
-        (self.at.iter().enumerate())
-            .filter_map(|(index, &kind)| Some((index, self.kinds.get(kind.checked_sub(1)? as usize)?)))
+        (self.at.iter().enumerate()).filter_map(|(index, &kind)| {
+            Some((index, self.kinds.get(kind.checked_sub(1)? as usize)?))
+        })
     }
 
     pub fn compact(&mut self) {
