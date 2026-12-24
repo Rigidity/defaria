@@ -4163,7 +4163,7 @@ with the player.
   and one with `at_none` one above 0.
 - `warns`: when its bar warns the player, by pulsing: while it's under
   `below`, over `above` (for one that builds up), or either. `flash` is
-  the colour it pulses, `#rrggbb`, which the whole screen flashes once
+  the colour it and its frame pulse, `#rrggbb`, which the whole screen flashes once
   too as the warning starts. Without one the bar dims and brightens, and
   the screen doesn't flash. Default: it doesn't warn. The test mods'
   hunger has `warns: { below: 25, flash: "#ffe08a" }`.

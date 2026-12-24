@@ -449,7 +449,9 @@ fn show_slot_numbers(
 ) {
     for (slot, children) in &slots {
         let shown = shown_number(&content, slot);
-        let worn = slot.durability.is_some_and(|durability| durability.is_worn());
+        let worn = slot
+            .durability
+            .is_some_and(|durability| durability.is_worn());
         for &child in children {
             let Ok((mut node, bar)) = bars.get_mut(child) else {
                 continue;
@@ -619,7 +621,10 @@ mod tests {
 #[cfg(test)]
 mod gauge_tests {
     use super::*;
-    use defaria_core::content::{block, fixture};
+    use defaria_core::{
+        block_entity::Value,
+        content::{block, fixture},
+    };
 
     /// A fluid container's slot shows a gauge filled as far as it's full,
     /// and says what it holds in its tooltip; other items show none.

@@ -30,7 +30,7 @@ errors 0
 save
 new defaria items torchlight
 set .name "Torchlight"
-set .texture "stone"
+set .texture "bucket"
 set .unique true
 set .data { charge: 40 }
 set .bar { data: "charge", max: 100, color: "#ffd75a" }

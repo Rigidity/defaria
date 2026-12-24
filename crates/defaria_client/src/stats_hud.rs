@@ -51,7 +51,12 @@ impl Plugin for StatsHudPlugin {
             .add_systems(Startup, spawn_flash)
             .add_systems(
                 Update,
-                (take_stats, build_stat_bars, (show_stats, pulse_bars, fade_flash)).chain(),
+                (
+                    take_stats,
+                    build_stat_bars,
+                    (show_stats, pulse_bars, fade_flash),
+                )
+                    .chain(),
             );
     }
 }
@@ -140,12 +145,7 @@ fn build_stat_bars(
     }
 }
 
-fn spawn_stat_bar(
-    row: &mut ChildSpawnerCommands,
-    theme: &UiTheme,
-    stat: ShownStat,
-    width: f32,
-) {
+fn spawn_stat_bar(row: &mut ChildSpawnerCommands, theme: &UiTheme, stat: ShownStat, width: f32) {
     let ShownStat {
         id,
         name,
@@ -241,26 +241,32 @@ fn flashed(theme: &UiTheme, content: &Content, before: &Stats, now: &Stats) -> O
         })
 }
 
-/// The bar of a stat that's warning pulses, and any other is its own
-/// colour.
+/// The bar of a stat that's warning pulses, its frame too, which is all
+/// that shows of one at none; any other is its own colour.
 fn pulse_bars(
     time: Res<Time>,
+    theme: Res<UiTheme>,
     player: Option<Single<&Stats, With<LocalPlayer>>>,
-    mut bars: Query<(&StatBar, &WarningBar, &mut Bar)>,
+    mut bars: Query<(&StatBar, &WarningBar, &mut Bar, &mut BorderColor)>,
 ) {
     let Some(stats) = player else {
         return;
     };
     let along = 0.5 - 0.5 * (time.elapsed_secs_wrapped() * PULSES * TAU).cos();
-    for (StatBar(id), warning, mut bar) in &mut bars {
+    for (StatBar(id), warning, mut bar, mut frame) in &mut bars {
         let warns = (stats.get(id)).is_some_and(|stat| warning.warns.at(stat.value));
-        let color = if warns {
-            let to = (warning.warns.flash)
-                .unwrap_or_else(|| Color::BLACK.mix(&warning.color, DIMMEST));
-            warning.color.mix(&to, along)
+        let (color, edge) = if warns {
+            let flash = warning.warns.flash;
+            let to = flash.unwrap_or_else(|| Color::BLACK.mix(&warning.color, DIMMEST));
+            let lit = flash.unwrap_or(warning.color);
+            (
+                warning.color.mix(&to, along),
+                theme.slot_edge.mix(&lit, along),
+            )
         } else {
-            warning.color
+            (warning.color, theme.slot_edge)
         };
+        frame.set_if_neq(BorderColor::all(edge));
         if bar.color != color {
             bar.color = color;
         }
@@ -327,10 +333,7 @@ fn spawn_flash(mut commands: Commands) {
 }
 
 /// The colour fades as the flash runs out.
-fn fade_flash(
-    time: Res<Time>,
-    mut flashes: Query<(&mut ScreenFlash, &mut BackgroundColor)>,
-) {
+fn fade_flash(time: Res<Time>, mut flashes: Query<(&mut ScreenFlash, &mut BackgroundColor)>) {
     for (mut flash, mut color) in &mut flashes {
         flash.left = (flash.left - time.delta_secs()).max(0.0);
         let alpha = FLASH_ALPHA * flash.left / FLASH_TIME;
@@ -512,8 +515,24 @@ mod tests {
         // Hurt, in health's own colour, whatever hunger's at.
         send(&mut app, with(90.0, 22.0));
         assert_eq!(Some(screen(&mut app).color), content.hurt_flash());
+        // At none, the bar's empty: its frame pulses.
+        let frame = |app: &mut App| {
+            let world = app.world_mut();
+            (world.query::<(&StatBar, &BorderColor)>().iter(world))
+                .find(|(stat, _)| stat.0 == hunger.id)
+                .map(|(_, frame)| *frame)
+                .unwrap()
+        };
+        let still = BorderColor::all(UiTheme::default().slot_edge);
+        send(&mut app, with(90.0, 0.0));
+        let frames = (0..10).map(|_| {
+            app.update();
+            frame(&mut app)
+        });
+        assert!(frames.filter(|&frame| frame != still).count() > 5);
         send(&mut app, with(90.0, 80.0));
         assert_eq!(pulse(&mut app), 0.0, "fed");
+        assert_eq!(frame(&mut app), still);
     }
 
     /// Health warns too, and with no colour of its own only its bar does,
@@ -526,9 +545,8 @@ mod tests {
                 "patches/fixture/players/human.json5",
                 patch,
             )]);
-            let stats = |health: f32| {
-                Stats::with_values(&[(HEALTH.to_string(), health)].into(), &content)
-            };
+            let stats =
+                |health: f32| Stats::with_values(&[(HEALTH.to_string(), health)].into(), &content);
             let flash = |from, to| flashed(&theme, &content, &stats(from), &stats(to));
             [flash(50.0, 30.0), flash(30.0, 15.0), flash(15.0, 40.0)]
         };
@@ -539,7 +557,9 @@ mod tests {
             [red, red, None]
         );
         assert_eq!(
-            flash_of(r##"{ health: { flash: "#102030", warns: { below: 20, flash: "#ffffff" } } }"##),
+            flash_of(
+                r##"{ health: { flash: "#102030", warns: { below: 20, flash: "#ffffff" } } }"##
+            ),
             [hex("#102030"), hex("#ffffff"), None]
         );
         let (mut app, _) = app();

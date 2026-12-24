@@ -131,15 +131,25 @@ mod tests {
             Some(bevy::color::Srgba::rgb(0.0, 1.0, 0.0).into())
         );
         let warns = content.health_warns().unwrap();
-        assert_eq!((warns.below, warns.above, warns.flash), (Some(30.0), None, None));
+        assert_eq!(
+            (warns.below, warns.above, warns.flash),
+            (Some(30.0), None, None)
+        );
         for (health, error) in [
-            (r#"{ flash: "red" }"#, "`health.flash`: `red` isn't a hex color"),
+            (
+                r#"{ flash: "red" }"#,
+                "`health.flash`: `red` isn't a hex color",
+            ),
             (
                 "{ warns: { below: 200 } }",
                 "`health.warns.below` must be more than 0, to `max`, not 200",
             ),
         ] {
-            let content = with_player(&format!("{{ health: {health} }}"));
+            let patch = format!("{{ health: {health} }}");
+            let content = Content::from_mods(test_mods(&[(
+                "patches/fixture/players/human.json5",
+                &patch,
+            )]));
             assert!(
                 content.errors.iter().any(|e| e.ends_with(error)),
                 "{:#?}",

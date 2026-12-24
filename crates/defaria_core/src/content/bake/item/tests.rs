@@ -510,13 +510,18 @@ fn an_items_bar_is_for_a_number_in_its_data() {
     let with = |item: &str| {
         content(&[(
             "items/lamp.json5",
-            &format!(r#"{{ texture: "a", unique: true, data: {{ charge_left: 2.5, on: true }}, {item} }}"#),
+            &format!(
+                r#"{{ texture: "a", unique: true, data: {{ charge_left: 2.5, on: true }}, {item} }}"#
+            ),
         )])
     };
     let lamp = with(r##"bar: { data: "charge_left", max: 5, color: "#ffffff" }"##);
     assert!(lamp.errors.is_empty(), "{}", errors(&lamp));
     let bar = lamp.item("test:lamp").unwrap().bar.as_ref().unwrap();
-    assert_eq!((&*bar.data, &*bar.name, bar.max), ("charge_left", "Charge Left", 5.0));
+    assert_eq!(
+        (&*bar.data, &*bar.name, bar.max),
+        ("charge_left", "Charge left", 5.0)
+    );
     let lamp = with(r##"bar: { data: "charge_left", name: "Power", max: 5, color: "#ffffff" }"##);
     let bar = lamp.item("test:lamp").unwrap().bar.as_ref().unwrap();
     assert_eq!(bar.name, "Power");

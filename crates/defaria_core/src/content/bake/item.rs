@@ -16,14 +16,14 @@ use super::{
     when::{When, all_whens},
 };
 use crate::content::{
-    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemBar, ItemStateInfo, Mends, Property, State,
-    TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, Tool, ToolHeating,
+    Block, BlockState, Content, FULL_FLUID, Food, Item, ItemBar, ItemStateInfo, Mends, Property,
+    State, TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, Tool, ToolHeating,
     check_name,
     heat::bake_look,
     qualify,
     schema::{
-        Attribute, BlockDef, FluidContainerDef, ItemAction, ItemBarDef, ItemDef, ItemToolDef, MendsDef,
-        TextureRef, ToolHeatDef,
+        Attribute, BlockDef, FluidContainerDef, ItemAction, ItemBarDef, ItemDef, ItemToolDef,
+        MendsDef, TextureRef, ToolHeatDef,
     },
     sound::{ItemSounds, item_sounds},
     stat::bake_food,
@@ -599,7 +599,11 @@ fn item_bar(
     match data.get(name) {
         Some(value) if value.as_number().is_some() => {}
         Some(_) => return Err(format!("`bar.data`: `{name}` in `data` isn't a number")),
-        None => return Err(format!("`bar.data`: there's no `{name}` in the item's `data`")),
+        None => {
+            return Err(format!(
+                "`bar.data`: there's no `{name}` in the item's `data`"
+            ));
+        }
     }
     if !(def.max.is_finite() && def.max > 0.0) {
         return Err(format!("`bar.max` must be more than 0, not {}", def.max));
