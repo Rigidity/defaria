@@ -364,7 +364,7 @@ pub fn save_conduits(
         return;
     }
     let remembered = remembered.bypass_change_detection();
-    let Some(folder) = &remembered.folder else {
+    let Some(folder) = remembered.folder.clone() else {
         return;
     };
     let still_there = |pos| {
@@ -393,7 +393,7 @@ pub fn save_conduits(
         fluid: fluid_left,
         gone: remembered.gone.clone(),
     };
-    if let Err(error) = write(folder, &saved, &content) {
+    if let Err(error) = write(&folder, &saved, &content) {
         error!("{error}");
     }
 }

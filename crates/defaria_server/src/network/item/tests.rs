@@ -937,10 +937,10 @@ fn building_where_a_tube_was_drops_what_was_in_it() {
         to: None,
         ahead: Vec::new(),
     });
-    set(&mut app, at + IVec3::Y, block("stone"));
+    set(&mut app, at + IVec3::Y, state("fixture:stone"));
     app.update();
     assert_eq!(carried(&mut app).len(), 1, "nothing's built there yet");
-    set(&mut app, at, block("stone"));
+    set(&mut app, at, state("fixture:stone"));
     app.update();
     assert!(carried(&mut app).is_empty());
     let mut dropped = (app.world_mut()).query::<&crate::dropped_item::DroppedItem>();
