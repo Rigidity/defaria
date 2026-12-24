@@ -30,7 +30,6 @@ use defaria_core::{
     save::{self, SavedWorld, WorldFolder, WorldRefused},
 };
 
-use self::warning::PlayAnyway;
 use crate::{
     connecting::ConnectStatus,
     session::{GameState, WorldsFolder},
@@ -80,6 +79,9 @@ pub enum MenuPage {
 /// How tall the world list is at most, in logical pixels, before it
 /// scrolls: about six worlds.
 const WORLD_LIST_HEIGHT: f32 = 270.0;
+
+/// How wide the pages' longer text is at most.
+const TEXT_WIDTH: f32 = 420.0;
 
 /// The new world screen's name field.
 #[derive(Component, Debug, Clone, Copy)]
@@ -252,6 +254,30 @@ fn open_page(
             });
         })
         .id()
+}
+
+/// Text that wraps rather than widening the panel.
+fn wrapped(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
+    (
+        Text::new(text),
+        theme.text_font(),
+        TextColor(theme.text_dim),
+        // Paths and the like have words too long for a line.
+        TextLayout::linebreak(LineBreak::WordOrCharacter),
+        Node {
+            max_width: px(TEXT_WIDTH),
+            ..default()
+        },
+    )
+}
+
+/// `text` with its first letter a capital, as a sentence on its own.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 fn show_worlds(
@@ -494,85 +520,98 @@ fn show_new_world(
     );
 }
 
+/// A world to play.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub enum ToPlay {
+    /// The saved one in this folder.
+    Saved(std::path::PathBuf),
+    /// One to create.
+    New { name: String, seed: u64 },
+}
+
+/// Starts playing a world.
+#[derive(SystemParam)]
+struct PlayWorld<'w, 's> {
+    commands: Commands<'w, 's>,
+    theme: Res<'w, UiTheme>,
+    pages: Query<'w, 's, Entity, With<MenuPage>>,
+    content: Res<'w, Content>,
+    folder: Option<Res<'w, WorldsFolder>>,
+    errors: Query<'w, 's, &'static mut Text, With<MenuError>>,
+    next: ResMut<'w, NextState<GameState>>,
+}
+
+impl PlayWorld<'_, '_> {
+    /// Plays `world`, warning first if some of the mods didn't load.
+    fn ask(&mut self, world: ToPlay) {
+        if self.content.errors.is_empty() {
+            self.play(&world);
+        } else {
+            let errors = &self.content.errors;
+            warning::mod_errors_page(&mut self.commands, &self.theme, &self.pages, errors, world);
+        }
+    }
+
+    /// Plays `world`, or says on the page why it can't be created.
+    fn play(&mut self, world: &ToPlay) {
+        let folder = match world {
+            ToPlay::Saved(folder) => Ok(folder.clone()),
+            ToPlay::New { name, seed } => self.create(name, *seed),
+        };
+        match folder {
+            Ok(folder) => {
+                self.commands.insert_resource(WorldFolder(folder));
+                self.next.set(GameState::Playing);
+            }
+            Err(error) => {
+                error!("{error}");
+                for mut text in &mut self.errors {
+                    text.0 = format!("Can't create it: {error}");
+                }
+            }
+        }
+    }
+
+    /// Creates a world in the worlds' folder, and returns its own.
+    fn create(&self, name: &str, seed: u64) -> Result<std::path::PathBuf, String> {
+        let folder = (self.folder.as_ref()).ok_or("there's nowhere to save worlds")?;
+        // The first planet loaded, the base game's: the screen doesn't
+        // offer others yet.
+        let planet =
+            (self.content.planets.first()).ok_or("no mod has a planet to put a world on")?;
+        save::create_world(&folder.0, name, seed, &planet.id)
+    }
+}
+
 /// Creates the world the new world screen describes, and plays it.
 fn create_world(
     click: On<PointerClick>,
     menu: MenuClick,
-    mut commands: Commands,
-    folder: Option<Res<WorldsFolder>>,
     names: Query<&TextField, With<NameField>>,
     seeds: Query<&TextField, With<SeedField>>,
-    mut errors: Query<&mut Text, With<MenuError>>,
-    mut next: ResMut<NextState<GameState>>,
-    content: Res<Content>,
-    theme: Res<UiTheme>,
-    pages: Query<Entity, With<MenuPage>>,
+    mut play: PlayWorld,
 ) {
     if !menu.counts(&click) {
         return;
     }
     let name = names.iter().next().map_or("", |field| field.value.as_str());
     let seed = save::seed_from_text(seeds.iter().next().map_or("", |field| field.value.as_str()));
-    if !content.errors.is_empty() {
-        let name = name.to_owned();
-        let then = PlayAnyway::New { name, seed };
-        warning::mod_errors_page(&mut commands, &theme, &pages, &content.errors, then);
-        return;
-    }
-    match create(folder.as_deref(), &content, name, seed) {
-        Ok(world) => {
-            commands.insert_resource(WorldFolder(world));
-            next.set(GameState::Playing);
-        }
-        Err(error) => {
-            for mut text in &mut errors {
-                text.0 = format!("Can't create it: {error}");
-            }
-        }
-    }
+    play.ask(ToPlay::New {
+        name: name.to_owned(),
+        seed,
+    });
 }
 
-/// Creates a world in the worlds' folder, and returns its own.
-fn create(
-    folder: Option<&WorldsFolder>,
-    content: &Content,
-    name: &str,
-    seed: u64,
-) -> Result<std::path::PathBuf, String> {
-    let created = match folder {
-        // The first planet loaded, the base game's: the screen doesn't
-        // offer others yet.
-        Some(folder) => match content.planets.first() {
-            Some(planet) => save::create_world(&folder.0, name, seed, &planet.id),
-            None => Err("no mod has a planet to put a world on".into()),
-        },
-        None => Err("there's nowhere to save worlds".into()),
-    };
-    created.inspect_err(|error| error!("{error}"))
-}
-
-/// Plays the world a world list entry names, warning first if some of the
-/// mods didn't load.
+/// Plays the world a world list entry names.
 fn play_world(
     click: On<PointerClick>,
     menu: MenuClick,
-    mut commands: Commands,
     entries: Query<&WorldEntry>,
-    mut next: ResMut<NextState<GameState>>,
-    content: Res<Content>,
-    theme: Res<UiTheme>,
-    pages: Query<Entity, With<MenuPage>>,
+    mut play: PlayWorld,
 ) {
-    if !menu.counts(&click) {
-        return;
-    }
-    if let Ok(WorldEntry(world)) = entries.get(click.entity) {
-        if !content.errors.is_empty() {
-            let then = PlayAnyway::World(world.folder.clone());
-            warning::mod_errors_page(&mut commands, &theme, &pages, &content.errors, then);
-            return;
-        }
-        commands.insert_resource(WorldFolder(world.folder.clone()));
-        next.set(GameState::Playing);
+    if menu.counts(&click)
+        && let Ok(WorldEntry(world)) = entries.get(click.entity)
+    {
+        play.ask(ToPlay::Saved(world.folder.clone()));
     }
 }

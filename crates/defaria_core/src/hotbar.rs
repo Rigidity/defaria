@@ -181,9 +181,6 @@ mod tests {
         assert_eq!(bar.edited(&edits).0[..3], [None, None, item]);
     }
 
-    /// An item in hand gives off its own light, or else its block's: a
-    /// lantern that places nothing, a lamp that says it's dimmer in hand
-    /// than placed, and one that says nothing.
     #[test]
     fn a_missing_item_isnt_bound() {
         let mut bar = Hotbar::default();
@@ -194,6 +191,9 @@ mod tests {
         assert_eq!(bar.0[..2], [None, Some(ItemState(4))]);
     }
 
+    /// An item in hand gives off its own light, or else its block's: a
+    /// lantern that places nothing, a lamp that says it's dimmer in hand
+    /// than placed, and one that says nothing.
     #[test]
     fn an_item_gives_off_its_own_light_or_its_blocks() {
         let content = crate::testing::test_content(&[

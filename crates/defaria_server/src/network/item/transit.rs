@@ -709,7 +709,7 @@ fn save(content: &Content, item: &Carried) -> Option<Value> {
 }
 
 /// An item in a tube from its saved form; `None` (with a warning) for one
-/// that can't be read or whose item no mod defines.
+/// that can't be read.
 fn load(content: &Content, data: &Value) -> Option<Carried> {
     let Value::Table(table) = data else {
         warn!("dropped a saved item in a tube that isn't a table");
@@ -718,7 +718,7 @@ fn load(content: &Content, data: &Value) -> Option<Carried> {
     let mut stack = table.clone();
     stack.insert("count".into(), Value::Int(1));
     let Some(Some(stack)) = load_stack(content, &Value::Table(stack), "a tube") else {
-        warn!("dropped a saved item in a tube that can't be read, or that no mod defines");
+        warn!("dropped a saved item in a tube that can't be read");
         return None;
     };
     let (Some(tube), Some(behind)) = (read_ivec(table.get("tube")), read_ivec(table.get("behind")))

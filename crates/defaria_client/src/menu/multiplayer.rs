@@ -20,7 +20,7 @@ use defaria_core::{
     server_list::{MAX_ADDRESS, MAX_NAME, SavedServer, ServerList},
 };
 
-use super::{MenuClick, MenuError, MenuPage, back_to_main, open_page};
+use super::{MenuClick, MenuError, MenuPage, back_to_main, capitalized, open_page, wrapped};
 use crate::{
     connecting::{
         CancelConnect, Connect, ConnectRequestSystems, ConnectStatus, ServerTarget,
@@ -51,9 +51,8 @@ impl Plugin for MultiplayerMenuPlugin {
 /// scrolls: about five servers.
 const SERVER_LIST_HEIGHT: f32 = 300.0;
 
-/// How wide the server screens' fields are, and their error text at most.
+/// How wide the server screens' fields are.
 const FIELD_WIDTH: f32 = 300.0;
-const TEXT_WIDTH: f32 = 420.0;
 
 /// The server a list entry (or its **Edit**) is for.
 #[derive(Component, Debug, Clone)]
@@ -230,19 +229,6 @@ fn server_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, server: SavedSer
         ))
         .observe(show_edit_server);
     });
-}
-
-/// Text that wraps rather than widening the panel.
-pub(super) fn wrapped(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
-    (
-        Text::new(text),
-        theme.text_font(),
-        TextColor(theme.text_dim),
-        Node {
-            max_width: px(TEXT_WIDTH),
-            ..default()
-        },
-    )
 }
 
 fn show_add_server(
@@ -553,15 +539,6 @@ fn error_page(
         },
     );
     commands.entity(root).insert(StatusServer(server.clone()));
-}
-
-/// `text` with its first letter a capital, as a sentence on its own.
-pub(super) fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
 }
 
 /// The screens follow how joining goes: connecting shows how far it's

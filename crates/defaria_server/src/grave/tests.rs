@@ -10,6 +10,7 @@ use defaria_core::{
     player::{Look, player},
     testing::temp_folder,
     use_action::{Use, UseActionPlugin},
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
 };
 
 use super::*;
@@ -407,6 +408,29 @@ fn a_grave_is_saved_with_its_chunk() {
     );
 }
 
+/// A grave keeps items no loaded mod defines too, and gives them back.
+#[test]
+fn a_grave_keeps_missing_items() {
+    let folder = temp_folder("grave-missing");
+    let mut app = app(Some(&folder));
+    let mut gems = ItemStack::new(ItemState::MISSING, 12);
+    gems.data.missing = Some("gone:gem".into());
+    let (dead, _client) = spawn_player(&mut app, ABOVE, std::slice::from_ref(&gems));
+    kill(&mut app, dead);
+    assert_eq!(
+        grave_items(&mut app, GRAVE),
+        Some(vec![gems.clone()]),
+        "as they die"
+    );
+    app.world_mut().entity_mut(dead).despawn();
+    move_loader(&mut app, HOME + Vec3::X * 16.0 * 40.0);
+    assert!(grave_items(&mut app, GRAVE).is_none(), "unloaded");
+    move_loader(&mut app, HOME);
+    let (taker, _client) = spawn_player(&mut app, ABOVE + DVec3::X, &[]);
+    use_grave(&mut app, taker, GRAVE);
+    assert_eq!(inventory(&app, taker), [gems]);
+}
+
 #[test]
 fn a_grave_cant_be_mined() {
     use crate::mining::MiningPlugin;
@@ -510,6 +534,28 @@ mod spot {
         assert_eq!(at(&mut app, GRAVE + IVec3::Y * 4), Some(GRAVE));
         // Died inside the floor: on it.
         assert_eq!(at(&mut app, GRAVE - IVec3::Y), Some(GRAVE));
+    }
+
+    /// A block no loaded mod defines is kept where it was: a gravestone
+    /// goes on top of it, not in its place.
+    #[test]
+    fn not_where_something_missing_is_kept() {
+        let mut app = app(None);
+        app.world_mut()
+            .run_system_once(|map: Res<ChunkMap>, mut chunks: Query<&mut Chunk>| {
+                let (coord, local) = ChunkCoord::split(GRAVE);
+                let mut chunk = chunks.get_mut(map.get(coord).unwrap()).unwrap();
+                let block = vec!["gone:lantern".to_owned()];
+                chunk.keep_at(local, KeptVoxel { block, ..default() });
+            })
+            .unwrap();
+        for feet in [GRAVE, GRAVE + IVec3::Y * 5] {
+            let spot = app
+                .world_mut()
+                .run_system_once(move |voxels: Voxels| grave_spot(fixture(), &voxels, feet))
+                .unwrap();
+            assert_eq!(spot, Some(GRAVE + IVec3::Y), "died at {feet}");
+        }
     }
 
     #[test]

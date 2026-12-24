@@ -40,6 +40,27 @@ pub struct Warnings {
 }
 
 impl Warnings {
+    /// Notes the regions `found` this frame, `delta` seconds after the
+    /// last, but for those known already (a region is read again after a
+    /// while). Whether it's time those playing are told of the new ones.
+    fn gather(&mut self, found: Vec<RegionTrouble>, delta: f32) -> bool {
+        let gathering = self.told < self.regions.len();
+        for region in found {
+            if !self.regions.contains(&region) {
+                self.regions.push(region);
+            }
+        }
+        if self.told == self.regions.len() {
+            return false;
+        }
+        if !gathering {
+            self.gathering = GATHER_SECONDS;
+            return false;
+        }
+        self.gathering -= delta;
+        self.gathering <= 0.0
+    }
+
     /// Has player `id`, who's joining, told `text` once they're here.
     pub fn tell(&mut self, id: PlayerId, text: String) {
         self.waiting.entry(id).or_default().push(text);
@@ -54,22 +75,21 @@ fn send_warnings(
 ) {
     let found = source.map_or_else(Vec::new, |source| source.store.take_troubles());
     let warnings = warnings.bypass_change_detection();
-    if !found.is_empty() && warnings.told == warnings.regions.len() {
-        warnings.gathering = GATHER_SECONDS;
-    }
-    warnings.regions.extend(found);
-    let untold = &warnings.regions[warnings.told..];
-    let due = !untold.is_empty() && warnings.gathering <= 0.0;
-    warnings.gathering -= time.delta_secs();
+    let due = warnings.gather(found, time.delta_secs());
     for (id, mut connection) in &mut players {
         let regions = if connection.is_added() {
             for text in warnings.waiting.remove(id).unwrap_or_default() {
                 connection.send(refusal(text));
             }
-            // The rest they hear of with everyone.
-            &warnings.regions[..warnings.told]
+            // Any not due yet they hear of with everyone.
+            let told = if due {
+                warnings.regions.len()
+            } else {
+                warnings.told
+            };
+            &warnings.regions[..told]
         } else if due {
-            untold
+            &warnings.regions[warnings.told..]
         } else {
             continue;
         };
@@ -117,14 +137,87 @@ fn region_warnings(regions: &[RegionTrouble]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bevy::time::TimeUpdateStrategy;
+    use defaria_core::net::{ClientLink, ServerMessage, link};
+
     use super::*;
+
+    fn trouble(file: &str, kept: bool) -> RegionTrouble {
+        RegionTrouble {
+            file: file.into(),
+            kept,
+        }
+    }
+
+    /// Regions found close together are told of together, once each.
+    #[test]
+    fn regions_are_gathered_before_they_are_told() {
+        let mut warnings = Warnings::default();
+        assert!(!warnings.gather(vec![], 1.0));
+        assert!(!warnings.gather(vec![trouble("a", true)], 1.0));
+        assert!(!warnings.gather(vec![trouble("b", true)], 1.0));
+        assert!(warnings.gather(vec![], 1.0), "two seconds after the first");
+        assert_eq!(warnings.regions.len(), 2);
+        warnings.told = 2;
+        // Read again: nothing new.
+        assert!(!warnings.gather(vec![trouble("a", true)], 5.0));
+        assert!(!warnings.gather(vec![], 5.0));
+        // Another, later, waits as the first did.
+        assert!(!warnings.gather(vec![trouble("c", false)], 5.0));
+        assert!(!warnings.gather(vec![], 1.0));
+        assert!(warnings.gather(vec![], 1.0));
+        assert_eq!(warnings.regions[warnings.told..], [trouble("c", false)]);
+    }
+
+    /// Those playing are told when a region is due; one who joins after is
+    /// told at once, and one who joined before it's due with the others.
+    #[test]
+    fn players_who_join_later_are_told_of_regions_too() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                200,
+            )))
+            .init_resource::<Warnings>()
+            .add_systems(Last, send_warnings);
+        let mut joined = 0;
+        let mut join = |app: &mut App| {
+            joined += 1;
+            let (client, server) = link();
+            app.world_mut()
+                .spawn((PlayerId([joined; 32]), Connection::new(server)));
+            client
+        };
+        let told = |client: &mut ClientLink| {
+            let messages = client.receive().into_iter();
+            messages
+                .filter(|message| matches!(message, ServerMessage::Chat(_)))
+                .count()
+        };
+        let mut early = join(&mut app);
+        app.update();
+        app.world_mut()
+            .resource_mut::<Warnings>()
+            .regions
+            .push(trouble("a", true));
+        let mut meanwhile = join(&mut app);
+        app.update();
+        assert_eq!((told(&mut early), told(&mut meanwhile)), (1, 1));
+        let mut late = join(&mut app);
+        app.world_mut()
+            .resource_mut::<Warnings>()
+            .tell(PlayerId([3; 32]), "where you are".into());
+        app.update();
+        assert_eq!(told(&mut late), 2, "the region and what's theirs");
+        app.update();
+        let clients = [&mut early, &mut meanwhile, &mut late];
+        assert_eq!(clients.map(told), [0, 0, 0]);
+    }
 
     #[test]
     fn regions_are_told_in_a_line_for_what_becomes_of_them() {
-        let trouble = |file: &str, kept| RegionTrouble {
-            file: file.into(),
-            kept,
-        };
         assert!(region_warnings(&[]).is_empty());
         let lines = region_warnings(&[
             trouble("a", true),

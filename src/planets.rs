@@ -169,6 +169,15 @@ impl Planets {
         Some(&refused.0)
     }
 
+    /// `reason` as players are told it: files by where they are in the
+    /// world's folder, as where that is on the server isn't theirs to know.
+    fn for_players(&self, reason: &str) -> String {
+        match &self.folder {
+            Some(folder) => reason.replace(&folder.join("").display().to_string(), ""),
+            None => reason.to_owned(),
+        }
+    }
+
     /// The index of `planet`'s app, started if it isn't running, or why it
     /// can't be opened.
     fn planet(&mut self, planet: &str) -> Result<usize, String> {
@@ -219,12 +228,14 @@ impl Planets {
         let index = match planet.map(|planet| (self.planet(&planet), planet)) {
             Some((Ok(index), _)) => index,
             Some((Err(reason), planet)) => {
+                let (name, id) = (&joining.name, joining.id);
+                warn!("{name} ({id}) was on {planet}, which can't be opened: {reason}");
+                let reason = self.for_players(&reason);
                 let first = &mut self.planets[0];
                 let text = format!(
-                    "You were on {planet}, which can't be opened, so you're on {}: {reason}",
+                    "You were on {planet}, which can't be opened, so you're on {} now: {reason}",
                     first.id
                 );
-                warn!("{} ({}): {text}", joining.name, joining.id);
                 if let Some(mut warnings) = first.app.world_mut().get_resource_mut::<Warnings>() {
                     warnings.tell(joining.id, text);
                 }
@@ -336,8 +347,9 @@ impl Planets {
             let index = match self.planet(&to) {
                 Ok(index) => index,
                 Err(reason) => {
+                    warn!("can't open {to}: {reason}");
+                    let reason = self.for_players(&reason);
                     let text = format!("Can't go to {to}: {reason}");
-                    warn!("{text}");
                     let world = self.planets[from].app.world_mut();
                     if let Some(mut connection) = world.get_mut::<Connection>(player) {
                         connection.send(refusal(text));

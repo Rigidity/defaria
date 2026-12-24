@@ -419,7 +419,7 @@ fn save(content: &Content, at: DVec3, item: &DroppedItem) -> Option<Value> {
 }
 
 /// An item from its saved form, and where it is; `None` (with a warning)
-/// for one that can't be read or whose item no mod defines.
+/// for one that can't be read.
 fn load(content: &Content, data: &Value) -> Option<(DroppedItem, DVec3)> {
     let Value::Table(table) = data else {
         warn!("dropped a saved item that isn't a table");
@@ -444,7 +444,7 @@ fn load(content: &Content, data: &Value) -> Option<(DroppedItem, DVec3)> {
         return None;
     };
     let Some(stack) = stack else {
-        warn!("dropped a saved item there are none of, or that no mod defines");
+        warn!("dropped a saved item there are none of");
         return None;
     };
     let age = table.get("age").and_then(float).unwrap_or(0.0) as f32;

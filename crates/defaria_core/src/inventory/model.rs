@@ -71,6 +71,16 @@ impl Eq for ItemData {}
 static NEXT_COPY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl ItemData {
+    /// What an item no loaded mod defines is shown as: the name it was
+    /// saved under, and the fluid it held.
+    pub fn missing_name(&self) -> Option<String> {
+        let name = self.missing.as_ref()?;
+        Some(match &self.fluid {
+            Some(held) => format!("{name} of {}", held.fluid),
+            None => name.clone(),
+        })
+    }
+
     /// Data holding `amount` of `fluid`, or nothing for none.
     pub fn holding(fluid: &str, amount: u64) -> Self {
         Self {

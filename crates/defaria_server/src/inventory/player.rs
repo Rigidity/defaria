@@ -22,8 +22,7 @@ use crate::{
     crafting::{CraftingQueue, give_back},
     respawn_point::{CheckingRespawnPoint, RespawnElsewhere, RespawnPoint},
     save::player::{
-        self as file, ItemNames, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition,
-        SavedStack,
+        self as file, PLAYER_FORMAT, PlayerFile, SavedFluid, SavedLook, SavedPosition, SavedStack,
     },
     script::storage::PlayerScriptData,
     spawn::{PlaceOnGround, put_player},
@@ -237,7 +236,6 @@ const MAX_COPIES: u32 = 10_000;
 /// What `saved` holds. Items no loaded mod defines are kept as they were
 /// saved ([`restore`]), but the hotbar forgets them.
 pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, ActiveSlot) {
-    let names = ItemNames::new(content);
     let mut inventory = Inventory::new();
     for stack in &saved.inventory {
         let fluid = stack.fluid.as_ref().map(|held| FluidAmount {
@@ -267,7 +265,7 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
     }
     let mut hotbar = Hotbar::default();
     for (slot, name) in saved.hotbar.iter().take(HOTBAR_SLOTS).enumerate() {
-        hotbar.0[slot] = name.as_deref().and_then(|name| names.item(name));
+        hotbar.0[slot] = (name.as_deref()).and_then(|name| content.saved_item_as_it_was(name));
     }
     let active = ActiveSlot(saved.active_slot.min(HOTBAR_SLOTS - 1));
     (inventory, hotbar, active)
@@ -282,12 +280,11 @@ pub fn save(
     mode: GameMode,
     content: &Content,
 ) -> PlayerFile {
-    let names = ItemNames::new(content);
     let stacks = inventory.entries().iter().filter_map(|stack| {
         Some(SavedStack {
             item: match &stack.data.missing {
                 Some(missing) => missing.clone(),
-                None => names.name(stack.item)?.to_owned(),
+                None => content.saved_item_name(stack.item)?,
             },
             count: stack.count,
             fluid: stack.data.fluid.as_ref().map(|held| SavedFluid {
@@ -301,7 +298,7 @@ pub fn save(
     let hotbar = hotbar
         .0
         .iter()
-        .map(|item| item.and_then(|item| names.name(item)).map(str::to_owned));
+        .map(|item| item.and_then(|item| content.saved_item_name(item)));
     PlayerFile {
         format: PLAYER_FORMAT,
         name: String::new(),
@@ -892,10 +889,9 @@ mod tests {
         let content = fixture();
         let saved = PlayerFile {
             inventory: vec![SavedStack {
-                item: ItemNames::new(content)
-                    .name(content.default_item("fixture:pickaxe").unwrap())
-                    .unwrap()
-                    .to_owned(),
+                item: (content.default_item("fixture:pickaxe"))
+                    .and_then(|pickaxe| content.saved_item_name(pickaxe))
+                    .unwrap(),
                 count: 5,
                 fluid: None,
                 data: None,

@@ -6,18 +6,16 @@
 //!
 //! Items are saved by name (`defaria:stone`,
 //! `defaria:pickaxe[handle=defaria:oak,head=defaria:iron]`), like blocks in
-//! chunks, since an [`ItemState`]'s number changes whenever a mod adds,
+//! chunks, since an `ItemState`'s number changes whenever a mod adds,
 //! removes or reorders items.
 
 use std::{io, path::Path};
 
-use bevy::platform::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::write_atomically;
 use defaria_core::{
     clue::ClueLog,
-    content::{Content, ItemState, StateName},
     game_mode::GameMode,
     identity::PlayerId,
     player::{Look, MAX_PITCH},
@@ -207,81 +205,11 @@ pub fn write(folder: &Path, id: PlayerId, file: &PlayerFile) -> Result<(), Strin
         .map_err(|error| format!("can't write {}: {error}", path.display()))
 }
 
-/// Converts between item states and the names they're saved under.
-#[derive(Debug, Clone)]
-pub struct ItemNames {
-    /// By state index.
-    names: Vec<String>,
-    by_name: HashMap<String, ItemState>,
-    /// Each item's default state, by item id, for a saved state whose
-    /// properties don't exist any more.
-    by_item: HashMap<String, ItemState>,
-}
-
-impl ItemNames {
-    pub fn new(content: &Content) -> Self {
-        let names: Vec<String> = (0..content.item_states.len())
-            .map(|i| {
-                content
-                    .saved_item_name(ItemState(i as u32))
-                    .expect("every state has a name")
-            })
-            .collect();
-        let by_name = names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| (name.clone(), ItemState(i as u32)))
-            .collect();
-        let by_item = content
-            .items
-            .iter()
-            .map(|item| (item.id.clone(), item.default_state()))
-            .collect();
-        Self {
-            names,
-            by_name,
-            by_item,
-        }
-    }
-
-    /// The name `item` is saved under. `None` for a state that doesn't
-    /// exist.
-    pub fn name(&self, item: ItemState) -> Option<&str> {
-        self.names.get(item.0 as usize).map(String::as_str)
-    }
-
-    /// The state saved as `name`. An item whose properties changed comes
-    /// back as its default state; one that's gone (its mod was removed)
-    /// doesn't come back.
-    pub fn item(&self, name: &str) -> Option<ItemState> {
-        if let Some(&item) = self.by_name.get(name) {
-            return Some(item);
-        }
-        self.by_item.get(StateName::id_of(name)).copied()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use defaria_core::block_entity::Value;
     use defaria_core::{content::fixture, testing::temp_folder};
-
-    #[test]
-    fn items_are_named_with_their_properties() {
-        let content = fixture();
-        let names = ItemNames::new(content);
-        let lamp = content.default_item("fixture:lamp").unwrap();
-        assert_eq!(names.name(lamp), Some("fixture:lamp"));
-        assert_eq!(names.item("fixture:lamp"), Some(lamp));
-        let pickaxe = content.default_item("fixture:pickaxe").unwrap();
-        let name = names.name(pickaxe).unwrap();
-        assert!(name.starts_with("fixture:pickaxe["), "{name}");
-        assert_eq!(names.item(name), Some(pickaxe));
-        // Properties that changed: the default state. Gone: nothing.
-        assert_eq!(names.item("fixture:pickaxe[head=nope]"), Some(pickaxe));
-        assert_eq!(names.item("gone:thing"), None);
-    }
 
     #[test]
     fn the_file_round_trips() {

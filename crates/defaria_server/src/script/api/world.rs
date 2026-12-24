@@ -878,8 +878,7 @@ impl Call<'_, '_, '_> {
     /// `stack`, which `player` carries, as an item table with `count` and
     /// a unique copy's `data`.
     fn carried(&mut self, lua: &Lua, player: Entity, stack: &ItemStack) -> mlua::Result<Table> {
-        let item = super::item_table(lua, self.content, stack.item)?;
-        item.raw_set("count", stack.count)?;
+        let item = super::stack_table(lua, self.content, stack)?;
         if let Some(data) = stack.data.table(self.content, stack.item)
             && let Some(copy) = stack.data.copy
             && defaria_core::inventory::model::is_unique(self.content, stack.item)

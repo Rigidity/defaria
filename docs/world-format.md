@@ -265,7 +265,9 @@ copy of its share in its block entity (`pipe`, below) is dropped as its
 chunk loads if the pipe is remembered, since its network has the
 fluid; a pipe the file doesn't list gives its copy to its network. A
 state that isn't there any more is read as its block's default, or left
-out if it's no longer a conduit. A file the server can't read, or of a
+out if it's no longer a conduit; one no loaded mod defines is on no
+network, but stays in the file until something is put in its place, so
+its network has what it held once a mod defines it again. A file the server can't read, or of a
 newer format, is ignored (the networks are built from the chunks as
 they load, as if it weren't there) and written over at the next save.
 The code is in `crates/defaria_server/src/network/remembered.rs`.
@@ -786,11 +788,11 @@ property's value is the material's id, or `none`. Air is `air`. Names, rather th
 state numbers, keep saves valid when mods are added, removed or reordered. When
 loading, a state whose properties changed becomes its block's default state.
 
-A block no loaded mod defines, or of a material none does, is air while the
-world is played, but the chunk keeps its name and its block entity
-(`crates/defaria_core/src/world/kept.rs`) and is saved with them where they
-were, so it's back once a mod defines it. A block put in its place takes it
-for good. Its scheduled ticks and damage aren't kept.
+A block no loaded mod defines is air while the world is played, and one of
+a material none does is its block's default state, but the chunk keeps its
+name and its block entity (`crates/defaria_core/src/world/kept.rs`) and is
+saved with them where they were, so it's back once a mod defines it. A
+block put in its place, or breaking what shows there, takes it for good. Its scheduled ticks and damage aren't kept.
 
 A voxel holding two halves (a double slab, see "Halves" in
 `docs/modding.md`) is saved as the engine's `combined` state for the

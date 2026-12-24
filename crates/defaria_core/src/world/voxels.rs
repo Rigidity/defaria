@@ -5,7 +5,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{
     CHUNK_SIZE, Chunk, ChunkCache, ChunkCoord, ChunkMap, Damage, DamageChanged, FlowRedraws,
-    FluidCause, FluidChanged, PropertiesUpdated, VoxelBlock, VoxelChanged, VoxelFluid,
+    FluidCause, FluidChanged, KeptVoxel, PropertiesUpdated, VoxelBlock, VoxelChanged, VoxelFluid,
 };
 use crate::content::{BlockState, Content, FULL_FLUID};
 
@@ -139,6 +139,14 @@ impl Voxels<'_, '_> {
         let (coord, local) = ChunkCoord::split(pos);
         let chunk = self.chunks.get(self.entity(coord)?).ok()?;
         Some(chunk.at(local))
+    }
+
+    /// What the voxel at a world position holds that no loaded mod defines
+    /// ([`KeptVoxel`]).
+    pub fn kept(&self, pos: IVec3) -> Option<&KeptVoxel> {
+        let (coord, local) = ChunkCoord::split(pos);
+        let chunk = self.chunks.get(self.entity(coord)?).ok()?;
+        chunk.kept_at(local)
     }
 
     /// The block at a world position: its state, or the two halves it

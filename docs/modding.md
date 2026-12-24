@@ -3037,8 +3037,8 @@ its planet by id in its `world.json5` (see `docs/world-format.md`),
 picked when it's made: for now always the first planet loaded, the base
 game's, as the new world screen doesn't offer others yet (a headless
 scenario can pick another with `planet <id>`). A mod adding a
-planet doesn't move existing worlds onto it. With no planet, the world
-is air and isn't saved. A planet (or a feature) with a mistake in it is
+planet doesn't move existing worlds onto it. With no planet, a world
+can't be played. A planet (or a feature) with a mistake in it is
 reported, naming the field, and left out.
 
 A planet also picks, by id, what a new player starts with there
@@ -4495,8 +4495,8 @@ runs, and editing a mod takes effect without restarting:
   which takes as long as joining the world (a few seconds at the default
   render distance). Blocks and items are saved by name, so everything
   comes back under the new content; a block or item no mod defines any
-  more is gone (see `docs/world-format.md`). "Mods reloaded" shows in
-  the chat.
+  more is missing, and kept until one does (see `docs/world-format.md`).
+  "Mods reloaded" shows in the chat.
 - Mods with new errors (a typo mid-edit) aren't used: the errors are
   logged, the first shows in the chat, and the game plays on with the
   content it had until the files are fixed. An error the mods already
@@ -4505,10 +4505,11 @@ runs, and editing a mod takes effect without restarting:
   nothing, and the world doesn't restart.
 - Mods that no longer define a block or item they did (a mod or a file
   moved away, a branch switched) reload all the same, and the chat
-  warns which ones went: the world comes back without them, for good
-  (their blocks are air, their items gone from inventories). A material
-  deleted turns the blocks and items made of it into the property's
-  default (plain stone, rather than marble).
+  warns which ones went: the world comes back with them missing (their
+  blocks are air, their items a picture of nothing), and has them again
+  once they're defined again. Blocks of a deleted material look like the
+  property's default until then (plain stone, rather than marble), and
+  items of it are missing.
 
 A world kept in memory (a headless run's) has nowhere to come back
 from, so it isn't reloaded. Playing on someone else's server, its mods

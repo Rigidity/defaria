@@ -69,11 +69,53 @@ pub struct DedicatedSettings {
 
 /// Runs a dedicated server until it's stopped.
 pub fn run(settings: DedicatedSettings) -> AppExit {
+    let (mut planets, listener) = match start(settings) {
+        Ok(started) => started,
+        Err(error) => {
+            error!("{error}");
+            return AppExit::error();
+        }
+    };
+    let console = console();
+    let exit = loop {
+        let start = std::time::Instant::now();
+        for joining in listener.accept() {
+            planets.join(joining);
+        }
+        // The console's commands run on the planet the world starts on.
+        let first = planets.first_mut().world_mut();
+        let lines = console.try_iter().filter(|line| !line.trim().is_empty());
+        first.resource_mut::<command::Console>().lines.extend(lines);
+        planets.update(None);
+        let replies = std::mem::take(
+            &mut planets
+                .first_mut()
+                .world_mut()
+                .resource_mut::<command::Console>()
+                .replies,
+        );
+        print_replies(replies);
+        if let Some(exit) = planets.should_exit() {
+            planets.stop();
+            break exit;
+        }
+        std::thread::sleep(FRAME.saturating_sub(start.elapsed()));
+    };
+    // The world's saved; tell the players.
+    listener.close();
+    exit
+}
+
+/// Builds the server's apps and listens for clients, or says why it can't:
+/// for a world that can't be opened, before anything is written in its
+/// folder.
+pub(crate) fn start(settings: DedicatedSettings) -> Result<(Planets, Listener), String> {
     let folder = settings
         .world
         .clone()
         .or_else(|| Some(settings.data.clone()?.join("server-world")));
     let world = folder.clone();
+    let port = settings.port;
     let build: BuildPlanet = Box::new(move |app: &mut App, planet: Option<&str>| {
         if let Some(mods) = &settings.mods {
             app.insert_resource(ModsFolder(mods.clone()));
@@ -114,67 +156,26 @@ pub fn run(settings: DedicatedSettings) -> AppExit {
     let mut planets = Planets::start(build);
     // Before anything is written in its folder, the server's key included.
     let content = planets.first().world().resource::<Content>();
-    if let Some(folder) = &world
-        && let Err(error) = check_world(folder, content, None, None)
-    {
-        error!("can't open the world in {}: {error}", folder.display());
-        return AppExit::error();
+    if let Some(folder) = &world {
+        check_world(folder, content, None, None)
+            .map_err(|error| format!("can't open the world in {}: {error}", folder.display()))?;
     }
-    let identity = match server_identity(world.as_deref()) {
-        Ok(identity) => identity,
-        Err(error) => {
-            error!("{error}");
-            return AppExit::error();
-        }
-    };
+    let identity = server_identity(world.as_deref())?;
+    let address = SocketAddr::from(([0, 0, 0, 0], port.unwrap_or(DEFAULT_PORT)));
     // What clients are sent: every `both` mod. One that can't be sent
     // (too big, a file with an odd name) stops the server, rather than
     // turn every client away.
-    let offer = match Offer::new(planets.first().world().resource::<Content>()) {
-        Ok(offer) => offer,
+    let listener = Offer::new(planets.first().world().resource::<Content>()).and_then(|offer| {
+        quic::listen(address, offer, &identity)
+            .map_err(|error| format!("can't listen on {address}: {error}"))
+    });
+    match listener {
+        Ok(listener) => Ok((planets, listener)),
         Err(error) => {
-            error!("{error}");
             planets.stop();
-            return AppExit::error();
+            Err(error)
         }
-    };
-    let address = SocketAddr::from(([0, 0, 0, 0], settings.port.unwrap_or(DEFAULT_PORT)));
-    let listener = match quic::listen(address, offer, &identity) {
-        Ok(listener) => listener,
-        Err(error) => {
-            error!("can't listen on {address}: {error}");
-            planets.stop();
-            return AppExit::error();
-        }
-    };
-    let console = console();
-    let exit = loop {
-        let start = std::time::Instant::now();
-        for joining in listener.accept() {
-            planets.join(joining);
-        }
-        // The console's commands run on the planet the world starts on.
-        let first = planets.first_mut().world_mut();
-        let lines = console.try_iter().filter(|line| !line.trim().is_empty());
-        first.resource_mut::<command::Console>().lines.extend(lines);
-        planets.update(None);
-        let replies = std::mem::take(
-            &mut planets
-                .first_mut()
-                .world_mut()
-                .resource_mut::<command::Console>()
-                .replies,
-        );
-        print_replies(replies);
-        if let Some(exit) = planets.should_exit() {
-            planets.stop();
-            break exit;
-        }
-        std::thread::sleep(FRAME.saturating_sub(start.elapsed()));
-    };
-    // The world's saved; tell the players.
-    listener.close();
-    exit
+    }
 }
 
 /// How long a frame of the dedicated server takes at least: sixty a

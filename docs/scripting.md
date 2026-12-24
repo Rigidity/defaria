@@ -409,7 +409,7 @@ On the server, a hook can act on any player it's handed, or finds with
 | `player.item` | What's in their hand (the item their hotbar slot names), as `player:items()` lists it: `{ id, name, state, count, data }`. Nil with nothing there, or none left in survival; in creative, `count` may be 0. Read as it's asked for, so it's nil once a hook takes the last one. |
 | `player:give(id, count, properties?, data?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`; each copy of a unique item with `data`, if given, rather than the item's own) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
 | `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. Returns whether it did. |
-| `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }`: `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). |
+| `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }`: `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). An item no loaded mod defines is listed with the `id` it had, the name `"Missing item"` and an empty `state`; no matcher matches it. |
 | `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches. |
 | `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
 | `player:teleport(pos)` | Puts their feet at `pos`, a vector. |
@@ -584,7 +584,7 @@ handle is the machine's own **machine handle**, `m`: everything a
 | | |
 |---|---|
 | `slots.name`, `slots.size`, `#slots` | Its name, how many of an item each slot holds, and how many slots it has. |
-| `slots:get(i)` | What slot `i` (counting from 1) holds, `{ id, name, state, count }`, or nil. |
+| `slots:get(i)` | What slot `i` (counting from 1) holds, `{ id, name, state, count }`, or nil. (A missing item is as `player:items()` lists it.) |
 | `slots:count(id?)` | How many items it holds, of item `id` or in all. |
 | `slots:move(i, to, n?)` | Moves up to `n` (all it can, if left out) out of slot `i` into another of the machine's slot groups (a group or its name), onto slots of the same kind first. |
 

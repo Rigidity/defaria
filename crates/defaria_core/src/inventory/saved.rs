@@ -38,12 +38,21 @@ pub fn restore(
     wear: u32,
     what: &str,
 ) -> (ItemState, ItemData) {
-    let known = content.saved_item_as_it_was(name).filter(|_| {
-        // A container's fluid is part of what it is.
-        (fluid.as_ref()).is_none_or(|held| content.default_state(&held.fluid).is_some())
+    // A container's fluid is part of what it is.
+    let gone_fluid = (fluid.as_ref())
+        .map(|held| held.fluid.as_str())
+        .filter(|fluid| content.default_state(fluid).is_none());
+    let known = (content.saved_item_as_it_was(name)).ok_or(name);
+    let item = match (known, gone_fluid) {
+        (Ok(item), None) => Ok(item),
+        (Ok(_), Some(gone)) | (Err(gone), _) => Err(gone),
+    };
+    let item = item.inspect_err(|gone| {
+        warn!(
+            "{what} has `{name}`, but no mod that loaded defines `{gone}`; it's kept until one does"
+        );
     });
-    let Some(item) = known else {
-        warn!("{what} has `{name}`, which no mod that loaded defines; it's kept until one does");
+    let Ok(item) = item else {
         let data = ItemData {
             fluid,
             wear,
@@ -206,6 +215,8 @@ mod tests {
             let kept = load_stack(content, &saved, "here").unwrap().unwrap();
             assert_eq!(kept.item, ItemState::MISSING, "{saved:?}");
             assert_eq!(save_stack(content, &kept).unwrap(), saved);
+            let name = kept.data.missing_name().unwrap();
+            assert!(name.contains("gone:"), "says what's missing: {name}");
         }
         // A plain value that changed is only the default.
         let changed = stack(&[

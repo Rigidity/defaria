@@ -14,8 +14,8 @@
 //! the palette, in a list of their own after the voxels. The damage of
 //! the blocks that have some is a list too, at the end.
 //!
-//! Blocks and fluids no loaded mod defines are read as air and no fluid,
-//! but the chunk keeps them by name ([`KeptVoxel`]) and they're written
+//! Blocks and fluids no loaded mod defines are read as air and no fluid
+//! (and a block of a material none does as its block's default state), but the chunk keeps them by name ([`KeptVoxel`]) and they're written
 //! back as they were, unless something has taken their place.
 //!
 //! The payload starts with the world's time ([`WorldTime`] ticks) when the
@@ -26,6 +26,8 @@
 //! chunks saved by this one.
 //!
 //! [`WorldTime`]: defaria_core::day::WorldTime
+
+use std::collections::BTreeMap;
 
 use bevy::{
     platform::collections::{HashMap, HashSet},
@@ -173,7 +175,7 @@ impl StateNames {
 
     /// Whether no loaded mod defines what's saved as `name`: its block, or
     /// the material or fluid it's of, which its default state isn't.
-    fn is_gone(&self, name: &str) -> bool {
+    pub(crate) fn is_gone(&self, name: &str) -> bool {
         let id = StateName::id_of(name);
         if self.by_name.contains_key(name) || id == COMBINED {
             return false;
@@ -227,19 +229,20 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
         .collect();
     // Each voxel of two halves, in voxel order, with its halves in the
     // palette too.
-    let mut halves: Vec<(usize, [u32; 2])> = chunk
+    let mut halves: BTreeMap<usize, [u32; 2]> = chunk
         .halves()
         .map(|(index, parts)| (index, parts.map(|state| palette.state(state, names))))
         .collect();
-    // What no mod defines, where it was.
+    // What no mod defines, where it was: in place of what's shown there.
     for (index, kept) in chunk.kept() {
         match kept.block.as_slice() {
             [] => {}
-            [low, high] => halves.push((index, [palette.gone(low), palette.gone(high)])),
+            [low, high] => {
+                halves.insert(index, [palette.gone(low), palette.gone(high)]);
+            }
             [block, ..] => indices[index] = palette.gone(block),
         }
     }
-    halves.sort_unstable_by_key(|&(index, _)| index);
     let palette = palette.names;
 
     let mut payload = Vec::new();
@@ -1288,40 +1291,71 @@ mod tests {
         }
     }
 
-    /// A block of a material that's gone looks like its block's default
-    /// until the material is back, but is saved as it was.
-    #[test]
-    fn blocks_of_a_material_no_mod_defines_come_back() {
-        let content = fixture();
-        let names = names();
-        let log = content.block("fixture:log").unwrap();
-        let birch = log.state(&[("wood", "fixture:birch")]).unwrap();
-        let at = IVec3::new(2, 3, 4);
-        let mut chunk = Chunk::default();
-        chunk.set_at(at, birch);
-        let saved = encode(&chunk, 0, &names);
-
-        let mut changed = content.clone();
-        let index = content.state(birch).block;
-        for property in &mut changed.blocks[index].properties {
+    /// [`names`], with the block of `state` not coming in birch any more.
+    fn names_without_birch(state: BlockState) -> StateNames {
+        let mut content = fixture().clone();
+        let index = content.state(state).block;
+        for property in &mut content.blocks[index].properties {
             property.values.retain(|value| value != "fixture:birch");
         }
-        for state in changed
-            .states
-            .iter_mut()
-            .filter(|state| state.block == index)
-        {
+        for state in (content.states.iter_mut()).filter(|state| state.block == index) {
             for (_, value) in &mut state.values {
                 if value == "fixture:birch" {
                     *value = "fixture:other".into();
                 }
             }
         }
-        let without = StateNames::new(&changed);
+        StateNames::new(&content)
+    }
+
+    /// A block of a material that's gone looks like its block's default
+    /// until the material is back, but is saved as it was.
+    #[test]
+    fn blocks_of_a_material_no_mod_defines_come_back() {
+        let names = names();
+        let log = fixture().block("fixture:log").unwrap();
+        let birch = log.state(&[("wood", "fixture:birch")]).unwrap();
+        let at = IVec3::new(2, 3, 4);
+        let mut chunk = Chunk::default();
+        chunk.set_at(at, birch);
+        let saved = encode(&chunk, 0, &names);
+
+        let without = names_without_birch(birch);
         let kept = decode_chunk(&saved, &without).unwrap();
         assert_eq!(kept.at(at), log.default_state());
         let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
         assert_eq!(back, chunk);
+    }
+
+    /// So does one half of a voxel. Its voxel still shows two halves while
+    /// the material's gone, and is saved with one pair of them: a chunk
+    /// full of them would have more than it can otherwise.
+    #[test]
+    fn halves_of_a_material_no_mod_defines_come_back() {
+        let content = fixture();
+        let names = names();
+        let slab = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
+        let bottom = slab("fixture:slab(fixture:stone)", &[("half", "bottom")]);
+        let top = slab(
+            "fixture:slab(fixture:planks)",
+            &[("half", "top"), ("wood", "fixture:birch")],
+        );
+        let both = content.combine(bottom, top).unwrap();
+        let state = content.voxel_state(both).unwrap();
+        let mut chunk = Chunk::default();
+        for index in 0..CHUNK_VOLUME {
+            chunk.set_halves_at(Chunk::position_of(index), state, [bottom, top]);
+        }
+        let saved = encode(&chunk, 0, &names);
+
+        let without = names_without_birch(top);
+        let mut kept = decode_chunk(&saved, &without).unwrap();
+        assert!(kept.kept_at(IVec3::ZERO).is_some());
+        for _ in 0..2 {
+            kept = decode_chunk(&encode(&kept, 0, &without), &without).unwrap();
+        }
+        let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+        assert!(back == chunk, "the halves changed");
     }
 
     /// Fluid that flowed in where one that's gone was stays.

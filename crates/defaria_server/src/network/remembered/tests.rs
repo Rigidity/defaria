@@ -22,8 +22,8 @@ use defaria_core::{
     content::{block, fixture},
     machine::MachineActive,
     streaming::SETTLE_TIMEOUT_FRAMES,
-    testing::temp_folder,
-    world::{ChunkMap, Voxels},
+    testing::{temp_folder, test_content},
+    world::Voxels,
 };
 
 #[test]
@@ -45,6 +45,7 @@ fn the_file_is_written_and_read_back() {
                 amount: 1234,
             }],
         )],
+        gone: vec![(IVec3::new(2, 2, 3), "gone:pipe[metal=gone:tin]".into())],
     };
     write(&folder, &saved, content).unwrap();
     let mut back = read(&folder, content).unwrap();
@@ -83,7 +84,11 @@ const Z: i32 = 10;
 const FAR: Vec3 = Vec3::new(8.0, 40.0, -16.0 * 100.0);
 
 fn app(folder: Option<&Path>, home: Vec3) -> App {
-    let mut app = world_app(fixture().clone())
+    app_with(fixture().clone(), folder, home)
+}
+
+fn app_with(content: Content, folder: Option<&Path>, home: Vec3) -> App {
+    let mut app = world_app(content)
         .plugins((
             BlockEntityPlugin,
             ConnectionsPlugin,
@@ -254,6 +259,57 @@ fn a_pipe_line_keeps_its_volume_through_its_middle_unloading() {
     move_loader(&mut app, middle.as_vec3());
     ticks(&mut app, 10);
     assert_eq!(water(&mut app), Some(99_999));
+}
+
+/// Pipes of a mod that's gone for a while are remembered all the same:
+/// with it back, their network holds what it held, not that and their own
+/// copies of it too. One that something was built over isn't.
+#[test]
+fn pipes_no_mod_defines_come_back_with_their_water() {
+    let folder = temp_folder("remembered-gone");
+    let with = test_content(&[(
+        "blocks/pipe.json5",
+        r#"{
+            name: "Pipe", model: "fixture:cube", textures: { all: "fixture:crate_side" },
+            conduit: { network: "fixture:fluid", capacity: 0.5, throughput: 1 },
+        }"#,
+    )]);
+    let pipe = with.default_state("test:pipe").unwrap();
+    let line = |x: i32| IVec3::new(x, 40, Z);
+    let water = |app: &mut App| held_in_pipes(app.world_mut()).get("fixture:water").copied();
+    let exit = |mut app: App| {
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+    };
+    let mut app = app_with(with.clone(), Some(&folder), HOME);
+    let mut voxels: Vec<_> = (2..=13).map(|x| (line(x), pipe)).collect();
+    voxels.extend((2..=13).map(|x| (line(x) - IVec3::Y, block("stone"))));
+    set(&mut app, &voxels);
+    let id = app.world().resource::<Networks>().at(line(2)).unwrap();
+    app.world_mut()
+        .resource_mut::<crate::network::NetworkMap<crate::fluid_network::FluidNet>>()
+        .get_mut(id)
+        .add("fixture:water", 5000);
+    exit(app);
+
+    // Without them, twice, with their chunk changed so it's saved again.
+    for y in [42, 43] {
+        let mut app = self::app(Some(&folder), HOME);
+        assert_eq!(app.world().resource::<Networks>().at(line(2)), None);
+        let mut edits = vec![(IVec3::new(5, y, Z), block("stone"))];
+        if y == 43 {
+            edits.push((line(13), block("stone")));
+        }
+        set(&mut app, &edits);
+        ticks(&mut app, 5);
+        exit(app);
+    }
+    let saved = read(&crate::testing::planet_folder(&folder), &with).unwrap();
+    assert_eq!(saved.conduits.len(), 11);
+
+    let mut app = app_with(with, Some(&folder), HOME);
+    ticks(&mut app, 10);
+    assert_eq!(water(&mut app), Some(5000));
 }
 
 /// Breaking a remembered stretch, once its chunk has loaded, splits the

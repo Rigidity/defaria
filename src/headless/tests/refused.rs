@@ -139,32 +139,37 @@ fn a_world_that_cant_be_opened_goes_back_to_the_menu_from_a_thread() {
 }
 
 /// A world that turns out not to open once its server's building (here,
-/// its `world.json5` can't be written) is refused the same way.
-#[cfg(unix)]
-#[test]
-fn a_world_that_fails_as_it_opens_goes_back_to_the_menu() {
-    use std::os::unix::fs::PermissionsExt;
-    let folder = temp_folder("refused-unwritable");
+/// a file is where its planet's regions go) is refused the same way.
+fn a_world_that_fails_as_it_opens(name: &str, threaded: bool) {
+    let folder = temp_folder(name);
     open_world(&folder, 1, HOME).unwrap();
-    let permit = |mode| {
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
-    };
-    permit(0o500);
-    // Someone who may write anywhere (root, in a container) can't test it.
-    if std::fs::write(folder.join("probe"), "").is_ok() {
-        permit(0o700);
-        return;
-    }
+    let planet = planet_folder(&folder, HOME);
+    std::fs::create_dir_all(&planet).unwrap();
+    std::fs::write(planet.join("regions"), "not a folder").unwrap();
+    let before = contents(&folder);
     let mut app = test_game(Script::parse("wait 1").unwrap());
     app.insert_resource(WorldFolder(folder.clone()));
-    for _ in 0..10 {
+    if threaded {
+        app.insert_resource(ServerThread);
+    }
+    let start = std::time::Instant::now();
+    while page(&mut app).is_none() && start.elapsed().as_secs() < 60 {
         app.update();
     }
-    permit(0o700);
     assert_eq!(state(&app), GameState::Menu);
     assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
     assert!(!app.world().contains_non_send::<IntegratedServer>());
-    assert!(!folder.join("players").exists());
+    assert_eq!(contents(&folder), before);
+}
+
+#[test]
+fn a_world_that_fails_as_it_opens_goes_back_to_the_menu() {
+    a_world_that_fails_as_it_opens("refused-late", false);
+}
+
+#[test]
+fn a_world_that_fails_as_it_opens_goes_back_to_the_menu_from_a_thread() {
+    a_world_that_fails_as_it_opens("refused-late-thread", true);
 }
 
 /// A headless run of a world that can't be opened ends with an error,
@@ -194,7 +199,7 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
     for text in ["{ format: 8, se", "{ format: 99 }", gone] {
         std::fs::write(folder.join(WORLD_FILE), text).unwrap();
         let before = contents(&folder);
-        let exit = dedicated::run(DedicatedSettings {
+        let started = dedicated::start(DedicatedSettings {
             port: Some(0),
             world: Some(folder.clone()),
             radius: Some(2),
@@ -202,7 +207,8 @@ fn a_dedicated_server_refuses_a_world_it_cant_open() {
             data: None,
             mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
         });
-        assert!(exit.is_error(), "{text}");
+        let error = started.map(|_| ()).unwrap_err();
+        assert!(error.contains("can't open the world"), "{text}: {error}");
         assert_eq!(contents(&folder), before, "{text}");
     }
 }
@@ -230,6 +236,9 @@ fn a_planet_that_cant_be_opened_keeps_the_player_where_they_are() {
         said[0].contains(MASSES) && said[0].contains("newer version"),
         "{said:?}"
     );
+    // Where the server keeps the world isn't the players' to know.
+    assert!(said[0].contains("planet.json5"), "{said:?}");
+    assert!(!said[0].contains("refused-travel"), "{said:?}");
     let running = app.world().non_send::<IntegratedServer>();
     assert_eq!(running.planets().unwrap().running().count(), 1);
     assert_eq!(contents(&planet), before);
@@ -271,9 +280,10 @@ fn a_region_that_cant_be_read_is_told() {
     let folder = temp_folder("refused-region");
     exit(game(&folder, Script::parse("wait 1").unwrap()));
     let regions = planet_folder(&folder, HOME).join("regions");
-    for entry in std::fs::read_dir(&regions).unwrap().flatten() {
-        std::fs::write(entry.path(), "not a region").unwrap();
-    }
+    // One of them, as each is told of as it's found.
+    let region = regions.join("r.0.0.0.dfr");
+    assert!(region.exists());
+    std::fs::write(region, "not a region").unwrap();
     let mut app = game(&folder, Script::parse("wait 1").unwrap());
     run_more(&mut app, "wait 200");
     let said = refusals(&app);

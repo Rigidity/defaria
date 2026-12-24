@@ -1,37 +1,25 @@
 //! The menu's pages about a world that can't be played, or that would be
 //! missing something: why one couldn't be opened ([`WorldRefused`]), and,
 //! before one is played, that some of the mods didn't load.
-
-use std::path::PathBuf;
+//!
+//! [`WorldRefused`]: defaria_core::save::WorldRefused
 
 use bevy::{picking::events::PointerClick, prelude::*};
-use defaria_core::{content::Content, save::WorldFolder};
 
 use super::{
-    MenuClick, MenuError, MenuPage, create,
-    multiplayer::{capitalized, wrapped},
-    open_page, show_worlds,
+    MenuClick, MenuError, MenuPage, PlayWorld, ToPlay, capitalized, open_page, show_worlds, wrapped,
 };
-use crate::{
-    session::{GameState, WorldsFolder},
-    ui::{UiTheme, button},
-};
+use crate::ui::{UiTheme, button, scroll_panel};
 
-/// How many of the mods' errors the page lists.
-const ERRORS_SHOWN: usize = 4;
+/// How tall the list of mods' errors is at most, in logical pixels, before
+/// it scrolls, so the buttons under it are always on screen.
+const ERROR_LIST_HEIGHT: f32 = 200.0;
+/// How many of the errors the page lists: more are only in the log.
+const ERRORS_LISTED: usize = 50;
 
 /// The page's line saying why the world couldn't be opened.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct RefusedText;
-
-/// What **Play anyway** does.
-#[derive(Component, Debug, Clone, PartialEq, Eq)]
-pub enum PlayAnyway {
-    /// Plays the saved world in this folder.
-    World(PathBuf),
-    /// Creates a world, and plays it.
-    New { name: String, seed: u64 },
-}
 
 /// Says why a world couldn't be opened.
 pub(super) fn refused_page(
@@ -56,14 +44,14 @@ pub(super) fn refused_page(
     );
 }
 
-/// Warns that `errors` kept some of the mods from loading, before a world
-/// is played: `then` is what **Play anyway** does.
+/// Warns that `errors` kept some of the mods from loading, before `world`
+/// is played: **Play anyway** plays it.
 pub(super) fn mod_errors_page(
     commands: &mut Commands,
     theme: &UiTheme,
     pages: &Query<Entity, With<MenuPage>>,
     errors: &[String],
-    then: PlayAnyway,
+    world: ToPlay,
 ) {
     open_page(
         commands,
@@ -72,16 +60,26 @@ pub(super) fn mod_errors_page(
         MenuPage::ModErrors,
         "Some mods didn't load",
         |panel, theme| {
-            for error in errors.iter().take(ERRORS_SHOWN) {
-                panel.spawn(wrapped(theme, error));
-            }
-            if let Some(more @ 1..) = errors.len().checked_sub(ERRORS_SHOWN) {
-                panel.spawn(wrapped(theme, format!("And {more} more.")));
-            }
+            let list = Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(10),
+                max_height: px(ERROR_LIST_HEIGHT),
+                flex_grow: 1.0,
+                ..default()
+            };
+            scroll_panel(panel, theme, list, 46.0, Name::new("Mod errors"), |list| {
+                for error in errors.iter().take(ERRORS_LISTED) {
+                    list.spawn(wrapped(theme, error));
+                }
+                if let Some(more @ 1..) = errors.len().checked_sub(ERRORS_LISTED) {
+                    list.spawn(wrapped(theme, format!("And {more} more, in the log.")));
+                }
+            });
             panel.spawn(wrapped(
                 theme,
-                "Blocks and items these define are missing until they load. The world keeps \
-                 them, but a block you build over while it's missing is gone.",
+                "What these define is missing, or shows as something plainer, until they load. \
+                 The world keeps it all, but a block you build over or break while it's missing \
+                 is gone.",
             ));
             panel.spawn((MenuError, wrapped(theme, "")));
             // Back first, where the cursor is likely to be after clicking a
@@ -90,7 +88,11 @@ pub(super) fn mod_errors_page(
                 .spawn((Name::new("Back"), button(theme, "Back")))
                 .observe(show_worlds);
             panel
-                .spawn((Name::new("Play anyway"), then, button(theme, "Play anyway")))
+                .spawn((
+                    Name::new("Play anyway"),
+                    world,
+                    button(theme, "Play anyway"),
+                ))
                 .observe(play_anyway);
         },
     );
@@ -99,32 +101,12 @@ pub(super) fn mod_errors_page(
 fn play_anyway(
     click: On<PointerClick>,
     menu: MenuClick,
-    mut commands: Commands,
-    asked: Query<&PlayAnyway>,
-    folder: Option<Res<WorldsFolder>>,
-    content: Res<Content>,
-    mut errors: Query<&mut Text, With<MenuError>>,
-    mut next: ResMut<NextState<GameState>>,
+    asked: Query<&ToPlay>,
+    mut play: PlayWorld,
 ) {
-    if !menu.counts(&click) {
-        return;
-    }
-    let Ok(asked) = asked.get(click.entity) else {
-        return;
-    };
-    let world = match asked {
-        PlayAnyway::World(folder) => Ok(folder.clone()),
-        PlayAnyway::New { name, seed } => create(folder.as_deref(), &content, name, *seed),
-    };
-    match world {
-        Ok(world) => {
-            commands.insert_resource(WorldFolder(world));
-            next.set(GameState::Playing);
-        }
-        Err(error) => {
-            for mut text in &mut errors {
-                text.0 = format!("Can't create it: {error}");
-            }
-        }
+    if menu.counts(&click)
+        && let Ok(world) = asked.get(click.entity)
+    {
+        play.play(world);
     }
 }
