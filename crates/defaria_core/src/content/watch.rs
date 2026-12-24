@@ -7,7 +7,8 @@
 //! changed and its size. A changed definition, or a file added or
 //! removed, takes loading the content again. A changed image, sound or
 //! script doesn't: the asset server already reloads those on its own
-//! (`voxel_material`, `sound`, `script::reload`).
+//! (`voxel_material`, `sound`, `script::reload`), but for the scripts the
+//! content itself keeps, those that shape trees (`script::shape`).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -68,12 +69,13 @@ impl FileStamps {
 
     /// Whether going from these files to `newer` takes loading the content
     /// again, rather than only what the asset server reloads itself.
-    pub fn needs_reload(&self, newer: &Self) -> bool {
+    /// `baked` says which of the latter the content is made from too.
+    pub fn needs_reload(&self, newer: &Self, baked: impl Fn(&Path) -> bool) -> bool {
         let changed = |path: &PathBuf, stamp| newer.0.get(path) != Some(stamp);
         let added = newer.0.keys().any(|path| !self.0.contains_key(path));
         let removed_or_changed = self.0.iter().any(|(path, stamp)| match newer.0.get(path) {
             None => true,
-            Some(_) => kind(path) == Some(DEFINITION) && changed(path, stamp),
+            Some(_) => (kind(path) == Some(DEFINITION) || baked(path)) && changed(path, stamp),
         });
         added || removed_or_changed
     }
@@ -113,15 +115,17 @@ impl ModWatcher {
     /// again: they changed in a way that takes it, and have stayed as they
     /// are since the last look. (An editor saving a file, or a mod being
     /// copied in, may take several writes; this waits for the last.) Once
-    /// it has said so, the files as they are count as loaded.
-    pub fn poll(&mut self) -> bool {
+    /// it has said so, the files as they are count as loaded. `baked` says
+    /// which images, sounds and scripts, by path, the content is made
+    /// from.
+    pub fn poll(&mut self, baked: impl Fn(&Path) -> bool) -> bool {
         let now = FileStamps::scan(&self.dir);
         let still = now == self.seen;
         self.seen = now;
         if !still || self.seen == self.applied {
             return false;
         }
-        let reload = self.applied.needs_reload(&self.seen);
+        let reload = self.applied.needs_reload(&self.seen, baked);
         self.applied = self.seen.clone();
         reload
     }
@@ -144,10 +148,15 @@ mod tests {
         file.set_modified(later.max(SystemTime::now())).unwrap();
     }
 
+    /// The script the content keeps, as one that shapes trees.
+    fn baked(path: &Path) -> bool {
+        path.ends_with("scripts/tree.luau")
+    }
+
     /// Polls until the watcher has had a look with nothing changing
     /// since, and returns whether it said to reload.
     fn settle(watcher: &mut ModWatcher) -> bool {
-        watcher.poll() | watcher.poll()
+        watcher.poll(baked) | watcher.poll(baked)
     }
 
     fn mods() -> (PathBuf, ModWatcher) {
@@ -156,6 +165,7 @@ mod tests {
         write(&dir, "a/blocks/stone.json5", "{}");
         write(&dir, "a/images/stone.png", "");
         write(&dir, "a/scripts/door.luau", "");
+        write(&dir, "a/scripts/tree.luau", "");
         write(&dir, "a/sounds/thud.ogg", "");
         let watcher = ModWatcher::new(dir.clone());
         (dir, watcher)
@@ -186,8 +196,8 @@ mod tests {
     fn it_waits_for_the_files_to_stay_put() {
         let (dir, mut watcher) = mods();
         write(&dir, "a/blocks/stone.json5", "{ hardness: 2 }");
-        assert!(!watcher.poll(), "it changed since the last look");
-        assert!(watcher.poll(), "and has stayed as it is since");
+        assert!(!watcher.poll(baked), "it changed since the last look");
+        assert!(watcher.poll(baked), "and has stayed as it is since");
     }
 
     #[test]
@@ -197,6 +207,13 @@ mod tests {
         write(&dir, "a/scripts/door.luau", "return {}");
         write(&dir, "a/sounds/thud.ogg", "OggS");
         assert!(!settle(&mut watcher));
+    }
+
+    #[test]
+    fn a_changed_script_the_content_keeps_reloads() {
+        let (dir, mut watcher) = mods();
+        write(&dir, "a/scripts/tree.luau", "return {}");
+        assert!(settle(&mut watcher));
     }
 
     #[test]

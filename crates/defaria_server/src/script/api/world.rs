@@ -39,7 +39,7 @@ use defaria_core::{
     mining::FULL_DAMAGE,
     script::{
         CallError, Caller, ScriptRuntime,
-        api::{Op, ScriptMod, WorldView, read, table_to_lua, with_world},
+        api::{Op, ScriptMod, WorldView, changed_state, read, table_to_lua, with_world},
         charge_steps,
     },
     weather::Weather,
@@ -572,7 +572,13 @@ impl Call<'_, '_, '_> {
             ^ self.time;
         let (blocks, stem) = match feature {
             defaria_core::content::Feature::Tree(tree) => {
-                let (mut stem, blocks) = crate::worldgen::trees::grow_feature(pos, tree, &mut rng);
+                // One whose form's script fails doesn't grow, as on the
+                // land. It's not the calling script's mistake.
+                let Some((mut stem, blocks)) =
+                    crate::worldgen::trees::grow_feature(pos, tree, &mut rng)
+                else {
+                    return Ok(0);
+                };
                 stem.grown_at = Some(self.time);
                 (blocks, Some(stem))
             }
@@ -1013,54 +1019,13 @@ pub(super) fn check_writable(origin: Option<IVec3>, pos: IVec3) -> mlua::Result<
     }
 }
 
-/// A property value a script gave, as it's written in content.
-fn value_text(name: &str, value: Value) -> mlua::Result<String> {
-    Ok(match value {
-        Value::Boolean(b) => b.to_string(),
-        Value::Integer(n) => n.to_string(),
-        Value::Number(n) if n.fract() == 0.0 => (n as i64).to_string(),
-        Value::String(text) => text.to_str()?.to_string(),
-        other => {
-            return Err(mlua::Error::runtime(format!(
-                "property `{name}` can't be a {}",
-                other.type_name()
-            )));
-        }
-    })
-}
-
 /// `state` with the property values in `changes` set.
 fn with_values(content: &Content, state: BlockState, changes: &Table) -> mlua::Result<BlockState> {
-    let block = content.block_of(state);
-    let mut values = content.state(state).values.clone();
-    for pair in changes.pairs::<String, Value>() {
-        let (name, value) = pair?;
-        let text = value_text(&name, value)?;
-        let property = block
-            .properties
-            .iter()
-            .find(|p| p.name == name)
-            .ok_or_else(|| {
-                mlua::Error::runtime(format!("block `{}` has no property `{name}`", block.id))
-            })?;
-        if !property.values.contains(&text) {
-            return Err(mlua::Error::runtime(format!(
-                "block `{}`'s `{name}` can't be `{text}`: it's one of {}",
-                block.id,
-                property.values.join(", ")
-            )));
-        }
-        if let Some(slot) = values.iter_mut().find(|(n, _)| *n == name) {
-            slot.1 = text;
-        }
-    }
-    let pairs: Vec<(&str, &str)> = values
-        .iter()
-        .map(|(n, v)| (n.as_str(), v.as_str()))
-        .collect();
-    block
-        .state(&pairs)
-        .ok_or_else(|| mlua::Error::runtime("no such state"))
+    changed_state(
+        content.block_of(state),
+        &content.state(state).values,
+        changes,
+    )
 }
 
 impl WorldView for Call<'_, '_, '_> {

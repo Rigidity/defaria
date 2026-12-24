@@ -149,6 +149,11 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, replaceable: true, script: "SCRIPT" }"#;
     let tree = r#"{type:"tree",log:{block:"fixture:log"},leaves:{block:"LEAF"},
         forms:[{trunk:[3,3],crown:{layers:[]},top:"cross"}]}"#;
+    let scripted = |script: &str| {
+        r#"{type:"tree",log:{block:"fixture:log"},leaves:{block:"fixture:leaves"},
+            forms:[{script:"SCRIPT"}]}"#
+            .replace("SCRIPT", script)
+    };
     test_mods(&[
         ("blocks/pair.json5", &block.replace("SCRIPT", "pair")),
         (
@@ -195,6 +200,24 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("scripts/planter.luau", PLANTER),
         ("blocks/bender.json5", &block.replace("SCRIPT", "bender")),
         ("scripts/bender.luau", BENDER),
+        ("features/scripted.json5", &scripted("scripted")),
+        ("features/failing.json5", &scripted("failing")),
+        (
+            "scripts/scripted.luau",
+            "function on_shape(tree) for y = 0, 2 do tree:log(vector.create(y, y, 0)) end end",
+        ),
+        (
+            "scripts/failing.luau",
+            "function on_shape(tree) tree:log(vector.create(0, 0, 9)) end",
+        ),
+        ("blocks/grower.json5", &block.replace("SCRIPT", "grower")),
+        (
+            "scripts/grower.luau",
+            "function on_use(block) \
+             storage.failed = world.place_feature('test:failing', block.pos + vector.create(0, 1, 0)) \
+             storage.placed = world.place_feature('test:scripted', block.pos + vector.create(0, 1, 0)) \
+             end",
+        ),
         ("scripts/greedy.luau", GREEDY),
         ("scripts/far.luau", FAR),
         ("blocks/distant.json5", &block.replace("SCRIPT", "distant")),
@@ -400,6 +423,24 @@ fn a_placed_shaped_tree_needs_room_for_its_branches() {
         .unwrap();
     use_at(&mut app, "test:bender");
     assert_eq!(stored(&app, "placed"), Plain::Int(0));
+}
+
+/// So does one a script shapes. One whose script fails places nothing,
+/// and the script that asked for it goes on.
+#[test]
+fn a_placed_tree_may_be_shaped_by_a_script() {
+    let mut app = app();
+    use_at(&mut app, "test:grower");
+    assert!(!disabled(&app));
+    assert_eq!(stored(&app, "failed"), Plain::Int(0));
+    assert_eq!(stored(&app, "placed"), Plain::Int(3));
+    app.world_mut()
+        .run_system_once(|voxels: Voxels| {
+            let stem = voxels.trees_at(AT + IVec3::Y).next().unwrap();
+            let up = |y| AT + IVec3::new(y, y + 1, 0);
+            assert_eq!(voxels.logs_of(stem).0, [up(0), up(1), up(2)]);
+        })
+        .unwrap();
 }
 
 #[test]

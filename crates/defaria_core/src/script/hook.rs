@@ -22,6 +22,9 @@ pub const ON_BLOCK_HIT: &str = "on_block_hit";
 pub const ON_FELL: &str = "on_fell";
 /// [`ON_FELL`] for any tree (a main script's).
 pub const ON_TREE_FELL: &str = "on_tree_fell";
+/// Where a tree's logs and leaves go: a form's that names a script. The
+/// one hook that runs apart from the rest (see [`super::shape`]).
+pub const ON_SHAPE: &str = "on_shape";
 /// The block on one face of a block changed.
 pub const ON_NEIGHBOUR_CHANGED: &str = "on_neighbour_changed";
 /// A block's random tick.
@@ -75,6 +78,7 @@ pub const ALL: &[&str] = &[
     ON_BLOCK_HIT,
     ON_FELL,
     ON_TREE_FELL,
+    ON_SHAPE,
     ON_NEIGHBOUR_CHANGED,
     ON_RANDOM_TICK,
     ON_SCHEDULED,

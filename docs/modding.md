@@ -3594,7 +3594,22 @@ isn't placed.
 It's a natural tree like any other: it's felled whole, branches and all,
 and its leaves decay (below). In the game, the
 `/structure` command ([Structures](#structures)) writes such a file from
-what you've built. The forms of one tree can be of both kinds.
+what you've built. The forms of one tree can be of several kinds.
+
+Or a [script](#scripts) can shape each tree, so no two are alike:
+
+```json5
+forms: [{ script: "crooked_oak" }],
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `script` | needed | The script whose `on_shape` says where the logs and leaves of each go. |
+| `weight` | `1` | How likely the form is, against the others. |
+
+It's given random numbers from the world's seed, and has limits of its own:
+see "Shaping trees" in [scripting.md](scripting.md#shaping-trees). It may
+reach as far as a structure, and be 64 blocks tall.
 
 #### Chopping trees
 
@@ -4330,14 +4345,15 @@ runs, and editing a mod takes effect without restarting:
 
 - An image or script that changes reloads on its own: the block texture
   is built again, icons redraw, and every script reloads.
-- Anything else (a definition changed, a file or a whole mod added or
-  removed) loads every mod again. In single player the world restarts
-  with the new content, where you were: it's saved, played again with
-  the new mods and loaded again around you, which takes as long as
-  joining the world (a few seconds at the default render distance). Blocks
-  and items are saved by name, so everything comes back under the new
-  content; a block or item no mod defines any more is gone (see
-  `docs/world-format.md`). "Mods reloaded" shows in the chat.
+- Anything else (a definition changed, a script that shapes trees, a
+  file or a whole mod added or removed) loads every mod again. In single
+  player the world restarts with the new content, where you were: it's
+  saved, played again with the new mods and loaded again around you,
+  which takes as long as joining the world (a few seconds at the default
+  render distance). Blocks and items are saved by name, so everything
+  comes back under the new content; a block or item no mod defines any
+  more is gone (see `docs/world-format.md`). "Mods reloaded" shows in
+  the chat.
 - Mods with new errors (a typo mid-edit) aren't used: the errors are
   logged, the first shows in the chat, and the game plays on with the
   content it had until the files are fixed. An error the mods already

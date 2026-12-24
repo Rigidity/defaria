@@ -2866,11 +2866,13 @@ pub enum FelledLogsDef {
 }
 
 /// One form of a tree: an upright trunk with a crown, `{ trunk, crown }`,
-/// or a shape saved in a structure, `{ structure }`.
+/// a shape saved in a structure, `{ structure }`, or one a script gives
+/// each tree, `{ script }`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TreeFormDef {
     Trunk(TrunkFormDef),
     Structure(StructureFormDef),
+    Script(ScriptFormDef),
 }
 
 /// A tree with an upright trunk and a crown around it.
@@ -2909,6 +2911,20 @@ pub struct StructureFormDef {
     pub turn: bool,
 }
 
+/// A tree whose every block a script says.
+#[derive(JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptFormDef {
+    /// How likely this form is, against the others'.
+    #[serde(default = "one")]
+    pub weight: u32,
+    /// The script whose `on_shape(tree)` says where each tree's logs and
+    /// leaves go. It runs as the land is made, apart from other scripts,
+    /// with only arithmetic and random numbers from the world's seed.
+    #[schemars(extend("x-ref" = "scripts"))]
+    pub script: String,
+}
+
 /// A tree's form as written, before it's told which it is.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2921,6 +2937,7 @@ struct TreeFormMap {
     structure: Option<String>,
     root: Option<[u32; 2]>,
     turn: Option<bool>,
+    script: Option<String>,
 }
 
 impl TryFrom<TreeFormMap> for TreeFormDef {
@@ -2934,6 +2951,20 @@ impl TryFrom<TreeFormMap> for TreeFormDef {
             })
         };
         let weight = form.weight;
+        if let Some(script) = form.script {
+            stray(
+                &[
+                    ("trunk", form.trunk.is_some()),
+                    ("crown", form.crown.is_some()),
+                    ("top", form.top.is_some()),
+                    ("structure", form.structure.is_some()),
+                    ("root", form.root.is_some()),
+                    ("turn", form.turn.is_some()),
+                ],
+                "script",
+            )?;
+            return Ok(Self::Script(ScriptFormDef { weight, script }));
+        }
         if let Some(structure) = form.structure {
             stray(
                 &[
@@ -2953,7 +2984,9 @@ impl TryFrom<TreeFormMap> for TreeFormDef {
         let (trunk, crown) = match (form.trunk, form.crown) {
             (Some(trunk), Some(crown)) => (trunk, crown),
             (None, None) => {
-                return Err("a form needs a `trunk` and a `crown`, or a `structure`".into());
+                return Err(
+                    "a form needs a `trunk` and a `crown`, a `structure` or a `script`".into(),
+                );
             }
             (None, _) => return Err("missing field `trunk`".into()),
             (_, None) => return Err("missing field `crown`".into()),
@@ -2972,7 +3005,8 @@ impl TryFrom<TreeFormMap> for TreeFormDef {
 }
 
 impl Forms for TreeFormDef {
-    const EXPECTING: &'static str = "a tree's form: `{ trunk, crown }` or `{ structure }`";
+    const EXPECTING: &'static str =
+        "a tree's form: `{ trunk, crown }`, `{ structure }` or `{ script }`";
 
     fn from_map<'de, A: MapAccess<'de>>(access: A) -> Result<Self, A::Error> {
         let form: TreeFormMap = map(access)?;
@@ -3866,8 +3900,12 @@ schema_forms! {
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<GrowDef>>()];
     CountDef => "How many: a number, or `[min, max]` for one picked between them.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<(u32, u32)>()];
-    TreeFormDef => "One form of a tree: an upright trunk with a crown, or a shape saved in a structure.":
-        |g| [g.subschema_for::<TrunkFormDef>(), g.subschema_for::<StructureFormDef>()];
+    TreeFormDef => "One form of a tree: an upright trunk with a crown, a shape saved in a structure, or one a script gives each tree.":
+        |g| [
+            g.subschema_for::<TrunkFormDef>(),
+            g.subschema_for::<StructureFormDef>(),
+            g.subschema_for::<ScriptFormDef>(),
+        ];
     SlotGroupDef => "A group of a machine's slots: how many, or `{ count, size, label }` to say how many of an item each holds and what the group is called.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
     MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`.":

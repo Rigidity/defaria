@@ -260,6 +260,78 @@ sneaking player's, say), nor where the log hit wouldn't fit in the
 player's inventory, which cuts nothing. A creative player's hits only
 break the block they're on.
 
+### Shaping trees
+
+A tree's form can take each tree's shape from a script
+(`forms: [{ script: "crooked_oak" }]`, see
+[modding.md](modding.md#trees-in-shapes-of-their-own)). As the land is
+made, its `on_shape(tree)` says where every log and leaf goes:
+
+```lua
+-- scripts/leaning_oak.luau: a trunk that leans one way or another.
+function on_shape(tree)
+	local lean = if math.random() < 0.5 then vector.create(1, 0, 0) else vector.create(0, 0, 1)
+	local at = vector.zero
+	for y = 1, math.random(5, 8) do
+		tree:log(at)
+		if y % 3 == 0 then
+			at += lean
+			tree:log(at)
+		end
+		at += vector.create(0, 1, 0)
+	end
+	for x = -2, 2 do
+		for z = -2, 2 do
+			tree:leaves(at + vector.create(x, 0, z))
+		end
+	end
+end
+```
+
+| | |
+|---|---|
+| `tree:log(at, state?)` | Puts a log at `at`, a `vector` from the tree's root (`vector.zero`, which needs a log), rounded down. It's the `log` of the tree's feature, with the property values in `state` changed: `{ axis = "x" }` for one on its side. |
+| `tree:leaves(at, state?)` | Puts leaves there, unless a log is, whichever came first. |
+| `tree.id` | The feature: `"defaria:oak"`. |
+| `tree.pos` | Where in the world its root is: the voxel above the ground. |
+
+Blocks may be 8 sideways from the root and 0 to 63 up. The rest is as for
+any tree: what's in the way of one, felling and leaves decaying.
+
+The land is made a chunk at a time, on several threads, in any order, and
+a tree that crosses from one chunk to the next is shaped for each. **The
+same tree must come out every time**, so these scripts run apart from the
+rest:
+
+- `math.random` starts from the world's seed and the tree's place, for each
+  tree. Use it for anything that varies.
+- The script runs from its top for each tree, and so does what it
+  `require`s: nothing it keeps lasts to the next. A `local` table of
+  sizes or a helper from another script is fine; a count of trees isn't.
+- It gets `math`, `vector`, `bit32`, `log`, `require` and most of `table`
+  (`insert`, `remove`, `sort`, `concat`, `clone`, `find` without a start,
+  `move`, `create` and `unpack`). There's no `world` or anything else of
+  the game's, no `pcall`, `string` or `coroutine`. Text in backticks works
+  (`` log.info(`{height} high`) ``), and a table's says only `table`. Keep these scripts in files of their own: every script also
+  loads with the others, on both sides, where `on_shape` is never called.
+- Don't go through a table whose keys are tables or functions with `for`
+  or `pairs`: their order is different every run. Lists, and names or numbers as keys,
+  are fine.
+
+A tree may take 50,000 steps (some hundreds of blocks take a few
+thousand) and 2 MiB of memory. That counts every table and text the script
+makes, those it's done with too; vectors and the tree's own blocks are
+free. Time isn't limited, as a slow computer would then grow other trees;
+the `table` functions cost a step for every 16 entries they go through. One that fails isn't grown at all, anywhere
+it would reach, and the first of each form's is logged. `content-check` and
+the editor shape a few of each, twice, and report errors, and trees that
+came out different.
+
+Changing such a script reloads the mods and restarts the world, as
+changing a definition does. Land already saved keeps the trees it has;
+new land gets the new ones, so a tree across the border between them may
+not match.
+
 ### Blocks
 
 A hook's `block` is a handle on a block by position:
@@ -307,7 +379,7 @@ variable and using it in a later call is an error.
 | `world.item_is(item, matcher)` | Whether an item (a table as hooks are given, `{ id, state }`, or an id for its default state) is one a matcher matches, written as in mod files ("Matching blocks and items" in `docs/modding.md`), as a Lua string or table: `world.item_is(item, "#fuel")`, `world.item_is(item, { item = "defaria:planks", when = { wood = "defaria:oak" } })`. Ids name their mod. `not` is a Lua keyword, so it's written `{ ["not"] = ... }`. A tag or id no mod has doesn't match (it's no error), so a script can ask about other mods' content; a malformed matcher is an error. |
 | `world.material_def(id)` | What a material is: `{ id, name, tags, stats }`, `tags` a list and `stats` its stats by name (`hardness`, `weight` and its own), or nil if there's no such material. |
 | `world.find(pos, radius, matcher)` | Handles on the loaded blocks within `radius` (a whole number, at most 16) of `pos` on each axis that a matcher (as `block:is` takes one: `"defaria:water"`, `"#rock"`, a table, a list) matches, nearest first, at most 64. Searched in the engine, a step for every 64 voxels looked at (a radius of 16 is 561). |
-| `world.place_feature(id, pos)` | On the server, grows feature `id` (a tree, from `features/`) from `pos`, the voxel above the ground, as the terrain generator grows them: into air and replaceable blocks (a plant, a sapling) without fluid or a block entity only, as ordinary edits. A tree placed so is felled and decays as one the terrain grew, if its feature [asks for it](modding.md#chopping-trees). A tree needs room for its whole trunk (no water, no ceiling in the way), or for every log of one in a shape of its own, or nothing of it is placed. Returns how many blocks it placed (0 where `pos` isn't loaded or there's no room). A hook may place 4, a step for each block, within 16 blocks of its own block on each axis (a hook with no block of its own, a main script's, a command, `on_message`, isn't bound so: what it places is its mod's say); a fifth is an error, as is a feature that would make a block with a block entity. On a client, an error, as changing the world is. |
+| `world.place_feature(id, pos)` | On the server, grows feature `id` (a tree, from `features/`) from `pos`, the voxel above the ground, as the terrain generator grows them: into air and replaceable blocks (a plant, a sapling) without fluid or a block entity only, as ordinary edits. A tree placed so is felled and decays as one the terrain grew, if its feature [asks for it](modding.md#chopping-trees). A tree needs room for its whole trunk (no water, no ceiling in the way), or for every log of one in a shape of its own, or nothing of it is placed. Returns how many blocks it placed (0 where `pos` isn't loaded or there's no room, or if the script that shapes it fails). A hook may place 4, a step for each block, within 16 blocks of its own block on each axis (a hook with no block of its own, a main script's, a command, `on_message`, isn't bound so: what it places is its mod's say); a fifth is an error, as is a feature that would make a block with a block entity. On a client, an error, as changing the world is. |
 | `world.drop(id, place, count?, properties?, data?)` | On the server, puts `count` (1 if left out, at most 65,536) of item `id` in the world as a dropped item, which falls and lies there until it's picked up. `place` is a vector, the very place, or a block handle, for the middle of the block (`block.pos` is its corner). An item put inside a solid block comes out on top of it, or of what's stacked on it: drop it in the open block beside it (`block:neighbour("up")`). `properties` and `data` are as [`player:give`](#players-and-items) takes them. Returns whether it did: false where the world isn't loaded, or for a `count` of 0. A hook may call this and `block:destroy` 16 times between them; a 17th is an error. On a client, an error. |
 | `world.play_sound(id, place)` | On the server, plays sound `id` (from a mod's `sounds/`) at `place`, as `world.drop` takes one, to every player within hearing of it: it fades with distance, and isn't heard past 48 blocks. A hook may call this and `world.show_particles` 16 times between them; a 17th is an error, as is a sound that doesn't exist. Players hear one of a sound in a block at once however many are played there, and at most 16 sounds a frame, the nearest. On a client, an error. |
 | `world.show_particles(id, place)` | On the server, shows a burst of the particle effect `id` (from a mod's `particles/`) at `place`, to every player near enough to have the world there: one of an effect in a block at once, and at most 16 bursts a frame, the nearest. Counts towards the same 16 a hook as `world.play_sound`. An effect that doesn't exist is an error. On a client, an error. |
@@ -866,8 +938,9 @@ can't say where an allocation failed.
 In dev builds, editing a script while the game runs reloads every
 script, as editing a texture reloads it: top-level state starts afresh,
 and everything a script error disabled is enabled again. Adding or
-removing a script file reloads the mods whole (see "Hot reloading" in
-`docs/modding.md`). Shipping builds load scripts once.
+removing a script file, or editing one that
+[shapes trees](#shaping-trees), reloads the mods whole (see "Hot reloading"
+in `docs/modding.md`). Shipping builds load scripts once.
 
 ## For engine code
 

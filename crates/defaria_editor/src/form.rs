@@ -1278,6 +1278,7 @@ mod tests {
         let kinds = [
             ("{ } TrunkForm", "{ trunk: [0, 0], crown: { layers: [] } }"),
             ("{ } StructureForm", r#"{ structure: "" }"#),
+            ("{ } ScriptForm", r#"{ script: "" }"#),
         ];
         let mut value = tree(kinds[0].1);
         for i in 0..kinds.len() {

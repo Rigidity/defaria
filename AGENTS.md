@@ -1143,6 +1143,10 @@ relative path.
   client's call, where writing is an error); `channel.rs` is the mod
   message channel (`net.send`, `on_message`), its limits and the
   `Outbox` each side empties onto the connection.
+  `shape.rs` runs the scripts that shape trees (`on_shape`) apart from
+  the runtime, in Luau states of their own on the threads that make the
+  land (`ShapeScript`, kept in the tree's baked form): the same tree
+  every time, by steps and memory, never time.
   `crates/defaria_server/src/script/`: the server's hooks and writes.
   `api/` adds what the server's hooks are handed (changing blocks,
   players, items, blocks' `data`, machines' handles) and

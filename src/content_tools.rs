@@ -67,6 +67,7 @@ pub fn check(folder: &str) -> Report {
     let mut content = Content::from_mods(files);
     found.append(&mut content.errors);
     found.extend(scripts);
+    found.extend(defaria_core::script::shape::shape_errors(&content));
     let mut text = String::new();
     for error in &found {
         text.push_str(&format!("error: {error}\n"));

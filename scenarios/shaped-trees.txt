@@ -1,8 +1,8 @@
 # Trees with shapes of their own, on the test mods' planet of them: bent
-# oaks, in a structure's shape turned each way. Their branches should
-# join their trunks, none should be cut off at a chunk's edge, and one
-# felled with an axe should go whole, branches and all, its leaves after
-# it.
+# oaks (a structure's shape, turned each way) and crooked ones (a
+# script's, no two alike). Their branches should join their trunks, none
+# should be cut off at a chunk's edge, and one felled with an axe should
+# go whole, branches and all, its leaves after it.
 # Run: cargo headless scenarios/shaped-trees.txt
 mods test-mods
 planet fixture:trees

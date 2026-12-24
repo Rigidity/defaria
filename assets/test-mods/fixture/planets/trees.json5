@@ -1,5 +1,6 @@
 // Trees in shapes of their own, for testing them: the fixture home planet
-// with bent oaks in its forests. See "Trees in shapes of their own" in
+// with bent oaks (a structure's shape) and crooked ones (a script's)
+// in its forests. See "Trees in shapes of their own" in
 // docs/modding.md.
 {
   kit: "kit",
@@ -86,7 +87,10 @@
     { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
     // Forests of them, none where players start.
     {
-      feature: [{ feature: "bent_oak" }],
+      feature: [
+        { feature: "bent_oak", to: 0 },
+        { feature: "crooked_oak", from: 0 },
+      ],
       placement: {
         type: "cells",
         cell: 9,
@@ -96,7 +100,7 @@
           chance: [[-0.45, 0, 0], [-0.25, 0.2, 0], [0.35, 0.85, 0]],
         },
         clearing: { radius: 16, edge: 16 },
-        kinds: { scale: 300, octaves: 2, altitude: 80 },
+        kinds: { scale: 60, octaves: 2, altitude: 80 },
       },
     },
     { feature: "rock_boulder", placement: { type: "rocks", cell: 32, count: 2 } },

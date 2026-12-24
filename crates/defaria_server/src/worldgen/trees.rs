@@ -72,15 +72,19 @@ pub struct Tree {
 
 impl Tree {
     /// Tree `kind`, of `forms`, standing at `root`, its form, size and
-    /// leaves from `rng`.
-    fn grow(root: IVec3, kind: usize, forms: &[TreeForm], rng: &mut u64) -> Self {
+    /// leaves from `rng`. None if its form's script fails.
+    fn grow(root: IVec3, kind: usize, forms: &[TreeForm], rng: &mut u64) -> Option<Self> {
         let form = match &pick_form(forms, rng).shape {
             TreeShape::Trunk(form) => form,
             TreeShape::Structure(shaped) => {
                 let turns = shaped.turned.len() as u64;
                 let turned = if turns > 1 { below(rng, turns) } else { 0 };
                 let parts = &shaped.turned[turned as usize];
-                return Self::shaped(root, kind, parts, shaped.limbs);
+                return Some(Self::shaped(root, kind, parts, shaped.limbs));
+            }
+            TreeShape::Script(script) => {
+                let shaped = script.shape(root, splitmix64(rng))?;
+                return Some(Self::shaped(root, kind, &shaped.turned[0], shaped.limbs));
             }
         };
         let mut parts = Vec::new();
@@ -117,13 +121,13 @@ impl Tree {
         for (pos, _) in &mut parts {
             *pos += root;
         }
-        Self {
+        Some(Self {
             root,
             kind,
             parts,
             height: trunk,
             limbs: None,
-        }
+        })
     }
 
     /// Tree `kind`, standing at `root`, whose blocks are `parts`, from the
@@ -186,21 +190,21 @@ impl Tree {
 
 /// The blocks of tree feature `tree` grown from `root` (the voxel just
 /// above the ground), as the terrain grows it: its form, size and leaves
-/// from `rng`. Each block says whether it's a log. For scripts growing one
-/// (`world.place_feature`).
+/// from `rng`. Each block says whether it's a log. None if its form's
+/// script fails. For scripts growing one (`world.place_feature`).
 pub fn grow_feature(
     root: IVec3,
     tree: &content::Tree,
     rng: &mut u64,
-) -> (defaria_core::world::Stem, Vec<ShapedPart>) {
-    let grown = Tree::grow(root, 0, &tree.forms, rng);
+) -> Option<(defaria_core::world::Stem, Vec<ShapedPart>)> {
+    let grown = Tree::grow(root, 0, &tree.forms, rng)?;
     let stem = grown.stem(&tree.id);
     let blocks = grown
         .parts
         .into_iter()
         .map(|(pos, part)| (pos, part.state(tree), part.is_log()))
         .collect();
-    (stem, blocks)
+    Some((stem, blocks))
 }
 
 /// One of `forms`, by their weights. With one form, no random number is
@@ -347,12 +351,7 @@ impl Forests {
         let height = top(at.x, at.y)?;
         let kind = self.kind(at.x, at.y, height, &mut rng)?;
         let forms = &self.trees.grow[kind].tree.forms;
-        Some(Tree::grow(
-            IVec3::new(at.x, height, at.y),
-            kind,
-            forms,
-            &mut rng,
-        ))
+        Tree::grow(IVec3::new(at.x, height, at.y), kind, forms, &mut rng)
     }
 
     /// Every tree that reaches into the columns from `min` to `max` (both
@@ -411,7 +410,7 @@ mod tests {
         let kind = trees.grow.iter().position(|g| g.tree.id == id).unwrap();
         let forms = &trees.grow[kind].tree.forms;
         (0..500)
-            .map(|i| Tree::grow(IVec3::new(0, 30, 0), kind, forms, &mut (i * 7919)))
+            .map(|i| Tree::grow(IVec3::new(0, 30, 0), kind, forms, &mut (i * 7919)).unwrap())
             .collect()
     }
 

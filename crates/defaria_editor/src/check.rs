@@ -72,6 +72,7 @@ pub fn load_with(
     let mut content = Content::from_mods(mods);
     errors.append(&mut content.errors);
     errors.extend(scripts);
+    errors.extend(defaria_core::script::shape::shape_errors(&content));
     content.errors = errors;
     content
 }

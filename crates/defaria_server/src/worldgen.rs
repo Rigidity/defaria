@@ -2767,9 +2767,22 @@ mod tests {
             (coords.iter().map(|&coord| (coord, terrain.chunk(coord)))).collect()
         };
         let chunks = make(&terrain, &coords);
-        // Backwards, with nothing worked out before.
+        // Backwards, on several threads, with nothing worked out before,
+        // by the terrain or the trees' scripts.
         coords.reverse();
-        assert!(chunks == make(&showcase("fixture:trees"), &coords));
+        let content = content::Content::load(content::TEST_MODS_DIR);
+        let planet = content.planets.iter().find(|p| p.id == "fixture:trees");
+        let other = Terrain::new(TerrainSettings::default().seed, planet.unwrap());
+        let (make, other) = (&make, &other);
+        let again: HashMap<ChunkCoord, Chunk> = std::thread::scope(|scope| {
+            let parts: Vec<_> = (coords.chunks(coords.len().div_ceil(4)))
+                .map(|part| scope.spawn(move || make(other, part)))
+                .collect();
+            (parts.into_iter())
+                .flat_map(|part| part.join().unwrap())
+                .collect()
+        });
+        assert!(chunks == again);
 
         let (mut split, mut lying, mut branches, mut short) = (0, 0, 0, 0);
         let mut ways = HashSet::new();
@@ -2809,7 +2822,7 @@ mod tests {
                         let offset = pos - tree.root;
                         branches += u32::from(offset.xz() != IVec2::ZERO);
                         lying += u32::from(chunk.at(local) != terrain.blocks.trees[0].log);
-                        if offset.y == 3 {
+                        if tree.kind == 0 && offset.y == 3 {
                             ways.insert(offset.xz());
                         }
                     }
@@ -2824,7 +2837,9 @@ mod tests {
         );
         assert!(branches > 200 && lying > 100, "{branches} {lying}");
         assert!(short > 0, "no tree has a branch in a slope");
-        // Two of its logs are 3 up, each on every side of the trunk.
+        // Both kinds: a structure's shape, and a script's.
+        assert!((0..2).all(|kind| trees.iter().filter(|tree| tree.kind == kind).count() > 5));
+        // Two of the structure's logs are 3 up, each on every side of the trunk.
         assert_eq!(ways.len(), 8);
     }
 
