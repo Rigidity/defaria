@@ -30,6 +30,8 @@ pub const AROUND: f32 = 14.0;
 /// How far above and below the camera.
 pub const ABOVE: f32 = 12.0;
 pub const BELOW: f32 = 8.0;
+/// How far down from the top of the box streaks start again.
+const TOP: f32 = 2.0;
 /// How far from the camera across streaks keep, in blocks.
 pub const CLEAR: f32 = 2.0;
 
@@ -165,10 +167,14 @@ fn fall(
         }
         let mut at = transform.translation - Vec3::Y * fell;
         let landed = drop.open && !open_sky(at - end);
+        // Past the bottom of the box, but not so far that the camera must
+        // have jumped up.
+        let under = -BELOW - (at.y - camera.y);
+        let fallen_out = under > 0.0 && under <= TOP + fell;
         at = camera
-            + if landed || at.y - camera.y < -BELOW {
+            + if landed || fallen_out {
                 // Again from the top, somewhere new.
-                dice.in_box(ABOVE - 2.0, ABOVE)
+                dice.in_box(ABOVE - TOP, ABOVE)
             } else {
                 around(at - camera)
             };
@@ -185,8 +191,8 @@ fn fall(
 }
 
 /// Where a streak `away` from the camera goes: where it is, or, once the
-/// camera's moved so that it's out of the box to a side or above, back in
-/// from the opposite side. Starting those again from the top would leave
+/// camera's moved so that it's out of the box to a side or above, or
+/// jumped far above it, back in from the opposite side. Starting those again from the top would leave
 /// none around a player outrunning slow rain.
 fn around(away: Vec3) -> Vec3 {
     let within = |at: f32, low: f32, high: f32| {
@@ -472,6 +478,29 @@ mod tests {
             assert!((0.15..0.35).contains(&level), "{step}: {level}");
             let ahead = share(&|away| away.dot(step) > if step.y == 0.0 { 0.0 } else { -2.0 });
             assert!((0.4..0.6).contains(&ahead), "{step}: {ahead}");
+        }
+    }
+
+    /// Slow rain is all around a player who's just been sent far up, not
+    /// only overhead.
+    #[test]
+    fn slow_rain_follows_a_jump_up() {
+        let mut app = app(1.0, sky_lit());
+        set_look(&mut app, |look| look.speed = 1.0);
+        let world = app.world_mut();
+        let camera = (world.query_filtered::<Entity, With<Camera3d>>())
+            .single(world)
+            .unwrap();
+        // Above the chunk loaded, so in open sky before and after.
+        for y in [100.0, 150.0] {
+            let at = Vec3::new(8.0, y, 8.0);
+            (app.world_mut().entity_mut(camera)).insert(GlobalTransform::from_translation(at));
+            app.update();
+            app.update();
+            let drops = shown(&mut app);
+            let level = drops.iter().filter(|drop| (drop.y - y).abs() < 2.5).count();
+            let share = level as f32 / drops.len() as f32;
+            assert!((0.15..0.35).contains(&share), "{y}: {share}");
         }
     }
 
