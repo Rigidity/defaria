@@ -454,7 +454,7 @@ pub(super) fn move_carried(
                         freed.0.insert(item.tube, left);
                         commands.entity(entity).despawn();
                     } else {
-                        // It doesn't fit: somewhere else, next tick.
+                        // It can't go in: somewhere else, next tick.
                         item.to = None;
                     }
                     break;
@@ -493,8 +493,10 @@ fn pass_on(item: &mut Carried) {
     item.along = 0.0;
 }
 
-/// Puts an item into its destination's slot group, if the port there
-/// takes it and there's room. Whether it went in.
+/// Puts an item into its destination's slot group, if there's room.
+/// Whether it went in: not where the machine's chunk isn't loaded, or is
+/// out of the simulation's reach. (A port that's there takes the item: it
+/// was checked, by [`still_takes`], or routed this tick.)
 fn deliver(
     content: &Content,
     ports: &MachinePorts,
@@ -503,10 +505,7 @@ fn deliver(
     to: Destination,
     stack: &ItemStack,
 ) -> bool {
-    let Some(entity) = port_at(ports, network, to)
-        .filter(|port| port.slots == Some(to.group) && takes(content, port, stack.item))
-        .and_then(|port| port.entity)
-    else {
+    let Some(entity) = port_at(ports, network, to).and_then(|port| port.entity) else {
         return false;
     };
     let Ok(mut slots) = slots.get_mut(entity) else {

@@ -2887,32 +2887,35 @@ ports' filters; into a recipe machine's inputs only what one of its
 recipes takes. But instead of going straight into the taker's slots,
 each item leaves into the tube at its giver's port as an entity of its
 own (`network::item::transit::Carried`), replicated to clients as
-`Kind::Carried` and drawn as a small copy of its icon. It goes along
-the shortest path of tubes (breadth first, round tubes backed up with
-an item waiting at their end if there's such a path; not round every
-full one, as on a busy line most are for a moment) at each tube's `throughput` in blocks a second.
-A tube holds at most its `capacity` (rounded, at least 1) of items; an
-item whose next tube is full waits at the end of its own, and a port
-sends only into the room its tube has. What's on its way to a slot group
-counts against its room when the solver sends more. At the end it goes
-into its taker's group; if it doesn't fit, or its path or its taker no
-longer holds (checked each tick, against the networks and the machines'
-ports: the face still joined, and the port there still taking the item),
-it's routed again from where it is, to its taker if that still takes it
-or the first other one that does and has room, or waits. A taker whose
-chunk isn't loaded still holds while its face is joined. An item that leaves a tube carries how
-far it got into the tick over to the next, and to the item that next
-leaves into the tube it freed, so a line keeps its tubes' rate exactly.
-Designer's decisions: an item in a broken tube falls out as a dropped
-item there; a frozen network holds its items in place. Since conduits
-in unloaded chunks stay on their networks (#421), items don't go into
-a tube whose chunk isn't loaded: they wait at the edge, so every item is
-in a loaded chunk, saved with it as a chunk entity (kind `carried`:
-item, tube, where it came from, how far along and where it's going; its
-path is worked out again) and despawned when it unloads. The network
-state holds no items: rerouting covers merges and splits, and the items
-are entities wherever their network goes. A machine broken drops what
-its slots held (#307's change), so nothing is lost there either.
+`Kind::Carried` and drawn as a small copy of its icon. It goes along the
+shortest path of tubes (breadth first, round tubes backed up with an
+item waiting at their end if there's such a path; not round every full
+one, as on a busy line most are for a moment) at each tube's
+`throughput` in blocks a second. A tube holds at most its `capacity`
+(rounded, at least 1) of items; an item whose next tube is full waits at
+the end of its own, and a port sends only into the room its tube has.
+What's on its way to a slot group counts against its room when the
+solver sends more. At the end it goes into its taker's group; if it
+doesn't fit, or its path or its taker no longer holds (checked each
+tick, against the networks and the machines' ports: the face still
+joined, and the port there still taking the item), it's routed again
+from where it is, to its taker if that still takes it or the first other
+one that does and has room, or waits. A taker whose chunk isn't loaded,
+or is out of the simulation's reach, still holds while its face is
+joined, until an item gets there and can't go in. An item that leaves a
+tube carries how far it got into the tick over to the next, and to the
+item that next leaves into the tube it freed, so a line keeps its tubes'
+rate exactly. Designer's decisions: an item in a broken tube falls out
+as a dropped item there; a frozen network holds its items in place.
+Since conduits in unloaded chunks stay on their networks (#421), items
+don't go into a tube whose chunk isn't loaded: they wait at the edge, so
+every item is in a loaded chunk, saved with it as a chunk entity (kind
+`carried`: item, tube, where it came from, how far along and where it's
+going; its path is worked out again) and despawned when it unloads. The
+network state holds no items: rerouting covers merges and splits, and
+the items are entities wherever their network goes. A machine broken
+drops what its slots held (#307's change), so nothing is lost there
+either.
 
 **What's wrong with it.** An entity per item, replicated as snapshots,
 is fine at the numbers we expect (a tube holds one), but a big factory
@@ -2921,10 +2924,13 @@ sent as positions along tube segments, not poses. Items never pass
 through an unloaded stretch between two loaded areas: they wait at the
 edge. Paths are by tube count, not time (a fast tube counts as a slow
 one), and an item rerouted picks the first taker that takes it, not the
-nearest. A taker's room is counted by item, as if each item on its way
-were already there, so a slot group with room for a stack of what's
-coming and none of anything else is right but a mixed one may turn away
-an item a slot could still take. The speed of a tube is its
+nearest. An item with nowhere to go stops where it is, and nothing gets
+past it (only items both on their way swap), so one whose machine was
+removed can hold up a line it shares until it's given somewhere to go or
+its tube is broken. A taker's room is counted by item, as if each item
+on its way were already there, so a slot group with room for a stack of
+what's coming and none of anything else is right but a mixed one may
+turn away an item a slot could still take. The speed of a tube is its
 `throughput`, so a tube's rate and speed can't be set apart. Two items
 waiting for each other's tubes pass, but three or more waiting round a
 loop of tubes, each for the next's, jam: a saturated ring can lock up

@@ -66,6 +66,21 @@ fn content() -> &'static Content {
                 r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#.into(),
             ),
             ("items/charcoal.json5", r#"{ tags: ["fuel"] }"#.into()),
+            // Takes planks in front and stone behind.
+            (
+                "blocks/turner.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                     properties: { facing: ["north", "south", "east", "west"] },
+                     machine: {
+                       facing: "facing",
+                       ports: [
+                         { faces: ["front"], network: "fixture:item", role: "input", filter: "fixture:planks" },
+                         { faces: ["back"], network: "fixture:item", role: "input", filter: "fixture:stone" },
+                       ],
+                       slots: { items: 9 },
+                     } }"#
+                    .into(),
+            ),
             ("blocks/chute.json5", ends("output")),
             ("blocks/hold.json5", ends("input")),
         ];
@@ -1080,6 +1095,32 @@ fn items_dont_go_into_a_machine_that_doesnt_take_them() {
     }
 }
 
+/// Items on their way to a machine that's turned round where it stands
+/// go by what the port there takes now.
+#[test]
+fn items_go_by_the_ports_of_a_machine_turned_in_place() {
+    let facing = |way: &str| {
+        content()
+            .block_state("test:turner", &[("facing", way)])
+            .unwrap()
+    };
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    // Its front to the tubes, taking planks.
+    set(&mut app, line.to, facing("west"));
+    on_their_way(&mut app, &line);
+    // Its back, taking only stone.
+    set(&mut app, line.to, facing("east"));
+    for _ in 0..80 {
+        run_ticks(&mut app, 1);
+        assert_eq!(held(&app, &[line.to], planks()), 0);
+        assert_eq!(total(&mut app, &[line.from], planks()), 4);
+    }
+    set(&mut app, line.to, facing("west"));
+    run_ticks(&mut app, 80);
+    assert_eq!(held(&app, &[line.to], planks()), 4);
+}
+
 /// How many of `item` there are anywhere: in machines, in tubes and
 /// dropped.
 fn anywhere(app: &mut App, item: ItemState) -> u64 {
@@ -1259,6 +1300,39 @@ fn items_wait_at_the_edge_of_the_loaded_world() {
     run_ticks(&mut app, 400);
     assert_eq!(held(&app, &[line.to], planks()), 30);
     assert!(carried(&mut app).is_empty());
+}
+
+/// An item that gets to a machine that's frozen (out of the simulation's
+/// reach) doesn't hold up the line: it goes on to another that takes it,
+/// or waits there for the machine if there's none. None are made or lost.
+#[test]
+fn items_dont_wait_for_a_frozen_machine_if_another_takes_them() {
+    use crate::simulation::Frozen;
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    on_their_way(&mut app, &line);
+    let hold = app.world().resource::<BlockEntities>().get(line.to);
+    let hold = hold.unwrap();
+    app.world_mut().entity_mut(hold).insert(Frozen { since: 0 });
+    run_ticks(&mut app, 60);
+    let waiting = carried(&mut app);
+    let last = *line.tubes.last().unwrap();
+    assert!(waiting.iter().any(|item| item.tube == last), "{waiting:?}");
+    assert_eq!(held(&app, &[line.to], planks()), 0);
+    let side = line.tubes[2] + IVec3::Z;
+    set(&mut app, side, state("test:hold"));
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[side], planks()), 4);
+    // And with none but the frozen one, they go in once it thaws.
+    set(&mut app, side, BlockState::AIR);
+    app.world_mut().entity_mut(hold).remove::<Frozen>();
+    on_their_way(&mut app, &line);
+    app.world_mut().entity_mut(hold).insert(Frozen { since: 0 });
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[line.to], planks()), 0);
+    app.world_mut().entity_mut(hold).remove::<Frozen>();
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[line.to], planks()), 4);
 }
 
 /// Items going opposite ways along one line pass each other: with a
