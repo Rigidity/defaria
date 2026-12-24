@@ -8,5 +8,8 @@
   max: 100,
   color: "#6fd0e8",
   order: 2,
+  // The bar pulses, and the screen flashes once: 45 seconds left at noon
+  // in the open, three minutes in the shade.
+  warns: { below: 25, flash: "#e8fcff" },
   at_none: { damage: 2, death: "{player} ran out of air" },
 }

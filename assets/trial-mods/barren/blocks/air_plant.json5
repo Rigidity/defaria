@@ -15,6 +15,7 @@
   fluid_room: 1,
   category: "defaria:natural",
   support: [{ block: "grove_soil" }],
+  gives_off: { particles: "breath", every: 1.2, at: [0.5, 0.6, 0.5] },
   contact: { stats: { air: 6 } },
   sounds: { all: "defaria:leaves", step: "defaria:soil_step" },
 }

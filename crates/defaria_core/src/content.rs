@@ -2147,6 +2147,39 @@ mod tests {
         assert!(content.kit().is_none());
     }
 
+    /// The trial barren planet's air stays where it's found: air plants
+    /// stand in the damp soil of its hollows alone, and that soil isn't
+    /// given to whoever digs it up. And a player with nothing can break
+    /// what their first tools are made from.
+    #[test]
+    fn the_barren_planets_air_cant_be_carried_off() {
+        let trial = Content::load(TRIAL_MODS_DIR);
+        let plant = trial.default_state("barren:air_plant").unwrap();
+        let soil = trial.default_state("barren:grove_soil").unwrap();
+        for index in 0..trial.states.len() {
+            let on = BlockState(index as u16);
+            assert_eq!(
+                trial.supports(plant, on),
+                on == soil,
+                "an air plant on {}",
+                trial.state(on).name
+            );
+        }
+        let soil_item = trial.default_item("barren:grove_soil").unwrap();
+        for state in &trial.states {
+            let drops = state.drops.iter().flatten();
+            assert!(!drops.map(|drop| drop.output.item).any(|i| i == soil_item));
+        }
+        assert!(trial.state(soil).drops.is_some(), "it would give itself");
+        for block in ["barren:dead_trunk", "defaria:loose_stone"] {
+            let state = trial.default_state(block).unwrap();
+            assert!(
+                crate::mining::hit_rule(&trial, state, None).is_ok(),
+                "{block}"
+            );
+        }
+    }
+
     /// The trial mods load with no errors on top of the base game, and a
     /// new world still starts on the base game's planet. The base game on
     /// its own has nothing of theirs.
