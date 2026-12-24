@@ -50,30 +50,26 @@ fn spawn_line(mut commands: Commands, theme: Res<UiTheme>) {
             Text::default(),
             theme.text_font(),
             TextColor(Color::WHITE),
-            TextShadow {
-                offset: Vec2::splat(1.0),
-                ..default()
-            },
+            // Dark behind it: what's looked at is often lit, or on fire.
+            BackgroundColor(theme.panel),
             Node {
                 margin: UiRect::top(px(BELOW)),
+                padding: UiRect::axes(px(6), px(3)),
                 ..default()
             },
+            Visibility::Hidden,
             Pickable::IGNORE,
         )],
     ));
 }
 
-/// Shows what the server last said, but not over a screen.
+/// Shows what the server last said, if anything, but not over a screen.
 fn show_line(
     mut messages: MessageReader<FromServer>,
     screens: Query<(), With<UiScreen>>,
     mut lines: Query<(&mut Text, &mut Visibility), With<LookedAtText>>,
 ) {
-    let wanted = if playing(screens) {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
+    let playing = playing(screens);
     let said = messages
         .read()
         .filter_map(|FromServer(message)| match message {
@@ -82,10 +78,14 @@ fn show_line(
         })
         .last();
     for (mut text, mut visibility) in &mut lines {
-        visibility.set_if_neq(wanted);
         if let Some(status) = said {
             text.set_if_neq(Text(status.0.clone()));
         }
+        visibility.set_if_neq(if playing && !text.0.is_empty() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 
@@ -95,8 +95,8 @@ mod tests {
     use bevy::state::app::StatesPlugin;
     use defaria_core::machine::MachineStatus;
 
-    /// The line is what the server last said, until it says nothing, and
-    /// is hidden while a screen is open.
+    /// The line is what the server last said, hidden once it says nothing
+    /// and while a screen is open.
     #[test]
     fn shows_what_the_server_says_but_not_over_a_screen() {
         let mut app = App::new();
@@ -116,14 +116,15 @@ mod tests {
             let said = ServerMessage::LookedAt(MachineStatus::of(text));
             app.world_mut().write_message(FromServer(said));
         };
-        assert_eq!(shown(&mut app), (String::new(), Visibility::Inherited));
+        assert_eq!(shown(&mut app), (String::new(), Visibility::Hidden));
         say(&mut app, "Too dark");
         assert_eq!(shown(&mut app), ("Too dark".into(), Visibility::Inherited));
         assert_eq!(shown(&mut app).0, "Too dark");
         let screen = app.world_mut().spawn(UiScreen).id();
         assert_eq!(shown(&mut app).1, Visibility::Hidden);
         app.world_mut().despawn(screen);
+        assert_eq!(shown(&mut app), ("Too dark".into(), Visibility::Inherited));
         say(&mut app, "");
-        assert_eq!(shown(&mut app), (String::new(), Visibility::Inherited));
+        assert_eq!(shown(&mut app), (String::new(), Visibility::Hidden));
     }
 }
