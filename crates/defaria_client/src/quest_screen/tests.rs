@@ -174,13 +174,13 @@ fn a_quest_done_shows_a_notice() {
         "the notice names it"
     );
     assert_eq!(hud(&mut app).1[0], "Gathering");
-    // At most two at once; the rest (three more done) wait their turn.
+    // At most two at once; the rest (four more done) wait their turn.
     let all: Vec<&str> = fixture().quests.iter().map(|q| q.id.as_str()).collect();
     send(&mut app, log(&all));
     assert_eq!(notices(&mut app), MAX_NOTICES);
-    assert_eq!(app.world().resource::<NoticeQueue>().0.len(), 2);
+    assert_eq!(app.world().resource::<NoticeQueue>().0.len(), 3);
     assert_eq!(hud(&mut app).0, Display::None, "nothing open");
-    // Each shows its time, two at a time: four take two turns.
+    // Each shows its time, two at a time: five take three turns.
     let mut frames = 0;
     while notices(&mut app) > 0 {
         assert!(notices(&mut app) <= MAX_NOTICES);
@@ -189,7 +189,7 @@ fn a_quest_done_shows_a_notice() {
         assert!(frames < 200, "the notices never went");
     }
     let turns = frames as f32 / 10.0 / NOTICE_TIME;
-    assert!((1.5..=2.5).contains(&turns), "{frames} frames");
+    assert!((2.5..=3.5).contains(&turns), "{frames} frames");
     assert!(app.world().resource::<NoticeQueue>().0.is_empty());
 }
 
