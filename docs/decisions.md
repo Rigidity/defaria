@@ -139,15 +139,16 @@ and heat as its only limit: faster hot, then it overheats and vents.
   pickaxe's 270, for 8 ingots to its 3 and a stick.
 
 **What stayed in Rust.** How heat goes up and down, that hot is one step
-(not a curve), that an overheated tool does nothing, and how it's shown: the
-bar and its words, the shaking, the glow and the steam.
+(not a curve), that an overheated tool does nothing, and where it's shown: a
+bar and a word under the crosshair, and the hand shaking and glowing. What
+those look like and say is the tool's (`heat.look` and `heat.words`).
 
 **What's wrong with it.** Two drills of the same metals share a heat. It's
 cold after leaving and joining again. Wear is sent with the whole inventory
 at each hit, as every tool's is, which a drill does most often. Its sounds
 are the blocks' own hits, thinned out, and the overheating is a tool
-breaking, quieter: there's no drill's whirr. The heat bar is on whatever the
-player holds that heats, with words that are the engine's.
+breaking, quieter: there's no drill's whirr. Only the player holding a tool
+sees it glow and vent.
 
 **What should replace it.** A looped sound a tool names, playing while it
 works. Wear sent on its own, if inventories get big enough for it to show.
@@ -5249,7 +5250,8 @@ gathers. The weather is one state for the whole world (dry, or raining
 at a strength), its spells picked from the world's seed and the time
 each was due (a jump in the time, `time set`, changes it once, from
 where it lands). The client eases the sky's grey in and out over 8
-seconds and draws up to 700 streaks around the camera. Gameplay
+seconds and draws streaks around the camera, as the planet's `look` has
+them. Gameplay
 daylight (`day::daylight`, solar panels) doesn't dim in the rain; only
 how the sky looks does.
 

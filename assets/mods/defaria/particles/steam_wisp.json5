@@ -1,0 +1,12 @@
+// What goes on coming off a drill while it vents: a little of the same
+// steam as its burst (`steam_burst`).
+{
+  count: 2,
+  colors: ["#e6e6e6", "#bfbfc7"],
+  spread: 0.06,
+  speed: 0.3,
+  lift: 0.8,
+  gravity: -0.5,
+  life: 0.5,
+  size: 0.06,
+}

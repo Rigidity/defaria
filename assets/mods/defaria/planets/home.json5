@@ -57,6 +57,8 @@
     gloom: 0.55,
     // Heard while it rains, quieter under cover.
     sound: "loops/rain",
+    // Thin pale streaks, falling fast.
+    look: { color: "#b8c7e6", opacity: 0.55, speed: 22, size: [0.03, 0.7], count: 700 },
   },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },

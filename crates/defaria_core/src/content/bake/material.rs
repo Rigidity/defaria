@@ -10,6 +10,13 @@ use crate::{
     },
 };
 
+/// The color `field` gives, as `#rrggbb`.
+pub(in crate::content) fn hex_color(field: &str, text: &str) -> Result<Color, String> {
+    Srgba::hex(text)
+        .map(Color::from)
+        .map_err(|_| format!("`{field}`: `{text}` isn't a hex color"))
+}
+
 /// A palette from 2 to 8 hex colors, darkest first.
 pub(super) fn palette(colors: &[String]) -> Result<Palette, String> {
     if !(2..=8).contains(&colors.len()) {

@@ -17,9 +17,9 @@
 //! Mining swings it, once a hit: over and over while the button's held,
 //! and once a click, each swing as long as the time between hits
 //! (`tool_heat::pace`). A tool held to the block (`ToolStats::steady`, a
-//! drill) shakes there instead, harder the hotter it is, and one that
-//! heats up glows. Using (right click) swings it once. The rest pose and the swing are
-//! [`POSE`]'s, to retune together.
+//! drill) shakes there instead. One that heats up shakes and glows as its
+//! look says (`content::HeatLook`). Using (right click) swings it once. The
+//! rest pose and the swing are [`POSE`]'s, to retune together.
 
 pub mod mesh;
 
@@ -79,17 +79,10 @@ pub struct HandPose {
     /// tipped forward, in radians.
     pub steady_reach: Vec3,
     pub steady_tip: f32,
-    /// How far it shakes each way at its hottest; cold, [`COLD_SHAKE`] of
-    /// that.
+    /// How far it shakes each way, if it doesn't heat up; one that does,
+    /// so many times that (`HeatLook::shake`).
     pub shake: f32,
 }
-
-/// How hard a cold tool shakes, of how hard one at its hottest does.
-const COLD_SHAKE: f32 = 0.4;
-
-/// What a tool at its hottest glows, and how much of its colour that is.
-const GLOW: Color = Color::srgb(1.0, 0.25, 0.05);
-const GLOW_SHARE: f32 = 0.75;
 
 /// The furthest any of the hand may reach from the eyes, in blocks:
 /// less than the body's least room around them, above the eyes when it
@@ -113,7 +106,7 @@ pub const POSE: HandPose = HandPose {
     swing_twist: 0.3,
     steady_reach: Vec3::new(0.0, 0.002, -0.014),
     steady_tip: 0.04,
-    shake: 0.0022,
+    shake: 0.00088,
 };
 
 /// The colour of the placeholder arm, before the light tints it.
@@ -169,9 +162,9 @@ pub struct Swing {
     /// pressed.
     pub using: bool,
     /// Seconds a tool held to the block still shakes for, unless it hits
-    /// again, and how hot it is.
+    /// again, and how hard, of how hard one that doesn't heat up does.
     pub shaking: f32,
-    pub heat: f32,
+    pub shake: f32,
 }
 
 /// Gives the local player's view a hand, as the view is made.
@@ -253,14 +246,13 @@ pub fn swung(t: f32) -> Transform {
     }
 }
 
-/// The hand holding a tool as hot as `heat` to the block, `now` seconds
-/// in: shaking.
-pub fn held_to_it(heat: f32, now: f32) -> Transform {
+/// The hand holding a tool to the block, `now` seconds in: shaking, so
+/// many times as `hard` as one that doesn't heat up.
+pub fn held_to_it(hard: f32, now: f32) -> Transform {
     let rest = rest_transform();
     let jolt = Vec3::new((now * 97.0).sin(), (now * 83.0).cos(), (now * 131.0).sin());
-    let shake = POSE.shake * (COLD_SHAKE + (1.0 - COLD_SHAKE) * heat);
     Transform {
-        translation: rest.translation + POSE.steady_reach + jolt * shake,
+        translation: rest.translation + POSE.steady_reach + jolt * POSE.shake * hard,
         rotation: rest.rotation * Quat::from_rotation_x(-POSE.steady_tip),
         ..rest
     }
@@ -302,7 +294,9 @@ fn start_swings(
             Some(pace) => {
                 now.struck(pace.seconds);
                 if steady {
-                    shakes = Some(pace);
+                    let look = item.and_then(|item| content.heat_look(item));
+                    let hard = look.map_or(1.0, |look| look.shake_at(pace.heat));
+                    shakes = Some((pace.seconds, hard));
                 } else {
                     // What's gone of the wait already, past the last one's
                     // end.
@@ -316,11 +310,11 @@ fn start_swings(
     for (mut swing, mut transform) in &mut hands {
         let pressed = using && !swing.using;
         swing.using = using;
-        if let Some(pace) = shakes {
+        if let Some((seconds, hard)) = shakes {
             // Until the next, and a little more, so it goes on through.
-            (swing.shaking, swing.heat) = (pace.seconds + 0.05, pace.heat);
+            (swing.shaking, swing.shake) = (seconds + 0.05, hard);
             if swing.elapsed.is_none() {
-                *transform = held_to_it(swing.heat, time.elapsed_secs());
+                *transform = held_to_it(swing.shake, time.elapsed_secs());
             }
         }
         let used = (pressed && swing.elapsed.is_none()).then_some((POSE.swing_seconds, 0.0));
@@ -341,7 +335,7 @@ fn swing(time: Res<Time>, mut hands: Query<(&mut Swing, &mut Transform), With<Ha
             if swing.shaking > 0.0 {
                 swing.shaking -= time.delta_secs();
                 *transform = match swing.shaking > 0.0 {
-                    true => held_to_it(swing.heat, time.elapsed_secs()),
+                    true => held_to_it(swing.shake, time.elapsed_secs()),
                     false => rest_transform(),
                 };
             }
@@ -442,7 +436,8 @@ fn hold_the_item(
 
 /// Tints the hand by the light at the eyes: the brighter of the sky's
 /// (coloured by the time of day) and the blocks', per channel, and at
-/// least what the item in hand gives off. A tool that's hot glows.
+/// least what the item in hand gives off. A tool that's hot glows, if its
+/// look says so.
 fn light_the_hand(
     content: Res<Content>,
     sky: Option<Res<SkyLight>>,
@@ -474,10 +469,13 @@ fn light_the_hand(
         .get(coord)
         .and_then(|chunk| chunks.get(chunk).ok())
         .map_or(Light::new(15, [0; 3]), |light| light.at(local));
-    let mut heat = 0.0;
+    // What it glows, and how much of its colour that is.
+    let mut glow = None;
     if let Some((hotbar, active, inventory, mode, heats)) = players.iter().next() {
         if let (Some(heats), Some(item)) = (heats, hotbar.item(*active)) {
-            heat = heats.of(item).heat;
+            let heat = heats.of(item).heat;
+            glow = (content.heat_look(item).and_then(|look| look.glow))
+                .map(|(color, strength)| (color, heat * heat * strength));
         }
         let held = item_light(
             &content,
@@ -495,7 +493,7 @@ fn light_the_hand(
     }
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
     let lit = lit_color(sky, light);
-    let glowing = lit.mix(&GLOW, heat * heat * GLOW_SHARE);
+    let glowing = glow.map_or(lit, |(color, share)| lit.mix(&color, share));
     for hand in &hands {
         if let Some(mut material) = hand.arm.as_ref().and_then(|m| materials.get_mut(m)) {
             let (arm, lit) = (ARM_COLOR.to_linear(), lit.to_linear());
@@ -525,7 +523,7 @@ mod tests {
 
     use super::*;
     use defaria_core::{
-        content::fixture,
+        content::{MAX_SHAKE, fixture},
         player::{Look, local_player},
     };
 
@@ -686,7 +684,8 @@ mod tests {
         let content = test_content(&[(
             "items/borer.json5",
             r#"{ texture: "fixture:moss", tool: { kind: "pickaxe", damage: 0.1, interval: 0.1,
-                 steady: true, heat: { heating: 0.2, cooling: 1, vent: 1 } } }"#,
+                 steady: true, heat: { heating: 0.2, cooling: 1, vent: 1,
+                                       look: { shake: [0.5, 2.5] } } } }"#,
         )]);
         let borer = content.default_item("test:borer").unwrap();
         let mut inventory = Inventory::new();
@@ -720,9 +719,17 @@ mod tests {
             app.update();
         }
         assert!(at_rest(&mut app), "venting");
-        *app.world_mut().get_mut::<ToolHeats>(player).unwrap() = ToolHeats::default();
-        app.update();
-        assert!(!at_rest(&mut app));
+        // As hard as its look says, by how hot it is.
+        for (heat, shake) in [(0.5, 1.5), (0.0, 0.5)] {
+            let mut heats = ToolHeats::default();
+            heats.add(&content, borer, heat);
+            *app.world_mut().get_mut::<ToolHeats>(player).unwrap() = heats;
+            for _ in 0..2 {
+                app.update();
+            }
+            assert!(!at_rest(&mut app));
+            assert!((swing(&mut app).shake - shake).abs() < 1e-6, "{heat}");
+        }
         hold(&mut app, false);
         for _ in 0..3 {
             app.update();
@@ -763,7 +770,7 @@ mod tests {
         ];
         let mut furthest: f32 = 0.0;
         let swings = (0..=100).map(|step| swung(step as f32 / 100.0));
-        let shakes = (0..=100).map(|step| held_to_it(1.0, step as f32 / 60.0));
+        let shakes = (0..=100).map(|step| held_to_it(MAX_SHAKE, step as f32 / 60.0));
         for hand in swings.chain(shakes) {
             for (part, size) in parts {
                 for corner in corners(size) {
@@ -784,5 +791,56 @@ mod tests {
         let middle = swung(0.4);
         assert!(middle.translation.distance(rest.translation) > 0.01);
         assert!(middle.rotation.angle_between(rest.rotation) > 0.3);
+    }
+
+    /// What's in hand glows as its look says, the more the hotter, and
+    /// only if it does; the arm never.
+    #[test]
+    fn a_hot_tool_glows_as_its_look_says() {
+        use defaria_core::testing::test_content;
+
+        let tint = |look: &str, heat: f32| {
+            let content = test_content(&[(
+                "items/borer.json5",
+                &format!(
+                    r#"{{ texture: "fixture:moss", tool: {{ kind: "pickaxe", damage: 0.1,
+                         heat: {{ heating: 0.2, cooling: 1, vent: 1, look: {{ {look} }} }} }} }}"#
+                ),
+            )]);
+            let borer = content.default_item("test:borer").unwrap();
+            let (mut app, player) = app();
+            app.init_resource::<ChunkMap>()
+                .init_resource::<Assets<StandardMaterial>>();
+            let material = |app: &mut App| {
+                let mut materials = (app.world_mut()).resource_mut::<Assets<StandardMaterial>>();
+                materials.add(StandardMaterial::default())
+            };
+            let (arm, held) = (material(&mut app), material(&mut app));
+            let mut hands = app.world_mut().query::<&mut Hand>();
+            let mut hand = hands.single_mut(app.world_mut()).unwrap();
+            (hand.arm, hand.held) = (Some(arm.clone()), Some(held.clone()));
+            let mut hotbar = Hotbar::default();
+            hotbar.assign(0, Some(borer));
+            let mut heats = ToolHeats::default();
+            heats.add(&content, borer, heat);
+            app.world_mut().entity_mut(player).insert((hotbar, heats));
+            app.insert_resource(content);
+            app.update();
+            let materials = app.world().resource::<Assets<StandardMaterial>>();
+            let color = |material| {
+                let color = materials.get(material).unwrap().base_color;
+                color.to_linear().to_vec4()
+            };
+            let arm_color = ARM_COLOR.to_linear().to_vec4();
+            assert!((color(&arm) - arm_color).length() < 1e-3);
+            color(&held)
+        };
+        let glow = r##"glow: { color: "#0000ff", strength: 0.8 }"##;
+        assert!((tint(glow, 0.0) - Vec4::ONE).length() < 1e-3);
+        assert!((tint("", 0.5) - Vec4::ONE).length() < 1e-3);
+        // A quarter of it at half as hot.
+        let half = tint(glow, 0.5);
+        let wanted = Vec4::new(0.8, 0.8, 1.0, 1.0);
+        assert!((half - wanted).length() < 1e-3, "{half}");
     }
 }

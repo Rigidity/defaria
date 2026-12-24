@@ -18,7 +18,9 @@ use super::{
 use crate::content::{
     Block, BlockState, Content, FULL_FLUID, Food, Item, ItemStateInfo, Mends, Property, State,
     TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, Tool, ToolHeating,
-    check_name, qualify,
+    check_name,
+    heat::bake_look,
+    qualify,
     schema::{
         Attribute, BlockDef, FluidContainerDef, ItemAction, ItemDef, ItemToolDef, MendsDef,
         TextureRef, ToolHeatDef,
@@ -329,7 +331,9 @@ fn standalone_item(
     let food = (item_def.food.as_ref())
         .map(|food| bake_food(food, &def.namespace, content))
         .transpose()?;
-    let tool = item_def.tool.as_ref().map(bake_tool).transpose()?;
+    let tool = (item_def.tool.as_ref())
+        .map(|tool| bake_tool(tool, &def.namespace, content))
+        .transpose()?;
     let sounds = item_sounds(
         &item_def.sounds,
         food.as_ref(),
@@ -494,7 +498,7 @@ pub(in crate::content) fn check_interval(field: &str, interval: f32) -> Result<(
 }
 
 /// A tool's kinds, interval and wear, checked.
-fn bake_tool(def: &ItemToolDef) -> Result<Tool, String> {
+fn bake_tool(def: &ItemToolDef, namespace: &str, content: &Content) -> Result<Tool, String> {
     let kinds = def.kind.values().to_vec();
     if kinds.is_empty() {
         return Err("`tool.kind` lists no kinds".into());
@@ -506,7 +510,9 @@ fn bake_tool(def: &ItemToolDef) -> Result<Tool, String> {
         check_interval("tool.interval", interval)?;
     }
     check_amount("tool.wear", def.wear)?;
-    let heat = def.heat.as_ref().map(bake_heat).transpose()?;
+    let heat = (def.heat.as_ref())
+        .map(|heat| bake_heat(heat, namespace, content))
+        .transpose()?;
     Ok(Tool {
         kinds,
         interval: def.interval,
@@ -516,8 +522,8 @@ fn bake_tool(def: &ItemToolDef) -> Result<Tool, String> {
     })
 }
 
-/// How a tool that heats up works hot, checked.
-fn bake_heat(def: &ToolHeatDef) -> Result<ToolHeating, String> {
+/// How a tool that heats up works hot and looks, checked.
+fn bake_heat(def: &ToolHeatDef, namespace: &str, content: &Content) -> Result<ToolHeating, String> {
     for (field, value, range) in [
         ("hot", def.hot, 0.0..=1.0),
         ("speed", def.speed, 1.0..=10.0),
@@ -534,6 +540,7 @@ fn bake_heat(def: &ToolHeatDef) -> Result<ToolHeating, String> {
         hot: def.hot,
         speed: def.speed,
         vent: def.vent,
+        look: bake_look(&def.look, &def.words, namespace, content)?,
     })
 }
 

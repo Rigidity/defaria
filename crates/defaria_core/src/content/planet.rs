@@ -681,16 +681,16 @@ pub fn bake_planet(
         .as_ref()
         .map(|weather| {
             let fluid = state("weather.fluid", &weather.fluid)?;
-            if content.state(fluid).fluid.is_none() {
+            let Some(rained) = &content.state(fluid).fluid else {
                 return Err(format!(
                     "`weather.fluid`: block `{}` isn't a fluid",
                     content.block_of(fluid).id
                 ));
-            }
+            };
             let sound = (weather.sound.as_ref())
                 .map(|sound| super::sound::sound_ref("weather.sound", sound, namespace, content))
                 .transpose()?;
-            bake_climate(weather, fluid, sound)
+            bake_climate(weather, fluid, rained.view_color, sound)
         })
         .transpose()?;
     let ambience = (def.ambience.iter().enumerate())

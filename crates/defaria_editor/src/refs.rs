@@ -649,6 +649,16 @@ mod tests {
         let probe3 = "items/probe3.json5";
         assert_eq!(paths(probe3, "shapes/slab.json5"), [".teaches[0]"]);
         assert_eq!(paths(probe3, "blocks/stone.json5"), [".teaches[0]"]);
+        // What comes off a tool that heats up.
+        let drill = "items/drill.json5";
+        assert_eq!(
+            paths(drill, "particles/steam.json5"),
+            [".tool.heat.look.overheats"]
+        );
+        assert_eq!(
+            paths(drill, "particles/frost.json5"),
+            [".tool.heat.look.vents.particles"]
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

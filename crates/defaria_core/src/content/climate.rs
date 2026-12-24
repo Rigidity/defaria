@@ -7,7 +7,11 @@ use std::ops::RangeInclusive;
 
 use bevy::prelude::*;
 
-use super::{BlockState, schema::WeatherDef};
+use super::{
+    BlockState,
+    bake::hex_color,
+    schema::{RainLookDef, WeatherDef},
+};
 use crate::network::TICKS_PER_SECOND;
 
 /// The most rain a planet's heaviest may drop, in blocks a second on
@@ -16,6 +20,22 @@ pub const MAX_RATE: f64 = 0.1;
 /// The longest a dry spell or a rain may last, in seconds: about four
 /// months, as long as the longest day.
 pub const MAX_SPELL: f64 = super::MAX_DAY;
+
+/// The most streaks of rain drawn around the camera.
+pub const MAX_STREAKS: usize = 2000;
+
+/// How a planet's rain looks, baked. The default draws none.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RainLook {
+    /// A streak's colour in full white sky light, with how solid it is.
+    pub color: Color,
+    /// How fast they fall, in blocks a second.
+    pub speed: f32,
+    /// A streak's width and length, in blocks.
+    pub size: Vec2,
+    /// How many there are in the heaviest rain.
+    pub count: usize,
+}
 
 /// A planet's weather, baked.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +56,8 @@ pub struct Climate {
     /// The rain's sound, looped while it rains, by its index in
     /// [`Content::sounds`](super::Content::sounds).
     pub sound: Option<u32>,
+    /// How the rain looks falling.
+    pub look: RainLook,
 }
 
 impl Climate {
@@ -67,11 +89,50 @@ pub fn overcast(color: Color, gloom: f32) -> Color {
     Color::from(Oklaba::from(color).mix(&Oklaba::from(grey), gloom.min(1.0)))
 }
 
-/// Bakes a planet's `weather`, its rain being `fluid` and sounding like
-/// `sound`.
+/// How much paler than its fluid's `view` rain is, unless it says: that's
+/// the fluid seen from deep inside it.
+const PALER: f32 = 0.7;
+
+/// Bakes the `look` of a planet's rain, of a fluid that's `view_color`
+/// from inside.
+fn bake_look(def: &RainLookDef, view_color: Color) -> Result<RainLook, String> {
+    let number = |field: &str, value: f64, least: f64, most: f64| {
+        if (least..=most).contains(&value) {
+            Ok(value as f32)
+        } else {
+            Err(format!(
+                "`weather.look.{field}` of {value}: it's {least} to {most}"
+            ))
+        }
+    };
+    let color = match &def.color {
+        Some(text) => hex_color("weather.look.color", text)?,
+        None => Color::from(view_color.to_srgba().mix(&Srgba::WHITE, PALER)),
+    };
+    let [width, length] = def.size;
+    let count = def.count;
+    if count > MAX_STREAKS {
+        return Err(format!(
+            "`weather.look.count` of {count}: it's 0 to {MAX_STREAKS}"
+        ));
+    }
+    Ok(RainLook {
+        color: color.with_alpha(number("opacity", def.opacity, 0.0, 1.0)?),
+        speed: number("speed", def.speed, 0.1, 60.0)?,
+        size: Vec2::new(
+            number("size", width, 0.005, 1.0)?,
+            number("size", length, 0.005, 4.0)?,
+        ),
+        count,
+    })
+}
+
+/// Bakes a planet's `weather`, its rain being `fluid`, which is
+/// `view_color` from inside, and sounding like `sound`.
 pub fn bake_climate(
     def: &WeatherDef,
     fluid: BlockState,
+    view_color: Color,
     sound: Option<u32>,
 ) -> Result<Climate, String> {
     if !(def.rate > 0.0 && def.rate <= MAX_RATE) {
@@ -108,6 +169,7 @@ pub fn bake_climate(
         strength: soft as f32..=hard as f32,
         gloom: def.gloom as f32,
         sound,
+        look: bake_look(&def.look, view_color)?,
     })
 }
 
@@ -128,12 +190,13 @@ mod tests {
             strength: [0.5, 1.0],
             gloom: 0.4,
             sound: None,
+            look: RainLookDef::default(),
         }
     }
 
     #[test]
     fn spells_and_strengths_are_picked_between_their_two() {
-        let climate = bake_climate(&def(), BlockState::AIR, None).unwrap();
+        let climate = bake_climate(&def(), BlockState::AIR, Color::BLACK, None).unwrap();
         assert_eq!(climate.dry, 1200..=2400);
         assert_eq!(climate.spell(false, 0.0), 1200);
         assert_eq!(climate.spell(false, 1.0), 2400);
@@ -148,7 +211,7 @@ mod tests {
             let mut def = def();
             change(&mut def);
             assert_eq!(
-                bake_climate(&def, BlockState::AIR, None).unwrap_err(),
+                bake_climate(&def, BlockState::AIR, Color::BLACK, None).unwrap_err(),
                 error
             );
         };
@@ -167,6 +230,58 @@ mod tests {
              more than the second",
         );
         fails(|def| def.gloom = 2.0, "`weather.gloom` of 2: it's 0 to 1");
+        fails(
+            |def| def.look.color = Some("wet".into()),
+            "`weather.look.color`: `wet` isn't a hex color",
+        );
+        fails(
+            |def| def.look.speed = 0.0,
+            "`weather.look.speed` of 0: it's 0.1 to 60",
+        );
+        fails(
+            |def| def.look.size = [0.1, 5.0],
+            "`weather.look.size` of 5: it's 0.005 to 4",
+        );
+        fails(
+            |def| def.look.count = 2001,
+            "`weather.look.count` of 2001: it's 0 to 2000",
+        );
+    }
+
+    /// Rain looks as its planet says, and else like a pale streak of its
+    /// fluid.
+    #[test]
+    fn rain_looks_as_it_says_or_like_its_fluid() {
+        let mut def = def();
+        let look = |def: &WeatherDef| {
+            bake_climate(def, BlockState::AIR, Color::srgb(1.0, 0.0, 0.0), None)
+                .unwrap()
+                .look
+        };
+        let plain = look(&def);
+        let red = plain.color.to_srgba();
+        assert!(red.red == 1.0 && (0.5..0.9).contains(&red.green), "{red:?}");
+        assert_eq!(red.alpha, 0.55);
+        assert_eq!(
+            (plain.speed, plain.size, plain.count),
+            (22.0, Vec2::new(0.03, 0.7), 700)
+        );
+        def.look = RainLookDef {
+            color: Some("#00ff00".into()),
+            opacity: 1.0,
+            speed: 5.0,
+            size: [0.1, 0.2],
+            count: 50,
+        };
+        assert_eq!(
+            look(&def),
+            RainLook {
+                color: Color::srgb(0.0, 1.0, 0.0),
+                speed: 5.0,
+                size: Vec2::new(0.1, 0.2),
+                count: 50,
+            }
+        );
     }
 
     /// Gloom greys and darkens the sky; none leaves it be.

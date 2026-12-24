@@ -158,7 +158,7 @@ pub fn set(world: &mut World, rain: f32, seconds: Option<f64>) -> Result<String,
 mod tests {
     use super::*;
     use bevy::time::TimeUpdateStrategy;
-    use defaria_core::content::{BlockState, fixture};
+    use defaria_core::content::{BlockState, RainLook, fixture};
     use std::time::Duration;
 
     /// The fixture's planet, raining from 10 to 20 seconds, between dry
@@ -173,6 +173,7 @@ mod tests {
             strength: 0.5..=1.0,
             gloom: 0.5,
             sound: None,
+            look: RainLook::default(),
         });
         content
     }

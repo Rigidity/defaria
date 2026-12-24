@@ -4,7 +4,7 @@
 
 use bevy::prelude::*;
 
-use super::schema::ParticlesDef;
+use super::{Content, bake::hex_color, qualify, schema::ParticlesDef};
 
 /// A particle effect, baked: how many particles, in what colours, and how
 /// they move (see [`ParticlesDef`]).
@@ -39,11 +39,7 @@ pub fn bake_particles(id: &str, def: &ParticlesDef) -> Result<ParticleEffect, St
     let colors = def
         .colors
         .iter()
-        .map(|text| {
-            Srgba::hex(text)
-                .map(Color::from)
-                .map_err(|_| format!("`colors`: `{text}` isn't a #rrggbb colour"))
-        })
+        .map(|text| hex_color("colors", text))
         .collect::<Result<Vec<_>, _>>()?;
     let check = |field: &str, value: f32, range: std::ops::RangeInclusive<f32>| {
         if range.contains(&value) {
@@ -67,6 +63,51 @@ pub fn bake_particles(id: &str, def: &ParticlesDef) -> Result<ParticleEffect, St
         life: check("life", def.life, 0.05..=10.0)?,
         size: check("size", def.size, 0.01..=2.0)?,
     })
+}
+
+/// The particle effect `id` names, from mod `namespace`, for the field
+/// `field` (in errors), by its index in [`Content::particles`]: it must be
+/// loaded.
+pub fn effect_ref(
+    field: &str,
+    id: &str,
+    namespace: &str,
+    content: &Content,
+) -> Result<u32, String> {
+    let id = qualify(id, namespace).map_err(|error| format!("`{field}`: {error}"))?;
+    content
+        .particle_effect(&id)
+        .ok_or_else(|| format!("`{field}`: no particle effect `{id}`"))
+}
+
+/// A particle effect that comes off something over and over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Puffs {
+    /// The effect, by its index in [`Content::particles`].
+    pub effect: u32,
+    /// Seconds between one burst of it and the next.
+    pub every: f32,
+}
+
+/// The least and most seconds between two of [`Puffs`]' bursts.
+const EVERY: std::ops::RangeInclusive<f32> = 0.05..=60.0;
+
+/// Bakes the `particles` and `every` of `field`, from mod `namespace`.
+pub fn bake_puffs(
+    field: &str,
+    particles: &str,
+    every: f32,
+    namespace: &str,
+    content: &Content,
+) -> Result<Puffs, String> {
+    let effect = effect_ref(&format!("{field}.particles"), particles, namespace, content)?;
+    if !EVERY.contains(&every) {
+        let (least, most) = EVERY.into_inner();
+        return Err(format!(
+            "`{field}.every` of {every}: it's {least} to {most} seconds"
+        ));
+    }
+    Ok(Puffs { effect, every })
 }
 
 #[cfg(test)]

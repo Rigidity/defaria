@@ -34,6 +34,18 @@
       hot: 0.5,
       speed: 1.9,
       vent: 2,
+      // Blue while it warms, orange while it's fast, and red from just
+      // before it overheats until it's vented. The metal glows red, it
+      // shakes harder and harder, and it lets off steam.
+      look: {
+        colors: { warming: "#73a6cc", hot: "#ffa626", over: "#ff4026" },
+        warn: 0.82,
+        glow: { color: "#ff400d", strength: 0.75 },
+        shake: [1, 2.5],
+        overheats: "steam_burst",
+        vents: { particles: "steam_wisp", every: 0.12 },
+      },
+      words: { hot: "Fast", warn: "Ease off", over: "Overheated" },
     },
   },
   category: "tools",
