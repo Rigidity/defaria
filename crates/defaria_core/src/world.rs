@@ -15,6 +15,7 @@ use crate::content::BlockState;
 mod chunk;
 mod chunk_array;
 mod fluid_top;
+mod kept;
 mod reader;
 mod voxels;
 
@@ -27,6 +28,7 @@ pub use chunk::{
 };
 pub use chunk_array::ChunkArray;
 pub use fluid_top::FluidTop;
+pub use kept::KeptVoxel;
 pub use reader::ChunkReader;
 pub use voxels::{MARGIN, Voxels};
 
