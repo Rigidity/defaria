@@ -934,7 +934,7 @@ mod tests {
         let read = |shape: Vec<Value>| {
             let mut fields = fields.clone();
             *fields.last_mut().unwrap() = List(shape);
-            load_tree(List(fields), &chunk)
+            load_tree(List(fields), &chunk, &HashMap::new())
         };
         let whole = read(vec![Int(3), Int(1), Int(log)]).unwrap();
         assert_eq!(whole, chunk.trees[0]);
@@ -1335,11 +1335,12 @@ mod tests {
         let content = fixture();
         let names = names();
         let slab = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
-        let bottom = slab("fixture:slab(fixture:stone)", &[("half", "bottom")]);
-        let top = slab(
+        // The low half, whose default is a low half too.
+        let bottom = slab(
             "fixture:slab(fixture:planks)",
-            &[("half", "top"), ("wood", "fixture:birch")],
+            &[("half", "bottom"), ("wood", "fixture:birch")],
         );
+        let top = slab("fixture:slab(fixture:stone)", &[("half", "top")]);
         let both = content.combine(bottom, top).unwrap();
         let state = content.voxel_state(both).unwrap();
         let mut chunk = Chunk::default();
@@ -1348,9 +1349,10 @@ mod tests {
         }
         let saved = encode(&chunk, 0, &names);
 
-        let without = names_without_birch(top);
+        let without = names_without_birch(bottom);
         let mut kept = decode_chunk(&saved, &without).unwrap();
         assert!(kept.kept_at(IVec3::ZERO).is_some());
+        assert!(kept.halves_at(IVec3::ZERO).is_some());
         for _ in 0..2 {
             kept = decode_chunk(&encode(&kept, 0, &without), &without).unwrap();
         }

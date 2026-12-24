@@ -271,6 +271,7 @@ fn pipes_no_mod_defines_come_back_with_their_water() {
         "blocks/pipe.json5",
         r#"{
             name: "Pipe", model: "fixture:cube", textures: { all: "fixture:crate_side" },
+            properties: { connect: { connections: true } },
             conduit: { network: "fixture:fluid", capacity: 0.5, throughput: 1 },
         }"#,
     )]);
@@ -305,11 +306,11 @@ fn pipes_no_mod_defines_come_back_with_their_water() {
         exit(app);
     }
     let saved = read(&crate::testing::planet_folder(&folder), &with).unwrap();
-    assert_eq!(saved.conduits.len(), 11);
 
     let mut app = app_with(with, Some(&folder), HOME);
     ticks(&mut app, 10);
     assert_eq!(water(&mut app), Some(5000));
+    assert_eq!(saved.conduits.len(), 11, "but the one built over");
 }
 
 /// Breaking a remembered stretch, once its chunk has loaded, splits the

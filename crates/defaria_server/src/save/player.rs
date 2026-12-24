@@ -209,7 +209,7 @@ pub fn write(folder: &Path, id: PlayerId, file: &PlayerFile) -> Result<(), Strin
 mod tests {
     use super::*;
     use defaria_core::block_entity::Value;
-    use defaria_core::{content::fixture, testing::temp_folder};
+    use defaria_core::testing::temp_folder;
 
     #[test]
     fn the_file_round_trips() {
