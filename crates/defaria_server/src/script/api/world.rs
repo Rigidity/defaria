@@ -649,8 +649,8 @@ impl Call<'_, '_, '_> {
 
     /// `block:destroy({ drops = true }?)`: breaks the block at `pos` (both
     /// halves of two) as mining it does, with the bits and the sound of it, and what a
-    /// machine's slots hold spilled. With `drops`, what mining gives lies
-    /// where it was, and so for what stood on it and breaks with it.
+    /// machine's slots hold spilled. With `drops`, what mining it with
+    /// nothing in hand gives lies where it was, and so for what stood on it and breaks with it.
     /// Returns whether there was a block to break.
     fn destroy(&mut self, pos: IVec3, options: Option<Table>) -> mlua::Result<bool> {
         let mut drops = false;
@@ -685,7 +685,8 @@ impl Call<'_, '_, '_> {
         }
         self.voxels.set(pos, BlockState::AIR);
         // As mining does: what rested on it breaks with it, giving what
-        // it drops (`support` would break it for nothing).
+        // it drops (`support` would break it for nothing, unless it
+        // `drops_unsupported`).
         for pos in around(pos).filter(|_| drops) {
             if let Some(resting) = unsupported(self.content, self.voxels, pos) {
                 self.tables.retain(|(at, _)| *at != Kept::Block(pos));

@@ -113,8 +113,8 @@ pub fn drop_item(commands: &mut Commands, stack: ItemStack, at: DVec3, velocity:
         .id()
 }
 
-/// Leaves what mining `state` gives, rolled from `rng`, lying in the voxel
-/// at `pos`.
+/// Leaves what mining `state` with nothing in hand gives, rolled from `rng`,
+/// lying in the voxel at `pos`.
 pub fn drop_block(
     commands: &mut Commands,
     content: &Content,
