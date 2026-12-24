@@ -20,7 +20,7 @@ use crate::{
     ui::UiTheme,
 };
 use defaria_core::{
-    content::{Content, HeatLook, HeatStats},
+    content::{Content, HeatLook, HeatStats, ItemState},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     net::ServerMessage,

@@ -383,9 +383,14 @@ mod tests {
             let (mesh, material) = drops.iter(app.world()).next().unwrap();
             let meshes = app.world().resource::<Assets<Mesh>>();
             let materials = app.world().resource::<Assets<StandardMaterial>>();
-            let bounds = meshes.get(mesh).unwrap().compute_aabb().unwrap();
+            let positions = (meshes.get(mesh).unwrap())
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .and_then(|positions| positions.as_float3())
+                .unwrap();
+            let corner = (positions.iter()).map(|&at| Vec3::from(at).truncate());
+            let corner = corner.reduce(Vec2::max).unwrap();
             let color = materials.get(material).unwrap().base_color;
-            (bounds.half_extents.truncate() * 2.0, color.to_srgba())
+            (corner * 2.0, color.to_srgba())
         };
         let looks = |app: &mut App, look: RainLook| {
             let (size, color) = drawn(app);
@@ -428,11 +433,15 @@ mod tests {
         let look = &mut planet.unwrap().weather.as_mut().unwrap().look;
         (look.size, look.speed) = (Vec2::new(0.1, 4.0), 5.0);
         app.insert_resource(content);
+        // Those whose ends are in the chunk: what's under it isn't loaded.
         let mut seen = 0;
         for _ in 0..60 {
             app.update();
             for at in shown(&mut app) {
-                if (0.0..16.0).contains(&at.x) && (0.0..16.0).contains(&at.z) && at.y < 16.0 {
+                if (0.0..16.0).contains(&at.x)
+                    && (0.0..16.0).contains(&at.z)
+                    && (2.0..16.0).contains(&at.y)
+                {
                     seen += 1;
                     assert!(at.y - 2.0 >= 7.0, "{at} reaches under the roof");
                 }

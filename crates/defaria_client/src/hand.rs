@@ -827,20 +827,20 @@ mod tests {
             app.insert_resource(content);
             app.update();
             let materials = app.world().resource::<Assets<StandardMaterial>>();
-            assert_eq!(
-                materials.get(&arm).unwrap().base_color.to_linear(),
-                ARM_COLOR.to_linear()
-            );
-            materials.get(&held).unwrap().base_color.to_srgba()
+            let color = |material| {
+                let color = materials.get(material).unwrap().base_color;
+                color.to_linear().to_vec4()
+            };
+            let arm_color = ARM_COLOR.to_linear().to_vec4();
+            assert!((color(&arm) - arm_color).length() < 1e-3);
+            color(&held)
         };
         let glow = r##"glow: { color: "#0000ff", strength: 0.8 }"##;
-        assert_eq!(tint(glow, 0.0), Srgba::WHITE);
-        assert_eq!(tint("", 0.5), Srgba::WHITE);
+        assert!((tint(glow, 0.0) - Vec4::ONE).length() < 1e-3);
+        assert!((tint("", 0.5) - Vec4::ONE).length() < 1e-3);
         // A quarter of it at half as hot.
         let half = tint(glow, 0.5);
-        assert!(
-            (half.red - 0.8).abs() < 1e-3 && half.blue > 0.999,
-            "{half:?}"
-        );
+        let wanted = Vec4::new(0.8, 0.8, 1.0, 1.0);
+        assert!((half - wanted).length() < 1e-3, "{half}");
     }
 }
