@@ -34,7 +34,6 @@
   category: "machines",
   // The percentage of its usual speed that fluid around it takes it to.
   stats: { top_speed: 150 },
-  block_entity: {},
   script: "hot_machine",
   machine: {
     facing: "facing",

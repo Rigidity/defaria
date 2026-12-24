@@ -36,7 +36,6 @@
   made_of: "iron",
   weight: 4,
   category: "machines",
-  block_entity: {},
   script: "hot_machine",
   machine: {
     facing: "facing",

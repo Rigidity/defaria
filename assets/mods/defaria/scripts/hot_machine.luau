@@ -10,13 +10,10 @@
 -- at most; fluid takes it on to its block's `top_speed` stat. It never
 -- goes under `SLOWEST`: heat slows a machine, and never stops or harms it.
 --
--- It's worked out when it's placed, when a neighbour changes (that side
--- only) and every couple of seconds, since fluid flowing up to a machine
--- doesn't count as a neighbour changing. A machine from a world saved
--- before this starts at its first random tick, within a few minutes.
---
--- Its data keeps what each side shed when last looked at: `air` and
--- `fluid`, by face.
+-- It's worked out when it's placed, when a neighbour changes and every
+-- couple of seconds, since fluid flowing up to a machine doesn't count as
+-- a neighbour changing. A machine from a world saved before this starts
+-- at its first random tick, within a few minutes.
 
 local AIR = 25
 local USUAL = 100
@@ -46,34 +43,26 @@ local function cooling_of(fluid)
 	return cooling[fluid]
 end
 
--- Looks at one side. One whose neighbour isn't loaded stays as it was.
-local function look(m, data, face)
-	local beside = m:neighbour(face)
-	if beside == nil then
-		data.air[face] = data.air[face] or (if data.fluid[face] then 0 else AIR)
-		return
-	end
-	local fluid = beside.fluid
-	data.air[face], data.fluid[face] = 0, 0
-	if beside:covers(OPPOSITE[face]) then
-		return
-	elseif fluid and fluid.amount >= HALF then
-		data.fluid[face] = cooling_of(fluid.id)
-	else
-		data.air[face] = AIR
-	end
-end
-
 -- Sets its speed by what its sides shed, and says why if it's not the
--- usual one.
-local function settle(m, data)
-	local air, fluid = 0, 0
+-- usual one. With a neighbour not loaded it stays as it was.
+local function look(m)
+	local air, fluids = 0, 0
 	for _, face in world.faces do
-		air += data.air[face] or 0
-		fluid += data.fluid[face] or 0
+		local beside = m:neighbour(face)
+		if beside == nil then
+			return
+		end
+		if not beside:covers(OPPOSITE[face]) then
+			local fluid = beside.fluid
+			if fluid and fluid.amount >= HALF then
+				fluids += cooling_of(fluid.id)
+			else
+				air += AIR
+			end
+		end
 	end
 	local most = m:stat("top_speed") or USUAL
-	local percent = math.clamp(math.min(air, USUAL) + fluid, SLOWEST, most)
+	local percent = math.clamp(math.min(air, USUAL) + fluids, SLOWEST, most)
 	m:set_speed(percent / 100)
 	if percent < USUAL then
 		m:set_status(`Too hot: {percent}%. Open a side or add water`)
@@ -84,23 +73,14 @@ local function settle(m, data)
 	end
 end
 
-local function look_all_round(m)
-	local data = m.data
-	data.air, data.fluid = data.air or {}, data.fluid or {}
-	for _, face in world.faces do
-		look(m, data, face)
-	end
-	settle(m, data)
-end
-
 function on_placed(m)
-	look_all_round(m)
+	look(m)
 	-- Not all on one tick, however many are placed at once.
 	m:schedule(math.random(RECHECK))
 end
 
 function on_scheduled(m)
-	look_all_round(m)
+	look(m)
 	m:schedule(RECHECK)
 end
 
@@ -109,12 +89,6 @@ function on_random_tick(m)
 	on_scheduled(m)
 end
 
-function on_neighbour_changed(m, face)
-	local data = m.data
-	if data.air then
-		look(m, data, face)
-		settle(m, data)
-	else
-		on_scheduled(m)
-	end
+function on_neighbour_changed(m)
+	look(m)
 end
