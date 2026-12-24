@@ -66,6 +66,21 @@ fn content() -> &'static Content {
                 r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, tags: ["fuel"] }"#.into(),
             ),
             ("items/charcoal.json5", r#"{ tags: ["fuel"] }"#.into()),
+            // Takes planks in front and stone behind.
+            (
+                "blocks/turner.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                     properties: { facing: ["north", "south", "east", "west"] },
+                     machine: {
+                       facing: "facing",
+                       ports: [
+                         { faces: ["front"], network: "fixture:item", role: "input", filter: "fixture:planks" },
+                         { faces: ["back"], network: "fixture:item", role: "input", filter: "fixture:stone" },
+                       ],
+                       slots: { items: 9 },
+                     } }"#
+                    .into(),
+            ),
             ("blocks/chute.json5", ends("output")),
             ("blocks/hold.json5", ends("input")),
         ];
@@ -977,6 +992,228 @@ fn items_find_another_way() {
     assert_eq!(held(&app, &[line.to], planks()), 0);
 }
 
+/// A line whose first items are on their way to its hold, none there yet,
+/// so what's done to its end catches them all in the tubes.
+fn on_their_way(app: &mut App, line: &Line) {
+    fill(app, line.from, ItemStack::new(planks(), 4));
+    for _ in 0..100 {
+        run_ticks(app, 1);
+        if carried(app).len() >= 3 {
+            break;
+        }
+    }
+    let going = carried(app);
+    assert!(going.len() >= 3, "{going:?}");
+    assert!(going.iter().all(|item| item.to.unwrap().machine == line.to));
+    assert_eq!(held(app, &[line.to], planks()), 0);
+}
+
+/// Items whose machine has gone turn to another that takes them at once,
+/// not at the end of the line; with none they're going nowhere, and wait
+/// where they are until there is one. None are made or lost.
+#[test]
+fn items_dont_go_on_to_a_machine_thats_gone() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    on_their_way(&mut app, &line);
+    set(&mut app, line.to, BlockState::AIR);
+    run_ticks(&mut app, 2);
+    let lost = carried(&mut app);
+    assert!(lost.iter().all(|item| item.to.is_none()), "{lost:?}");
+    let last = *line.tubes.last().unwrap();
+    assert!(lost.iter().all(|item| item.tube != last), "{lost:?}");
+    // A crate off the second tube.
+    let side_tube = line.tubes[1] + IVec3::Z;
+    let side = side_tube + IVec3::Z;
+    set(&mut app, side_tube, state("fixture:tube"));
+    set(&mut app, side, state("test:hold"));
+    run_ticks(&mut app, 1);
+    let found = carried(&mut app);
+    assert!(
+        found.iter().all(|item| item.to.unwrap().machine == side),
+        "{found:?}"
+    );
+    run_ticks(&mut app, 80);
+    assert_eq!(held(&app, &[side], planks()), 4);
+    assert_eq!(total(&mut app, &[line.from, side], planks()), 4);
+}
+
+/// Items don't go in by a face that's been closed with a wrench since
+/// they left for it, and do once it's open again.
+#[test]
+fn items_dont_go_in_by_a_closed_face() {
+    use crate::connections::BlockedFaces;
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    on_their_way(&mut app, &line);
+    let last = *line.tubes.last().unwrap();
+    let last = app.world().resource::<BlockEntities>().get(last).unwrap();
+    let mut closed = BlockedFaces::default();
+    closed.toggle(Direction::East);
+    app.world_mut().entity_mut(last).insert(closed);
+    app.update();
+    for _ in 0..80 {
+        run_ticks(&mut app, 1);
+        assert_eq!(held(&app, &[line.to], planks()), 0);
+        assert_eq!(total(&mut app, &[line.from], planks()), 4);
+    }
+    app.world_mut().entity_mut(last).remove::<BlockedFaces>();
+    app.update();
+    run_ticks(&mut app, 80);
+    assert_eq!(held(&app, &[line.to], planks()), 4);
+}
+
+/// Items on their way to a crate that's replaced don't go into the new
+/// machine if it doesn't take them: planks into a furnace, or into a bin
+/// filtered for fuel. They go into a crate put back there.
+#[test]
+fn items_dont_go_into_a_machine_that_doesnt_take_them() {
+    for id in ["fixture:electric_furnace", "test:fuel_bin"] {
+        let mut app = app();
+        // Straight down, into the top of a crate.
+        let from = IVec3::new(3, 56, -5);
+        let to = IVec3::new(3, 49, -5);
+        set(&mut app, from, state("test:chute"));
+        let tubes: Vec<IVec3> = (50..56).rev().map(|y| from.with_y(y)).collect();
+        for &tube in &tubes {
+            set(&mut app, tube, state("fixture:tube"));
+        }
+        set(&mut app, to, state("fixture:crate"));
+        let line = Line { from, to, tubes };
+        on_their_way(&mut app, &line);
+        set(&mut app, to, state(id));
+        for _ in 0..80 {
+            run_ticks(&mut app, 1);
+            assert_eq!(slots(&app, to).total(), 0, "{id}");
+            assert_eq!(total(&mut app, &[from], planks()), 4, "{id}");
+        }
+        set(&mut app, to, state("fixture:crate"));
+        run_ticks(&mut app, 80);
+        assert_eq!(held(&app, &[to], planks()), 4, "{id}");
+    }
+}
+
+/// Items on their way to a machine that's turned round where it stands
+/// go by what the port there takes now.
+#[test]
+fn items_go_by_the_ports_of_a_machine_turned_in_place() {
+    let facing = |way: &str| {
+        content()
+            .block_state("test:turner", &[("facing", way)])
+            .unwrap()
+    };
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    // Its front to the tubes, taking planks.
+    set(&mut app, line.to, facing("west"));
+    on_their_way(&mut app, &line);
+    // Its back, taking only stone.
+    set(&mut app, line.to, facing("east"));
+    for _ in 0..80 {
+        run_ticks(&mut app, 1);
+        assert_eq!(held(&app, &[line.to], planks()), 0);
+        assert_eq!(total(&mut app, &[line.from], planks()), 4);
+    }
+    set(&mut app, line.to, facing("west"));
+    run_ticks(&mut app, 80);
+    assert_eq!(held(&app, &[line.to], planks()), 4);
+}
+
+/// How many of `item` there are anywhere: in machines, in tubes and
+/// dropped.
+fn anywhere(app: &mut App, item: ItemState) -> u64 {
+    let groups: Vec<SlotGroup> = (app.world_mut().query::<&Slots>().iter(app.world()))
+        .flat_map(|slots| slots.0.clone())
+        .collect();
+    count(&groups, item) + in_tubes(app, item) + dropped(app, item)
+}
+
+/// Whatever is built, broken, swapped and closed around items on their
+/// way, none are made or lost, and none get into a machine that doesn't
+/// take them.
+fn no_edits_make_or_lose_items(mut dice: u64) {
+    use crate::connections::BlockedFaces;
+    use defaria_core::perlin::splitmix64;
+    const PICKY: [&str; 2] = ["fixture:electric_furnace", "test:fuel_bin"];
+    let log = item("fixture:log", &[]);
+    let mut app = app();
+    let start = line(&mut app, IVec3::new(0, 50, -5), 6);
+    fill(&mut app, start.from, ItemStack::new(planks(), 200));
+    fill(&mut app, start.from, ItemStack::new(log, 100));
+    let mut pick = |n: u64| splitmix64(&mut dice) % n;
+    let (mut carried_most, mut turned_away) = (0, 0);
+    for step in 0..150 {
+        let pos = IVec3::new(1 + pick(7) as i32, 50 + pick(2) as i32, pick(3) as i32 - 6);
+        let entity = app.world().resource::<BlockEntities>().get(pos);
+        let tube = entity.filter(|_| app.world().resource::<Networks>().has(pos));
+        match (pick(3), tube) {
+            (0, Some(tube)) => {
+                let mut tube = app.world_mut().entity_mut(tube);
+                let mut faces = tube.get::<BlockedFaces>().copied().unwrap_or_default();
+                faces.toggle(Direction::ALL[pick(6) as usize]);
+                tube.insert(faces);
+            }
+            _ => {
+                let blocks = [
+                    "fixture:tube",
+                    "fixture:tube",
+                    "fixture:tube",
+                    "test:hold",
+                    "fixture:crate",
+                    PICKY[0],
+                    PICKY[1],
+                ];
+                let block = match pick(8) as usize {
+                    7 => BlockState::AIR,
+                    n => state(blocks[n]),
+                };
+                let bound = (carried(&mut app).iter())
+                    .any(|item| item.to.is_some_and(|to| to.machine == pos));
+                let picky = PICKY.iter().any(|&id| block == state(id));
+                turned_away += usize::from(bound && picky);
+                set(&mut app, pos, block);
+            }
+        }
+        run_ticks(&mut app, 1 + pick(8));
+        let context = format!("step {step} at {pos}");
+        assert_eq!(anywhere(&mut app, planks()), 200, "{context}");
+        assert_eq!(anywhere(&mut app, log), 100, "{context}");
+        carried_most = carried_most.max(carried(&mut app).len());
+        let picky = app
+            .world_mut()
+            .query::<(&crate::block_entity::BlockEntity, &Slots)>()
+            .iter(app.world())
+            .map(|(block, slots)| (block.pos, slots.total()))
+            .collect::<Vec<_>>();
+        for (pos, held) in picky {
+            let there = app
+                .world_mut()
+                .run_system_once(move |voxels: Voxels| voxels.get(pos).unwrap())
+                .unwrap();
+            if PICKY.iter().any(|id| content().block_of(there).id == *id) {
+                assert_eq!(held, 0, "{context}: in the one at {pos}");
+            }
+        }
+    }
+    assert!(carried_most >= 3, "items were on their way: {carried_most}");
+    assert!(turned_away > 0, "a machine they were going to was replaced");
+}
+
+#[test]
+fn no_edits_make_or_lose_items_first() {
+    no_edits_make_or_lose_items(0);
+}
+
+#[test]
+fn no_edits_make_or_lose_items_second() {
+    no_edits_make_or_lose_items(1);
+}
+
+#[test]
+fn no_edits_make_or_lose_items_third() {
+    no_edits_make_or_lose_items(2);
+}
+
 /// Items in tubes are saved with their chunk and come back with it, and
 /// go on to where they were going; a network reaching into the chunk
 /// that's gone holds its items where they are.
@@ -1055,10 +1292,79 @@ fn items_wait_at_the_edge_of_the_loaded_world() {
     assert!(waiting.iter().all(|item| item.tube.x < 32), "{waiting:?}");
     // Up against the edge.
     assert!(waiting.iter().any(|item| item.tube.x == 31));
+    // Still bound for the crate that's unloaded.
+    assert!(
+        waiting
+            .iter()
+            .all(|item| item.to.is_some_and(|to| to.machine == line.to)),
+        "{waiting:?}"
+    );
     crate::testing::move_loader(&mut app, crate::testing::HOME);
     run_ticks(&mut app, 400);
     assert_eq!(held(&app, &[line.to], planks()), 30);
     assert!(carried(&mut app).is_empty());
+}
+
+/// An item that gets to its machine just after the machine's chunk loads,
+/// before its port is indexed, still goes in there, not to another.
+#[test]
+fn items_go_into_a_machine_whose_port_isnt_indexed_yet() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    on_their_way(&mut app, &line);
+    let last = *line.tubes.last().unwrap();
+    let nearly =
+        |app: &mut App| (carried(app).iter()).any(|item| item.tube == last && item.along > 0.75);
+    for _ in 0..100 {
+        if nearly(&mut app) {
+            break;
+        }
+        run_ticks(&mut app, 1);
+    }
+    assert!(nearly(&mut app));
+    app.insert_resource(MachinePorts::default());
+    run_ticks(&mut app, 2);
+    let first = carried(&mut app);
+    let first = first.iter().find(|item| item.tube == last).unwrap();
+    assert!(first.along >= 1.0, "it's at the end");
+    assert_eq!(first.to.map(|to| to.machine), Some(line.to));
+    // Something that has the index built again.
+    set(&mut app, IVec3::new(0, 55, 0), state("fixture:crate"));
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[line.to], planks()), 4);
+}
+
+/// An item that gets to a machine that's frozen (out of the simulation's
+/// reach) doesn't hold up the line: it goes on to another that takes it,
+/// or waits there for the machine if there's none. None are made or lost.
+#[test]
+fn items_dont_wait_for_a_frozen_machine_if_another_takes_them() {
+    use crate::simulation::Frozen;
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    on_their_way(&mut app, &line);
+    let hold = app.world().resource::<BlockEntities>().get(line.to);
+    let hold = hold.unwrap();
+    app.world_mut().entity_mut(hold).insert(Frozen { since: 0 });
+    run_ticks(&mut app, 60);
+    let waiting = carried(&mut app);
+    let last = *line.tubes.last().unwrap();
+    assert!(waiting.iter().any(|item| item.tube == last), "{waiting:?}");
+    assert_eq!(held(&app, &[line.to], planks()), 0);
+    let side = line.tubes[2] + IVec3::Z;
+    set(&mut app, side, state("test:hold"));
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[side], planks()), 4);
+    // And with none but the frozen one, they go in once it thaws.
+    set(&mut app, side, BlockState::AIR);
+    app.world_mut().entity_mut(hold).remove::<Frozen>();
+    on_their_way(&mut app, &line);
+    app.world_mut().entity_mut(hold).insert(Frozen { since: 0 });
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[line.to], planks()), 0);
+    app.world_mut().entity_mut(hold).remove::<Frozen>();
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[line.to], planks()), 4);
 }
 
 /// Items going opposite ways along one line pass each other: with a

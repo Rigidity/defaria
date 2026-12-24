@@ -112,8 +112,9 @@ impl MachinePorts {
     }
 }
 
-/// Rebuilds [`MachinePorts`] when the networks or the block entities
-/// change, and writes each machine's networks into its [`Ports`].
+/// Rebuilds [`MachinePorts`] when the networks, the block entities or a
+/// machine's ports (as it's turned in place) change, and writes each
+/// machine's networks into its [`Ports`].
 pub(crate) fn index_ports(
     networks: Res<Networks>,
     entities: Res<BlockEntities>,
@@ -123,8 +124,8 @@ pub(crate) fn index_ports(
     mut index: ResMut<MachinePorts>,
     mut machines: Query<(&BlockEntity, &mut Ports)>,
 ) {
-    let added = machines.iter_mut().any(|(_, ports)| ports.is_added());
-    if !networks.is_changed() && !entities.is_changed() && !added {
+    let turned = machines.iter_mut().any(|(_, ports)| ports.is_changed());
+    if !networks.is_changed() && !entities.is_changed() && !turned {
         return;
     }
     let world = |pos: IVec3| -> Option<BlockState> {
