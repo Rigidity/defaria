@@ -11,7 +11,8 @@
 //! - [`Tanks`]: named tanks of one fluid each;
 //! - [`Slots`]: named groups of item slots;
 //! - [`MachineActive`]: whether it's working, which puts the voxel in its
-//!   block's `active_state`.
+//!   block's `active_state`;
+//! - [`MachineSpeed`]: how fast its script has it working.
 //!
 //! `defaria_core::machine` has the parts, and `exchange`, which moves
 //! items between a machine and the player (the screen using a machine
@@ -27,7 +28,9 @@
 pub(crate) mod ports;
 
 use bevy::prelude::*;
-use defaria_core::machine::{EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks};
+use defaria_core::machine::{
+    EnergyBuffer, MachineActive, MachineSpeed, MachineStatus, Slots, Tanks,
+};
 
 pub use ports::{MachinePortRef, MachinePorts, PortLink, Ports};
 
@@ -49,6 +52,7 @@ impl Plugin for MachinePlugin {
             .register_block_entity_part::<Ports>()
             .register_block_entity_part::<MachineActive>()
             .register_block_entity_part::<MachineStatus>()
+            .register_block_entity_part::<MachineSpeed>()
             .register_block_entity_part::<EnergyBuffer>()
             .register_block_entity_part::<Tanks>()
             .register_block_entity_part::<Slots>()

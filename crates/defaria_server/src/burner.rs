@@ -15,7 +15,10 @@
 //!   to smelt keeps its fuel;
 //! - fuel burning goes on until it's burnt, but waits (keeping what's
 //!   left) while the buffer hasn't room for a tick's share, so nothing is
-//!   made and lost.
+//!   made and lost;
+//! - a machine whose script changed its speed ([`MachineSpeed`]) burns
+//!   that many ticks of fuel: slower, it makes less power for longer, the
+//!   same energy from each item.
 //!
 //! [`Burning`] (in `defaria_core::machine`) is the block entity part that
 //! keeps what's left of the fuel burning, saved with the chunk. A machine
@@ -28,7 +31,7 @@ use bevy::prelude::*;
 
 use defaria_core::{
     content::{Burns, Content},
-    machine::{Burning, EnergyBuffer, MachineActive, Slots},
+    machine::{Burning, EnergyBuffer, MachineActive, MachineSpeed, Slots},
     network::TICKS_PER_SECOND,
     recipe::RecipeProgress,
     world::Voxels,
@@ -36,7 +39,7 @@ use defaria_core::{
 
 use crate::{
     block_entity::{BlockEntity, RegisterBlockEntityPart},
-    network::{NetworkTick, energy::EnergyReport, on_network_tick, per_tick},
+    network::{NetworkClock, NetworkTick, energy::EnergyReport, on_network_tick, per_tick},
     recipe::RecipeSystems,
 };
 
@@ -57,6 +60,7 @@ impl Plugin for BurnerPlugin {
 /// Burns each burning machine's fuel for a network tick.
 fn burn_fuel(
     content: Res<Content>,
+    clock: Res<NetworkClock>,
     voxels: Voxels,
     mut report: ResMut<EnergyReport>,
     mut machines: Query<
@@ -67,11 +71,18 @@ fn burn_fuel(
             &mut EnergyBuffer,
             Option<&RecipeProgress>,
             Option<&mut MachineActive>,
+            Option<&MachineSpeed>,
         ),
         Without<crate::simulation::Frozen>,
     >,
 ) {
-    for (block, mut burning, mut slots, mut energy, progress, active) in &mut machines {
+    for (block, mut burning, mut slots, mut energy, progress, active, speed) in &mut machines {
+        let ticks = clock.work(speed);
+        // Between a slow machine's ticks of work it stays as it was, lit
+        // or not; a stopped one goes out below, making nothing.
+        if ticks == 0 && !speed.is_some_and(|speed| speed.is_stopped()) {
+            continue;
+        }
         let Some(burns) = voxels
             .get(block.pos)
             .and_then(|state| content.machine(state))
@@ -81,14 +92,18 @@ fn burn_fuel(
         };
         let wants = wants_energy(&content, progress);
         let (mut new_burning, mut new_slots, mut new_energy) = (*burning, slots.clone(), *energy);
-        let made = burn(
-            &content,
-            burns,
-            &mut new_burning,
-            &mut new_slots,
-            &mut new_energy,
-            wants,
-        );
+        let made: u64 = (0..ticks)
+            .map(|_| {
+                burn(
+                    &content,
+                    burns,
+                    &mut new_burning,
+                    &mut new_slots,
+                    &mut new_energy,
+                    wants,
+                )
+            })
+            .sum();
         report.generated += made;
         burning.set_if_neq(new_burning);
         slots.set_if_neq(new_slots);
@@ -108,7 +123,7 @@ fn burn_fuel(
 /// without recipes always (it gives what it makes away), a recipe
 /// machine while its recipe needs some.
 pub fn wants_energy(content: &Content, progress: Option<&RecipeProgress>) -> bool {
-    progress.is_none_or(|progress| progress.energy_need(content) > 0)
+    progress.is_none_or(|progress| progress.energy_need(content, 1) > 0)
 }
 
 /// What the next tick of the fuel burning makes: its share of `power`.

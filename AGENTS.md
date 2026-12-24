@@ -791,6 +791,8 @@ relative path.
   `crates/defaria_client/src/cracks.rs`: the crack overlays on damaged
   blocks nearby. `crates/defaria_client/src/mining_hint.rs`: what a block
   that a hit did nothing to needs, under the crosshair.
+  `crates/defaria_client/src/looked_at.rs`: what the machine under the
+  crosshair says it's doing (`MachineStatus`), below that.
   `crates/defaria_server/src/support.rs`: blocks that need support (plants, a block's
   `support`) break when what's under them goes; `block_edit` places
   them only where they stand (`Content::supports`), and `mining` gives

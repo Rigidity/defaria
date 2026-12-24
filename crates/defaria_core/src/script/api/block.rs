@@ -25,6 +25,7 @@ use crate::content::Direction;
 /// - `block.tool`: the tool it needs, `{ kind, level }`, or nil for one
 ///   that breaks by hand.
 /// - `block:stat(name)`: a stat of its state, or nil.
+/// - `block:covers(face)`: whether it fills that whole side of its space.
 /// - `block:is(matcher)`: whether its state is one a matcher matches (as
 ///   in mod files: `"defaria:soil"`, `"#rock"`, `{ block, when }`, ...).
 /// - `block:set_state { prop = value }`: changes some of its properties.
@@ -161,12 +162,15 @@ pub fn add_block_fields<T: Located, F: UserDataFields<T>>(fields: &mut F) {
     fields.add_field_method_get("tool", |lua, block| block.op(lua, Op::NeedsTool, ()));
 }
 
-/// A block handle's methods: `stat`, `is`, `set_state`, `set`, `destroy`,
+/// A block handle's methods: `stat`, `covers`, `is`, `set_state`, `set`, `destroy`,
 /// `set_damage`, `neighbour`, and
 /// comparing and printing handles.
 pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut M) {
     methods.add_method("stat", |lua, block, name: String| {
         block.op(lua, Op::Stat, name)
+    });
+    methods.add_method("covers", |lua, block, face: String| {
+        block.op(lua, Op::Covers, face)
     });
     methods.add_method("set_state", |lua, block, values: Table| {
         block.op(lua, Op::SetState, values)

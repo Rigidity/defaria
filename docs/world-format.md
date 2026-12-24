@@ -725,6 +725,7 @@ The parts the base game saves:
 | `grave` | 1 | gravestones (blocks with `grave`) | a list of what it holds, a table per stack as a slot's: `{ item, count }`, with `fluid`, `amount`, `data` and `wear` as in `slots` |
 | `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
 | `status` | 1 | machines with a `script` | what the script last said it's doing (`m:set_status`), a string of at most 40 characters, empty for nothing |
+| `speed` | 1 | machines with a `script` and `recipes` or `burns` | how fast the script has it working (`m:set_speed`), an integer in thousandths of its usual speed, from 0 to 10,000; without one, 1,000 |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |
 | `blocked_faces` | 1 | conduits with a face blocked with a wrench | an int, a bit for each side, `1 << side` with up 0, down 1, north 2, south 3, east 4, west 5; only while some face is blocked: a conduit with every face open has none |
 

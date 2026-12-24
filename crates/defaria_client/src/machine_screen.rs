@@ -61,7 +61,8 @@ use defaria_core::{
     content::{BlockState, Content},
     game_mode::item_for_block,
     machine::{
-        Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
+        Burning, EnergyBuffer, MachineActive, MachineSpeed, MachineStatus, Slots, Tanks,
+        exchange::input_groups,
     },
     net::{ClientMessage, MachineContents, ServerMessage, Transfer},
     recipe::{RecipeProgress, RecipeStatus},
@@ -195,7 +196,7 @@ pub struct SendsToMachine;
 /// The client's copy of the machine whose screen is open: the parts the
 /// server sends of it ([`Slots`], [`Tanks`], [`EnergyBuffer`],
 /// [`RecipeProgress`], [`MachineActive`], [`Burning`],
-/// [`MachineStatus`]), as it sends them.
+/// [`MachineStatus`], [`MachineSpeed`]), as it sends them.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct MachineView;
 
@@ -246,6 +247,7 @@ pub fn show_machine_contents(
             active,
             burning,
             status,
+            speed,
         } = contents.clone();
         for view in &views {
             let mut view = commands.entity(view);
@@ -276,6 +278,10 @@ pub fn show_machine_contents(
             match status.clone() {
                 Some(status) => view.insert(status),
                 None => view.remove::<MachineStatus>(),
+            };
+            match speed {
+                Some(speed) => view.insert(speed),
+                None => view.remove::<MachineSpeed>(),
             };
         }
     }
@@ -808,13 +814,18 @@ pub fn show_energy(
     }
 }
 
-/// What the fuel's numbers say: the seconds left of what's burning, or
-/// that nothing is.
-pub fn burning_text(burning: &Burning) -> String {
+/// What the fuel's numbers say: the seconds left of what's burning at the
+/// machine's `speed` (at its usual one, while it's stopped), or that
+/// nothing is.
+pub fn burning_text(burning: &Burning, speed: MachineSpeed) -> String {
     if burning.is_lit() {
-        let seconds = burning
-            .left
-            .div_ceil(defaria_core::network::TICKS_PER_SECOND);
+        let speed = if speed.is_stopped() {
+            1.0
+        } else {
+            speed.factor()
+        };
+        let ticks = f64::from(burning.left) / speed;
+        let seconds = (ticks / f64::from(defaria_core::network::TICKS_PER_SECOND)).ceil();
         format!("{seconds} s\nleft")
     } else {
         "Out".to_owned()
@@ -823,14 +834,14 @@ pub fn burning_text(burning: &Burning) -> String {
 
 pub fn show_burning(
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<&Burning>,
+    machines: Query<(&Burning, Option<&MachineSpeed>)>,
     mut bars: Query<(&mut Bar, &mut Tooltip), With<BurnBar>>,
     mut numbers: Query<&mut Text, With<BurnText>>,
 ) {
-    let Some(burning) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
+    let Some((burning, speed)) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
         return;
     };
-    let text = burning_text(burning);
+    let text = burning_text(burning, speed.copied().unwrap_or_default());
     for (mut bar, mut tooltip) in &mut bars {
         let wanted = burning.fraction();
         if bar.fraction != wanted {

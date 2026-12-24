@@ -30,7 +30,7 @@ use crate::{
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar},
     inventory::{Inventory, ItemStack},
     light::ChunkLight,
-    machine::{Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, MachineActive, MachineSpeed, MachineStatus, Slots, Tanks},
     player::{Controls, Look, Motion},
     recipe::RecipeProgress,
     replication::{EntityPose, Kind, Pose},
@@ -266,6 +266,10 @@ pub enum ServerMessage {
     MachineContents(MachineContents),
     /// The machine screen closed (the machine went).
     CloseScreen,
+    /// What the machine the player looks at says it's doing
+    /// ([`MachineStatus`]), when it changes: empty for nothing, or no
+    /// machine.
+    LookedAt(MachineStatus),
     /// A replicated entity (`replication`) came into the client's range:
     /// which (its id, for as long as it's in range), what kind, and where.
     Spawn { id: u64, kind: Kind, pose: Pose },
@@ -424,6 +428,7 @@ pub struct MachineContents {
     pub active: Option<MachineActive>,
     pub burning: Option<Burning>,
     pub status: Option<MachineStatus>,
+    pub speed: Option<MachineSpeed>,
 }
 
 /// A message from a mod's scripts on one side to the same mod's on the
@@ -916,6 +921,7 @@ mod tests {
                 state: block("stone"),
                 why: crate::mining::Blocked::Level,
             },
+            ServerMessage::LookedAt(MachineStatus::of("Too dark")),
             ServerMessage::ToolHeat(crate::tool_heat::ToolHeat {
                 item: crate::content::ItemState(3),
                 heat: 0.5,

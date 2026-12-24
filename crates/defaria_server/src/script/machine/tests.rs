@@ -26,7 +26,8 @@ use defaria_core::{
     },
     inventory::ItemStack,
     light::{ChunkLight, Light},
-    machine::{EnergyBuffer, MachineStatus, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, MachineActive, MachineSpeed, MachineStatus, Slots, Tanks},
+    recipe::RecipeProgress,
     script::{ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods, unload_chunk},
     world::{Chunk, ChunkCoord, ChunkMap, Voxels},
@@ -165,6 +166,40 @@ function on_tick(m)
 end
 "#;
 
+const GOVERNOR: &str = r#"
+-- Runs at the speed it's told to in its data, and writes down what it's
+-- told of its speed and of what's around it.
+function on_placed(m)
+    m.data.first = m.speed
+    m.data.changed = m:set_speed(m.data.wanted)
+    m.data.again = m:set_speed(m.data.wanted)
+    m.data.now = m.speed
+end
+
+function on_neighbour_changed(m)
+    local up = m:neighbour("up")
+    m.data.covered = up:covers("down")
+    m.data.other = up:covers("up")
+    m.data.hardness = world.block_def(up.id).stats.hardness or -1
+end
+
+function on_use(m)
+    m.data.refused = not pcall(m.set_speed, m, 10.5)
+        and not pcall(m.set_speed, m, -1)
+        and not pcall(m.set_speed, m, 0 / 0)
+    m.data.still = m.speed
+end
+"#;
+
+const SPEEDLESS: &str = r#"
+-- Runs no recipes and burns no fuel, so it has no speed.
+function on_placed(m)
+    m.data.none = m.speed == nil
+    local ok, error = pcall(m.set_speed, m, 0.5)
+    m.data.error = if ok then "" else tostring(error)
+end
+"#;
+
 const CHARGER: &str = r#"
 -- Only a block hook: it doesn't act over time, so its machine catches up.
 function on_use(m)
@@ -251,9 +286,36 @@ fn mods() -> Vec<ModFiles> {
         "energy: { capacity: 1000, generate: 100 }",
         "used: 0",
     );
+    let governor = |wanted: f64| {
+        machine_file(
+            "governor",
+            &format!(
+                r#"{PORTS}, energy: {{ capacity: 100000, max_in: 1000 }}, slots: {{ input: 1, output: 1 }}, recipes: "smelting""#
+            ),
+            &format!("wanted: {wanted:?}"),
+        )
+    };
+    let boiler = machine_file(
+        "governor",
+        r#"energy: { capacity: 100000 }, slots: { fuel: 1 }, burns: { stat: "fuel", power: 100 }"#,
+        "wanted: 0.25",
+    );
+    let speedless = machine_file("speedless", "slots: { a: 1 }", "");
     let wrecker = machine_file("wrecker", "", "");
     let ghost = machine_file("ghost", "slots: { store: 1 }", "");
     test_mods(&[
+        ("blocks/crawler.json5", &governor(0.25)),
+        ("blocks/ambler.json5", &governor(0.75)),
+        ("blocks/racer.json5", &governor(1.5)),
+        ("blocks/stopped.json5", &governor(0.0)),
+        ("blocks/boiler.json5", &boiler),
+        (
+            "items/kindling.json5",
+            r#"{ name: "Kindling", texture: "fixture:glass", stats: { fuel: 1 } }"#,
+        ),
+        ("scripts/governor.luau", GOVERNOR),
+        ("blocks/speedless.json5", &speedless),
+        ("scripts/speedless.luau", SPEEDLESS),
         ("blocks/wrecker.json5", &wrecker),
         ("scripts/wrecker.luau", WRECKER),
         ("blocks/ghost.json5", &ghost),
@@ -325,6 +387,7 @@ fn app() -> App {
             MachinePlugin,
             EnergyPlugin,
             RecipePlugin,
+            crate::burner::BurnerPlugin,
             ScriptPlugin,
             MachineScriptPlugin,
             crate::catch_up::CatchUpPlugin,
@@ -410,6 +473,15 @@ fn int(app: &App, pos: IVec3, key: &str) -> i64 {
     }
 }
 
+/// A number, whole or not: a whole one is an int once it's Lua's.
+fn number(app: &App, pos: IVec3, key: &str) -> f64 {
+    match data(app, pos).get(key) {
+        Some(Value::Int(n)) => *n as f64,
+        Some(Value::Float(n)) => *n,
+        other => panic!("{key} at {pos} is {other:?}"),
+    }
+}
+
 fn stored(app: &App, pos: IVec3) -> u64 {
     app.world()
         .get::<EnergyBuffer>(entity(app, pos))
@@ -475,6 +547,220 @@ fn a_script_sets_its_machines_status() {
     );
     ticks(&mut app, 12);
     assert_eq!(status(&app), MachineStatus::default());
+}
+
+fn put(app: &mut App, pos: IVec3, group: &str, item: ItemState, count: u32) {
+    let e = entity(app, pos);
+    let mut slots = app.world_mut().get_mut::<Slots>(e).unwrap();
+    let group = slots.group_mut(group).unwrap();
+    assert!(
+        group
+            .insert(content(), ItemStack::new(item, count))
+            .is_none()
+    );
+}
+
+/// Catches the chunk up on `missed` ticks away, with time standing still
+/// so nothing else runs.
+fn catch_up(app: &mut App, missed: u64) {
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        Duration::ZERO,
+    ));
+    app.update();
+    let now = 10_000;
+    app.world_mut()
+        .resource_mut::<defaria_core::day::WorldTime>()
+        .ticks = now;
+    let chunk = app
+        .world()
+        .resource::<ChunkMap>()
+        .get(ChunkCoord(IVec3::ZERO))
+        .unwrap();
+    app.world_mut()
+        .entity_mut(chunk)
+        .insert(crate::streaming::SimulatedUntil(now - missed));
+    for _ in 0..3 {
+        app.update();
+    }
+}
+
+/// Iron ore, which smelts in 80 ticks for 2 kJ.
+fn iron_ore() -> ItemState {
+    let stone = content().item("fixture:stone").unwrap();
+    stone.state(&[("ore", "fixture:iron")]).unwrap()
+}
+
+/// Places a machine at [`OVEN_AT`] with 60 ores and a full buffer.
+fn smelter(app: &mut App, id: &str) {
+    set(app, &[(OVEN_AT, block(id))]);
+    put(app, OVEN_AT, "input", iron_ore(), 60);
+    let e = entity(app, OVEN_AT);
+    app.world_mut().get_mut::<EnergyBuffer>(e).unwrap().stored = 100_000;
+}
+
+const OVEN_AT: IVec3 = IVec3::new(4, 4, 4);
+
+/// A script sets how fast its machine smelts: at a quarter speed it makes
+/// a quarter as many in the same time and uses a quarter of the energy,
+/// so each still takes 2 kJ.
+#[test]
+fn a_script_sets_its_machines_speed() {
+    for (id, speed, made) in [
+        ("test:crawler", 0.25, 1),
+        ("test:ambler", 0.75, 3),
+        ("test:racer", 1.5, 6),
+        ("test:stopped", 0.0, 0),
+    ] {
+        let mut app = app();
+        smelter(&mut app, id);
+        let data = data(&app, OVEN_AT);
+        assert_eq!(number(&app, OVEN_AT, "first"), 1.0, "{id}");
+        assert_eq!(data["changed"], Value::Bool(true), "{id}");
+        assert_eq!(data["again"], Value::Bool(false), "{id}");
+        assert_eq!(number(&app, OVEN_AT, "now"), speed, "{id}");
+        // 320 ticks smelt four at the usual speed.
+        ticks(&mut app, 321);
+        let output = |app: &App| {
+            let slots = app.world().get::<Slots>(entity(app, OVEN_AT)).unwrap();
+            slots.group("output").unwrap().total()
+        };
+        assert_eq!(output(&app), made, "{id}");
+        let used = 100_000 - stored(&app, OVEN_AT);
+        // The next has begun, a tick or two in.
+        assert!(
+            (made * 2000..=made * 2000 + 100).contains(&used),
+            "{id}: {used}"
+        );
+    }
+}
+
+/// A speed outside what's allowed is an error and changes nothing, and so
+/// is any on a machine with nothing to run at it.
+#[test]
+fn a_wrong_speed_is_refused() {
+    let mut app = app();
+    let none = v(8, 4, 4);
+    set(
+        &mut app,
+        &[
+            (OVEN_AT, block("test:crawler")),
+            (none, block("test:speedless")),
+        ],
+    );
+    app.world_mut().write_message(BlockUsed {
+        pos: OVEN_AT,
+        player: None,
+    });
+    app.update();
+    app.update();
+    let governor = data(&app, OVEN_AT);
+    assert_eq!(governor["refused"], Value::Bool(true));
+    assert_eq!(governor["still"], Value::Float(0.25));
+    let speedless = data(&app, none);
+    assert_eq!(speedless["none"], Value::Bool(true));
+    let Value::Text(error) = &speedless["error"] else {
+        panic!("{speedless:?}");
+    };
+    assert!(error.contains("no speed"), "{error}");
+}
+
+/// A burner at a quarter speed makes a quarter of the power for four
+/// times as long: the same energy from its fuel, and lit throughout. One
+/// stopped part way goes dark, keeping what's left of its fuel.
+#[test]
+fn a_slow_burner_gets_as_much_from_its_fuel() {
+    let mut app = app();
+    set(&mut app, &[(OVEN_AT, block("test:boiler"))]);
+    let kindling = content().default_item("test:kindling").unwrap();
+    put(&mut app, OVEN_AT, "fuel", kindling, 2);
+    let e = entity(&app, OVEN_AT);
+    ticks(&mut app, 4);
+    // 100 W for a second at the usual speed: 25 J a second at this one.
+    for second in 1..=4 {
+        ticks(&mut app, 20);
+        let made = stored(&app, OVEN_AT);
+        assert!((25 * second..=25 * second + 5).contains(&made), "{made}");
+        assert!(app.world().get::<MachineActive>(e).unwrap().0);
+    }
+    app.world_mut()
+        .entity_mut(e)
+        .insert(MachineSpeed::of(0.0).unwrap());
+    let (made, left) = (
+        stored(&app, OVEN_AT),
+        *app.world().get::<Burning>(e).unwrap(),
+    );
+    ticks(&mut app, 20);
+    assert!(!app.world().get::<MachineActive>(e).unwrap().0);
+    assert_eq!(stored(&app, OVEN_AT), made);
+    assert_eq!(*app.world().get::<Burning>(e).unwrap(), left);
+    // Both burn out in the end, 100 J each.
+    app.world_mut()
+        .entity_mut(e)
+        .insert(MachineSpeed::of(1.5).unwrap());
+    ticks(&mut app, 60);
+    assert_eq!(stored(&app, OVEN_AT), 200);
+}
+
+/// The speed is saved with the machine, and a machine saved without one
+/// (or whose script is gone) has the usual one (or none).
+#[test]
+fn a_machines_speed_is_saved() {
+    use defaria_core::block_entity::BlockEntityPart;
+    let state = block("test:crawler");
+    let speed = MachineSpeed::of(0.75).unwrap();
+    let saved = speed.save(content());
+    let load = |value: &Value, state| MachineSpeed::load(value, 1, state, content());
+    assert_eq!(load(&saved, state), Some(speed));
+    assert_eq!(MachineSpeed::new(state, content()), Some(default()));
+    assert_eq!(load(&Value::Int(-5), state), Some(default()));
+    assert_eq!(load(&saved, block("fixture:electric_furnace")), None);
+}
+
+/// A slowed machine whose chunk was away makes what it would have at the
+/// speed it was left at.
+#[test]
+fn a_slowed_machine_catches_up_at_its_speed() {
+    for id in ["test:crawler", "test:ambler", "test:racer"] {
+        let result = |app: &App| {
+            let e = entity(app, OVEN_AT);
+            let slots = app.world().get::<Slots>(e).unwrap().clone();
+            let progress = app.world().get::<RecipeProgress>(e).unwrap();
+            (slots, progress.ticks, stored(app, OVEN_AT))
+        };
+        let mut loaded = app();
+        smelter(&mut loaded, id);
+        ticks(&mut loaded, 1000);
+        let mut away = app();
+        smelter(&mut away, id);
+        catch_up(&mut away, 1000);
+        assert_eq!(result(&away), result(&loaded), "{id}");
+    }
+}
+
+/// A block says which of its sides it fills, and a definition has its
+/// stats: glass fills them all, a slab only its bottom, a wire none.
+#[test]
+fn a_script_reads_what_covers_a_side_and_a_blocks_stats() {
+    let mut app = app();
+    let above = OVEN_AT + IVec3::Y;
+    set(&mut app, &[(OVEN_AT, block("test:crawler"))]);
+    for (id, covered, other) in [
+        ("fixture:glass", true, true),
+        ("fixture:slab(fixture:stone)", true, false),
+        ("fixture:wire", false, false),
+        ("air", false, false),
+    ] {
+        set(&mut app, &[(above, block(id))]);
+        let data = data(&app, OVEN_AT);
+        assert_eq!(data["covered"], Value::Bool(covered), "{id}");
+        assert_eq!(data["other"], Value::Bool(other), "{id}");
+        let hardness = content().state(block(id)).stat("hardness").unwrap_or(-1.0);
+        assert_eq!(
+            number(&app, OVEN_AT, "hardness"),
+            f64::from(hardness),
+            "{id}"
+        );
+    }
 }
 
 /// A script is told what a recipe took in the machine that ran it, not
@@ -1015,26 +1301,7 @@ fn scripted_machines_catch_up_only_through_on_catch_up() {
     );
     ticks(&mut app, 3);
     let counted = int(&app, counter, "ticks");
-    // Time stands still while it catches up, so nothing else runs.
-    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-        Duration::ZERO,
-    ));
-    app.update();
-    app.world_mut()
-        .resource_mut::<defaria_core::day::WorldTime>()
-        .ticks = 10_000;
-    let chunk = app
-        .world()
-        .resource::<ChunkMap>()
-        .get(ChunkCoord(IVec3::ZERO))
-        .unwrap();
-    // 90 seconds behind.
-    app.world_mut()
-        .entity_mut(chunk)
-        .insert(crate::streaming::SimulatedUntil(10_000 - 1_800));
-    for _ in 0..3 {
-        app.update();
-    }
+    catch_up(&mut app, 1_800);
     assert_eq!(int(&app, catcher, "calls"), 1);
     assert_eq!(int(&app, catcher, "seconds"), 90);
     assert_eq!(int(&app, counter, "ticks"), counted);

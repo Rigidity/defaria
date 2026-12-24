@@ -1935,7 +1935,9 @@ its `label` (`slots: { scrap: { count: 2, label: "Off cuts" } }`,
 `tanks: { waste: { capacity: 4, label: "Dirty water" } }`), or left out,
 its name with the first letter capitalised and spaces for `_`. Beside the
 machine's name is what its script says it's doing
-([`m:set_status`](scripting.md#machines)). The player's items go into a recipe machine's input
+([`m:set_status`](scripting.md#machines)), which is shown under the
+crosshair of a player looking at it too, for a machine with no screen as
+well. The player's items go into a recipe machine's input
 slot groups (only what one of the recipes it runs takes; see
 [Recipes](#recipes)), or any group of another machine, and come out of
 any slot. Dropped on a slot, they go into that slot's group first (any
