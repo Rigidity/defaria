@@ -116,28 +116,6 @@ pub fn next_share(burns: &Burns, burning: &Burning) -> u64 {
     per_tick(burns.power, u64::from(burning.total - burning.left))
 }
 
-/// Whether a machine burning by `burns` would burn on the next tick:
-/// fuel is burning, or there's fuel to light (if it `wants` energy), and
-/// the buffer has room for the tick's share.
-pub fn would_burn(
-    content: &Content,
-    burns: &Burns,
-    burning: &Burning,
-    slots: &Slots,
-    energy: &EnergyBuffer,
-    wants: bool,
-) -> bool {
-    if burning.is_lit() {
-        return energy.room() >= next_share(burns, burning);
-    }
-    wants
-        && energy.room() >= per_tick(burns.power, 0)
-        && slots.0.get(burns.slots).is_some_and(|group| {
-            (group.slots.iter().flatten())
-                .any(|stack| content.burn_seconds(&burns.stat, stack.item).is_some())
-        })
-}
-
 /// One network tick of a machine burning fuel by `burns`: lights the next
 /// fuel in its fuel slots if none is burning and it `wants` energy and
 /// has room for it, then burns a tick of what's burning, if the buffer
