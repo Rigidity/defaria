@@ -3078,7 +3078,7 @@ energy; while its buffer can't pay, or a generator's has no room, it
 waits where it is, and goes on when it can. When every tick has run, the
 outputs go in, or it waits until they fit, and the next recipe starts
 straight away. The machine is in its `active_state` while it holds a
-recipe, running or waiting for room or fuel. One that takes power
+recipe, running or waiting for room or fuel, unless its script has stopped it (`m:set_speed(0)`). One that takes power
 (`energy.max_in`) leaves it while it waits for that, so a player sees
 which machines have no power: it goes dark half a second after its power
 stops, is lit again half a second after it's back, and with some of the power it needs it stays lit if that's half or
