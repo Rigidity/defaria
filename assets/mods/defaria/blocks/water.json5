@@ -25,6 +25,9 @@
   },
   textures: { all: "water" },
   weight: 1,
+  // What a side of a hot machine in it sheds, as a percentage of its
+  // usual speed (scripts/hot_machine.luau); open air sheds 25.
+  stats: { cooling: 75 },
   category: "natural",
   // What a tank holds (blocks/tank.json5).
   tags: ["tankable"],

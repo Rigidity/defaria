@@ -3,6 +3,7 @@
 // place it; wires join any side (Luma sockets mark the plain ones), and
 // tubes put items in through its top and take them out of its bottom. It
 // glows while it works.
+// Its speed depends on cooling (scripts/hot_machine.luau).
 {
   name: "Electric Furnace",
   properties: {
@@ -32,6 +33,10 @@
   made_of: "iron",
   weight: 4,
   category: "machines",
+  // The percentage of its usual speed that fluid around it takes it to.
+  stats: { top_speed: 150 },
+  block_entity: {},
+  script: "hot_machine",
   machine: {
     facing: "facing",
     ports: [
