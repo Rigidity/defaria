@@ -47,7 +47,7 @@ use defaria_core::{
         saved::{load_stack, save_stack},
     },
     net::ClientMessage,
-    physics::{Body, WorldShapes, collides},
+    physics::{Body, WorldShapes, collides, is_loaded},
     player::{Eyes, Player},
     replication::{Kind, Replicated},
     use_action::{UseAction, UseStep},
@@ -142,7 +142,8 @@ fn item_bundle(item: DroppedItem, at: DVec3, velocity: DVec3) -> impl Bundle {
 
 /// Each step, items fall, slide to a stop on the ground and come to rest
 /// on what's under them. One inside a block (a block placed over it) rises
-/// out of it.
+/// out of it. One reaching into a chunk that isn't loaded, or that would
+/// rise into one, holds still until it is.
 fn fall(
     time: Res<Time>,
     content: Res<Content>,
@@ -155,10 +156,17 @@ fn fall(
     }
     let gravity = GRAVITY * content.gravity();
     for (mut body, mut transform) in &mut items {
-        if collides(body.aabb(), &shapes) {
+        let aabb = body.aabb();
+        if !is_loaded(aabb, &shapes) {
+            continue;
+        }
+        if collides(aabb, &shapes) {
             let at = body.position;
-            body.teleport(DVec3::new(at.x, at.y.floor() + 1.0, at.z));
-            transform.translation = body.position.as_vec3();
+            let up = DVec3::new(at.x, at.y.floor() + 1.0, at.z);
+            if is_loaded(aabb.offset(up - at), &shapes) {
+                body.teleport(up);
+                transform.translation = body.position.as_vec3();
+            }
             continue;
         }
         let mut velocity = body.velocity;

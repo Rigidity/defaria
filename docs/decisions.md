@@ -5123,6 +5123,11 @@ and is picked up only by right clicking it (#460, settled with the
 designer), so walking over items leaves them. It's lit by the block and sky light where it lies, as blocks are, but
 not by dynamic lights (a lamp in a player's hand), and it ignores the
 fog (whose falloff tinted it red).
+It isn't in the way of placing a block, as players are: the block goes
+where it lies, and it comes out on top of that, or of what's stacked on
+it, so filling a tunnel sends what lay in it up through the rock. Putting
+it out at the nearest open side instead would keep it at hand. One
+reaching into a chunk that isn't loaded holds still until it is.
 
 **Shortcut.** Every replicated entity goes in every snapshot, twenty a
 second, moving or not, so a floor of resting items costs bandwidth, and

@@ -11,8 +11,9 @@ use crate::testing::{HOME, move_loader, world_app};
 use defaria_core::{
     content::{ItemState, block, fixture},
     inventory::model::ItemData,
-    testing::temp_folder,
-    world::Voxels,
+    physics::{PhysicsPlugin, STEP},
+    testing::{chunk_app, insert_chunk, temp_folder},
+    world::{ChunkMap, Voxels},
 };
 
 /// The world around [`HOME`] with dropped items, a stone floor at y 44
@@ -487,4 +488,80 @@ fn a_thrown_item_stays_this_side_of_a_wall() {
         panic!("one item: {:?}", items(&mut app))
     };
     assert!(at.z > 5.0, "this side of the wall: {at}");
+}
+
+/// A chunk of air over stone up to y 4.
+fn floor() -> Chunk {
+    let mut chunk = Chunk::default();
+    for x in 0..16 {
+        for y in 0..4 {
+            for z in 0..16 {
+                chunk.put(IVec3::new(x, y, z), block("stone"));
+            }
+        }
+    }
+    chunk
+}
+
+/// Only the chunk at the origin loaded, [`floor`], with items falling a
+/// physics step a frame, and one lamp at `at`.
+fn one_chunk(at: DVec3) -> App {
+    let mut app = chunk_app(fixture().clone(), STEP);
+    app.add_plugins(PhysicsPlugin)
+        .add_systems(FixedUpdate, fall);
+    insert_chunk(&mut app, IVec3::ZERO, floor());
+    drop(&mut app, ItemStack::one(lamp()), at);
+    app
+}
+
+/// One lying across the border of a chunk that isn't loaded stays where
+/// it is, rather than rising as out of a block, and after it loads.
+#[test]
+fn an_item_beside_an_unloaded_chunk_holds_still() {
+    for (at, beside) in [
+        (DVec3::new(15.95, 4.0, 8.5), IVec3::X),
+        (DVec3::new(8.5, 4.0, 0.05), IVec3::NEG_Z),
+    ] {
+        let mut app = one_chunk(at);
+        frames(&mut app, 60);
+        assert_eq!(items(&mut app)[0].0, at, "held beside {beside}");
+        insert_chunk(&mut app, beside, floor());
+        frames(&mut app, 60);
+        let now = items(&mut app)[0].0;
+        assert!(now.distance(at) < 1e-3, "lying there still: {now}");
+    }
+}
+
+/// One in the air there waits for the chunk, then falls.
+#[test]
+fn an_item_in_the_air_waits_for_the_chunk_beside_it() {
+    let at = DVec3::new(15.95, 10.0, 8.5);
+    let mut app = one_chunk(at);
+    frames(&mut app, 30);
+    assert_eq!(items(&mut app)[0].0, at);
+    insert_chunk(&mut app, IVec3::X, floor());
+    frames(&mut app, 60);
+    let now = items(&mut app)[0].0;
+    assert!((now.y - 4.0).abs() < 1e-3, "on the floor: {now}");
+}
+
+/// One in a block at the top of what's loaded isn't put up out of it,
+/// where it would be lost; it comes out once the chunk above loads.
+#[test]
+fn an_item_doesnt_rise_into_an_unloaded_chunk() {
+    let at = DVec3::new(8.5, 15.0, 8.5);
+    let mut app = one_chunk(at);
+    let entity = app
+        .world()
+        .resource::<ChunkMap>()
+        .get(ChunkCoord(IVec3::ZERO));
+    (app.world_mut().get_mut::<Chunk>(entity.unwrap()).unwrap())
+        .put(IVec3::new(8, 15, 8), block("stone"));
+    frames(&mut app, 30);
+    let now = items(&mut app)[0].0;
+    assert!(now.y < 16.0, "still in the loaded chunk: {now}");
+    insert_chunk(&mut app, IVec3::Y, Chunk::default());
+    frames(&mut app, 30);
+    let now = items(&mut app)[0].0;
+    assert!((now.y - 16.0).abs() < 1e-3, "on top of the block: {now}");
 }

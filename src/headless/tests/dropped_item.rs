@@ -146,3 +146,42 @@ fn ctrl_q_throws_the_stack() {
     let counts: Vec<u32> = dropped(&mut app).iter().map(|(_, count)| *count).collect();
     assert_eq!(counts, [had]);
 }
+
+/// A block goes where an item lies, on the server as the client shows it
+/// at once, and the item comes out on top of it.
+#[test]
+fn a_block_is_placed_over_an_item() {
+    let mut app = test_game(Script::parse(SETUP).unwrap());
+    settle(&mut app);
+    // From a block and a half south of the voxel's middle, looking down at
+    // its floor, east of the item in it.
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 2\nhotbar 1 stone\n\
+         drop 8.2 46 5.5 lamp\n\
+         camera 8.8 47.56 7 0 -46\n\
+         wait 20\n\
+         hold MouseRight 1\n\
+         wait 30",
+    );
+    let at = IVec3::new(8, 46, 5);
+    let stone = Some(defaria_core::content::block("stone"));
+    let voxel = |world: &mut World| {
+        world
+            .run_system_cached_with(
+                |In(pos): In<IVec3>, voxels: defaria_core::world::Voxels| voxels.get(pos),
+                at,
+            )
+            .unwrap()
+    };
+    assert_eq!(voxel(server(&mut app)), stone, "placed");
+    assert_eq!(voxel(app.world_mut()), stone, "and shown");
+    let edits = app
+        .world()
+        .resource::<defaria_client::edit_prediction::PredictedEdits>();
+    assert_eq!((edits.pending(), edits.rolled_back), (0, 0));
+    let [(item, 1)] = dropped(&mut app)[..] else {
+        panic!("one lamp lying: {:?}", dropped(&mut app));
+    };
+    assert!((item.y - 47.0).abs() < 1e-3, "on the block: {item}");
+}
