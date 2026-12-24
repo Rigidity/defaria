@@ -155,6 +155,23 @@ works. Wear sent on its own, if inventories get big enough for it to show.
 
 **When to revisit.** After the designer has played it.
 
+## Blocks' own particles are data; the bits every block throws aren't (2026-12-23)
+
+A block or material names the particle effects it's hit and broken with
+(`particles`), and a state one it gives off all the time (`gives_off`).
+A block that names none still throws the engine's bits in its texture's
+colours, whose numbers are in `block_burst`
+(`crates/defaria_client/src/particles.rs`), as are those of the puff a
+block makes as it's placed or mended. A mod can replace the bits for each
+material, but not for every block at once, nor the puff. If one wants to,
+a `particles/` file could say what in the game it's for, as a sound's
+`plays` does.
+
+What a block gives off is worked out by each client, for the blocks near
+its own player (`particles/emitters.rs`), so the server sends nothing and
+players don't see the same puffs. A fluid can't have `gives_off`: it's
+kept apart from a voxel's block, and a sea would be thousands of them.
+
 ## Mining is hits that leave damage, by the tool a block's material names (2026-12-23)
 
 **Context.** #478 asked how mining should feel, and the designer decided

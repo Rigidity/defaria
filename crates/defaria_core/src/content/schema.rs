@@ -146,6 +146,10 @@ pub struct MaterialDef {
     /// What blocks of it sound like, where a block names none of its own.
     #[serde(default)]
     pub sounds: Option<BlockSoundsDef>,
+    /// The particles that come off blocks of it, where a block names none
+    /// of its own.
+    #[serde(default)]
+    pub particles: BlockParticlesDef,
     /// The tool that works it, which blocks made mostly of it need to be
     /// mined. Left out, they break by hand.
     #[serde(default)]
@@ -256,6 +260,42 @@ pub struct BlockSoundsDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "sounds"))]
     pub step: Option<String>,
+}
+
+/// The particle effects (`particles/`) that come off a block. Each left
+/// out is bits coloured by its texture.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockParticlesDef {
+    /// When it's broken, from its middle.
+    #[serde(default, rename = "break")]
+    #[schemars(extend("x-ref" = "particles"))]
+    pub broken: Option<String>,
+    /// Each hit that damages it, off the face that's hit.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "particles"))]
+    pub hit: Option<String>,
+}
+
+/// Particles that come off a block for as long as it's there: a chimney's
+/// smoke.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GivesOffDef {
+    /// The particle effect (`particles/`).
+    #[schemars(extend("x-ref" = "particles"))]
+    pub particles: String,
+    /// Seconds between one burst of it and the next, 0.05 to 60.
+    pub every: f32,
+    /// Where it comes off, in blocks from the block's low corner, as in a
+    /// model, each -1 to 2. It turns with the block's `rotate`. Default
+    /// the middle.
+    #[serde(default = "middle")]
+    pub at: [f32; 3],
+}
+
+fn middle() -> [f32; 3] {
+    [0.5; 3]
 }
 
 /// What an item sounds like, instead of what plays for every item (a
@@ -758,6 +798,14 @@ pub struct BlockDef {
     /// its material properties' with one).
     #[serde(default)]
     pub sounds: Option<BlockSoundsDef>,
+    /// The particles that come off it hit and broken. What it leaves out
+    /// is its materials', as with `sounds`.
+    #[serde(default)]
+    pub particles: BlockParticlesDef,
+    /// Particles it gives off all the time, seen near it. Set it in a
+    /// variant for only some of its states. Not for a fluid.
+    #[serde(default)]
+    pub gives_off: Option<GivesOffDef>,
     /// Groups it's in, which shapes (and anything else naming blocks by
     /// `#tag`) pick blocks by. Names aren't qualified with the mod, so
     /// another mod's shapes reach it.
@@ -1630,6 +1678,9 @@ pub struct ParticlesDef {
     /// How many particles each burst makes, 1 to 64.
     pub count: usize,
     /// Their colours, as `#rrggbb`: each particle takes one at random.
+    /// Left out, they're picked from the texture of the block they come
+    /// off, or white if it's no block they come off.
+    #[serde(default)]
     pub colors: Vec<String>,
     /// How far from the middle they start, each way, in blocks.
     #[serde(default)]
@@ -3452,6 +3503,9 @@ pub struct VariantDef {
     /// How the variant's faces are drawn, replacing the block's.
     #[serde(default)]
     pub render: Option<Render>,
+    /// Particles it gives off all the time, replacing the block's.
+    #[serde(default)]
+    pub gives_off: Option<GivesOffDef>,
 }
 
 /// A model a block state adds to its own, where `when` matches.

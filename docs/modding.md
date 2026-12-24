@@ -191,6 +191,10 @@ log, and a mod adding a wood gets its logs, planks and tool handles too.
   tool: { kind: "axe" },
   // Other named numbers, for blocks and items to read.
   stats: { throughput: 0.5, max_temperature: 570 },
+  // Optional: what blocks of it sound like and break into, where they
+  // don't say (see "Sounds" and "Particles it breaks into" under Blocks).
+  sounds: { all: "wood" },
+  particles: { break: "splinters" },
 }
 ```
 
@@ -1215,7 +1219,8 @@ sees that from the state itself; there's nothing to declare. A state is a
   or the same split along X or Z;
 - its model `occludes` the side of the voxel that half is against;
 - the crosshair picks it by that same box (no smaller `target`);
-- it's drawn `opaque`, and gives off no `light`;
+- it's drawn `opaque`, and gives off no `light` or
+  [particles](#particles-it-gives-off);
 - and it's a plain block: not a fluid, a conduit or a machine, not
   `replaceable`, and with no `block_entity`, `script`, connections,
   `support` or [parts drawn by their neighbours](#parts-drawn-by-their-neighbours).
@@ -1598,6 +1603,47 @@ wood sounds like the wood. A block with neither is silent. Everyone in
 range hears what happens to a block, whoever did it, from where it
 happened; each player's footsteps sound like what they walk on, every
 1.8 blocks, and not while they fly.
+
+### Particles it breaks into
+
+`particles` names the [particle effects](#particles) that come off a
+block when it's broken, and off the face that's hit with each hit that
+damages it:
+
+```json5
+// blocks/mushroom.json5: a cloud of spores, and bits of it when hit.
+particles: { break: "spores" },
+```
+
+A material can have `particles` too, which a block takes what it leaves
+out from as it does `sounds`. A block with neither throws bits coloured by
+its texture; so does an effect without `colors`, in its own way. An
+effect with a `spread` of 0 comes from the middle of the block or face,
+and one of about 0.5 from all of it.
+
+### Particles it gives off
+
+`gives_off` is a [particle effect](#particles) that comes off a block
+over and over, for as long as it's there, such as smoke. A variant's
+replaces the block's, so only some states need give any off:
+
+```json5
+// blocks/combustion_generator.json5: smoke from its top while it burns.
+variants: [
+  { when: { lit: "true" }, gives_off: { particles: "smoke", every: 0.3, at: [0.5, 1.05, 0.5] } },
+],
+```
+
+- **`every`**: seconds between one burst and the next, 0.05 to 60. Blocks
+  beside each other take turns.
+- **`at`**: where the middle of each burst is, in blocks from the
+  block's low corner as in its model, each -1 to 2. It turns with the
+  block's `rotate`. The default is the block's middle, `[0.5, 0.5, 0.5]`:
+  inside a full block, where they're hidden until they fly out.
+
+It's only for show, so each player sees their own: only the 64 nearest
+blocks within 32 blocks of a player give any off, and fewer while there
+are already many particles about. A fluid can't have `gives_off`.
 
 ### The block's item
 
@@ -2856,7 +2902,9 @@ shows, a puff each time, where the two met. It's only for show: what
 
 `particles/<name>.json5`: a burst of particles, which other files name
 to show something happening (a reaction's `particles`, a tool
-[overheating](#tools-that-heat-up)) and scripts show
+[overheating](#tools-that-heat-up), a block
+[breaking](#particles-it-breaks-into) or [burning](#particles-it-gives-off))
+and scripts show
 with [`world.show_particles`](scripting.md#the-world). Each particle is
 a small square of one of the colours that faces the camera, flies out
 from where the burst is, falls (or rises) and shrinks away at the end of
@@ -2866,7 +2914,7 @@ its life. Players see a burst when it happens in their range.
 // particles/steam.json5
 {
   count: 10,                          // particles a burst, 1 to 64
-  colors: ["#f2f2f4", "#d9dce0"],     // each takes one, at random
+  colors: ["#f2f2f4", "#d9dce0"],     // each takes one, at random (see below)
   spread: 0.35,   // how far from the middle they start, each way, in blocks
   speed: 0.4,     // how fast they fly outward, at most, in blocks a second
   lift: 1.2,      // how fast they rise to start with
@@ -2876,7 +2924,10 @@ its life. Players see a burst when it happens in their range.
 }
 ```
 
-`spread`, `speed`, `lift` and `gravity` are 0 if left out.
+`spread`, `speed`, `lift` and `gravity` are 0 if left out. Without
+`colors`, they're picked from the texture of the block they come off (its
+`particles` or `gives_off`), so one effect does for many blocks; anywhere
+else they're white.
 
 ## Sounds
 

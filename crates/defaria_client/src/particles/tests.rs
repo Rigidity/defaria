@@ -7,7 +7,7 @@ use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
 
 use super::*;
 use defaria_core::{
-    content::{block, fixture},
+    content::{block, block_with, fixture},
     testing::{chunk_app, insert_chunk},
 };
 
@@ -223,4 +223,67 @@ fn a_mods_effect_shows_as_its_file_says() {
     let before = particles(&mut app).len();
     app.update();
     assert!(particles(&mut app).len() <= before, "nothing new");
+}
+
+/// A block with `particles` breaks into its own effect rather than bits,
+/// in the block's colours where the effect has none, and one hit throws
+/// it off the face toward the player.
+#[test]
+fn blocks_break_into_the_effects_they_name() {
+    let content = fixture();
+    let shards = content
+        .particle_effect("fixture:shards")
+        .map(|effect| &content.particles[effect as usize])
+        .unwrap();
+    let glass = block_with("stained_glass", &[("color", "fixture:white_glass")]);
+    // Every tile of one colour.
+    let tiles = vec![[10, 20, 30, 255].repeat(16 * 16); content.textures.len()];
+    let pos = IVec3::new(4, 16, 4);
+    let middle = Vec3::new(4.5, 16.5, 4.5);
+    let mut dice = Dice::default();
+    let mut burst = |state, kind| {
+        let effect = BlockEffect { pos, state, kind };
+        block_burst(content, &tiles, &effect, middle + Vec3::X * 3.0, &mut dice)
+    };
+    let broken = burst(glass, BlockEffectKind::Broken).unwrap();
+    assert_eq!((broken.count, broken.speed), (shards.count, shards.speed));
+    assert_eq!(
+        (broken.at, broken.spread),
+        (middle, Vec3::splat(shards.spread))
+    );
+    assert_eq!(broken.colors, vec![Color::srgb_u8(10, 20, 30); 8]);
+    let hit = burst(glass, BlockEffectKind::Hit).unwrap();
+    assert_eq!(hit.count, shards.count);
+    assert_eq!(hit.at, middle + Vec3::X * 0.56);
+    assert_eq!(hit.spread, Vec3::new(0.0, shards.spread, shards.spread));
+    // Placing it still puffs, and a hit that does nothing shows nothing.
+    assert!(burst(glass, BlockEffectKind::Placed).unwrap().ring > 0.0);
+    assert_eq!(burst(glass, BlockEffectKind::Blocked), None);
+    // A mushroom's own colours, and bits of it when it's hit.
+    let mushroom = block("mushroom");
+    let spores = burst(mushroom, BlockEffectKind::Broken).unwrap();
+    assert_ne!(spores.colors, vec![Color::srgb_u8(10, 20, 30); 8]);
+    assert_eq!(burst(mushroom, BlockEffectKind::Hit).unwrap().count, 6);
+}
+
+/// Particles that have gone don't count toward the most, so those that
+/// last aren't pushed out by many that came and went.
+#[test]
+fn ones_that_have_gone_leave_room() {
+    let mut app = app();
+    let at = Vec3::new(4.5, 24.5, 4.5);
+    let lasting = Burst {
+        life: 10.0,
+        gravity: 0.0,
+        ..burst(at, 10)
+    };
+    app.world_mut().write_message(lasting);
+    app.update();
+    for _ in 0..4 {
+        app.world_mut().write_message(burst(at, MAX_PARTICLES / 2));
+        for _ in 0..40 {
+            app.update();
+        }
+    }
+    assert_eq!(particles(&mut app).len(), 10);
 }

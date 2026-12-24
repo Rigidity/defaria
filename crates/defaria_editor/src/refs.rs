@@ -659,6 +659,19 @@ mod tests {
             paths(drill, "particles/frost.json5"),
             [".tool.heat.look.vents.particles"]
         );
+        // What comes off blocks, their states and their materials.
+        assert_eq!(
+            paths("blocks/mushroom.json5", "particles/spores.json5"),
+            [".particles.break"]
+        );
+        assert_eq!(
+            paths("blocks/combustion_generator.json5", "particles/smoke.json5"),
+            [".variants[0].gives_off.particles"]
+        );
+        assert_eq!(
+            paths("materials/white_glass.json5", "particles/shards.json5"),
+            [".particles.break", ".particles.hit"]
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -1,0 +1,12 @@
+// Smoke that drifts up: off a generator as it burns
+// (`blocks/combustion_generator.json5`).
+{
+  count: 2,
+  colors: ["#5a5a5e", "#77777c", "#3e3e42"],
+  spread: 0.2,
+  speed: 0.15,
+  lift: 0.9,
+  gravity: -0.3,
+  life: 1.8,
+  size: 0.22,
+}

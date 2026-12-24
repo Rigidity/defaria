@@ -928,7 +928,10 @@ relative path.
   `defaria_core::effect::BlockEffect` where mining and placing happen
   and sends it to the clients that have the chunk
   (`ServerMessage::BlockEffect`), and bits coloured by the block's
-  texture fly off, and chips on each hit.
+  texture fly off, and chips on each hit, or the effects its `particles`
+  name (`content::BlockParticles`). `particles/emitters.rs` finds the
+  blocks near the player with `gives_off`, and has the nearest give their
+  particles off.
   `crates/defaria_client/src/lighting.rs` colours what isn't a chunk by
   the light where it is, as the chunk shader does.
 - What's around the local player, for `when`s (the sky light, the time,

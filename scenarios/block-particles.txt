@@ -1,0 +1,33 @@
+# Particles blocks name: generators smoke from their tops while they burn
+# (`gives_off`, in the lit state alone; the middle one's out), white glass
+# shatters into shards of its own colour and a mushroom into spores
+# (`particles`), where other blocks throw the engine's bits
+# (`particles.txt`).
+# Run: cargo headless scenarios/block-particles.txt
+mods test-mods
+camera 8.5 47.56 13.5 0 -5
+settle
+time set noon
+fill 0 45 0 16 45 16 stone
+fill 0 46 0 16 54 16 air
+fill 4 46 7 4 46 7 combustion_generator[lit=true,facing=south]
+fill 8 46 6 8 46 6 combustion_generator[facing=south]
+fill 12 46 7 12 46 7 combustion_generator[lit=true,facing=south]
+wait 120
+screenshot target/scenarios/block-particles/0-smoke.png
+wait 1
+fill 4 46 7 12 46 7 air
+fill 8 46 6 8 46 6 air
+fill 8 47 11 8 47 11 stained_glass[color=white_glass]
+wait 150
+hold MouseLeft 1      # lock the cursor; creative breaks it at once
+wait 2
+screenshot target/scenarios/block-particles/1-shards.png
+wait 60
+fill 8 46 11 8 46 11 mushroom
+camera 8.5 47.56 13.5 0 -30
+wait 2
+hold MouseLeft 1
+wait 8
+screenshot target/scenarios/block-particles/2-spores.png
+wait 1

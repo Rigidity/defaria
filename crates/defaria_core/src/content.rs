@@ -91,7 +91,7 @@ pub use machine::{
 pub use next::vines;
 pub use next::{Around, NextPart, NextRule, Target};
 use palette::Palette;
-pub use particles::{ParticleEffect, Puffs};
+pub use particles::{BlockParticles, GivesOff, ParticleEffect, Puffs};
 pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Features, Ground, Grow, Knot,
@@ -452,6 +452,8 @@ pub struct Material {
     pub stats: BTreeMap<String, f32>,
     /// What blocks of it sound like.
     pub sounds: BlockSounds,
+    /// The particles that come off blocks of it.
+    pub particles: BlockParticles,
     /// The tool blocks made of it need, if any.
     pub tool: Option<BlockTool>,
 }
@@ -842,6 +844,10 @@ pub struct State {
     /// What it sounds like: its block's `sounds`, and its materials' for
     /// what that leaves out.
     pub sounds: BlockSounds,
+    /// The particles that come off it hit and broken, likewise.
+    pub particles: BlockParticles,
+    /// The particles it gives off all the time, if any.
+    pub gives_off: Option<GivesOff>,
     /// The side it rests on, if its block has a `support` (see
     /// [`Content::support_side`]).
     pub rests_on: Option<Direction>,

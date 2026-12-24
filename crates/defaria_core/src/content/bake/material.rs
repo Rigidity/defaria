@@ -62,6 +62,7 @@ pub(super) fn material(def: &Def<MaterialDef>) -> Result<Material, String> {
         weight: material.weight,
         stats: material.stats.clone(),
         sounds: Default::default(),
+        particles: Default::default(),
         tool: (material.tool.as_ref())
             .map(|tool| needed_tool(&tool.kind, tool.level))
             .transpose()?,

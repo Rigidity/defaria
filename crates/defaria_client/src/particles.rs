@@ -10,14 +10,19 @@
 //! This module also turns what the server shows (`defaria_core::effect`)
 //! into bursts: a mod's particle effect (`particles/`, such as a
 //! reaction's steam) as its file says, and of blocks: bits of the block, coloured by its
-//! texture ([`block_colors`]), fly off when one is hit or broken, and
-//! a puff of them when one is placed or mended.
+//! texture ([`block_colors`]), or the effect its `particles` name, fly off
+//! when one is hit or broken, and a puff of bits when one is placed or
+//! mended. [`emitters`] has blocks that give off particles all the time do so.
+
+pub mod emitters;
 
 use std::collections::VecDeque;
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use crate::{lighting::lit_color, net::FromServer, session::GameState, voxel_material::BlockTiles};
+use emitters::Emitters;
+
 use defaria_core::{
     content::{BlockState, Content, ParticleEffect},
     effect::{BlockEffect, BlockEffectKind},
@@ -41,11 +46,13 @@ impl Plugin for ParticlePlugin {
             .add_message::<Burst>()
             .init_resource::<ParticleLooks>()
             .init_resource::<Alive>()
-            .add_systems(OnExit(GameState::Playing), forget)
+            .init_resource::<Emitters>()
+            .add_systems(OnExit(GameState::Playing), (forget, emitters::forget))
             .add_systems(
                 Update,
                 (
                     show_block_effects,
+                    (emitters::find, emitters::choose, emitters::give_off).chain(),
                     spawn_bursts,
                     (move_particles, face_the_camera).chain(),
                 )
@@ -214,8 +221,26 @@ pub fn effect_burst(effect: &ParticleEffect, at: Vec3) -> Burst {
     }
 }
 
+/// As [`effect_burst`], of an effect that comes off a block of `state`: in
+/// its texture's colours, if the effect has none of its own.
+fn block_effect_burst(
+    content: &Content,
+    tiles: &[Vec<u8>],
+    effect: &ParticleEffect,
+    state: BlockState,
+    at: Vec3,
+    rng: &mut Dice,
+) -> Burst {
+    let mut burst = effect_burst(effect, at);
+    if burst.colors.is_empty() {
+        burst.colors = block_colors(content, tiles, state, 8, rng);
+    }
+    burst
+}
+
 /// The burst a block effect makes, if it makes one, seen from `eye`: a hit
-/// that does nothing makes none.
+/// that does nothing makes none. One broken, or hit, is as the block's
+/// `particles` say, or bits of it.
 fn block_burst(
     content: &Content,
     tiles: &[Vec<u8>],
@@ -224,16 +249,32 @@ fn block_burst(
     rng: &mut Dice,
 ) -> Option<Burst> {
     let middle = effect.pos.as_vec3() + Vec3::splat(0.5);
+    let own = content.state(effect.state).particles;
+    let own = match effect.kind {
+        BlockEffectKind::Hit => own.hit,
+        BlockEffectKind::Broken => own.broken,
+        _ => None,
+    };
+    let own = own.and_then(|own| content.particles.get(own as usize));
+    // The face of the block toward the eye, and across it.
+    let toward = eye - middle;
+    let axis = toward.abs().max_position();
+    let mut face = Vec3::ZERO;
+    face[axis] = toward[axis].signum();
+    if let Some(own) = own {
+        let mut burst = block_effect_burst(content, tiles, own, effect.state, middle, rng);
+        if effect.kind == BlockEffectKind::Hit {
+            burst.at += face * 0.56;
+            burst.spread[axis] = 0.0;
+        }
+        return Some(burst);
+    }
     let mut colors = || block_colors(content, tiles, effect.state, 8, rng);
     Some(match effect.kind {
         BlockEffectKind::Blocked => return None,
         BlockEffectKind::Hit => {
             // Chips, just off the face of the block toward the eye, across
             // it.
-            let toward = eye - middle;
-            let axis = toward.abs().max_position();
-            let mut face = Vec3::ZERO;
-            face[axis] = toward[axis].signum();
             let mut spread = Vec3::splat(0.4);
             spread[axis] = 0.0;
             Burst {
@@ -292,8 +333,13 @@ fn spawn_bursts(
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
     blocks: Query<&Chunk>,
+    particles: Query<(), With<Particle>>,
     mut rng: Local<Dice>,
 ) {
+    // Those that have gone don't count toward the most.
+    if !bursts.is_empty() {
+        alive.0.retain(|&particle| particles.contains(particle));
+    }
     let rng = &mut *rng;
     let (mut meshes, mut materials) = (meshes, materials);
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
