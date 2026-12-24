@@ -114,11 +114,10 @@ fn survival_needs_the_item_to_place() {
     }
     let first_slot = |app: &mut App| {
         let mut slots = app.world_mut().query::<(&HotbarSlot, &ItemSlot)>();
-        *slots
-            .iter(app.world())
+        let (_, slot) = (slots.iter(app.world()))
             .find(|(slot, _)| slot.0 == 0)
-            .unwrap()
-            .1
+            .unwrap();
+        slot.clone()
     };
     run_more(&mut app, "wait 2");
     assert!(!first_slot(&mut app).dimmed);

@@ -66,7 +66,8 @@ fn send_warnings(
             for text in warnings.waiting.remove(id).unwrap_or_default() {
                 connection.send(refusal(text));
             }
-            &warnings.regions[..]
+            // The rest they hear of with everyone.
+            &warnings.regions[..warnings.told]
         } else if due {
             untold
         } else {

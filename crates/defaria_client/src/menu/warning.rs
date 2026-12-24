@@ -78,13 +78,10 @@ pub(super) fn mod_errors_page(
             if let Some(more @ 1..) = errors.len().checked_sub(ERRORS_SHOWN) {
                 panel.spawn(wrapped(theme, format!("And {more} more.")));
             }
-            panel.spawn((
-                wrapped(
-                    theme,
-                    "Blocks and items these define are missing until they load. The world \
-                     keeps them, but a block you build over while it's missing is gone.",
-                ),
-                TextColor(theme.text),
+            panel.spawn(wrapped(
+                theme,
+                "Blocks and items these define are missing until they load. The world keeps \
+                 them, but a block you build over while it's missing is gone.",
             ));
             panel.spawn((MenuError, wrapped(theme, "")));
             // Back first, where the cursor is likely to be after clicking a

@@ -854,7 +854,10 @@ mod tests {
                 unreachable!()
             };
             assert_eq!(fields.len(), if grown_at.is_some() { 7 } else { 6 });
-            assert_eq!(load_tree(saved, &chunk).unwrap().stem, stem);
+            assert_eq!(
+                load_tree(saved, &chunk, &HashMap::new()).unwrap().stem,
+                stem
+            );
             assert_eq!(chunk.trees.len(), 1);
         }
     }

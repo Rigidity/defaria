@@ -210,6 +210,7 @@ pub fn count_text(count: u32) -> String {
 
 /// An item slot, ready to spawn.
 pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
+    let (item, count) = (slot.item, slot.count);
     (
         slot,
         Node {
@@ -225,7 +226,7 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
         children![
             (
                 SlotIcon,
-                ItemIcon(slot.item),
+                ItemIcon(item),
                 // Picking finds the slot itself.
                 Pickable::IGNORE,
                 Node {
@@ -236,7 +237,7 @@ pub fn item_slot(theme: &UiTheme, slot: ItemSlot) -> impl Bundle {
             ),
             (
                 SlotCount,
-                Text::new(count_text(slot.count)),
+                Text::new(count_text(count)),
                 theme.text_font(),
                 TextColor(theme.text),
                 TextShadow {
@@ -617,6 +618,7 @@ mod tests {
 
 #[cfg(test)]
 mod gauge_tests {
+    use super::super::icon::{IconPlugin, ItemIcons};
     use super::*;
     use defaria_core::{
         block_entity::Value,

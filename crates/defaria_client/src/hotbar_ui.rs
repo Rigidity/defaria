@@ -281,6 +281,7 @@ fn show_hotbar(
             selected: index == active.0,
             dimmed: item.is_some() && count == 0 && !creative,
             faded: false,
+            missing: None,
             fluid: item.and_then(|item| hotbar_fluid(&content, &inventory, item)),
             // The copy in hand's.
             durability: in_hand
@@ -477,7 +478,7 @@ mod tests {
         let shown: Vec<_> = slots
             .iter(app.world())
             .filter(|(slot, _)| [0, 1, 4, 7].contains(&slot.0))
-            .map(|(slot, item)| (slot.0, *item))
+            .map(|(slot, item)| (slot.0, item.clone()))
             .collect();
         assert!(shown.contains(&(
             4,
@@ -487,6 +488,7 @@ mod tests {
                 selected: true,
                 dimmed: false,
                 faded: false,
+                missing: None,
                 fluid: None,
                 durability: None,
                 number: None,
@@ -501,6 +503,7 @@ mod tests {
                 selected: false,
                 dimmed: false,
                 faded: false,
+                missing: None,
                 fluid: None,
                 durability: None,
                 number: None,
@@ -517,6 +520,7 @@ mod tests {
                 selected: false,
                 dimmed: true,
                 faded: false,
+                missing: None,
                 fluid: None,
                 durability: None,
                 number: None,

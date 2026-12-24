@@ -72,10 +72,12 @@ fn game(folder: &Path, script: Script) -> App {
     app
 }
 
-/// Exits the game, which saves the world.
+/// Leaves the world, which saves it, and the game.
 fn exit(mut app: App) {
-    app.world_mut().write_message(AppExit::Success);
+    let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
+    next.set(GameState::Menu);
     app.update();
+    assert!(!app.world().contains_non_send::<IntegratedServer>());
 }
 
 fn planet_of_player(app: &mut App) -> String {
@@ -172,10 +174,11 @@ fn a_headless_run_of_a_world_that_cant_be_opened_fails() {
     let mut app = test_game(Script::parse("wait 1").unwrap());
     app.insert_resource(WorldFolder(folder.clone()))
         .insert_resource(ExitOnRefusal);
-    for _ in 0..10 {
+    let exit = (0..10).find_map(|_| {
         app.update();
-    }
-    assert!(app.should_exit().is_some_and(|exit| exit.is_error()));
+        app.should_exit()
+    });
+    assert!(exit.is_some_and(|exit| exit.is_error()));
     assert_eq!(contents(&folder), before);
 }
 
@@ -214,7 +217,7 @@ fn a_planet_that_cant_be_opened_keeps_the_player_where_they_are() {
     std::fs::write(&file, "{ format: 99 }").unwrap();
     let before = contents(&planet);
 
-    run_more(&mut app, &format!("planet {MASSES}\nwait 10"));
+    run_more(&mut app, &format!("wait 1\nplanet {MASSES}\nwait 10"));
     assert_eq!(planet_of_player(&mut app), HOME);
     let world = server(&mut app);
     assert_eq!(world.query::<&Connection>().iter(world).count(), 1);
@@ -229,7 +232,10 @@ fn a_planet_that_cant_be_opened_keeps_the_player_where_they_are() {
     assert_eq!(contents(&planet), before);
 
     std::fs::write(&file, good).unwrap();
-    run_more(&mut app, &format!("planet {MASSES}\nwait 5\nsettle"));
+    run_more(
+        &mut app,
+        &format!("wait 1\nplanet {MASSES}\nwait 5\nsettle"),
+    );
     assert_eq!(planet_of_player(&mut app), MASSES);
 }
 
@@ -239,7 +245,10 @@ fn a_planet_that_cant_be_opened_keeps_the_player_where_they_are() {
 fn a_player_on_a_planet_that_cant_be_opened_is_told() {
     let folder = temp_folder("refused-join");
     let mut app = game(&folder, Script::parse("wait 1").unwrap());
-    run_more(&mut app, &format!("planet {MASSES}\nwait 5\nsettle"));
+    run_more(
+        &mut app,
+        &format!("wait 1\nplanet {MASSES}\nwait 5\nsettle"),
+    );
     exit(app);
     std::fs::write(planet_folder(&folder, MASSES).join("planet.json5"), "").unwrap();
 
@@ -318,7 +327,7 @@ fn a_session_without_a_mod_loses_nothing_of_its() {
     };
     let in_crate = |app: &mut App| {
         server(app)
-            .run_system_once(move |blocks: BlockEntities, slots: Query<&Slots>| {
+            .run_system_once(move |blocks: Res<BlockEntities>, slots: Query<&Slots>| {
                 let entity = blocks.get(crate_at).expect("the crate");
                 let stack = slots.get(entity).unwrap().0[0].slots[0].clone().unwrap();
                 (stack.item, stack.count)
