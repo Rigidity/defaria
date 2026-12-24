@@ -141,6 +141,30 @@ export type Hit = {
 	block: OldState,
 }
 
+-- A tree a player is about to fell, before it comes down.
+export type FelledTree = {
+	-- The feature it grew from: "defaria:oak".
+	id: string,
+	-- Where it grew: the voxel above the ground.
+	root: vector,
+	-- The log hit.
+	block: Block,
+	-- The logs coming down, the one hit first.
+	logs: { Block },
+	item: Item?,
+	-- How many uses of its durability it costs the tool.
+	wear: number,
+	drops: "player" | "world" | "none",
+}
+
+-- What a hook changes of it: what's left out stays.
+export type Felling = {
+	-- Which of the tree's `logs` come down.
+	logs: { Block | vector }?,
+	wear: number?,
+	drops: ("player" | "world" | "none")?,
+}
+
 -- A player, as hooks are handed them.
 declare class Player
 	id: string?
@@ -303,6 +327,8 @@ export type on_neighbour_changed = (block: Block, face: Face) -> ()
 export type on_hit = (block: Block | Item, player: Player, hit: Hit, at: Block?) -> (number | boolean)?
 export type on_random_tick = (block: Block) -> ()
 export type on_scheduled = (block: Block) -> ()
+-- A tree's:
+export type on_fell = (tree: FelledTree, player: Player) -> (Felling | boolean)?
 -- Machines':
 export type on_tick = (m: Machine, dt: number) -> ()
 export type on_recipe_finished = (m: Machine, recipe: Recipe) -> ()
@@ -319,6 +345,7 @@ export type on_tool_broke = (player: Player, item: Item) -> ()
 export type on_item_eaten = (player: Player, item: Item) -> ()
 export type on_block_mined = (block: Block, player: Player, old: OldState) -> ()
 export type on_block_hit = (block: Block, player: Player, hit: Hit) -> (number | boolean)?
+export type on_tree_fell = (tree: FelledTree, player: Player) -> (Felling | boolean)?
 export type on_chat = (player: Player, text: string) -> boolean?
 export type on_quest_done = (player: Player, quest: string) -> ()
 export type on_clue_found = (player: Player, clue: string) -> ()

@@ -188,6 +188,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             commands,
             players,
             origin,
+            also: Vec::new(),
             tables: Vec::new(),
             generate: 0,
             features: 0,
@@ -229,6 +230,13 @@ impl<'w, 's> ScriptWorld<'w, 's> {
 pub struct WorldCall<'a, 'w, 's>(RefCell<Call<'a, 'w, 's>>);
 
 impl WorldCall<'_, '_, '_> {
+    /// Lets the call change the blocks at `also` too, however far from
+    /// its origin: the logs of a tree being felled.
+    pub fn reaching(self, also: Vec<IVec3>) -> Self {
+        self.0.borrow_mut().also = also;
+        self
+    }
+
     /// Lets the machine at the call's origin make up to `energy` with
     /// `m.energy:generate(n)` during the call: its definition's
     /// `max_generate` share of a network tick, for `on_tick`. Without it,
@@ -333,6 +341,8 @@ pub(super) struct Call<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     players: &'a mut ScriptPlayers<'w, 's>,
     pub(super) origin: Option<IVec3>,
+    /// More blocks it may change, wherever they are.
+    also: Vec<IVec3>,
     /// The tables handed out to keep (blocks' `data`, `storage`,
     /// `player.data`), to save when the hook returns.
     tables: Vec<(Kept, Table)>,
@@ -644,11 +654,13 @@ impl Call<'_, '_, '_> {
     }
 
     /// Counts another `world.drop` or `block:destroy`, or fails if the
-    /// call has made [`MAX_DROPS`].
+    /// call has made [`MAX_DROPS`], and one for each block it may change
+    /// besides those near it (a tree's logs).
     fn count_drop(&mut self) -> mlua::Result<()> {
-        if self.drops >= MAX_DROPS {
+        let most = MAX_DROPS + self.also.len() as u32;
+        if self.drops >= most {
             return Err(mlua::Error::runtime(format!(
-                "`world.drop` and `block:destroy` run at most {MAX_DROPS} times a call"
+                "`world.drop` and `block:destroy` run at most {most} times a call"
             )));
         }
         self.drops += 1;
@@ -755,8 +767,11 @@ impl Call<'_, '_, '_> {
     }
 
     /// Whether the call may change the block at `pos`: within one step of
-    /// its origin.
+    /// its origin, or one it was let change.
     fn check_writable(&self, pos: IVec3) -> mlua::Result<()> {
+        if self.also.contains(&pos) {
+            return Ok(());
+        }
         check_writable(self.origin, pos)
     }
 

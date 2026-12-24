@@ -6,7 +6,7 @@ something *does*. They're written in [Luau](https://luau.org), a fast,
 sandboxed dialect of Lua 5.1 with optional types (why Luau: see
 `docs/decisions.md`).
 
-Blocks and items name a script with `script` (see
+Blocks, items and trees name a script with `script` (see
 [modding.md](modding.md#scripts)), and its hooks run as things happen to
 them. A machine is a block, so it names its script the same way, and has
 hooks and an API of its own besides ([Machines](#machines)).
@@ -200,6 +200,66 @@ creative players, whose hits break anything, nor for a block that's
 `mineable: false`, such as a gravestone, which nobody mines. A script that both a block and an item name defines one
 `on_hit`: only the item's call has a fourth argument, the block.
 
+### Felling trees
+
+A tree whose feature has [`felling`](modding.md#chopping-trees) comes down
+whole. The hit that finishes it asks scripts what happens, before anything
+of the tree changes:
+
+| Hook | Whose |
+|---|---|
+| `on_fell(tree, player)` | The tree's script (`script` in its feature's file). |
+| `on_tree_fell(tree, player)` | Each mod's main script, for every tree. |
+
+`tree` is what's about to happen:
+
+| | |
+|---|---|
+| `tree.id` | The feature it grew from: `"defaria:oak"`. |
+| `tree.root` | Where it grew, a `vector`: the voxel above the ground. |
+| `tree.block` | The log hit, a block handle. |
+| `tree.logs` | The logs coming down, a list of block handles, the one hit first. |
+| `tree.item` | The item in hand, `{ id, name, state }`. |
+| `tree.wear` | How many uses of its [durability](modding.md#items) it costs the tool. |
+| `tree.drops` | Where the logs go: `"player"`, to them, and by the log what doesn't fit. |
+
+Return nothing to let it fall so, `false` to keep it up, or a table to
+change any of three things:
+
+- `logs`: which of `tree.logs` come down, a list of them (or of their
+  positions). The rest stand.
+- `wear`: how many uses it costs the tool instead.
+- `drops`: `"player"`, `"world"` (each log's drops lie where it was) or
+  `"none"`. What rested on the logs (a torch) is the player's either way.
+
+```lua
+-- scripts/great_oak.luau: it leaves a stump, and its logs where they fell.
+function on_fell(tree, player)
+	local falls = {}
+	for _, log in tree.logs do
+		if log.pos.y > tree.root.y then
+			table.insert(falls, log)
+		end
+	end
+	return { logs = falls, drops = "world" }
+end
+```
+
+They're asked in that order, each given what the one before left; once one
+returns `false`, the rest aren't asked. That hit then does nothing: the
+tool isn't worn, and the log keeps the cracks it had, so the next hit asks
+again. A hook can change any of the tree's logs, besides the blocks a hook
+always can, so one can take the tree down its own way and return `false`
+(it may call `block:destroy` once more for each of `tree.logs`). A log it
+made another block isn't cut.
+
+The hooks run as the hit lands, each within its own step budget. One that
+fails is disabled until the scripts reload, and the tree falls as if it
+had said nothing. They aren't called for a single log cut from a tree (a
+sneaking player's, say), nor where the log hit wouldn't fit in the
+player's inventory, which cuts nothing. A creative player's hits only
+break the block they're on.
+
 ### Blocks
 
 A hook's `block` is a handle on a block by position:
@@ -226,7 +286,8 @@ A hook's `block` is a handle on a block by position:
 
 A hook can change only its own block and the six next to it
 (`block:neighbour(face):set(...)`); changing anything further is an
-error (`world.place_feature`, which the engine runs, aside). An item's `on_use` can change the block the player looks at and
+error (`world.place_feature`, which the engine runs, and the logs of a
+tree [being felled](#felling-trees) aside). An item's `on_use` can change the block the player looks at and
 the six next to it. Any loaded block can be read; the `data` of one out
 of reach is a read-only copy. A position further
 than 2^30 from the origin on any axis is an error.
@@ -524,21 +585,23 @@ block or item names its scripts:
 | `on_tool_broke(player, item)` | The tool in a player's hand wore through and is gone. |
 | `on_item_eaten(player, item)` | A player ate one of a food, after it fed them. |
 | `on_block_hit(block, player, hit)` | A player's hit is about to land on a block, any block: return how much hardness it takes off ([Hits](#hits)). |
+| `on_tree_fell(tree, player)` | A player is about to fell a tree, any tree: return what comes down, or `false` to keep it up ([Felling trees](#felling-trees)). |
 | `on_damage(player, amount, cause)` | A player is about to be hurt: `cause` is `"fall"`, `"command"`, `"stat"` (a mod's stat at none or at its most, such as hunger), `"contact"` (a block or fluid's `contact`, such as lava) or what a script's `player:damage` said. Return how much it should be (nothing leaves it as it is, 0 or less cancels it). |
 | `on_chat(player, text)` | A player said something. Return `false` to drop it; anything else lets it through. |
 | `on_quest_done(player, quest)` | A player finished a quest (its id, `"defaria:first_light"`; see "Quests" in [modding.md](modding.md)), after its rewards went in their inventory. |
 | `on_clue_found(player, clue)` | A player found a clue they hadn't before (its id, `"fixture:plaque"`; see "Clues" in [modding.md](modding.md)), as the frame ends. |
 
 They act on players with the [player API](#players-and-items) and keep
-what they need in [`storage`](#data). All but `on_damage`, `on_block_hit` and `on_chat` run with the
+what they need in [`storage`](#data). All but `on_damage`, `on_block_hit`, `on_tree_fell` and `on_chat` run with the
 block hooks, within as many steps and as much time a tick again (they
 wait for the next tick past that, oldest first); `on_damage`,
-`on_block_hit` and `on_chat` run as the damage is taken (only damage that
-will be: not to a player in creative, or dead), the hit lands or the line
+`on_block_hit`, `on_tree_fell` and `on_chat` run as the damage is taken (only damage that
+will be: not to a player in creative, or dead), the hit lands, the tree is felled or the line
 is sent, since they decide
 what happens, each call within its own step budget. When several mods'
 main scripts define a hook, each runs, in the mods' load order; for
-`on_damage` and `on_block_hit` each gets what the one before returned, and for `on_chat` the
+`on_damage` and `on_block_hit` each gets what the one before returned, for `on_tree_fell` too but
+that the first `false` keeps the tree up, and for `on_chat` the
 first `false` drops the line. A main script that fails is disabled until
 the scripts reload.
 

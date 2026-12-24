@@ -781,7 +781,10 @@ relative path.
   (`mend`). `crates/defaria_server/src/mining.rs` lands them: `strike` aims
   each, scripts change it (`HitFilter`, `script/hit.rs`), and `land_hits`
   damages the block (`Chunk::damage_at`, kept in the world, saved, and sent
-  as `ServerMessage::Damage`) or breaks it. A damaging hit is a `HitLanded`,
+  as `ServerMessage::Damage`) or breaks it. The hit that finishes a tree
+  that's felled whole (`mining/felling.rs`, by its feature's `felling`)
+  queues a `Fell` instead, which scripts change (`FellFilter`,
+  `script/fell.rs`) before `fell_trees` brings it down. A damaging hit is a `HitLanded`,
   which wears the tool and tires the player.
   A block the item in hand can't damage switches to the first hotbar slot
   that can (`tool_slot`, by the same `hit_rule`; one that's venting only

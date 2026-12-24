@@ -20,6 +20,7 @@
 
 pub mod api;
 pub mod command;
+pub mod fell;
 pub mod hit;
 pub mod hooks;
 pub mod machine;
@@ -46,6 +47,7 @@ impl Plugin for ScriptPlugin {
         storage::plugin(app);
         api::plugin(app);
         main::plugin(app);
+        fell::plugin(app);
         hit::plugin(app);
         command::plugin(app);
         using::plugin(app);

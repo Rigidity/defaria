@@ -4,7 +4,9 @@
 //!
 //! A frame's hits go through three steps: [`strike`] aims each and works
 //! out what it does ([`IncomingHits`]), mods' scripts change that
-//! ([`HitFilter`]), and [`land_hits`] does it to the world.
+//! ([`HitFilter`]), and [`land_hits`] does it to the world. A hit that
+//! fells a tree goes through two more: scripts change what comes down
+//! ([`FellFilter`]), and [`felling::fell_trees`] brings it down.
 
 use bevy::prelude::*;
 
@@ -21,7 +23,7 @@ use crate::{
 };
 use defaria_core::{
     content::{BlockState, Content, ItemState},
-    game_mode::{GameMode, harvest, rolled, use_up},
+    game_mode::{GameMode, harvest, rolled, use_up, with_all},
     hotbar::{ActiveSlot, Hotbar, held_item},
     inventory::Inventory,
     player::{Eyes, Player},
@@ -31,6 +33,7 @@ use defaria_core::{
 };
 
 mod felling;
+pub use felling::{Fell, FellFilter, FelledDrops, IncomingFells};
 
 pub struct MiningPlugin;
 
@@ -40,20 +43,28 @@ impl Plugin for MiningPlugin {
             .register_type::<SwitchTools>()
             .init_resource::<DropRng>()
             .init_resource::<IncomingHits>()
+            .init_resource::<IncomingFells>()
             .add_message::<BlockMined>()
             .add_message::<HitLanded>()
             .add_message::<HitBlocked>()
             .add_message::<BlockEffect>()
             .add_observer(give_the_player_mining)
             .add_plugins(ToolHeatPlugin)
-            .configure_sets(Update, HitFilter.in_set(MiningSystems))
+            .configure_sets(
+                Update,
+                (HitFilter, FellFilter).chain().in_set(MiningSystems),
+            )
             .add_systems(
                 Update,
                 (
                     // After placing, so the two edits on one frame always
                     // land in the same order. Before remeshing, so a break
                     // shows this frame.
-                    (strike.before(HitFilter), land_hits.after(HitFilter))
+                    (
+                        strike.before(HitFilter),
+                        land_hits.after(HitFilter).before(FellFilter),
+                        felling::fell_trees.after(FellFilter),
+                    )
                         .in_set(MiningSystems)
                         .after(BlockEditSystems)
                         .before(RemeshChunks),
@@ -210,10 +221,12 @@ fn strike(
 }
 
 /// Does what this frame's hits do: damages each block hit, and breaks
-/// those with none of their hardness left.
+/// those with none of their hardness left, but for the logs of trees that
+/// come down whole ([`IncomingFells`]).
 fn land_hits(
     content: Res<Content>,
     mut hits: ResMut<IncomingHits>,
+    mut fells: ResMut<IncomingFells>,
     // What a miner gets for it, in survival.
     mut carriers: Query<(&mut Inventory, &GameMode)>,
     players: Query<&Player>,
@@ -229,6 +242,10 @@ fn land_hits(
         let IncomingHit {
             player, pos, state, ..
         } = hit;
+        // Coming down already, by another hit this frame.
+        if fells.0.iter().any(|fell| fell.logs.contains(&pos)) {
+            continue;
+        }
         // Gone since it was aimed: another hit this frame broke it, or a
         // script changed it.
         let Some(whole) = voxels
@@ -242,12 +259,44 @@ fn land_hits(
         let left = FULL_DAMAGE - damage[hit.part];
         let cut = carriers.get(player).ok().and_then(|(inventory, _)| {
             let player = players.get(player).ok()?;
-            felling::plan(&content, &voxels, inventory, player, &hit, left)
+            felling::plan(&content, &voxels, inventory, player, &hit, left, &fells.0)
         });
         let share = cut
             .as_ref()
             .map_or_else(|| damage_share(hit.damage, hardness), |cut| cut.share);
         damage[hit.part] = damage[hit.part].saturating_add(share);
+        if damage[hit.part] == FULL_DAMAGE
+            && let Some(cut) = &cut
+            && let Ok((inventory, _)) = carriers.get(player)
+        {
+            let rolled = rolled(&content, state, hit.item, &mut rng.0);
+            if with_all(inventory, &content, &rolled).is_some() {
+                fells.0.push(Fell {
+                    logs: [pos]
+                        .into_iter()
+                        .chain(cut.others.iter().copied())
+                        .collect(),
+                    stem: cut.stem.clone(),
+                    wear: cut.wear,
+                    drops: FelledDrops::default(),
+                    rolled,
+                    hit,
+                });
+            } else {
+                blocked.write(HitBlocked {
+                    player,
+                    pos,
+                    state,
+                    why: Blocked::Full,
+                });
+                effects.write(BlockEffect {
+                    pos,
+                    state,
+                    kind: BlockEffectKind::Blocked,
+                });
+            }
+            continue;
+        }
         let mut why = None;
         let kind = if share == 0 {
             why = hit.blocked;
@@ -266,18 +315,6 @@ fn land_hits(
             &mut rng.0,
             &mut commands,
         ) {
-            if let Some(cut) = &cut
-                && let Ok((mut inventory, _)) = carriers.get_mut(player)
-            {
-                cut.fell(
-                    &content,
-                    &mut voxels,
-                    &mut inventory,
-                    &mut rng.0,
-                    &mut commands,
-                    &mut effects,
-                );
-            }
             mined.write(BlockMined {
                 player,
                 pos,

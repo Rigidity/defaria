@@ -128,16 +128,26 @@ pub fn harvest(
         return Ok(());
     }
     let stacks = rolled(content, state, held, rng);
-    // All of it or none: added to a copy first, as adding works out the
-    // room left after each.
-    let mut after = inventory.clone();
-    for stack in &stacks {
-        if after.add(content, stack.clone()).is_some() {
-            return Err(stacks);
+    match with_all(inventory, content, &stacks) {
+        Some(after) => {
+            *inventory = after;
+            Ok(())
         }
+        None => Err(stacks),
     }
-    *inventory = after;
-    Ok(())
+}
+
+/// `inventory` with all of `stacks` in it, if they all fit.
+pub fn with_all(
+    inventory: &Inventory,
+    content: &Content,
+    stacks: &[ItemStack],
+) -> Option<Inventory> {
+    // Added to a copy, as adding works out the room left after each.
+    let mut after = inventory.clone();
+    (stacks.iter())
+        .all(|stack| after.add(content, stack.clone()).is_none())
+        .then_some(after)
 }
 
 /// What breaking `state` with `held` in hand gives, rolled from `rng`, as

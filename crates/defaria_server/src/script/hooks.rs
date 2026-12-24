@@ -25,7 +25,10 @@
 //! the scripts reload or another block is placed there; an item's with
 //! [`Caller::Item`], disabling that item's.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use bevy::{platform::collections::HashSet, prelude::*};
 use mlua::Lua;
@@ -36,12 +39,12 @@ use super::{
 };
 use crate::fluid_network::FluidSystems;
 use defaria_core::{
-    content::{BlockState, Content, Direction, ItemState},
+    content::{BlockState, Content, Direction, Feature, ItemState},
     script::{
         Caller, ScriptRuntime, ScriptsReloaded,
         hook::{
-            ON_BROKEN, ON_CATCH_UP, ON_HIT, ON_NEIGHBOUR_CHANGED, ON_PLACED, ON_RANDOM_TICK,
-            ON_RECIPE_FINISHED, ON_SCHEDULED, ON_TICK, ON_USE,
+            ON_BROKEN, ON_CATCH_UP, ON_FELL, ON_HIT, ON_NEIGHBOUR_CHANGED, ON_PLACED,
+            ON_RANDOM_TICK, ON_RECIPE_FINISHED, ON_SCHEDULED, ON_TICK, ON_USE,
         },
     },
     world::{Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, VoxelChanged},
@@ -194,7 +197,7 @@ impl BlockHooks {
     }
 }
 
-/// Which blocks and items have scripts, and which hooks those define, so
+/// Which blocks, items and trees have scripts, and which hooks those define, so
 /// asking costs a lookup and a block without a hook costs nothing for it.
 /// Rebuilt when the scripts reload.
 #[derive(Resource, Debug)]
@@ -206,6 +209,9 @@ pub struct ScriptIndex {
     /// Whether any block's script defines `on_random_tick`, so worlds
     /// with none skip looking for them.
     any_random_tick: bool,
+    /// The scripts of the trees whose scripts define `on_fell`, by the
+    /// trees' ids.
+    fells: BTreeMap<String, String>,
     /// Whether any block's script defines `on_tick`, likewise.
     any_tick: bool,
 }
@@ -221,6 +227,7 @@ impl FromWorld for ScriptIndex {
                 blocks: Vec::new(),
                 items: Vec::new(),
                 any_random_tick: false,
+                fells: BTreeMap::new(),
                 any_tick: false,
             },
         }
@@ -228,7 +235,7 @@ impl FromWorld for ScriptIndex {
 }
 
 impl ScriptIndex {
-    /// Indexes `content`'s scripted blocks and items, logging those whose
+    /// Indexes `content`'s scripted blocks, items and trees, logging those whose
     /// script isn't there or didn't load.
     pub fn new(content: &Content, runtime: &ScriptRuntime) -> Self {
         let check = |kind: &str, id: &str, script: &str| {
@@ -270,12 +277,21 @@ impl ScriptIndex {
                 })
             })
             .collect();
+        let fells = (content.features.iter())
+            .filter_map(|(id, feature)| match feature {
+                Feature::Tree(tree) => Some((id, tree.script.as_ref()?)),
+                _ => None,
+            })
+            .filter(|(id, script)| check("tree", id, script) && runtime.has_hook(script, ON_FELL))
+            .map(|(id, script)| (id.clone(), script.clone()))
+            .collect();
         let any_random_tick = blocks.iter().flatten().any(|hooks| hooks.random_tick);
         let any_tick = blocks.iter().flatten().any(|hooks| hooks.tick);
         Self {
             blocks,
             items,
             any_random_tick,
+            fells,
             any_tick,
         }
     }
@@ -322,6 +338,11 @@ impl ScriptIndex {
     pub fn item_hit(&self, content: &Content, item: ItemState) -> Option<&str> {
         let hooks = self.item(content, item)?;
         hooks.hit.then_some(hooks.script.as_str())
+    }
+
+    /// The script of the tree `id`, if it defines `on_fell`.
+    pub fn tree_fell(&self, id: &str) -> Option<&str> {
+        self.fells.get(id).map(String::as_str)
     }
 
     fn item(&self, content: &Content, item: ItemState) -> Option<&ItemHooks> {

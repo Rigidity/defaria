@@ -134,6 +134,8 @@ pub struct Tree {
     pub felling: Option<Felling>,
     /// Ticks until its last unsupported leaves fall; zero keeps them.
     pub leaf_decay: u32,
+    /// The script whose `on_fell` is called as it's felled.
+    pub script: Option<String>,
     /// At least one.
     pub forms: Vec<TreeForm>,
 }
@@ -401,9 +403,14 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
         })
         .collect::<Result<_, String>>()?;
     let felling = def.felling.as_ref().map(bake_felling).transpose()?;
+    let script = (def.script.as_ref())
+        .map(|script| super::qualify(script, namespace))
+        .transpose()
+        .map_err(|error| format!("`script`: {error}"))?;
     Ok(Tree {
         felling,
         leaf_decay: def.leaf_decay,
+        script,
         id: id.into(),
         log: state("log", &def.log)?,
         leaves: state("leaves", &def.leaves)?,
