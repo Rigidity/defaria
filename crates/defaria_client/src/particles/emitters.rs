@@ -296,6 +296,7 @@ mod tests {
         for burst in &smoke {
             assert_eq!(burst.at, Vec3::new(3.5, 5.05, 5.5));
             assert_eq!((burst.count, &burst.colors), (effect.count, &effect.colors));
+            assert!(burst.kept_in, "it stays out of the blocks beside it");
         }
         set(&mut app, pos, BlockState::AIR);
         bursts(&mut app, 6);
