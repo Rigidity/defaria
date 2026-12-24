@@ -1,7 +1,8 @@
 // PLACEHOLDER for the designer. A hollow: a room of dark rock under the
 // ground, where air plants still grow in damp soil, with steps down to it
 // from the south (before it's turned). A dead trunk stands over it, to be
-// seen from far off. Its roof keeps the sun out, so it's shade too.
+// seen from far off, with a few plants glowing at its foot to find it by at
+// night. Its roof keeps the sun out, so it's shade too.
 // features/hollow.json5 sinks the lowest six layers.
 {
   key: {
@@ -27,9 +28,9 @@
       "   rrrrr   ",
       "   rrrrr   ",
       "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
+      "           ",
+      "           ",
+      "           ",
     ],
     [
       "  rrrrrrr  ",
@@ -44,9 +45,9 @@
       "   rrrrr   ",
       "   rrrrr   ",
       "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
+      "           ",
+      "           ",
+      "           ",
     ],
     [
       "  rrrrrrr  ",
@@ -61,9 +62,9 @@
       "   rrrrr   ",
       "   rrrrr   ",
       "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
+      "           ",
+      "           ",
+      "           ",
     ],
     [
       "  rrrrrrr  ",
@@ -78,9 +79,9 @@
       "   r...r   ",
       "   rrrrr   ",
       "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
+      "           ",
+      "           ",
+      "           ",
     ],
     [
       "  rrrrrrr  ",
@@ -95,16 +96,16 @@
       "   r...r   ",
       "   r...r   ",
       "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
+      "           ",
+      "           ",
+      "           ",
     ],
     [
       "           ",
       "           ",
-      "           ",
+      "      g    ",
       "     t     ",
-      "           ",
+      "    g g    ",
       "           ",
       "           ",
       "           ",
@@ -112,16 +113,16 @@
       "    ...    ",
       "    ...    ",
       "    ...    ",
-      "   rrrrr   ",
-      "   rrrrr   ",
-      "   rrrrr   ",
+      "           ",
+      "           ",
+      "           ",
     ],
     [
       "           ",
       "           ",
-      "           ",
+      "      a    ",
       "     t     ",
-      "           ",
+      "    a a    ",
       "           ",
       "           ",
       "           ",

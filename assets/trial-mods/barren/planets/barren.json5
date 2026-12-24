@@ -11,7 +11,8 @@
   gravity: 0.6,
   // A full player (100) has 12 minutes of air at night, or anywhere but
   // straight under the sky, and 3 in the hot hours in the open. Sky light
-  // is 15 only there, so any roof that isn't glass is shade.
+  // is 15 only there, so whatever dims it overhead is shade: rock, soil,
+  // leaves, a slab, but not glass, pipes or plants.
   atmosphere: [
     { stat: "air", rate: -0.1389 },
     { stat: "air", rate: -0.4167, when: { time: [0.3, 0.7], sky_light: [15, 15] } },
@@ -22,6 +23,8 @@
   // warm white in the hot hours.
   sky: {
     day: 2400,
+    // Only for a world that starts here, not for a visitor from home: the
+    // world's time goes on, so a new world's is before dawn here.
     start: 0.25,
     colors: [
       { time: 0.22, color: "#04040a", light: "#3c4664" },
@@ -82,7 +85,7 @@
     },
   },
   features: [
-    // Richer than home: about half as much ore again.
+    // Richer than home: about half as much ore again in all, gold most.
     { feature: "air_ore", placement: { type: "depth", depth: [6, 70], cell: 16, count: 5 } },
     { feature: "coal_ore", placement: { type: "depth", depth: [4, 50], cell: 16, count: 6 } },
     { feature: "copper_ore", placement: { type: "depth", depth: [10, 90], cell: 16, count: 7 } },
@@ -92,9 +95,11 @@
     { feature: "rock_boulder", placement: { type: "rocks", cell: 64, count: 1.2, clearing: 24 } },
     { feature: "rock_arch", placement: { type: "rocks", cell: 160, count: 1, clearing: 24 } },
     { feature: "rock_spire", placement: { type: "rocks", cell: 256, count: 1, clearing: 48 } },
-    // Shade and air: a hollow somewhere in each square of 288 blocks where
-    // the ground isn't bare rock. Far enough apart that crossing to the
-    // next by day costs a third of a player's air or more.
+    // Enough for a first tool, about two in each 16 by 16.
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.008 } },
+    // Shade and air: a hollow somewhere in each square of 288 blocks, but
+    // where the ground there is bare rock. So most are a minute's walk
+    // apart or so, a third of a player's air at noon.
     { feature: "hollow", placement: { type: "structures", cell: 288, chance: 1 } },
   ],
   biomes: {

@@ -5,7 +5,7 @@
 // room, and growing at home, need the engine (docs/decisions.md).
 {
   name: "Air Plant",
-  description: "Stand in it to breathe",
+  description: "Stand in it to breathe. Lives only in damp soil",
   model: "defaria:cross",
   render: "cutout",
   textures: { all: "air_plant" },

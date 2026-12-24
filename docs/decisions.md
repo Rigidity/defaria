@@ -5624,15 +5624,23 @@ link to the base game. It's data alone, built from what the engine has:
   hollows it's found in, so it can't be carried off as endless air.
 - The hollows are structures sunk into the ground.
 
-**What's wrong with it.** The Air bar shows at home too, always full. Glass
-lets the sun through but any other block is full shade. An air plant gives
+**What's wrong with it.** The Air bar shows at home too, always full. Only
+blocks that dim sky light are shade: glass, pipes, wires and plants
+overhead aren't. Nothing on the screen says whether a player is in the sun
+but how fast the bar falls, as rocks and roofs cast no shadow on the ground
+beside them, and the bar has no name. An air plant gives
 air only to who stands in it, not to a room, and can't grow in caves
 (`surface` features go on the land's top alone). Nothing blows in the wind.
-The planet has to have a sea, so its is 4096 blocks down.
+The planet has to have a sea, so its is 4096 blocks down. And the link to
+the base game trips two tools: its images, sounds and scripts don't hot
+reload through it (in a dev build on Linux, whose file watcher follows
+links, even the normal game's may stop), and the content editor's headless
+mode can't copy it.
 
 **What should replace it.** Once it's been played: the planet in the base
 game, with its own names and art. Engine work it would want: a stat that
 hides its bar while full, features on caves' floors, air given to players
-nearby (plants, a machine), and weather that isn't a fluid (dust).
+nearby (plants, a machine), something to show a player they're in the sun,
+and weather that isn't a fluid (dust).
 
 **When to revisit.** When the designer has played it.

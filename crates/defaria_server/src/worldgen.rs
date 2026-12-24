@@ -3290,7 +3290,7 @@ mod tests {
                 .filter(|(out, ground)| (-3..=4).contains(&(ground - out.y)))
                 .map(|(out, _)| out.xz().as_vec2().distance(start.as_vec2()))
                 .min_by(f32::total_cmp);
-            // Three minutes of air, at 4.3 blocks a second, is 770 blocks.
+            // Three minutes of air, at 4.6 blocks a second, is 830 blocks.
             let nearest = nearest.unwrap_or(f32::MAX);
             assert!(nearest < 400.0, "seed {seed}: {nearest}");
         }
