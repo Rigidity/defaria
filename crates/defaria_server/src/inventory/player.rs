@@ -15,7 +15,10 @@
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use defaria_core::inventory::{
-    Inventory, ItemStack, model::is_unique, player::new_player, saved::restore,
+    Inventory, ItemStack,
+    model::is_unique,
+    player::new_player,
+    saved::{restore, saved_name},
 };
 
 use crate::{
@@ -265,7 +268,7 @@ pub fn load(saved: &PlayerFile, content: &Content) -> (Inventory, Hotbar, Active
     }
     let mut hotbar = Hotbar::default();
     for (slot, name) in saved.hotbar.iter().take(HOTBAR_SLOTS).enumerate() {
-        hotbar.0[slot] = (name.as_deref()).and_then(|name| content.saved_item_as_it_was(name));
+        hotbar.0[slot] = (name.as_deref()).and_then(|name| content.saved_item(name));
     }
     let active = ActiveSlot(saved.active_slot.min(HOTBAR_SLOTS - 1));
     (inventory, hotbar, active)
@@ -282,10 +285,7 @@ pub fn save(
 ) -> PlayerFile {
     let stacks = inventory.entries().iter().filter_map(|stack| {
         Some(SavedStack {
-            item: match &stack.data.missing {
-                Some(missing) => missing.clone(),
-                None => content.saved_item_name(stack.item)?,
-            },
+            item: saved_name(content, stack)?,
             count: stack.count,
             fluid: stack.data.fluid.as_ref().map(|held| SavedFluid {
                 fluid: held.fluid.clone(),
@@ -527,6 +527,30 @@ mod tests {
             .add(content, ItemStack::one(axe));
         app.update();
         assert_eq!(app.world().get::<Hotbar>(player), Some(&expected));
+    }
+
+    /// The hotbar can't name items no mod defines, so they don't fill it.
+    #[test]
+    fn missing_items_dont_go_on_the_hotbar() {
+        let mut app = app(None);
+        let player = join(&mut app, None);
+        app.world_mut()
+            .get_mut::<Hotbar>(player)
+            .unwrap()
+            .assign(3, None);
+        let before = app.world().get::<Hotbar>(player).unwrap().clone();
+        let (item, data) = restore(fixture(), "gone:gem", None, None, 0, "a test");
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.add(
+            fixture(),
+            ItemStack {
+                item,
+                data,
+                count: 2,
+            },
+        );
+        app.update();
+        assert_eq!(app.world().get::<Hotbar>(player), Some(&before));
     }
 
     #[test]

@@ -22,22 +22,26 @@ and mods' storage were still written.
   has in it.
 - *A missing block is air, with its name kept beside it* in the chunk
   (`world::KeptVoxel`), on the server only; one of a missing material
-  shows as its block's default state. Missing conduits stay in
-  `conduits.json5` too, so a pipe network holds what it held once they're
-  back. A placeholder block would need
-  a state for each name, in content both sides must agree on.
+  shows as its block's default one. Only players take its place: scripts,
+  growing trees and reactions of fluids leave it. Missing conduits stay in
+  `conduits.json5` and chunk loaders in `loaders.json5` too, so a pipe
+  network holds what it held once they're back. A placeholder block would
+  need a state for each name, in content both sides must agree on.
 - *Mods' load errors warn, not stop.* The menu lists them before a world is
   opened, and the player may go on, since what's missing is kept.
 
 **What's wrong with it.** A missing block can't be seen, so a player can
 build over it (and lose it) without knowing, and water can run through
 where a wall was. Breaking what does show in its voxel loses it too: the
-other half of a double slab, or a block standing in a missing fluid. A
-player whose planet can't be opened as they join is put on the world's
-first, and loses where they were (not what they carry). A missing block's damage and scheduled ticks are lost,
-as is the fluid in a machine's tank if the fluid is gone, and what's in a
-slot group its block no longer has. A region file that can't be read is
-still played as fresh land, which nothing saves; the player is only told.
+other half of a double slab, or a block standing in a missing fluid.
+Items in a missing tube hang in the air where it was. A player whose
+planet can't be opened as they join is put on the world's first, and loses
+where they were (not what they carry). Hotbar slots that name missing
+items are emptied. A missing block's damage and scheduled ticks are lost,
+and what's in a slot group its block no longer has. A world opened with a
+mod taken out, rather than one that failed to load, says so only in the
+log. A region file that can't be read is still played as fresh land, which
+nothing saves; the player is only told.
 `--world` in the windowed game opens the world without the warning about
 mods' errors, which are in the log.
 
@@ -1030,7 +1034,7 @@ in the chat naming what went: the world comes back with them missing,
 and kept until they're defined again (see "What no mod defines is
 kept"). Watching is only in dev builds, for modders, who'd rather the
 game do what their files say than ask (the user's call). A material that
-goes leaves its blocks looking like their default state until it's back,
+goes leaves its blocks in their default one until it's back,
 as after a restart. A world kept in memory
 isn't reloaded (it has no save to come back from).
 

@@ -153,7 +153,7 @@ pub(crate) fn start(settings: DedicatedSettings) -> Result<(Planets, Listener), 
         }
         crate::server::build_server(app);
     });
-    let mut planets = Planets::start(build);
+    let planets = Planets::start(build);
     // Before anything is written in its folder, the server's key included.
     let content = planets.first().world().resource::<Content>();
     if let Some(folder) = &world {
@@ -165,17 +165,11 @@ pub(crate) fn start(settings: DedicatedSettings) -> Result<(Planets, Listener), 
     // What clients are sent: every `both` mod. One that can't be sent
     // (too big, a file with an odd name) stops the server, rather than
     // turn every client away.
-    let listener = Offer::new(planets.first().world().resource::<Content>()).and_then(|offer| {
-        quic::listen(address, offer, &identity)
-            .map_err(|error| format!("can't listen on {address}: {error}"))
-    });
-    match listener {
-        Ok(listener) => Ok((planets, listener)),
-        Err(error) => {
-            planets.stop();
-            Err(error)
-        }
-    }
+    // No planet has run a frame yet, so there's nothing to save.
+    let offer = Offer::new(content)?;
+    let listener = quic::listen(address, offer, &identity)
+        .map_err(|error| format!("can't listen on {address}: {error}"))?;
+    Ok((planets, listener))
 }
 
 /// How long a frame of the dedicated server takes at least: sixty a

@@ -34,7 +34,7 @@ use defaria_core::{
     content::Content,
     day::WorldTime,
     identity::PlayerId,
-    save::{NewWorldPlanet, WorldFolder, WorldRefused},
+    save::{NewWorldPlanet, WorldFolder, WorldRefused, check_world},
 };
 use defaria_server::{
     chat::{ChatRelay, refusal},
@@ -188,6 +188,10 @@ impl Planets {
         if !content.planets.iter().any(|known| known.id == planet) {
             return Err("no mod that loaded has it".into());
         }
+        // Before its app is built, which takes a while.
+        if let Some(folder) = &self.folder {
+            check_world(folder, content, None, Some(planet))?;
+        }
         info!("starting planet {planet}");
         let mut app = App::new();
         (self.build)(&mut app, Some(planet));
@@ -233,7 +237,7 @@ impl Planets {
                 let reason = self.for_players(&reason);
                 let first = &mut self.planets[0];
                 let text = format!(
-                    "You were on {planet}, which can't be opened, so you're on {} now: {reason}",
+                    "You were on {planet}, which can't be opened ({reason}), so you're on {} now",
                     first.id
                 );
                 if let Some(mut warnings) = first.app.world_mut().get_resource_mut::<Warnings>() {

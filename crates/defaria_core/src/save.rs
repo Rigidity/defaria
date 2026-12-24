@@ -167,9 +167,9 @@ pub struct WorldRefused(pub String);
 
 /// Checks that the world in `folder` can be opened, and planet `playing`
 /// of it (or, with none, the one it starts on: `first` for a new world, if
-/// a mod has it), with `content`: its files can be read, this build knows their formats
-/// and a mod has the planet. A world or planet not made yet can. Writes
-/// nothing. The error says why, to show the player.
+/// a mod has it), with `content`: its files can be read, this build knows
+/// their formats and a mod has the planet. A world or planet not made yet
+/// can. Writes nothing. The error says why, to show the player.
 pub fn check_world(
     folder: &Path,
     content: &Content,

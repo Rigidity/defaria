@@ -1,8 +1,8 @@
 //! What a chunk's voxels hold that no loaded mod defines: blocks and
 //! fluids whose mod is gone, or didn't load. They're no part of the world
 //! while it's played (the voxel is what's left: air, the block without
-//! its fluid, or, where only a block's material is gone, its default
-//! state), but the server keeps them with the chunk, by the names they
+//! its fluid, or, where only a block's material is gone, the block in its
+//! default one), but the server keeps them with the chunk, by the names they
 //! were saved under, and saves them again, so they're back once a mod
 //! defines them. Whatever sets the voxel's block, breaking what's left
 //! there included, takes them for good.

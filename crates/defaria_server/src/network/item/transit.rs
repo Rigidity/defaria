@@ -598,8 +598,9 @@ fn reroute(
     }
 }
 
-/// An item in a tube that's broken (or replaced by anything that isn't a
-/// tube on its network) falls out as a dropped item, there.
+/// An item in a tube that's broken, or replaced by anything that isn't an
+/// item tube, falls out as a dropped item, there. So does one whose tube
+/// no mod defines, once something's built in its place.
 pub(super) fn spill_broken_tubes(
     mut changes: MessageReader<VoxelChanged>,
     content: Res<Content>,
@@ -607,15 +608,13 @@ pub(super) fn spill_broken_tubes(
     mut count: CountChanges,
     mut commands: Commands,
 ) {
+    let tubes: HashSet<IVec3> = carried.iter().map(|(_, item)| item.tube).collect();
     let broken: HashSet<IVec3> = changes
         .read()
         .filter(|change| {
-            let item_tube = |state| {
-                content
-                    .conduit(state)
-                    .is_some_and(|c| content.networks[c.network].solver == Solver::Item)
-            };
-            item_tube(change.before) && !item_tube(change.after)
+            let item_tube = (content.conduit(change.after))
+                .is_some_and(|c| content.networks[c.network].solver == Solver::Item);
+            tubes.contains(&change.pos) && !item_tube
         })
         .map(|change| change.pos)
         .collect();

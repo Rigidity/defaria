@@ -22,8 +22,8 @@
 //! Content that no longer defines a block or item the old content did (a
 //! mod moved away, a file renamed, a branch switched) is put in place,
 //! but the chat warns which ones went: the world comes back without them,
-//! for good. (Watching is for modders' dev builds, where that's what they
-//! asked for.)
+//! until they're defined again (`world::KeptVoxel`, `ItemState::MISSING`).
+//! (Watching is for modders' dev builds, where that's what they asked for.)
 //!
 //! What isn't put in place, and why, is said in the chat:
 //!

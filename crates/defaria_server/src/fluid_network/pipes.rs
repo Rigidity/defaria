@@ -85,7 +85,8 @@ impl BlockEntityPart for PipeFluid {
         )
     }
 
-    fn load(value: &Value, version: u32, _: BlockState, content: &Content) -> Option<Self> {
+    /// A fluid no mod defines is kept, as networks keep it.
+    fn load(value: &Value, version: u32, _: BlockState, _: &Content) -> Option<Self> {
         if version != 1 {
             return None;
         }
@@ -99,10 +100,6 @@ impl BlockEntityPart for PipeFluid {
                 return None;
             };
             let amount = u64::try_from(entry.get("amount")?.as_int()?).ok()?;
-            if content.default_state(fluid).is_none() {
-                warn!("a pipe held `{fluid}`, which isn't there any more; it's lost");
-                continue;
-            }
             if amount > 0 {
                 held.push(FluidAmount {
                     fluid: fluid.clone(),
@@ -178,7 +175,7 @@ pub(super) fn reclaim(
     content: Res<Content>,
     mut changes: MessageWriter<BlockEntityChanged>,
 ) {
-    give_back_saved(&mut remembered, &networks, &mut nets);
+    give_back_saved(&mut remembered, &networks, &mut nets, &content);
     reclaim_pending(
         &mut reclaim,
         &networks,
@@ -190,17 +187,19 @@ pub(super) fn reclaim(
 }
 
 /// Gives what networks held when the world was saved back to them, once
-/// they're known.
+/// they're known: a wire built where one's pipe was isn't on it.
 fn give_back_saved(
     remembered: &mut RememberedConduits,
     networks: &Networks,
     nets: &mut NetworkMap<FluidNet>,
+    content: &Content,
 ) {
     if remembered.fluid.is_empty() {
         return;
     }
     remembered.fluid.retain(|(pos, held)| {
-        let Some(id) = networks.at(*pos) else {
+        let pipe = (networks.state(*pos)).is_some_and(|state| is_fluid_conduit(content, state));
+        let Some(id) = networks.at(*pos).filter(|_| pipe) else {
             return true;
         };
         let net = nets.get_mut(id);
@@ -350,7 +349,7 @@ pub(super) fn record_before_save(
     }
     // Pipes loaded with fluid whose networks are known give it back first,
     // so a share written now counts it.
-    give_back_saved(&mut remembered, &networks, &mut nets);
+    give_back_saved(&mut remembered, &networks, &mut nets, &content);
     reclaim_pending(
         &mut reclaim_list,
         &networks,

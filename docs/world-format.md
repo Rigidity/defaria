@@ -230,7 +230,8 @@ at most 16 on a planet.
 
 When a listed loader's chunk loads, the block there is checked: if it
 isn't a chunk loader (the file and the chunk disagree), the loader is
-dropped and the file written without it; if its block reaches otherwise
+dropped and the file written without it, unless it's a block no loaded mod
+defines, which stays in the file but loads nothing until one does; if its block reaches otherwise
 now, the file takes the block's. A file the server can't read, or of a
 newer format, loads no loaders, and is written over once one is placed
 or broken. The code is in `crates/defaria_server/src/loader_block.rs`.
@@ -267,8 +268,9 @@ fluid; a pipe the file doesn't list gives its copy to its network. A
 state that isn't there any more is read as its block's default, or left
 out if it's no longer a conduit; one no loaded mod defines is on no
 network, but stays in the file until something is put in its place, so
-its network has what it held once a mod defines it again. A file the server can't read, or of a
-newer format, is ignored (the networks are built from the chunks as
+its network has what it held once a mod defines it again. If that's the
+conduit its fluid is saved at, the fluid moves to the nearest left. A
+file the server can't read, or of a newer format, is ignored (the networks are built from the chunks as
 they load, as if it weren't there) and written over at the next save.
 The code is in `crates/defaria_server/src/network/remembered.rs`.
 
@@ -363,7 +365,9 @@ no loaded mod defines is kept: it's read as a missing item, which can be moved
 and thrown but not used, and written back under the name it had, with its count,
 `fluid`, `wear` and `data`, so it's itself again once a mod defines it. So is
 one of a material no mod defines, and a container of a fluid none does. One
-whose other properties changed comes back in its default state. This holds
+whose other properties changed comes back in its default state. Missing
+items of a unique kind that are alike are listed once, with how many. A
+hotbar slot that names a missing item is emptied. This holds
 wherever items are saved: players' files, machines' and crates' slots,
 graves, dropped items and items in tubes.
 
@@ -789,10 +793,12 @@ state numbers, keep saves valid when mods are added, removed or reordered. When
 loading, a state whose properties changed becomes its block's default state.
 
 A block no loaded mod defines is air while the world is played, and one of
-a material none does is its block's default state, but the chunk keeps its
+a material none does is of its block's default one, but the chunk keeps its
 name and its block entity (`crates/defaria_core/src/world/kept.rs`) and is
-saved with them where they were, so it's back once a mod defines it. A
-block put in its place, or breaking what shows there, takes it for good. Its scheduled ticks and damage aren't kept.
+saved with them where they were, so it's back once a mod defines it. What
+changes of the rest of its state meanwhile (which way it faces) is saved in
+the name. A block put in its place, or breaking what shows there, takes it
+for good. Its scheduled ticks and damage aren't kept.
 
 A voxel holding two halves (a double slab, see "Halves" in
 `docs/modding.md`) is saved as the engine's `combined` state for the

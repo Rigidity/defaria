@@ -42,7 +42,7 @@ pub fn restore(
     let gone_fluid = (fluid.as_ref())
         .map(|held| held.fluid.as_str())
         .filter(|fluid| content.default_state(fluid).is_none());
-    let known = (content.saved_item_as_it_was(name)).ok_or(name);
+    let known = content.saved_item(name).ok_or(name);
     let item = match (known, gone_fluid) {
         (Ok(item), None) => Ok(item),
         (Ok(_), Some(gone)) | (Err(gone), _) => Err(gone),
@@ -75,9 +75,15 @@ pub fn restore(
     (item, data)
 }
 
+/// The name `stack`'s item is saved under: the one it had, if no loaded mod
+/// defines it. `None` for a state that doesn't exist.
+pub fn saved_name(content: &Content, stack: &ItemStack) -> Option<String> {
+    (stack.data.missing.clone()).or_else(|| content.saved_item_name(stack.item))
+}
+
 /// `stack`'s saved form, or `None` if its item has no saved name.
 pub fn save_stack(content: &Content, stack: &ItemStack) -> Option<Value> {
-    let name = (stack.data.missing.clone()).or_else(|| content.saved_item_name(stack.item))?;
+    let name = saved_name(content, stack)?;
     let mut table = BTreeMap::new();
     table.insert("item".to_string(), Value::Text(name));
     table.insert("count".to_string(), Value::Int(stack.count as i64));
@@ -249,6 +255,20 @@ mod tests {
             .map(|entry| entry.count)
             .collect();
         assert_eq!(counts, [5, 5]);
+        // Nor does the fluid in one weigh anything.
+        let water = FluidAmount {
+            fluid: "fixture:water".into(),
+            amount: 1000,
+        };
+        let (item, data) = restore(content, "gone:flask", Some(water), None, 0, "here");
+        inventory.add(
+            content,
+            ItemStack {
+                item,
+                data,
+                count: 1,
+            },
+        );
         assert_eq!(inventory.weight(content), 0.0);
     }
 }

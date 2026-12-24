@@ -214,6 +214,19 @@ mod tests {
         app.update();
         let clients = [&mut early, &mut meanwhile, &mut late];
         assert_eq!(clients.map(told), [0, 0, 0]);
+
+        // One who joins while another is gathered hears of it when it's
+        // due, with the rest.
+        let mut warnings = app.world_mut().resource_mut::<Warnings>();
+        warnings.regions.push(trouble("b", true));
+        warnings.gathering = GATHER_SECONDS;
+        let mut last = join(&mut app);
+        app.update();
+        assert_eq!((told(&mut early), told(&mut last)), (0, 1), "a, not b");
+        for _ in 0..11 {
+            app.update();
+        }
+        assert_eq!((told(&mut early), told(&mut last)), (1, 1));
     }
 
     #[test]

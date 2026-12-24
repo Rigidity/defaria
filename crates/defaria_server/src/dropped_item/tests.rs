@@ -442,6 +442,52 @@ fn an_item_inside_a_block_rises_out() {
     assert!((at.y - 46.0).abs() < 1e-3, "on the new block: {at}");
 }
 
+/// Creative throws items it doesn't have, but not one no mod defines:
+/// only what's carried of it can be.
+#[test]
+fn a_missing_item_is_thrown_only_if_carried() {
+    use crate::server::Connection;
+
+    let mut app = app(None);
+    let mut missing = ItemStack::new(ItemState::MISSING, 5);
+    missing.data.missing = Some("gone:gem".into());
+    let (_link, server) = defaria_core::net::link();
+    let feet = DVec3::new(8.5, 45.0, 8.5);
+    let player = app
+        .world_mut()
+        .spawn((
+            Player::default(),
+            GameMode::Creative,
+            Transform::from_translation(feet.as_vec3()),
+            Body::new(feet, defaria_core::player::SIZE, 0.6),
+            Inventory::new(),
+            Connection::new(server),
+        ))
+        .id();
+    let throw = |app: &mut App| {
+        let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+        connection.set_inbox(vec![ClientMessage::Drop(missing.clone())]);
+        app.update();
+        let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+        connection.set_inbox(vec![]);
+        app.update();
+    };
+    throw(&mut app);
+    assert!(items(&mut app).is_empty());
+    let carried = ItemStack {
+        count: 2,
+        ..missing.clone()
+    };
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    inventory.add(fixture(), carried.clone());
+    throw(&mut app);
+    let thrown: Vec<_> = items(&mut app)
+        .into_iter()
+        .map(|(_, stack)| stack)
+        .collect();
+    assert_eq!(thrown, [carried]);
+}
+
 /// A player standing against a wall throws into it: the item stays on
 /// the player's side, however hard it's thrown.
 #[test]

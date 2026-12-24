@@ -12,7 +12,8 @@
 //!   placed or broken, starts or stops, and read as the world opens, so
 //!   their patches load with the player's area. A remembered loader whose
 //!   block is gone when its chunk loads (the file and the chunk disagree)
-//!   is forgotten.
+//!   is forgotten, but one no loaded mod defines only stops loading, and
+//!   is remembered for when one does.
 //! - **The cap:** a world has at most [`LoaderBlockSettings::max`]
 //!   loaders, as each patch is simulated in full every tick. One placed
 //!   past it is placed, but doesn't load (the log says so), until one
@@ -143,6 +144,10 @@ impl Loading {
 #[derive(Resource, Debug, Default)]
 pub struct LoaderBlocks {
     loaders: HashMap<IVec3, Loading>,
+    /// Those whose block no loaded mod defines, by voxel, and what they
+    /// loaded: they don't load, but are written back. They count towards
+    /// the cap, or the world could remember more than it may have.
+    missing: HashMap<IVec3, Reach>,
     /// Where the world's `loaders.json5` goes; none for a world in
     /// memory.
     folder: Option<PathBuf>,
@@ -176,6 +181,7 @@ impl LoaderBlocks {
         };
         let mut loaders = (self.loaders.iter())
             .map(|(pos, loading)| (*pos, loading.reach))
+            .chain(self.missing.iter().map(|(pos, reach)| (*pos, *reach)))
             .collect::<Vec<_>>();
         loaders.sort_by_key(|(pos, _)| pos.to_array());
         if let Err(error) = write(folder, &loaders) {
@@ -254,7 +260,9 @@ fn start_loading(
         }
         return;
     }
-    if loaders.len() >= settings.max {
+    // Whatever was there, it's this one now.
+    loaders.missing.remove(&pos);
+    if loaders.len() + loaders.missing.len() >= settings.max {
         warn!(
             "the chunk loader at {pos} doesn't load: the world has {} already, as many as it may",
             settings.max
@@ -329,7 +337,8 @@ fn stop_loading(
 }
 
 /// A chunk loaded: a remembered loader in it whose block isn't there any
-/// more is forgotten.
+/// more is forgotten, unless it's one no loaded mod defines, which only
+/// stops.
 fn check_remembered(
     add: On<Add<Chunk>>,
     chunks: Query<(&Chunk, &ChunkCoord)>,
@@ -350,6 +359,15 @@ fn check_remembered(
         })
         .collect::<Vec<_>>();
     for pos in gone {
+        let kept = chunk.kept_at(ChunkCoord::split(pos).1);
+        if kept.is_some_and(|kept| !kept.block.is_empty()) {
+            warn!("the chunk loader at {pos} doesn't load: no mod that loaded defines it");
+            if let Some(loading) = loaders.loaders.remove(&pos) {
+                commands.entity(loading.entity).try_despawn();
+                loaders.missing.insert(pos, loading.reach);
+            }
+            continue;
+        }
         warn!("forgot the chunk loader at {pos}: its block isn't there");
         forget(&mut loaders, &mut commands, pos);
     }

@@ -15,8 +15,9 @@
 //! the blocks that have some is a list too, at the end.
 //!
 //! Blocks and fluids no loaded mod defines are read as air and no fluid
-//! (and a block of a material none does as its block's default state), but the chunk keeps them by name ([`KeptVoxel`]) and they're written
-//! back as they were, unless something has taken their place.
+//! (and a block of a material none does as one of its block's default
+//! material), but the chunk keeps them by name ([`KeptVoxel`]) and they're
+//! written back as they were, unless something has taken their place.
 //!
 //! The payload starts with the world's time ([`WorldTime`] ticks) when the
 //! chunk was saved, which is as far as it was simulated: what catching up
@@ -27,7 +28,7 @@
 //!
 //! [`WorldTime`]: defaria_core::day::WorldTime
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use bevy::{
     platform::collections::{HashMap, HashSet},
@@ -39,7 +40,7 @@ use defaria_core::{
     block_entity::{BlockEntityData, SavedPart, Value},
     content::{
         BlockState, COMBINED, Content, Direction, FULL_FLUID, Property, State, StateName,
-        split_axis, value_gone,
+        lacks_value, split_axis, value_gone,
     },
     mining::FULL_DAMAGE,
     world::{CHUNK_VOLUME, Chunk, Damage, KeptVoxel, SavedEntity, Stem, TreePiece, VoxelFluid},
@@ -161,16 +162,56 @@ impl StateNames {
     }
 
     /// The state saved as `name`. A block that's gone (its mod was removed)
-    /// comes back as air (see [`KeptVoxel`]); a state whose properties changed comes back as its
-    /// block's default state.
+    /// comes back as air (see [`KeptVoxel`]), and one of a material or
+    /// fluid that is as itself in its default one; a state whose other
+    /// properties changed comes back as its block's default state.
     pub fn state(&self, name: &str) -> BlockState {
         if let Some(&state) = self.by_name.get(name) {
             return state;
         }
-        self.by_block
-            .get(StateName::id_of(name))
-            .copied()
-            .unwrap_or(BlockState::AIR)
+        let Some(&default) = self.by_block.get(StateName::id_of(name)) else {
+            return BlockState::AIR;
+        };
+        self.with_values_of(name, default, |property, value| {
+            lacks_value(property, value)
+        })
+        .and_then(|name| self.by_name.get(&name).copied())
+        .unwrap_or(default)
+    }
+
+    /// `name`, with the values that `replace` says of the properties it's
+    /// asked of (and the value `name` gives each) as `state`, of the same
+    /// block, has them. `None` if its block doesn't come in materials or
+    /// fluids.
+    fn with_values_of(
+        &self,
+        name: &str,
+        state: BlockState,
+        replace: impl Fn(&Property, &str) -> bool,
+    ) -> Option<String> {
+        let properties = self.chosen.get(StateName::id_of(name))?;
+        let mut name = StateName::parse(name).ok()?;
+        let other = StateName::parse(self.name(state)).ok()?;
+        for (key, value) in &mut name.values {
+            let property = properties.iter().find(|property| property.name == *key);
+            if property.is_some_and(|property| replace(property, value))
+                && let Some((_, theirs)) = other.values.iter().find(|(other, _)| other == key)
+            {
+                value.clone_from(theirs);
+            }
+        }
+        Some(name.to_string())
+    }
+
+    /// The name to save a voxel's block under that was saved as `name`, a
+    /// gone one, and is shown as `shown`: with what has changed of it since
+    /// (which way it faces, say), if it's only its material that's gone.
+    fn kept_name<'a>(&self, name: &'a str, shown: BlockState) -> Cow<'a, str> {
+        if self.block_id(shown) != StateName::id_of(name) {
+            return name.into();
+        }
+        self.with_values_of(name, shown, |property, value| !lacks_value(property, value))
+            .map_or(name.into(), Cow::Owned)
     }
 
     /// Whether no loaded mod defines what's saved as `name`: its block, or
@@ -189,26 +230,26 @@ impl StateNames {
     }
 }
 
-/// The palette a chunk's voxels are saved with: names, each once.
+/// The palette a chunk's voxels are saved with.
 struct Palette<'a> {
-    names: Vec<&'a str>,
+    names: Vec<Cow<'a, str>>,
     /// Each state's, by state.
     states: HashMap<BlockState, u32>,
-    /// Those no mod defines, by name.
-    gone: HashMap<&'a str, u32>,
+    /// Those no mod defines, by name and what's shown of them.
+    gone: HashMap<(&'a str, BlockState), u32>,
 }
 
 impl<'a> Palette<'a> {
     fn state(&mut self, state: BlockState, names: &'a StateNames) -> u32 {
         *self.states.entry(state).or_insert_with(|| {
-            self.names.push(names.name(state));
+            self.names.push(names.name(state).into());
             self.names.len() as u32 - 1
         })
     }
 
-    fn gone(&mut self, name: &'a str) -> u32 {
-        *self.gone.entry(name).or_insert_with(|| {
-            self.names.push(name);
+    fn gone(&mut self, name: &'a str, shown: BlockState, names: &StateNames) -> u32 {
+        *self.gone.entry((name, shown)).or_insert_with(|| {
+            self.names.push(names.kept_name(name, shown));
             self.names.len() as u32 - 1
         })
     }
@@ -235,12 +276,14 @@ pub fn encode(chunk: &Chunk, ticks: u64, names: &StateNames) -> Vec<u8> {
         .collect();
     // What no mod defines, where it was: in place of what's shown there.
     for (index, kept) in chunk.kept() {
+        let mut gone = |name, shown| palette.gone(name, shown, names);
         match kept.block.as_slice() {
             [] => {}
+            // Two halves have no state of their own that changes.
             [low, high] => {
-                halves.insert(index, [palette.gone(low), palette.gone(high)]);
+                halves.insert(index, [low, high].map(|name| gone(name, BlockState::AIR)));
             }
-            [block, ..] => indices[index] = palette.gone(block),
+            [block, ..] => indices[index] = gone(block, chunk.get_index(index)),
         }
     }
     let palette = palette.names;
@@ -1308,21 +1351,57 @@ mod tests {
         StateNames::new(&content)
     }
 
-    /// A block of a material that's gone looks like its block's default
-    /// until the material is back, but is saved as it was.
+    /// A block of a material that's gone is of its block's default one
+    /// until the material is back, but is saved as it was, with whatever
+    /// else of it has changed since.
     #[test]
     fn blocks_of_a_material_no_mod_defines_come_back() {
         let names = names();
         let log = fixture().block("fixture:log").unwrap();
-        let birch = log.state(&[("wood", "fixture:birch")]).unwrap();
+        let along = |axis: &str, wood: &str| log.state(&[("axis", axis), ("wood", wood)]).unwrap();
+        let (birch, default) = ("fixture:birch", "fixture:oak");
+        assert_eq!(along("y", default), log.default_state());
         let at = IVec3::new(2, 3, 4);
         let mut chunk = Chunk::default();
-        chunk.set_at(at, birch);
+        chunk.set_at(at, along("x", birch));
+        chunk.set_at(at + IVec3::Y, along("x", birch));
         let saved = encode(&chunk, 0, &names);
 
-        let without = names_without_birch(birch);
-        let kept = decode_chunk(&saved, &without).unwrap();
-        assert_eq!(kept.at(at), log.default_state());
+        let without = names_without_birch(along("x", birch));
+        let mut kept = decode_chunk(&saved, &without).unwrap();
+        assert_eq!(kept.at(at), along("x", default));
+        let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+        assert_eq!(back, chunk);
+        // Turned, as a script may: it still holds what it did.
+        let missing = kept.kept_at(at).unwrap().clone();
+        kept.set_at(at, along("z", default));
+        kept.keep_at(at, missing);
+        let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
+        assert_eq!(back.at(at), along("z", birch));
+        assert_eq!(back.at(at + IVec3::Y), along("x", birch));
+    }
+
+    /// Logs and leaves no mod defines are still their tree's when it's
+    /// back.
+    #[test]
+    fn a_tree_no_mod_defines_comes_back_whole() {
+        let names = names();
+        let stem = Stem {
+            feature: "fixture:oak".into(),
+            root: IVec3::new(3, 2, 3),
+            height: 1,
+            hold: 0,
+            reach: 0,
+            grown_at: Some(7),
+        };
+        let mut chunk = Chunk::default();
+        chunk.set_at(stem.root, block("log"));
+        chunk.mark_tree(stem.root, &stem);
+        chunk.set_at(stem.root + IVec3::Y, block("leaves"));
+        chunk.mark_tree(stem.root + IVec3::Y, &stem);
+        let without = names_without("fixture:log");
+        let kept = decode_chunk(&encode(&chunk, 0, &names), &without).unwrap();
+        assert!(kept.at(stem.root).is_air());
         let back = decode_chunk(&encode(&kept, 0, &without), &names).unwrap();
         assert_eq!(back, chunk);
     }
@@ -1335,7 +1414,6 @@ mod tests {
         let content = fixture();
         let names = names();
         let slab = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
-        // The low half, whose default is a low half too.
         let bottom = slab(
             "fixture:slab(fixture:planks)",
             &[("half", "bottom"), ("wood", "fixture:birch")],

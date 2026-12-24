@@ -21,6 +21,7 @@
 //! until they load.
 
 use std::{
+    collections::VecDeque,
     io,
     path::{Path, PathBuf},
 };
@@ -32,7 +33,7 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use defaria_core::{
-    content::{BlockState, Content},
+    content::{BlockState, Content, Direction, StateName},
     fluid::FluidAmount,
     save::write_atomically,
     world::{Chunk, ChunkCoord, ChunkMap},
@@ -40,6 +41,7 @@ use defaria_core::{
 
 use super::Networks;
 use crate::{
+    fluid_network::pipes::is_fluid_conduit,
     save::chunk::StateNames,
     streaming::{ChunksSaving, WorldSource},
 };
@@ -115,6 +117,55 @@ impl RememberedConduits {
     /// had.
     pub(super) fn forget(&mut self, coord: IVec3) -> Vec<IVec3> {
         (self.chunks.remove(&coord)).map_or_else(Vec::new, |c| c.into_keys().collect())
+    }
+
+    /// Drops the conduits no mod defines but those `keep` says are still
+    /// there. What a network of them held is saved at one of them: if
+    /// that's dropped, it moves to the nearest left of the same block, or
+    /// else to the nearest that may have been on the network with it, one
+    /// that's a `pipe` now included. With none left it's lost.
+    fn drop_gone(&mut self, keep: impl Fn(IVec3) -> bool, pipe: impl Fn(IVec3) -> bool) {
+        let (left, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut self.gone)
+            .into_iter()
+            .partition(|(pos, _)| keep(*pos));
+        self.gone = left;
+        if dropped.is_empty() || self.fluid.is_empty() {
+            return;
+        }
+        let block = |(pos, name): &(IVec3, String)| (*pos, StateName::id_of(name).to_owned());
+        let left: HashMap<IVec3, String> = self.gone.iter().map(block).collect();
+        let dropped: HashMap<IVec3, String> = dropped.iter().map(block).collect();
+        // The nearest, outwards through what's dropped.
+        let nearest = |from: IVec3, only: Option<&String>| {
+            let is = |id: Option<&String>| id.is_some() && (only.is_none() || id == only);
+            let mut seen = HashSet::from([from]);
+            let mut next = VecDeque::from([from]);
+            while let Some(pos) = next.pop_front() {
+                if is(left.get(&pos)) || (only.is_none() && pipe(pos)) {
+                    return Some(pos);
+                }
+                if is(dropped.get(&pos)) {
+                    let around = Direction::ALL.map(|side| pos + side.normal());
+                    next.extend(around.into_iter().filter(|&pos| seen.insert(pos)));
+                }
+            }
+            None
+        };
+        self.fluid.retain_mut(|(at, held)| {
+            let Some(id) = dropped.get(at) else {
+                return true;
+            };
+            if let Some(pos) = nearest(*at, Some(id)).or_else(|| nearest(*at, None)) {
+                *at = pos;
+                return true;
+            }
+            let held: Vec<String> = (held.iter())
+                .map(|held| format!("{} of {}", held.amount, held.fluid))
+                .collect();
+            let held = held.join(" and ");
+            warn!("{held} is lost with the last of the `{id}` it was in, at {at}");
+            false
+        });
     }
 }
 
@@ -316,11 +367,13 @@ pub fn save_conduits(
     let Some(folder) = &remembered.folder else {
         return;
     };
-    remembered.gone.retain(|(pos, _)| {
-        let (coord, local) = ChunkCoord::split(*pos);
+    let still_there = |pos| {
+        let (coord, local) = ChunkCoord::split(pos);
         let chunk = map.get(coord).and_then(|chunk| chunks.get(chunk).ok());
-        networks.at(*pos).is_none() && chunk.is_none_or(|c| c.kept_at(local).is_some())
-    });
+        networks.at(pos).is_none() && chunk.is_none_or(|c| c.kept_at(local).is_some())
+    };
+    let pipe = |pos| (networks.state(pos)).is_some_and(|state| is_fluid_conduit(&content, state));
+    remembered.drop_gone(still_there, pipe);
     let conduits: Vec<(IVec3, BlockState)> = networks.states().collect();
     let with_conduits: HashSet<IVec3> = networks.chunks().collect();
     let mut joined: HashSet<IVec3> = HashSet::new();

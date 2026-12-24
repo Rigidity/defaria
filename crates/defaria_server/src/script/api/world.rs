@@ -486,6 +486,9 @@ impl Call<'_, '_, '_> {
                          with what it holds",
                         content.block_of(state).id
                     )));
+                } else if self.voxels.kept(pos).is_some() {
+                    // What no mod defines there would be lost for good.
+                    Value::Boolean(false)
                 } else {
                     self.tables.retain(|(at, _)| *at != Kept::Block(pos));
                     let set = self.voxels.set(pos, after) && after != state;
@@ -633,7 +636,9 @@ impl Call<'_, '_, '_> {
             voxels.get_with_fluid(at).is_some_and(|(there, fluid)| {
                 // A successful no-op set must never turn an existing
                 // player block into part of the new tree.
+                // Nor may it take the place of one no mod defines.
                 fluid.is_none()
+                    && voxels.kept(at).is_none()
                     && (stem.is_none() || there != state)
                     && content.state(there).replaceable
                     && !content.block_of(there).has_block_entity()

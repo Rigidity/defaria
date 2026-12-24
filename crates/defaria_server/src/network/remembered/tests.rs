@@ -293,24 +293,79 @@ fn pipes_no_mod_defines_come_back_with_their_water() {
         .add("fixture:water", 5000);
     exit(app);
 
-    // Without them, twice, with their chunk changed so it's saved again.
-    for y in [42, 43] {
-        let mut app = self::app(Some(&folder), HOME);
-        assert_eq!(app.world().resource::<Networks>().at(line(2)), None);
-        let mut edits = vec![(IVec3::new(5, y, Z), block("stone"))];
-        if y == 43 {
-            edits.push((line(13), block("stone")));
-        }
-        set(&mut app, &edits);
-        ticks(&mut app, 5);
-        exit(app);
-    }
+    // Without them, with their chunk changed so it's saved again, then
+    // without it ever loading.
+    let mut app = self::app(Some(&folder), HOME);
+    assert_eq!(app.world().resource::<Networks>().at(line(2)), None);
+    set(&mut app, &[(IVec3::new(5, 42, Z), block("stone"))]);
+    ticks(&mut app, 5);
+    exit(app);
+    let mut app = self::app(Some(&folder), FAR);
+    assert!(!loaded(&app, line(2)));
+    ticks(&mut app, 5);
+    exit(app);
+    // One built over: that their water is saved at, on a wire's network now.
+    let mut app = self::app(Some(&folder), HOME);
+    set(&mut app, &[(line(2), block("wire"))]);
+    ticks(&mut app, 5);
+    exit(app);
     let saved = read(&crate::testing::planet_folder(&folder), &with).unwrap();
 
     let mut app = app_with(with, Some(&folder), HOME);
     ticks(&mut app, 10);
-    assert_eq!(water(&mut app), Some(5000));
-    assert_eq!(saved.conduits.len(), 11, "but the one built over");
+    let network = app.world().resource::<Networks>().at(line(3)).unwrap();
+    let nets = app
+        .world()
+        .resource::<crate::network::NetworkMap<crate::fluid_network::FluidNet>>();
+    assert_eq!(nets.get(network).unwrap().total(), 5000);
+    assert!(remembered(&app).fluid.is_empty());
+    assert_eq!(water(&mut app), Some(5000), "and nowhere else");
+    assert_eq!(saved.conduits.len(), 12, "the wire and those left");
+}
+
+/// What a network of a missing mod's conduits held moves off one that's
+/// built over: to the nearest left of the same block, or else to one that
+/// may have been on the network with it, and it's lost only with the last.
+#[test]
+fn what_missing_conduits_held_moves_off_those_built_over() {
+    let line = |x: i32| IVec3::new(x, 40, Z);
+    let held = vec![FluidAmount {
+        fluid: "fixture:water".into(),
+        amount: 5000,
+    }];
+    let gone: Vec<(IVec3, String)> = [
+        (0, "gone:pipe[up=true]"),
+        (1, "gone:pipe"),
+        (2, "gone:wire"),
+        (3, "gone:pipe"),
+        // Of another line.
+        (9, "gone:pipe"),
+    ]
+    .map(|(x, name)| (line(x), name.to_owned()))
+    .into();
+    let after = |built_over: &[i32], pipe: Option<i32>| {
+        let mut remembered = RememberedConduits {
+            gone: gone.clone(),
+            fluid: vec![(line(0), held.clone())],
+            ..default()
+        };
+        remembered.drop_gone(
+            |pos| !built_over.contains(&pos.x),
+            |pos| Some(pos.x) == pipe,
+        );
+        assert_eq!(remembered.gone.len(), gone.len() - built_over.len());
+        remembered.fluid.first().map(|(pos, now)| {
+            assert_eq!(*now, held);
+            pos.x
+        })
+    };
+    assert_eq!(after(&[], None), Some(0));
+    assert_eq!(after(&[3], None), Some(0));
+    assert_eq!(after(&[0], None), Some(1));
+    assert_eq!(after(&[0, 1], None), Some(2), "whatever's left beside it");
+    assert_eq!(after(&[0, 1, 2], None), Some(3));
+    assert_eq!(after(&[0, 1, 2, 3], None), None, "not another line's");
+    assert_eq!(after(&[0, 1, 2, 3], Some(4)), Some(4), "a pipe of now's");
 }
 
 /// Breaking a remembered stretch, once its chunk has loaded, splits the

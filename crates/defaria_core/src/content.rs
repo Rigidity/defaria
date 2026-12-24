@@ -1753,30 +1753,21 @@ impl Content {
 
     /// The item state saved as `name` (see [`Content::saved_item_name`]).
     /// An item whose properties changed, or whose name doesn't parse, comes
-    /// back as its default state; one that's gone doesn't come back.
+    /// back as its default state; one that's gone doesn't come back, nor
+    /// does one of a material or fluid its item doesn't come in (the mod
+    /// with that one is gone, say): it may be itself again.
     pub fn saved_item(&self, name: &str) -> Option<ItemState> {
         let Ok(parsed) = StateName::parse(name) else {
             return self.default_item(StateName::id_of(name));
         };
         let item = self.item(&parsed.id)?;
+        if value_gone(&item.properties, &parsed) {
+            return None;
+        }
         Some(
             item.state(&parsed.pairs())
                 .unwrap_or_else(|| item.default_state()),
         )
-    }
-
-    /// The item state saved as `name`, as [`Content::saved_item`], but none
-    /// for one that names a material or fluid its item doesn't come in (the
-    /// mod with that one is gone, say): it isn't the default state, and may
-    /// be itself again.
-    pub fn saved_item_as_it_was(&self, name: &str) -> Option<ItemState> {
-        if let Ok(parsed) = StateName::parse(name)
-            && let Some(item) = self.item(&parsed.id)
-            && value_gone(&item.properties, &parsed)
-        {
-            return None;
-        }
-        self.saved_item(name)
     }
 
     /// The bytes of the image at asset path `path`, if they're in memory
@@ -1840,10 +1831,14 @@ impl Content {
 /// have.
 pub fn value_gone(properties: &[Property], name: &StateName) -> bool {
     name.pairs().iter().any(|(key, value)| {
-        (properties.iter())
-            .filter(|property| property.materials || property.fluids)
-            .any(|property| property.name == *key && !property.values.iter().any(|v| v == value))
+        (properties.iter()).any(|property| property.name == *key && lacks_value(property, value))
     })
+}
+
+/// Whether `property` is of materials or fluids, and `value` is one it
+/// doesn't have.
+pub fn lacks_value(property: &Property, value: &str) -> bool {
+    (property.materials || property.fluids) && !property.values.iter().any(|v| v == value)
 }
 
 /// Checks a mod id: lowercase ASCII letters, digits and `_`.
@@ -2113,14 +2108,12 @@ mod tests {
             assert_eq!(content.saved_item(&name), Some(item), "{name}");
         }
         let pickaxe = content.default_item("fixture:pickaxe").unwrap();
-        for bad in [
-            "fixture:pickaxe[head=nope]",
-            "fixture:pickaxe[head=fixture:iron",
-            "fixture:pickaxe[head]",
-        ] {
+        for bad in ["fixture:pickaxe[head=fixture:iron", "fixture:pickaxe[head]"] {
             assert_eq!(content.saved_item(bad), Some(pickaxe), "{bad}");
         }
-        assert_eq!(content.saved_item("gone:thing[a=b]"), None);
+        for gone in ["gone:thing[a=b]", "fixture:pickaxe[head=nope]"] {
+            assert_eq!(content.saved_item(gone), None, "{gone}");
+        }
     }
 
     #[test]

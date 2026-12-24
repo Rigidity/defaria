@@ -922,6 +922,34 @@ fn full_destination_backs_up_the_line(phase: u32) {
     assert!(carried(&mut app).is_empty());
 }
 
+/// An item whose tube no mod defines any more (its voxel is air) falls
+/// out once something's built there.
+#[test]
+fn building_where_a_tube_was_drops_what_was_in_it() {
+    let mut app = app();
+    let at = IVec3::new(4, 50, -5);
+    set(&mut app, at, BlockState::AIR);
+    app.world_mut().spawn(transit::Carried {
+        stack: ItemStack::new(planks(), 1),
+        tube: at,
+        behind: at - IVec3::X,
+        along: 0.5,
+        to: None,
+        ahead: Vec::new(),
+    });
+    set(&mut app, at + IVec3::Y, block("stone"));
+    app.update();
+    assert_eq!(carried(&mut app).len(), 1, "nothing's built there yet");
+    set(&mut app, at, block("stone"));
+    app.update();
+    assert!(carried(&mut app).is_empty());
+    let mut dropped = (app.world_mut()).query::<&crate::dropped_item::DroppedItem>();
+    let dropped: Vec<_> = (dropped.iter(app.world()))
+        .map(|item| item.stack.clone())
+        .collect();
+    assert_eq!(dropped, [ItemStack::new(planks(), 1)]);
+}
+
 /// Breaking a tube with an item in it drops the item there, as a dropped
 /// item; those behind it, cut off, wait in their tubes; none are lost.
 #[test]

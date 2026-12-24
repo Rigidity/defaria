@@ -60,7 +60,8 @@ pub struct ItemSlot {
     pub durability: Option<Durability>,
     /// For an item with a `bar`, the number it shows.
     pub number: Option<f32>,
-    /// For an item no loaded mod defines, the name it was saved under.
+    /// For an item no loaded mod defines, its name as it was saved
+    /// ([`ItemData::missing_name`]).
     pub missing: Option<String>,
 }
 
