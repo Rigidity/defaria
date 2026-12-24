@@ -345,6 +345,7 @@ pub(super) fn move_carried(
     map: Res<ChunkMap>,
     networks: Res<Networks>,
     ports: Res<MachinePorts>,
+    index: Res<BlockEntities>,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
     mut carried: Query<(Entity, &mut Carried, &mut Transform)>,
     frozen: Option<Res<crate::simulation::FrozenChunks>>,
@@ -453,10 +454,14 @@ pub(super) fn move_carried(
                         tubes.leave(item.tube);
                         freed.0.insert(item.tube, left);
                         commands.entity(entity).despawn();
-                    } else {
+                    } else if port_at(&ports, network, to).is_some()
+                        || index.get(to.machine).is_none()
+                    {
                         // It can't go in: somewhere else, next tick.
                         item.to = None;
                     }
+                    // Else the machine's chunk has just loaded, and its
+                    // port isn't indexed yet: it goes in next tick.
                     break;
                 }
                 (None, None) => break,

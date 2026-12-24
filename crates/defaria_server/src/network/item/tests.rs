@@ -993,9 +993,8 @@ fn items_find_another_way() {
 }
 
 /// A line whose first items are on their way to its hold, none there yet,
-/// so what's done to its end catches them all in the tubes. Returns how
-/// many are.
-fn on_their_way(app: &mut App, line: &Line) -> usize {
+/// so what's done to its end catches them all in the tubes.
+fn on_their_way(app: &mut App, line: &Line) {
     fill(app, line.from, ItemStack::new(planks(), 4));
     for _ in 0..100 {
         run_ticks(app, 1);
@@ -1007,7 +1006,6 @@ fn on_their_way(app: &mut App, line: &Line) -> usize {
     assert!(going.len() >= 3, "{going:?}");
     assert!(going.iter().all(|item| item.to.unwrap().machine == line.to));
     assert_eq!(held(app, &[line.to], planks()), 0);
-    going.len()
 }
 
 /// Items whose machine has gone turn to another that takes them at once,
@@ -1143,7 +1141,7 @@ fn no_edits_make_or_lose_items(mut dice: u64) {
     fill(&mut app, start.from, ItemStack::new(planks(), 200));
     fill(&mut app, start.from, ItemStack::new(log, 100));
     let mut pick = |n: u64| splitmix64(&mut dice) % n;
-    let mut carried_most = 0;
+    let (mut carried_most, mut turned_away) = (0, 0);
     for step in 0..150 {
         let pos = IVec3::new(1 + pick(7) as i32, 50 + pick(2) as i32, pick(3) as i32 - 6);
         let entity = app.world().resource::<BlockEntities>().get(pos);
@@ -1169,6 +1167,10 @@ fn no_edits_make_or_lose_items(mut dice: u64) {
                     7 => BlockState::AIR,
                     n => state(blocks[n]),
                 };
+                let bound = (carried(&mut app).iter())
+                    .any(|item| item.to.is_some_and(|to| to.machine == pos));
+                let picky = PICKY.iter().any(|&id| block == state(id));
+                turned_away += usize::from(bound && picky);
                 set(&mut app, pos, block);
             }
         }
@@ -1194,6 +1196,7 @@ fn no_edits_make_or_lose_items(mut dice: u64) {
         }
     }
     assert!(carried_most >= 3, "items were on their way: {carried_most}");
+    assert!(turned_away > 0, "a machine they were going to was replaced");
 }
 
 #[test]
@@ -1300,6 +1303,35 @@ fn items_wait_at_the_edge_of_the_loaded_world() {
     run_ticks(&mut app, 400);
     assert_eq!(held(&app, &[line.to], planks()), 30);
     assert!(carried(&mut app).is_empty());
+}
+
+/// An item that gets to its machine just after the machine's chunk loads,
+/// before its port is indexed, still goes in there, not to another.
+#[test]
+fn items_go_into_a_machine_whose_port_isnt_indexed_yet() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    on_their_way(&mut app, &line);
+    let last = *line.tubes.last().unwrap();
+    let nearly =
+        |app: &mut App| (carried(app).iter()).any(|item| item.tube == last && item.along > 0.75);
+    for _ in 0..100 {
+        if nearly(&mut app) {
+            break;
+        }
+        run_ticks(&mut app, 1);
+    }
+    assert!(nearly(&mut app));
+    app.insert_resource(MachinePorts::default());
+    run_ticks(&mut app, 2);
+    let first = carried(&mut app);
+    let first = first.iter().find(|item| item.tube == last).unwrap();
+    assert!(first.along >= 1.0, "it's at the end");
+    assert_eq!(first.to.map(|to| to.machine), Some(line.to));
+    // Something that has the index built again.
+    set(&mut app, IVec3::new(0, 55, 0), state("fixture:crate"));
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[line.to], planks()), 4);
 }
 
 /// An item that gets to a machine that's frozen (out of the simulation's
