@@ -360,11 +360,11 @@ mod tests {
         let ids = |n: usize| (1..=n).map(|i| format!("m:b{i}")).collect::<Vec<_>>();
         assert_eq!(
             removed_warning(&ids(1)),
-            "No mod defines m:b1 any more: they're gone from this world"
+            "No mod defines m:b1 any more: they're missing from this world until one does"
         );
         assert_eq!(
             removed_warning(&ids(5)),
-            "No mod defines m:b1, m:b2, m:b3 and 2 more any more: they're gone from this world"
+            "No mod defines m:b1, m:b2, m:b3 and 2 more any more: they're missing from this world until one does"
         );
     }
 

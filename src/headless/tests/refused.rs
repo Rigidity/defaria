@@ -1,0 +1,409 @@
+//! Worlds and planets that can't be opened, and worlds whose mods didn't
+//! all load: refused with a reason and nothing written, warned about, and
+//! what's missing kept until it's back.
+
+use std::path::{Path, PathBuf};
+
+use bevy::{ecs::system::RunSystemOnce, prelude::*};
+use defaria_client::{
+    chat::ChatLog,
+    menu::{MenuPage, WorldEntry, warning::RefusedText},
+    session::{GameState, WorldsFolder},
+};
+use defaria_core::{
+    chat::ChatKind,
+    content::{Content, ItemState},
+    inventory::Inventory,
+    machine::Slots,
+    save::{
+        DataFolder, WORLD_FILE, WorldFolder, create_world, open_planet, open_world,
+        planet_folder,
+    },
+    testing::temp_folder,
+    world::{VoxelBlock, Voxels},
+};
+use defaria_server::{block_entity::BlockEntities, server::Connection};
+
+use super::{
+    menus::{click, count, page, state},
+    mod_reload::copied_mods,
+};
+use crate::{
+    ExitOnRefusal, IntegratedServer, ServerThread,
+    dedicated::{self, DedicatedSettings},
+    headless::{Script, run_more, server, settle, test_game},
+};
+
+const HOME: &str = "fixture:home";
+const MASSES: &str = "fixture:masses";
+
+/// Everything in `folder`: each file's path and what it holds.
+fn contents(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.push((path.clone(), Vec::new()));
+            found.extend(contents(&path));
+        } else {
+            let data = std::fs::read(&path).unwrap();
+            found.push((path, data));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// What the chat says was refused or went wrong.
+fn refusals(app: &App) -> Vec<String> {
+    let log = app.world().resource::<ChatLog>();
+    log.lines
+        .iter()
+        .filter(|(line, _)| line.kind == ChatKind::Refused)
+        .map(|(line, _)| line.text.clone())
+        .collect()
+}
+
+/// The game playing the world in `folder`, with `script`'s mods.
+fn game(folder: &Path, script: Script) -> App {
+    let mut app = test_game(script);
+    app.insert_resource(WorldFolder(folder.to_path_buf()))
+        .insert_resource(DataFolder(folder.with_extension("data")));
+    settle(&mut app);
+    app
+}
+
+/// Exits the game, which saves the world.
+fn exit(mut app: App) {
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+}
+
+fn planet_of_player(app: &mut App) -> String {
+    let content = server(app).resource::<Content>();
+    content.planet().unwrap().id.clone()
+}
+
+/// The world list lists a world this build can't open; playing it comes
+/// back to the menu, saying why, with its folder as it was, and another
+/// can be played after.
+fn a_world_that_cant_be_opened(name: &str, threaded: bool) {
+    let worlds = temp_folder(name);
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.insert_resource(WorldsFolder(worlds.clone()));
+    if threaded {
+        app.insert_resource(ServerThread);
+    }
+    create_world(&worlds, "Good", 1, HOME).unwrap();
+    let damaged = create_world(&worlds, "Damaged", 1, HOME).unwrap();
+    std::fs::write(damaged.join(WORLD_FILE), "").unwrap();
+    std::fs::create_dir_all(damaged.join("players")).unwrap();
+    let before = contents(&damaged);
+
+    settle(&mut app);
+    run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold Escape 1\nwait 2");
+    click(&mut app, "Main menu");
+    click(&mut app, "Singleplayer");
+    assert_eq!(count::<WorldEntry>(&mut app), 2);
+    click(&mut app, "World: Damaged");
+    run_more(&mut app, "wait 5");
+    assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
+    let mut why = app.world_mut().query_filtered::<&Text, With<RefusedText>>();
+    let why = &why.single(app.world()).unwrap().0;
+    assert!(why.starts_with("Can't read") && why.contains(WORLD_FILE), "{why}");
+    assert!(!app.world().contains_resource::<WorldFolder>());
+    assert_eq!(contents(&damaged), before);
+
+    click(&mut app, "Back");
+    assert_eq!(page(&mut app), Some(MenuPage::Worlds));
+    click(&mut app, "World: Good");
+    assert_eq!(state(&app), GameState::Playing);
+}
+
+#[test]
+fn a_world_that_cant_be_opened_goes_back_to_the_menu() {
+    a_world_that_cant_be_opened("refused-menu", false);
+}
+
+#[test]
+fn a_world_that_cant_be_opened_goes_back_to_the_menu_from_a_thread() {
+    a_world_that_cant_be_opened("refused-thread", true);
+}
+
+/// A world that turns out not to open once its server's building (here,
+/// its `world.json5` can't be written) is refused the same way.
+#[cfg(unix)]
+#[test]
+fn a_world_that_fails_as_it_opens_goes_back_to_the_menu() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = temp_folder("refused-unwritable");
+    open_world(&folder, 1, HOME).unwrap();
+    let permit = |mode| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    permit(0o500);
+    // Someone who may write anywhere (root, in a container) can't test it.
+    if std::fs::write(folder.join("probe"), "").is_ok() {
+        permit(0o700);
+        return;
+    }
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.insert_resource(WorldFolder(folder.clone()));
+    for _ in 0..10 {
+        app.update();
+    }
+    permit(0o700);
+    assert_eq!(state(&app), GameState::Menu);
+    assert_eq!(page(&mut app), Some(MenuPage::WorldRefused));
+    assert!(!app.world().contains_non_send::<IntegratedServer>());
+    assert!(!folder.join("players").exists());
+}
+
+/// A headless run of a world that can't be opened ends with an error,
+/// rather than waiting at a menu nobody's at.
+#[test]
+fn a_headless_run_of_a_world_that_cant_be_opened_fails() {
+    let folder = temp_folder("refused-headless");
+    std::fs::write(folder.join(WORLD_FILE), "{ format: 99 }").unwrap();
+    let before = contents(&folder);
+    let mut app = test_game(Script::parse("wait 1").unwrap());
+    app.insert_resource(WorldFolder(folder.clone()))
+        .insert_resource(ExitOnRefusal);
+    for _ in 0..10 {
+        app.update();
+    }
+    assert!(app.should_exit().is_some_and(|exit| exit.is_error()));
+    assert_eq!(contents(&folder), before);
+}
+
+/// A dedicated server doesn't start on a world it can't open, and writes
+/// nothing there, its own key included.
+#[test]
+fn a_dedicated_server_refuses_a_world_it_cant_open() {
+    let folder = temp_folder("refused-dedicated");
+    let gone = "{ format: 8, seed: 1, planet: \"gone:planet\" }";
+    for text in ["{ format: 8, se", "{ format: 99 }", gone] {
+        std::fs::write(folder.join(WORLD_FILE), text).unwrap();
+        let before = contents(&folder);
+        let exit = dedicated::run(DedicatedSettings {
+            port: Some(0),
+            world: Some(folder.clone()),
+            radius: Some(2),
+            simulation: None,
+            data: None,
+            mods: Some(defaria_core::content::TEST_MODS_DIR.into()),
+        });
+        assert!(exit.is_error(), "{text}");
+        assert_eq!(contents(&folder), before, "{text}");
+    }
+}
+
+/// Going to a planet that can't be opened leaves the player where they
+/// are, with why in the chat, and that planet's folder as it was. Once
+/// it can be, they can go.
+#[test]
+fn a_planet_that_cant_be_opened_keeps_the_player_where_they_are() {
+    let folder = temp_folder("refused-travel");
+    let mut app = game(&folder, Script::parse("wait 1").unwrap());
+    let (planet, _) = open_planet(&folder, MASSES).unwrap();
+    let file = planet.join("planet.json5");
+    let good = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "{ format: 99 }").unwrap();
+    let before = contents(&planet);
+
+    run_more(&mut app, &format!("planet {MASSES}\nwait 10"));
+    assert_eq!(planet_of_player(&mut app), HOME);
+    let world = server(&mut app);
+    assert_eq!(world.query::<&Connection>().iter(world).count(), 1);
+    let said = refusals(&app);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains(MASSES) && said[0].contains("newer version"),
+        "{said:?}"
+    );
+    let running = app.world().non_send::<IntegratedServer>();
+    assert_eq!(running.planets().unwrap().running().count(), 1);
+    assert_eq!(contents(&planet), before);
+
+    std::fs::write(&file, good).unwrap();
+    run_more(&mut app, &format!("planet {MASSES}\nwait 5\nsettle"));
+    assert_eq!(planet_of_player(&mut app), MASSES);
+}
+
+/// A player who left the game on a planet that can't be opened now comes
+/// back on the world's first, and is told why.
+#[test]
+fn a_player_on_a_planet_that_cant_be_opened_is_told() {
+    let folder = temp_folder("refused-join");
+    let mut app = game(&folder, Script::parse("wait 1").unwrap());
+    run_more(&mut app, &format!("planet {MASSES}\nwait 5\nsettle"));
+    exit(app);
+    std::fs::write(planet_folder(&folder, MASSES).join("planet.json5"), "").unwrap();
+
+    let mut app = game(&folder, Script::parse("wait 1").unwrap());
+    assert_eq!(planet_of_player(&mut app), HOME);
+    let said = refusals(&app);
+    assert!(
+        said.iter()
+            .any(|line| line.contains(MASSES) && line.contains(HOME)),
+        "{said:?}"
+    );
+}
+
+/// A region that can't be read is told to those playing, once.
+#[test]
+fn a_region_that_cant_be_read_is_told() {
+    let folder = temp_folder("refused-region");
+    exit(game(&folder, Script::parse("wait 1").unwrap()));
+    let regions = planet_folder(&folder, HOME).join("regions");
+    for entry in std::fs::read_dir(&regions).unwrap().flatten() {
+        std::fs::write(entry.path(), "not a region").unwrap();
+    }
+    let mut app = game(&folder, Script::parse("wait 1").unwrap());
+    run_more(&mut app, "wait 200");
+    let said = refusals(&app);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains(".broken"), "{said:?}");
+}
+
+/// The test mods with a mod `extra` of a gem and a lantern, for test
+/// `name`: its folder, the mods' and a script that plays them.
+fn with_an_extra_mod(name: &str) -> (PathBuf, PathBuf, Script) {
+    let (mods, script) = copied_mods(name);
+    let extra = mods.join("extra");
+    for (path, text) in [
+        (
+            "mod.json5",
+            r#"{ id: "extra", name: "Extra", version: "0.1.0", dependencies: ["fixture"] }"#,
+        ),
+        (
+            "items/gem.json5",
+            r#"{ name: "Gem", texture: "fixture:moss", weight: 1, category: "fixture:materials" }"#,
+        ),
+        (
+            "blocks/lantern.json5",
+            r#"{ name: "Lantern", model: "fixture:cube", textures: { all: "fixture:glass" },
+                hardness: 1, weight: 1, category: "fixture:building" }"#,
+        ),
+    ] {
+        let path = extra.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    (extra, mods, script)
+}
+
+/// What a player carries, what's in a crate and a block of a mod that's
+/// gone are all there again once it's back, though the world was played
+/// and saved without it.
+#[test]
+fn a_session_without_a_mod_loses_nothing_of_its() {
+    let (extra, mods, script) = with_an_extra_mod("refused-missing");
+    let play = || Script::parse(&format!("mods {}\nwait 1", mods.display())).unwrap();
+    let folder = temp_folder("refused-missing");
+    let crate_at = IVec3::new(64, 70, 64);
+    let lantern = IVec3::new(66, 70, 64);
+
+    let carried = |app: &mut App| {
+        let world = server(app);
+        let mut players = world.query_filtered::<&Inventory, With<Connection>>();
+        let inventory = players.single(world).unwrap();
+        let entries = inventory.entries().iter();
+        entries
+            .map(|stack| (stack.item, stack.count, stack.data.missing.clone()))
+            .collect::<Vec<_>>()
+    };
+    let in_crate = |app: &mut App| {
+        server(app)
+            .run_system_once(move |blocks: BlockEntities, slots: Query<&Slots>| {
+                let entity = blocks.get(crate_at).expect("the crate");
+                let stack = slots.get(entity).unwrap().0[0].slots[0].clone().unwrap();
+                (stack.item, stack.count)
+            })
+            .unwrap()
+    };
+    let block_at = |app: &mut App| {
+        server(app)
+            .run_system_once(move |voxels: Voxels| voxels.block(lantern))
+            .unwrap()
+    };
+
+    let mut app = game(&folder, script);
+    let content = app.world().resource::<Content>().clone();
+    assert!(content.errors.is_empty(), "{:?}", content.errors);
+    run_more(
+        &mut app,
+        "fill 64 70 64 64 70 64 crate\nfill 66 70 64 66 70 64 extra:lantern\n\
+         give extra:gem 40\nwait 3\nput 64 70 64 items 7 extra:gem\nwait 3",
+    );
+    let gem = content.default_item("extra:gem").unwrap();
+    let before = carried(&mut app);
+    assert!(before.contains(&(gem, 40, None)), "{before:?}");
+    assert_eq!(in_crate(&mut app), (gem, 7));
+    let placed = block_at(&mut app);
+    exit(app);
+
+    // Twice without it, changing the chunk, so everything's saved again.
+    let aside = mods.with_extension("aside");
+    std::fs::rename(&extra, &aside).unwrap();
+    for x in [68, 69] {
+        let mut app = game(&folder, play());
+        let missing = (ItemState::MISSING, 40, Some("extra:gem".to_owned()));
+        assert!(carried(&mut app).contains(&missing));
+        assert_eq!(in_crate(&mut app), (ItemState::MISSING, 7));
+        assert!(block_at(&mut app).is_some_and(VoxelBlock::is_air));
+        run_more(&mut app, &format!("fill {x} 70 64 {x} 70 64 glass\nwait 2"));
+        exit(app);
+    }
+
+    std::fs::rename(&aside, &extra).unwrap();
+    let mut app = game(&folder, play());
+    assert_eq!(carried(&mut app), before);
+    assert_eq!(in_crate(&mut app), (gem, 7));
+    assert_eq!(block_at(&mut app), placed);
+}
+
+/// With mods that didn't all load, playing a world or making one asks
+/// first: **Back** goes back to the list, **Play anyway** plays.
+#[test]
+fn mods_that_didnt_load_are_warned_about_before_playing() {
+    let (mods, script) = copied_mods("refused-errors");
+    std::fs::write(mods.join("fixture/items/stick.json5"), "{ name: ").unwrap();
+    let worlds = temp_folder("refused-errors");
+    let saved = create_world(&worlds, "Alps", 1, HOME).unwrap();
+    let mut app = test_game(script);
+    app.insert_resource(WorldsFolder(worlds.clone()));
+    settle(&mut app);
+    let leave = |app: &mut App| {
+        run_more(app, "hold MouseLeft 1\nwait 1\nhold Escape 1\nwait 2");
+        click(app, "Main menu");
+        click(app, "Singleplayer");
+    };
+    leave(&mut app);
+
+    click(&mut app, "World: Alps");
+    assert_eq!(page(&mut app), Some(MenuPage::ModErrors));
+    assert_eq!(state(&app), GameState::Menu);
+    let mut texts = app.world_mut().query::<&Text>();
+    let listed = texts
+        .iter(app.world())
+        .any(|text| text.0.contains("stick.json5"));
+    assert!(listed);
+    click(&mut app, "Back");
+    assert_eq!(page(&mut app), Some(MenuPage::Worlds));
+    click(&mut app, "World: Alps");
+    click(&mut app, "Play anyway");
+    assert_eq!(state(&app), GameState::Playing);
+    assert_eq!(app.world().resource::<WorldFolder>().0, saved);
+
+    settle(&mut app);
+    leave(&mut app);
+    click(&mut app, "New world");
+    click(&mut app, "Create");
+    assert_eq!(page(&mut app), Some(MenuPage::ModErrors));
+    assert_eq!(std::fs::read_dir(&worlds).unwrap().count(), 1, "not yet");
+    click(&mut app, "Play anyway");
+    assert_eq!(state(&app), GameState::Playing);
+    assert_eq!(std::fs::read_dir(&worlds).unwrap().count(), 2);
+}
