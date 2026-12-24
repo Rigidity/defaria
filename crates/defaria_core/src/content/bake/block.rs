@@ -48,7 +48,10 @@ pub(super) fn add_block(
     let machine = block
         .machine
         .as_ref()
-        .map(|machine| MachineMix::new(machine, &def.namespace, &properties, content))
+        .map(|machine| {
+            let loads = block.loads_chunks.is_some_and(|loads| loads.while_active);
+            MachineMix::new(machine, loads, &def.namespace, &properties, content)
+        })
         .transpose()?;
     let script = block
         .script
@@ -64,7 +67,13 @@ pub(super) fn add_block(
                 loads.radius
             ));
         }
-        Some(loads) => Some(crate::streaming::Reach::round(loads.radius)),
+        Some(loads) if loads.while_active && machine.is_none() => {
+            return Err("`loads_chunks.while_active` is only for a block with a `machine`".into());
+        }
+        Some(loads) => Some(crate::content::LoadsChunks {
+            reach: crate::streaming::Reach::round(loads.radius),
+            while_active: loads.while_active,
+        }),
         None => None,
     };
     let count = check_count(&properties)?;

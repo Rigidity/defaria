@@ -203,16 +203,18 @@ before it shows from afar as generated until it's written again.
 Where the planet's chunk loader blocks (blocks with `loads_chunks`) are,
 so their chunks load as the world opens (and the planet with them), before anyone goes near. There's
 no file until one is placed. It's written (through `loaders.json5.tmp`)
-whenever a loader is placed or broken, and lists only those that load:
+whenever a loader is placed or broken, or one that loads `while_active`
+starts or stops, and lists only those that load:
 at most 16 on a planet.
 
 ```json5
 {
   format: 1,          // this file's format
   loaders: [
-    // Its voxel, and what its block reached when it was placed (chunks
-    // from its own, sideways and up and down), which the world loads
-    // before its chunk is there to say.
+    // Its voxel, and what it loaded when the file was written (chunks
+    // from its own, sideways and up and down; 0 for an idle one that
+    // loads `while_active`), which the world loads before its chunk is
+    // there to say.
     { at: [24, 40, 24], radius: 1 },
   ],
 }
@@ -722,6 +724,7 @@ The parts the base game saves:
 | `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, `data` (a table) for a unique item whose data a script changed, and `wear` for a worn tool (as in players' files) |
 | `grave` | 1 | gravestones (blocks with `grave`) | a list of what it holds, a table per stack as a slot's: `{ item, count }`, with `fluid`, `amount`, `data` and `wear` as in `slots` |
 | `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
+| `status` | 1 | machines with a `script` | what the script last said it's doing (`m:set_status`), a string of at most 40 characters, empty for nothing |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |
 | `blocked_faces` | 1 | conduits with a face blocked with a wrench | an int, a bit for each side, `1 << side` with up 0, down 1, north 2, south 3, east 4, west 5; only while some face is blocked: a conduit with every face open has none |
 

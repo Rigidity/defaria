@@ -9,7 +9,10 @@
 pub mod exchange;
 mod parts;
 
-pub use parts::{Burning, EnergyBuffer, MachineActive, SLOT_SIZE, SlotGroup, Slots, Tank, Tanks};
+pub use parts::{
+    Burning, EnergyBuffer, MAX_STATUS, MachineActive, MachineStatus, SLOT_SIZE, SlotGroup, Slots,
+    Tank, Tanks,
+};
 
 /// Whether `machine` has a screen: slots, tanks or recipes. Its energy
 /// shows on the screen of one that has, but on its own isn't worth taking

@@ -6,7 +6,8 @@
 # click on the player's sand puts one in. E closes it; then the
 # generator's screen shows its fuel slot, its lava tank and its energy,
 # with their numbers under the bars, and its inventory list scrolls. Last,
-# a crate's nine slots are three by three, and the panel's top stays put.
+# a crate's nine slots are three by three, and the panel's top stays put;
+# a forge calls its fuel slot what its mod does ("Logs").
 # Run: cargo headless scenarios/machine-screen.txt
 mods test-mods                                            # the engine's test content
 camera 30.5 41.5 33.5 0 0                                 # in front of the furnace, looking north
@@ -18,10 +19,12 @@ fill 30 41 30 30 41 30 electric_furnace[facing=south]
 fill 33 41 30 33 41 30 combustion_generator[facing=south]
 fill 30 41 29 33 41 29 wire                               # along their backs
 fill 27 41 30 27 41 30 crate
+fill 35 41 30 35 41 30 forge
 wait 2
 put 33 41 30 fuel 8 log
 put 33 41 30 fuel 2.5 lava
 put 30 41 30 input 8 stone[ore=fixture:iron]              # 4 s each
+put 35 41 30 fuel 100 log
 put 27 41 30 items 64 log
 put 27 41 30 items 64 planks
 put 27 41 30 items 20 stone
@@ -73,6 +76,14 @@ wait 2
 hold MouseRight 1
 wait 3
 screenshot target/scenarios/machine-screen/4-crate.png
+wait 1
+hold Escape 1
+wait 2
+camera 35.5 41.5 33.5 0 0                                 # in front of the forge
+wait 2
+hold MouseRight 1
+wait 3
+screenshot target/scenarios/machine-screen/5-forge.png
 wait 1
 hold Escape 1
 wait 2

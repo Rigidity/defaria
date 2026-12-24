@@ -79,6 +79,8 @@ pub enum Op {
     // makes (`defaria_server::script::api::machine`).
     Active,
     SetActive,
+    Status,
+    SetStatus,
     Ports,
     TankNames,
     SlotNames,
@@ -96,7 +98,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 47] = [
+    const ALL: [Op; 49] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -130,6 +132,8 @@ impl Op {
         Op::Weather,
         Op::Active,
         Op::SetActive,
+        Op::Status,
+        Op::SetStatus,
         Op::Ports,
         Op::TankNames,
         Op::SlotNames,

@@ -505,6 +505,14 @@ pub struct Property {
     pub label: Option<String>,
 }
 
+/// What a chunk loader block keeps loaded around its chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadsChunks {
+    pub reach: crate::streaming::Reach,
+    /// Only while its machine is working; otherwise its own chunk alone.
+    pub while_active: bool,
+}
+
 impl Property {
     /// What it's called in tooltips: its `name`, or its name in title
     /// case (`head` is "Head").
@@ -581,7 +589,7 @@ pub struct Block {
     /// Its voxels' block entity, if they have one.
     pub block_entity: Option<schema::BlockEntityDef>,
     /// What it keeps loaded around its chunk, if it's a chunk loader.
-    pub loads_chunks: Option<crate::streaming::Reach>,
+    pub loads_chunks: Option<LoadsChunks>,
     /// Whether it's a gravestone (see [`Content::grave`]).
     pub grave: bool,
     /// Whether players can mine it.
@@ -1458,7 +1466,7 @@ impl Content {
 
     /// What `state`'s block keeps loaded around its chunk, if it's a
     /// chunk loader.
-    pub fn loads_chunks(&self, state: BlockState) -> Option<crate::streaming::Reach> {
+    pub fn loads_chunks(&self, state: BlockState) -> Option<LoadsChunks> {
         self.block_of(state).loads_chunks
     }
 

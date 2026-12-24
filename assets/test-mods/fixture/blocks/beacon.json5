@@ -1,0 +1,21 @@
+// A chunk loader that needs power: it loads the chunks around it only
+// while it's lit, and its own chunk alone when it isn't.
+{
+  name: "Beacon",
+  properties: { lit: ["false", "true"] },
+  model: "cube",
+  textures: { all: "chunk_loader" },
+  variants: [{ when: { lit: "true" }, light: [10, 12, 15] }],
+  hardness: 2,
+  weight: 4,
+  category: "machines",
+  loads_chunks: { radius: 1, while_active: true },
+  machine: {
+    ports: [
+      { faces: ["up", "down", "north", "south", "east", "west"], network: "electric", role: "consume" },
+    ],
+    // A second's worth in hand; joules and watts.
+    energy: { capacity: 100, max_in: 100, use: 100 },
+    active_state: { lit: "true" },
+  },
+}
