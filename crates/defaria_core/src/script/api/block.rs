@@ -7,7 +7,7 @@ use mlua::{
 };
 
 use super::world::{Op, current_serial, world_op};
-use crate::content::Direction;
+use crate::content::{Block, BlockState, Direction};
 
 /// A block, as a script sees it: its position, and through the call it
 /// was made in, its id, state, stats and data, and changing it.
@@ -61,6 +61,60 @@ impl BlockRef {
         }
         Ok(Value::UserData(Self::create(lua, pos)?))
     }
+}
+
+/// A property value a script gave, as it's written in content.
+fn value_text(name: &str, value: Value) -> mlua::Result<String> {
+    Ok(match value {
+        Value::Boolean(b) => b.to_string(),
+        Value::Integer(n) => n.to_string(),
+        Value::Number(n) if n.fract() == 0.0 => (n as i64).to_string(),
+        Value::String(text) => text.to_str()?.to_string(),
+        other => {
+            return Err(mlua::Error::runtime(format!(
+                "property `{name}` can't be a {}",
+                other.type_name()
+            )));
+        }
+    })
+}
+
+/// The state of `block` with property values `values`, but those in
+/// `changes` set.
+pub fn changed_state(
+    block: &Block,
+    values: &[(String, String)],
+    changes: &Table,
+) -> mlua::Result<BlockState> {
+    let mut values = values.to_vec();
+    for pair in changes.pairs::<String, Value>() {
+        let (name, value) = pair?;
+        let text = value_text(&name, value)?;
+        let property = block
+            .properties
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| {
+                mlua::Error::runtime(format!("block `{}` has no property `{name}`", block.id))
+            })?;
+        if !property.values.contains(&text) {
+            return Err(mlua::Error::runtime(format!(
+                "block `{}`'s `{name}` can't be `{text}`: it's one of {}",
+                block.id,
+                property.values.join(", ")
+            )));
+        }
+        if let Some(slot) = values.iter_mut().find(|(n, _)| *n == name) {
+            slot.1 = text;
+        }
+    }
+    let pairs: Vec<(&str, &str)> = values
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    block
+        .state(&pairs)
+        .ok_or_else(|| mlua::Error::runtime("no such state"))
 }
 
 /// A position as a vector.

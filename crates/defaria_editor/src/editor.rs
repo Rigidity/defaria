@@ -278,9 +278,9 @@ pub fn script_template(name: &str) -> String {
     format!(
         "-- {name}: the hooks of the blocks, items and trees whose `script` names it.\n\
          -- Blocks have on_use, on_placed, on_broken, on_neighbour_changed,\n\
-         -- on_random_tick and on_scheduled; items on_use; trees on_fell. A\n\
-         -- mod's main script (`main` in mod.json5) has the mod-wide\n\
-         -- hooks instead:\n\
+         -- on_random_tick and on_scheduled; items on_use; trees on_fell, and\n\
+         -- a tree's form on_shape. A mod's main script (`main` in\n\
+         -- mod.json5) has the mod-wide hooks instead:\n\
          {main}\
          -- See docs/scripting.md.\n\
          \n\

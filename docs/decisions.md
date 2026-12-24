@@ -4517,6 +4517,16 @@ and bends. Its chunks remember which of its blocks are logs
 is recorded and saved as before.
 Where two such trees' branches cross, the first keeps the block, and a
 leaf only the other's log would have held falls soon after it loads.
+Or a script shapes each tree (`defaria_core::script::shape`). As every
+chunk a tree reaches works it out again, on any thread, those scripts run
+in Luau states of their own, with nothing kept between trees and nothing
+to tell one run from another, limited by steps and memory but never time
+(a time limit would make the land depend on the computer). What one may
+use is part of what the land is: raising the budgets grows trees that
+failed before, and lowering them removes some. A script made to be slow
+can still hold a thread for some seconds a tree, by comparing long texts,
+passing on thousands of arguments or going through a table with thousands
+of gaps, which cost no steps.
 
 **What's wrong with it.** Which tree grows
 where is a stand-in for biomes. A chunk recomputes the trees it shares with its neighbours,

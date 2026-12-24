@@ -15,6 +15,7 @@ use super::{
         TrunkFormDef, VeinDef,
     },
 };
+use crate::script::ShapeScript;
 
 /// The most blocks a tree's leaves may reach sideways from its trunk.
 /// Each chunk looks for trees as far around it as the planet's widest
@@ -185,6 +186,8 @@ pub struct TreeForm {
 pub enum TreeShape {
     Trunk(Trunk),
     Structure(ShapedTree),
+    /// Whatever its script says of each.
+    Script(std::sync::Arc<ShapeScript>),
 }
 
 /// A trunk straight up, with a crown.
@@ -258,6 +261,8 @@ impl TreeForm {
         match &self.shape {
             TreeShape::Trunk(trunk) => trunk.reach(),
             TreeShape::Structure(shaped) => shaped.reach(),
+            // There's no telling before it runs.
+            TreeShape::Script(_) => MAX_TREE_REACH,
         }
     }
 }
@@ -446,6 +451,15 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
                     form.weight,
                     bake_shaped(form, namespace, content, log, leaves).map(TreeShape::Structure),
                 ),
+                TreeFormDef::Script(form) => {
+                    let script = super::qualify(&form.script, namespace)
+                        .and_then(|script| ShapeScript::new(id, &script, log, leaves, content))
+                        .map(|script| TreeShape::Script(std::sync::Arc::new(script)));
+                    (
+                        form.weight,
+                        script.map_err(|error| format!("`script`: {error}")),
+                    )
+                }
             };
             if weight == 0 {
                 return Err(at("a `weight` of 0".into()));

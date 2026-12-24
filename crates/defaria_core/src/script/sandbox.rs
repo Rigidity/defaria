@@ -12,12 +12,12 @@ use std::{
 };
 
 use bevy::log::{debug, error, info, warn};
-use mlua::{Lua, LuaOptions, StdLib, Table, Value, Variadic, VmState};
+use mlua::{Lua, LuaOptions, MultiValue, StdLib, Table, Value, Variadic, VmState};
 
 use super::{
     ScriptSettings, Side,
     channel::{self, Outbox},
-    source::{ModScripts, ScriptSources},
+    source::{ModScripts, ScriptSources, Source},
 };
 use crate::content;
 
@@ -56,6 +56,12 @@ const RESULTS: &str = "defaria.results";
 /// Registry table: the commands the mod's scripts registered, by name,
 /// each `{ usage, run, ops }`.
 const COMMANDS: &str = "defaria.commands";
+/// Registry table, in states that shape trees: the scripts' compiled top
+/// levels, by id, for running again.
+const COMPILED: &str = "defaria.compiled";
+/// Registry table, in those states: the ids of the scripts asked for since
+/// [`forget_loaded`], whether they loaded or not.
+const ASKED: &str = "defaria.asked";
 
 /// The longest a registered command's name may be.
 const MAX_COMMAND_NAME: usize = 32;
@@ -275,23 +281,7 @@ pub(super) fn new_state(
         "net",
         channel::net_table(&lua, shared.side, &scripts.id, shared.outbox.clone())?,
     )?;
-    let mut allowed = vec![scripts.id.clone()];
-    allowed.extend(scripts.dependencies.iter().cloned());
-    let mod_id = scripts.id.clone();
-    globals.raw_set(
-        "require",
-        lua.create_function(move |lua, name: String| {
-            let id = content::qualify(&name, &mod_id).map_err(mlua::Error::runtime)?;
-            let namespace = id.split_once(':').map_or("", |(namespace, _)| namespace);
-            if !allowed.iter().any(|a| a == namespace) {
-                return Err(mlua::Error::runtime(format!(
-                    "can't require `{id}`: a script can only require scripts from its own mod \
-                     and the mods it depends on"
-                )));
-            }
-            require(lua, &sources, &id)
-        })?,
-    )?;
+    globals.raw_set("require", require_function(&lua, scripts, sources)?)?;
     super::api::add_lazy_globals(&lua, &globals)?;
     lua.set_app_data(super::api::ScriptMod(scripts.id.clone()));
     // The same random numbers every run, so headless runs repeat.
@@ -308,6 +298,211 @@ pub(super) fn new_state(
     lua.set_app_data(meter.clone());
     lua.set_interrupt(move |lua| meter.step(lua));
     Ok(lua)
+}
+
+/// The `require` of `scripts`' mod.
+fn require_function(
+    lua: &Lua,
+    scripts: &ModScripts,
+    sources: Arc<ScriptSources>,
+) -> mlua::Result<mlua::Function> {
+    let mut allowed = vec![scripts.id.clone()];
+    allowed.extend(scripts.dependencies.iter().cloned());
+    let mod_id = scripts.id.clone();
+    lua.create_function(move |lua, name: String| {
+        let id = content::qualify(&name, &mod_id).map_err(mlua::Error::runtime)?;
+        let namespace = id.split_once(':').map_or("", |(namespace, _)| namespace);
+        if !allowed.iter().any(|a| a == namespace) {
+            return Err(mlua::Error::runtime(format!(
+                "can't require `{id}`: a script can only require scripts from its own mod \
+                 and the mods it depends on"
+            )));
+        }
+        require(lua, &sources, &id)
+    })
+}
+
+/// What scripts that shape trees don't get, besides [`REMOVED`]: catching
+/// errors, since running out of memory is one, and what may do any amount of
+/// work in a step.
+const NOT_SHAPING: [&str; 4] = ["pcall", "xpcall", "newproxy", "string"];
+
+/// The `table` functions they get, which cost the steps of the work they
+/// do; the rest go through a table of any size for nothing.
+const SHAPING_TABLE: [&str; 9] = [
+    "insert", "remove", "sort", "concat", "clone", "find", "move", "create", "unpack",
+];
+
+/// How many of a table's entries, or a string's bytes, a library function
+/// goes through in a step.
+const ENTRIES_PER_STEP: usize = 16;
+
+/// A new state for shaping trees in (see [`super::shape`]): `scripts`'
+/// mod's scripts load in it afresh for each, with nothing but arithmetic,
+/// tables and `log`.
+pub(super) fn new_shape_state(
+    scripts: &ModScripts,
+    sources: Arc<ScriptSources>,
+    meter: Arc<Meter>,
+) -> mlua::Result<Lua> {
+    let libraries = StdLib::TABLE | StdLib::BIT | StdLib::MATH | StdLib::VECTOR | StdLib::STRING;
+    let lua = Lua::new_with(libraries, LuaOptions::new())?;
+    let globals = lua.globals();
+    // Of the string library, only what `{ }` in a string in backticks is.
+    let format: mlua::Function = globals.raw_get::<Table>("string")?.raw_get("format")?;
+    let strings = lua.create_table()?;
+    strings.raw_set(
+        "format",
+        lua.create_function(move |lua, args: Variadic<Value>| {
+            let args: Vec<Value> = (args.into_iter())
+                .map(|value| without_address(lua, value))
+                .collect::<mlua::Result<_>>()?;
+            format.call::<Value>(Variadic::from_iter(args))
+        })?,
+    )?;
+    strings.set_readonly(true);
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", strings)?;
+    lua.set_type_metatable::<mlua::LuaString>(Some(meta));
+    for name in REMOVED.into_iter().chain(NOT_SHAPING) {
+        globals.raw_set(name, Value::Nil)?;
+    }
+    let table = metered_table(&lua, &globals.raw_get("table")?)?;
+    globals.raw_set("unpack", table.raw_get::<Value>("unpack")?)?;
+    globals.raw_set("table", table)?;
+    globals.raw_set(
+        "tostring",
+        lua.create_function(|lua, value: Value| match without_address(lua, value)? {
+            text @ Value::String(_) => Ok(text),
+            value => Ok(Value::String(lua.create_string(value.to_string()?)?)),
+        })?,
+    )?;
+    let number: mlua::Function = globals.raw_get("tonumber")?;
+    globals.raw_set(
+        "tonumber",
+        lua.create_function(move |lua, args: MultiValue| {
+            if let Some(Value::String(text)) = args.front() {
+                charge_steps(lua, (text.as_bytes().len() / ENTRIES_PER_STEP) as u64)?;
+            }
+            number.call::<Value>(args)
+        })?,
+    )?;
+    let log = log_table(&lua, &scripts.id, Arc::default())?;
+    globals.raw_set("log", log)?;
+    globals.raw_set("require", require_function(&lua, scripts, sources)?)?;
+    lua.set_named_registry_value(COMPILED, lua.create_table()?)?;
+    lua.sandbox(true)?;
+    lua.set_app_data(meter.clone());
+    lua.set_interrupt(move |lua| meter.step(lua));
+    Ok(lua)
+}
+
+/// `value`, or what kind of thing it is if its text would be its address,
+/// which is different every run.
+fn without_address(lua: &Lua, value: Value) -> mlua::Result<Value> {
+    match value {
+        Value::Table(_) | Value::Function(_) | Value::UserData(_) | Value::Thread(_) => {
+            lua.create_string(value.type_name()).map(Value::String)
+        }
+        value => Ok(value),
+    }
+}
+
+/// The [`SHAPING_TABLE`] functions of `library`, metered.
+fn metered_table(lua: &Lua, library: &Table) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    for name in SHAPING_TABLE {
+        let function: mlua::Function = library.raw_get(name)?;
+        let metered = lua.create_function(move |lua, args: MultiValue| {
+            let number = |i: usize, default: f64| match args.get(i) {
+                None | Some(Value::Nil) => Ok(default),
+                Some(Value::Integer(n)) => Ok(*n as f64),
+                Some(Value::Number(n)) => Ok(*n),
+                // The library takes text for a number too.
+                Some(value) => Err(mlua::Error::runtime(format!(
+                    "argument {} of `table.{name}` is a {}, not a number",
+                    i + 1,
+                    value.type_name()
+                ))),
+            };
+            let length = match args.front() {
+                Some(Value::Table(table)) => table.raw_len() as f64,
+                _ => 0.0,
+            };
+            let between = |from, to| Ok::<_, mlua::Error>(number(to, length)? - number(from, 1.0)?);
+            let entries = match name {
+                "create" => number(0, 0.0)?,
+                "move" => between(1, 2)?,
+                "unpack" => between(1, 2)?,
+                "concat" => between(2, 3)?,
+                // At the end, neither moves the rest.
+                "insert" if args.len() < 3 => 0.0,
+                "remove" if args.len() < 2 => 0.0,
+                // It may be past a hole, so how far it'd look isn't known.
+                "find" if args.len() > 2 => {
+                    return Err(mlua::Error::runtime(
+                        "`table.find` takes only a table and a value here",
+                    ));
+                }
+                _ => length,
+            };
+            charge_steps(lua, (entries.max(0.0) / ENTRIES_PER_STEP as f64) as u64)?;
+            function.call::<MultiValue>(args)
+        })?;
+        table.raw_set(name, metered)?;
+    }
+    table.set_readonly(true);
+    Ok(table)
+}
+
+/// Forgets the scripts a state has loaded, so they run again, from the
+/// top, when next asked for.
+pub(super) fn forget_loaded(lua: &Lua) -> mlua::Result<()> {
+    lua.set_named_registry_value(ENVS, lua.create_table()?)?;
+    lua.set_named_registry_value(ASKED, lua.create_table()?)?;
+    lua.set_named_registry_value(RESULTS, lua.create_table()?)
+}
+
+/// The files (asset paths) of the scripts a state that shapes trees has
+/// been asked for since [`forget_loaded`], those that failed too.
+pub(super) fn asked_files(lua: &Lua, sources: &ScriptSources) -> mlua::Result<Vec<String>> {
+    let asked: Table = lua.named_registry_value(ASKED)?;
+    let ids: Vec<String> = (asked.pairs::<String, Value>())
+        .map(|pair| Ok(pair?.0))
+        .collect::<mlua::Result<_>>()?;
+    Ok((ids.iter())
+        .filter_map(|id| Some(sources.get(id)?.file.clone()))
+        .collect())
+}
+
+/// The top level of `source`, compiled, to run with globals `env`. States
+/// that run scripts again and again keep it.
+fn compiled(lua: &Lua, source: &Source, env: &Table) -> mlua::Result<mlua::Function> {
+    let kept: Option<Table> = lua.named_registry_value(COMPILED)?;
+    if let Some(kept) = &kept
+        && let Some(function) = kept.raw_get::<Option<mlua::Function>>(source.id.as_str())?
+    {
+        function.set_environment(env.clone())?;
+        return Ok(function);
+    }
+    // A closure made where the function was loaded may be the same one
+    // each time, but is a new one in any other environment. So one that's
+    // kept is loaded in an environment that's never used, or its first run
+    // could tell itself from the rest.
+    let first = match &kept {
+        Some(_) => lua.create_table()?,
+        None => env.clone(),
+    };
+    let function = lua
+        .load(&source.text)
+        .set_name(format!("@{}", source.file))
+        .set_environment(first)
+        .into_function()?;
+    if let Some(kept) = &kept {
+        kept.raw_set(source.id.as_str(), &function)?;
+        function.set_environment(env.clone())?;
+    }
+    Ok(function)
 }
 
 /// What script `id` returned, loading it into this state the first time.
@@ -335,17 +530,15 @@ pub(super) fn load(lua: &Lua, sources: &ScriptSources, id: &str) -> mlua::Result
     let source = sources
         .get(id)
         .ok_or_else(|| mlua::Error::runtime(format!("there's no script `{id}`")))?;
+    if let Some(asked) = lua.named_registry_value::<Option<Table>>(ASKED)? {
+        asked.raw_set(id, true)?;
+    }
     let env = lua.create_table()?;
     let meta = lua.create_table()?;
     meta.raw_set("__index", lua.globals())?;
     env.set_metatable(Some(meta))?;
     envs.raw_set(id, false)?;
-    let result = lua
-        .load(&source.text)
-        .set_name(format!("@{}", source.file))
-        .set_environment(env.clone())
-        .into_function()
-        .and_then(|function| function.call::<Value>(()));
+    let result = compiled(lua, source, &env).and_then(|function| function.call::<Value>(()));
     match result {
         Ok(value) => {
             envs.raw_set(id, &env)?;

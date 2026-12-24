@@ -157,6 +157,17 @@ export type FelledTree = {
 	drops: "player" | "world" | "none",
 }
 
+-- A tree a script is shaping, as the land is made. Positions are from its
+-- root, vector.zero.
+declare class ShapedTree
+	-- Its feature: "defaria:oak".
+	id: string
+	-- Where in the world its root is.
+	pos: vector
+	function log(self, at: vector, state: { [string]: any }?): ()
+	function leaves(self, at: vector, state: { [string]: any }?): ()
+end
+
 -- What a hook changes of it: what's left out stays.
 export type Felling = {
 	-- Which of the tree's `logs` come down.
@@ -329,6 +340,8 @@ export type on_random_tick = (block: Block) -> ()
 export type on_scheduled = (block: Block) -> ()
 -- A tree's:
 export type on_fell = (tree: FelledTree, player: Player) -> (Felling | boolean)?
+-- A tree's form's, run apart from the rest (see docs/scripting.md):
+export type on_shape = (tree: ShapedTree) -> ()
 -- Machines':
 export type on_tick = (m: Machine, dt: number) -> ()
 export type on_recipe_finished = (m: Machine, recipe: Recipe) -> ()

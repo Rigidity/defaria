@@ -642,6 +642,10 @@ mod tests {
             paths("features/bent_oak.json5", "structures/bent_oak.json5"),
             [".forms[0].structure"]
         );
+        assert_eq!(
+            paths("features/crooked_oak.json5", "scripts/crooked_oak.luau"),
+            [".forms[0].script"]
+        );
         let probe3 = "items/probe3.json5";
         assert_eq!(paths(probe3, "shapes/slab.json5"), [".teaches[0]"]);
         assert_eq!(paths(probe3, "blocks/stone.json5"), [".teaches[0]"]);

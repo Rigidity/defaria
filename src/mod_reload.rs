@@ -2,7 +2,8 @@
 //! content again and plays on with it, without restarting.
 //!
 //! [`ModWatcher`] looks at the client's mods folder twice a second. Images
-//! and scripts that change reload on their own, through the asset server;
+//! and scripts that change reload on their own, through the asset server
+//! (but the scripts that shape trees, which the terrain keeps);
 //! anything else (a definition changed, a file added or removed, a mod
 //! added) loads the whole [`Content`] again, and [`reload_content`] puts
 //! it in place:
@@ -36,7 +37,10 @@
 //! play the same content throughout, unless a scenario says
 //! `reload-mods` ([`reload_mods`]) or a test calls [`reload_content`].
 
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use bevy::{prelude::*, time::common_conditions::on_real_timer};
 use defaria_client::{chat::ChatLog, content_swap::swap_content, session::GameState};
@@ -44,6 +48,7 @@ use defaria_core::{
     chat::{ChatKind, ChatLine},
     content::{Content, ModsFolder, assets_dir, watch::ModWatcher},
     save::WorldFolder,
+    script::shape::{shape_errors, shape_files},
 };
 
 use crate::integrated::{IntegratedServer, SinglePlayerContent, start_server};
@@ -102,7 +107,13 @@ fn start_watching(mut commands: Commands, folder: Option<Res<ModsFolder>>) {
 }
 
 fn poll_mods(world: &mut World) {
-    if world.resource_mut::<Watching>().0.poll() {
+    // The scripts that shape trees are part of the content, not reloaded
+    // on their own.
+    let shaping: Vec<PathBuf> = (shape_files(own_content(world)).iter())
+        .map(|file| assets_dir().join(file))
+        .collect();
+    let baked = |path: &Path| shaping.iter().any(|file| file == path);
+    if world.resource_mut::<Watching>().0.poll(baked) {
         let _ = reload_mods(world);
     }
 }
@@ -119,10 +130,7 @@ pub fn reload_mods(world: &mut World) -> Result<(), String> {
     info!("the mods in {} changed: loading them again", folder.0);
     let content = Content::load(&folder.0);
     content.log();
-    let own = world
-        .get_resource::<SinglePlayerContent>()
-        .map(|own| &own.0)
-        .unwrap_or_else(|| world.resource::<Content>());
+    let own = own_content(world);
     // Files written again as they were (a branch switched and back):
     // nothing to restart for.
     if same_mods(own, &content) {
@@ -140,6 +148,13 @@ pub fn reload_mods(world: &mut World) -> Result<(), String> {
         return refuse(world, text);
     }
     reload_content(world, content)
+}
+
+/// The content made from the client's own mods, whatever it's playing.
+fn own_content(world: &World) -> &Content {
+    (world.get_resource::<SinglePlayerContent>())
+        .map(|own| &own.0)
+        .unwrap_or_else(|| world.resource::<Content>())
 }
 
 /// Whether `a` and `b` were loaded from the same mods, file for file,
@@ -162,13 +177,20 @@ fn same_mods(a: &Content, b: &Content) -> bool {
     a.errors == b.errors && files(a) == files(b)
 }
 
-/// The errors `new` has that `old` hadn't: those of what changed. (One
+/// The errors `new` has that `old` hadn't: those of what changed, the
+/// scripts that shape trees included. (One
 /// the content in use already had, from a file left broken, doesn't stop
 /// every other change reloading; a block it left out is still warned of,
 /// as removed, if it was there before.)
-fn new_errors<'a>(old: &Content, new: &'a Content) -> Vec<&'a String> {
-    (new.errors.iter())
-        .filter(|error| !old.errors.contains(error))
+fn new_errors(old: &Content, new: &Content) -> Vec<String> {
+    let all = |content: &Content| {
+        let mut errors = content.errors.clone();
+        errors.extend(shape_errors(content));
+        errors
+    };
+    let had = all(old);
+    (all(new).into_iter())
+        .filter(|error| !had.contains(error))
         .collect()
 }
 
