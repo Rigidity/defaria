@@ -76,8 +76,9 @@ pub use combine::{COMBINED, PART_SEPARATOR, split_axis};
 pub use connect::{CORNERS, Connections, Corners, Joins, Rule, SIDE_VALUES};
 pub use drops::{BlockDrop, ItemOutput};
 pub use feature::{
-    Crown, Feature, MAX_POOL_SIZE, MAX_ROCK_HEIGHT, MAX_ROCK_SIZE, MAX_TREE_REACH, MAX_TRUNK,
-    POOL_REACH, Pool, ROCK_REACH, Rock, StructureFeature, Top, Tree, TreeForm, VEIN_REACH, Vein,
+    Crown, Feature, Limbs, MAX_POOL_SIZE, MAX_ROCK_HEIGHT, MAX_ROCK_SIZE, MAX_TREE_REACH,
+    MAX_TRUNK, POOL_REACH, Pool, ROCK_REACH, Rock, ShapedPart, ShapedTree, StructureFeature, Top,
+    Tree, TreeForm, TreeShape, Trunk, VEIN_REACH, Vein, apart,
 };
 pub use kit::Kit;
 pub use machine::{
@@ -749,6 +750,11 @@ impl Block {
     pub fn state(&self, values: &[(&str, &str)]) -> Option<BlockState> {
         let offset = state_offset(&self.properties, values)?;
         Some(BlockState(self.first_state + offset as u16))
+    }
+
+    /// Every state it has.
+    pub fn states(&self) -> impl Iterator<Item = BlockState> + use<> {
+        (self.first_state..self.first_state + self.state_count).map(BlockState)
     }
 }
 

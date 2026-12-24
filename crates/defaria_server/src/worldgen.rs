@@ -122,11 +122,7 @@ impl TerrainBlocks {
 
     /// The block of a tree's part.
     fn tree_part(&self, kind: usize, part: Part) -> BlockState {
-        let tree = &self.trees[kind];
-        match part {
-            Part::Log => tree.log,
-            Part::Leaves => tree.leaves,
-        }
+        part.state(&self.trees[kind])
     }
 
     /// Whether `state` is any of the covers.
@@ -136,12 +132,12 @@ impl TerrainBlocks {
 
     /// Whether `state` is any tree's log.
     fn is_log(&self, state: BlockState) -> bool {
-        self.trees.iter().any(|tree| tree.log == state)
+        self.trees.iter().any(|tree| tree.logs.contains(&state))
     }
 
     /// Whether `state` is any tree's leaves.
     fn is_leaves(&self, state: BlockState) -> bool {
-        self.trees.iter().any(|tree| tree.leaves == state)
+        (self.trees.iter()).any(|tree| tree.leaf_states.contains(&state))
     }
 
     /// Which block wins where trees and the ground meet: a tree's part goes
@@ -322,6 +318,19 @@ impl Terrain {
                 tree
             }));
         }
+        if trees.iter().any(|tree| tree.limbs.is_some()) {
+            // Rock formations stand clear of trunks, not of branches,
+            // which may be as far again as their trees are.
+            let reach = IVec2::splat(2 * defaria_core::content::MAX_TREE_REACH);
+            let rocks = self.rocks_reaching(min - reach, max + reach);
+            let sea = self.blocks.sea.level;
+            for tree in &mut trees {
+                tree.shed(|log| {
+                    log.y >= self.top(log.x, log.z).max(sea)
+                        && !rocks.iter().any(|rock| rock.blocks.contains(&log))
+                });
+            }
+        }
         trees
     }
 
@@ -425,8 +434,8 @@ impl Terrain {
         )
     }
 
-    /// The voxel at a world position, worked out on its own, trees,
-    /// veins and all.
+    /// The voxel at a world position, worked out on its own, trees, rock
+    /// formations, veins and all, but for structures and pools.
     #[cfg(any(test, feature = "test-support"))]
     pub fn voxel(&self, pos: IVec3) -> BlockState {
         let mut voxel = self.ground_voxel(pos);
@@ -436,11 +445,24 @@ impl Terrain {
                 voxel = veins.vein.block;
             }
         }
+        let reach = IVec2::splat(defaria_core::content::MAX_TREE_REACH);
+        let rocks = self.rocks_reaching(pos.xz() - reach, pos.xz() + reach);
+        if voxel != self.blocks.sea.fluid
+            && let Some(rock) = rocks.iter().rfind(|rock| rock.blocks.contains(&pos))
+        {
+            return self.outcrops.rocks()[rock.kind].rock.block;
+        }
         // Trees never go into the ground or the sea.
         if self.blocks.rank(voxel) == 3 {
             return voxel;
         }
         for tree in self.trees(pos.xz(), pos.xz()) {
+            if rocks
+                .iter()
+                .any(|rock| rock.covers(tree.root.x, tree.root.z))
+            {
+                continue;
+            }
             for &(at, part) in &tree.parts {
                 if at == pos
                     && let Some(state) = self.blocks.planted(tree.kind, part, voxel)
@@ -938,10 +960,12 @@ impl Terrain {
                     let there = chunk.at(local);
                     if let Some(state) = self.blocks.planted(tree.kind, part, there) {
                         chunk.set_at(local, state);
-                        chunk.mark_tree(local, &stem);
-                    } else if part == Part::Leaves
-                        && chunk.trees_at(local).any(|owner| !owner.is_log(pos))
-                    {
+                        if part.is_log() {
+                            chunk.mark_log(local, &stem);
+                        } else {
+                            chunk.mark_tree(local, &stem);
+                        }
+                    } else if !part.is_log() && chunk.tree_parts_at(pos).any(|(_, log)| !log) {
                         // Both crowns support the leaf that won this space.
                         chunk.mark_tree(local, &stem);
                     }
@@ -2637,6 +2661,7 @@ mod tests {
             })
             .unwrap();
         terrain.blocks.trees[kind].leaves = grass();
+        terrain.blocks.trees[kind].leaf_states = vec![grass()];
         let (coord, local) = ChunkCoord::split(pos);
         let chunk = terrain.chunk(coord);
         assert_eq!(chunk.at(local), grass());
@@ -2723,6 +2748,84 @@ mod tests {
             leaves_by_ground > 0 && on_tufts > 0,
             "{leaves_by_ground} leaves meet the ground, {on_tufts} trunks stand on tufts"
         );
+    }
+
+    /// Shaped trees (bent, branching, turned each way) are the same tree
+    /// in every chunk they reach, whichever is generated first, and each
+    /// chunk knows which of its blocks are whose logs.
+    #[test]
+    fn shaped_trees_are_whole_whatever_order_chunks_come_in() {
+        let terrain = showcase("fixture:trees");
+        let (min, max) = (IVec2::splat(-96), IVec2::splat(95));
+        let trees = terrain.trees(min, max);
+        let coords: HashSet<ChunkCoord> = (trees.iter())
+            .flat_map(|tree| tree.parts.iter().map(|(pos, _)| ChunkCoord::split(*pos).0))
+            .collect();
+        let mut coords: Vec<ChunkCoord> = coords.into_iter().collect();
+        coords.sort_by_key(|coord| coord.0.to_array());
+        let make = |terrain: &Terrain, coords: &[ChunkCoord]| -> HashMap<ChunkCoord, Chunk> {
+            (coords.iter().map(|&coord| (coord, terrain.chunk(coord)))).collect()
+        };
+        let chunks = make(&terrain, &coords);
+        // Backwards, with nothing worked out before.
+        coords.reverse();
+        assert!(chunks == make(&showcase("fixture:trees"), &coords));
+
+        let (mut split, mut lying, mut branches, mut short) = (0, 0, 0, 0);
+        let mut ways = HashSet::new();
+        for tree in &trees {
+            let owner = tree.stem(&terrain.blocks.trees[tree.kind].id);
+            assert!(owner.is_shaped());
+            // Its blocks that are there, and are its own.
+            let part_of = |pos: IVec3| {
+                let chunk = &chunks[&ChunkCoord::split(pos).0];
+                let mut parts = chunk.tree_parts_at(pos);
+                parts.find(|(stem, _)| **stem == owner).map(|(_, log)| log)
+            };
+            if part_of(tree.root).is_none() {
+                continue; // A rock formation is there.
+            }
+            let (logs, held): (Vec<IVec3>, Vec<IVec3>) = (tree.parts.iter())
+                .map(|&(pos, _)| pos)
+                .filter(|&pos| part_of(pos).is_some())
+                .partition(|&pos| part_of(pos) == Some(true));
+            let drawn = tree.parts.iter().filter(|(_, part)| part.is_log()).count();
+            short += u32::from(logs.len() < drawn);
+            for leaf in held {
+                let near = |log: &IVec3| content::apart(*log, leaf) <= owner.hold.into();
+                assert!(logs.iter().any(near), "{leaf} of {owner:?} would fall");
+            }
+            let mut across = HashSet::new();
+            for &(pos, part) in &tree.parts {
+                let (coord, local) = ChunkCoord::split(pos);
+                across.insert(coord);
+                let chunk = &chunks[&coord];
+                assert_eq!(chunk.at(local), terrain.voxel(pos), "{pos} of {owner:?}");
+                let mine = (chunk.tree_parts_at(pos)).find(|(stem, _)| **stem == owner);
+                if let Some((_, log)) = mine {
+                    assert_eq!(log, part.is_log(), "{pos} of {owner:?}");
+                    if log {
+                        assert_eq!(chunk.at(local), terrain.blocks.tree_part(tree.kind, part));
+                        let offset = pos - tree.root;
+                        branches += u32::from(offset.xz() != IVec2::ZERO);
+                        lying += u32::from(chunk.at(local) != terrain.blocks.trees[0].log);
+                        if offset.y == 3 {
+                            ways.insert(offset.xz());
+                        }
+                    }
+                }
+            }
+            split += u32::from(across.len() > 2);
+        }
+        assert!(
+            split >= 10,
+            "{split} of {} trees cross borders",
+            trees.len()
+        );
+        assert!(branches > 200 && lying > 100, "{branches} {lying}");
+        assert!(short > 0, "no tree has a branch in a slope");
+        // Two of its logs are 3 up, each on every side of the trunk.
+        assert_eq!(ways.len(), 8);
     }
 
     /// Trees grow only on grass: never on sand (at or under the water's

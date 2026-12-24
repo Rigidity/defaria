@@ -171,6 +171,8 @@ fn tall_app(name: &str, head: &str, height: i32) -> (App, Entity) {
             DurabilityPlugin,
         ));
     let stem = Stem {
+        hold: 0,
+        reach: 0,
         feature: format!("test:{name}"),
         root: TARGET - IVec3::Y,
         height,

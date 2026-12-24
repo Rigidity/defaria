@@ -12,10 +12,10 @@ use bevy::{
     prelude::*,
 };
 use defaria_core::{
-    content::{BlockState, Content, Feature, MAX_TREE_REACH, MAX_TRUNK},
+    content::{BlockState, Content, Feature, MAX_TREE_REACH, MAX_TRUNK, apart},
     day::WorldTime,
     perlin::splitmix64,
-    world::{Chunk, ChunkCoord, Stem, TreeChange, VoxelChanged, Voxels},
+    world::{CHUNK_SIZE, Chunk, ChunkCoord, Stem, TreeChange, VoxelChanged, Voxels},
 };
 use std::collections::BTreeSet;
 
@@ -153,7 +153,18 @@ fn wake(
 /// A layer hangs from the nearest level of its own stem or either
 /// adjoining level. A single hole doesn't strip a tree, a stump can't
 /// hold up a distant crown, and even a mod's detached top starts supported.
-fn supported(voxels: &Voxels, stem: &Stem, pos: IVec3) -> Option<bool> {
+///
+/// A shaped tree's leaf hangs from any log near enough (`Stem::hold`);
+/// `logs` are those it has ([`Voxels::logs_of`]).
+fn supported(
+    voxels: &Voxels,
+    stem: &Stem,
+    logs: impl FnOnce() -> (Vec<IVec3>, Vec<ChunkCoord>),
+    pos: IVec3,
+) -> Option<bool> {
+    if stem.is_shaped() {
+        return shape_supports(stem, &logs(), pos);
+    }
     let level = pos.y.saturating_sub(stem.root.y).clamp(0, stem.height - 1);
     let mut result = Some(false);
     for y in (level - 1).max(0)..=(level + 1).min(stem.height - 1) {
@@ -167,15 +178,34 @@ fn supported(voxels: &Voxels, stem: &Stem, pos: IVec3) -> Option<bool> {
     result
 }
 
+/// Whether the `logs` left of a shaped tree hold up its leaf at `pos`.
+/// None if one that does may be in a chunk that isn't loaded, `missing`.
+fn shape_supports(
+    stem: &Stem,
+    (logs, missing): &(Vec<IVec3>, Vec<ChunkCoord>),
+    pos: IVec3,
+) -> Option<bool> {
+    let hold = i32::from(stem.hold);
+    if logs.iter().any(|log| apart(*log, pos) <= hold) {
+        return Some(true);
+    }
+    let near = |chunk: &ChunkCoord| {
+        let low = chunk.origin();
+        let nearest = pos.clamp(low, low + CHUNK_SIZE as i32 - 1);
+        apart(nearest, pos) <= hold
+    };
+    (!missing.iter().any(near)).then_some(false)
+}
+
 /// None waits for a neighbour. Zero means keep it, including placed
 /// leaves, and leaves still belonging to another standing tree.
 fn delay(content: &Content, voxels: &Voxels, pos: IVec3) -> Option<u64> {
     let mut ticks = 0;
-    for stem in voxels.trees_at(pos) {
+    for (stem, log) in voxels.tree_parts_at(pos) {
         let Some(Feature::Tree(tree)) = content.feature(&stem.feature) else {
             return Some(0);
         };
-        if stem.is_log(pos) || tree.leaf_decay == 0 || supported(voxels, stem, pos)? {
+        if log || tree.leaf_decay == 0 || supported(voxels, stem, || voxels.logs_of(stem), pos)? {
             return Some(0);
         }
         ticks = ticks.max(u64::from(tree.leaf_decay));
@@ -224,18 +254,24 @@ fn decay(
         for tree in trees {
             // Voxel indices run in layers. In an intact forest one
             // support check covers the entire layer, overlaps included.
+            // A shaped tree's leaves are each checked, against its logs
+            // looked up once.
+            let logs = tree.stem.is_shaped().then(|| voxels.logs_of(&tree.stem));
             let mut skip_layer = None;
             for &index in &tree.parts {
                 let pos = coord.origin() + Chunk::position_of(index as usize);
-                if skip_layer == Some(pos.y) || tree.stem.is_log(pos) {
+                if skip_layer == Some(pos.y) || tree.is_log(index, pos) {
                     continue;
                 }
-                let support = supported(&voxels, &tree.stem, pos);
+                let support = match &logs {
+                    Some(logs) => shape_supports(&tree.stem, logs, pos),
+                    None => supported(&voxels, &tree.stem, Default::default, pos),
+                };
                 if support != Some(false) {
                     if support.is_none() {
                         queue.scan(coord.0, now.saturating_add(20));
                     }
-                    skip_layer = Some(pos.y);
+                    skip_layer = logs.is_none().then_some(pos.y);
                     continue;
                 }
                 match delay(&content, &voxels, pos) {
@@ -314,6 +350,8 @@ mod tests {
     fn stem(x: i32) -> Stem {
         Stem {
             grown_at: None,
+            hold: 0,
+            reach: 0,
             root: IVec3::new(x, 1, 6),
             height: 1,
             feature: "fixture:oak".into(),
@@ -536,6 +574,77 @@ mod tests {
         remove(&mut app, owner.root + 2 * IVec3::Y);
         advance(&mut app, 80);
         assert_eq!(drops(&mut app), 1);
+    }
+
+    /// A shaped tree's leaves hang from any of its logs near enough,
+    /// branches included, and fall once none is.
+    #[test]
+    fn a_shaped_trees_leaves_hang_from_its_branches() {
+        let mut app = app(fixture().clone());
+        let mut chunk = Chunk::default();
+        let owner = Stem {
+            height: 2,
+            hold: 2,
+            reach: 3,
+            ..stem(4)
+        };
+        // A trunk of two and a branch of two east from its top.
+        let branch = [2, 3].map(|x| owner.root + IVec3::new(x, 1, 0));
+        let logs = [owner.root, owner.root + IVec3::Y, branch[0], branch[1]];
+        for pos in logs {
+            chunk.set_at(pos, block("log"));
+            chunk.mark_log(pos, &owner);
+        }
+        let by_the_trunk = owner.root + IVec3::new(-1, 2, 0);
+        let at_the_end = branch[1] + IVec3::new(2, 0, 0);
+        for pos in [by_the_trunk, at_the_end] {
+            chunk.set_at(pos, block("leaves"));
+            chunk.mark_tree(pos, &owner);
+        }
+        let entity = insert_chunk(&mut app, IVec3::ZERO, chunk);
+        let left = |app: &App| {
+            let chunk = app.world().get::<Chunk>(entity).unwrap();
+            [by_the_trunk, at_the_end].map(|pos| !chunk.at(pos).is_air())
+        };
+        advance(&mut app, 80);
+        assert_eq!(left(&app), [true, true]);
+        // Its last log near it, though the trunk stands.
+        remove(&mut app, branch[1]);
+        advance(&mut app, 80);
+        assert_eq!(left(&app), [true, false]);
+        remove(&mut app, owner.root);
+        advance(&mut app, 80);
+        assert_eq!(left(&app), [true, false]);
+        remove(&mut app, owner.root + IVec3::Y);
+        advance(&mut app, 80);
+        assert_eq!(left(&app), [false, false]);
+    }
+
+    /// A shaped tree's leaf waits for a chunk that isn't loaded only if a
+    /// log near enough to hold it may be there.
+    #[test]
+    fn a_shaped_trees_leaves_wait_only_for_chunks_near_them() {
+        let mut app = app(fixture().clone());
+        let mut chunk = Chunk::default();
+        // Reaching out of the one chunk loaded, to the west.
+        let owner = Stem {
+            height: 2,
+            hold: 2,
+            reach: 6,
+            ..stem(4)
+        };
+        let near = IVec3::new(1, owner.root.y + 1, owner.root.z);
+        let far = near.with_x(2);
+        assert!(owner.root.x - i32::from(owner.reach) < 0);
+        for pos in [near, far] {
+            chunk.set_at(pos, block("leaves"));
+            chunk.mark_tree(pos, &owner);
+        }
+        let entity = insert_chunk(&mut app, IVec3::ZERO, chunk);
+        advance(&mut app, 80);
+        let chunk = app.world().get::<Chunk>(entity).unwrap();
+        assert!(!chunk.at(near).is_air());
+        assert!(chunk.at(far).is_air());
     }
 
     #[test]

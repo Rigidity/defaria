@@ -3561,6 +3561,41 @@ Each tree grows in one of its `forms`, picked by `weight` (1 or more,
 (five leaves level with the top) or `spire` (the cross and a leaf on
 it). The trunk takes the place of leaves in its way.
 
+#### Trees in shapes of their own
+
+A form can take its shape from a [structure](#structures) instead of a
+`trunk` and `crown`: branches, a bent trunk, roots, whatever its layers
+draw.
+
+```json5
+// features/bent_oak.json5
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "oak", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "oak" } },
+  forms: [{ structure: "bent_oak", root: [5, 2] }],
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `structure` | needed | The structure, from a mod's `structures/`. |
+| `root` | its middle | `[x, z]`, counted from 0: the log in its bottom layer that the tree grows from. |
+| `turn` | `true` | Whether each tree is turned one of four ways, picked for it. A log on its side turns with it. |
+| `weight` | `1` | How likely the form is, against the others. |
+
+The structure is made of the tree's `log` and `leaves` blocks alone, in any
+of their states, so a branch can be a log with `axis: "x"`. Air and what a
+layer leaves blank are left out: a tree never clears what's around it. It
+may reach 8 blocks sideways from its root. Its bottom layer stands on the
+ground's level at the root, and on a slope what would be in the ground
+isn't placed.
+
+It's a natural tree like any other: it's felled whole, branches and all,
+and its leaves decay (below). In the game, the
+`/structure` command ([Structures](#structures)) writes such a file from
+what you've built. The forms of one tree can be of both kinds.
+
 #### Chopping trees
 
 A tree can be felled whole, and its leaves can decay once nothing holds
@@ -3606,11 +3641,17 @@ wear. Hit scripts run on the aimed log, whose damage per ordinary hit
 also prices the other logs. Extra breaks are voxel edits.
 
 Each leaf is held by the closest height of its tree's trunk or one
-level either side. Where crowns overlap, either can support the leaf.
+level either side, or on a tree in a shape of its own, by any of its logs
+near enough: a block further than its furthest leaf is from a log. Where
+crowns overlap, either can support the leaf.
 Once unsupported, leaves drop their usual items in the world, spread
 from a fifth of `leaf_decay` to its full duration. Busy forests can take
 longer. Unloaded support waits for its chunk. Reloading checks the
 remaining leaves again and starts their delay afresh.
+
+A tree in a shape of its own may stand by a slope or a rock formation that
+takes the place of some of its logs. The land grows it without the leaves
+only those would hold.
 
 ### Veins
 

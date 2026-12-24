@@ -94,7 +94,7 @@ pub(super) fn plan(
     if hit.creative || hit.damage <= 0.0 {
         return None;
     }
-    let stem = voxels.trees_at(hit.pos).find(|stem| stem.is_log(hit.pos))?;
+    let stem = (voxels.tree_parts_at(hit.pos)).find_map(|(stem, log)| log.then_some(stem))?;
     let Feature::Tree(tree) = content.feature(&stem.feature)? else {
         return None;
     };
@@ -119,8 +119,13 @@ pub(super) fn plan(
     let mut others = Vec::new();
     // All original positions, including below the cut and across gaps.
     // A missing chunk means we can't price the tree. Cut just this log.
-    for y in 0..stem.height {
-        let pos = stem.root + IVec3::Y * y;
+    let logs = if stem.is_shaped() {
+        let (logs, missing) = voxels.logs_of(stem);
+        missing.is_empty().then_some(logs)?
+    } else {
+        (0..stem.height).map(|y| stem.root + IVec3::Y * y).collect()
+    };
+    for pos in logs {
         let state = voxels.get(pos)?;
         let falls = match felling.logs {
             FelledLogsDef::All => pos != hit.pos,

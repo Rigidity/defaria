@@ -1320,6 +1320,8 @@ mod trees {
 
     fn plant(app: &mut App, root: IVec3, height: i32, id: &str) {
         let stem = Stem {
+            hold: 0,
+            reach: 0,
             grown_at: None,
             root,
             height,
@@ -1365,6 +1367,74 @@ mod trees {
             assert_eq!(count(&mut app, log), size as u32);
             assert_eq!(wear(&mut app).iter().sum::<u32>(), cost * WEAR_PER_USE);
         }
+    }
+
+    /// A shaped tree comes down with its branches, wherever they are, and
+    /// nothing that's not its own.
+    #[test]
+    fn a_shaped_tree_is_felled_branches_and_all() {
+        let mut app = app();
+        app.add_plugins(DurabilityPlugin);
+        let stem = Stem {
+            feature: "fixture:oak".into(),
+            root: STONE - IVec3::Y,
+            height: 4,
+            hold: 2,
+            reach: 1,
+            grown_at: None,
+        };
+        // A trunk that steps aside, and a branch.
+        let logs = [(0, 0, 0), (0, 1, 0), (0, 2, 1), (0, 3, 1), (1, 2, 1)];
+        let logs = logs.map(|(x, y, z)| stem.root + IVec3::new(x, y, z));
+        let log = block("log");
+        let mut chunk = chunk(&mut app);
+        for pos in logs {
+            chunk.set_at(pos, log);
+            chunk.mark_log(pos, &stem);
+        }
+        let placed = stem.root + IVec3::Y * 2;
+        chunk.set_at(placed, log);
+        hold(&mut app, tool("axe", "iron"));
+        while !at(&mut app, STONE).is_air() {
+            assert!(!at(&mut app, logs[4]).is_air());
+            click(&mut app, EVERY);
+        }
+        for pos in logs {
+            assert!(at(&mut app, pos).is_air(), "{pos}");
+        }
+        assert_eq!(at(&mut app, placed), log);
+        assert_eq!(count(&mut app, item_for_block(fixture(), log).unwrap()), 5);
+        assert_eq!(wear(&mut app).iter().sum::<u32>(), 5 * WEAR_PER_USE);
+    }
+
+    /// One reaching a chunk that isn't loaded can't be priced, so only the
+    /// log hit comes down.
+    #[test]
+    fn a_shaped_tree_reaching_an_unloaded_chunk_is_cut_a_log_at_a_time() {
+        let mut app = app();
+        app.add_plugins(DurabilityPlugin);
+        let stem = Stem {
+            feature: "fixture:oak".into(),
+            root: STONE - IVec3::Y,
+            height: 4,
+            hold: 2,
+            reach: defaria_core::content::MAX_TREE_REACH as u8,
+            grown_at: None,
+        };
+        let log = block("log");
+        let mut chunk = chunk(&mut app);
+        for y in 0..4 {
+            chunk.set_at(stem.root + IVec3::Y * y, log);
+            chunk.mark_log(stem.root + IVec3::Y * y, &stem);
+        }
+        hold(&mut app, tool("axe", "iron"));
+        while !at(&mut app, STONE).is_air() {
+            click(&mut app, EVERY);
+        }
+        for y in [-1, 1, 2] {
+            assert_eq!(at(&mut app, STONE + IVec3::Y * y), log);
+        }
+        assert_eq!(count(&mut app, item_for_block(fixture(), log).unwrap()), 1);
     }
 
     /// Every log of a stem felled drops by the axe in hand, not only the

@@ -637,6 +637,11 @@ mod tests {
             [".goals[0].mine.block"]
         );
         assert_eq!(paths(prospect, "clues/plaque.json5"), [".goals[1].clue"]);
+        // What shapes a tree.
+        assert_eq!(
+            paths("features/bent_oak.json5", "structures/bent_oak.json5"),
+            [".forms[0].structure"]
+        );
         let probe3 = "items/probe3.json5";
         assert_eq!(paths(probe3, "shapes/slab.json5"), [".teaches[0]"]);
         assert_eq!(paths(probe3, "blocks/stone.json5"), [".teaches[0]"]);

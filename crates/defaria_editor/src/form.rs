@@ -1264,6 +1264,32 @@ mod tests {
         }
     }
 
+    /// A tree's form is switched from one kind to another with its picker,
+    /// and starts with the fields that kind needs.
+    #[test]
+    fn a_trees_form_switches_between_kinds() {
+        let tree = |form: &str| {
+            Json::parse(&format!(
+                r#"{{ type: "tree", log: {{ block: "log" }}, leaves: {{ block: "leaves" }},
+                forms: [{form}] }}"#
+            ))
+            .unwrap()
+        };
+        let kinds = [
+            ("{ } TrunkForm", "{ trunk: [0, 0], crown: { layers: [] } }"),
+            ("{ } StructureForm", r#"{ structure: "" }"#),
+        ];
+        let mut value = tree(kinds[0].1);
+        for i in 0..kinds.len() {
+            let ((from, _), (to, form)) = (kinds[i], kinds[(i + 1) % kinds.len()]);
+            assert!(
+                click_each(DefKind::Features, &mut value, &[from, to]),
+                "{to}"
+            );
+            assert_eq!(value, tree(form));
+        }
+    }
+
     /// Drawing the form of every definition under `assets/`, with
     /// every fold open and its references resolved, leaves it as it was: showing a file never
     /// changes it.

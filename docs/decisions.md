@@ -4511,9 +4511,14 @@ a cone of tiers; the planet (`planets/`) says the cells, the forest
 noise and its chance curve, the clearing around the start, and which
 tree grows for which pick of a noise and the height. (Until 2026-11-29
 the shapes and placement were Rust; moving them changed no tree.)
+Since 2026-12-23 a form can also be a structure's blocks, with branches
+and bends. Its chunks remember which of its blocks are logs
+(`TreePiece::logs`), as no rule about a column tells; a tree with a trunk
+is recorded and saved as before.
+Where two such trees' branches cross, the first keeps the block, and a
+leaf only the other's log would have held falls soon after it loads.
 
-**What's wrong with it.** A crown is one of two kinds the engine knows,
-not any shape: no branches, leaning trunks or roots. Which tree grows
+**What's wrong with it.** Which tree grows
 where is a stand-in for biomes. A chunk recomputes the trees it shares with its neighbours,
 and the trees reaching a column are worked out again for every chunk in
 it (cheap next to the terrain noise, but repeated). A tree can't be
@@ -4530,8 +4535,7 @@ loaded, so that's unconfirmed.
 densities and kinds, through a general feature step that any structure
 (boulders, ruins, small templates) can use with its reach.
 
-**When to revisit.** With biomes, when a tree needs a shape the crowns
-can't make, when bigger structures than trees need placing across chunks, or when
+**When to revisit.** With biomes, when bigger structures than trees need placing across chunks, or when
 forests' leaf faces show up in meshing or drawing times or in memory.
 Culling a leaf face against a leaf of the same wood, as translucent
 faces now cull by texture, would remove most of them.

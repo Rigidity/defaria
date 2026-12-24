@@ -21,7 +21,7 @@ use bevy::prelude::*;
 use crate::worldgen::shape::{smoothstep, spline, stretched};
 use crate::worldgen::spline::Spline;
 use defaria_core::{
-    content::{Crown, Top, TreeForm, Trees},
+    content::{self, BlockState, Crown, Limbs, ShapedPart, Top, TreeForm, TreeShape, Trees, apart},
     perlin::{Perlin, splitmix64},
     player::START_POSITION,
 };
@@ -32,6 +32,25 @@ pub enum Part {
     /// The trunk, upright.
     Log,
     Leaves,
+    /// A log in a state of its own: a branch on its side.
+    LogIn(BlockState),
+    /// Leaves in a state of their own.
+    LeavesIn(BlockState),
+}
+
+impl Part {
+    pub fn is_log(self) -> bool {
+        matches!(self, Part::Log | Part::LogIn(_))
+    }
+
+    /// Its block, on `tree`.
+    pub fn state(self, tree: &content::Tree) -> BlockState {
+        match self {
+            Part::Log => tree.log,
+            Part::Leaves => tree.leaves,
+            Part::LogIn(state) | Part::LeavesIn(state) => state,
+        }
+    }
 }
 
 /// One tree, standing on the ground.
@@ -40,6 +59,8 @@ pub struct Tree {
     /// The bottom of the trunk: the voxel just above the ground.
     pub root: IVec3,
     pub height: i32,
+    /// Where its logs are, if it's a shaped tree.
+    pub limbs: Option<Limbs>,
     /// Which of the planet's trees it is: where it is in the `grow` of
     /// its forests (counted on through the planet's and its biomes'
     /// forests, once the terrain has them).
@@ -53,7 +74,15 @@ impl Tree {
     /// Tree `kind`, of `forms`, standing at `root`, its form, size and
     /// leaves from `rng`.
     fn grow(root: IVec3, kind: usize, forms: &[TreeForm], rng: &mut u64) -> Self {
-        let form = pick_form(forms, rng);
+        let form = match &pick_form(forms, rng).shape {
+            TreeShape::Trunk(form) => form,
+            TreeShape::Structure(shaped) => {
+                let turns = shaped.turned.len() as u64;
+                let turned = if turns > 1 { below(rng, turns) } else { 0 };
+                let parts = &shaped.turned[turned as usize];
+                return Self::shaped(root, kind, parts, shaped.limbs);
+            }
+        };
         let mut parts = Vec::new();
         let trunk = between(rng, form.trunk.0, form.trunk.1);
         match &form.crown {
@@ -93,7 +122,45 @@ impl Tree {
             kind,
             parts,
             height: trunk,
+            limbs: None,
         }
+    }
+
+    /// Tree `kind`, standing at `root`, whose blocks are `parts`, from the
+    /// root.
+    fn shaped(root: IVec3, kind: usize, parts: &[ShapedPart], limbs: Limbs) -> Self {
+        let parts = parts.iter().map(|&(pos, state, log)| {
+            let part = if log {
+                Part::LogIn(state)
+            } else {
+                Part::LeavesIn(state)
+            };
+            (root + pos, part)
+        });
+        Self {
+            root,
+            kind,
+            parts: parts.collect(),
+            height: limbs.height,
+            limbs: Some(limbs),
+        }
+    }
+
+    /// Leaves out the leaves of a shaped tree that none of its logs would
+    /// hold, as those near them have no room (`stands`), such as a branch
+    /// that ends in a hillside or a rock: they'd decay as soon as they loaded.
+    pub fn shed(&mut self, stands: impl Fn(IVec3) -> bool) {
+        let Some(limbs) = self.limbs else { return };
+        let (logs, buried): (Vec<IVec3>, Vec<IVec3>) = (self.parts.iter())
+            .filter(|(_, part)| part.is_log())
+            .map(|(pos, _)| *pos)
+            .partition(|&log| stands(log));
+        if buried.is_empty() {
+            return;
+        }
+        self.parts.retain(|(pos, part)| {
+            part.is_log() || (logs.iter()).any(|log| apart(*log, *pos) <= limbs.hold.into())
+        });
     }
 
     pub fn stem(&self, feature: &str) -> defaria_core::world::Stem {
@@ -101,6 +168,8 @@ impl Tree {
             feature: feature.into(),
             root: self.root,
             height: self.height,
+            hold: self.limbs.map_or(0, |limbs| limbs.hold),
+            reach: self.limbs.map_or(0, |limbs| limbs.reach),
             grown_at: None,
         }
     }
@@ -117,27 +186,19 @@ impl Tree {
 
 /// The blocks of tree feature `tree` grown from `root` (the voxel just
 /// above the ground), as the terrain grows it: its form, size and leaves
-/// from `rng`. For scripts growing one (`world.place_feature`).
+/// from `rng`. Each block says whether it's a log. For scripts growing one
+/// (`world.place_feature`).
 pub fn grow_feature(
     root: IVec3,
-    tree: &defaria_core::content::Tree,
+    tree: &content::Tree,
     rng: &mut u64,
-) -> (
-    defaria_core::world::Stem,
-    Vec<(IVec3, defaria_core::content::BlockState)>,
-) {
+) -> (defaria_core::world::Stem, Vec<ShapedPart>) {
     let grown = Tree::grow(root, 0, &tree.forms, rng);
     let stem = grown.stem(&tree.id);
     let blocks = grown
         .parts
         .into_iter()
-        .map(|(pos, part)| {
-            let state = match part {
-                Part::Log => tree.log,
-                Part::Leaves => tree.leaves,
-            };
-            (pos, state)
-        })
+        .map(|(pos, part)| (pos, part.state(tree), part.is_log()))
         .collect();
     (stem, blocks)
 }
@@ -378,6 +439,7 @@ mod tests {
                             assert!(offset.y >= 3, "{offset}")
                         }
                         Part::Leaves => {}
+                        shaped => panic!("{shaped:?} in a tree with a trunk"),
                     }
                 }
                 let trunk = tree.parts.iter().filter(|(_, p)| *p == Part::Log).count() as i32;
@@ -390,6 +452,32 @@ mod tests {
                 assert!(tree.top() >= tree.root.y + trunk, "{shape} pokes out");
             }
         }
+    }
+
+    /// Trees with trunks are the ones they've always been, block for block:
+    /// changing one here changes the land of every world.
+    #[test]
+    fn trunks_grow_as_they_always_have() {
+        let digest = |id| {
+            let mut digest = 0xCBF2_9CE4_8422_2325_u64;
+            for tree in grown(id) {
+                assert!(tree.limbs.is_none());
+                for (pos, part) in tree.parts {
+                    for n in [pos.x, pos.y, pos.z, i32::from(part.is_log())] {
+                        digest = (digest ^ n as u32 as u64).wrapping_mul(0x100_0000_01B3);
+                    }
+                }
+            }
+            digest
+        };
+        assert_eq!(
+            [BROAD, SLENDER, CONIFER].map(digest),
+            [
+                5466177015469592835,
+                16922188096051419026,
+                11346321150544672779
+            ]
+        );
     }
 
     /// Conifers are the tallest, slender trees slimmer than broad ones, and each shape
