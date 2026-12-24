@@ -13,8 +13,8 @@ use super::{
     texture::Textures,
 };
 use crate::content::{
-    BakedFace, BlockBox, Content, Direction, FUEL_STAT, FULL_FLUID, MAX_LIGHT, Model, NextPart,
-    SideTexture, State, StatePart, Vertex,
+    BakedFace, BlockBox, Content, Direction, FULL_FLUID, MAX_LIGHT, Model, NextPart, SideTexture,
+    State, StatePart, Vertex,
     schema::{BlockDef, TextureRef},
 };
 
@@ -88,9 +88,9 @@ pub(super) fn bake_state(
     }
     state.fluid = fluid;
     // A shape made of a block weighs its share of a whole one, burns for
-    // its share of the block's fuel, and leaves the rest of its voxel to
-    // fluid: the share its models' boxes fill, or for models of faces, its
-    // collision boxes.
+    // its share of the block's time in any machine that burns it, and
+    // leaves the rest of its voxel to fluid: the share its models' boxes
+    // fill, or for models of faces, its collision boxes.
     if def.cut {
         let boxes: Option<Vec<BlockBox>> = parts
             .iter()
@@ -99,8 +99,10 @@ pub(super) fn bake_state(
             .map(|boxes| boxes.concat());
         let filled = filled_share(boxes.as_deref().unwrap_or(&state.collision));
         state.weight *= filled;
-        if let Some(fuel) = state.stats.get_mut(FUEL_STAT) {
-            *fuel *= filled;
+        for (stat, value) in &mut state.stats {
+            if content.burnt_stats.contains(stat) {
+                *value *= filled;
+            }
         }
         state.fluid_room = ((1.0 - filled) * FULL_FLUID as f32).round() as u16;
     }

@@ -740,6 +740,8 @@ blocks (1 is a full block):
   1 of walking speed. It also scales swimming up and sinking.
 - **`view`**: the fog's `color` (`#rrggbb`) and how far you can see
   (`distance`, in blocks) with your eyes under its surface.
+- **`temperature`**: how hot it is, in kelvin, against what
+  [pipes](#fluid-networks) carry. Left out, any pipe carries it.
 - **`evaporation`**: how fast a film of it (thinner than `film`, so it no
   longer spreads) dries up under open sky, in blocks a second, from 0 to
   1. Left out, it's 0 and it never does: lava. Water's 0.001 dries a
@@ -817,7 +819,7 @@ stats: { capacity: { base: 500, stat: "conductivity", materials: { metal: 1 }, d
   write a number.
 - **`stat`** is the materials' stat it averages: `hardness`, `weight` or
   one of their [`stats`](#materials). Left out, it's the stat named like
-  the field, so `hardness` averages hardness and a block stat
+  the field, so `hardness` averages hardness and a conduit's
   `max_temperature` averages `max_temperature`. A stat no material has is
   an error (it's likely misspelt).
 - **`default`** is the value for a material without the stat. Left out,
@@ -862,7 +864,7 @@ attribute:
 // blocks/pipe.json5
 stats: {
   throughput: { base: 2, materials: { material: 1 } },   // the stat `throughput`
-  max_temperature: { materials: { material: 1 } },
+  conductivity: { materials: { material: 1 } },
   size: 0.25,                                            // the same for every state
 },
 ```
@@ -1332,6 +1334,9 @@ network, and the conduits joined to each other form a network.
   game's pipes: blocks of fluid; wires: energy; tubes: items). Each is an
   [attribute](#hardness-weight-and-stats), so it can come from the block's
   materials' stats. A network's capacity is the sum of its conduits'.
+- **`max_temperature`**, for a conduit of a fluid network, is the hottest
+  fluid it carries, in kelvin, an attribute too. Left out, any (see
+  [Fluid networks](#fluid-networks)).
 
 A network follows the connection properties: two conduits are on the same
 network when their sides facing each other are both joined. A conduit's
@@ -1823,7 +1828,9 @@ Every field is optional; `machine: {}` is a machine with nothing.
   the fluids it **`accepts`** (blocks with `fluid`); left out, any. A tank
   holds one fluid at a time.
 - **`slots`**: each group by name, with how many slots (1 to 256). A slot
-  holds up to 64 of one item, or one of a `unique` item.
+  holds up to 64 of one item, or one of a `unique` item. `{ count, size }`
+  gives slots that hold more or fewer, `size` 1 to 10000 of one item:
+  `slots: { items: { count: 4, size: 1000 } }`.
 - **`active_state`**: property values, other than their defaults, the
   machine has while working, set by the engine and undone when it stops. Its
   other properties (`facing`) stay as they are. A pump or outlet works
@@ -1839,7 +1846,12 @@ Every field is optional; `machine: {}` is a machine with nothing.
   `recipes: { tags: "combustion", inputs: ["fuel"], outputs: [] }` (a
   name that's both a slot group and a tank means both; `tags` is a tag
   or a list). A recipe machine uses energy for its recipes itself, so it
-  has no `energy.use`.
+  has no `energy.use`. The long form can also change how it runs them,
+  against what each recipe says: **`speed`** times as fast (over 0,
+  default 1), for the same energy, sooner; and using **`energy`** times
+  what it takes (at least 0, default 1). `recipes: { tags: "smelting",
+  speed: 2, energy: 1.5 }` halves every recipe's time and uses half as
+  much again. What a recipe makes stays the same, energy too.
 - **`filter`**, on an item port: the items it passes, a
   [matcher](#matching-blocks-and-items). An `input` with a filter takes
   only those from the network, and an `output` offers only those. Left
@@ -1850,7 +1862,7 @@ Every field is optional; `machine: {}` is a machine with nothing.
   the slot group `slots` (left out, the only one) full of `item`, in its
   default state, out of nothing, so tubes can take it away. The base
   game's Creative Item Source emits planks.
-- **`burns`**: `{ slots, power }` burns fuel for energy, without a
+- **`burns`**: `{ stat, slots, power }` burns items for energy, without a
   network: see [Burning fuel](#burning-fuel).
 
 A machine broken (or replaced by another block) drops what its slots
@@ -1874,15 +1886,18 @@ a script reads, can be filled by hand.
 
 #### Burning fuel
 
-A machine with **`burns`** makes its own energy by burning fuel: items
-whose `fuel` [stat](#hardness-weight-and-stats) (or their block's) is
-more than 0, the seconds one burns.
+A machine with **`burns`** makes its own energy by burning items, its
+fuel: those with the [stat](#hardness-weight-and-stats) its **`stat`**
+names (or whose block has it) more than 0, the seconds one burns. The
+base game's machines all burn `fuel`; another could burn a stat of its
+own, such as `charge`, which those don't.
 
 ```json5
 machine: {
   slots: { input: 1, fuel: 1, output: 1 },
   energy: { capacity: 500 },  // holds at least a network tick's share of `power`
-  burns: { power: 500 },      // watts while fuel burns; `slots` (left out, `fuel`) names its group
+  // Watts while fuel burns, from the slot group `slots` (left out, the only one).
+  burns: { stat: "fuel", slots: "fuel", power: 500 },
   recipes: "smelting",
 }
 // and on what burns, `blocks/log.json5` or `items/charcoal.json5`:
@@ -1891,7 +1906,7 @@ stats: { fuel: 15 },
 
 It takes fuel from the slot group one item at a time, and each, as it
 burns, puts `power` watts into the machine's energy buffer for its
-`fuel` seconds: a log of 15 seconds in a 500 W furnace makes 7.5 kJ.
+stat's seconds: a log of 15 seconds in a 500 W furnace makes 7.5 kJ.
 From the buffer, its recipes use it, or its energy ports give it to a
 network, as any machine's. It lights the next item only when it has a
 use for the energy: a machine without `recipes` (a generator) while its
@@ -1910,11 +1925,11 @@ with the machine, and a machine off any network burns its fuel as it
 catches up on time its chunk was unloaded.
 
 `burns` needs the machine's `energy`, a `power` of at least 20 (a watt a
-network tick) and the slot
-group to be there; any of them missing is an error.
+network tick), the slot group to be there and some item to have the stat;
+any of them missing is an error. The stat is one of an item's own `stats`,
+not its `hardness` or `weight`.
 
-Every number (capacities and rates, but `burns.power`, a plain number)
-is an [attribute](#hardness-weight-and-stats), so a machine of better metal
+Every number of `energy` and `tanks` is an [attribute](#hardness-weight-and-stats), so a machine of better metal
 can hold more. Names of tanks and slot groups are lowercase letters,
 digits and `_`. A port naming a network kind, tank or slot group that
 doesn't exist, a role the network's solver doesn't take, two ports on
@@ -1955,8 +1970,9 @@ tags: ["cuttable"],
   `render`, hardness, stats, category and item, its name in the shape's
   `name`, and its block's variants that read only properties it keeps,
   for their textures, name, `light` and `render`. It weighs what its block
-  does times the share of its voxel its boxes fill, burns for that share
-  of its block's `fuel` (so cutting planks makes no fuel), and leaves the rest
+  does times the share of its voxel its boxes fill, has that share of its
+  block's `fuel` and any other stat a machine
+  [burns](#burning-fuel) (so cutting planks makes no fuel), and leaves the rest
   of the voxel as room for fluid (see [Room for fluid](#room-for-fluid)):
   a slab is half a block, a stair three quarters (for a model of faces
   rather than boxes, the share its collision boxes fill).
@@ -2355,14 +2371,15 @@ fluid a second. A network holds one fluid: it takes in only the one it
 holds (any while it's empty). Two networks holding different fluids that
 are joined hold both, and take nothing in, only give out, until one is
 used up. A network doesn't take a fluid hotter than its coolest pipe can
-carry: a fluid block's `temperature` stat against a pipe's
-`max_temperature` stat, both in kelvin (either left out: no limit).
+carry: a fluid's **`temperature`** against a pipe's
+**`max_temperature`**, an [attribute](#hardness-weight-and-stats), both in
+kelvin (either left out: no limit).
 
 ```json5
 // blocks/lava.json5
-stats: { temperature: 1400 },
+fluid: { temperature: 1400, ... },
 // blocks/pipe.json5: copper (1358) won't carry lava, iron (1811) will.
-stats: { max_temperature: { materials: { metal: 1 } } },
+conduit: { max_temperature: { materials: { metal: 1 } }, ... },
 ```
 
 A broken pipe pours its share of its network (by volume) into its voxel,
@@ -2376,8 +2393,11 @@ or drains (left out, the machine's only tank). Both need the machine's
 
 - **`pump`**: each second it draws `rate` blocks of fluid into its tank,
   from the voxel in front of it and the fluid reached from there through
-  fluid and air, no higher than that voxel, up to 64 voxels and 8 blocks
-  away: so it drains a pond's bed, not just the voxel in front.
+  fluid and air, no higher than that voxel, up to **`reach`** blocks away
+  (sideways and down, added up; 0 to 32, default 8): so it drains a pond's
+  bed, not just the voxel in front. It looks through at most 8 voxels for
+  each block of reach, the nearest first, so it gets the whole way only
+  along something narrow.
 - **`outlet`**: each second it pours `rate` blocks of fluid from its
   tank into the voxel in front of it, if that's air or the same fluid,
   as much as fits, and flow spreads it.
@@ -2560,8 +2580,8 @@ with its tags is an error naming the block and why for each recipe:
 none with them at all, items or fluids with no input or output slot group or
 tank of the machine's to take or hold them, more of a fluid than its
 tanks for it hold together, inputs or outputs needing more tanks (one
-fluid each) than the machine has for them, or more slots (64 of one kind
-of item, or one unique item, each) than its
+fluid each) than the machine has for them, or more slots (each a `size`'s worth, 64 unless it says, of one kind
+of item, or one unique item) than its
 slot groups have slots, energy with no buffer or nothing to fill it (no
 `consume` or `store` energy port with a `max_in`, and no `generate` or
 `max_generate`), or
@@ -4262,7 +4282,6 @@ are in use; your own reloaded content waits until you leave.
 - A pump or outlet reaches only the world in front of it, and a machine
   has at most one pump, one outlet and one gauge.
 - Item ports can't be told apart by priority beyond inputs before stores.
-- A slot's size (64) is the same for every machine.
 - A recipe machine with too little power stops and starts rather than
   running slower.
 - A kept input isn't worn: with item data (#349) it could be.

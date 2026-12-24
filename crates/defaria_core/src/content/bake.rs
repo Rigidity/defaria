@@ -418,6 +418,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         quest_index: HashMap::new(),
         clue_index: HashMap::new(),
         combined: None,
+        burnt_stats: (defs.blocks.iter())
+            .filter_map(|def| Some(def.def.machine.as_ref()?.burns.as_ref()?.stat.clone()))
+            .collect(),
     };
     content.block_index.insert(AIR.into(), 0);
 

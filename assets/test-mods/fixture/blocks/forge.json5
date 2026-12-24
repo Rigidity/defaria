@@ -1,0 +1,24 @@
+// Smelts what an electric furnace does by burning logs instead: at half
+// its speed, but for less energy. Its fuel slot holds more than the usual
+// 64.
+{
+  name: "Forge",
+  properties: { lit: ["false", "true"] },
+  model: "cube",
+  textures: { side: "machine_side", end: "item_port" },
+  variants: [{ when: { lit: "true" }, light: [14, 9, 4] }],
+  hardness: 2,
+  weight: 4,
+  category: "machines",
+  machine: {
+    ports: [
+      { faces: ["up"], network: "item", role: "input", slots: "input" },
+      { faces: ["down"], network: "item", role: "output", slots: "output" },
+    ],
+    slots: { input: 1, fuel: { count: 1, size: 128 }, output: 1 },
+    energy: { capacity: 500 },
+    burns: { stat: "fuel", slots: "fuel", power: 250 },
+    recipes: { tags: "smelting", speed: 0.5, energy: 0.8 },
+    active_state: { lit: "true" },
+  },
+}

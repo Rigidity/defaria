@@ -185,9 +185,10 @@ pub fn step(
         *progress = RecipeProgress::of(&progress.spec);
         return false;
     };
-    if progress.ticks < recipe.ticks {
-        let cost = share(recipe.uses(), progress.ticks, recipe.ticks);
-        let gain = share(recipe.generates(), progress.ticks, recipe.ticks);
+    let ticks = progress.spec.ticks(recipe);
+    if progress.ticks < ticks {
+        let cost = share(progress.spec.uses(recipe), progress.ticks, ticks);
+        let gain = share(recipe.generates(), progress.ticks, ticks);
         if holdings.stored() < cost {
             progress.status = RecipeStatus::NoEnergy;
             return false;
@@ -203,7 +204,7 @@ pub fn step(
         progress.ticks += 1;
         progress.status = RecipeStatus::Running;
     }
-    if progress.ticks >= recipe.ticks {
+    if progress.ticks >= ticks {
         let mut done = holdings.clone();
         if !put_outputs(content, recipe, &progress.spec, &mut done, Some(rng)) {
             progress.status = RecipeStatus::OutputFull;
@@ -237,17 +238,18 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
         if !take_inputs(content, recipe, &progress.spec, &mut taken) {
             continue;
         }
+        let ticks = progress.spec.ticks(recipe);
         // Room for the most it could give.
         let mut done = taken.clone();
         if !put_outputs(content, recipe, &progress.spec, &mut done, None)
-            || holdings.room() < share(recipe.generates(), 0, recipe.ticks)
+            || holdings.room() < share(recipe.generates(), 0, ticks)
         {
             if status == RecipeStatus::Idle {
                 status = RecipeStatus::OutputFull;
             }
             continue;
         }
-        let first = share(recipe.uses(), 0, recipe.ticks);
+        let first = share(progress.spec.uses(recipe), 0, ticks);
         if holdings.stored() < first {
             if status != RecipeStatus::NoEnergy {
                 status = RecipeStatus::NoEnergy;
@@ -259,7 +261,7 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
         holdings.tanks = taken.tanks;
         progress.recipe = Some(recipe.id.clone());
         progress.ticks = 0;
-        progress.total = recipe.ticks;
+        progress.total = ticks;
         progress.status = RecipeStatus::Running;
         progress.start_cost = 0;
         return true;

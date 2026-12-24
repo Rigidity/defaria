@@ -20,10 +20,10 @@
     evaporation: 0.00025,
     // Heard where it runs or falls.
     sound: "loops/water",
+    // Room temperature, in kelvin: any pipe carries it.
+    temperature: 293,
   },
   textures: { all: "water" },
   weight: 1,
   category: "natural",
-  // Room temperature, in kelvin: any pipe carries it.
-  stats: { temperature: 293 },
 }

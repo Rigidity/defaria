@@ -19,10 +19,10 @@
     // A film under open sky dries up in about four minutes.
     evaporation: 0.00025,
     sound: "flow",
+    // Room temperature, in kelvin: any pipe carries it.
+    temperature: 293,
   },
   textures: { all: "water" },
   weight: 1,
   category: "natural",
-  // Room temperature, in kelvin: any pipe carries it.
-  stats: { temperature: 293 },
 }

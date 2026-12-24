@@ -43,7 +43,7 @@
     energy: { capacity: 10000, max_out: 1000 },
     slots: { fuel: 1 },
     // Watts while fuel burns: a log's 15 seconds make 15 kJ.
-    burns: { power: 1000 },
+    burns: { stat: "fuel", power: 1000 },
     active_state: { lit: "true" },
     // Hums while it works.
     sound: "loops/machine",

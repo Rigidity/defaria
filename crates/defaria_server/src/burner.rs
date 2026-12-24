@@ -1,6 +1,6 @@
 //! Machines that burn fuel (a `burns` machine, see "Burning fuel" in
-//! `docs/modding.md`): energy without a network. Items with a `fuel` stat
-//! (the seconds one burns) are taken from the machine's fuel slot group
+//! `docs/modding.md`): energy without a network. Items with the stat its
+//! `burns` names (the seconds one burns) are taken from the machine's fuel slot group
 //! one at a time, and each, as it burns, puts the machine's `burns.power`
 //! into its energy buffer a network tick's share at a time, where a
 //! recipe (a furnace's smelting) or a port onto a network (a generator)
@@ -75,7 +75,7 @@ fn burn_fuel(
         let Some(burns) = voxels
             .get(block.pos)
             .and_then(|state| content.machine(state))
-            .and_then(|machine| machine.burns)
+            .and_then(|machine| machine.burns.as_ref())
         else {
             continue;
         };
@@ -112,7 +112,7 @@ pub fn wants_energy(content: &Content, progress: Option<&RecipeProgress>) -> boo
 }
 
 /// What the next tick of the fuel burning makes: its share of `power`.
-pub fn next_share(burns: Burns, burning: &Burning) -> u64 {
+pub fn next_share(burns: &Burns, burning: &Burning) -> u64 {
     per_tick(burns.power, u64::from(burning.total - burning.left))
 }
 
@@ -121,7 +121,7 @@ pub fn next_share(burns: Burns, burning: &Burning) -> u64 {
 /// the buffer has room for the tick's share.
 pub fn would_burn(
     content: &Content,
-    burns: Burns,
+    burns: &Burns,
     burning: &Burning,
     slots: &Slots,
     energy: &EnergyBuffer,
@@ -133,7 +133,8 @@ pub fn would_burn(
     wants
         && energy.room() >= per_tick(burns.power, 0)
         && slots.0.get(burns.slots).is_some_and(|group| {
-            (group.slots.iter().flatten()).any(|stack| content.fuel(stack.item).is_some())
+            (group.slots.iter().flatten())
+                .any(|stack| content.burn_seconds(&burns.stat, stack.item).is_some())
         })
 }
 
@@ -143,7 +144,7 @@ pub fn would_burn(
 /// has room for the tick's share. Returns the energy it made.
 pub fn burn(
     content: &Content,
-    burns: Burns,
+    burns: &Burns,
     burning: &mut Burning,
     slots: &mut Slots,
     energy: &mut EnergyBuffer,
@@ -158,7 +159,7 @@ pub fn burn(
             return 0;
         };
         let Some((index, seconds)) = group.slots.iter().enumerate().find_map(|(index, stack)| {
-            let seconds = content.fuel(stack.as_ref()?.item)?;
+            let seconds = content.burn_seconds(&burns.stat, stack.as_ref()?.item)?;
             Some((index, seconds))
         }) else {
             return 0;

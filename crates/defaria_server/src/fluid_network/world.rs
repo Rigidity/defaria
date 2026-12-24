@@ -19,26 +19,24 @@ use defaria_core::{
     world::Voxels,
 };
 
-/// How many voxels a pump looks through, from the one in front of it, for
-/// fluid to draw: it reaches across the bed of the pond it's draining, so
-/// it draws the thin film flow leaves there, which doesn't run to it.
-pub const PUMP_REACH: usize = 64;
-
-/// How far (along the axes, added up) from the voxel in front of it a pump
-/// reaches.
-pub const PUMP_DISTANCE: i32 = 8;
+/// How many voxels a pump looks through for each block it reaches, from
+/// the one in front of it, for fluid to draw: it reaches across the bed of
+/// the pond it's draining, so it draws the thin film flow leaves there,
+/// which doesn't run to it. This bounds what a pump costs each tick.
+const LOOKS_A_BLOCK: usize = 8;
 
 /// Draws up to `want` of fluid from the world into `tank`: from the voxel
 /// at `pos` (in front of the pump), and from the fluid reached from it
-/// through fluid and air, no higher than it, up to [`PUMP_REACH`] voxels
-/// and [`PUMP_DISTANCE`] away. It draws one fluid, the first it finds that
-/// the tank takes, from the front first, then from the top down. Returns
-/// how much it drew.
+/// through fluid and air, no higher than it, up to `reach` blocks away
+/// (along the axes, added up) and [`LOOKS_A_BLOCK`] times as many voxels.
+/// It draws one fluid, the first it finds that the tank takes, from the
+/// front first, then from the top down. Returns how much it drew.
 pub fn draw(
     voxels: &mut Voxels,
     content: &Content,
     pos: IVec3,
     want: u64,
+    reach: u32,
     tank: &mut defaria_core::machine::Tank,
 ) -> u64 {
     let mut want = want.min(tank.room());
@@ -57,9 +55,9 @@ pub fn draw(
     while let Some(at) = queue.pop_front() {
         for side in Direction::ALL {
             let next = at + side.normal();
-            if reached.len() >= PUMP_REACH
+            if reached.len() >= LOOKS_A_BLOCK * reach as usize
                 || next.y > pos.y
-                || (next - pos).abs().element_sum() > PUMP_DISTANCE
+                || (next - pos).abs().element_sum() > reach as i32
                 || !seen.insert(next)
             {
                 continue;
@@ -179,20 +177,18 @@ pub(super) fn run_pumps_and_outlets(
         };
         let target = block.pos + side.normal();
         let (mut wanted, mut moved) = (false, false);
-        for (mover, pumps) in [(machine.pump, true), (machine.outlet, false)] {
-            let Some(mover) = mover else {
-                continue;
-            };
+        let pump = machine.pump.map(|pump| (pump.mover, Some(pump.reach)));
+        let outlet = machine.outlet.map(|mover| (mover, None));
+        for (mover, reach) in [pump, outlet].into_iter().flatten() {
             let Some(tank) = tanks.0.get(mover.tank) else {
                 continue;
             };
             let mut tank = tank.clone();
             let want = units_this_tick(&clock, mover.rate as f64);
             wanted |= want > 0;
-            moved |= if pumps {
-                draw(&mut voxels, &content, target, want, &mut tank)
-            } else {
-                pour(&mut voxels, &content, target, want, &mut tank)
+            moved |= match reach {
+                Some(reach) => draw(&mut voxels, &content, target, want, reach, &mut tank),
+                None => pour(&mut voxels, &content, target, want, &mut tank),
             } > 0;
             if tanks.0[mover.tank] != tank {
                 tanks.0[mover.tank] = tank;
