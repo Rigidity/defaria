@@ -1643,7 +1643,8 @@ variants: [
 
 It's only for show, so each player sees their own: only the 64 nearest
 blocks within 32 blocks of a player give any off, and fewer if theirs
-would come to more than 1000 particles at once. One gives none off while
+would come to more than 1000 particles at once, or while there are that
+many of any kind about. One gives none off while
 an opaque block covers where they start. A fluid can't have `gives_off`.
 
 ### The block's item

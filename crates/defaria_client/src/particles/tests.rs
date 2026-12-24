@@ -31,6 +31,7 @@ fn app() -> App {
 
 fn burst(at: Vec3, count: usize) -> Burst {
     Burst {
+        kept_in: false,
         at,
         spread: Vec3::ZERO,
         ring: 0.0,
@@ -79,6 +80,40 @@ fn particles_fall_rest_and_go() {
         app.update();
     }
     assert!(particles(&mut app).is_empty());
+}
+
+/// One that starts inside a block flies out of it through whatever's
+/// beside it (a reaction's steam out of deep stone), but one kept in goes
+/// only out into the open, along the block if something's in its way.
+#[test]
+fn particles_inside_a_block_come_out_of_it() {
+    let fly = |at: Vec3, kept_in: bool| {
+        let mut app = app();
+        // Upward and never along, through the stone below y 16.
+        app.world_mut().write_message(Burst {
+            kept_in,
+            lift: 4.0,
+            gravity: 0.0,
+            life: 2.0,
+            ..burst(at, 5)
+        });
+        for _ in 0..20 {
+            app.update();
+        }
+        let ys = particles(&mut app)
+            .into_iter()
+            .map(|(_, at)| at.translation.y);
+        ys.collect::<Vec<f32>>()
+    };
+    let deep = Vec3::new(4.5, 13.5, 4.5);
+    assert!(fly(deep, false).iter().all(|&y| y > 16.0));
+    let kept = fly(deep, true);
+    assert!(
+        kept.len() == 5 && kept.iter().all(|&y| y < 14.0),
+        "{kept:?}"
+    );
+    let top = Vec3::new(4.5, 15.5, 4.5);
+    assert!(fly(top, true).iter().all(|&y| y > 16.0), "open above");
 }
 
 /// Never more than [`MAX_PARTICLES`]: the oldest go first.

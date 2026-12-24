@@ -68,6 +68,10 @@ impl Plugin for ParticlePlugin {
 /// A burst of particles to spawn this frame.
 #[derive(Message, Debug, Clone, PartialEq)]
 pub struct Burst {
+    /// Whether those that start inside an opaque block only come out of it
+    /// into the open, rather than on through the blocks beside it: for what
+    /// blocks give off, which would rise through floors.
+    pub kept_in: bool,
     /// The middle of the box they start in.
     pub at: Vec3,
     /// Half the size of that box, each way.
@@ -101,6 +105,8 @@ pub struct Particle {
     pub age: f32,
     pub life: f32,
     pub size: f32,
+    /// See [`Burst::kept_in`].
+    pub kept_in: bool,
 }
 
 /// The square every particle is drawn on, and a material per colour
@@ -212,6 +218,7 @@ fn show_block_effects(
 /// The burst a mod's particle effect makes at `at`.
 pub fn effect_burst(effect: &ParticleEffect, at: Vec3) -> Burst {
     Burst {
+        kept_in: false,
         at,
         spread: Vec3::splat(effect.spread),
         ring: 0.0,
@@ -282,6 +289,7 @@ fn block_burst(
             let mut spread = Vec3::splat(0.4);
             spread[axis] = 0.0;
             Burst {
+                kept_in: false,
                 at: middle + face * 0.56,
                 spread,
                 ring: 0.0,
@@ -295,6 +303,7 @@ fn block_burst(
             }
         }
         BlockEffectKind::Broken => Burst {
+            kept_in: false,
             at: middle,
             spread: Vec3::splat(0.35),
             ring: 0.0,
@@ -307,6 +316,7 @@ fn block_burst(
             size: 0.14,
         },
         BlockEffectKind::Placed | BlockEffectKind::Mended => Burst {
+            kept_in: false,
             // Around its foot, outward.
             at: middle - Vec3::Y * 0.4,
             spread: Vec3::Y * 0.08,
@@ -393,6 +403,7 @@ fn spawn_bursts(
                 age: 0.0,
                 life: burst.life * rng.between(1.0, LONGEST_LIFE),
                 size: burst.size,
+                kept_in: burst.kept_in,
             };
             let start = burst.at + offset;
             let lit = lit_color(sky, light_near(start.floor().as_ivec3(), light_at)).to_linear();
@@ -510,12 +521,22 @@ fn move_particles(
             continue;
         }
         particle.velocity.y -= particle.gravity * dt;
-        let next = transform.translation + particle.velocity * dt;
+        let at = transform.translation;
+        let inside = solid(at);
+        if inside && particle.kept_in {
+            // Not on into the next block: along it instead, to an open side.
+            for axis in 0..3 {
+                let mut next = at;
+                next[axis] += particle.velocity[axis] * dt;
+                if next.floor() != at.floor() && solid(next) {
+                    particle.velocity[axis] = 0.0;
+                }
+            }
+        }
+        let next = at + particle.velocity * dt;
         // Comes to rest against a block it meets, but one that starts in
-        // a block (the block just placed) flies out of it, though not on
-        // into the next.
-        let same = next.floor() == transform.translation.floor();
-        if solid(next) && !same {
+        // a block (the block just placed) flies out of it.
+        if solid(next) && !inside {
             particle.velocity = Vec3::ZERO;
         } else {
             transform.translation = next;

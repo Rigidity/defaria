@@ -193,9 +193,11 @@ pub(super) fn give_off(
         };
         room = left;
         let at = pos.as_vec3() + gives_off.at;
-        bursts.write(block_effect_burst(
-            &content, &tiles.0, effect, state, at, &mut rng,
-        ));
+        let burst = block_effect_burst(&content, &tiles.0, effect, state, at, &mut rng);
+        bursts.write(Burst {
+            kept_in: true,
+            ..burst
+        });
     }
 }
 
@@ -364,9 +366,23 @@ mod tests {
     #[test]
     fn covered_blocks_give_none_off() {
         let mut app = app(fixture().clone());
-        let pos = IVec3::new(3, 4, 5);
-        set(&mut app, pos, lit());
-        set(&mut app, pos + IVec3::Y, block("stone"));
+        // A floor of more than the most there can be, under stone, near the
+        // player, and one in the open further off.
+        let floor: Vec<IVec3> = (0..9 * 9)
+            .map(|i| IVec3::new(4 + i % 9, 6, 4 + i / 9))
+            .collect();
+        assert!(floor.len() > MAX_EMITTERS);
+        for &pos in &floor {
+            set(&mut app, pos, lit());
+            set(&mut app, pos + IVec3::Y, block("stone"));
+        }
+        let open = IVec3::new(0, 1, 0);
+        set(&mut app, open, lit());
+        bursts(&mut app, 8);
+        let nearest = app.world().resource::<Emitters>().nearest.clone();
+        assert_eq!(nearest, [(open, lit())]);
+        set(&mut app, open, BlockState::AIR);
+        let pos = floor[0];
         bursts(&mut app, 8);
         assert!(bursts(&mut app, 40).is_empty(), "under stone");
         set(&mut app, pos + IVec3::Y, block("glass"));
