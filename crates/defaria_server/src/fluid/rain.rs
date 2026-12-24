@@ -29,7 +29,7 @@
 
 use bevy::prelude::*;
 
-use super::FluidStats;
+use super::{FluidStats, flow::AROUND};
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, MAX_LIGHT},
     fluid::FluidView,
@@ -205,11 +205,11 @@ pub(super) fn rain(
 /// as it has room for, and returns how much. It's written as flow
 /// writes, so the chunks it's drawn in are redrawn and resent within
 /// flow's budget, not at once. Flow is woken around it (`wake`, by
-/// [`wake_rained`]) only if it's enough to move: as deep as its fluid's
-/// `film`, or lying on more of itself (a pond, to level into). A
-/// thinner film stays where it is anyway until more lands on it or it
-/// dries up, so waking flow around every drop would only cost the flow
-/// budget.
+/// [`wake_rained`]) only if it has something to do: it's as deep as its
+/// fluid's `film`, lies on more of itself (a pond, to level into), or
+/// touches a fluid it reacts with (lava). A thinner film stays where it is
+/// anyway until more lands on it or it dries up, so waking flow around
+/// every drop would only cost the flow budget.
 fn fall_into(
     voxels: &mut Voxels,
     content: &Content,
@@ -228,12 +228,14 @@ fn fall_into(
         .fluid
         .as_ref()
         .map_or(0, |fluid| fluid.film);
-    let on_itself = matches!(
-        voxels.get_with_fluid(pos - IVec3::Y),
-        Some((_, Some(below))) if below.kind == kind
-    );
+    let fluid_at = |pos| Some(voxels.get_with_fluid(pos)?.1?.kind);
+    let on_itself = fluid_at(pos - IVec3::Y) == Some(kind);
+    let reacts = AROUND
+        .iter()
+        .filter_map(|&offset| fluid_at(pos + offset))
+        .any(|other| content.reaction(kind, other).is_some());
     voxels.flow_fluid(pos, VoxelFluid::of(kind, after));
-    if after >= film || on_itself {
+    if after >= film || on_itself || reacts {
         wake.push(pos);
     }
     added
@@ -545,6 +547,30 @@ mod tests {
         insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
         run(&mut app, 3.0);
         assert_eq!(rained(&app), 0);
+    }
+
+    /// The first drop on lava reacts with it, though it's thinner than a
+    /// film: it boils off, turning the lava to stone.
+    #[test]
+    fn the_first_drop_on_lava_reacts() {
+        // On one column, a drop every five seconds.
+        let pool = IVec3::new(8, 2, 8);
+        let mut app = app(1.0, IVec3::new(8, 3, 8), 0);
+        let (mut chunk, light) = floor(&[], None);
+        chunk.set(8, 2, 8, BlockState::AIR);
+        chunk.fill_fluid_at(pool, block("lava"));
+        insert_chunk(&mut app, IVec3::ZERO, (chunk, light));
+        run(&mut app, 7.0);
+        assert_eq!(rained(&app), 50, "one drop");
+        assert_eq!(water(&app), (0, vec![]), "no water, and no lava");
+        let stats = app.world().resource::<FluidStats>();
+        assert_eq!(stats.reacted, u64::from(FULL_FLUID) + 50);
+        let entity = app
+            .world()
+            .resource::<ChunkMap>()
+            .get(ChunkCoord(IVec3::ZERO));
+        let chunk = app.world().get::<Chunk>(entity.unwrap()).unwrap();
+        assert_eq!(chunk.at(pool), block("stone"));
     }
 
     /// Rain falls through leaves and what nothing collides with (a
