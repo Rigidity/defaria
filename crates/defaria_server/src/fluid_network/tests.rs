@@ -526,6 +526,53 @@ fn a_placed_pump_uses_its_own_reach() {
     );
 }
 
+/// A pump that burns fuel is active as it burns, whatever it pumps: slowed
+/// by its script, with nothing to pump, it stays lit on every tick rather
+/// than going dark on those it doesn't burn.
+#[test]
+fn a_slow_burning_pump_doesnt_blink() {
+    use defaria_core::{
+        inventory::ItemStack,
+        machine::{MachineSpeed, Slots},
+    };
+    let content = test_content(&[
+        (
+            "blocks/steam_pump.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" },
+                 properties: { facing: ["north", "south", "east", "west"] },
+                 machine: { facing: "facing", pump: { rate: 3, reach: 8 },
+                            tanks: { fluid: { capacity: 1 } }, slots: { fuel: 1 },
+                            energy: { capacity: 10000 }, burns: { stat: "fuel", power: 100 } } }"#,
+        ),
+        (
+            "items/kindling.json5",
+            r#"{ name: "Kindling", texture: "fixture:glass", stats: { fuel: 60 } }"#,
+        ),
+    ]);
+    let mut app = app_with(content.clone(), None);
+    app.add_plugins(crate::burner::BurnerPlugin);
+    settle(&mut app);
+    let at = IVec3::new(0, 60, 0);
+    set(
+        &mut app,
+        &[(at, content.default_state("test:steam_pump").unwrap())],
+    );
+    let entity = app.world().resource::<BlockEntities>().get(at).unwrap();
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(MachineSpeed::of(0.25).unwrap());
+    let kindling = content.default_item("test:kindling").unwrap();
+    let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    slots.0[0].insert(&content, ItemStack::new(kindling, 1));
+    run(&mut app, 1.0);
+    // Two seconds: some of the ticks it tries to pump on aren't ones it
+    // burns on.
+    for tick in 0..40 {
+        app.update();
+        assert!(active_at(&app, at), "tick {tick}");
+    }
+}
+
 /// An outlet pours a tank out into a pit, all of it, and the network
 /// refuses lava while it holds water.
 #[test]

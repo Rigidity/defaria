@@ -114,6 +114,7 @@ impl Plugin for ClientPlugin {
             defaria_client::controls_screen::ControlsScreenPlugin,
             defaria_client::far::FarLandPlugin,
             defaria_client::item_target::ItemTargetPlugin,
+            defaria_client::looked_at::LookedAtPlugin,
             defaria_client::hand::HandPlugin,
             defaria_client::noclip_hud::NoclipHudPlugin,
             defaria_client::notice::NoticePlugin,

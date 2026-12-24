@@ -1889,7 +1889,8 @@ Every field is optional; `machine: {}` is a machine with nothing.
 - **`active_state`**: property values, other than their defaults, the
   machine has while working, set by the engine and undone when it stops. Its
   other properties (`facing`) stay as they are. A pump or outlet works
-  while it moves fluid.
+  while it moves fluid, unless it has `recipes`, or `burns` fuel and has no
+  `energy.use`: then it works while it runs a recipe or burns.
 - **`sound`**: a [sound](#sounds-1) it makes while it works, looped from
   where it is (see [Looped sounds](#looped-sounds)). It needs an
   `active_state`, which is how everyone sees it's working.
@@ -1935,7 +1936,9 @@ its `label` (`slots: { scrap: { count: 2, label: "Off cuts" } }`,
 `tanks: { waste: { capacity: 4, label: "Dirty water" } }`), or left out,
 its name with the first letter capitalised and spaces for `_`. Beside the
 machine's name is what its script says it's doing
-([`m:set_status`](scripting.md#machines)). The player's items go into a recipe machine's input
+([`m:set_status`](scripting.md#machines)), which is shown under the
+crosshair of a player looking at it too, for a machine with no screen as
+well. The player's items go into a recipe machine's input
 slot groups (only what one of the recipes it runs takes; see
 [Recipes](#recipes)), or any group of another machine, and come out of
 any slot. Dropped on a slot, they go into that slot's group first (any
@@ -2662,7 +2665,7 @@ waits where it is, and goes on when it can. When every tick has run, the
 outputs go in, or it waits until they fit, and the next recipe starts
 straight away. The machine is in its `active_state` while it holds a
 recipe, running or waiting for energy or room, so it doesn't blink while
-power is short. Whatever put the inputs in its slots
+power is short, unless its script has stopped it (`m:set_speed(0)`). Whatever put the inputs in its slots
 and tanks (a player, a tube, a pipe, a script), it runs on them the same.
 
 ## Crafting

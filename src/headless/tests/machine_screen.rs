@@ -767,6 +767,19 @@ fn the_screen_shows_labels_and_what_the_script_says() {
          hold MouseLeft 1\n\
          wait 1",
     );
+    run_more(&mut app, "wait 10");
+    // Under the crosshair, before it's opened.
+    let line = |app: &mut App| {
+        let mut lines = app
+            .world_mut()
+            .query_filtered::<&Text, With<defaria_client::looked_at::LookedAtText>>();
+        lines.single(app.world()).unwrap().0.clone()
+    };
+    assert_eq!(line(&mut app), "Waiting");
+    run_more(&mut app, "camera 64.5 70.5 92.5 90 0\nwait 5");
+    assert_eq!(line(&mut app), "", "nothing's looked at");
+    run_more(&mut app, "camera 64.5 70.5 92.5 0 0\nwait 5");
+    assert_eq!(line(&mut app), "Waiting");
     open(&mut app);
     run_more(&mut app, "wait 10");
     let texts = |app: &mut App| -> Vec<String> {

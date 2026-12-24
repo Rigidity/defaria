@@ -3,6 +3,42 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## A script sets its machine's speed, and the line under the crosshair says why (2026-12-23)
+
+**Context.** How well a machine works can depend on where it stands
+(#483), which is a script's to judge. A script could stop a generator of
+its own, but not slow a recipe or the burning of fuel.
+
+**Decision.**
+
+- *Speed is how often a machine works, not how much a tick does.*
+  `m:set_speed` has the engine run a machine's recipe and burn its fuel on
+  fewer network ticks, or twice on some (`MachineSpeed::ticks`). So
+  progress still counts whole ticks, a save needs only the speed, a
+  recipe's energy adds up exactly whatever its speed did part way, and a
+  machine that never sets one runs as it did.
+- *Which ticks it works on comes from the network clock*, not from a
+  remainder kept for each machine. Changing the speed can bring the next
+  tick's work forward or put it off by one, which nobody can see.
+- *Only recipes and burning have a speed.* `energy.use`, `generate`, pumps
+  and outlets don't: each would need its own meaning of slow, and a script
+  already governs what it makes with `generate`.
+- *A machine's status shows under the crosshair*, the script's own words
+  (`m:set_status`), for every machine that has one. The server works out
+  what each player looks at and sends the words as they change, so any
+  machine's reach a client that isn't sent what machines hold.
+
+**What's wrong with it.** All the machines at one speed work on the same
+ticks, so many slow ones on a network draw in step, though their buffers
+hide it. A machine
+away from the player catches up at the speed it was left at, whatever
+changed since.
+
+**When to revisit.** When something besides recipes and fuel should slow,
+or when a second thing needs to set the same machine's speed (an upgrade
+and its cooling, say): then a script's speed becomes one of several
+factors.
+
 ## Machines say their own numbers and what they burn (2026-12-23)
 
 **Context.** How fast a machine runs recipes, how much its slots hold and

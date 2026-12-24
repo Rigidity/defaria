@@ -1,6 +1,6 @@
 //! The components a machine's block entity has, besides the server's
 //! ports: an [`EnergyBuffer`], [`Tanks`] and [`Slots`], each from its
-//! block's `machine`, [`MachineStatus`] and [`MachineActive`]. All but the
+//! block's `machine`, [`MachineStatus`], [`MachineSpeed`] and [`MachineActive`]. All but the
 //! active flag (which is worked out from the voxel's state) are saved with
 //! the block entity.
 
@@ -109,6 +109,83 @@ impl BlockEntityPart for MachineStatus {
             Value::Text(text) => Self::of(text),
             _ => new,
         })
+    }
+}
+
+/// The fastest a script may run its machine, as a number of times its
+/// usual speed: it runs that many ticks' work on each network tick.
+pub const MAX_SPEED: f32 = 10.0;
+
+/// How fast a machine's script has it working (`m:set_speed`), in
+/// thousandths of its usual speed. It changes how often the machine works,
+/// never what a tick of its work takes or makes: at a quarter speed it
+/// works on one network tick in four, and at one and a half on some twice
+/// ([`MachineSpeed::ticks`]). So a recipe's progress still counts whole
+/// ticks of work, and each item costs the same energy at any speed. Only
+/// machines with a script and recipes or fuel to burn have one.
+#[derive(
+    Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
+#[reflect(Component)]
+pub struct MachineSpeed(u32);
+
+impl Default for MachineSpeed {
+    fn default() -> Self {
+        Self(Self::USUAL)
+    }
+}
+
+impl MachineSpeed {
+    const USUAL: u32 = 1000;
+
+    /// `speed` times as fast as usual, to a thousandth; `None` unless it's
+    /// from 0 (stopped) to [`MAX_SPEED`].
+    pub fn of(speed: f64) -> Option<Self> {
+        (0.0..=f64::from(MAX_SPEED))
+            .contains(&speed)
+            .then(|| Self((speed * f64::from(Self::USUAL)).round() as u32))
+    }
+
+    /// How many times as fast as usual.
+    pub fn factor(self) -> f64 {
+        f64::from(self.0) / f64::from(Self::USUAL)
+    }
+
+    /// Whether it's stopped: a speed of 0.
+    pub fn is_stopped(self) -> bool {
+        self.0 == 0
+    }
+
+    /// How many ticks' work it does on network tick `tick`: spread evenly,
+    /// so any thousand ticks in a row add up to its speed exactly.
+    pub fn ticks(self, tick: u64) -> u32 {
+        let usual = u64::from(Self::USUAL);
+        let (tick, speed) = (tick % usual, u64::from(self.0));
+        (speed * (tick + 1) / usual - speed * tick / usual) as u32
+    }
+}
+
+impl BlockEntityPart for MachineSpeed {
+    const KEY: &'static str = "speed";
+
+    fn new(state: BlockState, content: &Content) -> Option<Self> {
+        let machine = content.machine(state)?;
+        content.block_of(state).script.as_ref()?;
+        (machine.recipes.is_some() || machine.burns.is_some()).then(Self::default)
+    }
+
+    fn save(&self, _: &Content) -> Value {
+        Value::Int(self.0.into())
+    }
+
+    fn load(value: &Value, version: u32, state: BlockState, content: &Content) -> Option<Self> {
+        let new = Self::new(state, content)?;
+        let saved = (version == 1).then(|| value.as_int()).flatten();
+        Some(
+            saved
+                .and_then(|speed| Self::of(speed as f64 / f64::from(Self::USUAL)))
+                .unwrap_or(new),
+        )
     }
 }
 
@@ -620,5 +697,44 @@ impl BlockEntityPart for Slots {
             }
         }
         Some(slots)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Work is spread evenly over the ticks, and adds up to the speed
+    /// exactly over any thousand of them.
+    #[test]
+    fn a_speed_spreads_its_work_evenly() {
+        let ticks = |speed: f64, n: u64| -> Vec<u32> {
+            let speed = MachineSpeed::of(speed).unwrap();
+            (0..n).map(|tick| speed.ticks(tick)).collect()
+        };
+        assert_eq!(ticks(1.0, 5), [1; 5]);
+        assert_eq!(ticks(0.0, 5), [0; 5]);
+        assert_eq!(ticks(10.0, 5), [10; 5]);
+        assert_eq!(ticks(0.25, 8), [0, 0, 0, 1, 0, 0, 0, 1]);
+        assert_eq!(ticks(0.75, 4), [0, 1, 1, 1]);
+        assert_eq!(ticks(1.5, 4), [1, 2, 1, 2]);
+        for thousandths in [1, 333, 750, 999, 1001, 1500, 7777] {
+            let speed = MachineSpeed(thousandths);
+            for from in [0, 1, 517, 123_456_789] {
+                let work: u32 = (from..from + 1000).map(|tick| speed.ticks(tick)).sum();
+                assert_eq!(work, thousandths, "from {from}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_speed_is_from_stopped_to_the_most() {
+        assert_eq!(MachineSpeed::of(1.0), Some(MachineSpeed::default()));
+        assert!(MachineSpeed::of(0.0).unwrap().is_stopped());
+        assert_eq!(MachineSpeed::of(0.3333).unwrap().factor(), 0.333);
+        assert!(MachineSpeed::of(f64::from(MAX_SPEED)).is_some());
+        for wrong in [-0.1, 10.1, f64::NAN, f64::INFINITY] {
+            assert_eq!(MachineSpeed::of(wrong), None, "{wrong}");
+        }
     }
 }

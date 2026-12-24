@@ -49,6 +49,7 @@ pub enum Op {
     Name,
     State,
     Stat,
+    Covers,
     Damage,
     NeedsTool,
     SetState,
@@ -81,6 +82,8 @@ pub enum Op {
     SetActive,
     Status,
     SetStatus,
+    Speed,
+    SetSpeed,
     Ports,
     TankNames,
     SlotNames,
@@ -98,12 +101,13 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 49] = [
+    const ALL: [Op; 52] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
         Op::State,
         Op::Stat,
+        Op::Covers,
         Op::Damage,
         Op::NeedsTool,
         Op::SetState,
@@ -134,6 +138,8 @@ impl Op {
         Op::SetActive,
         Op::Status,
         Op::SetStatus,
+        Op::Speed,
+        Op::SetSpeed,
         Op::Ports,
         Op::TankNames,
         Op::SlotNames,
@@ -412,6 +418,10 @@ pub fn read(
             let name: String = lua.unpack(arg())?;
             lua.pack(info.stat(&name))?
         }
+        Op::Covers => {
+            let face: String = lua.unpack(arg())?;
+            Value::Boolean(info.occludes(super::block::face_named(&face)?))
+        }
         // The more damaged half's, of two.
         Op::Damage => {
             let damage = view.damage(pos).into_iter().max().unwrap_or(0);
@@ -568,7 +578,8 @@ pub fn state_table(lua: &Lua, values: &[(String, String)]) -> mlua::Result<Table
     Ok(table)
 }
 
-/// `world.block_def(id)`: a block's id and properties, or nil.
+/// `world.block_def(id)`: a block's id, name, properties, script and its
+/// default state's stats, or nil.
 fn block_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
     let Some(block) = content.block(id) else {
         return Ok(Value::Nil);
@@ -585,6 +596,14 @@ fn block_def(lua: &Lua, content: &Content, id: &str) -> mlua::Result<Value> {
     }
     table.raw_set("properties", properties)?;
     table.raw_set("script", block.script.as_deref())?;
+    let state = content.state(block.default_state());
+    let stats = lua.create_table()?;
+    stats.raw_set("hardness", state.hardness)?;
+    stats.raw_set("weight", state.weight)?;
+    for (name, value) in &state.stats {
+        stats.raw_set(name.as_str(), *value)?;
+    }
+    table.raw_set("stats", stats)?;
     Ok(Value::Table(table))
 }
 

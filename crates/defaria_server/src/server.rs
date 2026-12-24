@@ -24,6 +24,7 @@ use crate::{
     tool_heat::ToolHeated,
 };
 use defaria_core::{
+    block_edit::crosshair_target,
     content::Content,
     effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
@@ -32,14 +33,14 @@ use defaria_core::{
     inventory::{Inventory, transfer::transfer},
     light::ChunkLight,
     machine::{
-        Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
+        Burning, EnergyBuffer, MachineActive, MachineSpeed, MachineStatus, Slots, Tanks,
         exchange::{into_machine_from, out_of_machine},
         has_screen,
     },
     mining::{HitBlocked, Mining},
     net::{ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
     physics::Body,
-    player::{Look, MovedByInputs, player},
+    player::{Eyes, Look, MovedByInputs, player},
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
     streaming::{Reach, StreamingSettings, StreamingStatus},
@@ -98,6 +99,7 @@ impl Plugin for ServerNetPlugin {
                     replication::light_the_hands,
                     replication::send_entities,
                     send_machine_contents,
+                    send_looked_at,
                     send_status,
                     (send_blocked_hits, send_tool_heat).chain(),
                     send_block_effects,
@@ -173,6 +175,8 @@ pub struct Connection {
     /// The machine whose screen the client has open, and what it was last
     /// sent of it.
     machine: Option<(IVec3, MachineContents)>,
+    /// What it was last told the machine its player looks at is doing.
+    looked_at: Option<MachineStatus>,
     /// What the client was last told of whether everything around it is
     /// loaded (see [`ServerMessage::Settled`]).
     settled: Option<Option<IVec3>>,
@@ -213,6 +217,7 @@ impl Connection {
             state: None,
             hand: 0,
             machine: None,
+            looked_at: None,
             settled: None,
             loaded: None,
             land_unknown: HashSet::new(),
@@ -893,6 +898,7 @@ fn send_machine_contents(
         Option<&MachineActive>,
         Option<&Burning>,
         Option<&MachineStatus>,
+        Option<&MachineSpeed>,
     )>,
     mut connections: Query<&mut Connection>,
 ) {
@@ -904,7 +910,7 @@ fn send_machine_contents(
             .get(pos)
             .is_some_and(|state| content.machine(state).is_some());
         let parts = index.get(pos).and_then(|entity| parts.get(entity).ok());
-        let (true, Some((slots, tanks, energy, progress, active, burning, status))) =
+        let (true, Some((slots, tanks, energy, progress, active, burning, status, speed))) =
             (machine, parts)
         else {
             connection.machine = None;
@@ -919,10 +925,32 @@ fn send_machine_contents(
             active: active.copied(),
             burning: burning.copied(),
             status: status.cloned(),
+            speed: speed.copied(),
         };
         if contents != last {
             connection.machine = Some((pos, contents.clone()));
             connection.send(ServerMessage::MachineContents(contents));
+        }
+    }
+}
+
+/// Tells each player what the machine under their crosshair says it's
+/// doing, when that changes.
+fn send_looked_at(
+    content: Res<Content>,
+    voxels: Voxels,
+    index: Res<BlockEntities>,
+    statuses: Query<&MachineStatus>,
+    mut players: Query<(Eyes, &mut Connection)>,
+) {
+    for (eyes, mut connection) in &mut players {
+        let status = crosshair_target(&eyes.transform(), &content, &voxels)
+            .and_then(|hit| statuses.get(index.get(hit.block)?).ok())
+            .cloned()
+            .unwrap_or_default();
+        if connection.looked_at.as_ref() != Some(&status) {
+            connection.looked_at = Some(status.clone());
+            connection.send(ServerMessage::LookedAt(status));
         }
     }
 }

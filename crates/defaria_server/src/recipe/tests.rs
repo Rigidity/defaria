@@ -128,6 +128,21 @@ fn a_furnace_smelts_an_ore_to_completion() {
     assert_eq!(furnace.holdings.used, 2000);
 }
 
+/// It asks for the energy of as much work as it's about to do: none, two
+/// ticks' worth, or only what's left of the recipe.
+#[test]
+fn a_furnace_asks_for_the_work_ahead() {
+    let mut furnace = Held::new("electric_furnace");
+    furnace.put("input", ore(STONE, IRON), 1);
+    furnace.energy().stored = 10_000;
+    furnace.run(10);
+    let need = |furnace: &Held, ticks| furnace.progress.energy_need(fixture(), ticks);
+    // 2 kJ over 80 ticks.
+    assert_eq!([0, 1, 2].map(|ticks| need(&furnace, ticks)), [0, 25, 50]);
+    furnace.run(69);
+    assert_eq!(need(&furnace, 2), 25);
+}
+
 /// One recipe after another, with no tick lost between them.
 #[test]
 fn a_furnace_runs_recipes_back_to_back() {
@@ -349,7 +364,7 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
     assert_eq!(progress.status, RecipeStatus::NoEnergy);
     // The iron recipe's first tick, 2 kJ over 80 ticks; not the planks'
     // 5 kJ.
-    assert_eq!(progress.energy_need(content), 25);
+    assert_eq!(progress.energy_need(content, 1), 25);
 
     // An output slot full of glass: the ingot doesn't fit, but the spark
     // recipe's energy would, once it can pay 50 J.
@@ -361,11 +376,11 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
     );
     assert!(!step(content, &mut progress, &mut holdings, &mut 0));
     assert_eq!(progress.status, RecipeStatus::NoEnergy);
-    assert_eq!(progress.energy_need(content), 50);
+    assert_eq!(progress.energy_need(content, 1), 50);
     holdings.energy.as_mut().unwrap().stored = 50;
     assert!(step(content, &mut progress, &mut holdings, &mut 0));
     assert_eq!(progress.recipe.as_deref(), Some("test:spark"));
-    assert_eq!(progress.energy_need(content), 50);
+    assert_eq!(progress.energy_need(content, 1), 50);
 }
 
 /// The templated recipe gives each ore its own metal's ingot, whatever

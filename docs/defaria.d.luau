@@ -47,6 +47,8 @@ declare class Block
 	function set_damage(self, share: number): boolean
 	function stat(self, name: string): number?
 	function neighbour(self, face: Face): Block?
+	-- Whether its shape fills that whole side of its voxel.
+	function covers(self, face: Face): boolean
 	function set_state(self, values: { [string]: boolean | string | number }): boolean
 	function set(self, id: string, values: { [string]: boolean | string | number }?): boolean
 	-- Breaks it as mining does, what it gives left lying with `drops`.
@@ -109,8 +111,13 @@ declare class Machine extends Block
 	ports: { Port }
 	active: boolean
 	status: string?
+	-- How many times as fast as usual it runs its recipes and burns its
+	-- fuel, or nil for a machine that does neither.
+	speed: number?
 	function set_active(self, on: boolean): boolean
 	function set_status(self, text: string?): boolean
+	-- From 0 (stopped) to 10.
+	function set_speed(self, speed: number): boolean
 end
 
 export type Item = {
@@ -203,6 +210,8 @@ export type BlockDef = {
 	id: string,
 	name: string,
 	properties: { [string]: { string } },
+	-- `hardness`, `weight` and its own `stats`, in its default state.
+	stats: { [string]: number },
 	script: string?,
 }
 
