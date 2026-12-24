@@ -894,7 +894,8 @@ rendering or the UI.
 - **Time.** Steps don't measure the time library functions take inside
   one step: a `table.sort` of a big table, or `string.rep` with a huge
   count, is one step. So each call may also run for only 20 ms of wall
-  clock (`ScriptSettings::time_limit`), checked every 16 steps, and is
+  clock (`ScriptSettings::time_limit`), checked every 16 steps (or
+  straight after a call that costs more, such as `world.find`), and is
   stopped the same way when it runs past. The steps are the limit to
   write scripts against, the same on every machine; the time limit is a
   safety net that a slow computer may hit sooner than a fast one.

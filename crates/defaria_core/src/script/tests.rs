@@ -257,6 +257,37 @@ fn long_library_calls_are_stopped_by_the_time_limit() {
     assert!(took < Duration::from_secs(2), "took {took:?}");
 }
 
+/// The clock is looked at however many steps are charged at once, and
+/// however many came before: a loop whose every turn takes the same number
+/// mustn't step over each look.
+#[test]
+fn work_charged_many_steps_at_once_is_stopped_by_the_time_limit() {
+    let settings = ScriptSettings {
+        time_limit: Duration::from_millis(1),
+        ..default()
+    };
+    let mut runtime = ScriptRuntime::new(Side::Server, fixture(), settings);
+    for turn in 0..16 * 16 {
+        let (steps, before) = (turn / 16, turn % 16);
+        let call = runtime.call_scoped::<()>(
+            Caller::Other(turn),
+            "scripted:runaway",
+            "on_work",
+            |lua, _, hook| {
+                let work = lua.create_function(move |lua, ()| {
+                    std::thread::sleep(Duration::from_micros(50));
+                    charge_steps(lua, steps)
+                })?;
+                charge_steps(lua, before)?;
+                hook.call(work)
+            },
+        );
+        let error = failure(call);
+        let stopped = error.message.contains("time limit");
+        assert!(stopped, "{steps} a turn, after {before}: {error}");
+    }
+}
+
 /// A call the clock stopped, after a few slow steps, counts as its whole
 /// step budget, so a tick's pool of steps can't be drained by slow
 /// library calls at a few steps each.
