@@ -17,6 +17,7 @@ mod fluid_container;
 mod fog;
 mod game_mode;
 mod grave;
+mod hot_machines;
 mod identity;
 mod inventory_screen;
 mod joining;
