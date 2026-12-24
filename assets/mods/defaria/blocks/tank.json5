@@ -1,13 +1,14 @@
-// Holds 16 blocks of water (other fluids join `fluid` and `accepts` as the
-// base game gets them). Pipes join it on its top and bottom
-// only: the iron sockets. The engine sets `level` to how full it is, in
+// Holds 16 blocks of any one fluid tagged `tankable`, which is water alone
+// for now. A fluid needs a material with its own id too, for its color in
+// the sight glass. Pipes join it on its top and bottom only: the iron
+// sockets. The engine sets `level` to how full it is, in
 // quarters (rounded up), and `fluid` to what it holds, and its sight glass
 // shows them.
 {
   name: "Tank",
   properties: {
     level: { values: ["0", "1", "2", "3", "4"], item: false },
-    fluid: { values: ["water"], item: false },
+    fluid: { fluids: "#tankable", default: "water" },
   },
   model: "cube",
   textures: { side: "tank_side", end: "fluid_port" },
@@ -24,6 +25,6 @@
   machine: {
     gauge: { level: "level", fluid: "fluid" },
     ports: [{ faces: ["up", "down"], network: "fluid", role: "store" }],
-    tanks: { fluid: { capacity: 16, accepts: ["water"] } },
+    tanks: { fluid: { capacity: 16, accepts: "#tankable" } },
   },
 }

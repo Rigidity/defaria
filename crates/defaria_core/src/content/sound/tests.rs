@@ -92,6 +92,27 @@ fn blocks_sound_like_themselves_then_their_materials() {
     assert_eq!(grey.get(BlockSound::Break), None);
 }
 
+/// A tank doesn't sound like the fluid it shows, though the fluid's
+/// material has sounds.
+#[test]
+fn a_tank_doesnt_sound_like_its_fluid() {
+    let content = sounding(&[
+        (
+            "blocks/granite.json5",
+            r##"{ textures: { all: "a" },
+                 fluid: { rate: 1, speed: 1, fall: 1, film: 0.25, ripple: 0.01, move_speed: 0.5,
+                          view: { color: "#1d3f73", distance: 14 } } }"##,
+        ),
+        (
+            "blocks/tank.json5",
+            r#"{ model: "quad", textures: { all: "a" }, properties: { of: { fluids: "granite" } } }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{:?}", content.errors);
+    let tank = state(&content, "tank", &[("of", "test:granite")]);
+    assert_eq!(content.state(tank).sounds, BlockSounds::default());
+}
+
 /// Mistakes are reported: a missing variant (the rest still play), a
 /// volume or pitch out of range, and a block or material naming a sound
 /// that isn't there.

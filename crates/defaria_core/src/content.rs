@@ -491,11 +491,13 @@ pub const NONE: &str = "none";
 #[derive(Debug, Clone, PartialEq)]
 pub struct Property {
     pub name: String,
-    /// Plain values, or material ids (and maybe [`NONE`]) for a material
-    /// property.
+    /// Plain values, material ids (and maybe [`NONE`]) for a material
+    /// property, or the ids of fluids' blocks.
     pub values: Vec<String>,
     /// Whether the values are materials.
     pub materials: bool,
+    /// Whether the values are fluids. Only for block properties.
+    pub fluids: bool,
     /// Whether the block's item carries it, so each value is a different
     /// item. Only for block properties.
     pub item: bool,
@@ -514,6 +516,16 @@ pub struct LoadsChunks {
 }
 
 impl Property {
+    /// `value` as this property has it, written in `namespace`'s files: a
+    /// material's or a fluid's id there can leave out its mod.
+    pub fn qualified(&self, value: &str, namespace: &str) -> Result<String, String> {
+        if (self.materials || self.fluids) && value != NONE {
+            qualify(value, namespace)
+        } else {
+            Ok(value.into())
+        }
+    }
+
     /// What it's called in tooltips: its `name`, or its name in title
     /// case (`head` is "Head").
     pub fn display_name(&self) -> String {
@@ -1264,6 +1276,22 @@ pub struct Content {
     /// The stats that some machine's `burns` names: what a shape made from
     /// a block has its share of, so cutting a block doesn't make fuel.
     burnt_stats: BTreeSet<String>,
+    /// Every fluid (a block with `fluid`) by id, known before blocks bake:
+    /// what a property's `fluids` and a tank's `accepts` pick from.
+    fluids: BTreeMap<String, FluidKind>,
+}
+
+/// What's known of a fluid before blocks bake.
+#[derive(Debug, Clone)]
+struct FluidKind {
+    name: String,
+    tags: Vec<String>,
+}
+
+impl FluidKind {
+    fn has_tag(&self, tag: &str) -> bool {
+        self.tags.iter().any(|t| t == tag)
+    }
 }
 
 /// The game's `assets` folder, where Bevy looks for it: beside the
@@ -1775,8 +1803,8 @@ pub fn check_name(name: &str) -> Result<(), String> {
 }
 
 /// `values` (property, value), each checked against `properties`, a
-/// material's id with no mod given `namespace`. An error says what's wrong
-/// after the block's or item's name (`has no property ...`).
+/// material's or fluid's id with no mod given `namespace`. An error says
+/// what's wrong after the block's or item's name (`has no property ...`).
 pub fn property_values<'a>(
     properties: &[Property],
     values: impl IntoIterator<Item = (&'a String, &'a String)>,
@@ -1789,11 +1817,7 @@ pub fn property_values<'a>(
                 .iter()
                 .find(|p| &p.name == name)
                 .ok_or_else(|| format!("has no property `{name}`"))?;
-            let value = if property.materials && value != NONE {
-                qualify(value, namespace)?
-            } else {
-                value.clone()
-            };
+            let value = property.qualified(value, namespace)?;
             if !property.values.contains(&value) {
                 return Err(format!("has no `{name}` of `{value}`"));
             }

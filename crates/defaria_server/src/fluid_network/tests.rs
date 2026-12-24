@@ -197,7 +197,7 @@ fn tanks_show_their_level() {
     assert_eq!(
         shown,
         content
-            .block_state("fixture:tank", &[("level", "1"), ("fluid", "lava")])
+            .block_state("fixture:tank", &[("level", "1"), ("fluid", LAVA)])
             .unwrap()
     );
     held.fill(LAVA, 16000);
@@ -428,7 +428,7 @@ fn a_pump_draws_a_pond_into_a_tank() {
         .unwrap();
     assert_eq!(
         shown,
-        state("fixture:tank", &[("level", "3"), ("fluid", "water")])
+        state("fixture:tank", &[("level", "3"), ("fluid", WATER)])
     );
 }
 
@@ -1466,6 +1466,99 @@ fn random_edits_unloads_saves_and_restarts_keep_every_drop() {
         run(&mut app, 0.1);
         check(&mut app, lost_before, step, what);
     }
+}
+
+/// Another mod's fluid joins a tank by its tag, and is told from one of
+/// the same name.
+#[test]
+fn a_mods_fluid_joins_a_tank_by_its_tag() {
+    use defaria_core::block_entity::BlockEntityPart;
+    const ACID: &str = "test:water";
+    let content = defaria_core::testing::test_content(&[
+        (
+            "blocks/water.json5",
+            r##"{ name: "Acid", textures: { all: "fixture:water" }, tags: ["tankable"],
+                 fluid: { rate: 4, speed: 4, fall: 1, film: 0.25, ripple: 0.01, move_speed: 0.5,
+                          view: { color: "#00ff00", distance: 4 } } }"##,
+        ),
+        (
+            "materials/water.json5",
+            r##"{ palette: ["#103010", "#208020", "#40c040", "#80ff80"], hardness: 0, weight: 1 }"##,
+        ),
+        (
+            "blocks/slime.json5",
+            r##"{ textures: { all: "fixture:water" },
+                 fluid: { rate: 4, speed: 4, fall: 1, film: 0.25, ripple: 0.01, move_speed: 0.5,
+                          view: { color: "#00ff00", distance: 4 } } }"##,
+        ),
+    ]);
+    let empty = content.default_state("fixture:tank").unwrap();
+    let new_tanks = || Tanks::new(empty, &content).unwrap().0;
+    assert_eq!(new_tanks()[0].accepts, [LAVA, WATER, ACID]);
+    for fluid in [LAVA, WATER, ACID] {
+        let mut tanks = new_tanks();
+        assert_eq!(tanks[0].fill(fluid, 16000), 16000);
+        let shown = gauge::showing(&content, empty, &tanks);
+        let values = [("level", "4"), ("fluid", fluid)];
+        assert_eq!(content.block_state("fixture:tank", &values), Some(shown));
+    }
+    let mut tanks = new_tanks();
+    assert_eq!(tanks[0].fill("test:slime", 1000), 0, "it has no such tag");
+}
+
+/// A fluid the gauge's property doesn't list shows as an empty tank, not
+/// as the fluid shown before.
+#[test]
+fn a_fluid_with_no_look_isnt_shown_as_another() {
+    let content = defaria_core::testing::test_content(&[(
+        "blocks/jar.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+             properties: { fill: ["0", "1"], of: { fluids: "fixture:water" } },
+             machine: { tanks: { a: { capacity: 4 } }, gauge: { level: "fill", fluid: "of" } } }"#,
+    )]);
+    let empty = content.default_state("test:jar").unwrap();
+    let full = content.block_state("test:jar", &[("fill", "1")]).unwrap();
+    let mut held = tank(4000);
+    held.fill(WATER, 4000);
+    assert_eq!(gauge::showing(&content, empty, &[held]), full);
+    let mut held = tank(4000);
+    held.fill(LAVA, 4000);
+    assert_eq!(gauge::showing(&content, full, &[held]), empty);
+}
+
+/// A saved tank whose look no longer has a name (its fluid's value was
+/// written otherwise) loads empty-looking, and shows what it holds.
+#[test]
+fn a_loaded_tank_shows_what_it_holds() {
+    let folder = temp_folder("tank-look");
+    let pos = IVec3::new(4, Y, 4);
+    let empty = block("fixture:tank");
+    let look = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(move |voxels: Voxels| voxels.get(pos).unwrap())
+            .unwrap()
+    };
+    {
+        let mut app = app(Some(&folder));
+        set(&mut app, &[(pos, empty)]);
+        let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
+        let mut tanks = app.world_mut().get_mut::<Tanks>(entity).unwrap();
+        assert_eq!(tanks.0[0].fill(LAVA, 16000), 16000);
+        run(&mut app, 0.2);
+        // Saved as the default state, which an unknown one loads as.
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.update(pos, empty);
+            })
+            .unwrap();
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        assert_eq!(look(&mut app), empty);
+    }
+    let mut app = app(Some(&folder));
+    run(&mut app, 0.2);
+    let full = state("fixture:tank", &[("level", "4"), ("fluid", LAVA)]);
+    assert_eq!(look(&mut app), full);
 }
 
 /// A gauge shows the tank it names, not the machine's first.

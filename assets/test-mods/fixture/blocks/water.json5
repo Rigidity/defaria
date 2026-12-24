@@ -25,4 +25,5 @@
   textures: { all: "water" },
   weight: 1,
   category: "natural",
+  tags: ["tankable"],
 }

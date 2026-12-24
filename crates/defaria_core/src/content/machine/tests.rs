@@ -52,7 +52,7 @@ fn base_machines_have_their_ports_and_stores() {
         [TankSpec {
             name: "fluid".into(),
             capacity: 16 * FULL_FLUID as u64,
-            accepts: vec!["fixture:water".into(), "fixture:lava".into()],
+            accepts: vec!["fixture:lava".into(), "fixture:water".into()],
             label: None,
         }]
     );
@@ -386,11 +386,15 @@ fn machine_mistakes_are_reported() {
         (r#"{ energy: { capacity: -5 } }"#, "at least 0"),
         (
             r#"{ tanks: { a: { capacity: 1, accepts: ["a_block"] } } }"#,
-            "`test:a_block`, which isn't a fluid",
+            "machine tank `a` accepts: `test:a_block` isn't a fluid",
         ),
         (
             r#"{ tanks: { a: { capacity: 1, accepts: ["gone"] } } }"#,
-            "`test:gone`, which isn't a fluid",
+            "`test:gone` isn't a fluid",
+        ),
+        (
+            r##"{ tanks: { a: { capacity: 1, accepts: "#liquid" } } }"##,
+            "no fluid has tag `liquid`",
         ),
     ] {
         let block = format!(
@@ -565,6 +569,10 @@ fn behaviour_mistakes_are_reported() {
         (
             r#"{ tanks: { a: { capacity: 1 } }, gauge: { fluid: "nothing" } }"#,
             "`gauge.fluid` names `nothing`",
+        ),
+        (
+            r#"{ tanks: { a: { capacity: 1 } }, gauge: { fluid: "way" } }"#,
+            "`gauge.fluid`: `way` isn't a property of `fluids`",
         ),
         (
             r#"{ tanks: { a: { capacity: 1 } }, gauge: {} }"#,

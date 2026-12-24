@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use bevy::reflect::Reflect;
 
 use super::{
-    BlockState, BlockTool, Content, Item, ItemState, NONE,
+    BlockState, BlockTool, Content, Item, ItemState,
     bake::{When, check_some_tool, needed_tool},
     index_of, qualify,
     schema::{CountDef, DropDef},
@@ -109,11 +109,7 @@ pub(super) fn item_state(
             .ok_or_else(|| {
                 StateMiss::Property(format!("item `{}` has no property `{name}`", item.id))
             })?;
-        let value = if property.materials && value != NONE {
-            qualify(value, namespace).map_err(StateMiss::Property)?
-        } else {
-            value.clone()
-        };
+        let value = (property.qualified(value, namespace)).map_err(StateMiss::Property)?;
         if !property.values.contains(&value) {
             return Err(StateMiss::Value(format!(
                 "item `{}` has no `{name}` of `{value}`",

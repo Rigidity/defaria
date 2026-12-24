@@ -1,0 +1,41 @@
+# The fluids a tank takes and shows, by tag, in the content editor.
+# Run: cargo editor --headless scenarios/editor/tank-fluids.txt
+wait 3
+open defaria/blocks/tank.json5
+errors 0
+expect .properties.fluid.fluids "#tankable"
+screenshot target/scenarios/editor/tank-fluids/form.png
+wait 1
+# No fluid has the tag.
+set .machine.tanks.fluid.accepts "#gone"
+errors some
+undo
+# One by name, or a list.
+set .properties.fluid.fluids ["water", "oil"]
+set .machine.tanks.fluid.accepts ["water", "oil"]
+errors 0
+save
+unsaved 0
+expect .properties.fluid { fluids: ["water", "oil"], default: "water" }
+# A block that isn't a fluid.
+set .properties.fluid.fluids "stone"
+errors some
+undo
+errors 0
+# A fluid and its material are renamed together, and this follows.
+open defaria/blocks/oil.json5
+rename crude_oil
+open defaria/materials/oil.json5
+rename crude_oil
+errors 0
+open defaria/blocks/tank.json5
+expect .properties.fluid.fluids ["water", "crude_oil"]
+expect .machine.tanks.fluid.accepts ["water", "crude_oil"]
+# It joins by its tag too.
+open defaria/blocks/crude_oil.json5
+set .tags ["tankable"]
+open defaria/blocks/tank.json5
+set .properties.fluid.fluids "#tankable"
+set .machine.tanks.fluid.accepts "#tankable"
+set .properties.fluid.default "crude_oil"
+errors 0

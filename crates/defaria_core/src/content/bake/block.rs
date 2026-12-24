@@ -223,10 +223,13 @@ pub(super) fn add_block(
                 made.extend(attributes.hardness_materials(&properties, value_index));
                 state.material = made_of.or_else(|| made.first().map(|&id| id.to_owned()));
                 state.tool = tool_needed(block.tool.as_ref(), &made, content)?;
+                let materials = (properties.iter().zip(values))
+                    .filter(|(property, _)| property.materials)
+                    .map(|(_, (_, value))| value.as_str());
                 // What the block leaves out, its materials', in the order
                 // of its properties, after what it's `made_of`.
                 state.sounds = (any_of.into_iter())
-                    .chain(values.iter().map(|(_, value)| value.as_str()))
+                    .chain(materials)
                     .filter_map(|value| content.materials.get(value))
                     .fold(own_sounds, |sounds, material| sounds.or(material.sounds));
                 state.conduit = conduit
