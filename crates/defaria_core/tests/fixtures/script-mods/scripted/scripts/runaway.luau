@@ -19,10 +19,10 @@ function on_find()
 end
 
 -- Few steps, but each one a long library call: stopped by the time limit.
-function on_sort()
+function on_clone()
 	local big = table.create(200000, 0)
-	for i = 1, 100000 do
-		table.sort(big, nil)
+	for i = 1, 90000 do
+		table.clone(big)
 	end
 end
 

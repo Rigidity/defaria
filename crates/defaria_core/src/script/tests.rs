@@ -247,13 +247,13 @@ fn catching_the_budgets_error_doesnt_escape_it() {
 fn long_library_calls_are_stopped_by_the_time_limit() {
     let mut runtime = ScriptRuntime::new(Side::Server, fixture(), ScriptSettings::default());
     let started = Instant::now();
-    let error = failure(runtime.call_with(CALLER, "scripted:runaway", "on_sort", ()));
+    let error = failure(runtime.call_with(CALLER, "scripted:runaway", "on_clone", ()));
     let took = started.elapsed();
     assert_eq!(error.kind, ErrorKind::Budget);
     assert!(error.message.contains("time limit of 20 ms"), "{error}");
     // Far fewer steps than the budget: it was the clock that stopped it.
-    assert!(runtime.steps_used("scripted").unwrap() < 1_000);
-    // The clock is read every few steps, a few sorts apart.
+    assert!(runtime.steps_used("scripted").unwrap() < 10_000);
+    // The clock is read every few steps, a few copies apart.
     assert!(took < Duration::from_secs(2), "took {took:?}");
 }
 
@@ -295,8 +295,8 @@ fn work_charged_many_steps_at_once_is_stopped_by_the_time_limit() {
 fn a_call_that_runs_out_counts_as_its_whole_budget() {
     let mut runtime = ScriptRuntime::new(Side::Server, fixture(), ScriptSettings::default());
     let before = runtime.steps_spent();
-    failure(runtime.call_with(CALLER, "scripted:runaway", "on_sort", ()));
-    assert!(runtime.steps_used("scripted").unwrap() < 1_000);
+    failure(runtime.call_with(CALLER, "scripted:runaway", "on_clone", ()));
+    assert!(runtime.steps_used("scripted").unwrap() < 10_000);
     assert_eq!(
         runtime.steps_spent() - before,
         ScriptSettings::default().step_budget
@@ -653,6 +653,445 @@ fn the_type_definitions_name_the_whole_api() {
         assert!(
             types[start..end].contains(&format!("\t{name}:")),
             "`{key}` isn't in the type definitions"
+        );
+    }
+}
+
+/// Runs `source` as a hook of the fixture's would be.
+fn run_text<R: mlua::FromLuaMulti>(
+    runtime: &mut ScriptRuntime,
+    source: &str,
+) -> Result<Option<R>, CallError> {
+    runtime.call_scoped(CALLER, "scripted:runaway", "on_work", |lua, _, _| {
+        lua.load(source)
+            .set_name("@mods/scripted/scripts/text.luau")
+            .call(())
+    })
+}
+
+/// A library call that would do far more than what it's given would suggest
+/// is refused before it starts, as a loop that long would be stopped.
+#[test]
+fn library_calls_that_would_take_too_long_are_refused() {
+    let long = r#"local text, part = string.rep("a", 32768), string.rep("a", 16383) .. "b"
+        local set = "[^" .. string.rep("b", 16384) .. "]*c"
+        local numbers = table.create(100, string.rep("1", 32768))
+        local numerals = string.rep("%d", 100)
+        "#;
+    for call in [
+        "text:find(part)",
+        "string.find(text, part, 1, true)",
+        // What'd be special but for the flag.
+        r#"text:find(part .. "%", 1, true)"#,
+        // Starts that skip nothing.
+        "text:find(part, -32768)",
+        "text:find(part, 0)",
+        "text:find(part, -0.5)",
+        "text:find(part, 1.9)",
+        "text:find(part, 1e10)",
+        "text:find(part, 0/0)",
+        r#"text:find(part, "1")"#,
+        "text:split(part)",
+        "text:find(set)",
+        "text:match(set)",
+        r#"text:match("^" .. set)"#,
+        "text:gmatch(set)",
+        r#"text:gsub(set, "")"#,
+        // What `%b` goes between may be anything.
+        r#"string.match("x%" .. text, "%bx%" .. set)"#,
+        "math.max(unpack(numbers))",
+        "bit32.bor(unpack(numbers))",
+        "numerals:format(unpack(numbers))",
+        // Catching it doesn't get past it.
+        "pcall(string.find, text, part)",
+    ] {
+        let mut runtime = runtime();
+        let error = failure(run_text(&mut runtime, &format!("{long}{call}")));
+        assert_eq!(error.kind, ErrorKind::Budget, "{call}: {error}");
+        assert!(error.message.contains("budget of 100000 steps"), "{error}");
+        let file = Some("mods/scripted/scripts/text.luau");
+        assert_eq!((error.file.as_deref(), error.line), (file, Some(5)));
+    }
+}
+
+/// What a library function does over and over, each time as much as any
+/// call may, costs a step each time, so the time limit can stop it.
+#[test]
+fn library_calls_count_what_they_do_over_and_over() {
+    let lists = r#"local numbers, things, texts = {}, {}, {}
+        local meta = { __lt = table.find, __eq = table.find }
+        for i = 1, 500 do
+            numbers[i] = i * 7919 % 1000
+            things[i] = setmetatable({}, meta)
+            texts[i] = tostring(numbers[i])
+        end
+        texts[500] = string.rep("1", 65)
+        "#;
+    let mut runtime = runtime();
+    run_text::<()>(&mut runtime, lists).unwrap();
+    let before = runtime.steps_used("scripted").unwrap();
+    for call in [
+        "table.sort(numbers, math.isnan)",
+        // One long text among short ones.
+        "table.sort(texts)",
+        "table.sort(things)",
+        "table.find(things, setmetatable({}, meta))",
+        "table.foreach(numbers, math.randomseed)",
+        "table.foreachi(numbers, math.randomseed)",
+        // Gaps, to where there's nothing.
+        "table.move({}, 1, 500, 1000000, numbers)",
+        r#"table.move({}, "1", 500.5, -1000000, numbers)"#,
+    ] {
+        assert_eq!(
+            run_text::<()>(&mut runtime, &format!("{lists}{call}")),
+            Ok(Some(())),
+            "{call}"
+        );
+        let used = runtime.steps_used("scripted").unwrap() - before;
+        assert!(used >= 499, "{call}: {used}");
+    }
+}
+
+/// Searching and sorting as scripts usually do costs a step or two a call,
+/// however long the text searched, and a long search that can't get far
+/// costs little.
+#[test]
+fn ordinary_library_calls_cost_next_to_nothing() {
+    let text = r#"local text = string.rep("some words, ", 5000)
+        "#;
+    for (call, most) in [
+        (r#"for i = 1, 100 do text:find("words;", i, true) end"#, 450),
+        (r#"for i = 1, 100 do text:find("w", i) end"#, 450),
+        // The whole text, and all but its end.
+        ("for i = 1, 100 do text:find(text) end", 13_000),
+        ("for i = 1, 100 do text:find(text:sub(-100), -120) end", 750),
+        // (A step for each place a pattern's tried, as ever.)
+        (
+            r#"for i = 1, 100 do text:match("^[%a_][%w_]*", i) end"#,
+            600,
+        ),
+        (r#"for _ = 1, 10 do text:split(", ") end"#, 50),
+        // A long pattern, tried in one place.
+        (
+            r#"for i = 1, 100 do text:match("^%s*([%a_][%w_]*)" .. ("%s*(%w*)"):rep(20), i) end"#,
+            6_000,
+        ),
+        // (A step for each time two are compared.)
+        ("for _ = 1, 100 do table.sort({ 3, 1, 2 }) end", 1_000),
+        (
+            "for i = 1, 10 do local list = table.create(1000)
+             for j = 1, 1000 do list[j] = j * 7919 % 1009 end table.sort(list) end",
+            // (Of which 10,000 are the loop.)
+            17_000,
+        ),
+        // Moving a list along, or on to the end of another.
+        (
+            "local list = table.create(1000, 1) for _ = 1, 100 do
+                 table.move(list, 1, 1000, 2) table.move(list, 1, 1000, 1, {}) end",
+            1_000,
+        ),
+        (
+            "for i = 1, 100 do local _ = math.max(i, 2), bit32.bor(i, 2) end",
+            200,
+        ),
+    ] {
+        let mut runtime = runtime();
+        assert_eq!(
+            run_text::<()>(&mut runtime, &format!("{text}{call}")),
+            Ok(Some(()))
+        );
+        let used = runtime.steps_used("scripted").unwrap();
+        assert!(used <= most, "{call}: {used}");
+    }
+}
+
+/// The library functions we wrap still do as they did, errors and all.
+#[test]
+fn wrapped_library_functions_work_as_they_did() {
+    for (call, expected) in [
+        (r#"return ("a.b.c"):find(".", 3, true)"#, "4 4"),
+        (r#"return ("a1b22"):find("(%d)(%d)")"#, "4 5 2 2"),
+        (r#"return ("key = 5"):match("(%w+) = (%w+)")"#, "key 5"),
+        (r#"return ("aXbX"):gsub("X", { X = "-" })"#, "a-b- 2"),
+        (r#"return ("aaa"):gsub("a", "b", 2)"#, "bba 2"),
+        (r#"return table.concat(("a,b"):split(), "|")"#, "a|b"),
+        (r#"return string.find(1234, 3)"#, "3 3"),
+        (
+            r#"local all = {} for w in ("a bc"):gmatch("%a+") do table.insert(all, w) end
+               return #all, all[2]"#,
+            "2 bc",
+        ),
+        (
+            "local list = { 3, 1, 2 } table.sort(list) return unpack(list)",
+            "1 2 3",
+        ),
+        (
+            "local list = { 3, 1, 2 }
+             table.sort(list, function(a, b) return a > b end) return unpack(list)",
+            "3 2 1",
+        ),
+        (
+            "local list = { 1, 2, 3 } table.move(list, 1, 3, 2) return unpack(list)",
+            "1 1 2 3",
+        ),
+        // Far off and overlapping, either way, by a count of its own.
+        (
+            "local list = {} for i = 1, 200 do list[1000 + i] = i end
+             table.move(list, 1001, 1200, 1050) table.move(list, 1050, 1249, 1040)
+             return list[1001], list[1040], list[1239], list[1249], list[1250]",
+            "1 1 200 200 nil",
+        ),
+        (
+            r#"return ("%d %s"):format(5, "a"), string.char(72, 105)"#,
+            "5 a Hi",
+        ),
+        (
+            r#"return table.concat({ 1, 2 }, "-"), table.find({ 4, 5 }, 5)"#,
+            "1-2 2",
+        ),
+        // Whatever a list says its length is.
+        (
+            "local list = setmetatable({ 3, 1, 2 }, { __len = error })
+             table.sort(list) return unpack(list)",
+            "1 2 3",
+        ),
+        // What can't be done is said as Luau says it.
+        (
+            r#"return select(2, pcall(table.sort, { 1, "a" }))"#,
+            "attempt to compare string < number",
+        ),
+        (
+            "return select(2, pcall(table.sort, { {}, {} }))",
+            "attempt to compare table < table",
+        ),
+        (
+            "return select(2, pcall(table.sort, { 1, true, 2 }))",
+            "attempt to compare boolean < number",
+        ),
+        (
+            "return select(2, pcall(table.sort, { 1, nil, 3 }))",
+            "attempt to compare nil < number",
+        ),
+        (
+            r#"local a, b = newproxy(true), newproxy(true)
+               getmetatable(a).__metatable = false getmetatable(b).__metatable = false
+               return select(2, pcall(table.sort, { a, b }))"#,
+            "attempt to compare userdata < userdata",
+        ),
+        (
+            "local function lt(a, b) return a.v < b.v end
+             local a = setmetatable({ v = 1 }, { __lt = lt })
+             return select(2, pcall(table.sort, { { v = 2 }, a }))",
+            "attempt to compare table < table",
+        ),
+        // Compared by their own `__lt`, as often as Luau would.
+        (
+            "local calls, meta = 0, { __metatable = {} }
+             function meta.__lt(a, b) calls += 1 return a.v < b.v end
+             local list = {}
+             for i = 1, 50 do list[i] = setmetatable({ v = i * 7 % 51 }, meta) end
+             table.sort(list)
+             for i = 1, 50 do assert(list[i].v == i) end
+             return calls",
+            "263",
+        ),
+        (
+            "return select(2, pcall(table.move, { 1 }, -1, 2 ^ 31 - 1, 5))",
+            "invalid argument #3 to 'move' (too many elements to move)",
+        ),
+        (
+            "return select(2, pcall(table.move, { 1 }, 1, 100, 2 ^ 31 - 50))",
+            "invalid argument #4 to 'move' (destination wrap around)",
+        ),
+        // What a function handed to one raises comes out as it was.
+        (
+            r#"local _, e = pcall(table.sort, { 1, 2 }, function() error({ code = 7 }) end)
+               return e.code"#,
+            "7",
+        ),
+        (
+            r#"local _, e = pcall(string.gsub, "a", "a", function() error("no", 0) end)
+               return type(e), e"#,
+            "string no",
+        ),
+        (
+            r#"return select(2, pcall(function() return ("a"):find("[") end))"#,
+            "malformed pattern (missing ']')",
+        ),
+    ] {
+        let source = format!(
+            r#"local all = table.pack((function() {call} end)())
+               for i = 1, all.n do all[i] = tostring(all[i]) end
+               return table.concat(all, " ")"#
+        );
+        let got = run_text::<String>(&mut runtime(), &source);
+        assert_eq!(got, Ok(Some(expected.to_string())), "{call}");
+        // Luau's own may say where it was called in what `pcall` returns,
+        // which the wrapped ones leave to what reports the error.
+        let own: String = mlua::Lua::new().load(source).call(()).unwrap();
+        assert!(own.ends_with(expected), "{call}, as Luau has it: {own}");
+    }
+    let error = failure(run_text(&mut runtime(), "\n\nlocal x = (\"a\"):find({})"));
+    assert_eq!(error.kind, ErrorKind::Runtime);
+    assert_eq!(error.line, Some(3), "{error}");
+    assert!(
+        error.message.starts_with("invalid argument #2 to 'find'"),
+        "{error}"
+    );
+}
+
+/// How long a step takes, and how fast the slow library functions compare,
+/// for `COMPARED_PER_STEP` and `READ_PER_STEP`; and how long the longest
+/// calls the budget lets by take. The rates need the charges left out, so
+/// they're from calls to the functions as Luau has them.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_searches() {
+    use mlua::{Lua, VmState};
+    let lua = Lua::new();
+    lua.set_interrupt(|_| Ok(VmState::Continue));
+    let time = |source: &str| {
+        let run = lua.load(source).into_function().unwrap();
+        (0..5)
+            .map(|_| {
+                let started = Instant::now();
+                run.call::<()>(()).unwrap();
+                started.elapsed().as_secs_f64() * 1e9
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let kib = 1024.0;
+    let step = time("for i = 1, 1000000 do end") / 1e6;
+    println!("a step: {step:.1} ns, without the game's meter");
+    let mut metered = runtime();
+    let started = Instant::now();
+    run_text::<()>(&mut metered, "for i = 1, 99000 do end").unwrap();
+    let step = started.elapsed().as_secs_f64() * 1e9 / 99000.0;
+    println!("a step: {step:.1} ns, with it");
+    for (part, whole) in [(1.0, 64.0), (16.0, 32.0), (64.0, 128.0), (128.0, 256.0)] {
+        let set_up = format!(
+            r#"local text, part = string.rep("a", {}), string.rep("a", {} - 1) .. "b"
+            "#,
+            whole * kib,
+            part * kib
+        );
+        let made = time(&set_up);
+        let bytes = (whole - part) * kib * part * kib;
+        for call in [
+            "text:find(part, 1, true)",
+            "text:find(part)",
+            "text:split(part)",
+        ] {
+            let took = time(&format!("{set_up}{call}")) - made;
+            println!(
+                "{call}, {part} KiB in {whole}: {:.2} ms, {:.1} bytes/ns",
+                took / 1e6,
+                bytes / took
+            );
+        }
+    }
+    for (set, whole) in [(1.0, 64.0), (4.0, 16.0), (16.0, 32.0)] {
+        let set_up = format!(
+            r#"local text, set = string.rep("a", {}), "[^" .. string.rep("b", {}) .. "]*"
+            "#,
+            whole * kib,
+            set * kib
+        );
+        let made = time(&set_up);
+        let took = time(&format!("{set_up}text:match(set)")) - made;
+        let bytes = whole * kib * set * kib;
+        println!(
+            "match, a set of {set} KiB on {whole}: {:.2} ms, {:.2} bytes/ns",
+            took / 1e6,
+            bytes / took
+        );
+    }
+    for (entries, bytes) in [
+        (4096, 16 * 1024),
+        (256, 256 * 1024),
+        (100_000, 8),
+        (100_000, 0),
+    ] {
+        let set_up = if bytes == 0 {
+            format!(
+                "local list = table.create({entries}) for i = 1, {entries} do list[i] = i * 7919 % 100003 end\n"
+            )
+        } else {
+            format!(
+                r#"local a, b = string.rep("a", {bytes}) .. "a", string.rep("a", {bytes}) .. "b"
+                local list = table.create({entries}, a) for i = 1, {entries}, 2 do list[i] = b end
+                "#
+            )
+        };
+        let made = time(&set_up);
+        let took = time(&format!("{set_up}table.sort(list)")) - made;
+        let compared = f64::from(entries) * f64::from(entries).log2();
+        println!(
+            "sort, {entries} of {bytes} bytes: {:.2} ms, {:.1} ns and {:.1} bytes/ns a comparison of n log n",
+            took / 1e6,
+            took / compared,
+            compared * f64::from(bytes) / took
+        );
+    }
+    // What wrapping them costs an ordinary call.
+    let wrapped = Lua::new();
+    wrapped.set_interrupt(|_| Ok(VmState::Continue));
+    sandbox::charge_library(&wrapped).unwrap();
+    for lua in [&lua, &wrapped] {
+        lua.sandbox(true).unwrap();
+    }
+    for call in [
+        r#"text:find("words", 1, true)"#,
+        r#"text:match("(%w+), (%w+)")"#,
+        r#"table.sort({ 3, 1, 2 })"#,
+        r#"table.sort({ "stone", "dirt", "log" })"#,
+        "math.max(i, 5)",
+        "table.find({ 3, 1, 2 }, 2)",
+        "table.move({ 1, 2, 3 }, 1, 3, 2)",
+    ] {
+        let source = format!(r#"local text = "some words, more" for i = 1, 100000 do {call} end"#);
+        let [before, after] = [&lua, &wrapped].map(|lua| {
+            let run = lua.load(&source).into_function().unwrap();
+            (0..5)
+                .map(|_| {
+                    let started = Instant::now();
+                    run.call::<()>(()).unwrap();
+                    started.elapsed().as_secs_f64() * 1e4
+                })
+                .fold(f64::MAX, f64::min)
+        });
+        println!("{call}: {before:.0} ns, {after:.0} ns wrapped");
+    }
+    let numbers =
+        "local list = table.create(1000) for i = 1, 1000 do list[i] = i * 7919 % 1009 end\n";
+    for (name, lua) in [("", &lua), (" wrapped", &wrapped)] {
+        let run = |source: &str| {
+            let run = lua.load(source).into_function().unwrap();
+            (0..20)
+                .map(|_| {
+                    let started = Instant::now();
+                    run.call::<()>(()).unwrap();
+                    started.elapsed().as_secs_f64() * 1e6
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        let took = run(&format!("{numbers} table.sort(list)")) - run(numbers);
+        println!("sorting 1,000 numbers{name}: {took:.0} us");
+    }
+    // Through the runtime, the longest calls its budget has room for.
+    for call in [
+        r#"string.rep("a", 14000):find(string.rep("a", 6900) .. "b")"#,
+        r#"string.rep("a", 1024 * 1024):find(string.rep("a", 100) .. "b", 1, true)"#,
+        r#"string.rep("a", 1280):match("[^" .. string.rep("b", 1200) .. "]*")"#,
+        r#"string.rep("a", 20000):match("[^" .. string.rep("b", 120) .. "]*")"#,
+    ] {
+        let mut runtime = runtime();
+        let started = Instant::now();
+        let ran = run_text::<()>(&mut runtime, call).is_ok();
+        println!(
+            "{call}: {:.2} ms, ran {ran}, {:?} steps",
+            started.elapsed().as_secs_f64() * 1e3,
+            runtime.steps_used("scripted")
         );
     }
 }

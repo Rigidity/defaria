@@ -74,8 +74,9 @@ const CLOCK_EVERY: u64 = 16;
 /// call. Once it reaches zero, every step raises an error, so a script
 /// can't catch its way past the budget with `pcall`.
 ///
-/// Library functions (`table.sort`, `string.rep`) do any amount of work
-/// in one step, so once [`CLOCK_EVERY`] steps have gone by since it last
+/// Library functions (`table.clone`, `string.rep`) do as much work in one
+/// step as goes with the size of what they're given or make (those that
+/// could do far more cost more, see [`charge_library`]), so once [`CLOCK_EVERY`] steps have gone by since it last
 /// did (however many at a time, see [`charge_steps`]) it also checks the
 /// call hasn't run past its time limit, and stops it the same way if it has.
 #[derive(Debug, Default)]
@@ -206,7 +207,9 @@ fn location(lua: &Lua, level: usize) -> Option<(String, usize)> {
                 if source.what == "C" {
                     return None;
                 }
-                Some((source.short_src?.into_owned(), debug.current_line()?))
+                // (`library.luau`'s functions have no lines.)
+                let line = debug.current_line().filter(|&line| line > 0)?;
+                Some((source.short_src?.into_owned(), line))
             })
         })
         .flatten()
@@ -294,6 +297,7 @@ pub(super) fn new_state(
     globals.raw_set("require", require_function(&lua, scripts, sources)?)?;
     super::api::add_lazy_globals(&lua, &globals)?;
     lua.set_app_data(super::api::ScriptMod(scripts.id.clone()));
+    charge_library(&lua)?;
     // The same random numbers every run, so headless runs repeat.
     lua.load("math.randomseed(0)").exec()?;
     lua.set_named_registry_value(ENVS, lua.create_table()?)?;
@@ -308,6 +312,135 @@ pub(super) fn new_state(
     lua.set_app_data(meter.clone());
     lua.set_interrupt(move |lua| meter.step(lua));
     Ok(lua)
+}
+
+/// The most bytes of text or pattern a library function may go through for
+/// each byte or argument it's given without costing more steps for it:
+/// little enough that its work still goes with what it's given. So
+/// searches for short text, however long the text searched, cost nothing.
+const SHORT: usize = 64;
+
+/// How many bytes Luau compares in about the time a step takes, when it
+/// compares text with text (`memcmp`), as measured by `measure_searches`.
+const COMPARED_PER_STEP: f64 = 512.0;
+
+/// How many bytes of a pattern's set (`[...]`) Luau goes through in about
+/// the time a step takes, looking for a character, or of a number's text.
+const READ_PER_STEP: f64 = 16.0;
+
+/// Has the library functions that could do far more work in a step than
+/// goes with what they're given cost the steps of it (`library.luau`, which
+/// says which and how). The others' work goes with the size of what they're
+/// given or make, which the memory limit holds, and the time limit stops
+/// those that call them over and over.
+pub(super) fn charge_library(lua: &Lua) -> mlua::Result<()> {
+    let search = lua.create_function(
+        |lua, (name, text, pattern, rest): (mlua::LuaString, Value, mlua::LuaString, MultiValue)| {
+            // (A number's text is too short to matter.)
+            let Value::String(text) = text else {
+                return Ok(());
+            };
+            let (name, pattern) = (name.as_bytes(), pattern.as_bytes());
+            let mut length = text.as_bytes().len();
+            if matches!(&*name, b"find" | b"match") {
+                length -= skipped(rest.front(), length);
+            }
+            let plain = match &*name {
+                b"split" => true,
+                b"find" => {
+                    let asked = (rest.get(1))
+                        .is_some_and(|plain| !matches!(plain, Value::Nil | Value::Boolean(false)));
+                    asked || !pattern.iter().any(|c| b"^$*+?.([%-".contains(c))
+                }
+                _ => false,
+            };
+            let (places, bytes, per_step) = if plain {
+                // Text longer than what's searched isn't anywhere in it.
+                let places = (length + 1).saturating_sub(pattern.len());
+                (places, pattern.len(), COMPARED_PER_STEP)
+            } else {
+                // Each try of a pattern counts a step, but not each
+                // character a set goes on for (`[...]*`).
+                (length, longest_set(&pattern), READ_PER_STEP)
+            };
+            let steps = places as f64 * bytes.saturating_sub(SHORT) as f64 / per_step;
+            charge_steps(lua, steps as u64)
+        },
+    )?;
+    // Whether `list` is only numbers or only short text, having charged for
+    // sorting it if so.
+    let sort = lua.create_function(|lua, list: Table| {
+        let length = list.raw_len();
+        for i in 1..=length {
+            match list.raw_get(i)? {
+                Value::Integer(_) | Value::Number(_) => {}
+                Value::String(text) if text.as_bytes().len() <= SHORT => {}
+                _ => return Ok(false),
+            }
+        }
+        let compared = length as f64 * (length.max(1) as f64).log2();
+        charge_steps(lua, (compared / ENTRIES_PER_STEP as f64) as u64)?;
+        Ok(true)
+    })?;
+    let texts = lua.create_function(|lua, args: MultiValue| {
+        let bytes: usize = (args.iter())
+            .map(|arg| match arg {
+                Value::String(text) => text.as_bytes().len(),
+                _ => 0,
+            })
+            .sum();
+        charge_steps(lua, (bytes as f64 / READ_PER_STEP) as u64)
+    })?;
+    let is_library =
+        lua.create_function(|_, function: mlua::Function| Ok(function.info().what == "C"))?;
+    lua.load(include_str!("library.luau"))
+        .set_name("=library")
+        .set_compiler(mlua::chunk::Compiler::new().set_debug_level(0))
+        .call((search, sort, texts, is_library, SHORT))
+}
+
+/// How many bytes of a text `length` long a search from `init` (the place
+/// to start, from 1, or from the end if negative) skips, as Luau reads it:
+/// cut to a whole number, which past an `i32` may be any.
+fn skipped(init: Option<&Value>, length: usize) -> usize {
+    let init = match init {
+        Some(Value::Integer(init)) => *init as f64,
+        Some(Value::Number(init)) => init.trunc(),
+        _ => 0.0,
+    };
+    if init == 0.0 || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&init) {
+        0
+    } else if init < 0.0 {
+        length.saturating_sub(-init as usize)
+    } else {
+        (init as usize - 1).min(length)
+    }
+}
+
+/// How long the longest set (`[...]`) in `pattern` is.
+fn longest_set(pattern: &[u8]) -> usize {
+    let (mut longest, mut at) = (0, 0);
+    while at < pattern.len() {
+        match pattern[at] {
+            // (`%bxy` goes from an `x` to its `y`, whatever they are.)
+            b'%' if pattern.get(at + 1) == Some(&b'b') => at += 4,
+            b'%' => at += 2,
+            b'[' => {
+                let start = at;
+                at += 1 + usize::from(pattern.get(at + 1) == Some(&b'^'));
+                // (A `]` that comes first is one of its characters.)
+                loop {
+                    at += if pattern.get(at) == Some(&b'%') { 2 } else { 1 };
+                    if at >= pattern.len() || pattern[at] == b']' {
+                        break;
+                    }
+                }
+                longest = longest.max(at.min(pattern.len()) - start);
+            }
+            _ => at += 1,
+        }
+    }
+    longest
 }
 
 /// The `require` of `scripts`' mod.
@@ -357,6 +490,7 @@ pub(super) fn new_shape_state(
 ) -> mlua::Result<Lua> {
     let libraries = StdLib::TABLE | StdLib::BIT | StdLib::MATH | StdLib::VECTOR | StdLib::STRING;
     let lua = Lua::new_with(libraries, LuaOptions::new())?;
+    charge_library(&lua)?;
     let globals = lua.globals();
     // Of the string library, only what `{ }` in a string in backticks is.
     let format: mlua::Function = globals.raw_get::<Table>("string")?.raw_get("format")?;
