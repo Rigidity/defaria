@@ -2931,14 +2931,14 @@ one, as on a busy line most are for a moment) at each tube's
 the end of its own, and a port sends only into the room its tube has.
 What's on its way to a slot group counts against its room when the
 solver sends more. At the end it goes into its taker's group; if it
-doesn't fit, or its path or its taker no longer holds (checked each
-tick, against the networks and the machines' ports: the face still
-joined, and the port there still taking the item), it's routed again
-from where it is, to its taker if that still takes it or the first other
-one that does and has room, or waits. A taker whose chunk isn't loaded,
-or is out of the simulation's reach, still holds while its face is
-joined, until an item gets there and can't go in. An item that leaves a
-tube carries how far it got into the tick over to the next, and to the
+doesn't fit, or its path or its taker no longer holds (checked when
+either changes, against the networks and the machines' ports: the face
+still joined, and the port there still taking the item), it's routed
+again from where it is, to its taker if that still takes it or the first
+other one that does and has room, or waits. A taker whose chunk isn't
+loaded, or is out of the simulation's reach, still holds while its face
+is joined, until an item gets there and can't go in. An item that leaves
+a tube carries how far it got into the tick over to the next, and to the
 item that next leaves into the tube it freed, so a line keeps its tubes'
 rate exactly. Designer's decisions: an item in a broken tube falls out
 as a dropped item there; a frozen network holds its items in place.
@@ -2951,6 +2951,18 @@ network state holds no items: rerouting covers merges and splits, and
 the items are entities wherever their network goes. A machine broken
 drops what its slots held (#307's change), so nothing is lost there
 either.
+
+An item with nowhere to go, and a network with nothing it can send, look
+again only when something that may help has changed: the networks or the
+ports on them, which chunks are loaded or frozen, a slot on that network
+(`network::item::changes`), an item another network had on its way to a
+machine they share, or, for a network, the items in its tubes. Whatever
+else comes to decide where items go must be counted there too, or they'd
+wait for good. Measured with `measure_item_networks` (a dev
+build, M-series Mac, load about 15), a network tick on one network of
+200 chests of nine kinds of item that 200 furnaces don't take went from
+4.1 ms to 0.02 ms, or 0.15 ms while one of the furnaces works; one of
+500 full tubes backed up from a full chest went from 1.5 ms to 0.11 ms.
 
 **What's wrong with it.** An entity per item, replicated as snapshots,
 is fine at the numbers we expect (a tube holds one), but a big factory

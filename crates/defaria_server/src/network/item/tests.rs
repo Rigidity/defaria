@@ -83,6 +83,7 @@ fn content() -> &'static Content {
             ),
             ("blocks/chute.json5", ends("output")),
             ("blocks/hold.json5", ends("input")),
+            ("blocks/vault.json5", ends("store")),
         ];
         let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
         test_content(&files)
@@ -1363,6 +1364,8 @@ fn items_dont_wait_for_a_frozen_machine_if_another_takes_them() {
     run_ticks(&mut app, 60);
     assert_eq!(held(&app, &[line.to], planks()), 0);
     app.world_mut().entity_mut(hold).remove::<Frozen>();
+    // As `freeze_and_thaw` would, which thaws a whole chunk.
+    app.insert_resource(crate::simulation::FrozenChunks::default());
     run_ticks(&mut app, 60);
     assert_eq!(held(&app, &[line.to], planks()), 4);
 }
@@ -1418,6 +1421,495 @@ fn a_busy_line_keeps_to_the_short_way() {
         );
     }
     assert_eq!(held(&app, &[line.to], planks()), 30);
+}
+
+/// How long the item solver takes a network tick on big networks: the
+/// numbers in `docs/decisions.md`. Run it by name, with `--ignored
+/// --nocapture`.
+///
+/// - **stuck:** chests of nine kinds of item that nothing takes, and as
+///   many furnaces, on one network: nothing can move.
+/// - **working:** the same, with one furnace's slots changing each tick.
+/// - **backed up:** a line of tubes, an item in each, its hold full.
+/// - **lost:** the same line, its hold gone.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_item_networks() {
+    #[derive(Resource, Default)]
+    struct Spent(Option<std::time::Instant>, Duration);
+    let app = || {
+        let mut app = app();
+        app.init_resource::<Spent>().add_systems(
+            FixedUpdate,
+            (
+                (|mut spent: ResMut<Spent>| spent.0 = Some(std::time::Instant::now()))
+                    .before(ItemSystems),
+                (|mut spent: ResMut<Spent>| {
+                    let since = spent.0.take().unwrap().elapsed();
+                    spent.1 += since;
+                })
+                .after(ItemSystems),
+            )
+                .in_set(NetworkTick::Solve)
+                .run_if(on_network_tick),
+        );
+        app
+    };
+    let build = |app: &mut App, blocks: Vec<(IVec3, BlockState)>| {
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                for &(pos, state) in &blocks {
+                    assert!(voxels.set(pos, state), "{pos} isn't loaded");
+                }
+            })
+            .unwrap();
+        run_ticks(app, 3);
+    };
+    // The mean of the quickest half of ten batches of ticks, so what else
+    // the computer is doing counts little.
+    let measure = |app: &mut App, each: &mut dyn FnMut(&mut App)| {
+        let mut batches: Vec<Duration> = (0..10)
+            .map(|_| {
+                app.world_mut().resource_mut::<Spent>().1 = Duration::ZERO;
+                for _ in 0..10 {
+                    each(app);
+                    run_ticks(app, 1);
+                }
+                app.world().resource::<Spent>().1 / 10
+            })
+            .collect();
+        batches.sort();
+        batches[..5].iter().sum::<Duration>() / 5
+    };
+    let tube = state("fixture:tube");
+    // Back and forth in rows of 30, two apart, so it's one line.
+    let path = |len: usize| -> Vec<IVec3> {
+        let mut path = Vec::new();
+        for row in 0.. {
+            let z = row * 2 - 10;
+            for i in 0..30 {
+                path.push(IVec3::new(if row % 2 == 0 { i } else { 29 - i }, 50, z));
+            }
+            path.push(IVec3::new(if row % 2 == 0 { 29 } else { 0 }, 50, z + 1));
+            if path.len() >= len {
+                break;
+            }
+        }
+        path.truncate(len);
+        path
+    };
+    let kinds: Vec<ItemState> = (content().item_states.iter().enumerate())
+        .map(|(i, _)| ItemState(i as u32))
+        .filter(|&kind| {
+            let furnace = content().default_state("fixture:electric_furnace").unwrap();
+            let machine = content().machine(furnace).unwrap();
+            let input = machine.slots.iter().position(|s| s.name == "input");
+            !content().slot_group_takes(machine, input.unwrap(), kind)
+                && !defaria_core::inventory::model::is_unique(content(), kind)
+        })
+        .take(9)
+        .collect();
+    for size in [50, 100, 200] {
+        let mut app = app();
+        let path = path(size);
+        let mut blocks: Vec<(IVec3, BlockState)> = path.iter().map(|&p| (p, tube)).collect();
+        blocks.extend((path.iter()).map(|&p| (p + IVec3::Y, state("test:chute"))));
+        let furnaces: Vec<IVec3> = path.iter().map(|&p| p - IVec3::Y).collect();
+        let furnace = state("fixture:electric_furnace");
+        blocks.extend(furnaces.iter().map(|&p| (p, furnace)));
+        build(&mut app, blocks);
+        for &pos in &path {
+            for &kind in &kinds {
+                fill(&mut app, pos + IVec3::Y, ItemStack::new(kind, 64));
+            }
+        }
+        run_ticks(&mut app, 30);
+        assert!(carried(&mut app).is_empty());
+        let still = measure(&mut app, &mut |_| ());
+        let entity = app.world().resource::<BlockEntities>().get(furnaces[0]);
+        let working = measure(&mut app, &mut |app| {
+            let mut slots = app.world_mut().get_mut::<Slots>(entity.unwrap()).unwrap();
+            slots.set_changed();
+        });
+        println!("{size} chests and furnaces: stuck {still:?}, working {working:?}");
+    }
+    for len in [100, 250, 500] {
+        let mut app = app();
+        let path = path(len);
+        let end = path[len - 1] + IVec3::Y;
+        let mut blocks: Vec<(IVec3, BlockState)> = path.iter().map(|&p| (p, tube)).collect();
+        blocks.push((end, state("test:hold")));
+        build(&mut app, blocks);
+        let stone = ItemStack::new(item("fixture:stone", &[]), 64 * 9);
+        fill(&mut app, end, stone);
+        for (i, &at) in path.iter().enumerate() {
+            let to = Destination {
+                machine: end,
+                face: Direction::Down,
+                group: 0,
+            };
+            let item = Carried {
+                stack: ItemStack::one(planks()),
+                tube: at,
+                behind: at,
+                along: 1.0,
+                to: Some(to),
+                ahead: path[i + 1..].to_vec(),
+            };
+            app.world_mut().spawn((item, Transform::default()));
+        }
+        run_ticks(&mut app, 5);
+        let backed_up = measure(&mut app, &mut |_| ());
+        build(&mut app, vec![(end, BlockState::AIR)]);
+        let lost = measure(&mut app, &mut |_| ());
+        assert_eq!(in_tubes(&mut app, planks()), len as u64);
+        println!("{len} full tubes: backed up {backed_up:?}, lost {lost:?}");
+    }
+}
+
+/// Networks and items that only look again when something's changed do
+/// just what they do looking every tick: two worlds with the same random
+/// edits, one told each tick that everything has changed, hold the same
+/// items in the same places after every tick.
+fn waiting_changes_nothing(mut dice: u64) {
+    use crate::connections::BlockedFaces;
+    use defaria_core::perlin::splitmix64;
+    let log = item("fixture:log", &[]);
+    let stone = item("fixture:stone", &[]);
+    let mut apps = [app(), app()];
+    apps[1].add_systems(
+        FixedUpdate,
+        (|mut changes: ResMut<Changes>| changes.all())
+            .in_set(NetworkTick::Solve)
+            .before(ItemSystems),
+    );
+    for app in &mut apps {
+        // The same clock, whatever their building left it at.
+        app.insert_resource(crate::network::NetworkClock::default());
+        let overstep = app.world().resource::<Time<Fixed>>().overstep();
+        app.world_mut()
+            .resource_mut::<Time<Fixed>>()
+            .discard_overstep(overstep);
+        let line = line(app, IVec3::new(0, 50, -5), 6);
+        fill(app, line.from, ItemStack::new(planks(), 200));
+        fill(app, line.from, ItemStack::new(log, 100));
+    }
+    // Every item in a tube and in a slot.
+    let snapshot = |app: &mut App| {
+        let mut items: Vec<String> = (carried(app).iter())
+            .map(|item| format!("{item:?}"))
+            .collect();
+        items.extend(
+            app.world_mut()
+                .query::<(&crate::block_entity::BlockEntity, &Slots)>()
+                .iter(app.world())
+                .map(|(block, slots)| format!("{} {slots:?}", block.pos)),
+        );
+        items.sort();
+        items
+    };
+    let mut pick = |n: u64| splitmix64(&mut dice) % n;
+    let mut lost = 0;
+    for step in 0..120 {
+        let pos = IVec3::new(1 + pick(7) as i32, 49 + pick(3) as i32, pick(3) as i32 - 6);
+        let what = pick(9);
+        // Now and then, the machine an item is on its way to.
+        let bound = (carried(&mut apps[0]).iter()).find_map(|item| Some(item.to?.machine));
+        let pos = bound.filter(|_| what == 4).unwrap_or(pos);
+        let block = [
+            "fixture:tube",
+            "fixture:tube",
+            "fixture:tube",
+            "fixture:tube",
+            "fixture:crate",
+            "test:hold",
+            "test:planks_bin",
+            "test:planks_bin",
+            "test:vault",
+            "test:chute",
+        ][pick(10) as usize];
+        let (face, slot) = (Direction::ALL[pick(6) as usize], pick(9) as usize);
+        let ticks = 1 + pick(12);
+        for app in &mut apps {
+            let entity = app.world().resource::<BlockEntities>().get(pos);
+            let tube = app.world().resource::<Networks>().has(pos);
+            match (what, entity) {
+                (0, Some(tubes)) if tube => {
+                    let mut tubes = app.world_mut().entity_mut(tubes);
+                    let mut faces = tubes.get::<BlockedFaces>().copied().unwrap_or_default();
+                    faces.toggle(face);
+                    tubes.insert(faces);
+                }
+                // By hand: a slot emptied or filled.
+                (1 | 2, Some(machine)) if !tube => {
+                    let mut slots = app.world_mut().get_mut::<Slots>(machine).unwrap();
+                    let slot = slot % slots.0[0].slots.len();
+                    if slots.0[0].take(slot, 64).is_none() {
+                        let stack = ItemStack::new(if what == 1 { stone } else { log }, 64);
+                        slots.0[0].slots[slot] = Some(stack);
+                    }
+                }
+                (3 | 4, _) => set(app, pos, BlockState::AIR),
+                _ => set(app, pos, state(block)),
+            }
+        }
+        for tick in 0..ticks {
+            let [ours, always] = &mut apps;
+            run_ticks(ours, 1);
+            run_ticks(always, 1);
+            let now = snapshot(ours);
+            assert_eq!(now, snapshot(always), "step {step} at {pos}, tick {tick}");
+            lost += carried(ours)
+                .iter()
+                .filter(|item| item.to.is_none())
+                .count();
+        }
+    }
+    assert!(lost > 0, "some had nowhere to go");
+}
+
+#[test]
+fn waiting_changes_nothing_first() {
+    waiting_changes_nothing(0);
+}
+
+#[test]
+fn waiting_changes_nothing_second() {
+    waiting_changes_nothing(1);
+}
+
+#[test]
+fn waiting_changes_nothing_third() {
+    waiting_changes_nothing(2);
+}
+
+/// An item that finds its machine full goes to another with room, though
+/// nothing else on the network changes once it has.
+#[test]
+fn an_item_turned_away_looks_for_another_machine() {
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    let side = line.tubes[2] + IVec3::Z;
+    fill(&mut app, line.from, ItemStack::one(planks()));
+    for _ in 0..100 {
+        run_ticks(&mut app, 1);
+        if !carried(&mut app).is_empty() {
+            break;
+        }
+    }
+    assert_eq!(carried(&mut app)[0].to.unwrap().machine, line.to);
+    set(&mut app, side, state("test:hold"));
+    let stone = ItemStack::new(item("fixture:stone", &[]), 64 * 9);
+    fill(&mut app, line.to, stone);
+    run_ticks(&mut app, 100);
+    assert_eq!(held(&app, &[side], planks()), 1);
+}
+
+/// A machine between two networks passes an item on in the tick it gets
+/// it, though the second network was idle until then.
+#[test]
+fn an_idle_network_sends_on_what_another_brings_the_same_tick() {
+    let mut app = app();
+    let crate_at = IVec3::new(3, 50, -5);
+    let from = crate_at + IVec3::Y * 3;
+    set(&mut app, from, state("test:chute"));
+    for up in [1, 2, -1, -2] {
+        set(&mut app, crate_at + IVec3::Y * up, state("fixture:tube"));
+    }
+    set(&mut app, crate_at, state("fixture:crate"));
+    set(&mut app, crate_at - IVec3::Y * 3, state("test:hold"));
+    // Until the second has saved up for an item, and is idle.
+    run_ticks(&mut app, 20);
+    fill(&mut app, from, ItemStack::one(planks()));
+    for _ in 0..100 {
+        run_ticks(&mut app, 1);
+        assert_eq!(held(&app, &[crate_at], planks()), 0, "it's sent on at once");
+        if carried(&mut app)
+            .iter()
+            .any(|item| item.tube.y < crate_at.y)
+        {
+            return;
+        }
+    }
+    panic!("it never went on");
+}
+
+/// Room in a machine that an item on one network was bound for is there
+/// for another network's items once that one falls out of a broken tube,
+/// though the networks are the same after as before.
+#[test]
+fn room_kept_for_an_item_that_fell_out_is_found() {
+    let mut app = app();
+    // Two lines into one hold, with room for one kind more.
+    let first = line(&mut app, IVec3::new(0, 50, -5), 6);
+    let hold = first.to;
+    let second = hold + IVec3::X * 3;
+    for x in 1..3 {
+        set(&mut app, hold + IVec3::X * x, state("fixture:tube"));
+    }
+    let entity = app.world().resource::<BlockEntities>().get(hold).unwrap();
+    let stone = ItemStack::new(item("fixture:stone", &[]), 64);
+    let mut there = app.world_mut().get_mut::<Slots>(entity).unwrap();
+    there.0[0].slots[..8].fill(Some(stone));
+    fill(&mut app, first.from, ItemStack::one(planks()));
+    for _ in 0..100 {
+        run_ticks(&mut app, 1);
+        if !carried(&mut app).is_empty() {
+            break;
+        }
+    }
+    set(&mut app, second, state("test:chute"));
+    let log = item("fixture:log", &[]);
+    fill(&mut app, second, ItemStack::one(log));
+    run_ticks(&mut app, 5);
+    assert_eq!(in_tubes(&mut app, log), 0, "the last slot is spoken for");
+    let tube = carried(&mut app)[0].tube;
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            let before = voxels.get(tube).unwrap();
+            assert!(voxels.set(tube, BlockState::AIR));
+            assert!(voxels.set(tube, before));
+        })
+        .unwrap();
+    run_ticks(&mut app, 100);
+    assert_eq!(dropped(&mut app, planks()), 1);
+    assert_eq!(held(&app, &[hold], log), 1);
+}
+
+/// Items picked are those a plain search of every giver, slot and taker
+/// picks, without what [`route_into`] remembers of those refused.
+#[test]
+fn routing_picks_what_a_plain_search_does() {
+    use defaria_core::perlin::splitmix64;
+    let content = content();
+    let kinds = [
+        planks(),
+        item("fixture:log", &[]),
+        item("fixture:stone", &[]),
+        item("fixture:pickaxe", &[]),
+    ];
+    let filters = [filter("test:wood_bin"), filter("test:planks_bin")];
+    let mut dice = 7;
+    let mut pick = |n: usize| (splitmix64(&mut dice) % n as u64) as usize;
+    let mut most = 0;
+    for round in 0..400 {
+        let mut groups: Vec<SlotGroup> = (0..1 + pick(5))
+            .map(|_| {
+                let mut group = group(1 + pick(4), &[]);
+                for slot in &mut group.slots {
+                    let kind = pick(kinds.len() + 1);
+                    if let Some(&kind) = kinds.get(kind) {
+                        let count = if kind == kinds[3] { 1 } else { 1 + pick(64) };
+                        let mut stack = ItemStack::new(kind, count as u32);
+                        // Two of one item with different data are two kinds.
+                        stack.data.wear = pick(3) as u32;
+                        *slot = Some(stack);
+                    }
+                }
+                group
+            })
+            .collect();
+        let roles = [PortRole::Input, PortRole::Output, PortRole::Store];
+        let ends: Vec<Endpoint> = (0..2 + pick(7))
+            .map(|_| Endpoint {
+                filter: filters.get(pick(4)).copied(),
+                room: [None, Some(1), Some(3)][pick(3)],
+                ..end(pick(groups.len()), roles[pick(3)])
+            })
+            .collect();
+        let budget = 1 + pick(12) as u32;
+        let mut cursor = Cursor {
+            giver: pick(8),
+            taker: pick(8),
+        };
+        let mut plain_groups = groups.clone();
+        let mut plain_rooms = groups.clone();
+        let mut plain_cursor = cursor;
+        let mut rooms = groups.clone();
+        let moves = route_into(content, &mut groups, &mut rooms, &ends, &mut cursor, budget);
+        // One item a call remembers nothing from one to the next.
+        let mut left = ends.clone();
+        let mut plain = Vec::new();
+        while plain.len() < budget as usize {
+            let one = plain_search(
+                content,
+                &mut plain_groups,
+                &mut plain_rooms,
+                &mut left,
+                &mut plain_cursor,
+            );
+            let Some(one) = one else { break };
+            plain.push(one);
+        }
+        let moves: Vec<_> = (moves.into_iter())
+            .map(|m| (m.giver, m.taker, m.stack))
+            .collect();
+        assert_eq!(moves, plain, "round {round}");
+        assert_eq!(groups, plain_groups, "round {round}");
+        assert_eq!(rooms, plain_rooms, "round {round}");
+        assert_eq!(cursor, plain_cursor, "round {round}");
+        most = most.max(moves.len());
+    }
+    assert!(most > 6, "{most}");
+}
+
+/// The first item that can go, by the rules of the module's docs.
+fn plain_search(
+    content: &Content,
+    groups: &mut [SlotGroup],
+    rooms: &mut [SlotGroup],
+    ends: &mut [Endpoint],
+    cursor: &mut Cursor,
+) -> Option<(usize, usize, ItemStack)> {
+    let having = |gives: bool| -> Vec<usize> {
+        (0..ends.len())
+            .filter(|&i| match gives {
+                true => ends[i].role.gives(),
+                false => ends[i].role.takes(),
+            })
+            .collect()
+    };
+    let (givers, takers) = (having(true), having(false));
+    if takers.is_empty() {
+        return None;
+    }
+    let passes = |end: &Endpoint, item| end.filter.is_none_or(|filter| filter.passes(item));
+    for g in (0..givers.len()).map(|g| (cursor.giver + g) % givers.len()) {
+        let giver = ends[givers[g]];
+        if giver.room == Some(0) {
+            continue;
+        }
+        for slot in 0..groups[giver.group].slots.len() {
+            let Some(stack) = groups[giver.group].slots[slot].clone() else {
+                continue;
+            };
+            let stores = |t: &usize| ends[takers[*t]].role == PortRole::Store;
+            let turns = (0..takers.len()).map(|t| (cursor.taker + t) % takers.len());
+            let (last, first): (Vec<usize>, Vec<usize>) = turns.partition(stores);
+            let found = first.into_iter().chain(last).find(|&t| {
+                let taker = &ends[takers[t]];
+                passes(&giver, stack.item)
+                    && passes(taker, stack.item)
+                    && taker.group != giver.group
+                    && !(giver.role == PortRole::Store && taker.role == PortRole::Store)
+                    && rooms[taker.group].room_for(content, &stack) > 0
+            });
+            if let Some(t) = found {
+                let one = groups[giver.group].take(slot, 1).unwrap();
+                let into = ends[takers[t]].group;
+                assert!(rooms[into].insert(content, one.clone()).is_none());
+                if let Some(room) = &mut ends[givers[g]].room {
+                    *room -= 1;
+                }
+                *cursor = Cursor {
+                    giver: (g + 1) % givers.len(),
+                    taker: (t + 1) % takers.len(),
+                };
+                return Some((givers[g], takers[t], one));
+            }
+        }
+    }
+    None
 }
 
 /// An item waiting for an oncoming one that's lost its way (its taker

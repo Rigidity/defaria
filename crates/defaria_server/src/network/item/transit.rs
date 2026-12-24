@@ -22,7 +22,8 @@
 //!   broken, placed or blocked; the machine gone, or another in its
 //!   place), it's sent on to its taker again if that still takes it, or
 //!   another that does, from where it is; with nowhere to go it waits
-//!   where it is, and tries again each tick.
+//!   where it is, and looks again when something on its network changes
+//!   ([`Changes`]).
 //! - **Breaks and freezes:** an item in a tube that's broken falls out as
 //!   a dropped item, there. A frozen network (one reaching into an
 //!   unloaded chunk) holds its items where they are.
@@ -33,14 +34,18 @@
 //! Nothing is made or lost: an item is taken out of one slot as it's
 //! spawned and put in another as it's despawned, or dropped.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, hash::BuildHasher};
 
 use bevy::{
     math::DVec3,
-    platform::collections::{HashMap, HashSet},
+    platform::{
+        collections::{HashMap, HashSet},
+        hash::FixedHasher,
+    },
     prelude::*,
 };
 
+use super::changes::{CountChanges, Stamp};
 use crate::{
     block_entity::{BlockEntities, BlockEntityChanged},
     dropped_item::drop_item,
@@ -71,6 +76,7 @@ pub const KIND: &str = "carried";
 /// another's. Its [`Transform`] is where it's drawn.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(Component)]
+#[require(Looked)]
 pub struct Carried {
     /// One item.
     pub stack: ItemStack,
@@ -88,9 +94,16 @@ pub struct Carried {
     pub ahead: Vec<IVec3>,
 }
 
+/// How things were when an item in a tube last looked at where it's
+/// going, so it looks again only when that may have changed: one with a
+/// destination when its way or the port at its end may have, one with
+/// none when anything it could find may have.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct Looked(Stamp);
+
 /// Where an item in a tube goes: a machine's slot group, through the tube
 /// on one of its faces.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Destination {
     pub machine: IVec3,
     pub face: Direction,
@@ -345,9 +358,9 @@ pub(super) fn move_carried(
     map: Res<ChunkMap>,
     networks: Res<Networks>,
     ports: Res<MachinePorts>,
-    index: Res<BlockEntities>,
+    mut count: CountChanges,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
-    mut carried: Query<(Entity, &mut Carried, &mut Transform)>,
+    mut carried: Query<(Entity, &mut Carried, &mut Transform, &mut Looked)>,
     frozen: Option<Res<crate::simulation::FrozenChunks>>,
     mut commands: Commands,
 ) {
@@ -363,27 +376,32 @@ pub(super) fn move_carried(
         content: &content,
         networks: &networks,
         map: &map,
-        counts: occupancy(carried.iter().map(|(_, item, _)| item)),
-        jammed: jammed(carried.iter().map(|(_, item, _)| item)),
+        counts: occupancy(carried.iter().map(|(_, item, ..)| item)),
+        jammed: jammed(carried.iter().map(|(_, item, ..)| item)),
     };
     // Those nearest their destination first, so a line moves up
     // together, each into the room the one ahead left; the same order
     // every run.
-    let mut order: Vec<(Entity, usize, f32)> = carried
+    let mut order: Vec<(Entity, usize, f32, [i32; 3])> = carried
         .iter()
-        .map(|(entity, item, _)| (entity, item.ahead.len(), item.along))
+        .map(|(entity, item, ..)| (entity, item.ahead.len(), item.along, item.tube.to_array()))
         .collect();
-    order.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
+    order.sort_by(|a, b| {
+        (a.1.cmp(&b.1))
+            .then(b.2.total_cmp(&a.2))
+            .then(a.3.cmp(&b.3))
+            .then(a.0.cmp(&b.0))
+    });
     // Items at the end of a tube, waiting for the next: by their tube,
     // with the tube they want. Two waiting for each other's tubes swap.
     let mut waiting: HashMap<IVec3, (Entity, IVec3)> = carried
         .iter()
-        .filter(|(_, item, _)| item.along >= 1.0)
-        .filter_map(|(entity, item, _)| Some((item.tube, (entity, *item.ahead.first()?))))
+        .filter(|(_, item, ..)| item.along >= 1.0)
+        .filter_map(|(entity, item, ..)| Some((item.tube, (entity, *item.ahead.first()?))))
         .collect();
     for (entity, ..) in order {
         let mut swap = None;
-        let Ok((_, mut item, mut transform)) = carried.get_mut(entity) else {
+        let Ok((_, mut item, mut transform, mut looked)) = carried.get_mut(entity) else {
             continue;
         };
         if frozen_at(item.tube) {
@@ -406,12 +424,20 @@ pub(super) fn move_carried(
         {
             continue;
         }
-        if item.to.is_none_or(|to| {
-            !still_takes(&content, &networks, &ports, network, to, item.stack.item)
-                || !still_goes(&networks, item.tube, &item.ahead, to)
-        }) {
+        let now = count.changes.on(network);
+        let bound = item.to;
+        let settled = match item.to {
+            Some(to) => {
+                looked.0.ways == now.ways
+                    || still_takes(&content, &networks, &ports, network, to, item.stack.item)
+                        && still_goes(&networks, item.tube, &item.ahead, to)
+            }
+            None => looked.0 == now,
+        };
+        if !settled {
             reroute(&tubes, &ports, network, &slots, &mut item);
         }
+        looked.0 = now;
         let Some((_, speed)) = tube(&content, &networks, item.tube) else {
             continue;
         };
@@ -453,12 +479,14 @@ pub(super) fn move_carried(
                         waiting.remove(&item.tube);
                         tubes.leave(item.tube);
                         freed.0.insert(item.tube, left);
+                        count.no_longer_bound_for(to.machine);
                         commands.entity(entity).despawn();
                     } else if port_at(&ports, network, to).is_some()
-                        || index.get(to.machine).is_none()
+                        || count.index.get(to.machine).is_none()
                     {
                         // It can't go in: somewhere else, next tick.
                         item.to = None;
+                        looked.0 = Stamp::default();
                     }
                     // Else the machine's chunk has just loaded, and its
                     // port isn't indexed yet: it goes in next tick.
@@ -466,6 +494,9 @@ pub(super) fn move_carried(
                 }
                 (None, None) => break,
             }
+        }
+        if let Some(was) = bound.filter(|_| item.to != bound) {
+            count.no_longer_bound_for(was.machine);
         }
         let at = item.position().as_vec3();
         if transform.translation != at {
@@ -475,10 +506,10 @@ pub(super) fn move_carried(
         // The other must still be waiting for this one's tube, at the end
         // of its own.
         if let Some(other) = swap
-            && carried
-                .get(other)
-                .is_ok_and(|(_, other, _)| other.along >= 1.0 && other.ahead.first() == Some(&tube))
-            && let Ok([(_, mut item, mut here), (_, mut other, mut there)]) =
+            && carried.get(other).is_ok_and(|(_, other, ..)| {
+                other.along >= 1.0 && other.ahead.first() == Some(&tube)
+            })
+            && let Ok([(_, mut item, mut here, _), (_, mut other, mut there, _)]) =
                 carried.get_many_mut([entity, other])
         {
             waiting.remove(&item.tube);
@@ -573,6 +604,7 @@ pub(super) fn spill_broken_tubes(
     mut changes: MessageReader<VoxelChanged>,
     content: Res<Content>,
     carried: Query<(Entity, &Carried)>,
+    mut count: CountChanges,
     mut commands: Commands,
 ) {
     let broken: HashSet<IVec3> = changes
@@ -594,6 +626,9 @@ pub(super) fn spill_broken_tubes(
         if broken.contains(&item.tube) {
             let at = item.tube.as_dvec3() + DVec3::new(0.5, 0.25, 0.5);
             drop_item(&mut commands, item.stack.clone(), at, DVec3::ZERO);
+            if let Some(to) = item.to {
+                count.no_longer_bound_for(to.machine);
+            }
             commands.entity(entity).despawn();
         }
     }
@@ -786,4 +821,26 @@ pub fn incoming<'a>(
         }
     }
     incoming
+}
+
+/// What the items in each network's tubes come to: a number that differs
+/// if an item has come, gone, moved to another tube or turned to another
+/// destination, and doesn't as they move along their tubes: only that
+/// changes the room in the tubes, or what this network has on its way to
+/// each slot group. (What others it shares a machine with have is counted
+/// in [`Changes`](super::changes::Changes).)
+pub fn tallies<'a>(
+    networks: &Networks,
+    carried: impl Iterator<Item = (Entity, &'a Carried)>,
+) -> HashMap<NetworkId, u64> {
+    let mut tallies: HashMap<NetworkId, u64> = HashMap::new();
+    for (entity, item) in carried {
+        if let Some(network) = networks.at(item.tube) {
+            let one = FixedHasher.hash_one((entity, item.tube, item.to));
+            let tally = tallies.entry(network).or_default();
+            // Added up, so the order they come in makes no difference.
+            *tally = tally.wrapping_add(one);
+        }
+    }
+    tallies
 }
