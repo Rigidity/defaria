@@ -13,6 +13,7 @@
 //! - [`MachineActive`]: whether it's working, which puts the voxel in its
 //!   block's `active_state`. One that takes power is dark while it waits
 //!   for it (`machine/lit.rs`).
+//! - [`MachineSpeed`]: how fast its script has it working.
 //!
 //! `defaria_core::machine` has the parts, and `exchange`, which moves
 //! items between a machine and the player (the screen using a machine
@@ -30,7 +31,7 @@ pub(crate) mod ports;
 
 use bevy::prelude::*;
 use defaria_core::machine::{
-    EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, sides::Sides,
+    EnergyBuffer, MachineActive, MachineSpeed, MachineStatus, Slots, Tanks, sides::Sides,
 };
 
 pub use ports::{MachinePortRef, MachinePorts, PortLink, Ports};
@@ -55,6 +56,7 @@ impl Plugin for MachinePlugin {
             .register_block_entity_part::<Sides>()
             .register_block_entity_part::<MachineActive>()
             .register_block_entity_part::<MachineStatus>()
+            .register_block_entity_part::<MachineSpeed>()
             .register_block_entity_part::<EnergyBuffer>()
             .register_block_entity_part::<Tanks>()
             .register_block_entity_part::<Slots>()

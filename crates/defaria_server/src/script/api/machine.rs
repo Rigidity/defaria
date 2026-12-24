@@ -1,6 +1,6 @@
 //! [`MachineRef`]: a machine's handle on itself in its own hooks, a block
 //! handle with its energy buffer, tanks, slots, ports, active
-//! flag and status.
+//! flag, status and speed.
 //!
 //! Like block handles, the handles here are plain values that reach the
 //! machine through the call's world function (`world.rs`), and only for
@@ -24,7 +24,7 @@ use crate::fluid_network::world::{pour, take};
 use defaria_core::{
     content::PortRole,
     machine::{
-        MachineStatus, SlotGroup, Tank,
+        MAX_SPEED, MachineSpeed, MachineStatus, SlotGroup, Tank,
         sides::{Side, Sides},
     },
     script::api::{
@@ -43,7 +43,9 @@ use defaria_core::{
 /// - `m.active`, `m:set_active(on)`: whether it's working, which puts it
 ///   in its `active_state`;
 /// - `m.status`, `m:set_status(text)`: what it says it's doing on its
-///   screen, or nil.
+///   screen, or nil;
+/// - `m.speed`, `m:set_speed(n)`: how many times as fast as usual it runs
+///   its recipes and burns its fuel, or nil if it does neither.
 ///
 /// [`BlockRef`]: defaria_core::script::api::BlockRef
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +133,7 @@ impl UserData for MachineRef {
         add_block_fields(fields);
         fields.add_field_method_get("active", |lua, m| m.op(lua, Op::Active, ()));
         fields.add_field_method_get("status", |lua, m| m.op(lua, Op::Status, ()));
+        fields.add_field_method_get("speed", |lua, m| m.op(lua, Op::Speed, ()));
         fields.add_field_method_get("ports", |lua, m| m.op(lua, Op::Ports, ()));
         fields.add_field_method_get("energy", |lua, m| {
             if m.op(lua, Op::Energy, "present")? != Value::Boolean(true) {
@@ -184,6 +187,9 @@ impl UserData for MachineRef {
         });
         methods.add_method("set_status", |lua, m, text: Option<String>| {
             m.op(lua, Op::SetStatus, text)
+        });
+        methods.add_method("set_speed", |lua, m, speed: f64| {
+            m.op(lua, Op::SetSpeed, speed)
         });
     }
 }
@@ -361,7 +367,7 @@ impl Call<'_, '_, '_> {
             .ok_or_else(|| mlua::Error::runtime("the machine isn't there any more"))?;
         let mut args = args.into_iter();
         let mut arg = move || args.next().unwrap_or(Value::Nil);
-        let Ok((energy, tanks, slots, ports, sides, active, status)) =
+        let Ok((energy, tanks, slots, ports, sides, active, status, speed)) =
             self.machines.get_mut(entity)
         else {
             return Err(mlua::Error::runtime("the machine isn't there any more"));
@@ -446,6 +452,21 @@ impl Call<'_, '_, '_> {
                 Value::Boolean(
                     next.set(machine, Side { kind, face, source }) && sides.set_if_neq(next),
                 )
+            }
+            Op::Speed => lua.pack(speed.map(|speed| speed.factor()))?,
+            Op::SetSpeed => {
+                let wanted: f64 = lua.unpack(arg())?;
+                let new = MachineSpeed::of(wanted).ok_or_else(|| {
+                    mlua::Error::runtime(format!(
+                        "a machine's speed can't be {wanted}: it's 0 to {MAX_SPEED}"
+                    ))
+                })?;
+                let Some(mut speed) = speed else {
+                    return Err(mlua::Error::runtime(
+                        "the machine has no speed: it runs no recipes and burns no fuel",
+                    ));
+                };
+                Value::Boolean(speed.set_if_neq(new))
             }
             Op::Ports => {
                 let list = lua.create_table()?;

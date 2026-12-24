@@ -31,7 +31,7 @@ use defaria_core::{
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MOST_KINDS,
         MachineDoing, MachinePower, PowerLine, Supply, has_more, power_role,
     },
-    machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tank, Tanks},
+    machine::{Burning, EnergyBuffer, MachineSpeed, MachineStatus, Slots, Tank, Tanks},
     net::ServerMessage,
     player::Eyes,
     recipe::RecipeProgress,
@@ -109,6 +109,7 @@ struct Known<'w, 's> {
             Option<&'static RecipeProgress>,
             Option<&'static Burning>,
             Option<&'static MachineStatus>,
+            Option<&'static MachineSpeed>,
             Option<&'static Ports>,
             Option<&'static EnergyMoved>,
         ),
@@ -208,7 +209,7 @@ impl Known<'_, '_> {
     }
 
     fn machine(&self, pos: IVec3, machine: &Machine) -> Option<MachineDoing> {
-        let (slots, tanks, energy, progress, burning, status, ports, moved) =
+        let (slots, tanks, energy, progress, burning, status, speed, ports, moved) =
             self.machines.get(self.entities.get(pos)?).ok()?;
         let stacks = slots.into_iter().flat_map(|slots| &slots.0);
         let stacks = stacks.flat_map(|group| group.slots.iter().flatten());
@@ -242,6 +243,7 @@ impl Known<'_, '_> {
             progress: progress.cloned(),
             burning: burning.cloned(),
             status: status.cloned(),
+            speed: speed.copied(),
             power,
             line,
         })

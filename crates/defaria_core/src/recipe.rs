@@ -106,16 +106,19 @@ impl RecipeProgress {
         runs
     }
 
-    /// The energy it asks the network for on the next tick, before its
-    /// buffer is topped up: the running recipe's share, or, waiting for
-    /// energy to start one, that recipe's first tick.
-    pub fn energy_need(&self, content: &Content) -> u64 {
+    /// The energy it asks the network for to do the next `ticks` ticks'
+    /// work, before its buffer is topped up: the running recipe's shares,
+    /// or, waiting for energy to start one, that recipe's first tick.
+    pub fn energy_need(&self, content: &Content, ticks: u32) -> u64 {
         let running = self.recipe.as_ref().and_then(|id| content.recipe(id));
         match running {
-            Some(recipe) if self.ticks < self.spec.ticks(recipe) => {
-                share(self.spec.uses(recipe), self.ticks, self.spec.ticks(recipe))
+            Some(recipe) => {
+                let (uses, total) = (self.spec.uses(recipe), self.spec.ticks(recipe));
+                (self.ticks..total.min(self.ticks.saturating_add(ticks)))
+                    .map(|tick| share(uses, tick, total))
+                    .sum()
             }
-            None if matches!(
+            None if ticks > 0 && matches!(
                 self.status,
                 RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_)
             ) =>

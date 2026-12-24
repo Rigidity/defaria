@@ -9,7 +9,8 @@
 //! it) and machines that use energy pay from it. So a far furnace without a chunk loader has its ingots when
 //! the player comes back. What the time made up is capped
 //! ([`CatchUpSettings::max_seconds`]), so a chunk loaded after weeks
-//! doesn't stall a frame.
+//! doesn't stall a frame. One whose script changed its speed
+//! ([`MachineSpeed`]) makes it up at the speed it was left at.
 //!
 //! What doesn't catch up (see `docs/decisions.md`):
 //!
@@ -41,7 +42,7 @@ use defaria_core::{
     block_entity::{BlockEntityPart, SavedPart},
     content::{Burns, Content},
     day::WorldTime,
-    machine::{Burning, EnergyBuffer, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, MachineSpeed, Slots, Tanks},
     network::TICKS_PER_SECOND,
     recipe::RecipeProgress,
     script::hook::{ON_CATCH_UP, ON_RECIPE_FINISHED, ON_TICK},
@@ -147,6 +148,7 @@ type MachineParts<'a> = (
     Option<&'a mut EnergyBuffer>,
     Option<&'a mut Burning>,
     Option<&'a Ports>,
+    Option<&'a MachineSpeed>,
     &'a mut SavedParts,
 );
 
@@ -172,7 +174,7 @@ fn catch_up(
             continue;
         };
         for &child in children.into_iter().flatten() {
-            let Ok((block, progress, slots, tanks, energy, burning, ports, mut saved)) =
+            let Ok((block, progress, slots, tanks, energy, burning, ports, speed, mut saved)) =
                 machines.get_mut(child)
             else {
                 continue;
@@ -216,6 +218,7 @@ fn catch_up(
                     tanks: tanks.as_deref_mut(),
                     energy: energy.as_deref_mut(),
                     burner,
+                    speed: speed.copied().unwrap_or_default(),
                 },
                 &mut rng.0,
             );
@@ -261,6 +264,8 @@ pub struct Alone<'a> {
     pub energy: Option<&'a mut EnergyBuffer>,
     /// What it burns, and what's burning, if it burns fuel.
     pub burner: Option<(&'a Burns, &'a mut Burning)>,
+    /// How fast it runs its recipes and burns its fuel.
+    pub speed: MachineSpeed,
 }
 
 /// How many network ticks it takes for all a machine does by the clock to
@@ -293,6 +298,7 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         tanks,
         energy,
         burner,
+        speed,
     } = parts;
     let mut holdings = Holdings {
         slots: slots.as_deref().cloned(),
@@ -327,13 +333,15 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         }
         (last, worked) = (now, false);
         ran += 1;
+        let work = speed.ticks(tick);
         if let (Some(burns), Some(burning), Some(slots), Some(buffer)) = (
             burns,
             burning.as_deref_mut(),
             &mut holdings.slots,
             &mut holdings.energy,
         ) {
-            worked = burn(
+            for _ in 0..work {
+            worked |= burn(
                 content,
                 burns,
                 burning,
@@ -341,6 +349,7 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
                 buffer,
                 demand(content, recipe.as_ref()),
             ) > 0;
+            }
             holdings.heat = Some(burning.available_heat(buffer.stored));
             holdings.queued_heat = Holdings::available_fuel(content, burns, slots, burning);
         }
@@ -362,8 +371,11 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         if let Some(progress) = &mut recipe
             && (stuck != Some(stored) || !stops)
         {
+            if work == 0 {
+                continue;
+            }
             let before = progress.clone();
-            let running = step(content, progress, &mut holdings, rng);
+            let running = (0..work).all(|_| step(content, progress, &mut holdings, rng));
             let went_on = running || !holdings.finished.is_empty() || *progress != before;
             // Only `run_recipes` reports what finished; kept, it'd grow
             // and be copied with every recipe.

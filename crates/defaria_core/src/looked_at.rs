@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use crate::{
     content::{BlockState, Content, ItemState, Machine, Solver},
     fluid::FluidAmount,
-    machine::{Burning, EnergyBuffer, MachineStatus, Tanks},
+    machine::{Burning, EnergyBuffer, MachineSpeed, MachineStatus, Tanks},
     recipe::RecipeProgress,
 };
 
@@ -58,6 +58,7 @@ pub struct MachineDoing {
     pub progress: Option<RecipeProgress>,
     pub burning: Option<Burning>,
     pub status: Option<MachineStatus>,
+    pub speed: Option<MachineSpeed>,
     /// For one that joins power lines ([`power_role`]).
     pub power: Option<MachinePower>,
     /// The power line it's joined to.

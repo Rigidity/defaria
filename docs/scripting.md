@@ -352,6 +352,7 @@ A hook's `block` is a handle on a block by position:
 | `block:stat(name)` | A stat of its state (`hardness`, `weight` or one of the block's `stats`), or nil. |
 | `block:is(matcher)` | Whether its state is one a matcher matches, written as in mod files (see `world.item_is`): `block:is("#rock")`, `block:is({ block = "defaria:soil", when = { turf = "defaria:grass" } })`. |
 | `block:neighbour(face)` | The block next to it on that face, or nil if that isn't loaded. |
+| `block:covers(face)` | Whether its shape fills that whole side of its voxel: every side of a cube, clear ones such as glass too, the underside of a slab, and none of a wire's. A machine has its neighbour's side against its own by the opposite face: `m:neighbour("up"):covers("down")`. |
 | `block:schedule(ticks)` | Runs its `on_scheduled` `ticks` world ticks from now (20 a second; a whole number from 1 to 2^31). Returns whether it's scheduled: false if the block isn't loaded. See [Scheduled ticks](#scheduled-ticks). |
 | `block:scheduled()` | How many ticks until its `on_scheduled` runs (0 for one that's due), or nil if it hasn't asked for one. On a client, an error. |
 | `block:set_state(values)` | Sets some of its properties: `block:set_state({ lit = true })`. Returns whether it changed. A property or value the block doesn't have is an error, as is a state with less room for fluid than the voxel holds (fluid is only ever moved). |
@@ -376,7 +377,7 @@ variable and using it in a later call is an error.
 | | |
 |---|---|
 | `world.block(pos)` | A handle on the block at `pos` (a vector, or `x, y, z`), or nil if it isn't loaded. |
-| `world.block_def(id)` | What a block is: `{ id, name, properties, script }`, with `properties` each property's values (`properties.lit == { "false", "true" }`), or nil if there's no such block. |
+| `world.block_def(id)` | What a block is: `{ id, name, properties, stats, script }`, with `properties` each property's values (`properties.lit == { "false", "true" }`) and `stats` its default state's stats by name (`hardness`, `weight` and the block's own `stats`), or nil if there's no such block. |
 | `world.item_def(id)` | What an item is: `{ id, name, block, script, tags }`, `block` the id of the block it places and `tags` a list (a block's item has its block's tags too), or nil if there's no such item. |
 | `world.item_is(item, matcher)` | Whether an item (a table as hooks are given, `{ id, state }`, or an id for its default state) is one a matcher matches, written as in mod files ("Matching blocks and items" in `docs/modding.md`), as a Lua string or table: `world.item_is(item, "#fuel")`, `world.item_is(item, { item = "defaria:planks", when = { wood = "defaria:oak" } })`. Ids name their mod. `not` is a Lua keyword, so it's written `{ ["not"] = ... }`. A tag or id no mod has doesn't match (it's no error), so a script can ask about other mods' content; a malformed matcher is an error. |
 | `world.material_def(id)` | What a material is: `{ id, name, tags, stats }`, `tags` a list and `stats` its stats by name (`hardness`, `weight` and its own), or nil if there's no such material. |
@@ -565,7 +566,9 @@ handle is the machine's own **machine handle**, `m`: everything a
 | `m.status` | What it last said it's doing, or nil. |
 | `m:set_port(kind, face, role, source?)` | Sets one side of this machine as a wrench would. Give the full network id, a world face, and `"input"`, `"output"`, `"store"` or `"off"`. For several matching routes, give the original world face of the declared port to copy, including its filter. Storage can also be restricted to input or output. Returns whether it changed. Connections and `m.ports` update when the server next rebuilds the network index. |
 | `m:reset_ports()` | Restores this machine's declared layout. Returns whether it changed. |
-| `m:set_status(text)` | Says what it's doing, such as `"Too dark"`, beside its name on its screen, if it has one (it has slots, tanks or `recipes`), and at the top of the screen while a player looks at it: one line, cut to 40 characters. It's kept, and saved, until it's set again; nil takes it back. Shown as well as what the engine says of a recipe machine. Returns whether it changed. |
+| `m:set_status(text)` | Says what it's doing, such as `"Too dark"`, at the bottom on its screen, if it has one (it has slots, tanks or `recipes`), and at the top of the screen while a player looks at it: one line, cut to 40 characters. It's kept, and saved, until it's set again; nil takes it back. Shown as well as what the engine says of a recipe machine. Returns whether it changed. |
+| `m.speed` | How many times as fast as usual it works: 1 until the script sets it. Nil for a machine with no `recipes` and no `burns`, which has no speed. |
+| `m:set_speed(speed)` | How fast it runs its recipes and burns its fuel, from 0 (stopped) to 10, to a thousandth. At 0.5 it does a tick's work every other tick: a recipe takes twice as long and draws half the power, so each item still takes the same energy, and fuel burns for twice as long at half the watts. What's part way through goes on at the new speed. Kept, and saved, until it's set again. It changes nothing else: not `energy.use` or `generate`, pumps and outlets, or how often the script's own hooks run. It multiplies the definition's own `recipes: { speed }`. Returns whether it changed; an error for a machine with no speed. |
 
 **Energy** is in joules, rates in watts:
 

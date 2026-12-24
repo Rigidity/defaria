@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use bevy::prelude::*;
-use defaria_core::network::TICKS_PER_SECOND;
+use defaria_core::{machine::MachineSpeed, network::TICKS_PER_SECOND};
 
 /// How long a network tick is.
 pub const TICK: Duration = Duration::from_millis(1000 / TICKS_PER_SECOND as u64);
@@ -59,6 +59,17 @@ impl NetworkClock {
     /// that add up to exactly `per_second` over each second's ticks.
     pub fn share(&self, per_second: u64) -> u64 {
         per_tick(per_second, self.ticks.saturating_sub(1))
+    }
+
+    /// How many ticks' work a machine at `speed` does on this network
+    /// tick: one, for a machine without one.
+    pub fn work(&self, speed: Option<&MachineSpeed>) -> u32 {
+        speed.map_or(1, |speed| speed.ticks(self.ticks.saturating_sub(1)))
+    }
+
+    /// [`NetworkClock::work`] on the network tick after this one.
+    pub fn next_work(&self, speed: Option<&MachineSpeed>) -> u32 {
+        speed.map_or(1, |speed| speed.ticks(self.ticks))
     }
 }
 

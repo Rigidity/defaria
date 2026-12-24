@@ -782,7 +782,7 @@ fn heat_does_not_reorder_electricity_requests() {
         ..default()
     };
     assert!(!step(content(), &mut progress, &mut holdings, &mut 0));
-    assert_eq!(progress.energy_need(content()), 25);
+    assert_eq!(progress.energy_need(content(), 1), 25);
 }
 
 #[test]

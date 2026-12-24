@@ -514,7 +514,7 @@ fn machine_lines(
     if let Some(fire) = of.burning.as_ref().filter(|fire| fire.is_lit()) {
         lines.push(Line::Meter {
             name: "Fuel".into(),
-            value: burning_text(fire).replace('\n', " "),
+            value: burning_text(fire, of.speed.unwrap_or_default()).replace('\n', " "),
             fraction: fire.fraction(),
             color: theme.fire,
         });

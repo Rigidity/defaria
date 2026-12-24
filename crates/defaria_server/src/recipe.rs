@@ -17,6 +17,10 @@
 //! running or waiting for room or fuel. One that takes power (its buffer
 //! has a `max_in`) isn't while it waits for that ([`Lit`]).
 //!
+//! A machine whose script changed its speed ([`MachineSpeed`]) does that
+//! many ticks' work on a network tick: none on some while it's slow, more
+//! than one while it's fast.
+//!
 //! `RecipeProgress` (in `defaria_core::recipe`) is the block entity part
 //! that keeps which recipe is running and how far it's got, saved with
 //! the chunk.
@@ -30,7 +34,7 @@ use crate::{
     block_entity::{BlockEntity, RegisterBlockEntityPart},
     machine::lit::Lit,
     network::{
-        NetworkTick,
+        NetworkClock, NetworkTick,
         energy::{EnergyNeed, EnergyReport},
         on_network_tick,
     },
@@ -38,7 +42,7 @@ use crate::{
 use defaria_core::{
     content::{Content, MachineRecipes, Recipe, RecipeInput, RecipeOutput, share},
     inventory::ItemStack,
-    machine::{EnergyBuffer, MachineActive, Slots, Tanks},
+    machine::{EnergyBuffer, MachineActive, MachineSpeed, Slots, Tanks},
 };
 
 pub struct RecipePlugin;
@@ -150,6 +154,7 @@ impl Holdings {
 pub fn run_recipes(
     voxels: defaria_core::world::Voxels,
     content: Res<Content>,
+    clock: Res<NetworkClock>,
     mut report: ResMut<EnergyReport>,
     mut finished: MessageWriter<RecipeFinished>,
     mut machines: Query<
@@ -161,12 +166,17 @@ pub fn run_recipes(
             Option<&mut EnergyBuffer>,
             Option<&defaria_core::machine::Burning>,
             Option<(&mut MachineActive, &mut Lit)>,
+            Option<&MachineSpeed>,
         ),
         Without<crate::simulation::Frozen>,
     >,
     mut rng: ResMut<DropRng>,
 ) {
-    for (block, mut progress, slots, tanks, energy, burning, active) in &mut machines {
+    for (block, mut progress, slots, tanks, energy, burning, active, speed) in &mut machines {
+        let ticks = clock.work(speed);
+        if ticks == 0 {
+            continue;
+        }
         let mut new = progress.clone();
         // An idle machine with nothing in its inputs has nothing to start:
         // every recipe takes something.
@@ -194,7 +204,11 @@ pub fn run_recipes(
                 .unwrap_or_default(),
             ..default()
         };
-        step(&content, &mut new, &mut holdings, &mut rng.0);
+        for _ in 0..ticks {
+            if !step(&content, &mut new, &mut holdings, &mut rng.0) {
+                break;
+            }
+        }
         progress.set_if_neq(new);
         if let (Some(mut slots), Some(new)) = (slots, holdings.slots) {
             slots.set_if_neq(new);
@@ -354,10 +368,15 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
 /// tick ([`RecipeProgress::energy_need`]).
 fn ask_for_energy(
     content: Res<Content>,
-    mut machines: Query<(&RecipeProgress, &mut EnergyNeed), Without<crate::simulation::Frozen>>,
+    clock: Res<NetworkClock>,
+    mut machines: Query<
+        (&RecipeProgress, &mut EnergyNeed, Option<&MachineSpeed>),
+        Without<crate::simulation::Frozen>,
+    >,
 ) {
-    for (progress, mut need) in &mut machines {
-        need.set_if_neq(EnergyNeed(progress.energy_need(&content)));
+    for (progress, mut need, speed) in &mut machines {
+        let ticks = clock.next_work(speed);
+        need.set_if_neq(EnergyNeed(progress.energy_need(&content, ticks)));
     }
 }
 
