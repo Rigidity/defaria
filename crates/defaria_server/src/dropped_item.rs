@@ -215,7 +215,7 @@ fn throw(
             let ClientMessage::Drop(stack) = message else {
                 continue;
             };
-            if stack.count == 0 || content.item_state(stack.item).is_none() {
+            if stack.count == 0 {
                 continue;
             }
             let creative = mode.copied().unwrap_or_default().is_creative();
@@ -224,7 +224,7 @@ fn throw(
                 let count = stack.count.min(had);
                 inventory.remove_kind(stack, count);
                 count
-            } else if creative {
+            } else if creative && content.item_state(stack.item).is_some() {
                 stack.count
             } else {
                 continue;

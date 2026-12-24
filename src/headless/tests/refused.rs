@@ -7,21 +7,24 @@ use std::path::{Path, PathBuf};
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_client::{
     chat::ChatLog,
+    inventory_screen::list::ListEntry,
     menu::{MenuPage, WorldEntry, warning::RefusedText},
+    net::ToServer,
     session::{GameState, WorldsFolder},
 };
 use defaria_core::{
     chat::ChatKind,
     content::{Content, ItemState},
-    inventory::Inventory,
+    inventory::{Inventory, ItemStack},
     machine::Slots,
+    net::ClientMessage,
     save::{
         DataFolder, WORLD_FILE, WorldFolder, create_world, open_planet, open_world, planet_folder,
     },
     testing::temp_folder,
     world::{VoxelBlock, Voxels},
 };
-use defaria_server::{block_entity::BlockEntities, server::Connection};
+use defaria_server::{block_entity::BlockEntities, dropped_item::DroppedItem, server::Connection};
 
 use super::{
     menus::{click, count, page, state},
@@ -360,9 +363,24 @@ fn a_session_without_a_mod_loses_nothing_of_its() {
     std::fs::rename(&extra, &aside).unwrap();
     for x in [68, 69] {
         let mut app = game(&folder, play());
-        let missing = (ItemState::MISSING, 40, Some("extra:gem".to_owned()));
+        let left = if x == 68 { 40 } else { 35 };
+        let missing = (ItemState::MISSING, left, Some("extra:gem".to_owned()));
         assert!(carried(&mut app).contains(&missing));
         assert_eq!(in_crate(&mut app), (ItemState::MISSING, 7));
+        if x == 68 {
+            // They're on the inventory screen, and can be thrown away.
+            run_more(
+                &mut app,
+                "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 2\nhold KeyE 1\nwait 3",
+            );
+            let mut listed = app.world_mut().query::<&ListEntry>();
+            let gems = (listed.iter(app.world())).find(|e| e.stack.item == ItemState::MISSING);
+            let mut some = gems.expect("on the screen").stack.clone();
+            some.count = 5;
+            app.world_mut()
+                .write_message(ToServer(ClientMessage::Drop(some)));
+            run_more(&mut app, "wait 5");
+        }
         assert!(block_at(&mut app).is_some_and(VoxelBlock::is_air));
         run_more(&mut app, &format!("fill {x} 70 64 {x} 70 64 glass\nwait 2"));
         exit(app);
@@ -370,9 +388,15 @@ fn a_session_without_a_mod_loses_nothing_of_its() {
 
     std::fs::rename(&aside, &extra).unwrap();
     let mut app = game(&folder, play());
-    assert_eq!(carried(&mut app), before);
+    assert!(carried(&mut app).contains(&(gem, 35, None)));
     assert_eq!(in_crate(&mut app), (gem, 7));
     assert_eq!(block_at(&mut app), placed);
+    let world = server(&mut app);
+    let mut dropped = world.query::<&DroppedItem>();
+    let dropped: Vec<_> = (dropped.iter(world))
+        .map(|item| item.stack.clone())
+        .collect();
+    assert_eq!(dropped, [ItemStack::new(gem, 5)]);
 }
 
 /// With mods that didn't all load, playing a world or making one asks

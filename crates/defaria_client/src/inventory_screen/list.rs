@@ -213,7 +213,7 @@ fn refresh_lists(
                 sorted_entries(&inventory)
             }
         };
-        wanted.retain(|stack| filter.0.matches(&content, stack.item));
+        wanted.retain(|stack| filter.0.matches_stack(&content, stack));
         let grouped = sections(&content, wanted);
         let headed = headed(&grouped);
         // A filter that leaves nothing says so, in a heading.

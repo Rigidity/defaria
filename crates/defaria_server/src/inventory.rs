@@ -57,7 +57,11 @@ fn fill_hotbar(
                 let Some(slot) = hotbar.0.iter().position(Option::is_none) else {
                     break;
                 };
-                if !carried.0.contains(&stack.item) && !hotbar.0.contains(&Some(stack.item)) {
+                // A slot can't say which of the items no mod defines it names.
+                if stack.item != ItemState::MISSING
+                    && !carried.0.contains(&stack.item)
+                    && !hotbar.0.contains(&Some(stack.item))
+                {
                     hotbar.0[slot] = Some(stack.item);
                 }
             }

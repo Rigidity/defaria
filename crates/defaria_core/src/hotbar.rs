@@ -115,8 +115,12 @@ impl Hotbar {
     }
 
     /// Puts `item` in `slot`, taking it out of any other slot it was in,
-    /// so each kind is in one slot at most.
+    /// so each kind is in one slot at most. An item no mod defines can't go
+    /// in one: a slot couldn't say which it is.
     pub fn assign(&mut self, slot: usize, item: Option<ItemState>) {
+        if item == Some(ItemState::MISSING) {
+            return;
+        }
         if let Some(item) = item {
             for other in &mut self.0 {
                 if *other == Some(item) {
@@ -180,6 +184,16 @@ mod tests {
     /// An item in hand gives off its own light, or else its block's: a
     /// lantern that places nothing, a lamp that says it's dimmer in hand
     /// than placed, and one that says nothing.
+    #[test]
+    fn a_missing_item_isnt_bound() {
+        let mut bar = Hotbar::default();
+        bar.assign(1, Some(ItemState(4)));
+        for slot in [0, 1] {
+            bar.assign(slot, Some(ItemState::MISSING));
+        }
+        assert_eq!(bar.0[..2], [None, Some(ItemState(4))]);
+    }
+
     #[test]
     fn an_item_gives_off_its_own_light_or_its_blocks() {
         let content = crate::testing::test_content(&[
