@@ -41,6 +41,7 @@ pub mod respawn_point;
 pub mod save;
 pub mod script;
 pub mod server;
+pub mod ship;
 pub mod simulation;
 pub mod spawn;
 pub mod stats;

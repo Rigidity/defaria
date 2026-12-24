@@ -230,6 +230,10 @@ pub fn open_machine_screen(
             // Replaced, not closed: the server's sending the new one.
             commands.entity(screen).insert(Replaced).despawn();
         }
+        if content.shows_ship(state) {
+            // `ship_screen`'s.
+            continue;
+        }
         let view = commands
             .spawn((Name::new("Machine view"), MachineView))
             .id();

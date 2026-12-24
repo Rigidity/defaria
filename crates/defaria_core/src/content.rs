@@ -53,6 +53,7 @@ pub mod quest;
 mod reaction;
 mod recipe;
 pub mod schema;
+mod ship;
 mod sky;
 pub(crate) mod sound;
 pub(crate) mod stat;
@@ -98,7 +99,7 @@ pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Features, Ground, Grow, Knot,
     LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs, Planet,
-    PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Structures, Track, Trees, Veins,
+    PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Space, Structures, Track, Trees, Veins,
 };
 pub use player::{
     FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules,
@@ -108,6 +109,7 @@ pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::GameSound;
 pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
+pub use ship::{LaunchPad, MAX_SHIP_SIZE, ShipPart, Thruster};
 pub use sky::{
     MAX_DAY, MAX_MOONS, MAX_SKY_PLANETS, MAX_STARS, Moon, Sky, SkyBodies, SkyBody, SkyColors,
     SkyPlanet, Stars,
@@ -126,6 +128,10 @@ pub const MODS_DIR: &str = "mods";
 /// and scenarios play with instead of the base game (see "Tests and the
 /// test mods" in `docs/modding.md`).
 pub const TEST_MODS_DIR: &str = "test-mods";
+/// The trial mods' folder, relative to `assets/`: the base game (a link to
+/// it) with content the designer is trying out on top (see "Trial mods" in
+/// `docs/modding.md`).
+pub const TRIAL_MODS_DIR: &str = "trial-mods";
 /// The id of the block that's nothing at all. Not defined by any mod.
 pub const AIR: &str = "air";
 /// The brightest light level, in each colour channel and the sky's.
@@ -623,6 +629,8 @@ pub struct Block {
     pub drops_unsupported: bool,
     /// Whether using it sets the player's respawn point.
     pub respawn: bool,
+    /// The ships built on it, if it's a launch pad.
+    pub launch_pad: Option<LaunchPad>,
     /// What it does to a survival player in it or touching it.
     pub contact: Option<hazard::Contact>,
     /// The id of the script whose hooks run for it.
@@ -875,6 +883,8 @@ pub struct State {
     pub conduit: Option<Conduit>,
     /// Set for a machine: its ports, buffer, tanks and slots.
     pub machine: Option<Box<Machine>>,
+    /// Set for a block with a job on a ship.
+    pub ship: Option<Box<ShipPart>>,
     /// Set for a half: the side of its voxel it fills half of. Another
     /// half filling the other side can share its voxel (see
     /// [`Content::combine`]).
@@ -1581,13 +1591,15 @@ impl Content {
 
     /// Whether using `state` (right click, without Shift) is the block's,
     /// before what's in hand: a machine with a screen opens it, a
-    /// gravestone gives back what it holds, and a respawn block sets the
-    /// player's respawn point. (A scripted block's `on_use` is the
+    /// gravestone gives back what it holds, a respawn block sets the
+    /// player's respawn point, and a ship's seat and its pad show what the
+    /// ship adds up to. (A scripted block's `on_use` is the
     /// scripts'.)
     pub fn opens_on_use(&self, state: BlockState) -> bool {
         self.machine(state).is_some_and(crate::machine::has_screen)
             || self.is_grave(state)
             || self.is_respawn(state)
+            || self.shows_ship(state)
     }
 
     /// The block `state` is a state of.

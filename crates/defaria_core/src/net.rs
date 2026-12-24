@@ -81,8 +81,8 @@ pub enum ClientMessage {
     /// Move items between the player and the creative catalog, or between
     /// the player and the machine whose screen is open.
     Transfer(Transfer),
-    /// The player closed the machine screen it had open, of the machine
-    /// at this voxel.
+    /// The player closed the screen it had open, of the machine or ship's
+    /// seat or pad at this voxel.
     CloseScreen(IVec3),
     /// The player paused (its pause menu is open), or stopped.
     Paused(bool),
@@ -261,11 +261,15 @@ pub enum ServerMessage {
     /// from it is checked against this. Not reliable: it's sent again as
     /// the player moves.
     Moved { tick: u32, motion: Motion },
-    /// Open the screen of the machine at this voxel, in this state.
+    /// Open the screen of the machine, ship's seat or launch pad at this
+    /// voxel, in this state.
     OpenScreen { pos: IVec3, state: BlockState },
     /// What the machine whose screen is open holds, when it changes.
     MachineContents(MachineContents),
-    /// The machine screen closed (the machine went).
+    /// What the ship on the pad whose screen is open adds up to, when it
+    /// changes (see `ship`).
+    Ship(crate::ship::ShipReport),
+    /// The machine's or ship's screen closed (what it's of went).
     CloseScreen,
     /// A replicated entity (`replication`) came into the client's range:
     /// which (its id, for as long as it's in range), what kind, and where.
@@ -943,6 +947,21 @@ mod tests {
                 state: block("stone"),
             },
             ServerMessage::MachineContents(MachineContents::default()),
+            ServerMessage::Ship(crate::ship::ShipReport {
+                problems: vec![
+                    crate::ship::Problem::ManySeats(2),
+                    crate::ship::Problem::TooHeavy(33.5),
+                    crate::ship::Problem::LifeSupport {
+                        travellers: 2,
+                        room: 1,
+                    },
+                ],
+                stats: Some(crate::ship::ShipStats {
+                    blocks: 50,
+                    hull: 71.0,
+                    ..default()
+                }),
+            }),
             ServerMessage::CloseScreen,
             ServerMessage::Moved { tick: 7, motion },
             ServerMessage::Spawn {
